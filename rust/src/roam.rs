@@ -258,6 +258,72 @@ pub fn roam_autosave_of(rel: &str) -> Option<String> {
     checked_abs(dirs, &format!("#{name}#"))
 }
 
+// ---- Grimacs's init folder on a device without a files reach (docs/GRIMACS.md 2.12) ----
+
+/// The longest name of a file in the init folder, in bytes.
+const CONFIG_NAME_MAX: usize = 64;
+
+/// Grimacs's init folder in the data root: store_root()/grimacs, beside grimacs.ini.
+pub fn config_dir() -> String {
+    format!("{}/grimacs", store_root().trim_end_matches('/'))
+}
+
+/// A plain name of the init folder: one part, not starting with `.` or `#`, ending in `.el`, at most
+/// CONFIG_NAME_MAX bytes, with no `/`, `\`, `:` or control character.
+fn config_name_ok(name: &str) -> bool {
+    name.len() > 3 && name.len() <= CONFIG_NAME_MAX && name.ends_with(".el") && !name.starts_with('.') && !name.starts_with('#') && !name.chars().any(|c| c == '/' || c == '\\' || c == ':' || c.is_control())
+}
+
+/// `file` joined to config_dir(), the folder a real directory by symlink_metadata (never a link) or missing, the file
+/// absent or a regular file (never a link).
+fn config_checked(file: &str) -> Option<String> {
+    let dir = config_dir();
+    match std::fs::symlink_metadata(&dir) {
+        Ok(m) if m.file_type().is_dir() => {}
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        _ => return None,
+    }
+    let p = format!("{dir}/{file}");
+    match std::fs::symlink_metadata(&p) {
+        Ok(m) if m.file_type().is_file() => Some(p),
+        Ok(_) => None,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Some(p),
+        Err(_) => None,
+    }
+}
+
+/// config_dir()/name for a plain name (config_name_ok), the folder a real directory or missing and the file absent or
+/// a regular file, never a link. None otherwise.
+pub fn config_abs_of(name: &str) -> Option<String> {
+    if !config_name_ok(name) {
+        return None;
+    }
+    config_checked(name)
+}
+
+/// The absolute path of name's auto-save file `<folder>/#<name>#`, checked as config_abs_of does.
+pub fn config_autosave_of(name: &str) -> Option<String> {
+    if !config_name_ok(name) {
+        return None;
+    }
+    config_checked(&format!("#{name}#"))
+}
+
+/// The init folder made when it is not there (create_dir), then checked to be a real folder by symlink_metadata. A
+/// file or a link in its place is never replaced: Err, as when it cannot be made. Only an init file's first write
+/// calls it.
+pub fn config_dir_ensure() -> Result<(), ()> {
+    let dir = config_dir();
+    if std::fs::symlink_metadata(&dir).is_err() {
+        let _ = std::fs::create_dir(&dir);
+    }
+    if std::fs::symlink_metadata(&dir).is_ok_and(|m| m.file_type().is_dir()) {
+        Ok(())
+    } else {
+        Err(())
+    }
+}
+
 // ---- the index (roamindex.rs) ----
 
 /// Grimoire's `notes` folder, where the nodes are: store_root()/notes.
@@ -500,7 +566,7 @@ pub fn roam_create(n: &NewNode) -> Result<Created, RoamErr> {
             let tm = local_tm(t0);
             (tm.tm_year + 1900, tm.tm_mon + 1, tm.tm_mday)
         });
-        return daily(ymd, true, true);
+        return daily("daily", ymd, true, true);
     }
     let id = roamid::new_id();
     // (the template checked first: a title that cannot be made is BadName whatever the time)
@@ -527,12 +593,21 @@ fn ymd_of_title(s: &str) -> Option<(i32, i32, i32)> {
 /// The daily note of a date, `daily/YYYY-MM-DD.org`: the file's text (the caret at its end) when it is there; else
 /// made with the daily head when `create` (the folder made first, never through a link), else NotFound.
 pub fn roam_daily(ymd: (i32, i32, i32), create: bool) -> Result<Created, RoamErr> {
-    daily(ymd, create, false)
+    daily("daily", ymd, create, false)
 }
 
-fn daily(ymd: (i32, i32, i32), create: bool, must_be_new: bool) -> Result<Created, RoamErr> {
+/// roam_daily in another folder of Notes (Grimacs's org-roam-dailies-directory, checked by roam_rel_ok; nested
+/// folders made by roam_mkdirs).
+pub fn roam_daily_in(dir: &str, ymd: (i32, i32, i32), create: bool) -> Result<Created, RoamErr> {
+    daily(dir, ymd, create, false)
+}
+
+fn daily(dir: &str, ymd: (i32, i32, i32), create: bool, must_be_new: bool) -> Result<Created, RoamErr> {
     let (y, m, d) = ymd;
     if !(1..=9999).contains(&y) || !(1..=12).contains(&m) || !(1..=31).contains(&d) {
+        return Err(RoamErr::BadName);
+    }
+    if !roam_rel_ok(dir, false) {
         return Err(RoamErr::BadName);
     }
     // (Notes made for a daily that is to be made; a look for one makes nothing)
@@ -540,7 +615,7 @@ fn daily(ymd: (i32, i32, i32), create: bool, must_be_new: bool) -> Result<Create
         return Err(RoamErr::NoFolder);
     }
     let date = format!("{y:04}-{m:02}-{d:02}");
-    let rel = format!("daily/{date}.org");
+    let rel = format!("{dir}/{date}.org");
     match read_note(&rel) {
         Ok((text, _)) => {
             if must_be_new {
@@ -557,11 +632,14 @@ fn daily(ymd: (i32, i32, i32), create: bool, must_be_new: bool) -> Result<Create
     if !create {
         return Err(RoamErr::NotFound);
     }
-    let dir = format!("{}/daily", roam_dir());
-    match std::fs::symlink_metadata(&dir) {
+    if dir.contains('/') && roam_mkdirs(dir).is_err() {
+        return Err(RoamErr::NoFolder);
+    }
+    let dir_abs = format!("{}/{dir}", roam_dir());
+    match std::fs::symlink_metadata(&dir_abs) {
         Ok(md) if md.file_type().is_dir() => {}
         Ok(_) => return Err(RoamErr::NoFolder),
-        Err(_) => match std::fs::create_dir(&dir) {
+        Err(_) => match std::fs::create_dir(&dir_abs) {
             Ok(()) => {}
             Err(e) if e.raw_os_error() == Some(libc::ENOSPC) => return Err(RoamErr::Full),
             Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
@@ -576,7 +654,7 @@ fn daily(ymd: (i32, i32, i32), create: bool, must_be_new: bool) -> Result<Create
             Ok(Created { path, rel, id, text, caret })
         }
         // (made a moment ago by someone else: that one)
-        Err(RoamErr::Exists) if !must_be_new => daily(ymd, false, false),
+        Err(RoamErr::Exists) if !must_be_new => daily(dir, ymd, false, false),
         Err(e) => Err(e),
     }
 }
@@ -628,6 +706,44 @@ mod tests {
         assert_eq!(store_init(r.to_str().unwrap()), 0);
         std::fs::create_dir_all(r.join("notes")).unwrap();
         r
+    }
+
+    /// Grimacs's init folder on a reader (docs/GRIMACS.md 2.12): config_abs_of and config_autosave_of take a plain
+    /// `.el` name only, in a `grimacs` folder that is a real one (or not there yet), the file a regular one (or not
+    /// there yet), never a link; config_dir_ensure makes the folder and refuses a file or a link in its place.
+    #[test]
+    fn the_init_folder_takes_plain_el_names_only() {
+        let r = root("config");
+        let dir = r.join("grimacs");
+        assert_eq!(config_abs_of("init.el"), Some(format!("{}/init.el", dir.display())));
+        assert_eq!(config_autosave_of("init.el"), Some(format!("{}/#init.el#", dir.display())));
+        let long = format!("{}.el", "k".repeat(62));
+        for bad in ["", ".el", "init", "init.txt", ".init.el", "#init.el#", "a/init.el", "../init.el", "a\\b.el", "a:b.el", "a\tb.el", long.as_str()] {
+            assert_eq!(config_abs_of(bad), None, "{bad}");
+            assert_eq!(config_autosave_of(bad), None, "{bad}");
+        }
+        assert!(config_abs_of(&format!("{}.el", "k".repeat(61))).is_some());
+        // the folder: made by config_dir_ensure; a file in its place refused
+        assert_eq!(config_dir_ensure(), Ok(()));
+        assert!(dir.is_dir());
+        std::fs::write(dir.join("keys.el"), "x").unwrap();
+        assert!(config_abs_of("keys.el").is_some());
+        // a link, as the file or as the folder, refused
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink("/etc/hosts", dir.join("hosts.el")).unwrap();
+            assert_eq!(config_abs_of("hosts.el"), None);
+            std::fs::create_dir(dir.join("sub.el")).unwrap();
+            assert_eq!(config_abs_of("sub.el"), None);
+            std::fs::remove_dir_all(&dir).unwrap();
+            std::os::unix::fs::symlink(r.join("notes"), &dir).unwrap();
+            assert_eq!(config_abs_of("init.el"), None);
+            assert_eq!(config_dir_ensure(), Err(()));
+            std::fs::remove_file(&dir).unwrap();
+        }
+        std::fs::write(&dir, "a file").unwrap();
+        assert_eq!(config_abs_of("init.el"), None);
+        assert_eq!(config_dir_ensure(), Err(()));
     }
 
     #[test]
@@ -1046,6 +1162,24 @@ mod tests {
         assert_eq!(roam_abs_planned("x.org"), None);
         assert_eq!(roam_mkdirs("a"), Err(()));
         assert!(!notes.exists());
+        let _ = std::fs::remove_dir_all(&r);
+    }
+
+    /// The dailies in a folder of Notes named by Grimacs's org-roam-dailies-directory: nested folders made, the
+    /// same note found again, a folder leaving Notes refused.
+    #[test]
+    fn a_daily_goes_in_the_folder_named_for_it() {
+        let r = root("dailies-dir");
+        let c = roam_daily_in("journal/2026", (2026, 12, 15), true).unwrap();
+        assert_eq!(c.rel, "journal/2026/2026-12-15.org");
+        assert!(r.join("notes/journal/2026/2026-12-15.org").is_file());
+        assert_eq!(roam_daily_in("journal/2026", (2026, 12, 15), false).map(|c| c.rel), Ok("journal/2026/2026-12-15.org".into()));
+        assert_eq!(roam_daily_in("journal/2026", (2026, 12, 16), false).map(|c| c.rel), Err(RoamErr::NotFound));
+        for bad in ["../x", "/abs", "", "a//b"] {
+            assert_eq!(roam_daily_in(bad, (2026, 12, 15), true).map(|c| c.rel), Err(RoamErr::BadName), "{bad}");
+        }
+        assert!(!r.join("x").exists());
+        assert_eq!(roam_daily((2026, 12, 15), true).map(|c| c.rel), Ok("daily/2026-12-15.org".into()));
         let _ = std::fs::remove_dir_all(&r);
     }
 

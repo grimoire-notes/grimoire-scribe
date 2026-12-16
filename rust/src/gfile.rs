@@ -268,6 +268,29 @@ pub fn same_file(a: &str, b: &str, reach: &dyn FileReach) -> bool {
 
 // ---- reading ----
 
+/// A folder of one's own made (mode 0700 where modes exist): Grimacs's init folder at its first file's save.
+pub fn mkdir_private(p: &str) -> std::io::Result<()> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::DirBuilderExt;
+        std::fs::DirBuilder::new().mode(0o700).create(p)
+    }
+    #[cfg(not(unix))]
+    {
+        std::fs::create_dir(p)
+    }
+}
+
+/// Whether something is at `p` (a link counts as itself, followed or not).
+pub fn exists(p: &str) -> bool {
+    std::fs::symlink_metadata(p).is_ok()
+}
+
+/// Whether `p` is a folder, a link to one counting (Emacs's file-directory-p).
+pub fn is_dir(p: &str) -> bool {
+    std::fs::metadata(p).is_ok_and(|m| m.is_dir())
+}
+
 /// At most this many entries of a folder are read (dread's DREAD_LIST_MAX).
 pub const LIST_MAX: usize = 2000;
 
