@@ -38,9 +38,11 @@ in memory while Grimoire runs. Files still opens `.org` and `.md` notes in the p
 the workspace for nodes, the text note the quick reader. The tile's icon, the Hungry Tome (a horned book opened like a mouth, one eye on its cover, its pages for
 teeth), is drawn at run time from a 24 x 24 grid in grimacsdash.rs: no new asset and no font change.
 
-Grimacs opens and writes files inside Notes only: every path it uses goes through one resolver (`roam_rel_ok`,
-`roam_resolve_rel`, `roam_abs_of` and `roam_autosave_of` in roam.rs), which refuses absolute paths, `~`, drives,
-schemes, backslashes, `.` and `..` leaving Notes, names starting with `.` or `#`, and links of any kind on disk.
+On a reader (a device whose platform names no files reach, as the Kindle's), Grimacs opens and writes files inside
+Notes only: every path it uses goes through one resolver (`roam_rel_ok`, `roam_resolve_rel`, `roam_abs_of` and
+`roam_autosave_of` in roam.rs), which refuses absolute paths, `~`, drives, schemes, backslashes, `.` and `..` leaving
+Notes, names starting with `.` or `#`, and links of any kind on disk. On a computer it reaches the account's files
+as Emacs does, and inside Grimoire's data folder still writes only notes and its own files (section 2.11).
 
 ## 2. Screens and keys
 
@@ -92,9 +94,9 @@ command (C-c, then `n +roam`, then `f`). M-x reaches every command by name.
 |---|---|---|
 | C-g, Esc | keyboard-quit: a prefix, a question, the mark. Esc with nothing pending does only that too (#524) | the `C-g` chip |
 | M-x | execute-extended-command | the `M-x` chip |
-| C-x C-f | find-file (Notes only) | `C-x` chip, `C-f` |
+| C-x C-f | find-file (Notes only on a reader; any path on a computer) | `C-x` chip, `C-f` |
 | C-x C-s, C-x s | save-buffer, save-some-buffers ("Saved %d buffers") | `C-x` chip |
-| C-x b, C-x C-b, C-x k | switch-to-buffer (C-x C-b too), kill-buffer (it saves first) | `C-x` chip |
+| C-x b, C-x C-b, C-x k | switch-to-buffer (C-x C-b too), kill-buffer (a note is saved first; a computer file with edits asks) | `C-x` chip |
 | C-x C-c | save-buffers-kill-terminal (below) | `C-x` chip, `C-c` |
 | Back (the header's) | save every buffer and leave | Back |
 | C-x d | dread: a folder's listing (section 2.10) | `C-x` chip, `d` |
@@ -123,8 +125,8 @@ command (C-c, then `n +roam`, then `f`). M-x reaches every command by name.
 
 M-x has the rest by name: org-roam-capture, grimacs-capture-markdown, grimacs-chord-chart, the alias, ref and tag
 add and remove commands, org-id-get-create, org-roam-node-random, org-roam-db-sync,
-recentf, revert-buffer, recover-this-file, butterfly, org-pretty (section 3.6) and dread. A key bound to nothing
-says "%s is undefined"; Ctrl with Alt does nothing.
+recentf, revert-buffer, recover-this-file, make-directory, butterfly, org-pretty (section 3.6) and dread. A key
+bound to nothing says "%s is undefined"; Ctrl with Alt does nothing. On a computer Command is `s-` (section 2.11).
 
 C-x C-c leaves as Emacs's save-buffers-kill-terminal does (#524). With nothing unsaved Grimacs is left at once, for
 where it was opened from. Each file buffer holding edits is asked about in turn, "Save file %s? (y or n)": `y`
@@ -169,6 +171,15 @@ M-x recover-this-file puts `#name#` back into the buffer as one undo step; the n
 opened while a newer `#name#` is beside it says so. A note Grimacs could not write back byte for byte (not UTF-8,
 a control character such as a form feed, mixed line endings) opens read only, says why, and is never written.
 
+A note in folders not made yet opens as "(New file)" with "Use M-x make-directory RET RET to create the directory
+and its parents"; the 2 s write leaves it, and a save asks "Directory %s does not exist; create? (y or n)" (`n` or
+C-g: "Canceled", the edits kept). Entering Grimacs makes the Notes folder when it is not there; a file or a link in
+its place says "Notes (%s) is not a folder Grimacs can use."
+
+On a computer (section 2.11) a note keeps every rule above. A file outside Notes is written only on a save asked
+for, never 2 s after typing; its edits go to an auto-save copy in `grimacs/auto-save/` 30 s after typing pauses
+and on Back, leaving and sleep. The stamps and the question above hold for it as for a note.
+
 ### 2.7 grimacs.ini
 
 In Grimoire's data folder beside settings.ini, written atomically and only when it changes, at most 64 KiB:
@@ -178,6 +189,9 @@ In Grimoire's data folder beside settings.ini, written atomically and only when 
     recent=n:<notebook id>:p<page id>
     bookmark=<offset>,<path>\t<name>
     buffer=<caret>,<path>
+    file-recent=~/Documents/plan.txt
+    file-bookmark=<offset>,~/Documents/plan.txt\t<name>
+    file-buffer=<caret>,~/Documents/plan.txt
     transcriber=<name>
     evil=1
     pretty=0
@@ -187,6 +201,12 @@ newest first. It is read strictly: a line whose path leaves Notes (or whose page
 form is not a page's) is dropped, an unknown key is carried as it is, and a file there but unreadable is never
 written over. The buffers come back at the next start unread, each read when it is first shown.
 
+The `file-` keys hold files outside Notes on a computer (section 2.11), by their paths with `~`; `recent=`,
+`bookmark=` and `buffer=` stay Notes only. Where there is no files reach the `file-` keys are unknown keys, carried as
+they are, so a grimacs.ini copied to a reader reads as before. On a computer a `file-` line whose path cannot be
+read as one is dropped; a path that no longer opens (a disk not plugged in) is kept, and refused only when opened.
+The twenty recent entries are of both kinds.
+
 ### 2.8 Probes and taps
 
 `expect grimacs.KEY` reads: `evil` (off, normal, insert, visual), `evil.keys` (a command's keys typed so far),
@@ -194,7 +214,9 @@ written over. The buffers come back at the next start unread, each read when it 
 `buffer.list`, `file`, `caret`, `selection`, `mark`, `text`, `disk`, `disk.bytes`, `lines`, `dirty`, `saves`,
 `echo`, `modeline`, `mini` (the prompt), `mini.input`, `mini.count` (`3/12`), `mini.touch`, `mini.row.N`,
 `whichkey` (its prefix), `whichkey.row.N` (`key → command`), `capture`, `readonly` (0, utf8, controls, endings,
-asked), `conflict`, `autosave`, `keys`, `keyboard`, `prefix`, `dash.sel`, `dash.row.N`, `line.N`,
+asked; on a computer grimoire, notanote, hardlinks, owner, protected), `loc` (`note:<path in Notes>`,
+`file:<path with ~>`), `backup` (a computer file's `name~` as read, `-` when none), `conflict`, `autosave`, `keys`,
+`keyboard`, `prefix`, `dash.sel`, `dash.row.N`, `line.N`,
 `line.N.style`, `line.N.seen` (the line as drawn: hidden markers left out, a flower or bullet as `✿ ❀ ✾ ❁ – ◦ •`, an
 entity as its character), `pretty` (1 while org-pretty is on), `mode` (the mode line's mode: Org, Markdown, dread...),
 and dread's `dread.dir` (`/notes`), `dread.sel` (the entry at point), `dread.entries` (the names in order, a mark
@@ -310,6 +332,143 @@ link is neither listed nor entered, nor is a folder on another device. It writes
 moves to the trash) inside Notes only, on names Grimacs may hold (`roam_rel_ok`), and never Notes itself; a rename never
 replaces an entry (`rename_noreplace`), a copy is made with O_EXCL. Anything else says "dread writes inside Notes
 only." Open buffers follow a note renamed or moved, and the node index is read again.
+
+On a computer (section 2.11) C-x d asks with the file prompt at the folder in front, and RET on a folder row of C-x
+C-f lists it too. Inside Grimoire's data folder dread is as above. Outside it, the header shows the folder with `~`,
+dot names are listed and links to folders followed, `^` climbs up to `/`, RET on a file visits it as C-x C-f does,
+and nothing is written: `+`, `R`, `C` and `x` say "dread writes inside Notes only."
+
+### 2.11 Files on a computer
+
+Where the platform names a files reach (platform.rs's `files_reach`: a computer, or the sim with
+`GRIMOIRE_SIM_COMPUTER=1`, docs/SIM.md), Grimacs reaches the account's files as Emacs does (#544). Where it names
+none (the Kindle; the sim by default) everything above holds as it is, "Find file: ~/" and "Grimacs visits files in
+Notes only." with it. gfile.rs has the paths, the checks and the writes (std only); grimacspath.rs the file prompt's
+rows.
+
+| | A reader | A computer |
+|---|---|---|
+| `~` | Notes | the home folder |
+| C-x C-f | "Find file: ~/", the notes in one list | "Find file: ", a path (below) |
+| Opens | notes | any regular text file the account may read; a path whose real place is in Notes, and that roam.rs's rules take, is a note |
+| Writes | notes, grimacs.ini, roam-index.ini | the same; Grimacs's own `grimacs/` folder (auto-save copies); a file outside the data folder only on a save asked for |
+| dread | the data folder as `/` | the computer's folders (section 2.10) |
+
+**The prompt.** C-x C-f (and `s-o`, evil's `:e`) asks "Find file: " with the folder in front as its input, written
+with `~`: the visited file's folder as its path was typed (a linked folder stays the link, as Emacs's
+default-directory; relative `file:` links go from it too), else `~/`. The rows are the entries of the input's folder whose names start
+with what is typed after its last `/` (case folded where the platform's disk folds it): folders with `/` (links to
+folders too) and dot names, never `./` or `../`. Names ending in `~` and the folders `.git/`, `.svn/` and `.hg/` are
+rows only when nothing else matches. Files visited lately come first, then shorter names, then the alphabet; the
+name typed whole goes first. A folder lists at most 2000 entries. As Vertico's `vertico-preselect 'directory`, the
+prompt line is selected (the count says `*/N`) when there are no rows or the input names a folder there; otherwise
+the first row is. The input takes up to 1024 bytes; a long one is scrolled so that its caret stays on the line.
+
+| Keys | What they do |
+|---|---|
+| RET | the selected row's path taken: a file visited, a folder listed in dread; on the prompt line, the input as typed (a folder listed, a file visited, anything else a new file) |
+| M-RET | the input as typed, whatever is selected |
+| TAB | the selected row's path (the first row's from the prompt line) into the input: TAB on a folder enters it |
+| C-n, C-p, the arrows, C-v, M-v | the rows; C-p on the first selects the prompt line |
+| M-DEL | back to the `/` before: a folder up |
+| `~/` or `/` typed after a `/` | a fresh start at home or at the root; the text before it drawn gray and ignored (file-name-shadow-mode) |
+| M-p, M-n | the files visited lately (`file-recent=`), older and newer |
+| a row's click or tap | as RET |
+
+`$VAR` is left as typed. `~name` says "~%s: other users' folders are not opened." M-x make-directory ("Make
+directory: ") and C-x d ("Dread (directory): ") ask with the same prompt.
+
+**Where a path leads** (`gfile::locate`). The input is expanded (a fresh start, `~`, a path from the folder in
+front, `.` and `..` folded; at most 32 names and 1024 bytes; a control character refused), then made real (links
+resolved; for a path not there yet, its deepest folder that is). Inside Notes, where roam.rs's rules take it, it is a
+note: its index, its `#name#` and its 2 s write, as on a reader. Anywhere else in Grimoire's data folder it opens
+read only: "Inside Grimoire's folder, Grimacs edits notes only." in Notes, else "Grimoire's own files open read
+only." A folder opens dread. Anything else is a file outside the data folder, shown by its path with `~`. Its buffer
+is named for the file (a second of the same name `name<folder>`), and two paths to one file share one buffer. Its
+mode is its name's: `.org` Org, `.md` and `.markdown` Markdown (styled as notes are), `.el` Emacs-Lisp, `.txt` Text,
+anything else Fundamental (drawn as written: org-pretty hides nothing there).
+
+**Opening a file**, the checks in order (Emacs's words where Emacs has them):
+
+| Check | Then | Echo |
+|---|---|---|
+| its bytes are not on the computer (online only) | not opened | "%s is online only: download it first." |
+| not a regular file | not opened | "%s is not a regular file." |
+| over 256 KiB | not opened | "File too large to open." |
+| it cannot be read | not opened | "File exists, but cannot be read" |
+| a NUL in its first 8 KiB | not opened | "%s is not a text file." |
+| not UTF-8, a control character, mixed line endings | read only | as a note's (section 2.6) |
+| other names (hard links) | read only | "%s has other names (hard links): opened read only." |
+| another user's | read only | "%s belongs to another user: opened read only." |
+| the account may not write it | read only | "Note: file is write protected" |
+| not there, its folder writable | a new file | "(New file)" |
+| not there, its folder not writable | a new file, read only | "File not found and directory write-protected" |
+| not there, its folders missing | a new file | "Use M-x make-directory RET RET to create the directory and its parents" |
+| its auto-save copy newer | visited | "%s has auto save data; consider M-x recover-this-file" |
+
+The open is O_NOFOLLOW on the real path, then the file is looked at again before it is read.
+
+**Saving.** A file outside Notes is written only when a save is asked for: C-x C-s, `s-s`, evil's `:w` (and `:wq` and
+`:x`, which write the file in front, then leave), `y` to C-x s or C-x C-c. A buffer without edits says "(No changes need to be saved)". A save:
+
+1. looks the path up again: when it now leads to another file (a link changed), "%s now names another file: not
+   saved.";
+2. looks at the file: changed since it was read, section 2.6's question;
+3. asks before making missing folders, "Directory %s does not exist; create? (y or n)" (`n` or C-g: "Canceled", the
+   edits kept);
+4. keeps a backup once a run, before the first write over a file that was there: its bytes as `name~` beside it,
+   with its permission bits. A `name~` that is a folder, a link, another user's or a file with other names is never
+   written over: "Couldn't keep a backup of %s; save anyway? (y or n)";
+5. writes the text to a new name beside the file, `.<name>.grimacs-<pid>-<n>`, made with O_EXCL (mode 0600; a new
+   file's 0666 less the umask), and syncs it; sets the file's permission bits and group on it, keeps the platform's
+   metadata, puts it in the file's place in one rename (a link to the file stays a link) and syncs the folder. A
+   file whose group the account cannot give a new file is written into itself instead (Emacs's
+   backup-by-copying-when-mismatch), so it keeps its group;
+6. says "Wrote %s" and removes the auto-save copy.
+
+On a failure the temporary is removed, the file is as it was, the buffer keeps its edits and its text goes to the
+auto-save copy: "Couldn't save %s: permission denied.", "Couldn't save %s: the disk is full." or "Couldn't save %s:
+%s." (the system's words). Nothing retries. Line endings are written as they were read; a new file's are LF. Inside
+Grimoire's data folder `gfile::write_beside` writes only in Grimacs's own `grimacs` folder.
+
+**Auto-save copies** of files outside Notes are in `grimacs/auto-save/` in Grimoire's data folder, named as Emacs
+names a folder of them (`#!home!me!Documents!plan.txt#`: `!` doubled, `/` and a drive's `:` made `!`; a name over
+200 bytes cut to its last 150 and a hash). They are written with mode 0600, 30 s after typing pauses and at once on Back, leaving
+and sleep, and removed by a save or by killing a buffer without edits. M-x recover-this-file reads them. Notes keep
+`#name#` beside them.
+
+**Leaving and quitting.** Back, leaving and sleep keep a modified file's edits in memory and in its auto-save copy.
+C-x s and C-x C-c ask "Save file %s? (y or n)" about each, then C-x C-c asks "Modified buffers exist; exit anyway?
+(yes or no)". C-x k on a modified file asks "Buffer %s modified; kill anyway? (yes or no)": yes kills it, its edits
+kept in its auto-save copy only; no or C-g keeps it. A ninth buffer never puts away a modified file: "No room: save or kill a buffer first (C-x s)." The
+app's own quit asks the same through `grimacs_quit_veto` (grimacs.rs), which the platform calls.
+
+**Another Emacs.** At a file's first edit, Emacs's lock `.#name` beside it (a link naming `user@host`) says "%s is
+locked by %s (another Emacs): edits may clash." Grimacs makes no lock files.
+
+**Folders.** M-x make-directory asks "Make directory: " at the folder in front; RET RET makes it and its parents (at
+most 8 new, each a real folder); a folder that is there says "%s exists."; one that cannot be made, "Couldn't make
+%s." On a reader it asks "Make directory: ~/" and makes folders inside Notes.
+
+**Links in notes.** A `file:` link followed in a Grimacs buffer goes where its path leads, from the note's folder or
+from home (`~`, an absolute path); a link to a file not there opens a new file. `shell:` and `elisp:` links never
+run: "Grimacs never runs shell: or elisp: links."
+
+**Keys.** Command (Super, the Windows key) is `s-`, as in Emacs.app: `s-a` mark-whole-buffer, `s-c` kill-ring-save,
+`s-x` kill-region, `s-v` yank, `s-z` undo, `s-S-z` undo-redo, `s-s` save-buffer, `s-f` isearch-forward, `s-k`
+kill-buffer, `s-u` revert-buffer, `s-j` exchange-point-and-mark, `s-o` find-file, `s-S-d` dread, `s-<left>` and
+`s-<right>` the line's start and end, `s-<up>` and `s-<down>` the buffer's; C-h k says so. Other `s-` keys go to the
+text note's own keys; `s-q`, `s-w`, `s-h`, `s-m` and `s-TAB` stay the system's. Where the platform puts the keyboard
+first, a click opens no on-screen keyboard and the keyboard's minibuffer takes a click on a row. The kills (C-w,
+M-w, C-k, M-d, M-DEL) put their text on the system's clipboard too; C-y and `s-v` first take what another program
+put there. `grimacs_has_keys()` says whether Grimacs has the keys, for the platform's Command key.
+
+**The platform's hooks** (platform.rs; the default in brackets): `files_reach` (None), `sys_system_type`
+("gnu/linux"), `sys_clipboard_text` (None), `sys_clipboard_set` (nothing), `input_keyboard_first` (false). The
+sim's are in docs/SIM.md.
+
+Not yet (docs/BACKLOG.md): C-x C-w, dread's writes outside the data folder, a held key repeated by Grimacs itself,
+`$VAR`, numbered backups, other keyboard layouts.
 
 ## 3. Org styling and links in text
 
@@ -558,6 +717,13 @@ Notes, no name starting with `.` or `#`, no folder or note that is a link. Notes
 KiB; new notes are made with O_EXCL; the cache is written atomically. Grimacs never reads or writes org-roam's
 database or any Emacs file.
 
+On a computer (section 2.11) a path is expanded and made real before anything opens it. Inside Grimoire's data folder
+only notes are written, under the rules above, and Grimacs's own `grimacs/` folder; anything else there opens read
+only. A file outside it is opened with O_NOFOLLOW on its real path and read up to 256 KiB; it is written only on a
+save asked for, through a temporary made with O_EXCL beside it and one rename, so a failed save leaves it as it was.
+Hard-linked and other users' files open read only; a backup is never written over a link, a folder or another user's
+file; dread deletes and moves nothing outside the data folder. `~name`, `shell:` and `elisp:` are refused.
+
 ### 4.8 Bringing notes over, and the Emacs check
 
 To use notes from a computer: make sure the files are downloaded (not online-only placeholders of a sync
@@ -727,8 +893,17 @@ notebooks also starts a new pass of the node index over the notes' files.
 - `rust/tests/test_sec_invariants.rs` holds docs/DESIGN.md's sentence "Grimacs opens and writes files inside Notes
   only" on the code of `roam_rel_ok`, `roam_resolve_rel`, `roam_abs_of`, `roam_autosave_of` and the folder check
   they share, on `roam_dir`, and on the text note's `note_file_target`: a change to any of them fails there until the
-  sentence is read again.
-- Scenarios (all `# rust-only`): `grimacs_0_open` to `grimacs_11_readonly` (the screen), `grimacs_evil_1_keys`,
+  sentence is read again. Its paragraph on a computer is held on platform.rs's default `files_reach` (and the Kindle's
+  platform never naming it), `roam_abs_planned` and `roam_mkdirs`, gfile's `inside_data`, `tmp_beside` and the guard
+  in `write_beside`, and fsview.rs's writable folders.
+- gfile.rs's tests (expand, abbreviate, locate, open_text's checks in order, listings, the save's write beside the
+  file, backups and auto-save names, folders made, another Emacs's lock), grimacspath.rs's (the prompt's rows, order
+  and restarts) and grimacs.rs's on a computer (a file written only when saved, a refused save leaving the file as it
+  was, the system's clipboard, a click keeping the keys, the file prompt at 1404x1872 upright and sideways).
+- Scenarios (all `# rust-only`): `grimacs_0_open` to `grimacs_16_notes_new_folder` (the screen on a reader),
+  `grimacs_17_find_home` to `grimacs_23_keys_computer` (on a computer: `# storage: 1` and
+  `GRIMOIRE_SIM_COMPUTER=1`: the file prompt, saving, missing folders, read-only reasons, notes by path and links,
+  dread, the `s-` keys and the clipboard), `grimacs_evil_1_keys`,
   `grimacs_evil_2_touch` (1404x1872, upright and sideways) and `grimacs_evil_3_leader_ex` (evil mode), `roam_1_index` (the
   index), `text_8_org` and `text_9_links` (Org and links in text notes), `roam_page_1_link` to `roam_page_3` (pages
   and notes), `roam_graph_1` (the Graph), and end to end across all of them:
@@ -760,11 +935,14 @@ The zip guard is 8,000,000 bytes (tests/package_check.sh); the wave keeps under 
 | the five parts merged | 15,575,424 | 7,986,746 |
 | after DESIGN 8's five cuts | 15,545,152 | 7,970,679 |
 | after the review's fixes | 15,552,432 | 7,973,784 |
+| #525's head (12fed0bd) | 15,682,824 | 8,043,232 |
+| #544, files on a computer | 15,733,416 | 8,070,448 |
 
 The cuts, in DESIGN 8's order: the `*Help*` buffer (3,411 bytes of zip), `*Buffer List*` (932), the dailies
 beyond d, y, t and n (2,892), the agenda (5,897) and writing a `.md` node's aliases, tags and refs (2,935). The
 review's fixes added 3,102. The zip is 23,784 bytes over 7,950,000 and 26,216 under the guard: what comes next is
-the owner's call (docs/BACKLOG.md).
+the owner's call (docs/BACKLOG.md). Files on a computer (#544) add 50,592 bytes to the binary and 27,216 to the
+zip over #525's head; main's guards are now 18,000,000 and 9,000,000.
 
 ### 7.3 On the Kindle
 

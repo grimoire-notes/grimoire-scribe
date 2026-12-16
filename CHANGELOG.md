@@ -70,6 +70,18 @@
 - New texts: Grimacs's prompts, questions and messages, its start screen, Capture note, the Note... picker and its
   toasts, and the Graph's note card (71 in all); Spanish has them, Polish and Japanese show them in English until
   their translator's text comes.
+- **Grimacs on a computer** (#544). Where Grimoire runs on a computer, C-x C-f asks "Find file: " at the folder in
+  front and completes paths as Emacs with Vertico does (TAB enters a folder, M-DEL climbs, `~/` starts again at
+  home), and opens any text file the account may read; a path into Notes is a note. A file outside Notes is written
+  only when it is saved (C-x C-s, `s-s`, C-x s, C-x C-c): through a new file beside it that then takes its place, a
+  backup `name~` kept before the first save, and the edits kept in an auto-save copy until then. Grimoire's own files
+  and files that are hard-linked or another user's open read only, and each says why. dread (C-x d) lists the
+  computer's folders, Command is `s-` as in Emacs.app, and kills and yanks go through the system's clipboard. On
+  every device a note can go in folders not made yet: M-x make-directory, or a yes to the save's question, makes
+  them; and the Notes folder is made when it is missing.
+- New texts: Grimacs's file prompt (Find file:, Make directory:), the reasons a file opens read only or does not open,
+  the save's questions and failures, and the Notes refusals (33 in all); Spanish has them, Polish and Japanese show
+  them in English until their translator's text comes.
 
 <!-- RELEASE-PLACEHOLDER (2.5.0): what 2.5.0 brings after 2.4.0-beta.1 (nebuff's Polish and Japanese texts, fixes, new features), one entry each in plain words, then delete this line. -->
 

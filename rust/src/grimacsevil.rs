@@ -1696,7 +1696,7 @@ fn with_doc(a: &mut App, f: impl FnOnce(&mut Evil, &mut TextDoc) -> Out) -> Out 
     let i = s.cur.min(s.bufs.len().saturating_sub(1));
     let out = f(&mut s.evil, &mut s.bufs[i].doc);
     if let Some(c) = st(a).evil.clip_out.take() {
-        keyboard_clipboard_set(&c);
+        cmd::interprogram_cut(a, &c);
     }
     match out {
         Out::Moved => g::after(a, Did::Moved),
@@ -1792,6 +1792,7 @@ pub(crate) fn evil_run(a: &mut App, c: Command, t: u32) {
         }
     }
     if matches!(c.act, Act::Paste(_) | Act::Repeat) {
+        cmd::interprogram_paste(a);
         st(a).evil.clip = keyboard_clipboard();
     }
     let s = st(a);
@@ -1876,7 +1877,19 @@ pub(crate) fn evil_ex(a: &mut App, text: &str) {
     match ex_parse(text) {
         Ex::Nothing => {}
         Ex::Write => cmd::run(a, Cmd::Save),
-        Ex::Quit | Ex::WriteQuit => g::grimacs_back(a),
+        Ex::Quit => g::grimacs_back(a),
+        Ex::WriteQuit => {
+            // (Back writes every note; a computer file is written only on a save asked for, as `:wq` asks: saved first,
+            // and left only once it is written, not while a question of its save is up)
+            let i = st(a).cur;
+            if matches!(st(a).bufs[i].loc, g::Loc::File { .. }) && st(a).bufs[i].dirty {
+                cmd::run(a, Cmd::Save);
+                if st(a).bufs[i].dirty || st(a).mini.open {
+                    return;
+                }
+            }
+            g::grimacs_back(a);
+        }
         Ex::QuitForce => {
             // (the edits not yet written dropped: the file read again, or a new file's never made)
             let i = st(a).cur;

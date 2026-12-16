@@ -4223,3 +4223,26 @@ is a result.
    up) return to Grimacs?
 8. **A changed file**: with a buffer edited and not saved, the Kindle put to sleep and the note replaced over USB,
    does Grimacs ask on waking, and are the edits in `#name#` beside the note whatever the answer?
+
+## 2.5, Grimacs on a computer (issue #544): device checks
+
+Not run on a device. The Mac's tests: gfile.rs's, grimacspath.rs's, grimacsmini.rs's and grimacs*.rs's unit tests
+(on a test reach), test_sec_invariants (DESIGN.md's paragraph on a computer), and the `# rust-only` scenarios
+grimacs_15 to grimacs_23 (grimacs_17 to grimacs_23 with `GRIMOIRE_SIM_COMPUTER=1`, home being the run's folder).
+Each item is a question; only what the owner reports is a result.
+
+1. **The Kindle, without `notes/`**: on a fresh install with no `grimoire/notes` folder, does entering Grimacs and
+   C-x C-f `foo.org` RET open "(New file)", and C-x C-s write it? Is C-x C-f still "Find file: ~/" with the notes in
+   one list, and does C-x C-f `ideas/x.org` ask before making `ideas/` on the save?
+2. **A computer, a file on the desktop**: once the computer's platform names its files reach, does C-x C-f
+   `~/Desktop/x.txt` RET say "(New file)", and after typing does C-x C-s say "Wrote ~/Desktop/x.txt", the file there
+   with what was typed? Does a second C-x C-s say "(No changes need to be saved)"?
+3. **The prompt's keys**: does TAB enter a folder, M-DEL climb one, `~/` typed after a folder start again at home,
+   and RET on a folder row list it in dread? Does M-p bring back a file visited earlier?
+4. **Clipboard and Command**: does C-y paste text copied in a browser, and `s-v` text copied in the file manager?
+   Does M-w then paste in another program? Does `s-s` save, and C-h k `s-s` say "s-s runs the command save-buffer"?
+5. **A click, then typing**: after a click on the buffer or a row, does typing go on with no on-screen keyboard?
+6. **Leaving with an unsaved file**: does closing the window (or quitting the app) ask "Modified buffers exist; exit
+   anyway? (yes or no)", and does `no` stay with the edits?
+7. **Another Emacs**: with the file open in Emacs and edited there unsaved, does the first edit in Grimacs say it is
+   locked by Emacs? After Emacs saves, does Grimacs ask before writing over it?

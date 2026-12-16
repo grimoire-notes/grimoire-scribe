@@ -6,7 +6,8 @@
 //! nothing here builds a path to a note by hand, and nothing outside the notes folder is opened or written but
 //! grimacs.ini itself.
 
-use crate::grimacs::{self as g, cur, echo, st, Ask, Buffer, Capture, Kind, Stamp, Then, GRIMACS_BUFFERS_MAX, SAVE_IDLE_MS, SAVE_RETRY_MS};
+use crate::grimacs::{self as g, cur, echo, st, Ask, Buffer, Capture, Kind, Loc, Stamp, Then, GRIMACS_BUFFERS_MAX, SAVE_IDLE_MS, SAVE_RETRY_MS};
+use crate::{gfile, light};
 use crate::grimacskeys::{cmd_by_name, Cmd, COMMANDS};
 use crate::grimacsmini::*;
 use crate::notelink::{link_at, link_text, LinkTo, NoteLink};
@@ -28,12 +29,16 @@ const MARKS_MAX: usize = 16;
 /// grimacs.ini as read: its lines by key, unknown keys carried as they were.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct Ini {
-    /// a path relative to notes, or `n:<notebook id>:p<page id>`; the newest first
+    /// a path relative to notes, or `n:<notebook id>:p<page id>`; on a computer also a file's path as shown (`~/...`,
+    /// `file-recent=`); the newest first, RECENT_MAX of both kinds together
     pub recent: Vec<String>,
-    /// (offset, path, name)
+    /// (offset, path, name): a note's path relative to notes; on a computer also a file's as shown
+    /// (`file-bookmark=`)
     pub bookmarks: Vec<(usize, String, String)>,
     /// (caret, path): the buffers of the last visit
     pub buffers: Vec<(usize, String)>,
+    /// (caret, path as shown): the computer files' buffers of the last visit (`file-buffer=`)
+    pub file_buffers: Vec<(usize, String)>,
     pub transcriber: String,
     /// evil mode on (`evil=1`)
     pub evil: bool,
@@ -62,11 +67,19 @@ fn line_ok(v: &str) -> bool {
     !v.chars().any(|c| c.is_control() && c != '\t')
 }
 
+/// A computer file's path as grimacs.ini keeps it (`~/...` or absolute): one `expand` takes (a path that no longer
+/// opens is kept, and refused only when opened).
+fn file_entry_ok(v: &str, r: &dyn gfile::FileReach) -> bool {
+    !v.is_empty() && line_ok(v) && !v.contains('\t') && (v.starts_with('~') || r.split_root(v).is_some()) && gfile::expand(v, r.home(), r).is_ok()
+}
+
 /// grimacs.ini's text read strictly: a known key's line whose path fails roam_rel_ok (or whose `n:` form fails
 /// nav_external_target) or whose number is not one is dropped; an unknown key's line is carried as it is; a line
 /// that is no `key=value` is dropped.
 pub(crate) fn ini_parse(text: &str) -> Ini {
     let mut ini = Ini::default();
+    // (the `file-` keys are a computer's: elsewhere carried as they are)
+    let reach = light::files_reach();
     for line in text.lines() {
         let line = line.strip_suffix('\r').unwrap_or(line);
         if line.is_empty() || line.starts_with('#') {
@@ -95,6 +108,27 @@ pub(crate) fn ini_parse(text: &str) -> Ini {
                     }
                 }
             }
+            "file-recent" if reach.is_some() => {
+                if reach.is_some_and(|r| file_entry_ok(v, r)) && !ini.recent.iter().any(|r| r == v) && ini.recent.len() < RECENT_MAX {
+                    ini.recent.push(v.to_string());
+                }
+            }
+            "file-bookmark" if reach.is_some() => {
+                let Some((off, rest)) = v.split_once(',') else { continue };
+                let (path, name) = rest.split_once('\t').unwrap_or((rest, ""));
+                if let (Ok(off), true) = (off.parse::<usize>(), reach.is_some_and(|r| file_entry_ok(path, r)) && line_ok(name)) {
+                    let name = if name.is_empty() { path } else { name };
+                    ini.bookmarks.push((off, path.to_string(), name.to_string()));
+                }
+            }
+            "file-buffer" if reach.is_some() => {
+                let Some((caret, path)) = v.split_once(',') else { continue };
+                if let (Ok(c), true) = (caret.parse::<usize>(), reach.is_some_and(|r| file_entry_ok(path, r))) {
+                    if !ini.file_buffers.iter().any(|b| b.1 == path) && ini.file_buffers.len() < GRIMACS_BUFFERS_MAX {
+                        ini.file_buffers.push((c, path.to_string()));
+                    }
+                }
+            }
             "transcriber" => ini.transcriber = v.to_string(),
             "evil" if v == "1" || v == "0" => ini.evil = v == "1",
             "evil" => {}
@@ -112,6 +146,9 @@ pub(crate) fn ini_text(ini: &Ini) -> String {
     for (c, rel) in &ini.buffers {
         rest.push_str(&format!("buffer={c},{rel}\n"));
     }
+    for (c, path) in &ini.file_buffers {
+        rest.push_str(&format!("file-buffer={c},{path}\n"));
+    }
     if !ini.transcriber.is_empty() {
         rest.push_str(&format!("transcriber={}\n", ini.transcriber));
     }
@@ -126,10 +163,16 @@ pub(crate) fn ini_text(ini: &Ini) -> String {
         rest.push('\n');
     }
     let mut out = String::from(INI_HEAD);
+    // (a note or a page as `recent=`, a computer file as `file-recent=`, in one order)
     for r in &ini.recent {
-        out.push_str(&format!("recent={r}\n"));
+        let key = if recent_ok(r) { "recent" } else { "file-recent" };
+        out.push_str(&format!("{key}={r}\n"));
     }
-    let marks: Vec<String> = ini.bookmarks.iter().map(|(o, rel, name)| format!("bookmark={o},{rel}\t{name}\n")).collect();
+    let marks: Vec<String> = ini
+        .bookmarks
+        .iter()
+        .map(|(o, rel, name)| format!("{}={o},{rel}\t{name}\n", if roam_rel_ok(rel, true) { "bookmark" } else { "file-bookmark" }))
+        .collect();
     let mut len = out.len() + rest.len() + marks.iter().map(|m| m.len()).sum::<usize>();
     let mut skip = 0;
     while len > INI_MAX && skip < marks.len() {
@@ -162,11 +205,23 @@ pub(crate) fn ini_load(a: &mut App) {
     s.ini.written = if locked { String::new() } else { ini_text(&s.ini) };
     s.evil.on = s.ini.evil;
     let bufs = s.ini.buffers.clone();
+    let files = s.ini.file_buffers.clone();
     for (caret, rel) in bufs {
         if buffer_of_rel(a, &rel).is_none() && file_buffers(a) < GRIMACS_BUFFERS_MAX {
             let name = unique_name(a, base_name(&rel));
             let folder = rel.rsplit_once('/').map_or("", |(d, _)| d).to_string();
-            st(a).bufs.push(Buffer { name, rel, folder, lazy: true, caret0: caret, ..Default::default() });
+            st(a).bufs.push(Buffer { name, loc: Loc::Note(rel), folder, lazy: true, caret0: caret, ..Default::default() });
+        }
+    }
+    // (a computer's files: located again when first shown)
+    let Some(r) = light::files_reach() else { return };
+    for (caret, shown) in files {
+        let Ok(lexical) = gfile::expand(&shown, r.home(), r) else { continue };
+        let real = gfile::real_of(&lexical, r).map_or(lexical, |(p, _)| p);
+        if buffer_of_real(a, &real, r).is_none() && file_buffers(a) < GRIMACS_BUFFERS_MAX {
+            let name = file_buffer_name(a, &shown);
+            let (mode, _) = gfile::mode_of(base_name(&shown));
+            st(a).bufs.push(Buffer { name, loc: Loc::File { shown, real }, mode, lazy: true, caret0: caret, ..Default::default() });
         }
     }
 }
@@ -177,7 +232,16 @@ pub(crate) fn ini_save(a: &mut App) {
     if !s.ini_read || s.ini.locked {
         return;
     }
-    s.ini.buffers = s.bufs.iter().filter(|b| b.kind == Kind::File && b.capture.is_none()).map(|b| (if b.lazy { b.caret0 } else { b.doc.buf.caret() }, b.rel.clone())).collect();
+    let caret = |b: &Buffer| if b.lazy { b.caret0 } else { b.doc.buf.caret() };
+    s.ini.buffers = s.bufs.iter().filter(|b| b.kind == Kind::File && b.capture.is_none()).filter_map(|b| Some((caret(b), b.loc.rel()?.to_string()))).collect();
+    // (a computer's files: only where they can be opened again)
+    s.ini.file_buffers = match light::files_reach() {
+        Some(_) => s.bufs.iter().filter(|b| b.kind == Kind::File).filter_map(|b| match &b.loc {
+            Loc::File { shown, .. } => Some((caret(b), shown.clone())),
+            _ => None,
+        }).collect(),
+        None => Vec::new(),
+    };
     let text = ini_text(&s.ini);
     if text == s.ini.written {
         return;
@@ -215,7 +279,7 @@ pub(crate) fn unique_name(a: &mut App, name: &str) -> String {
 }
 
 fn buffer_of_rel(a: &mut App, rel: &str) -> Option<usize> {
-    st(a).bufs.iter().position(|b| b.kind == Kind::File && b.rel == rel)
+    st(a).bufs.iter().position(|b| b.kind == Kind::File && b.rel() == rel)
 }
 
 fn file_buffers(a: &mut App) -> usize {
@@ -279,9 +343,14 @@ pub(crate) fn check_disk(a: &mut App, i: usize, can_ask: bool) -> bool {
     if b.kind != Kind::File || b.lazy {
         return true;
     }
-    let Some(abs) = roam_abs_of(&b.rel) else { return true };
+    let now = match &b.loc {
+        Loc::File { real, .. } => gfile::stamp(real),
+        _ => {
+            let Some(abs) = roam_abs_of(b.rel()) else { return true };
+            stamp_of(&abs)
+        }
+    };
     let (was, dirty) = (b.stamp, b.dirty);
-    let now = stamp_of(&abs);
     let ask = can_ask && may_ask(a);
     match disk_says(was, now, dirty, ask) {
         DiskSays::Same => true,
@@ -310,13 +379,75 @@ pub(crate) fn check_disk(a: &mut App, i: usize, can_ask: bool) -> bool {
     }
 }
 
-/// A file's bytes as a doc, or the echo saying why it does not open.
-fn read_doc(a: &mut App, rel: &str) -> Option<(TextDoc, ReadOnlyWhy, Stamp)> {
-    let Some(abs) = roam_abs_of(rel) else {
-        echo(a, tr("Grimacs visits files in Notes only."));
+/// Why Notes reach refuses a typed path (docs/GRIMACS.md 2.6), by the first rule it breaks: out of Notes (a
+/// leading `/` or `~`, a `\`, `:` or control character, or a `..` above Notes); more than 8 parts; a name starting
+/// with `.` or `#`; not a `.org` or `.md` note. roam.rs's pinned rules decide what opens; this says why something
+/// does not.
+pub(crate) fn note_refusal(typed: &str) -> &'static str {
+    let mut parts: Vec<&str> = Vec::new();
+    let mut out = typed.starts_with(['/', '~']) || typed.chars().any(|c| c == '\\' || c == ':' || c.is_control());
+    for p in typed.split('/') {
+        match p {
+            "" | "." => {}
+            ".." => out |= parts.pop().is_none(),
+            p => parts.push(p),
+        }
+    }
+    let name = parts.last().copied().unwrap_or("");
+    if out || name.is_empty() {
+        return tr("Grimacs visits files in Notes only.");
+    }
+    if parts.len() > 8 {
+        // TRANSLATORS: Grimacs's echo area for a path in Notes with more than 8 parts (folders and the note's
+        // name, Notes itself counted as the first folder). One line of about 1000 px at 44 px.
+        return tr("Notes go at most 8 folders deep.");
+    }
+    if parts.iter().any(|p| p.starts_with(['.', '#'])) {
+        // TRANSLATORS: Grimacs's echo area for a path in Notes with a folder or name starting with "." or "#"
+        // (hidden names, and Emacs's auto-save files #name#). Keep ". or #". One line of about 1100 px at 44 px.
+        return tr("A name in Notes can't start with . or #.");
+    }
+    if !roam_rel_ok(name, true) && roam_rel_ok(name, false) {
+        // TRANSLATORS: Grimacs's echo area for a file in Notes that is not a note (a name not ending in .org or
+        // .md). Keep ".org" and ".md". One line of about 1000 px at 44 px.
+        return tr("Notes holds .org and .md notes only.");
+    }
+    tr("Grimacs visits files in Notes only.")
+}
+
+/// The echo for a Notes folder that is not one Grimacs can use (a file or a link in its place, or none made).
+pub(crate) fn notes_unusable(a: &mut App) {
+    let dir = match light::files_reach() {
+        Some(r) => gfile::abbreviate(&roam_dir(), r),
+        None => roam_dir(),
+    };
+    // TRANSLATORS: Grimacs's echo area when its notes folder is missing and cannot be made, or is a file or a link:
+    // %s is the folder's path. One line of about 1700 px at 44 px.
+    echo(a, &cformat!(tr("Notes (%s) is not a folder Grimacs can use."), dir.as_str()));
+}
+
+/// A note's folder as the make-folders question shows it: `~/` standing for Notes, as C-x C-f's prompt has it on
+/// Notes reach; on a computer, its path with home as `~`.
+fn note_dir_shown(rel: &str) -> String {
+    let folder = rel.rsplit_once('/').map_or("", |(d, _)| d);
+    match light::files_reach() {
+        Some(r) => format!("{}/", gfile::abbreviate(&format!("{}/{folder}", roam_dir()), r).trim_end_matches('/')),
+        None => format!("~/{folder}/"),
+    }
+}
+
+/// A file's bytes as a doc, or the echo saying why it does not open. A new note whose folders are not there yet is
+/// an empty doc, with true as its fourth part.
+fn read_doc(a: &mut App, rel: &str) -> Option<(TextDoc, ReadOnlyWhy, Stamp, bool)> {
+    let Some((abs, missing)) = roam_abs_of(rel).map(|p| (p, 0)).or_else(|| roam_abs_planned(rel)) else {
+        if roam_dir_ensure().is_err() {
+            notes_unusable(a);
+        } else {
+            echo(a, tr("Grimacs visits files in Notes only."));
+        }
         return None;
     };
-    let stamp = stamp_of(&abs);
+    let stamp = if missing > 0 { (0, 0, 0) } else { stamp_of(&abs) };
     // (a name too long for a save's `.tmp` and the auto-save file: never made here, and opened read only)
     let saves = roam_name_saves(rel);
     if stamp == (0, 0, 0) {
@@ -326,7 +457,7 @@ fn read_doc(a: &mut App, rel: &str) -> Option<(TextDoc, ReadOnlyWhy, Stamp)> {
         }
         // (a new file: an empty buffer, written at its first save)
         let (d, _) = textdoc_open(b"", dialect_of(rel), true)?;
-        return Some((d, ReadOnlyWhy::No, stamp));
+        return Some((d, ReadOnlyWhy::No, stamp, missing > 0));
     }
     if stamp.0 > TEXT_MAX as u64 {
         // TRANSLATORS: (also) a text note's toast for a file over its size limit.
@@ -341,15 +472,30 @@ fn read_doc(a: &mut App, rel: &str) -> Option<(TextDoc, ReadOnlyWhy, Stamp)> {
         echo(a, tr("File too large to open."));
         return None;
     };
-    Some((d, why, stamp))
+    Some((d, why, stamp, false))
 }
 
 /// What a file buffer says as it opens: read only, or an auto-save file newer than the file.
 fn open_notices(a: &mut App, i: usize) {
-    let (name, rel, ro, stamp) = {
+    if matches!(st(a).bufs[i].loc, Loc::File { .. }) {
+        file_notices(a, i);
+        return;
+    }
+    let (name, rel, ro, stamp, missing) = {
         let b = &st(a).bufs[i];
-        (b.name.clone(), b.rel.clone(), b.doc.readonly, b.stamp)
+        (b.name.clone(), b.rel().to_string(), b.doc.readonly, b.stamp, b.dirs_missing)
     };
+    if stamp == (0, 0, 0) && !ro {
+        // TRANSLATORS: Grimacs's echo area (Emacs's words) when C-x C-f names a file that is not there yet: an empty
+        // buffer, the file written at its first save. Keep the parentheses. One line of about 500 px at 44 px.
+        echo(a, tr("(New file)"));
+        if missing {
+            // TRANSLATORS: Grimacs's echo area (Emacs's words) when the new file's folders are not there either; M-x
+            // make-directory and RET are a command and a key (keep them). One line of about 1900 px at 44 px.
+            echo(a, tr("Use M-x make-directory RET RET to create the directory and its parents"));
+        }
+        return;
+    }
     if ro && !roam_name_saves(&rel) {
         // TRANSLATORS: Grimacs's echo area for a note whose file name is too long for a save to write (made by
         // another program): %s is the file's name. About 1500 px at 44 px.
@@ -375,8 +521,12 @@ fn open_notices(a: &mut App, i: usize) {
 
 /// A buffer grimacs.ini put back read now (its first show). False when it no longer opens (it is dropped).
 fn load_lazy(a: &mut App, i: usize) -> bool {
-    let rel = st(a).bufs[i].rel.clone();
-    let Some((mut d, why, stamp)) = read_doc(a, &rel) else {
+    let rel = st(a).bufs[i].rel().to_string();
+    let got = match st(a).bufs[i].loc.clone() {
+        Loc::File { shown, .. } => lazy_file(a, i, &shown),
+        _ => read_doc(a, &rel),
+    };
+    let Some((mut d, why, stamp, missing)) = got else {
         st(a).bufs.remove(i);
         return false;
     };
@@ -386,9 +536,27 @@ fn load_lazy(a: &mut App, i: usize) -> bool {
     b.doc = d;
     b.why = why;
     b.stamp = stamp;
+    b.dirs_missing = missing;
     b.lazy = false;
     open_notices(a, i);
     true
+}
+
+/// A computer file grimacs.ini put back, located again and read (a path that no longer opens: None, the echo saying
+/// why).
+fn lazy_file(a: &mut App, i: usize, shown: &str) -> Option<(TextDoc, ReadOnlyWhy, Stamp, bool)> {
+    let r = light::files_reach()?;
+    let (real, missing, forced) = match gfile::locate(shown, r.home(), r) {
+        Ok(gfile::Located::File { real, missing, .. }) => (real, missing, None),
+        Ok(gfile::Located::ReadOnly { real, notes, .. }) => (real, 0, Some(if notes { ReadOnlyWhy::NotANote } else { ReadOnlyWhy::Grimoire })),
+        _ => {
+            echo(a, tr("Couldn't open file."));
+            return None;
+        }
+    };
+    let (d, why, stamp) = file_doc(a, shown, &real, missing, forced, r)?;
+    st(a).bufs[i].loc = Loc::File { shown: shown.to_string(), real };
+    Some((d, why, stamp, missing > 0))
 }
 
 /// Where a visit puts the caret.
@@ -431,25 +599,30 @@ pub(crate) fn search_offset(text: &str, s: &str) -> Option<usize> {
 /// does not open.
 pub(crate) fn visit(a: &mut App, rel: &str, place: Place) -> bool {
     if !roam_rel_ok(rel, true) {
-        echo(a, tr("Grimacs visits files in Notes only."));
+        echo(a, note_refusal(rel));
         return false;
     }
     let i = match buffer_of_rel(a, rel) {
         Some(i) => i,
         None => {
-            let Some((d, why, stamp)) = read_doc(a, rel) else { return false };
+            let Some((d, why, stamp, dirs_missing)) = read_doc(a, rel) else { return false };
             if !make_room(a) {
                 return false;
             }
             let name = unique_name(a, base_name(rel));
             let folder = rel.rsplit_once('/').map_or("", |(d, _)| d).to_string();
-            st(a).bufs.push(Buffer { name, rel: rel.to_string(), folder, doc: d, why, stamp, ..Default::default() });
+            st(a).bufs.push(Buffer { name, loc: Loc::Note(rel.to_string()), folder, doc: d, why, stamp, dirs_missing, ..Default::default() });
             let i = st(a).bufs.len() - 1;
             open_notices(a, i);
             i
         }
     };
     recent_push(a, rel);
+    place_and_show(a, i, place)
+}
+
+/// Buffer `i` (just visited) read when grimacs.ini put it back, its caret put as `place` says, and shown.
+fn place_and_show(a: &mut App, i: usize, place: Place) -> bool {
     if st(a).bufs[i].lazy && !load_lazy(a, i) {
         return false;
     }
@@ -475,9 +648,16 @@ fn make_room(a: &mut App) -> bool {
         return true;
     }
     let cur = st(a).cur;
+    // (a note with edits is written first; a computer file's are never written but by a save asked for)
+    let note = st(a).bufs.iter().enumerate().filter(|(i, b)| *i != cur && b.kind == Kind::File && b.capture.is_none() && b.loc.rel().is_some()).min_by_key(|(_, b)| b.shown).map(|(i, _)| i);
+    if evict_pick(&st(a).bufs, cur).is_none() && note.is_none() {
+        // TRANSLATORS: Grimacs's echo area when a ninth file is opened and every open file has unsaved edits that are
+        // written only when asked (files on a computer): C-x s saves them. One line of about 1500 px at 44 px.
+        echo(a, tr("No room: save or kill a buffer first (C-x s)."));
+        return false;
+    }
     let pick = evict_pick(&st(a).bufs, cur).or_else(|| {
-        let s = st(a);
-        let i = s.bufs.iter().enumerate().filter(|(i, b)| *i != cur && b.kind == Kind::File && b.capture.is_none()).min_by_key(|(_, b)| b.shown).map(|(i, _)| i)?;
+        let i = note?;
         (save_quiet(a, i) && !st(a).bufs[i].dirty).then_some(i)
     });
     let Some(i) = pick else {
@@ -583,9 +763,21 @@ pub(crate) fn quit_window(a: &mut App) {
 /// Buffer `i` read again from its file (one undo step when it stays writable, so an undo gives the edits back).
 /// False when the file does not read.
 pub(crate) fn revert(a: &mut App, i: usize) -> bool {
-    let rel = st(a).bufs[i].rel.clone();
-    let Some((d, why, stamp)) = read_doc(a, &rel) else { return false };
+    let rel = st(a).bufs[i].rel().to_string();
+    let got = match st(a).bufs[i].loc.clone() {
+        Loc::File { shown, real } => {
+            let forced = Some(st(a).bufs[i].why).filter(|w| matches!(w, ReadOnlyWhy::Grimoire | ReadOnlyWhy::NotANote));
+            let missing = usize::from(!std::fs::metadata(gfile::parent_of(&real)).is_ok_and(|m| m.is_dir()));
+            match light::files_reach() {
+                Some(r) => file_doc(a, &shown, &real, missing, forced, r).map(|(d, w, s)| (d, w, s, missing > 0)),
+                None => None,
+            }
+        }
+        _ => read_doc(a, &rel),
+    };
+    let Some((d, why, stamp, missing)) = got else { return false };
     let b = &mut st(a).bufs[i];
+    b.dirs_missing = missing;
     let same_kind = !b.doc.readonly && !d.readonly && b.doc.crlf == d.crlf;
     if same_kind {
         let n = b.doc.buf.len();
@@ -623,19 +815,24 @@ fn write_buffer(a: &mut App, i: usize) -> bool {
     if b.doc.readonly {
         return false;
     }
-    let Some(abs) = roam_abs_of(&b.rel) else { return false };
+    if matches!(b.loc, Loc::File { .. }) {
+        return write_file_buf(a, i);
+    }
+    let Some(abs) = save_abs(a, i) else { return false };
+    let b = &st(a).bufs[i];
     let bytes = textdoc_bytes(&b.doc);
     if write_file_atomic(&abs, &bytes) != 0 {
         return false;
     }
     let stamp = stamp_of(&abs);
-    let rel = b.rel.clone();
+    let rel = b.rel().to_string();
     let b = &mut st(a).bufs[i];
     b.stamp = stamp;
     b.dirty = false;
     b.conflict = false;
     b.asked = false;
     b.edited_at = 0;
+    b.dirs_missing = false;
     b.saves += 1;
     b.doc.hist.mark_saved();
     roam_note_saved(&rel, b.doc.buf.text());
@@ -650,8 +847,13 @@ fn write_buffer(a: &mut App, i: usize) -> bool {
 /// Buffer `i`'s text written to its auto-save file `#name#` (the file itself untouched). Its name, or None.
 fn write_autosave(a: &mut App, i: usize) -> Option<String> {
     let b = &st(a).bufs[i];
-    let auto = roam_autosave_of(&b.rel)?;
-    (write_file_atomic(&auto, &textdoc_bytes(&b.doc)) == 0).then(|| format!("#{}#", base_name(&b.rel)))
+    if let Loc::File { real, .. } = &b.loc {
+        let r = light::files_reach()?;
+        gfile::autosave_write(real, &textdoc_bytes(&b.doc)).ok()?;
+        return Some(gfile::abbreviate(&gfile::autosave_path(real), r));
+    }
+    let auto = roam_autosave_of(b.rel())?;
+    (write_file_atomic(&auto, &textdoc_bytes(&b.doc)) == 0).then(|| format!("#{}#", base_name(b.rel())))
 }
 
 /// Shutdown, sleep, power, leaving: buffer `i` written when it has edits, unless its file changed on disk (a
@@ -662,7 +864,16 @@ pub(crate) fn save_quiet(a: &mut App, i: usize) -> bool {
     if b.kind != Kind::File || !b.dirty || b.lazy {
         return true;
     }
-    let Some(abs) = roam_abs_of(&b.rel) else { return false };
+    // (a computer file is written only when a save is asked for: its text goes to its auto-save copy)
+    if matches!(b.loc, Loc::File { .. }) {
+        return write_autosave(a, i).is_some();
+    }
+    // (folders are made only when asked: a new file's text stays in its buffer until then)
+    if dirs_still_missing(a, i) {
+        return false;
+    }
+    let Some(abs) = save_abs(a, i) else { return false };
+    let b = &st(a).bufs[i];
     if b.conflict || stamp_of(&abs) != b.stamp {
         st(a).bufs[i].conflict = true;
         return write_autosave(a, i).is_some();
@@ -678,7 +889,18 @@ pub(crate) fn save_asking(a: &mut App, i: usize, then: Then) -> Option<bool> {
     if b.kind != Kind::File || !b.dirty || b.lazy {
         return Some(true);
     }
-    let Some(abs) = roam_abs_of(&b.rel) else { return Some(false) };
+    if matches!(b.loc, Loc::File { .. }) {
+        return save_file_asking(a, i, then);
+    }
+    if dirs_still_missing(a, i) {
+        if !may_ask(a) {
+            return Some(false);
+        }
+        ask_make_dirs(a, i, then);
+        return None;
+    }
+    let Some(abs) = save_abs(a, i) else { return Some(false) };
+    let b = &st(a).bufs[i];
     if b.conflict || stamp_of(&abs) != b.stamp {
         st(a).bufs[i].conflict = true;
         if may_ask(a) {
@@ -691,6 +913,523 @@ pub(crate) fn save_asking(a: &mut App, i: usize, then: Then) -> Option<bool> {
     Some(write_buffer(a, i))
 }
 
+/// Buffer `i`'s file as a save writes it; a new note's first write makes Notes first when it has gone.
+fn save_abs(a: &mut App, i: usize) -> Option<String> {
+    if st(a).bufs[i].stamp == (0, 0, 0) && roam_dir_ensure().is_err() {
+        return None;
+    }
+    roam_abs_of(st(a).bufs[i].rel())
+}
+
+/// Whether buffer `i` is a new file whose folders are still not there (made since by someone else: no longer).
+fn dirs_still_missing(a: &mut App, i: usize) -> bool {
+    let b = &mut st(a).bufs[i];
+    let there = match &b.loc {
+        Loc::File { real, .. } => std::fs::metadata(gfile::parent_of(real)).is_ok_and(|m| m.is_dir()),
+        _ => roam_abs_of(b.rel()).is_some(),
+    };
+    if b.dirs_missing && there {
+        b.dirs_missing = false;
+    }
+    if !b.dirs_missing && !there && matches!(b.loc, Loc::File { .. }) {
+        // (a computer file's folder gone since it was visited: asked about again)
+        b.dirs_missing = true;
+    }
+    b.dirs_missing
+}
+
+/// Emacs's question before a new file's folders are made, for buffer `i`.
+fn ask_make_dirs(a: &mut App, i: usize, then: Then) {
+    let (name, rel) = (st(a).bufs[i].name.clone(), st(a).bufs[i].rel().to_string());
+    let shown = match (&st(a).bufs[i].loc, light::files_reach()) {
+        (Loc::File { real, .. }, Some(r)) => format!("{}/", gfile::abbreviate(gfile::parent_of(real), r).trim_end_matches('/')),
+        _ => note_dir_shown(&rel),
+    };
+    if st(a).cur != i {
+        show(a, i);
+    }
+    // TRANSLATORS: Grimacs's question (Emacs's words) when a file is saved into folders that are not there: %s is
+    // the folder; y makes it (and its parents) and saves, n saves nothing. Keep "(y or n)" as it is. One line of
+    // about 1700 px at 44 px.
+    let q = cformat!(tr("Directory %s does not exist; create? (y or n)"), shown.as_str());
+    open_yn(a, Ask::MakeDirs(name, then), &q);
+}
+
+/// The make-folders question's answer: y makes them and writes the buffer, then goes on; n (and C-g) saves nothing.
+fn make_dirs_answer(a: &mut App, name: &str, then: Then, yes: bool) {
+    let Some(i) = g::buf_index(a, name) else { return };
+    if !yes {
+        canceled(a);
+        return;
+    }
+    if let (Loc::File { real, .. }, Some(r)) = (st(a).bufs[i].loc.clone(), light::files_reach()) {
+        if let Err(at) = gfile::mkdirs(gfile::parent_of(&real), r) {
+            echo(a, &cformat!(tr("Couldn't make %s."), gfile::abbreviate(&at, r).as_str()));
+            return;
+        }
+        st(a).bufs[i].dirs_missing = false;
+        file_saved_then(a, i, then);
+        return;
+    }
+    let rel = st(a).bufs[i].rel().to_string();
+    let dir = rel.rsplit_once('/').map_or("", |(d, _)| d).to_string();
+    if !dir.is_empty() && roam_mkdirs(&dir).is_err() {
+        // TRANSLATORS: Grimacs's echo area when a folder could not be made (a file in its place, the storage full,
+        // or no right to write there): %s is the folder. One line of about 1200 px at 44 px.
+        echo(a, &cformat!(tr("Couldn't make %s."), note_dir_shown(&rel).as_str()));
+        return;
+    }
+    st(a).bufs[i].dirs_missing = false;
+    if !write_buffer(a, i) {
+        echo(a, tr("Not saved"));
+        return;
+    }
+    if then == Then::Nothing {
+        echo(a, &cformat!(tr("Wrote %s"), rel.as_str()));
+    }
+    g::sync_mode_now(a);
+    go_on(a, then);
+}
+
+/// A save let go at its question (n, or C-g): nothing written, the buffer kept as it is, nothing that was to follow
+/// done.
+fn canceled(a: &mut App) {
+    st(a).kill_skip.clear();
+    // TRANSLATORS: Grimacs's echo area (Emacs's words) after n or C-g at the question that makes a new file's folders:
+    // nothing was saved. One word, about 400 px at 44 px.
+    echo(a, tr("Canceled"));
+}
+
+// ---- files on a computer (docs/GRIMACS.md 2.11) ----
+
+/// A computer file's auto-save copy is written this long after typing stops (Emacs's auto-save-timeout).
+pub(crate) const AUTOSAVE_COPY_MS: u32 = 30_000;
+
+/// The folder a file prompt starts at (and relative paths and `file:` links go from), as shown (with `~`, ending in
+/// `/`) and as an absolute path: the folder of the file in front as its path was typed (a linked folder stays the
+/// link, as Emacs's default-directory), a note's folder in Notes, dread's folder, else home.
+pub(crate) fn prompt_dir(a: &mut App, r: &'static dyn gfile::FileReach) -> (String, String) {
+    let b = cur(a);
+    let real = match (&b.loc, b.kind) {
+        (Loc::File { shown, real }, Kind::File) => gfile::expand(gfile::parent_of(shown), r.home(), r).unwrap_or_else(|_| gfile::parent_of(real).to_string()),
+        (Loc::Note(rel), Kind::File) => {
+            let notes = r.canonical(&roam_dir()).unwrap_or_else(roam_dir);
+            match rel.rsplit_once('/') {
+                Some((f, _)) => format!("{notes}/{f}"),
+                None => notes,
+            }
+        }
+        _ => crate::dread::dread_real_dir(b, r).unwrap_or_else(|| r.home().to_string()),
+    };
+    let shown = gfile::abbreviate(&real, r);
+    let shown = if shown.ends_with('/') { shown } else { format!("{shown}/") };
+    (shown, real)
+}
+
+/// A file prompt opened at the folder in front (C-x C-f, M-x make-directory, C-x d on a computer), M-p
+/// and M-n going through the computer files visited lately.
+pub(crate) fn open_path_mini(a: &mut App, ask: Ask, prompt: &str, r: &'static dyn gfile::FileReach) {
+    let (shown, real) = prompt_dir(a, r);
+    open_mini(a, ask, prompt, "", Vec::new(), false);
+    let hist = st(a).ini.recent.iter().filter(|v| !recent_ok(v)).cloned().collect();
+    let s = st(a);
+    let touch = s.touch;
+    mini_open_path(&mut s.mini, prompt, &shown, &real, r, hist, touch);
+    g::redraw(a);
+}
+
+/// A typed path visited on a computer (C-x C-f's answer, evil's `:e`, a `file:` link): a folder is listed in
+/// dread; a note is visited as a note; a file of Grimoire's data folder opens read only; any other file is visited
+/// (made at its first save). False, with the echo saying why, when nothing opens.
+pub(crate) fn visit_path(a: &mut App, typed: &str, dir: &str, r: &'static dyn gfile::FileReach, place: Place) -> bool {
+    match gfile::locate(typed, dir, r) {
+        Err(gfile::Refusal::OtherUser(u)) => {
+            // TRANSLATORS: Grimacs's echo area on a computer when a path starts with ~name (another user's home
+            // folder, which Grimacs never opens): %s is the name. One line of about 1300 px at 44 px.
+            echo(a, &cformat!(tr("~%s: other users' folders are not opened."), u.as_str()));
+            false
+        }
+        Err(gfile::Refusal::BadPath) => {
+            echo(a, tr("Couldn't open file."));
+            false
+        }
+        Ok(gfile::Located::Folder { real, .. }) => crate::dread::dread_open_real(a, &real),
+        Ok(gfile::Located::Note(rel)) => visit(a, &rel, place),
+        Ok(gfile::Located::ReadOnly { shown, real, notes }) => {
+            let why = if notes { ReadOnlyWhy::NotANote } else { ReadOnlyWhy::Grimoire };
+            visit_file(a, &shown, &real, 0, Some(why), place)
+        }
+        Ok(gfile::Located::File { shown, real, missing }) => visit_file(a, &shown, &real, missing, None, place),
+    }
+}
+
+/// The buffer visiting the computer file at `real`, if one does (two names of one file share it).
+fn buffer_of_real(a: &mut App, real: &str, r: &dyn gfile::FileReach) -> Option<usize> {
+    st(a).bufs.iter().position(|b| b.kind == Kind::File && matches!(&b.loc, Loc::File { real: x, .. } if gfile::same_file(x, real, r)))
+}
+
+/// A computer file visited: its buffer when one has it, else a new one read through gfile::open_text, read only
+/// with `forced` (a file of the data folder). False, with the echo saying why, when it does not open.
+fn visit_file(a: &mut App, shown: &str, real: &str, missing: usize, forced: Option<ReadOnlyWhy>, place: Place) -> bool {
+    let Some(r) = light::files_reach() else { return false };
+    let i = match buffer_of_real(a, real, r) {
+        Some(i) => i,
+        None => {
+            let Some((d, why, stamp)) = file_doc(a, shown, real, missing, forced, r) else { return false };
+            if !make_room(a) {
+                return false;
+            }
+            let name = file_buffer_name(a, shown);
+            let (mode, _) = gfile::mode_of(base_name(shown));
+            let loc = Loc::File { shown: shown.to_string(), real: real.to_string() };
+            st(a).bufs.push(Buffer { name, loc, doc: d, why, stamp, dirs_missing: missing > 0, mode, ..Default::default() });
+            let i = st(a).bufs.len() - 1;
+            file_notices(a, i);
+            i
+        }
+    };
+    if forced.is_none() {
+        recent_push_file(a, shown);
+    }
+    place_and_show(a, i, place)
+}
+
+/// A computer file's buffer name: the file's name; when a buffer has it already, `name<folder>` (uniquify's style),
+/// then `<2>`, `<3>`... as unique_name adds.
+fn file_buffer_name(a: &mut App, shown: &str) -> String {
+    let name = base_name(shown.trim_end_matches('/'));
+    if g::buf_index(a, name).is_none() {
+        return name.to_string();
+    }
+    let folder = base_name(gfile::parent_of(shown));
+    unique_name(a, &format!("{name}<{folder}>"))
+}
+
+/// A computer file read for a buffer (docs/GRIMACS.md 2.11), or the echo saying why it does not open: its doc, why
+/// it is read only, and its stamp.
+fn file_doc(a: &mut App, shown: &str, real: &str, missing: usize, forced: Option<ReadOnlyWhy>, r: &'static dyn gfile::FileReach) -> Option<(TextDoc, ReadOnlyWhy, Stamp)> {
+    use gfile::{OpenNote, OpenRefused};
+    let f = match gfile::open_text(real, missing, r) {
+        Ok(f) => f,
+        Err(e) => {
+            let t = match e {
+                // TRANSLATORS: Grimacs's echo area on a computer for a file whose bytes are not on this computer yet
+                // (a cloud file): %s is its path. One line of about 1300 px at 44 px.
+                OpenRefused::OnlineOnly => cformat!(tr("%s is online only: download it first."), shown),
+                // TRANSLATORS: Grimacs's echo area on a computer for a path that is no file Grimacs can open (a
+                // device, a pipe, a socket): %s is its path. One line of about 1100 px at 44 px.
+                OpenRefused::NotRegular => cformat!(tr("%s is not a regular file."), shown),
+                OpenRefused::TooLarge => tr("File too large to open.").to_string(),
+                // TRANSLATORS: Grimacs's echo area (Emacs's words) on a computer when a file is there but the account
+                // may not read it. One line of about 1000 px at 44 px.
+                OpenRefused::Unreadable => tr("File exists, but cannot be read").to_string(),
+                // TRANSLATORS: Grimacs's echo area on a computer for a file that is not text (a picture, a program):
+                // %s is its path. One line of about 1000 px at 44 px.
+                OpenRefused::NotText => cformat!(tr("%s is not a text file."), shown),
+            };
+            echo(a, &t);
+            return None;
+        }
+    };
+    let (_, dialect) = gfile::mode_of(base_name(shown));
+    let writable = forced.is_none() && matches!(f.note, OpenNote::None | OpenNote::New);
+    let Some((d, why)) = textdoc_open(&f.bytes, dialect, writable) else {
+        echo(a, tr("File too large to open."));
+        return None;
+    };
+    // (saving would change it first; then the data folder's; then the file's own reasons)
+    let why = match why {
+        ReadOnlyWhy::Asked => forced.unwrap_or(match f.note {
+            OpenNote::HardLinks => ReadOnlyWhy::HardLinks,
+            OpenNote::OtherOwner => ReadOnlyWhy::OtherOwner,
+            _ => ReadOnlyWhy::WriteProtected,
+        }),
+        w => w,
+    };
+    Some((d, why, f.stamp))
+}
+
+/// What a computer file's buffer says as it opens (docs/GRIMACS.md 2.11): why it is read only, `(New file)` and the
+/// folders' hint, an auto-save copy newer than the file, another Emacs's lock.
+fn file_notices(a: &mut App, i: usize) {
+    let b = &st(a).bufs[i];
+    let Loc::File { shown, real } = b.loc.clone() else { return };
+    let (why, stamp, missing, name) = (b.why, b.stamp, b.dirs_missing, b.name.clone());
+    let new = stamp == (0, 0, 0);
+    match why {
+        // TRANSLATORS: Grimacs's echo area on a computer for a file in Grimoire's own data folder that is not in
+        // Notes: it opens read only. One line of about 1100 px at 44 px.
+        ReadOnlyWhy::Grimoire => echo(a, tr("Grimoire's own files open read only.")),
+        // TRANSLATORS: Grimacs's echo area on a computer for a file in Notes that is no note (not .org or .md, or a
+        // name Notes does not take): it opens read only. One line of about 1300 px at 44 px.
+        ReadOnlyWhy::NotANote => echo(a, tr("Inside Grimoire's folder, Grimacs edits notes only.")),
+        // TRANSLATORS: Grimacs's echo area on a computer for a file with more than one name (hard links), which a
+        // save would split: %s is its path. One line of about 1500 px at 44 px.
+        ReadOnlyWhy::HardLinks => echo(a, &cformat!(tr("%s has other names (hard links): opened read only."), shown.as_str())),
+        // TRANSLATORS: Grimacs's echo area on a computer for a file that belongs to another user account: %s is its
+        // path. One line of about 1500 px at 44 px.
+        ReadOnlyWhy::OtherOwner => echo(a, &cformat!(tr("%s belongs to another user: opened read only."), shown.as_str())),
+        // TRANSLATORS: Grimacs's echo area (Emacs's words) on a computer for a new file in a folder the account may not
+        // write. One line of about 1300 px at 44 px.
+        ReadOnlyWhy::WriteProtected if new => echo(a, tr("File not found and directory write-protected")),
+        // TRANSLATORS: Grimacs's echo area (Emacs's words) on a computer for a file the account may not write. One
+        // line of about 900 px at 44 px.
+        ReadOnlyWhy::WriteProtected => echo(a, tr("Note: file is write protected")),
+        ReadOnlyWhy::NotUtf8 | ReadOnlyWhy::Controls | ReadOnlyWhy::MixedEndings => {
+            echo(a, &cformat!(tr("%s opened read only: saving would change it."), name.as_str()));
+        }
+        _ => {}
+    }
+    if why != ReadOnlyWhy::No {
+        return;
+    }
+    let auto = gfile::stamp(&gfile::autosave_path(&real));
+    if auto != (0, 0, 0) && (new || auto.1 > stamp.1) {
+        echo(a, &cformat!(tr("%s has auto save data; consider M-x recover-this-file"), name.as_str()));
+    } else if new {
+        echo(a, tr("(New file)"));
+        if missing {
+            echo(a, tr("Use M-x make-directory RET RET to create the directory and its parents"));
+        }
+        return;
+    }
+    lock_warning(a, i);
+}
+
+/// Another Emacs's lock on buffer `i`'s computer file (`.#name` beside it): the echo says so (Grimacs makes no lock
+/// of its own).
+pub(crate) fn lock_warning(a: &mut App, i: usize) {
+    let Some(Loc::File { shown, real }) = st(a).bufs.get(i).map(|b| b.loc.clone()) else { return };
+    if let Some(who) = gfile::lock_owner(&real) {
+        // TRANSLATORS: Grimacs's echo area on a computer when Emacs itself has the file open (its lock file .#name
+        // is there): the first %s is the file's path, the second the user and computer that hold it (user@host).
+        // One line of about 1700 px at 44 px.
+        echo(a, &cformat!(tr("%s is locked by %s (another Emacs): edits may clash."), shown.as_str(), who.as_str()));
+    }
+}
+
+/// A computer file put first in the recent list (its path as shown, with `~`).
+fn recent_push_file(a: &mut App, shown: &str) {
+    if !line_ok(shown) || shown.is_empty() {
+        return;
+    }
+    let r = &mut st(a).ini.recent;
+    r.retain(|x| x != shown);
+    r.insert(0, shown.to_string());
+    r.truncate(RECENT_MAX);
+}
+
+/// A computer file's save (docs/GRIMACS.md 2.11, steps 1 and 2): its path looked up again, the file looked at;
+/// then file_save_steps. Some(true) written, Some(false) not (the echo says why), None while a question is up (its
+/// answer goes on with `then`).
+fn save_file_asking(a: &mut App, i: usize, then: Then) -> Option<bool> {
+    let Some(r) = light::files_reach() else { return Some(false) };
+    let Loc::File { shown, real } = st(a).bufs[i].loc.clone() else { return Some(false) };
+    let now = gfile::expand(&shown, r.home(), r).ok().and_then(|l| gfile::real_of(&l, r)).map(|(p, _)| p);
+    if !now.is_some_and(|p| gfile::same_file(&p, &real, r)) {
+        // TRANSLATORS: Grimacs's echo area on a computer when a file's path leads somewhere else since it was opened
+        // (a link changed), so the save writes nothing: %s is the path. The edits stay in the buffer. One line of
+        // about 1500 px at 44 px.
+        echo(a, &cformat!(tr("%s now names another file: not saved."), shown.as_str()));
+        write_autosave(a, i);
+        return Some(false);
+    }
+    let b = &st(a).bufs[i];
+    if b.conflict || gfile::stamp(&real) != b.stamp {
+        st(a).bufs[i].conflict = true;
+        if may_ask(a) {
+            ask_conflict(a, i, then);
+            return None;
+        }
+        write_autosave(a, i);
+        return Some(false);
+    }
+    file_save_steps(a, i, then)
+}
+
+/// A computer file's save from step 3: its missing folders asked about, its backup kept (or asked about), then it
+/// is written.
+fn file_save_steps(a: &mut App, i: usize, then: Then) -> Option<bool> {
+    if dirs_still_missing(a, i) {
+        if !may_ask(a) {
+            write_autosave(a, i);
+            return Some(false);
+        }
+        ask_make_dirs(a, i, then);
+        return None;
+    }
+    if !backup_once(a, i) {
+        if !may_ask(a) {
+            write_autosave(a, i);
+            return Some(false);
+        }
+        let name = st(a).bufs[i].name.clone();
+        let shown = match &st(a).bufs[i].loc {
+            Loc::File { shown, .. } => shown.clone(),
+            _ => String::new(),
+        };
+        // TRANSLATORS: Grimacs's question (Emacs's words) when the copy of a file from before its first save (name~)
+        // cannot be written: %s is the file's path; y saves it without that copy. Keep "(y or n)" as it is. One line
+        // of about 1700 px at 44 px.
+        open_yn(a, Ask::Backup(name, then), &cformat!(tr("Couldn't keep a backup of %s; save anyway? (y or n)"), shown.as_str()));
+        return None;
+    }
+    Some(write_file_buf(a, i))
+}
+
+/// A computer file's save gone on after a question (its folders made, a changed file's or a backup's yes): the
+/// rest of its steps, then what was to follow.
+fn file_saved_then(a: &mut App, i: usize, then: Then) {
+    let shown = match &st(a).bufs[i].loc {
+        Loc::File { shown, .. } => shown.clone(),
+        _ => String::new(),
+    };
+    match file_save_steps(a, i, then) {
+        None | Some(false) => return,
+        Some(true) => {
+            if then == Then::Nothing {
+                echo(a, &cformat!(tr("Wrote %s"), shown.as_str()));
+            }
+            if then == Then::SaveAll {
+                st(a).saved_some += 1;
+            }
+            g::sync_mode_now(a);
+        }
+    }
+    go_on(a, then);
+}
+
+/// Before a computer file's first overwrite in this run, its bytes from before kept as a backup (Emacs's
+/// make-backup-files; docs/GRIMACS.md 2.11, step 4): `name~` beside it (or in the folder backup-directory-alist
+/// names), with the file's permission bits. True when kept or none is due (a new file, one kept already this run);
+/// false when it could not be.
+fn backup_once(a: &mut App, i: usize) -> bool {
+    let Some(r) = light::files_reach() else { return true };
+    let backups = st(a).backups.clone();
+    let b = &st(a).bufs[i];
+    let Loc::File { real, .. } = &b.loc else { return true };
+    if b.backed_up || b.stamp == (0, 0, 0) || !backups.on {
+        return true;
+    }
+    let real = real.clone();
+    let dir = backups.dir;
+    let bak = gfile::backup_path(&real, dir.as_deref());
+    let kept = gfile::backup_ok(&bak) && read_file_max(&real, gfile::BACKUP_MAX).is_some_and(|bytes| gfile::write_beside(&bak, &bytes, gfile::mode_bits(&real), r).is_ok());
+    if kept {
+        st(a).bufs[i].backed_up = true;
+    }
+    kept
+}
+
+/// A computer file's buffer written (docs/GRIMACS.md 2.11, steps 5 to 10): write_beside with the file's permission
+/// bits; then its stamp, the buffer clean, the auto-save copy removed. On a failure the echo says why, the file is as
+/// it was, and the text goes to the auto-save copy.
+fn write_file_buf(a: &mut App, i: usize) -> bool {
+    let Some(r) = light::files_reach() else { return false };
+    let b = &st(a).bufs[i];
+    let Loc::File { shown, real } = b.loc.clone() else { return false };
+    let bytes = textdoc_bytes(&b.doc);
+    if let Err(e) = gfile::write_beside(&real, &bytes, gfile::mode_bits(&real), r) {
+        let t = match gfile::WriteErr::of(&e) {
+            // TRANSLATORS: Grimacs's echo area on a computer when a save is refused: %s is the file's path. One line of
+            // about 1300 px at 44 px.
+            gfile::WriteErr::Denied => cformat!(tr("Couldn't save %s: permission denied."), shown.as_str()),
+            // TRANSLATORS: Grimacs's echo area on a computer when the disk has no room for a save: %s is the file's
+            // path. One line of about 1300 px at 44 px.
+            gfile::WriteErr::Full => cformat!(tr("Couldn't save %s: the disk is full."), shown.as_str()),
+            // TRANSLATORS: Grimacs's echo area on a computer when a save fails: the first %s is the file's path, the
+            // second the system's own words (in English). One line of about 1700 px at 44 px.
+            gfile::WriteErr::Other(t) => cformat!(tr("Couldn't save %s: %s."), shown.as_str(), t.as_str()),
+        };
+        write_autosave(a, i);
+        echo(a, &t);
+        return false;
+    }
+    let stamp = gfile::stamp(&real);
+    let b = &mut st(a).bufs[i];
+    b.stamp = stamp;
+    b.dirty = false;
+    b.conflict = false;
+    b.asked = false;
+    b.edited_at = 0;
+    b.dirs_missing = false;
+    b.saves += 1;
+    b.doc.hist.mark_saved();
+    gfile::autosave_remove(&real);
+    true
+}
+
+/// M-x make-directory: `Make directory: ` at the folder in front (the path prompt on a computer; a folder in Notes
+/// on a reader), so that RET makes the folder of a new file and its parents.
+fn make_directory(a: &mut App) {
+    if let Some(r) = light::files_reach() {
+        // TRANSLATORS: Grimacs's M-x make-directory prompt on a computer: a folder's path follows it (~ the home
+        // folder). About 500 px at 44 px.
+        open_path_mini(a, Ask::MakeDirectory, tr("Make directory: "), r);
+        return;
+    }
+    let b = cur(a);
+    let dir = match b.rel().rsplit_once('/') {
+        Some((f, _)) if b.kind == Kind::File => format!("{f}/"),
+        _ => String::new(),
+    };
+    // TRANSLATORS: Grimacs's M-x make-directory prompt: a folder's path in Notes, "~/" standing for the Notes folder
+    // (keep it), as C-x C-f's prompt has it. About 700 px at 44 px.
+    open_mini(a, Ask::MakeDirectory, tr("Make directory: ~/"), &dir, Vec::new(), false);
+}
+
+/// make-directory's answer: the folder and its parents made (on a reader, inside Notes only, as roam_mkdirs makes
+/// them); one that is there already said so.
+fn make_directory_answer(a: &mut App, text: &str) {
+    let Some(r) = light::files_reach() else {
+        let rel = text.trim().trim_end_matches('/');
+        if rel.is_empty() || roam_mkdirs(rel).is_err() {
+            echo(a, &cformat!(tr("Couldn't make %s."), format!("~/{rel}/").as_str()));
+        }
+        return;
+    };
+    let (_, dir) = prompt_dir(a, r);
+    let made = match gfile::expand(text, &dir, r) {
+        Ok(lexical) => match gfile::real_of(&lexical, r) {
+            Some((_, 0)) => {
+                // TRANSLATORS: Grimacs's echo area when M-x make-directory names a folder or file that is there
+                // already: %s is its path. One line of about 800 px at 44 px.
+                let shown = gfile::abbreviate(&lexical, r);
+                let shown = if std::fs::metadata(&lexical).is_ok_and(|m| m.is_dir()) && !shown.ends_with('/') { format!("{shown}/") } else { shown };
+                echo(a, &cformat!(tr("%s exists."), shown.as_str()));
+                return;
+            }
+            Some((real, _)) if gfile::inside_data(&real, r) => {
+                // (inside the data folder: Notes's own rules, nowhere else)
+                let notes = r.canonical(&roam_dir()).unwrap_or_else(roam_dir);
+                gfile::strip_folder(&real, &notes, r.fold_case()).is_some_and(|rel| !rel.is_empty() && roam_mkdirs(rel).is_ok())
+            }
+            Some((real, _)) => gfile::mkdirs(&real, r).is_ok(),
+            None => false,
+        },
+        Err(gfile::Refusal::OtherUser(u)) => {
+            echo(a, &cformat!(tr("~%s: other users' folders are not opened."), u.as_str()));
+            return;
+        }
+        Err(_) => false,
+    };
+    if !made {
+        echo(a, &cformat!(tr("Couldn't make %s."), text));
+    }
+}
+
+/// The app quitting with computer files modified (grimacs_quit_veto): Emacs's yes-or-no, Grimacs brought to the
+/// front for it.
+pub(crate) fn ask_quit_anyway(a: &mut App) {
+    if st(a).ask == Ask::QuitAnyway && st(a).mini.open {
+        return;
+    }
+    if st(a).mini.open {
+        mini_finish(a, MiniEnd::Quit);
+    }
+    open_yes_or_no(a, Ask::QuitAnyway, tr("Modified buffers exist; exit anyway? (yes or no) "));
+}
+
 /// Every buffer with edits saved (a changed file asked about, one at a time). True when nothing waits on a
 /// question; C-x s says how many were written.
 pub(crate) fn save_all_asking(a: &mut App, then: Then) -> bool {
@@ -700,6 +1439,28 @@ pub(crate) fn save_all_asking(a: &mut App, then: Then) -> bool {
         if b.kind != Kind::File || !b.dirty || b.lazy {
             continue;
         }
+        if matches!(b.loc, Loc::File { .. }) {
+            if then != Then::SaveAll {
+                // (Back and leaving: a computer file's edits to its auto-save copy, the buffer kept modified)
+                write_autosave(a, i);
+                continue;
+            }
+            let name = b.name.clone();
+            if st(a).kill_skip.contains(&name) {
+                continue;
+            }
+            // (C-x s: each computer file asked about, as save-some-buffers asks)
+            if !may_ask(a) {
+                continue;
+            }
+            let shown = match &st(a).bufs[i].loc {
+                Loc::File { shown, .. } => shown.clone(),
+                _ => String::new(),
+            };
+            st(a).saved_some += n;
+            open_yn(a, Ask::SaveSome(name), &cformat!(tr("Save file %s? (y or n)"), shown.as_str()));
+            return false;
+        }
         match save_asking(a, i, then) {
             None => return false,
             Some(true) => n += 1,
@@ -707,6 +1468,8 @@ pub(crate) fn save_all_asking(a: &mut App, then: Then) -> bool {
         }
     }
     if then == Then::SaveAll {
+        st(a).kill_skip.clear();
+        let n = n + std::mem::take(&mut st(a).saved_some);
         // TRANSLATORS: Grimacs's echo area after C-x s (save-some-buffers): %d the notes written. One line of about
         // 800 px at 44 px.
         echo(a, &cformat!(ng_("Saved %d buffer", "Saved %d buffers", n as i64), n as i32));
@@ -774,10 +1537,14 @@ fn kill_next(a: &mut App) {
     let s = st(a);
     let next = left.iter().copied().find(|&i| !s.kill_skip.contains(&s.bufs[i].name));
     if let Some(i) = next {
-        let (name, rel) = (st(a).bufs[i].name.clone(), st(a).bufs[i].rel.clone());
+        let (name, rel) = (st(a).bufs[i].name.clone(), st(a).bufs[i].rel().to_string());
+        let rel = match &st(a).bufs[i].loc {
+            Loc::File { shown, .. } => shown.clone(),
+            _ => rel,
+        };
         // TRANSLATORS: Grimacs's question on C-x C-c (Emacs's save-some-buffers) for a note with unsaved edits: %s is
-        // its path in Notes; y saves it, n leaves it unsaved. Keep "(y or n)" as it is. One line of about 1700 px at
-        // 44 px.
+        // its path in Notes (a computer file's, with ~ for home); y saves it, n leaves it unsaved. Keep "(y or n)" as
+        // it is. One line of about 1700 px at 44 px.
         let q = cformat!(tr("Save file %s? (y or n)"), rel.as_str());
         open_yn(a, Ask::SaveKill(name), &q);
         return;
@@ -835,11 +1602,19 @@ pub(crate) fn tick(a: &mut App, now: u32) {
             node_cands(a);
         }
     }
+    // (a computer file's edits go to its auto-save copy AUTOSAVE_COPY_MS after typing paused, one buffer a tick:
+    // the file itself is written only when a save is asked for)
+    let copy = st(a).bufs.iter().position(|b| b.kind == Kind::File && b.dirty && b.loc.rel().is_none() && b.edited_at != 0 && now.wrapping_sub(b.edited_at) >= AUTOSAVE_COPY_MS && (now.wrapping_sub(b.edited_at) as i32) >= 0);
+    if let Some(i) = copy {
+        write_autosave(a, i);
+        st(a).bufs[i].edited_at = 0;
+        return;
+    }
     // the autosave: 2 s after typing paused, one buffer a tick, never while something is asked
     if st(a).mini.open {
         return;
     }
-    let due = st(a).bufs.iter().position(|b| b.kind == Kind::File && b.dirty && b.edited_at != 0 && now.wrapping_sub(b.edited_at) >= SAVE_IDLE_MS && (now.wrapping_sub(b.edited_at) as i32) >= 0);
+    let due = st(a).bufs.iter().position(|b| b.kind == Kind::File && b.dirty && !b.dirs_missing && b.loc.rel().is_some() && b.edited_at != 0 && now.wrapping_sub(b.edited_at) >= SAVE_IDLE_MS && (now.wrapping_sub(b.edited_at) as i32) >= 0);
     let Some(i) = due else { return };
     let b = &st(a).bufs[i];
     if b.conflict && b.asked {
@@ -947,6 +1722,14 @@ fn quit_ask(a: &mut App, ask: Ask) {
             st(a).kill_skip.clear();
         }
         Ask::SaveKill(_) | Ask::KillAnyway => st(a).kill_skip.clear(),
+        Ask::MakeDirs(..) | Ask::Backup(..) => {
+            canceled(a);
+            return;
+        }
+        Ask::SaveSome(_) => {
+            st(a).kill_skip.clear();
+            st(a).saved_some = 0;
+        }
         _ => {}
     }
     // TRANSLATORS: Grimacs's echo area after C-g (Emacs's keyboard-quit). One word, about 300 px at 44 px.
@@ -991,7 +1774,7 @@ fn answer(a: &mut App, ask: Ask, e: MiniEnd) {
         Ask::BookmarkJump => {
             let bm = st(a).ini.bookmarks.iter().find(|b| b.2 == text).cloned();
             if let Some((off, rel, _)) = bm {
-                visit(a, &rel, Place::At(off));
+                visit_entry(a, &rel, Place::At(off));
             }
         }
         Ask::Recent => {
@@ -1001,7 +1784,7 @@ fn answer(a: &mut App, ask: Ask, e: MiniEnd) {
                 if let Some((nb, pid)) = nav_external_target(&r).map(|(n, p)| (n.to_string(), p)) {
                     open_page(a, &nb, pid);
                 } else {
-                    visit(a, &r, Place::Keep);
+                    visit_entry(a, &r, Place::Keep);
                 }
             }
         }
@@ -1049,6 +1832,17 @@ fn answer(a: &mut App, ask: Ask, e: MiniEnd) {
         }
         Ask::Conflict(name, then) => {
             let Some(i) = g::buf_index(a, &name) else { return };
+            if yes && matches!(st(a).bufs[i].loc, Loc::File { .. }) {
+                // (the file as it is now taken as the one the edits go over; the save's other steps go on)
+                if let Loc::File { real, .. } = &st(a).bufs[i].loc {
+                    let now = gfile::stamp(real);
+                    let b = &mut st(a).bufs[i];
+                    b.stamp = now;
+                    b.conflict = false;
+                }
+                file_saved_then(a, i, then);
+                return;
+            }
             if yes {
                 if !write_buffer(a, i) {
                     echo(a, tr("Not saved"));
@@ -1068,6 +1862,49 @@ fn answer(a: &mut App, ask: Ask, e: MiniEnd) {
             }
             go_on(a, then);
         }
+        Ask::MakeDirs(name, then) => make_dirs_answer(a, &name, then, yes),
+        Ask::Backup(name, then) => {
+            let Some(i) = g::buf_index(a, &name) else { return };
+            if !yes {
+                canceled(a);
+                return;
+            }
+            // (saved without a backup this run, as Emacs does after the same answer)
+            st(a).bufs[i].backed_up = true;
+            file_saved_then(a, i, then);
+        }
+        Ask::SaveSome(name) => {
+            if let Some(i) = g::buf_index(a, &name) {
+                if yes {
+                    match save_asking(a, i, Then::SaveAll) {
+                        None => return,
+                        Some(true) => {
+                            st(a).saved_some += 1;
+                            g::sync_mode_now(a);
+                        }
+                        Some(false) => st(a).kill_skip.push(name),
+                    }
+                } else {
+                    st(a).kill_skip.push(name);
+                }
+            }
+            go_on(a, Then::SaveAll);
+        }
+        Ask::MakeDirectory => make_directory_answer(a, &text),
+        Ask::QuitAnyway => match text.trim() {
+            "yes" => a.running = false,
+            "no" => {}
+            _ => ask_quit_anyway(a),
+        },
+        Ask::KillModified(name) => {
+            if let Some(i) = g::buf_index(a, &name) {
+                match text.trim() {
+                    "yes" => kill_now(a, i),
+                    "no" => {}
+                    _ => kill_buffer(a, i),
+                }
+            }
+        }
         Ask::SaveKill(name) => {
             if let Some(i) = g::buf_index(a, &name).filter(|_| yes) {
                 match save_asking(a, i, Then::Kill) {
@@ -1075,7 +1912,10 @@ fn answer(a: &mut App, ask: Ask, e: MiniEnd) {
                     None => return,
                     Some(true) => g::sync_mode_now(a),
                     Some(false) => {
-                        echo(a, tr("Not saved"));
+                        // (a computer file's failure has said why)
+                        if !matches!(st(a).bufs[i].loc, Loc::File { .. }) {
+                            echo(a, tr("Not saved"));
+                        }
                         st(a).kill_skip.push(name);
                     }
                 }
@@ -1131,6 +1971,8 @@ pub(crate) fn run(a: &mut App, c: Cmd) {
         Cmd::FindFile => find_file(a, ""),
         Cmd::Save => save_cmd(a),
         Cmd::SaveSome => {
+            st(a).kill_skip.clear();
+            st(a).saved_some = 0;
             save_all_asking(a, Then::SaveAll);
         }
         Cmd::SwitchBuffer => {
@@ -1155,6 +1997,7 @@ pub(crate) fn run(a: &mut App, c: Cmd) {
         Cmd::SaveKill => save_buffers_kill(a),
         Cmd::OrgPretty => org_pretty(a),
         Cmd::Dread => crate::dread::dread_ask(a),
+        Cmd::MakeDirectory => make_directory(a),
         Cmd::Undo => {
             g::edit(a, key(EditKey::Undo), t);
         }
@@ -1284,6 +2127,7 @@ pub(crate) fn run(a: &mut App, c: Cmd) {
         }
         Cmd::KillWord | Cmd::KillWordBack | Cmd::KillLine | Cmd::KillRegion | Cmd::CopyRegion => kill_cmd(a, c),
         Cmd::Yank => {
+            interprogram_paste(a);
             let clip = keyboard_clipboard();
             if clip.is_empty() || !g::may_edit(a) {
                 return;
@@ -1440,8 +2284,27 @@ fn apply_edits(a: &mut App, e: &[TextEdit], caret: Option<usize>) {
     }
 }
 
+/// What a kill puts on the kill slot (the keyboard's clipboard) put on the system's clipboard too (Emacs's
+/// select-enable-clipboard), and kept as what Grimacs put there last.
+pub(crate) fn interprogram_cut(a: &mut App, text: &str) {
+    keyboard_clipboard_set(text);
+    light::sys_clipboard_set(text);
+    st(a).clip_last = text.to_string();
+}
+
+/// Before a yank (Emacs's interprogram-paste): the system's clipboard, when another program put text there since
+/// Grimacs last did, goes on the kill slot first.
+pub(crate) fn interprogram_paste(a: &mut App) {
+    if let Some(t) = light::sys_clipboard_text() {
+        if !t.is_empty() && t != st(a).clip_last {
+            keyboard_clipboard_set(&t);
+            st(a).clip_last = t;
+        }
+    }
+}
+
 /// The kill commands: C-w and M-w the region, C-k to the line's end (its line break when at the end), M-d and
-/// M-DEL a word; what goes is put on the one kill slot, the keyboard's clipboard.
+/// M-DEL a word; what goes is put on the one kill slot, the keyboard's clipboard, and the system's.
 fn kill_cmd(a: &mut App, c: Cmd) {
     let (text, _, at) = here(a);
     let (s0, s1) = cur(a).doc.buf.selection();
@@ -1457,7 +2320,7 @@ fn kill_cmd(a: &mut App, c: Cmd) {
     if from >= to {
         return;
     }
-    keyboard_clipboard_set(&text[from..to]);
+    interprogram_cut(a, &text[from..to]);
     if c == Cmd::CopyRegion {
         st(a).mark = false;
         let b = &mut cur(a).doc.buf;
@@ -1475,14 +2338,25 @@ fn kill_cmd(a: &mut App, c: Cmd) {
 fn save_cmd(a: &mut App) {
     let i = st(a).cur;
     let b = &st(a).bufs[i];
+    let file = matches!(b.loc, Loc::File { .. });
     if b.kind != Kind::File || !b.dirty {
+        if file && b.kind == Kind::File {
+            // TRANSLATORS: Grimacs's echo area (Emacs's words) after C-x C-s on a file with no unsaved edits. Keep the
+            // parentheses. One line of about 1000 px at 44 px.
+            echo(a, tr("(No changes need to be saved)"));
+        }
         return;
     }
-    let rel = b.rel.clone();
+    let rel = match &b.loc {
+        Loc::File { shown, .. } => shown.clone(),
+        _ => b.rel().to_string(),
+    };
     match save_asking(a, i, Then::Nothing) {
-        // TRANSLATORS: Grimacs's echo area after C-x C-s (Emacs's words): %s is the note's path in Notes. One line
-        // of about 1200 px at 44 px.
+        // TRANSLATORS: Grimacs's echo area after C-x C-s (Emacs's words): %s is the note's path in Notes (a computer
+        // file's, with ~ for home). One line of about 1200 px at 44 px.
         Some(true) => echo(a, &cformat!(tr("Wrote %s"), rel.as_str())),
+        // (a computer file's failure has said why)
+        Some(false) if file => {}
         Some(false) => echo(a, tr("Not saved")),
         None => {}
     }
@@ -1496,17 +2370,37 @@ fn switch_default(a: &mut App) -> String {
     s.bufs.get(i).map_or_else(String::new, |b| b.name.clone())
 }
 
-/// kill-buffer: a file's edits written first (a conflicted one's to its auto-save file); the dashboard, *scratch*
-/// and *Messages* stay. A buffer whose edits could be written nowhere (the storage full, its folder gone) is kept,
-/// with "Not saved": its text is in no file yet.
+/// kill-buffer: a note's edits written first (a conflicted one's to its auto-save file); a computer file with
+/// unsaved edits asked about first (Emacs's question; yes keeps its edits in its auto-save copy only); the
+/// dashboard, *scratch* and *Messages* stay. A buffer whose edits could be written nowhere (the storage full, its
+/// folder gone) is kept, with "Not saved": its text is in no file yet.
 fn kill_buffer(a: &mut App, i: usize) {
     if i < 3 {
         show(a, i);
         return;
     }
+    let b = &st(a).bufs[i];
+    if b.kind == Kind::File && b.dirty && matches!(b.loc, Loc::File { .. }) {
+        let name = b.name.clone();
+        // TRANSLATORS: Grimacs's question (Emacs's words) on C-x k for a file outside Notes with unsaved edits: %s is
+        // the buffer's name; yes closes it (its edits stay only in its auto-save copy), no keeps it. Keep "(yes or
+        // no)" and the answers yes and no as they are. One line of about 1700 px at 44 px.
+        let q = cformat!(tr("Buffer %s modified; kill anyway? (yes or no) "), name.as_str());
+        open_yes_or_no(a, Ask::KillModified(name), &q);
+        return;
+    }
+    kill_now(a, i);
+}
+
+/// Buffer `i` (not the first three) killed after its edits are written (a computer file's to its auto-save copy).
+fn kill_now(a: &mut App, i: usize) {
     if !save_quiet(a, i) {
         echo(a, tr("Not saved"));
         return;
+    }
+    let b = &st(a).bufs[i];
+    if let (Loc::File { real, .. }, false) = (&b.loc, b.dirty) {
+        gfile::autosave_remove(real);
     }
     let was = st(a).cur;
     kill_at(a, i);
@@ -1551,7 +2445,7 @@ fn messages(a: &mut App) {
 /// The title of the buffer in front: its node's, else its name.
 fn buffer_title(a: &mut App) -> String {
     let b = cur(a);
-    let (rel, caret, name) = (b.rel.clone(), b.doc.buf.caret(), b.name.clone());
+    let (rel, caret, name) = (b.rel().to_string(), b.doc.buf.caret(), b.name.clone());
     roam_node_at(&rel, caret).map_or(name, |n| n.title)
 }
 
@@ -1559,6 +2453,12 @@ fn buffer_title(a: &mut App) -> String {
 
 /// C-x C-f: files and folders under notes, from `dir` (`daily/` for C-c n d .).
 fn find_file(a: &mut App, dir: &str) {
+    if let Some(r) = light::files_reach() {
+        // TRANSLATORS: Grimacs's C-x C-f prompt on a computer (find-file): a path follows it, starting with the
+        // folder (~ the home folder). About 400 px at 44 px.
+        open_path_mini(a, Ask::FindFile, tr("Find file: "), r);
+        return;
+    }
     let files = roam_files();
     let mut folders: Vec<String> = Vec::new();
     let mut names: Vec<String> = Vec::new();
@@ -1582,12 +2482,26 @@ fn find_file(a: &mut App, dir: &str) {
 /// find-file's answer: a folder goes on into it; a note's path inside notes is visited (a new one made at its first
 /// save); anything else is refused.
 pub(crate) fn find_file_answer(a: &mut App, text: &str) {
+    if let Some(r) = light::files_reach() {
+        let (_, dir) = prompt_dir(a, r);
+        visit_path(a, text, &dir, r, Place::Keep);
+        return;
+    }
     let t = text.trim();
     if t.ends_with('/') && roam_rel_ok(t.trim_end_matches('/'), false) {
         find_file(a, t);
         return;
     }
-    if !roam_rel_ok(t, true) || roam_abs_of(t).is_none() {
+    if !roam_rel_ok(t, true) {
+        echo(a, note_refusal(t));
+        return;
+    }
+    if roam_dir_ensure().is_err() {
+        notes_unusable(a);
+        return;
+    }
+    // (a note in folders not there yet opens too: they are made at its save, when asked)
+    if roam_abs_planned(t).is_none() {
         echo(a, tr("Grimacs visits files in Notes only."));
         return;
     }
@@ -1608,6 +2522,20 @@ fn recentf(a: &mut App) {
     st(a).picks = recent;
     // TRANSLATORS: Grimacs's M-x recentf prompt: the files and pages opened lately. About 600 px at 44 px.
     open_mini(a, Ask::Recent, tr("Open recent: "), "", cands, false);
+}
+
+/// A recent entry or a bookmark visited: a note's path in Notes, or (on a computer) a file's path as shown.
+fn visit_entry(a: &mut App, v: &str, place: Place) -> bool {
+    if roam_rel_ok(v, true) {
+        return visit(a, v, place);
+    }
+    match light::files_reach() {
+        Some(r) => visit_path(a, v, r.home(), r, place),
+        None => {
+            echo(a, tr("Grimacs visits files in Notes only."));
+            false
+        }
+    }
 }
 
 /// C-x p p: the notebooks (Grimoire's projects).
@@ -1632,10 +2560,15 @@ fn bookmark_cands(a: &mut App) -> Vec<Cand> {
 
 /// C-x r m's answer: a bookmark at the caret (one of that name replaced).
 fn bookmark_set(a: &mut App, name: &str) {
-    if name.is_empty() || !line_ok(name) || cur(a).kind != Kind::File {
+    if name.is_empty() || !line_ok(name) || name.contains('\t') || cur(a).kind != Kind::File {
         return;
     }
-    let (rel, at) = (cur(a).rel.clone(), cur(a).doc.buf.caret());
+    let rel = match &cur(a).loc {
+        Loc::Note(r) => r.clone(),
+        Loc::File { shown, .. } => shown.clone(),
+        _ => return,
+    };
+    let at = cur(a).doc.buf.caret();
     let bm = &mut st(a).ini.bookmarks;
     bm.retain(|b| b.2 != name);
     bm.push((at, rel, name.to_string()));
@@ -1743,6 +2676,14 @@ pub(crate) fn follow(a: &mut App, to: LinkTo) {
             None => ask_create_title(a, &t),
         },
         LinkTo::File(path, search) => {
+            if let Some(r) = light::files_reach() {
+                // (a computer: from the buffer's folder as prompt_dir has it, through expand and locate; `~`,
+                // absolute and outside Notes followed; a file that is not there opens as a new one)
+                let (_, dir) = prompt_dir(a, r);
+                push_mark(a);
+                visit_path(a, &path, &dir, r, search.map_or(Place::Keep, Place::Search));
+                return;
+            }
             let folder = if cur(a).kind == Kind::File { cur(a).folder.clone() } else { String::new() };
             match roam_resolve_rel(&folder, &path) {
                 Some(rel) if roam_abs_of(&rel).is_some() => {
@@ -1757,6 +2698,14 @@ pub(crate) fn follow(a: &mut App, to: LinkTo) {
             }
         }
         LinkTo::Web(url) => {
+            let scheme = url.split(':').next().unwrap_or("").to_ascii_lowercase();
+            if scheme == "shell" || scheme == "elisp" {
+                // TRANSLATORS: Grimacs's echo area when an Org link would run a command (shell: and elisp: links,
+                // which Emacs can run): Grimacs never does. Keep "shell:" and "elisp:". One line of about 1100 px at
+                // 44 px.
+                echo(a, tr("Grimacs never runs shell: or elisp: links."));
+                return;
+            }
             if !(sys_opens_links() && sys_open_link(&url)) {
                 // TRANSLATORS: (also) a text note's: a web address is opened on a computer, not on the device.
                 echo(a, tr("Web links open on your computer."));
@@ -1983,7 +2932,7 @@ fn finish_capture(a: &mut App) {
 fn capture_kill(a: &mut App) {
     let i = st(a).cur;
     let Some(c) = st(a).bufs[i].capture.clone() else { return };
-    let rel = st(a).bufs[i].rel.clone();
+    let rel = st(a).bufs[i].rel().to_string();
     if let Some(abs) = roam_abs_of(&rel) {
         if std::fs::symlink_metadata(&abs).is_ok_and(|m| m.file_type().is_file()) {
             let _ = std::fs::remove_file(&abs);
@@ -2022,7 +2971,7 @@ fn roam_buffer(a: &mut App) {
         quit_window(a);
         return;
     }
-    let (rel, at) = (cur(a).rel.clone(), cur(a).doc.buf.caret());
+    let (rel, at) = (cur(a).rel().to_string(), cur(a).doc.buf.caret());
     let node = if cur(a).kind == Kind::File { roam_node_at(&rel, at) } else { None };
     let text = match &node {
         Some(n) => roam_backlinks_text(&n.id).unwrap_or_else(|| format!("{}\n", n.title)),
@@ -2033,7 +2982,7 @@ fn roam_buffer(a: &mut App) {
 
 /// C-c n g: the Graph of all notebooks at the node at point.
 fn graph(a: &mut App) {
-    let (rel, at) = (cur(a).rel.clone(), cur(a).doc.buf.caret());
+    let (rel, at) = (cur(a).rel().to_string(), cur(a).doc.buf.caret());
     let id = roam_node_at(&rel, at).map(|n| n.id).unwrap_or_default();
     g::grimacs_save_all(a);
     if !crate::library::library_graph_from_grimacs(a, &id) {
@@ -2086,8 +3035,14 @@ fn recover(a: &mut App) {
     if cur(a).kind != Kind::File {
         return;
     }
-    let rel = cur(a).rel.clone();
-    let Some(auto) = roam_autosave_of(&rel) else { return };
+    let auto = match &cur(a).loc {
+        Loc::File { real, .. } => gfile::autosave_path(real),
+        _ => {
+            let rel = cur(a).rel().to_string();
+            let Some(auto) = roam_autosave_of(&rel) else { return };
+            auto
+        }
+    };
     let Some(bytes) = read_file_max(&auto, TEXT_MAX) else { return };
     let Some((d, _)) = textdoc_open(&bytes, cur(a).doc.dialect, true) else { return };
     let n = cur(a).doc.buf.len();
@@ -2258,6 +3213,35 @@ mod tests {
         let mut again = ini_parse(&out);
         again.written.clear();
         assert_eq!(again, Ini { written: String::new(), ..ini.clone() });
+    }
+
+    // A computer's keys (docs/GRIMACS.md 2.11): `file-recent=`, `file-buffer=` and `file-bookmark=` read strictly
+    // where files_reach is Some, written back in place; elsewhere carried as they are; RECENT_MAX of both kinds.
+    #[test]
+    fn grimacs_ini_file_keys() {
+        let text = "recent=a.org\nfile-recent=~/docs/plan.txt\nfile-recent=/etc/hosts\nfile-recent=~root/x\nfile-recent=rel/x.txt\nfile-bookmark=3,~/docs/plan.txt\tPlan\nfile-buffer=9,~/docs/plan.txt\nfile-buffer=x,~/y\n";
+        light::test_files_reach(Some(None));
+        let reader = ini_parse(text);
+        assert_eq!(reader.recent, vec!["a.org".to_string()]);
+        assert_eq!(reader.unknown.len(), 7, "carried as they are");
+        assert!(ini_text(&reader).contains("file-bookmark=3,~/docs/plan.txt\tPlan\n"));
+        let home = gfile::tests::scratch("inikeys");
+        light::test_files_reach(Some(Some(gfile::tests::reach_at(&home, false))));
+        let ini = ini_parse(text);
+        assert_eq!(ini.recent, ["a.org", "~/docs/plan.txt", "/etc/hosts"]);
+        assert_eq!(ini.bookmarks, vec![(3, "~/docs/plan.txt".to_string(), "Plan".to_string())]);
+        assert_eq!(ini.file_buffers, vec![(9, "~/docs/plan.txt".to_string())]);
+        assert!(ini.unknown.is_empty());
+        let out = ini_text(&ini);
+        assert!(out.contains("recent=a.org\nfile-recent=~/docs/plan.txt\nfile-recent=/etc/hosts\n"), "{out}");
+        assert!(out.contains("file-bookmark=3,~/docs/plan.txt\tPlan\n") && out.contains("file-buffer=9,~/docs/plan.txt\n"));
+        let mut again = ini_parse(&out);
+        again.written.clear();
+        assert_eq!(again, Ini { written: String::new(), ..ini.clone() });
+        let many: String = (0..15).map(|i| format!("recent=n{i}.org\nfile-recent=~/f{i}.txt\n")).collect();
+        assert_eq!(ini_parse(&many).recent.len(), RECENT_MAX, "both kinds together");
+        light::test_files_reach(None);
+        let _ = std::fs::remove_dir_all(&home);
     }
 
     // Twenty recent entries at most, each once; a bookmark with no name takes its path; past 64 KiB the oldest

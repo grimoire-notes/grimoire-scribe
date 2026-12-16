@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Grimoire 2.5.0-beta.0\n"
 "Report-Msgid-Bugs-To: https://github.com/ganten1998/grimoire-scribe/issues\n"
-"POT-Creation-Date: 2026-12-14 14:01-0600\n"
+"POT-Creation-Date: 2026-12-16 00:07-0600\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -2304,6 +2304,19 @@ msgstr ""
 msgid "Can't list %s"
 msgstr ""
 
+#. TRANSLATORS: Grimacs's dread (Emacs's dired) when the folder typed at C-x d is above Grimoire's data
+#. folder, or one of its own it keeps to itself. Keep "dread" (its name). One line of about 1200 px at 44 px.
+#: rust/src/dread.rs
+msgid "dread stays inside Grimoire's data folder."
+msgstr ""
+
+#. TRANSLATORS: Grimacs's echo area on a computer when a path starts with ~name (another user's home
+#. folder, which Grimacs never opens): %s is the name. One line of about 1300 px at 44 px.
+#: rust/src/dread.rs rust/src/grimacscmd.rs
+#, c-format
+msgid "~%s: other users' folders are not opened."
+msgstr ""
+
 #. TRANSLATORS: Grimacs's C-x d prompt (dread, its directory buffer: Emacs's dired), a folder's path in Grimoire's
 #. data folder, "/" standing for that folder. Keep "Dread" (its name). About 700 px at 44 px.
 #: rust/src/dread.rs
@@ -2314,6 +2327,12 @@ msgstr ""
 #. folder, which Grimacs never opens. One line of about 1100 px at 44 px.
 #: rust/src/dread.rs rust/src/grimacscmd.rs
 msgid "Grimacs visits files in Notes only."
+msgstr ""
+
+#. TRANSLATORS: Grimacs's dread when a folder would be made, or an entry renamed or moved, outside the
+#. Notes folder (dread changes nothing else). Keep "dread". One line of about 1200 px at 44 px.
+#: rust/src/dread.rs
+msgid "dread writes inside Notes only."
 msgstr ""
 
 #. TRANSLATORS: Grimacs's dread (Emacs's dired), the `+` prompt: a new folder's name, made in the folder
@@ -2362,18 +2381,6 @@ msgid "Move %d file to the trash? (yes or no) "
 msgid_plural "Move %d files to the trash? (yes or no) "
 msgstr[0] ""
 msgstr[1] ""
-
-#. TRANSLATORS: Grimacs's dread (Emacs's dired) when the folder typed at C-x d is above Grimoire's data
-#. folder, or one of its own it keeps to itself. Keep "dread" (its name). One line of about 1200 px at 44 px.
-#: rust/src/dread.rs
-msgid "dread stays inside Grimoire's data folder."
-msgstr ""
-
-#. TRANSLATORS: Grimacs's dread when a folder would be made, or an entry renamed or moved, outside the
-#. Notes folder (dread changes nothing else). Keep "dread". One line of about 1200 px at 44 px.
-#: rust/src/dread.rs
-msgid "dread writes inside Notes only."
-msgstr ""
 
 #. TRANSLATORS: Grimacs's dread when a folder could not be made (%s its path). One line.
 #: rust/src/dread.rs
@@ -3326,6 +3333,31 @@ msgstr ""
 msgid "Reverted buffer from file"
 msgstr ""
 
+#. TRANSLATORS: Grimacs's echo area for a path in Notes with more than 8 parts (folders and the note's
+#. name, Notes itself counted as the first folder). One line of about 1000 px at 44 px.
+#: rust/src/grimacscmd.rs
+msgid "Notes go at most 8 folders deep."
+msgstr ""
+
+#. TRANSLATORS: Grimacs's echo area for a path in Notes with a folder or name starting with "." or "#"
+#. (hidden names, and Emacs's auto-save files #name#). Keep ". or #". One line of about 1100 px at 44 px.
+#: rust/src/grimacscmd.rs
+msgid "A name in Notes can't start with . or #."
+msgstr ""
+
+#. TRANSLATORS: Grimacs's echo area for a file in Notes that is not a note (a name not ending in .org or
+#. .md). Keep ".org" and ".md". One line of about 1000 px at 44 px.
+#: rust/src/grimacscmd.rs
+msgid "Notes holds .org and .md notes only."
+msgstr ""
+
+#. TRANSLATORS: Grimacs's echo area when its notes folder is missing and cannot be made, or is a file or a link:
+#. %s is the folder's path. One line of about 1700 px at 44 px.
+#: rust/src/grimacscmd.rs
+#, c-format
+msgid "Notes (%s) is not a folder Grimacs can use."
+msgstr ""
+
 #. TRANSLATORS: (also) when a new note cannot be made.
 #. TRANSLATORS: a toast when Files' New text note could not make the file (a full storage). One line of about
 #. 1000 px at 44 px.
@@ -3344,6 +3376,18 @@ msgstr ""
 #. link). One line of about 1000 px at 44 px.
 #: rust/src/grimacscmd.rs rust/src/library.rs
 msgid "Couldn't open file."
+msgstr ""
+
+#. TRANSLATORS: Grimacs's echo area (Emacs's words) when C-x C-f names a file that is not there yet: an empty
+#. buffer, the file written at its first save. Keep the parentheses. One line of about 500 px at 44 px.
+#: rust/src/grimacscmd.rs
+msgid "(New file)"
+msgstr ""
+
+#. TRANSLATORS: Grimacs's echo area (Emacs's words) when the new file's folders are not there either; M-x
+#. make-directory and RET are a command and a key (keep them). One line of about 1900 px at 44 px.
+#: rust/src/grimacscmd.rs
+msgid "Use M-x make-directory RET RET to create the directory and its parents"
 msgstr ""
 
 #. TRANSLATORS: Grimacs's echo area for a note whose file name is too long for a save to write (made by
@@ -3371,6 +3415,12 @@ msgstr ""
 msgid "%s has auto save data; consider M-x recover-this-file"
 msgstr ""
 
+#. TRANSLATORS: Grimacs's echo area when a ninth file is opened and every open file has unsaved edits that are
+#. written only when asked (files on a computer): C-x s saves them. One line of about 1500 px at 44 px.
+#: rust/src/grimacscmd.rs
+msgid "No room: save or kill a buffer first (C-x s)."
+msgstr ""
+
 #. TRANSLATORS: Grimacs's echo area when a note could not be written (the storage full, or the file
 #. refused). One line of about 600 px at 44 px.
 #: rust/src/grimacscmd.rs
@@ -3382,6 +3432,176 @@ msgstr ""
 #: rust/src/grimacscmd.rs
 #, c-format
 msgid "Killed buffer %s to make room"
+msgstr ""
+
+#. TRANSLATORS: Grimacs's question (Emacs's words) when a file is saved into folders that are not there: %s is
+#. the folder; y makes it (and its parents) and saves, n saves nothing. Keep "(y or n)" as it is. One line of
+#. about 1700 px at 44 px.
+#: rust/src/grimacscmd.rs
+#, c-format
+msgid "Directory %s does not exist; create? (y or n)"
+msgstr ""
+
+#. TRANSLATORS: Grimacs's echo area when a folder could not be made (a file in its place, the storage full,
+#. or no right to write there): %s is the folder. One line of about 1200 px at 44 px.
+#: rust/src/grimacscmd.rs
+#, c-format
+msgid "Couldn't make %s."
+msgstr ""
+
+#. TRANSLATORS: Grimacs's echo area after C-x C-s (Emacs's words): %s is the note's path in Notes (a computer
+#. file's, with ~ for home). One line of about 1200 px at 44 px.
+#: rust/src/grimacscmd.rs
+#, c-format
+msgid "Wrote %s"
+msgstr ""
+
+#. TRANSLATORS: Grimacs's echo area (Emacs's words) after n or C-g at the question that makes a new file's folders:
+#. nothing was saved. One word, about 400 px at 44 px.
+#: rust/src/grimacscmd.rs
+msgid "Canceled"
+msgstr ""
+
+#. TRANSLATORS: Grimacs's echo area on a computer for a file whose bytes are not on this computer yet
+#. (a cloud file): %s is its path. One line of about 1300 px at 44 px.
+#: rust/src/grimacscmd.rs
+#, c-format
+msgid "%s is online only: download it first."
+msgstr ""
+
+#. TRANSLATORS: Grimacs's echo area on a computer for a path that is no file Grimacs can open (a
+#. device, a pipe, a socket): %s is its path. One line of about 1100 px at 44 px.
+#: rust/src/grimacscmd.rs
+#, c-format
+msgid "%s is not a regular file."
+msgstr ""
+
+#. TRANSLATORS: Grimacs's echo area (Emacs's words) on a computer when a file is there but the account
+#. may not read it. One line of about 1000 px at 44 px.
+#: rust/src/grimacscmd.rs
+msgid "File exists, but cannot be read"
+msgstr ""
+
+#. TRANSLATORS: Grimacs's echo area on a computer for a file that is not text (a picture, a program):
+#. %s is its path. One line of about 1000 px at 44 px.
+#: rust/src/grimacscmd.rs
+#, c-format
+msgid "%s is not a text file."
+msgstr ""
+
+#. TRANSLATORS: Grimacs's echo area on a computer for a file in Grimoire's own data folder that is not in
+#. Notes: it opens read only. One line of about 1100 px at 44 px.
+#: rust/src/grimacscmd.rs
+msgid "Grimoire's own files open read only."
+msgstr ""
+
+#. TRANSLATORS: Grimacs's echo area on a computer for a file in Notes that is no note (not .org or .md, or a
+#. name Notes does not take): it opens read only. One line of about 1300 px at 44 px.
+#: rust/src/grimacscmd.rs
+msgid "Inside Grimoire's folder, Grimacs edits notes only."
+msgstr ""
+
+#. TRANSLATORS: Grimacs's echo area on a computer for a file with more than one name (hard links), which a
+#. save would split: %s is its path. One line of about 1500 px at 44 px.
+#: rust/src/grimacscmd.rs
+#, c-format
+msgid "%s has other names (hard links): opened read only."
+msgstr ""
+
+#. TRANSLATORS: Grimacs's echo area on a computer for a file that belongs to another user account: %s is its
+#. path. One line of about 1500 px at 44 px.
+#: rust/src/grimacscmd.rs
+#, c-format
+msgid "%s belongs to another user: opened read only."
+msgstr ""
+
+#. TRANSLATORS: Grimacs's echo area (Emacs's words) on a computer for a new file in a folder the account may not
+#. write. One line of about 1300 px at 44 px.
+#: rust/src/grimacscmd.rs
+msgid "File not found and directory write-protected"
+msgstr ""
+
+#. TRANSLATORS: Grimacs's echo area (Emacs's words) on a computer for a file the account may not write. One
+#. line of about 900 px at 44 px.
+#: rust/src/grimacscmd.rs
+msgid "Note: file is write protected"
+msgstr ""
+
+#. TRANSLATORS: Grimacs's echo area on a computer when Emacs itself has the file open (its lock file .#name
+#. is there): the first %s is the file's path, the second the user and computer that hold it (user@host).
+#. One line of about 1700 px at 44 px.
+#: rust/src/grimacscmd.rs
+#, c-format
+msgid "%s is locked by %s (another Emacs): edits may clash."
+msgstr ""
+
+#. TRANSLATORS: Grimacs's echo area on a computer when a file's path leads somewhere else since it was opened
+#. (a link changed), so the save writes nothing: %s is the path. The edits stay in the buffer. One line of
+#. about 1500 px at 44 px.
+#: rust/src/grimacscmd.rs
+#, c-format
+msgid "%s now names another file: not saved."
+msgstr ""
+
+#. TRANSLATORS: Grimacs's question (Emacs's words) when the copy of a file from before its first save (name~)
+#. cannot be written: %s is the file's path; y saves it without that copy. Keep "(y or n)" as it is. One line
+#. of about 1700 px at 44 px.
+#: rust/src/grimacscmd.rs
+#, c-format
+msgid "Couldn't keep a backup of %s; save anyway? (y or n)"
+msgstr ""
+
+#. TRANSLATORS: Grimacs's echo area on a computer when a save is refused: %s is the file's path. One line of
+#. about 1300 px at 44 px.
+#: rust/src/grimacscmd.rs
+#, c-format
+msgid "Couldn't save %s: permission denied."
+msgstr ""
+
+#. TRANSLATORS: Grimacs's echo area on a computer when the disk has no room for a save: %s is the file's
+#. path. One line of about 1300 px at 44 px.
+#: rust/src/grimacscmd.rs
+#, c-format
+msgid "Couldn't save %s: the disk is full."
+msgstr ""
+
+#. TRANSLATORS: Grimacs's echo area on a computer when a save fails: the first %s is the file's path, the
+#. second the system's own words (in English). One line of about 1700 px at 44 px.
+#: rust/src/grimacscmd.rs
+#, c-format
+msgid "Couldn't save %s: %s."
+msgstr ""
+
+#. TRANSLATORS: Grimacs's M-x make-directory prompt on a computer: a folder's path follows it (~ the home
+#. folder). About 500 px at 44 px.
+#: rust/src/grimacscmd.rs
+msgid "Make directory: "
+msgstr ""
+
+#. TRANSLATORS: Grimacs's M-x make-directory prompt: a folder's path in Notes, "~/" standing for the Notes folder
+#. (keep it), as C-x C-f's prompt has it. About 700 px at 44 px.
+#: rust/src/grimacscmd.rs
+msgid "Make directory: ~/"
+msgstr ""
+
+#: rust/src/grimacscmd.rs
+#, c-format
+msgid "%s exists."
+msgstr ""
+
+#. TRANSLATORS: Grimacs's question on C-x C-c when notes still have unsaved edits (Emacs's words): yes leaves
+#. Grimacs and the edits are lost, no stays. Keep "(yes or no)" and the answers yes and no as they are. One line of
+#. about 1700 px at 44 px.
+#: rust/src/grimacscmd.rs
+msgid "Modified buffers exist; exit anyway? (yes or no) "
+msgstr ""
+
+#. TRANSLATORS: Grimacs's question on C-x C-c (Emacs's save-some-buffers) for a note with unsaved edits: %s is
+#. its path in Notes (a computer file's, with ~ for home); y saves it, n leaves it unsaved. Keep "(y or n)" as
+#. it is. One line of about 1700 px at 44 px.
+#: rust/src/grimacscmd.rs
+#, c-format
+msgid "Save file %s? (y or n)"
 msgstr ""
 
 #. TRANSLATORS: Grimacs's echo area after C-x s (save-some-buffers): %d the notes written. One line of about
@@ -3399,21 +3619,6 @@ msgstr[1] ""
 #: rust/src/grimacscmd.rs
 #, c-format
 msgid "%s changed on disk; save anyway? (y or n)"
-msgstr ""
-
-#. TRANSLATORS: Grimacs's question on C-x C-c (Emacs's save-some-buffers) for a note with unsaved edits: %s is
-#. its path in Notes; y saves it, n leaves it unsaved. Keep "(y or n)" as it is. One line of about 1700 px at
-#. 44 px.
-#: rust/src/grimacscmd.rs
-#, c-format
-msgid "Save file %s? (y or n)"
-msgstr ""
-
-#. TRANSLATORS: Grimacs's question on C-x C-c when notes still have unsaved edits (Emacs's words): yes leaves
-#. Grimacs and the edits are lost, no stays. Keep "(yes or no)" and the answers yes and no as they are. One line of
-#. about 1700 px at 44 px.
-#: rust/src/grimacscmd.rs
-msgid "Modified buffers exist; exit anyway? (yes or no) "
 msgstr ""
 
 #. TRANSLATORS: Grimacs's M-x butterfly, its last line (a joke on Emacs's: the screen has just flashed clean).
@@ -3532,11 +3737,18 @@ msgstr ""
 msgid "Do you really want to unleash the powers of the butterfly? (y or n)"
 msgstr ""
 
-#. TRANSLATORS: Grimacs's echo area after C-x C-s (Emacs's words): %s is the note's path in Notes. One line
-#. of about 1200 px at 44 px.
+#. TRANSLATORS: Grimacs's echo area (Emacs's words) after C-x C-s on a file with no unsaved edits. Keep the
+#. parentheses. One line of about 1000 px at 44 px.
+#: rust/src/grimacscmd.rs
+msgid "(No changes need to be saved)"
+msgstr ""
+
+#. TRANSLATORS: Grimacs's question (Emacs's words) on C-x k for a file outside Notes with unsaved edits: %s is
+#. the buffer's name; yes closes it (its edits stay only in its auto-save copy), no keeps it. Keep "(yes or
+#. no)" and the answers yes and no as they are. One line of about 1700 px at 44 px.
 #: rust/src/grimacscmd.rs
 #, c-format
-msgid "Wrote %s"
+msgid "Buffer %s modified; kill anyway? (yes or no) "
 msgstr ""
 
 #. TRANSLATORS: a line of Grimacs's *Messages*: a file in Notes the node index left out, %s its path; why
@@ -3564,6 +3776,12 @@ msgstr ""
 msgid "Not indexed (too many notes): %s"
 msgstr ""
 
+#. TRANSLATORS: Grimacs's C-x C-f prompt on a computer (find-file): a path follows it, starting with the
+#. folder (~ the home folder). About 400 px at 44 px.
+#: rust/src/grimacscmd.rs
+msgid "Find file: "
+msgstr ""
+
 #. TRANSLATORS: Grimacs's C-x C-f prompt (find-file): the path of a note in Notes, "~/" standing for the Notes
 #. folder (keep it). About 600 px at 44 px.
 #: rust/src/grimacscmd.rs
@@ -3585,6 +3803,13 @@ msgstr ""
 #: rust/src/grimacscmd.rs
 #, c-format
 msgid "%s, page %d"
+msgstr ""
+
+#. TRANSLATORS: Grimacs's echo area when an Org link would run a command (shell: and elisp: links,
+#. which Emacs can run): Grimacs never does. Keep "shell:" and "elisp:". One line of about 1100 px at
+#. 44 px.
+#: rust/src/grimacscmd.rs
+msgid "Grimacs never runs shell: or elisp: links."
 msgstr ""
 
 #. TRANSLATORS: (also) a text note's: a web address is opened on a computer, not on the device.
