@@ -1,0 +1,17 @@
+;;; commands and hooks (grimacs_28_init_commands_hooks)
+(defun my/stamp ()
+  "Insert a stamp at point."
+  (interactive)
+  (insert "stamped ")
+  (message "Stamped"))
+(keymap-global-set "C-c s" #'my/stamp)
+(defun my/find-then-mark ()
+  "Find a node, then mark it."
+  (interactive)
+  (org-roam-node-find)
+  (insert "marked "))
+(keymap-global-set "C-c k" (kmacro "C-a C-k"))
+(keymap-global-set "C-c q" (kmacro "C-x C-c y"))
+(add-hook 'find-file-hook (lambda () (message "Visited")))
+(add-hook 'before-save-hook (lambda () (insert "!")))
+(add-hook 'after-save-hook (lambda () (message "Saved by hand")))

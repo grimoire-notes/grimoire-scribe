@@ -16,7 +16,8 @@ wait 1200
 expect grimacs.whichkey is C-c
 expect grimacs.whichkey.row.1 is & → org-mark-ring-goto
 expect grimacs.whichkey.row.2 is d → dashboard-open
-expect grimacs.whichkey.row.3 is n → +roam
+expect grimacs.whichkey.row.3 is I → find-user-init-file
+expect grimacs.whichkey.row.4 is n → +roam
 key 34 1
 keyup 34 1
 wait 200
@@ -41,7 +42,7 @@ wait 200
 tap grimacs chip.C-c
 wait 200
 expect grimacs.whichkey is C-c
-tap grimacs wk.3
+tap grimacs wk.4
 wait 200
 expect grimacs.whichkey is C-c n
 tap grimacs wk.3
