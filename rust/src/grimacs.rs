@@ -3439,7 +3439,7 @@ mod tests {
         key(&mut a, 45, M);
         typ(&mut a, "replace-string");
         key(&mut a, RET, 0);
-        assert_eq!(probe(&mut a, "mini"), "Replace string (default foo → qux): ");
+        assert_eq!(probe(&mut a, "mini"), "Replace string (default foo -> qux): ");
         key(&mut a, RET, 0);
         assert_eq!(probe(&mut a, "text"), "qux bar Qux baz qux\\nqux\\n");
         assert_eq!(probe(&mut a, "echo"), "Replaced 2 occurrences");

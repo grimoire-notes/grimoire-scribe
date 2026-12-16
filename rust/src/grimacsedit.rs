@@ -248,10 +248,10 @@ fn replace_ask(a: &mut App, query: bool) {
     let p = match (es(a).last.clone(), query) {
         // TRANSLATORS: Grimacs's query-replace prompt with the last replacement as its default (Emacs's words): %s
         // what was replaced, %s with what. About 1200 px at 44 px.
-        (Some((f, t)), true) => cformat!(tr("Query replace (default %s → %s): "), f.as_str(), t.as_str()),
+        (Some((f, t)), true) => cformat!(tr("Query replace (default %s -> %s): "), f.as_str(), t.as_str()),
         // TRANSLATORS: Grimacs's replace-string prompt with the last replacement as its default (Emacs's words): %s
         // what was replaced, %s with what. About 1200 px at 44 px.
-        (Some((f, t)), false) => cformat!(tr("Replace string (default %s → %s): "), f.as_str(), t.as_str()),
+        (Some((f, t)), false) => cformat!(tr("Replace string (default %s -> %s): "), f.as_str(), t.as_str()),
         // TRANSLATORS: Grimacs's query-replace prompt (Emacs's words, M-%). About 500 px at 44 px.
         (None, true) => tr("Query replace: ").to_string(),
         // TRANSLATORS: Grimacs's replace-string prompt (Emacs's words). About 500 px at 44 px.
