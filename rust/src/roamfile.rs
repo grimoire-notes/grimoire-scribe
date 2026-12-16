@@ -946,7 +946,7 @@ fn parse_md(rel: &str, t: &str, mtime: i64) -> Parsed {
 pub fn parse(rel: &str, text: &str, d: Dialect, mtime: i64) -> Parsed {
     match d {
         Dialect::Org => parse_org(rel, text, mtime),
-        Dialect::Md => parse_md(rel, text, mtime),
+        Dialect::Md | Dialect::Fixed => parse_md(rel, text, mtime),
     }
 }
 
@@ -990,7 +990,7 @@ pub fn link_context(text: &str, d: Dialect, pos: usize) -> (String, Vec<String>)
             let lines: Vec<&str> = (k..end).map(|j| o.s(j)).filter(|s| !is_comment(s)).collect();
             (lines.join("\n"), h.map(|h| head_olp(&o, h, true)).unwrap_or_default())
         }
-        Dialect::Md => {
+        Dialect::Md | Dialect::Fixed => {
             let ln = split_lines(text);
             let s = |k: usize| &text[ln[k].at..ln[k].end];
             let line = ln.iter().rposition(|l| l.at <= pos).unwrap_or(0);
@@ -1157,7 +1157,7 @@ pub fn ensure_id(text: &str, d: Dialect, at: usize) -> (Vec<TextEdit>, String) {
             }
             org_put(&o, e, None)
         }
-        Dialect::Md => {
+        Dialect::Md | Dialect::Fixed => {
             let m = md_of(text);
             if let Some(id) = md_id(&m) {
                 return (Vec::new(), id);
@@ -1204,7 +1204,7 @@ pub fn values(text: &str, d: Dialect, at: usize, key: RoamKey) -> Vec<String> {
                 _ => drawer_of(&o, e).and_then(|d| d.get(org_key(key))).map(|v| split_unquote(&v, false)).unwrap_or_default(),
             }
         }
-        Dialect::Md => {
+        Dialect::Md | Dialect::Fixed => {
             let m = md_of(text);
             match key {
                 RoamKey::Alias => md_aliases(&m),
@@ -1409,7 +1409,7 @@ pub fn add_value(text: &str, d: Dialect, at: usize, key: RoamKey, value: &str) -
     }
     match d {
         Dialect::Org => org_change(text, at, key, value, true),
-        Dialect::Md => Vec::new(),
+        Dialect::Md | Dialect::Fixed => Vec::new(),
     }
 }
 
@@ -1421,7 +1421,7 @@ pub fn remove_value(text: &str, d: Dialect, at: usize, key: RoamKey, value: &str
     }
     match d {
         Dialect::Org => org_change(text, at, key, value, false),
-        Dialect::Md => Vec::new(),
+        Dialect::Md | Dialect::Fixed => Vec::new(),
     }
 }
 
@@ -1573,7 +1573,7 @@ pub fn backlinks_text(title: &str, back: &[TextEntry], refl: &[TextEntry], pages
 pub fn node_at(text: &str, d: Dialect, rel: &str, at: usize, mtime: i64) -> Option<RoamNode> {
     let p = parse(rel, text, d, mtime);
     match d {
-        Dialect::Md => p.nodes.into_iter().next(),
+        Dialect::Md | Dialect::Fixed => p.nodes.into_iter().next(),
         Dialect::Org => {
             let o = org_of(text);
             match node_entry_at(&o, at)? {

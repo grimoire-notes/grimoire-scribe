@@ -1,7 +1,7 @@
 # rust-only
 # root: roam_page_1_link
 # Grimacs end to end (#492): a page's link to a node, tapped with a finger, saves the page and opens the node in
-# Grimacs (from the page); Grimacs's Back returns to the page as it was left.
+# Grimacs (from the page); Grimacs's Back returns to the page as it was left, and so does C-x C-c (#524).
 wait 300
 tap library card.1
 wait 300
@@ -27,8 +27,10 @@ tap 1250 1300
 wait 400
 expect screen is grimacs
 expect grimacs.buffer has -harbour.org
-key 1 0
-keyup 1 0
+key 45 1
+key 46 1
+keyup 46 1
+keyup 45 1
 wait 400
 expect screen is editor
 expect editor.page is 1

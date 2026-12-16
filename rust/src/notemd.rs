@@ -134,6 +134,9 @@ pub struct Span {
     pub done: bool,
     pub hidden: bool,
     pub stub: bool,
+    /// org-pretty (orgpretty.rs): drawn as this glyph in its place (0 none), and slanted (Org's `/italic/`)
+    pub glyph: u8,
+    pub italic: bool,
 }
 
 /// One replacement in a text: at a byte, so many bytes taken out and this put in.

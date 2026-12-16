@@ -162,7 +162,7 @@ fn nb_ok(s: &str) -> bool {
 fn ext_char(d: Dialect) -> char {
     match d {
         Dialect::Org => 'o',
-        Dialect::Md => 'm',
+        Dialect::Md | Dialect::Fixed => 'm',
     }
 }
 
