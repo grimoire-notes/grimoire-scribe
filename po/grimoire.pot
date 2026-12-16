@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Grimoire 2.5.0-beta.0\n"
 "Report-Msgid-Bugs-To: https://github.com/ganten1998/grimoire-scribe/issues\n"
-"POT-Creation-Date: 2026-12-15 20:25-0600\n"
+"POT-Creation-Date: 2026-12-16 00:28-0600\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -3656,6 +3656,14 @@ msgstr ""
 msgid "The ink has been flipped, bit by bit."
 msgstr ""
 
+#. TRANSLATORS: Grimacs's echo area when auto-save-visited-mode would write a file outside Notes but
+#. the copy of it from before (name~) cannot be kept: %s is the file's path; C-x C-s asks whether to
+#. save it anyway (keep C-x C-s as it is). One line of about 1700 px at 44 px.
+#: rust/src/grimacscmd.rs
+#, c-format
+msgid "Couldn't keep a backup of %s: not saved (C-x C-s asks)"
+msgstr ""
+
 #. TRANSLATORS: Grimacs's echo area after M-x org-pretty (Emacs's words for a mode turned on): the notes are
 #. drawn with their markup out of sight. One line of about 700 px at 44 px.
 #: rust/src/grimacscmd.rs
@@ -3764,6 +3772,21 @@ msgstr ""
 #. parentheses. One line of about 1000 px at 44 px.
 #: rust/src/grimacscmd.rs
 msgid "(No changes need to be saved)"
+msgstr ""
+
+#. TRANSLATORS: Grimacs's question (Emacs's words) on C-x k for a file outside Notes with unsaved edits: %s is
+#. the buffer's name; yes closes it (its edits stay only in its auto-save copy), no keeps it. Keep "(yes or
+#. no)" and the answers yes and no as they are. One line of about 1700 px at 44 px.
+#: rust/src/grimacscmd.rs
+#, c-format
+msgid "Buffer %s modified; kill anyway? (yes or no) "
+msgstr ""
+
+#. TRANSLATORS: as "Buffer %s modified; kill anyway? (yes or no) ", when the init file sets use-short-answers:
+#. y closes it, n keeps it. Keep "(y or n)" and the answers y and n as they are.
+#: rust/src/grimacscmd.rs
+#, c-format
+msgid "Buffer %s modified; kill anyway? (y or n) "
 msgstr ""
 
 #. TRANSLATORS: a line of Grimacs's *Messages*: a file in Notes the node index left out, %s its path; why
@@ -4049,6 +4072,13 @@ msgstr ""
 msgid "Not a condition Grimacs knows: %s"
 msgstr ""
 
+#. TRANSLATORS: a line of Grimacs's *Warnings* buffer: the first %s is a variable's name, the second the values
+#. it takes, as Lisp writes them ('super, 'control, 'meta). Keep each %s as it is.
+#: rust/src/grimacsinit.rs
+#, c-format
+msgid "%s takes one of: %s"
+msgstr ""
+
 #. TRANSLATORS: a line of Grimacs's *Warnings* buffer: %s is a key sequence (C-g) or a variable the init file
 #. may not change. Keep %s as it is.
 #: rust/src/grimacsinit.rs
@@ -4104,20 +4134,6 @@ msgstr ""
 msgid "Not a key: %s"
 msgstr ""
 
-#. TRANSLATORS: a line of Grimacs's *Warnings* buffer: %s is a name the init file binds or runs that is no
-#. command Grimacs has. Keep %s as it is.
-#: rust/src/grimacsinit.rs
-#, c-format
-msgid "Not a command: %s"
-msgstr ""
-
-#. TRANSLATORS: added after "Not a command: %s" in *Warnings*: %s is the name of a command Grimacs has
-#. that is spelled nearly so. Keep %s as it is.
-#: rust/src/grimacsinit.rs
-#, c-format
-msgid "Did you mean %s?"
-msgstr ""
-
 #. TRANSLATORS: a line of Grimacs's *Warnings* buffer: %s is a key sequence that leads to more keys (C-x,
 #. C-c n), which the init file may not bind. Keep %s as it is.
 #: rust/src/grimacsinit.rs
@@ -4133,11 +4149,12 @@ msgstr ""
 msgid "%s: keys in insert state start with C-, M- or a named key"
 msgstr ""
 
-#. TRANSLATORS: a line of Grimacs's *Warnings* buffer: %s is a key (such as s-k, Command+K on a Mac) this
-#. machine's keyboard cannot type; the binding is kept for a machine that can. Keep %s as it is.
+#. TRANSLATORS: a line of Grimacs's *Warnings* buffer: %s is a key the init file binds that no keyboard
+#. gives Grimacs (C-M-x: Ctrl with Alt is AltGr, which types characters; F11 and F12); the binding is
+#. skipped. Keep %s and C-M- as they are.
 #: rust/src/grimacsinit.rs
 #, c-format
-msgid "%s is not a key here; kept for a machine that has it"
+msgid "Grimacs can't read %s (no C-M- chords, F11 or F12): skipped"
 msgstr ""
 
 #. TRANSLATORS: a line of Grimacs's *Warnings* buffer: the first %s is the name of a command the init file
@@ -4174,6 +4191,28 @@ msgstr ""
 #: rust/src/grimacsinit.rs
 #, c-format
 msgid "%s is not a command (no (interactive))"
+msgstr ""
+
+#. TRANSLATORS: a line of Grimacs's *Warnings* buffer: the first %s is a name the init file binds or runs
+#. that is no command Grimacs has, the second a command Grimacs has that is spelled nearly so. Keep each
+#. %s as it is.
+#: rust/src/grimacsinit.rs
+#, c-format
+msgid "Not a command: %s. Did you mean %s?"
+msgstr ""
+
+#. TRANSLATORS: a line of Grimacs's *Warnings* buffer: %s is a name the init file binds or runs that is no
+#. command Grimacs has. Keep %s as it is.
+#: rust/src/grimacsinit.rs
+#, c-format
+msgid "Not a command: %s"
+msgstr ""
+
+#. TRANSLATORS: a line of Grimacs's *Warnings* buffer: %s is a form of the init file whose string would be
+#. longer than Grimacs takes (16 KiB). Keep %s as it is.
+#: rust/src/grimacsinit.rs
+#, c-format
+msgid "%s is too long"
 msgstr ""
 
 #. TRANSLATORS: Grimacs's echo area for describe-key (C-h k): the first %s is the keys

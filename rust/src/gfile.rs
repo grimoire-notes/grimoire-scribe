@@ -600,8 +600,11 @@ fn tmp_drop(tmp: &str, id: (u64, u64)) {
 /// (tmp_beside), written whole and synced; the permission bits `mode` (the original's, `& 0o777`; None: a new file's,
 /// 0666 less the umask) set on it, a refused chmod logged and let go; `reach.keep_metadata` when `real` is there;
 /// `reach.replace` (rename onto the real path: a link to it stays a link); the folder synced. On any failure the
-/// temporary is removed and `real` is as it was. Inside Grimoire's data folder it writes only in Grimacs's own
-/// `grimacs` folder (a backup kept there); anywhere else there it is refused, as permission denied.
+/// temporary is removed and `real` is as it was. On Unix the temporary takes the file's group when it has another;
+/// when the account cannot give it that group, the bytes are written into the file itself instead (Emacs's
+/// backup-by-copying-when-mismatch), so a file shared through its group keeps it. Inside Grimoire's data folder it
+/// writes only in Grimacs's own `grimacs` folder (a backup kept there); anywhere else there it is refused, as
+/// permission denied.
 pub fn write_beside(real: &str, bytes: &[u8], mode: Option<u32>, reach: &dyn FileReach) -> std::io::Result<()> {
     use std::io::Write;
     let dir = reach.canonical(parent_of(real)).unwrap_or_else(|| parent_of(real).to_string());
@@ -609,6 +612,16 @@ pub fn write_beside(real: &str, bytes: &[u8], mode: Option<u32>, reach: &dyn Fil
         return Err(std::io::ErrorKind::PermissionDenied.into());
     }
     let (tmp, mut f, id) = tmp_beside(real, mode.is_some())?;
+    #[cfg(unix)]
+    if let Some(gid) = group_to_keep(real, &f) {
+        use std::os::unix::io::AsRawFd;
+        // SAFETY: the descriptor is open for the call; an owner of -1 leaves the owner as it is.
+        if unsafe { libc::fchown(f.as_raw_fd(), libc::uid_t::MAX, gid) } != 0 {
+            drop(f);
+            tmp_drop(&tmp, id);
+            return write_in_place(real, bytes);
+        }
+    }
     let fail = |e: std::io::Error| {
         tmp_drop(&tmp, id);
         e
@@ -633,6 +646,25 @@ pub fn write_beside(real: &str, bytes: &[u8], mode: Option<u32>, reach: &dyn Fil
         let _ = d.sync_all();
     }
     Ok(())
+}
+
+/// The group the file at `real` has, when the temporary `f` beside it has another (None: no file there yet).
+#[cfg(unix)]
+fn group_to_keep(real: &str, f: &std::fs::File) -> Option<libc::gid_t> {
+    use std::os::unix::fs::MetadataExt;
+    let want = std::fs::metadata(real).ok()?.gid();
+    (f.metadata().ok()?.gid() != want).then_some(want)
+}
+
+/// `bytes` written into the file at `real` itself (truncated, written whole, synced): for a file whose group a new
+/// file beside it cannot have.
+#[cfg(unix)]
+fn write_in_place(real: &str, bytes: &[u8]) -> std::io::Result<()> {
+    use std::io::Write;
+    use std::os::unix::fs::OpenOptionsExt;
+    let mut f = std::fs::OpenOptions::new().write(true).truncate(true).custom_flags(libc::O_NOFOLLOW | libc::O_NOCTTY).open(real)?;
+    f.write_all(bytes)?;
+    f.sync_all()
 }
 
 /// The permission bits of the file at `real` (`& 0o777`), None when it is not there (or off Unix).
@@ -695,14 +727,17 @@ pub fn backup_ok(bak: &str) -> bool {
     }
 }
 
-/// A path written as one name, Emacs's way for a folder of auto-saves and backups: `!` doubled, `/` and `:` made
-/// `!` (`/Users/me/plan.txt` is `!Users!me!plan.txt`).
+/// A path written as one name, Emacs's way for a folder of auto-saves and backups: `!` doubled, `/` made `!`
+/// (`/Users/me/plan.txt` is `!Users!me!plan.txt`), and a drive's `:` (`C:/...`) made `!` too. Any other `:` stays,
+/// so `a:b` and `a/b` never share a name.
 pub fn encode_path(real: &str) -> String {
+    let drive = real.as_bytes().get(1) == Some(&b':') && real.as_bytes()[0].is_ascii_alphabetic();
     let mut out = String::with_capacity(real.len() + 8);
-    for c in real.chars() {
+    for (k, c) in real.char_indices() {
         match c {
             '!' => out.push_str("!!"),
-            '/' | ':' => out.push('!'),
+            '/' => out.push('!'),
+            ':' if drive && k == 1 => out.push('!'),
             c => out.push(c),
         }
     }
@@ -1028,6 +1063,25 @@ pub(crate) mod tests {
             write_beside(&real, b"through\n", mode_bits(&real), &r).unwrap();
             assert!(std::fs::symlink_metadata(at("link.txt")).unwrap().file_type().is_symlink());
             assert_eq!(std::fs::read(at("link.txt")).unwrap(), b"through\n");
+            // a file of another of the account's groups keeps that group (Linux gives a new file the saver's group,
+            // a Mac the folder's)
+            {
+                use std::os::unix::fs::MetadataExt;
+                // SAFETY: getgroups with a 64-entry buffer writes at most 64 ids.
+                let mut gs = [0 as libc::gid_t; 64];
+                let n = unsafe { libc::getgroups(64, gs.as_mut_ptr()) }.max(0) as usize;
+                let have = std::fs::metadata(at("x.txt")).unwrap().gid();
+                if let Some(&g) = gs[..n].iter().find(|&&g| g != have) {
+                    let c = std::ffi::CString::new(at("x.txt")).unwrap();
+                    // SAFETY: a valid NUL-terminated path; an owner of -1 leaves the owner as it is.
+                    if unsafe { libc::chown(c.as_ptr(), libc::uid_t::MAX, g) } == 0 {
+                        write_beside(&at("x.txt"), b"group\n", mode_bits(&at("x.txt")), &r).unwrap();
+                        assert_eq!(std::fs::metadata(at("x.txt")).unwrap().gid(), g);
+                        assert_eq!(std::fs::read(at("x.txt")).unwrap(), b"group\n");
+                        assert_eq!(mode_bits(&at("x.txt")), Some(0o755));
+                    }
+                }
+            }
             // SAFETY: geteuid has no arguments and cannot fail.
             if unsafe { libc::geteuid() } != 0 {
                 std::fs::create_dir(at("ro")).unwrap();
@@ -1049,7 +1103,11 @@ pub(crate) mod tests {
     fn backup_and_auto_save_names() {
         assert_eq!(backup_path("/home/me/plan.txt", None), "/home/me/plan.txt~");
         assert_eq!(backup_path("/home/me/plan.txt", Some("/home/me/.bak/")), "/home/me/.bak/!home!me!plan.txt~");
-        assert_eq!(encode_path("/a!b/c:d"), "!a!!b!c!d");
+        assert_eq!(encode_path("/a!b/c:d"), "!a!!b!c:d");
+        assert_eq!(encode_path("C:/Users/me"), "C!!Users!me");
+        // (a `:` in a name and a folder's `/` never share a copy)
+        assert_ne!(encode_path("/x/notes 10:30.txt"), encode_path("/x/notes 10/30.txt"));
+        assert_ne!(autosave_path("/x/notes 10:30.txt"), autosave_path("/x/notes 10/30.txt"));
         let home = scratch("names");
         assert_eq!(crate::store::store_init(&format!("{home}/grimoire")), 0);
         let dir = autosave_dir();
