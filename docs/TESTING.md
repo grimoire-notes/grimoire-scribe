@@ -4268,3 +4268,48 @@ question; only what the owner reports is a result.
    latter?
 6. **Command**: on a Mac, with `(setq mac-command-modifier 'control)`, does Command+N move down a line, and C-h k on it
    name C-n?
+
+## 2.5, Custom layouts and planners (issue #493): device checks
+
+Not yet run on a device. The Mac's tests cover the model, drawing, storage, the builder's fit on 1404 x 1872, 1860 x
+2480, 1920 x 2560 and 1986 x 2648 both ways, the planner's counts and links (docs/DESIGN.md, Custom layouts and
+planners), and the scenarios z_layout_*, z_layout_host_* and z_planner_*. On a Kindle Scribe (and a 1404 x 1872
+screen where noted):
+
+1. **Building with the pen**: in a notebook, Paper, Custom layout..., Start from... Dot grid. Does a pen line across
+   the preview split the region where it was drawn, snapping to a half or a third when near one? Does a finger tap
+   select a region and a finger drag on a line between regions resize it, with the pen's hand resting on the screen
+   ignored? Does Use layout draw the page crisply, and does Undo take it back in one step?
+2. **Planner tabs by finger**: New planner from the + menu, Create planner. Does it open on today's page? Does a
+   finger tap on a month tab, a day cell of the Year page and a heading's arrows go to the right page, with the page's
+   own tab drawn black? Where the toolbar panel covers the tab column, is moving the panel enough, or should the tabs
+   sit at the left?
+3. **1404 x 1872 upright fit**: is every control of the builder (each inspector tab, the paper grid, Start from...,
+   the name keyboard) whole and easy to hit, and is the preview large enough to draw a cut on?
+4. **A planner PDF in a desktop reader**: export a planner's PDF. Do its tabs and day cells work as links, and does
+   the outline list the months, weeks and days by name?
+5. **Erasing on two planner day pages**: write over the date heading on one day page, turn to the next, write and
+   erase there with the precise eraser. Does the erased area show the second page's own date, never the first's?
+6. **A planner day page's layout changed**: on a day page, Paper, Custom layout.... Does the preview show the page's
+   own date and arrows? Change a region, Use layout, This page: does the page keep its date and its tabs? Then go to
+   the Home and open the planner again: does it open on today's page?
+7. **A centered page and its background** (#527; tests/scenarios/z_layout_6_center.qs, z_layout_7_center_margins.qs,
+   z_layout_8_center_small.qs): Paper, Custom layout..., Page, Layout area Centered. Do the size chips, the margin
+   steppers and Keep centered read clearly to someone who never used the sheet? Drag the center's edge with a finger:
+   does the readout stay readable under the finger, and does the opposite margin follow? Background Quatrefoils,
+   Strong: on the page, are the motifs crisp and none cut in half at the center's edge? Start from... Daily, Into the
+   center: is the frame and the background kept?
+8. **The sheet for a first-time user** (#527): with no explanation, can someone make a page of a heading over a
+   checklist (Contents tab, Holds), resize it (Size tab, or a drag with the readout), and find their way back up with
+   the crumb line? Does a pen line too short to cut say why? On a paired keyboard, do the arrows, Shift+arrows, Delete,
+   Ctrl+Z and Escape do what the sheet's buttons do?
+9. **Pick a date** (#527): on a page made from a layout with a date heading, Paper, Custom layout..., Page, Date this
+   page, Pick a date, a day and a month on, Use layout. Does the heading show that date, and does reopening the sheet
+   show it again (and None take it away)?
+10. **A page of tabs outside a planner** (#527; tests/scenarios/z_layout_6_tabs.qs): on a notebook's page made of one
+    Tabs block, Paper, Custom layout..., the Tabs region, Contents: rename the Index tab, switch the Year tab off; Page,
+    Date this page: None keeps the page undated (no month filled black, the Year tab its word), Today fills this
+    month. Use layout. A finger tap on the Index tab opens the Index; on a month tab, Link to...; once linked, the tab
+    follows. A box drawn by hand over part of a tab before this version: does a tap anywhere on that tab follow it,
+    never offering a second link? A planner's Index page, Custom layout..., Use layout: is its heading unchanged (no
+    date added)?
