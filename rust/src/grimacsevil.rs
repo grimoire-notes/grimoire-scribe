@@ -1737,7 +1737,7 @@ pub(crate) fn evil_key(a: &mut App, ch: &str, t: u32) -> bool {
     }
     let kind = cur(a).kind;
     // (the start screen and dread keep their own keys: the leader and `:` are evil's there)
-    if kind == Kind::Dashboard || kind == Kind::Dread {
+    if kind == Kind::Dashboard || kind == Kind::Dread || kind == Kind::Warnings {
         return match ch {
             "SPC" => {
                 leader(a);
@@ -1993,26 +1993,35 @@ pub(crate) fn evil_state_chip(a: &mut App) {
     });
 }
 
-/// M-x evil-mode, SPC t e: evil mode on or off (kept in grimacs.ini), in normal state.
-pub(crate) fn evil_toggle(a: &mut App) {
+/// Evil mode on or off for the session (M-x evil-mode, or the init file's `(evil-mode 1)`), in normal state.
+pub(crate) fn evil_set(a: &mut App, on: bool) {
     let s = st(a);
-    let on = !s.evil.on;
+    if s.evil.on == on {
+        return;
+    }
     s.evil.on = on;
     s.evil.shown();
-    s.ini.evil = on;
-    cmd::ini_save(a);
     if on && cur(a).kind != Kind::Dashboard {
         let d = &mut cur(a).doc;
         let p = clamp(d.buf.text(), d.buf.caret());
         put(d, p);
     }
     g::redraw(a);
+}
+
+/// M-x evil-mode, SPC t e: evil mode on or off (kept in grimacs.ini), in normal state.
+pub(crate) fn evil_toggle(a: &mut App) {
+    let on = !st(a).evil.on;
+    st(a).ini.evil = on;
+    cmd::ini_save(a);
+    evil_set(a, on);
     // TRANSLATORS: Grimacs's echo area after M-x evil-mode (vim's keys on, Emacs's words). One line of about 700 px
     // at 44 px.
     let on_msg = tr("Evil mode enabled");
     // TRANSLATORS: Grimacs's echo area after M-x evil-mode again (vim's keys off). One line of about 700 px at 44 px.
     let off_msg = tr("Evil mode disabled");
-    echo(a, if on { on_msg } else { off_msg });
+    let again = crate::grimacsrun::sets_again(a, "evil-mode");
+    echo(a, &format!("{}{again}", if on { on_msg } else { off_msg }));
 }
 
 #[cfg(test)]

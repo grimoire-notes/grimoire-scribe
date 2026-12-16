@@ -58,6 +58,8 @@ pub struct Mini {
     /// a yes-or-no question (Emacs's yes-or-no-p): RET takes what was typed as it is, never a row it found, so `y`
     /// is not `yes`; with nothing typed, the selected row (a tap picks its row, whatever was typed)
     pub yes_no: bool,
+    /// a yes-or-no asked as a y-or-n (the init file's use-short-answers): its y is read as yes, its n as no
+    pub short: bool,
     /// opened by touch: the on-screen keyboard holds the input
     pub touch: bool,
     pub kb: Keyboard,
