@@ -154,7 +154,12 @@ Only data the project may train on and ship the result of, commercial use includ
   weights are published, each face's upstream license is to be confirmed once more and a face that
   cannot be confirmed dropped.
 - **Text**: 21 books in the public domain in the United States, for running English, a word list
-  with counts, and generated numbers, dates, list marks and meaningless strings.
+  with counts, and generated numbers, dates, list marks and meaningless strings. Each book is
+  pinned in `fetch_data.py` by its size and SHA-256, as the fonts are: a book whose bytes changed
+  at Project Gutenberg is refused, not written, and the fetch stops, naming it and saying whether
+  its own text changed or only the header or license around it, so every training run and every
+  rebuild of the language model reads the same text. The pins are the copies every model so far
+  trained on (fetched on 2026-12-11; Project Gutenberg served the same bytes on 2026-12-15).
 - **Real characters** (`uji.py`): the UJI Pen Characters set, version 2, under CC BY 4.0: 11,640
   characters written one at a time by 60 people, as pen paths with a baseline. A writer's
   characters set side by side make unjoined words in a real hand. The set's own 20 test writers
@@ -588,7 +593,13 @@ its oldest symbol)`, down to order 1, which stores all 96 symbols. `lm.py` build
 interpolated Kneser-Ney, one discount per order (`n1 / (n1 + 2 n2)`), keeps an n-gram of order `n`
 when it was counted at least `keep[n]` times, and gives each kept context the backoff weight that
 makes its distribution sum to 1. The training text is cut into units of 1 to 8 words, each read
-from edge to edge.
+from edge to edge, and a unit that would run on past the first word of a sentence ends before it
+(`lm.py --starts`, the chance of that: 1, always), so that a unit, like a line of notes, begins
+with a sentence and its capital as often as the books allow. A sentence begins at a word whose
+first letter is a capital after a word that ends with `.`, `!` or `?` (closing quotes and brackets
+allowed), unless that word is a title or an initial (`Mr.`, `Dr.`, `J.`). Of the books' units 24%
+begin with a capital and 21% end a sentence, against 10% and 6% when the text was cut at any word,
+and the model gives a capital 18% of the probability of a unit's first character, against 12%.
 
 **The word list.** A word is a run of ASCII letters, compared in lowercase; any other character
 ends it (`don't` is `don` and `t`). The list holds every such run of two letters or more in the
@@ -610,16 +621,20 @@ defaults the model has no say in such a unit; a beta below 0 is a cost for each 
 keeps a lone character from gaining a second. The test is on the network's output, so a unit read
 as a word by the best path is read as a word.
 
-**Constants**, tuned as below and written into the model file's header, where a reader takes them
-(for networks trained on UNIPEN other values read better: "Results"):
+**Constants**, written into the model file's header, where a reader takes them: `alpha`, `beta`
+and `oov` tuned on UNIPEN's validation writers' joined writing read by r3c, the recommended
+network ("Tuning on real writing" below), `beam` and `prune` on the first runs' validation sets
+("Tuning"), and the `chars_` constants on the same writers' characters written alone ("Reading as
+characters, tuned" below). Until 2026-12-15 the header held `alpha` 0.7, `beta` 2.5 and `oov` 3,
+tuned for the first runs on synthetic ink, and no `chars_` constant:
 
 | constant | value | what |
 |---|---|---|
 | `beam` | 64 | prefixes kept after each frame |
 | `prune` | 0.0001 | a character is tried at a frame only when its probability there is at least this (below 1/96, so a frame's best output is always tried) |
-| `alpha` | 0.7 | weight of the language model's log-probability of each character and of the end |
-| `beta` | 2.5 | added for each character read |
-| `oov` | 3 | the cost of a word the list does not hold |
+| `alpha` | 0.3 | weight of the language model's log-probability of each character and of the end |
+| `beta` | 1 | added for each character read |
+| `oov` | 6 | the cost of a word the list does not hold |
 | `chars_frames` | 14 | a unit of at most this many frames (about two characters at stride 3) is read as characters; 0: never by length |
 | `chars_spaced` | 1 | 1: a unit whose best path is single characters apart is read as characters |
 | `chars_alpha`, `chars_beta` | 0, -2 | `alpha` for a unit read as characters, and `beta` for a character alone (no word-list cost) |
@@ -645,24 +660,32 @@ level's nodes `child[i]` to `child[i + 1] - 1`, sorted by symbol; level 1's node
 A reader refuses a file whose size is not what the header implies.
 
 `fixtures/decode/` is the runtime's test of the reading: a language model file of order 3 made from
-seven lines written for it (3 KB, with a word list of 25 words and the constants above but
-`chars_frames` 3, as its units have 2 frames a character), and `expected.json` with the model's 96
-values after six contexts (`\n` is the edge) and eight units of network output made by hand (each
-frame: every output at `rest` but those listed), each with its best path, how it is read (0 as
-words, 1 a character alone, 2 characters apart), its beam reading and that reading's score. In three of them the model and the list
+seven lines written for it (3 KB, with a word list of 25 words and its own constants: the first
+ones, `alpha` 0.7, `beta` 2.5, `oov` 3, `beam` 64, `prune` 0.0001 (`decode.FIXTURE_DECODE`), and
+the `chars_` constants above but `chars_frames` 3, as its units have 2 frames a character), and
+`expected.json` with the model's 96 values after six contexts (`\n` is the edge) and eight units
+of network output made by hand (each frame: every output at `rest` but those listed), each with
+its best path, how it is read (0 as words, 1 a character alone, 2 characters apart), its beam
+reading and that reading's score. In three of them the model and the list
 mend a letter (`roin`, `nap`, `thc`); a doubled letter, a word no list holds (`zork`) and letters
 after a digit (`3pm`) are read as written; a lone capital (`A`) and a capital among letters apart
 (`t B a`), which the model would read small, are read as characters.
 
-The model as built (`en.lm`): 2,128,694 bytes, of which 1,457,736 are n-grams (96, 9,101, 34,773,
-80,269 and 113,181 by order), 670,346 the word list (73,230 words) and 612 the header. For stage B
-it goes into the package's one artifact, as a section of `model.bin` after the weights in place
+The model as built (`en.lm`, since 2026-12-15): 2,115,686 bytes, of which 1,444,644 are n-grams
+(96, 9,098, 34,741, 79,667 and 110,727 by order), 670,346 the word list (73,230 words) and 696 the
+header (612 before its five `chars_` constants); 894,475 units of text, 16,656,663 characters. `lm.py` builds it byte for byte from the
+pinned books and lists (`test_lm.py` checks this against `DATA/lm/en.lm` with `HWR_DATA`). The
+model before it, cut at any word and with the first constants in its header, is kept as
+`DATA/lm/en-r2.lm` (2,128,694 bytes); `lm.py --starts 0` builds its n-grams and word list again
+byte for byte. The beam readings of "Round 2 baseline" and "Results" are with it. For stage B the
+model goes into the package's one artifact, as a section of `model.bin` after the weights in place
 of today's `lexicon` (a `model.bin` format 2); until then `evaluate.py --lm` reads the file on its
 own.
 
 **Sources**, and only these:
 
-- The n-grams: the running text of 17 of the 21 books (public domain in the United States). Never
+- The n-grams: the running text of 17 of the 21 books (public domain in the United States), the
+  pinned files: `lm.py` refuses to build from a book folder that is not exactly them. Never
   the two held-out books, nor the two validation books (`lm.VAL_BOOKS`: The Time Machine, and The
   Strange Case of Dr Jekyll and Mr Hyde), kept out so that the constants are tuned on text the
   language model has not seen. The network has seen it: the fonts and UJI training sources write
@@ -703,6 +726,43 @@ constants, then `alpha`, `beta` and `oov` on a grid, then `beam` and `prune`. w0
 any choice. On real joined writing the constants are tuned again with `evaluate.py --unipen val
 --lm FILE --grid ...`, which measures UNIPEN's validation writers' joined units (cursive words and
 lines of text) for each combination.
+
+**Tuning on real writing** (2026-12-15). r3c's reading of UNIPEN's validation writers' joined
+writing (9,617 units, 106,801 characters), by the beam, over `alpha` 0.2, 0.3 and 0.4, `beta` 0.5,
+1 and 1.5 and `oov` 5, 6 and 7, for the model cut at any word (`en-r2.lm`) and for models cut where
+sentences begin at the chances 0.5 and 1. Each read best at `alpha` 0.3, `beta` 1, `oov` 6, inside
+the grid on every axis, on a shallow surface (4.10% to 4.34% over the grid; at `alpha` 0.2 or 0.4
+the best was 4.16% to 4.21%). w01 and UNIPEN's test writers had no part.
+
+| Language model | Constants | UNIPEN validation, joined | Lines of text | Cursive words |
+|---|---|---|---|---|
+| `en-r2.lm`, cut at any word | 0.7, 2.5, 3 (its header) | 4.77% | 5.49% | 3.90% |
+| `en-r2.lm` | 0.3, 1, 6 | 4.11% | 4.68% | 3.43% |
+| cut where sentences begin at the chance 0.5 | 0.3, 1, 6 | 4.12% | | |
+| **`en.lm`, cut where sentences begin, always** | **0.3, 1, 6 (its header)** | **4.10%** | **4.65%** | **3.43%** |
+
+At the same constants the new model reads 151 units of the 9,617 otherwise (69 better, 54 worse):
+4.102% against 4.113%, a difference whose 95% interval over the 70 people is -0.036 to +0.024
+points, so no change is measured. With each file's own header the reading goes from 4.77% to
+4.10% (-0.67 points, -1.00 to -0.39), which is the constants. The guards, by the beam, read the
+same at the same constants (`en-r2.lm` and `en.lm`: UJI's 20 test writers 1.86% and 1.89%, the
+held-out fonts 3.34% and 3.38%, the training fonts 1.56% and 1.57%). At the first constants, which
+were tuned on such sets, `en-r2.lm` read them at 1.92%, 3.14% and 1.71%: with the new file and its
+constants the held-out fonts read 0.24 points worse, inside the guard's 2 points, and the others
+better.
+
+A line's first letter: of the joined units whose label begins with a capital (1,872), the beam
+reads the first letter right in 1,572 with `en.lm` and 1,570 with `en-r2.lm` at the same
+constants (best path 1,612), and in the other case in 179 and 181; at the first constants
+`en-r2.lm` read 1,522 right and 239 in the other case. Of those that begin with a small letter
+(7,610), 7,390 and 7,395 (best path 7,192). So the capitals that the beam read small at a line's
+start (round 2's "Call", "Meeting", "Why") came mostly from the first constants, and at `alpha` 0.3
+the model's lean at a unit's start moves few readings: models that give a capital 12%, 18% and 24%
+of a unit's first character read 1,570, 1,572 and 1,577 of those capitals right (the last one,
+not used, counted each unit that begins a sentence twice; joined 4.09%). Taking the network's own
+case for the first letter where the beam reads the same letter in the other case reads 4.110%
+against 4.102% (68 units changed: 29 better, 38 worse), because the network also reads small
+letters as capitals there.
 
 **What each choice gave**, as the mean character error rate over the four validation sets (two
 sets, runs a1 and a2), at `beam` 16, `prune` 0.001, `alpha` 0.5, `beta` 2, `oov` 3 unless said:
@@ -807,9 +867,10 @@ as `lm.py` does.
 
 Three rounds of training on the merged code (commit 61e6ac83), nine runs, each measured as in
 "Measuring, and the checkpoint kept". Every number is a character error rate in percent, by CTC's
-best path and by the beam with `en.lm` at the constants in its header (alpha 0.7, beta 2.5, oov 3)
-on the same output of the network. The primary measure is the joined writing of UNIPEN's
-validation writers: 70 people, 8,312 cursive words and 1,305 lines of text, 106,801 characters.
+best path and by the beam with `en.lm` at the constants in its header (alpha 0.7, beta 2.5, oov 3;
+that file is now `en-r2.lm`, "Reading") on the same output of the network. The primary measure is
+the joined writing of UNIPEN's validation writers: 70 people, 8,312 cursive words and 1,305 lines
+of text, 106,801 characters.
 Their shares are uneven: the two who wrote most hold 34.9% of the characters and the ten who wrote
 most 64.6%, about as concentrated as 12 writers of equal shares, so the measure leans on a few
 hands (the bootstrap below resamples people). A run was not to be taken if its UJI test writers or
@@ -1021,6 +1082,9 @@ $PY export.py --fixture fixtures/tiny               # only when the format or th
 $PY decode.py --fixture fixtures/decode             # only when the reading or its file changes
 $PY -m unittest -v test_sheets                      # the sheets, collect.py, the donated source, the guard
 HWR_DATA=DATA $PY -m unittest -v test_sheets        # and the checks on the books and w01's sheets
+$PY -m unittest test_fetch_data test_lm             # the pinned books, the language model's text and constants
+$PY -m unittest -v test_hwr                         # characters and numbers, the samplers' pinned draws, reading as characters
+HWR_DATA=DATA $PY -m unittest test_fetch_data test_lm  # and DATA's books against the pins, en.lm against a rebuild
 ```
 
 ## Real handwriting
@@ -1087,13 +1151,15 @@ set 1 under any name, and a row whose text is not its set's.
 - **The reading**: `decode.py` and `lm.py`'s `LM` as Rust, tested against `fixtures/decode/`, and
   the language model in the package ("Reading" above). Per-character alternates with a confidence,
   for the index, are still open.
-- **The reading's constants**: networks trained on UNIPEN read best at alpha 0.3, beta 1.0 and oov
-  6 (tuned on UNIPEN's validation writers, "Results"). `en.lm`'s header holds the first runs' 0.7,
-  2.5 and 3, and `lm.py` writes its `DECODE` into every file it makes; the file that ships carries
-  the tuned values.
-- **A character alone**: the beam reads isolated capitals and marks worse than the best path
-  does, and digits and small letters better ("Results"). What the runtime does with a unit of one
-  character is open.
+- **The reading's constants**: `en.lm`'s header holds alpha 0.3, beta 1 and oov 6, tuned on
+  UNIPEN's validation writers with r3c ("Tuning on real writing"); `lm.py` writes its `DECODE` into
+  every file it makes, and the runtime takes them from the file. A network trained otherwise may
+  read better at other values: tune them again with `evaluate.py --unipen val --grid`.
+- **A character alone**: `decode.py` reads a unit of one character, or of characters written
+  apart, as characters (`Reader.as_chars`, "Reading as characters"), with the `chars_` constants
+  of the language model's header, and `fixtures/decode/` holds two such units. Whether the
+  runtime does the same is open; a runtime that does not reads a lone character otherwise than
+  `evaluate.py` does.
 - **The scale of a part of a line**: the caller passes the line's `s` when it reads one word.
 - **Speed**: the recommended model costs 8.4 million multiply-adds per written character, 3.7
   times the first runs' 2.3 million. 16-bit or 8-bit weights and the device's timing decide the
@@ -1110,6 +1176,8 @@ set 1 under any name, and a row whose text is not its set's.
 | `augment.py` | bending any source's ink the way real pens and hands differ |
 | `cost.py` | parameters and multiply-adds per written character for any sizes |
 | `decode.py`, `lm.py` | the reading (best path, beam search), the language model and word list |
+| `test_fetch_data.py`, `test_lm.py` | tests: the pinned books, the language model's training text, book check and constants |
+| `test_hwr.py` | tests: the characters' sampler and sources, the samplers' pinned draws, UNIPEN's retired split, reading as characters, the decode fixture |
 | `export.py` | `model.bin` writer and reader, the reference forward pass, the fixture |
 | `uji.py` | words from a public set of real, separately written characters |
 | `unipen.py` | UNIPEN's real handwriting: the format, the units, the split by person |
