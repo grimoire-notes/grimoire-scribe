@@ -237,6 +237,8 @@ pub(crate) enum Ask {
     SaveSome(String),
     /// the app quitting with computer files modified (grimacs_quit_veto): yes-or-no
     QuitAnyway,
+    /// C-x k on a computer file with unsaved edits (the buffer's name): yes-or-no
+    KillModified(String),
     /// M-x make-directory
     MakeDirectory,
 }

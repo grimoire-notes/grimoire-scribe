@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Grimoire 2.5.0-beta.0\n"
 "Report-Msgid-Bugs-To: https://github.com/ganten1998/grimoire-scribe/issues\n"
-"POT-Creation-Date: 2026-12-15 15:03-0600\n"
+"POT-Creation-Date: 2026-12-16 00:07-0600\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -3741,6 +3741,14 @@ msgstr ""
 #. parentheses. One line of about 1000 px at 44 px.
 #: rust/src/grimacscmd.rs
 msgid "(No changes need to be saved)"
+msgstr ""
+
+#. TRANSLATORS: Grimacs's question (Emacs's words) on C-x k for a file outside Notes with unsaved edits: %s is
+#. the buffer's name; yes closes it (its edits stay only in its auto-save copy), no keeps it. Keep "(yes or
+#. no)" and the answers yes and no as they are. One line of about 1700 px at 44 px.
+#: rust/src/grimacscmd.rs
+#, c-format
+msgid "Buffer %s modified; kill anyway? (yes or no) "
 msgstr ""
 
 #. TRANSLATORS: a line of Grimacs's *Messages*: a file in Notes the node index left out, %s its path; why

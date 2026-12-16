@@ -96,7 +96,7 @@ command (C-c, then `n +roam`, then `f`). M-x reaches every command by name.
 | M-x | execute-extended-command | the `M-x` chip |
 | C-x C-f | find-file (Notes only on a reader; any path on a computer) | `C-x` chip, `C-f` |
 | C-x C-s, C-x s | save-buffer, save-some-buffers ("Saved %d buffers") | `C-x` chip |
-| C-x b, C-x C-b, C-x k | switch-to-buffer (C-x C-b too), kill-buffer (it saves first) | `C-x` chip |
+| C-x b, C-x C-b, C-x k | switch-to-buffer (C-x C-b too), kill-buffer (a note is saved first; a computer file with edits asks) | `C-x` chip |
 | C-x C-c | save-buffers-kill-terminal (below) | `C-x` chip, `C-c` |
 | Back (the header's) | save every buffer and leave | Back |
 | C-x d | dread: a folder's listing (section 2.10) | `C-x` chip, `d` |
@@ -355,7 +355,8 @@ rows.
 | dread | the data folder as `/` | the computer's folders (section 2.10) |
 
 **The prompt.** C-x C-f (and `s-o`, evil's `:e`) asks "Find file: " with the folder in front as its input, written
-with `~`: the visited file's folder, else `~/`. The rows are the entries of the input's folder whose names start
+with `~`: the visited file's folder as its path was typed (a linked folder stays the link, as Emacs's
+default-directory; relative `file:` links go from it too), else `~/`. The rows are the entries of the input's folder whose names start
 with what is typed after its last `/` (case folded where the platform's disk folds it): folders with `/` (links to
 folders too) and dot names, never `./` or `../`. Names ending in `~` and the folders `.git/`, `.svn/` and `.hg/` are
 rows only when nothing else matches. Files visited lately come first, then shorter names, then the alphabet; the
@@ -419,8 +420,10 @@ The open is O_NOFOLLOW on the real path, then the file is looked at again before
    with its permission bits. A `name~` that is a folder, a link, another user's or a file with other names is never
    written over: "Couldn't keep a backup of %s; save anyway? (y or n)";
 5. writes the text to a new name beside the file, `.<name>.grimacs-<pid>-<n>`, made with O_EXCL (mode 0600; a new
-   file's 0666 less the umask), and syncs it; sets the file's permission bits on it, keeps the platform's metadata,
-   puts it in the file's place in one rename (a link to the file stays a link) and syncs the folder;
+   file's 0666 less the umask), and syncs it; sets the file's permission bits and group on it, keeps the platform's
+   metadata, puts it in the file's place in one rename (a link to the file stays a link) and syncs the folder. A
+   file whose group the account cannot give a new file is written into itself instead (Emacs's
+   backup-by-copying-when-mismatch), so it keeps its group;
 6. says "Wrote %s" and removes the auto-save copy.
 
 On a failure the temporary is removed, the file is as it was, the buffer keeps its edits and its text goes to the
@@ -429,14 +432,15 @@ auto-save copy: "Couldn't save %s: permission denied.", "Couldn't save %s: the d
 Grimoire's data folder `gfile::write_beside` writes only in Grimacs's own `grimacs` folder.
 
 **Auto-save copies** of files outside Notes are in `grimacs/auto-save/` in Grimoire's data folder, named as Emacs
-names a folder of them (`#!home!me!Documents!plan.txt#`: `!` doubled, `/` and `:` made `!`; a name over 200 bytes cut
-to its last 150 and a hash). They are written with mode 0600, 30 s after typing pauses and at once on Back, leaving
+names a folder of them (`#!home!me!Documents!plan.txt#`: `!` doubled, `/` and a drive's `:` made `!`; a name over
+200 bytes cut to its last 150 and a hash). They are written with mode 0600, 30 s after typing pauses and at once on Back, leaving
 and sleep, and removed by a save or by killing a buffer without edits. M-x recover-this-file reads them. Notes keep
 `#name#` beside them.
 
 **Leaving and quitting.** Back, leaving and sleep keep a modified file's edits in memory and in its auto-save copy.
 C-x s and C-x C-c ask "Save file %s? (y or n)" about each, then C-x C-c asks "Modified buffers exist; exit anyway?
-(yes or no)". A ninth buffer never puts away a modified file: "No room: save or kill a buffer first (C-x s)." The
+(yes or no)". C-x k on a modified file asks "Buffer %s modified; kill anyway? (yes or no)": yes kills it, its edits
+kept in its auto-save copy only; no or C-g keeps it. A ninth buffer never puts away a modified file: "No room: save or kill a buffer first (C-x s)." The
 app's own quit asks the same through `grimacs_quit_veto` (grimacs.rs), which the platform calls.
 
 **Another Emacs.** At a file's first edit, Emacs's lock `.#name` beside it (a link naming `user@host`) says "%s is

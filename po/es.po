@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Grimoire 1.0.0-beta\n"
 "Report-Msgid-Bugs-To: https://github.com/ganten1998/grimoire-scribe/issues\n"
-"POT-Creation-Date: 2026-12-15 15:03-0600\n"
+"POT-Creation-Date: 2026-12-16 00:07-0600\n"
 "PO-Revision-Date: 2026-10-20 08:02-0500\n"
 "Last-Translator: draft\n"
 "Language-Team: Spanish\n"
@@ -3445,7 +3445,8 @@ msgstr "(Archivo nuevo)"
 #. make-directory and RET are a command and a key (keep them). One line of about 1900 px at 44 px.
 #: rust/src/grimacscmd.rs
 msgid "Use M-x make-directory RET RET to create the directory and its parents"
-msgstr "Usa M-x make-directory RET RET para crear la carpeta y las que la contienen"
+msgstr ""
+"Usa M-x make-directory RET RET para crear la carpeta y las que la contienen"
 
 #. TRANSLATORS: Grimacs's echo area for a note whose file name is too long for a save to write (made by
 #. another program): %s is the file's name. About 1500 px at 44 px.
@@ -3607,7 +3608,9 @@ msgstr "%s ahora apunta a otro archivo: no se guardó."
 #: rust/src/grimacscmd.rs
 #, c-format
 msgid "Couldn't keep a backup of %s; save anyway? (y or n)"
-msgstr "No se pudo guardar una copia de seguridad de %s; ¿guardar de todos modos? (y o n)"
+msgstr ""
+"No se pudo guardar una copia de seguridad de %s; ¿guardar de todos modos? (y "
+"o n)"
 
 #. TRANSLATORS: Grimacs's echo area on a computer when a save is refused: %s is the file's path. One line of
 #. about 1300 px at 44 px.
@@ -3800,6 +3803,14 @@ msgstr "¿De verdad quieres desatar los poderes de la mariposa? (y o n)"
 #: rust/src/grimacscmd.rs
 msgid "(No changes need to be saved)"
 msgstr "(No hay cambios que guardar)"
+
+#. TRANSLATORS: Grimacs's question (Emacs's words) on C-x k for a file outside Notes with unsaved edits: %s is
+#. the buffer's name; yes closes it (its edits stay only in its auto-save copy), no keeps it. Keep "(yes or
+#. no)" and the answers yes and no as they are. One line of about 1700 px at 44 px.
+#: rust/src/grimacscmd.rs
+#, c-format
+msgid "Buffer %s modified; kill anyway? (yes or no) "
+msgstr "El búfer %s tiene cambios; ¿cerrarlo de todos modos? (yes o no) "
 
 #. TRANSLATORS: a line of Grimacs's *Messages*: a file in Notes the node index left out, %s its path; why
 #. in parentheses. About 1500 px at 44 px; it wraps.

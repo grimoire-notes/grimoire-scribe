@@ -1005,12 +1005,13 @@ fn canceled(a: &mut App) {
 /// A computer file's auto-save copy is written this long after typing stops (Emacs's auto-save-timeout).
 pub(crate) const AUTOSAVE_COPY_MS: u32 = 30_000;
 
-/// The folder a file prompt starts at, as shown (with `~`, ending in `/`) and as a real path: the folder of the
-/// file in front (a note's, in Notes), dread's folder, else home.
+/// The folder a file prompt starts at (and relative paths and `file:` links go from), as shown (with `~`, ending in
+/// `/`) and as an absolute path: the folder of the file in front as its path was typed (a linked folder stays the
+/// link, as Emacs's default-directory), a note's folder in Notes, dread's folder, else home.
 pub(crate) fn prompt_dir(a: &mut App, r: &'static dyn gfile::FileReach) -> (String, String) {
     let b = cur(a);
     let real = match (&b.loc, b.kind) {
-        (Loc::File { real, .. }, Kind::File) => gfile::parent_of(real).to_string(),
+        (Loc::File { shown, real }, Kind::File) => gfile::expand(gfile::parent_of(shown), r.home(), r).unwrap_or_else(|_| gfile::parent_of(real).to_string()),
         (Loc::Note(rel), Kind::File) => {
             let notes = r.canonical(&roam_dir()).unwrap_or_else(roam_dir);
             match rel.rsplit_once('/') {
@@ -1895,6 +1896,15 @@ fn answer(a: &mut App, ask: Ask, e: MiniEnd) {
             "no" => {}
             _ => ask_quit_anyway(a),
         },
+        Ask::KillModified(name) => {
+            if let Some(i) = g::buf_index(a, &name) {
+                match text.trim() {
+                    "yes" => kill_now(a, i),
+                    "no" => {}
+                    _ => kill_buffer(a, i),
+                }
+            }
+        }
         Ask::SaveKill(name) => {
             if let Some(i) = g::buf_index(a, &name).filter(|_| yes) {
                 match save_asking(a, i, Then::Kill) {
@@ -2360,14 +2370,30 @@ fn switch_default(a: &mut App) -> String {
     s.bufs.get(i).map_or_else(String::new, |b| b.name.clone())
 }
 
-/// kill-buffer: a file's edits written first (a conflicted one's to its auto-save file); the dashboard, *scratch*
-/// and *Messages* stay. A buffer whose edits could be written nowhere (the storage full, its folder gone) is kept,
-/// with "Not saved": its text is in no file yet.
+/// kill-buffer: a note's edits written first (a conflicted one's to its auto-save file); a computer file with
+/// unsaved edits asked about first (Emacs's question; yes keeps its edits in its auto-save copy only); the
+/// dashboard, *scratch* and *Messages* stay. A buffer whose edits could be written nowhere (the storage full, its
+/// folder gone) is kept, with "Not saved": its text is in no file yet.
 fn kill_buffer(a: &mut App, i: usize) {
     if i < 3 {
         show(a, i);
         return;
     }
+    let b = &st(a).bufs[i];
+    if b.kind == Kind::File && b.dirty && matches!(b.loc, Loc::File { .. }) {
+        let name = b.name.clone();
+        // TRANSLATORS: Grimacs's question (Emacs's words) on C-x k for a file outside Notes with unsaved edits: %s is
+        // the buffer's name; yes closes it (its edits stay only in its auto-save copy), no keeps it. Keep "(yes or
+        // no)" and the answers yes and no as they are. One line of about 1700 px at 44 px.
+        let q = cformat!(tr("Buffer %s modified; kill anyway? (yes or no) "), name.as_str());
+        open_yes_or_no(a, Ask::KillModified(name), &q);
+        return;
+    }
+    kill_now(a, i);
+}
+
+/// Buffer `i` (not the first three) killed after its edits are written (a computer file's to its auto-save copy).
+fn kill_now(a: &mut App, i: usize) {
     if !save_quiet(a, i) {
         echo(a, tr("Not saved"));
         return;
@@ -2651,8 +2677,8 @@ pub(crate) fn follow(a: &mut App, to: LinkTo) {
         },
         LinkTo::File(path, search) => {
             if let Some(r) = light::files_reach() {
-                // (a computer: from the buffer's real folder, through expand and locate; `~`, absolute and outside
-                // Notes followed; a file that is not there opens as a new one)
+                // (a computer: from the buffer's folder as prompt_dir has it, through expand and locate; `~`,
+                // absolute and outside Notes followed; a file that is not there opens as a new one)
                 let (_, dir) = prompt_dir(a, r);
                 push_mark(a);
                 visit_path(a, &path, &dir, r, search.map_or(Place::Keep, Place::Search));
