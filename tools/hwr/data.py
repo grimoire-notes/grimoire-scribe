@@ -6,9 +6,13 @@ trained on: the test and validation sets are written with them.
 
 Training sources (SOURCES), mixed in the shares train.py's --mix gives:
 
-    fonts    synthetic ink: training text in a training font (synth.py), a share in its joined hand
-    uji      words in the separately written characters of the UJI set's 34 training writers
-    unipen   the UNIPEN lane's hook: tools/hwr/unipen.py, when present (below)
+    fonts         synthetic ink: training text in a training font (synth.py), a share in its joined hand
+    uji           words in the separately written characters of the UJI set's 34 training writers
+    unipen        the UNIPEN lane's hook: tools/hwr/unipen.py, when present (below)
+    chars         characters written alone or apart and numbers (text.chars_sample) at a tight
+                  writer's gaps: in a training font (synth.ink's gap), a share in UJI training
+                  writers' characters
+    unipen_chars  UNIPEN's characters written alone (unipen.ISOLATED) of its training people
 
 A source is an object with `sample(rng, limit)`: one unit as (strokes, text, words) or None to be
 asked again. strokes are (n, 2) arrays of x, y in page pixels, y down, in writing order; text is in
@@ -30,7 +34,8 @@ or the reader the UNIPEN lane wrote, which this file adapts:
 
 train.py evaluates the validation writers every report as "unipen_val" (with the second reader:
 every validation unit of JOINED, the round's primary measure) and, when it is there, keeps the
-checkpoint with the lowest error on it. The test writers are not read here.
+checkpoint with the lowest error on it; and reports their characters and digits written alone
+(unipen_kinds), never chosen on. The test writers are not read here (unipen.RETIRED).
 """
 
 import os
@@ -47,10 +52,16 @@ import text
 HELD_FONTS = {"EMSTech", "EMSNeato", "EMSQwandry"}
 HELD_BOOKS = {"pg64317.txt", "pg219.txt"}
 MAX_T = 1200          # training leaves out the few units longer than this many points
+CHARS_GAP = (0.15, 0.8)   # x-heights beyond a writer's gap between letters: the chars source's spaces
+KEEP_DOTS = {"chars", "unipen_chars"}   # their dots are never dropped (augment.py): a lone i is not a word
+
+
+def load_fonts(data, held_fonts):
+    return [f for f in fonts.load_fonts(os.path.join(data, "fonts")) if (f.name in HELD_FONTS) == held_fonts]
 
 
 def load(data, held_fonts, held_text):
-    fs = [f for f in fonts.load_fonts(os.path.join(data, "fonts")) if (f.name in HELD_FONTS) == held_fonts]
+    fs = load_fonts(data, held_fonts)
     folder = os.path.join(data, "text")
     names = {f for f in os.listdir(folder) if f.endswith(".txt") and (f in HELD_BOOKS) == held_text}
     return fs, text.corpus_from(folder, names)
@@ -111,6 +122,74 @@ class UnipenUnits:
         return strokes, t, None
 
 
+class Chars:
+    """Characters written alone or apart, and numbers (text.chars_sample, by the shares `kinds`),
+    at a tight writer's gaps: in a training font by a writer whose gaps are its own, drawn from
+    `gap` (synth.ink), or, a share `uji` of the units, in the separately written characters of one
+    of the UJI set's 34 training writers with spaces as wide as `gap` (uji.compose)."""
+
+    def __init__(self, data, kinds=None, gap=CHARS_GAP, uji=0.0):
+        self.fs = load_fonts(data, False)
+        self.kinds, self.gap, self.uji = kinds or text.CHARS_KINDS, tuple(gap), uji
+        self.writers = []
+        if uji > 0:
+            import uji as U
+            self.compose = U.compose
+            ws = U.writers(data, "train")
+            self.writers = [ws[w] for w in sorted(ws)]
+
+    def sample(self, rng, limit):
+        t, _ = text.chars_sample(rng, self.kinds, limit)
+        words = []
+        if self.writers and rng.random() < self.uji:
+            g = self.writers[rng.integers(0, len(self.writers))]
+            strokes = self.compose(t, g, rng, bend=True, words=words, space=self.gap)
+            return None if strokes is None else (strokes, t, words)
+        f = synth.pick_font(t, self.fs, rng)
+        if f is None:
+            return None
+        return synth.ink(t, f, rng, words, gap=self.gap), t, words
+
+
+class UnipenChars:
+    """UNIPEN's characters written alone (unipen.ISOLATED: digits, capitals, small letters, marks,
+    or the categories `cats`) of its training people, one to a unit, bent as the other UNIPEN
+    units are. A unit whose ink is also a validation unit's (the same points: a dot or a comma
+    written alike by two people, or a character a source released under two writer ids) is left
+    out, so the validation writers' characters stay unseen. Units are drawn as the release holds
+    them (half of them small letters), or with `even` each category as often as the others."""
+
+    def __init__(self, data, cats=None, even=False):
+        unipen = _unipen_module()
+        cats = tuple(cats or unipen.ISOLATED)
+        bad = sorted(set(cats) - set(unipen.ISOLATED))
+        if bad:
+            raise SystemExit("unipen_chars: not categories of characters written alone: %s" % ",".join(bad))
+        self.unipen, self.even = unipen, bool(even)
+        seen = {unipen.ink_key(s) for s, _, _, _ in unipen.load(data, ("val",), cats)}
+        rows = unipen.load(data, ("train",), cats)
+        train = [u for u in rows if unipen.ink_key(u[0]) not in seen]
+        self.units = [(s, t) for s, t, _, _ in train]
+        self.dropped = len(rows) - len(train)
+        groups = {}
+        for i, u in enumerate(train):
+            groups.setdefault(u[2], []).append(i)
+        self.counts = {c: len(v) for c, v in sorted(groups.items())}
+        self.groups = [groups[c] for c in sorted(groups)]
+        if not self.units:
+            raise SystemExit("no UNIPEN training units of %s" % ",".join(cats))
+
+    def sample(self, rng, limit):
+        if self.even:
+            group = self.groups[rng.integers(0, len(self.groups))]
+            strokes, t = self.units[group[rng.integers(0, len(group))]]
+        else:
+            strokes, t = self.units[rng.integers(0, len(self.units))]
+        if len(t) > limit:
+            return None
+        return self.unipen.bend(strokes, rng), t, None
+
+
 def _unipen_module():
     try:
         import unipen
@@ -136,15 +215,36 @@ def unipen_validation(data, n, seed):
     return [(s, t) for s, t, _ in unipen.sample(data, "val", getattr(unipen, "JOINED", unipen.CATS))]
 
 
-SOURCES = {"fonts": Fonts, "uji": Uji, "unipen": _unipen}
+def unipen_kinds(data, n, seed):
+    """{name: [(strokes, text)]}: the UNIPEN validation writers' characters written alone
+    ("unipen_val_chars": capitals, small letters and marks, at most n // 3 of each) and digits
+    ("unipen_val_digits", at most n), chosen once at random; {} when DATA has none built."""
+    if not os.path.exists(os.path.join(data, "unipen", "units", "meta.json")):
+        return {}
+    unipen = _unipen_module()
+    out = {}
+    for name, cats, k in (("unipen_val_chars", unipen.KINDS["characters"], n // 3),
+                          ("unipen_val_digits", unipen.KINDS["digits"], n)):
+        got = [(s, t) for s, t, _ in unipen.sample(data, "val", cats, n_per_cat=k, seed=seed)]
+        if got:
+            out[name] = got
+    return out
 
 
-def source(name, data, unipen_cats=None, joined=0.0):
-    """The training source `name`, with the settings that apply to it."""
+SOURCES = {"fonts": Fonts, "uji": Uji, "unipen": _unipen, "chars": Chars, "unipen_chars": UnipenChars}
+
+
+def source(name, data, unipen_cats=None, joined=0.0, chars=None, unipen_chars=None):
+    """The training source `name`, with the settings that apply to it. chars: the chars source's
+    settings ({kinds, gap, uji}); unipen_chars: the unipen_chars source's ({cats, even})."""
     if name == "unipen":
         return _unipen(data, unipen_cats)
     if name == "fonts":
         return Fonts(data, joined)
+    if name == "chars":
+        return Chars(data, **(chars or {}))
+    if name == "unipen_chars":
+        return UnipenChars(data, **(unipen_chars or {}))
     return SOURCES[name](data)
 
 
@@ -204,16 +304,19 @@ class Stream(torch.utils.data.IterableDataset):
     worker makes a pool of units, sorts it by length and cuts it into batches, so a batch pads little.
 
     mix: {source: share}. aug: augment.py's strengths, and `aug_p` the share of each listed
-    source's units (`aug_sources`) that are bent. start: the step a resumed run starts at, so that
-    it does not see the units it saw before. unipen_cats: the UNIPEN categories trained on (None:
-    all). joined: the share of the fonts source's units in synth.py's hand 2."""
+    source's units (`aug_sources`) that are bent; the dots of KEEP_DOTS's sources are never
+    dropped. start: the step a resumed run starts at, so that it does not see the units it saw
+    before. unipen_cats: the UNIPEN categories trained on (None: all). joined: the share of the
+    fonts source's units in synth.py's hand 2. chars, unipen_chars: the chars and unipen_chars
+    sources' settings (source())."""
 
     def __init__(self, data, batch, seed, mix, pool=8, warm=0, aug=None, aug_p=0.0, aug_sources=(), start=0,
-                 unipen_cats=None, joined=0.0):
+                 unipen_cats=None, joined=0.0, chars=None, unipen_chars=None):
         self.data, self.batch, self.seed, self.pool = data, batch, seed, pool
         self.mix, self.warm, self.start, self.unipen_cats = mix, warm, start, unipen_cats
-        self.joined = joined
+        self.joined, self.chars, self.unipen_chars = joined, chars, unipen_chars
         self.aug, self.aug_p, self.aug_sources = aug or {}, aug_p, set(aug_sources)
+        self.aug_dots = dict(self.aug, drop=0.0)
 
     def unit(self, sources, names, cum, rng, limit):
         while True:
@@ -223,7 +326,7 @@ class Stream(torch.utils.data.IterableDataset):
                 continue
             strokes, t, words = got
             if name in self.aug_sources and rng.random() < self.aug_p:
-                strokes = augment.apply(strokes, rng, words, **self.aug)
+                strokes = augment.apply(strokes, rng, words, **(self.aug_dots if name in KEEP_DOTS else self.aug))
             x = features.features(strokes)
             if 0 < len(x) <= MAX_T and t and all(c in text.INDEX for c in t):
                 return x, t
@@ -232,7 +335,8 @@ class Stream(torch.utils.data.IterableDataset):
         info = torch.utils.data.get_worker_info()
         rng = np.random.default_rng([self.seed, info.id if info else 0, self.start])
         names = sorted(self.mix)
-        sources = {k: source(k, self.data, self.unipen_cats, self.joined) for k in names}
+        sources = {k: source(k, self.data, self.unipen_cats, self.joined, self.chars, self.unipen_chars)
+                   for k in names}
         cum = np.cumsum([self.mix[k] for k in names])
         made, workers = 0, info.num_workers if info else 1
         while True:
@@ -248,6 +352,23 @@ class Stream(torch.utils.data.IterableDataset):
             batches = [items[i:i + self.batch] for i in range(0, len(items) - self.batch + 1, self.batch)]
             for i in rng.permutation(len(batches)):
                 yield collate(batches[i])
+
+
+def chars_set(data, n, seed, gap=CHARS_GAP):
+    """n units of text.chars_sample (characters alone, characters apart, numbers) in the held-out
+    fonts at a tight writer's gaps (synth.ink's gap): [(features, text)] and each unit's kind
+    (lone, spaced, digits)."""
+    fs = load_fonts(data, True)
+    rng = np.random.default_rng(seed)
+    items, kinds = [], []
+    while len(items) < n:
+        t, kind = text.chars_sample(rng)
+        f = synth.pick_font(t, fs, rng)
+        if f is None:
+            continue
+        items.append((features.features(synth.ink(t, f, rng, gap=gap)), t))
+        kinds.append(kind)
+    return items, kinds
 
 
 def test_set(data, held_fonts, n, seed, hand=1):

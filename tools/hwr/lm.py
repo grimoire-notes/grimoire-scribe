@@ -30,6 +30,7 @@ import struct
 
 import numpy as np
 
+import decode as _decode
 import text
 
 MAGIC = b"GRMHLM\x00\x01"
@@ -42,9 +43,10 @@ SCOWL_SIZES = (10, 20, 35, 40, 50, 55, 60, 70)
 SCOWL_KINDS = ("words", "upper", "proper-names", "contractions", "abbreviations")
 SCOWL_SPELLINGS = ("english", "american", "british", "canadian")
 
-# The reading's constants, tuned on the validation sets (README.md, "Reading"). They are written
-# into the file's header; a reader takes them from there.
-DECODE = dict(beam=64, alpha=0.7, beta=2.5, oov=3.0, prune=0.0001)
+# The reading's constants, tuned on the validation sets (README.md, "Reading"), and those of
+# reading a unit as characters (decode.CHARS). They are written into the file's header; a reader
+# takes them from there.
+DECODE = dict(beam=64, alpha=0.7, beta=2.5, oov=3.0, prune=0.0001, **_decode.CHARS)
 
 
 def symbol(ch):

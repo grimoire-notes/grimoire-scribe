@@ -4,14 +4,17 @@
     train.py --data DIR --run NAME --resume [--steps 20000]   go on from last.pt (a longer run too)
     train.py --data DIR --run NAME --init OTHER               start from another run's best weights
     train.py ... --mix fonts=0.4,uji=0.2,unipen=0.4 [--unipen-cats cursive,text] [--joined 0.5]
+    train.py ... --mix fonts=0.25,uji=0.15,unipen=0.5,chars=0.05,unipen_chars=0.05   characters alone
 
 Every --eval-every steps (500) the averaged weights (--ema) are measured by CTC's best path on:
 
     fonts_seen   the training fonts, held-out text                      how well it fits
     fonts_held   the held-out fonts, held-out text                      a guard
+    chars_held   characters alone or apart and numbers, held-out fonts  reported
     uji_test     words in the characters of the UJI set's 20 test writers   a guard
     uji_val      words in the characters of its 6 validation writers    chooses best.pt without UNIPEN
     unipen_val   the UNIPEN validation writers (unipen.py, when there)  chooses best.pt
+    unipen_val_chars, unipen_val_digits   their characters and digits written alone   reported
 
 best.pt holds the weights with the lowest error on the set --select names (by default unipen_val
 when it is there, else uji_val). The guards are reported and never chosen on.
@@ -97,6 +100,8 @@ def eval_sets(a):
     import features
     sets = {"fonts_seen": D.test_set(a.data, False, a.test, 1001),
             "fonts_held": D.test_set(a.data, True, a.test, 1002)}
+    if a.kinds:
+        sets["chars_held"] = D.chars_set(a.data, a.test, 1004)[0]
     if os.path.exists(os.path.join(a.data, "uji", "ujipenchars2.txt")):
         import uji
         sets["uji_test"] = uji.units(a.data, a.test, 2001, "test")
@@ -106,6 +111,9 @@ def eval_sets(a):
         val = [(x, t) for x, t in val if len(x) and t]
         if val:
             sets["unipen_val"] = val
+        if a.kinds and val:
+            for name, units in D.unipen_kinds(a.data, a.val, 2006).items():
+                sets[name] = [(x, t) for x, t in ((features.features(s), t) for s, t in units) if len(x) and t]
     return sets
 
 
@@ -127,10 +135,21 @@ def options():
     g.add_argument("--unipen-cats", default="", help="the UNIPEN categories trained on, comma separated (default all)")
     g.add_argument("--joined", type=float, default=0.0,
                    help="share of the fonts source's units in synth.py's joined hand (hand 2); 0: hand 1 alone")
+    g.add_argument("--chars-kinds", default=",".join("%s=%g" % kv for kv in text.CHARS_KINDS.items()),
+                   help="the chars source's kinds of unit and their shares: lone, spaced, digits")
+    g.add_argument("--chars-gap", default="%g,%g" % D.CHARS_GAP,
+                   help="low,high: the chars source's spaces, in x-heights beyond the writer's gap between letters")
+    g.add_argument("--chars-uji", type=float, default=0.3,
+                   help="share of the chars source's units in UJI training writers' characters, the rest in fonts")
+    g.add_argument("--unipen-chars-cats", default="",
+                   help="the unipen_chars source's categories, comma separated (default all four written alone)")
+    g.add_argument("--unipen-chars-even", type=int, default=0,
+                   help="1: the unipen_chars source draws each category as often as the others; "
+                        "0: as the release holds them")
     g.add_argument("--warm", type=int, default=0, help="steps over which the longest unit grows to full length")
     g = ap.add_argument_group("augmentation for real pens (augment.py)")
     g.add_argument("--aug", type=float, default=0.5, help="share of units bent; 0 turns it off")
-    g.add_argument("--aug-sources", default="fonts,uji,unipen")
+    g.add_argument("--aug-sources", default="fonts,uji,unipen,chars,unipen_chars")
     for k, v in augment.DEFAULTS.items():
         flag = "--aug-" + k.replace("_", "-")
         if isinstance(v, tuple):
@@ -153,6 +172,8 @@ def options():
     g.add_argument("--test", type=int, default=2000, help="units in each test set")
     g.add_argument("--val", type=int, default=2000, help="units in each validation set")
     g.add_argument("--select", default="auto", help="the set best.pt is chosen on: auto, uji_val, unipen_val, ...")
+    g.add_argument("--kinds", type=int, default=1,
+                   help="1: also report chars_held, unipen_val_chars and unipen_val_digits (never chosen on)")
     g = ap.add_argument_group("model (sizes are data in model.bin; cost.py prints what they cost)")
     for k, v in M.DEFAULTS.items():
         if k not in ("n_features", "n_out"):
@@ -192,6 +213,16 @@ def main():
             raise SystemExit("--unipen-cats: not categories of unipen.py: %s" % ",".join(bad))
     if "unipen" in mix:
         D._unipen(a.data, cats or None)     # here, not first in a worker: no units built stops the run
+    chars = dict(kinds=text.parse_shares(a.chars_kinds, text.CHARS_KINDS, "--chars-kinds"),
+                 gap=tuple(float(v) for v in a.chars_gap.split(",")), uji=a.chars_uji)
+    if len(chars["gap"]) != 2 or not 0 < chars["gap"][0] <= chars["gap"][1]:
+        raise SystemExit("--chars-gap: two numbers, 0 < low <= high")
+    unipen_chars = dict(cats=[c for c in a.unipen_chars_cats.split(",") if c] or None, even=bool(a.unipen_chars_even))
+    if "unipen_chars" in mix:
+        got = D.UnipenChars(a.data, **unipen_chars)
+        print("unipen_chars: %d training units (%s; %d left out: the same ink as a validation unit), drawn %s"
+              % (len(got.units), ", ".join("%s %d" % kv for kv in got.counts.items()), got.dropped,
+                 "evenly by category" if got.even else "as the release holds them"), flush=True)
     if a.device == "auto":
         a.device = "mps" if torch.backends.mps.is_available() else "cpu"
     device = torch.device(a.device)
@@ -246,8 +277,8 @@ def main():
                                 cwd=os.path.dirname(os.path.abspath(__file__))).stdout.strip()
     except OSError:
         commit = ""
-    record = dict(args=vars(a), mix=mix, aug=aug, commit=commit, params=params, macs_per_char=macs,
-                  command=" ".join(sys.argv))
+    record = dict(args=vars(a), mix=mix, aug=aug, chars=dict(chars, gap=list(chars["gap"])), commit=commit,
+                  params=params, macs_per_char=macs, command=" ".join(sys.argv))
     if a.resume:
         first = json.load(open(os.path.join(out, "args.json")))
         record = dict(first, args=vars(a), resumed=first.get("resumed", []) + [
@@ -258,7 +289,7 @@ def main():
 
     stream = D.Stream(a.data, a.batch, a.seed, mix, warm=a.warm, aug=aug, aug_p=a.aug,
                       aug_sources=[s for s in a.aug_sources.split(",") if s], start=step0,
-                      unipen_cats=cats or None, joined=a.joined)
+                      unipen_cats=cats or None, joined=a.joined, chars=chars, unipen_chars=unipen_chars)
     loader = torch.utils.data.DataLoader(stream, batch_size=None, num_workers=a.workers,
                                          prefetch_factor=8 if a.workers else None, persistent_workers=a.workers > 0)
     ctc = torch.nn.CTCLoss(blank=0, zero_infinity=True)

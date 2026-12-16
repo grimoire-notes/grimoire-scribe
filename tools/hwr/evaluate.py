@@ -5,16 +5,20 @@
     evaluate.py --model FOLDER/model.bin --ink FILE.jsonl   the same, from an exported package
     evaluate.py --data DIR --run NAME --val           the validation sets (for tuning the reading)
     evaluate.py --data DIR --run NAME --unipen val [--n N]  UNIPEN's validation writers (unipen.py),
-                                                      by category; --unipen test once a round
+                                                      by category and by kind
+    evaluate.py --data DIR --run NAME --chars         characters alone or apart and numbers, held-out fonts
 
 Reading: CTC's best path by default. --lm FILE adds decode.py's beam search with that language
-model and word list, at the constants in the file unless --beam, --alpha, --beta, --oov or --prune
-say otherwise; --beam N alone is the beam search without a language model. With a beam, both
-readings are measured on the same output of the network.
+model and word list, at the constants in the file unless --beam, --alpha, --beta, --oov, --prune
+or the --chars-* constants (reading as characters, decode.Reader) say otherwise; --beam N alone is
+the beam search without a language model. With a beam, both readings are measured on the same
+output of the network.
 
 --grid "alpha=0.3,0.5;oov=0,2" measures every combination of the constants listed, one line each,
 on the sets chosen (with --val, the validation sets; with --unipen val, UNIPEN's validation
-writers' joined writing), and nothing else.
+writers' joined writing), and nothing else. With --by-kind every unit is read, and each line also
+holds each kind's and category's error ("kinds"); the constants of reading as characters are named
+as decode.Reader names them ("chars_frames=0,16;chars_beta=-1,-2").
 
 Prints the character error rate (edit distance to the label, over the label's length) and the
 share of units read with no error, overall and by kind, and with --show N the first N readings.
@@ -31,7 +35,14 @@ UNIPEN's validation writers (--unipen val) are writers it never saw. Neither a v
 test set is ever written by w01's hand.
 
 UNIPEN: every unit of the split's writers, by category, and "joined", the cursive words and the
-lines of text together, the round's primary measure; --n N reads at most N units of each category.
+lines of text together, the round's primary measure; and by kind (unipen.KINDS): "kind:characters"
+(capitals, small letters and marks written alone), "kind:digits" (digits written alone),
+"kind:words" (cursive and other words) and "kind:lines" (lines of free text). --n N reads at most
+N units of each category. The test writers are retired (unipen.RETIRED) and not read.
+
+--chars: units of text.chars_sample (a character alone, characters each alone between spaces,
+numbers) in the held-out fonts at a tight writer's gaps (data.chars_set), by kind (lone, spaced,
+digits); --n units (2000).
 """
 
 import argparse
@@ -65,14 +76,21 @@ def cer(rows):
     return sum(D.edit_distance(r, t) for t, r in rows) / max(sum(len(t) for t, _ in rows), 1)
 
 
+def groups(kind, extra):
+    """The groups a unit of `kind` is counted in: its kind, "all", and what `extra` adds (a group's
+    name or a tuple of them)."""
+    more = extra.get(kind, ())
+    return (kind, "all") + ((more,) if isinstance(more, str) else tuple(more))
+
+
 def report(rows, show, extra=None):
-    """rows: (kind, label, best path, beam reading or None). `extra` maps a kind to one more group
-    it is counted in."""
+    """rows: (kind, label, best path, beam reading or None). `extra` maps a kind to more groups it
+    is counted in: a group's name or a tuple of them."""
     extra = extra or {}
     beam = rows and rows[0][3] is not None
     by = collections.defaultdict(lambda: [0, 0, 0, 0, 0, 0])
     for kind, t, r, b in rows:
-        for k in (kind, "all") + ((extra[kind],) if kind in extra else ()):
+        for k in groups(kind, extra):
             e = D.edit_distance(r, t)
             by[k][0] += e
             by[k][1] += len(t)
@@ -83,7 +101,7 @@ def report(rows, show, extra=None):
                 by[k][4] += e
                 by[k][5] += e == 0
     for k, (e, n, ok, units, eb, okb) in sorted(by.items()):
-        line = "%-14s units %5d  chars %6d  CER %6.2f%%  exact %5.1f%%" % (
+        line = "%-16s units %5d  chars %6d  CER %6.2f%%  exact %5.1f%%" % (
             k, units, n, 100.0 * e / max(n, 1), 100.0 * ok / units)
         if beam:
             line += "   beam: CER %6.2f%%  exact %5.1f%%" % (100.0 * eb / max(n, 1), 100.0 * okb / units)
@@ -190,13 +208,31 @@ def val_sets(data, n):
                                 ("real characters, 40 training writers, validation text", real))]
 
 
+def unipen_groups(unipen):
+    """{category: groups}: "joined" for the joined writing, "kind:NAME" for each kind."""
+    out = collections.defaultdict(tuple)
+    for c in unipen.JOINED:
+        out[c] += ("joined",)
+    for k, cats in unipen.KINDS.items():
+        for c in cats:
+            out[c] += ("kind:" + k,)
+    return dict(out)
+
+
 def unipen_set(data, split, n):
-    """UNIPEN's units of one split's writers, by category; at most n of each when n."""
+    """UNIPEN's units of one split's writers, by category and by kind; at most n of each category
+    when n. unipen.load refuses a retired split."""
     import unipen
     units = unipen.sample(data, split, n_per_cat=n or 0)
     items = [(features.features(s), t) for s, t, _ in units]
     return [("UNIPEN %s writers, %d units" % (split, len(units)), items, [c for _, _, c in units],
-             {c: "joined" for c in unipen.JOINED}, set(unipen.JOINED))]
+             unipen_groups(unipen), set(unipen.JOINED))]
+
+
+def chars_sets(data, n):
+    """Characters alone or apart and numbers in the held-out fonts (data.chars_set), by kind."""
+    items, kinds = D.chars_set(data, n, 1004)
+    return [("characters alone or apart and numbers, held-out fonts", items, kinds, {}, None)]
 
 
 def ink_set(path):
@@ -227,7 +263,9 @@ def main():
     ap.add_argument("--model")
     ap.add_argument("--ink")
     ap.add_argument("--val", action="store_true")
-    ap.add_argument("--unipen", choices=("val", "test"))
+    ap.add_argument("--unipen", choices=("val",),
+                    help="UNIPEN's validation writers (its test writers were retired on 2026-12-15)")
+    ap.add_argument("--chars", action="store_true", help="characters alone or apart and numbers, held-out fonts")
     ap.add_argument("--hand", type=int, default=1, help="write the synthetic test sets in synth.py's hand 1 or 2")
     ap.add_argument("--n", type=int, default=None, help="units per set (2000); UNIPEN: per category (all)")
     ap.add_argument("--show", type=int, default=0)
@@ -237,10 +275,16 @@ def main():
     ap.add_argument("--beta", type=float)
     ap.add_argument("--oov", type=float)
     ap.add_argument("--prune", type=float)
+    ap.add_argument("--chars-frames", type=int, help="read a unit of at most this many frames as characters (0: never)")
+    ap.add_argument("--chars-spaced", type=int, help="1: read a unit whose best path is characters alone as characters")
+    ap.add_argument("--chars-alpha", type=float, help="alpha when reading as characters")
+    ap.add_argument("--chars-beta", type=float, help="beta when reading as characters")
     ap.add_argument("--grid")
+    ap.add_argument("--by-kind", action="store_true", help="with --grid: read every unit, report each kind")
     ap.add_argument("--workers", type=int, default=6)
     a = ap.parse_args()
-    k = dict(beam=a.beam, alpha=a.alpha, beta=a.beta, oov=a.oov, prune=a.prune)
+    k = dict(beam=a.beam, alpha=a.alpha, beta=a.beta, oov=a.oov, prune=a.prune, chars_frames=a.chars_frames,
+             chars_spaced=a.chars_spaced, chars_alpha=a.chars_alpha, chars_beta=a.chars_beta)
     beam = bool(a.lm or a.beam or a.grid)
 
     if a.model:
@@ -255,6 +299,8 @@ def main():
         sets = [(a.ink, [(x, t) for _, x, t in units], [kd for kd, _, _ in units], {}, None)]
     elif a.unipen:
         sets = unipen_set(a.data, a.unipen, a.n)
+    elif a.chars:
+        sets = chars_sets(a.data, a.n or 2000)
     elif a.val:
         sets = val_sets(a.data, a.n or 2000)
     else:
@@ -262,17 +308,26 @@ def main():
     outs = [forward([x for x, _ in items]) for _, items, _, _, _ in sets]
 
     if a.grid:
-        # Each set's units the grid measures, and their outputs.
+        # Each set's units the grid measures, and their outputs; with --by-kind, every unit.
         picked = []
-        for (_, items, kinds, _, only), o in zip(sets, outs):
-            keep = [i for i, kd in enumerate(kinds) if only is None or kd in only]
-            picked.append(([items[i] for i in keep], [o[i] for i in keep]))
+        for (_, items, kinds, extra, only), o in zip(sets, outs):
+            keep = [i for i, kd in enumerate(kinds) if a.by_kind or only is None or kd in only]
+            picked.append(([items[i] for i in keep], [o[i] for i in keep], [kinds[i] for i in keep], extra, only))
         for g in parse_grid(a.grid):
             kk = dict(k, **g)
-            got = [cer([(t, r) for (_, t), r in zip(items, read_all(o, a.lm, kk, a.workers))])
-                   for items, o in picked]
-            print(json.dumps(dict(g, cer=[round(100 * v, 2) for v in got], mean=round(100 * sum(got) / len(got), 2))),
-                  flush=True)
+            got, by = [], collections.defaultdict(lambda: [0, 0])
+            for items, o, kinds, extra, only in picked:
+                read = read_all(o, a.lm, kk, a.workers)
+                got.append(cer([(t, r) for (_, t), r, kd in zip(items, read, kinds) if only is None or kd in only]))
+                if a.by_kind:
+                    for (_, t), r, kd in zip(items, read, kinds):
+                        for grp in groups(kd, extra):
+                            by[grp][0] += D.edit_distance(r, t)
+                            by[grp][1] += len(t)
+            line = dict(g, cer=[round(100 * v, 2) for v in got], mean=round(100 * sum(got) / len(got), 2))
+            if a.by_kind:
+                line["kinds"] = {grp: round(100.0 * e / max(n, 1), 2) for grp, (e, n) in sorted(by.items())}
+            print(json.dumps(line), flush=True)
         return
     for (name, items, kinds, extra, _), o in zip(sets, outs):
         best = [decode.best_path(v) for v in o]

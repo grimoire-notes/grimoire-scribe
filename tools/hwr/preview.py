@@ -1,12 +1,14 @@
 """Draw ink to a PNG, to look at what the recognizer is given (issue #404).
 
     preview.py --data DIR --out sheet.png [--n 24] [--seed 1] [--font NAME] [--hand 2] [--text "words"]
-                                          [--source uji] [--aug 1]
+                                          [--source uji|chars|unipen_chars] [--aug 1]
     preview.py --data DIR --out sheet.png --unipen CATEGORY|all [--n 12] [--split train] [--aug 1]
 
 The first draws synthetic ink in synth.py's hand 1 or 2 (--text writes one text in every row, in a
 new writer each time), or with --source uji words in the UJI training writers' characters in place
-of a font; the second real units from UNIPEN (unipen.py --build first), --n of each
+of a font, with --source chars the chars source's units (characters alone or apart and numbers, at
+a tight writer's gaps; data.Chars at its defaults), with --source unipen_chars the UNIPEN training
+people's characters written alone; the second real units from UNIPEN (unipen.py --build first), --n of each
 category. --aug P bends that share of the units as training does (augment.py, its default
 strengths). Each unit is drawn twice: its strokes as given (pen-downs in alternating grays, a
 small circle where each starts), and the points features.py resamples it to, rebuilt from the
@@ -65,10 +67,10 @@ def main():
     ap.add_argument("--font")
     ap.add_argument("--hand", type=int, default=1, choices=synth.HANDS)
     ap.add_argument("--text", help="write this text in every row, in a new writer each time")
-    ap.add_argument("--source", default="fonts", choices=["fonts", "uji"])
+    ap.add_argument("--source", default="fonts", choices=["fonts", "uji", "chars", "unipen_chars"])
     ap.add_argument("--aug", type=float, default=0.0)
     ap.add_argument("--unipen", help="a UNIPEN category, or all")
-    ap.add_argument("--split", default="train", choices=("train", "val", "test"))
+    ap.add_argument("--split", default="train", choices=("train", "val"))   # test: retired 2026-12-15
     a = ap.parse_args()
     rng = np.random.default_rng(a.seed)
     units = []          # (strokes, label, source, each stroke's word number or None)
@@ -81,14 +83,14 @@ def main():
             for i in sorted(rng.permutation(len(v))[:a.n]):
                 s, t, _, _ = v[i]
                 units.append((s, t, c, None))
-    elif a.source == "uji":
+    elif a.source in ("uji", "chars", "unipen_chars"):
         import data as D
-        real = D.Uji(a.data)
+        real = {"uji": D.Uji, "chars": lambda d: D.Chars(d, uji=0.3), "unipen_chars": D.UnipenChars}[a.source](a.data)
         for _ in range(a.n):
             got = None
             while got is None:
                 got = real.sample(rng, text.MAX_CHARS)
-            units.append(got[:2] + ("uji", got[2]))
+            units.append(got[:2] + (a.source, got[2]))
     else:
         fs = fonts.load_fonts(os.path.join(a.data, "fonts"))
         if a.font:
