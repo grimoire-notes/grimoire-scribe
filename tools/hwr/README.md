@@ -178,7 +178,9 @@ Only data the project may train on and ship the result of, commercial use includ
   R. Plamondon, M. Liberman and S. Janet, UNIPEN project of on-line data exchange and recognizer
   benchmarks, ICPR 1994, pp. 29-33.
 - **Donated handwriting** under CC0, when there is some: `prompts.py` makes the sheets a writer
-  copies, `collect.py` turns the written notebook into labeled ink.
+  copies, `collect.py` turns the written notebook into labeled ink. w01's sheets (set 1) are a
+  test; a later writer's (set 2) train the `donated` source but for a held-out slice ("Real
+  handwriting").
 
 Left out on purpose: every research set of online handwriting licensed for non-commercial use only
 (UNIPEN's conditions allow training a recognizer that is sold, II.b above), models trained on them,
@@ -194,7 +196,7 @@ to choose; "Results" lists each time they were read.
 ### What a model trained here owes when it ships
 
 The recommended model ("Results") was trained on the first four sources below. SCOWL is the
-language model's word list ("Reading"), and the donated sheets are only measured.
+language model's word list ("Reading"), and w01's sheets are only measured.
 
 | Source | Used for | Terms | Owed when the model ships |
 |---|---|---|---|
@@ -203,7 +205,7 @@ language model's word list ("Reading"), and the donated sheets are only measured
 | UJI Pen Characters, version 2 | training (34 writers); validation (6); the 20 test writers are only measured | CC BY 4.0 | credit: F. Prat, M. J. Castro, D. Llorens, A. Marzal and J. M. Vilar, UJI Pen Characters (Version 2), UCI Machine Learning Repository, 2008, https://doi.org/10.24432/C5FG8S |
 | UNIPEN Train-R01/V07 | training (the cursive words and lines of text of 418 people); the 86 validation and 65 test people (70 and 50 with joined writing) are only measured | its conditions of use (`DATA/unipen/TERMS.txt`): training a commercial recognizer is allowed (II.b); the data itself, its text and its coordinates, is not used commercially or passed on (II.a), so its labels never go into a language model or a word list; no writer or contributing organization is named (II.d) | the UNIPEN logo in the product's documentation (II.c). A publication names the release (UNIPEN Train-R01/V07) and cites I. Guyon, L. Schomaker, R. Plamondon, M. Liberman and S. Janet, UNIPEN project of on-line data exchange and recognizer benchmarks, ICPR 1994, pp. 29-33. |
 | SCOWL 2020.12.07, sizes 10 to 50 | the language model's word list (`en.lm`) | any use, with its notices | its copyright and permission notices and those of WordNet 1.6, VarCon and Ispell in the supporting documentation (`Copyright`, kept by `fetch_data.py`) |
-| Donated sheets (`prompts.py`, `collect.py`) | measured only: writer w01 | CC0 | nothing |
+| Donated sheets (`prompts.py`, `collect.py`) | w01 (set 1): measured only, the test; a later writer (set 2): training, but every 6th row held out for validation | CC0 | nothing |
 
 ## First runs
 
@@ -322,13 +324,14 @@ Every `--eval-every` steps the averaged weights are measured by CTC's best path 
 | `uji_test` | words in the characters of the UJI set's 20 test writers | a guard |
 | `uji_val` | words in the characters of its 6 validation writers | chooses `best.pt` when there is no UNIPEN |
 | `unipen_val` | the UNIPEN validation writers (`unipen.py`) | chooses `best.pt` |
+| `donated_val` | the held-out rows of the `--donated` writers' sheets, when the mix names `donated` | personal validation |
 
 `best.pt` is the step with the lowest error on `--select`: `auto` is `unipen_val` when `unipen.py`
 gives one, else `uji_val`. The guards are reported at every step and never chosen on (the first
 runs chose on the held-out fonts, a test set). Between runs, the measure is the UNIPEN validation
 writers' error, by best path and by beam; a run whose held-out fonts or UJI test writers are more
-than 2 points worse than the best run so far is not taken. Donated sheets are test writers only:
-`train.py` does not read them, and runs are not chosen on them.
+than 2 points worse than the best run so far is not taken. w01's sheets are a test: `train.py`
+does not read them (the `donated` source refuses w01), and runs are not chosen on them.
 
 ### Sources
 
@@ -344,6 +347,10 @@ each stroke's word number when it knows it.
   over, not cut. `--unipen-cats cursive,text` keeps to some categories. The validation set is
   every unit of the validation writers' joined writing (cursive words and lines of free text); the
   test writers are not read by training.
+- `donated`: the rows of donated sheets (`collect.py`'s `DATA/real/WRITER.jsonl`) of the writers
+  `--donated` names (w02 by default), but the held-out slice ("Real handwriting"), which is
+  `donated_val`. A test writer (w01, `data.TEST_WRITERS`), a row of set 1 and a row whose text is
+  not its set's row in `prompts.py` are refused. A row longer than the current limit is passed over.
 
 The shares in `--mix` are scaled to add up to 1: `--mix fonts=0.4,uji=0.2,unipen=0.4`. The flags
 `--real R` and `--unipen U` give the same as `--mix fonts=1-R-U,uji=R,unipen=U`, and `--select
@@ -351,7 +358,7 @@ unipen` the same as `--select unipen_val`.
 
 ### Augmentation for real pens
 
-`augment.py` bends a share (`--aug`, 0.5) of the units of the sources in `--aug-sources` (all three)
+`augment.py` bends a share (`--aug`, 0.5) of the units of the sources in `--aug-sources` (all four)
 before `features.py` reads them, so the feature spec and the runtime do not change. Lengths are in
 the unit's scale s; each unit draws its own amount of each change between none and the strength,
 as a writer would; a strength of 0 turns that change off. `preview.py --aug 1` (with `--source uji`
@@ -605,8 +612,8 @@ own.
   language model has not seen. The network has seen it: the fonts and UJI training sources write
   every book but the two held out (`data.load`), the validation books included. Added to it,
   400,000 units of `text.py`'s sampler over the same 17 books (numbers, dates, times, prices, list
-  marks, meaningless strings), about a third of the text. Never the sheets' lines (`prompts.py`)
-  nor any test set's labels.
+  marks, meaningless strings), about a third of the text. Never a line of the sheets, of either
+  set (`prompts.py`), nor any test set's labels.
 - The word list: SCOWL (Spell Checker Oriented Word Lists) 2020.12.07 by Kevin Atkinson, fetched by
   `fetch_data.py` at a pinned SHA-256: sizes 10 to 50 of its English, American, British and
   Canadian lists of words, capitalized words, proper names, contractions and abbreviations. Its
@@ -618,6 +625,16 @@ own.
   notices go into the product's documentation; the `Copyright` file
   `fetch_data.py` keeps beside the lists has their full text. Sizes 80 and up, which add a
   dictionary whose notice must be displayed prominently, are not used.
+
+**The sheets' lines** are kept out of every text a model learns from, not only by the choice of
+sources: `text.read_book`, through which every book's text reaches the training sources, the
+language model and the word lists (`model.bin`'s and `en.lm`'s), takes out each line of either set
+it finds (`prompts.cut_lines`: lines of 3 words or more, compared in lowercase with marks and
+spaces aside), and `lm.lm_units` leaves out a unit that holds one (`prompts.drop_units`). Their
+words stay in the word lists when SCOWL or the books hold them, as any English word does. Neither
+takes anything out of the 21 books or the 400,000 generated units, so `en.lm` and the training
+text are what they were; `test_sheets.py` checks both, and that a set-2 line put into a book
+reaches neither the language model, the corpus, the word list nor the sampler.
 
 **Tuning.** The validation sets (`evaluate.py --val`): 1,000 units each of the validation books'
 text in the held-out fonts and in the characters of UJI's 40 training writers. Both networks had
@@ -909,12 +926,15 @@ $PY uji.py --data DATA --run a1 --show 20           # words in real, separately 
 $PY export.py --data DATA --run a1 --out DATA/packages/org.grimoire.hwr.en
 $PY export.py --fixture fixtures/tiny               # only when the format or the spec changes
 $PY decode.py --fixture fixtures/decode             # only when the reading or its file changes
+$PY -m unittest -v test_sheets                      # the sheets, collect.py, the donated source, the guard
+HWR_DATA=DATA $PY -m unittest -v test_sheets        # and the checks on the books and w01's sheets
 ```
 
 ## Real handwriting
 
 ```sh
-$PY prompts.py --out DATA/hwr-sheets.pdf            # 12 sheets of 10 rows
+$PY prompts.py --out DATA/hwr-sheets.pdf            # set 1: 12 sheets of 10 rows
+$PY prompts.py --set 2 --out DATA/hwr-sheets-2.pdf  # set 2: the same pages and rows, other lines
 ```
 
 The PDF goes into the device's `import/` folder and becomes a notebook. The writer copies each
@@ -930,7 +950,37 @@ $PY evaluate.py --data DATA --run a1 --ink DATA/real/w01.jsonl --lm DATA/lm/en.l
 Sheets 1 to 6 are sentences, 7 and 8 words, 9 and 10 numbers and marks, 11 and 12 single
 characters three times each. Sheets 1 to 10 are the test of a model: 100 lines, about 2,300
 characters, enough to tell a character error rate of 10% from one of 13%. A writer's sheets are
-either all in the test set or all in the training set, never split.
+either all in the test set or all for training, never split between the two. w01 wrote set 1 and
+is the test, and only the test: no run trains on w01 nor is chosen on it.
+
+**Set 2** has the same page, rows and kinds as set 1, in other lines: sheets 1 to 3 sentences, 4
+to 6 words, 7 to 9 numbers and marks, 10 to 12 characters, 30 lines of each, 3,018 characters.
+Every page's header names the set. No line is one of set 1's or close to one (`test_sheets.py`
+says what close is), none comes from a book, and all are CC0. The lines lean on what the first
+runs read worst in w01's sheets: e beside i, c and l (niece, ceiling, kettle, little), l against
+t, I and 1, short words whose spaces are easy to lose, joined letters (ell, ett, ice), numbers with
+their marks (dates, times, prices, fractions, codes), and characters written apart. The rows of
+characters are printed in Courier, where l, I and 1 differ (in Helvetica l and I are one glyph);
+the PDF import (hayro) draws Courier with the fixed-pitch face it carries, as it draws Helvetica
+with its sans face.
+
+```sh
+$PY collect.py --notebook DATA/donated/<id> --set 2 --writer w02 --out DATA/real/w02.jsonl
+$PY evaluate.py --data DATA --run a1 --donated w02 --lm DATA/lm/en.lm   # the held-out rows, by kind
+```
+
+`collect.py` reads which PDF a notebook was made from (`source.ini` records its SHA-256) and
+refuses a `--set` that is not that PDF's; a row of set 2 carries `"set": 2`, and set 1's output is
+as it always was. A run trains on a writer's set-2 rows when its `--mix` names `donated`
+(`--donated w02` is the default): `train.py ... --mix fonts=0.3,unipen=0.5,donated=0.2`.
+
+w02 is w01's hand again, so a model trained on w02 and measured on w01 shows what a writer's own
+sheets do for their reading, not how it reads a new writer. w02's sheets split by row, not by
+writer: every 6th row, counted from the first sheet's first row (`(sheet * 10 + row) % 6 == 5`,
+`data.held_out`), is held out as `donated_val`, personal validation that is never trained on. In
+set 2 that is 20 rows, 5 of each kind, one on each odd-numbered row of a page (1, 3, 5, 7 and 9,
+counting from 0). The `donated` source refuses w01 by name (`data.TEST_WRITERS`), every row of
+set 1 under any name, and a row whose text is not its set's.
 
 ## Left for the runtime (stage B)
 
@@ -967,6 +1017,7 @@ either all in the test set or all in the training set, never split.
 | `export.py` | `model.bin` writer and reader, the reference forward pass, the fixture |
 | `uji.py` | words from a public set of real, separately written characters |
 | `unipen.py` | UNIPEN's real handwriting: the format, the units, the split by person |
-| `pages.py`, `prompts.py`, `collect.py` | page files to ink, the sheets, labeled real ink |
+| `pages.py`, `prompts.py`, `collect.py` | page files to ink, the sheets (two sets), labeled real ink |
+| `test_sheets.py` | the sheets' pins, `collect.py`, the donated source and its held-out slice, the guard on the sheets' lines |
 | `fetch_data.py`, `requirements.txt` | the pinned sources and the pinned environment |
 | `preview.py` | a picture of generated or UNIPEN ink |

@@ -4,6 +4,7 @@
     train.py --data DIR --run NAME --resume [--steps 20000]   go on from last.pt (a longer run too)
     train.py --data DIR --run NAME --init OTHER               start from another run's best weights
     train.py ... --mix fonts=0.4,uji=0.2,unipen=0.4 [--unipen-cats cursive,text] [--joined 0.5]
+    train.py ... --mix fonts=0.3,unipen=0.5,donated=0.2 [--donated w02]   a writer's own sheets too
 
 Every --eval-every steps (500) the averaged weights (--ema) are measured by CTC's best path on:
 
@@ -12,6 +13,7 @@ Every --eval-every steps (500) the averaged weights (--ema) are measured by CTC'
     uji_test     words in the characters of the UJI set's 20 test writers   a guard
     uji_val      words in the characters of its 6 validation writers    chooses best.pt without UNIPEN
     unipen_val   the UNIPEN validation writers (unipen.py, when there)  chooses best.pt
+    donated_val  the held-out rows of the --donated writers' sheets      when the mix names donated
 
 best.pt holds the weights with the lowest error on the set --select names (by default unipen_val
 when it is there, else uji_val). The guards are reported and never chosen on.
@@ -106,7 +108,16 @@ def eval_sets(a):
         val = [(x, t) for x, t in val if len(x) and t]
         if val:
             sets["unipen_val"] = val
+    if "donated" in D.parse_mix(a.mix):
+        val = [(features.features(s), t) for s, t in D.donated_validation(a.data, donated_writers(a))]
+        val = [(x, t) for x, t in val if len(x) and t]
+        if val:
+            sets["donated_val"] = val
     return sets
+
+
+def donated_writers(a):
+    return tuple(w for w in a.donated.split(",") if w) or D.DONATED_WRITERS
 
 
 def options():
@@ -121,16 +132,19 @@ def options():
     ap.add_argument("--device", default="auto")
     ap.add_argument("--seed", type=int, default=1)
     g = ap.add_argument_group("data")
-    g.add_argument("--mix", default="fonts=0.7,uji=0.3", help="sources and their shares: fonts, uji, unipen")
+    g.add_argument("--mix", default="fonts=0.7,uji=0.3", help="sources and their shares: fonts, uji, unipen, donated")
     g.add_argument("--real", type=float, help="UJI's share of all units, the rest fonts: --mix fonts=1-R,uji=R")
     g.add_argument("--unipen", type=float, help="UNIPEN's share of all units, with --real: --mix fonts=1-R-U,uji=R,unipen=U")
     g.add_argument("--unipen-cats", default="", help="the UNIPEN categories trained on, comma separated (default all)")
     g.add_argument("--joined", type=float, default=0.0,
                    help="share of the fonts source's units in synth.py's joined hand (hand 2); 0: hand 1 alone")
     g.add_argument("--warm", type=int, default=0, help="steps over which the longest unit grows to full length")
+    g.add_argument("--donated", default=",".join(D.DONATED_WRITERS),
+                   help="the writers of donated sheets (DATA/real/WRITER.jsonl) the donated source trains on, "
+                        "comma separated; their held-out rows are donated_val. A test writer (w01) is refused.")
     g = ap.add_argument_group("augmentation for real pens (augment.py)")
     g.add_argument("--aug", type=float, default=0.5, help="share of units bent; 0 turns it off")
-    g.add_argument("--aug-sources", default="fonts,uji,unipen")
+    g.add_argument("--aug-sources", default="fonts,uji,unipen,donated")
     for k, v in augment.DEFAULTS.items():
         flag = "--aug-" + k.replace("_", "-")
         if isinstance(v, tuple):
@@ -192,6 +206,8 @@ def main():
             raise SystemExit("--unipen-cats: not categories of unipen.py: %s" % ",".join(bad))
     if "unipen" in mix:
         D._unipen(a.data, cats or None)     # here, not first in a worker: no units built stops the run
+    if "donated" in mix:
+        D.Donated(a.data, donated_writers(a))   # and a test writer or a missing file
     if a.device == "auto":
         a.device = "mps" if torch.backends.mps.is_available() else "cpu"
     device = torch.device(a.device)
@@ -258,7 +274,7 @@ def main():
 
     stream = D.Stream(a.data, a.batch, a.seed, mix, warm=a.warm, aug=aug, aug_p=a.aug,
                       aug_sources=[s for s in a.aug_sources.split(",") if s], start=step0,
-                      unipen_cats=cats or None, joined=a.joined)
+                      unipen_cats=cats or None, joined=a.joined, donated=donated_writers(a))
     loader = torch.utils.data.DataLoader(stream, batch_size=None, num_workers=a.workers,
                                          prefetch_factor=8 if a.workers else None, persistent_workers=a.workers > 0)
     ctc = torch.nn.CTCLoss(blank=0, zero_infinity=True)

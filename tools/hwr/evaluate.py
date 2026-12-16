@@ -6,6 +6,8 @@
     evaluate.py --data DIR --run NAME --val           the validation sets (for tuning the reading)
     evaluate.py --data DIR --run NAME --unipen val [--n N]  UNIPEN's validation writers (unipen.py),
                                                       by category; --unipen test once a round
+    evaluate.py --data DIR --run NAME --donated w02   the held-out rows of a writer's donated sheets
+                                                      (data.py), by kind: personal validation
 
 Reading: CTC's best path by default. --lm FILE adds decode.py's beam search with that language
 model and word list, at the constants in the file unless --beam, --alpha, --beta, --oov or --prune
@@ -228,6 +230,7 @@ def main():
     ap.add_argument("--ink")
     ap.add_argument("--val", action="store_true")
     ap.add_argument("--unipen", choices=("val", "test"))
+    ap.add_argument("--donated", help="a writer of donated sheets: the held-out rows, by kind (w01 is refused)")
     ap.add_argument("--hand", type=int, default=1, help="write the synthetic test sets in synth.py's hand 1 or 2")
     ap.add_argument("--n", type=int, default=None, help="units per set (2000); UNIPEN: per category (all)")
     ap.add_argument("--show", type=int, default=0)
@@ -255,6 +258,10 @@ def main():
         sets = [(a.ink, [(x, t) for _, x, t in units], [kd for kd, _, _ in units], {}, None)]
     elif a.unipen:
         sets = unipen_set(a.data, a.unipen, a.n)
+    elif a.donated:
+        units = D.donated_units(a.data, a.donated, "val")
+        sets = [("%s, held-out rows" % a.donated, [(features.features(s), t) for s, t, _ in units],
+                 [kd for _, _, kd in units], {}, None)]
     elif a.val:
         sets = val_sets(a.data, a.n or 2000)
     else:

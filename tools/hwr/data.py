@@ -9,6 +9,8 @@ Training sources (SOURCES), mixed in the shares train.py's --mix gives:
     fonts    synthetic ink: training text in a training font (synth.py), a share in its joined hand
     uji      words in the separately written characters of the UJI set's 34 training writers
     unipen   the UNIPEN lane's hook: tools/hwr/unipen.py, when present (below)
+    donated  rows of donated sheets (collect.py's output, DATA/real/WRITER.jsonl) but the held-out
+             slice; writers by train.py --donated (DONATED_WRITERS by default)
 
 A source is an object with `sample(rng, limit)`: one unit as (strokes, text, words) or None to be
 asked again. strokes are (n, 2) arrays of x, y in page pixels, y down, in writing order; text is in
@@ -31,8 +33,16 @@ or the reader the UNIPEN lane wrote, which this file adapts:
 train.py evaluates the validation writers every report as "unipen_val" (with the second reader:
 every validation unit of JOINED, the round's primary measure) and, when it is there, keeps the
 checkpoint with the lowest error on it. The test writers are not read here.
+
+Donated sheets. A writer copies the sheets of prompts.py and collect.py turns the notebook into
+DATA/real/WRITER.jsonl, one row of a sheet a line. Every 6th row of a writer's sheets, counted from
+the first sheet's first row (held_out), is held out: personal validation, never trained on. In set 2
+that is 20 rows, 5 of each kind, one on each odd-numbered row of a page (rows 1, 3, 5, 7 and 9,
+counting from 0). The test writers (TEST_WRITERS: w01, who wrote set 1) are refused outright, and so
+is every row of set 1: its lines are the test's text.
 """
 
+import json
 import os
 
 import numpy as np
@@ -41,12 +51,16 @@ import torch
 import augment
 import features
 import fonts
+import prompts
 import synth
 import text
 
 HELD_FONTS = {"EMSTech", "EMSNeato", "EMSQwandry"}
 HELD_BOOKS = {"pg64317.txt", "pg219.txt"}
 MAX_T = 1200          # training leaves out the few units longer than this many points
+TEST_WRITERS = ("w01",)       # donated sheets that are a test: never trained on, never validated on
+DONATED_WRITERS = ("w02",)    # the donated source's writers when train.py --donated names none
+HELD_OUT = 6                  # every 6th row of a writer's sheets is held out (held_out)
 
 
 def load(data, held_fonts, held_text):
@@ -111,6 +125,77 @@ class UnipenUnits:
         return strokes, t, None
 
 
+def held_out(sheet, row):
+    """Whether a row of a writer's sheets is in the held-out slice: every HELD_OUT-th row, counted
+    from the first sheet's first row (the 6th, the 12th, ...)."""
+    return (sheet * prompts.ROWS + row) % HELD_OUT == HELD_OUT - 1
+
+
+def _writers(writers):
+    """The writers, or SystemExit when one is a test writer."""
+    bad = [w for w in writers if w in TEST_WRITERS]
+    if bad:
+        raise SystemExit("%s: a test writer; its sheets are never trained or validated on" % ", ".join(bad))
+    return list(writers)
+
+
+def donated_units(data, writer, part):
+    """[(strokes, text, kind)] of a writer's donated sheets, DATA/real/WRITER.jsonl: part "train" is
+    every row but the held-out slice, "val" the held-out slice. A row with no ink or an erase stroke
+    across it is left out, as evaluate.py --ink leaves it out. Refused: a test writer, a row written
+    by one, a row of set 1, and a row whose text is not its set's row in prompts.py (sheets collected
+    with the wrong --set, or lines changed after they were written)."""
+    if part not in ("train", "val"):
+        raise ValueError("part: train or val, not %r" % part)
+    _writers([writer])
+    path = os.path.join(data, "real", writer + ".jsonl")
+    if not os.path.exists(path):
+        raise SystemExit("%s: no such file (collect.py writes it)" % path)
+    with open(path) as f:
+        rows = [json.loads(line) for line in f]
+    out, sets = [], {}
+    for u in rows:
+        where = "%s: sheet %d, row %d" % (path, u["sheet"] + 1, u["row"] + 1)
+        if u["writer"] in TEST_WRITERS or u["writer"] != writer:
+            raise SystemExit("%s: written by %s, not %s" % (where, u["writer"], writer))
+        s = u.get("set", 1)
+        if s == 1:
+            raise SystemExit("%s: a row of set 1, whose lines are the test's text; collect.py --set names "
+                             "the sheets a notebook was made from" % where)
+        if s in prompts.SETS and s not in sets:
+            sets[s] = {(sh, r): (kind, t) for sh, r, kind, t in prompts.rows(s)}
+        if sets.get(s, {}).get((u["sheet"], u["row"])) != (u["kind"], u["text"]):
+            raise SystemExit("%s: not that row of set %s's sheets in prompts.py" % (where, s))
+        if held_out(u["sheet"], u["row"]) != (part == "val"):
+            continue
+        if not u["strokes"] or "erased" in u["flags"]:
+            continue
+        strokes = [np.asarray(st, dtype=np.float64)[:, :2] for st in u["strokes"]]
+        out.append((strokes, u["text"], u["kind"]))
+    return out
+
+
+def donated_validation(data, writers=DONATED_WRITERS):
+    """[(strokes, text)] of the writers' held-out slices: personal validation."""
+    return [u[:2] for w in _writers(writers) for u in donated_units(data, w, "val")]
+
+
+class Donated:
+    """The rows of donated sheets that are not held out, by writers who are not test writers. A real
+    line cannot be cut, so a row longer than the limit is passed over."""
+
+    def __init__(self, data, writers=DONATED_WRITERS):
+        self.units = [u[:2] for w in _writers(writers) for u in donated_units(data, w, "train")]
+        if not self.units:
+            raise SystemExit("no donated rows to train on (%s)" % ", ".join(writers))
+
+    def sample(self, rng, limit):
+        strokes, t = self.units[rng.integers(0, len(self.units))]
+        if len(t) > limit:
+            return None
+        return strokes, t, None
+
+
 def _unipen_module():
     try:
         import unipen
@@ -136,15 +221,17 @@ def unipen_validation(data, n, seed):
     return [(s, t) for s, t, _ in unipen.sample(data, "val", getattr(unipen, "JOINED", unipen.CATS))]
 
 
-SOURCES = {"fonts": Fonts, "uji": Uji, "unipen": _unipen}
+SOURCES = {"fonts": Fonts, "uji": Uji, "unipen": _unipen, "donated": Donated}
 
 
-def source(name, data, unipen_cats=None, joined=0.0):
+def source(name, data, unipen_cats=None, joined=0.0, donated=None):
     """The training source `name`, with the settings that apply to it."""
     if name == "unipen":
         return _unipen(data, unipen_cats)
     if name == "fonts":
         return Fonts(data, joined)
+    if name == "donated":
+        return Donated(data, donated or DONATED_WRITERS)
     return SOURCES[name](data)
 
 
@@ -206,13 +293,14 @@ class Stream(torch.utils.data.IterableDataset):
     mix: {source: share}. aug: augment.py's strengths, and `aug_p` the share of each listed
     source's units (`aug_sources`) that are bent. start: the step a resumed run starts at, so that
     it does not see the units it saw before. unipen_cats: the UNIPEN categories trained on (None:
-    all). joined: the share of the fonts source's units in synth.py's hand 2."""
+    all). joined: the share of the fonts source's units in synth.py's hand 2. donated: the donated
+    source's writers (None: DONATED_WRITERS)."""
 
     def __init__(self, data, batch, seed, mix, pool=8, warm=0, aug=None, aug_p=0.0, aug_sources=(), start=0,
-                 unipen_cats=None, joined=0.0):
+                 unipen_cats=None, joined=0.0, donated=None):
         self.data, self.batch, self.seed, self.pool = data, batch, seed, pool
         self.mix, self.warm, self.start, self.unipen_cats = mix, warm, start, unipen_cats
-        self.joined = joined
+        self.joined, self.donated = joined, donated
         self.aug, self.aug_p, self.aug_sources = aug or {}, aug_p, set(aug_sources)
 
     def unit(self, sources, names, cum, rng, limit):
@@ -232,7 +320,7 @@ class Stream(torch.utils.data.IterableDataset):
         info = torch.utils.data.get_worker_info()
         rng = np.random.default_rng([self.seed, info.id if info else 0, self.start])
         names = sorted(self.mix)
-        sources = {k: source(k, self.data, self.unipen_cats, self.joined) for k in names}
+        sources = {k: source(k, self.data, self.unipen_cats, self.joined, self.donated) for k in names}
         cum = np.cumsum([self.mix[k] for k in names])
         made, workers = 0, info.num_workers if info else 1
         while True:
