@@ -225,4 +225,5 @@ wait 200
 expect grimacs.echo is Wrote foo.org
 expect grimacs.saves is 1
 expect grimacs.dirty is 0
-expect grimacs.disk is hi
+expect grimacs.disk has \n#+title: foo\n#+date:
+expect grimacs.disk has \n\nhi
