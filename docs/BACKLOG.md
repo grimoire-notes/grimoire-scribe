@@ -66,6 +66,13 @@ ways, the Graph's Notes island). Not run on a Scribe yet: the device checks are 
   partial-completion; `$VAR` in a path; numbered backups; abbrevs and `jk`; describe-function; C-x C-v, C-x i,
   delete-file and rename-visited-file; C-x k on a modified computer file asks nothing and keeps its auto-save copy.
   Its 33 new texts show in English in Polish and Japanese until they are translated.
+- **Grimacs's init file (#548), what waits**: cut from that branch, in this order: snippets (org-tempo's `<s TAB`,
+  yasnippet's forms, `grimacs-snippets`), `vertico-map` (the minibuffer's keys from the init file), and capture
+  templates of one's own (`org-roam-capture-templates` and `org-roam-dailies-capture-templates`, with their fields
+  and the `Template:` menu): each is a note in `*Warnings*` today, and `org-roam-dailies-directory` is read. Also
+  waiting: before-save-hook and after-save-hook on C-x s and on leaving with a save (they run on C-x C-s, `s-s`, `:w`
+  and SPC f s); `jk`-style insert-state keys of plain letters; describe-function. Its 43 new texts show in English in
+  Polish and Japanese until they are translated.
 
 ## Share pairing and request checks (2.4, issue #422): what waits, and what is for the owner
 

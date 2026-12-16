@@ -82,6 +82,19 @@
 - New texts: Grimacs's file prompt (Find file:, Make directory:), the reasons a file opens read only or does not open,
   the save's questions and failures, and the Notes refusals (33 in all); Spanish has them, Polish and Japanese show
   them in English until their translator's text comes.
+- **Grimacs's init file** (#548). Grimacs reads an init file when it opens, as Emacs does: `~/.grimacs.d/init.el` on
+  a computer, `grimoire/grimacs/init.el` on the Kindle. It takes settings (which-key's delay, evil mode, auto-save,
+  backups, where C-x C-f starts, the first buffer), keys in every map and evil state, commands of your own (defun,
+  defalias, keyboard macros, lambdas), hooks (startup, find-file, mode and save hooks), use-package blocks,
+  conditions on the machine and `load` of files beside it. It is read as data, never run as Lisp: a form Grimacs does
+  not have is skipped and listed in `*Warnings*` with its line, and Grimacs always opens. C-c I, M-x
+  find-user-init-file, SPC f P and the start screen's new fourth item, "Open private configuration", open it (a
+  starter when there is none); C-c C-e applies it, C-x C-e one form, M-: a form typed. docs/GRIMACS-INIT.md lists
+  every form.
+- New texts: the start screen's "Open private configuration", the `*Warnings*` lines (Errors in %s, Not in Grimacs
+  (skipped), the errors and notes of a load), the echo's Loaded %s and %s has errors, Eval:, Describe variable:, the
+  starter's line, and the y-or-n forms of two questions (43 in all); Spanish has them, Polish and Japanese show them
+  in English until their translator's text comes.
 
 <!-- RELEASE-PLACEHOLDER (2.5.0): what 2.5.0 brings after 2.4.0-beta.1 (nebuff's Polish and Japanese texts, fixes, new features), one entry each in plain words, then delete this line. -->
 
