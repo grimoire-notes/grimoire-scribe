@@ -139,6 +139,7 @@ pub mod grimacsmini; // Grimacs's minibuffer and completion (Rust only, Grimacs)
 pub mod grimacspath; // Grimacs's file prompt on a computer: the input's parts, the rows and their order (Rust only, Grimacs)
 pub mod grimacsdash; // Grimacs's start screen and its icon (Rust only, Grimacs)
 pub mod grimacscmd; // Grimacs's commands: files, buffers, nodes, capture, dailies (Rust only, Grimacs)
+pub mod grimacsedit; // Grimacs's editing commands: query-replace, fill, transpose, case, occur, macros, registers, rectangles
 pub mod grimacsevil; // Grimacs's evil mode: vim's keys on a toggle (Rust only, Grimacs)
 pub mod grimacsread; // Grimacs's init file read as data: the reader, pure (Rust only, Grimacs)
 pub mod grimacsinit; // Grimacs's init file: where it is, its one read, its forms applied to a Config (Rust only, Grimacs)

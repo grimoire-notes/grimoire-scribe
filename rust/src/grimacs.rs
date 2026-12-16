@@ -83,6 +83,8 @@ pub(crate) enum Kind {
     Dread,
     /// the init file's errors and notes (grimacsrun.rs)
     Warnings,
+    /// occur's list of a buffer's matching lines (grimacsedit.rs)
+    Occur,
 }
 
 /// A file as read or last written: its size, modification time (ns) and inode; all zero for none.
@@ -248,6 +250,8 @@ pub(crate) enum Ask {
     MakeDirectory,
     /// M-: (eval-expression)
     Eval,
+    /// query-replace's, occur's and string-rectangle's questions (grimacsedit.rs)
+    Edit(crate::grimacsedit::EditAsk),
     /// C-h v (describe-variable)
     DescribeVar,
 }
@@ -383,6 +387,8 @@ pub struct GrimacsState {
     pub(crate) run: crate::grimacsrun::Runner,
     /// keys of a prefix in the user's evil maps, typed so far
     pub(crate) user_keys: Vec<String>,
+    /// query-replace, registers, rectangles and keyboard macros (grimacsedit.rs)
+    pub(crate) edit: crate::grimacsedit::EditState,
 }
 
 pub(crate) fn st(a: &mut App) -> &mut GrimacsState {
@@ -438,6 +444,21 @@ pub(crate) fn buf_index(a: &mut App, name: &str) -> Option<usize> {
     st(a).bufs.iter().position(|b| b.name == name)
 }
 
+/// The mode line of the buffer in front, with evil's tag and Def while a keyboard macro is recorded.
+fn mode_now(a: &mut App) -> String {
+    let tag = crate::grimacsevil::evil_tag(&st(a).evil);
+    let line = mode_line(cur(a), tag);
+    with_def(line, st(a).edit.defining())
+}
+
+/// Emacs's `Def` after the mode's name, inside its parentheses, while a keyboard macro is recorded.
+fn with_def(mut line: String, def: bool) -> String {
+    if def && line.ends_with(')') {
+        line.insert_str(line.len() - 1, " Def");
+    }
+    line
+}
+
 /// The mode's name the mode line shows in parentheses.
 pub(crate) fn mode_name(b: &Buffer) -> &'static str {
     match b.kind {
@@ -450,6 +471,7 @@ pub(crate) fn mode_name(b: &Buffer) -> &'static str {
         Kind::Scratch | Kind::Messages => "Fundamental",
         Kind::Dread => "dread",
         Kind::Warnings => "Special",
+        Kind::Occur => "Occur",
     }
 }
 
@@ -621,8 +643,7 @@ fn dash_info_line(a: &mut App) -> String {
 /// The mode line drawn as the buffer is now (inverse, the fixed face). Returns its rect.
 pub(crate) fn draw_mode(a: &mut App) -> Rect {
     let r = st(a).frame.mode;
-    let tag = crate::grimacsevil::evil_tag(&st(a).evil);
-    let text = mode_line(cur(a), tag);
+    let text = mode_now(a);
     canvas_fill(&mut a.screen, r, 0);
     let px = ui_text_size();
     font_draw_left_name(&mut a.screen, FontFace::Fixed, px, Rect::new(r.x + ui_px(12.0), r.y, r.w - ui_px(24.0), r.h), &text, 255);
@@ -833,8 +854,7 @@ fn sync_mode(a: &mut App, any: bool) -> Option<Rect> {
     if a.scr != ScreenId::Grimacs {
         return None;
     }
-    let tag = crate::grimacsevil::evil_tag(&st(a).evil);
-    let now = mode_line(cur(a), tag);
+    let now = mode_now(a);
     let was = std::mem::take(&mut st(a).mode_drawn);
     st(a).mode_drawn = was.clone();
     if now == was || (!any && now.get(..5) == was.get(..5)) {
@@ -1087,6 +1107,8 @@ pub fn grimacs_key(a: &mut App, ev: &InEvent) -> bool {
     }
     let chord = chord_of(code, mods);
     let t = if ev.t_ms != 0 { ev.t_ms } else { now_ms() };
+    // (a keyboard macro being recorded keeps the key as typed)
+    crate::grimacsedit::record(a, chord.as_deref(), code, mods);
     key_chord(a, chord, code, mods, t);
     true
 }
@@ -1117,6 +1139,13 @@ pub(crate) fn key_chord(a: &mut App, chord: Option<String>, code: i32, mods: u32
             return;
         }
     }
+    // (query-replace's answers, a register's name, `e` again after C-x e)
+    if let Some(ch) = chord.as_deref() {
+        if crate::grimacsedit::edit_key(a, ch) {
+            sync_echo(a);
+            return;
+        }
+    }
     let chord = crate::grimacsevil::evil_chord(&st(a).evil, chord);
     if let Some(ch) = chord.as_deref() {
         if st(a).describe {
@@ -1138,6 +1167,11 @@ pub(crate) fn key_chord(a: &mut App, chord: Option<String>, code: i32, mods: u32
         let idle = st(a).prefix.is_empty() && st(a).wk.is_none();
         // (*Warnings*' own keys, with nothing pending: RET, g, n, p)
         if cur(a).kind == Kind::Warnings && idle && crate::grimacsrun::warnings_key(a, ch) {
+            sync_echo(a);
+            return;
+        }
+        // (*Occur*'s own keys, with nothing pending: RET, o, n, p)
+        if cur(a).kind == Kind::Occur && idle && crate::grimacsedit::occur_key(a, ch) {
             sync_echo(a);
             return;
         }
@@ -1166,8 +1200,9 @@ fn seq_key(a: &mut App, ch: &str) -> bool {
         }
         return false;
     }
-    // (a plain key with nothing pending types, unless the init file binds it)
-    if !pending && !chord_held(ch) && !crate::grimacsrun::user_plain(a, ch) {
+    // (a plain key with nothing pending types, unless the init file binds it; a function key goes to the keymap, and
+    // types nothing when it is unbound)
+    if !pending && !chord_held(ch) && !ch.starts_with("<f") && !crate::grimacsrun::user_plain(a, ch) {
         return false;
     }
     let seq = if pending { format!("{} {ch}", st(a).prefix) } else { ch.to_string() };
@@ -1261,7 +1296,7 @@ fn plain_key(a: &mut App, chord: Option<&str>, code: i32, mods: u32, t: u32) {
         dash_key(a, chord.unwrap_or(""));
         return;
     }
-    let ro_special = matches!(kind, Kind::OrgRoam | Kind::BufferList | Kind::Messages | Kind::Dread | Kind::Warnings);
+    let ro_special = matches!(kind, Kind::OrgRoam | Kind::BufferList | Kind::Messages | Kind::Dread | Kind::Warnings | Kind::Occur);
     if ro_special && chord == Some("q") {
         cmd::quit_window(a);
         return;
@@ -1961,7 +1996,7 @@ pub fn grimacs_probe(a: &mut App, key: &str, out: &mut String, cap: usize) -> i3
         "dirty" => (b.dirty as i32).to_string(),
         "saves" => b.saves.to_string(),
         "echo" => s.echo.clone(),
-        "modeline" => mode_line(b, crate::grimacsevil::evil_tag(&s.evil)),
+        "modeline" => with_def(mode_line(b, crate::grimacsevil::evil_tag(&s.evil)), s.edit.defining()),
         "evil" => crate::grimacsevil::evil_probe(&s.evil, ""),
         "evil.keys" | "evil.reg" => crate::grimacsevil::evil_probe(&s.evil, key),
         "chips" => s.chips.join(" "),
@@ -3374,6 +3409,207 @@ mod tests {
             key(&mut a, 12, C);
         }
         assert_eq!(probe(&mut a, "zoom"), "50");
+    }
+
+    /// #551: M-% asks at each match (y replaces, n skips, ! replaces the rest), the case of what it replaces kept;
+    /// M-x replace-string with nothing typed replaces with the last pair at once, from the caret on.
+    #[test]
+    fn query_replace_asks_at_each_match_and_replace_string_does_the_rest() {
+        let (mut a, _r) = front("qrep", &[("q.org", "foo bar Foo baz foo\nfoo\n")]);
+        find_file(&mut a, "q.org");
+        key(&mut a, 51, M | KEYMOD_SHIFT);
+        key(&mut a, 6, M | KEYMOD_SHIFT);
+        assert_eq!(probe(&mut a, "mini"), "Query replace: ");
+        typ(&mut a, "foo");
+        key(&mut a, RET, 0);
+        assert_eq!(probe(&mut a, "mini"), "Query replace foo with: ");
+        typ(&mut a, "qux");
+        key(&mut a, RET, 0);
+        assert_eq!(probe(&mut a, "echo"), "Query replacing foo with qux: (? for help)");
+        assert_eq!(probe(&mut a, "selection"), "foo");
+        typ(&mut a, "y");
+        typ(&mut a, "y");
+        assert_eq!(probe(&mut a, "text"), "qux bar Qux baz foo\\nfoo\\n", "Foo's capital kept");
+        typ(&mut a, "n");
+        assert_eq!((probe(&mut a, "selection").as_str(), probe(&mut a, "caret").as_str()), ("foo", "23"));
+        typ(&mut a, "q");
+        assert_eq!(probe(&mut a, "echo"), "Replaced 2 occurrences");
+        // (replace-string from the buffer's start: the last pair, every match)
+        key(&mut a, 51, M | KEYMOD_SHIFT);
+        key(&mut a, 45, M);
+        typ(&mut a, "replace-string");
+        key(&mut a, RET, 0);
+        assert_eq!(probe(&mut a, "mini"), "Replace string (default foo → qux): ");
+        key(&mut a, RET, 0);
+        assert_eq!(probe(&mut a, "text"), "qux bar Qux baz qux\\nqux\\n");
+        assert_eq!(probe(&mut a, "echo"), "Replaced 2 occurrences");
+        // (`!` replaces all the rest at once)
+        key(&mut a, 51, M | KEYMOD_SHIFT);
+        key(&mut a, 6, M | KEYMOD_SHIFT);
+        typ(&mut a, "qux");
+        key(&mut a, RET, 0);
+        typ(&mut a, "z");
+        key(&mut a, RET, 0);
+        key(&mut a, 2, KEYMOD_SHIFT);
+        assert_eq!(probe(&mut a, "text"), "z bar Z baz z\\nz\\n");
+        assert_eq!(probe(&mut a, "echo"), "Replaced 4 occurrences");
+    }
+
+    /// #551: M-q fills the paragraph at the caret to fill-column (70), its lines joined and wrapped; C-t, M-t, M-u,
+    /// M-c and M-l as Emacs's.
+    #[test]
+    fn fill_transpose_and_the_case_of_words() {
+        let words: Vec<String> = (1..=15).map(|i| format!("word{i:02}")).collect();
+        let para = format!("{}\n{}\n", words[..4].join(" "), words[4..].join(" "));
+        let (mut a, _r) = front("fill", &[("f.org", &format!("#+title: F\n\n{para}\nab cd\n"))]);
+        find_file(&mut a, "f.org");
+        key(&mut a, 49, C);
+        key(&mut a, 49, C);
+        key(&mut a, 49, C);
+        key(&mut a, 16, M);
+        assert_eq!(probe(&mut a, "line.2"), words[..10].join(" "));
+        assert_eq!(probe(&mut a, "line.3"), words[10..].join(" "));
+        assert_eq!(probe(&mut a, "line.4"), "");
+        // (the title line is not a paragraph: M-q leaves it)
+        key(&mut a, 51, M | KEYMOD_SHIFT);
+        key(&mut a, 16, M);
+        assert_eq!(probe(&mut a, "line.0"), "#+title: F");
+        // (C-t in a word, then M-t at its end, then the case of each word from the line's start)
+        key(&mut a, 52, M | KEYMOD_SHIFT);
+        key(&mut a, 25, C);
+        key(&mut a, 33, C);
+        key(&mut a, 20, C);
+        assert_eq!(probe(&mut a, "line.5"), "ba cd");
+        key(&mut a, 20, M);
+        assert_eq!(probe(&mut a, "line.5"), "cd ba");
+        key(&mut a, 30, C);
+        key(&mut a, 22, M);
+        assert_eq!(probe(&mut a, "line.5"), "CD ba");
+        key(&mut a, 46, M);
+        assert_eq!(probe(&mut a, "line.5"), "CD Ba");
+        key(&mut a, 30, C);
+        key(&mut a, 38, M);
+        key(&mut a, 38, M);
+        assert_eq!(probe(&mut a, "line.5"), "cd ba");
+    }
+
+    /// #551: M-s o lists the matching lines in *Occur*, RET there goes to the line in the buffer, q leaves.
+    #[test]
+    fn occur_lists_the_lines_and_ret_goes_to_one() {
+        let (mut a, _r) = front("occur", &[("o.org", "alpha\nbeta\nAlpha two\n")]);
+        find_file(&mut a, "o.org");
+        key(&mut a, 31, M);
+        typ(&mut a, "o");
+        assert_eq!(probe(&mut a, "mini"), "List lines matching: ");
+        typ(&mut a, "alpha");
+        key(&mut a, RET, 0);
+        assert_eq!(probe(&mut a, "buffer"), "*Occur*");
+        assert_eq!(probe(&mut a, "mode"), "Occur");
+        assert_eq!(probe(&mut a, "line.0"), "2 matches for “alpha” in buffer: o.org");
+        assert_eq!(probe(&mut a, "line.2"), "      3:Alpha two");
+        typ(&mut a, "n");
+        typ(&mut a, "n");
+        key(&mut a, RET, 0);
+        assert_eq!(probe(&mut a, "buffer"), "o.org");
+        assert_eq!(probe(&mut a, "caret"), "11");
+        key(&mut a, 31, M);
+        typ(&mut a, "o");
+        typ(&mut a, "zz");
+        key(&mut a, RET, 0);
+        assert_eq!(probe(&mut a, "echo"), "Searched 1 buffer; no matches for ‘zz’");
+        assert_eq!(probe(&mut a, "buffer"), "o.org");
+    }
+
+    /// #551: C-x ( ... C-x ) records the keys as typed, C-x e plays them and `e` alone again; F3 and F4 the same,
+    /// F3 inside the macro putting in its counter.
+    #[test]
+    fn keyboard_macros_record_and_play() {
+        let (mut a, _r) = front("kmacro", &[("m.org", "a\nb\nc\nx\ny\n")]);
+        find_file(&mut a, "m.org");
+        key(&mut a, 45, C);
+        key(&mut a, 10, KEYMOD_SHIFT);
+        assert_eq!(probe(&mut a, "echo"), "Defining kbd macro...");
+        assert!(probe(&mut a, "modeline").ends_with("(Org Def)"), "{}", probe(&mut a, "modeline"));
+        key(&mut a, 30, C);
+        typ(&mut a, "- ");
+        key(&mut a, 49, C);
+        key(&mut a, 45, C);
+        key(&mut a, 11, KEYMOD_SHIFT);
+        assert_eq!(probe(&mut a, "echo"), "Keyboard macro defined");
+        assert!(probe(&mut a, "modeline").ends_with("(Org)"));
+        key(&mut a, 45, C);
+        typ(&mut a, "e");
+        typ(&mut a, "e");
+        assert_eq!(probe(&mut a, "text"), "- a\\n- b\\n- c\\nx\\ny\\n");
+        // (any other key ends the repeat and does its own)
+        key(&mut a, 30, C);
+        typ(&mut a, "e");
+        assert_eq!(probe(&mut a, "line.3"), "ex");
+        key(&mut a, 61, 0);
+        key(&mut a, 30, C);
+        key(&mut a, 61, 0);
+        key(&mut a, 49, C);
+        key(&mut a, 62, 0);
+        assert_eq!(probe(&mut a, "line.3"), "0ex");
+        key(&mut a, 62, 0);
+        assert_eq!(probe(&mut a, "line.4"), "1y");
+    }
+
+    /// #551: C-x r s and C-x r i keep and put back text, C-x r SPC and C-x r j a place; C-x r k kills a rectangle and
+    /// C-x r y puts it back, C-x r t puts a text on each of its lines.
+    #[test]
+    fn registers_and_rectangles() {
+        let (mut a, _r) = front("rect", &[("r.org", "abcdef\nghijkl\nmnopqr\n")]);
+        find_file(&mut a, "r.org");
+        key(&mut a, 57, C);
+        for _ in 0..3 {
+            key(&mut a, 33, C);
+        }
+        key(&mut a, 45, C);
+        typ(&mut a, "rs");
+        assert_eq!(probe(&mut a, "echo"), "Copy to register: ");
+        typ(&mut a, "a");
+        key(&mut a, 18, C);
+        key(&mut a, 45, C);
+        typ(&mut a, "ria");
+        assert_eq!(probe(&mut a, "line.0"), "abcdefabc");
+        key(&mut a, 45, C);
+        typ(&mut a, "r");
+        key(&mut a, 57, 0);
+        typ(&mut a, "b");
+        key(&mut a, 51, M | KEYMOD_SHIFT);
+        key(&mut a, 45, C);
+        typ(&mut a, "rjb");
+        assert_eq!(probe(&mut a, "caret"), "6");
+        key(&mut a, 45, C);
+        typ(&mut a, "rjz");
+        assert_eq!(probe(&mut a, "echo"), "Register ‘z’ is empty");
+        // (the rectangle from column 1 of the first line to column 3 of the third)
+        key(&mut a, 51, M | KEYMOD_SHIFT);
+        key(&mut a, 33, C);
+        key(&mut a, 57, C);
+        key(&mut a, 49, C);
+        key(&mut a, 49, C);
+        key(&mut a, 33, C);
+        key(&mut a, 33, C);
+        key(&mut a, 45, C);
+        typ(&mut a, "rk");
+        assert_eq!(probe(&mut a, "text"), "adefabc\\ngjkl\\nmpqr\\n");
+        assert_eq!(probe(&mut a, "caret"), "1");
+        key(&mut a, 45, C);
+        typ(&mut a, "ry");
+        assert_eq!(probe(&mut a, "text"), "abcdefabc\\nghijkl\\nmnopqr\\n");
+        key(&mut a, 51, M | KEYMOD_SHIFT);
+        key(&mut a, 33, C);
+        key(&mut a, 57, C);
+        key(&mut a, 49, C);
+        key(&mut a, 33, C);
+        key(&mut a, 45, C);
+        typ(&mut a, "rt");
+        assert_eq!(probe(&mut a, "mini"), "String rectangle: ");
+        typ(&mut a, "x");
+        key(&mut a, RET, 0);
+        assert_eq!(probe(&mut a, "text"), "axcdefabc\\ngxijkl\\nmnopqr\\n");
     }
 
     /// dread on C-x d: Notes listed (its folders first, `..` above them), point moved with n, p and M->, a note
