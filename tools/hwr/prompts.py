@@ -160,7 +160,9 @@ CHARS = (_triples("abcdefghijklmnopqrstuvwxyz") + _triples("ABCDEFGHIJKLMNOPQRST
 # rows hold dates, times, prices, phone-like numbers, decimals and a few lines of common marks; the
 # character rows set the confusable shapes apart (e i c, l t I 1, a o u, n m h, r v, 0 O, 5 S, 2 Z,
 # a capital beside its small letter) and hold every digit at least twice. b, d, g, k, p, x and the
-# capitals A, F, J, K, P, X and Y are not written alone in set 2.
+# capitals A, F, J, K, P, X and Y are not written alone in set 2. Those counts are over all 20
+# character rows: in the 16 outside the held-out slice, the ones trained on, the digits 3 and 4
+# are written alone once each, v twice and y not at all (test_sheets.py pins it).
 SENTENCES_2 = """Let the kettle cool a little.
 Tell Neil the ceiling leaks.
 Slice the celery thin.

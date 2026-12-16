@@ -975,9 +975,12 @@ against set 1's 1,915 and 278 with the same slice out. Spaces are 15.1% of those
 234, 72, 133, 96 and 43). The 20 rows of characters set the confusable shapes apart
 (e i c, l t I 1, a o u, n m h, r v, 0 O, 5 S, 2 Z), each written alone at least 3 times, and every
 digit at least twice; b, d, g, k, p, x and the capitals A, F, J, K, P, X and Y are not written
-alone in set 2. The rows of characters are printed in Courier, where l, I and 1 differ (in
-Helvetica l and I are one glyph); the PDF import (hayro) draws Courier with the fixed-pitch face it
-carries, as it draws Helvetica with its sans face.
+alone in set 2. Those counts are over all 20 rows. In the 16 outside the held-out slice (below),
+the rows a model trains on, v is written alone twice, the digits 3 and 4 once each (one of the
+two rows of digits alone, `7 4 1 0 8 5 2 9 6 3 7 0`, is held out) and y not at all (its one row,
+`r v r n v u r v y r w v`, is held out). The rows of characters are printed in Courier, where l,
+I and 1 differ (in Helvetica l and I are one glyph); the PDF import (hayro) draws Courier with the
+fixed-pitch face it carries, as it draws Helvetica with its sans face.
 
 ```sh
 $PY collect.py --notebook DATA/donated/<id> --set 2 --writer w02 --out DATA/real/w02.jsonl
@@ -985,9 +988,14 @@ $PY evaluate.py --data DATA --run a1 --donated w02 --lm DATA/lm/en.lm   # the he
 ```
 
 `collect.py` reads which PDF a notebook was made from (`source.ini` records its SHA-256) and
-refuses a `--set` that is not that PDF's; a row of set 2 carries `"set": 2`, and set 1's output is
-as it always was. A run trains on a writer's set-2 rows when its `--mix` names `donated`
-(`--donated w02` is the default): `train.py ... --mix fonts=0.3,unipen=0.5,donated=0.2`.
+labels its rows only when that is the PDF `prompts.py` makes for `--set`. It refuses, writing
+nothing, another set's PDF (and names the `--set` to give), a retired build (`collect.RETIRED`
+says what each was; set 2 as first built, 3 sheets of each kind, is one) and a PDF this
+`prompts.py` does not make: such a notebook is collected with the `prompts.py` that made its PDF.
+A notebook with no record of its PDF is labeled as `--set`, with a warning. A row of set 2
+carries `"set": 2`, and set 1's output is as it always was. A run trains on a writer's set-2 rows
+when its `--mix` names `donated` (`--donated w02` is the default):
+`train.py ... --mix fonts=0.3,unipen=0.5,donated=0.2`.
 
 w02 is w01's hand again, so a model trained on w02 and measured on w01 shows what a writer's own
 sheets do for their reading, not how it reads a new writer. w02's sheets split by row, not by

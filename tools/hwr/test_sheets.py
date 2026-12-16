@@ -39,7 +39,9 @@ DATA = os.environ.get("HWR_DATA")
 # w01's notebook records (source.ini). Neither may ever change.
 SET1_ROWS = "3fa64c3fd0e3cc9fb0cfc2626b534ebde1fa71415266726dff7946b52b5f37a3"
 SET1_PDF = "b3a2c1a6ddeaf466c265712d0c1b75e650aafd42e002d2bd98968097b8d9cdb0"
-# Set 2, pinned when its PDF went to a device to be written on.
+# Set 2, pinned when its PDF went to a device to be written on. collect.py --set 2 refuses a notebook
+# whose source.ini names another PDF; when set 2's PDF changes, the one before goes into
+# collect.RETIRED, so a notebook made from it is refused with the reason.
 SET2_ROWS = "54edb0acfcfc914b448328417ed66849b1e1f6b7755a1f1679e2370f2faf0cf7"
 SET2_PDF = "0d93e2ffd3832b7310a54408bb00f52c08ff4e460abfdfacb7eacdbc727d8982"
 
@@ -126,6 +128,12 @@ def write_notebook(folder, set_no, empty=(), erased=(), waves=None):
     return folder
 
 
+def name_pdf(folder, digest, size):
+    """Rewrites a notebook's record of the PDF it was made from (source.ini's file line)."""
+    with open(os.path.join(folder, "source.ini"), "w") as f:
+        f.write("kind=paged\nfile=sha256:%s:%d:%s\n" % (digest, size, "0" * 32))
+
+
 def read_jsonl(path):
     with open(path) as f:
         return [json.loads(line) for line in f]
@@ -171,6 +179,16 @@ class Sets(unittest.TestCase):
     def test_set2_pinned(self):
         self.assertEqual(rows_digest(prompts.rows(2)), SET2_ROWS)
         self.assertEqual(hashlib.sha256(prompts.pdf_bytes(2)).hexdigest(), SET2_PDF)
+
+    def test_retired_pdfs_are_made_no_longer(self):
+        # collect.py refuses a notebook made from a retired PDF whatever --set says, so none may be a
+        # PDF prompts.py makes now. Set 2's first build (3 sheets of each kind) is one.
+        import collect as C
+        made = {hashlib.sha256(prompts.pdf_bytes(s)).hexdigest() for s in prompts.SETS}
+        self.assertEqual(made, {SET1_PDF, SET2_PDF})
+        self.assertEqual(set(C.RETIRED) & made, set())
+        self.assertTrue(all(re.fullmatch("[0-9a-f]{64}", d) for d in C.RETIRED), list(C.RETIRED))
+        self.assertIn("f8d39db3d329f236b12cc48822bc803e37d454a129a180f7044e43760f75a94c", C.RETIRED)
 
     def test_the_page_and_rows_are_the_first_sheets(self):
         # A change here would move the rows under the ink of the notebooks already written.
@@ -266,6 +284,16 @@ class Sets(unittest.TestCase):
             self.assertGreaterEqual(chars.count(c), 2, c)
         self.assertEqual("".join(c for c in "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ" if c not in chars),
                          "bdgkpxAFJKPXY")
+        # The counts above are over all 20 rows. In the 16 outside the held-out slice, the rows a
+        # model trains on, v is written alone twice, the digits 3 and 4 once each (one of the two rows
+        # of digits alone is held out) and y not at all (its one row is held out). README.md says so.
+        train = [c for sh, r, kind, line in prompts.rows(2) if kind == "chars" and not D.held_out(sh, r)
+                 for c in line.split() if len(c) == 1 and c.isalnum()]
+        self.assertEqual(sum(kind == "chars" and not D.held_out(sh, r) for sh, r, kind, _ in prompts.rows(2)), 16)
+        self.assertEqual({c: train.count(c) for c in "0123456789"},
+                         {"0": 5, "1": 7, "2": 4, "3": 1, "4": 1, "5": 5, "6": 2, "7": 2, "8": 2, "9": 2})
+        self.assertEqual({c: train.count(c) for c in "eicltI1aounmhrv0O5S2Z" if train.count(c) < 3}, {"v": 2})
+        self.assertEqual((chars.count("y"), train.count("y")), (1, 0))
         for pair in ("e i", "l t", "0 O", "5 S", "2 Z", "1 l"):
             self.assertTrue(any(pair in line for line in prompts.CHARS_2), pair)
         digits = sum(any(c.isdigit() for c in line) for line in prompts.NUMBERS_2)
@@ -391,6 +419,44 @@ class Donated(unittest.TestCase):
         self.assertNotEqual(got.returncode, 0)
         self.assertIn("give --set 2", got.stderr)
         self.assertFalse(os.path.exists(os.path.join(self.data, "x.jsonl")))
+
+    def test_collect_refuses_a_retired_pdfs_notebook(self):
+        # Set 2 as first built, 3 sheets of each kind: its sheets 4 to 12 printed other lines than
+        # set 2's rows now (87 of 120 rows), so its rows would be labeled with lines it never showed.
+        nb = write_notebook(os.path.join(self.data, "nb"), 2)
+        name_pdf(nb, "f8d39db3d329f236b12cc48822bc803e37d454a129a180f7044e43760f75a94c", 18084)
+        for set_no in (2, 1, None):
+            out = os.path.join(self.data, "real", "x.jsonl")
+            got = collect(nb, "w02", out, set_no)
+            self.assertNotEqual(got.returncode, 0, set_no)
+            self.assertIn("retired PDF of the sheets: set 2 as first built", got.stderr)
+            self.assertFalse(os.path.exists(out))
+        # A file a collection wrote before stays as it was.
+        path = self.collected()
+        before = read_bytes(path)
+        got = collect(nb, "w02", path, 2)
+        self.assertNotEqual(got.returncode, 0)
+        self.assertEqual(read_bytes(path), before)
+
+    def test_collect_refuses_a_pdf_prompts_does_not_make(self):
+        nb = write_notebook(os.path.join(self.data, "nb"), 2)
+        other = hashlib.sha256(b"a PDF of other lines").hexdigest()
+        name_pdf(nb, other, 18147)
+        for set_no in (2, 1, None):
+            out = os.path.join(self.data, "real", "x.jsonl")
+            got = collect(nb, "w02", out, set_no)
+            self.assertNotEqual(got.returncode, 0, set_no)
+            self.assertIn("does not make (sha256 %s; set %d's is " % (other, set_no or 1), got.stderr)
+            self.assertFalse(os.path.exists(out))
+
+    def test_collect_warns_about_a_notebook_with_no_record_of_its_pdf(self):
+        nb = write_notebook(os.path.join(self.data, "nb"), 2)
+        os.remove(os.path.join(nb, "source.ini"))
+        out = os.path.join(self.data, "real", "w02.jsonl")
+        got = collect(nb, "w02", out, 2)
+        self.assertEqual(got.returncode, 0, got.stderr)
+        self.assertIn("no record of the PDF it was made from", got.stderr)
+        self.assertEqual([(u["sheet"], u["row"], u["kind"], u["text"]) for u in read_jsonl(out)], prompts.rows(2))
 
     def test_split(self):
         self.collected(empty={(0, 2)}, erased={(4, 7)})
