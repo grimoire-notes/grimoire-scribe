@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Grimoire 1.0.0-beta\n"
 "Report-Msgid-Bugs-To: https://github.com/ganten1998/grimoire-scribe/issues\n"
-"POT-Creation-Date: 2026-12-16 16:48-0600\n"
+"POT-Creation-Date: 2026-12-16 17:13-0600\n"
 "PO-Revision-Date: 2026-10-20 08:02-0500\n"
 "Last-Translator: draft\n"
 "Language-Team: Spanish\n"
@@ -3422,7 +3422,7 @@ msgstr "Fecha+hora [%s]: "
 
 #. TRANSLATORS: Grimacs's echo area (Org's own words) for a subtree command above the first heading. About
 #. 700 px at 44 px.
-#: rust/src/grimacsagenda.rs rust/src/grimacsorg.rs
+#: rust/src/grimacsagenda.rs rust/src/grimacsorg.rs rust/src/grimacsrefile.rs
 msgid "Before first headline"
 msgstr "Antes del primer encabezado"
 
@@ -3435,6 +3435,7 @@ msgstr "No es una fecha: %s"
 #. TRANSLATORS: Grimacs's echo area after C-g (Emacs's keyboard-quit). One word, about 300 px at 44 px.
 #. TRANSLATORS: (also) Grimacs's echo area after C-g.
 #: rust/src/grimacsagenda.rs rust/src/grimacscmd.rs rust/src/grimacsedit.rs
+#: rust/src/grimacsexport.rs
 msgid "Quit"
 msgstr "Salir"
 
@@ -4302,6 +4303,44 @@ msgstr "Modo evil activado"
 msgid "Evil mode disabled"
 msgstr "Modo evil desactivado"
 
+#. TRANSLATORS: Grimacs's echo area when C-c C-e is asked for a file from a buffer that is no note.
+#: rust/src/grimacsexport.rs
+msgid "Only a note can be exported to a file"
+msgstr "Solo una nota se puede exportar a un archivo"
+
+#. TRANSLATORS: Grimacs's echo area after C-c C-e wrote a file: %s its name (plan.md).
+#: rust/src/grimacsexport.rs
+#, c-format
+msgid "Exported to %s"
+msgstr "Exportado a %s"
+
+#. TRANSLATORS: Grimacs's echo area when C-c C-w or C-c $ cannot change the other note: %s its name.
+#: rust/src/grimacsexport.rs rust/src/grimacsrefile.rs
+#, c-format
+msgid "Cannot write %s"
+msgstr "No se puede escribir %s"
+
+#. TRANSLATORS: Grimacs's echo area after C-c C-e m: `m` and `M` are keys (keep them).
+#: rust/src/grimacsexport.rs
+msgid "Markdown: m to a file, M to a buffer"
+msgstr "Markdown: m a un archivo, M a un búfer"
+
+#. TRANSLATORS: Grimacs's echo area after C-c C-e h: `h` and `H` are keys (keep them).
+#: rust/src/grimacsexport.rs
+msgid "HTML: h to a file, H to a buffer"
+msgstr "HTML: h a un archivo, H a un búfer"
+
+#. TRANSLATORS: Grimacs's echo area after C-c C-e t: `a` and `A` are keys (keep them).
+#: rust/src/grimacsexport.rs
+msgid "Plain text: a to a file, A to a buffer"
+msgstr "Texto plano: a a un archivo, A a un búfer"
+
+#. TRANSLATORS: Grimacs's echo area after C-c C-e (Org's export dispatcher): `m`, `h` and `t` are keys
+#. (keep them). About 900 px at 44 px.
+#: rust/src/grimacsexport.rs
+msgid "Export: m Markdown, h HTML, t plain text"
+msgstr "Exportar: m Markdown, h HTML, t texto plano"
+
 #. TRANSLATORS: a line of Grimacs's *Warnings* buffer: %s is a Lisp name (a function, a variable or a key) the
 #. init file uses that Grimacs does not have; it was skipped. Keep %s as it is.
 #: rust/src/grimacsinit.rs rust/src/grimacsrun.rs
@@ -4584,6 +4623,43 @@ msgstr "No se puede subir al nivel 0"
 msgid "Cannot demote past level 6"
 msgstr "No se puede bajar más allá del nivel 6"
 
+#. TRANSLATORS: Grimacs's prompt (Org's own words) for C-c M-w, the heading a subtree is copied under.
+#: rust/src/grimacsrefile.rs
+msgid "Copy to: "
+msgstr "Copiar a: "
+
+#. TRANSLATORS: Grimacs's prompt (Org's own words) for C-c C-w, the heading a subtree is moved under.
+#: rust/src/grimacsrefile.rs
+msgid "Refile to: "
+msgstr "Reubicar en: "
+
+#. TRANSLATORS: Grimacs's echo area when C-c C-w's answer is no heading of the list. About 700 px at 44 px.
+#: rust/src/grimacsrefile.rs
+msgid "No such target"
+msgstr "No existe ese destino"
+
+#. TRANSLATORS: Grimacs's echo area (Org's own words) for refiling a subtree into itself.
+#: rust/src/grimacsrefile.rs
+msgid "Cannot refile to position inside the tree or region"
+msgstr "No se puede reubicar dentro del propio árbol o región"
+
+#. TRANSLATORS: Grimacs's echo area after C-c C-w: %s the target as the list showed it (plan.org/Projects).
+#: rust/src/grimacsrefile.rs
+#, c-format
+msgid "Refiled to %s"
+msgstr "Reubicado en %s"
+
+#. TRANSLATORS: Grimacs's echo area (Org's own words) after C-c $: %s the archive note's name.
+#: rust/src/grimacsrefile.rs
+#, c-format
+msgid "Subtree archived in file: %s"
+msgstr "Subárbol archivado en el archivo: %s"
+
+#. TRANSLATORS: Grimacs's echo area after C-c C-x A. About 700 px at 44 px.
+#: rust/src/grimacsrefile.rs
+msgid "Subtree archived in sibling Archive"
+msgstr "Subárbol archivado en el hermano Archive"
+
 #. TRANSLATORS: Grimacs's echo area when the init file has errors (the forms with them were skipped): %s is the
 #. init file's path; C-x b *Warnings* is how to see them (keep it as it is). One line of about 1700 px at 44 px.
 #: rust/src/grimacsrun.rs
@@ -4661,6 +4737,41 @@ msgstr "El valor de %s es %s"
 #, c-format
 msgid "No buffer named %s"
 msgstr "No hay ningún búfer llamado %s"
+
+#. TRANSLATORS: Grimacs's echo area (Org's own words) for M-Left in a table's first column. About 900 px at
+#. 44 px.
+#: rust/src/grimacstable.rs
+msgid "Cannot move column further left"
+msgstr "No se puede mover la columna más a la izquierda"
+
+#. TRANSLATORS: Grimacs's echo area (Org's own words) for M-Right in a table's last column. About 900 px at
+#. 44 px.
+#: rust/src/grimacstable.rs
+msgid "Cannot move column further right"
+msgstr "No se puede mover la columna más a la derecha"
+
+#. TRANSLATORS: Grimacs's echo area (Org's own words) for M-Up or M-Down at a table's first or last row. About
+#. 900 px at 44 px.
+#: rust/src/grimacstable.rs
+msgid "Cannot move row further"
+msgstr "No se puede mover más la fila"
+
+#. TRANSLATORS: Grimacs's prompt (Org's own words) for a new table's size: "5x2" means five columns and two rows;
+#. keep the x. About 900 px at 44 px.
+#: rust/src/grimacstable.rs
+msgid "Table size Columns x Rows [e.g. 5x2]: "
+msgstr "Tamaño de la tabla Columnas x Filas [p. ej. 5x2]: "
+
+#. TRANSLATORS: Grimacs's echo area when C-c |'s size is not like 5x2: %s what was typed. About 700 px at 44 px.
+#: rust/src/grimacstable.rs
+#, c-format
+msgid "Not a table size: %s"
+msgstr "No es un tamaño de tabla: %s"
+
+#. TRANSLATORS: Grimacs's echo area (Org's own words) for S-TAB in a table's first cell. About 900 px at 44 px.
+#: rust/src/grimacstable.rs
+msgid "Cannot move to previous table field"
+msgstr "No se puede ir a la celda anterior de la tabla"
 
 #: rust/src/httpd.rs
 msgid "export failed"

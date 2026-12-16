@@ -334,8 +334,8 @@ const MAPS: &[(&str, MapKey)] = &[
     ("text-mode-map", (State::Emacs, Mode::Text)),
 ];
 
-/// Keys bound per mode by Grimacs itself (level 5): C-c C-e in Emacs-Lisp buffers only, as Org has it for export.
-pub const MODE_KEYS: &[(Mode, &str, Cmd)] = &[(Mode::ELisp, "C-c C-e", Cmd::EvalBuffer)];
+/// Keys bound per mode by Grimacs itself (level 5): C-c C-e evaluates an Emacs-Lisp buffer and exports an Org one.
+pub const MODE_KEYS: &[(Mode, &str, Cmd)] = &[(Mode::ELisp, "C-c C-e", Cmd::EvalBuffer), (Mode::Org, "C-c C-e", Cmd::Export)];
 
 /// Where a key is looked up: the evil state (Emacs while evil mode is off) and the buffer's mode.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -3319,9 +3319,10 @@ mod tests {
         assert_eq!(f(NORMAL, "C-u"), Found::Cmd(Cmd::ScrollDown));
         assert_eq!(f(EMACS_ORG, "C-u"), Found::Undefined);
         assert_eq!(f(NORMAL, "C-c j"), Found::Cmd(Cmd::DailyToday));
-        // the per-mode table: C-c C-e in Emacs-Lisp buffers only
+        // the per-mode table: C-c C-e evaluates in Emacs-Lisp buffers, exports in Org ones, and is nothing elsewhere
         assert_eq!(f(EMACS_EL, "C-c C-e"), Found::Cmd(Cmd::EvalBuffer));
-        assert_eq!(f(EMACS_ORG, "C-c C-e"), Found::Undefined);
+        assert_eq!(f(EMACS_ORG, "C-c C-e"), Found::Cmd(Cmd::Export));
+        assert_eq!(f(EMACS_MD, "C-c C-e"), Found::Undefined);
         // describe-key and which-key tell it as it is
         assert_eq!(describe_key_text(&c, EMACS_ORG, "C-c j"), "C-c j runs the command org-roam-dailies-goto-today (init.el:1)");
         assert_eq!(describe_key_text(&c, EMACS_ORG, "C-x C-f"), "C-x C-f runs the command find-file");

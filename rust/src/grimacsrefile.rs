@@ -69,7 +69,7 @@ fn at_end(t: &str, ins: &str) -> TextEdit {
 /// Another note changed by `f` (given its text, the edits to make, end to start): in its buffer when one visits it
 /// (then written, unless it had edits of its own), else in its file (written, the index told). False when it cannot
 /// be: a name no note may have, a buffer read only, a read or a write failing.
-fn note_edit(a: &mut App, rel: &str, f: impl FnOnce(&str) -> Vec<TextEdit>) -> bool {
+pub(crate) fn note_edit(a: &mut App, rel: &str, f: impl FnOnce(&str) -> Vec<TextEdit>) -> bool {
     if !crate::roam::roam_rel_ok(rel, true) {
         return false;
     }

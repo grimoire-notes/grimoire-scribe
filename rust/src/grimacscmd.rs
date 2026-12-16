@@ -2259,7 +2259,7 @@ pub(crate) fn run(a: &mut App, c: Cmd) {
         }
     }
     let key = |k: EditKey| k;
-    if crate::grimacstable::run(a, c) || crate::grimacsrefile::run(a, c) || crate::grimacsedit::run(a, c) || crate::grimacsorg::run(a, c) || crate::grimacsagenda::run(a, c) {
+    if crate::grimacstable::run(a, c) || crate::grimacsrefile::run(a, c) || crate::grimacsexport::run(a, c) || crate::grimacsedit::run(a, c) || crate::grimacsorg::run(a, c) || crate::grimacsagenda::run(a, c) {
         return;
     }
     match c {
@@ -2396,6 +2396,7 @@ pub(crate) fn run(a: &mut App, c: Cmd) {
         // (grimacstable.rs's, run above)
         Cmd::TableCreate | Cmd::TableAlign | Cmd::CtrlCMinus | Cmd::ShiftMetaUp | Cmd::ShiftMetaDown => {}
         Cmd::Refile | Cmd::RefileCopy | Cmd::ArchiveSubtree | Cmd::ArchiveTag | Cmd::ArchiveSibling => {}
+        Cmd::Export | Cmd::ExportMdFile | Cmd::ExportMdBuffer | Cmd::ExportHtmlFile | Cmd::ExportHtmlBuffer | Cmd::ExportTextFile | Cmd::ExportTextBuffer => {}
         Cmd::RoamBuffer => roam_buffer(a),
         Cmd::Graph => graph(a),
         Cmd::ChordChart => chord_chart(a),

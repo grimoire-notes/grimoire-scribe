@@ -1737,7 +1737,7 @@ pub(crate) fn evil_key(a: &mut App, ch: &str, t: u32) -> bool {
     }
     let kind = cur(a).kind;
     // (the start screen and dread keep their own keys: the leader and `:` are evil's there)
-    if matches!(kind, Kind::Dashboard | Kind::Dread | Kind::Warnings | Kind::Occur | Kind::Agenda) {
+    if matches!(kind, Kind::Dashboard | Kind::Dread | Kind::Warnings | Kind::Occur | Kind::Agenda | Kind::Export) {
         return match ch {
             "SPC" => {
                 leader(a);

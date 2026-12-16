@@ -87,6 +87,8 @@ pub(crate) enum Kind {
     Occur,
     /// the agenda: the week or the TODO list (grimacsagenda.rs)
     Agenda,
+    /// an export to a buffer (grimacsexport.rs)
+    Export,
 }
 
 /// A file as read or last written: its size, modification time (ns) and inode; all zero for none.
@@ -403,6 +405,8 @@ pub struct GrimacsState {
     pub(crate) agenda: crate::grimacsagenda::AgendaState,
     /// the refile targets offered (grimacsrefile.rs)
     pub(crate) refile: crate::grimacsrefile::RefileState,
+    /// C-c C-e's keys so far (grimacsexport.rs)
+    pub(crate) export: crate::grimacsexport::ExportState,
 }
 
 pub(crate) fn st(a: &mut App) -> &mut GrimacsState {
@@ -491,6 +495,7 @@ pub(crate) fn mode_name(b: &Buffer) -> &'static str {
         Kind::Warnings => "Special",
         Kind::Occur => "Occur",
         Kind::Agenda => "Org-Agenda",
+        Kind::Export => "Export",
     }
 }
 
@@ -1162,7 +1167,7 @@ pub(crate) fn key_chord(a: &mut App, chord: Option<String>, code: i32, mods: u32
     }
     // (query-replace's answers, a register's name, `e` again after C-x e, the key after C-c a)
     if let Some(ch) = chord.as_deref() {
-        if crate::grimacsedit::edit_key(a, ch) || crate::grimacsagenda::pending_key(a, ch) {
+        if crate::grimacsedit::edit_key(a, ch) || crate::grimacsagenda::pending_key(a, ch) || crate::grimacsexport::pending_key(a, ch) {
             sync_echo(a);
             return;
         }
@@ -1322,7 +1327,7 @@ fn plain_key(a: &mut App, chord: Option<&str>, code: i32, mods: u32, t: u32) {
         dash_key(a, chord.unwrap_or(""));
         return;
     }
-    let ro_special = matches!(kind, Kind::OrgRoam | Kind::BufferList | Kind::Messages | Kind::Dread | Kind::Warnings | Kind::Occur | Kind::Agenda);
+    let ro_special = matches!(kind, Kind::OrgRoam | Kind::BufferList | Kind::Messages | Kind::Dread | Kind::Warnings | Kind::Occur | Kind::Agenda | Kind::Export);
     if ro_special && chord == Some("q") {
         cmd::quit_window(a);
         return;
@@ -3655,6 +3660,32 @@ mod tests {
         assert!(t.ends_with(":END:\\n**** Garden\\n***** Buy milk\\n"), "{t}");
     }
 
+    /// #555: C-c C-e m m writes plan.md beside the note (a note, indexed); C-c C-e h H shows the HTML in a buffer
+    /// that q leaves; C-c C-e t a writes plan.txt.
+    #[test]
+    fn export_to_a_file_and_a_buffer() {
+        let (mut a, r) = front("export", &[("plan.org", "#+title: Plan\n* Shop\nBuy *milk*.\n")]);
+        find_file(&mut a, "plan.org");
+        key(&mut a, 46, C);
+        key(&mut a, 18, C);
+        typ(&mut a, "m");
+        assert_eq!(probe(&mut a, "echo"), "Markdown: m to a file, M to a buffer");
+        typ(&mut a, "m");
+        assert_eq!(probe(&mut a, "echo"), "Exported to plan.md");
+        assert_eq!(std::fs::read_to_string(r.join("notes").join("plan.md")).unwrap(), "# Plan\n\n## Shop\n\nBuy **milk**.\n");
+        key(&mut a, 46, C);
+        key(&mut a, 18, C);
+        typ(&mut a, "hH");
+        assert_eq!(probe(&mut a, "buffer"), "*Org HTML Export*");
+        assert!(probe(&mut a, "text").contains("<h2>Shop</h2>\\n\\n<p>\\nBuy <b>milk</b>.\\n</p>"), "{}", probe(&mut a, "text"));
+        typ(&mut a, "q");
+        assert_eq!(probe(&mut a, "buffer"), "plan.org");
+        key(&mut a, 46, C);
+        key(&mut a, 18, C);
+        typ(&mut a, "ta");
+        assert_eq!(std::fs::read_to_string(r.join("notes").join("plan.txt")).unwrap(), "Plan\n====\n\nShop\n----\n\nBuy *milk*.\n");
+    }
+
     /// #554: C-c C-s and C-c C-d put the heading's planning line in (one line for both), again on it change the date
     /// (+N from its own); C-c . and C-c ! a timestamp at the caret; the shifted arrows on one change it.
     #[test]
@@ -4268,11 +4299,13 @@ mod tests {
         typ(&mut a, "user-full-name");
         key(&mut a, RET, 0);
         assert_eq!(probe(&mut a, "echo"), "=> \"\"");
-        // C-c C-e is Emacs-Lisp's only: in a note it is undefined
+        // C-c C-e is Emacs-Lisp's eval-buffer only there: in an Org note it is Org's export (#555)
         find_file(&mut a, "n.org");
         key(&mut a, 46, C);
         key(&mut a, 18, C);
-        assert_eq!(probe(&mut a, "echo"), "C-c C-e is undefined");
+        assert_eq!(probe(&mut a, "echo"), "Export: m Markdown, h HTML, t plain text");
+        typ(&mut a, "z");
+        assert_eq!(probe(&mut a, "echo"), "Quit");
     }
 
     /// Steps after a prompt wait for its answer and C-g drops them; a macro stops at a y-or-n; a command calling

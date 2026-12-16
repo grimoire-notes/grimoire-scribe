@@ -33,7 +33,7 @@ fn is_row(line: &str) -> bool {
     line.trim_start().starts_with('|')
 }
 
-fn cells_of(line: &str) -> Option<Vec<String>> {
+pub(crate) fn cells_of(line: &str) -> Option<Vec<String>> {
     let l = line.trim();
     if l.starts_with("|-") {
         return None;
@@ -159,6 +159,13 @@ fn render(rows: &Rows, indent: &str) -> (String, Vec<Vec<usize>>) {
         starts.push(st);
     }
     (out, starts)
+}
+
+/// A table's rows drawn aligned, as text (export's plain text).
+pub(crate) fn render_rows(rows: &[Option<Vec<String>>]) -> String {
+    let mut r: Rows = rows.to_vec();
+    squared(&mut r);
+    render(&r, "").0
 }
 
 fn cols(rows: &Rows) -> usize {
