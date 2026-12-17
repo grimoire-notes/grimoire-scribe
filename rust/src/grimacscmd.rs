@@ -296,7 +296,7 @@ pub(crate) fn unique_name(a: &mut App, name: &str) -> String {
     (2..).map(|k| format!("{name}<{k}>")).find(|n| !taken(n, a)).unwrap_or_default()
 }
 
-fn buffer_of_rel(a: &mut App, rel: &str) -> Option<usize> {
+pub(crate) fn buffer_of_rel(a: &mut App, rel: &str) -> Option<usize> {
     st(a).bufs.iter().position(|b| b.kind == Kind::File && b.rel() == rel)
 }
 
@@ -561,6 +561,11 @@ fn open_notices(a: &mut App, i: usize) {
 }
 
 /// A buffer grimacs.ini put back read now (its first show). False when it no longer opens (it is dropped).
+/// Buffer `i` read when grimacs.ini put it back unread (its text needed now). False when it cannot be.
+pub(crate) fn loaded(a: &mut App, i: usize) -> bool {
+    !st(a).bufs[i].lazy || load_lazy(a, i)
+}
+
 fn load_lazy(a: &mut App, i: usize) -> bool {
     let rel = st(a).bufs[i].rel().to_string();
     let got = match st(a).bufs[i].loc.clone() {
@@ -2058,6 +2063,8 @@ fn answer(a: &mut App, ask: Ask, e: MiniEnd) {
         Ask::NodeInsert(s0, s1) => node_insert_answer(a, &e, s0, s1),
         Ask::Edit(q) => crate::grimacsedit::answer(a, q, &text),
         Ask::Date(q) => crate::grimacsagenda::answer(a, q, &text),
+        Ask::Table => crate::grimacstable::answer(a, &text),
+        Ask::Refile(copy) => crate::grimacsrefile::answer(a, copy, pick, &text),
         Ask::BookmarkSet => bookmark_set(a, text.trim()),
         Ask::BookmarkJump => {
             let bm = st(a).ini.bookmarks.iter().find(|b| b.2 == text).cloned();
@@ -2252,7 +2259,7 @@ pub(crate) fn run(a: &mut App, c: Cmd) {
         }
     }
     let key = |k: EditKey| k;
-    if crate::grimacsedit::run(a, c) || crate::grimacsorg::run(a, c) || crate::grimacsagenda::run(a, c) {
+    if crate::grimacstable::run(a, c) || crate::grimacsrefile::run(a, c) || crate::grimacsexport::run(a, c) || crate::grimacsedit::run(a, c) || crate::grimacsorg::run(a, c) || crate::grimacsagenda::run(a, c) {
         return;
     }
     match c {
@@ -2386,6 +2393,10 @@ pub(crate) fn run(a: &mut App, c: Cmd) {
         | Cmd::PriorityDown | Cmd::TodoPrev | Cmd::TodoNext | Cmd::UpdateCookies | Cmd::NarrowSubtree | Cmd::NarrowRegion | Cmd::Widen => {}
         // (grimacsagenda.rs's, run above)
         Cmd::Agenda | Cmd::AgendaWeek | Cmd::TodoList | Cmd::TimeStamp | Cmd::TimeStampInactive | Cmd::Schedule | Cmd::Deadline => {}
+        // (grimacstable.rs's, run above)
+        Cmd::TableCreate | Cmd::TableAlign | Cmd::CtrlCMinus | Cmd::ShiftMetaUp | Cmd::ShiftMetaDown => {}
+        Cmd::Refile | Cmd::RefileCopy | Cmd::ArchiveSubtree | Cmd::ArchiveTag | Cmd::ArchiveSibling => {}
+        Cmd::Export | Cmd::ExportMdFile | Cmd::ExportMdBuffer | Cmd::ExportHtmlFile | Cmd::ExportHtmlBuffer | Cmd::ExportTextFile | Cmd::ExportTextBuffer => {}
         Cmd::RoamBuffer => roam_buffer(a),
         Cmd::Graph => graph(a),
         Cmd::ChordChart => chord_chart(a),

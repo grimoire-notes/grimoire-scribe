@@ -87,6 +87,8 @@ pub(crate) enum Kind {
     Occur,
     /// the agenda: the week or the TODO list (grimacsagenda.rs)
     Agenda,
+    /// an export to a buffer (grimacsexport.rs)
+    Export,
 }
 
 /// A file as read or last written: its size, modification time (ns) and inode; all zero for none.
@@ -258,6 +260,10 @@ pub(crate) enum Ask {
     Edit(crate::grimacsedit::EditAsk),
     /// a date for a timestamp, SCHEDULED or DEADLINE (grimacsagenda.rs)
     Date(crate::grimacsagenda::DateAsk),
+    /// C-c |'s table size (grimacstable.rs)
+    Table,
+    /// C-c C-w's target (grimacsrefile.rs): true for C-c M-w, a copy
+    Refile(bool),
     /// C-h v (describe-variable)
     DescribeVar,
 }
@@ -397,6 +403,10 @@ pub struct GrimacsState {
     pub(crate) edit: crate::grimacsedit::EditState,
     /// the agenda's view and lines, and C-c a's pending key (grimacsagenda.rs)
     pub(crate) agenda: crate::grimacsagenda::AgendaState,
+    /// the refile targets offered (grimacsrefile.rs)
+    pub(crate) refile: crate::grimacsrefile::RefileState,
+    /// C-c C-e's keys so far (grimacsexport.rs)
+    pub(crate) export: crate::grimacsexport::ExportState,
 }
 
 pub(crate) fn st(a: &mut App) -> &mut GrimacsState {
@@ -485,6 +495,7 @@ pub(crate) fn mode_name(b: &Buffer) -> &'static str {
         Kind::Warnings => "Special",
         Kind::Occur => "Occur",
         Kind::Agenda => "Org-Agenda",
+        Kind::Export => "Export",
     }
 }
 
@@ -1156,7 +1167,7 @@ pub(crate) fn key_chord(a: &mut App, chord: Option<String>, code: i32, mods: u32
     }
     // (query-replace's answers, a register's name, `e` again after C-x e, the key after C-c a)
     if let Some(ch) = chord.as_deref() {
-        if crate::grimacsedit::edit_key(a, ch) || crate::grimacsagenda::pending_key(a, ch) {
+        if crate::grimacsedit::edit_key(a, ch) || crate::grimacsagenda::pending_key(a, ch) || crate::grimacsexport::pending_key(a, ch) {
             sync_echo(a);
             return;
         }
@@ -1316,7 +1327,7 @@ fn plain_key(a: &mut App, chord: Option<&str>, code: i32, mods: u32, t: u32) {
         dash_key(a, chord.unwrap_or(""));
         return;
     }
-    let ro_special = matches!(kind, Kind::OrgRoam | Kind::BufferList | Kind::Messages | Kind::Dread | Kind::Warnings | Kind::Occur | Kind::Agenda);
+    let ro_special = matches!(kind, Kind::OrgRoam | Kind::BufferList | Kind::Messages | Kind::Dread | Kind::Warnings | Kind::Occur | Kind::Agenda | Kind::Export);
     if ro_special && chord == Some("q") {
         cmd::quit_window(a);
         return;
@@ -2272,7 +2283,8 @@ mod tests {
         grimacs_key_up(a, &ev);
     }
 
-    /// Text typed (lower case letters, digits, '.', '_', '-', '/', '*', ':', '+' and spaces; upper case with Shift).
+    /// Text typed (lower case letters, digits, '.', '_', '-', '/', '*', ':', '+', '|' and spaces; upper case with
+    /// Shift).
     fn typ(a: &mut App, text: &str) {
         const LETTERS: [i32; 26] = [30, 48, 46, 32, 18, 33, 34, 35, 23, 36, 37, 38, 50, 49, 24, 25, 16, 19, 31, 20, 22, 47, 17, 45, 21, 44];
         for c in text.chars() {
@@ -2288,6 +2300,7 @@ mod tests {
                 '*' => (9, KEYMOD_SHIFT),
                 ':' => (39, KEYMOD_SHIFT),
                 '+' => (13, KEYMOD_SHIFT),
+                '|' => (43, KEYMOD_SHIFT),
                 ' ' => (57, 0),
                 _ => panic!("{c}"),
             };
@@ -2611,8 +2624,8 @@ mod tests {
         assert_eq!(probe(&mut a, "whichkey"), "");
         grimacs_tick(&mut a, at.wrapping_add(WK_DELAY_MS + 50));
         assert_eq!(probe(&mut a, "whichkey"), "C-c");
-        assert_eq!(probe(&mut a, "whichkey.row.5"), "a → org-agenda");
-        assert_eq!(probe(&mut a, "whichkey.row.8"), "n → +roam");
+        assert_eq!(probe(&mut a, "whichkey.row.7"), "a → org-agenda");
+        assert_eq!(probe(&mut a, "whichkey.row.10"), "n → +roam");
         key(&mut a, 34, C);
         assert_eq!((probe(&mut a, "whichkey"), probe(&mut a, "prefix")), (String::new(), String::new()));
         key(&mut a, 16, C);
@@ -3542,6 +3555,137 @@ mod tests {
         assert_eq!(probe(&mut a, "buffer"), "o.org");
     }
 
+    /// #555: a table typed with TAB between its cells (a new row past the last), aligned by C-c C-c (numbers to the
+    /// right), a rule by C-c -, a column moved by M-Right, S-TAB back to the first cell; C-c | makes one.
+    #[test]
+    fn tables_typed_aligned_and_changed() {
+        let (mut a, _r) = front("table", &[("t.org", "\n\nend\n")]);
+        find_file(&mut a, "t.org");
+        typ(&mut a, "|Name|Qty");
+        key(&mut a, 15, 0);
+        assert_eq!(probe(&mut a, "text"), "| Name | Qty |\\n|      |     |\\n\\nend\\n");
+        typ(&mut a, "apple");
+        key(&mut a, 15, 0);
+        typ(&mut a, "3");
+        key(&mut a, 15, 0);
+        typ(&mut a, "kiwi");
+        key(&mut a, 15, 0);
+        typ(&mut a, "12");
+        key(&mut a, 46, C);
+        key(&mut a, 46, C);
+        assert_eq!(probe(&mut a, "text"), "| Name  | Qty |\\n| apple |   3 |\\n| kiwi  |  12 |\\n\\nend\\n");
+        key(&mut a, 25, C);
+        key(&mut a, 25, C);
+        key(&mut a, 30, C);
+        key(&mut a, 46, C);
+        key(&mut a, 12, 0);
+        key(&mut a, 106, M);
+        assert_eq!(probe(&mut a, "text"), "| Qty | Name  |\\n|-----+-------|\\n|   3 | apple |\\n|  12 | kiwi  |\\n\\nend\\n");
+        key(&mut a, 15, S);
+        assert_eq!(probe(&mut a, "caret"), "2");
+        key(&mut a, 15, S);
+        assert_eq!(probe(&mut a, "echo"), "Cannot move to previous table field");
+        // (RET goes down a row in the same column; past a rule a new row comes first)
+        key(&mut a, RET, 0);
+        assert_eq!(probe(&mut a, "line.1"), "|     |       |");
+        key(&mut a, 103, M | S);
+        assert_eq!(probe(&mut a, "text"), "| Qty | Name  |\\n|-----+-------|\\n|   3 | apple |\\n|  12 | kiwi  |\\n\\nend\\n");
+        // (C-c | on the empty last line: a 3x2 table)
+        key(&mut a, 52, M | S);
+        key(&mut a, 46, C);
+        key(&mut a, 43, S);
+        assert_eq!(probe(&mut a, "mini"), "Table size Columns x Rows [e.g. 5x2]: ");
+        typ(&mut a, "3x2");
+        key(&mut a, RET, 0);
+        assert!(probe(&mut a, "text").ends_with("end\\n|   |   |   |\\n|---+---+---|\\n|   |   |   |"), "{}", probe(&mut a, "text"));
+        // (C-c - off a table: the line a list item, and back)
+        key(&mut a, 25, C);
+        key(&mut a, 46, C);
+        key(&mut a, 12, 0);
+        assert_eq!(probe(&mut a, "line.5"), "- end");
+        key(&mut a, 46, C);
+        key(&mut a, 12, 0);
+        assert_eq!(probe(&mut a, "line.5"), "end");
+    }
+
+    /// #555: C-c C-w moves a subtree under a heading of this note or of another (its file written), a level below
+    /// it; C-c $ archives one to plan_archive.org with Org's properties; C-c C-x a tags one ARCHIVE; C-c C-x A moves
+    /// one under its Archive sibling.
+    #[test]
+    fn refile_and_archive() {
+        let (mut a, r) = front("refile", &[("plan.org", "#+title: Plan\n* Inbox\n** Buy milk\n* Projects\n** Garden\n"), ("other.org", "#+title: Other\n* Box\n")]);
+        find_file(&mut a, "plan.org");
+        key(&mut a, 108, 0);
+        key(&mut a, 108, 0);
+        key(&mut a, 46, C);
+        key(&mut a, 17, C);
+        assert_eq!(probe(&mut a, "mini"), "Refile to: ");
+        typ(&mut a, "plan.org/Projects/Garden");
+        key(&mut a, RET, 0);
+        assert_eq!(probe(&mut a, "text"), "#+title: Plan\\n* Inbox\\n* Projects\\n** Garden\\n*** Buy milk\\n");
+        assert_eq!(probe(&mut a, "echo"), "Refiled to plan.org/Projects/Garden");
+        // (to another note: its file written; this one loses the subtree)
+        key(&mut a, 46, C);
+        key(&mut a, 17, C);
+        typ(&mut a, "other.org/Box");
+        key(&mut a, RET, 0);
+        assert_eq!(probe(&mut a, "text"), "#+title: Plan\\n* Inbox\\n");
+        let other = || std::fs::read_to_string(r.join("notes").join("other.org")).unwrap();
+        assert_eq!(other(), "#+title: Other\n* Box\n** Projects\n*** Garden\n**** Buy milk\n");
+        // (C-c $: to plan_archive.org, made, with its line and the properties)
+        key(&mut a, 46, C);
+        key(&mut a, 5, S);
+        assert_eq!(probe(&mut a, "echo"), "Subtree archived in file: plan_archive.org");
+        assert_eq!(probe(&mut a, "text"), "#+title: Plan\\n");
+        let arch = std::fs::read_to_string(r.join("notes").join("plan_archive.org")).unwrap();
+        assert!(arch.starts_with("\nArchived entries from file plan.org\n\n* Inbox\n:PROPERTIES:\n:ARCHIVE_TIME: "), "{arch}");
+        assert!(arch.ends_with(":ARCHIVE_FILE: plan.org\n:ARCHIVE_CATEGORY: plan\n:END:\n"), "{arch}");
+        // (C-c C-x a on and off; C-c C-x A under a new Archive sibling)
+        find_file(&mut a, "other.org");
+        key(&mut a, 108, 0);
+        key(&mut a, 46, C);
+        key(&mut a, 45, C);
+        typ(&mut a, "a");
+        assert!(probe(&mut a, "text").starts_with("#+title: Other\\n* Box ") && probe(&mut a, "text").contains(" :ARCHIVE:\\n** Projects"), "{}", probe(&mut a, "text"));
+        key(&mut a, 46, C);
+        key(&mut a, 45, C);
+        typ(&mut a, "a");
+        assert!(probe(&mut a, "text").starts_with("#+title: Other\\n* Box\\n** Projects"), "{}", probe(&mut a, "text"));
+        key(&mut a, 108, 0);
+        key(&mut a, 46, C);
+        key(&mut a, 45, C);
+        typ(&mut a, "A");
+        let t = probe(&mut a, "text");
+        assert!(t.starts_with("#+title: Other\\n* Box\\n** Archive :ARCHIVE:\\n*** Projects\\n:PROPERTIES:\\n:ARCHIVE_TIME: "), "{t}");
+        assert!(t.ends_with(":END:\\n**** Garden\\n***** Buy milk\\n"), "{t}");
+    }
+
+    /// #555: C-c C-e m m writes plan.md beside the note (a note, indexed); C-c C-e h H shows the HTML in a buffer
+    /// that q leaves; C-c C-e t a writes plan.txt.
+    #[test]
+    fn export_to_a_file_and_a_buffer() {
+        let (mut a, r) = front("export", &[("plan.org", "#+title: Plan\n* Shop\nBuy *milk*.\n")]);
+        find_file(&mut a, "plan.org");
+        key(&mut a, 46, C);
+        key(&mut a, 18, C);
+        typ(&mut a, "m");
+        assert_eq!(probe(&mut a, "echo"), "Markdown: m to a file, M to a buffer");
+        typ(&mut a, "m");
+        assert_eq!(probe(&mut a, "echo"), "Exported to plan.md");
+        assert_eq!(std::fs::read_to_string(r.join("notes").join("plan.md")).unwrap(), "# Plan\n\n## Shop\n\nBuy **milk**.\n");
+        key(&mut a, 46, C);
+        key(&mut a, 18, C);
+        typ(&mut a, "hH");
+        assert_eq!(probe(&mut a, "buffer"), "*Org HTML Export*");
+        assert!(probe(&mut a, "text").contains("<h2>Shop</h2>\\n\\n<p>\\nBuy <b>milk</b>.\\n</p>"), "{}", probe(&mut a, "text"));
+        typ(&mut a, "q");
+        assert_eq!(probe(&mut a, "buffer"), "plan.org");
+        key(&mut a, 46, C);
+        key(&mut a, 18, C);
+        typ(&mut a, "ta");
+        assert_eq!(std::fs::read_to_string(r.join("notes").join("plan.txt")).unwrap(), "Plan\n====\n\nShop\n----\n\nBuy *milk*.\n");
+    }
+
     /// #554: C-c C-s and C-c C-d put the heading's planning line in (one line for both), again on it change the date
     /// (+N from its own); C-c . and C-c ! a timestamp at the caret; the shifted arrows on one change it.
     #[test]
@@ -4155,11 +4299,13 @@ mod tests {
         typ(&mut a, "user-full-name");
         key(&mut a, RET, 0);
         assert_eq!(probe(&mut a, "echo"), "=> \"\"");
-        // C-c C-e is Emacs-Lisp's only: in a note it is undefined
+        // C-c C-e is Emacs-Lisp's eval-buffer only there: in an Org note it is Org's export (#555)
         find_file(&mut a, "n.org");
         key(&mut a, 46, C);
         key(&mut a, 18, C);
-        assert_eq!(probe(&mut a, "echo"), "C-c C-e is undefined");
+        assert_eq!(probe(&mut a, "echo"), "Export: m Markdown, h HTML, t plain text");
+        typ(&mut a, "z");
+        assert_eq!(probe(&mut a, "echo"), "Quit");
     }
 
     /// Steps after a prompt wait for its answer and C-g drops them; a macro stops at a y-or-n; a command calling

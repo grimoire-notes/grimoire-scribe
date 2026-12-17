@@ -121,6 +121,68 @@ impl Outline {
     }
 }
 
+/// The subtree at or above `at` in `t`: its bytes (its heading's line start to its last line's end, with the line
+/// break after it when there is one) and its level. None above the first heading.
+pub(crate) fn subtree_at(t: &str, d: Dialect, at: usize) -> Option<(usize, usize, usize)> {
+    let o = Outline::of(t, d);
+    let i = o.head_above(o.line_at(at))?;
+    let (s, e) = o.span(i, o.end_of(i))?;
+    Some((s, if e < t.len() { e + 1 } else { e }, o.lev[i]))
+}
+
+/// A heading as the refile and archive commands see it: where its line starts, its level, its subtree's end (as
+/// subtree_at), its title (no stars, TODO keyword, priority or tags) and its outline path (the titles from the top,
+/// `/` between).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Head {
+    pub at: usize,
+    pub level: usize,
+    pub end: usize,
+    pub title: String,
+    pub path: String,
+}
+
+/// A heading line's title: the stars, a TODO keyword (`kw`: it has one), a priority cookie and the tags left out.
+pub(crate) fn title_of(line: &str, kw: bool) -> String {
+    let mut r = line.trim_start_matches(['*', '#']).trim();
+    if kw {
+        r = r.split_once(' ').map_or("", |x| x.1).trim_start();
+    }
+    if r.starts_with("[#") && r.as_bytes().get(3) == Some(&b']') {
+        r = r[4..].trim_start();
+    }
+    if let Some((head, last)) = r.rsplit_once([' ', '\t']) {
+        if last.len() > 1 && last.starts_with(':') && last.ends_with(':') && !last.contains(' ') {
+            r = head.trim_end();
+        }
+    }
+    r.to_string()
+}
+
+/// Every heading of `t`, in order.
+pub(crate) fn headings(t: &str, d: Dialect) -> Vec<Head> {
+    let o = Outline::of(t, d);
+    let kw: std::collections::HashMap<usize, Option<bool>> = if d == Dialect::Org { crate::roamfile::heads_todo(t).into_iter().collect() } else { Default::default() };
+    let mut out: Vec<Head> = Vec::new();
+    let mut stack: Vec<(usize, String)> = Vec::new();
+    for i in 0..o.last {
+        let l = o.lev[i];
+        if l == 0 {
+            continue;
+        }
+        let (s, e) = o.ls[i];
+        let title = title_of(&t[s..e], kw.get(&s).is_some_and(|k| k.is_some()));
+        while stack.last().is_some_and(|x| x.0 >= l) {
+            stack.pop();
+        }
+        stack.push((l, title.clone()));
+        let path = stack.iter().map(|x| x.1.as_str()).collect::<Vec<_>>().join("/");
+        let (_, se) = o.span(i, o.end_of(i)).unwrap_or((s, e));
+        out.push(Head { at: s, level: l, end: if se < t.len() { se + 1 } else { se }, title, path });
+    }
+    out
+}
+
 /// The buffer in front: its text, dialect and caret.
 fn here(a: &mut App) -> (String, Dialect, usize) {
     let d = &cur(a).doc;
@@ -304,12 +366,13 @@ fn cannot(a: &mut App) {
 /// M-Up and M-Down (org-metaup, org-metadown; markdown-move-up, markdown-move-down): a heading's subtree moved past
 /// the subtree of the same level before or after it; elsewhere the line moved past the line before or after it. The
 /// caret and the folds go with their lines; one undo step.
-pub(crate) fn move_block(a: &mut App, up: bool) {
+/// With `line_only` (M-S-Up, M-S-Down outside a table: org-drag-line-backward, -forward) the line, on a heading too.
+pub(crate) fn move_block(a: &mut App, up: bool, line_only: bool) {
     let (t, d, at) = here(a);
     let o = Outline::of(&t, d);
     let i = o.line_at(at);
     // (two blocks of lines swapped: p..q and q..r)
-    let (p, q, r) = if o.lev[i] > 0 && i < o.last {
+    let (p, q, r) = if o.lev[i] > 0 && i < o.last && !line_only {
         let l = o.lev[i];
         let j = o.end_of(i);
         if up {
@@ -590,8 +653,8 @@ pub(crate) fn run(a: &mut App, c: Cmd) -> bool {
             global_cycle(a);
         }
         Cmd::ShowAll => show_all(a),
-        Cmd::MetaUp => move_block(a, true),
-        Cmd::MetaDown => move_block(a, false),
+        Cmd::MetaUp => move_block(a, true, false),
+        Cmd::MetaDown => move_block(a, false, false),
         Cmd::PromoteSubtree => subtree_level(a, true),
         Cmd::DemoteSubtree => subtree_level(a, false),
         Cmd::PriorityUp => {
@@ -620,6 +683,10 @@ pub(crate) fn run(a: &mut App, c: Cmd) -> bool {
 pub(crate) fn org_key(a: &mut App, ch: &str) -> bool {
     if cur(a).doc.dialect == Dialect::Fixed || cur(a).kind == Kind::Dashboard {
         return false;
+    }
+    // (on a table's line TAB, S-TAB and RET go between its cells: grimacstable.rs)
+    if crate::grimacstable::table_key(a, ch) {
+        return true;
     }
     match ch {
         "TAB" => cycle(a),

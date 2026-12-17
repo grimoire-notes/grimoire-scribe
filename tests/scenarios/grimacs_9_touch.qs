@@ -65,7 +65,7 @@ expect grimacs.buffer has .org
 tap grimacs chip.M-x
 wait 200
 expect grimacs.mini has M-x
-expect grimacs.mini.count is 1/140
+expect grimacs.mini.count is 1/158
 tap grimacs chip.C-g
 wait 200
 expect grimacs.mini is

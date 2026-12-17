@@ -742,6 +742,10 @@ command.
 | C-c C-k | a capture aborted, its file deleted (the header's Close) |
 | C-c ., C-c !, C-c C-s, C-c C-d | a timestamp (active, inactive), the heading scheduled, its deadline (org-time-stamp, org-schedule, org-deadline) |
 | C-c a a, C-c a t | the agenda: the week, every open TODO (org-agenda) |
+| TAB, S-TAB, RET in a table | the next cell, the one before, the next row (the table lined up); C-c - a rule, C-c \| a new table, M-arrows and M-S-arrows move, delete and insert columns and rows |
+| C-c C-w, C-c M-w | refile the heading under another (org-refile), a copy (org-refile-copy) |
+| C-c $, C-c C-x a, C-c C-x A | archive the heading to plan_archive.org (org-archive-subtree), its ARCHIVE tag, under its Archive sibling |
+| C-c C-e | export the Org note: m Markdown, h HTML, t plain text, to a file (m m, h h, t a) or a buffer (m M, h H, t A) |
 | M-RET, M-Left, M-Right | a new heading or item; a heading or item promoted, demoted |
 | C-x C-e, M-: | "Grimacs has no Lisp. Try the pen." |
 

@@ -148,6 +148,34 @@ When a date is asked: RET alone is today (or the date it had); `2026-12-24`, `12
 In the agenda: RET goes to the heading, `n` and `p` move, `f` and `b` a week on and back, `.` this week, `g` again,
 `q` closes it. Today also shows what was scheduled before and is not done, and the deadlines of the next 14 days.
 
+## Tables
+
+| Keys | What they do |
+|---|---|
+| `\|` then TAB | start a table: type `\|Name\|Qty` and TAB lines it up and goes to the next cell |
+| TAB, S-TAB | the next cell, the cell before (past the last cell, a new row) |
+| RET | the next row, same column |
+| `\|-` then TAB, C-c - | a rule under the row |
+| C-c C-c | line the table up again |
+| C-c \| | a new table (asks its size, `5x2`); with a region, the region made a table |
+| M-Left, M-Right, M-Up, M-Down | move the column or the row |
+| M-S-Left, M-S-Right | delete the column, put an empty one in |
+| M-S-Up, M-S-Down | delete the row, put an empty one in |
+
+A column whose cells are mostly numbers lines up on the right. Outside a table, C-c - makes the line a list item
+(or an item a plain line), and M-S-Up and M-S-Down move the line.
+
+## Refile, archive, export
+
+| Keys | What they do |
+|---|---|
+| C-c C-w | move the heading (and what is under it) under another heading, in this note or another |
+| C-c M-w | the same, a copy |
+| C-c $ | move it to the note's archive note (`plan_archive.org` for `plan.org`) |
+| C-c C-x a | tag the heading ARCHIVE, or untag it |
+| C-c C-x A | move it under an `Archive` heading beside it |
+| C-c C-e | export the note: `m` Markdown, `h` HTML, `t` plain text; then the same letter for a file beside the note (`plan.md`), or the capital letter for a buffer |
+
 ## The init file
 
 Grimacs reads an init file as Emacs does: `C-c I` opens it (on a computer `~/.grimacs.d/init.el`). It is read as
