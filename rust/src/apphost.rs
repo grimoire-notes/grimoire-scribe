@@ -906,8 +906,18 @@ pub fn apphost_tick(a: &mut App, now: u32) {
     // does not move `quick_at`; back to back, it holds an owed clean back as a frame that changed would, so a frame
     // that does not change in the middle of an animation does not let the clean out. A pass that wants another asks
     // again, and gets it no sooner than APP_REDRAW_MIN_MS later; while no request is due nothing is drawn and nothing
-    // is refreshed.
-    if a.app_view.runtime.as_mut().is_some_and(|r| r.redraw_taken(now)) {
+    // is refreshed. A request that is due waits, as the pass input owes does, while the panel still shows the last
+    // fast refresh, and is taken at the first tick after it ends: a frame sent over one still showing has the pixels
+    // still moving held back by the driver and the rest shown at once, two frames on the panel for a moment (a game's
+    // ghost piece jumping rows showed as another shape, #567). Asked again then, not before: a fresh look, since a
+    // pass of this tick may already have refreshed fast. While it waits it holds an owed clean back, as a frame that
+    // changed nothing does: the animation has not stopped, and a clean at full depth would go out between its frames.
+    let panel_busy = display_fast_busy();
+    if panel_busy && a.app_view.runtime.as_ref().is_some_and(|r| r.redraw_due(now)) {
+        if let Some((w, _)) = a.app_view.worn {
+            a.app_view.worn = Some((w, now));
+        }
+    } else if !panel_busy && a.app_view.runtime.as_mut().is_some_and(|r| r.redraw_taken(now)) {
         let pause = apphost_pause(a);
         let v = &a.app_view;
         let back_to_back = v.quick_at.is_some_and(|at| now.wrapping_sub(at) < pause);
