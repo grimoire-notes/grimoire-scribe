@@ -1882,6 +1882,25 @@ pub(crate) fn text_scale_pct(ini: &Ini) -> u16 {
 /// `-` or `0` alone again: the text a step of 1.2 larger or smaller (Emacs's text-scale-mode-step), or back to the
 /// default, every buffer at once, grimacs.ini keeping it.
 pub(crate) fn text_scale(a: &mut App, step: i32) {
+    let pct = text_scale_step(a, step);
+    st(a).scale_more = true;
+    // TRANSLATORS: Grimacs's echo area after C-x C-+, C-x C-- or C-x C-0 (text-scale-adjust): %d the text's size in
+    // percent (keep %d%%); +, - and 0 are keys (keep them). One line of about 1300 px at 44 px.
+    echo(a, &cformat!(tr("Text size %d%%. Use +,-,0 for further adjustment"), pct as i32));
+}
+
+/// Ctrl or Command with + (or =) and - (`step` 1 or -1): the same step as C-x C-+ and C-x C--, with no keys after it, so
+/// a `-` typed next is a dash.
+fn text_zoom(a: &mut App, step: i32) {
+    let pct = text_scale_step(a, step);
+    // TRANSLATORS: Grimacs's echo area after Ctrl or Command with + or - (the text size on the fly): %d the text's size
+    // in percent (keep %d%%). About 500 px at 44 px.
+    echo(a, &cformat!(tr("Text size %d%%"), pct as i32));
+}
+
+/// The text a step of 1.2 larger (`step` above 0) or smaller (below 0), or back to the default (0), every buffer at
+/// once, grimacs.ini keeping it. Returns the size now, in percent.
+fn text_scale_step(a: &mut App, step: i32) -> u16 {
     let now = text_scale_pct(&st(a).ini) as f32;
     let want = match step {
         0 => TEXT_SCALE_DEFAULT as f32,
@@ -1889,14 +1908,10 @@ pub(crate) fn text_scale(a: &mut App, step: i32) {
         _ => now / 1.2,
     };
     let pct = (want.round() as u16).clamp(TEXT_SCALE_MIN, TEXT_SCALE_MAX);
-    let s = st(a);
-    s.ini.zoom = if pct == TEXT_SCALE_DEFAULT { 0 } else { pct };
-    s.scale_more = true;
+    st(a).ini.zoom = if pct == TEXT_SCALE_DEFAULT { 0 } else { pct };
     ini_save(a);
     g::redraw(a);
-    // TRANSLATORS: Grimacs's echo area after C-x C-+, C-x C-- or C-x C-0 (text-scale-adjust): %d the text's size in
-    // percent (keep %d%%); +, - and 0 are keys (keep them). One line of about 1300 px at 44 px.
-    echo(a, &cformat!(tr("Text size %d%%. Use +,-,0 for further adjustment"), pct as i32));
+    pct
 }
 
 // ---- org-pretty ----
@@ -2441,6 +2456,8 @@ pub(crate) fn run(a: &mut App, c: Cmd) {
         Cmd::TextScaleUp => text_scale(a, 1),
         Cmd::TextScaleDown => text_scale(a, -1),
         Cmd::TextScaleSet => text_scale(a, 0),
+        Cmd::ZoomIn => text_zoom(a, 1),
+        Cmd::ZoomOut => text_zoom(a, -1),
         // (grimacsedit.rs's, run above)
         Cmd::QueryReplace | Cmd::ReplaceString | Cmd::FillParagraph | Cmd::TransposeChars | Cmd::TransposeWords | Cmd::UpcaseWord | Cmd::DowncaseWord
         | Cmd::CapitalizeWord | Cmd::Occur | Cmd::KmacroStart | Cmd::KmacroEnd | Cmd::KmacroEndAndCall | Cmd::KmacroStartOrCounter | Cmd::KmacroEndOrCall

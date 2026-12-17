@@ -349,7 +349,7 @@ fn walk(emph: &[(usize, usize, u8)], k: &mut usize, from: usize, to: usize, base
 
 /// The line's parts in order, from its start to its end, as org_line_after read it: markers gray (a heading's stars,
 /// a list's bullet, `#+title:`, a priority cookie, tags, emphasis markers), a box drawn as a box, a heading's and the
-/// title's text bold, a TODO keyword a badge and a DONE one gray, emphasis in its look (`/italic/` marked `italic`,
+/// title's text bold, a TODO keyword a black badge and a DONE one a light gray one, emphasis in its look (`/italic/` marked `italic`,
 /// which only org-pretty draws slanted: there is no italic face), keyword, comment and drawer lines gray throughout,
 /// a block's begin and end lines gray in the
 /// fixed face, what a verbatim block holds and a table's rows in the fixed face (the table's bars gray).

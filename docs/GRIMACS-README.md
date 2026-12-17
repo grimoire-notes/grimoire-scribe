@@ -67,6 +67,7 @@ backlinks use that folder.
 | M-d, M-DEL | kill a word forward, back |
 | C-d | delete a character |
 | C-x C-+, C-x C--, C-x C-0 | text larger, smaller, back to the default (then `+`, `-`, `0` alone repeat) |
+| Ctrl or Command with `+` or `-` | text larger or smaller at once |
 | C-t, M-t | swap two characters, two words |
 | M-u, M-l, M-c | a word in capitals, small letters, capitalized |
 | M-q | fill the paragraph to 70 columns (`(setq fill-column N)` in the init file to change it) |

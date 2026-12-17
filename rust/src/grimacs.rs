@@ -3187,6 +3187,27 @@ mod tests {
         assert_eq!(probe(&mut a, "file"), rel, "back to the buffer it came from");
     }
 
+    /// C-c n i with a title no node has: a capture buffer for the new node, and at C-c C-c the link to it put in
+    /// where C-c n i was typed, its title the description, as org-roam-node-insert does.
+    #[test]
+    fn node_insert_of_a_new_node_puts_its_link_in_at_c_c_c_c() {
+        let (mut a, _r) = front("insnew", &[("orig.org", ":PROPERTIES:\n:ID:       A1\n:END:\n#+title: Orig\n\n, said.\n")]);
+        find_file(&mut a, "orig.org");
+        key(&mut a, 46, C);
+        typ(&mut a, "ni");
+        assert!(probe(&mut a, "mini").starts_with("Node: "), "{}", probe(&mut a, "mini"));
+        typ(&mut a, "Here");
+        key(&mut a, RET, 0);
+        assert_eq!(probe(&mut a, "capture"), "1");
+        typ(&mut a, "A few words.");
+        key(&mut a, 46, C);
+        key(&mut a, 46, C);
+        assert_eq!(probe(&mut a, "capture"), "0");
+        assert_eq!(probe(&mut a, "buffer"), "orig.org", "back where C-c n i was typed");
+        let text = probe(&mut a, "text");
+        assert!(text.contains("[[id:") && text.contains("][Here]]"), "{text}");
+    }
+
     /// C-x C-b asks for a buffer as C-x b does (no *Buffer List*: DESIGN 8's second cut); C-x k kills the buffer
     /// in front (never the three Grimacs starts with).
     #[test]
@@ -4033,6 +4054,59 @@ mod tests {
         typ(&mut a, "kid");
         key(&mut a, RET, 0);
         assert_eq!(probe(&mut a, "line.4"), "kid text");
+    }
+
+    /// S-TAB from deep inside the buffer (the caret in a level-3 heading's text, its level-1 and level-2 headings open
+    /// above it) folds the whole buffer to its top headings, as org-global-cycle does wherever point is; the caret is
+    /// drawn on the top heading that holds it.
+    #[test]
+    fn s_tab_folds_the_buffer_from_deep_inside_a_subtree() {
+        let t = "* A\na text\n** A1\n*** A1a\ndeep text\n** A2\n* B\nb text\n";
+        let (mut a, _r) = front("deepfold", &[("d.org", t)]);
+        find_file(&mut a, "d.org");
+        let deep = t.find("deep").unwrap() + 2;
+        cur(&mut a).doc.buf.set_caret(deep, false);
+        key(&mut a, 15, KEYMOD_SHIFT);
+        assert_eq!(probe(&mut a, "echo"), "OVERVIEW");
+        let rows = |a: &mut App| (0..3).map(|n| probe(a, &format!("line.{n}"))).collect::<Vec<_>>();
+        assert_eq!(rows(&mut a), ["* A", "* B", ""]);
+        assert_eq!(probe(&mut a, "caret"), "3", "the caret at * A's end, where the fold hangs");
+        // (the next two as from anywhere: every heading, then everything)
+        key(&mut a, 15, KEYMOD_SHIFT);
+        assert_eq!(probe(&mut a, "echo"), "CONTENTS...");
+        key(&mut a, 15, KEYMOD_SHIFT);
+        assert_eq!(probe(&mut a, "echo"), "SHOW ALL");
+        assert_eq!(probe(&mut a, "line.4"), "deep text");
+        assert_eq!(probe(&mut a, "text"), t.replace('\n', "\\n"), "the text as it was");
+    }
+
+    /// Ctrl or Command with + (or =) and - change the text size at once, kept in grimacs.ini; no keys follow them (a
+    /// `-` typed next is a dash), as they do C-x C-+.
+    #[test]
+    fn ctrl_or_command_with_plus_and_minus_change_the_text_size() {
+        let (mut a, _r) = front("zoom", &[("z.org", "x\n")]);
+        find_file(&mut a, "z.org");
+        let pct = |a: &mut App| crate::grimacscmd::text_scale_pct(&st(a).ini);
+        let before = pct(&mut a);
+        key(&mut a, 13, C);
+        let up = pct(&mut a);
+        assert!(up > before, "{before} -> {up}");
+        assert_eq!(probe(&mut a, "echo"), format!("Text size {up}%"));
+        typ(&mut a, "-");
+        assert_eq!(pct(&mut a), up, "a dash typed is a dash");
+        assert!(probe(&mut a, "text").starts_with('-'), "{}", probe(&mut a, "text"));
+        key(&mut a, 12, C);
+        assert_eq!(pct(&mut a), before);
+        key(&mut a, 13, KEYMOD_SHIFT | C);
+        assert_eq!(pct(&mut a), up, "C-+ as C-=");
+        key(&mut a, 12, KEYMOD_META);
+        assert_eq!(pct(&mut a), before, "Command with - (s--)");
+        key(&mut a, 13, KEYMOD_META);
+        assert_eq!(pct(&mut a), up, "Command with = (s-=)");
+        // (C-x C-+ still offers +, - and 0 after it)
+        key(&mut a, 45, C);
+        key(&mut a, 13, KEYMOD_SHIFT | C);
+        assert!(probe(&mut a, "echo").contains("Use +,-,0"), "{}", probe(&mut a, "echo"));
     }
 
     /// #552: M-Up and M-Down move a subtree past its sibling (a fold goes with it), M-S-Right and M-S-Left change the
