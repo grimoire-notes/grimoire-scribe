@@ -130,6 +130,13 @@
   (skipped), the errors and notes of a load), the echo's Loaded %s and %s has errors, Eval:, Describe variable:, the
   starter's line, and the y-or-n forms of two questions (43 in all); Spanish has them, Polish and Japanese show them
   in English until their translator's text comes.
+- **Grimacs: text size, DONE, S-TAB** (#569). Ctrl or Command with + and - make Grimacs's text larger or smaller at
+  once, as C-x C-+ and C-x C-- do, with no repeat keys after them. A DONE keyword is drawn on a light gray badge with
+  black letters (it was gray text), in Grimacs and in a text note's .org view. S-TAB with the caret deep inside a
+  subtree now folds the whole note: the subtree holding the caret no longer opens again, and the caret goes to the end
+  of its top heading, as in Emacs.
+- New text: the echo's "Text size %d%%" after Ctrl or Command with + or -; Spanish has it, Polish and Japanese show it
+  in English until their translator's text comes.
 
 <!-- RELEASE-PLACEHOLDER (2.5.0): what 2.5.0 brings after 2.4.0-beta.1 (nebuff's Polish and Japanese texts, fixes, new features), one entry each in plain words, then delete this line. -->
 

@@ -8,7 +8,7 @@
 //! - Styling: each paragraph is read as Markdown (notemd.rs) or Org (orgline.rs), with what the paragraph above it
 //!   left open (a code fence, the front matter, an Org block or drawer), and drawn in its look: headings larger and
 //!   bold, list items hanging, boxes drawn, markers gray, code in the fixed face, Org's emphasis, a TODO keyword as
-//!   an inverse badge. Links (notelink.rs, both dialects): what a link shows (its description, else its target) black
+//!   an inverse badge and a DONE one as a light gray badge. Links (notelink.rs, both dialects): what a link shows (its description, else its target) black
 //!   and underlined, its brackets and target gray; a target behind a description is collapsed to its scheme and an
 //!   ellipsis (`[[id:…][Waves]]`) while the caret is not in its paragraph, and shown whole while it is (the caret's
 //!   paragraph is laid out again as the caret comes and goes; a read-only document has no caret shown and keeps them
@@ -37,6 +37,9 @@ use crate::textedit::{move_home_end, move_line, EditKind, History, LineRef, Sel,
 const SETTLE_MS: u32 = 900;
 /// The gray a marker is drawn in (`#`, `- `, `**`, a link's brackets and target): lighter than the text, still read.
 const MARKER_GRAY: u8 = 0x80;
+/// A DONE keyword's badge: light gray behind black letters, as org-modern draws its done labels (gray90 on a light
+/// theme), on one of the panel's 16 levels (13 of 15) so it shows the same after the grayscale refresh.
+const DONE_GRAY: u8 = 0xDD;
 /// What a collapsed link target shows after its scheme.
 const ELLIPSIS: &str = "\u{2026}";
 
@@ -893,8 +896,8 @@ pub(crate) fn textview_settle_arm(d: &mut TextDoc) {
     }
 }
 
-/// One visual line drawn into its rect: cleared, its parts in their faces (markers, a DONE keyword and a link's
-/// target lighter, a task's box as a box, code in the fixed face, a TODO keyword white on black), what a link shows
+/// One visual line drawn into its rect: cleared, its parts in their faces (markers and a link's target lighter, a
+/// task's box as a box, code in the fixed face, a TODO keyword white on black, a DONE one black on light gray), what a link shows
 /// and an underline's text underlined, a strike's text struck through, a collapsed target's character as an
 /// ellipsis and a hidden part not at all, a rule's line, the selection inverted, the caret.
 fn draw_row(c: &mut Canvas, r: Rect, row: &Row, text: &str) {
@@ -913,7 +916,7 @@ fn draw_row(c: &mut Canvas, r: Rect, row: &Row, text: &str) {
         }
         let part = &text[a..b];
         let face = face_of(sp.bold, sp.code);
-        let gray = if sp.marker || sp.done { MARKER_GRAY } else { 0 };
+        let gray = if sp.marker { MARKER_GRAY } else { 0 };
         if sp.glyph != 0 {
             // org-pretty's flower, bullet or entity: black, as the text is
             glyph_draw(c, sp.glyph, face, px, x, base, asc, w, if sp.done { MARKER_GRAY } else { 0 });
@@ -936,11 +939,13 @@ fn draw_row(c: &mut Canvas, r: Rect, row: &Row, text: &str) {
                 Some(2) => canvas_fill(c, Rect::new(bx.x + side / 4, bx.y + side / 2 - t / 2, side - side / 2, t), 0),
                 _ => {}
             }
-        } else if sp.todo {
-            // a TODO keyword: a badge, black reaching a little into the space around it, its letters white
+        } else if sp.todo || sp.done {
+            // a TODO keyword: a badge, black reaching a little into the space around it, its letters white; a DONE one
+            // the same badge in light gray, its letters black (org-modern's todo and done labels)
             let pad = ui_px(4.0);
-            canvas_fill(c, Rect::new(x - pad, r.y + r.h / 8, w + 2 * pad, r.h - r.h / 4), 0);
-            font_draw(c, face, px, x, base, part, 255);
+            let (bg, fg) = if sp.todo { (0, 255) } else { (DONE_GRAY, 0) };
+            canvas_fill(c, Rect::new(x - pad, r.y + r.h / 8, w + 2 * pad, r.h - r.h / 4), bg);
+            font_draw(c, face, px, x, base, part, fg);
         } else if sp.stub {
             font_draw(c, face, px, x, base, ELLIPSIS, MARKER_GRAY);
         } else {
@@ -2030,6 +2035,24 @@ mod tests {
         d.buf.set_caret(caret, false);
         textview_paint(&mut c, &mut d, true, false);
         (d, c)
+    }
+
+    /// A TODO keyword is a black badge with white letters and a DONE one a light gray badge with black letters (as
+    /// org-modern's labels), never gray text.
+    #[test]
+    fn a_done_keyword_is_a_light_gray_badge() {
+        let run = |c: &Canvas, v: u8| {
+            (0..c.h).map(|y| {
+                let row = &c.px[(y * c.stride) as usize..(y * c.stride + c.w) as usize];
+                row.split(|&p| p != v).map(|r| r.len()).max().unwrap_or(0)
+            }).max().unwrap_or(0)
+        };
+        let (_d, c) = painted("* DONE Shipped\n", Dialect::Org, 1300, 0);
+        assert!(run(&c, DONE_GRAY) >= 20, "a badge of DONE_GRAY behind the keyword");
+        let (_d, plain) = painted("* Shipped\n", Dialect::Org, 1300, 0);
+        assert!(run(&plain, DONE_GRAY) < 20, "none without the keyword");
+        let (_d, c) = painted("* TODO Ship\n", Dialect::Org, 1300, 0);
+        assert!(run(&c, DONE_GRAY) < 20 && run(&c, 0) >= 20, "a TODO's badge is black");
     }
 
     // A Markdown note that only starts with a `---` rule reads as it always has: a rule, then headings, tasks (their

@@ -250,7 +250,18 @@ fn without(h: &[(usize, usize)], r: (usize, usize)) -> Vec<(usize, usize)> {
 }
 
 fn shown_again(a: &mut App, h: Vec<(usize, usize)>, said: &str) {
-    cur(a).doc.buf.set_hidden(h);
+    let b = &mut cur(a).doc.buf;
+    // (a fold closed over the caret, as S-TAB's OVERVIEW from deep in a subtree: the caret goes to the end of the
+    // heading line the fold hangs from, where Emacs's point is drawn after org-global-cycle, and the fold stays shut.
+    // Left inside, caret_shown would take it for a jump into the fold and open it again)
+    let c = b.caret();
+    if let Some(&(x, _)) = h.iter().find(|&&(x, y)| x <= c && c <= y) {
+        let (s0, s1) = b.selection();
+        b.set_caret(x.saturating_sub(1), s0 != s1);
+    }
+    b.set_hidden(h);
+    let c = b.caret();
+    cur(a).shown_at = c;
     g::after(a, Did::Moved);
     echo(a, said);
 }
