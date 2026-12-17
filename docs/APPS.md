@@ -260,6 +260,11 @@ the controller's own bindings bind it to `back` or `home`, which none of the bin
 does; a finger can always leave, by the two-finger swipe. A keyboard of Grimoire's open over the app takes the keys that type.
 The kit's `key_char` gives the character a key types.
 
+A KEY event's `c` is the key's own time on `clock_ms`'s clock, when the platform knows it: on the Kindle the
+kernel's time of the key, on a computer the OS's (KIT.md, #586). It is 0 when not known, and it was always 0 before
+2.5.0. A call reaches the app when Grimoire next reads its input, which can be a drawing pass later than the key:
+an app that times keys, as a game times how long one is held, takes `c` over `clock_ms` when it is nonzero.
+
 `app_status_bar` is called once, before the first frame. Returning 0 starts with the bar hidden and
 1 with it shown; the manifest's `spec.status_bar` is the fallback. The app can change it at any time
 with `show_status_bar`.

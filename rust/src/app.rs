@@ -1213,7 +1213,7 @@ fn app_event_screens(a: &mut App, ev: &InEvent) {
         if !a.asleep && crate::apphost::apphost_open(a) {
             note_input(a);
             if !app_leave_key(a, ev) {
-                crate::apphost::apphost_key(a, ev.value, ev.key_mods as i32, true);
+                crate::apphost::apphost_key(a, ev.value, ev.key_mods as i32, true, ev.k_ms);
             }
             return;
         }
@@ -1270,7 +1270,7 @@ fn app_event_screens(a: &mut App, ev: &InEvent) {
         }
         // (an open app is told a key was let go, as it is told one was pressed)
         if !a.asleep && crate::apphost::apphost_open(a) {
-            crate::apphost::apphost_key(a, ev.value, ev.key_mods as i32, false);
+            crate::apphost::apphost_key(a, ev.value, ev.key_mods as i32, false, ev.k_ms);
         }
         return;
     }

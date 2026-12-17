@@ -503,6 +503,9 @@ struct KeyDev {
     keys: HidKeys,
     /// its analog triggers, read as LT and RT (none: zeroed)
     trig: HidTriggers,
+    /// its events are stamped in now_ms()'s clock (EVIOCSCLOCKID at open): a key's InEvent carries the kernel's
+    /// time of it in k_ms, which an app's KEY event passes on (#586)
+    mono: bool,
 }
 
 const POWERD_BUF: usize = 512;
@@ -1920,8 +1923,9 @@ impl State {
         (p, t)
     }
 
-    // A press or release of the device in slot i, which the event names (its shortcuts profile).
-    fn key_push(&mut self, i: usize, p: &HidPress) {
+    // A press or release of the device in slot i, which the event names (its shortcuts profile); `k_ms` the
+    // kernel's time of it in now_ms()'s clock, 0 where it is not known (a resync's let-gos).
+    fn key_push(&mut self, i: usize, p: &HidPress, k_ms: u32) {
         let k = &self.keys[i];
         let mut e = InEvent {
             type_: if p.up { InType::KeyUp } else { InType::Key },
@@ -1929,6 +1933,7 @@ impl State {
             key_mods: p.mods as u32,
             gamepad: p.gamepad,
             t_ms: now_ms(),
+            k_ms,
             hid_vendor: k.vendor,
             hid_product: k.product,
             ..Default::default()
@@ -1942,7 +1947,7 @@ impl State {
         let k = &mut self.keys[i];
         let n = hidkeys_resync(&mut k.keys, k.kind, held, hat_x, hat_y, &mut ups);
         for u in &ups[..n as usize] {
-            self.key_push(i, u);
+            self.key_push(i, u, 0);
         }
         self.mods_sync();
     }
@@ -2111,6 +2116,8 @@ impl State {
             if fd < 0 {
                 continue;
             }
+            // (right after open, before any other ioctl and before a key is queued: clock_mono's own rule)
+            let mono = clock_mono(fd);
             opened += 1;
             let mut keys = [0u8; KEYB_BYTES];
             let mut axes = [0u8; ABSB_BYTES];
@@ -2133,6 +2140,7 @@ impl State {
                     fd,
                     kind,
                     switch_layout: kind == HidKind::Gamepad && hidkeys_switch(&name_s, &keys),
+                    mono,
                     ..Default::default()
                 };
                 self.keys[slot].path.set(&path);
@@ -2266,8 +2274,10 @@ impl State {
             n = hidkeys_event(&mut k.keys, k.kind, ev.type_ as i32, ev.code as i32, ev.value, &mut out,
             );
         }
+        // (the kernel's time of the event, when the device is stamped in now_ms()'s clock: pensync_ms's checks)
+        let k_ms = if self.keys[i].mono { pensync_ms(ev_us(ev), true, now_ms()) } else { 0 };
         for p in &out[..n as usize] {
-            self.key_push(i, p);
+            self.key_push(i, p, k_ms);
         }
         if ev.type_ == EV_KEY {
             self.mods_sync();
