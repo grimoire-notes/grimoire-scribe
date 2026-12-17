@@ -703,7 +703,7 @@ pub fn apphost_event(a: &mut App, ev: &InEvent) -> bool {
         return true;
     }
     if ev.type_ == InType::Key || ev.type_ == InType::KeyUp {
-        apphost_key(a, ev.value, ev.key_mods as i32, ev.type_ == InType::Key);
+        apphost_key(a, ev.value, ev.key_mods as i32, ev.type_ == InType::Key, ev.k_ms);
         return true;
     }
     let ph = app_pointer_phase(ev);
@@ -749,14 +749,16 @@ pub fn apphost_event(a: &mut App, ev: &InEvent) -> bool {
 }
 
 /// A key pressed (`down`) or let go, for the open app: `app_key`, and a KEY event for `kit_event` (the key's code,
-/// its modifiers, 1 down or 0 up). The drawing pass either owes is drawn by the tick.
-pub fn apphost_key(a: &mut App, code: i32, mods: i32, down: bool) {
+/// its modifiers, 1 down or 0 up, and `at`: the key's own time on `clock_ms`'s clock, now_ms(), from the kernel or the
+/// OS (InEvent.k_ms), 0 when not known, #586). The drawing pass either owes is drawn by the tick.
+pub fn apphost_key(a: &mut App, code: i32, mods: i32, down: bool, at: u32) {
     if !a.app_view.open {
         return;
     }
     let Some(mut r) = a.app_view.runtime.take() else { return };
     let mut owe = r.key(code, mods, down);
-    owe |= r.event(&KitEvent::new(EV_KEY, code, mods, i32::from(down), 0)) == Some(true);
+    // (a u32 in the i32: it wraps as clock_ms's value does)
+    owe |= r.event(&KitEvent::new(EV_KEY, code, mods, i32::from(down), at as i32)) == Some(true);
     a.app_view.runtime = Some(r);
     if owe {
         a.app_view.input.owe();
