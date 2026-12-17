@@ -1,4 +1,5 @@
 # settings: status_mode=1
+# settings: grimacs_keyboard=1
 # rust-only
 # copy: tests/fixtures/grimacs/notes notes
 # Grimacs (#492): a capture aborted. C-c n f with a new title makes the note at once; C-c C-k deletes its file

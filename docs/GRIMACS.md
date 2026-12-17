@@ -64,6 +64,15 @@ Close (`C-c C-k`) instead of Search and Insert link, and a read-only buffer only
 on-screen keyboard is up on a screen too short for the header and a row above it (1404x1872 sideways), the header
 is put away until the keyboard closes.
 
+**The on-screen keyboard is a setting** (#563): Settings > Controls > On-screen keyboard in Grimacs, off by default
+on every platform (Kindle, Supernote, computers, iPad), for when no keyboard is at hand. Off, the header has no
+keyboard button, and a question a tap or a click opens is the minibuffer in the echo row, its candidate rows
+tappable, as with a keyboard (section 2.5). On, the keyboard button is in the header, and a tap or a click on a
+question (a chip, which-key's row, the header's Search) brings up the on-screen keyboard with the question as its
+title, on a computer too: each key is a tap, and the chips give C-x, C-c, M-x and C-g. `M-x
+grimacs-on-screen-keyboard` turns the same setting on and off ("On-screen keyboard enabled", "On-screen keyboard
+disabled").
+
 The feather under the start screen's items says Grimoire's version.
 
 ### 2.2 Buffers
@@ -154,7 +163,8 @@ command (C-c, then `n +roam`, then `f`). M-x reaches every command by name.
 | C-x C-e, M-: | "Grimacs has no Lisp. Try the pen." | |
 
 A function key bound by Grimacs or the init file runs its command; one bound to nothing types nothing (#551).
-M-x has the rest by name: org-roam-capture, grimacs-capture-markdown, grimacs-chord-chart, the alias, ref and tag
+M-x has the rest by name: org-roam-capture, grimacs-capture-markdown, grimacs-chord-chart,
+grimacs-on-screen-keyboard (section 2.1), the alias, ref and tag
 add and remove commands, org-id-get-create, org-roam-node-random, org-roam-db-sync,
 recentf, revert-buffer, recover-this-file, make-directory, butterfly, org-pretty (section 3.6), org-indent-mode (section
 3.7) and dread. A key
@@ -251,7 +261,8 @@ The recent entries are of both kinds.
 `whichkey` (its prefix), `whichkey.row.N` (`key → command`), `capture`, `readonly` (0, utf8, controls, endings,
 asked; on a computer grimoire, notanote, hardlinks, owner, protected), `loc` (`note:<path in Notes>`,
 `file:<path with ~>`), `backup` (a computer file's `name~` as read, `-` when none), `conflict`, `autosave`, `keys`,
-`keyboard`, `prefix`, `dash.sel`, `dash.row.N`, `line.N`,
+`keyboard` (1 while the header's keyboard is up), `osk` (1 while Settings' On-screen keyboard in Grimacs is on),
+`prefix`, `dash.sel`, `dash.row.N`, `line.N`,
 `line.N.style`, `line.N.seen` (the line as drawn: hidden markers left out, a flower or bullet as `✿ ❀ ✾ ❁ – ◦ •`, an
 entity as its character), `line.N.x` (the line's indent from the body's left in pixels: org-indent's, a list item's
 hang), `pretty` (1 while org-pretty is on), `indent` (1 while org-indent is on in the buffer), `mode` (the mode line's

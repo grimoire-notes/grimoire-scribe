@@ -152,6 +152,9 @@ pub struct Settings {
     /// from GitHub, the Packages page's Install from repository...) and from `packages/import/` are offered. Off by
     /// default.
     pub developer: bool,
+    /// Settings > Controls > On-screen keyboard in Grimacs (#563): Grimacs's header has its keyboard button, and a tap
+    /// or a click on a question opens the on-screen keyboard (a computer's too). Off by default.
+    pub grimacs_keyboard: bool,
     /// the "passcode paused while Grimoire is open" notice was shown once
     pub passcode_told: bool,
     /// settings.ini language=: "auto" (the Kindle's), or a code of i18n.h's list
@@ -5464,6 +5467,7 @@ pub fn settings_default(s: &mut Settings) {
     s.link_on = false;
     s.share_trusted = false;
     s.developer = false;
+    s.grimacs_keyboard = false;
     s.language.set("auto");
     s.eraser_mode = 0; // whole strokes, as before 1.1
     s.white = false;
@@ -5858,6 +5862,7 @@ fn settings_cb(s: &mut Settings, k: &[u8], v: &[u8]) -> bool {
         b"passcode_told" => s.passcode_told = keep_bool("passcode_told", v),
         b"share_trusted" => s.share_trusted = keep_bool("share_trusted", v),
         b"developer" => s.developer = keep_bool("developer", v),
+        b"grimacs_keyboard" => s.grimacs_keyboard = keep_bool("grimacs_keyboard", v),
         b"language" => {
             // A language this version does not speak (a newer one's) acts as auto, and stays in the file.
             let known = std::str::from_utf8(v).is_ok_and(i18n_setting_known);
@@ -6817,6 +6822,8 @@ pub fn settings_save(s: &Settings) -> i32 {
     put_unless_default(&mut b, "share_trusted", if s.share_trusted { "1" } else { "0" }, "0");
     // 2.4: Developer mode (#426), a line only while it is on.
     put_unless_default(&mut b, "developer", if s.developer { "1" } else { "0" }, "0");
+    // 2.5: Grimacs's on-screen keyboard (#563), a line only while it is on.
+    put_unless_default(&mut b, "grimacs_keyboard", if s.grimacs_keyboard { "1" } else { "0" }, "0");
     // 2.4: the Highlighter's tip (#400), a line only away from its own edge.
     let tip = HIGHLIGHTER_TIP_NAMES[(s.highlighter_tip as usize).min(HIGHLIGHTER_TIP_NAMES.len() - 1)];
     put_unless_default(&mut b, "highlighter_tip", tip, HIGHLIGHTER_TIP_NAMES[0]);

@@ -1,4 +1,5 @@
 # settings: status_mode=1
+# settings: grimacs_keyboard=1
 # rust-only
 # copy: tests/fixtures/grimacs/notes notes
 # Grimacs (#492): which-key. A prefix typed and a pause of 1 s shows its sheet (C-c-: its keys sorted, plain keys

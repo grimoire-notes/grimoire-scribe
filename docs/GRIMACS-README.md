@@ -4,6 +4,9 @@ Grimacs is Grimoire's built-in Emacs: an editor for notes, with org-roam's keys.
 Grimacs tile. Every key below also has a touch route: the chips at the foot of the screen (C-x, C-c, M-x, C-g)
 open a list of what comes next.
 
+No keyboard at hand? Turn on Settings > Controls > On-screen keyboard in Grimacs (off by default). Grimacs then has
+a keyboard button at the top, and a tapped or clicked question (M-x, a file's name) opens the on-screen keyboard.
+
 How keys are written:
 
 - `C-` is Ctrl (the real Control key, on a Mac too).

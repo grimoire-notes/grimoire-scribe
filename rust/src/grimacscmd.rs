@@ -1945,6 +1945,22 @@ fn org_indent(a: &mut App) {
     echo(a, msg);
 }
 
+/// M-x grimacs-on-screen-keyboard (#563): Settings' On-screen keyboard in Grimacs off or on (the header's keyboard
+/// button, and a tapped or clicked question's on-screen keyboard), saved with the settings; the screen drawn again.
+fn osk_toggle(a: &mut App) {
+    let on = !a.settings.grimacs_keyboard;
+    a.settings.grimacs_keyboard = on;
+    settings_save(&a.settings);
+    // TRANSLATORS: Grimacs's echo area after M-x grimacs-on-screen-keyboard: its header's keyboard button is shown and
+    // questions open the on-screen keyboard (Settings > Controls, On-screen keyboard in Grimacs). About 900 px at 44 px.
+    let on_msg = tr("On-screen keyboard enabled");
+    // TRANSLATORS: Grimacs's echo area after M-x grimacs-on-screen-keyboard again: no keyboard button, and questions
+    // stay in the echo row. About 900 px at 44 px.
+    let off_msg = tr("On-screen keyboard disabled");
+    echo(a, if on { on_msg } else { off_msg });
+    g::redraw(a);
+}
+
 /// org-indent in the current buffer set (`Some`), or toggled (`None`: the init file's `(org-indent-mode 'toggle)`),
 /// the screen drawn again.
 pub(crate) fn indent_set(a: &mut App, on: Option<bool>) {
@@ -2350,6 +2366,7 @@ pub(crate) fn run(a: &mut App, c: Cmd) {
         Cmd::SaveKill => save_buffers_kill(a),
         Cmd::OrgPretty => org_pretty(a),
         Cmd::OrgIndentMode => org_indent(a),
+        Cmd::OnScreenKeyboard => osk_toggle(a),
         Cmd::Dread => crate::dread::dread_ask(a),
         Cmd::MakeDirectory => make_directory(a),
         Cmd::Undo => {
