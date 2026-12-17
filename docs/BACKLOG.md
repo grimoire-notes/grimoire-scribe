@@ -62,7 +62,7 @@ ways, the Graph's Notes island). Not run on a Scribe yet: the device checks are 
   first thing cut from that branch); dread's writes outside the data folder (`+`, `R`, `C`, and `x` through the
   system's trash: listing and visiting are built, writes say "dread writes inside Notes only."); a held key repeated
   by Grimacs itself (the platform's own repeat still types); typing from the system's text input and other keyboard
-  layouts; dashboard settings; sharing one org-roam folder with Emacs (org-roam-directory, or a link at `notes/`);
+  layouts; dashboard settings; sharing one org-roam folder with Emacs on a reader (a computer has org-roam-directory, #565);
   partial-completion; `$VAR` in a path; numbered backups; abbrevs and `jk`; describe-function; C-x C-v, C-x i,
   delete-file and rename-visited-file; C-x k on a modified computer file asks nothing and keeps its auto-save copy.
   Its 33 new texts show in English in Polish and Japanese until they are translated.

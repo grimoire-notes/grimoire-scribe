@@ -143,6 +143,8 @@ pub enum RoamSkip {
     TooBig,
     NotRegular,
     PastCap,
+    /// a cloud file not on this computer yet (FileReach::online_only): never read, so never waited on (#565)
+    OnlineOnly,
 }
 
 // ---- paths (final) ----
@@ -326,9 +328,90 @@ pub fn config_dir_ensure() -> Result<(), ()> {
 
 // ---- the index (roamindex.rs) ----
 
-/// Grimoire's `notes` folder, where the nodes are: store_root()/notes.
+/// The folder where the nodes are: on a computer, the one chosen for this run (roam_dir_chosen, #565); else
+/// Grimoire's own `notes` folder, store_root()/notes.
 pub fn roam_dir() -> String {
+    roam_dir_chosen().unwrap_or_else(roam_dir_own)
+}
+
+/// Grimoire's own `notes` folder: store_root()/notes.
+pub fn roam_dir_own() -> String {
     format!("{}/notes", store_root().trim_end_matches('/'))
+}
+
+// The run's choice (#565): None until settled; Some(None) for Grimoire's own Notes. Per thread in unit tests (each
+// test its own reach and root), for the whole process otherwise.
+#[cfg(not(test))]
+static CHOSEN: std::sync::Mutex<Option<Option<String>>> = std::sync::Mutex::new(None);
+#[cfg(test)]
+thread_local! {
+    static CHOSEN: std::cell::RefCell<Option<Option<String>>> = const { std::cell::RefCell::new(None) };
+}
+
+fn chosen_get() -> Option<Option<String>> {
+    #[cfg(not(test))]
+    return CHOSEN.lock().map(|c| c.clone()).unwrap_or(Some(None));
+    #[cfg(test)]
+    return CHOSEN.with(|c| c.borrow().clone());
+}
+
+fn chosen_set(v: Option<Option<String>>) {
+    #[cfg(not(test))]
+    if let Ok(mut c) = CHOSEN.lock() {
+        *c = v;
+    }
+    #[cfg(test)]
+    CHOSEN.with(|c| *c.borrow_mut() = v);
+}
+
+/// On a computer, the notes folder this run uses in place of Grimoire's own, settled at the first call and kept to
+/// the run's end (open buffers hold paths inside it): the init file's org-roam-directory, else org-roam's own
+/// default `~/org-roam`, when either is a folder roam_dir_of takes (grimacsinit::notes_folder_of_init). None: Grimoire's
+/// Notes (no files reach: the Kindle, the Supernote, Windows; or neither folder).
+pub fn roam_dir_chosen() -> Option<String> {
+    if let Some(c) = chosen_get() {
+        return c;
+    }
+    // (while it settles, roam_dir() answers Grimoire's Notes: the init file's load asks it)
+    chosen_set(Some(None));
+    let c = crate::light::files_reach().and_then(crate::grimacsinit::notes_folder_of_init);
+    if let Some(d) = &c {
+        qlog!("roam: notes are %s for this run (org-roam-directory)", d.as_str());
+    }
+    chosen_set(Some(c.clone()));
+    c
+}
+
+/// On a computer (#565), the folder `typed` names (as org-roam-directory: `~/...`, absolute, or under home), real:
+/// links followed, a folder that is there, inside home and not home itself; not Grimoire's data folder or anything
+/// in it but its own Notes, nor a folder holding it. It looks the folder up and reads nothing in it.
+pub fn roam_dir_of(typed: &str, r: &dyn crate::gfile::FileReach) -> Result<String, ()> {
+    let home = r.home();
+    let lexical = crate::gfile::expand(typed, home, r).map_err(|_| ())?;
+    let real = r.canonical(&lexical).ok_or(())?;
+    if !std::fs::metadata(&real).is_ok_and(|m| m.is_dir()) {
+        return Err(());
+    }
+    let fold = r.fold_case();
+    let home_real = r.canonical(home).unwrap_or_else(|| home.to_string());
+    if !crate::gfile::strip_folder(&real, &home_real, fold).is_some_and(|rest| !rest.is_empty()) {
+        return Err(());
+    }
+    if let Some(data) = r.canonical(&store_root()) {
+        let own = r.canonical(&roam_dir_own());
+        let inside_data = crate::gfile::strip_folder(&real, &data, fold).is_some();
+        let holds_data = crate::gfile::strip_folder(&data, &real, fold).is_some();
+        if holds_data || (inside_data && own.as_deref() != Some(real.as_str())) {
+            return Err(());
+        }
+    }
+    Ok(real)
+}
+
+/// Unit tests: the next roam_dir() settles the choice again (from the reach and the init file then).
+#[cfg(test)]
+pub fn test_roam_dir_unsettle() {
+    chosen_set(None);
 }
 
 /// Notes made when it is not there (create_dir, its mode from the umask), then checked to be a real folder by
@@ -947,6 +1030,82 @@ mod tests {
         assert_eq!(roam_autosave_of("../x.org"), None);
         assert_eq!(roam_autosave_of("#x.org#"), None);
         let _ = std::fs::remove_dir_all(&r);
+    }
+
+    /// #565: on a computer the run's notes are the init file's org-roam-directory (a link to the folder followed:
+    /// a Dropbox folder linked from home), else org-roam's own ~/org-roam; never home itself, a folder outside home,
+    /// Grimoire's data folder, one in it (but its own Notes) or one holding it. Settled once: a change waits for the
+    /// next run. The index keeps a cache per folder, and a cloud placeholder is skipped, never read.
+    #[test]
+    fn a_computers_notes_are_the_init_files_org_roam_directory() {
+        struct Cloudy {
+            home: String,
+        }
+        impl crate::gfile::FileReach for Cloudy {
+            fn home(&self) -> &str {
+                &self.home
+            }
+            fn online_only(&self, real: &str) -> bool {
+                real.ends_with("/c.org")
+            }
+        }
+        let home = crate::gfile::tests::scratch("roam-dir-565");
+        let data = format!("{home}/grimoire");
+        assert_eq!(store_init(&data), 0);
+        std::fs::create_dir_all(format!("{data}/notes")).unwrap();
+        let cloud = format!("{home}/Library/Cloud/notes");
+        std::fs::create_dir_all(&cloud).unwrap();
+        std::os::unix::fs::symlink(&cloud, format!("{home}/notes")).unwrap();
+        let note = |n: &str, t: &str| std::fs::write(format!("{cloud}/{n}"), t).unwrap();
+        note("a.org", ":PROPERTIES:\n:ID: ID-A\n:END:\n#+title: Alpha\n\nSee [[id:ID-B][Beta]].\n");
+        note("b.org", ":PROPERTIES:\n:ID: ID-B\n:END:\n#+title: Beta\n");
+        note("c.org", ":PROPERTIES:\n:ID: ID-C\n:END:\n#+title: Gamma\n");
+        let init = format!("{home}/.grimacs.d/init.el");
+        std::fs::create_dir_all(format!("{home}/.grimacs.d")).unwrap();
+        std::fs::write(&init, "(setq org-roam-directory \"~/notes\")\n").unwrap();
+        let reach: &'static Cloudy = Box::leak(Box::new(Cloudy { home: home.clone() }));
+        crate::light::test_files_reach(Some(Some(reach)));
+        test_roam_dir_unsettle();
+        assert_eq!((roam_dir(), roam_dir_chosen()), (cloud.clone(), Some(cloud.clone())));
+        assert_eq!(roam_dir_own(), format!("{data}/notes"));
+        assert!(roam_sync_now(10_000));
+        assert_eq!((roam_title_of("ID-A").as_deref(), roam_title_of("ID-B").as_deref()), (Some("Alpha"), Some("Beta")));
+        assert_eq!(roam_title_of("ID-C"), None);
+        assert!(roam_skipped().contains(&(RoamSkip::OnlineOnly, "c.org".to_string())), "{:?}", roam_skipped());
+        let g = roam_graph();
+        assert!(["ID-A", "ID-B"].iter().all(|id| g.nodes.iter().any(|(n, _)| n == id)), "{:?}", g.nodes);
+        // (its own cache, beside Notes' one)
+        assert!(roam_flush());
+        let caches: Vec<String> = std::fs::read_dir(&data)
+            .unwrap()
+            .filter_map(|e| e.ok()?.file_name().into_string().ok())
+            .filter(|n| n.starts_with("roam-index"))
+            .collect();
+        assert!(caches.len() == 1 && caches[0].starts_with("roam-index-") && caches[0].ends_with(".ini"), "{caches:?}");
+        // A change in the init file waits for the next run; there, a folder that is not there leaves Notes.
+        std::fs::write(&init, "(setq org-roam-directory \"~/elsewhere\")\n").unwrap();
+        assert_eq!(roam_dir(), cloud);
+        test_roam_dir_unsettle();
+        assert_eq!((roam_dir(), roam_dir_chosen()), (format!("{data}/notes"), None));
+        // org-roam's own default when the init file names none, and Notes when that is not there either
+        std::fs::write(&init, "(setq org-startup-indented nil)\n").unwrap();
+        std::fs::create_dir(format!("{home}/org-roam")).unwrap();
+        test_roam_dir_unsettle();
+        assert_eq!(roam_dir(), format!("{home}/org-roam"));
+        std::fs::remove_dir(format!("{home}/org-roam")).unwrap();
+        test_roam_dir_unsettle();
+        assert_eq!(roam_dir(), format!("{data}/notes"));
+        // the folders org-roam-directory may not name
+        std::fs::write(format!("{home}/a.txt"), "x").unwrap();
+        std::fs::create_dir_all(format!("{data}/notebooks")).unwrap();
+        for typed in ["~", "~/", "/", "/tmp", "~/missing", "~/a.txt", "~/grimoire", "~/grimoire/notebooks", "~/Library/..", "~bob/notes"] {
+            assert_eq!(roam_dir_of(typed, reach), Err(()), "{typed}");
+        }
+        assert_eq!(roam_dir_of("~/grimoire/notes", reach), Ok(format!("{data}/notes")));
+        assert_eq!(roam_dir_of("Library/Cloud/notes", reach), Ok(cloud.clone()));
+        crate::light::test_files_reach(None);
+        test_roam_dir_unsettle();
+        let _ = std::fs::remove_dir_all(&home);
     }
 
     #[test]

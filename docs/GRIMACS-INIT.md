@@ -102,8 +102,11 @@ number, `t` or `nil` is kept, as `setq` makes the variable in Emacs, so the form
 | `user-full-name`, `user-mail-address` | `""` | strings | kept |
 | `create-lockfiles` | | t, nil | taken; Grimacs makes none |
 
-`org-roam-directory`, `user-emacs-directory`, `user-init-file` and `system-type` read as they are. Setting
-`org-roam-directory` is a note (`Grimacs keeps its notes in ...`); setting the others is an error.
+`org-roam-directory`, `user-emacs-directory`, `user-init-file` and `system-type` read as they are. Setting the
+last three is an error. On a computer, `(setq org-roam-directory "~/notes")` chooses the notes folder from the next
+start (GRIMACS.md 4.1): an existing org-roam folder inside home, which Grimacs, the index and the graph then use in
+place of Grimoire's Notes; with none set, `~/org-roam` when it is a folder. On a reader it is a note (`Grimacs keeps
+its notes in ...`).
 
 ## Keys
 
@@ -300,7 +303,6 @@ Listed under `Not in Grimacs (skipped)`, one line each:
 (map! :leader "n t" #'org-roam-dailies-goto-today)   ; see "From an Emacs config"
 (use-package magit)                   ; Package magit is not in Grimacs; its block is skipped
 (doom-modeline-mode 1)
-(setq org-roam-directory "~/org/roam/")   ; Grimacs keeps its notes in Notes
 (let ((x 1)) (message "%d" x))
 (shell-command "make")
 (require 'init-evil)                  ; a file of the init folder loads with (load "init-evil")

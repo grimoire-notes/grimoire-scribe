@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Grimoire 1.0.0-beta\n"
 "Report-Msgid-Bugs-To: https://github.com/ganten1998/grimoire-scribe/issues\n"
-"POT-Creation-Date: 2026-12-16 22:39-0600\n"
+"POT-Creation-Date: 2026-12-17 02:56-0600\n"
 "PO-Revision-Date: 2026-10-20 08:02-0500\n"
 "Last-Translator: draft\n"
 "Language-Team: Spanish\n"
@@ -3955,6 +3955,12 @@ msgstr "Sin indexar (no es un archivo): %s"
 msgid "Not indexed (too many notes): %s"
 msgstr "Sin indexar (demasiadas notas): %s"
 
+#. TRANSLATORS: as "Not indexed (name): %s": a cloud file (Dropbox, iCloud) not downloaded to this computer yet.
+#: rust/src/grimacscmd.rs
+#, c-format
+msgid "Not indexed (not downloaded yet): %s"
+msgstr "Sin indexar (aún no descargado): %s"
+
 #. TRANSLATORS: Grimacs's C-x C-f prompt on a computer (find-file): a path follows it, starting with the
 #. folder (~ the home folder). About 400 px at 44 px.
 #: rust/src/grimacscmd.rs
@@ -4474,6 +4480,30 @@ msgstr "%s necesita t o nil."
 #, c-format
 msgid "%s wants a string."
 msgstr "%s necesita una cadena."
+
+#. TRANSLATORS: an error line of Grimacs's *Warnings* buffer: org-roam-directory names
+#. a folder Grimacs cannot use; the first %s is what the init file wrote, the second
+#. the notes folder in use (a folder's path). Keep both %s as they are.
+#: rust/src/grimacsinit.rs
+#, c-format
+msgid ""
+"org-roam-directory: %s is not a folder inside your home folder; the notes "
+"stay in %s"
+msgstr ""
+"org-roam-directory: %s no es una carpeta dentro de tu carpeta personal; las "
+"notas siguen en %s"
+
+#. TRANSLATORS: a line of Grimacs's *Warnings* buffer: org-roam-directory names another
+#. folder than this run's; the first %s is that folder, the second the one in use.
+#. Keep both %s as they are.
+#: rust/src/grimacsinit.rs
+#, c-format
+msgid ""
+"org-roam-directory: the notes move to %s at Grimoire's next start (until "
+"then %s)"
+msgstr ""
+"org-roam-directory: las notas pasan a %s en el próximo inicio de Grimoire "
+"(hasta entonces, %s)"
 
 #. TRANSLATORS: a line of Grimacs's *Warnings* buffer: the init file sets org-roam-directory; Grimacs
 #. keeps its notes in one place, %s (a folder's path). Keep %s as it is.

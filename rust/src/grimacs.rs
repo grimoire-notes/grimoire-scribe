@@ -4539,6 +4539,33 @@ mod tests {
         crate::light::test_files_reach(None);
     }
 
+    /// #565: an init file whose org-roam-directory differs from the run's notes says so in *Warnings* (the move waits
+    /// for the next start), and names a folder Grimacs cannot use as an error; the run's own says nothing.
+    #[test]
+    fn org_roam_directory_changes_wait_for_the_next_start() {
+        let home = crate::gfile::tests::scratch("grimacs-roam-dir");
+        std::fs::create_dir_all(format!("{home}/.grimacs.d")).unwrap();
+        std::fs::create_dir_all(format!("{home}/notes")).unwrap();
+        crate::light::test_files_reach(Some(Some(crate::gfile::tests::reach_at(&home, false))));
+        crate::roam::test_roam_dir_unsettle();
+        // (settled before the init file names it: this run keeps Grimoire's Notes)
+        let (_, _) = front_in(std::path::Path::new(&format!("{home}/grimoire")), &[]);
+        std::fs::write(format!("{home}/.grimacs.d/init.el"), "(setq org-roam-directory \"~/notes\")\n(setq org-roam-directory \"~/nope\")\n").unwrap();
+        let (mut a, _) = front_in(std::path::Path::new(&format!("{home}/grimoire")), &[]);
+        assert_eq!((probe(&mut a, "init.errors"), probe(&mut a, "init.notes")), ("1".into(), "1".into()));
+        let w: Vec<String> = st(&mut a).config.warnings.iter().map(|w| w.text.clone()).collect();
+        assert!(w.contains(&"org-roam-directory: the notes move to ~/notes/ at Grimoire's next start (until then ~/grimoire/notes/)".to_string()), "{w:?}");
+        assert!(w.contains(&"org-roam-directory: ~/nope is not a folder inside your home folder; the notes stay in ~/grimoire/notes/".to_string()), "{w:?}");
+        // the next start: ~/notes, and the same line says nothing
+        crate::roam::test_roam_dir_unsettle();
+        std::fs::write(format!("{home}/.grimacs.d/init.el"), "(setq org-roam-directory \"~/notes\")\n").unwrap();
+        let (mut a, _) = front_in(std::path::Path::new(&format!("{home}/grimoire")), &[]);
+        assert_eq!(crate::roam::roam_dir(), format!("{home}/notes"));
+        assert_eq!((probe(&mut a, "init.errors"), probe(&mut a, "init.notes")), ("0".into(), "0".into()));
+        crate::light::test_files_reach(None);
+        crate::roam::test_roam_dir_unsettle();
+    }
+
     /// On a computer with no init folder: C-c I gives the starter; C-x C-s makes ~/.grimacs.d (mode 0700) and
     /// writes it, `Wrote %s (C-c C-e applies it)`.
     #[test]
