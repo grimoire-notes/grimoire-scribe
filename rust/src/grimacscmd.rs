@@ -2830,6 +2830,8 @@ fn messages(a: &mut App) {
             RoamSkip::NotRegular => tr("Not indexed (not a file): %s"),
             // TRANSLATORS: as "Not indexed (name): %s": past the number of notes the index holds.
             RoamSkip::PastCap => tr("Not indexed (too many notes): %s"),
+            // TRANSLATORS: as "Not indexed (name): %s": a cloud file (Dropbox, iCloud) not downloaded to this computer yet.
+            RoamSkip::OnlineOnly => tr("Not indexed (not downloaded yet): %s"),
         };
         text.push_str(&cformat!(f, rel.as_str()));
         text.push('\n');

@@ -15,7 +15,10 @@ How keys are written:
 - `C-x C-f` means Ctrl+X, then Ctrl+F.
 
 Where files are: your notes are in the Notes folder of Grimoire's data folder. On a reader (Kindle, Supernote) and on
-Windows, Grimacs works inside Notes. On a Mac or Linux, C-x C-f and dread also reach your home folder.
+Windows, Grimacs works inside Notes. On a Mac or Linux, C-x C-f and dread also reach your home folder, and an
+existing org-roam folder can be your notes: put `(setq org-roam-directory "~/notes")` in `~/.grimacs.d/init.el`
+(or keep your notes in `~/org-roam`, org-roam's own default), and from the next start Grimacs, the graph and
+backlinks use that folder.
 
 ## Getting around
 

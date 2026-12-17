@@ -200,6 +200,22 @@ pub fn init_read(dir: &InitDir, name: &str) -> Result<InitText, ReadFail> {
     Ok(InitText { text, real, stamp })
 }
 
+// ---- the notes folder on a computer (#565) ----
+
+/// org-roam's own default for org-roam-directory, used when the init file names none and it is a folder.
+pub const ORG_ROAM_DEFAULT: &str = "~/org-roam";
+
+/// The notes folder for this run, from the init file as it is on disk (roam.rs's roam_dir_chosen calls it once):
+/// its org-roam-directory when that names a folder roam.rs's roam_dir_of takes; with none, org-roam's default when that is a
+/// folder; else None (Grimoire's own Notes). An org-roam-directory Grimacs cannot use gives None, not the default.
+pub fn notes_folder_of_init(r: &'static dyn FileReach) -> Option<String> {
+    let cfg = load(&Env::now(), None);
+    match cfg.vars.roam_dir.as_deref() {
+        Some(typed) => crate::roam::roam_dir_of(typed, r).ok(),
+        None => crate::roam::roam_dir_of(ORG_ROAM_DEFAULT, r).ok(),
+    }
+}
+
 // ---- the config ----
 
 /// What the forms are applied in: the machine's facts, fixed for one load.
@@ -482,6 +498,8 @@ pub struct Vars {
     pub notes_only: bool,
     /// org-roam-dailies-directory, without its last `/`
     pub dailies_dir: String,
+    /// org-roam-directory as the init file writes it, on a computer (#565): the next run's notes folder
+    pub roam_dir: Option<String>,
     pub full_name: String,
     pub mail: String,
 }
@@ -509,6 +527,7 @@ impl Default for Vars {
             command_mod: CmdMod::Super,
             notes_only: false,
             dailies_dir: "daily".into(),
+            roam_dir: None,
             full_name: String::new(),
             mail: String::new(),
         }
@@ -1470,6 +1489,31 @@ impl<'e> Ld<'e> {
                 for e in &items {
                     self.mode_add(e, line)?;
                 }
+                Ok(())
+            }
+            "org-roam-directory" if self.env.computer => {
+                // On a computer it chooses the notes folder (#565), settled once a run: roam.rs's roam_dir_chosen.
+                let typed = string(self)?;
+                if let Some(r) = crate::light::files_reach() {
+                    match crate::roam::roam_dir_of(&typed, r) {
+                        Err(()) => {
+                            // TRANSLATORS: an error line of Grimacs's *Warnings* buffer: org-roam-directory names
+                            // a folder Grimacs cannot use; the first %s is what the init file wrote, the second
+                            // the notes folder in use (a folder's path). Keep both %s as they are.
+                            return Err(warn(line, cformat!(tr("org-roam-directory: %s is not a folder inside your home folder; the notes stay in %s"), &typed, &self.env.notes_shown)));
+                        }
+                        Ok(d) if d != crate::roam::roam_dir() => {
+                            let shown = format!("{}/", crate::gfile::abbreviate(&d, r));
+                            // TRANSLATORS: a line of Grimacs's *Warnings* buffer: org-roam-directory names another
+                            // folder than this run's; the first %s is that folder, the second the one in use.
+                            // Keep both %s as they are.
+                            let t = cformat!(tr("org-roam-directory: the notes move to %s at Grimoire's next start (until then %s)"), &shown, &self.env.notes_shown);
+                            self.note(line, t);
+                        }
+                        Ok(_) => {}
+                    }
+                }
+                self.vars.roam_dir = Some(typed);
                 Ok(())
             }
             "org-roam-directory" => {
@@ -3222,6 +3266,16 @@ mod tests {
 
     fn cenv() -> Env {
         Env { computer: true, system_type: "darwin", dir: InitDir::Home("/home/me/.grimacs.d".into()), dir_shown: "~/.grimacs.d/".into(), notes_shown: "~/grimoire/notes/".into() }
+    }
+
+    /// #565: on a computer org-roam-directory is kept for the next run's notes folder (no reach here to check it
+    /// with: no warning); on a reader it stays a note.
+    #[test]
+    fn org_roam_directory_is_kept_on_a_computer() {
+        let (c, w) = ld_in(&cenv(), "(setq org-roam-directory \"~/notes\")");
+        assert_eq!((c.vars.roam_dir.as_deref(), w.len()), (Some("~/notes"), 0), "{w:?}");
+        let (c, w) = ld("(setq org-roam-directory \"~/notes\")");
+        assert_eq!((c.vars.roam_dir, w), (None, vec!["1: Grimacs keeps its notes in /notes/".to_string()]));
     }
 
     /// The config `text` gives on the reader's reach, and its warnings as `LINE: text` (errors marked `E`).

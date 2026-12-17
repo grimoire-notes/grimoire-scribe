@@ -718,8 +718,16 @@ and `(org-indent-mode -1)` in a hook's function turns it off in the buffer visit
 
 ### 4.1 Where nodes live
 
-Nodes are the `.org` and `.md` files in Grimoire's Notes folder, `grimoire/notes` (store_root()/notes), at any
-depth up to eight path components. New nodes are made at its top, named as org-roam names them:
+Nodes are the `.org` and `.md` files in the notes folder, at any depth up to eight path components. That is
+Grimoire's Notes folder, `grimoire/notes` (store_root()/notes), except on a computer that chose another (#565):
+there, the init file's `org-roam-directory` names it (an existing org-roam folder: Grimacs, the index and the graph
+then use it in place of Notes), else org-roam's own default, `~/org-roam`, when that is a folder. The folder must
+be a real one inside home (a link to it is followed once, so `~/notes` linked to a Dropbox folder works), not home
+itself, Grimoire's data folder, a folder holding it or one inside it but its Notes. The choice is settled once, at
+the run's first use of the notes, and kept to its end (buffers hold paths inside it): a changed `org-roam-directory`
+takes effect at the next start, and *Warnings* says so (`org-roam-directory: the notes move to %s at Grimoire's next
+start (until then %s)`); one Grimacs cannot use is an error there, and the notes stay where they are. Off a computer
+(Kindle, Supernote, Windows) the notes are always Notes. New nodes are made at its top, named as org-roam names them:
 `%Y%m%d%H%M%S-<slug>.org` in local time (`.md` for the Markdown template), taken with O_EXCL; when the name is
 taken the time moves on a second, up to 10 tries. Dailies are `daily/YYYY-MM-DD.org`. Text notes made by the text
 note (`Note 2026-12-12.md`) share the folder and become nodes only once they have an id.
@@ -733,6 +741,7 @@ which Grimacs shows in `*Messages*`):
 | a note that is a link, or not a regular file | NotRegular |
 | a note over 256 KiB (the editor's TEXT_MAX) | TooBig |
 | anything past 4000 files (by path), 20000 nodes, 50000 links or 20000 notebook links to nodes | PastCap |
+| a cloud file not on this computer yet (Dropbox, iCloud: `FileReach::online_only`), never read, so never waited on; the next pass looks again | OnlineOnly |
 
 Emacs's own files are left out without a word: auto-save files `#name#` and lock files `.#name`. Nothing is
 followed through a link, and nothing deeper than eight components is listed.
@@ -813,7 +822,8 @@ too long to save"). The `daily` folder is made when missing, never through a lin
 ### 4.6 The index: `grimoire/roam-index.ini`
 
 A cache like backlinks.ini: deleting it loses nothing, and a file that does not read (a bad line, over 4 MiB,
-another `v=`) is built again. Every answer comes from the notes.
+another `v=`) is built again. Every answer comes from the notes. For a notes folder a computer chose (4.1) the
+cache is `roam-index-<16 hex>.ini` (FNV-1a of the folder's path), so each folder keeps its own.
 
 ```
 # Grimoire: notes' nodes and links for Grimacs (a cache: deleting it loses nothing)
