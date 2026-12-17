@@ -131,11 +131,9 @@
   starter's line, and the y-or-n forms of two questions (43 in all); Spanish has them, Polish and Japanese show them
   in English until their translator's text comes.
 
-### Apps: a key's own time (#586)
-
-- An app's KEY event now carries the key's own time in `c`, on `clock_ms`'s clock: the kernel's on the Kindle
-  (keyboards and controllers are stamped as the pen is), the OS's on a computer; 0 when not known. A key read a
-  drawing pass late no longer looks held longer to a game that times its keys.
+- **Apps: a key's own time** (#586). An app's KEY event now carries the key's own time in `c`, on `clock_ms`'s
+  clock: the kernel's on the Kindle (keyboards and controllers are stamped as the pen is), the OS's on a computer; 0
+  when not known. A key read a drawing pass late no longer looks held longer to a game that times its keys.
 
 <!-- RELEASE-PLACEHOLDER (2.5.0): what 2.5.0 brings after 2.4.0-beta.1 (nebuff's Polish and Japanese texts, fixes, new features), one entry each in plain words, then delete this line. -->
 
