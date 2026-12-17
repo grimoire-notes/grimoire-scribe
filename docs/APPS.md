@@ -354,7 +354,10 @@ asks the host to run `app_stop`, save and return Home. `toast` shows a short Gri
 One redraw request stands at a time: the soonest asked for, whichever call of the module asked (a
 drawing pass, a touch, a key, an event), so a later call does not put an earlier one off. When its time has
 come, the app is drawn once, and the request is gone (a pass drawn then for another reason answers it): a
-pass that wants another asks again. Only the part of the screen the pass changed is refreshed. A pass
+pass that wants another asks again. A request whose time has come while the screen's last fast refresh is still
+showing waits for it to end, as a pass that input owes does, so an animation goes no faster than the panel
+shows it (on the Kindle about five fast refreshes a second at room temperature) and no frame is sent over the
+one before. Only the part of the screen the pass changed is refreshed. A pass
 that changes nothing refreshes nothing and does not count for what follows. A pass is back to back when it
 comes within the pause a touch's cleaning waits (150 ms, 1.5 s with the pen near) of the app's last pass of
 its own asking that refreshed something, or of its last fast refresh. One that is not back to back, while no

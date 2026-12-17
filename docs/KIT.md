@@ -283,7 +283,10 @@ types into it with this.
   Not back to back, with nothing owed a clean, it is refreshed as Grimoire's screens are, at full depth; otherwise it
   is refreshed fast, and what it covered is cleaned the same way, the pause after the last fast pass or the last pass
   back to back that changed nothing (an animation is cleaned once, after it stops). A widget's is refreshed as
-  Grimoire's screens are, its frame at full depth.
+  Grimoire's screens are, its frame at full depth. A pass an app asks for, its time come, also waits while the
+  panel's last fast refresh is still showing, and is drawn at the first tick after it ends: a frame sent over one
+  still showing would leave parts of both on the panel for a moment (on the Kindle a fast refresh shows for 188 ms
+  at room temperature, longer in the cold). While it waits, the clean its fast passes owe waits too.
 - A `kit_event` that returns 0 owes no pass. A call of a host's own export (`app_pointer`, `app_key`,
   `widget_tap`) says nothing of the picture, so it owes one.
 - Only the part of the screen the pass changed is refreshed, none when it changed nothing; a widget's pass refreshes
