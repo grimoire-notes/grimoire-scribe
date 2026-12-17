@@ -167,6 +167,8 @@ pub(crate) struct Buffer {
     pub backed_up: bool,
     /// where the caret was last drawn (grimacsorg::caret_shown: a move into a fold goes on past it)
     pub shown_at: usize,
+    /// org-indent in it: None until it is first drawn with its text read (indent_of), then M-x org-indent-mode's
+    pub indent: Option<bool>,
 }
 
 impl Buffer {
@@ -644,10 +646,12 @@ pub(crate) fn paint_body(a: &mut App, full: bool, follow: bool) {
     let i = s.cur;
     let pretty = !s.plain;
     let look = look_of(s);
+    let indent = indent_of(s, i);
     let b = &mut s.bufs[i];
     b.doc.view.body = body;
     b.doc.pretty = pretty;
     b.doc.look = look;
+    b.doc.indent = indent;
     let rects = textview_paint(screen, &mut b.doc, full, follow);
     if full {
         return;
@@ -1964,6 +1968,18 @@ pub fn grimacs_keyboard_area(a: &App) -> Option<Rect> {
     }
 }
 
+/// org-indent in buffer i (#560): decided the first time it is drawn with its text read (Org's `#+STARTUP:` indent or
+/// noindent, the last one saying; else the init file's org-startup-indented, on unless it says nil), then what M-x
+/// org-indent-mode or the init file's code leaves it. Only an Org buffer is drawn so (textview.rs).
+pub(crate) fn indent_of(s: &mut GrimacsState, i: usize) -> bool {
+    let default = s.config.vars.startup_indented;
+    let b = &mut s.bufs[i];
+    if b.indent.is_none() && !b.lazy {
+        b.indent = Some(crate::grimacsorg::startup_indented(b.doc.buf.text(), default));
+    }
+    b.indent.unwrap_or(default)
+}
+
 /// Grimacs's look for its buffers: the text's size (C-x C-+ and C-x C--, grimacs.ini's `zoom=`) and headings subtler
 /// than a text note's (textview.rs's scale_of, #550).
 fn look_of(s: &GrimacsState) -> Option<f32> {
@@ -1979,6 +1995,7 @@ pub fn grimacs_probe(a: &mut App, key: &str, out: &mut String, cap: usize) -> i3
     let i = s.cur.min(s.bufs.len().saturating_sub(1));
     s.bufs[i].doc.pretty = !s.plain;
     s.bufs[i].doc.look = look_of(s);
+    s.bufs[i].doc.indent = indent_of(s, i);
     if s.open && s.bufs[i].doc.view.body.w > 0 {
         textview_sync(&mut s.bufs[i].doc);
     }
@@ -2074,6 +2091,7 @@ pub fn grimacs_probe(a: &mut App, key: &str, out: &mut String, cap: usize) -> i3
         "dash.sel" => s.dash_sel.map_or(0, |i| i + 1).to_string(),
         "prefix" => s.prefix.clone(),
         "pretty" => (!s.plain as i32).to_string(),
+        "indent" => (b.doc.indent as i32).to_string(),
         "zoom" => cmd::text_scale_pct(&s.ini).to_string(),
         "mode" => mode_name(b).to_string(),
         // (the init file: its errors and notes counted, its bindings, the files it read, and the echo's lines so far)
@@ -2107,6 +2125,7 @@ pub fn grimacs_probe(a: &mut App, key: &str, out: &mut String, cap: usize) -> i3
                         "" => esc(&text[l.start..l.end]),
                         "style" => l.style.to_string(),
                         "seen" => esc(&textview_line_seen(d, g)),
+                        "x" => textview_line_x(d, g).unwrap_or(0).to_string(),
                         _ => return -1,
                     },
                 }
@@ -3363,7 +3382,7 @@ mod tests {
         key(&mut a, 49, C);
         key(&mut a, 49, C);
         let md: Vec<String> = (0..3).map(|n| probe(&mut a, &format!("line.{n}.seen"))).collect();
-        assert_eq!(md, ["\u{2740} Head", "bold code d", "- a"], "the caret's line (the last) as it is");
+        assert_eq!(md, ["\u{2740} Head", "bold code d", "\u{2013} a"], "the caret's line (the last) keeps its bullet (#561)");
     }
 
     /// #550: a heading typed by hand shows its flower at once, the caret on its line, where emphasis still shows its
@@ -3385,7 +3404,10 @@ mod tests {
         let at = text.matches("\\n").count();
         typ(&mut a, "* Head /it/");
         assert_eq!(probe(&mut a, &format!("line.{at}")), "* Head /it/");
-        assert_eq!(probe(&mut a, &format!("line.{at}.seen")), "\u{273F} Head /it/", "the flower at once; emphasis as typed");
+        assert_eq!(probe(&mut a, &format!("line.{at}.seen")), "\u{273F} Head it", "the flower at once; emphasis closed, the caret after it (#561)");
+        key(&mut a, 48, C);
+        assert_eq!(probe(&mut a, &format!("line.{at}.seen")), "\u{273F} Head /it/", "the caret inside it: its markers");
+        key(&mut a, 18, C);
         key(&mut a, RET, 0);
         typ(&mut a, "x");
         assert_eq!(probe(&mut a, &format!("line.{at}.seen")), "\u{273F} Head it");
@@ -3412,6 +3434,48 @@ mod tests {
         key(&mut a, RET, 0);
         assert!(probe(&mut a, "buffer").ends_with("-brand_new.org"), "{}", probe(&mut a, "buffer"));
         assert!(probe(&mut a, "text").contains("#+title: brand new\\n"));
+    }
+
+    /// #560: org-indent on by default in an Org buffer: a heading under its parent's title, the text under it at its
+    /// title. M-x org-indent-mode turns it off and on in that buffer alone; `#+STARTUP: noindent` starts a file without
+    /// it; a Markdown buffer is told it indents Org buffers only. #561: a link C-c n i inserts is drawn as its
+    /// description, the caret right after it.
+    #[test]
+    fn org_indent_by_level_and_a_link_inserted_drawn_as_its_title() {
+        let q = ":PROPERTIES:\n:ID:       7a1e0c44\n:END:\n#+title: Quay\n";
+        let files = [("p.org", "* One\nbody\n** Two\nmore \n"), ("q.org", q), ("n.org", "#+STARTUP: noindent\n* One\nbody\n"), ("m.md", "# Head\ntext\n")];
+        let (mut a, _r) = front("indent", &files);
+        find_file(&mut a, "p.org");
+        assert_eq!(probe(&mut a, "indent"), "1");
+        let x = |a: &mut App, n: usize| probe(a, &format!("line.{n}.x")).parse::<i32>().unwrap();
+        let t1 = x(&mut a, 1);
+        assert!(t1 > 0);
+        assert_eq!((x(&mut a, 0), x(&mut a, 2)), (0, t1));
+        assert!(x(&mut a, 3) > t1);
+        mx(&mut a, "org-indent-mode");
+        assert_eq!((probe(&mut a, "echo"), probe(&mut a, "indent")), ("Org-Indent mode disabled in current buffer".into(), "0".into()));
+        assert_eq!((x(&mut a, 1), x(&mut a, 3)), (0, 0));
+        find_file(&mut a, "n.org");
+        assert_eq!((probe(&mut a, "indent"), x(&mut a, 2)), ("0".into(), 0));
+        find_file(&mut a, "p.org");
+        assert_eq!(probe(&mut a, "indent"), "0", "p.org keeps its own");
+        mx(&mut a, "org-indent-mode");
+        assert_eq!((probe(&mut a, "echo"), x(&mut a, 1)), ("Org-Indent mode enabled in current buffer".into(), t1));
+        // C-c n i at the end of `more `: the link drawn as its title
+        for _ in 0..3 {
+            key(&mut a, 49, C);
+        }
+        key(&mut a, 18, C);
+        key(&mut a, 46, C);
+        typ(&mut a, "ni");
+        assert_eq!(probe(&mut a, "mini"), "Node: ");
+        typ(&mut a, "Quay");
+        key(&mut a, RET, 0);
+        assert_eq!(probe(&mut a, "line.3"), "more [[id:7a1e0c44][Quay]]");
+        assert_eq!(probe(&mut a, "line.3.seen"), "more Quay");
+        find_file(&mut a, "m.md");
+        mx(&mut a, "org-indent-mode");
+        assert_eq!(probe(&mut a, "echo"), "Org-Indent mode indents Org buffers only");
     }
 
     /// #550: Grimacs's text at 85% by default; C-x C-+ a step of 1.2 larger, then `-` alone a step smaller again,
@@ -4185,6 +4249,27 @@ mod tests {
         key(a, 45, M);
         typ(a, name);
         key(a, RET, 0);
+    }
+
+    /// #560: the init file's `(setq org-startup-indented nil)` starts an Org file without org-indent, one whose
+    /// `#+STARTUP:` says indent with it; a hook's `#'org-indent-mode` turns it on (as Lisp's call does, never toggling
+    /// it off); `(org-indent-mode -1)` in a hook's function turns it off in the buffer visited.
+    #[test]
+    fn the_init_file_decides_org_indent() {
+        let files = [("p.org", "* One\nbody\n"), ("s.org", "#+startup: overview indent\n* One\nbody\n")];
+        let (mut a, _r) = front_init("indent-nil", "(setq org-startup-indented nil)\n", &files);
+        assert_eq!((probe(&mut a, "init.errors"), probe(&mut a, "init.notes")), ("0".into(), "0".into()));
+        find_file(&mut a, "p.org");
+        assert_eq!(probe(&mut a, "indent"), "0");
+        find_file(&mut a, "s.org");
+        assert_eq!(probe(&mut a, "indent"), "1");
+        let (mut a, _r) = front_init("indent-hook", "(add-hook 'org-mode-hook #'org-indent-mode)\n", &files);
+        find_file(&mut a, "p.org");
+        assert_eq!(probe(&mut a, "indent"), "1");
+        let (mut a, _r) = front_init("indent-off", "(add-hook 'org-mode-hook (lambda () (org-indent-mode -1)))\n(org-indent-mode)\n", &files);
+        assert_eq!((probe(&mut a, "init.errors"), probe(&mut a, "init.notes")), ("0".into(), "0".into()));
+        find_file(&mut a, "s.org");
+        assert_eq!(probe(&mut a, "indent"), "0");
     }
 
     /// The init file at the first open: its key runs its command (steps as if typed), a macro plays its keys, the

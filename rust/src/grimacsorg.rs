@@ -121,6 +121,26 @@ impl Outline {
     }
 }
 
+/// Whether an Org text starts with org-indent on (#560): its `#+STARTUP:` lines' `indent` or `noindent`, the last one
+/// saying (case ignored, the line's leading blanks too); else `default` (the init file's org-startup-indented).
+pub(crate) fn startup_indented(t: &str, default: bool) -> bool {
+    let mut on = default;
+    for line in t.lines() {
+        let l = line.trim_start();
+        if l.len() < 10 || !l.as_bytes()[..10].eq_ignore_ascii_case(b"#+startup:") {
+            continue;
+        }
+        for w in l[10..].split_whitespace() {
+            if w.eq_ignore_ascii_case("indent") {
+                on = true;
+            } else if w.eq_ignore_ascii_case("noindent") {
+                on = false;
+            }
+        }
+    }
+    on
+}
+
 /// The subtree at or above `at` in `t`: its bytes (its heading's line start to its last line's end, with the line
 /// break after it when there is one) and its level. None above the first heading.
 pub(crate) fn subtree_at(t: &str, d: Dialect, at: usize) -> Option<(usize, usize, usize)> {

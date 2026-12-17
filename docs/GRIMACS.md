@@ -156,7 +156,8 @@ command (C-c, then `n +roam`, then `f`). M-x reaches every command by name.
 A function key bound by Grimacs or the init file runs its command; one bound to nothing types nothing (#551).
 M-x has the rest by name: org-roam-capture, grimacs-capture-markdown, grimacs-chord-chart, the alias, ref and tag
 add and remove commands, org-id-get-create, org-roam-node-random, org-roam-db-sync,
-recentf, revert-buffer, recover-this-file, make-directory, butterfly, org-pretty (section 3.6) and dread. A key
+recentf, revert-buffer, recover-this-file, make-directory, butterfly, org-pretty (section 3.6), org-indent-mode (section
+3.7) and dread. A key
 bound to nothing says "%s is undefined"; Ctrl with Alt does nothing. On a computer Command is `s-` (section 2.11).
 
 C-x C-c leaves as Emacs's save-buffers-kill-terminal does (#524). With nothing unsaved Grimacs is left at once, for
@@ -252,7 +253,9 @@ asked; on a computer grimoire, notanote, hardlinks, owner, protected), `loc` (`n
 `file:<path with ~>`), `backup` (a computer file's `name~` as read, `-` when none), `conflict`, `autosave`, `keys`,
 `keyboard`, `prefix`, `dash.sel`, `dash.row.N`, `line.N`,
 `line.N.style`, `line.N.seen` (the line as drawn: hidden markers left out, a flower or bullet as `✿ ❀ ✾ ❁ – ◦ •`, an
-entity as its character), `pretty` (1 while org-pretty is on), `mode` (the mode line's mode: Org, Markdown, dread...),
+entity as its character), `line.N.x` (the line's indent from the body's left in pixels: org-indent's, a list item's
+hang), `pretty` (1 while org-pretty is on), `indent` (1 while org-indent is on in the buffer), `mode` (the mode line's
+mode: Org, Markdown, dread...),
 and dread's `dread.dir` (`/notes`), `dread.sel` (the entry at point), `dread.entries` (the names in order, a mark
 before a marked one: `*a.org`, `Dc.org`) and `dread.count`. Text is escaped (`\n`, `\t`, `\\`).
 
@@ -570,7 +573,7 @@ Not yet (docs/BACKLOG.md): capture templates of one's own, snippets and org-temp
 The text note (textnote.rs) and Grimacs's buffers draw a text the same way (textview.rs). A file whose name ends in
 `.org` (any case) is read as Org (orgline.rs); every other text file as Markdown (notemd.rs). The text is never
 changed to style it: every marker stays on screen in a lighter gray, so what the caret edits is what is seen (in
-Grimacs, org-pretty puts them out of sight off the caret's line: section 3.6). Each
+Grimacs, org-pretty puts them out of sight but for the link, emphasis or entity the caret is in: section 3.6). Each
 line is read with only what the line above it left open, so a key lays out again only the lines it changed.
 
 ### 3.1 The Org subset
@@ -660,10 +663,15 @@ by `|`), and `links` (how many links' parts are on screen); `tap text link.N` ta
 In Grimacs, org-pretty draws a note with its markup out of sight (orgpretty.rs, #524), as org-bullets,
 org-hide-emphasis-markers and org-appear do together. It is on at first; `M-x org-pretty` turns it off and on ("Org-
 pretty mode enabled", "Org-pretty mode disabled") and grimacs.ini keeps it (`pretty=0`). The text note in Files
-draws as before. The text is never changed: the line the caret is on (its paragraph) shows every marker again, so
-what is edited is what is seen, and only the lines the caret leaves and enters are drawn again. A heading keeps its
-flower there too, as org-bullets draws it (#550): a heading typed by hand shows its flower as soon as its space is
-typed, its stars taking no room, the caret before the flower at the line's start.
+draws as before. The text is never changed: as org-appear does, a link, emphasis or an entity shows its markup again
+while the caret is strictly inside it (#561), so what is edited is what is seen there, and the rest of the line stays
+pretty: a link C-c n i inserts, the caret right after it, is drawn as its description, and emphasis closed by its
+last marker shows at once. The caret anywhere in a link shows the whole link (its brackets and target gray), any
+emphasis in it too. A `#+title:` line and a rule show their markup while the caret is on them. Only the paragraph the
+caret leaves or enters such a part of is drawn again. A heading keeps its flower, as org-bullets draws it (#550): a
+heading typed by hand shows its flower as soon as its space is typed, its stars taking no room, the caret before the
+flower at the line's start; a list's bullet stays too. With org-pretty off (and in the text note) the line the caret
+is on shows its links' targets whole, as before.
 
 | Kind | Drawn as |
 |---|---|
@@ -676,6 +684,24 @@ typed, its stars taking no room, the caret before the flower at the line's start
 | Entity | Org's `\alpha`, `\to`, `\times`, `\deg`... (Greek, arrows, math and Latin-1 symbols) as their characters |
 
 Nothing else changes: keyword lines, drawers, blocks, tables and comments draw as in section 3.1.
+
+### 3.7 org-indent (Grimacs)
+
+In Grimacs an Org buffer is drawn as Emacs's org-indent-mode draws it (#560): a heading starts where its parent's
+title starts, and its title's later lines and everything under it (paragraphs, lists, tables, drawers, blocks) start
+where its title starts; a list item's later lines keep their hang on top of that. Before the first heading nothing
+moves. Each level's step is measured on its own heading (its flower and the space after it, at its size), so a
+child's flower sits under its parent's title; a heading that skips a level is placed by its own level. With
+org-pretty off the stars stay at the edge (they show the level) and the text under a heading starts at its title.
+No line is indented past 2/5 of the body's width. The text is never changed: the indent is drawn, as Emacs's
+line-prefix is, and the caret, taps and the selection follow it.
+
+It is on in every Org buffer at first. `M-x org-indent-mode` turns it off and on in the current buffer ("Org-Indent
+mode enabled in current buffer", "Org-Indent mode disabled in current buffer"; in another buffer "Org-Indent mode
+indents Org buffers only"). A file decides it for itself with `#+STARTUP: indent` or `#+STARTUP: noindent` (the last
+such word saying), and the init file for files that say nothing with `(setq org-startup-indented nil)`. Called by the
+init file's code (`(add-hook 'org-mode-hook #'org-indent-mode)`) the command turns it on, as Lisp's call does in Emacs,
+and `(org-indent-mode -1)` in a hook's function turns it off in the buffer visited. The mode line does not name it.
 
 ## 4. Nodes, files and the index
 

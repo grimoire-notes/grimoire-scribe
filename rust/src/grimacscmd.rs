@@ -1919,6 +1919,46 @@ fn org_pretty(a: &mut App) {
     echo(a, &format!("{}{again}", if on { on_msg } else { off_msg }));
 }
 
+/// M-x org-indent-mode (#560): org-indent off or on in the current buffer, the screen drawn again. Called by the init
+/// file's code (a hook's `#'org-indent-mode`) it turns it on, as Emacs's minor modes do when Lisp calls them, quietly.
+fn org_indent(a: &mut App) {
+    let lisp = crate::grimacsrun::from_lisp(a);
+    let i = st(a).cur;
+    let on = lisp || !g::indent_of(st(a), i);
+    indent_set(a, Some(on));
+    if lisp {
+        return;
+    }
+    let msg = if cur(a).doc.dialect != Dialect::Org {
+        // TRANSLATORS: Grimacs's echo area after M-x org-indent-mode in a buffer that is not an Org file (a Markdown
+        // note, *scratch*): it indents Org headings only. One line of about 900 px at 44 px.
+        tr("Org-Indent mode indents Org buffers only")
+    } else if on {
+        // TRANSLATORS: Grimacs's echo area after M-x org-indent-mode (Emacs's words for a buffer's mode turned on):
+        // headings and their text indented by level. One line of about 900 px at 44 px.
+        tr("Org-Indent mode enabled in current buffer")
+    } else {
+        // TRANSLATORS: Grimacs's echo area after M-x org-indent-mode again: every line from the left edge. One line
+        // of about 900 px at 44 px.
+        tr("Org-Indent mode disabled in current buffer")
+    };
+    echo(a, msg);
+}
+
+/// org-indent in the current buffer set (`Some`), or toggled (`None`: the init file's `(org-indent-mode 'toggle)`),
+/// the screen drawn again.
+pub(crate) fn indent_set(a: &mut App, on: Option<bool>) {
+    let i = st(a).cur;
+    let now = g::indent_of(st(a), i);
+    let on = on.unwrap_or(!now);
+    let b = &mut st(a).bufs[i];
+    b.indent = Some(on);
+    b.doc.indent = on;
+    if on != now {
+        g::redraw(a);
+    }
+}
+
 /// Org's display set for the session (M-x org-pretty, or the init file's `(org-pretty -1)`): every buffer's, drawn
 /// again when it changed.
 pub(crate) fn pretty_set(a: &mut App, on: bool) {
@@ -2309,6 +2349,7 @@ pub(crate) fn run(a: &mut App, c: Cmd) {
         }
         Cmd::SaveKill => save_buffers_kill(a),
         Cmd::OrgPretty => org_pretty(a),
+        Cmd::OrgIndentMode => org_indent(a),
         Cmd::Dread => crate::dread::dread_ask(a),
         Cmd::MakeDirectory => make_directory(a),
         Cmd::Undo => {

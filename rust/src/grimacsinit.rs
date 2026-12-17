@@ -474,6 +474,8 @@ pub struct Vars {
     pub recentf_max: usize,
     /// fill-paragraph's line length (fill-column, 70 by default)
     pub fill_column: usize,
+    /// org-indent in an Org file that says nothing (its `#+STARTUP:`): on unless `(setq org-startup-indented nil)`
+    pub startup_indented: bool,
     pub short_answers: bool,
     pub command_mod: CmdMod,
     /// grimacs-file-reach 'notes
@@ -502,6 +504,7 @@ impl Default for Vars {
             inhibit_startup: false,
             recentf_max: 20,
             fill_column: 70,
+            startup_indented: true,
             short_answers: false,
             command_mod: CmdMod::Super,
             notes_only: false,
@@ -1143,6 +1146,9 @@ impl<'e> Ld<'e> {
                 let on = self.mode_arg(args.first(), line)?;
                 self.set_mode(head, on)
             }
+            // (a buffer's own mode, and no buffer while the file loads: taken quietly; a hook or org-startup-indented
+            // sets it for the Org files visited)
+            "org-indent-mode" => self.mode_arg(args.first(), line).map(|_| ()),
             "keymap-global-set" | "global-set-key" => {
                 let style = if head == "keymap-global-set" { KeyStyle::Kbd } else { KeyStyle::Raw };
                 let (key, def) = (args.first(), args.get(1));
@@ -1413,6 +1419,10 @@ impl<'e> Ld<'e> {
             }
             "use-short-answers" => {
                 self.vars.short_answers = boolean(self)?;
+                Ok(())
+            }
+            "org-startup-indented" => {
+                self.vars.startup_indented = boolean(self)?;
                 Ok(())
             }
             "mac-command-modifier" | "ns-command-modifier" => {
@@ -2002,7 +2012,7 @@ impl<'e> Ld<'e> {
                 }
                 return Ok(());
             }
-            "evil-mode" | "which-key-mode" | "org-pretty" | "auto-save-visited-mode" => Step::Mode(head.to_string(), self.mode_arg(args.first(), line)?),
+            "evil-mode" | "which-key-mode" | "org-pretty" | "auto-save-visited-mode" | "org-indent-mode" => Step::Mode(head.to_string(), self.mode_arg(args.first(), line)?),
             "call-interactively" | "command-execute" => {
                 let n = args.first().map(Sexp::unquoted).and_then(Sexp::sym).ok_or_else(|| self.not_step(line, owner, x))?;
                 match cmd_by_name(n) {
@@ -2572,7 +2582,7 @@ pub fn fill_column(cfg: &Config) -> usize {
 const VARS: &[&str] = &[
     "auto-mode-alist", "auto-save-default", "auto-save-timeout", "auto-save-visited-interval", "auto-save-visited-mode", "backup-directory-alist", "create-lockfiles",
     "default-directory", "evil-mode", "fill-column", "grimacs-file-reach", "inhibit-splash-screen", "inhibit-startup-message", "inhibit-startup-screen", "initial-buffer-choice",
-    "mac-command-modifier", "make-backup-files", "ns-command-modifier", "org-pretty", "org-roam-dailies-directory", "org-roam-directory", "recentf-max-saved-items",
+    "mac-command-modifier", "make-backup-files", "ns-command-modifier", "org-pretty", "org-roam-dailies-directory", "org-roam-directory", "org-startup-indented", "recentf-max-saved-items",
     "system-type", "use-short-answers", "user-emacs-directory", "user-full-name", "user-init-file", "user-mail-address", "which-key-idle-delay", "which-key-mode",
 ];
 
@@ -2624,6 +2634,7 @@ fn var_in(v: &Vars, uvars: &[(String, Val)], env: &Env, name: &str) -> Option<Va
         "recentf-max-saved-items" => Val::Int(v.recentf_max as i64),
         "fill-column" => Val::Int(v.fill_column as i64),
         "use-short-answers" => b(v.short_answers),
+        "org-startup-indented" => b(v.startup_indented),
         "mac-command-modifier" | "ns-command-modifier" => Val::Sym(
             match v.command_mod {
                 CmdMod::Super => "super",
