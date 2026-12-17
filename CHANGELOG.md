@@ -130,6 +130,11 @@
   (skipped), the errors and notes of a load), the echo's Loaded %s and %s has errors, Eval:, Describe variable:, the
   starter's line, and the y-or-n forms of two questions (43 in all); Spanish has them, Polish and Japanese show them
   in English until their translator's text comes.
+- **Grimacs: a blank line before a new list item** (#570). M-RET on a list item puts a blank line before the new
+  item, so list entries are spaced apart by default. A new heading gets one when the heading it follows has one. The
+  init file's `org-blank-before-new-entry` changes it as in Emacs: for example `(setq org-blank-before-new-entry
+  '((heading . auto) (plain-list-item . nil)))` keeps items together, and `auto` follows the spacing a list already
+  has.
 
 <!-- RELEASE-PLACEHOLDER (2.5.0): what 2.5.0 brings after 2.4.0-beta.1 (nebuff's Polish and Japanese texts, fixes, new features), one entry each in plain words, then delete this line. -->
 

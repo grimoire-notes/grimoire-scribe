@@ -94,6 +94,7 @@ number, `t` or `nil` is kept, as `setq` makes the variable in Emacs, so the form
 | `inhibit-startup-screen` | nil | t, nil | t: `*scratch*` when initial-buffer-choice is nil |
 | `recentf-max-saved-items` | 20 | 0 to 100 | recent files kept |
 | `fill-column` | 70 | 1 to 1000 | M-q's line length (#551) |
+| `org-blank-before-new-entry` | `'((heading . auto) (plain-list-item . t))` | an alist of `heading` and `plain-list-item`, each t, nil or auto; a key left out is nil | a blank line before M-RET's new heading or item: t always, nil never, auto as around it (an item: the spacing before its next item, else before itself; a heading: whether the heading at the caret has a blank line before it). Org's default is auto for both (#570) |
 | `use-short-answers` | nil | t, nil | t: yes-or-no questions take y or n |
 | `mac-command-modifier` (or `ns-command-modifier`) | `'super` | `'super`, `'control`, `'meta` | the Command key, on a Mac |
 | `grimacs-file-reach` | `'home` on a computer | `'notes` only | narrows C-x C-f and C-x d to Notes |
