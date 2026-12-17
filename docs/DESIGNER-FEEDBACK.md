@@ -24,10 +24,17 @@ what the decision set, and where it lives.
 > other design decisions I have explicitly made on Grimoire (Muertris and Grimacs especially).
 
 Set: Grimacs issues #572 to #585 (umbrella #572); a key's own time for apps (#586) and Muertris 0.3.6, so a sequence
-of keys plays the same however busy the device was; a landscape mode for the desktop app with a key (to come); this
-document.
+of keys plays the same however busy the device was; a landscape mode for the desktop app, on a key; frame-counted
+auto shift in Muertris (below); this document.
 
 ## Grimacs
+
+**2026-12-17, a blank line before a new heading.** Asked whether a new heading should always get a blank line:
+
+> However it works in emacs.
+
+Set: a new heading gets a blank line when the heading it follows has one, as Emacs does by default
+(`(heading . auto)`, #570).
 
 **2026-12-17, blank lines between entries.**
 
@@ -139,6 +146,19 @@ and the horned-book icon the owner picked.
 
 Muertris is a falling-block game in Grimoire's Package Store (github.com/ganten1998/muertris). Its own
 docs/DESIGN.md keeps the same words.
+
+**2026-12-17, frame-counted auto shift.** Offered, for the repeats at DAS 70: a tap meter (A), auto shift counted in
+frames as a choice (B), and a higher DAS (C):
+
+> Do the frame counted DAS - It's standard and it may just fix the feel. I will mess further with the DAS but set
+> the default at 100.
+
+> A, B, C, but the frame DAS is just how the app has to work now, no option.
+
+Set: auto shift counts whole frames of a 60th of a second, always, with no setting for it: a direction repeats at
+the first frame at least DAS after the frame that saw its press, so a tap shorter than DAS never repeats (the
+same for ARR and DCD). DAS is 100 ms by default; a tap meter on the Handling page shows how long one's taps are
+(Muertris 0.3.7, engine 5).
 
 **2026-12-17, the Kindle.**
 
