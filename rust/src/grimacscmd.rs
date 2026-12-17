@@ -2251,7 +2251,7 @@ pub(crate) fn run(a: &mut App, c: Cmd) {
         }
     }
     let key = |k: EditKey| k;
-    if crate::grimacsedit::run(a, c) {
+    if crate::grimacsedit::run(a, c) || crate::grimacsorg::run(a, c) {
         return;
     }
     match c {
@@ -2380,6 +2380,9 @@ pub(crate) fn run(a: &mut App, c: Cmd) {
         | Cmd::CapitalizeWord | Cmd::Occur | Cmd::KmacroStart | Cmd::KmacroEnd | Cmd::KmacroEndAndCall | Cmd::KmacroStartOrCounter | Cmd::KmacroEndOrCall
         | Cmd::CopyToRegister | Cmd::InsertRegister | Cmd::PointToRegister | Cmd::JumpToRegister | Cmd::KillRectangle | Cmd::YankRectangle
         | Cmd::OpenRectangle | Cmd::StringRectangle => {}
+        // (grimacsorg.rs's, run above)
+        Cmd::OrgCycle | Cmd::GlobalCycle | Cmd::ShowAll | Cmd::MetaUp | Cmd::MetaDown | Cmd::PromoteSubtree | Cmd::DemoteSubtree | Cmd::PriorityUp
+        | Cmd::PriorityDown | Cmd::TodoPrev | Cmd::TodoNext | Cmd::UpdateCookies | Cmd::NarrowSubtree | Cmd::NarrowRegion | Cmd::Widen => {}
         Cmd::RoamBuffer => roam_buffer(a),
         Cmd::Graph => graph(a),
         Cmd::ChordChart => chord_chart(a),
@@ -2469,6 +2472,8 @@ pub(crate) fn run(a: &mut App, c: Cmd) {
             let (text, d, at) = here(a);
             let e = roam_todo_cycle(&text, d, at);
             apply_edits(a, &e, None);
+            // (a parent's [n/m] cookie counted again)
+            crate::grimacsorg::cookies(a);
         }
         Cmd::CtrlCCtrlC => {
             if cur(a).capture.is_some() {
@@ -2485,6 +2490,8 @@ pub(crate) fn run(a: &mut App, c: Cmd) {
             if g::may_edit(a) && textdoc_toggle_box(&mut cur(a).doc, ps, t) {
                 g::after(a, Did::Edited);
             }
+            // (the statistics cookies counted again: a box toggled, or C-c C-c on a cookie)
+            crate::grimacsorg::cookies(a);
         }
         Cmd::CaptureKill => capture_kill(a),
         Cmd::SetTags | Cmd::TagAdd => value_ask(a, RoamKey::Tag, true),
@@ -2585,7 +2592,7 @@ fn here(a: &mut App) -> (String, Dialect, usize) {
 }
 
 /// Edits (end to start) put in as one undo step, the caret then at `caret` when given.
-fn apply_edits(a: &mut App, e: &[TextEdit], caret: Option<usize>) {
+pub(crate) fn apply_edits(a: &mut App, e: &[TextEdit], caret: Option<usize>) {
     if e.is_empty() || !g::may_edit(a) {
         return;
     }
@@ -2958,14 +2965,6 @@ pub(crate) fn link_here(a: &mut App) -> Option<NoteLink> {
     link_at(d.buf.text(), d.buf.caret(), d.dialect)
 }
 
-/// Whether the caret is on an Org heading's line.
-pub(crate) fn on_heading(a: &mut App) -> bool {
-    let (text, _, at) = here(a);
-    let ls = text[..at].rfind('\n').map_or(0, |k| k + 1);
-    let line = &text[ls..];
-    line.starts_with('*') && line.trim_start_matches('*').starts_with(' ')
-}
-
 /// A tap on a link (the offset of its start).
 pub(crate) fn follow_at(a: &mut App, at: usize) {
     let d = &cur(a).doc;
@@ -3105,6 +3104,9 @@ pub(crate) fn isearch_at(a: &mut App, q: &str, start: usize, back: bool) {
         return;
     }
     let found = textdoc_find(&mut cur(a).doc, q, start, back);
+    // (narrowed: a match outside the narrowing is none)
+    let nr = cur(a).doc.buf.narrow();
+    let found = found.filter(|&(s, e)| nr.is_none_or(|(x, y)| x <= s && e <= y));
     if let Some((s, e)) = found {
         let b = &mut cur(a).doc.buf;
         b.set_caret(s, false);

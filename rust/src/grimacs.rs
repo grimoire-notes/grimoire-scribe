@@ -161,6 +161,8 @@ pub(crate) struct Buffer {
     pub mode: &'static str,
     /// a computer file whose backup (`name~`) this run has made, or was let go without one
     pub backed_up: bool,
+    /// where the caret was last drawn (grimacsorg::caret_shown: a move into a fold goes on past it)
+    pub shown_at: usize,
 }
 
 impl Buffer {
@@ -444,17 +446,21 @@ pub(crate) fn buf_index(a: &mut App, name: &str) -> Option<usize> {
     st(a).bufs.iter().position(|b| b.name == name)
 }
 
-/// The mode line of the buffer in front, with evil's tag and Def while a keyboard macro is recorded.
+/// The mode line of the buffer in front, with evil's tag, Def while a keyboard macro is recorded and Narrow while
+/// the buffer is narrowed.
 fn mode_now(a: &mut App) -> String {
     let tag = crate::grimacsevil::evil_tag(&st(a).evil);
     let line = mode_line(cur(a), tag);
-    with_def(line, st(a).edit.defining())
+    let narrow = cur(a).doc.buf.narrow().is_some();
+    with_minor(line, st(a).edit.defining(), narrow)
 }
 
-/// Emacs's `Def` after the mode's name, inside its parentheses, while a keyboard macro is recorded.
-fn with_def(mut line: String, def: bool) -> String {
-    if def && line.ends_with(')') {
-        line.insert_str(line.len() - 1, " Def");
+/// Emacs's `Def` (a keyboard macro being recorded) and `Narrow` after the mode's name, inside its parentheses.
+fn with_minor(mut line: String, def: bool, narrow: bool) -> String {
+    for (on, w) in [(def, " Def"), (narrow, " Narrow")] {
+        if on && line.ends_with(')') {
+            line.insert_str(line.len() - 1, w);
+        }
     }
     line
 }
@@ -613,6 +619,8 @@ pub(crate) fn paint_body(a: &mut App, full: bool, follow: bool) {
         let msg = tr("Capture buffer. Finish ‘C-c C-c’, abort ‘C-c C-k’.");
         font_draw_left(&mut a.screen, FontFace::Fixed, ui_text_size() * 0.85, r, msg, 0x50);
     }
+    // (the caret out of a fold or past the narrowing before it is drawn)
+    crate::grimacsorg::caret_shown(a);
     let App { screen, gm, .. } = a;
     let s = gm.as_deref_mut().unwrap();
     let i = s.cur;
@@ -1305,10 +1313,8 @@ fn plain_key(a: &mut App, chord: Option<&str>, code: i32, mods: u32, t: u32) {
         cmd::run(a, Cmd::OpenAtPoint);
         return;
     }
-    if chord == Some("TAB") && cur(a).doc.dialect == Dialect::Org && cmd::on_heading(a) {
-        // TRANSLATORS: Grimacs's echo area when Tab is typed on an Org heading (org-cycle's folding is not made yet).
-        // One line of about 800 px at 44 px.
-        echo(a, tr("Folding comes later."));
+    // (TAB on a heading and S-TAB fold; the shifted arrows on an Org heading step its priority and TODO keyword)
+    if crate::grimacsorg::org_key(a, chord.unwrap_or("")) {
         return;
     }
     // (a keyboard macro's character that no key types here: typed as text)
@@ -1996,7 +2002,7 @@ pub fn grimacs_probe(a: &mut App, key: &str, out: &mut String, cap: usize) -> i3
         "dirty" => (b.dirty as i32).to_string(),
         "saves" => b.saves.to_string(),
         "echo" => s.echo.clone(),
-        "modeline" => with_def(mode_line(b, crate::grimacsevil::evil_tag(&s.evil)), s.edit.defining()),
+        "modeline" => with_minor(mode_line(b, crate::grimacsevil::evil_tag(&s.evil)), s.edit.defining(), b.doc.buf.narrow().is_some()),
         "evil" => crate::grimacsevil::evil_probe(&s.evil, ""),
         "evil.keys" | "evil.reg" => crate::grimacsevil::evil_probe(&s.evil, key),
         "chips" => s.chips.join(" "),
@@ -2590,7 +2596,7 @@ mod tests {
         assert_eq!(probe(&mut a, "whichkey"), "");
         grimacs_tick(&mut a, at.wrapping_add(WK_DELAY_MS + 50));
         assert_eq!(probe(&mut a, "whichkey"), "C-c");
-        assert_eq!(probe(&mut a, "whichkey.row.4"), "n → +roam");
+        assert_eq!(probe(&mut a, "whichkey.row.5"), "n → +roam");
         key(&mut a, 34, C);
         assert_eq!((probe(&mut a, "whichkey"), probe(&mut a, "prefix")), (String::new(), String::new()));
         key(&mut a, 16, C);
@@ -3610,6 +3616,161 @@ mod tests {
         typ(&mut a, "x");
         key(&mut a, RET, 0);
         assert_eq!(probe(&mut a, "text"), "axcdefabc\\ngxijkl\\nmnopqr\\n");
+    }
+
+    /// #552: TAB on a heading folds its subtree (ending in `...`), shows its children, then all of it; S-TAB the
+    /// whole buffer; C-f from a folded heading's end goes past the fold and C-b back; a search into a fold opens it.
+    #[test]
+    fn tab_folds_a_subtree_and_s_tab_the_buffer() {
+        let t = "#+title: T\n* A\ntext a\n** A1\nkid text\n** A2\n* B\nb text\n";
+        let (mut a, _r) = front("fold", &[("t.org", t)]);
+        find_file(&mut a, "t.org");
+        key(&mut a, 49, C);
+        key(&mut a, 15, 0);
+        assert_eq!(probe(&mut a, "echo"), "FOLDED");
+        assert_eq!((probe(&mut a, "line.1"), probe(&mut a, "line.2")), ("* A".to_string(), "* B".to_string()));
+        assert!(probe(&mut a, "line.1.seen").ends_with("A..."), "{}", probe(&mut a, "line.1.seen"));
+        key(&mut a, 15, 0);
+        assert_eq!(probe(&mut a, "echo"), "CHILDREN");
+        let rows = |a: &mut App| (0..6).map(|n| probe(a, &format!("line.{n}"))).collect::<Vec<_>>();
+        assert_eq!(rows(&mut a), ["#+title: T", "* A", "text a", "** A1", "** A2", "* B"]);
+        assert!(probe(&mut a, "line.3.seen").ends_with("A1..."));
+        key(&mut a, 15, 0);
+        assert_eq!(probe(&mut a, "echo"), "SUBTREE");
+        assert_eq!(probe(&mut a, "line.4"), "kid text");
+        key(&mut a, 15, 0);
+        assert_eq!(probe(&mut a, "echo"), "FOLDED");
+        assert_eq!(probe(&mut a, "text"), "#+title: T\\n* A\\ntext a\\n** A1\\nkid text\\n** A2\\n* B\\nb text\\n", "the text as it was");
+        // (C-f at the folded heading's end: past the fold, to * B; C-b: back to the heading's end)
+        key(&mut a, 18, C);
+        assert_eq!(probe(&mut a, "caret"), "14");
+        key(&mut a, 33, C);
+        assert_eq!(probe(&mut a, "caret"), "43");
+        key(&mut a, 48, C);
+        assert_eq!(probe(&mut a, "caret"), "14");
+        key(&mut a, 15, KEYMOD_SHIFT);
+        assert_eq!(probe(&mut a, "echo"), "OVERVIEW");
+        assert_eq!(rows(&mut a)[..4], ["#+title: T", "* A", "* B", ""]);
+        key(&mut a, 15, KEYMOD_SHIFT);
+        assert_eq!(probe(&mut a, "echo"), "CONTENTS...");
+        assert_eq!(rows(&mut a), ["#+title: T", "* A", "** A1", "** A2", "* B", ""]);
+        key(&mut a, 15, KEYMOD_SHIFT);
+        assert_eq!(probe(&mut a, "echo"), "SHOW ALL");
+        assert_eq!(probe(&mut a, "line.4"), "kid text");
+        // (a search landing in a fold opens it)
+        key(&mut a, 15, KEYMOD_SHIFT);
+        key(&mut a, 31, C);
+        typ(&mut a, "kid");
+        key(&mut a, RET, 0);
+        assert_eq!(probe(&mut a, "line.4"), "kid text");
+    }
+
+    /// #552: M-Up and M-Down move a subtree past its sibling (a fold goes with it), M-S-Right and M-S-Left change the
+    /// level of every heading of a subtree; at a limit Org's words.
+    #[test]
+    fn subtrees_move_and_change_level() {
+        let (mut a, _r) = front("subtree", &[("m.org", "* A\na\n* B\nb\n** B1\n* C\n")]);
+        find_file(&mut a, "m.org");
+        key(&mut a, 103, M);
+        assert_eq!(probe(&mut a, "echo"), "Cannot move past superior level or buffer limit");
+        key(&mut a, 49, C);
+        key(&mut a, 49, C);
+        key(&mut a, 103, M);
+        assert_eq!(probe(&mut a, "text"), "* B\\nb\\n** B1\\n* A\\na\\n* C\\n");
+        assert_eq!(probe(&mut a, "caret"), "0");
+        key(&mut a, 108, M);
+        key(&mut a, 108, M);
+        assert_eq!(probe(&mut a, "text"), "* A\\na\\n* C\\n* B\\nb\\n** B1\\n");
+        key(&mut a, 106, M | KEYMOD_SHIFT);
+        assert_eq!(probe(&mut a, "text"), "* A\\na\\n* C\\n** B\\nb\\n*** B1\\n");
+        key(&mut a, 105, M | KEYMOD_SHIFT);
+        key(&mut a, 105, M | KEYMOD_SHIFT);
+        assert_eq!(probe(&mut a, "echo"), "Cannot promote to level 0");
+        assert_eq!(probe(&mut a, "text"), "* A\\na\\n* C\\n* B\\nb\\n** B1\\n");
+        // (folded, B moves up past C and stays folded)
+        key(&mut a, 15, 0);
+        key(&mut a, 103, M);
+        assert_eq!(probe(&mut a, "text"), "* A\\na\\n* B\\nb\\n** B1\\n* C\\n");
+        assert_eq!((probe(&mut a, "line.2"), probe(&mut a, "line.3")), ("* B".to_string(), "* C".to_string()));
+    }
+
+    /// #552: on an Org heading S-Up and S-Down step its priority ([#B] first, past [#A] or [#C] none), S-Right and
+    /// S-Left its TODO keyword; cookies count checkboxes (C-c C-c) and child TODOs (C-c C-t). Off a heading S-Up
+    /// selects.
+    #[test]
+    fn priorities_todo_keywords_and_cookies() {
+        let (mut a, _r) = front("prio", &[("p.org", "* TODO Task\n* Shop [/]\n- [ ] milk\n- [ ] eggs\n* Plan [%]\n** TODO x\n** DONE y\n")]);
+        find_file(&mut a, "p.org");
+        key(&mut a, 103, KEYMOD_SHIFT);
+        assert_eq!(probe(&mut a, "line.0"), "* TODO [#B] Task");
+        key(&mut a, 103, KEYMOD_SHIFT);
+        assert_eq!(probe(&mut a, "line.0"), "* TODO [#A] Task");
+        key(&mut a, 103, KEYMOD_SHIFT);
+        assert_eq!(probe(&mut a, "line.0"), "* TODO Task");
+        key(&mut a, 108, KEYMOD_SHIFT);
+        key(&mut a, 108, KEYMOD_SHIFT);
+        assert_eq!(probe(&mut a, "line.0"), "* TODO [#C] Task");
+        key(&mut a, 108, KEYMOD_SHIFT);
+        assert_eq!(probe(&mut a, "line.0"), "* TODO Task");
+        key(&mut a, 106, KEYMOD_SHIFT);
+        assert_eq!(probe(&mut a, "line.0"), "* DONE Task");
+        key(&mut a, 105, KEYMOD_SHIFT);
+        key(&mut a, 105, KEYMOD_SHIFT);
+        assert_eq!(probe(&mut a, "line.0"), "* Task");
+        key(&mut a, 105, KEYMOD_SHIFT);
+        assert_eq!(probe(&mut a, "line.0"), "* DONE Task", "back from none: the last keyword");
+        // (cookies)
+        key(&mut a, 49, C);
+        key(&mut a, 49, C);
+        key(&mut a, 46, C);
+        key(&mut a, 46, C);
+        assert_eq!((probe(&mut a, "line.1"), probe(&mut a, "line.2")), ("* Shop [1/2]".to_string(), "- [X] milk".to_string()));
+        for _ in 0..3 {
+            key(&mut a, 49, C);
+        }
+        key(&mut a, 46, C);
+        key(&mut a, 20, C);
+        assert_eq!((probe(&mut a, "line.4"), probe(&mut a, "line.5")), ("* Plan [100%]".to_string(), "** DONE x".to_string()));
+        // (off a heading, S-Up selects)
+        key(&mut a, 51, M | KEYMOD_SHIFT);
+        key(&mut a, 49, C);
+        key(&mut a, 49, C);
+        key(&mut a, 103, KEYMOD_SHIFT);
+        assert_ne!(probe(&mut a, "selection"), "");
+    }
+
+    /// #552: C-x n s shows the subtree only (Narrow in the mode line), the caret kept inside it, what is typed at its
+    /// end inside; a search outside it finds nothing; C-x n w widens; C-x n n narrows to the region's lines.
+    #[test]
+    fn narrowing_to_a_subtree_and_a_region() {
+        let (mut a, _r) = front("narrow", &[("n.org", "intro\n* A\na text\n* B\nb text\n")]);
+        find_file(&mut a, "n.org");
+        key(&mut a, 49, C);
+        key(&mut a, 49, C);
+        key(&mut a, 45, C);
+        typ(&mut a, "ns");
+        assert_eq!((probe(&mut a, "line.0"), probe(&mut a, "line.1"), probe(&mut a, "lines")), ("* A".to_string(), "a text".to_string(), "2".to_string()));
+        assert!(probe(&mut a, "modeline").ends_with("(Org Narrow)"), "{}", probe(&mut a, "modeline"));
+        key(&mut a, 52, M | KEYMOD_SHIFT);
+        assert_eq!(probe(&mut a, "caret"), "16");
+        typ(&mut a, "x");
+        assert_eq!(probe(&mut a, "line.1"), "a textx");
+        key(&mut a, 51, M | KEYMOD_SHIFT);
+        assert_eq!(probe(&mut a, "caret"), "6");
+        key(&mut a, 31, C);
+        typ(&mut a, "b text");
+        assert_eq!(probe(&mut a, "caret"), "6", "outside the narrowing: no match");
+        key(&mut a, 34, C);
+        key(&mut a, 45, C);
+        typ(&mut a, "nw");
+        assert_eq!(probe(&mut a, "line.0"), "intro");
+        assert!(probe(&mut a, "modeline").ends_with("(Org)"));
+        key(&mut a, 51, M | KEYMOD_SHIFT);
+        key(&mut a, 57, C);
+        key(&mut a, 49, C);
+        key(&mut a, 45, C);
+        typ(&mut a, "nn");
+        assert_eq!((probe(&mut a, "line.0"), probe(&mut a, "line.1"), probe(&mut a, "lines")), ("intro".to_string(), "* A".to_string(), "2".to_string()));
     }
 
     /// dread on C-x d: Notes listed (its folders first, `..` above them), point moved with n, p and M->, a note

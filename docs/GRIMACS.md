@@ -121,6 +121,12 @@ command (C-c, then `n +roam`, then `f`). M-x reaches every command by name.
 | C-x ( C-x ) C-x e, F3 F4 | kmacro-start-macro, kmacro-end-macro, kmacro-end-and-call-macro (then `e` alone again), kmacro-start-macro-or-insert-counter, kmacro-end-or-call-macro: the keyboard's keys recorded as Grimacs takes them, Def in the mode line meanwhile; F3 in a macro puts in its counter (#551) | |
 | C-x r s (x), C-x r i (g), C-x r SPC, C-x r j | copy-to-register, insert-register, point-to-register, jump-to-register: the next key names the register (a run's; not kept) (#551) | `C-x` chip, `r` |
 | C-x r k, C-x r y, C-x r o, C-x r t | kill-rectangle, yank-rectangle, open-rectangle, string-rectangle: the rectangle between the mark and the caret, a column a character (a tab counts one) (#551) | `C-x` chip, `r` |
+| TAB on a heading, S-TAB | org-cycle (FOLDED, then CHILDREN: its own text and its children each folded, then SUBTREE; EMPTY ENTRY with nothing under it), org-global-cycle (OVERVIEW: the top headings, CONTENTS...: every heading, SHOW ALL). Markdown's `#` headings too (markdown-cycle). A folded heading's last line ends in `...` (org-ellipsis); the file is written whole. M-x outline-show-all opens every fold (#552) | |
+| M-Up, M-Down | org-metaup, org-metadown (org-move-subtree-up, -down): a heading's subtree past the subtree of its level before or after it (not past its parent: "Cannot move past superior level or buffer limit"), its folds kept; elsewhere the line past the line before or after it (#552) | |
+| M-S-Left, M-S-Right | org-promote-subtree, org-demote-subtree: every heading of the subtree at the caret a level up or down ("Cannot promote to level 0"; Markdown's stops at `######`) (#552) | |
+| S-Up, S-Down, S-Right, S-Left on an Org heading | org-priority-up, org-priority-down (none → `[#B]`, then `[#A]` or `[#C]`, past them none), org-shiftright, org-shiftleft (the TODO keyword a step on or back; back from none: the last keyword). Off a heading, the shifted arrows select (#552) | |
+| C-c # | org-update-statistics-cookies: `[n/m]` and `[n%]` counted again, as after C-c C-c, C-c C-t and S-Left/S-Right: a heading's counts the checkboxes of its own text's top items, or with none its child headings with a TODO keyword and how many are done; an item's counts its child items' checkboxes (Org's defaults) (#552) | |
+| C-x n s, C-x n n, C-x n w | org-narrow-to-subtree (markdown's too), narrow-to-region (the region's whole lines), widen: Narrow in the mode line; the caret stays inside, what is typed at the end is inside; C-s, M-%, replace-string and M-s o keep inside it; the file is written whole (#552) | |
 | C-x p p | project-switch-project: a notebook | dashboard's Open project |
 | C-x 1, 2, 3, 0, o | "One window: this is paper." | |
 | C-h k, C-h e | describe-key (the echo area says what the keys run), view-echo-area-messages | |
@@ -148,7 +154,7 @@ writes it, `n` leaves it unsaved. When one is left unsaved, "Modified buffers ex
 asked, its first row `no` (RET alone stays, the edits kept): `yes` kills the unsaved buffers, their edits gone and
 their files as they were, and leaves. As Emacs's yes-or-no-p, a yes-or-no question takes what is typed as it is:
 `yes` typed whole (or its row picked), never `y`, which is asked again. C-g at either question stays. Every
-question has rows a finger taps. TAB on an Org heading says folding comes later; elsewhere it is the text note's Tab.
+question has rows a finger taps. TAB on a heading folds (below); elsewhere it is the text note's Tab.
 
 ### 2.4 The minibuffer and which-key
 

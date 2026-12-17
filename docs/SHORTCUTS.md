@@ -735,7 +735,7 @@ command.
 | C-f, C-b, C-n, C-p, C-a, C-e, M-f, M-b | moves (the arrows, Home and End too) |
 | C-d, M-d, M-DEL, C-k, C-w, M-w, C-y | delete-char, kill-word, backward-kill-word, kill-line, kill-region, copy, yank (one kill slot: the keyboard's clipboard) |
 | RET, C-c C-o | follow the link at the caret, else a line break (a list continued) |
-| TAB, S-TAB | indent a list item or the lines; on an Org heading "Folding comes later." |
+| TAB, S-TAB | indent a list item or the lines; on a heading TAB folds its subtree (org-cycle), and S-TAB folds the note (org-global-cycle) |
 | C-c C-l, C-c & | insert or edit a link; back along the mark ring |
 | C-c C-t, C-c C-q | the TODO keyword cycled; tags |
 | C-c C-c | a box toggled; in a capture buffer, finish it (the header's Check) |

@@ -1761,10 +1761,11 @@ pub(crate) fn evil_key(a: &mut App, ch: &str, t: u32) -> bool {
             return false;
         }
         if ch == "TAB" {
-            if cur(a).doc.dialect == Dialect::Org && cmd::on_heading(a) {
-                return false;
-            }
-            return true;
+            // (on a heading: org-cycle, as evil-org's TAB)
+            return !crate::grimacsorg::heading_here(a);
+        }
+        if ch == "<backtab>" && cur(a).doc.dialect != Dialect::Fixed {
+            return false;
         }
         if ch == "RET" && state == State::Normal && cmd::link_here(a).is_some() {
             cmd::run(a, Cmd::OpenAtPoint);
