@@ -82,6 +82,7 @@ number, `t` or `nil` is kept, as `setq` makes the variable in Emacs, so the form
 | `which-key-mode` (a mode) | on | on, off | the keys that can follow a prefix |
 | `which-key-idle-delay` | 1.0 | 0 to 10 | seconds before that list |
 | `org-pretty` (a mode, Grimacs's own) | on, or what M-x left | on, off | Grimacs's Org display |
+| `org-startup-indented` | t | t, nil | org-indent in an Org file whose `#+STARTUP:` says nothing (GRIMACS.md 3.7); `org-indent-mode` is a buffer's mode: in a hook it turns on (or with -1 off) the buffer visited, and at the top level it is taken quietly |
 | `auto-save-visited-mode` (a mode) | off | on, off | on a computer, files outside Notes are written after the interval too (notes always are); it never asks, so a file whose backup cannot be kept waits for C-x C-s |
 | `auto-save-visited-interval` | 5 | 1 to 3600 | seconds after the last edit |
 | `auto-save-default` | t | t, nil | auto-save copies `#name#` of computer files |

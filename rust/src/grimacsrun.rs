@@ -860,6 +860,8 @@ fn step(a: &mut App, s: Step) -> VecDeque<Item> {
             let (cfg, _) = gi::load_on_top(&base, "*steps*", &text);
             put_quiet(a, cfg);
         }
+        // (a buffer's own mode: the current buffer's, not the session's)
+        Step::Mode(name, on) if name == "org-indent-mode" => cmd::indent_set(a, on),
         Step::Mode(name, on) => {
             let arg = match on {
                 Some(true) => "1",
@@ -1052,6 +1054,13 @@ fn hook_items(a: &mut App, h: HookId) -> VecDeque<Item> {
         .collect();
     items.push_back(Item::HookEnd(h));
     items
+}
+
+/// Whether the init file's code is running (a hook's functions, or a command it defined): a mode's command called so
+/// turns the mode on, as Lisp's call does in Emacs, rather than toggling it.
+pub(crate) fn from_lisp(a: &mut App) -> bool {
+    let r = &st(a).run;
+    r.depth > 0 || !r.hooks.is_empty()
 }
 
 /// A hook run now (a hook already running is not run inside itself).

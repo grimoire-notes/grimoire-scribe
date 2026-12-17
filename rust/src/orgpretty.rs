@@ -11,9 +11,12 @@
 //! - `#+title:` goes, its value drawn as the title it is; a rule's dashes go, its line drawn across;
 //! - Org's entities (`\alpha`, `\to`, `\times`...) are the characters they stand for.
 //!
-//! The line the caret is on shows its markup as it is, so what is edited is what is seen there (org-appear's way);
-//! a read-only buffer has no caret and every line is pretty. What this module gives is pure: the parts of a line to
-//! hide or draw otherwise (`pretty_looks`), the width a glyph takes and its drawing. textview.rs lays them out.
+//! A link, emphasis or an entity the caret is inside shows its markup as it is, so what is edited is what is seen
+//! there; a `#+title:` line and a rule while the caret is on them; the rest of the line stays pretty (org-appear's
+//! way, issue #561: a link just inserted, the caret right after it, shows its description). A read-only buffer has no
+//! caret and every line is pretty. What this module gives is pure: the parts of a line to hide or draw otherwise
+//! (`pretty_looks`), the parts that show their markup with the caret in them (`pretty_elems`), the width a glyph
+//! takes and its drawing. textview.rs lays them out.
 
 use crate::notelink::NoteLink;
 use crate::notemd::{Block, MdLine};
@@ -37,7 +40,8 @@ pub enum Pretty {
 }
 
 /// A heading's looks alone: its stars but the last hidden, the last drawn as its level's flower. Empty for any other
-/// line. What the caret's line keeps (#550): a heading typed by hand shows its flower at once, as org-bullets draws it.
+/// line. The caret on its line keeps them (#550): a heading typed by hand shows its flower at once, as org-bullets
+/// draws it.
 pub fn heading_looks(s: &str, m: &MdLine, d: Dialect) -> Vec<(usize, usize, Pretty)> {
     let Block::Heading(n) = m.block else { return Vec::new() };
     let (at, n) = (if d == Dialect::Org { 0 } else { m.marker_start }, n as usize);
@@ -266,6 +270,24 @@ pub fn pretty_looks(s: &str, m: &MdLine, links: &[NoteLink], d: Dialect) -> Vec<
         }
     }
     out
+}
+
+/// The parts of line `s` (read as `m`, its links `links`, its looks `looks` from pretty_looks) that show their markup
+/// while the caret is in them, as (start, end, line): its links, then its emphasis, then its entities, the caret
+/// strictly inside one (`line` false; a link before the emphasis in it, so the caret anywhere in a link shows all of
+/// it); a `#+title:` line or a rule whole, the caret anywhere on it (`line` true). A heading's flower and a list's
+/// bullet are none: they stay drawn, as org-bullets draws them.
+pub fn pretty_elems(s: &str, m: &MdLine, links: &[NoteLink], looks: &[(usize, usize, Pretty)]) -> Vec<(usize, usize, bool)> {
+    if matches!(m.block, Block::Title | Block::Rule) {
+        return vec![(0, s.len(), true)];
+    }
+    let mut v: Vec<(usize, usize, bool)> = links.iter().map(|l| (l.start, l.end, false)).collect();
+    v.extend(m.emph.iter().map(|&(o, c, _)| (o, c + 1, false)));
+    v.extend(m.bold.iter().map(|&(o, c)| (o, c + 2, false)));
+    v.extend(m.code.iter().map(|&(o, n, c)| (o, c + n, false)));
+    v.extend(looks.iter().filter(|&&(_, _, p)| matches!(p, Pretty::Glyph(g) if g >= G_ENTITY)).map(|&(a, b, _)| (a, b, false)));
+    v.retain(|&(a, b, _)| a < b && b <= s.len());
+    v
 }
 
 // ---- drawing ----

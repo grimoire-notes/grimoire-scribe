@@ -127,8 +127,14 @@ A `#+TODO: TODO WAITING | DONE CANCELLED` line in a note sets its own TODO keywo
 A cookie in a heading (`* Shopping [/]` or `[%]`) counts the checkboxes in its list, or, with none, how many of the
 headings under it are done. A cookie in a list item counts the boxes of the items under it.
 
-`M-x org-pretty` turns the drawn symbols (flowers for headings, hidden markup) off and on. `M-x evil-mode` turns on
-vim's keys.
+`M-x org-pretty` turns the drawn symbols (flowers for headings, hidden markup) off and on. A link, emphasis or symbol
+shows its markup only while the caret is inside it, so a link you insert shows its title at once. `M-x evil-mode`
+turns on vim's keys.
+
+Headings and the text under them are indented by level, as Emacs's org-indent-mode does: a heading sits under its
+parent's title, its text under its own title. The file is not changed. `M-x org-indent-mode` turns it off and on in
+a buffer; `#+STARTUP: noindent` in a file starts that file without it, and `(setq org-startup-indented nil)` in the
+init file starts every file without it.
 
 ## Dates and the agenda
 
