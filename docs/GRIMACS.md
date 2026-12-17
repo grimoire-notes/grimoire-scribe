@@ -161,7 +161,7 @@ command (C-c, then `n +roam`, then `f`). M-x reaches every command by name.
 | C-c C-t, C-c C-q | the TODO keyword cycled; tags | |
 | C-c C-c | a checkbox toggled; in a capture, finish it | header's Check |
 | C-c C-k | a capture aborted: its file deleted | header's Close |
-| M-RET, M-Left, M-Right | a new item or heading; a heading's level | |
+| M-RET, M-Left, M-Right | a new item or heading; a heading's level. M-RET puts a blank line before the new entry as org-blank-before-new-entry says: by default before every new item, and before a new heading when the heading at the caret has one before it (`auto`) (#570) | |
 | C-x C-e, M-: | "Grimacs has no Lisp. Try the pen." | |
 
 A function key bound by Grimacs or the init file runs its command; one bound to nothing types nothing (#551).

@@ -14,6 +14,7 @@ use crate::gfile::FileReach;
 use crate::grimacskeys::{chord_held, cmd_by_name, cmd_name, wk_cut, Cmd, BINDINGS, COMMANDS, LEADER};
 use crate::grimacsread::{read_all, Limit, ReadErrKind, Sexp};
 use crate::i18n::tr;
+use crate::orgline::{BlankBefore, NewEntryBlank};
 
 /// Reading: the most bytes of one file, files in all, and bytes in all.
 pub const FILE_MAX: usize = 256 * 1024;
@@ -492,6 +493,9 @@ pub struct Vars {
     pub fill_column: usize,
     /// org-indent in an Org file that says nothing (its `#+STARTUP:`): on unless `(setq org-startup-indented nil)`
     pub startup_indented: bool,
+    /// org-blank-before-new-entry: a blank line before M-RET's new heading and item (#570; Grimacs's default: always
+    /// before an item, `auto` before a heading)
+    pub new_entry_blank: NewEntryBlank,
     pub short_answers: bool,
     pub command_mod: CmdMod,
     /// grimacs-file-reach 'notes
@@ -523,6 +527,7 @@ impl Default for Vars {
             recentf_max: 20,
             fill_column: 70,
             startup_indented: true,
+            new_entry_blank: NewEntryBlank::default(),
             short_answers: false,
             command_mod: CmdMod::Super,
             notes_only: false,
@@ -1442,6 +1447,39 @@ impl<'e> Ld<'e> {
             }
             "org-startup-indented" => {
                 self.vars.startup_indented = boolean(self)?;
+                Ok(())
+            }
+            "org-blank-before-new-entry" => {
+                // (an alist of `(heading . X)` and `(plain-list-item . X)`, X t, nil or auto; a key left out is nil, as
+                // Org reads it; any other key is Org's own business and left alone)
+                let val = self.eval(v)?;
+                let items: Vec<Sexp> = match &val {
+                    Val::Nil => Vec::new(),
+                    Val::Data(x) => match x.items() {
+                        Some(i) => i.to_vec(),
+                        None => return Err(self.wants_list(line, name)),
+                    },
+                    _ => return Err(self.wants_list(line, name)),
+                };
+                let mut nb = NewEntryBlank { heading: BlankBefore::Never, item: BlankBefore::Never };
+                for it in &items {
+                    let Sexp::Dotted(_, k, x) = it else { return Err(self.wants_list(line, name)) };
+                    let (Some(key), Some(x)) = (k.first().filter(|_| k.len() == 1).and_then(Sexp::sym), x.sym()) else {
+                        return Err(self.wants_list(line, name));
+                    };
+                    let b = match x {
+                        "t" => BlankBefore::Always,
+                        "nil" => BlankBefore::Never,
+                        "auto" => BlankBefore::Auto,
+                        _ => return Err(self.takes_one_of(line, name, "t, nil, auto")),
+                    };
+                    match key {
+                        "heading" => nb.heading = b,
+                        "plain-list-item" => nb.item = b,
+                        _ => {}
+                    }
+                }
+                self.vars.new_entry_blank = nb;
                 Ok(())
             }
             "mac-command-modifier" | "ns-command-modifier" => {
@@ -2626,7 +2664,7 @@ pub fn fill_column(cfg: &Config) -> usize {
 const VARS: &[&str] = &[
     "auto-mode-alist", "auto-save-default", "auto-save-timeout", "auto-save-visited-interval", "auto-save-visited-mode", "backup-directory-alist", "create-lockfiles",
     "default-directory", "evil-mode", "fill-column", "grimacs-file-reach", "inhibit-splash-screen", "inhibit-startup-message", "inhibit-startup-screen", "initial-buffer-choice",
-    "mac-command-modifier", "make-backup-files", "ns-command-modifier", "org-pretty", "org-roam-dailies-directory", "org-roam-directory", "org-startup-indented", "recentf-max-saved-items",
+    "mac-command-modifier", "make-backup-files", "ns-command-modifier", "org-blank-before-new-entry", "org-pretty", "org-roam-dailies-directory", "org-roam-directory", "org-startup-indented", "recentf-max-saved-items",
     "system-type", "use-short-answers", "user-emacs-directory", "user-full-name", "user-init-file", "user-mail-address", "which-key-idle-delay", "which-key-mode",
 ];
 
@@ -2679,6 +2717,16 @@ fn var_in(v: &Vars, uvars: &[(String, Val)], env: &Env, name: &str) -> Option<Va
         "fill-column" => Val::Int(v.fill_column as i64),
         "use-short-answers" => b(v.short_answers),
         "org-startup-indented" => b(v.startup_indented),
+        "org-blank-before-new-entry" => {
+            let word = |b: BlankBefore| match b {
+                BlankBefore::Always => "t",
+                BlankBefore::Never => "nil",
+                BlankBefore::Auto => "auto",
+            };
+            let pair = |k: &str, b: BlankBefore| Sexp::Dotted(0, vec![Sexp::Sym(0, k.into())], Box::new(Sexp::Sym(0, word(b).into())));
+            let nb = v.new_entry_blank;
+            Val::Data(Sexp::List(0, vec![pair("heading", nb.heading), pair("plain-list-item", nb.item)]))
+        }
         "mac-command-modifier" | "ns-command-modifier" => Val::Sym(
             match v.command_mod {
                 CmdMod::Super => "super",
@@ -3281,6 +3329,29 @@ mod tests {
     /// The config `text` gives on the reader's reach, and its warnings as `LINE: text` (errors marked `E`).
     fn ld(text: &str) -> (Config, Vec<String>) {
         ld_in(&env(), text)
+    }
+
+    /// #570: org-blank-before-new-entry as Org reads it (a key left out is nil), C-h v printing it back; Grimacs's
+    /// default is a blank line before every new item and `auto` before a heading.
+    #[test]
+    fn org_blank_before_new_entry_is_read_as_org_reads_it() {
+        use BlankBefore::*;
+        let (c, w) = ld("");
+        assert!(w.is_empty(), "{w:?}");
+        assert_eq!(c.vars.new_entry_blank, NewEntryBlank { heading: Auto, item: Always });
+        assert_eq!(var_value(&c, "org-blank-before-new-entry").map(|v| v.print()).as_deref(), Some("((heading . auto) (plain-list-item . t))"));
+        let (c, w) = ld("(setq org-blank-before-new-entry '((heading . t) (plain-list-item . auto)))");
+        assert!(w.is_empty(), "{w:?}");
+        assert_eq!(c.vars.new_entry_blank, NewEntryBlank { heading: Always, item: Auto });
+        let (c, _) = ld("(setq org-blank-before-new-entry '((heading . t)))");
+        assert_eq!(c.vars.new_entry_blank, NewEntryBlank { heading: Always, item: Never }, "a key left out is nil");
+        let (c, _) = ld("(setq org-blank-before-new-entry nil)");
+        assert_eq!(c.vars.new_entry_blank, NewEntryBlank { heading: Never, item: Never });
+        let (c, w) = ld("(setq org-blank-before-new-entry '((heading . maybe)))");
+        assert_eq!(w, vec!["E1: org-blank-before-new-entry takes one of: t, nil, auto"]);
+        assert_eq!(c.vars.new_entry_blank, NewEntryBlank::default(), "a bad value leaves the default");
+        let (_, w) = ld("(setq org-blank-before-new-entry 3)");
+        assert_eq!(w, vec!["E1: org-blank-before-new-entry wants a list."]);
     }
 
     fn ld_in(e: &Env, text: &str) -> (Config, Vec<String>) {

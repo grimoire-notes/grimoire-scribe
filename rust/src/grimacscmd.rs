@@ -2591,7 +2591,8 @@ pub(crate) fn run(a: &mut App, c: Cmd) {
         Cmd::RefRemove => value_ask(a, RoamKey::Ref, false),
         Cmd::MetaReturn => {
             let (text, d, at) = here(a);
-            let (e, caret) = if d == Dialect::Org { crate::orgline::org_meta_return(&text, at) } else { (Vec::new(), at) };
+            let blank = st(a).config.vars.new_entry_blank;
+            let (e, caret) = if d == Dialect::Org { crate::orgline::org_meta_return(&text, at, blank) } else { (Vec::new(), at) };
             if e.is_empty() {
                 g::edit(a, EditKey::Kb(KbInput::Done), t);
             } else {

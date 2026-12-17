@@ -137,6 +137,11 @@
   of its top heading, as in Emacs.
 - New text: the echo's "Text size %d%%" after Ctrl or Command with + or -; Spanish has it, Polish and Japanese show it
   in English until their translator's text comes.
+- **Grimacs: a blank line before a new list item** (#570). M-RET on a list item puts a blank line before the new
+  item, so list entries are spaced apart by default. A new heading gets one when the heading it follows has one. The
+  init file's `org-blank-before-new-entry` changes it as in Emacs: for example `(setq org-blank-before-new-entry
+  '((heading . auto) (plain-list-item . nil)))` keeps items together, and `auto` follows the spacing a list already
+  has.
 
 - **App frames wait for the panel** (#567). A pass an app asks for (`request_redraw`) is no longer sent while the
   last fast refresh still shows; it is drawn at the first tick after it ends, as a key's or a touch's pass already
