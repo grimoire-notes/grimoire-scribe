@@ -565,7 +565,7 @@ pub(crate) fn draw_all(a: &mut App) {
         let b = cur(a);
         (b.name.clone(), b.kind, b.capture.is_some(), b.doc.readonly)
     };
-    let actions: Vec<(IconKind, i32)> = if kind == Kind::Dashboard {
+    let mut actions: Vec<(IconKind, i32)> = if kind == Kind::Dashboard {
         vec![(IconKind::Search, H_FIND)]
     } else if capture {
         vec![(IconKind::Keyboard, H_KEYS), (IconKind::Check, H_FINISH), (IconKind::Close, H_ABORT), (IconKind::Link, H_LINKS)]
@@ -574,6 +574,10 @@ pub(crate) fn draw_all(a: &mut App) {
     } else {
         vec![(IconKind::Keyboard, H_KEYS), (IconKind::Search, H_FIND), (IconKind::LinkPlus, H_INSERT), (IconKind::Link, H_LINKS)]
     };
+    // (the keyboard button only with Settings' On-screen keyboard in Grimacs, #563)
+    if !osk_on(a) {
+        actions.retain(|&(_, id)| id != H_KEYS);
+    }
     let header = frame.head.then(|| crate::globalui::gui_header(&mut a.screen, aw, &title, true, &actions));
     let s = st(a);
     s.frame = frame;
@@ -1482,6 +1486,13 @@ pub fn grimacs_key_up(a: &mut App, ev: &InEvent) {
 
 // ---- the composer (the header's keyboard) ----
 
+/// Settings > Controls > On-screen keyboard in Grimacs (#563), off by default on every platform: with it, the header's
+/// keyboard button and a tapped or clicked question's on-screen keyboard; without it a question opens the minibuffer
+/// in the echo row, its candidate rows tappable, as with a keyboard.
+pub(crate) fn osk_on(a: &App) -> bool {
+    a.settings.grimacs_keyboard
+}
+
 /// The header's keyboard button: the keyboard up as a line to compose (Done puts the line in with a line break, as
 /// on a text note), or closed.
 fn composer_toggle(a: &mut App) {
@@ -1545,8 +1556,8 @@ pub fn grimacs_event(a: &mut App, ev: &InEvent) {
     let (x, y) = (ev.x, ev.y);
     if phase == 0 {
         let inject = a.kb_inject.is_some();
-        // (a computer's click keeps the keys: no prompt brings up the on-screen keyboard)
-        st(a).touch = !inject && !crate::light::input_keyboard_first();
+        // (without Settings' On-screen keyboard in Grimacs a tap or a click keeps the keys: no prompt brings it up)
+        st(a).touch = !inject && osk_on(a);
         let s = st(a);
         s.drag = Drag::None;
         press_begin(&mut s.press, x, y, ev.t_ms);
@@ -1703,7 +1714,7 @@ fn keys_contact(a: &mut App, phase: i32, ev: &InEvent) {
 /// A tap on a control: the header's buttons, a chip, which-key's row, the minibuffer's row, the dashboard's item,
 /// the feather.
 fn tap(a: &mut App, id: i32, arg: i32) {
-    st(a).touch = !crate::light::input_keyboard_first();
+    st(a).touch = osk_on(a);
     match id {
         H_BACK => grimacs_back(a),
         H_KEYS => composer_toggle(a),
@@ -1990,6 +2001,7 @@ fn look_of(s: &GrimacsState) -> Option<f32> {
 
 /// What the runner's `grimacs.*` checks read (docs/SIM.md, docs/GRIMACS.md section 2). -1 for any other.
 pub fn grimacs_probe(a: &mut App, key: &str, out: &mut String, cap: usize) -> i32 {
+    let osk = osk_on(a);
     let Some(s) = a.gm.as_deref_mut() else { return -1 };
     let esc = |t: &str| t.replace('\\', "\\\\").replace('\n', "\\n").replace('\t', "\\t");
     let i = s.cur.min(s.bufs.len().saturating_sub(1));
@@ -2088,6 +2100,7 @@ pub fn grimacs_probe(a: &mut App, key: &str, out: &mut String, cap: usize) -> i3
         .to_string(),
         "keys" => (s.keys_forced as i32).to_string(),
         "keyboard" => (s.kb.open as i32).to_string(),
+        "osk" => (osk as i32).to_string(),
         "dash.sel" => s.dash_sel.map_or(0, |i| i + 1).to_string(),
         "prefix" => s.prefix.clone(),
         "pretty" => (!s.plain as i32).to_string(),
@@ -2289,6 +2302,9 @@ mod tests {
         let mut a = App { w: 1404, h: 1872, dpi: 300.0, scr: ScreenId::Grimacs, ..Default::default() };
         assert_eq!(canvas_init(&mut a.screen, 1404, 1872), 0);
         settings_default(&mut a.settings);
+        // (the tests that tap were written with the on-screen keyboard; a_tap_keeps_the_keys_without_the_setting
+        // checks it off, as it is by default)
+        a.settings.grimacs_keyboard = true;
         grimacs_init(&mut a);
         st(&mut a).open = true;
         grimacs_enter(&mut a);
@@ -3107,19 +3123,36 @@ mod tests {
         let _ = std::fs::remove_dir_all(&r);
     }
 
-    /// On a computer a click keeps the keys: a prompt opened by a tap brings up no on-screen keyboard.
+    /// #563: Settings' On-screen keyboard in Grimacs, off by default on every platform: off, the header has no keyboard
+    /// button and a question a tap opens stays in the echo row (its rows tappable); on, the button is back and a tap
+    /// or a computer's click brings up the on-screen keyboard. M-x grimacs-on-screen-keyboard turns it on and off.
     #[test]
-    fn a_click_keeps_the_keys_on_a_computer() {
-        crate::light::test_keyboard_first(Some(true));
-        let (mut a, r) = front("kbfirst", &[]);
+    fn a_tap_keeps_the_keys_without_the_setting() {
+        let (mut a, r) = front("kbfirst", &[("p.org", "* Head\n")]);
+        let mut d = Settings::default();
+        settings_default(&mut d);
+        assert!(!d.grimacs_keyboard, "off by default");
+        a.settings.grimacs_keyboard = false;
+        find_file(&mut a, "p.org");
+        redraw(&mut a);
+        assert_eq!((probe(&mut a, "osk"), grimacs_control_point(&a, "keys")), ("0".into(), None));
         tap(&mut a, H_FIND, 0);
         assert_eq!((probe(&mut a, "mini").is_empty(), probe(&mut a, "mini.touch")), (false, "0".to_string()));
         assert_eq!(probe(&mut a, "keyboard"), "0");
         key(&mut a, 34, C);
-        crate::light::test_keyboard_first(Some(false));
-        tap(&mut a, H_FIND, 0);
-        assert_eq!(probe(&mut a, "mini.touch"), "1", "a reader's tap: the on-screen keyboard");
+        mx(&mut a, "grimacs-on-screen-keyboard");
+        assert_eq!((probe(&mut a, "echo"), probe(&mut a, "osk")), ("On-screen keyboard enabled".into(), "1".into()));
+        assert!(a.settings.grimacs_keyboard);
+        assert!(grimacs_control_point(&a, "keys").is_some(), "the header's keyboard button");
+        for first in [true, false] {
+            crate::light::test_keyboard_first(Some(first));
+            tap(&mut a, H_FIND, 0);
+            assert_eq!(probe(&mut a, "mini.touch"), "1", "a tap or a computer's click: the on-screen keyboard");
+            key(&mut a, 34, C);
+        }
         crate::light::test_keyboard_first(None);
+        mx(&mut a, "grimacs-on-screen-keyboard");
+        assert_eq!(probe(&mut a, "echo"), "On-screen keyboard disabled");
         let _ = std::fs::remove_dir_all(&r);
     }
 

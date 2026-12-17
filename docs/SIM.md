@@ -444,7 +444,9 @@ the provisional `TG_TUNE`. The scenario harness clears both hooks between runs. 
 shapes and `tests/fixtures/touch/synthetic.txt` are regression inputs, not owner evidence.
 The trace contains no pen coordinates: replay cannot measure hover-distance acceptance.
 
-Settings' Controls category (since the new Settings menu, #115) lists Shortcuts, Pair and Gestures, and
+Settings' Controls category (since the new Settings menu, #115) lists Shortcuts, Pair, Gestures and On-screen
+keyboard in Grimacs (#563; its tap name `grimacs-keyboard`, the setting `grimacs_keyboard=1` in a scenario's
+header), and
 General lists Language, Updates and Wi-Fi; a submenu has Back at its top left and X at its top right (in a
 Gestures or Buttons group the Back is `done`, back to the list of groups). These interior tap points were
 checked with `library.ui_at` in English on the 1860 x 2480 panel (2480 x 1860 sideways); the page lays them

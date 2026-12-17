@@ -1,4 +1,5 @@
 # settings: status_mode=1
+# settings: grimacs_keyboard=1
 # rust-only
 # copy: tests/fixtures/grimacs/notes notes
 # Grimacs (#492) with no keyboard: every binding through the chips and which-key. The C-x chip's sheet, its C-f row:
@@ -65,7 +66,7 @@ expect grimacs.buffer has .org
 tap grimacs chip.M-x
 wait 200
 expect grimacs.mini has M-x
-expect grimacs.mini.count is 1/159
+expect grimacs.mini.count is 1/160
 tap grimacs chip.C-g
 wait 200
 expect grimacs.mini is

@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Grimoire 2.5.0-beta.0\n"
 "Report-Msgid-Bugs-To: https://github.com/ganten1998/grimoire-scribe/issues\n"
-"POT-Creation-Date: 2026-12-16 22:05-0600\n"
+"POT-Creation-Date: 2026-12-16 22:39-0600\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -3745,6 +3745,18 @@ msgstr ""
 #. of about 900 px at 44 px.
 #: rust/src/grimacscmd.rs
 msgid "Org-Indent mode disabled in current buffer"
+msgstr ""
+
+#. TRANSLATORS: Grimacs's echo area after M-x grimacs-on-screen-keyboard: its header's keyboard button is shown and
+#. questions open the on-screen keyboard (Settings > Controls, On-screen keyboard in Grimacs). About 900 px at 44 px.
+#: rust/src/grimacscmd.rs
+msgid "On-screen keyboard enabled"
+msgstr ""
+
+#. TRANSLATORS: Grimacs's echo area after M-x grimacs-on-screen-keyboard again: no keyboard button, and questions
+#. stay in the echo row. About 900 px at 44 px.
+#: rust/src/grimacscmd.rs
+msgid "On-screen keyboard disabled"
 msgstr ""
 
 #. TRANSLATORS: (also) when a search finds nothing.
@@ -10648,6 +10660,13 @@ msgstr ""
 
 #: rust/src/settingsmenu.rs
 msgid "Shortcuts: keys and controller buttons"
+msgstr ""
+
+#. TRANSLATORS: Settings' Controls category, an on/off row (about 1300 px at 44 px beside its switch): with it
+#. on, Grimacs (the Emacs-like notes editor; keep the name) shows a keyboard button and its questions open the
+#. on-screen keyboard, for when no keyboard is at hand. Off by default.
+#: rust/src/settingsmenu.rs
+msgid "On-screen keyboard in Grimacs"
 msgstr ""
 
 #: rust/src/settingsmenu.rs
