@@ -1,6 +1,7 @@
 # Grimacs
 
-For the keys as a user's guide, see [GRIMACS-README.md](GRIMACS-README.md).
+For the keys as a user's guide, see [GRIMACS-README.md](GRIMACS-README.md). For the owner's design decisions, in their own words,
+see [DESIGNER-FEEDBACK.md](DESIGNER-FEEDBACK.md).
 
 Grimacs (2.5, issue #492; Rust only) is a screen of Grimoire for notes kept as text: an Emacs-style editor over
 the `.org` and `.md` files in Grimoire's own Notes folder, read and written in org-roam's file format so the same
