@@ -740,6 +740,8 @@ command.
 | C-c C-t, C-c C-q | the TODO keyword cycled; tags |
 | C-c C-c | a box toggled; in a capture buffer, finish it (the header's Check) |
 | C-c C-k | a capture aborted, its file deleted (the header's Close) |
+| C-c ., C-c !, C-c C-s, C-c C-d | a timestamp (active, inactive), the heading scheduled, its deadline (org-time-stamp, org-schedule, org-deadline) |
+| C-c a a, C-c a t | the agenda: the week, every open TODO (org-agenda) |
 | M-RET, M-Left, M-Right | a new heading or item; a heading or item promoted, demoted |
 | C-x C-e, M-: | "Grimacs has no Lisp. Try the pen." |
 

@@ -85,6 +85,8 @@ pub(crate) enum Kind {
     Warnings,
     /// occur's list of a buffer's matching lines (grimacsedit.rs)
     Occur,
+    /// the agenda: the week or the TODO list (grimacsagenda.rs)
+    Agenda,
 }
 
 /// A file as read or last written: its size, modification time (ns) and inode; all zero for none.
@@ -254,6 +256,8 @@ pub(crate) enum Ask {
     Eval,
     /// query-replace's, occur's and string-rectangle's questions (grimacsedit.rs)
     Edit(crate::grimacsedit::EditAsk),
+    /// a date for a timestamp, SCHEDULED or DEADLINE (grimacsagenda.rs)
+    Date(crate::grimacsagenda::DateAsk),
     /// C-h v (describe-variable)
     DescribeVar,
 }
@@ -391,6 +395,8 @@ pub struct GrimacsState {
     pub(crate) user_keys: Vec<String>,
     /// query-replace, registers, rectangles and keyboard macros (grimacsedit.rs)
     pub(crate) edit: crate::grimacsedit::EditState,
+    /// the agenda's view and lines, and C-c a's pending key (grimacsagenda.rs)
+    pub(crate) agenda: crate::grimacsagenda::AgendaState,
 }
 
 pub(crate) fn st(a: &mut App) -> &mut GrimacsState {
@@ -478,6 +484,7 @@ pub(crate) fn mode_name(b: &Buffer) -> &'static str {
         Kind::Dread => "dread",
         Kind::Warnings => "Special",
         Kind::Occur => "Occur",
+        Kind::Agenda => "Org-Agenda",
     }
 }
 
@@ -1147,9 +1154,9 @@ pub(crate) fn key_chord(a: &mut App, chord: Option<String>, code: i32, mods: u32
             return;
         }
     }
-    // (query-replace's answers, a register's name, `e` again after C-x e)
+    // (query-replace's answers, a register's name, `e` again after C-x e, the key after C-c a)
     if let Some(ch) = chord.as_deref() {
-        if crate::grimacsedit::edit_key(a, ch) {
+        if crate::grimacsedit::edit_key(a, ch) || crate::grimacsagenda::pending_key(a, ch) {
             sync_echo(a);
             return;
         }
@@ -1180,6 +1187,11 @@ pub(crate) fn key_chord(a: &mut App, chord: Option<String>, code: i32, mods: u32
         }
         // (*Occur*'s own keys, with nothing pending: RET, o, n, p)
         if cur(a).kind == Kind::Occur && idle && crate::grimacsedit::occur_key(a, ch) {
+            sync_echo(a);
+            return;
+        }
+        // (the agenda's own keys, with nothing pending: RET, o, n, p, f, b, ., g)
+        if cur(a).kind == Kind::Agenda && idle && crate::grimacsagenda::agenda_key(a, ch) {
             sync_echo(a);
             return;
         }
@@ -1304,7 +1316,7 @@ fn plain_key(a: &mut App, chord: Option<&str>, code: i32, mods: u32, t: u32) {
         dash_key(a, chord.unwrap_or(""));
         return;
     }
-    let ro_special = matches!(kind, Kind::OrgRoam | Kind::BufferList | Kind::Messages | Kind::Dread | Kind::Warnings | Kind::Occur);
+    let ro_special = matches!(kind, Kind::OrgRoam | Kind::BufferList | Kind::Messages | Kind::Dread | Kind::Warnings | Kind::Occur | Kind::Agenda);
     if ro_special && chord == Some("q") {
         cmd::quit_window(a);
         return;
@@ -2260,7 +2272,7 @@ mod tests {
         grimacs_key_up(a, &ev);
     }
 
-    /// Text typed (lower case letters, digits, '.', '_', '-', '/', '*' and spaces; upper case with Shift).
+    /// Text typed (lower case letters, digits, '.', '_', '-', '/', '*', ':', '+' and spaces; upper case with Shift).
     fn typ(a: &mut App, text: &str) {
         const LETTERS: [i32; 26] = [30, 48, 46, 32, 18, 33, 34, 35, 23, 36, 37, 38, 50, 49, 24, 25, 16, 19, 31, 20, 22, 47, 17, 45, 21, 44];
         for c in text.chars() {
@@ -2274,6 +2286,8 @@ mod tests {
                 '-' => (12, 0),
                 '_' => (12, KEYMOD_SHIFT),
                 '*' => (9, KEYMOD_SHIFT),
+                ':' => (39, KEYMOD_SHIFT),
+                '+' => (13, KEYMOD_SHIFT),
                 ' ' => (57, 0),
                 _ => panic!("{c}"),
             };
@@ -2289,6 +2303,7 @@ mod tests {
 
     const C: i32 = KEYMOD_CTRL;
     const M: i32 = KEYMOD_ALT;
+    const S: i32 = KEYMOD_SHIFT;
     const RET: i32 = 28;
 
     /// C-x C-f with `name` typed and RET.
@@ -2596,7 +2611,8 @@ mod tests {
         assert_eq!(probe(&mut a, "whichkey"), "");
         grimacs_tick(&mut a, at.wrapping_add(WK_DELAY_MS + 50));
         assert_eq!(probe(&mut a, "whichkey"), "C-c");
-        assert_eq!(probe(&mut a, "whichkey.row.5"), "n → +roam");
+        assert_eq!(probe(&mut a, "whichkey.row.5"), "a → org-agenda");
+        assert_eq!(probe(&mut a, "whichkey.row.8"), "n → +roam");
         key(&mut a, 34, C);
         assert_eq!((probe(&mut a, "whichkey"), probe(&mut a, "prefix")), (String::new(), String::new()));
         key(&mut a, 16, C);
@@ -3524,6 +3540,119 @@ mod tests {
         key(&mut a, RET, 0);
         assert_eq!(probe(&mut a, "echo"), "Searched 1 buffer; no matches for ‘zz’");
         assert_eq!(probe(&mut a, "buffer"), "o.org");
+    }
+
+    /// #554: C-c C-s and C-c C-d put the heading's planning line in (one line for both), again on it change the date
+    /// (+N from its own); C-c . and C-c ! a timestamp at the caret; the shifted arrows on one change it.
+    #[test]
+    fn schedule_deadline_and_timestamps() {
+        let (mut a, _r) = front("dates", &[("d.org", "* TODO Task\nbody\n")]);
+        find_file(&mut a, "d.org");
+        key(&mut a, 108, 0);
+        key(&mut a, 46, C);
+        key(&mut a, 31, C);
+        let today = crate::calendar::calendar_today();
+        assert_eq!(probe(&mut a, "mini"), format!("Date+time [{:04}-{:02}-{:02}]: ", today.y, today.m, today.d));
+        typ(&mut a, "2026-12-24");
+        key(&mut a, RET, 0);
+        assert_eq!(probe(&mut a, "text"), "* TODO Task\\nSCHEDULED: <2026-12-24 Thu>\\nbody\\n");
+        key(&mut a, 46, C);
+        key(&mut a, 32, C);
+        typ(&mut a, "2026-12-31");
+        key(&mut a, RET, 0);
+        assert_eq!(probe(&mut a, "text"), "* TODO Task\\nSCHEDULED: <2026-12-24 Thu> DEADLINE: <2026-12-31 Thu>\\nbody\\n");
+        key(&mut a, 46, C);
+        key(&mut a, 31, C);
+        assert_eq!(probe(&mut a, "mini"), "Date+time [2026-12-24]: ");
+        typ(&mut a, "+2");
+        key(&mut a, RET, 0);
+        assert_eq!(probe(&mut a, "text"), "* TODO Task\\nSCHEDULED: <2026-12-26 Sat> DEADLINE: <2026-12-31 Thu>\\nbody\\n");
+        // (C-c . at the end of the body, with a time; C-c ! inactive)
+        key(&mut a, 18, C);
+        typ(&mut a, " ");
+        key(&mut a, 46, C);
+        key(&mut a, 52, 0);
+        typ(&mut a, "2027-01-02 9:30");
+        key(&mut a, RET, 0);
+        assert_eq!(probe(&mut a, "line.2"), "body <2027-01-02 Sat 09:30>");
+        // (S-Up on the minutes: 5 later; S-Up on the year; S-Left a day back)
+        key(&mut a, 105, 0);
+        key(&mut a, 105, 0);
+        key(&mut a, 103, S);
+        assert_eq!(probe(&mut a, "line.2"), "body <2027-01-02 Sat 09:35>");
+        key(&mut a, 18, C);
+        for _ in 0..20 {
+            key(&mut a, 105, 0);
+        }
+        key(&mut a, 103, S);
+        assert_eq!(probe(&mut a, "line.2"), "body <2028-01-02 Sun 09:35>");
+        key(&mut a, 105, S);
+        assert_eq!(probe(&mut a, "line.2"), "body <2028-01-01 Sat 09:35>");
+        key(&mut a, 18, C);
+        typ(&mut a, " ");
+        key(&mut a, 46, C);
+        key(&mut a, 2, S);
+        typ(&mut a, "2026-12-16");
+        key(&mut a, RET, 0);
+        assert_eq!(probe(&mut a, "line.2"), "body <2028-01-01 Sat 09:35> [2026-12-16 Wed]");
+        // (a date that is none says so; outside Org nothing is asked)
+        key(&mut a, 46, C);
+        key(&mut a, 52, 0);
+        typ(&mut a, "soon");
+        key(&mut a, RET, 0);
+        assert_eq!(probe(&mut a, "echo"), "Not a date: soon");
+    }
+
+    /// #554: C-c a a, the week: each day's entries, today's overdue and coming deadlines, RET to one; f and b a week
+    /// on and back; C-c a t every open TODO.
+    #[test]
+    fn the_agenda_week_and_the_todo_list() {
+        use crate::calendar::*;
+        let today = calendar_today();
+        let monday = civil_week_start(today, CAL_MONDAY);
+        let ymd = |d: CivilDate| format!("{:04}-{:02}-{:02}", d.y, d.m, d.d);
+        let text = format!(
+            "#+title: Plan\n* TODO Write\nSCHEDULED: <{}>\n* Meet\n<{} 10:00>\n* DONE Old\nSCHEDULED: <{}>\n* TODO Later\n",
+            ymd(civil_add_days(today, -2)),
+            ymd(monday),
+            ymd(civil_add_days(today, -10))
+        );
+        let (mut a, _r) = front("agenda", &[("plan.org", &text), ("other.org", "* TODO Elsewhere\n")]);
+        find_file(&mut a, "plan.org");
+        key(&mut a, 46, C);
+        typ(&mut a, "a");
+        assert_eq!(probe(&mut a, "echo"), "Agenda: a for the week, t for the TODO list");
+        typ(&mut a, "a");
+        assert_eq!(probe(&mut a, "buffer"), "*Org Agenda*");
+        assert_eq!(probe(&mut a, "mode"), "Org-Agenda");
+        let shown = probe(&mut a, "text");
+        assert!(shown.contains("  Plan:       Sched.  2x: TODO Write"), "{shown}");
+        assert!(shown.contains("  Plan:       10:00...... Meet"), "{shown}");
+        assert!(!shown.contains("Old"), "{shown}");
+        // (the caret on today's line: n to the first of its entries, RET to the heading)
+        typ(&mut a, "n");
+        let line = probe(&mut a, "caret");
+        let at: usize = line.parse().unwrap();
+        let unescaped = shown.replace("\\n", "\n");
+        let l = &unescaped[at..unescaped[at..].find('\n').map_or(unescaped.len(), |k| at + k)];
+        assert!(l.contains("Plan:"), "{l}");
+        key(&mut a, RET, 0);
+        assert_eq!(probe(&mut a, "buffer"), "plan.org");
+        // (f a week on: nothing; b back again)
+        key(&mut a, 46, C);
+        typ(&mut a, "aa");
+        typ(&mut a, "f");
+        assert!(!probe(&mut a, "text").contains("Meet"));
+        typ(&mut a, "b");
+        assert!(probe(&mut a, "text").contains("Meet"));
+        // (the TODO list: every open one, in every note)
+        key(&mut a, 46, C);
+        typ(&mut a, "at");
+        let todo = probe(&mut a, "text");
+        assert!(todo.starts_with("Global list of TODO items of type: ALL"), "{todo}");
+        assert!(todo.contains("TODO Write") && todo.contains("TODO Later") && todo.contains("TODO Elsewhere") && !todo.contains("Old"), "{todo}");
+        typ(&mut a, "q");
+        assert_ne!(probe(&mut a, "buffer"), "*Org Agenda*");
     }
 
     /// #551: C-x ( ... C-x ) records the keys as typed, C-x e plays them and `e` alone again; F3 and F4 the same,
