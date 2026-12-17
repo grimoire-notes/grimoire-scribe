@@ -4824,14 +4824,21 @@ notebooks' `links.ini`. A text note opened from outside Notes hands no `file:` t
 On a computer, whose platform names a files reach, Grimacs opens what the person's account may open, as Emacs does:
 `~` is the home folder, and a path whose real place is inside Notes and that the rules above take is a note. Inside
 Grimoire's data folder it still writes only notes and its own files (`grimacs.ini`, `roam-index.ini` and the
-`grimacs` folder's auto-save and backup copies); anything else there opens read only. Outside Notes a file is written
+`grimacs` folder's auto-save and backup copies); anything else there opens read only. Notes there may be another
+folder (#565, GRIMACS.md 4.1): the init file's `org-roam-directory`, else org-roam's own `~/org-roam`, when
+`roam_dir_of` takes it (a real folder inside home, not home itself, not the data folder, one in it or one holding
+it), looked up once a run and kept to its end; `roam_dir()` then answers it, every rule above holds inside it, the
+index keeps its cache as `roam-index-<hash>.ini`, and Grimoire's own Notes is a data folder like the rest, opened read
+only. Outside Notes a file is written
 only when the person saves it, and a save replaces nothing but the file itself: the new text goes to a new name
 beside it, made with O_EXCL, which then takes the file's place in one step, so a failed save leaves the file as it
 was. Hard-linked files and other users' files open read only, and files not on the computer yet do not open.
 
 Grimacs's init file is read as data, never run as Lisp: a fixed set of forms, each doing what keys can do. It runs
 no program, opens no connection and reads no file but those of its own folder; it cannot bind C-g, ESC or M-x,
-cannot answer a question Grimacs asks, and can only narrow what Grimacs reaches.
+cannot answer a question Grimacs asks, and can only narrow what Grimacs reaches. On a computer its
+`org-roam-directory` names which folder inside home is Notes from the next start, one the computer's reach already
+holds, so nothing widens; roam.rs looks that folder up and reads nothing in it.
 
 ## Darker lines in imported PDFs (2.2, issue #173)
 

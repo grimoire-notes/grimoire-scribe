@@ -1429,6 +1429,12 @@ pub fn remove_value(text: &str, d: Dialect, at: usize, key: RoamKey, value: &str
 /// of its sequence; none after the last; a `#+TYP_TODO:` keyword to its sequence's done one). Only the keyword is
 /// rewritten. Empty above the first heading and in Markdown.
 pub fn todo_cycle(text: &str, d: Dialect, at: usize) -> Vec<TextEdit> {
+    todo_step(text, d, at, false)
+}
+
+/// The TODO keyword of the heading at `at` one step on (as todo_cycle), or one step back (`back`: org-shiftleft,
+/// none going to the sequence's last keyword and its first to none).
+pub fn todo_step(text: &str, d: Dialect, at: usize, back: bool) -> Vec<TextEdit> {
     if d != Dialect::Org {
         return Vec::new();
     }
@@ -1436,13 +1442,19 @@ pub fn todo_cycle(text: &str, d: Dialect, at: usize) -> Vec<TextEdit> {
     let Entry::Head(h) = entry_at(&o, at) else { return Vec::new() };
     let hd = &o.heads[h];
     let next = |cur: Option<&str>| -> Option<String> {
-        let Some(cur) = cur else { return o.seqs.first().and_then(|q| q.todo.first().or(q.done.first())).cloned() };
+        let first = o.seqs.first();
+        let Some(cur) = cur else {
+            return if back { first.and_then(|q| q.done.last().or(q.todo.last())).cloned() } else { first.and_then(|q| q.todo.first().or(q.done.first())).cloned() };
+        };
         let q = o.seqs.iter().find(|q| q.todo.iter().chain(&q.done).any(|k| k == cur))?;
-        if q.typ && q.todo.iter().any(|k| k == cur) {
+        if q.typ && !back && q.todo.iter().any(|k| k == cur) {
             return q.done.first().cloned();
         }
         let all: Vec<&String> = q.todo.iter().chain(&q.done).collect();
         let i = all.iter().position(|k| *k == cur)?;
+        if back {
+            return i.checked_sub(1).map(|j| all[j].to_string());
+        }
         all.get(i + 1).map(|k| k.to_string())
     };
     match hd.kw {
@@ -1465,6 +1477,27 @@ pub fn todo_cycle(text: &str, d: Dialect, at: usize) -> Vec<TextEdit> {
             None => Vec::new(),
         },
     }
+}
+
+/// Every heading of an Org text: its line's start, and whether its TODO keyword is a done one (None: no keyword).
+/// Statistics cookies count these (grimacsorg.rs).
+pub fn heads_todo(text: &str) -> Vec<(usize, Option<bool>)> {
+    let o = org_of(text);
+    let done = |k: &str| o.seqs.iter().any(|q| q.done.iter().any(|x| x == k));
+    o.heads.iter().map(|h| (o.ln[h.line].at, h.kw.map(|(a, b)| done(&text[a..b])))).collect()
+}
+
+/// Where the heading at `at` takes its priority cookie: after its TODO keyword and a space, or where the keyword
+/// would go. None off a heading.
+pub fn priority_at(text: &str, at: usize) -> Option<usize> {
+    let o = org_of(text);
+    let Entry::Head(h) = entry_at(&o, at) else { return None };
+    let hd = &o.heads[h];
+    let end = o.ln[hd.line].end;
+    Some(match hd.kw {
+        Some((_, b)) => (b + usize::from(text.as_bytes().get(b) == Some(&b' '))).min(end),
+        None => hd.kw_at.min(end),
+    })
 }
 
 // ---- templates ----

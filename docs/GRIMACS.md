@@ -1,5 +1,7 @@
 # Grimacs
 
+For the keys as a user's guide, see [GRIMACS-README.md](GRIMACS-README.md).
+
 Grimacs (2.5, issue #492; Rust only) is a screen of Grimoire for notes kept as text: an Emacs-style editor over
 the `.org` and `.md` files in Grimoire's own Notes folder, read and written in org-roam's file format so the same
 files open unchanged in Emacs on a computer.
@@ -62,6 +64,15 @@ Close (`C-c C-k`) instead of Search and Insert link, and a read-only buffer only
 on-screen keyboard is up on a screen too short for the header and a row above it (1404x1872 sideways), the header
 is put away until the keyboard closes.
 
+**The on-screen keyboard is a setting** (#563): Settings > Controls > On-screen keyboard in Grimacs, off by default
+on every platform (Kindle, Supernote, computers, iPad), for when no keyboard is at hand. Off, the header has no
+keyboard button, and a question a tap or a click opens is the minibuffer in the echo row, its candidate rows
+tappable, as with a keyboard (section 2.5). On, the keyboard button is in the header, and a tap or a click on a
+question (a chip, which-key's row, the header's Search) brings up the on-screen keyboard with the question as its
+title, on a computer too: each key is a tap, and the chips give C-x, C-c, M-x and C-g. `M-x
+grimacs-on-screen-keyboard` turns the same setting on and off ("On-screen keyboard enabled", "On-screen keyboard
+disabled").
+
 The feather under the start screen's items says Grimoire's version.
 
 ### 2.2 Buffers
@@ -78,7 +89,9 @@ The feather under the start screen's items says Grimoire's version.
 
 At most eight file buffers: opening a ninth kills the saved one shown least recently ("Killed buffer %s to make
 room"); with every one edited, that one is written first. The three Grimacs starts with cannot be killed. A file
-that is not there yet opens as an empty buffer and is made at its first save.
+that is not there yet opens as an empty buffer and is made at its first save; a new `.org` or `.md` note in Notes
+starts with the header a node made by C-c n f has (its id drawer or front matter, its title from the file's name,
+today's date), modified, typing after it (#550). A computer file outside Notes starts empty, as in Emacs.
 
 The start screen's items are Open project (a notebook, opened at its first page), Jump to bookmark and
 Recently opened files, each with its keys in gray. The arrows,
@@ -108,12 +121,37 @@ command (C-c, then `n +roam`, then `f`). M-x reaches every command by name.
 | C-f C-b C-n C-p C-a C-e, M-f M-b, M-< M->, C-v M-v | moves (the arrows, Home, End and the page keys too) | a finger's swipe turns a screen |
 | C-s, C-r | isearch (C-s and C-r again: the next; RET stays; C-g goes back) | |
 | C-l | the screen cleaned (a flash) | |
+| C-x C-+, C-x C-=, C-x C--, C-x C-0 | text-scale-increase, text-scale-decrease, text-scale-set: every buffer's text a step of 1.2 larger or smaller, or back to the default 85% of the body's size; right after one, `+`, `=`, `-` or `0` alone again (text-scale-adjust's repeat). grimacs.ini keeps it (#550) | |
 | C-x r m, C-x r b, C-x r l | bookmark-set, bookmark-jump, bookmark-bmenu-list | `C-x` chip, `r` |
+| M-%, M-x replace-string | query-replace (`y`/SPC replace, `n`/DEL skip, `!` the rest, `.` this one and stop, `q`/RET/Esc stop, C-g quit, `?` the keys; another key stops and does its own), replace-string: the text as typed, not a regexp; a search with no capital matches any case and the replacement then follows the case it replaces (case-fold-search, case-replace); in the region, else from the caret to the end; nothing typed: the last pair again ("Replaced %d occurrences"). `!` and replace-string are one undo step (#551) | |
+| M-q | fill-paragraph: the paragraph at the caret to fill-column (70; the init file's `(setq fill-column N)`), a list item's hang kept; a heading, keyword, drawer, table or comment line is no paragraph (#551) | |
+| C-t, M-t, M-u, M-l, M-c | transpose-chars, transpose-words, upcase-word, downcase-word, capitalize-word (#551) | |
+| M-s o | occur: *Occur* lists the lines with the text (as typed), RET or `o` goes to one, `n` `p` move, `q` leaves (#551) | |
+| C-x ( C-x ) C-x e, F3 F4 | kmacro-start-macro, kmacro-end-macro, kmacro-end-and-call-macro (then `e` alone again), kmacro-start-macro-or-insert-counter, kmacro-end-or-call-macro: the keyboard's keys recorded as Grimacs takes them, Def in the mode line meanwhile; F3 in a macro puts in its counter (#551) | |
+| C-x r s (x), C-x r i (g), C-x r SPC, C-x r j | copy-to-register, insert-register, point-to-register, jump-to-register: the next key names the register (a run's; not kept) (#551) | `C-x` chip, `r` |
+| C-x r k, C-x r y, C-x r o, C-x r t | kill-rectangle, yank-rectangle, open-rectangle, string-rectangle: the rectangle between the mark and the caret, a column a character (a tab counts one) (#551) | `C-x` chip, `r` |
+| TAB on a heading, S-TAB | org-cycle (FOLDED, then CHILDREN: its own text and its children each folded, then SUBTREE; EMPTY ENTRY with nothing under it), org-global-cycle (OVERVIEW: the top headings, CONTENTS...: every heading, SHOW ALL). Markdown's `#` headings too (markdown-cycle). A folded heading's last line ends in `...` (org-ellipsis); the file is written whole. M-x outline-show-all opens every fold (#552) | |
+| M-Up, M-Down | org-metaup, org-metadown (org-move-subtree-up, -down): a heading's subtree past the subtree of its level before or after it (not past its parent: "Cannot move past superior level or buffer limit"), its folds kept; elsewhere the line past the line before or after it (#552) | |
+| M-S-Left, M-S-Right | org-promote-subtree, org-demote-subtree: every heading of the subtree at the caret a level up or down ("Cannot promote to level 0"; Markdown's stops at `######`) (#552) | |
+| S-Up, S-Down, S-Right, S-Left on an Org heading | org-priority-up, org-priority-down (none → `[#B]`, then `[#A]` or `[#C]`, past them none), org-shiftright, org-shiftleft (the TODO keyword a step on or back; back from none: the last keyword). Off a heading, the shifted arrows select (#552) | |
+| C-c # | org-update-statistics-cookies: `[n/m]` and `[n%]` counted again, as after C-c C-c, C-c C-t and S-Left/S-Right: a heading's counts the checkboxes of its own text's top items, or with none its child headings with a TODO keyword and how many are done; an item's counts its child items' checkboxes (Org's defaults) (#552) | |
+| C-x n s, C-x n n, C-x n w | org-narrow-to-subtree (markdown's too), narrow-to-region (the region's whole lines), widen: Narrow in the mode line; the caret stays inside, what is typed at the end is inside; C-s, M-%, replace-string and M-s o keep inside it; the file is written whole (#552) | |
+| C-c ., C-c ! | org-time-stamp, org-time-stamp-inactive: the date asked (`Date+time [YYYY-MM-DD]: `, read as org-read-date reads one: RET today, `.`, `+3`, `-2`, `+2w`, `+1m`, `+1y`, `2026-12-24`, `12-24` and `24` (the next such day), a weekday's name or its first three letters (the nearest, today too), `14:30` with any) and written as Org writes one, `<2026-12-16 Wed 14:30>` or `[...]`, the weekday in English. On a timestamp it is changed, `+N` counting from its own date (#554) | |
+| C-c C-s, C-c C-d | org-schedule, org-deadline: the heading at or above the caret's planning line (the line after it) gets `SCHEDULED: <...>` or `DEADLINE: <...>` (both on the one line); again, it is changed (#554) | |
+| S-Up, S-Down, S-Right, S-Left on a timestamp | the part under the caret a step on or back (S-Up, S-Down: the year, the month, the day, the hour, the minutes by 5), the day (S-Right, S-Left); a repeater or a range's end is kept. Before a heading's priority and keyword (#554) | |
+| TAB, S-TAB, RET on a table's line | org-table-next-field (the table aligned first: each column as wide as its widest cell, a column right-aligned when at least half its filled cells are numbers, org-table-number-fraction; a rule drawn `\|---+---\|`; past the last cell a new row; `\|-` typed then TAB a rule), org-table-previous-field ("Cannot move to previous table field"), org-table-next-row (a new row when the next is a rule or there is none; RET at the line's very start breaks the line). No formulas (#555) | |
+| C-c C-c, C-c -, C-c \| in a table | org-table-align; org-table-insert-hline (a rule under the row); org-table-create-or-convert-from-region (with a region its lines split at tabs when every line has one, else at commas when every line has one, else at runs of spaces; with none `Table size Columns x Rows [e.g. 5x2]: `, the table on the caret's line when it is blank, else after it, a rule after its first row). Off a table C-c - is org-toggle-item: the line an item (a heading's stars too), an item a line (#555) | |
+| M-Left, M-Right, M-Up, M-Down, M-S-Left, M-S-Right, M-S-Up, M-S-Down in a table | org-table-move-column-left, -right, org-table-move-row-up, -down ("Cannot move column further left", "Cannot move row further"), org-table-delete-column, org-table-insert-column (to the left, the caret in it), org-table-kill-row, org-table-insert-row (above). Off a table M-S-Up and M-S-Down drag the line (org-drag-line-backward, -forward) (#555) | |
+| C-c C-w, C-c M-w | org-refile, org-refile-copy: `Refile to: ` with every heading of the `.org` notes the index holds, as Org lists them with org-refile-use-outline-path `file` (`plan.org/Projects/Garden`; the subtree's own headings left out); a note's name alone, its end. The subtree goes last under its target, a level below it (a top heading at a note's end); another note is changed in its buffer when one visits it (written unless it had edits of its own), else in its file. "Cannot refile to position inside the tree or region" (#555) | |
+| C-c $, C-c C-x C-s | org-archive-subtree: to the archive note beside the note, `plan_archive.org` (Org's default `plan.org_archive` is no note Grimoire keeps), made with Org's line `Archived entries from file plan.org`; the subtree a top heading at its end with ARCHIVE_TIME (`2026-12-16 Wed 17:02`), ARCHIVE_FILE, ARCHIVE_OLPATH, ARCHIVE_CATEGORY and ARCHIVE_TODO in its drawer; the archive note written. "Subtree archived in file: plan_archive.org" (#555) | |
+| C-c C-x a, C-c C-x A | org-toggle-archive-tag (the tags ending at column 77, org-tags-column); org-archive-to-archive-sibling: the subtree last under its sibling `Archive` (made with the ARCHIVE tag when missing), with ARCHIVE_TIME (#555) | |
+| C-c C-e in an Org note | org-export-dispatch: `m` Markdown (ox-md: `m` to `plan.md` beside the note, a note the index keeps; `M` *Org MD Export*), `h` HTML (ox-html: `h` to `plan.html`, `H` a buffer), `t` plain text (ox-ascii: `a`, `u` or `l` to `plan.txt`; `A`, `U` or `L` a buffer). Written over, as Org writes. The title, headings with their TODO keywords, paragraphs, lists and checkboxes, tables (the rows before the first rule a header), src, example and quote blocks, fixed-width lines, rules, the inline markup and links (`id:` and `file:` links to the other note's export); no comments, keywords, drawers, planning lines, priorities or tags; no table of contents or section numbers (as `#+OPTIONS: toc:nil num:nil`). The M-x names org-md-export-to-markdown, org-md-export-as-markdown, org-html-export-to-html, org-html-export-as-html, org-ascii-export-to-ascii, org-ascii-export-as-ascii. In Emacs-Lisp buffers C-c C-e stays eval-buffer (#555) | |
+| C-c a, then a or t | org-agenda: `a` (org-agenda-list) the week from Monday: each day's headings scheduled, due, or with an active timestamp in their line or their text, timed ones first; today also what was scheduled before and is not done (`Sched. 2x:`) and the deadlines of the next 14 days (`In 6 d.:`) or missed (`2 d. ago:`). `t` (org-todo-list) every heading with a TODO keyword not done. The `.org` notes the index holds (an open buffer's text in place of its file's; Markdown notes have no planning). *Org Agenda*: RET or `o` the heading, `n`, `p`, `f` and `b` a week, `.` this week, `g` again, `q` (#554) | |
 | C-x p p | project-switch-project: a notebook | dashboard's Open project |
 | C-x 1, 2, 3, 0, o | "One window: this is paper." | |
 | C-h k, C-h e | describe-key (the echo area says what the keys run), view-echo-area-messages | |
 | C-c d | the start screen | |
-| C-c n f, C-c n i | org-roam-node-find, org-roam-node-insert | header's Search, Insert link |
+| C-c n f, C-c n i | org-roam-node-find, org-roam-node-insert (where no link can go, as on the start screen, it opens the node asked for, as C-c n f does: #550) | header's Search, Insert link |
 | C-c n l, C-c n g, C-c n c | the backlinks buffer, the Graph, a chord chart | header's Links |
 | C-c n d d y t n | the dailies: today, yesterday, tomorrow, a capture today | `C-c` chip, `n`, `d` |
 | RET, C-c C-o | follow the link at the caret (a page, a node, a file in Notes, a web link's message) | a tap on the link |
@@ -124,9 +162,12 @@ command (C-c, then `n +roam`, then `f`). M-x reaches every command by name.
 | M-RET, M-Left, M-Right | a new item or heading; a heading's level | |
 | C-x C-e, M-: | "Grimacs has no Lisp. Try the pen." | |
 
-M-x has the rest by name: org-roam-capture, grimacs-capture-markdown, grimacs-chord-chart, the alias, ref and tag
+A function key bound by Grimacs or the init file runs its command; one bound to nothing types nothing (#551).
+M-x has the rest by name: org-roam-capture, grimacs-capture-markdown, grimacs-chord-chart,
+grimacs-on-screen-keyboard (section 2.1), the alias, ref and tag
 add and remove commands, org-id-get-create, org-roam-node-random, org-roam-db-sync,
-recentf, revert-buffer, recover-this-file, make-directory, butterfly, org-pretty (section 3.6) and dread. A key
+recentf, revert-buffer, recover-this-file, make-directory, butterfly, org-pretty (section 3.6), org-indent-mode (section
+3.7) and dread. A key
 bound to nothing says "%s is undefined"; Ctrl with Alt does nothing. On a computer Command is `s-` (section 2.11).
 
 C-x C-c leaves as Emacs's save-buffers-kill-terminal does (#524). With nothing unsaved Grimacs is left at once, for
@@ -135,7 +176,7 @@ writes it, `n` leaves it unsaved. When one is left unsaved, "Modified buffers ex
 asked, its first row `no` (RET alone stays, the edits kept): `yes` kills the unsaved buffers, their edits gone and
 their files as they were, and leaves. As Emacs's yes-or-no-p, a yes-or-no question takes what is typed as it is:
 `yes` typed whole (or its row picked), never `y`, which is asked again. C-g at either question stays. Every
-question has rows a finger taps. TAB on an Org heading says folding comes later; elsewhere it is the text note's Tab.
+question has rows a finger taps. TAB on a heading folds (below); elsewhere it is the text note's Tab.
 
 ### 2.4 The minibuffer and which-key
 
@@ -196,8 +237,10 @@ In Grimoire's data folder beside settings.ini, written atomically and only when 
     transcriber=<name>
     evil=1
     pretty=0
+    zoom=71
 
-`pretty=0` is written while org-pretty is off (section 3.6); without it, it is on. Recent entries newest first:
+`pretty=0` is written while org-pretty is off (section 3.6); without it, it is on. `zoom=` is the text's size in
+percent of the body's, 50 to 200, written when it is not the default 85 (section 2.3's C-x C-+, #550). Recent entries newest first:
 `recentf-max-saved-items` of them (20 unless the init file sets it, at most 100), written up to half the file's
 64 KiB. It is read strictly: a line whose path leaves Notes (or whose page
 form is not a page's) is dropped, an unknown key is carried as it is, and a file there but unreadable is never
@@ -218,9 +261,12 @@ The recent entries are of both kinds.
 `whichkey` (its prefix), `whichkey.row.N` (`key → command`), `capture`, `readonly` (0, utf8, controls, endings,
 asked; on a computer grimoire, notanote, hardlinks, owner, protected), `loc` (`note:<path in Notes>`,
 `file:<path with ~>`), `backup` (a computer file's `name~` as read, `-` when none), `conflict`, `autosave`, `keys`,
-`keyboard`, `prefix`, `dash.sel`, `dash.row.N`, `line.N`,
+`keyboard` (1 while the header's keyboard is up), `osk` (1 while Settings' On-screen keyboard in Grimacs is on),
+`prefix`, `dash.sel`, `dash.row.N`, `line.N`,
 `line.N.style`, `line.N.seen` (the line as drawn: hidden markers left out, a flower or bullet as `✿ ❀ ✾ ❁ – ◦ •`, an
-entity as its character), `pretty` (1 while org-pretty is on), `mode` (the mode line's mode: Org, Markdown, dread...),
+entity as its character), `line.N.x` (the line's indent from the body's left in pixels: org-indent's, a list item's
+hang), `pretty` (1 while org-pretty is on), `indent` (1 while org-indent is on in the buffer), `mode` (the mode line's
+mode: Org, Markdown, dread...),
 and dread's `dread.dir` (`/notes`), `dread.sel` (the entry at point), `dread.entries` (the names in order, a mark
 before a marked one: `*a.org`, `Dc.org`) and `dread.count`. Text is escaped (`\n`, `\t`, `\\`).
 
@@ -538,15 +584,15 @@ Not yet (docs/BACKLOG.md): capture templates of one's own, snippets and org-temp
 The text note (textnote.rs) and Grimacs's buffers draw a text the same way (textview.rs). A file whose name ends in
 `.org` (any case) is read as Org (orgline.rs); every other text file as Markdown (notemd.rs). The text is never
 changed to style it: every marker stays on screen in a lighter gray, so what the caret edits is what is seen (in
-Grimacs, org-pretty puts them out of sight off the caret's line: section 3.6). Each
+Grimacs, org-pretty puts them out of sight but for the link, emphasis or entity the caret is in: section 3.6). Each
 line is read with only what the line above it left open, so a key lays out again only the lines it changed.
 
 ### 3.1 The Org subset
 
 | Kind | Read as | Drawn as |
 |---|---|---|
-| Heading | one or more `*` at the line's start, then a space (`*bold*` is not one) | bold; level 1 at 1.25 times the text, level 2 at 1.12, deeper at the text's size; the stars gray |
-| Title | `#+title:` | bold at 1.5 times the text, `#+title:` gray |
+| Heading | one or more `*` at the line's start, then a space (`*bold*` is not one) | bold; level 1 at 1.15 times the text, level 2 at 1.07, deeper at the text's size; the stars gray. (Grimacs's sizes, #550: its text is 85% of the body's by default; a text note in Files keeps 1.25 and 1.12 at the body's size) |
+| Title | `#+title:` | bold at 1.25 times the text (a text note's: 1.5), `#+title:` gray |
 | TODO keyword | `TODO` or `DONE` right after a heading's stars | TODO white on a black badge; DONE gray |
 | Priority, tags | `[#A]` after the keyword; `:a:b:` as a heading's last word | gray |
 | Keyword line | any other `#+key:` line, and any other line starting `#+` | gray |
@@ -628,8 +674,15 @@ by `|`), and `links` (how many links' parts are on screen); `tap text link.N` ta
 In Grimacs, org-pretty draws a note with its markup out of sight (orgpretty.rs, #524), as org-bullets,
 org-hide-emphasis-markers and org-appear do together. It is on at first; `M-x org-pretty` turns it off and on ("Org-
 pretty mode enabled", "Org-pretty mode disabled") and grimacs.ini keeps it (`pretty=0`). The text note in Files
-draws as before. The text is never changed: the line the caret is on (its paragraph) shows every marker again, so
-what is edited is what is seen, and only the lines the caret leaves and enters are drawn again.
+draws as before. The text is never changed: as org-appear does, a link, emphasis or an entity shows its markup again
+while the caret is strictly inside it (#561), so what is edited is what is seen there, and the rest of the line stays
+pretty: a link C-c n i inserts, the caret right after it, is drawn as its description, and emphasis closed by its
+last marker shows at once. The caret anywhere in a link shows the whole link (its brackets and target gray), any
+emphasis in it too. A `#+title:` line and a rule show their markup while the caret is on them. Only the paragraph the
+caret leaves or enters such a part of is drawn again. A heading keeps its flower, as org-bullets draws it (#550): a
+heading typed by hand shows its flower as soon as its space is typed, its stars taking no room, the caret before the
+flower at the line's start; a list's bullet stays too. With org-pretty off (and in the text note) the line the caret
+is on shows its links' targets whole, as before.
 
 | Kind | Drawn as |
 |---|---|
@@ -643,12 +696,38 @@ what is edited is what is seen, and only the lines the caret leaves and enters a
 
 Nothing else changes: keyword lines, drawers, blocks, tables and comments draw as in section 3.1.
 
+### 3.7 org-indent (Grimacs)
+
+In Grimacs an Org buffer is drawn as Emacs's org-indent-mode draws it (#560): a heading starts where its parent's
+title starts, and its title's later lines and everything under it (paragraphs, lists, tables, drawers, blocks) start
+where its title starts; a list item's later lines keep their hang on top of that. Before the first heading nothing
+moves. Each level's step is measured on its own heading (its flower and the space after it, at its size), so a
+child's flower sits under its parent's title; a heading that skips a level is placed by its own level. With
+org-pretty off the stars stay at the edge (they show the level) and the text under a heading starts at its title.
+No line is indented past 2/5 of the body's width. The text is never changed: the indent is drawn, as Emacs's
+line-prefix is, and the caret, taps and the selection follow it.
+
+It is on in every Org buffer at first. `M-x org-indent-mode` turns it off and on in the current buffer ("Org-Indent
+mode enabled in current buffer", "Org-Indent mode disabled in current buffer"; in another buffer "Org-Indent mode
+indents Org buffers only"). A file decides it for itself with `#+STARTUP: indent` or `#+STARTUP: noindent` (the last
+such word saying), and the init file for files that say nothing with `(setq org-startup-indented nil)`. Called by the
+init file's code (`(add-hook 'org-mode-hook #'org-indent-mode)`) the command turns it on, as Lisp's call does in Emacs,
+and `(org-indent-mode -1)` in a hook's function turns it off in the buffer visited. The mode line does not name it.
+
 ## 4. Nodes, files and the index
 
 ### 4.1 Where nodes live
 
-Nodes are the `.org` and `.md` files in Grimoire's Notes folder, `grimoire/notes` (store_root()/notes), at any
-depth up to eight path components. New nodes are made at its top, named as org-roam names them:
+Nodes are the `.org` and `.md` files in the notes folder, at any depth up to eight path components. That is
+Grimoire's Notes folder, `grimoire/notes` (store_root()/notes), except on a computer that chose another (#565):
+there, the init file's `org-roam-directory` names it (an existing org-roam folder: Grimacs, the index and the graph
+then use it in place of Notes), else org-roam's own default, `~/org-roam`, when that is a folder. The folder must
+be a real one inside home (a link to it is followed once, so `~/notes` linked to a Dropbox folder works), not home
+itself, Grimoire's data folder, a folder holding it or one inside it but its Notes. The choice is settled once, at
+the run's first use of the notes, and kept to its end (buffers hold paths inside it): a changed `org-roam-directory`
+takes effect at the next start, and *Warnings* says so (`org-roam-directory: the notes move to %s at Grimoire's next
+start (until then %s)`); one Grimacs cannot use is an error there, and the notes stay where they are. Off a computer
+(Kindle, Supernote, Windows) the notes are always Notes. New nodes are made at its top, named as org-roam names them:
 `%Y%m%d%H%M%S-<slug>.org` in local time (`.md` for the Markdown template), taken with O_EXCL; when the name is
 taken the time moves on a second, up to 10 tries. Dailies are `daily/YYYY-MM-DD.org`. Text notes made by the text
 note (`Note 2026-12-12.md`) share the folder and become nodes only once they have an id.
@@ -662,6 +741,7 @@ which Grimacs shows in `*Messages*`):
 | a note that is a link, or not a regular file | NotRegular |
 | a note over 256 KiB (the editor's TEXT_MAX) | TooBig |
 | anything past 4000 files (by path), 20000 nodes, 50000 links or 20000 notebook links to nodes | PastCap |
+| a cloud file not on this computer yet (Dropbox, iCloud: `FileReach::online_only`), never read, so never waited on; the next pass looks again | OnlineOnly |
 
 Emacs's own files are left out without a word: auto-save files `#name#` and lock files `.#name`. Nothing is
 followed through a link, and nothing deeper than eight components is listed.
@@ -742,7 +822,8 @@ too long to save"). The `daily` folder is made when missing, never through a lin
 ### 4.6 The index: `grimoire/roam-index.ini`
 
 A cache like backlinks.ini: deleting it loses nothing, and a file that does not read (a bad line, over 4 MiB,
-another `v=`) is built again. Every answer comes from the notes.
+another `v=`) is built again. Every answer comes from the notes. For a notes folder a computer chose (4.1) the
+cache is `roam-index-<16 hex>.ini` (FNV-1a of the folder's path), so each folder keeps its own.
 
 ```
 # Grimoire: notes' nodes and links for Grimacs (a cache: deleting it loses nothing)

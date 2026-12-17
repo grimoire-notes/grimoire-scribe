@@ -6,7 +6,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Grimoire 2.1.0\n"
 "Report-Msgid-Bugs-To: https://github.com/ganten1998/grimoire-scribe/issues\n"
-"POT-Creation-Date: 2026-12-10 21:36-0600\n"
+"POT-Creation-Date: 2026-12-17 12:17-0600\n"
 "PO-Revision-Date: 2026-11-16 00:00+0000\n"
 "Last-Translator: draft\n"
 "Language-Team: Polish\n"
@@ -231,11 +231,11 @@ msgctxt "tool"
 msgid "Calligraphy pen"
 msgstr "Pióro kaligraficzne"
 
-#: rust/src/actions.rs
+#: rust/src/actions.rs rust/src/layoutbuild.rs
 msgid "Undo"
 msgstr "Cofnij"
 
-#: rust/src/actions.rs
+#: rust/src/actions.rs rust/src/layoutbuild.rs
 msgid "Redo"
 msgstr "Ponów"
 
@@ -302,6 +302,13 @@ msgstr "Ekran"
 #: rust/src/actions.rs
 msgid "Pen feel"
 msgstr "Czułość rysika"
+
+#. TRANSLATORS: (shortcuts lists, about 1100 px at 44 px in bold) on a page: the toolbar takes the focus, so the
+#. arrow keys move over its buttons (Tab, or a controller's Start, by default); again, the page has it back.
+#: rust/src/actions.rs
+#, fuzzy
+msgid "Open the toolbar"
+msgstr "Zwiń pasek narzędzi"
 
 #: rust/src/actions.rs
 msgid "Fold the toolbar"
@@ -735,8 +742,34 @@ msgstr "Szary"
 msgid "New text note"
 msgstr "Nowy notatnik"
 
+#. TRANSLATORS: (Buttons, Gestures and shortcuts lists, about 1100 px at 44 px in bold) in the Library and on a
+#. page: opens Grimacs, the notes' editor (on a page, the page saved first). Grimacs is its name: keep it as
+#. it is.
+#. TRANSLATORS: the name of the notes app (Grimacs), here after "Back to " on the Links bar's back chip of a
+#. notebook it opened (about 500 px at 44 px).
+#. TRANSLATORS: (the home row's and the All apps page's launcher, under its square, about 300 px at 36 px)
+#. Grimacs, the notes' editor. Grimacs is its name: keep it as it is.
+#: rust/src/actions.rs rust/src/editor.rs rust/src/library.rs
+msgid "Grimacs"
+msgstr ""
+
+#. TRANSLATORS: (Buttons, Gestures and shortcuts lists, about 1100 px at 44 px in bold) on a page: makes a new
+#. note in Grimacs that links back to this page, and opens it to type in.
+#: rust/src/actions.rs
+#, fuzzy
+msgid "Capture note"
+msgstr "Notatki Cornell"
+
+#. TRANSLATORS: (Settings > Gestures > Fingers and pen, a card about 640 px wide at 44 px, two lines) the
+#. pen erases what its loop goes round while the fingers (or the pen's button) are held.
+#: rust/src/actions.rs
+#, fuzzy
+msgid "Erase an area while held"
+msgstr "Gumuj przytrzymaniem"
+
 #. TRANSLATORS: the name of a notebook that has none (it is saved with it, as a name given).
-#: rust/src/annotate.rs rust/src/pdfimport.rs rust/src/store.rs rust/src/ui.rs
+#: rust/src/annotate.rs rust/src/pdfimport.rs rust/src/planner.rs
+#: rust/src/store.rs rust/src/ui.rs
 msgid "Untitled"
 msgstr "Bez tytułu"
 
@@ -1506,7 +1539,9 @@ msgstr "Pobrane"
 
 #. TRANSLATORS: Files' row for grimoire/notes, where text notes are kept and New text note makes them (44 px
 #. in a row of 150 px).
-#: rust/src/browser.rs
+#. TRANSLATORS: the Graph of all notebooks' name tag over the notes' dots (Grimacs's notes, as a notebook's name
+#. tag names its pages; the labels' bold 34 px, at most 420 px), and the group of notes beside one notebook's Graph.
+#: rust/src/browser.rs rust/src/roamgraph.rs
 #, fuzzy
 msgid "Notes"
 msgstr "Notatniki"
@@ -1575,10 +1610,10 @@ msgstr "Początek: %s"
 #. the main one), or at 34 px, or two lines of that.
 #. TRANSLATORS: the pairing card's button that closes it and ends the pairing.
 #: rust/src/browser.rs rust/src/calibrate.rs rust/src/editor.rs
-#: rust/src/keyboard.rs rust/src/library.rs rust/src/linkbar.rs
-#: rust/src/linkui.rs rust/src/musicbuild.rs rust/src/packagestore.rs
-#: rust/src/pagesview.rs rust/src/pixelart.rs rust/src/share.rs
-#: rust/src/stickersheet.rs
+#: rust/src/keyboard.rs rust/src/layoutbuild.rs rust/src/library.rs
+#: rust/src/linkbar.rs rust/src/linkui.rs rust/src/musicbuild.rs
+#: rust/src/packagestore.rs rust/src/pagesview.rs rust/src/pixelart.rs
+#: rust/src/plannersheet.rs rust/src/share.rs rust/src/stickersheet.rs
 msgid "Cancel"
 msgstr "Anuluj"
 
@@ -1602,13 +1637,13 @@ msgstr ""
 msgid "Delete (moves it to %s)"
 msgstr "Usuń (przeniesie do %s)"
 
-#: rust/src/browser.rs rust/src/library.rs
+#: rust/src/browser.rs rust/src/layoutbuild.rs rust/src/library.rs
 msgid "Keep it"
 msgstr "Zostaw"
 
 #. TRANSLATORS: in Files too, the title of the question before a file or folder is deleted, with its name.
 #. TRANSLATORS: the title of the question before a notebook is deleted, with its name.
-#: rust/src/browser.rs rust/src/library.rs
+#: rust/src/browser.rs rust/src/layoutbuild.rs rust/src/library.rs
 #, c-format
 msgid "Delete \"%s\"?"
 msgstr "Usunąć „%s”?"
@@ -1674,8 +1709,9 @@ msgstr[2] "Importuj %d obrazów jako notatnik"
 #. (one of three side by side, about 340 px at 34 px in capitals beside an icon; shrinks to fit).
 #. TRANSLATORS: a held page's sheet in the Pages view, a row (about 950 px at 34 px): give the page
 #. a name (its naming keyboard, titled Page name).
-#: rust/src/browser.rs rust/src/editor.rs rust/src/library.rs
-#: rust/src/mapview.rs rust/src/pagesview.rs rust/src/stickersheet.rs
+#: rust/src/browser.rs rust/src/editor.rs rust/src/layoutbuild.rs
+#: rust/src/library.rs rust/src/mapview.rs rust/src/pagesview.rs
+#: rust/src/stickersheet.rs
 msgid "Rename"
 msgstr "Zmień nazwę"
 
@@ -1683,8 +1719,8 @@ msgstr "Zmień nazwę"
 #. moves it to the trash (a row of about 800 px at 44 px).
 #. TRANSLATORS: the button that deletes the saved pen held in the tool picker (the pen's settings only, never
 #. ink), beside Rename (about 340 px at 34 px in capitals beside an icon).
-#: rust/src/browser.rs rust/src/editor.rs rust/src/library.rs
-#: rust/src/pagesview.rs rust/src/stickersheet.rs
+#: rust/src/browser.rs rust/src/editor.rs rust/src/layoutbuild.rs
+#: rust/src/library.rs rust/src/pagesview.rs rust/src/stickersheet.rs
 msgid "Delete"
 msgstr "Usuń"
 
@@ -1790,8 +1826,11 @@ msgstr[1] "Usuń %d odnośniki"
 msgstr[2] "Usuń %d odnośników"
 
 #. TRANSLATORS: a toast in Files: the file or folder went to the trash folder on the Kindle's storage (%s).
+#. TRANSLATORS: Grimacs's dread after x: where the entries went (%s the trash folder as the owner finds
+#. it, "grimoire/trash" on the Kindle); Files' Trash puts them back. One line of about 1200 px at 44 px.
 #. TRANSLATORS: a deleted notebook went to the trash folder on the Kindle's storage (%s).
-#: rust/src/browser.rs rust/src/library.rs rust/src/stickersheet.rs
+#: rust/src/browser.rs rust/src/dread.rs rust/src/library.rs
+#: rust/src/stickersheet.rs
 #, c-format
 msgid "Moved to %s"
 msgstr "Przeniesiono do %s"
@@ -2016,8 +2055,8 @@ msgstr "Zatrzymaj"
 #. 600 px at 44 px).
 #. TRANSLATORS: the Stickers sheet's button that leaves Edit, in its header (about 300 px at 44 px).
 #: rust/src/browser.rs rust/src/editor.rs rust/src/i18n.rs rust/src/keyboard.rs
-#: rust/src/library.rs rust/src/linkcard.rs rust/src/linkui.rs
-#: rust/src/stickersheet.rs
+#: rust/src/layoutbuild.rs rust/src/library.rs rust/src/linkcard.rs
+#: rust/src/linkui.rs rust/src/stickersheet.rs
 msgid "Done"
 msgstr "Gotowe"
 
@@ -2036,7 +2075,7 @@ msgstr "Rozmiar"
 
 #. TRANSLATORS: Files' Sort chip on its path bar while the rows go by name (one word of about 220 px at
 #. 34 px in bold; a tap puts the newest first).
-#: rust/src/browser.rs
+#: rust/src/browser.rs rust/src/layoutbuild.rs
 msgid "Name"
 msgstr "Nazwa"
 
@@ -2076,7 +2115,8 @@ msgctxt "keyboard"
 msgid "Folder"
 msgstr "Folder"
 
-#: rust/src/browser.rs rust/src/library.rs rust/src/stickersheet.rs
+#: rust/src/browser.rs rust/src/layoutbuild.rs rust/src/library.rs
+#: rust/src/stickersheet.rs
 msgctxt "keyboard"
 msgid "Name"
 msgstr "Nazwa"
@@ -2238,11 +2278,11 @@ msgstr "Anuluj (dotknij palcem)"
 msgid "Touch was fine: skip (tap with the pen)"
 msgstr "Dotyk był dobry: pomiń (dotknij rysikiem)"
 
-#: rust/src/calibrate.rs
+#: rust/src/calibrate.rs rust/src/layoutbuild.rs
 msgid "Save"
 msgstr "Zapisz"
 
-#: rust/src/calibrate.rs
+#: rust/src/calibrate.rs rust/src/layoutbuild.rs
 msgid "Start over"
 msgstr "Zacznij od nowa"
 
@@ -2267,6 +2307,123 @@ msgstr "Rysik gotowy."
 #: rust/src/calibrate.rs
 msgid "Calibration saved"
 msgstr "Kalibrację zapisano"
+
+#. TRANSLATORS: Settings > Gestures > Fingers and pen: a place for the fingers that does nothing (a card
+#. about 640 px wide at 44 px, and after "Two fingers on the page: ").
+#: rust/src/chordsheet.rs
+#, fuzzy
+msgctxt "chord"
+msgid "Off"
+msgstr "Wyłączone"
+
+#. TRANSLATORS: Settings > Gestures > Fingers and pen: the writing hand is the left one, so the fingers rest on the
+#. right (a card about 640 px wide at 44 px, and after "Writing hand: ").
+#: rust/src/chordsheet.rs
+msgctxt "hand"
+msgid "Left"
+msgstr ""
+
+#. TRANSLATORS: Settings > Gestures > Fingers and pen: the writing hand is the right one (the built-in).
+#: rust/src/chordsheet.rs
+#, fuzzy
+msgctxt "hand"
+msgid "Right"
+msgstr "Noc"
+
+#. TRANSLATORS: Settings > Gestures > Fingers and pen: a pick sheet's title (the header, about 1000 px at 44 px
+#. bold): what the pen does while two fingers are held still on the page.
+#: rust/src/chordsheet.rs
+#, fuzzy
+msgid "Two fingers on the page"
+msgstr "Odnośniki na stronie"
+
+#. TRANSLATORS: a pick sheet's title (the header): two fingers held still at the right edge of the screen,
+#. for a left-handed writer.
+#: rust/src/chordsheet.rs
+#, fuzzy
+msgid "Two fingers at the right edge"
+msgstr "2 palce w prawo"
+
+#. TRANSLATORS: a pick sheet's title (the header): two fingers held still at the left edge of the screen.
+#: rust/src/chordsheet.rs
+#, fuzzy
+msgid "Two fingers at the left edge"
+msgstr "2 palce w lewo"
+
+#. TRANSLATORS: a pick sheet's title (the header): one finger held still on the page.
+#: rust/src/chordsheet.rs
+#, fuzzy
+msgid "One finger"
+msgstr "1 palec w górę"
+
+#. TRANSLATORS: a pick sheet's title (the header): which hand holds the pen (Right or Left).
+#: rust/src/chordsheet.rs
+#, fuzzy
+msgid "Writing hand"
+msgstr "Oczekuje"
+
+#. TRANSLATORS: Settings > Gestures > Fingers and pen, a row (about 1300 px at 44 px bold): %s is what the pen
+#. does while two fingers are held still on the page (an action's name, or Off).
+#: rust/src/chordsheet.rs
+#, fuzzy, c-format
+msgid "Two fingers on the page: %s"
+msgstr "Ta strona nie ma jeszcze odnośników."
+
+#. TRANSLATORS: a row of the same sheet: two fingers held still at the right edge (a left-handed writer).
+#: rust/src/chordsheet.rs
+#, c-format
+msgid "Two fingers at the right edge: %s"
+msgstr ""
+
+#. TRANSLATORS: a row of the same sheet: two fingers held still at the left edge (a right-handed writer).
+#: rust/src/chordsheet.rs
+#, c-format
+msgid "Two fingers at the left edge: %s"
+msgstr ""
+
+#. TRANSLATORS: a row of the same sheet: one finger held still on the page, then one stroke of the pen.
+#: rust/src/chordsheet.rs
+#, fuzzy, c-format
+msgid "One finger: %s"
+msgstr "Folder: %s"
+
+#. TRANSLATORS: Settings > Gestures, a row (about 1300 px at 44 px bold), and the sheet it opens's title: what the
+#. pen does while fingers are held still on the page.
+#: rust/src/chordsheet.rs
+#, fuzzy
+msgid "Fingers and pen"
+msgstr "kształt palca"
+
+#. TRANSLATORS: Settings > Gestures > Fingers and pen, a row (about 1300 px at 44 px bold): %s is Right or Left,
+#. the hand that holds the pen (the fingers rest on the other side).
+#: rust/src/chordsheet.rs
+#, c-format
+msgid "Writing hand: %s"
+msgstr ""
+
+#. TRANSLATORS: the hint below the Fingers and pen sheet's rows (about 1300 px at 44 px bold, or two lines at 34 px).
+#: rust/src/chordsheet.rs
+msgid ""
+"Hold the fingers still until rings show around them, then use the pen. Lift "
+"them and the pen goes back to its tool."
+msgstr ""
+
+#. TRANSLATORS: a second hint on the same sheet (about 1300 px at 44 px bold, or two lines at 34 px): one finger
+#. held still gives the pen one stroke, and the pen must start far from the finger.
+#: rust/src/chordsheet.rs
+msgid ""
+"One finger works for one stroke, with the pen started well away from it."
+msgstr ""
+
+#. TRANSLATORS: a hint on the same sheet while Settings > Gestures' switch is off (about 1300 px at 44 px bold,
+#. or two lines at 34 px).
+#: rust/src/chordsheet.rs
+msgid "Gestures are off: these wait until they are on."
+msgstr ""
+
+#: rust/src/chordsheet.rs rust/src/library.rs
+msgid "Couldn't save gestures."
+msgstr "Nie można zapisać gestów."
 
 #. TRANSLATORS: the Status bar settings page's row for how large the shared status bar is, which a
 #. tap moves to the next size. Two lines of about 365 px at 34 px.
@@ -2355,6 +2512,128 @@ msgstr "Ta strona jest teraz ekranem uśpienia"
 msgid "Couldn't save sleep screen"
 msgstr "Nie można zapisać ekranu uśpienia"
 
+#. TRANSLATORS: Grimacs's dread (its directory buffer, Emacs's dired) when a folder cannot be listed: %s is the
+#. folder's path in Grimoire's data folder. One line of about 1200 px at 44 px.
+#: rust/src/dread.rs
+#, c-format
+msgid "Can't list %s"
+msgstr ""
+
+#. TRANSLATORS: Grimacs's dread (Emacs's dired) when the folder typed at C-x d is above Grimoire's data
+#. folder, or one of its own it keeps to itself. Keep "dread" (its name). One line of about 1200 px at 44 px.
+#: rust/src/dread.rs
+msgid "dread stays inside Grimoire's data folder."
+msgstr ""
+
+#. TRANSLATORS: Grimacs's echo area on a computer when a path starts with ~name (another user's home
+#. folder, which Grimacs never opens): %s is the name. One line of about 1300 px at 44 px.
+#: rust/src/dread.rs rust/src/grimacscmd.rs
+#, c-format
+msgid "~%s: other users' folders are not opened."
+msgstr ""
+
+#. TRANSLATORS: Grimacs's C-x d prompt (dread, its directory buffer: Emacs's dired), a folder's path in Grimoire's
+#. data folder, "/" standing for that folder. Keep "Dread" (its name). About 700 px at 44 px.
+#: rust/src/dread.rs
+msgid "Dread (directory): "
+msgstr ""
+
+#. TRANSLATORS: Grimacs's echo area when a link or C-x C-f names a file outside the Notes
+#. folder, which Grimacs never opens. One line of about 1100 px at 44 px.
+#: rust/src/dread.rs rust/src/grimacscmd.rs
+msgid "Grimacs visits files in Notes only."
+msgstr ""
+
+#. TRANSLATORS: Grimacs's dread when a folder would be made, or an entry renamed or moved, outside the
+#. Notes folder (dread changes nothing else). Keep "dread". One line of about 1200 px at 44 px.
+#: rust/src/dread.rs
+msgid "dread writes inside Notes only."
+msgstr ""
+
+#. TRANSLATORS: Grimacs's dread (Emacs's dired), the `+` prompt: a new folder's name, made in the folder
+#. listed. About 600 px at 44 px.
+#: rust/src/dread.rs
+msgid "Create directory: "
+msgstr ""
+
+#: rust/src/dread.rs
+#, fuzzy, c-format
+msgid "%d file"
+msgid_plural "%d files"
+msgstr[0] "Wszystkie pliki"
+msgstr[1] "Wszystkie pliki"
+msgstr[2] "Wszystkie pliki"
+
+#. TRANSLATORS: Grimacs's dread (Emacs's dired), the R prompt: where the entry goes (%s its name, or "2 files").
+#. About 900 px at 44 px.
+#: rust/src/dread.rs
+#, fuzzy, c-format
+msgid "Rename %s to: "
+msgstr "Zmień nazwę strony"
+
+#. TRANSLATORS: Grimacs's dread, the C prompt: where a copy of the file goes (%s its name, or "2 files").
+#. About 900 px at 44 px.
+#: rust/src/dread.rs
+#, c-format
+msgid "Copy %s to: "
+msgstr ""
+
+#. TRANSLATORS: Grimacs's dread (Emacs's dired), x with nothing flagged with d (Emacs's words). One line.
+#: rust/src/dread.rs
+msgid "(No deletions requested)"
+msgstr ""
+
+#. TRANSLATORS: Grimacs's dread, x's question for one entry (%s its name): it goes to Grimoire's trash, from
+#. where Files puts it back. Keep "(yes or no)" and the answers yes and no as they are. About 1200 px at 44 px.
+#: rust/src/dread.rs
+#, fuzzy, c-format
+msgid "Move %s to the trash? (yes or no) "
+msgstr "Dodawanie stron książki: %d z %d"
+
+#. TRANSLATORS: as "Move %s to the trash? (yes or no) ", asked when the init file sets use-short-answers:
+#. keep "(y or n)" and the answers y and n as they are.
+#: rust/src/dread.rs
+#, fuzzy, c-format
+msgid "Move %s to the trash? (y or n) "
+msgstr "Dodawanie stron książki: %d z %d"
+
+#. TRANSLATORS: as "Move %s to the trash? (yes or no) ", for %d entries.
+#: rust/src/dread.rs
+#, c-format
+msgid "Move %d file to the trash? (yes or no) "
+msgid_plural "Move %d files to the trash? (yes or no) "
+msgstr[0] ""
+msgstr[1] ""
+msgstr[2] ""
+
+#. TRANSLATORS: as "Move %s to the trash? (y or n) ", for %d entries.
+#: rust/src/dread.rs
+#, fuzzy, c-format
+msgid "Move %d file to the trash? (y or n) "
+msgid_plural "Move %d files to the trash? (y or n) "
+msgstr[0] "Dodawanie stron książki: %d z %d"
+msgstr[1] "Dodawanie stron książki: %d z %d"
+msgstr[2] "Dodawanie stron książki: %d z %d"
+
+#. TRANSLATORS: Grimacs's dread when a folder could not be made (%s its path). One line.
+#: rust/src/dread.rs
+#, fuzzy, c-format
+msgid "Can't make %s"
+msgstr "Nie można przenieść notatnika."
+
+#. TRANSLATORS: Grimacs's dread when a copy could not be made: a folder, a file over 64 MB, a name taken,
+#. or a place outside Notes. One line of about 1200 px at 44 px.
+#: rust/src/dread.rs
+msgid "Couldn't copy: dread copies files into Notes, never over one."
+msgstr ""
+
+#. TRANSLATORS: Grimacs's dread when an entry could not be moved to the trash (%s its name): outside
+#. Notes, or the storage refused it. One line of about 1200 px at 44 px.
+#: rust/src/dread.rs
+#, fuzzy, c-format
+msgid "Couldn't move %s to the trash"
+msgstr "Nie można przenieść do kosza."
+
 #. TRANSLATORS: the title of the keyboard that names the page a held link goes to (about 1500 px at 44 px).
 #. TRANSLATORS: the naming keyboard's title, 96 px text-field header.
 #: rust/src/editor.rs rust/src/pagesview.rs
@@ -2369,6 +2648,14 @@ msgstr "Nie można zapisać nazwy strony."
 #: rust/src/editor.rs
 msgid "Paper for this page"
 msgstr "Papier tej strony"
+
+#. TRANSLATORS: the paper tile before Custom music..., here and in the editor's paper sheet (the same room:
+#. 192 px at 31 px in New notebook sideways, on one line or two): it opens the sheet that composes a page
+#. from regions (a paper, a heading, a checklist, a calendar...).
+#: rust/src/editor.rs rust/src/library.rs
+#, fuzzy
+msgid "Custom layout..."
+msgstr "Własna muzyka..."
 
 #. TRANSLATORS: the last paper's tile, here and in the editor's paper sheet: it opens a sheet
 #. that builds a music paper from parts (192 px at 31 px in New notebook sideways, on one
@@ -2549,7 +2836,7 @@ msgstr "Ostre"
 msgid "%d%%"
 msgstr "%d%%"
 
-#: rust/src/editor.rs
+#: rust/src/editor.rs rust/src/library.rs
 msgid "Couldn't save page. Is the storage full?"
 msgstr "Nie można zapisać strony. Czy pamięć jest pełna?"
 
@@ -2802,16 +3089,11 @@ msgid "Name the new page"
 msgstr "Nazwij nową stronę"
 
 #. TRANSLATORS: a toast (about 1700 px at 44 px in bold, or two lines).
+#. TRANSLATORS: a toast (about 1700 px at 44 px in bold, or two lines): the note Link to...'s
+#. Note... was to make could not be written, so no link was made.
 #: rust/src/editor.rs
 msgid "Couldn't save link."
 msgstr "Nie można zapisać odnośnika."
-
-#. TRANSLATORS: a toast (about 1700 px at 44 px in bold, or two lines): a new link was made to
-#. the page with this name in the Index (%s).
-#: rust/src/editor.rs
-#, c-format
-msgid "Linked to %s."
-msgstr "Połączono z %s."
 
 #. TRANSLATORS: a toast, once, after the first link is made (about 1700 px at 44 px in bold, or two
 #. lines): a finger's tap on the link goes where it goes; a finger held on it opens its card (rename,
@@ -2819,6 +3101,17 @@ msgstr "Połączono z %s."
 #: rust/src/editor.rs
 msgid "Linked. Finger tap to go there; hold for more."
 msgstr "Połączono. Dotknij palcem, aby przejść; przytrzymaj, by zrobić więcej."
+
+#. TRANSLATORS: a toast (about 1700 px at 44 px in bold, or two lines): a new link was made to the note of
+#. Grimacs's with this title (%s).
+#. TRANSLATORS: a toast (about 1700 px at 44 px in bold, or two lines): a new link was made to
+#. the page with this name in the Index (%s).
+#. TRANSLATORS: a toast (about 1700 px at 44 px in bold, or two lines): a new link was made to the
+#. note of Grimacs's with this title (%s).
+#: rust/src/editor.rs
+#, c-format
+msgid "Linked to %s."
+msgstr "Połączono z %s."
 
 #. TRANSLATORS: a toast (about 1700 px at 44 px in bold, or two lines): New page... added page %d at the
 #. end of the notebook and the new link goes to it.
@@ -2913,6 +3206,26 @@ msgstr "Nazwij nową stronę"
 msgid "Hold a saved pen to rename or delete it."
 msgstr ""
 
+#. TRANSLATORS: a toast (about 1700 px at 44 px in bold, or two lines): the note picked in Link to...'s
+#. Note... has an ID a notebook page's link cannot hold (too long, or with spaces).
+#: rust/src/editor.rs
+msgid "This note's ID can't be linked from a page."
+msgstr ""
+
+#. TRANSLATORS: a toast (about 1700 px at 44 px in bold, or two lines): a new link to a note is refused, as
+#. older versions of Grimoire keep only so many bytes of links they do not read (about 12 KiB).
+#: rust/src/editor.rs
+msgid ""
+"This notebook has as many note links as older versions of Grimoire can keep."
+msgstr ""
+
+#. TRANSLATORS: a toast (about 1700 px at 44 px in bold, or two lines): Link to...'s Note... made a note
+#. of Grimacs's with this title (%s) from the page, and the new link goes to it.
+#: rust/src/editor.rs
+#, fuzzy, c-format
+msgid "Linked to new note «%s»."
+msgstr "Połączono z nową stroną %d."
+
 #: rust/src/editor.rs
 msgid "Hold: Quick"
 msgstr "Przytrzymanie: szybko"
@@ -2928,6 +3241,14 @@ msgstr "Przytrzymanie: normalnie"
 #: rust/src/editor.rs
 msgid "No shape in the last stroke."
 msgstr "Ostatnia kreska nie tworzy kształtu."
+
+#. TRANSLATORS: a Links bar "Linked from" row of a note of Grimacs's with no title (about 700 px at 44 px).
+#. TRANSLATORS: what a link to a note of Grimacs's is called while its title is not known yet (a Links bar
+#. chip, the long-press card's title; about 700 px at 44 px).
+#: rust/src/editor.rs rust/src/linkbar.rs
+#, fuzzy
+msgid "Note"
+msgstr "Notatniki"
 
 #. TRANSLATORS: a toast (about 1700 px at 44 px in bold, or two lines): a finger tapped a link
 #. whose page was deleted (or that a newer Grimoire made, to a place this one cannot open).
@@ -3001,6 +3322,17 @@ msgstr "Całe kreski"
 msgid "Eraser: %s"
 msgstr "Gumka: %s"
 
+#. TRANSLATORS: a toast (about 1700 px at 44 px in bold, or two lines) after Use layout on the Custom
+#. layout sheet, when the owner chose to change every page that was on the same layout; %d is how many
+#. pages were changed (pages made by a newer version are left as they are and not counted).
+#: rust/src/editor.rs
+#, fuzzy, c-format
+msgid "Changed %d page"
+msgid_plural "Changed %d pages"
+msgstr[0] "Dodaj %d stronę"
+msgstr[1] "Dodaj %d strony"
+msgstr[2] "Dodaj %d stron"
+
 #. TRANSLATORS: the staying notice while a notebook's page is drawn as the open page's template (the
 #. Templates sheet's From a notebook..., issue #195): a few seconds on a dense page.
 #: rust/src/editor.rs
@@ -3035,17 +3367,27 @@ msgstr "Nie można użyć zdjęcia (zob. %s)."
 msgid "Unknown finger shape. See Settings > Gestures."
 msgstr "Nieznany gest palcami. Zob. Ustawienia > Gesty."
 
-#. TRANSLATORS: a toast (about 1700 px at 44 px in bold, or two lines): a link to another notebook's page
-#. was followed, but that notebook or page is gone.
-#: rust/src/editor.rs
-msgid "Notebook or page no longer exists."
-msgstr "Notatnik lub strona już nie istnieje."
+#: rust/src/editor.rs rust/src/linkbar.rs
+#, c-format
+msgid "Back to %s"
+msgstr "Wróć do %s"
 
+#. TRANSLATORS: a toast (about 1700 px at 44 px in bold, or two lines): a link to a note was followed, but
+#. the page's links could not be written first, so the page stays.
 #: rust/src/editor.rs
 msgid "Couldn't save links."
 msgstr "Nie można zapisać odnośników."
 
-#: rust/src/editor.rs
+#. TRANSLATORS: a toast (about 1700 px at 44 px in bold, or two lines): a link to another notebook's page
+#. was followed, but that notebook or page is gone.
+#. TRANSLATORS: a toast when a link in a text note goes to a notebook's page that is gone (deleted). One
+#. line of about 1500 px at 44 px.
+#: rust/src/editor.rs rust/src/textnote.rs
+msgid "Notebook or page no longer exists."
+msgstr "Notatnik lub strona już nie istnieje."
+
+#. TRANSLATORS: (also) when a page cannot be opened.
+#: rust/src/editor.rs rust/src/grimacscmd.rs
 msgid "Couldn't open page."
 msgstr "Nie można otworzyć strony."
 
@@ -3096,7 +3438,7 @@ msgstr "Całe kreski"
 
 #. TRANSLATORS: Select mode's Copy button when the selection carries links: %d is how many
 #. (shown so the writer sees the links go along before acting).
-#: rust/src/editor/select.rs
+#: rust/src/editor/select.rs rust/src/plannersheet.rs
 #, c-format
 msgid "%d link"
 msgid_plural "%d links"
@@ -3215,6 +3557,1468 @@ msgctxt "bar"
 msgid "p. %d"
 msgstr "s. %d"
 
+#. TRANSLATORS: Grimacs's *scratch* buffer's first line (Emacs's words, made Grimacs's), a comment: keep the
+#. `;; ` before it. About 1500 px at 44 px; it wraps.
+#: rust/src/grimacs.rs
+msgid ""
+";; This buffer is for notes you don't want to keep. Grimacs has no Lisp; it "
+"has ink."
+msgstr ""
+
+#. TRANSLATORS: the *scratch* buffer's second line, a comment: keep the `;; `; C-c n f is a key (keep it).
+#: rust/src/grimacs.rs
+msgid ";; To make a note, use C-c n f and type a title."
+msgstr ""
+
+#. TRANSLATORS: the line over a capture buffer in Grimacs (org-capture's own words): C-c C-c and C-c C-k are
+#. keys (keep them). One line of about 1700 px at 44 px in the fixed face.
+#: rust/src/grimacs.rs
+msgid "Capture buffer. Finish ‘C-c C-c’, abort ‘C-c C-k’."
+msgstr ""
+
+#. TRANSLATORS: (also) the label at the left of the on-screen keyboard's text line on a text note.
+#. TRANSLATORS: the label at the left of the on-screen keyboard's text line on a text note: the line typed there
+#. goes into the note at the caret when Done is tapped (keep it short: about 200 px at 44 px in bold).
+#: rust/src/grimacs.rs rust/src/textnote.rs
+msgctxt "keyboard"
+msgid "Line"
+msgstr ""
+
+#. TRANSLATORS: (also) Grimoire's name and version.
+#: rust/src/grimacs.rs rust/src/library.rs
+#, c-format
+msgid "Grimoire %s"
+msgstr "Grimoire %s"
+
+#. TRANSLATORS: Grimacs's prompt for a date (org-read-date's words): %s the date taken when nothing is typed
+#. (YYYY-MM-DD). About 600 px at 44 px.
+#: rust/src/grimacsagenda.rs
+#, c-format
+msgid "Date+time [%s]: "
+msgstr ""
+
+#. TRANSLATORS: Grimacs's echo area (Org's own words) for a subtree command above the first heading. About
+#. 700 px at 44 px.
+#: rust/src/grimacsagenda.rs rust/src/grimacsorg.rs rust/src/grimacsrefile.rs
+msgid "Before first headline"
+msgstr ""
+
+#. TRANSLATORS: Grimacs's echo area when a date typed cannot be read: %s what was typed. About 700 px at 44 px.
+#: rust/src/grimacsagenda.rs
+#, fuzzy, c-format
+msgid "Not a date: %s"
+msgstr "Nazwa: %s"
+
+#. TRANSLATORS: Grimacs's echo area after C-g (Emacs's keyboard-quit). One word, about 300 px at 44 px.
+#. TRANSLATORS: (also) Grimacs's echo area after C-g.
+#: rust/src/grimacsagenda.rs rust/src/grimacscmd.rs rust/src/grimacsedit.rs
+#: rust/src/grimacsexport.rs
+msgid "Quit"
+msgstr ""
+
+#. TRANSLATORS: Grimacs's echo area after C-c a (org-agenda's dispatcher): `a` and `t` are keys (keep
+#. them). About 900 px at 44 px.
+#: rust/src/grimacsagenda.rs
+msgid "Agenda: a for the week, t for the TODO list"
+msgstr ""
+
+#. TRANSLATORS: Grimacs's echo area when a note with no edits was changed by another program and is
+#. read again. One line of about 1000 px at 44 px.
+#: rust/src/grimacscmd.rs
+msgid "Reverted buffer from file"
+msgstr ""
+
+#. TRANSLATORS: Grimacs's echo area for a path in Notes with more than 8 parts (folders and the note's
+#. name, Notes itself counted as the first folder). One line of about 1000 px at 44 px.
+#: rust/src/grimacscmd.rs
+msgid "Notes go at most 8 folders deep."
+msgstr ""
+
+#. TRANSLATORS: Grimacs's echo area for a path in Notes with a folder or name starting with "." or "#"
+#. (hidden names, and Emacs's auto-save files #name#). Keep ". or #". One line of about 1100 px at 44 px.
+#: rust/src/grimacscmd.rs
+#, fuzzy
+msgid "A name in Notes can't start with . or #."
+msgstr "Nazwa nie może zaczynać się ani kończyć kropką."
+
+#. TRANSLATORS: Grimacs's echo area for a file in Notes that is not a note (a name not ending in .org or
+#. .md). Keep ".org" and ".md". One line of about 1000 px at 44 px.
+#: rust/src/grimacscmd.rs
+msgid "Notes holds .org and .md notes only."
+msgstr ""
+
+#. TRANSLATORS: Grimacs's echo area when its notes folder is missing and cannot be made, or is a file or a link:
+#. %s is the folder's path. One line of about 1700 px at 44 px.
+#: rust/src/grimacscmd.rs
+#, fuzzy, c-format
+msgid "Notes (%s) is not a folder Grimacs can use."
+msgstr "To zastępuje kształt z nowszej wersji Grimoire."
+
+#. TRANSLATORS: (also) when a new note cannot be made.
+#. TRANSLATORS: a toast when Files' New text note could not make the file (a full storage). One line of about
+#. 1000 px at 44 px.
+#: rust/src/grimacscmd.rs rust/src/textnote.rs
+#, fuzzy
+msgid "Couldn't make note."
+msgstr "Nie można przenieść notatnika."
+
+#. TRANSLATORS: (also) a text note's toast for a file over its size limit.
+#. TRANSLATORS: a toast when a text file tapped in Files is larger than a text note may be (256 KB). One line
+#. of about 1500 px at 44 px.
+#: rust/src/grimacscmd.rs rust/src/textnote.rs
+msgid "File too large to open."
+msgstr ""
+
+#. TRANSLATORS: a toast when a text file tapped in Files could not be read (gone since it was listed, or a
+#. link). One line of about 1000 px at 44 px.
+#: rust/src/grimacscmd.rs rust/src/library.rs
+#, fuzzy
+msgid "Couldn't open file."
+msgstr "Nie można otworzyć folderu."
+
+#. TRANSLATORS: Grimacs's echo area (Emacs's words) when C-x C-f names a file that is not there yet: an empty
+#. buffer, the file written at its first save. Keep the parentheses. One line of about 500 px at 44 px.
+#: rust/src/grimacscmd.rs
+#, fuzzy
+msgid "(New file)"
+msgstr "Nowy folder"
+
+#. TRANSLATORS: Grimacs's echo area (Emacs's words) when the new file's folders are not there either; M-x
+#. make-directory and RET are a command and a key (keep them). One line of about 1900 px at 44 px.
+#: rust/src/grimacscmd.rs
+msgid "Use M-x make-directory RET RET to create the directory and its parents"
+msgstr ""
+
+#. TRANSLATORS: Grimacs's echo area for a note whose file name is too long for a save to write (made by
+#. another program): %s is the file's name. About 1500 px at 44 px.
+#: rust/src/grimacscmd.rs
+#, c-format
+msgid "%s opened read only: its name is too long to save."
+msgstr ""
+
+#. TRANSLATORS: Grimacs's echo area (and a text note's toast) for a file a save could not write back as it
+#. is (not UTF-8, a control character, mixed line endings): %s is the file's name. About 1500 px at 44 px.
+#. TRANSLATORS: a toast when an Org file (.org) tapped in Files opens read only because saving it would change
+#. its bytes (it is not UTF-8, holds a control character such as a form feed, or mixes line endings): %s is the
+#. file's name. One line of about 1500 px at 44 px, or two.
+#: rust/src/grimacscmd.rs rust/src/textnote.rs
+#, c-format
+msgid "%s opened read only: saving would change it."
+msgstr ""
+
+#. TRANSLATORS: Grimacs's echo area (Emacs's words) when a note's auto-save file (#name#, its unsaved
+#. edits) is newer than the note: %s is the note's name; M-x recover-this-file is a command (keep it).
+#. One line of about 1700 px at 44 px.
+#: rust/src/grimacscmd.rs
+#, c-format
+msgid "%s has auto save data; consider M-x recover-this-file"
+msgstr ""
+
+#. TRANSLATORS: Grimacs's echo area when a ninth file is opened and every open file has unsaved edits that are
+#. written only when asked (files on a computer): C-x s saves them. One line of about 1500 px at 44 px.
+#: rust/src/grimacscmd.rs
+msgid "No room: save or kill a buffer first (C-x s)."
+msgstr ""
+
+#. TRANSLATORS: Grimacs's echo area when a note could not be written (the storage full, or the file
+#. refused). One line of about 600 px at 44 px.
+#: rust/src/grimacscmd.rs
+#, fuzzy
+msgid "Not saved"
+msgstr "Nie wczytano"
+
+#. TRANSLATORS: Grimacs's echo area when a ninth note is opened and the note shown least recently (saved) is
+#. closed to keep eight: %s is its name. One line of about 1500 px at 44 px.
+#: rust/src/grimacscmd.rs
+#, c-format
+msgid "Killed buffer %s to make room"
+msgstr ""
+
+#. TRANSLATORS: Grimacs's question (Emacs's words) when a file is saved into folders that are not there: %s is
+#. the folder; y makes it (and its parents) and saves, n saves nothing. Keep "(y or n)" as it is. One line of
+#. about 1700 px at 44 px.
+#: rust/src/grimacscmd.rs
+#, c-format
+msgid "Directory %s does not exist; create? (y or n)"
+msgstr ""
+
+#. TRANSLATORS: Grimacs's echo area when a folder could not be made (a file in its place, the storage full,
+#. or no right to write there): %s is the folder. One line of about 1200 px at 44 px.
+#: rust/src/grimacscmd.rs
+#, fuzzy, c-format
+msgid "Couldn't make %s."
+msgstr "Nie można przenieść notatnika."
+
+#. TRANSLATORS: Grimacs's echo area after C-x C-s (Emacs's words): %s is the note's path in Notes (a
+#. computer file's, with ~ for home). One line of about 1200 px at 44 px.
+#: rust/src/grimacscmd.rs
+#, fuzzy, c-format
+msgid "Wrote %s"
+msgstr "Kod %s"
+
+#. TRANSLATORS: Grimacs's echo area (Emacs's words) after n or C-g at the question that makes a new file's folders:
+#. nothing was saved. One word, about 400 px at 44 px.
+#: rust/src/grimacscmd.rs
+#, fuzzy
+msgid "Canceled"
+msgstr "Anuluj"
+
+#. TRANSLATORS: Grimacs's echo area (Emacs's words) when a bookmark named by a command of the init file's
+#. is not there: %s is its name. One line of about 900 px at 44 px.
+#: rust/src/grimacscmd.rs
+#, c-format
+msgid "Invalid bookmark %s"
+msgstr ""
+
+#. TRANSLATORS: Grimacs's echo area on a computer for a file whose bytes are not on this computer yet
+#. (a cloud file): %s is its path. One line of about 1300 px at 44 px.
+#: rust/src/grimacscmd.rs
+#, c-format
+msgid "%s is online only: download it first."
+msgstr ""
+
+#. TRANSLATORS: Grimacs's echo area on a computer for a path that is no file Grimacs can open (a
+#. device, a pipe, a socket): %s is its path. One line of about 1100 px at 44 px.
+#: rust/src/grimacscmd.rs
+#, c-format
+msgid "%s is not a regular file."
+msgstr ""
+
+#. TRANSLATORS: Grimacs's echo area (Emacs's words) on a computer when a file is there but the account
+#. may not read it. One line of about 1000 px at 44 px.
+#: rust/src/grimacscmd.rs
+#, fuzzy
+msgid "File exists, but cannot be read"
+msgstr "Nie można odczytać nazw stron."
+
+#. TRANSLATORS: Grimacs's echo area on a computer for a file that is not text (a picture, a program):
+#. %s is its path. One line of about 1000 px at 44 px.
+#: rust/src/grimacscmd.rs
+#, c-format
+msgid "%s is not a text file."
+msgstr ""
+
+#. TRANSLATORS: Grimacs's echo area on a computer for a file in Grimoire's own data folder that is not in
+#. Notes: it opens read only. One line of about 1100 px at 44 px.
+#: rust/src/grimacscmd.rs
+msgid "Grimoire's own files open read only."
+msgstr ""
+
+#. TRANSLATORS: Grimacs's echo area on a computer for a file in Notes that is no note (not .org or .md, or a
+#. name Notes does not take): it opens read only. One line of about 1300 px at 44 px.
+#: rust/src/grimacscmd.rs
+msgid "Inside Grimoire's folder, Grimacs edits notes only."
+msgstr ""
+
+#. TRANSLATORS: Grimacs's echo area on a computer for a file with more than one name (hard links), which a
+#. save would split: %s is its path. One line of about 1500 px at 44 px.
+#: rust/src/grimacscmd.rs
+#, c-format
+msgid "%s has other names (hard links): opened read only."
+msgstr ""
+
+#. TRANSLATORS: Grimacs's echo area on a computer for a file that belongs to another user account: %s is its
+#. path. One line of about 1500 px at 44 px.
+#: rust/src/grimacscmd.rs
+#, c-format
+msgid "%s belongs to another user: opened read only."
+msgstr ""
+
+#. TRANSLATORS: Grimacs's echo area (Emacs's words) on a computer for a new file in a folder the account may not
+#. write. One line of about 1300 px at 44 px.
+#: rust/src/grimacscmd.rs
+msgid "File not found and directory write-protected"
+msgstr ""
+
+#. TRANSLATORS: Grimacs's echo area (Emacs's words) on a computer for a file the account may not write. One
+#. line of about 900 px at 44 px.
+#: rust/src/grimacscmd.rs
+msgid "Note: file is write protected"
+msgstr ""
+
+#. TRANSLATORS: Grimacs's echo area on a computer when Emacs itself has the file open (its lock file .#name
+#. is there): the first %s is the file's path, the second the user and computer that hold it (user@host).
+#. One line of about 1700 px at 44 px.
+#: rust/src/grimacscmd.rs
+#, c-format
+msgid "%s is locked by %s (another Emacs): edits may clash."
+msgstr ""
+
+#. TRANSLATORS: Grimacs's echo area on a computer when a file's path leads somewhere else since it was opened
+#. (a link changed), so the save writes nothing: %s is the path. The edits stay in the buffer. One line of
+#. about 1500 px at 44 px.
+#: rust/src/grimacscmd.rs
+#, c-format
+msgid "%s now names another file: not saved."
+msgstr ""
+
+#. TRANSLATORS: Grimacs's question (Emacs's words) when the copy of a file from before its first save (name~)
+#. cannot be written: %s is the file's path; y saves it without that copy. Keep "(y or n)" as it is. One line
+#. of about 1700 px at 44 px.
+#: rust/src/grimacscmd.rs
+#, c-format
+msgid "Couldn't keep a backup of %s; save anyway? (y or n)"
+msgstr ""
+
+#. TRANSLATORS: Grimacs's echo area on a computer when a save is refused: %s is the file's path. One line of
+#. about 1300 px at 44 px.
+#: rust/src/grimacscmd.rs
+#, fuzzy, c-format
+msgid "Couldn't save %s: permission denied."
+msgstr "Nie można zapisać nazwy strony."
+
+#. TRANSLATORS: Grimacs's echo area on a computer when the disk has no room for a save: %s is the file's
+#. path. One line of about 1300 px at 44 px.
+#: rust/src/grimacscmd.rs
+#, fuzzy, c-format
+msgid "Couldn't save %s: the disk is full."
+msgstr "Nie można zapisać strony. Czy pamięć jest pełna?"
+
+#. TRANSLATORS: Grimacs's echo area on a computer when a save fails: the first %s is the file's path, the
+#. second the system's own words (in English). One line of about 1700 px at 44 px.
+#: rust/src/grimacscmd.rs
+#, fuzzy, c-format
+msgid "Couldn't save %s: %s."
+msgstr "Nie można zapisać odnośników."
+
+#. TRANSLATORS: Grimacs's M-x make-directory prompt on a computer: a folder's path follows it (~ the home
+#. folder). About 500 px at 44 px.
+#: rust/src/grimacscmd.rs
+msgid "Make directory: "
+msgstr ""
+
+#. TRANSLATORS: Grimacs's M-x make-directory prompt: a folder's path in Notes, "~/" standing for the Notes folder
+#. (keep it), as C-x C-f's prompt has it. About 700 px at 44 px.
+#: rust/src/grimacscmd.rs
+msgid "Make directory: ~/"
+msgstr ""
+
+#: rust/src/grimacscmd.rs
+#, c-format
+msgid "%s exists."
+msgstr ""
+
+#. TRANSLATORS: Grimacs's question on C-x C-c when notes still have unsaved edits (Emacs's words): yes leaves
+#. Grimacs and the edits are lost, no stays. Keep "(yes or no)" and the answers yes and no as they are. One line of
+#. about 1700 px at 44 px.
+#: rust/src/grimacscmd.rs
+msgid "Modified buffers exist; exit anyway? (yes or no) "
+msgstr ""
+
+#. TRANSLATORS: Grimacs's question on C-x C-c when notes still have unsaved edits, as "Modified buffers exist; exit
+#. anyway? (yes or no) " is, when the init file sets use-short-answers: y leaves, n stays. Keep "(y or n)" and the
+#. answers y and n as they are. One line of about 1700 px at 44 px.
+#: rust/src/grimacscmd.rs
+msgid "Modified buffers exist; exit anyway? (y or n) "
+msgstr ""
+
+#. TRANSLATORS: Grimacs's question on C-x C-c (Emacs's save-some-buffers) for a note with unsaved edits: %s is
+#. its path in Notes (a computer file's, with ~ for home); y saves it, n leaves it unsaved. Keep "(y or n)" as
+#. it is. One line of about 1700 px at 44 px.
+#: rust/src/grimacscmd.rs
+#, c-format
+msgid "Save file %s? (y or n)"
+msgstr ""
+
+#. TRANSLATORS: Grimacs's echo area after C-x s (save-some-buffers): %d the notes written. One line of about
+#. 800 px at 44 px.
+#: rust/src/grimacscmd.rs
+#, c-format
+msgid "Saved %d buffer"
+msgid_plural "Saved %d buffers"
+msgstr[0] ""
+msgstr[1] ""
+msgstr[2] ""
+
+#. TRANSLATORS: Grimacs's question (Emacs's y-or-n) when a note with unsaved edits was changed by another
+#. program: %s is its name; y writes the edits over the file, n keeps them in an auto-save file. Keep "(y or n)"
+#. as it is. One line of about 1700 px at 44 px.
+#: rust/src/grimacscmd.rs
+#, c-format
+msgid "%s changed on disk; save anyway? (y or n)"
+msgstr ""
+
+#. TRANSLATORS: Grimacs's M-x butterfly, its last line (a joke on Emacs's: the screen has just flashed clean).
+#. One line of about 1200 px at 44 px.
+#: rust/src/grimacscmd.rs
+msgid "The ink has been flipped, bit by bit."
+msgstr ""
+
+#. TRANSLATORS: Grimacs's echo area when auto-save-visited-mode would write a file outside Notes but
+#. the copy of it from before (name~) cannot be kept: %s is the file's path; C-x C-s asks whether to
+#. save it anyway (keep C-x C-s as it is). One line of about 1700 px at 44 px.
+#: rust/src/grimacscmd.rs
+#, c-format
+msgid "Couldn't keep a backup of %s: not saved (C-x C-s asks)"
+msgstr ""
+
+#. TRANSLATORS: Grimacs's echo area after C-x C-+, C-x C-- or C-x C-0 (text-scale-adjust): %d the text's size in
+#. percent (keep %d%%); +, - and 0 are keys (keep them). One line of about 1300 px at 44 px.
+#: rust/src/grimacscmd.rs
+#, c-format
+msgid "Text size %d%%. Use +,-,0 for further adjustment"
+msgstr ""
+
+#. TRANSLATORS: Grimacs's echo area after M-x org-pretty (Emacs's words for a mode turned on): the notes are
+#. drawn with their markup out of sight. One line of about 700 px at 44 px.
+#: rust/src/grimacscmd.rs
+msgid "Org-pretty mode enabled"
+msgstr ""
+
+#. TRANSLATORS: Grimacs's echo area after M-x org-pretty again: the notes' markup shown as it is. One line of
+#. about 700 px at 44 px.
+#: rust/src/grimacscmd.rs
+msgid "Org-pretty mode disabled"
+msgstr ""
+
+#. TRANSLATORS: Grimacs's echo area after M-x org-indent-mode in a buffer that is not an Org file (a Markdown
+#. note, *scratch*): it indents Org headings only. One line of about 900 px at 44 px.
+#: rust/src/grimacscmd.rs
+msgid "Org-Indent mode indents Org buffers only"
+msgstr ""
+
+#. TRANSLATORS: Grimacs's echo area after M-x org-indent-mode (Emacs's words for a buffer's mode turned on):
+#. headings and their text indented by level. One line of about 900 px at 44 px.
+#: rust/src/grimacscmd.rs
+msgid "Org-Indent mode enabled in current buffer"
+msgstr ""
+
+#. TRANSLATORS: Grimacs's echo area after M-x org-indent-mode again: every line from the left edge. One line
+#. of about 900 px at 44 px.
+#: rust/src/grimacscmd.rs
+msgid "Org-Indent mode disabled in current buffer"
+msgstr ""
+
+#. TRANSLATORS: Grimacs's echo area after M-x grimacs-on-screen-keyboard: its header's keyboard button is shown and
+#. questions open the on-screen keyboard (Settings > Controls, On-screen keyboard in Grimacs). About 900 px at 44 px.
+#: rust/src/grimacscmd.rs
+msgid "On-screen keyboard enabled"
+msgstr ""
+
+#. TRANSLATORS: Grimacs's echo area after M-x grimacs-on-screen-keyboard again: no keyboard button, and questions
+#. stay in the echo row. About 900 px at 44 px.
+#: rust/src/grimacscmd.rs
+msgid "On-screen keyboard disabled"
+msgstr ""
+
+#. TRANSLATORS: (also) when a search finds nothing.
+#. TRANSLATORS: the home's search found nothing, above the hint under it.
+#. TRANSLATORS: (also) a toast when a text note's find line (Ctrl+F) finds nothing in the note.
+#: rust/src/grimacscmd.rs rust/src/library.rs rust/src/textnote.rs
+msgid "No matches"
+msgstr "Brak wyników"
+
+#. TRANSLATORS: Grimacs's chord chart, its second question: the song's artist. About 600 px at 44 px.
+#: rust/src/grimacscmd.rs
+msgid "Artist: "
+msgstr ""
+
+#. TRANSLATORS: Grimacs's chord chart, its third question: who wrote the chart down (the last answer
+#. offered). About 600 px at 44 px.
+#: rust/src/grimacscmd.rs
+#, fuzzy
+msgid "Transcriber: "
+msgstr "Gumka: %s"
+
+#. TRANSLATORS: Grimacs's C-c C-l (org-insert-link), its second question: the text the link shows.
+#. About 600 px at 44 px.
+#: rust/src/grimacscmd.rs
+msgid "Description: "
+msgstr ""
+
+#. TRANSLATORS: Grimacs's echo area after answering n to the changed-file question: the note was read
+#. again and the edits kept in its auto-save file, %s (#name#). One line of about 1200 px at 44 px.
+#: rust/src/grimacscmd.rs
+#, c-format
+msgid "Your edits are in %s"
+msgstr ""
+
+#. TRANSLATORS: Grimacs's M-x butterfly, shown just before the screen flashes (a joke on Emacs's).
+#. One line of about 900 px at 44 px.
+#: rust/src/grimacscmd.rs
+msgid "Amazing physics going on…"
+msgstr ""
+
+#. TRANSLATORS: Grimacs's C-x b prompt (switch-to-buffer): %s the buffer RET shows. About 1100 px at 44 px.
+#: rust/src/grimacscmd.rs
+#, c-format
+msgid "Switch to buffer (default %s): "
+msgstr ""
+
+#. TRANSLATORS: Grimacs's C-x k prompt (kill-buffer): %s the buffer RET closes. About 1100 px at 44 px.
+#: rust/src/grimacscmd.rs
+#, c-format
+msgid "Kill buffer (default %s): "
+msgstr ""
+
+#. TRANSLATORS: Grimacs's echo area after C-SPC (Emacs's words): moves now select. About 400 px at 44 px.
+#: rust/src/grimacscmd.rs
+#, fuzzy
+msgid "Mark set"
+msgstr "Marker"
+
+#. TRANSLATORS: Grimacs's C-x r m prompt (bookmark-set): the bookmark's name. About 600 px at 44 px.
+#: rust/src/grimacscmd.rs
+msgid "Bookmark: "
+msgstr ""
+
+#. TRANSLATORS: Grimacs's echo area when C-x r b finds no bookmark. About 600 px at 44 px.
+#: rust/src/grimacscmd.rs
+#, fuzzy
+msgid "No bookmarks yet."
+msgstr "Nie ma jeszcze notatników"
+
+#. TRANSLATORS: Grimacs's C-x r b prompt (bookmark-jump). About 700 px at 44 px.
+#: rust/src/grimacscmd.rs
+msgid "Jump to bookmark: "
+msgstr ""
+
+#. TRANSLATORS: Grimacs's echo area for the window keys (C-x 1, 2, 3, 0, o): Grimacs has one window, and
+#. a joke on e-paper. One line of about 900 px at 44 px.
+#: rust/src/grimacscmd.rs
+msgid "One window: this is paper."
+msgstr ""
+
+#. TRANSLATORS: Grimacs's C-c C-l prompt (org-insert-link): the link's target (id:..., file:..., a web
+#. address). About 500 px at 44 px.
+#: rust/src/grimacscmd.rs
+#, fuzzy
+msgid "Link: "
+msgstr "Linki"
+
+#. TRANSLATORS: Grimacs's M-x butterfly (a joke on Emacs's): a y-or-n question; keep "(y or n)" as it is.
+#. One line of about 1700 px at 44 px.
+#: rust/src/grimacscmd.rs
+msgid "Do you really want to unleash the powers of the butterfly? (y or n)"
+msgstr ""
+
+#. TRANSLATORS: Grimacs's echo area (Emacs's words) after C-x C-s on a file with no unsaved edits. Keep the
+#. parentheses. One line of about 1000 px at 44 px.
+#: rust/src/grimacscmd.rs
+#, fuzzy
+msgid "(No changes need to be saved)"
+msgstr "Aby zmienić jeden, przytrzymaj go na stronie."
+
+#. TRANSLATORS: Grimacs's question (Emacs's words) on C-x k for a file outside Notes with unsaved edits: %s is
+#. the buffer's name; yes closes it (its edits stay only in its auto-save copy), no keeps it. Keep "(yes or
+#. no)" and the answers yes and no as they are. One line of about 1700 px at 44 px.
+#: rust/src/grimacscmd.rs
+#, c-format
+msgid "Buffer %s modified; kill anyway? (yes or no) "
+msgstr ""
+
+#. TRANSLATORS: as "Buffer %s modified; kill anyway? (yes or no) ", when the init file sets use-short-answers:
+#. y closes it, n keeps it. Keep "(y or n)" and the answers y and n as they are.
+#: rust/src/grimacscmd.rs
+#, c-format
+msgid "Buffer %s modified; kill anyway? (y or n) "
+msgstr ""
+
+#. TRANSLATORS: a line of Grimacs's *Messages*: a file in Notes the node index left out, %s its path; why
+#. in parentheses. About 1500 px at 44 px; it wraps.
+#: rust/src/grimacscmd.rs
+#, c-format
+msgid "Not indexed (name): %s"
+msgstr ""
+
+#. TRANSLATORS: as "Not indexed (name): %s": the file is larger than notes may be.
+#: rust/src/grimacscmd.rs
+#, c-format
+msgid "Not indexed (over 256 KB): %s"
+msgstr ""
+
+#. TRANSLATORS: as "Not indexed (name): %s": a link or a folder where a note was expected.
+#: rust/src/grimacscmd.rs
+#, c-format
+msgid "Not indexed (not a file): %s"
+msgstr ""
+
+#. TRANSLATORS: as "Not indexed (name): %s": past the number of notes the index holds.
+#: rust/src/grimacscmd.rs
+#, c-format
+msgid "Not indexed (too many notes): %s"
+msgstr ""
+
+#. TRANSLATORS: as "Not indexed (name): %s": a cloud file (Dropbox, iCloud) not downloaded to this computer yet.
+#: rust/src/grimacscmd.rs
+#, c-format
+msgid "Not indexed (not downloaded yet): %s"
+msgstr ""
+
+#. TRANSLATORS: Grimacs's C-x C-f prompt on a computer (find-file): a path follows it, starting with the
+#. folder (~ the home folder). About 400 px at 44 px.
+#: rust/src/grimacscmd.rs
+msgid "Find file: "
+msgstr ""
+
+#. TRANSLATORS: Grimacs's C-x C-f prompt (find-file): the path of a note in Notes, "~/" standing for the Notes
+#. folder (keep it). About 600 px at 44 px.
+#: rust/src/grimacscmd.rs
+msgid "Find file: ~/"
+msgstr ""
+
+#. TRANSLATORS: Grimacs's M-x recentf prompt: the files and pages opened lately. About 600 px at 44 px.
+#: rust/src/grimacscmd.rs
+msgid "Open recent: "
+msgstr ""
+
+#. TRANSLATORS: Grimacs's C-x p p prompt (project-switch-project): a notebook to open. About 700 px at 44 px.
+#: rust/src/grimacscmd.rs
+msgid "Switch to project: "
+msgstr ""
+
+#. TRANSLATORS: a page of a notebook as Grimacs names it when the page has no name: %s the notebook, %d the
+#. page's number. Also a new note's link back to the page. About 900 px at 44 px.
+#: rust/src/grimacscmd.rs
+#, fuzzy, c-format
+msgid "%s, page %d"
+msgstr "%d strona, %s"
+
+#. TRANSLATORS: Grimacs's echo area when an Org link would run a command (shell: and elisp: links,
+#. which Emacs can run): Grimacs never does. Keep "shell:" and "elisp:". One line of about 1100 px at
+#. 44 px.
+#: rust/src/grimacscmd.rs
+msgid "Grimacs never runs shell: or elisp: links."
+msgstr ""
+
+#. TRANSLATORS: (also) a text note's: a web address is opened on a computer, not on the device.
+#. TRANSLATORS: a toast when a web link is tapped in a text note on the Kindle, which opens no web pages:
+#. Grimoire on a computer opens them. One line of about 1300 px at 44 px.
+#: rust/src/grimacscmd.rs rust/src/textnote.rs
+msgid "Web links open on your computer."
+msgstr ""
+
+#. TRANSLATORS: Grimacs's question when a title link names no note yet: %s the title; y makes the note. Keep
+#. "(y or n)" as it is. One line of about 1500 px at 44 px.
+#: rust/src/grimacscmd.rs
+#, c-format
+msgid "No node “%s”. Create it? (y or n)"
+msgstr ""
+
+#. TRANSLATORS: Grimacs's echo area when an id: link names no note: %s the id. One line of about 1500 px
+#. at 44 px.
+#: rust/src/grimacscmd.rs
+#, c-format
+msgid "No node with ID %s"
+msgstr ""
+
+#. TRANSLATORS: (also) a page of a notebook.
+#: rust/src/grimacscmd.rs rust/src/httpd.rs
+msgid "Page"
+msgstr "Strona"
+
+#. TRANSLATORS: Grimacs's echo area while the notes are read for the first time: %d notes read of %d.
+#. One line of about 800 px at 44 px.
+#: rust/src/grimacscmd.rs
+#, fuzzy, c-format
+msgid "Indexing notes… %d/%d"
+msgstr "Odczytywanie notatników: %d z %d"
+
+#. TRANSLATORS: Grimacs's C-c n f and C-c n i prompt (org-roam's): a note's title. About 400 px at 44 px.
+#: rust/src/grimacscmd.rs
+msgid "Node: "
+msgstr ""
+
+#. TRANSLATORS: Grimacs's echo area after C-c C-k in a new note: the note was deleted. About 500 px at 44 px.
+#: rust/src/grimacscmd.rs
+msgid "Capture aborted"
+msgstr ""
+
+#. TRANSLATORS: Grimacs's echo area for C-c n c in a chord chart: charts are exported to a PDF by the
+#. computer's own Emacs (C-c C-e C is its key there; keep it). One line of about 1500 px at 44 px.
+#: rust/src/grimacscmd.rs
+msgid "Chord charts export on your computer (C-c C-e C)."
+msgstr ""
+
+#. TRANSLATORS: Grimacs's chord chart, its first question: the song's name. About 500 px at 44 px.
+#: rust/src/grimacscmd.rs
+msgid "Song: "
+msgstr ""
+
+#. TRANSLATORS: Grimacs's echo area for C-c n g while the Graph cannot show notes yet. About 400 px at 44 px.
+#: rust/src/grimacscmd.rs
+#, fuzzy
+msgid "No Graph yet."
+msgstr "Brak zdjęć"
+
+#. TRANSLATORS: Grimacs's echo area when a key bound to nothing is typed (Emacs's words): %s is the keys
+#. (C-q). One line of about 1500 px at 44 px.
+#: rust/src/grimacscmd.rs rust/src/grimacsinit.rs rust/src/grimacskeys.rs
+#, c-format
+msgid "%s is undefined"
+msgstr ""
+
+#. TRANSLATORS: Grimacs's prompt for a node's tags (org-roam-tag-add and -remove). About 400 px at 44 px.
+#: rust/src/grimacscmd.rs
+#, fuzzy
+msgid "Tags: "
+msgstr "Tagi:"
+
+#. TRANSLATORS: Grimacs's prompt for a node's other title (org-roam-alias-add and -remove). About 400 px.
+#: rust/src/grimacscmd.rs
+msgid "Alias: "
+msgstr ""
+
+#. TRANSLATORS: Grimacs's prompt for a node's reference, a web address or a citation key (org-roam-ref-add
+#. and -remove). About 400 px at 44 px.
+#: rust/src/grimacscmd.rs
+msgid "Ref: "
+msgstr ""
+
+#. TRANSLATORS: Grimacs's prompt when a page is captured as a new note that links back to it: the note's title
+#. (the page's name offered). About 600 px at 44 px.
+#: rust/src/grimacscmd.rs
+msgid "Capture note: "
+msgstr ""
+
+#. TRANSLATORS: an item of Grimacs's start screen (the dashboard), in the fixed face, padded to 30 columns before
+#. its keys: opens a notebook ("project"). Keep it under 30 characters.
+#: rust/src/grimacsdash.rs
+msgid "Open project"
+msgstr ""
+
+#. TRANSLATORS: an item of Grimacs's start screen: go to a place bookmarked in a note. Keep it under 30
+#. characters.
+#: rust/src/grimacsdash.rs
+msgid "Jump to bookmark"
+msgstr ""
+
+#. TRANSLATORS: an item of Grimacs's start screen: the notes and notebooks opened last. Keep it under 30
+#. characters (31 fit, a key's room after it).
+#: rust/src/grimacsdash.rs
+#, fuzzy
+msgid "Recently opened files"
+msgstr "Nie można otworzyć folderu."
+
+#. TRANSLATORS: an item of Grimacs's start screen (Emacs starter kits' words): opens Grimacs's init file, its
+#. configuration. Keep it under 30 characters.
+#: rust/src/grimacsdash.rs
+msgid "Open private configuration"
+msgstr ""
+
+#. TRANSLATORS: the line under Grimacs's start screen's items (a joke on Emacs's start line: the count is the
+#. real number of Package Store apps and widgets installed, the time the real one): %d the count, %s the seconds
+#. ("0.042"). One line of about 1500 px at 44 px in the fixed face.
+#: rust/src/grimacsdash.rs
+#, c-format
+msgid "%d package installed. Grimacs started in %s seconds."
+msgid_plural "%d packages installed. Grimacs started in %s seconds."
+msgstr[0] ""
+msgstr[1] ""
+msgstr[2] ""
+
+#. TRANSLATORS: Grimacs's echo area (Emacs's words) when a command needs a region and none is selected. One
+#. line of about 1300 px at 44 px.
+#: rust/src/grimacsedit.rs rust/src/grimacsorg.rs
+msgid "The mark is not set now, so there is no region"
+msgstr ""
+
+#. TRANSLATORS: Grimacs's string-rectangle prompt (Emacs's words): the text that replaces each line's part
+#. of the rectangle. About 500 px at 44 px.
+#: rust/src/grimacsedit.rs
+msgid "String rectangle: "
+msgstr ""
+
+#. TRANSLATORS: Grimacs's query-replace prompt (Emacs's words): %s what is replaced. About 900 px at 44 px.
+#: rust/src/grimacsedit.rs
+#, c-format
+msgid "Query replace %s with: "
+msgstr ""
+
+#. TRANSLATORS: Grimacs's replace-string prompt (Emacs's words): %s what is replaced. About 900 px at 44 px.
+#: rust/src/grimacsedit.rs
+#, c-format
+msgid "Replace string %s with: "
+msgstr ""
+
+#. TRANSLATORS: Grimacs's query-replace prompt with the last replacement as its default (Emacs's words): %s
+#. what was replaced, %s with what. About 1200 px at 44 px.
+#: rust/src/grimacsedit.rs
+#, c-format
+msgid "Query replace (default %s -> %s): "
+msgstr ""
+
+#. TRANSLATORS: Grimacs's replace-string prompt with the last replacement as its default (Emacs's words): %s
+#. what was replaced, %s with what. About 1200 px at 44 px.
+#: rust/src/grimacsedit.rs
+#, c-format
+msgid "Replace string (default %s -> %s): "
+msgstr ""
+
+#. TRANSLATORS: Grimacs's query-replace prompt (Emacs's words, M-%). About 500 px at 44 px.
+#: rust/src/grimacsedit.rs
+msgid "Query replace: "
+msgstr ""
+
+#. TRANSLATORS: Grimacs's replace-string prompt (Emacs's words). About 500 px at 44 px.
+#: rust/src/grimacsedit.rs
+msgid "Replace string: "
+msgstr ""
+
+#. TRANSLATORS: Grimacs's echo area after query-replace or replace-string (Emacs's words): %d how many. About 700 px
+#. at 44 px.
+#: rust/src/grimacsedit.rs
+#, c-format
+msgid "Replaced %d occurrence"
+msgid_plural "Replaced %d occurrences"
+msgstr[0] ""
+msgstr[1] ""
+msgstr[2] ""
+
+#. TRANSLATORS: Grimacs's echo area while query-replace asks about a match (Emacs's words): %s what is
+#. replaced, %s with what; `?` is a key (keep it). About 1300 px at 44 px.
+#: rust/src/grimacsedit.rs
+#, c-format
+msgid "Query replacing %s with %s: (? for help)"
+msgstr ""
+
+#. TRANSLATORS: Grimacs's query-replace help (Emacs's keys): y, SPC, n, DEL, !, ., q and RET are keys (keep
+#. them). One line of about 1700 px at 44 px.
+#: rust/src/grimacsedit.rs
+msgid ""
+"y or SPC: replace, n or DEL: skip, !: all the rest, .: this one and stop, q "
+"or RET: stop"
+msgstr ""
+
+#. TRANSLATORS: Grimacs's echo area (Emacs's words) for C-t at the buffer's start. About 600 px at 44 px.
+#: rust/src/grimacsedit.rs
+msgid "Beginning of buffer"
+msgstr ""
+
+#. TRANSLATORS: Grimacs's echo area (Emacs's words) for M-t with fewer than two words. About 800 px at 44 px.
+#: rust/src/grimacsedit.rs
+msgid "Don't have two things to transpose"
+msgstr ""
+
+#. TRANSLATORS: Grimacs's occur prompt: the text whose lines are listed (as typed, not a regexp). About 600 px at
+#. 44 px.
+#: rust/src/grimacsedit.rs
+msgid "List lines matching: "
+msgstr ""
+
+#. TRANSLATORS: *Occur*'s first line (Emacs's words): %d how many lines, %s the text looked for, %s the buffer's
+#. name. About 1200 px at 44 px.
+#: rust/src/grimacsedit.rs
+#, c-format
+msgid "%d match for “%s” in buffer: %s"
+msgid_plural "%d matches for “%s” in buffer: %s"
+msgstr[0] ""
+msgstr[1] ""
+msgstr[2] ""
+
+#. TRANSLATORS: Grimacs's echo area (Emacs's words) when occur finds nothing: %s the text looked for. About
+#. 1000 px at 44 px.
+#: rust/src/grimacsedit.rs
+#, c-format
+msgid "Searched 1 buffer; no matches for ‘%s’"
+msgstr ""
+
+#. TRANSLATORS: Grimacs's echo area (Emacs's words) for C-x ( while a macro is recorded already. About 800 px at
+#. 44 px.
+#: rust/src/grimacsedit.rs
+msgid "Already defining keyboard macro"
+msgstr ""
+
+#. TRANSLATORS: Grimacs's echo area (Emacs's words) when a keyboard macro begins to be recorded. About 600 px at
+#. 44 px.
+#: rust/src/grimacsedit.rs
+msgid "Defining kbd macro..."
+msgstr ""
+
+#. TRANSLATORS: Grimacs's echo area (Emacs's words) for C-x ) with no macro being recorded. About 600 px at
+#. 44 px.
+#: rust/src/grimacsedit.rs
+msgid "Not defining kbd macro"
+msgstr ""
+
+#. TRANSLATORS: Grimacs's echo area (Emacs's words) when a keyboard macro has been recorded. About 600 px at 44 px.
+#: rust/src/grimacsedit.rs
+msgid "Keyboard macro defined"
+msgstr ""
+
+#. TRANSLATORS: Grimacs's echo area (Emacs's words) for C-x e before any macro is recorded. About 800 px at 44 px.
+#: rust/src/grimacsedit.rs
+msgid "No kbd macro has been defined"
+msgstr ""
+
+#. TRANSLATORS: Grimacs's echo area (Emacs's words): the next key names the register the region is copied to.
+#. About 500 px at 44 px.
+#: rust/src/grimacsedit.rs
+msgid "Copy to register: "
+msgstr ""
+
+#. TRANSLATORS: Grimacs's echo area (Emacs's words): the next key names the register whose text is inserted.
+#. About 500 px at 44 px.
+#: rust/src/grimacsedit.rs
+msgid "Insert register: "
+msgstr ""
+
+#. TRANSLATORS: Grimacs's echo area (Emacs's words): the next key names the register the caret's place is
+#. kept in. About 500 px at 44 px.
+#: rust/src/grimacsedit.rs
+msgid "Point to register: "
+msgstr ""
+
+#. TRANSLATORS: Grimacs's echo area (Emacs's words): the next key names the register whose place is gone to.
+#. About 500 px at 44 px.
+#: rust/src/grimacsedit.rs
+msgid "Jump to register: "
+msgstr ""
+
+#. TRANSLATORS: Grimacs's echo area (Emacs's words) for C-x r i on a register holding a place. About 700 px
+#. at 44 px.
+#: rust/src/grimacsedit.rs
+msgid "Register does not contain text"
+msgstr ""
+
+#. TRANSLATORS: Grimacs's echo area (Emacs's words) for C-x r j when the register's buffer was killed.
+#. About 900 px at 44 px.
+#: rust/src/grimacsedit.rs
+#, fuzzy
+msgid "That register's buffer no longer exists"
+msgstr "Ten gest nie należy już do %s."
+
+#. TRANSLATORS: Grimacs's echo area (Emacs's words) for C-x r j on a register holding text. About 1000 px
+#. at 44 px.
+#: rust/src/grimacsedit.rs
+msgid "Register doesn't contain a buffer position"
+msgstr ""
+
+#. TRANSLATORS: Grimacs's echo area (Emacs's words): %s the register's name, one character. About 600 px at 44 px.
+#: rust/src/grimacsedit.rs
+#, c-format
+msgid "Register ‘%s’ is empty"
+msgstr ""
+
+#. TRANSLATORS: Grimacs's echo area when an evil mode key that changes text is typed in a buffer that
+#. cannot change (Emacs's words). One line of about 700 px at 44 px.
+#: rust/src/grimacsevil.rs
+#, fuzzy
+msgid "Buffer is read-only"
+msgstr "Ta strona jest tylko do odczytu."
+
+#. TRANSLATORS: Grimacs's echo area when evil mode's / ? n N * # find nothing (vim's words): %s is what was
+#. searched for. One line of about 1000 px at 44 px.
+#: rust/src/grimacsevil.rs
+#, fuzzy, c-format
+msgid "Pattern not found: %s"
+msgstr "Nie znaleziono KOReadera"
+
+#. TRANSLATORS: Grimacs's echo area when evil mode's :b names no buffer (vim's words): %s is what was
+#. typed. One line of about 1000 px at 44 px.
+#: rust/src/grimacsevil.rs
+#, fuzzy, c-format
+msgid "No matching buffer for %s"
+msgstr "Brak rzeczy do użycia."
+
+#. TRANSLATORS: Grimacs's echo area for an evil mode `:` command it does not have (vim's words): %s is what
+#. was typed. One line of about 1000 px at 44 px.
+#: rust/src/grimacsevil.rs
+#, c-format
+msgid "Not an editor command: %s"
+msgstr ""
+
+#. TRANSLATORS: Grimacs's echo area after M-x evil-mode (vim's keys on, Emacs's words). One line of about 700 px
+#. at 44 px.
+#: rust/src/grimacsevil.rs
+msgid "Evil mode enabled"
+msgstr ""
+
+#. TRANSLATORS: Grimacs's echo area after M-x evil-mode again (vim's keys off). One line of about 700 px at 44 px.
+#: rust/src/grimacsevil.rs
+msgid "Evil mode disabled"
+msgstr ""
+
+#. TRANSLATORS: Grimacs's echo area when C-c C-e is asked for a file from a buffer that is no note.
+#: rust/src/grimacsexport.rs
+msgid "Only a note can be exported to a file"
+msgstr ""
+
+#. TRANSLATORS: Grimacs's echo area after C-c C-e wrote a file: %s its name (plan.md).
+#: rust/src/grimacsexport.rs
+#, fuzzy, c-format
+msgid "Exported to %s"
+msgstr "Przeniesiono do %s"
+
+#. TRANSLATORS: Grimacs's echo area when C-c C-w or C-c $ cannot change the other note: %s its name.
+#: rust/src/grimacsexport.rs rust/src/grimacsrefile.rs
+#, c-format
+msgid "Cannot write %s"
+msgstr ""
+
+#. TRANSLATORS: Grimacs's echo area after C-c C-e m: `m` and `M` are keys (keep them).
+#: rust/src/grimacsexport.rs
+msgid "Markdown: m to a file, M to a buffer"
+msgstr ""
+
+#. TRANSLATORS: Grimacs's echo area after C-c C-e h: `h` and `H` are keys (keep them).
+#: rust/src/grimacsexport.rs
+msgid "HTML: h to a file, H to a buffer"
+msgstr ""
+
+#. TRANSLATORS: Grimacs's echo area after C-c C-e t: `a` and `A` are keys (keep them).
+#: rust/src/grimacsexport.rs
+msgid "Plain text: a to a file, A to a buffer"
+msgstr ""
+
+#. TRANSLATORS: Grimacs's echo area after C-c C-e (Org's export dispatcher): `m`, `h` and `t` are keys
+#. (keep them). About 900 px at 44 px.
+#: rust/src/grimacsexport.rs
+msgid "Export: m Markdown, h HTML, t plain text"
+msgstr ""
+
+#. TRANSLATORS: a line of Grimacs's *Warnings* buffer: %s is a Lisp name (a function, a variable or a key) the
+#. init file uses that Grimacs does not have; it was skipped. Keep %s as it is.
+#: rust/src/grimacsinit.rs rust/src/grimacsrun.rs
+#, c-format
+msgid "Not in Grimacs: %s"
+msgstr ""
+
+#. TRANSLATORS: a line of Grimacs's *Warnings* buffer: one of the init file's limits was reached and what is
+#. past it is skipped; %s says which (English: "1000 key bindings").
+#: rust/src/grimacsinit.rs rust/src/grimacsrun.rs
+#, c-format
+msgid "Limit reached: %s"
+msgstr ""
+
+#. TRANSLATORS: a line of Grimacs's *Warnings* buffer: a list in the init file is not closed (or a
+#. `)` is too many); reading goes on at the line %d gives (a number).
+#: rust/src/grimacsinit.rs
+#, c-format
+msgid "Unbalanced parentheses: skipped to line %d"
+msgstr ""
+
+#. TRANSLATORS: a line of Grimacs's *Warnings* buffer: a string in the init file has no closing `"`;
+#. reading goes on at the line %d gives (a number).
+#: rust/src/grimacsinit.rs
+#, c-format
+msgid "String not closed: skipped to line %d"
+msgstr ""
+
+#. TRANSLATORS: a line of Grimacs's *Warnings* buffer: `load` names a file Grimacs may not read (outside the
+#. init folder, missing, a link, or not text); %s is its path. Keep %s as it is.
+#: rust/src/grimacsinit.rs
+#, c-format
+msgid "Not a file Grimacs can load: %s"
+msgstr ""
+
+#. TRANSLATORS: a line of Grimacs's *Warnings* buffer: the init file sets a font, a face or a theme;
+#. Grimacs's text size and font are set in Grimoire's Settings instead.
+#: rust/src/grimacsinit.rs
+msgid "Grimacs's font and size are in Settings"
+msgstr ""
+
+#. TRANSLATORS: a line of Grimacs's *Warnings* buffer: %s is a Lisp name (a variable or a form) that needs a
+#. symbol (a name such as 'super) where the init file has something else. Keep %s as it is.
+#: rust/src/grimacsinit.rs
+#, c-format
+msgid "%s wants a symbol."
+msgstr ""
+
+#. TRANSLATORS: a line of Grimacs's *Warnings* buffer: %s is a Lisp name that needs a list, '(...). Keep %s as
+#. it is.
+#: rust/src/grimacsinit.rs
+#, c-format
+msgid "%s wants a list."
+msgstr ""
+
+#. TRANSLATORS: a line of Grimacs's *Warnings* buffer: %s is a condition (when, if, cond) the init file uses
+#. that Grimacs cannot work out as it loads, such as one on the buffer's state. Keep %s as it is.
+#: rust/src/grimacsinit.rs
+#, c-format
+msgid "Not a condition Grimacs knows: %s"
+msgstr ""
+
+#. TRANSLATORS: a line of Grimacs's *Warnings* buffer: the first %s is a variable's name, the second the values
+#. it takes, as Lisp writes them ('super, 'control, 'meta). Keep each %s as it is.
+#: rust/src/grimacsinit.rs
+#, c-format
+msgid "%s takes one of: %s"
+msgstr ""
+
+#. TRANSLATORS: a line of Grimacs's *Warnings* buffer: %s is a key sequence (C-g) or a variable the init file
+#. may not change. Keep %s as it is.
+#: rust/src/grimacsinit.rs
+#, c-format
+msgid "%s can't be bound"
+msgstr ""
+
+#. TRANSLATORS: a line of Grimacs's *Warnings* buffer: %s is a variable's name that takes a number.
+#. Keep %s as it is.
+#: rust/src/grimacsinit.rs
+#, c-format
+msgid "%s wants a number."
+msgstr ""
+
+#. TRANSLATORS: a line of Grimacs's *Warnings* buffer: the first %s is a variable's name, the others
+#. the lowest and the highest value it takes (numbers). Keep each %s as it is.
+#: rust/src/grimacsinit.rs
+#, c-format
+msgid "%s is out of range (%s to %s)."
+msgstr ""
+
+#. TRANSLATORS: a line of Grimacs's *Warnings* buffer: %s is a variable's name that takes t or nil
+#. (Lisp's true and false; keep them as they are). Keep %s as it is.
+#: rust/src/grimacsinit.rs
+#, c-format
+msgid "%s wants t or nil."
+msgstr ""
+
+#. TRANSLATORS: a line of Grimacs's *Warnings* buffer: %s is a variable's name that takes a string
+#. ("..."). Keep %s as it is.
+#: rust/src/grimacsinit.rs
+#, c-format
+msgid "%s wants a string."
+msgstr ""
+
+#. TRANSLATORS: an error line of Grimacs's *Warnings* buffer: org-roam-directory names
+#. a folder Grimacs cannot use; the first %s is what the init file wrote, the second
+#. the notes folder in use (a folder's path). Keep both %s as they are.
+#: rust/src/grimacsinit.rs
+#, c-format
+msgid ""
+"org-roam-directory: %s is not a folder inside your home folder; the notes "
+"stay in %s"
+msgstr ""
+
+#. TRANSLATORS: a line of Grimacs's *Warnings* buffer: org-roam-directory names another
+#. folder than this run's; the first %s is that folder, the second the one in use.
+#. Keep both %s as they are.
+#: rust/src/grimacsinit.rs
+#, c-format
+msgid ""
+"org-roam-directory: the notes move to %s at Grimoire's next start (until "
+"then %s)"
+msgstr ""
+
+#. TRANSLATORS: a line of Grimacs's *Warnings* buffer: the init file sets org-roam-directory; Grimacs
+#. keeps its notes in one place, %s (a folder's path). Keep %s as it is.
+#: rust/src/grimacsinit.rs
+#, c-format
+msgid "Grimacs keeps its notes in %s"
+msgstr ""
+
+#. TRANSLATORS: a line of Grimacs's *Warnings* buffer: the init file sets the dashboard's variables,
+#. which Grimacs does not have (its start screen is fixed).
+#: rust/src/grimacsinit.rs
+msgid "Not in Grimacs: dashboard settings"
+msgstr ""
+
+#. TRANSLATORS: a line of Grimacs's *Warnings* buffer: %s is a key as the init file writes it, which is no
+#. key Grimacs can read (kbd's syntax: C-c j, <f5>, M-<left>). Keep %s as it is.
+#: rust/src/grimacsinit.rs
+#, fuzzy, c-format
+msgid "Not a key: %s"
+msgstr "Nazwa: %s"
+
+#. TRANSLATORS: a line of Grimacs's *Warnings* buffer: %s is a key sequence that leads to more keys (C-x,
+#. C-c n), which the init file may not bind. Keep %s as it is.
+#: rust/src/grimacsinit.rs
+#, c-format
+msgid "%s has keys under it: bind a key under it instead"
+msgstr ""
+
+#. TRANSLATORS: a line of Grimacs's *Warnings* buffer: %s is a key the init file binds in evil's insert
+#. state that starts with a plain letter (which insert state types); such a binding is skipped. Keep %s as
+#. it is.
+#: rust/src/grimacsinit.rs
+#, c-format
+msgid "%s: keys in insert state start with C-, M- or a named key"
+msgstr ""
+
+#. TRANSLATORS: a line of Grimacs's *Warnings* buffer: %s is a key the init file binds that no keyboard
+#. gives Grimacs (C-M-x: Ctrl with Alt is AltGr, which types characters; F11 and F12); the binding is
+#. skipped. Keep %s and C-M- as they are.
+#: rust/src/grimacsinit.rs
+#, c-format
+msgid "Grimacs can't read %s (no C-M- chords, F11 or F12): skipped"
+msgstr ""
+
+#. TRANSLATORS: a line of Grimacs's *Warnings* buffer: the first %s is the name of a command the init file
+#. defines, the second a form in it Grimacs cannot run as a step (a let, a loop, arithmetic); the command is
+#. not defined. Keep both %s as they are.
+#: rust/src/grimacsinit.rs
+#, c-format
+msgid "In %s: not a step Grimacs runs: %s"
+msgstr ""
+
+#. TRANSLATORS: a line of Grimacs's *Warnings* buffer: the init file defines a command whose name is one of
+#. Grimacs's own (%s); it is not changed. Keep %s as it is.
+#: rust/src/grimacsinit.rs
+#, c-format
+msgid "%s is a built-in command"
+msgstr ""
+
+#. TRANSLATORS: a line of Grimacs's *Warnings* buffer: %s is a command that leaves Grimacs, which
+#. the init file may not run as Grimacs starts (so it always opens). Keep %s as it is.
+#: rust/src/grimacsinit.rs rust/src/grimacsrun.rs
+#, c-format
+msgid "%s can't run at start"
+msgstr ""
+
+#. TRANSLATORS: a line of Grimacs's *Warnings* buffer: %s is a package's name (magit) the init file
+#. configures with use-package; Grimacs does not have it, so its whole block is skipped. Keep %s as it is.
+#: rust/src/grimacsinit.rs
+#, c-format
+msgid "Package %s is not in Grimacs; its block is skipped"
+msgstr ""
+
+#. TRANSLATORS: a line of Grimacs's *Warnings* buffer: %s names a function of the init
+#. file's without (interactive), which a key cannot run. Keep %s as it is.
+#: rust/src/grimacsinit.rs
+#, c-format
+msgid "%s is not a command (no (interactive))"
+msgstr ""
+
+#. TRANSLATORS: a line of Grimacs's *Warnings* buffer: the first %s is a name the init file binds or runs
+#. that is no command Grimacs has, the second a command Grimacs has that is spelled nearly so. Keep each
+#. %s as it is.
+#: rust/src/grimacsinit.rs
+#, c-format
+msgid "Not a command: %s. Did you mean %s?"
+msgstr ""
+
+#. TRANSLATORS: a line of Grimacs's *Warnings* buffer: %s is a name the init file binds or runs that is no
+#. command Grimacs has. Keep %s as it is.
+#: rust/src/grimacsinit.rs
+#, fuzzy, c-format
+msgid "Not a command: %s"
+msgstr "Kopiuj polecenie"
+
+#. TRANSLATORS: a line of Grimacs's *Warnings* buffer: %s is a form of the init file whose string would be
+#. longer than Grimacs takes (16 KiB). Keep %s as it is.
+#: rust/src/grimacsinit.rs
+#, fuzzy, c-format
+msgid "%s is too long"
+msgstr "Ścieżka za długa."
+
+#. TRANSLATORS: Grimacs's echo area for describe-key (C-h k): the first %s is the keys
+#. (C-x C-f), the second the command's name (find-file); keep both as they are. A line of about 1500 px at
+#. 44 px; it wraps.
+#: rust/src/grimacsinit.rs rust/src/grimacskeys.rs
+#, c-format
+msgid "%s runs the command %s"
+msgstr ""
+
+#. TRANSLATORS: Grimacs's minibuffer, the last row when what was typed names nothing yet: a tap (or Enter) makes
+#. it (%s is what was typed). One row of about 1500 px at 44 px.
+#. TRANSLATORS: the last row of a list of notes (Grimacs's own, and the list Link to...'s Note... opens):
+#. make a note with the title typed, %s (about 1300 px at 44 px).
+#: rust/src/grimacsmini.rs rust/src/nodepick.rs
+#, fuzzy, c-format
+msgid "[Create] %s"
+msgstr "Utwórz"
+
+#. TRANSLATORS: Grimacs's echo area (Org's own words, in capitals) for TAB on a heading with nothing under it.
+#. About 400 px at 44 px.
+#: rust/src/grimacsorg.rs
+msgid "EMPTY ENTRY"
+msgstr ""
+
+#. TRANSLATORS: Grimacs's echo area (Org's own word, in capitals): a heading's children shown, each
+#. folded. About 300 px at 44 px.
+#: rust/src/grimacsorg.rs
+msgid "CHILDREN"
+msgstr ""
+
+#. TRANSLATORS: Grimacs's echo area (Org's own word, in capitals): a heading's whole subtree shown. About
+#. 300 px at 44 px.
+#: rust/src/grimacsorg.rs
+msgid "SUBTREE"
+msgstr ""
+
+#. TRANSLATORS: Grimacs's echo area (Org's own word, in capitals): a heading's subtree folded. About 300 px at
+#. 44 px.
+#: rust/src/grimacsorg.rs
+msgid "FOLDED"
+msgstr ""
+
+#. TRANSLATORS: Grimacs's echo area (Org's own words, in capitals): every heading shown, their text folded.
+#. About 400 px at 44 px.
+#: rust/src/grimacsorg.rs
+msgid "CONTENTS..."
+msgstr ""
+
+#. TRANSLATORS: Grimacs's echo area (Org's own words, in capitals): everything shown. About 300 px at 44 px.
+#: rust/src/grimacsorg.rs
+msgid "SHOW ALL"
+msgstr ""
+
+#. TRANSLATORS: Grimacs's echo area (Org's own word, in capitals): only the top headings shown. About 300 px at
+#. 44 px.
+#: rust/src/grimacsorg.rs
+msgid "OVERVIEW"
+msgstr ""
+
+#. TRANSLATORS: Grimacs's echo area (Org's own words) for M-Up or M-Down with nothing to move past. About 1200 px at
+#. 44 px.
+#: rust/src/grimacsorg.rs
+msgid "Cannot move past superior level or buffer limit"
+msgstr ""
+
+#. TRANSLATORS: Grimacs's echo area (Org's own words) for M-S-Left on a top heading. About 700 px at 44 px.
+#: rust/src/grimacsorg.rs
+msgid "Cannot promote to level 0"
+msgstr ""
+
+#. TRANSLATORS: Grimacs's echo area for M-S-Right on Markdown headings already at its deepest level (######).
+#. About 700 px at 44 px.
+#: rust/src/grimacsorg.rs
+msgid "Cannot demote past level 6"
+msgstr ""
+
+#. TRANSLATORS: Grimacs's prompt (Org's own words) for C-c M-w, the heading a subtree is copied under.
+#: rust/src/grimacsrefile.rs
+#, fuzzy
+msgid "Copy to: "
+msgstr "Kopiuj"
+
+#. TRANSLATORS: Grimacs's prompt (Org's own words) for C-c C-w, the heading a subtree is moved under.
+#: rust/src/grimacsrefile.rs
+msgid "Refile to: "
+msgstr ""
+
+#. TRANSLATORS: Grimacs's echo area when C-c C-w's answer is no heading of the list. About 700 px at 44 px.
+#: rust/src/grimacsrefile.rs
+#, fuzzy
+msgid "No such target"
+msgstr "brak takiego notatnika"
+
+#. TRANSLATORS: Grimacs's echo area (Org's own words) for refiling a subtree into itself.
+#: rust/src/grimacsrefile.rs
+msgid "Cannot refile to position inside the tree or region"
+msgstr ""
+
+#. TRANSLATORS: Grimacs's echo area after C-c C-w: %s the target as the list showed it (plan.org/Projects).
+#: rust/src/grimacsrefile.rs
+#, fuzzy, c-format
+msgid "Refiled to %s"
+msgstr "Przywrócono do %s."
+
+#. TRANSLATORS: Grimacs's echo area (Org's own words) after C-c $: %s the archive note's name.
+#: rust/src/grimacsrefile.rs
+#, c-format
+msgid "Subtree archived in file: %s"
+msgstr ""
+
+#. TRANSLATORS: Grimacs's echo area after C-c C-x A. About 700 px at 44 px.
+#: rust/src/grimacsrefile.rs
+msgid "Subtree archived in sibling Archive"
+msgstr ""
+
+#. TRANSLATORS: Grimacs's echo area when the init file has errors (the forms with them were skipped): %s is the
+#. init file's path; C-x b *Warnings* is how to see them (keep it as it is). One line of about 1700 px at 44 px.
+#: rust/src/grimacsrun.rs
+#, c-format
+msgid "%s has errors (C-x b *Warnings*)"
+msgstr ""
+
+#. TRANSLATORS: Grimacs's echo area after C-c C-e (eval-buffer) applied the init file (or another Emacs-Lisp
+#. buffer) without errors: %s is its path or name. One line of about 1200 px at 44 px.
+#: rust/src/grimacsrun.rs
+#, fuzzy, c-format
+msgid "Loaded %s"
+msgstr "Sparowano."
+
+#. TRANSLATORS: Grimacs's echo area for C-x C-e and M-: (Emacs's eval keys) on a form that is no init-file form:
+#. Grimacs has no Lisp, and a joke on writing by hand. One line of about 1000 px at 44 px.
+#: rust/src/grimacsrun.rs
+msgid "Grimacs has no Lisp. Try the pen."
+msgstr ""
+
+#. TRANSLATORS: Grimacs's M-: prompt (eval-expression, Emacs's word): one init-file form follows it, applied at
+#. once. About 300 px at 44 px.
+#: rust/src/grimacsrun.rs
+msgid "Eval: "
+msgstr ""
+
+#. TRANSLATORS: the *Warnings* buffer's first header (Emacs's words): %s is the init file's path; the
+#. lines under it are its errors, each `FILE:LINE: text`. About 1200 px at 44 px.
+#: rust/src/grimacsrun.rs
+#, c-format
+msgid "Errors in %s"
+msgstr ""
+
+#. TRANSLATORS: the *Warnings* buffer's second header: the lines under it name what the init file uses that
+#. Grimacs does not have, each skipped. About 1000 px at 44 px.
+#: rust/src/grimacsrun.rs
+msgid "Not in Grimacs (skipped)"
+msgstr ""
+
+#. TRANSLATORS: Grimacs's echo area when C-c I opens an init file that is not there yet: a starter's text is
+#. in the buffer (unsaved); C-c C-e applies it. One line of about 1300 px at 44 px.
+#: rust/src/grimacsrun.rs
+msgid "A starter init file. C-c C-e applies it."
+msgstr ""
+
+#. TRANSLATORS: Grimacs's echo area after C-x C-s on a file of the init folder: %s is its path; C-c C-e applies
+#. the change now (else it applies at the next start). One line of about 1500 px at 44 px.
+#: rust/src/grimacsrun.rs
+#, c-format
+msgid "Wrote %s (C-c C-e applies it)"
+msgstr ""
+
+#. TRANSLATORS: added after "Evil mode enabled" (and the like) when the init file sets that mode too: the toggle
+#. lasts until the next start. Keep the parentheses. About 1100 px at 44 px.
+#: rust/src/grimacsrun.rs
+msgid "(your init file sets it again at the next start)"
+msgstr ""
+
+#. TRANSLATORS: Grimacs's C-h v prompt (describe-variable, Emacs's words): a variable's name follows it. About 700
+#. px at 44 px.
+#: rust/src/grimacsrun.rs
+msgid "Describe variable: "
+msgstr ""
+
+#. TRANSLATORS: Grimacs's echo area after C-h v (Emacs's words): the first %s is a variable's name, the second
+#. its value as Lisp writes it ("1.0", "t", "\"~/\""). One line of about 1500 px at 44 px.
+#: rust/src/grimacsrun.rs
+#, c-format
+msgid "%s's value is %s"
+msgstr ""
+
+#. TRANSLATORS: Grimacs's echo area when a command of the init file's switches to a buffer that is not
+#. open: %s is its name. One line of about 1000 px at 44 px.
+#: rust/src/grimacsrun.rs
+#, c-format
+msgid "No buffer named %s"
+msgstr ""
+
+#. TRANSLATORS: Grimacs's echo area (Org's own words) for M-Left in a table's first column. About 900 px at
+#. 44 px.
+#: rust/src/grimacstable.rs
+msgid "Cannot move column further left"
+msgstr ""
+
+#. TRANSLATORS: Grimacs's echo area (Org's own words) for M-Right in a table's last column. About 900 px at
+#. 44 px.
+#: rust/src/grimacstable.rs
+msgid "Cannot move column further right"
+msgstr ""
+
+#. TRANSLATORS: Grimacs's echo area (Org's own words) for M-Up or M-Down at a table's first or last row. About
+#. 900 px at 44 px.
+#: rust/src/grimacstable.rs
+msgid "Cannot move row further"
+msgstr ""
+
+#. TRANSLATORS: Grimacs's prompt (Org's own words) for a new table's size: "5x2" means five columns and two rows;
+#. keep the x. About 900 px at 44 px.
+#: rust/src/grimacstable.rs
+msgid "Table size Columns x Rows [e.g. 5x2]: "
+msgstr ""
+
+#. TRANSLATORS: Grimacs's echo area when C-c |'s size is not like 5x2: %s what was typed. About 700 px at 44 px.
+#: rust/src/grimacstable.rs
+#, c-format
+msgid "Not a table size: %s"
+msgstr ""
+
+#. TRANSLATORS: Grimacs's echo area (Org's own words) for S-TAB in a table's first cell. About 900 px at 44 px.
+#: rust/src/grimacstable.rs
+msgid "Cannot move to previous table field"
+msgstr ""
+
 #: rust/src/httpd.rs
 msgid "export failed"
 msgstr "eksport nieudany"
@@ -3226,7 +5030,7 @@ msgstr "nie znaleziono"
 
 #. TRANSLATORS: on the share index, under a notebook: its pages, when it last changed and its
 #. paper, then links to it as a page of pictures and to the studio (Effects).
-#: rust/src/httpd.rs
+#: rust/src/httpd.rs rust/src/plannersheet.rs
 #, c-format
 msgid "%d page"
 msgid_plural "%d pages"
@@ -3360,13 +5164,10 @@ msgstr[2] "%d notatników"
 
 #. TRANSLATORS: the Templates sheet's button back to the papers, under its icon (348 px at
 #. 34 px).
-#: rust/src/httpd.rs rust/src/library.rs rust/src/tplsheet.rs
+#: rust/src/httpd.rs rust/src/layoutbuild.rs rust/src/library.rs
+#: rust/src/tplsheet.rs
 msgid "Back"
 msgstr "Wstecz"
-
-#: rust/src/httpd.rs
-msgid "Page"
-msgstr "Strona"
 
 #: rust/src/httpd.rs
 msgid "Go"
@@ -3846,6 +5647,1793 @@ msgctxt "key"
 msgid "space"
 msgstr "spacja"
 
+#. TRANSLATORS: how an embedded paper fills its region in a Custom layout: its lines stretched over the whole
+#. region, or drawn as on a page of its own (chips in the Custom layout sheet's inspector, about 280 px at 34 px;
+#. a longer one takes two lines).
+#: rust/src/layout.rs
+msgctxt "layout choice"
+msgid "Fill"
+msgstr ""
+
+#: rust/src/layout.rs
+#, fuzzy
+msgctxt "layout choice"
+msgid "As a page"
+msgstr "Dodaj %d stronę"
+
+#. TRANSLATORS: the weight of an embedded paper's lines in a Custom layout (chips, about 280 px at 34 px).
+#: rust/src/layout.rs rust/src/layoutbuild.rs
+#, fuzzy
+msgctxt "layout choice"
+msgid "Normal"
+msgstr "Przytrzymanie: normalnie"
+
+#: rust/src/layout.rs rust/src/layoutbuild.rs
+#, fuzzy
+msgctxt "layout choice"
+msgid "Strong"
+msgstr "Mocne"
+
+#. TRANSLATORS: the size of a Custom layout heading's text (chips, about 280 px at 34 px).
+#: rust/src/layout.rs
+#, fuzzy
+msgctxt "layout choice"
+msgid "Small"
+msgstr "Mały"
+
+#: rust/src/layout.rs
+#, fuzzy
+msgctxt "layout choice"
+msgid "Medium"
+msgstr "Średni"
+
+#: rust/src/layout.rs
+#, fuzzy
+msgctxt "layout choice"
+msgid "Large"
+msgstr "Duży"
+
+#. TRANSLATORS: where a Custom layout heading's text sits across its region (chips, about 280 px at 34 px).
+#. TRANSLATORS: the side of a Custom layout schedule its hours are printed on (chips, about 280 px at 34 px).
+#: rust/src/layout.rs
+msgctxt "layout choice"
+msgid "Left"
+msgstr ""
+
+#: rust/src/layout.rs
+msgctxt "layout choice"
+msgid "Center"
+msgstr ""
+
+#: rust/src/layout.rs
+#, fuzzy
+msgctxt "layout choice"
+msgid "Right"
+msgstr "Noc"
+
+#. TRANSLATORS: what a Custom layout heading links to when it is tapped with a finger in a planner: nothing, or
+#. the page of its date's week, month or year (chips, about 280 px at 34 px).
+#. TRANSLATORS: a Custom layout region's frame: none, a thin line, a heavy one, two thin lines, a dashed line,
+#. corners only, or corners with a small ring in each (chips, about 280 px at 34 px).
+#. TRANSLATORS: what each cell of a Custom layout's repeated region stands for: nothing, or a day, a week or a
+#. month (dated pages print each cell's date) (chips, about 280 px at 34 px).
+#. TRANSLATORS: the span the dated cells of a Custom layout's repeated region cover: none (counted from the
+#. page's date), or the page's week, month or year (chips, about 280 px at 34 px).
+#: rust/src/layout.rs rust/src/layoutbuild.rs
+#, fuzzy
+msgctxt "layout choice"
+msgid "None"
+msgstr "Brak"
+
+#: rust/src/layout.rs
+msgctxt "layout choice"
+msgid "Week"
+msgstr ""
+
+#: rust/src/layout.rs
+msgctxt "layout choice"
+msgid "Month"
+msgstr ""
+
+#: rust/src/layout.rs
+msgctxt "layout choice"
+msgid "Year"
+msgstr ""
+
+#. TRANSLATORS: the box before each of a Custom layout checklist's rows: a square, a circle or none (chips,
+#. about 280 px at 34 px).
+#. TRANSLATORS: the mark in each of a Custom layout habit tracker's cells: a square or a circle (chips, about
+#. 280 px at 34 px).
+#: rust/src/layout.rs rust/src/layoutbuild.rs
+msgctxt "layout choice"
+msgid "Square"
+msgstr ""
+
+#: rust/src/layout.rs
+msgctxt "layout choice"
+msgid "Round"
+msgstr ""
+
+#. TRANSLATORS: a Custom layout schedule's rows: one an hour, or every 30 or 15 minutes (chips, about 280 px at
+#. 34 px).
+#: rust/src/layout.rs
+#, fuzzy
+msgctxt "layout choice"
+msgid "60 min"
+msgstr "%d min"
+
+#: rust/src/layout.rs
+#, fuzzy
+msgctxt "layout choice"
+msgid "30 min"
+msgstr "%d min"
+
+#: rust/src/layout.rs
+#, fuzzy
+msgctxt "layout choice"
+msgid "15 min"
+msgstr "%d min"
+
+#. TRANSLATORS: a Custom layout schedule's hours, on the 24-hour clock (14) or the 12-hour one (2 pm) (chips,
+#. about 280 px at 34 px).
+#: rust/src/layout.rs
+msgctxt "layout choice"
+msgid "24-hour"
+msgstr ""
+
+#: rust/src/layout.rs
+msgctxt "layout choice"
+msgid "12-hour"
+msgstr ""
+
+#. TRANSLATORS: a Custom layout habit tracker's columns: the days of the page's month (1 to 31), the days of the
+#. week (Monday to Sunday), or numbered columns (1 to the count) (chips, about 280 px at 34 px; two lines are
+#. fine).
+#: rust/src/layout.rs
+msgctxt "layout choice"
+msgid "Days of the month"
+msgstr ""
+
+#: rust/src/layout.rs
+msgctxt "layout choice"
+msgid "Days of the week"
+msgstr ""
+
+#: rust/src/layout.rs
+msgctxt "layout choice"
+msgid "Numbered"
+msgstr ""
+
+#: rust/src/layout.rs
+msgctxt "layout choice"
+msgid "Circle"
+msgstr ""
+
+#. TRANSLATORS: the tabs a Custom layout's Tabs block shows: one a month, or the page's own year, month and week
+#. (chips, about 280 px at 34 px; two lines are fine).
+#: rust/src/layout.rs
+msgctxt "layout choice"
+msgid "Months"
+msgstr ""
+
+#: rust/src/layout.rs
+msgctxt "layout choice"
+msgid "Year, month, week"
+msgstr ""
+
+#: rust/src/layout.rs
+msgctxt "layout choice"
+msgid "Thin"
+msgstr ""
+
+#: rust/src/layout.rs
+msgctxt "layout choice"
+msgid "Heavy"
+msgstr ""
+
+#: rust/src/layout.rs
+msgctxt "layout choice"
+msgid "Double"
+msgstr ""
+
+#: rust/src/layout.rs
+msgctxt "layout choice"
+msgid "Dashed"
+msgstr ""
+
+#: rust/src/layout.rs
+#, fuzzy
+msgctxt "layout choice"
+msgid "Corners"
+msgstr "Zaokrąglenie narożników"
+
+#: rust/src/layout.rs
+msgctxt "layout choice"
+msgid "Ornate"
+msgstr ""
+
+#: rust/src/layout.rs
+#, fuzzy
+msgctxt "layout choice"
+msgid "Day"
+msgstr "maj"
+
+#. TRANSLATORS: the settings of a Custom layout region holding a paper: which paper, how it fills the region, its
+#. lines' spacing, a margin line, its lines' weight (beside their controls in the Custom layout sheet's
+#. inspector, one line of about 420 px at 34 px).
+#: rust/src/layout.rs
+#, fuzzy
+msgctxt "layout param"
+msgid "Paper"
+msgstr "Papier"
+
+#: rust/src/layout.rs
+#, fuzzy
+msgctxt "layout param"
+msgid "Fit"
+msgstr "Dopasuj"
+
+#: rust/src/layout.rs rust/src/layoutbuild.rs
+msgctxt "layout param"
+msgid "Spacing"
+msgstr ""
+
+#: rust/src/layout.rs
+#, fuzzy
+msgctxt "layout param"
+msgid "Margin"
+msgstr "Margines"
+
+#: rust/src/layout.rs rust/src/layoutbuild.rs
+#, fuzzy
+msgctxt "layout param"
+msgid "Line weight"
+msgstr "Mniej światła"
+
+#. TRANSLATORS: the settings of a Custom layout heading: its text (dates fill in), size, alignment, a line to write
+#. on, a rule under it, arrows to the previous and next day, week or month, and what it links to (one line of about
+#. 420 px at 34 px each).
+#: rust/src/layout.rs
+msgctxt "layout param"
+msgid "Text"
+msgstr ""
+
+#: rust/src/layout.rs rust/src/layoutbuild.rs
+#, fuzzy
+msgctxt "layout param"
+msgid "Size"
+msgstr "Rozmiar"
+
+#: rust/src/layout.rs
+msgctxt "layout param"
+msgid "Align"
+msgstr ""
+
+#: rust/src/layout.rs
+#, fuzzy
+msgctxt "layout param"
+msgid "Write-in line"
+msgstr "Linia tekstu"
+
+#: rust/src/layout.rs
+msgctxt "layout param"
+msgid "Rule under"
+msgstr ""
+
+#: rust/src/layout.rs
+msgctxt "layout param"
+msgid "Arrows"
+msgstr ""
+
+#: rust/src/layout.rs
+#, fuzzy
+msgctxt "layout param"
+msgid "Links to"
+msgstr "Połączono z %s."
+
+#. TRANSLATORS: the settings of a Custom layout checklist: how many rows (0 fits as many as there is room for),
+#. their height, the box before each, numbered rows, one or two columns (one line of about 420 px at 34 px each).
+#. TRANSLATORS: the settings of a Custom layout habit tracker: its rows (one a habit), its columns, how many
+#. numbered columns, the width of the habits' names, the mark in each cell (one line of about 420 px at 34 px each).
+#. TRANSLATORS: the settings of a planner's index in a Custom layout: how many rows (0 fits as many as there is room
+#. for) and the page numbers beside them (one line of about 420 px at 34 px each).
+#: rust/src/layout.rs
+msgctxt "layout param"
+msgid "Rows"
+msgstr ""
+
+#: rust/src/layout.rs
+#, fuzzy
+msgctxt "layout param"
+msgid "Row height"
+msgstr "Więcej światła"
+
+#: rust/src/layout.rs
+msgctxt "layout param"
+msgid "Box"
+msgstr ""
+
+#: rust/src/layout.rs
+msgctxt "layout param"
+msgid "Numbers"
+msgstr ""
+
+#: rust/src/layout.rs
+msgctxt "layout param"
+msgid "Columns"
+msgstr ""
+
+#. TRANSLATORS: the settings of a Custom layout schedule: its first and last hour, the minutes a row stands for, the
+#. clock its hours are printed on and the side they are printed on (one line of about 420 px at 34 px each).
+#: rust/src/layout.rs
+#, fuzzy
+msgctxt "layout param"
+msgid "From"
+msgstr "Od"
+
+#: rust/src/layout.rs
+#, fuzzy
+msgctxt "layout param"
+msgid "To"
+msgstr "Do"
+
+#: rust/src/layout.rs
+msgctxt "layout param"
+msgid "Step"
+msgstr ""
+
+#: rust/src/layout.rs
+msgctxt "layout param"
+msgid "Clock"
+msgstr ""
+
+#: rust/src/layout.rs
+msgctxt "layout param"
+msgid "Labels"
+msgstr ""
+
+#. TRANSLATORS: the settings of a Custom layout month calendar: the month's name over it, week numbers beside it,
+#. which month (the page's own, the one before or after) and whether its days link to their pages in a planner (one
+#. line of about 420 px at 34 px each).
+#: rust/src/layout.rs
+#, fuzzy
+msgctxt "layout param"
+msgid "Title"
+msgstr "Bez tytułu"
+
+#: rust/src/layout.rs
+msgctxt "layout param"
+msgid "Week numbers"
+msgstr ""
+
+#: rust/src/layout.rs
+msgctxt "layout param"
+msgid "Month"
+msgstr ""
+
+#: rust/src/layout.rs
+#, fuzzy
+msgctxt "layout param"
+msgid "Links"
+msgstr "Linki"
+
+#. TRANSLATORS: the settings of a Custom layout region repeated in cells: how many cells, what each stands for (a
+#. day, a week, a month), the span dated cells cover, columns, cells linking to their pages in a planner, lines and
+#. space between the cells (one line of about 420 px at 34 px each).
+#: rust/src/layout.rs
+msgctxt "layout param"
+msgid "Count"
+msgstr ""
+
+#: rust/src/layout.rs
+#, fuzzy
+msgctxt "layout param"
+msgid "Names width"
+msgstr "Maks. szerokość"
+
+#: rust/src/layout.rs
+#, fuzzy
+msgctxt "layout param"
+msgid "Mark"
+msgstr "Marker"
+
+#. TRANSLATORS: the settings of a planner's tabs in a Custom layout: which tabs, and a tab to the planner's index
+#. and one to its year page (one line of about 420 px at 34 px each).
+#: rust/src/layout.rs
+msgctxt "layout param"
+msgid "Tabs"
+msgstr ""
+
+#: rust/src/layout.rs
+#, fuzzy
+msgctxt "layout param"
+msgid "Index tab"
+msgstr "Indeks"
+
+#: rust/src/layout.rs
+#, fuzzy
+msgctxt "layout param"
+msgid "Year tab"
+msgstr "Tabulatura gitarowa"
+
+#. TRANSLATORS: the word the Index tab and the Year tab of a Custom layout's Tabs block print, which the owner may
+#. change (empty: the planner's own word, "Index" and the year or "Year"; one line of about 420 px at 34 px each).
+#: rust/src/layout.rs
+msgctxt "layout param"
+msgid "Index tab word"
+msgstr ""
+
+#: rust/src/layout.rs
+msgctxt "layout param"
+msgid "Year tab word"
+msgstr ""
+
+#: rust/src/layout.rs
+#, fuzzy
+msgctxt "layout param"
+msgid "Page numbers"
+msgstr "Nazwa strony"
+
+#. TRANSLATORS: the settings every Custom layout region has: its frame, a caption over it, the space inside its
+#. frame (one line of about 420 px at 34 px each).
+#: rust/src/layout.rs
+msgctxt "layout param"
+msgid "Frame"
+msgstr ""
+
+#: rust/src/layout.rs
+msgctxt "layout param"
+msgid "Caption"
+msgstr ""
+
+#: rust/src/layout.rs
+msgctxt "layout param"
+msgid "Padding"
+msgstr ""
+
+#. TRANSLATORS: the settings of a Custom layout region split in parts: lines between the parts and the space between
+#. them (one line of about 420 px at 34 px each).
+#: rust/src/layout.rs
+msgctxt "layout param"
+msgid "Lines between"
+msgstr ""
+
+#: rust/src/layout.rs
+#, fuzzy
+msgctxt "layout param"
+msgid "Gap"
+msgstr "Graf"
+
+#: rust/src/layout.rs
+msgctxt "layout param"
+msgid "Each"
+msgstr ""
+
+#. TRANSLATORS: the kinds of block a Custom layout region holds, on the Custom layout sheet's block chooser (a
+#. chip's name under its icon, about 230 px at 34 px, two lines at most): a region that shows the page's
+#. background (a pattern chosen for the whole page, or plain white), an embedded paper (any of the papers), a
+#. heading (a date or a title), a checklist, a schedule of hours, a month's calendar, a habit tracker (a grid of
+#. rows and day columns), a planner's tabs and a planner's index of pages.
+#: rust/src/layout.rs
+#, fuzzy
+msgctxt "layout block"
+msgid "Background"
+msgstr "Tło"
+
+#: rust/src/layout.rs
+#, fuzzy
+msgctxt "layout block"
+msgid "Paper"
+msgstr "Papier"
+
+#: rust/src/layout.rs
+msgctxt "layout block"
+msgid "Heading"
+msgstr ""
+
+#: rust/src/layout.rs
+#, fuzzy
+msgctxt "layout block"
+msgid "Checklist"
+msgstr "Sprawdź"
+
+#: rust/src/layout.rs
+msgctxt "layout block"
+msgid "Schedule"
+msgstr ""
+
+#: rust/src/layout.rs
+msgctxt "layout block"
+msgid "Month"
+msgstr ""
+
+#: rust/src/layout.rs
+msgctxt "layout block"
+msgid "Tracker"
+msgstr ""
+
+#: rust/src/layout.rs
+msgctxt "layout block"
+msgid "Tabs"
+msgstr ""
+
+#: rust/src/layout.rs
+#, fuzzy
+msgctxt "layout block"
+msgid "Index"
+msgstr "Indeks"
+
+#. TRANSLATORS: the months' full names, as a Custom layout or a planner prints them on a page ("January 2027" over a
+#. month's calendar, in a dated heading, on a planner's tabs). They are baked into the layout when it is made, so a
+#. page keeps them whatever the language later. In the language's own capitals (lowercase in Spanish).
+#: rust/src/layout.rs
+msgctxt "month name"
+msgid "January"
+msgstr ""
+
+#: rust/src/layout.rs
+msgctxt "month name"
+msgid "February"
+msgstr ""
+
+#: rust/src/layout.rs
+#, fuzzy
+msgctxt "month name"
+msgid "March"
+msgstr "Szukaj"
+
+#: rust/src/layout.rs
+msgctxt "month name"
+msgid "April"
+msgstr ""
+
+#: rust/src/layout.rs
+#, fuzzy
+msgctxt "month name"
+msgid "May"
+msgstr "maj"
+
+#: rust/src/layout.rs
+msgctxt "month name"
+msgid "June"
+msgstr ""
+
+#: rust/src/layout.rs
+msgctxt "month name"
+msgid "July"
+msgstr ""
+
+#: rust/src/layout.rs
+msgctxt "month name"
+msgid "August"
+msgstr ""
+
+#: rust/src/layout.rs
+msgctxt "month name"
+msgid "September"
+msgstr ""
+
+#: rust/src/layout.rs
+msgctxt "month name"
+msgid "October"
+msgstr ""
+
+#: rust/src/layout.rs
+msgctxt "month name"
+msgid "November"
+msgstr ""
+
+#: rust/src/layout.rs
+msgctxt "month name"
+msgid "December"
+msgstr ""
+
+#. TRANSLATORS: months, as short as the language writes them on a date: "Oct 10, 14:32" on the
+#. Library's cards, which are narrow when the Kindle is sideways.
+#: rust/src/layout.rs rust/src/util.rs
+msgctxt "month"
+msgid "Jan"
+msgstr "sty"
+
+#: rust/src/layout.rs rust/src/util.rs
+msgctxt "month"
+msgid "Feb"
+msgstr "lut"
+
+#: rust/src/layout.rs rust/src/util.rs
+msgctxt "month"
+msgid "Mar"
+msgstr "mar"
+
+#: rust/src/layout.rs rust/src/util.rs
+msgctxt "month"
+msgid "Apr"
+msgstr "kwi"
+
+#: rust/src/layout.rs rust/src/util.rs
+msgctxt "month"
+msgid "May"
+msgstr "maj"
+
+#: rust/src/layout.rs rust/src/util.rs
+msgctxt "month"
+msgid "Jun"
+msgstr "cze"
+
+#: rust/src/layout.rs rust/src/util.rs
+msgctxt "month"
+msgid "Jul"
+msgstr "lip"
+
+#: rust/src/layout.rs rust/src/util.rs
+msgctxt "month"
+msgid "Aug"
+msgstr "sie"
+
+#: rust/src/layout.rs rust/src/util.rs
+msgctxt "month"
+msgid "Sep"
+msgstr "wrz"
+
+#: rust/src/layout.rs rust/src/util.rs
+msgctxt "month"
+msgid "Oct"
+msgstr "paź"
+
+#: rust/src/layout.rs rust/src/util.rs
+msgctxt "month"
+msgid "Nov"
+msgstr "lis"
+
+#: rust/src/layout.rs rust/src/util.rs
+msgctxt "month"
+msgid "Dec"
+msgstr "gru"
+
+#. TRANSLATORS: the weekdays' full names, Monday first, as a Custom layout prints them on a dated page ("Monday 4
+#. January 2027"); baked into the layout when it is made. In the language's own capitals (lowercase in Spanish).
+#: rust/src/layout.rs
+msgctxt "weekday"
+msgid "Monday"
+msgstr ""
+
+#: rust/src/layout.rs
+msgctxt "weekday"
+msgid "Tuesday"
+msgstr ""
+
+#: rust/src/layout.rs
+msgctxt "weekday"
+msgid "Wednesday"
+msgstr ""
+
+#: rust/src/layout.rs
+msgctxt "weekday"
+msgid "Thursday"
+msgstr ""
+
+#: rust/src/layout.rs
+msgctxt "weekday"
+msgid "Friday"
+msgstr ""
+
+#: rust/src/layout.rs
+#, fuzzy
+msgctxt "weekday"
+msgid "Saturday"
+msgstr "Polecane"
+
+#: rust/src/layout.rs
+msgctxt "weekday"
+msgid "Sunday"
+msgstr ""
+
+#. TRANSLATORS: the weekdays' short names, Monday first, over a Custom layout's week columns and day headings ("Mon
+#. 4"): at most 3 or 4 letters, in about 60 px at 28 px.
+#: rust/src/layout.rs
+msgctxt "weekday short"
+msgid "Mon"
+msgstr ""
+
+#: rust/src/layout.rs
+msgctxt "weekday short"
+msgid "Tue"
+msgstr ""
+
+#: rust/src/layout.rs
+#, fuzzy
+msgctxt "weekday short"
+msgid "Wed"
+msgstr "Czerwony"
+
+#: rust/src/layout.rs
+msgctxt "weekday short"
+msgid "Thu"
+msgstr ""
+
+#: rust/src/layout.rs
+#, fuzzy
+msgctxt "weekday short"
+msgid "Fri"
+msgstr "Dopasuj"
+
+#: rust/src/layout.rs
+#, fuzzy
+msgctxt "weekday short"
+msgid "Sat"
+msgstr "Początek"
+
+#: rust/src/layout.rs
+#, fuzzy
+msgctxt "weekday short"
+msgid "Sun"
+msgstr "cze"
+
+#. TRANSLATORS: the weekdays' narrowest names, over a month calendar's columns in a Custom layout (one letter where
+#. the language has one, as M T W T F S S in English). The English given is the weekday's full name, so that each
+#. day can have its own letter (Spanish's Tuesday and Thursday are M and J): write only the narrow form.
+#. Untranslated, the English full name's first letter is printed.
+#: rust/src/layout.rs
+msgctxt "weekday narrow"
+msgid "Monday"
+msgstr ""
+
+#: rust/src/layout.rs
+msgctxt "weekday narrow"
+msgid "Tuesday"
+msgstr ""
+
+#: rust/src/layout.rs
+msgctxt "weekday narrow"
+msgid "Wednesday"
+msgstr ""
+
+#: rust/src/layout.rs
+msgctxt "weekday narrow"
+msgid "Thursday"
+msgstr ""
+
+#: rust/src/layout.rs
+msgctxt "weekday narrow"
+msgid "Friday"
+msgstr ""
+
+#: rust/src/layout.rs
+#, fuzzy
+msgctxt "weekday narrow"
+msgid "Saturday"
+msgstr "Polecane"
+
+#: rust/src/layout.rs
+msgctxt "weekday narrow"
+msgid "Sunday"
+msgstr ""
+
+#. TRANSLATORS: how a Custom layout or a planner writes a date, with the parts in braces filled in (keep each {name}
+#. as it is, in any order; {d} is the day's number, {weekday} and {month} the full names above): a day ("Monday 4
+#. January 2027"), a week ("Week 1"), a month ("January 2027") and a week with its year ("Week 1, 2027", a planner's
+#. page name). Baked into the layout when it is made.
+#: rust/src/layout.rs
+msgctxt "date format"
+msgid "{weekday} {d} {month} {year}"
+msgstr ""
+
+#: rust/src/layout.rs
+msgctxt "date format"
+msgid "Week {week}"
+msgstr ""
+
+#: rust/src/layout.rs rust/src/plannersheet.rs
+msgctxt "date format"
+msgid "{month} {year}"
+msgstr ""
+
+#: rust/src/layout.rs
+msgctxt "date format"
+msgid "Week {week}, {year}"
+msgstr ""
+
+#. TRANSLATORS: the words a planner's tabs and index print: the tab to the planner's index of pages, its pages of
+#. notes, and its year page's tab (about 80 px at 28 px on a tab: short).
+#: rust/src/layout.rs rust/src/planner.rs
+#, fuzzy
+msgctxt "planner"
+msgid "Index"
+msgstr "Indeks"
+
+#: rust/src/layout.rs rust/src/planner.rs
+#, fuzzy
+msgctxt "planner"
+msgid "Notes"
+msgstr "Notatniki"
+
+#: rust/src/layout.rs
+msgctxt "planner"
+msgid "Year"
+msgstr ""
+
+#. TRANSLATORS: the Custom layout sheet's action bar: the presets and saved layouts to start from (a button of
+#. about 300 px at 44 px, or two lines at 34 px).
+#: rust/src/layoutbuild.rs
+#, fuzzy
+msgid "Start from..."
+msgstr "Zacznij od"
+
+#. TRANSLATORS: the Custom layout sheet's action bar in New notebook: makes a dated planner instead (about 300
+#. px at 44 px, or two lines at 34 px).
+#: rust/src/layoutbuild.rs
+msgid "Planner..."
+msgstr ""
+
+#. TRANSLATORS: the Custom layout sheet's action bar: keeps the layout in My layouts under a name (about 300 px
+#. at 44 px, or two lines at 34 px).
+#: rust/src/layoutbuild.rs
+#, fuzzy
+msgid "Save..."
+msgstr "Zapisano"
+
+#. TRANSLATORS: takes the layout built on the Custom music sheet (342 px at 34 px, under a check).
+#: rust/src/layoutbuild.rs rust/src/musicbuild.rs
+msgid "Use layout"
+msgstr "Użyj układu"
+
+#. TRANSLATORS: the Custom layout sheet's verbs beside the page's preview, on buttons of about 220 px at 44 px
+#. (or two lines at 34 px): split the selected region in two, one part above the other; in two side by side;
+#. join it with the next part of its split (with the previous one when it is the last); take it away (the
+#. others take its room).
+#: rust/src/layoutbuild.rs
+msgid "Split into rows"
+msgstr ""
+
+#: rust/src/layoutbuild.rs
+msgid "Split into columns"
+msgstr ""
+
+#: rust/src/layoutbuild.rs
+msgid "Join with previous"
+msgstr ""
+
+#: rust/src/layoutbuild.rs
+#, fuzzy
+msgid "Join with next"
+msgstr "Min. szerokość"
+
+#: rust/src/layoutbuild.rs
+msgid "Remove"
+msgstr "Usuń"
+
+#. TRANSLATORS: the tabs of the Custom layout sheet's inspector (about 230 px at 44 px each): what the selected
+#. region holds and its settings; the region's own box (its size, frame, caption); the whole page.
+#: rust/src/layoutbuild.rs
+#, fuzzy
+msgctxt "layout tab"
+msgid "Contents"
+msgstr "Sterowanie"
+
+#: rust/src/layoutbuild.rs
+#, fuzzy
+msgctxt "layout tab"
+msgid "Size"
+msgstr "Rozmiar"
+
+#: rust/src/layoutbuild.rs
+#, fuzzy
+msgctxt "layout tab"
+msgid "Page"
+msgstr "Strona"
+
+#. TRANSLATORS: the title of the sheet that composes a page from regions (each a paper, a heading, a checklist,
+#. a calendar...), opened from the Custom layout tile of the paper pickers.
+#: rust/src/layoutbuild.rs
+#, fuzzy
+msgid "Custom layout"
+msgstr "Użyj układu"
+
+#. TRANSLATORS: a Custom layout setting left to the region itself (a paper's own line spacing, a checklist's rows
+#. fitted to its room), in place of a number between the setting's - and + (about 190 px at 34 px in bold).
+#: rust/src/layoutbuild.rs
+#, fuzzy
+msgctxt "layout value"
+msgid "Auto"
+msgstr "Automatycznie"
+
+#. TRANSLATORS: in the Custom layout sheet's paper grid, the last layout made on the Custom music sheet (a tile's
+#. label, 192 px at 31 px, one line or two).
+#: rust/src/layoutbuild.rs
+#, fuzzy
+msgid "Your custom music"
+msgstr "Własna muzyka"
+
+#. TRANSLATORS: the first tile of the Custom layout sheet's Holds panel: puts a preset or a saved layout into the
+#. selected region (mix and match; a tile of about 330 px at 34 px in bold beside an icon, two lines at most).
+#: rust/src/layoutbuild.rs
+#, fuzzy
+msgid "Put a layout here..."
+msgstr "Brak strony"
+
+#. TRANSLATORS: the backgrounds of a Custom layout's page (tiles of the background chooser, 192 px at 31 px,
+#. and the Background row's value): none (white), then the papers by their names, then three ornamental
+#. patterns: four-lobed tracery, a wall of stone blocks, small rose windows.
+#: rust/src/layoutbuild.rs
+#, fuzzy
+msgctxt "background"
+msgid "Plain"
+msgstr "Pięciolinia zwykła"
+
+#: rust/src/layoutbuild.rs
+msgctxt "background"
+msgid "Quatrefoils"
+msgstr ""
+
+#: rust/src/layoutbuild.rs
+#, fuzzy
+msgctxt "background"
+msgid "Stonework"
+msgstr "Inna sieć"
+
+#: rust/src/layoutbuild.rs
+msgctxt "background"
+msgid "Rosettes"
+msgstr ""
+
+#: rust/src/layoutbuild.rs
+#, fuzzy, c-format
+msgctxt "layout holds"
+msgid "Rows (%d)"
+msgstr "Strony (%d)"
+
+#: rust/src/layoutbuild.rs
+#, c-format
+msgctxt "layout holds"
+msgid "Columns (%d)"
+msgstr ""
+
+#: rust/src/layoutbuild.rs
+#, fuzzy, c-format
+msgctxt "layout holds"
+msgid "Repeated (%d)"
+msgstr "Usuń (%d)"
+
+#. TRANSLATORS: the last line of the Custom layout sheet's Contents tab, on every screen (one line of about 700 px
+#. at 34 px, or two): the pen gesture on the page's preview. A region is one part of the page.
+#: rust/src/layoutbuild.rs
+msgid "Draw a line across a region with the pen to split it."
+msgstr ""
+
+#. TRANSLATORS: the Custom layout sheet's Contents tab for a region a newer Grimoire made, which this one keeps
+#. as it is (one line of about 700 px at 34 px, or two).
+#: rust/src/layoutbuild.rs
+msgid "Newer block"
+msgstr ""
+
+#. TRANSLATORS: the first row of the Custom layout sheet's Contents tab: what the selected region holds (a paper, a
+#. heading, a checklist...); a tap opens the list to choose from (about 420 px at 34 px).
+#: rust/src/layoutbuild.rs
+msgctxt "layout param"
+msgid "Holds"
+msgstr ""
+
+#. TRANSLATORS: the value of the Holds row of the Custom layout sheet's Contents tab for a centered page itself
+#. (its center and margins; a tap goes to the Page tab, where Layout area is; about 420 px at 34 px).
+#: rust/src/layoutbuild.rs
+#, fuzzy
+msgctxt "layout holds"
+msgid "Centered layout"
+msgstr "Użyj układu"
+
+#. TRANSLATORS: under the Holds row of a Custom layout region that shows the page's background (one line
+#. of about 700 px at 34 px, or two); %s is the background's name (Dot grid, Quatrefoils...).
+#: rust/src/layoutbuild.rs
+#, c-format
+msgid "Shows the page's background: %s."
+msgstr ""
+
+#. TRANSLATORS: the same, for a page with no background (one line of about 700 px at 34 px, or two).
+#: rust/src/layoutbuild.rs
+msgid "Plain white. Choose a background in the Page tab."
+msgstr ""
+
+#. TRANSLATORS: the Custom layout sheet's Contents tab when the selected region is smaller than its block needs
+#. to be comfortable to write in (one line of about 700 px at 34 px, or two).
+#: rust/src/layoutbuild.rs
+msgid "Too small to write in"
+msgstr ""
+
+#: rust/src/layoutbuild.rs
+#, fuzzy, c-format
+msgctxt "layout size"
+msgid "%d%%"
+msgstr "%d%%"
+
+#. TRANSLATORS: a centered Custom layout's center shaped wider than tall, and one sized by hand (chips of the
+#. Page tab, about 280 px at 34 px; also after "Center: " in the Size tab).
+#: rust/src/layoutbuild.rs
+#, fuzzy
+msgctxt "layout size"
+msgid "Landscape"
+msgstr "Poziomo"
+
+#: rust/src/layoutbuild.rs
+#, fuzzy
+msgctxt "layout size"
+msgid "Custom"
+msgstr "Własna muzyka"
+
+#. TRANSLATORS: the Size row of a centered Custom layout's center and margins, which the Page tab sizes
+#. together (a button of about 420 px at 34 px in bold); %s is 80%, Square, Custom...
+#: rust/src/layoutbuild.rs
+#, fuzzy, c-format
+msgid "Center: %s"
+msgstr "Sieć: %s"
+
+#. TRANSLATORS: how the selected region's size is given in the Custom layout sheet's Size tab (chips, about 280 px
+#. at 34 px): a number of parts of its split, shared with its neighbours' parts as the page grows or shrinks; or
+#. fixed in mm.
+#: rust/src/layoutbuild.rs
+msgctxt "layout size"
+msgid "Flexible"
+msgstr ""
+
+#: rust/src/layoutbuild.rs
+msgctxt "layout size"
+msgid "Fixed"
+msgstr ""
+
+#. TRANSLATORS: a Flexible region's size between its - and + (about 190 px at 34 px in bold): how many
+#. parts of its split it takes.
+#: rust/src/layoutbuild.rs
+#, fuzzy, c-format
+msgid "%d part"
+msgid_plural "%d parts"
+msgstr[0] "%d strona"
+msgstr[1] "%d strony"
+msgstr[2] "%d stron"
+
+#. TRANSLATORS: a centered Custom layout's margins beside their - and + in the Page tab (one line of about 420
+#. px at 34 px each): the top and bottom ones together, the two sides together; or each alone (Top, Bottom,
+#. Left, Right) while Keep centered is off.
+#: rust/src/layoutbuild.rs
+msgctxt "layout margin"
+msgid "Top and bottom"
+msgstr ""
+
+#: rust/src/layoutbuild.rs
+msgctxt "layout margin"
+msgid "Sides"
+msgstr ""
+
+#: rust/src/layoutbuild.rs
+#, fuzzy
+msgctxt "layout margin"
+msgid "Top"
+msgstr "Do"
+
+#: rust/src/layoutbuild.rs
+msgctxt "layout margin"
+msgid "Bottom"
+msgstr ""
+
+#: rust/src/layoutbuild.rs
+msgctxt "layout margin"
+msgid "Left"
+msgstr ""
+
+#: rust/src/layoutbuild.rs
+#, fuzzy
+msgctxt "layout margin"
+msgid "Right"
+msgstr "Noc"
+
+#. TRANSLATORS: a switch of the Custom layout sheet's Page tab (about 600 px at 34 px): a centered layout's
+#. opposite margins move together, so it stays in the middle of the page.
+#: rust/src/layoutbuild.rs
+#, fuzzy
+msgid "Keep centered"
+msgstr "Zostaw"
+
+#. TRANSLATORS: the Custom layout sheet's Page tab: the pattern behind the page's Background regions and
+#. around a centered layout (a picker's label, about 420 px at 34 px).
+#: rust/src/layoutbuild.rs
+#, fuzzy
+msgctxt "layout param"
+msgid "Background"
+msgstr "Tło"
+
+#. TRANSLATORS: the lightest weight of a Custom layout page's background lines (a chip beside Normal and
+#. Strong, about 280 px at 34 px).
+#: rust/src/layoutbuild.rs
+#, fuzzy
+msgctxt "layout choice"
+msgid "Light"
+msgstr "Noc"
+
+#. TRANSLATORS: the Custom layout sheet's Page tab: how far a page's background keeps away from the regions
+#. drawn over it (beside its - and +, one line of about 420 px at 34 px).
+#: rust/src/layoutbuild.rs
+msgid "Space around regions"
+msgstr ""
+
+#. TRANSLATORS: under a Custom layout's Background rows when no region of the page shows it yet (one line of
+#. about 700 px at 34 px, or two).
+#: rust/src/layoutbuild.rs
+msgid "Shows in Background regions and around a centered layout."
+msgstr ""
+
+#. TRANSLATORS: where a Custom layout's regions go (chips beside "Layout area" in the Page tab, about 280 px
+#. at 34 px): the whole page, or a box in its middle with a margin all round.
+#: rust/src/layoutbuild.rs
+#, fuzzy
+msgctxt "layout area"
+msgid "Whole page"
+msgstr "Cała strona"
+
+#: rust/src/layoutbuild.rs
+msgctxt "layout area"
+msgid "Centered"
+msgstr ""
+
+#. TRANSLATORS: the first row of the Custom layout sheet's Page tab (about 420 px at 34 px).
+#: rust/src/layoutbuild.rs
+#, fuzzy
+msgctxt "layout param"
+msgid "Layout area"
+msgstr "Opóźnienie odtwarzania"
+
+#. TRANSLATORS: the Custom layout sheet's Page tab, beside their - and + (one line of about 420 px at 34 px each):
+#. the room at the page's sides and bottom; the room kept clear at its top, under the status bar.
+#: rust/src/layoutbuild.rs
+#, fuzzy
+msgid "Margins"
+msgstr "Margines"
+
+#: rust/src/layoutbuild.rs
+msgid "Space for the status bar"
+msgstr ""
+
+#. TRANSLATORS: the Custom layout sheet's Page tab: the layout's columns the other way round, for writing
+#. with the left hand (a switch's row, about 600 px at 34 px).
+#: rust/src/layoutbuild.rs
+msgid "Mirror for the left hand"
+msgstr ""
+
+#. TRANSLATORS: the day a Custom layout's weeks start on (chips beside "Week starts on", about 280 px at 34 px,
+#. capitalized as a choice).
+#: rust/src/layoutbuild.rs
+msgctxt "week start"
+msgid "Monday"
+msgstr ""
+
+#: rust/src/layoutbuild.rs
+msgctxt "week start"
+msgid "Sunday"
+msgstr ""
+
+#. TRANSLATORS: the Custom layout sheet's Page tab, beside the chips Monday and Sunday (about 420 px at 34 px).
+#: rust/src/layoutbuild.rs
+#, fuzzy
+msgid "Week starts on"
+msgstr "Gesty włączone."
+
+#. TRANSLATORS: the date the Custom layout's page is given: today's (a chip beside "Date this page",
+#. about 280 px at 34 px).
+#: rust/src/layoutbuild.rs
+msgid "Today"
+msgstr ""
+
+#. TRANSLATORS: the third chip beside "Date this page": another day, chosen with the day and month
+#. steppers under it (about 280 px at 34 px).
+#: rust/src/layoutbuild.rs
+#, fuzzy
+msgid "Pick a date"
+msgstr "Aktualizacje pakietów"
+
+#. TRANSLATORS: the Custom layout sheet's Page tab when the layout prints dates: the date this page gets, none,
+#. today's or another day's (about 420 px at 34 px).
+#: rust/src/layoutbuild.rs
+#, fuzzy
+msgid "Date this page"
+msgstr "Nazwij tę stronę"
+
+#: rust/src/layoutbuild.rs
+#, fuzzy
+msgctxt "layout token"
+msgid "Day"
+msgstr "maj"
+
+#: rust/src/layoutbuild.rs
+msgctxt "layout token"
+msgid "Month"
+msgstr ""
+
+#. TRANSLATORS: over the Custom layout sheet's preview while the layout is one region (up to three lines of
+#. about 500 px at 34 px in bold, on a white chip): how to begin.
+#: rust/src/layoutbuild.rs
+msgid ""
+"Start from a layout, or draw a line across the page with the pen to split it."
+msgstr ""
+
+#: rust/src/layoutbuild.rs
+#, fuzzy
+msgctxt "layout crumb"
+msgid "Page"
+msgstr "Strona"
+
+#: rust/src/layoutbuild.rs
+msgctxt "layout crumb"
+msgid "Center"
+msgstr ""
+
+#: rust/src/layoutbuild.rs
+#, fuzzy
+msgctxt "layout crumb"
+msgid "Top margin"
+msgstr "Szeroka, bez marginesu"
+
+#: rust/src/layoutbuild.rs
+msgctxt "layout crumb"
+msgid "Bottom margin"
+msgstr ""
+
+#: rust/src/layoutbuild.rs
+#, fuzzy
+msgctxt "layout crumb"
+msgid "Left margin"
+msgstr "Szeroka, bez marginesu"
+
+#: rust/src/layoutbuild.rs
+#, fuzzy
+msgctxt "layout crumb"
+msgid "Right margin"
+msgstr "Ciemność światła"
+
+#: rust/src/layoutbuild.rs
+msgctxt "layout crumb"
+msgid "Rows"
+msgstr ""
+
+#: rust/src/layoutbuild.rs
+msgctxt "layout crumb"
+msgid "Columns"
+msgstr ""
+
+#: rust/src/layoutbuild.rs
+#, fuzzy
+msgctxt "layout crumb"
+msgid "Repeated"
+msgstr "Zaktualizowano"
+
+#. TRANSLATORS: on a crossed-out tile of the Custom layout sheet's My layouts: a layout file this Grimoire
+#. cannot read because a newer Grimoire made it (about 190 px at 31 px, up to three lines).
+#. TRANSLATORS: the Custom layout sheet on a layout a newer Grimoire made, which this one cannot change (two
+#. lines at most of about 1200 px at 44 px); under it only Cancel and Start over.
+#: rust/src/layoutbuild.rs
+#, fuzzy
+msgid "Made by a newer Grimoire"
+msgstr "To zastępuje kształt z nowszej wersji Grimoire."
+
+#. TRANSLATORS: on a crossed-out tile of the Custom layout sheet's My layouts: a layout file that does not read
+#. (about 190 px at 31 px).
+#: rust/src/layoutbuild.rs
+msgid "Damaged"
+msgstr ""
+
+#: rust/src/layoutbuild.rs
+#, fuzzy
+msgctxt "layout tile"
+msgid "Unsaved"
+msgstr "Zapisano"
+
+#: rust/src/layoutbuild.rs
+#, fuzzy
+msgctxt "layout tile"
+msgid "Last used"
+msgstr "Ostatnia strona"
+
+#. TRANSLATORS: the two lists of the Custom layout sheet's Start from... (tabs of about 300 px at 44 px): the
+#. layouts Grimoire comes with, and the ones saved with Save...
+#: rust/src/layoutbuild.rs
+#, fuzzy
+msgid "Presets"
+msgstr "Ustawienia wstępne"
+
+#: rust/src/layoutbuild.rs
+#, fuzzy
+msgid "My layouts"
+msgstr "Więcej układów..."
+
+#. TRANSLATORS: the Stickers sheet's button that starts Edit (choose stickers to rename or delete), in its
+#. header (about 300 px at 44 px).
+#: rust/src/layoutbuild.rs rust/src/stickersheet.rs
+#, fuzzy
+msgid "Edit"
+msgstr "Edytowanie"
+
+#. TRANSLATORS: the first line of Put a layout here... in the Custom layout sheet (about 1000 px at 34 px): the
+#. region the layout chosen goes into; %s is its name (Left margin, Checklist, Center...).
+#: rust/src/layoutbuild.rs
+#, fuzzy, c-format
+msgid "Into: %s"
+msgstr "W: %s"
+
+#. TRANSLATORS: Start from... on a centered Custom layout (chips, about 400 px at 34 px each): the layout chosen
+#. goes into the center, the margins and background kept; or it replaces the whole page.
+#: rust/src/layoutbuild.rs
+#, fuzzy
+msgctxt "layout target"
+msgid "Into the center"
+msgstr "Na końcu"
+
+#: rust/src/layoutbuild.rs
+#, fuzzy
+msgctxt "layout target"
+msgid "Whole page"
+msgstr "Cała strona"
+
+#. TRANSLATORS: the first line of the Custom layout sheet's Start from... (about 1000 px at 34 px, or two
+#. lines): a tile replaces the whole layout, and Undo brings it back.
+#: rust/src/layoutbuild.rs
+#, fuzzy
+msgid "Replaces the whole page. Undo brings it back."
+msgstr "Stronę wyczyszczono. Cofnij, aby przywrócić."
+
+#. TRANSLATORS: the Custom layout sheet's My layouts with nothing saved yet (one line of about 1000 px at
+#. 44 px, or two).
+#: rust/src/layoutbuild.rs
+#, fuzzy
+msgid "No saved layouts yet"
+msgstr "Brak szablonów"
+
+#. TRANSLATORS: the question before the Custom layout sheet closes with changes not used or saved (up to
+#. two lines of about 1000 px at 44 px).
+#: rust/src/layoutbuild.rs
+msgid "Discard this layout?"
+msgstr ""
+
+#. TRANSLATORS: the answers to "Discard this layout?" (buttons of about 480 px at 44 px): stay on the
+#. sheet; close it, the changes gone.
+#: rust/src/layoutbuild.rs
+#, fuzzy
+msgid "Keep editing"
+msgstr "Zostaw"
+
+#: rust/src/layoutbuild.rs
+msgid "Discard"
+msgstr ""
+
+#. TRANSLATORS: Use layout in the editor when other pages of the notebook have the layout this page had: the
+#. first answer changes this page only, the second every page with it (%d, from 2, counts them; a button of
+#. about 1000 px at 44 px, or two lines at 34 px). The line under it says it is for good.
+#: rust/src/layoutbuild.rs
+#, c-format
+msgid "All %d page with this layout"
+msgid_plural "All %d pages with this layout"
+msgstr[0] ""
+msgstr[1] ""
+msgstr[2] ""
+
+#. TRANSLATORS: under "All %d pages with this layout" (one line of about 1000 px at 34 px, or two).
+#: rust/src/layoutbuild.rs
+msgid "This can't be undone."
+msgstr ""
+
+#. TRANSLATORS: the first answer to Use layout when other pages have the layout too (about 1000 px at 44 px).
+#: rust/src/layoutbuild.rs
+#, fuzzy
+msgid "This page"
+msgstr "Strona"
+
+#. TRANSLATORS: the second answer to Save... on a layout opened from My layouts (a button of about 1000 px
+#. at 44 px): keep the changes as another saved layout, named next on the keyboard (the first, Save, keeps
+#. them in the one it came from).
+#: rust/src/layoutbuild.rs
+#, fuzzy
+msgid "Save as new..."
+msgstr "Zapisz teraz"
+
+#. TRANSLATORS: chips over the keyboard while a Custom layout heading's or caption's text is typed: each puts
+#. a token in the text that prints the page's date, its weekday, its day of the month, its month, its year or
+#. its week number (about 200 px at 34 px in bold, two lines at most).
+#: rust/src/layoutbuild.rs
+msgctxt "layout token"
+msgid "Date"
+msgstr ""
+
+#: rust/src/layoutbuild.rs
+msgctxt "layout token"
+msgid "Weekday"
+msgstr ""
+
+#: rust/src/layoutbuild.rs
+msgctxt "layout token"
+msgid "Year"
+msgstr ""
+
+#: rust/src/layoutbuild.rs
+msgctxt "layout token"
+msgid "Week"
+msgstr ""
+
+#. TRANSLATORS: the keyboard's title for Save... on the Custom layout sheet: the name the layout is kept under
+#. in My layouts (about 900 px at 44 px).
+#: rust/src/layoutbuild.rs
+msgctxt "keyboard"
+msgid "Name in My layouts"
+msgstr ""
+
+#. TRANSLATORS: toasts of the Custom layout sheet's Save... and of renaming a saved layout (one line of about
+#. 1700 px at 44 px in bold, or two): the file could not be written; the name is a saved layout's already; the
+#. name has no letter or number a file can be named with.
+#: rust/src/layoutbuild.rs
+#, fuzzy
+msgid "Couldn't save layout (storage full?)"
+msgstr "Nie można zapisać strony. Czy pamięć jest pełna?"
+
+#: rust/src/layoutbuild.rs
+msgid "A layout has that name"
+msgstr ""
+
+#: rust/src/layoutbuild.rs
+msgid "Use letters and numbers"
+msgstr ""
+
+#. TRANSLATORS: a toast: Save... on the Custom layout sheet kept the layout (one line of about 1700 px at 44 px in
+#. bold).
+#: rust/src/layoutbuild.rs
+msgid "Saved to My layouts"
+msgstr ""
+
+#. TRANSLATORS: a toast of the Custom layout sheet when a background (or its spacing or weight) would make the
+#. page more than Grimoire draws on one page (one line of about 1700 px at 44 px in bold, or two).
+#: rust/src/layoutbuild.rs
+#, fuzzy
+msgid "That is too much to draw on one page."
+msgstr "Za dużo przeniesionych grup na tej stronie: wklej gdzie indziej."
+
+#. TRANSLATORS: a toast of the Custom layout sheet after a pen line on the preview too short to
+#. split the region under it (one line of about 1700 px at 44 px in bold, or two).
+#: rust/src/layoutbuild.rs
+msgid "Draw across most of the region to split it."
+msgstr ""
+
+#. TRANSLATORS: the names of the layouts Grimoire comes with, under each one's picture on the Custom layout
+#. sheet's Start from page and in the New planner sheet's page choosers (about 230 px at 31 px, two lines at most).
+#. "Cornell+" is Cornell notes with more; "Time-block day" plans a day in blocks of time; a week spread is a week
+#. on one half of a page turned sideways and notes on the other. The "Planner ..." ones are made for a planner's
+#. index, year, month, week, day and notes pages.
+#: rust/src/layoutpresets.rs
+msgctxt "layout preset"
+msgid "Daily"
+msgstr ""
+
+#. TRANSLATORS: layouts Grimoire comes with (#527): a page of dots with a plain region in a thin frame at its
+#. middle; a plain region in an ornate frame on a pattern of quatrefoils (as an old book's page); a ruled page in a
+#. double frame with white margins.
+#: rust/src/layoutpresets.rs
+msgctxt "layout preset"
+msgid "Centered on dots"
+msgstr ""
+
+#: rust/src/layoutpresets.rs
+msgctxt "layout preset"
+msgid "Folio"
+msgstr ""
+
+#: rust/src/layoutpresets.rs
+#, fuzzy
+msgctxt "layout preset"
+msgid "Bordered page"
+msgstr "Zaimportowana strona"
+
+#: rust/src/layoutpresets.rs
+msgctxt "layout preset"
+msgid "Time-block day"
+msgstr ""
+
+#: rust/src/layoutpresets.rs
+msgctxt "layout preset"
+msgid "Week"
+msgstr ""
+
+#: rust/src/layoutpresets.rs
+msgctxt "layout preset"
+msgid "Week + notes"
+msgstr ""
+
+#: rust/src/layoutpresets.rs
+msgctxt "layout preset"
+msgid "Month"
+msgstr ""
+
+#: rust/src/layoutpresets.rs
+msgctxt "layout preset"
+msgid "Year at a glance"
+msgstr ""
+
+#: rust/src/layoutpresets.rs
+#, fuzzy
+msgctxt "layout preset"
+msgid "Cornell+"
+msgstr "Notatki Cornell"
+
+#: rust/src/layoutpresets.rs
+#, fuzzy
+msgctxt "layout preset"
+msgid "Meeting"
+msgstr "Opcje"
+
+#: rust/src/layoutpresets.rs
+msgctxt "layout preset"
+msgid "Habits"
+msgstr ""
+
+#: rust/src/layoutpresets.rs
+msgctxt "layout preset"
+msgid "Project"
+msgstr ""
+
+#: rust/src/layoutpresets.rs
+msgctxt "layout preset"
+msgid "Priorities"
+msgstr ""
+
+#: rust/src/layoutpresets.rs
+msgctxt "layout preset"
+msgid "Kanban"
+msgstr ""
+
+#: rust/src/layoutpresets.rs
+#, fuzzy
+msgctxt "layout preset"
+msgid "Songwriting"
+msgstr "Pismo"
+
+#: rust/src/layoutpresets.rs
+#, fuzzy
+msgctxt "layout preset"
+msgid "Book notes"
+msgstr "ma notatki"
+
+#: rust/src/layoutpresets.rs
+msgctxt "layout preset"
+msgid "Monthly log"
+msgstr ""
+
+#: rust/src/layoutpresets.rs
+msgctxt "layout preset"
+msgid "Future log"
+msgstr ""
+
+#: rust/src/layoutpresets.rs
+msgctxt "layout preset"
+msgid "Week spread"
+msgstr ""
+
+#: rust/src/layoutpresets.rs
+#, fuzzy
+msgctxt "layout preset"
+msgid "Dot grid"
+msgstr "Siatka punktowa"
+
+#: rust/src/layoutpresets.rs
+msgctxt "layout preset"
+msgid "Planner index"
+msgstr ""
+
+#: rust/src/layoutpresets.rs
+msgctxt "layout preset"
+msgid "Planner year"
+msgstr ""
+
+#: rust/src/layoutpresets.rs
+msgctxt "layout preset"
+msgid "Planner month"
+msgstr ""
+
+#: rust/src/layoutpresets.rs
+msgctxt "layout preset"
+msgid "Planner week"
+msgstr ""
+
+#: rust/src/layoutpresets.rs
+msgctxt "layout preset"
+msgid "Planner day"
+msgstr ""
+
+#: rust/src/layoutpresets.rs
+#, fuzzy
+msgctxt "layout preset"
+msgid "Planner notes"
+msgstr "ma notatki"
+
+#. TRANSLATORS: words the layouts Grimoire comes with print on a page: captions (a small heading in a 6 mm strip
+#. over a region, about 300 px at 28 px) and headings (about 600 px at 38 px). Short is best; a page made in a
+#. language keeps them in it. In "Planner {year}" keep {year} as it is: the planner's year fills it in.
+#: rust/src/layoutpresets.rs
+msgctxt "layout caption"
+msgid "Top 3"
+msgstr ""
+
+#: rust/src/layoutpresets.rs
+msgctxt "layout caption"
+msgid "Tasks"
+msgstr ""
+
+#: rust/src/layoutpresets.rs
+msgctxt "layout caption"
+msgid "Plan"
+msgstr ""
+
+#: rust/src/layoutpresets.rs
+msgctxt "layout caption"
+msgid "Re-plan"
+msgstr ""
+
+#: rust/src/layoutpresets.rs
+msgctxt "layout caption"
+msgid "Shutdown"
+msgstr ""
+
+#: rust/src/layoutpresets.rs
+msgctxt "layout caption"
+msgid "To do"
+msgstr ""
+
+#: rust/src/layoutpresets.rs
+msgctxt "layout caption"
+msgid "Goals"
+msgstr ""
+
+#: rust/src/layoutpresets.rs
+#, fuzzy
+msgctxt "layout caption"
+msgid "Notes"
+msgstr "Notatniki"
+
+#: rust/src/layoutpresets.rs
+msgctxt "layout caption"
+msgid "Topic"
+msgstr ""
+
+#: rust/src/layoutpresets.rs
+msgctxt "layout caption"
+msgid "Cues"
+msgstr ""
+
+#: rust/src/layoutpresets.rs
+msgctxt "layout caption"
+msgid "Summary"
+msgstr ""
+
+#: rust/src/layoutpresets.rs
+#, fuzzy
+msgctxt "layout caption"
+msgid "Meeting"
+msgstr "Opcje"
+
+#: rust/src/layoutpresets.rs
+msgctxt "layout caption"
+msgid "Attendees"
+msgstr ""
+
+#: rust/src/layoutpresets.rs
+msgctxt "layout caption"
+msgid "Agenda"
+msgstr ""
+
+#: rust/src/layoutpresets.rs
+#, fuzzy
+msgctxt "layout caption"
+msgid "Actions"
+msgstr "Odznacz wszystko"
+
+#: rust/src/layoutpresets.rs
+msgctxt "layout caption"
+msgid "Project"
+msgstr ""
+
+#: rust/src/layoutpresets.rs
+msgctxt "layout caption"
+msgid "Goal"
+msgstr ""
+
+#: rust/src/layoutpresets.rs
+#, fuzzy
+msgctxt "layout caption"
+msgid "Due"
+msgstr "gru"
+
+#: rust/src/layoutpresets.rs
+msgctxt "layout caption"
+msgid "Milestones"
+msgstr ""
+
+#: rust/src/layoutpresets.rs
+#, fuzzy
+msgctxt "layout caption"
+msgid "Next actions"
+msgstr "Następne narzędzie"
+
+#: rust/src/layoutpresets.rs
+msgctxt "layout caption"
+msgid "Urgent and important"
+msgstr ""
+
+#: rust/src/layoutpresets.rs
+#, fuzzy
+msgctxt "layout caption"
+msgid "Important, not urgent"
+msgstr "Importuj jako notatnik"
+
+#: rust/src/layoutpresets.rs
+msgctxt "layout caption"
+msgid "Urgent, not important"
+msgstr ""
+
+#: rust/src/layoutpresets.rs
+msgctxt "layout caption"
+msgid "Neither"
+msgstr ""
+
+#: rust/src/layoutpresets.rs
+msgctxt "layout caption"
+msgid "Doing"
+msgstr ""
+
+#: rust/src/layoutpresets.rs
+#, fuzzy
+msgctxt "layout caption"
+msgid "Done"
+msgstr "Gotowe"
+
+#: rust/src/layoutpresets.rs
+msgctxt "layout caption"
+msgid "Song"
+msgstr ""
+
+#: rust/src/layoutpresets.rs
+#, fuzzy
+msgctxt "layout caption"
+msgid "Lyrics"
+msgstr "Linia tekstu"
+
+#: rust/src/layoutpresets.rs
+#, fuzzy
+msgctxt "layout caption"
+msgid "Title"
+msgstr "Bez tytułu"
+
+#: rust/src/layoutpresets.rs
+#, fuzzy
+msgctxt "layout caption"
+msgid "Author"
+msgstr "Autor:"
+
+#: rust/src/layoutpresets.rs
+msgctxt "layout caption"
+msgid "Key ideas"
+msgstr ""
+
+#: rust/src/layoutpresets.rs
+#, fuzzy
+msgctxt "layout caption"
+msgid "Quotes"
+msgstr "Notatniki"
+
+#: rust/src/layoutpresets.rs
+msgctxt "layout caption"
+msgid "Thoughts"
+msgstr ""
+
+#: rust/src/layoutpresets.rs
+msgctxt "layout caption"
+msgid "Future log"
+msgstr ""
+
+#: rust/src/layoutpresets.rs
+msgctxt "layout caption"
+msgid "Planner {year}"
+msgstr ""
+
 #: rust/src/library.rs rust/src/packagestore.rs
 msgid "Package Store"
 msgstr "Sklep"
@@ -3935,12 +7523,6 @@ msgstr "Pokaż wszystko"
 #: rust/src/library.rs
 msgid "Sort"
 msgstr "Sortuj"
-
-#. TRANSLATORS: the home's search found nothing, above the hint under it.
-#. TRANSLATORS: (also) a toast when a text note's find line (Ctrl+F) finds nothing in the note.
-#: rust/src/library.rs rust/src/textnote.rs
-msgid "No matches"
-msgstr "Brak wyników"
 
 #: rust/src/library.rs
 msgid "This folder is empty"
@@ -4141,10 +7723,6 @@ msgstr "+%d"
 msgid "No buttons for %s now."
 msgstr "Brak przycisków dla %s."
 
-#: rust/src/library.rs
-msgid "Couldn't save gestures."
-msgstr "Nie można zapisać gestów."
-
 #. TRANSLATORS: a toast (about 1700 px at 44 px in bold, or two lines): Disable in the record
 #. card removed the action's gestures; %s is the action's name ("Undo", "Next page").
 #: rust/src/library.rs
@@ -4235,7 +7813,8 @@ msgid "You held still, so it stopped."
 msgstr "Trzymałeś nieruchomo, więc się zatrzymało."
 
 #: rust/src/library.rs
-msgid "Too straight: give it two turns."
+#, fuzzy
+msgid "Too straight: give it a turn."
 msgstr "Za proste: dodaj dwa zakręty."
 
 #: rust/src/library.rs
@@ -4277,11 +7856,17 @@ msgstr "Użyj do tego przycisku rysika."
 msgid "Now for %s. Use moves it here."
 msgstr "Teraz dla %s. Użyj przenosi go tutaj."
 
-#. TRANSLATORS: the record card's status line; %s is the action that already owns this shape.
+#. TRANSLATORS: two lines on the record card when a slip or palm could match this shape.
+#. The second says how to make it unlike a swipe that hooks at its end (a short last or first
+#. stroke): lengthen that stroke.
 #: rust/src/library.rs
-#, c-format
-msgid "That is the shape for %s. Use moves it here."
-msgstr "To kształt dla %s. Użyj przenosi go tutaj."
+msgid "Too easy to make by accident."
+msgstr "Zbyt łatwo narysować go przypadkiem."
+
+#: rust/src/library.rs
+#, fuzzy
+msgid "Make the short stroke longer."
+msgstr "Przekształć ostatnią kreskę"
 
 #. TRANSLATORS: the record card's status line; %s is the action whose shape is too close.
 #: rust/src/library.rs
@@ -4289,22 +7874,36 @@ msgstr "To kształt dla %s. Użyj przenosi go tutaj."
 msgid "Too close to the shape for %s."
 msgstr "Za blisko kształtu dla %s."
 
+#. TRANSLATORS: the record card's status line while it measures how near a slip of the
+#. finger comes to the new shape (about a second on the Kindle).
 #: rust/src/library.rs
-msgid "Checking that a slip cannot draw it..."
+#, fuzzy
+msgid "Checking how near a slip comes..."
 msgstr "Sprawdzanie, czy przypadkiem go nie narysujesz..."
 
-#. TRANSLATORS: two lines on the record card when a slip or palm could match this shape.
+#. TRANSLATORS: the record card's status line; %s is the action that already owns this shape.
 #: rust/src/library.rs
-msgid "Too easy to make by accident."
-msgstr "Zbyt łatwo narysować go przypadkiem."
+#, c-format
+msgid "That is the shape for %s. Use moves it here."
+msgstr "To kształt dla %s. Użyj przenosi go tutaj."
 
+#. TRANSLATORS: the record card's status line (two lines at 34 px in 1292 px) when the new
+#. shape is kept but fires only for a close draw, because a slip of the finger can look like
+#. it (a V, an L, a check mark).
 #: rust/src/library.rs
-msgid "Give it two turns or a loop."
-msgstr "Dodaj dwa zakręty lub pętlę."
+msgid "Kept strict: a slip looks like it. Draw it much like this."
+msgstr ""
 
 #: rust/src/library.rs
 msgid "Good. Draw it again (2 of 3)."
 msgstr "Dobrze. Narysuj jeszcze raz (2 z 3)."
+
+#. TRANSLATORS: the record card's status line when the third sample is not like the
+#. first two, which Use still saves (1320 px at 44 px or two lines at 34 px).
+#: rust/src/library.rs
+#, fuzzy
+msgid "Not like the first two: draw it again, or Use."
+msgstr "Nie taki jak pierwszy: narysuj go ponownie."
 
 #: rust/src/library.rs
 msgid "Once more makes it surer, or Use."
@@ -4833,7 +8432,8 @@ msgstr ""
 "przycisku rysika."
 
 #: rust/src/library.rs
-msgid "One stroke, without lifting. Two turns or a loop."
+#, fuzzy
+msgid "One stroke, without lifting. Turns and loops work best."
 msgstr "Jedna kreska, bez odrywania. Dwa zakręty lub pętla."
 
 #: rust/src/library.rs
@@ -5040,6 +8640,13 @@ msgstr "Zarządzaj widżetami..."
 msgid "Import over Wi-Fi"
 msgstr "Import przez Wi-Fi"
 
+#. TRANSLATORS: the title of the sheet that makes a dated planner (a notebook of year, month, week and day pages
+#. whose tabs are links); also the Home's + menu row that opens it.
+#: rust/src/library.rs rust/src/plannersheet.rs
+#, fuzzy
+msgid "New planner"
+msgstr "Nowa strona"
+
 #: rust/src/library.rs
 msgid "Searching... Put the controller in pairing mode."
 msgstr "Wyszukiwanie... Przełącz kontroler w tryb parowania."
@@ -5124,6 +8731,21 @@ msgstr "Własne skróty tego urządzenia"
 #, c-format
 msgid "Reload shortcuts.ini (%d, %d refused)"
 msgstr "Wczytaj ponownie shortcuts.ini (%d, odrzucono %d)"
+
+#. TRANSLATORS: (Shortcuts sheet) a switch: the arrow keys, Tab, Enter and Esc, and a controller's
+#. d-pad, A and B, move over the menus and sheets and open what they are on (about 1300 px at 44 px
+#. in bold).
+#: rust/src/library.rs
+#, fuzzy
+msgid "Move with the keys"
+msgstr "Powiększaj rysikiem"
+
+#. TRANSLATORS: (Shortcuts sheet) one line under Move with the keys, how it goes (two lines of about
+#. 1300 px at 34 px at most).
+#: rust/src/library.rs
+msgid ""
+"Arrows move, Enter opens, Esc goes back. On a page, Tab opens the toolbar."
+msgstr ""
 
 #: rust/src/library.rs
 msgid "Buttons..."
@@ -5328,11 +8950,6 @@ msgstr "GitHub Gantena"
 
 #: rust/src/library.rs
 #, c-format
-msgid "Grimoire %s"
-msgstr "Grimoire %s"
-
-#: rust/src/library.rs
-#, c-format
 msgid "Storage: %s of %s used"
 msgstr "Pamięć: użyto %s z %s"
 
@@ -5473,19 +9090,19 @@ msgstr "Importowanie %d notatników Kindle."
 msgid "Another import is still going. This one starts after it."
 msgstr "Inny import trwa. Ten zacznie się po nim."
 
-#. TRANSLATORS: a toast when a text file tapped in Files could not be read (gone since it was listed, or a
-#. link). One line of about 1000 px at 44 px.
-#: rust/src/library.rs
-#, fuzzy
-msgid "Couldn't open file."
-msgstr "Nie można otworzyć folderu."
-
 #. TRANSLATORS: a toast as Grimoire starts (or goes home): the folder set as home is not there any more, or is
 #. not one Grimoire opens, so the Library's top level shows and home is Notebooks again. One line of about
 #. 1000 px at 44 px in bold.
 #: rust/src/library.rs
 msgid "Home folder not found."
 msgstr "Nie znaleziono folderu początkowego."
+
+#. TRANSLATORS: what a link to a note of Grimacs's is called once every note was read and none has its ID
+#. (a Links bar chip, the long-press card's title; about 700 px at 44 px).
+#: rust/src/linkbar.rs
+#, fuzzy
+msgid "Note not found"
+msgstr "nie znaleziono"
 
 #. TRANSLATORS: the notebook's Index (the list of named pages) as a place a link goes: a Links bar row, a
 #. Link to... chip (about 700 px at 44 px in bold upright, 600 sideways) and the long-press card's title.
@@ -5512,6 +9129,13 @@ msgstr "×%d"
 #: rust/src/linkbar.rs
 #, c-format
 msgid "From the PDF (%d)"
+msgstr "Z PDF (%d)"
+
+#. TRANSLATORS: the same row in a planner (a notebook made by New planner): its tabs and day cells are links;
+#. %d how many (about 700 px at 44 px; also the Links bar's header inside them, bold, about 900 px).
+#: rust/src/linkbar.rs
+#, fuzzy, c-format
+msgid "From the planner (%d)"
 msgstr "Z PDF (%d)"
 
 #. TRANSLATORS: the caption over a Links bar chip for a page whose links come TO the open page (in this
@@ -5542,11 +9166,6 @@ msgstr "Obszary"
 msgid "‹ Page %d"
 msgstr "‹ Strona %d"
 
-#: rust/src/linkbar.rs
-#, c-format
-msgid "Back to %s"
-msgstr "Wróć do %s"
-
 #. TRANSLATORS: the Links bar's chip back to the Graph (the Library's Graph of all notebooks, which opened
 #. this notebook); a chip of at most about 18 characters.
 #: rust/src/linkbar.rs
@@ -5562,6 +9181,13 @@ msgstr "Nowa strona..."
 #: rust/src/linkbar.rs
 msgid "Somewhere Else"
 msgstr "Gdzie indziej"
+
+#. TRANSLATORS: the chip of Link to... (after Somewhere Else) that links to a note of Grimacs's, picked or made
+#. in a list of the notes (about 700 px at 44 px in bold upright, 600 sideways).
+#: rust/src/linkbar.rs
+#, fuzzy
+msgid "Note..."
+msgstr "Notatniki"
 
 #. TRANSLATORS: the header of Link to..., the card that picks where a new link goes (about 1100 px at 44 px
 #. in bold).
@@ -5580,6 +9206,13 @@ msgstr "Wybierz ze stron..."
 #: rust/src/linkcard.rs rust/src/mapview.rs rust/src/nav.rs
 msgid "Page gone"
 msgstr "Strona usunięta"
+
+#. TRANSLATORS: a row of the long-press card of a link to a note of Grimacs's: open that note (about 700 px
+#. at 44 px).
+#: rust/src/linkcard.rs
+#, fuzzy
+msgid "Open note"
+msgstr "Otwórz jego notatnik"
 
 #. TRANSLATORS: a row of the card a finger held on a link opens, for a link to a page with no name:
 #. %d is that page's number; the row names it (about 700 px at 44 px).
@@ -5938,6 +9571,13 @@ msgstr[0] "%d notatnik pominięty"
 msgstr[1] "%d notatniki pominięte"
 msgstr[2] "%d notatników pominiętych"
 
+#. TRANSLATORS: the Graph's card for a note's dot (a note of Grimacs, not a notebook's page): the pages and
+#. notes it links to, and those that link to it (small text, the screen's width).
+#: rust/src/mapview.rs
+#, fuzzy, c-format
+msgid "Links to %d, linked from %d."
+msgstr "Strona %d. Odnośniki do %d, odwołania z %d."
+
 #. TRANSLATORS: the Graph of all notebooks' card for a page of another notebook than the open one: its
 #. notebook's name, its page number there, then its links (small text, the screen's width).
 #: rust/src/mapview.rs
@@ -6005,16 +9645,18 @@ msgstr "%d z %d"
 msgid "Start from"
 msgstr "Zacznij od"
 
-#. TRANSLATORS: takes the layout built on the Custom music sheet (342 px at 34 px, under a check).
-#: rust/src/musicbuild.rs
-msgid "Use layout"
-msgstr "Użyj układu"
-
 #. TRANSLATORS: a link to a page of a notebook that was deleted (a Links bar chip, the long-press card's
 #. title, the Graph; about 700 px at 44 px).
 #: rust/src/nav.rs
 msgid "Notebook gone"
 msgstr "Notatnik usunięty"
+
+#. TRANSLATORS: the title of the keyboard of the list of notes that Link to...'s Note... opens, in its text line
+#. (about 560 px at 44 px in bold): pick or make the note of Grimacs's a new link goes to.
+#: rust/src/nodepick.rs
+#, fuzzy
+msgid "Link to a note"
+msgstr "Połącz ze stroną %d"
 
 #. TRANSLATORS: the title of the pick the Templates sheet's From a notebook... tile opens (issue
 #. #195), while the notebook whose page it takes is picked.
@@ -6763,6 +10405,14 @@ msgctxt "paper"
 msgid "Seyes rule"
 msgstr "Linia Seyès"
 
+#. TRANSLATORS: the name of a page's paper composed on the Custom layout sheet (regions of papers,
+#. headings, checklists, calendars), where a page's paper is named, as "Custom music" is.
+#: rust/src/paper.rs
+#, fuzzy
+msgctxt "paper"
+msgid "Custom layout"
+msgstr "Użyj układu"
+
 #: rust/src/paper.rs
 msgctxt "paper"
 msgid "Custom music"
@@ -7182,6 +10832,163 @@ msgstr ""
 msgid "It takes back the data its earlier install kept."
 msgstr ""
 
+#. TRANSLATORS: the New planner sheet's rows of page kinds, each with an on/off switch and the chip of its
+#. layout: the planner's index page, its year page, its month pages, week pages, day pages and pages of
+#. notes (about 150 px at 44 px on the narrowest screen, or two lines at 34 px).
+#: rust/src/plannersheet.rs
+#, fuzzy
+msgctxt "planner sheet"
+msgid "Index"
+msgstr "Indeks"
+
+#: rust/src/plannersheet.rs
+msgctxt "planner sheet"
+msgid "Year"
+msgstr ""
+
+#. TRANSLATORS: also the label of the planner's length in months (its - and + buttons beside it).
+#: rust/src/plannersheet.rs
+msgctxt "planner sheet"
+msgid "Months"
+msgstr ""
+
+#: rust/src/plannersheet.rs
+msgctxt "planner sheet"
+msgid "Weeks"
+msgstr ""
+
+#: rust/src/plannersheet.rs
+msgctxt "planner sheet"
+msgid "Days"
+msgstr ""
+
+#: rust/src/plannersheet.rs
+#, fuzzy
+msgctxt "planner sheet"
+msgid "Notes"
+msgstr "Notatniki"
+
+#. TRANSLATORS: the name a new planner gets (renamed in the Library like any notebook): %d its year.
+#: rust/src/plannersheet.rs
+#, c-format
+msgid "Planner %d"
+msgstr ""
+
+#. TRANSLATORS: the same for a planner from one year into the next (one starting in July): its two years.
+#: rust/src/plannersheet.rs
+#, c-format
+msgid "Planner %d-%d"
+msgstr ""
+
+#. TRANSLATORS: the New planner sheet's summary line (bold, about 1200 px at 44 px, or two lines) when the
+#. planner would have more document links than a notebook keeps: how many, and the most.
+#: rust/src/plannersheet.rs
+#, fuzzy, c-format
+msgid "Too many links: %d of %d"
+msgstr "Odczytywanie notatników: %d z %d"
+
+#. TRANSLATORS: the same when one page would have more links than a page keeps: how many, and the most.
+#: rust/src/plannersheet.rs
+#, fuzzy, c-format
+msgid "Too many links on one page: %d of %d"
+msgstr "Dodawanie stron książki: %d z %d"
+
+#. TRANSLATORS: the same when the planner would have more pages than a notebook keeps.
+#: rust/src/plannersheet.rs
+#, fuzzy, c-format
+msgid "Too many pages: %d of %d"
+msgstr "Dodawanie stron książki: %d z %d"
+
+#. TRANSLATORS: the same when every kind of page is switched off (or there would be no page at all).
+#: rust/src/plannersheet.rs
+msgid "Turn on at least one kind of page."
+msgstr ""
+
+#. TRANSLATORS: the same when the layout chosen for a kind of page cannot be used (made by a newer
+#. Grimoire, or damaged): %s is the kind ("Days").
+#: rust/src/plannersheet.rs
+#, fuzzy, c-format
+msgid "Can't use the layout for: %s"
+msgstr "Nie można użyć tej czcionki."
+
+#. TRANSLATORS: the New planner sheet's summary line (bold, about 1200 px at 44 px, or two lines) when Create
+#. planner made nothing: the storage is full or a file could not be written.
+#: rust/src/plannersheet.rs
+#, fuzzy
+msgid "Couldn't make the planner (storage full?)"
+msgstr "Nie można utworzyć notatnika (pamięć pełna?)"
+
+#. TRANSLATORS: the staying notice (in the toast's place, bold, about 1700 px at 44 px) while Create planner
+#. writes the planner's pages (a few seconds), and the sheet's summary line meanwhile.
+#: rust/src/plannersheet.rs
+#, fuzzy
+msgid "Making your planner..."
+msgstr "Tworzenie szablonu..."
+
+#. TRANSLATORS: the New planner sheet's main button: makes the planner as a new notebook (a button of 380 px or
+#. more, at the buttons' size).
+#: rust/src/plannersheet.rs
+#, fuzzy
+msgid "Create planner"
+msgstr "Utwórz"
+
+#. TRANSLATORS: the two choices of the first day of a planner's week (buttons of about 200 px, capitals).
+#: rust/src/plannersheet.rs
+msgctxt "planner sheet"
+msgid "Monday"
+msgstr ""
+
+#: rust/src/plannersheet.rs
+msgctxt "planner sheet"
+msgid "Sunday"
+msgstr ""
+
+#. TRANSLATORS: the New planner sheet's first row: the month the planner starts with, between < and > buttons
+#. (the row's label: about 260 px at 44 px sideways on the narrowest screen, or two lines at 34 px).
+#: rust/src/plannersheet.rs
+#, fuzzy
+msgctxt "planner sheet"
+msgid "Starts"
+msgstr "Początek"
+
+#. TRANSLATORS: the New planner sheet's row choosing the first day of the planner's weeks, beside its two
+#. choices (about 260 px at 44 px sideways on the narrowest screen, or two lines at 34 px).
+#: rust/src/plannersheet.rs
+#, fuzzy
+msgctxt "planner sheet"
+msgid "Week starts on"
+msgstr "Gesty włączone."
+
+#. TRANSLATORS: the New planner sheet's heading over the kinds of pages the planner has, each with its switch
+#. and the chip of its layout (bold, about 700 px at 44 px).
+#: rust/src/plannersheet.rs
+#, fuzzy
+msgctxt "planner sheet"
+msgid "Pages"
+msgstr "Strony"
+
+#. TRANSLATORS: the New planner sheet's row of how many pages of notes the planner ends with, beside its - and +
+#. buttons (about 260 px at 44 px sideways on the narrowest screen, or two lines at 34 px).
+#: rust/src/plannersheet.rs
+#, fuzzy
+msgctxt "planner sheet"
+msgid "Notes pages"
+msgstr "Nowa strona"
+
+#. TRANSLATORS: the heading of the list of layouts a kind of page of the planner can have (bold, at the left of
+#. the kind's name: about 800 px at 44 px).
+#: rust/src/plannersheet.rs
+#, fuzzy
+msgctxt "planner sheet"
+msgid "Choose a layout"
+msgstr "Użyj układu"
+
+#. TRANSLATORS: a toast (about 1700 px at 44 px in bold, or two lines) as a new planner opens: its tabs and day
+#. cells are links a finger follows (the pen writes on them).
+#: rust/src/plannersheet.rs
+msgid "Tap a tab with your finger to go there."
+msgstr ""
+
 #: rust/src/quick.rs
 msgid "Quick settings"
 msgstr "Szybkie ustawienia"
@@ -7193,6 +11000,13 @@ msgstr "Blokada obrotu"
 #: rust/src/quick.rs
 msgid "Auto brightness"
 msgstr "Automatyczna jasność"
+
+#. TRANSLATORS: the Graph's card for a note's dot (a note of Grimacs, not a notebook's page): its title, then that it
+#. is a note (bold 40 px, the screen's width less 60 px).
+#: rust/src/roamgraph.rs
+#, fuzzy, c-format
+msgid "%s (note)"
+msgstr "ma notatki"
 
 #. TRANSLATORS: the heading of the tool picker's row of saved pens (named pens of the user's own, each a tool
 #. with its pen feel), at the left of the Save pen button: about 520 px at 34 px in capitals, shrinking to fit.
@@ -7394,6 +11208,13 @@ msgstr "Sterowanie"
 msgid "Shortcuts: keys and controller buttons"
 msgstr "Skróty: klawisze i przyciski kontrolera"
 
+#. TRANSLATORS: Settings' Controls category, an on/off row (about 1300 px at 44 px beside its switch): with it
+#. on, Grimacs (the Emacs-like notes editor; keep the name) shows a keyboard button and its questions open the
+#. on-screen keyboard, for when no keyboard is at hand. Off by default.
+#: rust/src/settingsmenu.rs
+msgid "On-screen keyboard in Grimacs"
+msgstr ""
+
 #: rust/src/settingsmenu.rs
 msgid "KOReader"
 msgstr "KOReader"
@@ -7588,13 +11409,6 @@ msgstr ""
 msgid "Stickers (%d)"
 msgstr "Strony (%d)"
 
-#. TRANSLATORS: the Stickers sheet's button that starts Edit (choose stickers to rename or delete), in its
-#. header (about 300 px at 44 px).
-#: rust/src/stickersheet.rs
-#, fuzzy
-msgid "Edit"
-msgstr "Edytowanie"
-
 #. TRANSLATORS: the question before the stickers chosen on the Stickers sheet go to Grimoire's trash (more than
 #. one: %d from 2), up to 2 lines of about 1000 px at 44 px; Files' Trash can restore them.
 #: rust/src/stickersheet.rs
@@ -7614,19 +11428,6 @@ msgid_plural "Moved %d stickers to %s"
 msgstr[0] "Przeniesiono do %s"
 msgstr[1] "Przeniesiono do %s"
 msgstr[2] "Przeniesiono do %s"
-
-#. TRANSLATORS: a toast when a text file tapped in Files is larger than a text note may be (256 KB). One line
-#. of about 1500 px at 44 px.
-#: rust/src/textnote.rs
-msgid "File too large to open."
-msgstr ""
-
-#. TRANSLATORS: a toast when Files' New text note could not make the file (a full storage). One line of about
-#. 1000 px at 44 px.
-#: rust/src/textnote.rs
-#, fuzzy
-msgid "Couldn't make note."
-msgstr "Nie można przenieść notatnika."
 
 #. TRANSLATORS: a toast when Back on a text note could not write it (a full storage): Back again leaves
 #. without the latest changes. One line of about 1700 px at 44 px, or two.
@@ -7649,13 +11450,6 @@ msgstr ""
 msgid "Saved."
 msgstr "Zapisano"
 
-#. TRANSLATORS: the label at the left of the on-screen keyboard's text line on a text note: the line typed there
-#. goes into the note at the caret when Done is tapped (keep it short: about 200 px at 44 px in bold).
-#: rust/src/textnote.rs
-msgctxt "keyboard"
-msgid "Line"
-msgstr ""
-
 #. TRANSLATORS: the label at the left of the on-screen keyboard's text line while it finds text in a text note
 #. (Ctrl+F): what is typed there is found in the note, Done (or Enter) goes to the next match (keep it short:
 #. about 200 px at 44 px in bold).
@@ -7663,6 +11457,13 @@ msgstr ""
 msgctxt "keyboard"
 msgid "Find"
 msgstr ""
+
+#. TRANSLATORS: a toast when a link tapped in a text note goes to no note Grimoire can open (another
+#. folder, a note that is not there). One line of about 1000 px at 44 px.
+#: rust/src/textnote.rs
+#, fuzzy
+msgid "Couldn't open that note."
+msgstr "Nie można otworzyć Sklepu"
 
 #. TRANSLATORS: a toast when a text note could not be written (a full storage); it is tried again. One line of
 #. about 1000 px at 44 px.
@@ -7776,68 +11577,6 @@ msgstr ""
 "czcionki zostają na tym Kindle: używaj czcionek, do których masz prawo. "
 "Jeśli czcionka zacznie sprawiać problemy, usuń jej plik tutaj, a Grimoire "
 "wróci do Terminess."
-
-#. TRANSLATORS: months, as short as the language writes them on a date: "Oct 10, 14:32" on the
-#. Library's cards, which are narrow when the Kindle is sideways.
-#: rust/src/util.rs
-msgctxt "month"
-msgid "Jan"
-msgstr "sty"
-
-#: rust/src/util.rs
-msgctxt "month"
-msgid "Feb"
-msgstr "lut"
-
-#: rust/src/util.rs
-msgctxt "month"
-msgid "Mar"
-msgstr "mar"
-
-#: rust/src/util.rs
-msgctxt "month"
-msgid "Apr"
-msgstr "kwi"
-
-#: rust/src/util.rs
-msgctxt "month"
-msgid "May"
-msgstr "maj"
-
-#: rust/src/util.rs
-msgctxt "month"
-msgid "Jun"
-msgstr "cze"
-
-#: rust/src/util.rs
-msgctxt "month"
-msgid "Jul"
-msgstr "lip"
-
-#: rust/src/util.rs
-msgctxt "month"
-msgid "Aug"
-msgstr "sie"
-
-#: rust/src/util.rs
-msgctxt "month"
-msgid "Sep"
-msgstr "wrz"
-
-#: rust/src/util.rs
-msgctxt "month"
-msgid "Oct"
-msgstr "paź"
-
-#: rust/src/util.rs
-msgctxt "month"
-msgid "Nov"
-msgstr "lis"
-
-#: rust/src/util.rs
-msgctxt "month"
-msgid "Dec"
-msgstr "gru"
 
 #. TRANSLATORS: a date and time, "Oct 10, 14:32": the month (as above), the day, then hours and
 #. minutes on the 24-hour clock. Reorder them with %1$s, %2$d, %3$02d and %4$02d ("%2$d %1$s,
@@ -8413,9 +12152,8 @@ msgctxt "studio"
 msgid "Copied"
 msgstr "Skopiowano"
 
-#, fuzzy
-#~ msgid "Linked to"
-#~ msgstr "Połączono z %s."
+#~ msgid "Give it two turns or a loop."
+#~ msgstr "Dodaj dwa zakręty lub pętlę."
 
 #, fuzzy, c-format
 #~ msgid "Too many wrong codes. Try again in %d seconds."
@@ -8428,9 +12166,6 @@ msgstr "Skopiowano"
 #, fuzzy
 #~ msgid "Imported from packages/import"
 #~ msgstr "Zaimportowana strona"
-
-#~ msgid "Remove"
-#~ msgstr "Usuń"
 
 #~ msgid "Packages"
 #~ msgstr "Pakiety"

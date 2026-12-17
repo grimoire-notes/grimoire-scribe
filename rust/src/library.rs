@@ -308,6 +308,8 @@ const H_GRAY_PICK: i32 = 419;
 const H_GRAY_BACK: i32 = 420;
 // Settings > System's Developer mode switch (issue #426; numbered at the issue's number).
 const H_SET_DEVELOPER: i32 = 426;
+/// Settings > Controls > On-screen keyboard in Grimacs (#563)
+const H_SET_GRIMACS_KB: i32 = 563;
 /// New notebook's Landscape: the notebook's pages wider than tall (issue #357)
 const H_NEW_LANDSCAPE: i32 = 323;
 /// Settings' Link to Napture row (2.4): keeps the server up for a paired computer (link.rs).
@@ -7390,6 +7392,7 @@ fn setting_hit(id: settingsmenu::SettingId) -> i32 {
         InkEdges => H_SET_INK,
         GrayInk => H_SET_GRAY,
         Developer => H_SET_DEVELOPER,
+        GrimacsKeyboard => H_SET_GRIMACS_KB,
         Link => H_SET_LINK,
         LinkPair => H_SET_LINK_PAIR,
         LinkPeers => H_SET_LINK_PEERS,
@@ -10663,6 +10666,11 @@ fn act(a: &mut App, h: &Hit) {
             a.store.developer = a.settings.developer;
             redraw(a, RefreshMode::Ui);
         }
+        H_SET_GRIMACS_KB => {
+            a.settings.grimacs_keyboard = !a.settings.grimacs_keyboard;
+            settings_save(&a.settings);
+            redraw(a, RefreshMode::Ui);
+        }
         H_SET_THEME => {
             a.settings.theme = if a.settings.theme == UiTheme::Classic as i32 {
                 UiTheme::Gothic as i32
@@ -13850,6 +13858,7 @@ pub fn library_probe(a: &mut App, key: &str, out: &mut String, cap: usize) -> i3
                 H_SET_LINK_PEERS => "link.peers",
                 H_SET_KINDLE => "kindle-notebooks",
                 H_SET_PINCH => "pinch", H_SET_MIRROR => "mirror", H_SET_DEVELOPER => "developer",
+                H_SET_GRIMACS_KB => "grimacs-keyboard",
                 H_SET_DEVICE => "about-device", H_DEVICE_BACK => "about-device.back",
                 H_PAPER_LAYOUT => "paper.layout", // Custom layout (#493)
                 _ => "",

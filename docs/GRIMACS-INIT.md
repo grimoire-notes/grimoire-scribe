@@ -82,6 +82,7 @@ number, `t` or `nil` is kept, as `setq` makes the variable in Emacs, so the form
 | `which-key-mode` (a mode) | on | on, off | the keys that can follow a prefix |
 | `which-key-idle-delay` | 1.0 | 0 to 10 | seconds before that list |
 | `org-pretty` (a mode, Grimacs's own) | on, or what M-x left | on, off | Grimacs's Org display |
+| `org-startup-indented` | t | t, nil | org-indent in an Org file whose `#+STARTUP:` says nothing (GRIMACS.md 3.7); `org-indent-mode` is a buffer's mode: in a hook it turns on (or with -1 off) the buffer visited, and at the top level it is taken quietly |
 | `auto-save-visited-mode` (a mode) | off | on, off | on a computer, files outside Notes are written after the interval too (notes always are); it never asks, so a file whose backup cannot be kept waits for C-x C-s |
 | `auto-save-visited-interval` | 5 | 1 to 3600 | seconds after the last edit |
 | `auto-save-default` | t | t, nil | auto-save copies `#name#` of computer files |
@@ -92,6 +93,7 @@ number, `t` or `nil` is kept, as `setq` makes the variable in Emacs, so the form
 | `initial-buffer-choice` | nil: the start screen | nil, t (`*scratch*`), a path | the buffer shown at the first open |
 | `inhibit-startup-screen` | nil | t, nil | t: `*scratch*` when initial-buffer-choice is nil |
 | `recentf-max-saved-items` | 20 | 0 to 100 | recent files kept |
+| `fill-column` | 70 | 1 to 1000 | M-q's line length (#551) |
 | `use-short-answers` | nil | t, nil | t: yes-or-no questions take y or n |
 | `mac-command-modifier` (or `ns-command-modifier`) | `'super` | `'super`, `'control`, `'meta` | the Command key, on a Mac |
 | `grimacs-file-reach` | `'home` on a computer | `'notes` only | narrows C-x C-f and C-x d to Notes |
@@ -100,8 +102,11 @@ number, `t` or `nil` is kept, as `setq` makes the variable in Emacs, so the form
 | `user-full-name`, `user-mail-address` | `""` | strings | kept |
 | `create-lockfiles` | | t, nil | taken; Grimacs makes none |
 
-`org-roam-directory`, `user-emacs-directory`, `user-init-file` and `system-type` read as they are. Setting
-`org-roam-directory` is a note (`Grimacs keeps its notes in ...`); setting the others is an error.
+`org-roam-directory`, `user-emacs-directory`, `user-init-file` and `system-type` read as they are. Setting the
+last three is an error. On a computer, `(setq org-roam-directory "~/notes")` chooses the notes folder from the next
+start (GRIMACS.md 4.1): an existing org-roam folder inside home, which Grimacs, the index and the graph then use in
+place of Grimoire's Notes; with none set, `~/org-roam` when it is a folder. On a reader it is a note (`Grimacs keeps
+its notes in ...`).
 
 ## Keys
 
@@ -298,7 +303,6 @@ Listed under `Not in Grimacs (skipped)`, one line each:
 (map! :leader "n t" #'org-roam-dailies-goto-today)   ; see "From an Emacs config"
 (use-package magit)                   ; Package magit is not in Grimacs; its block is skipped
 (doom-modeline-mode 1)
-(setq org-roam-directory "~/org/roam/")   ; Grimacs keeps its notes in Notes
 (let ((x 1)) (message "%d" x))
 (shell-command "make")
 (require 'init-evil)                  ; a file of the init folder loads with (load "init-evil")

@@ -83,6 +83,12 @@ pub(crate) enum Kind {
     Dread,
     /// the init file's errors and notes (grimacsrun.rs)
     Warnings,
+    /// occur's list of a buffer's matching lines (grimacsedit.rs)
+    Occur,
+    /// the agenda: the week or the TODO list (grimacsagenda.rs)
+    Agenda,
+    /// an export to a buffer (grimacsexport.rs)
+    Export,
 }
 
 /// A file as read or last written: its size, modification time (ns) and inode; all zero for none.
@@ -159,6 +165,10 @@ pub(crate) struct Buffer {
     pub mode: &'static str,
     /// a computer file whose backup (`name~`) this run has made, or was let go without one
     pub backed_up: bool,
+    /// where the caret was last drawn (grimacsorg::caret_shown: a move into a fold goes on past it)
+    pub shown_at: usize,
+    /// org-indent in it: None until it is first drawn with its text read (indent_of), then M-x org-indent-mode's
+    pub indent: Option<bool>,
 }
 
 impl Buffer {
@@ -248,6 +258,14 @@ pub(crate) enum Ask {
     MakeDirectory,
     /// M-: (eval-expression)
     Eval,
+    /// query-replace's, occur's and string-rectangle's questions (grimacsedit.rs)
+    Edit(crate::grimacsedit::EditAsk),
+    /// a date for a timestamp, SCHEDULED or DEADLINE (grimacsagenda.rs)
+    Date(crate::grimacsagenda::DateAsk),
+    /// C-c |'s table size (grimacstable.rs)
+    Table,
+    /// C-c C-w's target (grimacsrefile.rs): true for C-c M-w, a copy
+    Refile(bool),
     /// C-h v (describe-variable)
     DescribeVar,
 }
@@ -377,10 +395,20 @@ pub struct GrimacsState {
     pub(crate) config_read: bool,
     /// org-pretty off this session (grimacs.ini's toggle, or the init file's)
     pub(crate) plain: bool,
+    /// a text-scale key was the last one: `+`, `=`, `-` or `0` alone adjusts again (text-scale-adjust's repeat)
+    pub(crate) scale_more: bool,
     /// the steps, macros and hooks running or waiting (grimacsrun.rs)
     pub(crate) run: crate::grimacsrun::Runner,
     /// keys of a prefix in the user's evil maps, typed so far
     pub(crate) user_keys: Vec<String>,
+    /// query-replace, registers, rectangles and keyboard macros (grimacsedit.rs)
+    pub(crate) edit: crate::grimacsedit::EditState,
+    /// the agenda's view and lines, and C-c a's pending key (grimacsagenda.rs)
+    pub(crate) agenda: crate::grimacsagenda::AgendaState,
+    /// the refile targets offered (grimacsrefile.rs)
+    pub(crate) refile: crate::grimacsrefile::RefileState,
+    /// C-c C-e's keys so far (grimacsexport.rs)
+    pub(crate) export: crate::grimacsexport::ExportState,
 }
 
 pub(crate) fn st(a: &mut App) -> &mut GrimacsState {
@@ -436,6 +464,25 @@ pub(crate) fn buf_index(a: &mut App, name: &str) -> Option<usize> {
     st(a).bufs.iter().position(|b| b.name == name)
 }
 
+/// The mode line of the buffer in front, with evil's tag, Def while a keyboard macro is recorded and Narrow while
+/// the buffer is narrowed.
+fn mode_now(a: &mut App) -> String {
+    let tag = crate::grimacsevil::evil_tag(&st(a).evil);
+    let line = mode_line(cur(a), tag);
+    let narrow = cur(a).doc.buf.narrow().is_some();
+    with_minor(line, st(a).edit.defining(), narrow)
+}
+
+/// Emacs's `Def` (a keyboard macro being recorded) and `Narrow` after the mode's name, inside its parentheses.
+fn with_minor(mut line: String, def: bool, narrow: bool) -> String {
+    for (on, w) in [(def, " Def"), (narrow, " Narrow")] {
+        if on && line.ends_with(')') {
+            line.insert_str(line.len() - 1, w);
+        }
+    }
+    line
+}
+
 /// The mode's name the mode line shows in parentheses.
 pub(crate) fn mode_name(b: &Buffer) -> &'static str {
     match b.kind {
@@ -448,6 +495,9 @@ pub(crate) fn mode_name(b: &Buffer) -> &'static str {
         Kind::Scratch | Kind::Messages => "Fundamental",
         Kind::Dread => "dread",
         Kind::Warnings => "Special",
+        Kind::Occur => "Occur",
+        Kind::Agenda => "Org-Agenda",
+        Kind::Export => "Export",
     }
 }
 
@@ -515,7 +565,7 @@ pub(crate) fn draw_all(a: &mut App) {
         let b = cur(a);
         (b.name.clone(), b.kind, b.capture.is_some(), b.doc.readonly)
     };
-    let actions: Vec<(IconKind, i32)> = if kind == Kind::Dashboard {
+    let mut actions: Vec<(IconKind, i32)> = if kind == Kind::Dashboard {
         vec![(IconKind::Search, H_FIND)]
     } else if capture {
         vec![(IconKind::Keyboard, H_KEYS), (IconKind::Check, H_FINISH), (IconKind::Close, H_ABORT), (IconKind::Link, H_LINKS)]
@@ -524,6 +574,10 @@ pub(crate) fn draw_all(a: &mut App) {
     } else {
         vec![(IconKind::Keyboard, H_KEYS), (IconKind::Search, H_FIND), (IconKind::LinkPlus, H_INSERT), (IconKind::Link, H_LINKS)]
     };
+    // (the keyboard button only with Settings' On-screen keyboard in Grimacs, #563)
+    if !osk_on(a) {
+        actions.retain(|&(_, id)| id != H_KEYS);
+    }
     let header = frame.head.then(|| crate::globalui::gui_header(&mut a.screen, aw, &title, true, &actions));
     let s = st(a);
     s.frame = frame;
@@ -589,13 +643,19 @@ pub(crate) fn paint_body(a: &mut App, full: bool, follow: bool) {
         let msg = tr("Capture buffer. Finish ‘C-c C-c’, abort ‘C-c C-k’.");
         font_draw_left(&mut a.screen, FontFace::Fixed, ui_text_size() * 0.85, r, msg, 0x50);
     }
+    // (the caret out of a fold or past the narrowing before it is drawn)
+    crate::grimacsorg::caret_shown(a);
     let App { screen, gm, .. } = a;
     let s = gm.as_deref_mut().unwrap();
     let i = s.cur;
     let pretty = !s.plain;
+    let look = look_of(s);
+    let indent = indent_of(s, i);
     let b = &mut s.bufs[i];
     b.doc.view.body = body;
     b.doc.pretty = pretty;
+    b.doc.look = look;
+    b.doc.indent = indent;
     let rects = textview_paint(screen, &mut b.doc, full, follow);
     if full {
         return;
@@ -617,8 +677,7 @@ fn dash_info_line(a: &mut App) -> String {
 /// The mode line drawn as the buffer is now (inverse, the fixed face). Returns its rect.
 pub(crate) fn draw_mode(a: &mut App) -> Rect {
     let r = st(a).frame.mode;
-    let tag = crate::grimacsevil::evil_tag(&st(a).evil);
-    let text = mode_line(cur(a), tag);
+    let text = mode_now(a);
     canvas_fill(&mut a.screen, r, 0);
     let px = ui_text_size();
     font_draw_left_name(&mut a.screen, FontFace::Fixed, px, Rect::new(r.x + ui_px(12.0), r.y, r.w - ui_px(24.0), r.h), &text, 255);
@@ -829,8 +888,7 @@ fn sync_mode(a: &mut App, any: bool) -> Option<Rect> {
     if a.scr != ScreenId::Grimacs {
         return None;
     }
-    let tag = crate::grimacsevil::evil_tag(&st(a).evil);
-    let now = mode_line(cur(a), tag);
+    let now = mode_now(a);
     let was = std::mem::take(&mut st(a).mode_drawn);
     st(a).mode_drawn = was.clone();
     if now == was || (!any && now.get(..5) == was.get(..5)) {
@@ -1083,6 +1141,8 @@ pub fn grimacs_key(a: &mut App, ev: &InEvent) -> bool {
     }
     let chord = chord_of(code, mods);
     let t = if ev.t_ms != 0 { ev.t_ms } else { now_ms() };
+    // (a keyboard macro being recorded keeps the key as typed)
+    crate::grimacsedit::record(a, chord.as_deref(), code, mods);
     key_chord(a, chord, code, mods, t);
     true
 }
@@ -1098,6 +1158,27 @@ pub(crate) fn key_chord(a: &mut App, chord: Option<String>, code: i32, mods: u32
     }
     if !st(a).echo.is_empty() && st(a).prefix.is_empty() && st(a).user_keys.is_empty() {
         st(a).echo.clear();
+    }
+    // (right after C-x C-+, C-x C-- or C-x C-0: `+`, `=`, `-` or `0` alone adjusts again; any other key ends that)
+    if std::mem::take(&mut st(a).scale_more) && st(a).prefix.is_empty() {
+        let step = match chord.as_deref() {
+            Some("+") | Some("=") => Some(1),
+            Some("-") => Some(-1),
+            Some("0") => Some(0),
+            _ => None,
+        };
+        if let Some(step) = step {
+            cmd::text_scale(a, step);
+            sync_echo(a);
+            return;
+        }
+    }
+    // (query-replace's answers, a register's name, `e` again after C-x e, the key after C-c a)
+    if let Some(ch) = chord.as_deref() {
+        if crate::grimacsedit::edit_key(a, ch) || crate::grimacsagenda::pending_key(a, ch) || crate::grimacsexport::pending_key(a, ch) {
+            sync_echo(a);
+            return;
+        }
     }
     let chord = crate::grimacsevil::evil_chord(&st(a).evil, chord);
     if let Some(ch) = chord.as_deref() {
@@ -1120,6 +1201,16 @@ pub(crate) fn key_chord(a: &mut App, chord: Option<String>, code: i32, mods: u32
         let idle = st(a).prefix.is_empty() && st(a).wk.is_none();
         // (*Warnings*' own keys, with nothing pending: RET, g, n, p)
         if cur(a).kind == Kind::Warnings && idle && crate::grimacsrun::warnings_key(a, ch) {
+            sync_echo(a);
+            return;
+        }
+        // (*Occur*'s own keys, with nothing pending: RET, o, n, p)
+        if cur(a).kind == Kind::Occur && idle && crate::grimacsedit::occur_key(a, ch) {
+            sync_echo(a);
+            return;
+        }
+        // (the agenda's own keys, with nothing pending: RET, o, n, p, f, b, ., g)
+        if cur(a).kind == Kind::Agenda && idle && crate::grimacsagenda::agenda_key(a, ch) {
             sync_echo(a);
             return;
         }
@@ -1148,8 +1239,9 @@ fn seq_key(a: &mut App, ch: &str) -> bool {
         }
         return false;
     }
-    // (a plain key with nothing pending types, unless the init file binds it)
-    if !pending && !chord_held(ch) && !crate::grimacsrun::user_plain(a, ch) {
+    // (a plain key with nothing pending types, unless the init file binds it; a function key goes to the keymap, and
+    // types nothing when it is unbound)
+    if !pending && !chord_held(ch) && !ch.starts_with("<f") && !crate::grimacsrun::user_plain(a, ch) {
         return false;
     }
     let seq = if pending { format!("{} {ch}", st(a).prefix) } else { ch.to_string() };
@@ -1243,7 +1335,7 @@ fn plain_key(a: &mut App, chord: Option<&str>, code: i32, mods: u32, t: u32) {
         dash_key(a, chord.unwrap_or(""));
         return;
     }
-    let ro_special = matches!(kind, Kind::OrgRoam | Kind::BufferList | Kind::Messages | Kind::Dread | Kind::Warnings);
+    let ro_special = matches!(kind, Kind::OrgRoam | Kind::BufferList | Kind::Messages | Kind::Dread | Kind::Warnings | Kind::Occur | Kind::Agenda | Kind::Export);
     if ro_special && chord == Some("q") {
         cmd::quit_window(a);
         return;
@@ -1252,10 +1344,8 @@ fn plain_key(a: &mut App, chord: Option<&str>, code: i32, mods: u32, t: u32) {
         cmd::run(a, Cmd::OpenAtPoint);
         return;
     }
-    if chord == Some("TAB") && cur(a).doc.dialect == Dialect::Org && cmd::on_heading(a) {
-        // TRANSLATORS: Grimacs's echo area when Tab is typed on an Org heading (org-cycle's folding is not made yet).
-        // One line of about 800 px at 44 px.
-        echo(a, tr("Folding comes later."));
+    // (TAB on a heading and S-TAB fold; the shifted arrows on an Org heading step its priority and TODO keyword)
+    if crate::grimacsorg::org_key(a, chord.unwrap_or("")) {
         return;
     }
     // (a keyboard macro's character that no key types here: typed as text)
@@ -1396,6 +1486,13 @@ pub fn grimacs_key_up(a: &mut App, ev: &InEvent) {
 
 // ---- the composer (the header's keyboard) ----
 
+/// Settings > Controls > On-screen keyboard in Grimacs (#563), off by default on every platform: with it, the header's
+/// keyboard button and a tapped or clicked question's on-screen keyboard; without it a question opens the minibuffer
+/// in the echo row, its candidate rows tappable, as with a keyboard.
+pub(crate) fn osk_on(a: &App) -> bool {
+    a.settings.grimacs_keyboard
+}
+
 /// The header's keyboard button: the keyboard up as a line to compose (Done puts the line in with a line break, as
 /// on a text note), or closed.
 fn composer_toggle(a: &mut App) {
@@ -1459,8 +1556,8 @@ pub fn grimacs_event(a: &mut App, ev: &InEvent) {
     let (x, y) = (ev.x, ev.y);
     if phase == 0 {
         let inject = a.kb_inject.is_some();
-        // (a computer's click keeps the keys: no prompt brings up the on-screen keyboard)
-        st(a).touch = !inject && !crate::light::input_keyboard_first();
+        // (without Settings' On-screen keyboard in Grimacs a tap or a click keeps the keys: no prompt brings it up)
+        st(a).touch = !inject && osk_on(a);
         let s = st(a);
         s.drag = Drag::None;
         press_begin(&mut s.press, x, y, ev.t_ms);
@@ -1617,7 +1714,7 @@ fn keys_contact(a: &mut App, phase: i32, ev: &InEvent) {
 /// A tap on a control: the header's buttons, a chip, which-key's row, the minibuffer's row, the dashboard's item,
 /// the feather.
 fn tap(a: &mut App, id: i32, arg: i32) {
-    st(a).touch = !crate::light::input_keyboard_first();
+    st(a).touch = osk_on(a);
     match id {
         H_BACK => grimacs_back(a),
         H_KEYS => composer_toggle(a),
@@ -2044,14 +2141,35 @@ pub fn grimacs_overlay_back(a: &mut App) -> bool {
     true
 }
 
+/// org-indent in buffer i (#560): decided the first time it is drawn with its text read (Org's `#+STARTUP:` indent or
+/// noindent, the last one saying; else the init file's org-startup-indented, on unless it says nil), then what M-x
+/// org-indent-mode or the init file's code leaves it. Only an Org buffer is drawn so (textview.rs).
+pub(crate) fn indent_of(s: &mut GrimacsState, i: usize) -> bool {
+    let default = s.config.vars.startup_indented;
+    let b = &mut s.bufs[i];
+    if b.indent.is_none() && !b.lazy {
+        b.indent = Some(crate::grimacsorg::startup_indented(b.doc.buf.text(), default));
+    }
+    b.indent.unwrap_or(default)
+}
+
+/// Grimacs's look for its buffers: the text's size (C-x C-+ and C-x C--, grimacs.ini's `zoom=`) and headings subtler
+/// than a text note's (textview.rs's scale_of, #550).
+fn look_of(s: &GrimacsState) -> Option<f32> {
+    Some(cmd::text_scale_pct(&s.ini) as f32 / 100.0)
+}
+
 // ---- the runner's ----
 
 /// What the runner's `grimacs.*` checks read (docs/SIM.md, docs/GRIMACS.md section 2). -1 for any other.
 pub fn grimacs_probe(a: &mut App, key: &str, out: &mut String, cap: usize) -> i32 {
+    let osk = osk_on(a);
     let Some(s) = a.gm.as_deref_mut() else { return -1 };
     let esc = |t: &str| t.replace('\\', "\\\\").replace('\n', "\\n").replace('\t', "\\t");
     let i = s.cur.min(s.bufs.len().saturating_sub(1));
     s.bufs[i].doc.pretty = !s.plain;
+    s.bufs[i].doc.look = look_of(s);
+    s.bufs[i].doc.indent = indent_of(s, i);
     if s.open && s.bufs[i].doc.view.body.w > 0 {
         textview_sync(&mut s.bufs[i].doc);
     }
@@ -2098,7 +2216,7 @@ pub fn grimacs_probe(a: &mut App, key: &str, out: &mut String, cap: usize) -> i3
         "dirty" => (b.dirty as i32).to_string(),
         "saves" => b.saves.to_string(),
         "echo" => s.echo.clone(),
-        "modeline" => mode_line(b, crate::grimacsevil::evil_tag(&s.evil)),
+        "modeline" => with_minor(mode_line(b, crate::grimacsevil::evil_tag(&s.evil)), s.edit.defining(), b.doc.buf.narrow().is_some()),
         "evil" => crate::grimacsevil::evil_probe(&s.evil, ""),
         "evil.keys" | "evil.reg" => crate::grimacsevil::evil_probe(&s.evil, key),
         "chips" => s.chips.join(" "),
@@ -2144,9 +2262,12 @@ pub fn grimacs_probe(a: &mut App, key: &str, out: &mut String, cap: usize) -> i3
         .to_string(),
         "keys" => (s.keys_forced as i32).to_string(),
         "keyboard" => (s.kb.open as i32).to_string(),
+        "osk" => (osk as i32).to_string(),
         "dash.sel" => s.dash_sel.map_or(0, |i| i + 1).to_string(),
         "prefix" => s.prefix.clone(),
         "pretty" => (!s.plain as i32).to_string(),
+        "indent" => (b.doc.indent as i32).to_string(),
+        "zoom" => cmd::text_scale_pct(&s.ini).to_string(),
         "mode" => mode_name(b).to_string(),
         // (the init file: its errors and notes counted, its bindings, the files it read, and the echo's lines so far)
         "init.errors" => s.config.errors().to_string(),
@@ -2179,6 +2300,7 @@ pub fn grimacs_probe(a: &mut App, key: &str, out: &mut String, cap: usize) -> i3
                         "" => esc(&text[l.start..l.end]),
                         "style" => l.style.to_string(),
                         "seen" => esc(&textview_line_seen(d, g)),
+                        "x" => textview_line_x(d, g).unwrap_or(0).to_string(),
                         _ => return -1,
                     },
                 }
@@ -2342,6 +2464,9 @@ mod tests {
         let mut a = App { w: 1404, h: 1872, dpi: 300.0, scr: ScreenId::Grimacs, ..Default::default() };
         assert_eq!(canvas_init(&mut a.screen, 1404, 1872), 0);
         settings_default(&mut a.settings);
+        // (the tests that tap were written with the on-screen keyboard; a_tap_keeps_the_keys_without_the_setting
+        // checks it off, as it is by default)
+        a.settings.grimacs_keyboard = true;
         grimacs_init(&mut a);
         st(&mut a).open = true;
         grimacs_enter(&mut a);
@@ -2355,7 +2480,8 @@ mod tests {
         grimacs_key_up(a, &ev);
     }
 
-    /// Text typed (lower case letters, digits, '.', '_', '-', '/' and spaces; upper case with Shift).
+    /// Text typed (lower case letters, digits, '.', '_', '-', '/', '*', ':', '+', '|' and spaces; upper case with
+    /// Shift).
     fn typ(a: &mut App, text: &str) {
         const LETTERS: [i32; 26] = [30, 48, 46, 32, 18, 33, 34, 35, 23, 36, 37, 38, 50, 49, 24, 25, 16, 19, 31, 20, 22, 47, 17, 45, 21, 44];
         for c in text.chars() {
@@ -2368,6 +2494,10 @@ mod tests {
                 '/' => (53, 0),
                 '-' => (12, 0),
                 '_' => (12, KEYMOD_SHIFT),
+                '*' => (9, KEYMOD_SHIFT),
+                ':' => (39, KEYMOD_SHIFT),
+                '+' => (13, KEYMOD_SHIFT),
+                '|' => (43, KEYMOD_SHIFT),
                 ' ' => (57, 0),
                 _ => panic!("{c}"),
             };
@@ -2383,6 +2513,7 @@ mod tests {
 
     const C: i32 = KEYMOD_CTRL;
     const M: i32 = KEYMOD_ALT;
+    const S: i32 = KEYMOD_SHIFT;
     const RET: i32 = 28;
 
     /// C-x C-f with `name` typed and RET.
@@ -2737,7 +2868,8 @@ mod tests {
         assert_eq!(probe(&mut a, "whichkey"), "");
         grimacs_tick(&mut a, at.wrapping_add(WK_DELAY_MS + 50));
         assert_eq!(probe(&mut a, "whichkey"), "C-c");
-        assert_eq!(probe(&mut a, "whichkey.row.4"), "n → +roam");
+        assert_eq!(probe(&mut a, "whichkey.row.7"), "a → org-agenda");
+        assert_eq!(probe(&mut a, "whichkey.row.10"), "n → +roam");
         key(&mut a, 34, C);
         assert_eq!((probe(&mut a, "whichkey"), probe(&mut a, "prefix")), (String::new(), String::new()));
         key(&mut a, 16, C);
@@ -2944,14 +3076,17 @@ mod tests {
         key(&mut a, 45, C);
         key(&mut a, 31, C);
         assert_eq!(probe(&mut a, "echo"), "Wrote foo.org");
-        assert_eq!(std::fs::read(r.join("notes/foo.org")).unwrap(), b"hi");
+        // (a new note starts with a node's header, #550; what was typed after it)
+        let foo = std::fs::read_to_string(r.join("notes/foo.org")).unwrap();
+        assert!(foo.starts_with(":PROPERTIES:\n:ID:") && foo.contains("#+title: foo\n") && foo.ends_with("\n\nhi"), "{foo}");
         // (a new note's first write makes Notes again when it went)
         find_file(&mut a, "bar.org");
         typ(&mut a, "b");
         std::fs::remove_dir_all(r.join("notes")).unwrap();
         key(&mut a, 45, C);
         key(&mut a, 31, C);
-        assert_eq!(std::fs::read(r.join("notes/bar.org")).unwrap(), b"b");
+        let t = std::fs::read_to_string(r.join("notes/bar.org")).unwrap();
+        assert!(t.starts_with(":PROPERTIES:\n") && t.contains("#+title: bar\n") && t.ends_with("\n\nb"), "{t}");
         std::fs::remove_dir_all(r.join("notes")).unwrap();
         std::fs::write(r.join("notes"), b"x").unwrap();
         let said = format!("Notes ({}) is not a folder Grimacs can use.", crate::roam::roam_dir());
@@ -3027,7 +3162,8 @@ mod tests {
         key(&mut a, 31, C);
         key(&mut a, 21, 0);
         assert_eq!(probe(&mut a, "echo"), "Wrote ideas/2026/x.org");
-        assert_eq!(std::fs::read(r.join("notes/ideas/2026/x.org")).unwrap(), b"idea");
+        let x = std::fs::read_to_string(r.join("notes/ideas/2026/x.org")).unwrap();
+        assert!(x.starts_with(":PROPERTIES:\n") && x.contains("#+title: x\n") && x.ends_with("\n\nidea"), "{x}");
         assert_eq!((probe(&mut a, "dirty"), probe(&mut a, "saves")), ("0".into(), "1".into()));
         // Back: asked; n stays in Grimacs with the edits
         find_file(&mut a, "more/y.org");
@@ -3043,7 +3179,8 @@ mod tests {
         key(&mut a, 45, C);
         key(&mut a, 31, C);
         assert_eq!(probe(&mut a, "echo"), "Wrote more/y.org");
-        assert_eq!(std::fs::read(r.join("notes/more/y.org")).unwrap(), b"y");
+        let t = std::fs::read_to_string(r.join("notes/more/y.org")).unwrap();
+        assert!(t.starts_with(":PROPERTIES:\n") && t.contains("#+title: y\n") && t.ends_with("\n\ny"), "{t}");
         let _ = std::fs::remove_dir_all(&r);
     }
 
@@ -3195,19 +3332,36 @@ mod tests {
         let _ = std::fs::remove_dir_all(&r);
     }
 
-    /// On a computer a click keeps the keys: a prompt opened by a tap brings up no on-screen keyboard.
+    /// #563: Settings' On-screen keyboard in Grimacs, off by default on every platform: off, the header has no keyboard
+    /// button and a question a tap opens stays in the echo row (its rows tappable); on, the button is back and a tap
+    /// or a computer's click brings up the on-screen keyboard. M-x grimacs-on-screen-keyboard turns it on and off.
     #[test]
-    fn a_click_keeps_the_keys_on_a_computer() {
-        crate::light::test_keyboard_first(Some(true));
-        let (mut a, r) = front("kbfirst", &[]);
+    fn a_tap_keeps_the_keys_without_the_setting() {
+        let (mut a, r) = front("kbfirst", &[("p.org", "* Head\n")]);
+        let mut d = Settings::default();
+        settings_default(&mut d);
+        assert!(!d.grimacs_keyboard, "off by default");
+        a.settings.grimacs_keyboard = false;
+        find_file(&mut a, "p.org");
+        redraw(&mut a);
+        assert_eq!((probe(&mut a, "osk"), grimacs_control_point(&a, "keys")), ("0".into(), None));
         tap(&mut a, H_FIND, 0);
         assert_eq!((probe(&mut a, "mini").is_empty(), probe(&mut a, "mini.touch")), (false, "0".to_string()));
         assert_eq!(probe(&mut a, "keyboard"), "0");
         key(&mut a, 34, C);
-        crate::light::test_keyboard_first(Some(false));
-        tap(&mut a, H_FIND, 0);
-        assert_eq!(probe(&mut a, "mini.touch"), "1", "a reader's tap: the on-screen keyboard");
+        mx(&mut a, "grimacs-on-screen-keyboard");
+        assert_eq!((probe(&mut a, "echo"), probe(&mut a, "osk")), ("On-screen keyboard enabled".into(), "1".into()));
+        assert!(a.settings.grimacs_keyboard);
+        assert!(grimacs_control_point(&a, "keys").is_some(), "the header's keyboard button");
+        for first in [true, false] {
+            crate::light::test_keyboard_first(Some(first));
+            tap(&mut a, H_FIND, 0);
+            assert_eq!(probe(&mut a, "mini.touch"), "1", "a tap or a computer's click: the on-screen keyboard");
+            key(&mut a, 34, C);
+        }
         crate::light::test_keyboard_first(None);
+        mx(&mut a, "grimacs-on-screen-keyboard");
+        assert_eq!(probe(&mut a, "echo"), "On-screen keyboard disabled");
         let _ = std::fs::remove_dir_all(&r);
     }
 
@@ -3440,7 +3594,7 @@ mod tests {
     }
 
     /// org-pretty, on by default: flowers for the headings' stars, emphasis without its markers, a link as its
-    /// description, a bullet, `#+title:` gone, an entity; the caret's line as it is. M-x org-pretty turns it off (kept
+    /// description, a bullet, `#+title:` gone, an entity; the caret's line as it is but its flower. M-x org-pretty turns it off (kept
     /// in grimacs.ini) and on again. Markdown the same.
     #[test]
     fn org_pretty_shows_flowers_away_from_the_caret() {
@@ -3452,7 +3606,8 @@ mod tests {
         assert_eq!(seen(&mut a), ["#+title: Waves", "\u{273F} One", "\u{2740} Two it and b", "\u{2013} item Desc", "\u{3B1} \u{2192} x"]);
         assert_eq!(probe(&mut a, "line.2"), "** Two /it/ and *b*", "the text itself is untouched");
         key(&mut a, 49, C);
-        assert_eq!(seen(&mut a)[..2], ["Waves", "* One"]);
+        assert_eq!(seen(&mut a)[..2], ["Waves", "\u{273F} One"], "the caret's heading keeps its flower (#550)");
+        assert_eq!(probe(&mut a, "line.1"), "* One");
         key(&mut a, 45, M);
         typ(&mut a, "org-pretty");
         key(&mut a, RET, 0);
@@ -3469,7 +3624,732 @@ mod tests {
         key(&mut a, 49, C);
         key(&mut a, 49, C);
         let md: Vec<String> = (0..3).map(|n| probe(&mut a, &format!("line.{n}.seen"))).collect();
-        assert_eq!(md, ["\u{2740} Head", "bold code d", "- a"], "the caret's line (the last) as it is");
+        assert_eq!(md, ["\u{2740} Head", "bold code d", "\u{2013} a"], "the caret's line (the last) keeps its bullet (#561)");
+    }
+
+    /// #550: a heading typed by hand shows its flower at once, the caret on its line, where emphasis still shows its
+    /// markers. A new `.org` note opened by C-x C-f starts with a node's header (its id drawer, its title from its
+    /// name, today's date), modified, typing after it; a new `.md` one with front matter; an existing note as it is.
+    #[test]
+    fn a_typed_heading_flowers_at_once_and_a_new_note_has_its_header() {
+        let (mut a, _r) = front("look", &[("p.org", "#+title: P\n")]);
+        find_file(&mut a, "p.org");
+        assert_eq!(probe(&mut a, "text"), "#+title: P\\n", "an existing note as it is");
+        key(&mut a, 45, C);
+        key(&mut a, 33, C);
+        typ(&mut a, "brand.org");
+        key(&mut a, RET, 0);
+        assert_eq!((probe(&mut a, "buffer"), probe(&mut a, "echo")), ("brand.org".into(), "(New file)".into()));
+        let text = probe(&mut a, "text");
+        assert!(text.starts_with(":PROPERTIES:\\n:ID:       ") && text.contains(":END:\\n#+title: brand\\n#+date: "), "{text}");
+        assert!(probe(&mut a, "modeline").contains("**"), "modified");
+        let at = text.matches("\\n").count();
+        typ(&mut a, "* Head /it/");
+        assert_eq!(probe(&mut a, &format!("line.{at}")), "* Head /it/");
+        assert_eq!(probe(&mut a, &format!("line.{at}.seen")), "\u{273F} Head it", "the flower at once; emphasis closed, the caret after it (#561)");
+        key(&mut a, 48, C);
+        assert_eq!(probe(&mut a, &format!("line.{at}.seen")), "\u{273F} Head /it/", "the caret inside it: its markers");
+        key(&mut a, 18, C);
+        key(&mut a, RET, 0);
+        typ(&mut a, "x");
+        assert_eq!(probe(&mut a, &format!("line.{at}.seen")), "\u{273F} Head it");
+        key(&mut a, 45, C);
+        key(&mut a, 33, C);
+        typ(&mut a, "mark.md");
+        key(&mut a, RET, 0);
+        let md = probe(&mut a, "text");
+        assert!(md.starts_with("---\\n") && md.contains("title: mark"), "{md}");
+    }
+
+    /// #550: C-c n i where there is no text to link from (the start screen) asks for a node by name and opens it, a
+    /// new one made, as C-c n f does.
+    #[test]
+    fn node_insert_on_the_start_screen_opens_the_node() {
+        let (mut a, _r) = front("ninsert", &[("p.org", "#+title: P\n")]);
+        key(&mut a, 46, C);
+        typ(&mut a, "d");
+        assert_eq!(probe(&mut a, "mode"), "Dashboard");
+        key(&mut a, 46, C);
+        typ(&mut a, "ni");
+        assert_eq!(probe(&mut a, "mini"), "Node: ");
+        typ(&mut a, "brand new");
+        key(&mut a, RET, 0);
+        assert!(probe(&mut a, "buffer").ends_with("-brand_new.org"), "{}", probe(&mut a, "buffer"));
+        assert!(probe(&mut a, "text").contains("#+title: brand new\\n"));
+    }
+
+    /// #560: org-indent on by default in an Org buffer: a heading under its parent's title, the text under it at its
+    /// title. M-x org-indent-mode turns it off and on in that buffer alone; `#+STARTUP: noindent` starts a file without
+    /// it; a Markdown buffer is told it indents Org buffers only. #561: a link C-c n i inserts is drawn as its
+    /// description, the caret right after it.
+    #[test]
+    fn org_indent_by_level_and_a_link_inserted_drawn_as_its_title() {
+        let q = ":PROPERTIES:\n:ID:       7a1e0c44\n:END:\n#+title: Quay\n";
+        let files = [("p.org", "* One\nbody\n** Two\nmore \n"), ("q.org", q), ("n.org", "#+STARTUP: noindent\n* One\nbody\n"), ("m.md", "# Head\ntext\n")];
+        let (mut a, _r) = front("indent", &files);
+        find_file(&mut a, "p.org");
+        assert_eq!(probe(&mut a, "indent"), "1");
+        let x = |a: &mut App, n: usize| probe(a, &format!("line.{n}.x")).parse::<i32>().unwrap();
+        let t1 = x(&mut a, 1);
+        assert!(t1 > 0);
+        assert_eq!((x(&mut a, 0), x(&mut a, 2)), (0, t1));
+        assert!(x(&mut a, 3) > t1);
+        mx(&mut a, "org-indent-mode");
+        assert_eq!((probe(&mut a, "echo"), probe(&mut a, "indent")), ("Org-Indent mode disabled in current buffer".into(), "0".into()));
+        assert_eq!((x(&mut a, 1), x(&mut a, 3)), (0, 0));
+        find_file(&mut a, "n.org");
+        assert_eq!((probe(&mut a, "indent"), x(&mut a, 2)), ("0".into(), 0));
+        find_file(&mut a, "p.org");
+        assert_eq!(probe(&mut a, "indent"), "0", "p.org keeps its own");
+        mx(&mut a, "org-indent-mode");
+        assert_eq!((probe(&mut a, "echo"), x(&mut a, 1)), ("Org-Indent mode enabled in current buffer".into(), t1));
+        // C-c n i at the end of `more `: the link drawn as its title
+        for _ in 0..3 {
+            key(&mut a, 49, C);
+        }
+        key(&mut a, 18, C);
+        key(&mut a, 46, C);
+        typ(&mut a, "ni");
+        assert_eq!(probe(&mut a, "mini"), "Node: ");
+        typ(&mut a, "Quay");
+        key(&mut a, RET, 0);
+        assert_eq!(probe(&mut a, "line.3"), "more [[id:7a1e0c44][Quay]]");
+        assert_eq!(probe(&mut a, "line.3.seen"), "more Quay");
+        find_file(&mut a, "m.md");
+        mx(&mut a, "org-indent-mode");
+        assert_eq!(probe(&mut a, "echo"), "Org-Indent mode indents Org buffers only");
+    }
+
+    /// #550: Grimacs's text at 85% by default; C-x C-+ a step of 1.2 larger, then `-` alone a step smaller again,
+    /// `-` once more smaller still, another key ends the repeat, C-x C-0 back to the default; grimacs.ini keeps a size
+    /// that is not the default; the bounds hold.
+    #[test]
+    fn text_scale_keys_change_the_size_and_the_ini_keeps_it() {
+        let (mut a, r) = front("tscale", &[("p.org", "* Head\nbody\n")]);
+        find_file(&mut a, "p.org");
+        assert_eq!(probe(&mut a, "zoom"), "85");
+        key(&mut a, 45, C);
+        key(&mut a, 13, C | KEYMOD_SHIFT);
+        assert_eq!((probe(&mut a, "zoom"), probe(&mut a, "echo")), ("102".into(), "Text size 102%. Use +,-,0 for further adjustment".into()));
+        assert!(std::fs::read_to_string(r.join("grimacs.ini")).unwrap().contains("zoom=102\n"));
+        typ(&mut a, "-");
+        assert_eq!(probe(&mut a, "zoom"), "85");
+        assert!(!std::fs::read_to_string(r.join("grimacs.ini")).unwrap().contains("zoom="));
+        typ(&mut a, "-");
+        assert_eq!(probe(&mut a, "zoom"), "71");
+        // (another key ends the repeat: it types)
+        typ(&mut a, "x");
+        assert_eq!(probe(&mut a, "zoom"), "71");
+        assert_eq!(probe(&mut a, "line.0"), "x* Head");
+        key(&mut a, 45, C);
+        key(&mut a, 11, C);
+        assert_eq!(probe(&mut a, "zoom"), "85");
+        // (the bounds)
+        for _ in 0..12 {
+            key(&mut a, 45, C);
+            key(&mut a, 12, C);
+        }
+        assert_eq!(probe(&mut a, "zoom"), "50");
+    }
+
+    /// #551: M-% asks at each match (y replaces, n skips, ! replaces the rest), the case of what it replaces kept;
+    /// M-x replace-string with nothing typed replaces with the last pair at once, from the caret on.
+    #[test]
+    fn query_replace_asks_at_each_match_and_replace_string_does_the_rest() {
+        let (mut a, _r) = front("qrep", &[("q.org", "foo bar Foo baz foo\nfoo\n")]);
+        find_file(&mut a, "q.org");
+        key(&mut a, 51, M | KEYMOD_SHIFT);
+        key(&mut a, 6, M | KEYMOD_SHIFT);
+        assert_eq!(probe(&mut a, "mini"), "Query replace: ");
+        typ(&mut a, "foo");
+        key(&mut a, RET, 0);
+        assert_eq!(probe(&mut a, "mini"), "Query replace foo with: ");
+        typ(&mut a, "qux");
+        key(&mut a, RET, 0);
+        assert_eq!(probe(&mut a, "echo"), "Query replacing foo with qux: (? for help)");
+        assert_eq!(probe(&mut a, "selection"), "foo");
+        typ(&mut a, "y");
+        typ(&mut a, "y");
+        assert_eq!(probe(&mut a, "text"), "qux bar Qux baz foo\\nfoo\\n", "Foo's capital kept");
+        typ(&mut a, "n");
+        assert_eq!((probe(&mut a, "selection").as_str(), probe(&mut a, "caret").as_str()), ("foo", "23"));
+        typ(&mut a, "q");
+        assert_eq!(probe(&mut a, "echo"), "Replaced 2 occurrences");
+        // (replace-string from the buffer's start: the last pair, every match)
+        key(&mut a, 51, M | KEYMOD_SHIFT);
+        key(&mut a, 45, M);
+        typ(&mut a, "replace-string");
+        key(&mut a, RET, 0);
+        assert_eq!(probe(&mut a, "mini"), "Replace string (default foo -> qux): ");
+        key(&mut a, RET, 0);
+        assert_eq!(probe(&mut a, "text"), "qux bar Qux baz qux\\nqux\\n");
+        assert_eq!(probe(&mut a, "echo"), "Replaced 2 occurrences");
+        // (`!` replaces all the rest at once)
+        key(&mut a, 51, M | KEYMOD_SHIFT);
+        key(&mut a, 6, M | KEYMOD_SHIFT);
+        typ(&mut a, "qux");
+        key(&mut a, RET, 0);
+        typ(&mut a, "z");
+        key(&mut a, RET, 0);
+        key(&mut a, 2, KEYMOD_SHIFT);
+        assert_eq!(probe(&mut a, "text"), "z bar Z baz z\\nz\\n");
+        assert_eq!(probe(&mut a, "echo"), "Replaced 4 occurrences");
+    }
+
+    /// #551: M-q fills the paragraph at the caret to fill-column (70), its lines joined and wrapped; C-t, M-t, M-u,
+    /// M-c and M-l as Emacs's.
+    #[test]
+    fn fill_transpose_and_the_case_of_words() {
+        let words: Vec<String> = (1..=15).map(|i| format!("word{i:02}")).collect();
+        let para = format!("{}\n{}\n", words[..4].join(" "), words[4..].join(" "));
+        let (mut a, _r) = front("fill", &[("f.org", &format!("#+title: F\n\n{para}\nab cd\n"))]);
+        find_file(&mut a, "f.org");
+        key(&mut a, 49, C);
+        key(&mut a, 49, C);
+        key(&mut a, 49, C);
+        key(&mut a, 16, M);
+        assert_eq!(probe(&mut a, "line.2"), words[..10].join(" "));
+        assert_eq!(probe(&mut a, "line.3"), words[10..].join(" "));
+        assert_eq!(probe(&mut a, "line.4"), "");
+        // (the title line is not a paragraph: M-q leaves it)
+        key(&mut a, 51, M | KEYMOD_SHIFT);
+        key(&mut a, 16, M);
+        assert_eq!(probe(&mut a, "line.0"), "#+title: F");
+        // (C-t in a word, then M-t at its end, then the case of each word from the line's start)
+        key(&mut a, 52, M | KEYMOD_SHIFT);
+        key(&mut a, 25, C);
+        key(&mut a, 33, C);
+        key(&mut a, 20, C);
+        assert_eq!(probe(&mut a, "line.5"), "ba cd");
+        key(&mut a, 20, M);
+        assert_eq!(probe(&mut a, "line.5"), "cd ba");
+        key(&mut a, 30, C);
+        key(&mut a, 22, M);
+        assert_eq!(probe(&mut a, "line.5"), "CD ba");
+        key(&mut a, 46, M);
+        assert_eq!(probe(&mut a, "line.5"), "CD Ba");
+        key(&mut a, 30, C);
+        key(&mut a, 38, M);
+        key(&mut a, 38, M);
+        assert_eq!(probe(&mut a, "line.5"), "cd ba");
+    }
+
+    /// #551: M-s o lists the matching lines in *Occur*, RET there goes to the line in the buffer, q leaves.
+    #[test]
+    fn occur_lists_the_lines_and_ret_goes_to_one() {
+        let (mut a, _r) = front("occur", &[("o.org", "alpha\nbeta\nAlpha two\n")]);
+        find_file(&mut a, "o.org");
+        key(&mut a, 31, M);
+        typ(&mut a, "o");
+        assert_eq!(probe(&mut a, "mini"), "List lines matching: ");
+        typ(&mut a, "alpha");
+        key(&mut a, RET, 0);
+        assert_eq!(probe(&mut a, "buffer"), "*Occur*");
+        assert_eq!(probe(&mut a, "mode"), "Occur");
+        assert_eq!(probe(&mut a, "line.0"), "2 matches for “alpha” in buffer: o.org");
+        assert_eq!(probe(&mut a, "line.2"), "      3:Alpha two");
+        typ(&mut a, "n");
+        typ(&mut a, "n");
+        key(&mut a, RET, 0);
+        assert_eq!(probe(&mut a, "buffer"), "o.org");
+        assert_eq!(probe(&mut a, "caret"), "11");
+        key(&mut a, 31, M);
+        typ(&mut a, "o");
+        typ(&mut a, "zz");
+        key(&mut a, RET, 0);
+        assert_eq!(probe(&mut a, "echo"), "Searched 1 buffer; no matches for ‘zz’");
+        assert_eq!(probe(&mut a, "buffer"), "o.org");
+    }
+
+    /// #555: a table typed with TAB between its cells (a new row past the last), aligned by C-c C-c (numbers to the
+    /// right), a rule by C-c -, a column moved by M-Right, S-TAB back to the first cell; C-c | makes one.
+    #[test]
+    fn tables_typed_aligned_and_changed() {
+        let (mut a, _r) = front("table", &[("t.org", "\n\nend\n")]);
+        find_file(&mut a, "t.org");
+        typ(&mut a, "|Name|Qty");
+        key(&mut a, 15, 0);
+        assert_eq!(probe(&mut a, "text"), "| Name | Qty |\\n|      |     |\\n\\nend\\n");
+        typ(&mut a, "apple");
+        key(&mut a, 15, 0);
+        typ(&mut a, "3");
+        key(&mut a, 15, 0);
+        typ(&mut a, "kiwi");
+        key(&mut a, 15, 0);
+        typ(&mut a, "12");
+        key(&mut a, 46, C);
+        key(&mut a, 46, C);
+        assert_eq!(probe(&mut a, "text"), "| Name  | Qty |\\n| apple |   3 |\\n| kiwi  |  12 |\\n\\nend\\n");
+        key(&mut a, 25, C);
+        key(&mut a, 25, C);
+        key(&mut a, 30, C);
+        key(&mut a, 46, C);
+        key(&mut a, 12, 0);
+        key(&mut a, 106, M);
+        assert_eq!(probe(&mut a, "text"), "| Qty | Name  |\\n|-----+-------|\\n|   3 | apple |\\n|  12 | kiwi  |\\n\\nend\\n");
+        key(&mut a, 15, S);
+        assert_eq!(probe(&mut a, "caret"), "2");
+        key(&mut a, 15, S);
+        assert_eq!(probe(&mut a, "echo"), "Cannot move to previous table field");
+        // (RET goes down a row in the same column; past a rule a new row comes first)
+        key(&mut a, RET, 0);
+        assert_eq!(probe(&mut a, "line.1"), "|     |       |");
+        key(&mut a, 103, M | S);
+        assert_eq!(probe(&mut a, "text"), "| Qty | Name  |\\n|-----+-------|\\n|   3 | apple |\\n|  12 | kiwi  |\\n\\nend\\n");
+        // (C-c | on the empty last line: a 3x2 table)
+        key(&mut a, 52, M | S);
+        key(&mut a, 46, C);
+        key(&mut a, 43, S);
+        assert_eq!(probe(&mut a, "mini"), "Table size Columns x Rows [e.g. 5x2]: ");
+        typ(&mut a, "3x2");
+        key(&mut a, RET, 0);
+        assert!(probe(&mut a, "text").ends_with("end\\n|   |   |   |\\n|---+---+---|\\n|   |   |   |"), "{}", probe(&mut a, "text"));
+        // (C-c - off a table: the line a list item, and back)
+        key(&mut a, 25, C);
+        key(&mut a, 46, C);
+        key(&mut a, 12, 0);
+        assert_eq!(probe(&mut a, "line.5"), "- end");
+        key(&mut a, 46, C);
+        key(&mut a, 12, 0);
+        assert_eq!(probe(&mut a, "line.5"), "end");
+    }
+
+    /// #555: C-c C-w moves a subtree under a heading of this note or of another (its file written), a level below
+    /// it; C-c $ archives one to plan_archive.org with Org's properties; C-c C-x a tags one ARCHIVE; C-c C-x A moves
+    /// one under its Archive sibling.
+    #[test]
+    fn refile_and_archive() {
+        let (mut a, r) = front("refile", &[("plan.org", "#+title: Plan\n* Inbox\n** Buy milk\n* Projects\n** Garden\n"), ("other.org", "#+title: Other\n* Box\n")]);
+        find_file(&mut a, "plan.org");
+        key(&mut a, 108, 0);
+        key(&mut a, 108, 0);
+        key(&mut a, 46, C);
+        key(&mut a, 17, C);
+        assert_eq!(probe(&mut a, "mini"), "Refile to: ");
+        typ(&mut a, "plan.org/Projects/Garden");
+        key(&mut a, RET, 0);
+        assert_eq!(probe(&mut a, "text"), "#+title: Plan\\n* Inbox\\n* Projects\\n** Garden\\n*** Buy milk\\n");
+        assert_eq!(probe(&mut a, "echo"), "Refiled to plan.org/Projects/Garden");
+        // (to another note: its file written; this one loses the subtree)
+        key(&mut a, 46, C);
+        key(&mut a, 17, C);
+        typ(&mut a, "other.org/Box");
+        key(&mut a, RET, 0);
+        assert_eq!(probe(&mut a, "text"), "#+title: Plan\\n* Inbox\\n");
+        let other = || std::fs::read_to_string(r.join("notes").join("other.org")).unwrap();
+        assert_eq!(other(), "#+title: Other\n* Box\n** Projects\n*** Garden\n**** Buy milk\n");
+        // (C-c $: to plan_archive.org, made, with its line and the properties)
+        key(&mut a, 46, C);
+        key(&mut a, 5, S);
+        assert_eq!(probe(&mut a, "echo"), "Subtree archived in file: plan_archive.org");
+        assert_eq!(probe(&mut a, "text"), "#+title: Plan\\n");
+        let arch = std::fs::read_to_string(r.join("notes").join("plan_archive.org")).unwrap();
+        assert!(arch.starts_with("\nArchived entries from file plan.org\n\n* Inbox\n:PROPERTIES:\n:ARCHIVE_TIME: "), "{arch}");
+        assert!(arch.ends_with(":ARCHIVE_FILE: plan.org\n:ARCHIVE_CATEGORY: plan\n:END:\n"), "{arch}");
+        // (C-c C-x a on and off; C-c C-x A under a new Archive sibling)
+        find_file(&mut a, "other.org");
+        key(&mut a, 108, 0);
+        key(&mut a, 46, C);
+        key(&mut a, 45, C);
+        typ(&mut a, "a");
+        assert!(probe(&mut a, "text").starts_with("#+title: Other\\n* Box ") && probe(&mut a, "text").contains(" :ARCHIVE:\\n** Projects"), "{}", probe(&mut a, "text"));
+        key(&mut a, 46, C);
+        key(&mut a, 45, C);
+        typ(&mut a, "a");
+        assert!(probe(&mut a, "text").starts_with("#+title: Other\\n* Box\\n** Projects"), "{}", probe(&mut a, "text"));
+        key(&mut a, 108, 0);
+        key(&mut a, 46, C);
+        key(&mut a, 45, C);
+        typ(&mut a, "A");
+        let t = probe(&mut a, "text");
+        assert!(t.starts_with("#+title: Other\\n* Box\\n** Archive :ARCHIVE:\\n*** Projects\\n:PROPERTIES:\\n:ARCHIVE_TIME: "), "{t}");
+        assert!(t.ends_with(":END:\\n**** Garden\\n***** Buy milk\\n"), "{t}");
+    }
+
+    /// #555: C-c C-e m m writes plan.md beside the note (a note, indexed); C-c C-e h H shows the HTML in a buffer
+    /// that q leaves; C-c C-e t a writes plan.txt.
+    #[test]
+    fn export_to_a_file_and_a_buffer() {
+        let (mut a, r) = front("export", &[("plan.org", "#+title: Plan\n* Shop\nBuy *milk*.\n")]);
+        find_file(&mut a, "plan.org");
+        key(&mut a, 46, C);
+        key(&mut a, 18, C);
+        typ(&mut a, "m");
+        assert_eq!(probe(&mut a, "echo"), "Markdown: m to a file, M to a buffer");
+        typ(&mut a, "m");
+        assert_eq!(probe(&mut a, "echo"), "Exported to plan.md");
+        assert_eq!(std::fs::read_to_string(r.join("notes").join("plan.md")).unwrap(), "# Plan\n\n## Shop\n\nBuy **milk**.\n");
+        key(&mut a, 46, C);
+        key(&mut a, 18, C);
+        typ(&mut a, "hH");
+        assert_eq!(probe(&mut a, "buffer"), "*Org HTML Export*");
+        assert!(probe(&mut a, "text").contains("<h2>Shop</h2>\\n\\n<p>\\nBuy <b>milk</b>.\\n</p>"), "{}", probe(&mut a, "text"));
+        typ(&mut a, "q");
+        assert_eq!(probe(&mut a, "buffer"), "plan.org");
+        key(&mut a, 46, C);
+        key(&mut a, 18, C);
+        typ(&mut a, "ta");
+        assert_eq!(std::fs::read_to_string(r.join("notes").join("plan.txt")).unwrap(), "Plan\n====\n\nShop\n----\n\nBuy *milk*.\n");
+    }
+
+    /// #554: C-c C-s and C-c C-d put the heading's planning line in (one line for both), again on it change the date
+    /// (+N from its own); C-c . and C-c ! a timestamp at the caret; the shifted arrows on one change it.
+    #[test]
+    fn schedule_deadline_and_timestamps() {
+        let (mut a, _r) = front("dates", &[("d.org", "* TODO Task\nbody\n")]);
+        find_file(&mut a, "d.org");
+        key(&mut a, 108, 0);
+        key(&mut a, 46, C);
+        key(&mut a, 31, C);
+        let today = crate::calendar::calendar_today();
+        assert_eq!(probe(&mut a, "mini"), format!("Date+time [{:04}-{:02}-{:02}]: ", today.y, today.m, today.d));
+        typ(&mut a, "2026-12-24");
+        key(&mut a, RET, 0);
+        assert_eq!(probe(&mut a, "text"), "* TODO Task\\nSCHEDULED: <2026-12-24 Thu>\\nbody\\n");
+        key(&mut a, 46, C);
+        key(&mut a, 32, C);
+        typ(&mut a, "2026-12-31");
+        key(&mut a, RET, 0);
+        assert_eq!(probe(&mut a, "text"), "* TODO Task\\nSCHEDULED: <2026-12-24 Thu> DEADLINE: <2026-12-31 Thu>\\nbody\\n");
+        key(&mut a, 46, C);
+        key(&mut a, 31, C);
+        assert_eq!(probe(&mut a, "mini"), "Date+time [2026-12-24]: ");
+        typ(&mut a, "+2");
+        key(&mut a, RET, 0);
+        assert_eq!(probe(&mut a, "text"), "* TODO Task\\nSCHEDULED: <2026-12-26 Sat> DEADLINE: <2026-12-31 Thu>\\nbody\\n");
+        // (C-c . at the end of the body, with a time; C-c ! inactive)
+        key(&mut a, 18, C);
+        typ(&mut a, " ");
+        key(&mut a, 46, C);
+        key(&mut a, 52, 0);
+        typ(&mut a, "2027-01-02 9:30");
+        key(&mut a, RET, 0);
+        assert_eq!(probe(&mut a, "line.2"), "body <2027-01-02 Sat 09:30>");
+        // (S-Up on the minutes: 5 later; S-Up on the year; S-Left a day back)
+        key(&mut a, 105, 0);
+        key(&mut a, 105, 0);
+        key(&mut a, 103, S);
+        assert_eq!(probe(&mut a, "line.2"), "body <2027-01-02 Sat 09:35>");
+        key(&mut a, 18, C);
+        for _ in 0..20 {
+            key(&mut a, 105, 0);
+        }
+        key(&mut a, 103, S);
+        assert_eq!(probe(&mut a, "line.2"), "body <2028-01-02 Sun 09:35>");
+        key(&mut a, 105, S);
+        assert_eq!(probe(&mut a, "line.2"), "body <2028-01-01 Sat 09:35>");
+        key(&mut a, 18, C);
+        typ(&mut a, " ");
+        key(&mut a, 46, C);
+        key(&mut a, 2, S);
+        typ(&mut a, "2026-12-16");
+        key(&mut a, RET, 0);
+        assert_eq!(probe(&mut a, "line.2"), "body <2028-01-01 Sat 09:35> [2026-12-16 Wed]");
+        // (a date that is none says so; outside Org nothing is asked)
+        key(&mut a, 46, C);
+        key(&mut a, 52, 0);
+        typ(&mut a, "soon");
+        key(&mut a, RET, 0);
+        assert_eq!(probe(&mut a, "echo"), "Not a date: soon");
+    }
+
+    /// #554: C-c a a, the week: each day's entries, today's overdue and coming deadlines, RET to one; f and b a week
+    /// on and back; C-c a t every open TODO.
+    #[test]
+    fn the_agenda_week_and_the_todo_list() {
+        use crate::calendar::*;
+        let today = calendar_today();
+        let monday = civil_week_start(today, CAL_MONDAY);
+        let ymd = |d: CivilDate| format!("{:04}-{:02}-{:02}", d.y, d.m, d.d);
+        let text = format!(
+            "#+title: Plan\n* TODO Write\nSCHEDULED: <{}>\n* Meet\n<{} 10:00>\n* DONE Old\nSCHEDULED: <{}>\n* TODO Later\n",
+            ymd(civil_add_days(today, -2)),
+            ymd(monday),
+            ymd(civil_add_days(today, -10))
+        );
+        let (mut a, _r) = front("agenda", &[("plan.org", &text), ("other.org", "* TODO Elsewhere\n")]);
+        find_file(&mut a, "plan.org");
+        key(&mut a, 46, C);
+        typ(&mut a, "a");
+        assert_eq!(probe(&mut a, "echo"), "Agenda: a for the week, t for the TODO list");
+        typ(&mut a, "a");
+        assert_eq!(probe(&mut a, "buffer"), "*Org Agenda*");
+        assert_eq!(probe(&mut a, "mode"), "Org-Agenda");
+        let shown = probe(&mut a, "text");
+        assert!(shown.contains("  Plan:       Sched.  2x: TODO Write"), "{shown}");
+        assert!(shown.contains("  Plan:       10:00...... Meet"), "{shown}");
+        assert!(!shown.contains("Old"), "{shown}");
+        // (the caret on today's line: n to the first of its entries, RET to the heading)
+        typ(&mut a, "n");
+        let line = probe(&mut a, "caret");
+        let at: usize = line.parse().unwrap();
+        let unescaped = shown.replace("\\n", "\n");
+        let l = &unescaped[at..unescaped[at..].find('\n').map_or(unescaped.len(), |k| at + k)];
+        assert!(l.contains("Plan:"), "{l}");
+        key(&mut a, RET, 0);
+        assert_eq!(probe(&mut a, "buffer"), "plan.org");
+        // (f a week on: nothing; b back again)
+        key(&mut a, 46, C);
+        typ(&mut a, "aa");
+        typ(&mut a, "f");
+        assert!(!probe(&mut a, "text").contains("Meet"));
+        typ(&mut a, "b");
+        assert!(probe(&mut a, "text").contains("Meet"));
+        // (the TODO list: every open one, in every note)
+        key(&mut a, 46, C);
+        typ(&mut a, "at");
+        let todo = probe(&mut a, "text");
+        assert!(todo.starts_with("Global list of TODO items of type: ALL"), "{todo}");
+        assert!(todo.contains("TODO Write") && todo.contains("TODO Later") && todo.contains("TODO Elsewhere") && !todo.contains("Old"), "{todo}");
+        typ(&mut a, "q");
+        assert_ne!(probe(&mut a, "buffer"), "*Org Agenda*");
+    }
+
+    /// #551: C-x ( ... C-x ) records the keys as typed, C-x e plays them and `e` alone again; F3 and F4 the same,
+    /// F3 inside the macro putting in its counter.
+    #[test]
+    fn keyboard_macros_record_and_play() {
+        let (mut a, _r) = front("kmacro", &[("m.org", "a\nb\nc\nx\ny\n")]);
+        find_file(&mut a, "m.org");
+        key(&mut a, 45, C);
+        key(&mut a, 10, KEYMOD_SHIFT);
+        assert_eq!(probe(&mut a, "echo"), "Defining kbd macro...");
+        assert!(probe(&mut a, "modeline").ends_with("(Org Def)"), "{}", probe(&mut a, "modeline"));
+        key(&mut a, 30, C);
+        typ(&mut a, "- ");
+        key(&mut a, 49, C);
+        key(&mut a, 45, C);
+        key(&mut a, 11, KEYMOD_SHIFT);
+        assert_eq!(probe(&mut a, "echo"), "Keyboard macro defined");
+        assert!(probe(&mut a, "modeline").ends_with("(Org)"));
+        key(&mut a, 45, C);
+        typ(&mut a, "e");
+        typ(&mut a, "e");
+        assert_eq!(probe(&mut a, "text"), "- a\\n- b\\n- c\\nx\\ny\\n");
+        // (any other key ends the repeat and does its own)
+        key(&mut a, 30, C);
+        typ(&mut a, "e");
+        assert_eq!(probe(&mut a, "line.3"), "ex");
+        key(&mut a, 61, 0);
+        key(&mut a, 30, C);
+        key(&mut a, 61, 0);
+        key(&mut a, 49, C);
+        key(&mut a, 62, 0);
+        assert_eq!(probe(&mut a, "line.3"), "0ex");
+        key(&mut a, 62, 0);
+        assert_eq!(probe(&mut a, "line.4"), "1y");
+    }
+
+    /// #551: C-x r s and C-x r i keep and put back text, C-x r SPC and C-x r j a place; C-x r k kills a rectangle and
+    /// C-x r y puts it back, C-x r t puts a text on each of its lines.
+    #[test]
+    fn registers_and_rectangles() {
+        let (mut a, _r) = front("rect", &[("r.org", "abcdef\nghijkl\nmnopqr\n")]);
+        find_file(&mut a, "r.org");
+        key(&mut a, 57, C);
+        for _ in 0..3 {
+            key(&mut a, 33, C);
+        }
+        key(&mut a, 45, C);
+        typ(&mut a, "rs");
+        assert_eq!(probe(&mut a, "echo"), "Copy to register: ");
+        typ(&mut a, "a");
+        key(&mut a, 18, C);
+        key(&mut a, 45, C);
+        typ(&mut a, "ria");
+        assert_eq!(probe(&mut a, "line.0"), "abcdefabc");
+        key(&mut a, 45, C);
+        typ(&mut a, "r");
+        key(&mut a, 57, 0);
+        typ(&mut a, "b");
+        key(&mut a, 51, M | KEYMOD_SHIFT);
+        key(&mut a, 45, C);
+        typ(&mut a, "rjb");
+        assert_eq!(probe(&mut a, "caret"), "6");
+        key(&mut a, 45, C);
+        typ(&mut a, "rjz");
+        assert_eq!(probe(&mut a, "echo"), "Register ‘z’ is empty");
+        // (the rectangle from column 1 of the first line to column 3 of the third)
+        key(&mut a, 51, M | KEYMOD_SHIFT);
+        key(&mut a, 33, C);
+        key(&mut a, 57, C);
+        key(&mut a, 49, C);
+        key(&mut a, 49, C);
+        key(&mut a, 33, C);
+        key(&mut a, 33, C);
+        key(&mut a, 45, C);
+        typ(&mut a, "rk");
+        assert_eq!(probe(&mut a, "text"), "adefabc\\ngjkl\\nmpqr\\n");
+        assert_eq!(probe(&mut a, "caret"), "1");
+        key(&mut a, 45, C);
+        typ(&mut a, "ry");
+        assert_eq!(probe(&mut a, "text"), "abcdefabc\\nghijkl\\nmnopqr\\n");
+        key(&mut a, 51, M | KEYMOD_SHIFT);
+        key(&mut a, 33, C);
+        key(&mut a, 57, C);
+        key(&mut a, 49, C);
+        key(&mut a, 33, C);
+        key(&mut a, 45, C);
+        typ(&mut a, "rt");
+        assert_eq!(probe(&mut a, "mini"), "String rectangle: ");
+        typ(&mut a, "x");
+        key(&mut a, RET, 0);
+        assert_eq!(probe(&mut a, "text"), "axcdefabc\\ngxijkl\\nmnopqr\\n");
+    }
+
+    /// #552: TAB on a heading folds its subtree (ending in `...`), shows its children, then all of it; S-TAB the
+    /// whole buffer; C-f from a folded heading's end goes past the fold and C-b back; a search into a fold opens it.
+    #[test]
+    fn tab_folds_a_subtree_and_s_tab_the_buffer() {
+        let t = "#+title: T\n* A\ntext a\n** A1\nkid text\n** A2\n* B\nb text\n";
+        let (mut a, _r) = front("fold", &[("t.org", t)]);
+        find_file(&mut a, "t.org");
+        key(&mut a, 49, C);
+        key(&mut a, 15, 0);
+        assert_eq!(probe(&mut a, "echo"), "FOLDED");
+        assert_eq!((probe(&mut a, "line.1"), probe(&mut a, "line.2")), ("* A".to_string(), "* B".to_string()));
+        assert!(probe(&mut a, "line.1.seen").ends_with("A..."), "{}", probe(&mut a, "line.1.seen"));
+        key(&mut a, 15, 0);
+        assert_eq!(probe(&mut a, "echo"), "CHILDREN");
+        let rows = |a: &mut App| (0..6).map(|n| probe(a, &format!("line.{n}"))).collect::<Vec<_>>();
+        assert_eq!(rows(&mut a), ["#+title: T", "* A", "text a", "** A1", "** A2", "* B"]);
+        assert!(probe(&mut a, "line.3.seen").ends_with("A1..."));
+        key(&mut a, 15, 0);
+        assert_eq!(probe(&mut a, "echo"), "SUBTREE");
+        assert_eq!(probe(&mut a, "line.4"), "kid text");
+        key(&mut a, 15, 0);
+        assert_eq!(probe(&mut a, "echo"), "FOLDED");
+        assert_eq!(probe(&mut a, "text"), "#+title: T\\n* A\\ntext a\\n** A1\\nkid text\\n** A2\\n* B\\nb text\\n", "the text as it was");
+        // (C-f at the folded heading's end: past the fold, to * B; C-b: back to the heading's end)
+        key(&mut a, 18, C);
+        assert_eq!(probe(&mut a, "caret"), "14");
+        key(&mut a, 33, C);
+        assert_eq!(probe(&mut a, "caret"), "43");
+        key(&mut a, 48, C);
+        assert_eq!(probe(&mut a, "caret"), "14");
+        key(&mut a, 15, KEYMOD_SHIFT);
+        assert_eq!(probe(&mut a, "echo"), "OVERVIEW");
+        assert_eq!(rows(&mut a)[..4], ["#+title: T", "* A", "* B", ""]);
+        key(&mut a, 15, KEYMOD_SHIFT);
+        assert_eq!(probe(&mut a, "echo"), "CONTENTS...");
+        assert_eq!(rows(&mut a), ["#+title: T", "* A", "** A1", "** A2", "* B", ""]);
+        key(&mut a, 15, KEYMOD_SHIFT);
+        assert_eq!(probe(&mut a, "echo"), "SHOW ALL");
+        assert_eq!(probe(&mut a, "line.4"), "kid text");
+        // (a search landing in a fold opens it)
+        key(&mut a, 15, KEYMOD_SHIFT);
+        key(&mut a, 31, C);
+        typ(&mut a, "kid");
+        key(&mut a, RET, 0);
+        assert_eq!(probe(&mut a, "line.4"), "kid text");
+    }
+
+    /// #552: M-Up and M-Down move a subtree past its sibling (a fold goes with it), M-S-Right and M-S-Left change the
+    /// level of every heading of a subtree; at a limit Org's words.
+    #[test]
+    fn subtrees_move_and_change_level() {
+        let (mut a, _r) = front("subtree", &[("m.org", "* A\na\n* B\nb\n** B1\n* C\n")]);
+        find_file(&mut a, "m.org");
+        key(&mut a, 103, M);
+        assert_eq!(probe(&mut a, "echo"), "Cannot move past superior level or buffer limit");
+        key(&mut a, 49, C);
+        key(&mut a, 49, C);
+        key(&mut a, 103, M);
+        assert_eq!(probe(&mut a, "text"), "* B\\nb\\n** B1\\n* A\\na\\n* C\\n");
+        assert_eq!(probe(&mut a, "caret"), "0");
+        key(&mut a, 108, M);
+        key(&mut a, 108, M);
+        assert_eq!(probe(&mut a, "text"), "* A\\na\\n* C\\n* B\\nb\\n** B1\\n");
+        key(&mut a, 106, M | KEYMOD_SHIFT);
+        assert_eq!(probe(&mut a, "text"), "* A\\na\\n* C\\n** B\\nb\\n*** B1\\n");
+        key(&mut a, 105, M | KEYMOD_SHIFT);
+        key(&mut a, 105, M | KEYMOD_SHIFT);
+        assert_eq!(probe(&mut a, "echo"), "Cannot promote to level 0");
+        assert_eq!(probe(&mut a, "text"), "* A\\na\\n* C\\n* B\\nb\\n** B1\\n");
+        // (folded, B moves up past C and stays folded)
+        key(&mut a, 15, 0);
+        key(&mut a, 103, M);
+        assert_eq!(probe(&mut a, "text"), "* A\\na\\n* B\\nb\\n** B1\\n* C\\n");
+        assert_eq!((probe(&mut a, "line.2"), probe(&mut a, "line.3")), ("* B".to_string(), "* C".to_string()));
+    }
+
+    /// #552: on an Org heading S-Up and S-Down step its priority ([#B] first, past [#A] or [#C] none), S-Right and
+    /// S-Left its TODO keyword; cookies count checkboxes (C-c C-c) and child TODOs (C-c C-t). Off a heading S-Up
+    /// selects.
+    #[test]
+    fn priorities_todo_keywords_and_cookies() {
+        let (mut a, _r) = front("prio", &[("p.org", "* TODO Task\n* Shop [/]\n- [ ] milk\n- [ ] eggs\n* Plan [%]\n** TODO x\n** DONE y\n")]);
+        find_file(&mut a, "p.org");
+        key(&mut a, 103, KEYMOD_SHIFT);
+        assert_eq!(probe(&mut a, "line.0"), "* TODO [#B] Task");
+        key(&mut a, 103, KEYMOD_SHIFT);
+        assert_eq!(probe(&mut a, "line.0"), "* TODO [#A] Task");
+        key(&mut a, 103, KEYMOD_SHIFT);
+        assert_eq!(probe(&mut a, "line.0"), "* TODO Task");
+        key(&mut a, 108, KEYMOD_SHIFT);
+        key(&mut a, 108, KEYMOD_SHIFT);
+        assert_eq!(probe(&mut a, "line.0"), "* TODO [#C] Task");
+        key(&mut a, 108, KEYMOD_SHIFT);
+        assert_eq!(probe(&mut a, "line.0"), "* TODO Task");
+        key(&mut a, 106, KEYMOD_SHIFT);
+        assert_eq!(probe(&mut a, "line.0"), "* DONE Task");
+        key(&mut a, 105, KEYMOD_SHIFT);
+        key(&mut a, 105, KEYMOD_SHIFT);
+        assert_eq!(probe(&mut a, "line.0"), "* Task");
+        key(&mut a, 105, KEYMOD_SHIFT);
+        assert_eq!(probe(&mut a, "line.0"), "* DONE Task", "back from none: the last keyword");
+        // (cookies)
+        key(&mut a, 49, C);
+        key(&mut a, 49, C);
+        key(&mut a, 46, C);
+        key(&mut a, 46, C);
+        assert_eq!((probe(&mut a, "line.1"), probe(&mut a, "line.2")), ("* Shop [1/2]".to_string(), "- [X] milk".to_string()));
+        for _ in 0..3 {
+            key(&mut a, 49, C);
+        }
+        key(&mut a, 46, C);
+        key(&mut a, 20, C);
+        assert_eq!((probe(&mut a, "line.4"), probe(&mut a, "line.5")), ("* Plan [100%]".to_string(), "** DONE x".to_string()));
+        // (off a heading, S-Up selects)
+        key(&mut a, 51, M | KEYMOD_SHIFT);
+        key(&mut a, 49, C);
+        key(&mut a, 49, C);
+        key(&mut a, 103, KEYMOD_SHIFT);
+        assert_ne!(probe(&mut a, "selection"), "");
+    }
+
+    /// #552: C-x n s shows the subtree only (Narrow in the mode line), the caret kept inside it, what is typed at its
+    /// end inside; a search outside it finds nothing; C-x n w widens; C-x n n narrows to the region's lines.
+    #[test]
+    fn narrowing_to_a_subtree_and_a_region() {
+        let (mut a, _r) = front("narrow", &[("n.org", "intro\n* A\na text\n* B\nb text\n")]);
+        find_file(&mut a, "n.org");
+        key(&mut a, 49, C);
+        key(&mut a, 49, C);
+        key(&mut a, 45, C);
+        typ(&mut a, "ns");
+        assert_eq!((probe(&mut a, "line.0"), probe(&mut a, "line.1"), probe(&mut a, "lines")), ("* A".to_string(), "a text".to_string(), "2".to_string()));
+        assert!(probe(&mut a, "modeline").ends_with("(Org Narrow)"), "{}", probe(&mut a, "modeline"));
+        key(&mut a, 52, M | KEYMOD_SHIFT);
+        assert_eq!(probe(&mut a, "caret"), "16");
+        typ(&mut a, "x");
+        assert_eq!(probe(&mut a, "line.1"), "a textx");
+        key(&mut a, 51, M | KEYMOD_SHIFT);
+        assert_eq!(probe(&mut a, "caret"), "6");
+        key(&mut a, 31, C);
+        typ(&mut a, "b text");
+        assert_eq!(probe(&mut a, "caret"), "6", "outside the narrowing: no match");
+        key(&mut a, 34, C);
+        key(&mut a, 45, C);
+        typ(&mut a, "nw");
+        assert_eq!(probe(&mut a, "line.0"), "intro");
+        assert!(probe(&mut a, "modeline").ends_with("(Org)"));
+        key(&mut a, 51, M | KEYMOD_SHIFT);
+        key(&mut a, 57, C);
+        key(&mut a, 49, C);
+        key(&mut a, 45, C);
+        typ(&mut a, "nn");
+        assert_eq!((probe(&mut a, "line.0"), probe(&mut a, "line.1"), probe(&mut a, "lines")), ("intro".to_string(), "* A".to_string(), "2".to_string()));
     }
 
     /// dread on C-x d: Notes listed (its folders first, `..` above them), point moved with n, p and M->, a note
@@ -3613,6 +4493,27 @@ mod tests {
         key(a, RET, 0);
     }
 
+    /// #560: the init file's `(setq org-startup-indented nil)` starts an Org file without org-indent, one whose
+    /// `#+STARTUP:` says indent with it; a hook's `#'org-indent-mode` turns it on (as Lisp's call does, never toggling
+    /// it off); `(org-indent-mode -1)` in a hook's function turns it off in the buffer visited.
+    #[test]
+    fn the_init_file_decides_org_indent() {
+        let files = [("p.org", "* One\nbody\n"), ("s.org", "#+startup: overview indent\n* One\nbody\n")];
+        let (mut a, _r) = front_init("indent-nil", "(setq org-startup-indented nil)\n", &files);
+        assert_eq!((probe(&mut a, "init.errors"), probe(&mut a, "init.notes")), ("0".into(), "0".into()));
+        find_file(&mut a, "p.org");
+        assert_eq!(probe(&mut a, "indent"), "0");
+        find_file(&mut a, "s.org");
+        assert_eq!(probe(&mut a, "indent"), "1");
+        let (mut a, _r) = front_init("indent-hook", "(add-hook 'org-mode-hook #'org-indent-mode)\n", &files);
+        find_file(&mut a, "p.org");
+        assert_eq!(probe(&mut a, "indent"), "1");
+        let (mut a, _r) = front_init("indent-off", "(add-hook 'org-mode-hook (lambda () (org-indent-mode -1)))\n(org-indent-mode)\n", &files);
+        assert_eq!((probe(&mut a, "init.errors"), probe(&mut a, "init.notes")), ("0".into(), "0".into()));
+        find_file(&mut a, "s.org");
+        assert_eq!(probe(&mut a, "indent"), "0");
+    }
+
     /// The init file at the first open: its key runs its command (steps as if typed), a macro plays its keys, the
     /// reserved key stays, the errors are echoed and listed in *Warnings* with their headers.
     #[test]
@@ -3725,11 +4626,13 @@ mod tests {
         typ(&mut a, "user-full-name");
         key(&mut a, RET, 0);
         assert_eq!(probe(&mut a, "echo"), "=> \"\"");
-        // C-c C-e is Emacs-Lisp's only: in a note it is undefined
+        // C-c C-e is Emacs-Lisp's eval-buffer only there: in an Org note it is Org's export (#555)
         find_file(&mut a, "n.org");
         key(&mut a, 46, C);
         key(&mut a, 18, C);
-        assert_eq!(probe(&mut a, "echo"), "C-c C-e is undefined");
+        assert_eq!(probe(&mut a, "echo"), "Export: m Markdown, h HTML, t plain text");
+        typ(&mut a, "z");
+        assert_eq!(probe(&mut a, "echo"), "Quit");
     }
 
     /// Steps after a prompt wait for its answer and C-g drops them; a macro stops at a y-or-n; a command calling
@@ -3843,6 +4746,33 @@ mod tests {
         key(&mut a, 23, KEYMOD_SHIFT);
         assert_eq!((probe(&mut a, "loc"), probe(&mut a, "mode")), ("file:~/.grimacs.d/init.el".into(), "Emacs-Lisp".into()));
         crate::light::test_files_reach(None);
+    }
+
+    /// #565: an init file whose org-roam-directory differs from the run's notes says so in *Warnings* (the move waits
+    /// for the next start), and names a folder Grimacs cannot use as an error; the run's own says nothing.
+    #[test]
+    fn org_roam_directory_changes_wait_for_the_next_start() {
+        let home = crate::gfile::tests::scratch("grimacs-roam-dir");
+        std::fs::create_dir_all(format!("{home}/.grimacs.d")).unwrap();
+        std::fs::create_dir_all(format!("{home}/notes")).unwrap();
+        crate::light::test_files_reach(Some(Some(crate::gfile::tests::reach_at(&home, false))));
+        crate::roam::test_roam_dir_unsettle();
+        // (settled before the init file names it: this run keeps Grimoire's Notes)
+        let (_, _) = front_in(std::path::Path::new(&format!("{home}/grimoire")), &[]);
+        std::fs::write(format!("{home}/.grimacs.d/init.el"), "(setq org-roam-directory \"~/notes\")\n(setq org-roam-directory \"~/nope\")\n").unwrap();
+        let (mut a, _) = front_in(std::path::Path::new(&format!("{home}/grimoire")), &[]);
+        assert_eq!((probe(&mut a, "init.errors"), probe(&mut a, "init.notes")), ("1".into(), "1".into()));
+        let w: Vec<String> = st(&mut a).config.warnings.iter().map(|w| w.text.clone()).collect();
+        assert!(w.contains(&"org-roam-directory: the notes move to ~/notes/ at Grimoire's next start (until then ~/grimoire/notes/)".to_string()), "{w:?}");
+        assert!(w.contains(&"org-roam-directory: ~/nope is not a folder inside your home folder; the notes stay in ~/grimoire/notes/".to_string()), "{w:?}");
+        // the next start: ~/notes, and the same line says nothing
+        crate::roam::test_roam_dir_unsettle();
+        std::fs::write(format!("{home}/.grimacs.d/init.el"), "(setq org-roam-directory \"~/notes\")\n").unwrap();
+        let (mut a, _) = front_in(std::path::Path::new(&format!("{home}/grimoire")), &[]);
+        assert_eq!(crate::roam::roam_dir(), format!("{home}/notes"));
+        assert_eq!((probe(&mut a, "init.errors"), probe(&mut a, "init.notes")), ("0".into(), "0".into()));
+        crate::light::test_files_reach(None);
+        crate::roam::test_roam_dir_unsettle();
     }
 
     /// On a computer with no init folder: C-c I gives the starter; C-x C-s makes ~/.grimacs.d (mode 0700) and

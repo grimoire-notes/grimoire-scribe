@@ -114,9 +114,11 @@ thread_local! {
 }
 
 fn with<R>(f: impl FnOnce(&mut Index) -> R) -> R {
+    // (a state per data folder and notes folder: a test's own root, or the notes a computer's run chose; worked out
+    // before the borrow, as the run's first roam_dir() reads the init file)
+    let root = format!("{}\n{}", store_root(), roam_dir());
     IX.with(|x| {
         let mut x = x.borrow_mut();
-        let root = store_root();
         if x.root != root {
             *x = Index { root, ..Index::default() };
         }
@@ -124,8 +126,18 @@ fn with<R>(f: impl FnOnce(&mut Index) -> R) -> R {
     })
 }
 
+/// roam-index.ini for Grimoire's own Notes; for a notes folder a computer chose (#565), roam-index-<16 hex of its
+/// path>.ini, so each folder keeps its own and going back to Notes finds Notes' as it was.
 fn cache_path() -> String {
-    format!("{}/roam-index.ini", store_root().trim_end_matches('/'))
+    let root = store_root();
+    let root = root.trim_end_matches('/');
+    match crate::roam::roam_dir_chosen() {
+        None => format!("{root}/roam-index.ini"),
+        Some(dir) => {
+            let h = dir.bytes().fold(1469598103934665603u64, |h, b| (h ^ b as u64).wrapping_mul(1099511628211));
+            format!("{root}/roam-index-{h:016x}.ini")
+        }
+    }
 }
 
 fn hex16(s: &str) -> Option<u64> {
@@ -411,6 +423,10 @@ fn read_note(x: &mut Index, rel: &str) -> Result<FileEnt, RoamSkip> {
     let (stamp, size, mtime) = stat_of(&abs).ok_or(RoamSkip::NotRegular)?;
     if size as usize > TEXT_MAX {
         return Err(RoamSkip::TooBig);
+    }
+    // (a cloud placeholder is never read: a read would wait for the download, or fail; the next pass looks again)
+    if crate::light::files_reach().is_some_and(|r| r.online_only(&abs)) {
+        return Err(RoamSkip::OnlineOnly);
     }
     x.reads += 1;
     let bytes = read_file_max(&abs, TEXT_MAX).ok_or(RoamSkip::TooBig)?;

@@ -45,6 +45,8 @@ pub(crate) struct Ini {
     pub evil: bool,
     /// org-pretty off (`pretty=0`; on is the default)
     pub plain: bool,
+    /// the text's size in percent of the body's (`zoom=`, TEXT_SCALE_MIN to TEXT_SCALE_MAX); 0 for the default
+    pub zoom: u16,
     pub unknown: Vec<String>,
     /// the text last read or written, and whether the file may be written (not when it could not be read whole)
     pub written: String,
@@ -135,6 +137,11 @@ pub(crate) fn ini_parse(text: &str) -> Ini {
             "evil" => {}
             "pretty" if v == "1" || v == "0" => ini.plain = v == "0",
             "pretty" => {}
+            "zoom" => {
+                if let Ok(z) = v.parse::<u16>() {
+                    ini.zoom = if (TEXT_SCALE_MIN..=TEXT_SCALE_MAX).contains(&z) && z != TEXT_SCALE_DEFAULT { z } else { 0 };
+                }
+            }
             _ => ini.unknown.push(line.to_string()),
         }
     }
@@ -158,6 +165,9 @@ pub(crate) fn ini_text(ini: &Ini) -> String {
     }
     if ini.plain {
         rest.push_str("pretty=0\n");
+    }
+    if ini.zoom != 0 {
+        rest.push_str(&format!("zoom={}\n", ini.zoom));
     }
     for u in &ini.unknown {
         rest.push_str(u);
@@ -286,7 +296,7 @@ pub(crate) fn unique_name(a: &mut App, name: &str) -> String {
     (2..).map(|k| format!("{name}<{k}>")).find(|n| !taken(n, a)).unwrap_or_default()
 }
 
-fn buffer_of_rel(a: &mut App, rel: &str) -> Option<usize> {
+pub(crate) fn buffer_of_rel(a: &mut App, rel: &str) -> Option<usize> {
     st(a).bufs.iter().position(|b| b.kind == Kind::File && b.rel() == rel)
 }
 
@@ -483,6 +493,28 @@ fn read_doc(a: &mut App, rel: &str) -> Option<(TextDoc, ReadOnlyWhy, Stamp, bool
     Some((d, why, stamp, false))
 }
 
+/// A new `.org` or `.md` note opened by name (C-x C-f, a link to a file in Notes) starts with the header a node made by
+/// C-c n f has: its id drawer (or front matter) and its title, the file's name without its extension, the caret
+/// where typing starts. The buffer is modified, so the note is written as one typed in (#550).
+fn new_note_header(a: &mut App, i: usize, rel: &str) {
+    let name = base_name(rel);
+    let (title, md) = match name.rsplit_once('.') {
+        Some((t, "org")) => (t, false),
+        Some((t, "md")) => (t, true),
+        _ => return,
+    };
+    if title.is_empty() || !st(a).bufs[i].doc.buf.text().is_empty() {
+        return;
+    }
+    let Some((text, caret)) = crate::roam::roam_new_file_text(title, md) else { return };
+    let b = &mut st(a).bufs[i];
+    if textdoc_replace(&mut b.doc, 0, 0, &text, now_ms()) {
+        b.doc.buf.set_caret(caret.min(text.len()), false);
+        b.dirty = true;
+        b.edited_at = now_ms() | 1;
+    }
+}
+
 /// What a file buffer says as it opens: read only, or an auto-save file newer than the file.
 fn open_notices(a: &mut App, i: usize) {
     if matches!(st(a).bufs[i].loc, Loc::File { .. }) {
@@ -494,6 +526,7 @@ fn open_notices(a: &mut App, i: usize) {
         (b.name.clone(), b.rel().to_string(), b.doc.readonly, b.stamp, b.dirs_missing)
     };
     if stamp == (0, 0, 0) && !ro {
+        new_note_header(a, i, &rel);
         // TRANSLATORS: Grimacs's echo area (Emacs's words) when C-x C-f names a file that is not there yet: an empty
         // buffer, the file written at its first save. Keep the parentheses. One line of about 500 px at 44 px.
         echo(a, tr("(New file)"));
@@ -528,6 +561,11 @@ fn open_notices(a: &mut App, i: usize) {
 }
 
 /// A buffer grimacs.ini put back read now (its first show). False when it no longer opens (it is dropped).
+/// Buffer `i` read when grimacs.ini put it back unread (its text needed now). False when it cannot be.
+pub(crate) fn loaded(a: &mut App, i: usize) -> bool {
+    !st(a).bufs[i].lazy || load_lazy(a, i)
+}
+
 fn load_lazy(a: &mut App, i: usize) -> bool {
     let rel = st(a).bufs[i].rel().to_string();
     let got = match st(a).bufs[i].loc.clone() {
@@ -1824,6 +1862,43 @@ pub(crate) fn tick(a: &mut App, now: u32) {
     }
 }
 
+// ---- the text's size ----
+
+/// Grimacs's text size by default, in percent of the body's (smaller than a text note's: #550), and its bounds.
+pub(crate) const TEXT_SCALE_DEFAULT: u16 = 85;
+pub(crate) const TEXT_SCALE_MIN: u16 = 50;
+pub(crate) const TEXT_SCALE_MAX: u16 = 200;
+
+/// The text's size now, in percent (grimacs.ini's `zoom=`, else the default).
+pub(crate) fn text_scale_pct(ini: &Ini) -> u16 {
+    if ini.zoom == 0 {
+        TEXT_SCALE_DEFAULT
+    } else {
+        ini.zoom
+    }
+}
+
+/// C-x C-+, C-x C--, C-x C-0 (text-scale-adjust's keys; `step` 1, -1 or 0) and, right after one of them, `+`, `=`,
+/// `-` or `0` alone again: the text a step of 1.2 larger or smaller (Emacs's text-scale-mode-step), or back to the
+/// default, every buffer at once, grimacs.ini keeping it.
+pub(crate) fn text_scale(a: &mut App, step: i32) {
+    let now = text_scale_pct(&st(a).ini) as f32;
+    let want = match step {
+        0 => TEXT_SCALE_DEFAULT as f32,
+        s if s > 0 => now * 1.2,
+        _ => now / 1.2,
+    };
+    let pct = (want.round() as u16).clamp(TEXT_SCALE_MIN, TEXT_SCALE_MAX);
+    let s = st(a);
+    s.ini.zoom = if pct == TEXT_SCALE_DEFAULT { 0 } else { pct };
+    s.scale_more = true;
+    ini_save(a);
+    g::redraw(a);
+    // TRANSLATORS: Grimacs's echo area after C-x C-+, C-x C-- or C-x C-0 (text-scale-adjust): %d the text's size in
+    // percent (keep %d%%); +, - and 0 are keys (keep them). One line of about 1300 px at 44 px.
+    echo(a, &cformat!(tr("Text size %d%%. Use +,-,0 for further adjustment"), pct as i32));
+}
+
 // ---- org-pretty ----
 
 /// M-x org-pretty: org-pretty off or on in every buffer (kept in grimacs.ini as `pretty=0` while off), the screen
@@ -1842,6 +1917,62 @@ fn org_pretty(a: &mut App) {
     let off_msg = tr("Org-pretty mode disabled");
     let again = crate::grimacsrun::sets_again(a, "org-pretty");
     echo(a, &format!("{}{again}", if on { on_msg } else { off_msg }));
+}
+
+/// M-x org-indent-mode (#560): org-indent off or on in the current buffer, the screen drawn again. Called by the init
+/// file's code (a hook's `#'org-indent-mode`) it turns it on, as Emacs's minor modes do when Lisp calls them, quietly.
+fn org_indent(a: &mut App) {
+    let lisp = crate::grimacsrun::from_lisp(a);
+    let i = st(a).cur;
+    let on = lisp || !g::indent_of(st(a), i);
+    indent_set(a, Some(on));
+    if lisp {
+        return;
+    }
+    let msg = if cur(a).doc.dialect != Dialect::Org {
+        // TRANSLATORS: Grimacs's echo area after M-x org-indent-mode in a buffer that is not an Org file (a Markdown
+        // note, *scratch*): it indents Org headings only. One line of about 900 px at 44 px.
+        tr("Org-Indent mode indents Org buffers only")
+    } else if on {
+        // TRANSLATORS: Grimacs's echo area after M-x org-indent-mode (Emacs's words for a buffer's mode turned on):
+        // headings and their text indented by level. One line of about 900 px at 44 px.
+        tr("Org-Indent mode enabled in current buffer")
+    } else {
+        // TRANSLATORS: Grimacs's echo area after M-x org-indent-mode again: every line from the left edge. One line
+        // of about 900 px at 44 px.
+        tr("Org-Indent mode disabled in current buffer")
+    };
+    echo(a, msg);
+}
+
+/// M-x grimacs-on-screen-keyboard (#563): Settings' On-screen keyboard in Grimacs off or on (the header's keyboard
+/// button, and a tapped or clicked question's on-screen keyboard), saved with the settings; the screen drawn again.
+fn osk_toggle(a: &mut App) {
+    let on = !a.settings.grimacs_keyboard;
+    a.settings.grimacs_keyboard = on;
+    settings_save(&a.settings);
+    // TRANSLATORS: Grimacs's echo area after M-x grimacs-on-screen-keyboard: its header's keyboard button is shown and
+    // questions open the on-screen keyboard (Settings > Controls, On-screen keyboard in Grimacs). About 900 px at 44 px.
+    let on_msg = tr("On-screen keyboard enabled");
+    // TRANSLATORS: Grimacs's echo area after M-x grimacs-on-screen-keyboard again: no keyboard button, and questions
+    // stay in the echo row. About 900 px at 44 px.
+    let off_msg = tr("On-screen keyboard disabled");
+    echo(a, if on { on_msg } else { off_msg });
+    g::redraw(a);
+}
+
+/// org-indent in the current buffer set (`Some`), or toggled (`None`: the init file's `(org-indent-mode 'toggle)`),
+/// the screen drawn again.
+pub(crate) fn indent_set(a: &mut App, on: Option<bool>) {
+    let i = st(a).cur;
+    let now = g::indent_of(st(a), i);
+    let on = on.unwrap_or(!now);
+    let b = &mut st(a).bufs[i];
+    b.indent = Some(on);
+    b.doc.indent = on;
+    if on != now {
+        g::redraw(a);
+    }
 }
 
 /// Org's display set for the session (M-x org-pretty, or the init file's `(org-pretty -1)`): every buffer's, drawn
@@ -1986,6 +2117,10 @@ fn answer(a: &mut App, ask: Ask, e: MiniEnd) {
         }
         Ask::NodeFind(md) => node_find_answer(a, &e, md),
         Ask::NodeInsert(s0, s1) => node_insert_answer(a, &e, s0, s1),
+        Ask::Edit(q) => crate::grimacsedit::answer(a, q, &text),
+        Ask::Date(q) => crate::grimacsagenda::answer(a, q, &text),
+        Ask::Table => crate::grimacstable::answer(a, &text),
+        Ask::Refile(copy) => crate::grimacsrefile::answer(a, copy, pick, &text),
         Ask::BookmarkSet => bookmark_set(a, text.trim()),
         Ask::BookmarkJump => {
             let bm = st(a).ini.bookmarks.iter().find(|b| b.2 == text).cloned();
@@ -2180,6 +2315,9 @@ pub(crate) fn run(a: &mut App, c: Cmd) {
         }
     }
     let key = |k: EditKey| k;
+    if crate::grimacstable::run(a, c) || crate::grimacsrefile::run(a, c) || crate::grimacsexport::run(a, c) || crate::grimacsedit::run(a, c) || crate::grimacsorg::run(a, c) || crate::grimacsagenda::run(a, c) {
+        return;
+    }
     match c {
         Cmd::Quit => quit(a),
         Cmd::Mx => {
@@ -2227,6 +2365,8 @@ pub(crate) fn run(a: &mut App, c: Cmd) {
         }
         Cmd::SaveKill => save_buffers_kill(a),
         Cmd::OrgPretty => org_pretty(a),
+        Cmd::OrgIndentMode => org_indent(a),
+        Cmd::OnScreenKeyboard => osk_toggle(a),
         Cmd::Dread => crate::dread::dread_ask(a),
         Cmd::MakeDirectory => make_directory(a),
         Cmd::Undo => {
@@ -2298,6 +2438,23 @@ pub(crate) fn run(a: &mut App, c: Cmd) {
         Cmd::NodeFind | Cmd::Capture => node_find(a, false),
         Cmd::CaptureMarkdown => node_find(a, true),
         Cmd::NodeInsert => node_insert(a),
+        Cmd::TextScaleUp => text_scale(a, 1),
+        Cmd::TextScaleDown => text_scale(a, -1),
+        Cmd::TextScaleSet => text_scale(a, 0),
+        // (grimacsedit.rs's, run above)
+        Cmd::QueryReplace | Cmd::ReplaceString | Cmd::FillParagraph | Cmd::TransposeChars | Cmd::TransposeWords | Cmd::UpcaseWord | Cmd::DowncaseWord
+        | Cmd::CapitalizeWord | Cmd::Occur | Cmd::KmacroStart | Cmd::KmacroEnd | Cmd::KmacroEndAndCall | Cmd::KmacroStartOrCounter | Cmd::KmacroEndOrCall
+        | Cmd::CopyToRegister | Cmd::InsertRegister | Cmd::PointToRegister | Cmd::JumpToRegister | Cmd::KillRectangle | Cmd::YankRectangle
+        | Cmd::OpenRectangle | Cmd::StringRectangle => {}
+        // (grimacsorg.rs's, run above)
+        Cmd::OrgCycle | Cmd::GlobalCycle | Cmd::ShowAll | Cmd::MetaUp | Cmd::MetaDown | Cmd::PromoteSubtree | Cmd::DemoteSubtree | Cmd::PriorityUp
+        | Cmd::PriorityDown | Cmd::TodoPrev | Cmd::TodoNext | Cmd::UpdateCookies | Cmd::NarrowSubtree | Cmd::NarrowRegion | Cmd::Widen => {}
+        // (grimacsagenda.rs's, run above)
+        Cmd::Agenda | Cmd::AgendaWeek | Cmd::TodoList | Cmd::TimeStamp | Cmd::TimeStampInactive | Cmd::Schedule | Cmd::Deadline => {}
+        // (grimacstable.rs's, run above)
+        Cmd::TableCreate | Cmd::TableAlign | Cmd::CtrlCMinus | Cmd::ShiftMetaUp | Cmd::ShiftMetaDown => {}
+        Cmd::Refile | Cmd::RefileCopy | Cmd::ArchiveSubtree | Cmd::ArchiveTag | Cmd::ArchiveSibling => {}
+        Cmd::Export | Cmd::ExportMdFile | Cmd::ExportMdBuffer | Cmd::ExportHtmlFile | Cmd::ExportHtmlBuffer | Cmd::ExportTextFile | Cmd::ExportTextBuffer => {}
         Cmd::RoamBuffer => roam_buffer(a),
         Cmd::Graph => graph(a),
         Cmd::ChordChart => chord_chart(a),
@@ -2387,6 +2544,8 @@ pub(crate) fn run(a: &mut App, c: Cmd) {
             let (text, d, at) = here(a);
             let e = roam_todo_cycle(&text, d, at);
             apply_edits(a, &e, None);
+            // (a parent's [n/m] cookie counted again)
+            crate::grimacsorg::cookies(a);
         }
         Cmd::CtrlCCtrlC => {
             if cur(a).capture.is_some() {
@@ -2403,6 +2562,8 @@ pub(crate) fn run(a: &mut App, c: Cmd) {
             if g::may_edit(a) && textdoc_toggle_box(&mut cur(a).doc, ps, t) {
                 g::after(a, Did::Edited);
             }
+            // (the statistics cookies counted again: a box toggled, or C-c C-c on a cookie)
+            crate::grimacsorg::cookies(a);
         }
         Cmd::CaptureKill => capture_kill(a),
         Cmd::SetTags | Cmd::TagAdd => value_ask(a, RoamKey::Tag, true),
@@ -2503,7 +2664,7 @@ fn here(a: &mut App) -> (String, Dialect, usize) {
 }
 
 /// Edits (end to start) put in as one undo step, the caret then at `caret` when given.
-fn apply_edits(a: &mut App, e: &[TextEdit], caret: Option<usize>) {
+pub(crate) fn apply_edits(a: &mut App, e: &[TextEdit], caret: Option<usize>) {
     if e.is_empty() || !g::may_edit(a) {
         return;
     }
@@ -2669,6 +2830,8 @@ fn messages(a: &mut App) {
             RoamSkip::NotRegular => tr("Not indexed (not a file): %s"),
             // TRANSLATORS: as "Not indexed (name): %s": past the number of notes the index holds.
             RoamSkip::PastCap => tr("Not indexed (too many notes): %s"),
+            // TRANSLATORS: as "Not indexed (name): %s": a cloud file (Dropbox, iCloud) not downloaded to this computer yet.
+            RoamSkip::OnlineOnly => tr("Not indexed (not downloaded yet): %s"),
         };
         text.push_str(&cformat!(f, rel.as_str()));
         text.push('\n');
@@ -2779,7 +2942,7 @@ fn recentf(a: &mut App) {
 }
 
 /// A recent entry or a bookmark visited: a note's path in Notes, or (on a computer) a file's path as shown.
-fn visit_entry(a: &mut App, v: &str, place: Place) -> bool {
+pub(crate) fn visit_entry(a: &mut App, v: &str, place: Place) -> bool {
     if roam_rel_ok(v, true) {
         return visit(a, v, place);
     }
@@ -2874,14 +3037,6 @@ fn open_page(a: &mut App, nb: &str, pid: u32) {
 pub(crate) fn link_here(a: &mut App) -> Option<NoteLink> {
     let d = &cur(a).doc;
     link_at(d.buf.text(), d.buf.caret(), d.dialect)
-}
-
-/// Whether the caret is on an Org heading's line.
-pub(crate) fn on_heading(a: &mut App) -> bool {
-    let (text, _, at) = here(a);
-    let ls = text[..at].rfind('\n').map_or(0, |k| k + 1);
-    let line = &text[ls..];
-    line.starts_with('*') && line.trim_start_matches('*').starts_with(' ')
 }
 
 /// A tap on a link (the offset of its start).
@@ -3023,6 +3178,9 @@ pub(crate) fn isearch_at(a: &mut App, q: &str, start: usize, back: bool) {
         return;
     }
     let found = textdoc_find(&mut cur(a).doc, q, start, back);
+    // (narrowed: a match outside the narrowing is none)
+    let nr = cur(a).doc.buf.narrow();
+    let found = found.filter(|&(s, e)| nr.is_none_or(|(x, y)| x <= s && e <= y));
     if let Some((s, e)) = found {
         let b = &mut cur(a).doc.buf;
         b.set_caret(s, false);
@@ -3080,10 +3238,13 @@ fn node_find(a: &mut App, md: bool) {
     node_cands(a);
 }
 
-/// C-c n i: "Node: " with the selection as the input (and the link's description).
+/// C-c n i: "Node: " with the selection as the input (and the link's description). Where there is no text to put a
+/// link in (the start screen, dread, the backlinks buffer...), the node asked for by name is opened, a new one made,
+/// as C-c n f does (#550).
 fn node_insert(a: &mut App) {
     let k = cur(a).kind;
     if k != Kind::File && k != Kind::Scratch {
+        node_find(a, false);
         return;
     }
     let (s0, s1) = cur(a).doc.buf.selection();

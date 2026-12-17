@@ -29,7 +29,7 @@
 use crate::notelink::{links_in_line, NoteLink};
 use crate::notemd::{md_emphasis, md_enter, md_indent_by, md_line_after, md_toggle, Block, Carry, Edits, Enter, Span, INDENT};
 use crate::orgline::{org_emphasis, org_enter, org_line_after, org_spans, org_toggle, ORG_INDENT};
-use crate::orgpretty::{glyph_draw, glyph_w, lean, pretty_looks, Pretty};
+use crate::orgpretty::{glyph_draw, glyph_w, lean, pretty_elems, pretty_looks, Pretty};
 use crate::prelude::*;
 use crate::textedit::{move_home_end, move_line, EditKind, History, LineRef, Sel, Shaper, TextBuf, TextLayout, TEXT_MAX};
 
@@ -71,9 +71,9 @@ pub struct TextEdit {
 /// What a paragraph of a document looks like: what it is, its heading level (0 for none) and its text's size (a
 /// multiple of the body text's), its parts as drawn, where a list item's own text starts (its later lines are indented
 /// to it; 0 for none), a task's box (its place, and 0 empty, 1 checked, 2 partly), what it leaves open for the
-/// paragraph after it, its links (their bytes), whether its look away from the caret differs from its look with the
-/// caret in it (a link's target collapses; org-pretty hides its markup), and whether it was laid out with the caret
-/// in it (its markup and links' targets shown whole).
+/// paragraph after it, its links (their bytes), the parts whose look with the caret in them differs from their look
+/// away from it (open_at), the one laid out with the caret in it (its markup shown as it is), and the outline level
+/// it is under (org-indent).
 #[derive(Clone, Debug, PartialEq)]
 struct ViewFmt {
     block: Block,
@@ -84,9 +84,30 @@ struct ViewFmt {
     task: Option<(usize, u8)>,
     carry: Carry,
     links: Vec<(usize, usize)>,
-    collapsible: bool,
-    reveal: bool,
+    /// (start, end, line): org-pretty's links, emphasis and entities, the caret strictly inside one (`line` false); a
+    /// `#+title:` line, a rule, or (org-pretty off) a line with a link's target to collapse, the caret anywhere on it
+    elems: Vec<(usize, usize, bool)>,
+    open: Option<(usize, usize)>,
+    /// the level of the heading it is under (a heading's own); 0 before the first heading, and with org-indent off
+    sect: u8,
+    /// left out (a folded subtree's, or outside the narrowing): no visual line
+    hidden: bool,
+    /// a folded subtree's heading: what follows it is left out, and its last line ends in FOLD_DOTS
+    dots: bool,
 }
+
+/// What a folded heading's last line ends with (Emacs's org-ellipsis by default).
+pub const FOLD_DOTS: &str = "...";
+
+/// The part of `elems` the caret at `c` (from the paragraph's start) shows as it is: the first it is strictly inside,
+/// or a whole line's it is anywhere on (org-appear's way: a link just inserted, the caret right after it, is drawn as
+/// its description).
+fn open_at(elems: &[(usize, usize, bool)], c: usize) -> Option<(usize, usize)> {
+    elems.iter().find(|&&(a, b, line)| if line { a <= c && c <= b } else { a < c && c < b }).map(|&(a, b, _)| (a, b))
+}
+
+/// The heading levels org-indent measures; a deeper heading's stars are taken to be as wide as this level's.
+const INDENT_LEVELS: usize = 16;
 
 /// The size of a paragraph's text: the body text's times its scale.
 fn px_of(scale: f32) -> f32 {
@@ -94,8 +115,17 @@ fn px_of(scale: f32) -> f32 {
 }
 
 /// A paragraph's scale: Markdown's headings 1.6, 1.3, 1.15 (levels 4 to 6 the body's size, bold); Org's title 1.5 and
-/// headings 1.25, 1.12 (level 3 and deeper the body's size, bold).
-fn scale_of(d: Dialect, b: Block) -> f32 {
+/// headings 1.25, 1.12 (level 3 and deeper the body's size, bold). Grimacs's look (`look`, the body's scale; #550) is
+/// subtler: the title and Markdown's level 1 at 1.25, then 1.15 and 1.07, each times the body's scale.
+fn scale_of(d: Dialect, b: Block, look: Option<f32>) -> f32 {
+    if let Some(z) = look {
+        return z * match (d, b) {
+            (Dialect::Md, Block::Heading(1)) | (Dialect::Org, Block::Title) => 1.25,
+            (Dialect::Md, Block::Heading(2)) | (Dialect::Org, Block::Heading(1)) => 1.15,
+            (Dialect::Md, Block::Heading(3)) | (Dialect::Org, Block::Heading(2)) => 1.07,
+            _ => 1.0,
+        };
+    }
     match (d, b) {
         (Dialect::Md, Block::Heading(1)) => 1.6,
         (Dialect::Md, Block::Heading(2)) => 1.3,
@@ -265,6 +295,16 @@ struct ViewShaper {
     pretty: bool,
     /// what the text's first paragraph is read with: Carry::Top when it may open Markdown's front matter (front_top)
     top: Carry,
+    /// Grimacs's look: the body's scale, headings subtler (TextDoc.look); None for a text note's
+    look: Option<f32>,
+    /// the paragraphs left out, and the narrowing (TextBuf::hidden, TextBuf::narrow)
+    hidden: Vec<(usize, usize)>,
+    narrow: Option<(usize, usize)>,
+    /// org-indent on (TextDoc.indent, an Org text), the body's width (the indent's cap), and each level's stars as
+    /// measured (star_w; -1 not yet)
+    indent: bool,
+    w: i32,
+    stars: std::cell::Cell<[i32; INDENT_LEVELS + 1]>,
 }
 
 impl ViewShaper {
@@ -273,7 +313,7 @@ impl ViewShaper {
     fn shape(&self, para: &str, start: Option<usize>, prev: Option<&ViewFmt>) -> ViewFmt {
         if self.dialect == Dialect::Fixed {
             let spans = vec![Span { start: 0, end: para.len(), code: true, ..Default::default() }];
-            return ViewFmt { block: Block::Code, level: 0, scale: 1.0, spans, hang: 0, task: None, carry: Carry::None, links: Vec::new(), collapsible: false, reveal: false };
+            return ViewFmt { block: Block::Code, level: 0, scale: self.look.unwrap_or(1.0), spans, hang: 0, task: None, carry: Carry::None, links: Vec::new(), elems: Vec::new(), open: None, sect: 0, hidden: false, dots: false };
         }
         let org = self.dialect == Dialect::Org;
         let carried = match prev {
@@ -292,14 +332,27 @@ impl ViewShaper {
         // links: not in code, comments, drawers and keyword lines (front matter among them), nor on a rule
         let linkable = !matches!(m.block, Block::Fence | Block::Code | Block::Comment | Block::Drawer | Block::Keyword | Block::Rule);
         let links = if linkable { links_in_line(para, self.dialect) } else { Vec::new() };
-        let in_para = matches!((start, self.caret), (Some(s), Some(c)) if s <= c && c <= s + para.len());
-        // org-pretty: its looks away from the caret's line; the caret's line shows its markup as it is
+        let caret_in = match (start, self.caret) {
+            (Some(s), Some(c)) if s <= c && c <= s + para.len() => Some(c - s),
+            _ => None,
+        };
+        // org-pretty: its looks, but for the part the caret is in (org-appear's way: a link, emphasis or an entity
+        // shows its markup while the caret is inside it, a #+title: line or a rule while the caret is on it); a
+        // heading's flower and a list's bullet stay (#550). Without it (a text note, or org-pretty off), and on a
+        // line it has nothing for (a table's, a block's), the caret's line shows its links' targets whole.
         let pretty = if self.pretty { pretty_looks(para, &m, &links, self.dialect) } else { Vec::new() };
-        let collapsible = !pretty.is_empty() || links.iter().any(|l| stub_of(para, l).is_some());
-        let reveal = collapsible && in_para;
-        if !pretty.is_empty() && !reveal {
+        let elems = if !pretty.is_empty() {
+            pretty_elems(para, &m, &links, &pretty)
+        } else if links.iter().any(|l| stub_of(para, l).is_some()) {
+            vec![(0, para.len(), true)]
+        } else {
+            Vec::new()
+        };
+        let open = caret_in.and_then(|c| open_at(&elems, c));
+        if !pretty.is_empty() {
             let looks: Vec<(usize, usize, Look)> = pretty
                 .iter()
+                .filter(|&&(a, b, _)| !open.is_some_and(|(oa, ob)| oa <= a && b <= ob))
                 .map(|&(a, b, p)| {
                     let look = match p {
                         Pretty::Hide => Look::Hidden,
@@ -310,11 +363,15 @@ impl ViewShaper {
                 })
                 .collect();
             spans = overlay(spans, &looks);
+            // (a link the caret is in: drawn whole, its brackets and target gray, as without org-pretty)
+            if let Some(k) = open.and_then(|o| links.iter().position(|l| (l.start, l.end) == o)) {
+                spans = overlay(spans, &link_looks(para, &links[k..=k], true));
+            }
         } else {
             // (slanted only while pretty)
             spans.iter_mut().for_each(|sp| sp.italic = false);
             if !links.is_empty() {
-                spans = overlay(spans, &link_looks(para, &links, reveal));
+                spans = overlay(spans, &link_looks(para, &links, open.is_some()));
             }
         }
         if para.bytes().any(|c| c == 0xE2 || c == 0xEF) {
@@ -324,15 +381,56 @@ impl ViewShaper {
         ViewFmt {
             block: m.block,
             level,
-            scale: scale_of(self.dialect, m.block),
+            scale: scale_of(self.dialect, m.block, self.look),
             spans,
             hang,
             task,
             carry: m.carry,
             links: links.iter().map(|l| (l.start, l.end)).collect(),
-            collapsible,
-            reveal,
+            elems,
+            open,
+            sect: match m.block {
+                _ if !self.indent => 0,
+                Block::Heading(n) => n,
+                _ => prev.map_or(0, |f| f.sect),
+            },
+            hidden: false,
+            dots: false,
         }
+    }
+
+    /// Whether the paragraph start..end (its line break, or the text's end) is left out, and whether it is a folded
+    /// heading (what follows it is left out by a fold).
+    fn shown(&self, start: usize, end: usize) -> (bool, bool) {
+        let narrowed_out = self.narrow.is_some_and(|(a, b)| end < a || start > b);
+        let folded = self.hidden.iter().any(|&(a, b)| a <= start && end <= b);
+        let dots = !narrowed_out && !folded && self.hidden.iter().any(|&(a, _)| a == end + 1);
+        (narrowed_out || folded, dots)
+    }
+
+    /// The room a level-n heading's stars and the space after them take, measured on a heading of its own: its flower
+    /// with org-pretty, else its stars.
+    fn star_w(&self, n: u8) -> i32 {
+        let n = (n as usize).clamp(1, INDENT_LEVELS);
+        let mut t = self.stars.get();
+        if t[n] < 0 {
+            let head = format!("{} x", "*".repeat(n));
+            let f = self.shape(&head, None, None);
+            t[n] = self.width(&head, &f, 0, n + 1);
+            self.stars.set(t);
+        }
+        t[n]
+    }
+
+    /// org-indent: where a level-n heading starts, under its parent's title (with org-pretty off its stars show the
+    /// level, as org-indent's hidden leading stars would: it starts at the edge).
+    fn head_x(&self, n: u8) -> i32 {
+        if self.pretty { (1..n).map(|k| self.star_w(k)).sum() } else { 0 }
+    }
+
+    /// org-indent: where a level-n heading's title and the text under it start (0 before the first heading).
+    fn text_x(&self, n: u8) -> i32 {
+        if n == 0 { 0 } else { self.head_x(n) + self.star_w(n) }
     }
 }
 
@@ -342,19 +440,38 @@ impl Shaper for ViewShaper {
         self.shape(para, None, prev)
     }
     fn format_at(&self, para: &str, start: usize, prev: Option<&ViewFmt>) -> ViewFmt {
-        self.shape(para, Some(start), prev)
+        let mut f = self.shape(para, Some(start), prev);
+        if !self.hidden.is_empty() || self.narrow.is_some() {
+            (f.hidden, f.dots) = self.shown(start, start + para.len());
+        }
+        f
+    }
+    fn hidden(&self, f: &ViewFmt) -> bool {
+        f.hidden
     }
     fn same_after(&self, a: &ViewFmt, b: &ViewFmt) -> bool {
-        a.carry == b.carry
+        a.carry == b.carry && a.sect == b.sect
     }
     fn line_h(&self, f: &ViewFmt) -> i32 {
         (px_of(f.scale) * 1.45).round_ties_even() as i32
     }
+    /// org-indent (Org's line-prefix and wrap-prefix): a heading's first line where its level starts, its later lines
+    /// and the text under it where its title starts, at most 2/5 of the body's width; then a list item's hanging indent.
     fn indent(&self, para: &str, f: &ViewFmt, first: bool) -> i32 {
-        if first || f.hang == 0 {
+        let base = if !self.indent {
             0
         } else {
-            self.width(para, f, 0, f.hang)
+            let x = match f.block {
+                Block::Heading(n) if first => self.head_x(n),
+                Block::Heading(n) => self.text_x(n),
+                _ => self.text_x(f.sect),
+            };
+            x.min(self.w * 2 / 5)
+        };
+        if first || f.hang == 0 {
+            base
+        } else {
+            base + self.width(para, f, 0, f.hang)
         }
     }
     fn width(&self, para: &str, f: &ViewFmt, from: usize, to: usize) -> i32 {
@@ -372,7 +489,18 @@ impl Shaper for ViewShaper {
 
 /// The shaper of a document's dialect, with its caret when the caret is shown (a writable document).
 fn shaper_of(d: &TextDoc) -> ViewShaper {
-    ViewShaper { dialect: d.dialect, caret: (!d.readonly).then(|| d.buf.caret()), pretty: d.pretty && d.dialect != Dialect::Fixed, top: front_top(d.buf.text(), d.dialect) }
+    ViewShaper {
+        dialect: d.dialect,
+        caret: (!d.readonly).then(|| d.buf.caret()),
+        pretty: d.pretty && d.dialect != Dialect::Fixed,
+        top: front_top(d.buf.text(), d.dialect),
+        look: d.look,
+        hidden: d.buf.hidden().to_vec(),
+        narrow: d.buf.narrow(),
+        indent: d.indent && d.dialect == Dialect::Org,
+        w: d.view.body.w,
+        stars: std::cell::Cell::new([-1; INDENT_LEVELS + 1]),
+    }
 }
 
 /// The most lines after a Markdown text's first `---` line its closing `---` may come in, for front matter.
@@ -412,15 +540,23 @@ fn relayout(d: &mut TextDoc) {
             d.buf.damage_range(0, e);
         }
     }
-    // (org-pretty turned on or off: every paragraph read again)
-    if d.view.pretty != sh.pretty {
+    // (org-pretty or org-indent turned on or off, Grimacs's look changed, or a fold or the narrowing: every paragraph
+    // read again)
+    if d.view.pretty != sh.pretty || d.view.indent != sh.indent || d.view.look != sh.look || d.view.shown_gen != d.buf.shown_gen {
         d.view.pretty = sh.pretty;
+        d.view.indent = sh.indent;
+        d.view.look = sh.look;
+        d.view.shown_gen = d.buf.shown_gen;
         let n = d.buf.len();
         d.buf.damage_range(0, n);
     }
     d.view.lay.sync(&mut d.buf, &sh, w, gen);
-    let want = sh.caret.map(|c| d.view.lay.para_of(c));
-    let wrong: Vec<(usize, usize)> = d.view.lay.paras.iter().enumerate().filter(|(i, p)| p.fmt.reveal != (p.fmt.collapsible && Some(*i) == want)).map(|(_, p)| (p.start, p.end)).collect();
+    let want = sh.caret.map(|c| (d.view.lay.para_of(c), c));
+    let open = |i: usize, p: &crate::textedit::Para<ViewFmt>| match want {
+        Some((w, c)) if w == i && c >= p.start => open_at(&p.fmt.elems, c - p.start),
+        _ => None,
+    };
+    let wrong: Vec<(usize, usize)> = d.view.lay.paras.iter().enumerate().filter(|&(i, p)| p.fmt.open != open(i, p)).map(|(_, p)| (p.start, p.end)).collect();
     for (a, b) in wrong {
         d.buf.damage_range(a, b);
         d.view.lay.sync(&mut d.buf, &sh, w, gen);
@@ -465,12 +601,20 @@ pub struct TextView {
     folded: Option<(u64, String)>,
     /// what the layout read the first paragraph with (front_top), to lay it out again when that changes
     top: Carry,
-    /// whether the layout was made with org-pretty on
+    /// whether the layout was made with org-pretty on, and with org-indent on
     pretty: bool,
+    indent: bool,
+    /// the look the layout was made with (TextDoc.look)
+    look: Option<f32>,
+    /// the TextBuf::shown_gen the layout was made with (a fold or the narrowing changed: all of it again)
+    shown_gen: u64,
 }
 
 /// One document on screen. `crlf`: the file's line endings were all \r\n; textdoc_bytes writes them back. `pretty`:
-/// drawn with org-pretty (orgpretty.rs; Grimacs's buffers, while it is on), the caret's line as it is.
+/// drawn with org-pretty (orgpretty.rs; Grimacs's buffers, while it is on), the link, emphasis or entity the caret is
+/// in as it is. `look`: Grimacs's look, the body's scale with headings subtler (scale_of); None for a text note.
+/// `indent`: org-indent (an Org text; Grimacs's buffers, while it is on in them): each heading under its parent's
+/// title, the text under a heading where its title starts.
 #[derive(Default)]
 pub struct TextDoc {
     pub buf: TextBuf,
@@ -479,6 +623,8 @@ pub struct TextDoc {
     pub readonly: bool,
     pub crlf: bool,
     pub pretty: bool,
+    pub look: Option<f32>,
+    pub indent: bool,
     pub view: TextView,
 }
 
@@ -659,7 +805,13 @@ pub fn textview_paint(c: &mut Canvas, d: &mut TextDoc, full: bool, follow: bool)
                 links.push((Rect::new(body.x + x0, body.y + l.y - y0, x1 - x0, l.h), p.start + a));
             }
         }
-        let row = Row { y: l.y - y0, h: l.h, text: text[l.start..l.end].to_string(), spans, block: p.fmt.block, scale: p.fmt.scale, task: p.fmt.task, indent: l.indent, caret, sel };
+        let mut row = Row { y: l.y - y0, h: l.h, text: text[l.start..l.end].to_string(), spans, block: p.fmt.block, scale: p.fmt.scale, task: p.fmt.task, indent: l.indent, caret, sel };
+        // (a folded heading's last line: the dots after its text, gray)
+        if p.fmt.dots && l.last {
+            let n = row.text.len();
+            row.text.push_str(FOLD_DOTS);
+            row.spans.push(Span { start: n, end: n + FOLD_DOTS.len(), marker: true, ..Default::default() });
+        }
         want.push((row, l));
     }
     s.boxes = boxes;
@@ -684,7 +836,7 @@ pub fn textview_paint(c: &mut Canvas, d: &mut TextDoc, full: bool, follow: bool)
             continue;
         }
         let r = row_rect(body, l, y0);
-        draw_row(c, r, row, &text[l.start..l.end]);
+        draw_row(c, r, row, &row.text);
         dirty.push((r.y, r.y + r.h));
     }
     // (rows drawn before below the last now: cleared)
@@ -885,6 +1037,15 @@ pub fn textview_sync(d: &mut TextDoc) {
     relayout(d);
 }
 
+/// Visual line `n`'s indent from the body's left (org-indent's, a list item's hanging one), as laid out. None past
+/// the last. The runner's `line.N.x`.
+pub fn textview_line_x(d: &TextDoc, n: usize) -> Option<i32> {
+    if n >= d.view.lay.lines {
+        return None;
+    }
+    Some(d.view.lay.line(&shaper_of(d), d.buf.text(), n).indent)
+}
+
 /// How many visual lines the layout has.
 pub fn textview_lines(d: &TextDoc) -> usize {
     d.view.lay.lines
@@ -953,6 +1114,9 @@ pub fn textview_line_seen(d: &TextDoc, n: usize) -> String {
             }),
             _ => {}
         }
+    }
+    if p.fmt.dots && i + 1 == p.lines() {
+        out.push_str(FOLD_DOTS);
     }
     out
 }
@@ -1641,7 +1805,7 @@ mod tests {
     #[test]
     fn a_long_paragraph_lays_out_in_bounded_time() {
         assert_eq!(font_init(), 0);
-        let sh = ViewShaper { dialect: Dialect::Md, caret: None, pretty: false, top: Carry::None };
+        let sh = ViewShaper { dialect: Dialect::Md, caret: None, pretty: false, top: Carry::None, look: None, hidden: Vec::new(), narrow: None, indent: false, w: 1200, stars: std::cell::Cell::new([-1; INDENT_LEVELS + 1]) };
         let n = TEXT_MAX - 64;
         let bold = "**bo** ".repeat(n / 7);
         let word = "a".repeat(n);
@@ -1729,7 +1893,7 @@ mod tests {
     #[test]
     fn a_fence_typed_and_taken_away_lays_out_as_a_fresh_layout() {
         assert_eq!(font_init(), 0);
-        let sh = ViewShaper { dialect: Dialect::Md, caret: None, pretty: false, top: Carry::None };
+        let sh = ViewShaper { dialect: Dialect::Md, caret: None, pretty: false, top: Carry::None, look: None, hidden: Vec::new(), narrow: None, indent: false, w: 1200, stars: std::cell::Cell::new([-1; INDENT_LEVELS + 1]) };
         let mut b = TextBuf::new("# Head\n- item\n**bold** `x`\n* * *\nend");
         let mut l = TextLayout::default();
         l.sync(&mut b, &sh, 1200, 1);
@@ -1973,6 +2137,108 @@ mod tests {
         let (md, _) = painted("x\n[a page](https://example.com/a) and [[Title]]", Dialect::Md, 1600, 0);
         assert_eq!(shown(&md, 1), "[a page](https:\u{2026}) and [[Title]]");
         assert_eq!(textview_line_looks(&md, 1, "link").len(), 2);
+    }
+
+    /// The layout `d` has, paragraph by paragraph, is the one a fresh layout of its text with its caret and looks makes.
+    fn as_fresh(d: &TextDoc) {
+        let mut f = TextDoc::new(d.buf.text(), d.dialect, d.readonly);
+        (f.pretty, f.look, f.indent) = (d.pretty, d.look, d.indent);
+        f.buf.set_caret(d.buf.caret(), false);
+        f.view.body = d.view.body;
+        textview_sync(&mut f);
+        let fmts = |x: &TextDoc| x.view.lay.paras.iter().map(|p| (p.fmt.clone(), p.breaks.clone())).collect::<Vec<_>>();
+        assert_eq!(fmts(d), fmts(&f));
+        assert_eq!(d.view.lay.height, f.view.lay.height);
+    }
+
+    // org-indent (#560): a heading starts under its parent's title; its title, its later lines and the text under it
+    // (a list item's later lines on top of their hang) where its title starts; before the first heading nothing moves.
+    // A heading's level changed moves the text under it, as a fresh layout does. With org-pretty off the stars stay at
+    // the edge and the text goes to the title; with org-indent off every line is at the edge; never past 2/5 of the body.
+    #[test]
+    fn org_indent_puts_each_heading_under_its_parents_title() {
+        let long = "word ".repeat(80);
+        let text = format!("#+title: T\nintro\n* One\nbody one\n** Two {long}\nbody two\n- {long}\n*** Three\ndeep\n* Back\nlast");
+        let (mut d, mut c) = painted(&text, Dialect::Org, 1600, 0);
+        (d.pretty, d.look, d.indent) = (true, Some(1.0), true);
+        textview_paint(&mut c, &mut d, true, false);
+        let first = |d: &TextDoc, at: &str| {
+            let off = d.buf.text().find(at).unwrap();
+            (0..textview_lines(d)).find(|&g| textview_line(d, g).unwrap().start == off).unwrap()
+        };
+        let x = |d: &TextDoc, at: &str| textview_line_x(d, first(d, at)).unwrap();
+        assert_eq!((x(&d, "#+title"), x(&d, "intro"), x(&d, "* One")), (0, 0, 0));
+        let t1 = x(&d, "body one");
+        assert!(t1 > 0);
+        assert_eq!(x(&d, "** Two"), t1, "a child's flower under its parent's title");
+        let t2 = x(&d, "body two");
+        assert!(t2 > t1);
+        assert_eq!(textview_line_x(&d, first(&d, "** Two") + 1), Some(t2), "a long heading's later lines at its title");
+        let item = first(&d, "- word");
+        assert_eq!(textview_line_x(&d, item), Some(t2));
+        assert!(textview_line_x(&d, item + 1).unwrap() > t2, "the item's hang on top");
+        assert_eq!(x(&d, "*** Three"), t2);
+        assert!(x(&d, "deep") > t2);
+        assert_eq!((x(&d, "* Back"), x(&d, "last")), (0, t1));
+        as_fresh(&d);
+        // `** Two` made `* Two`: the text under it at the first level's title
+        let at = d.buf.text().find("** Two").unwrap();
+        d.buf.set_caret(at, false);
+        d.buf.set_caret(at + 1, true);
+        assert!(d.buf.replace_selection(""));
+        textview_sync(&mut d);
+        assert_eq!((x(&d, "* Two"), x(&d, "body two"), x(&d, "*** Three")), (0, t1, t2));
+        as_fresh(&d);
+        // org-pretty off: the stars at the edge, the text at the title
+        d.pretty = false;
+        textview_sync(&mut d);
+        assert_eq!((x(&d, "* One"), x(&d, "*** Three")), (0, 0));
+        assert!(x(&d, "deep") > x(&d, "body one") && x(&d, "body one") > 0);
+        as_fresh(&d);
+        // a narrow body: never past 2/5 of it
+        d.pretty = true;
+        d.view.body.w = 300;
+        textview_sync(&mut d);
+        assert!(x(&d, "deep") <= 120, "{}", x(&d, "deep"));
+        // org-indent off: every line at the edge
+        d.view.body.w = 1600;
+        d.indent = false;
+        textview_sync(&mut d);
+        assert_eq!((x(&d, "body one"), x(&d, "*** Three"), x(&d, "deep")), (0, 0, 0));
+        as_fresh(&d);
+    }
+
+    // org-pretty's parts show their markup only while the caret is inside them (org-appear's way, #561): right after a
+    // link (where C-c n i leaves the caret) the link is its description; inside it, whole, the emphasis after it still
+    // without markers; inside the emphasis its markers alone; a #+title: line whole with the caret anywhere on it. Each
+    // move lays out that paragraph alone, as a fresh layout with the caret there does.
+    #[test]
+    fn org_pretty_shows_the_markup_of_the_part_the_caret_is_in() {
+        let text = "#+title: T\nSee [[id:7a1e0c44][Pitch]] and *bold* here\nend";
+        let (mut d, mut c) = painted(text, Dialect::Org, 1600, 0);
+        (d.pretty, d.look) = (true, Some(1.0));
+        textview_paint(&mut c, &mut d, true, false);
+        let seen = |d: &TextDoc| (0..3).map(|n| textview_line_seen(d, n)).collect::<Vec<_>>();
+        assert_eq!(seen(&d), ["#+title: T", "See Pitch and bold here", "end"]);
+        as_fresh(&d);
+        let to = |d: &mut TextDoc, at: usize| {
+            d.buf.set_caret(at, false);
+            textview_sync(d);
+        };
+        to(&mut d, text.find("]] and").unwrap() + 2);
+        assert_eq!(seen(&d), ["T", "See Pitch and bold here", "end"], "right after the link: its description");
+        as_fresh(&d);
+        let before = d.view.lay.laid_out;
+        to(&mut d, text.find("Pitch").unwrap() + 1);
+        assert_eq!(seen(&d)[1], "See [[id:7a1e0c44][Pitch]] and bold here");
+        assert_eq!(d.view.lay.laid_out - before, 1);
+        as_fresh(&d);
+        to(&mut d, text.find("bold").unwrap() + 1);
+        assert_eq!(seen(&d)[1], "See Pitch and *bold* here");
+        as_fresh(&d);
+        to(&mut d, text.find(" here").unwrap() + 1);
+        assert_eq!(seen(&d)[1], "See Pitch and bold here");
+        as_fresh(&d);
     }
 
     // Each visual line a link is on has a rect a tap finds (textview_hit's Link, the link's start): a link wrapped

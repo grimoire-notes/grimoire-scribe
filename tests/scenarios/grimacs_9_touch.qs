@@ -1,4 +1,5 @@
 # settings: status_mode=1
+# settings: grimacs_keyboard=1
 # rust-only
 # copy: tests/fixtures/grimacs/notes notes
 # Grimacs (#492) with no keyboard: every binding through the chips and which-key. The C-x chip's sheet, its C-f row:
@@ -15,8 +16,8 @@ expect grimacs.from is apps
 tap grimacs chip.C-x
 wait 200
 expect grimacs.whichkey is C-x
-expect grimacs.whichkey.row.17 is C-f → find-file
-tap grimacs wk.17
+expect grimacs.whichkey.row.25 is C-f → find-file
+tap grimacs wk.25
 wait 300
 expect grimacs.whichkey is
 expect grimacs.mini has Find file
@@ -65,7 +66,7 @@ expect grimacs.buffer has .org
 tap grimacs chip.M-x
 wait 200
 expect grimacs.mini has M-x
-expect grimacs.mini.count is 1/91
+expect grimacs.mini.count is 1/160
 tap grimacs chip.C-g
 wait 200
 expect grimacs.mini is

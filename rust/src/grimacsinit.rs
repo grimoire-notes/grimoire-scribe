@@ -200,6 +200,22 @@ pub fn init_read(dir: &InitDir, name: &str) -> Result<InitText, ReadFail> {
     Ok(InitText { text, real, stamp })
 }
 
+// ---- the notes folder on a computer (#565) ----
+
+/// org-roam's own default for org-roam-directory, used when the init file names none and it is a folder.
+pub const ORG_ROAM_DEFAULT: &str = "~/org-roam";
+
+/// The notes folder for this run, from the init file as it is on disk (roam.rs's roam_dir_chosen calls it once):
+/// its org-roam-directory when that names a folder roam.rs's roam_dir_of takes; with none, org-roam's default when that is a
+/// folder; else None (Grimoire's own Notes). An org-roam-directory Grimacs cannot use gives None, not the default.
+pub fn notes_folder_of_init(r: &'static dyn FileReach) -> Option<String> {
+    let cfg = load(&Env::now(), None);
+    match cfg.vars.roam_dir.as_deref() {
+        Some(typed) => crate::roam::roam_dir_of(typed, r).ok(),
+        None => crate::roam::roam_dir_of(ORG_ROAM_DEFAULT, r).ok(),
+    }
+}
+
 // ---- the config ----
 
 /// What the forms are applied in: the machine's facts, fixed for one load.
@@ -334,8 +350,8 @@ const MAPS: &[(&str, MapKey)] = &[
     ("text-mode-map", (State::Emacs, Mode::Text)),
 ];
 
-/// Keys bound per mode by Grimacs itself (level 5): C-c C-e in Emacs-Lisp buffers only, as Org has it for export.
-pub const MODE_KEYS: &[(Mode, &str, Cmd)] = &[(Mode::ELisp, "C-c C-e", Cmd::EvalBuffer)];
+/// Keys bound per mode by Grimacs itself (level 5): C-c C-e evaluates an Emacs-Lisp buffer and exports an Org one.
+pub const MODE_KEYS: &[(Mode, &str, Cmd)] = &[(Mode::ELisp, "C-c C-e", Cmd::EvalBuffer), (Mode::Org, "C-c C-e", Cmd::Export)];
 
 /// Where a key is looked up: the evil state (Emacs while evil mode is off) and the buffer's mode.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -472,12 +488,18 @@ pub struct Vars {
     pub initial: Initial,
     pub inhibit_startup: bool,
     pub recentf_max: usize,
+    /// fill-paragraph's line length (fill-column, 70 by default)
+    pub fill_column: usize,
+    /// org-indent in an Org file that says nothing (its `#+STARTUP:`): on unless `(setq org-startup-indented nil)`
+    pub startup_indented: bool,
     pub short_answers: bool,
     pub command_mod: CmdMod,
     /// grimacs-file-reach 'notes
     pub notes_only: bool,
     /// org-roam-dailies-directory, without its last `/`
     pub dailies_dir: String,
+    /// org-roam-directory as the init file writes it, on a computer (#565): the next run's notes folder
+    pub roam_dir: Option<String>,
     pub full_name: String,
     pub mail: String,
 }
@@ -499,10 +521,13 @@ impl Default for Vars {
             initial: Initial::Dashboard,
             inhibit_startup: false,
             recentf_max: 20,
+            fill_column: 70,
+            startup_indented: true,
             short_answers: false,
             command_mod: CmdMod::Super,
             notes_only: false,
             dailies_dir: "daily".into(),
+            roam_dir: None,
             full_name: String::new(),
             mail: String::new(),
         }
@@ -1140,6 +1165,9 @@ impl<'e> Ld<'e> {
                 let on = self.mode_arg(args.first(), line)?;
                 self.set_mode(head, on)
             }
+            // (a buffer's own mode, and no buffer while the file loads: taken quietly; a hook or org-startup-indented
+            // sets it for the Org files visited)
+            "org-indent-mode" => self.mode_arg(args.first(), line).map(|_| ()),
             "keymap-global-set" | "global-set-key" => {
                 let style = if head == "keymap-global-set" { KeyStyle::Kbd } else { KeyStyle::Raw };
                 let (key, def) = (args.first(), args.get(1));
@@ -1400,8 +1428,20 @@ impl<'e> Ld<'e> {
                 self.vars.recentf_max = n as usize;
                 Ok(())
             }
+            "fill-column" => {
+                let n = num(self, 1.0, 1000.0)?;
+                if n.fract() != 0.0 {
+                    return Err(warn(line, cformat!(tr("%s wants a number."), name)));
+                }
+                self.vars.fill_column = n as usize;
+                Ok(())
+            }
             "use-short-answers" => {
                 self.vars.short_answers = boolean(self)?;
+                Ok(())
+            }
+            "org-startup-indented" => {
+                self.vars.startup_indented = boolean(self)?;
                 Ok(())
             }
             "mac-command-modifier" | "ns-command-modifier" => {
@@ -1449,6 +1489,31 @@ impl<'e> Ld<'e> {
                 for e in &items {
                     self.mode_add(e, line)?;
                 }
+                Ok(())
+            }
+            "org-roam-directory" if self.env.computer => {
+                // On a computer it chooses the notes folder (#565), settled once a run: roam.rs's roam_dir_chosen.
+                let typed = string(self)?;
+                if let Some(r) = crate::light::files_reach() {
+                    match crate::roam::roam_dir_of(&typed, r) {
+                        Err(()) => {
+                            // TRANSLATORS: an error line of Grimacs's *Warnings* buffer: org-roam-directory names
+                            // a folder Grimacs cannot use; the first %s is what the init file wrote, the second
+                            // the notes folder in use (a folder's path). Keep both %s as they are.
+                            return Err(warn(line, cformat!(tr("org-roam-directory: %s is not a folder inside your home folder; the notes stay in %s"), &typed, &self.env.notes_shown)));
+                        }
+                        Ok(d) if d != crate::roam::roam_dir() => {
+                            let shown = format!("{}/", crate::gfile::abbreviate(&d, r));
+                            // TRANSLATORS: a line of Grimacs's *Warnings* buffer: org-roam-directory names another
+                            // folder than this run's; the first %s is that folder, the second the one in use.
+                            // Keep both %s as they are.
+                            let t = cformat!(tr("org-roam-directory: the notes move to %s at Grimoire's next start (until then %s)"), &shown, &self.env.notes_shown);
+                            self.note(line, t);
+                        }
+                        Ok(_) => {}
+                    }
+                }
+                self.vars.roam_dir = Some(typed);
                 Ok(())
             }
             "org-roam-directory" => {
@@ -1991,7 +2056,7 @@ impl<'e> Ld<'e> {
                 }
                 return Ok(());
             }
-            "evil-mode" | "which-key-mode" | "org-pretty" | "auto-save-visited-mode" => Step::Mode(head.to_string(), self.mode_arg(args.first(), line)?),
+            "evil-mode" | "which-key-mode" | "org-pretty" | "auto-save-visited-mode" | "org-indent-mode" => Step::Mode(head.to_string(), self.mode_arg(args.first(), line)?),
             "call-interactively" | "command-execute" => {
                 let n = args.first().map(Sexp::unquoted).and_then(Sexp::sym).ok_or_else(|| self.not_step(line, owner, x))?;
                 match cmd_by_name(n) {
@@ -2552,11 +2617,16 @@ fn mode_by_major(name: &str) -> Option<Mode> {
     })
 }
 
+/// fill-paragraph's line length: the init file's fill-column.
+pub fn fill_column(cfg: &Config) -> usize {
+    cfg.vars.fill_column
+}
+
 /// The variables of design 4.6.A (and the quiet ones): defvar leaves them, boundp is t for them.
 const VARS: &[&str] = &[
     "auto-mode-alist", "auto-save-default", "auto-save-timeout", "auto-save-visited-interval", "auto-save-visited-mode", "backup-directory-alist", "create-lockfiles",
-    "default-directory", "evil-mode", "grimacs-file-reach", "inhibit-splash-screen", "inhibit-startup-message", "inhibit-startup-screen", "initial-buffer-choice",
-    "mac-command-modifier", "make-backup-files", "ns-command-modifier", "org-pretty", "org-roam-dailies-directory", "org-roam-directory", "recentf-max-saved-items",
+    "default-directory", "evil-mode", "fill-column", "grimacs-file-reach", "inhibit-splash-screen", "inhibit-startup-message", "inhibit-startup-screen", "initial-buffer-choice",
+    "mac-command-modifier", "make-backup-files", "ns-command-modifier", "org-pretty", "org-roam-dailies-directory", "org-roam-directory", "org-startup-indented", "recentf-max-saved-items",
     "system-type", "use-short-answers", "user-emacs-directory", "user-full-name", "user-init-file", "user-mail-address", "which-key-idle-delay", "which-key-mode",
 ];
 
@@ -2606,7 +2676,9 @@ fn var_in(v: &Vars, uvars: &[(String, Val)], env: &Env, name: &str) -> Option<Va
         },
         "inhibit-startup-screen" | "inhibit-startup-message" | "inhibit-splash-screen" => b(v.inhibit_startup),
         "recentf-max-saved-items" => Val::Int(v.recentf_max as i64),
+        "fill-column" => Val::Int(v.fill_column as i64),
         "use-short-answers" => b(v.short_answers),
+        "org-startup-indented" => b(v.startup_indented),
         "mac-command-modifier" | "ns-command-modifier" => Val::Sym(
             match v.command_mod {
                 CmdMod::Super => "super",
@@ -3196,6 +3268,16 @@ mod tests {
         Env { computer: true, system_type: "darwin", dir: InitDir::Home("/home/me/.grimacs.d".into()), dir_shown: "~/.grimacs.d/".into(), notes_shown: "~/grimoire/notes/".into() }
     }
 
+    /// #565: on a computer org-roam-directory is kept for the next run's notes folder (no reach here to check it
+    /// with: no warning); on a reader it stays a note.
+    #[test]
+    fn org_roam_directory_is_kept_on_a_computer() {
+        let (c, w) = ld_in(&cenv(), "(setq org-roam-directory \"~/notes\")");
+        assert_eq!((c.vars.roam_dir.as_deref(), w.len()), (Some("~/notes"), 0), "{w:?}");
+        let (c, w) = ld("(setq org-roam-directory \"~/notes\")");
+        assert_eq!((c.vars.roam_dir, w), (None, vec!["1: Grimacs keeps its notes in /notes/".to_string()]));
+    }
+
     /// The config `text` gives on the reader's reach, and its warnings as `LINE: text` (errors marked `E`).
     fn ld(text: &str) -> (Config, Vec<String>) {
         ld_in(&env(), text)
@@ -3302,9 +3384,10 @@ mod tests {
         assert_eq!(f(NORMAL, "C-u"), Found::Cmd(Cmd::ScrollDown));
         assert_eq!(f(EMACS_ORG, "C-u"), Found::Undefined);
         assert_eq!(f(NORMAL, "C-c j"), Found::Cmd(Cmd::DailyToday));
-        // the per-mode table: C-c C-e in Emacs-Lisp buffers only
+        // the per-mode table: C-c C-e evaluates in Emacs-Lisp buffers, exports in Org ones, and is nothing elsewhere
         assert_eq!(f(EMACS_EL, "C-c C-e"), Found::Cmd(Cmd::EvalBuffer));
-        assert_eq!(f(EMACS_ORG, "C-c C-e"), Found::Undefined);
+        assert_eq!(f(EMACS_ORG, "C-c C-e"), Found::Cmd(Cmd::Export));
+        assert_eq!(f(EMACS_MD, "C-c C-e"), Found::Undefined);
         // describe-key and which-key tell it as it is
         assert_eq!(describe_key_text(&c, EMACS_ORG, "C-c j"), "C-c j runs the command org-roam-dailies-goto-today (init.el:1)");
         assert_eq!(describe_key_text(&c, EMACS_ORG, "C-x C-f"), "C-x C-f runs the command find-file");
@@ -3318,7 +3401,7 @@ mod tests {
 
     #[test]
     fn reserved_keys_prefixes_and_the_insert_rule() {
-        let (c, w) = ld("(keymap-global-set \"C-g\" #'undo)\n(global-unset-key (kbd \"ESC\"))\n(keymap-global-set \"M-x\" #'find-file)\n(keymap-global-set \"C-x\" #'find-file)\n(keymap-global-set \"C-c n\" #'find-file)\n(evil-define-key 'normal 'global (kbd \"SPC\") #'find-file)\n(keymap-global-set \"C-x C-f x\" #'undo)\n(keymap-global-set \"C-c C-g\" #'undo)\n(define-key evil-insert-state-map \"jk\" #'evil-normal-state)\n(define-key evil-insert-state-map (kbd \"C-c a\") #'undo)\n(keymap-global-set \"C-c a b\" #'undo)\n(keymap-global-set \"C-c a\" #'undo)\n(keymap-global-set \"C-c 1 2 3 4 5 6 7\" #'undo)\n(keymap-global-set \"C-c <mouse-1>\" #'undo)\n(keymap-global-set \"C-M-x\" #'undo)");
+        let (c, w) = ld("(keymap-global-set \"C-g\" #'undo)\n(global-unset-key (kbd \"ESC\"))\n(keymap-global-set \"M-x\" #'find-file)\n(keymap-global-set \"C-x\" #'find-file)\n(keymap-global-set \"C-c n\" #'find-file)\n(evil-define-key 'normal 'global (kbd \"SPC\") #'find-file)\n(keymap-global-set \"C-x C-f x\" #'undo)\n(keymap-global-set \"C-c C-g\" #'undo)\n(define-key evil-insert-state-map \"jk\" #'evil-normal-state)\n(define-key evil-insert-state-map (kbd \"C-c a\") #'undo)\n(keymap-global-set \"C-c z b\" #'undo)\n(keymap-global-set \"C-c z\" #'undo)\n(keymap-global-set \"C-c 1 2 3 4 5 6 7\" #'undo)\n(keymap-global-set \"C-c <mouse-1>\" #'undo)\n(keymap-global-set \"C-M-x\" #'undo)");
         assert_eq!(
             w,
             vec![
@@ -3331,7 +3414,7 @@ mod tests {
                 "E7: C-x C-f x can't be bound",
                 "E8: C-c C-g can't be bound",
                 "9: j k: keys in insert state start with C-, M- or a named key",
-                "E12: C-c a has keys under it: bind a key under it instead",
+                "E12: C-c z has keys under it: bind a key under it instead",
                 "E13: Not a key: C-c 1 2 3 4 5 6 7",
                 "E14: Not a key: <mouse-1>",
                 "15: Grimacs can't read C-M-x (no C-M- chords, F11 or F12): skipped",
@@ -3339,7 +3422,7 @@ mod tests {
         );
         assert_eq!(lookup(&c, Ctx { state: State::Insert, mode: Mode::Org }, "C-c a").0, Found::Cmd(Cmd::Undo));
         assert_eq!(lookup(&c, EMACS_ORG, "C-g").0, Found::Cmd(Cmd::Quit));
-        assert_eq!(lookup(&c, EMACS_ORG, "C-c a b").0, Found::Cmd(Cmd::Undo));
+        assert_eq!(lookup(&c, EMACS_ORG, "C-c z b").0, Found::Cmd(Cmd::Undo));
     }
 
     #[test]
@@ -3386,13 +3469,13 @@ mod tests {
 
     #[test]
     fn which_key_labels_and_describe_key_with_lines() {
-        let (c, w) = ld("(which-key-add-key-based-replacements \"C-c n\" \"notes\")\n(which-key-add-keymap-based-replacements org-mode-map \"C-c t\" \"todo\")\n(keymap-set org-mode-map \"C-c t\" #'org-todo)\n(keymap-global-set \"C-c a b\" #'undo)\n(which-key-add-key-based-replacements \"C-c a\" \"+apps\")");
+        let (c, w) = ld("(which-key-add-key-based-replacements \"C-c n\" \"notes\")\n(which-key-add-keymap-based-replacements org-mode-map \"C-c t\" \"todo\")\n(keymap-set org-mode-map \"C-c t\" #'org-todo)\n(keymap-global-set \"C-c z b\" #'undo)\n(which-key-add-key-based-replacements \"C-c z\" \"+apps\")");
         assert!(w.is_empty(), "{w:?}");
         let rows = which_key_rows(&c, EMACS_ORG, "C-c");
         let desc = |k: &str| rows.iter().find(|r| r.key == k).map(|r| (r.desc.clone(), r.group));
         assert_eq!(desc("n"), Some(("+notes".into(), true)));
         assert_eq!(desc("t"), Some(("todo".into(), false)));
-        assert_eq!(desc("a"), Some(("+apps".into(), true)));
+        assert_eq!(desc("z"), Some(("+apps".into(), true)));
         assert_eq!(desc("d"), Some(("dashboard-open".into(), false)));
         let md = which_key_rows(&c, EMACS_MD, "C-c");
         assert_eq!(md.iter().find(|r| r.key == "n").map(|r| r.desc.as_str()), Some("+notes"));
@@ -3532,18 +3615,19 @@ mod tests {
     /// the local leader are notes (emacs-F4, emacs-F5).
     #[test]
     fn names_grimacs_lacks_are_notes_and_say_what_it_takes() {
-        let (c, w) = ld("(use-package org-roam :bind ((\"C-c n g\" . org-roam-graph)))\n(add-hook 'before-save-hook #'delete-trailing-whitespace)\n(global-set-key (kbd \"C-c a\") 'org-agenda)\n(keymap-global-set \"C-c f\" #'org-roam-node-fnd)\n(global-set-key (kbd \"C-c b\") 'org-agenda)");
+        let (c, w) = ld("(use-package org-roam :bind ((\"C-c n g\" . org-roam-graph)))\n(add-hook 'before-save-hook #'delete-trailing-whitespace)\n(global-set-key (kbd \"C-c a\") 'org-clock-in)\n(keymap-global-set \"C-c f\" #'org-roam-node-fnd)\n(global-set-key (kbd \"C-c b\") 'org-clock-in)");
         assert_eq!(
             w,
             vec![
                 "1: Not in Grimacs: org-roam-graph",
                 "2: Not in Grimacs: delete-trailing-whitespace",
-                "3: Not in Grimacs: org-agenda",
+                "3: Not in Grimacs: org-clock-in",
                 "E4: Not a command: org-roam-node-fnd. Did you mean org-roam-node-find?",
             ]
         );
         assert_eq!(c.errors(), 1);
-        assert_eq!(lookup(&c, EMACS_ORG, "C-c a").0, Found::Undefined);
+        // (a binding skipped leaves the key's own: org-agenda)
+        assert_eq!(lookup(&c, EMACS_ORG, "C-c a").0, Found::Cmd(Cmd::Agenda));
         let (c, w) = ld("(setq my-inbox \"~/inbox.org\")\n(keymap-global-set \"C-c o\" (lambda () (interactive) (find-file my-inbox)))\n(setq my-list '(1 2))");
         assert_eq!(w, vec!["1: Not in Grimacs: my-inbox", "3: Not in Grimacs: my-list"]);
         assert_eq!(var_value(&c, "my-inbox"), Some(Val::Str("~/inbox.org".into())));

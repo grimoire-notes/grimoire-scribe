@@ -829,11 +829,17 @@ command.
 | C-f, C-b, C-n, C-p, C-a, C-e, M-f, M-b | moves (the arrows, Home and End too) |
 | C-d, M-d, M-DEL, C-k, C-w, M-w, C-y | delete-char, kill-word, backward-kill-word, kill-line, kill-region, copy, yank (one kill slot: the keyboard's clipboard) |
 | RET, C-c C-o | follow the link at the caret, else a line break (a list continued) |
-| TAB, S-TAB | indent a list item or the lines; on an Org heading "Folding comes later." |
+| TAB, S-TAB | indent a list item or the lines; on a heading TAB folds its subtree (org-cycle), and S-TAB folds the note (org-global-cycle) |
 | C-c C-l, C-c & | insert or edit a link; back along the mark ring |
 | C-c C-t, C-c C-q | the TODO keyword cycled; tags |
 | C-c C-c | a box toggled; in a capture buffer, finish it (the header's Check) |
 | C-c C-k | a capture aborted, its file deleted (the header's Close) |
+| C-c ., C-c !, C-c C-s, C-c C-d | a timestamp (active, inactive), the heading scheduled, its deadline (org-time-stamp, org-schedule, org-deadline) |
+| C-c a a, C-c a t | the agenda: the week, every open TODO (org-agenda) |
+| TAB, S-TAB, RET in a table | the next cell, the one before, the next row (the table lined up); C-c - a rule, C-c \| a new table, M-arrows and M-S-arrows move, delete and insert columns and rows |
+| C-c C-w, C-c M-w | refile the heading under another (org-refile), a copy (org-refile-copy) |
+| C-c $, C-c C-x a, C-c C-x A | archive the heading to plan_archive.org (org-archive-subtree), its ARCHIVE tag, under its Archive sibling |
+| C-c C-e | export the Org note: m Markdown, h HTML, t plain text, to a file (m m, h h, t a) or a buffer (m M, h H, t A) |
 | M-RET, M-Left, M-Right | a new heading or item; a heading or item promoted, demoted |
 | C-x C-e, M-: | "Grimacs has no Lisp. Try the pen." |
 

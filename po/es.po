@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Grimoire 1.0.0-beta\n"
 "Report-Msgid-Bugs-To: https://github.com/ganten1998/grimoire-scribe/issues\n"
-"POT-Creation-Date: 2026-12-16 09:15-0600\n"
+"POT-Creation-Date: 2026-12-17 02:56-0600\n"
 "PO-Revision-Date: 2026-10-20 08:02-0500\n"
 "Last-Translator: draft\n"
 "Language-Team: Spanish\n"
@@ -3522,12 +3522,6 @@ msgstr ";; Para crear una nota, usa C-c n f y escribe un título."
 msgid "Capture buffer. Finish ‘C-c C-c’, abort ‘C-c C-k’."
 msgstr "Búfer de captura. Terminar ‘C-c C-c’, cancelar ‘C-c C-k’."
 
-#. TRANSLATORS: Grimacs's echo area when Tab is typed on an Org heading (org-cycle's folding is not made yet).
-#. One line of about 800 px at 44 px.
-#: rust/src/grimacs.rs
-msgid "Folding comes later."
-msgstr "El plegado llegará más adelante."
-
 #. TRANSLATORS: (also) the label at the left of the on-screen keyboard's text line on a text note.
 #. TRANSLATORS: the label at the left of the on-screen keyboard's text line on a text note: the line typed there
 #. goes into the note at the caret when Done is tapped (keep it short: about 200 px at 44 px in bold).
@@ -3541,6 +3535,38 @@ msgstr "Línea"
 #, c-format
 msgid "Grimoire %s"
 msgstr "Grimoire %s"
+
+#. TRANSLATORS: Grimacs's prompt for a date (org-read-date's words): %s the date taken when nothing is typed
+#. (YYYY-MM-DD). About 600 px at 44 px.
+#: rust/src/grimacsagenda.rs
+#, c-format
+msgid "Date+time [%s]: "
+msgstr "Fecha+hora [%s]: "
+
+#. TRANSLATORS: Grimacs's echo area (Org's own words) for a subtree command above the first heading. About
+#. 700 px at 44 px.
+#: rust/src/grimacsagenda.rs rust/src/grimacsorg.rs rust/src/grimacsrefile.rs
+msgid "Before first headline"
+msgstr "Antes del primer encabezado"
+
+#. TRANSLATORS: Grimacs's echo area when a date typed cannot be read: %s what was typed. About 700 px at 44 px.
+#: rust/src/grimacsagenda.rs
+#, c-format
+msgid "Not a date: %s"
+msgstr "No es una fecha: %s"
+
+#. TRANSLATORS: Grimacs's echo area after C-g (Emacs's keyboard-quit). One word, about 300 px at 44 px.
+#. TRANSLATORS: (also) Grimacs's echo area after C-g.
+#: rust/src/grimacsagenda.rs rust/src/grimacscmd.rs rust/src/grimacsedit.rs
+#: rust/src/grimacsexport.rs
+msgid "Quit"
+msgstr "Salir"
+
+#. TRANSLATORS: Grimacs's echo area after C-c a (org-agenda's dispatcher): `a` and `t` are keys (keep
+#. them). About 900 px at 44 px.
+#: rust/src/grimacsagenda.rs
+msgid "Agenda: a for the week, t for the TODO list"
+msgstr "Agenda: a para la semana, t para la lista de TODO"
 
 #. TRANSLATORS: Grimacs's echo area when a note with no edits was changed by another program and is
 #. read again. One line of about 1000 px at 44 px.
@@ -3870,6 +3896,13 @@ msgstr ""
 "No se pudo guardar una copia de seguridad de %s: no se guardó (C-x C-s "
 "pregunta)"
 
+#. TRANSLATORS: Grimacs's echo area after C-x C-+, C-x C-- or C-x C-0 (text-scale-adjust): %d the text's size in
+#. percent (keep %d%%); +, - and 0 are keys (keep them). One line of about 1300 px at 44 px.
+#: rust/src/grimacscmd.rs
+#, c-format
+msgid "Text size %d%%. Use +,-,0 for further adjustment"
+msgstr "Tamaño del texto: %d%%. Usa +,-,0 para seguir ajustándolo"
+
 #. TRANSLATORS: Grimacs's echo area after M-x org-pretty (Emacs's words for a mode turned on): the notes are
 #. drawn with their markup out of sight. One line of about 700 px at 44 px.
 #: rust/src/grimacscmd.rs
@@ -3882,10 +3915,35 @@ msgstr "Modo org-pretty activado"
 msgid "Org-pretty mode disabled"
 msgstr "Modo org-pretty desactivado"
 
-#. TRANSLATORS: Grimacs's echo area after C-g (Emacs's keyboard-quit). One word, about 300 px at 44 px.
+#. TRANSLATORS: Grimacs's echo area after M-x org-indent-mode in a buffer that is not an Org file (a Markdown
+#. note, *scratch*): it indents Org headings only. One line of about 900 px at 44 px.
 #: rust/src/grimacscmd.rs
-msgid "Quit"
-msgstr "Salir"
+msgid "Org-Indent mode indents Org buffers only"
+msgstr "El modo Org-Indent solo sangra búferes de Org"
+
+#. TRANSLATORS: Grimacs's echo area after M-x org-indent-mode (Emacs's words for a buffer's mode turned on):
+#. headings and their text indented by level. One line of about 900 px at 44 px.
+#: rust/src/grimacscmd.rs
+msgid "Org-Indent mode enabled in current buffer"
+msgstr "Modo Org-Indent activado en el búfer actual"
+
+#. TRANSLATORS: Grimacs's echo area after M-x org-indent-mode again: every line from the left edge. One line
+#. of about 900 px at 44 px.
+#: rust/src/grimacscmd.rs
+msgid "Org-Indent mode disabled in current buffer"
+msgstr "Modo Org-Indent desactivado en el búfer actual"
+
+#. TRANSLATORS: Grimacs's echo area after M-x grimacs-on-screen-keyboard: its header's keyboard button is shown and
+#. questions open the on-screen keyboard (Settings > Controls, On-screen keyboard in Grimacs). About 900 px at 44 px.
+#: rust/src/grimacscmd.rs
+msgid "On-screen keyboard enabled"
+msgstr "Teclado en pantalla activado"
+
+#. TRANSLATORS: Grimacs's echo area after M-x grimacs-on-screen-keyboard again: no keyboard button, and questions
+#. stay in the echo row. About 900 px at 44 px.
+#: rust/src/grimacscmd.rs
+msgid "On-screen keyboard disabled"
+msgstr "Teclado en pantalla desactivado"
 
 #. TRANSLATORS: (also) when a search finds nothing.
 #. TRANSLATORS: the home's search found nothing, above the hint under it.
@@ -4019,6 +4077,12 @@ msgstr "Sin indexar (no es un archivo): %s"
 #, c-format
 msgid "Not indexed (too many notes): %s"
 msgstr "Sin indexar (demasiadas notas): %s"
+
+#. TRANSLATORS: as "Not indexed (name): %s": a cloud file (Dropbox, iCloud) not downloaded to this computer yet.
+#: rust/src/grimacscmd.rs
+#, c-format
+msgid "Not indexed (not downloaded yet): %s"
+msgstr "Sin indexar (aún no descargado): %s"
 
 #. TRANSLATORS: Grimacs's C-x C-f prompt on a computer (find-file): a path follows it, starting with the
 #. folder (~ the home folder). About 400 px at 44 px.
@@ -4178,6 +4242,188 @@ msgid_plural "%d packages installed. Grimacs started in %s seconds."
 msgstr[0] "%d paquete instalado. Grimacs arrancó en %s segundos."
 msgstr[1] "%d paquetes instalados. Grimacs arrancó en %s segundos."
 
+#. TRANSLATORS: Grimacs's echo area (Emacs's words) when a command needs a region and none is selected. One
+#. line of about 1300 px at 44 px.
+#: rust/src/grimacsedit.rs rust/src/grimacsorg.rs
+msgid "The mark is not set now, so there is no region"
+msgstr "La marca no está puesta, así que no hay región"
+
+#. TRANSLATORS: Grimacs's string-rectangle prompt (Emacs's words): the text that replaces each line's part
+#. of the rectangle. About 500 px at 44 px.
+#: rust/src/grimacsedit.rs
+msgid "String rectangle: "
+msgstr "Texto del rectángulo: "
+
+#. TRANSLATORS: Grimacs's query-replace prompt (Emacs's words): %s what is replaced. About 900 px at 44 px.
+#: rust/src/grimacsedit.rs
+#, c-format
+msgid "Query replace %s with: "
+msgstr "Reemplazar %s (preguntando) por: "
+
+#. TRANSLATORS: Grimacs's replace-string prompt (Emacs's words): %s what is replaced. About 900 px at 44 px.
+#: rust/src/grimacsedit.rs
+#, c-format
+msgid "Replace string %s with: "
+msgstr "Reemplazar %s por: "
+
+#. TRANSLATORS: Grimacs's query-replace prompt with the last replacement as its default (Emacs's words): %s
+#. what was replaced, %s with what. About 1200 px at 44 px.
+#: rust/src/grimacsedit.rs
+#, c-format
+msgid "Query replace (default %s -> %s): "
+msgstr "Reemplazar preguntando (por omisión %s -> %s): "
+
+#. TRANSLATORS: Grimacs's replace-string prompt with the last replacement as its default (Emacs's words): %s
+#. what was replaced, %s with what. About 1200 px at 44 px.
+#: rust/src/grimacsedit.rs
+#, c-format
+msgid "Replace string (default %s -> %s): "
+msgstr "Reemplazar texto (por omisión %s -> %s): "
+
+#. TRANSLATORS: Grimacs's query-replace prompt (Emacs's words, M-%). About 500 px at 44 px.
+#: rust/src/grimacsedit.rs
+msgid "Query replace: "
+msgstr "Reemplazar preguntando: "
+
+#. TRANSLATORS: Grimacs's replace-string prompt (Emacs's words). About 500 px at 44 px.
+#: rust/src/grimacsedit.rs
+msgid "Replace string: "
+msgstr "Reemplazar texto: "
+
+#. TRANSLATORS: Grimacs's echo area after query-replace or replace-string (Emacs's words): %d how many. About 700 px
+#. at 44 px.
+#: rust/src/grimacsedit.rs
+#, c-format
+msgid "Replaced %d occurrence"
+msgid_plural "Replaced %d occurrences"
+msgstr[0] "%d aparición reemplazada"
+msgstr[1] "%d apariciones reemplazadas"
+
+#. TRANSLATORS: Grimacs's echo area while query-replace asks about a match (Emacs's words): %s what is
+#. replaced, %s with what; `?` is a key (keep it). About 1300 px at 44 px.
+#: rust/src/grimacsedit.rs
+#, c-format
+msgid "Query replacing %s with %s: (? for help)"
+msgstr "Reemplazando %s por %s: (? para ayuda)"
+
+#. TRANSLATORS: Grimacs's query-replace help (Emacs's keys): y, SPC, n, DEL, !, ., q and RET are keys (keep
+#. them). One line of about 1700 px at 44 px.
+#: rust/src/grimacsedit.rs
+msgid ""
+"y or SPC: replace, n or DEL: skip, !: all the rest, .: this one and stop, q "
+"or RET: stop"
+msgstr ""
+"y o SPC: reemplazar, n o DEL: saltar, !: todo lo demás, .: este y parar, q o "
+"RET: parar"
+
+#. TRANSLATORS: Grimacs's echo area (Emacs's words) for C-t at the buffer's start. About 600 px at 44 px.
+#: rust/src/grimacsedit.rs
+msgid "Beginning of buffer"
+msgstr "Principio del búfer"
+
+#. TRANSLATORS: Grimacs's echo area (Emacs's words) for M-t with fewer than two words. About 800 px at 44 px.
+#: rust/src/grimacsedit.rs
+msgid "Don't have two things to transpose"
+msgstr "No hay dos cosas que intercambiar"
+
+#. TRANSLATORS: Grimacs's occur prompt: the text whose lines are listed (as typed, not a regexp). About 600 px at
+#. 44 px.
+#: rust/src/grimacsedit.rs
+msgid "List lines matching: "
+msgstr "Listar las líneas con: "
+
+#. TRANSLATORS: *Occur*'s first line (Emacs's words): %d how many lines, %s the text looked for, %s the buffer's
+#. name. About 1200 px at 44 px.
+#: rust/src/grimacsedit.rs
+#, c-format
+msgid "%d match for “%s” in buffer: %s"
+msgid_plural "%d matches for “%s” in buffer: %s"
+msgstr[0] "%d coincidencia de “%s” en el búfer: %s"
+msgstr[1] "%d coincidencias de “%s” en el búfer: %s"
+
+#. TRANSLATORS: Grimacs's echo area (Emacs's words) when occur finds nothing: %s the text looked for. About
+#. 1000 px at 44 px.
+#: rust/src/grimacsedit.rs
+#, c-format
+msgid "Searched 1 buffer; no matches for ‘%s’"
+msgstr "Buscado en 1 búfer; ninguna coincidencia de ‘%s’"
+
+#. TRANSLATORS: Grimacs's echo area (Emacs's words) for C-x ( while a macro is recorded already. About 800 px at
+#. 44 px.
+#: rust/src/grimacsedit.rs
+msgid "Already defining keyboard macro"
+msgstr "Ya se está grabando una macro de teclado"
+
+#. TRANSLATORS: Grimacs's echo area (Emacs's words) when a keyboard macro begins to be recorded. About 600 px at
+#. 44 px.
+#: rust/src/grimacsedit.rs
+msgid "Defining kbd macro..."
+msgstr "Grabando la macro de teclado..."
+
+#. TRANSLATORS: Grimacs's echo area (Emacs's words) for C-x ) with no macro being recorded. About 600 px at
+#. 44 px.
+#: rust/src/grimacsedit.rs
+msgid "Not defining kbd macro"
+msgstr "No se está grabando ninguna macro de teclado"
+
+#. TRANSLATORS: Grimacs's echo area (Emacs's words) when a keyboard macro has been recorded. About 600 px at 44 px.
+#: rust/src/grimacsedit.rs
+msgid "Keyboard macro defined"
+msgstr "Macro de teclado grabada"
+
+#. TRANSLATORS: Grimacs's echo area (Emacs's words) for C-x e before any macro is recorded. About 800 px at 44 px.
+#: rust/src/grimacsedit.rs
+msgid "No kbd macro has been defined"
+msgstr "No hay ninguna macro de teclado grabada"
+
+#. TRANSLATORS: Grimacs's echo area (Emacs's words): the next key names the register the region is copied to.
+#. About 500 px at 44 px.
+#: rust/src/grimacsedit.rs
+msgid "Copy to register: "
+msgstr "Copiar al registro: "
+
+#. TRANSLATORS: Grimacs's echo area (Emacs's words): the next key names the register whose text is inserted.
+#. About 500 px at 44 px.
+#: rust/src/grimacsedit.rs
+msgid "Insert register: "
+msgstr "Insertar el registro: "
+
+#. TRANSLATORS: Grimacs's echo area (Emacs's words): the next key names the register the caret's place is
+#. kept in. About 500 px at 44 px.
+#: rust/src/grimacsedit.rs
+msgid "Point to register: "
+msgstr "Guardar la posición en el registro: "
+
+#. TRANSLATORS: Grimacs's echo area (Emacs's words): the next key names the register whose place is gone to.
+#. About 500 px at 44 px.
+#: rust/src/grimacsedit.rs
+msgid "Jump to register: "
+msgstr "Saltar al registro: "
+
+#. TRANSLATORS: Grimacs's echo area (Emacs's words) for C-x r i on a register holding a place. About 700 px
+#. at 44 px.
+#: rust/src/grimacsedit.rs
+msgid "Register does not contain text"
+msgstr "El registro no contiene texto"
+
+#. TRANSLATORS: Grimacs's echo area (Emacs's words) for C-x r j when the register's buffer was killed.
+#. About 900 px at 44 px.
+#: rust/src/grimacsedit.rs
+msgid "That register's buffer no longer exists"
+msgstr "El búfer de ese registro ya no existe"
+
+#. TRANSLATORS: Grimacs's echo area (Emacs's words) for C-x r j on a register holding text. About 1000 px
+#. at 44 px.
+#: rust/src/grimacsedit.rs
+msgid "Register doesn't contain a buffer position"
+msgstr "El registro no contiene una posición"
+
+#. TRANSLATORS: Grimacs's echo area (Emacs's words): %s the register's name, one character. About 600 px at 44 px.
+#: rust/src/grimacsedit.rs
+#, c-format
+msgid "Register ‘%s’ is empty"
+msgstr "El registro ‘%s’ está vacío"
+
 #. TRANSLATORS: Grimacs's echo area when an evil mode key that changes text is typed in a buffer that
 #. cannot change (Emacs's words). One line of about 700 px at 44 px.
 #: rust/src/grimacsevil.rs
@@ -4215,6 +4461,44 @@ msgstr "Modo evil activado"
 #: rust/src/grimacsevil.rs
 msgid "Evil mode disabled"
 msgstr "Modo evil desactivado"
+
+#. TRANSLATORS: Grimacs's echo area when C-c C-e is asked for a file from a buffer that is no note.
+#: rust/src/grimacsexport.rs
+msgid "Only a note can be exported to a file"
+msgstr "Solo una nota se puede exportar a un archivo"
+
+#. TRANSLATORS: Grimacs's echo area after C-c C-e wrote a file: %s its name (plan.md).
+#: rust/src/grimacsexport.rs
+#, c-format
+msgid "Exported to %s"
+msgstr "Exportado a %s"
+
+#. TRANSLATORS: Grimacs's echo area when C-c C-w or C-c $ cannot change the other note: %s its name.
+#: rust/src/grimacsexport.rs rust/src/grimacsrefile.rs
+#, c-format
+msgid "Cannot write %s"
+msgstr "No se puede escribir %s"
+
+#. TRANSLATORS: Grimacs's echo area after C-c C-e m: `m` and `M` are keys (keep them).
+#: rust/src/grimacsexport.rs
+msgid "Markdown: m to a file, M to a buffer"
+msgstr "Markdown: m a un archivo, M a un búfer"
+
+#. TRANSLATORS: Grimacs's echo area after C-c C-e h: `h` and `H` are keys (keep them).
+#: rust/src/grimacsexport.rs
+msgid "HTML: h to a file, H to a buffer"
+msgstr "HTML: h a un archivo, H a un búfer"
+
+#. TRANSLATORS: Grimacs's echo area after C-c C-e t: `a` and `A` are keys (keep them).
+#: rust/src/grimacsexport.rs
+msgid "Plain text: a to a file, A to a buffer"
+msgstr "Texto plano: a a un archivo, A a un búfer"
+
+#. TRANSLATORS: Grimacs's echo area after C-c C-e (Org's export dispatcher): `m`, `h` and `t` are keys
+#. (keep them). About 900 px at 44 px.
+#: rust/src/grimacsexport.rs
+msgid "Export: m Markdown, h HTML, t plain text"
+msgstr "Exportar: m Markdown, h HTML, t texto plano"
 
 #. TRANSLATORS: a line of Grimacs's *Warnings* buffer: %s is a Lisp name (a function, a variable or a key) the
 #. init file uses that Grimacs does not have; it was skipped. Keep %s as it is.
@@ -4319,6 +4603,30 @@ msgstr "%s necesita t o nil."
 #, c-format
 msgid "%s wants a string."
 msgstr "%s necesita una cadena."
+
+#. TRANSLATORS: an error line of Grimacs's *Warnings* buffer: org-roam-directory names
+#. a folder Grimacs cannot use; the first %s is what the init file wrote, the second
+#. the notes folder in use (a folder's path). Keep both %s as they are.
+#: rust/src/grimacsinit.rs
+#, c-format
+msgid ""
+"org-roam-directory: %s is not a folder inside your home folder; the notes "
+"stay in %s"
+msgstr ""
+"org-roam-directory: %s no es una carpeta dentro de tu carpeta personal; las "
+"notas siguen en %s"
+
+#. TRANSLATORS: a line of Grimacs's *Warnings* buffer: org-roam-directory names another
+#. folder than this run's; the first %s is that folder, the second the one in use.
+#. Keep both %s as they are.
+#: rust/src/grimacsinit.rs
+#, c-format
+msgid ""
+"org-roam-directory: the notes move to %s at Grimoire's next start (until "
+"then %s)"
+msgstr ""
+"org-roam-directory: las notas pasan a %s en el próximo inicio de Grimoire "
+"(hasta entonces, %s)"
 
 #. TRANSLATORS: a line of Grimacs's *Warnings* buffer: the init file sets org-roam-directory; Grimacs
 #. keeps its notes in one place, %s (a folder's path). Keep %s as it is.
@@ -4440,6 +4748,101 @@ msgstr "%s ejecuta el comando %s"
 msgid "[Create] %s"
 msgstr "[Crear] %s"
 
+#. TRANSLATORS: Grimacs's echo area (Org's own words, in capitals) for TAB on a heading with nothing under it.
+#. About 400 px at 44 px.
+#: rust/src/grimacsorg.rs
+msgid "EMPTY ENTRY"
+msgstr "ENTRADA VACÍA"
+
+#. TRANSLATORS: Grimacs's echo area (Org's own word, in capitals): a heading's children shown, each
+#. folded. About 300 px at 44 px.
+#: rust/src/grimacsorg.rs
+msgid "CHILDREN"
+msgstr "HIJOS"
+
+#. TRANSLATORS: Grimacs's echo area (Org's own word, in capitals): a heading's whole subtree shown. About
+#. 300 px at 44 px.
+#: rust/src/grimacsorg.rs
+msgid "SUBTREE"
+msgstr "SUBÁRBOL"
+
+#. TRANSLATORS: Grimacs's echo area (Org's own word, in capitals): a heading's subtree folded. About 300 px at
+#. 44 px.
+#: rust/src/grimacsorg.rs
+msgid "FOLDED"
+msgstr "PLEGADO"
+
+#. TRANSLATORS: Grimacs's echo area (Org's own words, in capitals): every heading shown, their text folded.
+#. About 400 px at 44 px.
+#: rust/src/grimacsorg.rs
+msgid "CONTENTS..."
+msgstr "CONTENIDO..."
+
+#. TRANSLATORS: Grimacs's echo area (Org's own words, in capitals): everything shown. About 300 px at 44 px.
+#: rust/src/grimacsorg.rs
+msgid "SHOW ALL"
+msgstr "MOSTRAR TODO"
+
+#. TRANSLATORS: Grimacs's echo area (Org's own word, in capitals): only the top headings shown. About 300 px at
+#. 44 px.
+#: rust/src/grimacsorg.rs
+msgid "OVERVIEW"
+msgstr "RESUMEN"
+
+#. TRANSLATORS: Grimacs's echo area (Org's own words) for M-Up or M-Down with nothing to move past. About 1200 px at
+#. 44 px.
+#: rust/src/grimacsorg.rs
+msgid "Cannot move past superior level or buffer limit"
+msgstr "No se puede mover más allá del nivel superior ni del límite del búfer"
+
+#. TRANSLATORS: Grimacs's echo area (Org's own words) for M-S-Left on a top heading. About 700 px at 44 px.
+#: rust/src/grimacsorg.rs
+msgid "Cannot promote to level 0"
+msgstr "No se puede subir al nivel 0"
+
+#. TRANSLATORS: Grimacs's echo area for M-S-Right on Markdown headings already at its deepest level (######).
+#. About 700 px at 44 px.
+#: rust/src/grimacsorg.rs
+msgid "Cannot demote past level 6"
+msgstr "No se puede bajar más allá del nivel 6"
+
+#. TRANSLATORS: Grimacs's prompt (Org's own words) for C-c M-w, the heading a subtree is copied under.
+#: rust/src/grimacsrefile.rs
+msgid "Copy to: "
+msgstr "Copiar a: "
+
+#. TRANSLATORS: Grimacs's prompt (Org's own words) for C-c C-w, the heading a subtree is moved under.
+#: rust/src/grimacsrefile.rs
+msgid "Refile to: "
+msgstr "Reubicar en: "
+
+#. TRANSLATORS: Grimacs's echo area when C-c C-w's answer is no heading of the list. About 700 px at 44 px.
+#: rust/src/grimacsrefile.rs
+msgid "No such target"
+msgstr "No existe ese destino"
+
+#. TRANSLATORS: Grimacs's echo area (Org's own words) for refiling a subtree into itself.
+#: rust/src/grimacsrefile.rs
+msgid "Cannot refile to position inside the tree or region"
+msgstr "No se puede reubicar dentro del propio árbol o región"
+
+#. TRANSLATORS: Grimacs's echo area after C-c C-w: %s the target as the list showed it (plan.org/Projects).
+#: rust/src/grimacsrefile.rs
+#, c-format
+msgid "Refiled to %s"
+msgstr "Reubicado en %s"
+
+#. TRANSLATORS: Grimacs's echo area (Org's own words) after C-c $: %s the archive note's name.
+#: rust/src/grimacsrefile.rs
+#, c-format
+msgid "Subtree archived in file: %s"
+msgstr "Subárbol archivado en el archivo: %s"
+
+#. TRANSLATORS: Grimacs's echo area after C-c C-x A. About 700 px at 44 px.
+#: rust/src/grimacsrefile.rs
+msgid "Subtree archived in sibling Archive"
+msgstr "Subárbol archivado en el hermano Archive"
+
 #. TRANSLATORS: Grimacs's echo area when the init file has errors (the forms with them were skipped): %s is the
 #. init file's path; C-x b *Warnings* is how to see them (keep it as it is). One line of about 1700 px at 44 px.
 #: rust/src/grimacsrun.rs
@@ -4517,6 +4920,41 @@ msgstr "El valor de %s es %s"
 #, c-format
 msgid "No buffer named %s"
 msgstr "No hay ningún búfer llamado %s"
+
+#. TRANSLATORS: Grimacs's echo area (Org's own words) for M-Left in a table's first column. About 900 px at
+#. 44 px.
+#: rust/src/grimacstable.rs
+msgid "Cannot move column further left"
+msgstr "No se puede mover la columna más a la izquierda"
+
+#. TRANSLATORS: Grimacs's echo area (Org's own words) for M-Right in a table's last column. About 900 px at
+#. 44 px.
+#: rust/src/grimacstable.rs
+msgid "Cannot move column further right"
+msgstr "No se puede mover la columna más a la derecha"
+
+#. TRANSLATORS: Grimacs's echo area (Org's own words) for M-Up or M-Down at a table's first or last row. About
+#. 900 px at 44 px.
+#: rust/src/grimacstable.rs
+msgid "Cannot move row further"
+msgstr "No se puede mover más la fila"
+
+#. TRANSLATORS: Grimacs's prompt (Org's own words) for a new table's size: "5x2" means five columns and two rows;
+#. keep the x. About 900 px at 44 px.
+#: rust/src/grimacstable.rs
+msgid "Table size Columns x Rows [e.g. 5x2]: "
+msgstr "Tamaño de la tabla Columnas x Filas [p. ej. 5x2]: "
+
+#. TRANSLATORS: Grimacs's echo area when C-c |'s size is not like 5x2: %s what was typed. About 700 px at 44 px.
+#: rust/src/grimacstable.rs
+#, c-format
+msgid "Not a table size: %s"
+msgstr "No es un tamaño de tabla: %s"
+
+#. TRANSLATORS: Grimacs's echo area (Org's own words) for S-TAB in a table's first cell. About 900 px at 44 px.
+#: rust/src/grimacstable.rs
+msgid "Cannot move to previous table field"
+msgstr "No se puede ir a la celda anterior de la tabla"
 
 #: rust/src/httpd.rs
 msgid "export failed"
@@ -10558,6 +10996,13 @@ msgstr "Controles"
 msgid "Shortcuts: keys and controller buttons"
 msgstr "Atajos: teclas y botones del mando"
 
+#. TRANSLATORS: Settings' Controls category, an on/off row (about 1300 px at 44 px beside its switch): with it
+#. on, Grimacs (the Emacs-like notes editor; keep the name) shows a keyboard button and its questions open the
+#. on-screen keyboard, for when no keyboard is at hand. Off by default.
+#: rust/src/settingsmenu.rs
+msgid "On-screen keyboard in Grimacs"
+msgstr "Teclado en pantalla en Grimacs"
+
 #: rust/src/settingsmenu.rs
 msgid "KOReader"
 msgstr "KOReader"
@@ -11487,6 +11932,13 @@ msgstr "Copiado"
 #~ msgid "Too straight: give it two turns."
 #~ msgstr "Muy recta: dale dos giros."
 
+#~ msgid "Folding comes later."
+#~ msgstr "El plegado llegará más adelante."
+
+#, c-format
+#~ msgid "Did you mean %s?"
+#~ msgstr "¿Querías decir %s?"
+
 #~ msgid "Checking that a slip cannot draw it..."
 #~ msgstr "Comprobando que un roce no la trace..."
 
@@ -11767,6 +12219,12 @@ msgstr "Copiado"
 #~ msgid_plural "Added %d pages: they start at page %d."
 #~ msgstr[0] "Se añadió %d página: es la página %d."
 #~ msgstr[1] "Se añadieron %d páginas: empiezan en la página %d."
+
+#, c-format
+#~ msgid "This notebook has room for %d more page."
+#~ msgid_plural "This notebook has room for %d more pages."
+#~ msgstr[0] "A este cuaderno le cabe %d página más."
+#~ msgstr[1] "A este cuaderno le caben %d páginas más."
 
 #, c-format
 #~ msgid "Added %d page after this one: page %d. Undo it in Pages."
@@ -12088,18 +12546,8 @@ msgstr "Copiado"
 #~ msgstr "Cerrar"
 
 #, c-format
-#~ msgid "Did you mean %s?"
-#~ msgstr "¿Querías decir %s?"
-
-#, c-format
 #~ msgid "%s is not a key here; kept for a machine that has it"
 #~ msgstr "%s no es una tecla de aquí; se guarda para una máquina que la tenga"
-
-#, c-format
-#~ msgid "This notebook has room for %d more page."
-#~ msgid_plural "This notebook has room for %d more pages."
-#~ msgstr[0] "A este cuaderno le cabe %d página más."
-#~ msgstr[1] "A este cuaderno le caben %d páginas más."
 
 #~ msgid "Type this code in Napture on your computer:"
 #~ msgstr "Escribe este código en Napture, en tu computadora:"

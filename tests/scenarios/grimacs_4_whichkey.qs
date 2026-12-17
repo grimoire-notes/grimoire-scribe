@@ -1,4 +1,5 @@
 # settings: status_mode=1
+# settings: grimacs_keyboard=1
 # rust-only
 # copy: tests/fixtures/grimacs/notes notes
 # Grimacs (#492): which-key. A prefix typed and a pause of 1 s shows its sheet (C-c-: its keys sorted, plain keys
@@ -14,10 +15,16 @@ keyup 46 1
 expect grimacs.prefix is C-c
 wait 1200
 expect grimacs.whichkey is C-c
-expect grimacs.whichkey.row.1 is & → org-mark-ring-goto
-expect grimacs.whichkey.row.2 is d → dashboard-open
-expect grimacs.whichkey.row.3 is I → find-user-init-file
-expect grimacs.whichkey.row.4 is n → +roam
+expect grimacs.whichkey.row.1 is ! → org-time-stamp-inactive
+expect grimacs.whichkey.row.2 is # → org-update-statistics-cook…
+expect grimacs.whichkey.row.3 is $ → org-archive-subtree
+expect grimacs.whichkey.row.4 is & → org-mark-ring-goto
+expect grimacs.whichkey.row.5 is - → org-ctrl-c-minus
+expect grimacs.whichkey.row.6 is . → org-time-stamp
+expect grimacs.whichkey.row.7 is a → org-agenda
+expect grimacs.whichkey.row.8 is d → dashboard-open
+expect grimacs.whichkey.row.9 is I → find-user-init-file
+expect grimacs.whichkey.row.10 is n → +roam
 key 34 1
 keyup 34 1
 wait 200
@@ -42,7 +49,7 @@ wait 200
 tap grimacs chip.C-c
 wait 200
 expect grimacs.whichkey is C-c
-tap grimacs wk.4
+tap grimacs wk.10
 wait 200
 expect grimacs.whichkey is C-c n
 tap grimacs wk.3
@@ -57,8 +64,8 @@ expect grimacs.mini is
 tap grimacs chip.C-x
 wait 200
 expect grimacs.whichkey is C-x
-expect grimacs.whichkey.row.5 is b → switch-to-buffer
-expect grimacs.whichkey.row.11 is r → +bookmarks
+expect grimacs.whichkey.row.7 is b → switch-to-buffer
+expect grimacs.whichkey.row.15 is r → +registers
 tap grimacs chip.C-g
 wait 200
 expect grimacs.whichkey is

@@ -450,7 +450,9 @@ the provisional `TG_TUNE`. The scenario harness clears both hooks between runs. 
 shapes and `tests/fixtures/touch/synthetic.txt` are regression inputs, not owner evidence.
 The trace contains no pen coordinates: replay cannot measure hover-distance acceptance.
 
-Settings' Controls category (since the new Settings menu, #115) lists Shortcuts, Pair and Gestures, and
+Settings' Controls category (since the new Settings menu, #115) lists Shortcuts, Pair, Gestures and On-screen
+keyboard in Grimacs (#563; its tap name `grimacs-keyboard`, the setting `grimacs_keyboard=1` in a scenario's
+header), and
 General lists Language, Updates and Wi-Fi; a submenu has Back at its top left and X at its top right (in a
 Gestures or Buttons group the Back is `done`, back to the list of groups). These interior tap points were
 checked with `library.ui_at` in English on the 1860 x 2480 panel (2480 x 1860 sideways); the page lays them
@@ -587,6 +589,7 @@ the Covers view `files.row.N` and `files.item.NAME` tap a tile (it has no `...`)
 | `grimacs.text`, `grimacs.disk`, `grimacs.disk.bytes`, `grimacs.caret`, `grimacs.selection`, `grimacs.mark`, `grimacs.lines` | the buffer's text, its file as it is on the storage now and that file's size (`-` when there is none); the caret (a byte offset), the text selected, `1` while the mark is set; how many visual lines. Text is written as `textnote.text` is |
 | `grimacs.line.N`, `grimacs.line.N.style`, `grimacs.line.N.seen` | visual line N's text and its paragraph's style (the names of `textnote.line.N.style`); the line as drawn, org-pretty's hidden markers left out and its flowers, bullets and entities as characters (`✿ Tides`; #524) |
 | `grimacs.pretty`, `grimacs.mode` | `1` while org-pretty is on (`M-x org-pretty`, docs/GRIMACS.md section 3.6); the mode line's mode (`Org`, `Markdown`, `dread`...) |
+| `grimacs.indent`, `grimacs.line.N.x` | `1` while org-indent is on in the buffer (`M-x org-indent-mode`, docs/GRIMACS.md section 3.7); visual line N's indent from the body's left in pixels (org-indent's, a list item's hang; #560) |
 | `grimacs.dread.dir`, `grimacs.dread.sel`, `grimacs.dread.entries`, `grimacs.dread.count` | dread's buffer in front (C-x d, #524): its folder (`/notes`, `/` the data folder), the entry at point, the entries' names in order joined by `, ` (a mark before a marked one: `*a.org`, `Dc.org`), how many |
 | `grimacs.dirty`, `grimacs.saves`, `grimacs.readonly`, `grimacs.conflict`, `grimacs.autosave` | `1` while the buffer holds edits not written; how many times it was written; `0`, or why it is read only (`utf8`, `controls`, `endings`, `asked`); `1` while its file changed on disk under its edits; `1` while its auto-save file `#name#` is there |
 | `grimacs.echo`, `grimacs.modeline` | the echo area's text and the mode line's (`-:**-  waves.org   Top   L3   (Org)`) |

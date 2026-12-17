@@ -1,5 +1,6 @@
 # env: GRIMOIRE_SIM_SIZE=1404x1872
 # settings: status_mode=1
+# settings: grimacs_keyboard=1
 # rust-only
 # copy: tests/fixtures/grimacs/notes notes
 # Grimacs (#492) evil mode with no keyboard at 1404x1872: M-x evil-mode from the M-x chip; upright the SPC chip takes
