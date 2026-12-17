@@ -1705,6 +1705,33 @@ fn a_pass_an_app_asks_for_is_refreshed_at_full_depth_after_a_rest_and_fast_back_
     let _ = std::fs::remove_dir_all(root);
 }
 
+/// A pass an app asks for waits, its time come, while the panel's last fast refresh still shows, and is drawn at the
+/// first tick after it ends (#567): a frame sent over one still showing left parts of both on the Kindle's panel.
+/// While it waits, the clean the fast passes owe waits too: the animation has not stopped.
+#[cfg(feature = "sim")]
+#[test]
+fn a_pass_an_app_asks_for_waits_while_the_last_fast_refresh_shows() {
+    let root = fresh_root("askedbusy");
+    let (ui, fast, clean) = (Some((ASKED_SQUARE, RefreshMode::Ui)), Some((ASKED_SQUARE, RefreshMode::Fast)), Some((ASKED_SQUARE, RefreshMode::Clean)));
+    let id = "test.ki.askedbusy";
+    let mut a = asked_open(id, &changing_square(Host::App, 200, 100, Some(4)).bytes(), 10_000);
+    assert_eq!(asked_tick(&mut a, 10_100), ui);
+    assert_eq!(asked_tick(&mut a, 10_200), fast);
+    sim_fast_busy_set(true);
+    assert_eq!(asked_tick(&mut a, 10_300), None, "due, and the last fast refresh still shows");
+    assert_eq!(asked_tick(&mut a, 10_390), None, "no clean either, though the pause has passed: a frame waits");
+    assert!(a.app_view.status().starts_with("p003 "), "{}", a.app_view.status());
+    sim_fast_busy_set(false);
+    assert_eq!(asked_tick(&mut a, 10_400), fast, "the first tick after it ended");
+    assert!(a.app_view.status().starts_with("p004 "), "{}", a.app_view.status());
+    assert_eq!(asked_tick(&mut a, 10_549), None);
+    assert_eq!(asked_tick(&mut a, 10_550), clean, "the clean the pause after that pass");
+    sim_fast_busy_set(false);
+    sim_clock_set(None);
+    app_done(a, id);
+    let _ = std::fs::remove_dir_all(root);
+}
+
 /// The rest before a pass an app asks for, and the pause before its clean, are durations on the u32 clock: the same
 /// across its wrap at 2^32 ms, a rest, a pass back to back and a clean each across it.
 #[cfg(feature = "sim")]

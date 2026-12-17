@@ -167,6 +167,11 @@
   picks and hints, and Erase an area while held; Spanish has them, Polish and Japanese show them in English until
   their translator's text comes.
 
+- **App frames wait for the panel** (#567). A pass an app asks for (`request_redraw`) is no longer sent while the
+  last fast refresh still shows; it is drawn at the first tick after it ends, as a key's or a touch's pass already
+  was. A frame sent over one still showing left parts of both on the screen for a moment: in a game, a piece's ghost
+  jumping rows showed as another shape for a frame or two on the Kindle.
+
 <!-- RELEASE-PLACEHOLDER (2.5.0): what 2.5.0 brings after 2.4.0-beta.1 (nebuff's Polish and Japanese texts, fixes, new features), one entry each in plain words, then delete this line. -->
 
 ## 2.4.0-beta.1 (2026-12-10)

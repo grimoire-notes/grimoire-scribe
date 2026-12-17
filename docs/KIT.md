@@ -290,7 +290,10 @@ types into it with this.
   Not back to back, with nothing owed a clean, it is refreshed as Grimoire's screens are, at full depth; otherwise it
   is refreshed fast, and what it covered is cleaned the same way, the pause after the last fast pass or the last pass
   back to back that changed nothing (an animation is cleaned once, after it stops). A widget's is refreshed as
-  Grimoire's screens are, its frame at full depth.
+  Grimoire's screens are, its frame at full depth. A pass an app asks for, its time come, also waits while the
+  panel's last fast refresh is still showing, and is drawn at the first tick after it ends: a frame sent over one
+  still showing would leave parts of both on the panel for a moment (on the Kindle a fast refresh shows for 188 ms
+  at room temperature, longer in the cold). While it waits, the clean its fast passes owe waits too.
 - From Grimoire 2.5.0, in an app that is animating (a pass now would be back to back, or what fast refreshes covered
   still waits for its clean), the pass input owes with no contact down (a key's, and the one at a lift: so a press's
   or a drag's lift, whose own fast refreshes wait for their clean, is fast too) is refreshed fast, as a pass the app
