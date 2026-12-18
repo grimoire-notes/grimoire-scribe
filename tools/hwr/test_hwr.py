@@ -585,3 +585,20 @@ class TestDonatedBound(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestPageFixture(unittest.TestCase):
+    def test_the_page_fixture_is_what_the_reader_finds_now(self):
+        """fixtures/pages/expected.json (the runtime's test of hwrpage.rs) is made again byte for byte: a change to
+        segment, words_in_order or the synthetic pages shows here before the runtime disagrees."""
+        import tempfile
+        import pagereader
+        with tempfile.TemporaryDirectory() as tmp:
+            cases = pagereader.fixture(tmp)
+            with open(os.path.join(tmp, "expected.json"), "rb") as f:
+                made = f.read()
+        with open(os.path.join(HERE, "fixtures", "pages", "expected.json"), "rb") as f:
+            self.assertEqual(made, f.read())
+        lines = {c["name"]: len(c["lines"]) for c in cases}
+        self.assertEqual((lines["tight"], lines["tighter"], lines["a word added later"], lines["two columns"]),
+                         (16, 18, 8, 16))

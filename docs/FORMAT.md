@@ -55,6 +55,7 @@ root/packages/widgets/<id>.previous/    the version an update replaced, for a ro
 root/packages/apps-index.json           the installed full-screen app packages (2.3; App packages)
 root/packages/apps/<id>/package.yaml    an app package's manifest and WebAssembly (2.3; App packages)
 root/packages/apps/<id>/state/          an app's state and its declared settings (2.3; App packages)
+root/packages/recognizers/<id>/         a recognizer package: its manifest, model.bin, source.txt (issue #595; Recognizer packages)
 root/clipboard.qpg                      the lasso's clipboard: what Copy or Cut took (2.0.0-beta.2; The clipboard)
 root/shortcuts.ini                      keyboard and controller mappings the owner edits (2.0; settings.ini)
 root/controller.ini                     controller buttons learned in Settings (2.0; settings.ini)
@@ -2257,6 +2258,21 @@ optional asynchronous `http_*` calls. The two-finger bottom-to-middle swipe alwa
 `close()` is the app's own safe path. Both run `app_stop` and save state. [APPS.md](APPS.md) has the
 complete manifest and ABI.
 
+## Recognizer packages (issue #595)
+
+What reads handwriting for Find is a package kind of its own beside widgets and apps, installed from the
+Store's catalog, a repository or the developer import folder like them: `packages/recognizers/<id>/` holds its
+`package.yaml` (`type: recognizer`), its one artifact (a file at the folder's top, `model.bin` as
+`tools/hwr/export.py` makes it: tools/hwr/README.md, "The model file") and `source.txt`, the address it was
+installed from. There is no index: the folder is the record. A recognizer is data that Grimoire's own reader
+reads, never code that runs, so its manifest names no capability, setting or `spec`, and the rules for `id`,
+`version`, the text fields, `platforms` and `artifact` are an app's. The installer checks the artifact's size
+and SHA-256, the catalog's withdrawals, and that the model file reads whole: the network, its word list, and
+the language model it may carry after the word list (its header's `lm`). A load checks the same again: a plain
+file in its own folder, the digest the manifest gives, not withdrawn. With more than one installed, Find reads
+with the one installed last. An update replaces the folder whole; an uninstall removes it and keeps the text it
+read ("Handwriting read for Find" below).
+
 ## `settings.ini`
 
 `key=value` lines; `#` starts a comment line. Readers strip one carriage return at the end of a
@@ -3380,6 +3396,28 @@ hidden, so a change to how layers draw changes the fingerprint too (until the la
 drawn, as every hidden layer is; turning `LAYERS_HIDE` on changes the fingerprint). A drawing of a page of user layers
 is of what it shows, its hidden layers left out once they hide; hiding or showing a layer changes the page file
 (`layr`), and so its stamp.
+
+## Handwriting read for Find: `.ink-index/` (issue #595)
+
+With a recognizer installed, a background job (`BgKind::ReadInk`, hwrindex.rs) reads the handwriting of each
+page into the notebook's `.ink-index/p<page ID>.txt`, as UTF-8 lines:
+
+```text
+grimoire-ink-text 1
+page <inode>:<size>:<mtime>:<mtime_nsec>
+reader <recognizer id> <version> <first 16 hex of its digest> <feature spec>
+<x0> <y0> <x1> <y1>\t<the line's text>
+```
+
+the second line the page file's identity when it was read, the third the recognizer that read it, then one
+line per line of writing the page reader found (tools/hwr/pagereader.py, rust/src/hwrpage.rs), top to bottom,
+with its box in page pixels. The writing is the ink a hand writes letters with (no highlighter, eraser, spray,
+shader or pixel-art cells) less the ink erasing hid. A page whose file or recognizer is not the one its text
+names is read again; texts of pages no longer in the notebook are removed. The job runs at start, after a
+recognizer installs and as a notebook is left, after every other job, a slice of 20 seconds at a time; it is
+dropped when Grimoire ends and goes on from the pages read at the next start. Find (the editor's Find sheet)
+offers the lines that have what is typed, capitals and marks ignored, after the page names that have it. The
+folder is disposable: removed, the pages are read again.
 
 ## The notebook PDF and its page streams: `.cache/pdf/<id>/` (2.1.0-beta.2)
 

@@ -46,6 +46,9 @@ pub mod gesturemap; // which action each gesture does: the built-ins and gesture
 pub mod hidkeys;
 pub mod hwr; // handwriting to text: feature spec 1 and the recognizer's network (issues #404, #595)
 pub mod hwrread; // the reading of its output: the language model and the beam search (issues #404, #595)
+pub mod hwrpage; // the page reader: a page's ink to lines in reading order (issue #595)
+pub mod hwrpkg; // recognizer packages: install, list, load (issue #595)
+pub mod hwrindex; // handwriting read for Find: the background job and the search (issue #595)
 pub mod i18n;
 pub mod json_min;
 pub mod koreader;

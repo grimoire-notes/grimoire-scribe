@@ -219,6 +219,8 @@ pub struct Model {
     pub alphabet: Vec<char>,
     /// The word list, most frequent first.
     pub lexicon: Vec<String>,
+    /// The language model file the model carries after its word list (hwrread::Lm::parse reads it), empty for none.
+    pub lm: Vec<u8>,
     /// [conv][kernel][N_FEATURES]
     conv_w: Vec<f32>,
     conv_b: Vec<f32>,
@@ -321,6 +323,10 @@ impl Model {
             _ => return Err("a dtype this reader does not know".into()),
         };
         let lex: usize = get("lexicon")?.trim().parse().map_err(|_| "lexicon is not a number")?;
+        let lm_len: usize = match kv.get("lm") {
+            Some(v) => v.trim().parse().map_err(|_| "lm is not a number")?,
+            None => 0,
+        };
         // The weights' count, then the size it makes: the whole file, to the byte.
         let mut count = conv * kernel * nf + conv;
         for layer in 0..layers {
@@ -332,8 +338,12 @@ impl Model {
             .checked_mul(if half { 2 } else { 4 })
             .and_then(|b| b.checked_add(head_end))
             .ok_or("the weights' size overflows")?;
-        if weights_end.checked_add(lex) != Some(blob.len()) {
+        let lex_end = weights_end.checked_add(lex).ok_or("the word list's size overflows")?;
+        if lex_end.checked_add(lm_len) != Some(blob.len()) {
             return Err("the size differs from the header's".into());
+        }
+        if lm_len > 0 && (lm_len < crate::hwrread::LM_MAGIC.len() || &blob[lex_end..lex_end + 8] != crate::hwrread::LM_MAGIC) {
+            return Err("the language model it carries is not one".into());
         }
         let mut w = Weights { blob, at: head_end, half };
         let conv_w = w.take(conv * kernel * nf);
@@ -354,12 +364,13 @@ impl Model {
         let lexicon = if lex == 0 {
             Vec::new()
         } else {
-            let t = std::str::from_utf8(&blob[weights_end..]).map_err(|_| "the word list is not UTF-8")?;
+            let t = std::str::from_utf8(&blob[weights_end..lex_end]).map_err(|_| "the word list is not UTF-8")?;
             let mut words: Vec<String> = t.split('\n').map(str::to_string).collect();
             words.pop();
             words
         };
-        Ok(Model { conv, kernel, stride, hidden, layers, n_out, alphabet, lexicon, conv_w, conv_b, lstm, out_w, out_b })
+        let lm = blob[lex_end..].to_vec();
+        Ok(Model { conv, kernel, stride, hidden, layers, n_out, alphabet, lexicon, lm, conv_w, conv_b, lstm, out_w, out_b })
     }
 
     /// How many frames `run` gives for this many feature rows.
@@ -668,6 +679,38 @@ mod tests {
         other[at + 7] = b'6';
         other[at + 8] = b'4';
         assert!(Model::parse(&other).is_err(), "a dtype it does not know");
+    }
+
+    /// The tiny model with a language model after its word list, its header naming its length (export.py --lm).
+    fn carrying(model: &[u8], lm: &[u8]) -> Vec<u8> {
+        let n = u32::from_le_bytes([model[8], model[9], model[10], model[11]]) as usize;
+        let mut head = std::str::from_utf8(&model[12..12 + n]).unwrap().trim_end_matches('\n').to_string();
+        head.push_str(&format!("\nlm={}\n", lm.len()));
+        while (12 + head.len()) % 4 != 0 {
+            head.push('\n');
+        }
+        let mut out = model[..8].to_vec();
+        out.extend_from_slice(&(head.len() as u32).to_le_bytes());
+        out.extend_from_slice(head.as_bytes());
+        out.extend_from_slice(&model[12 + n..]);
+        out.extend_from_slice(lm);
+        out
+    }
+
+    #[test]
+    fn a_model_carries_its_language_model() {
+        const LM: &[u8] = include_bytes!("../../tools/hwr/fixtures/decode/lm.bin");
+        assert!(Model::parse(TINY_MODEL).unwrap().lm.is_empty(), "none in the fixture");
+        let blob = carrying(TINY_MODEL, LM);
+        let m = Model::parse(&blob).expect("a model with its language model reads");
+        assert_eq!(m.lm, LM);
+        assert_eq!(m.lexicon, ["the", "and", "of"], "the word list ends where the language model starts");
+        assert!(crate::hwrread::Lm::parse(&m.lm).is_ok(), "and the language model reads");
+        assert!(Model::parse(&blob[..blob.len() - 1]).is_err(), "a byte short");
+        let mut other = blob.clone();
+        let at = other.len() - LM.len();
+        other[at] = b'X';
+        assert!(Model::parse(&other).is_err(), "what it carries is no language model");
     }
 
     #[test]

@@ -68,6 +68,12 @@ pub enum BgKind {
     /// most a few seconds a run. It ends 0, 3 while names are left (queued again, behind whatever ranks higher, as a
     /// PDF import's slice is), or 1 (the trash could not be opened as Grimoire's, or another Empty trash holds it).
     EmptyTrash = 13,
+    /// id: the notebook, or "" for every notebook; path: none. The handwriting of the pages whose text is missing or
+    /// not current, read by the recognizer installed into the notebook's `.ink-index/` (hwrindex.rs, issue #595): a
+    /// slice of at most READ_SLICE_MS a run, which ends 0, or hwrindex::CODE_MORE while pages are left (queued
+    /// again, behind whatever ranks higher, as Empty trash's slice is). Last of all jobs, and dropped at exit: the
+    /// next start or notebook left queues it again, and it goes on from the pages read.
+    ReadInk = 14,
 }
 
 /// Queues a job (a queued duplicate, same kind, id and path, is merged). notify: report the result
@@ -120,7 +126,7 @@ pub fn bg_cancel_notebook(id: &str) {
         let mut dropped = 0;
         let mut i = 0;
         while i < s.q.len() {
-            if matches!(s.q[i].kind, BgKind::CompactPages | BgKind::GraphLayout | BgKind::PagePreviews) && s.q[i].id.as_bytes() == id.as_bytes() {
+            if matches!(s.q[i].kind, BgKind::CompactPages | BgKind::GraphLayout | BgKind::PagePreviews | BgKind::ReadInk) && s.q[i].id.as_bytes() == id.as_bytes() {
                 take(&mut s.q, i);
                 dropped += 1;
             } else {
@@ -136,7 +142,7 @@ pub fn bg_cancel_notebook(id: &str) {
     for extra in [false, true] {
         let pid = with(|s| {
             let (pid, j) = if extra { (s.extra_pid, &s.extra) } else { (s.pid, &s.running) };
-            if pid > 0 && matches!(j.kind, BgKind::CompactPages | BgKind::GraphLayout | BgKind::PagePreviews) && j.id.as_bytes() == id.as_bytes() {
+            if pid > 0 && matches!(j.kind, BgKind::CompactPages | BgKind::GraphLayout | BgKind::PagePreviews | BgKind::ReadInk) && j.id.as_bytes() == id.as_bytes() {
                 pid
             } else {
                 -1
@@ -281,7 +287,9 @@ pub fn bg_poll_job(done_kind:Option<&mut i32>,mut done_id:Option<&mut FixedStr<S
             let is_pdf = kind == BgKind::PdfImport;
             // (a template PDF's slice that left pages for the next, 2.2, and Empty trash's slice that left names, 2.3:
             // queued again as an import's slice is)
-            let tpl_more = (template_pdf(&job) && code == crate::bgwork_tplpdf::CODE_MORE) || (kind == BgKind::EmptyTrash && code == crate::bgwork_empty::CODE_MORE);
+            let tpl_more = (template_pdf(&job) && code == crate::bgwork_tplpdf::CODE_MORE)
+                || (kind == BgKind::EmptyTrash && code == crate::bgwork_empty::CODE_MORE)
+                || (kind == BgKind::ReadInk && code == crate::hwrindex::CODE_MORE);
             // (a template PDF's worker refused a sandbox step, 2.2: the child's session is broken, and now this one's,
             // as an import's progress record and a font check's 4 tell it here, so no look queues the job again)
             if template_pdf(&job) && code == crate::bgwork_tplpdf::CODE_SANDBOX {
@@ -380,6 +388,15 @@ pub fn bg_detach_rest() {
     if previews > 0 {
         qlog!("bg: %d file preview(s) dropped (Grimoire ends)", previews as i32);
     }
+    // (nor handwriting's reading: the next start or notebook left queues it again, from the pages read)
+    let reading = with(|s| {
+        let n = s.q.len();
+        s.q.retain(|j| j.kind != BgKind::ReadInk);
+        n - s.q.len()
+    });
+    if reading > 0 {
+        qlog!("bg: handwriting's reading left for the next run (Grimoire ends)");
+    }
     // (nor a package's picture: the next look at its screen asks again)
     let pictures = with(|s| {
         let n = s.q.len();
@@ -470,7 +487,7 @@ struct Job {
 }
 
 // (by the kind's number)
-const K_KIND_NAMES: [&str; 14] = [
+const K_KIND_NAMES: [&str; 15] = [
     "export",
     "compaction",
     "template",
@@ -485,6 +502,7 @@ const K_KIND_NAMES: [&str; 14] = [
     "page template",
     "package pictures",
     "empty trash",
+    "handwriting",
 ];
 
 /// bgjob.c's g_q, g_n, g_pid, g_running_notify and g_running.
@@ -602,6 +620,7 @@ fn run_job(j: &Job) -> i32 {
         BgKind::FilePreviews => crate::bgwork_previews::bg_file_preview(j.dir.as_str()),
         BgKind::PackagePictures => crate::pkgpics::bg_package_picture(j.dir.as_str()),
         BgKind::EmptyTrash => crate::bgwork_empty::bg_empty_trash(j.dir.as_str()),
+        BgKind::ReadInk => crate::hwrindex::bg_read_ink(j.id.as_str(), j.dpi),
     }
 }
 
@@ -692,6 +711,8 @@ fn rank(j: &Job) -> i32 {
         BgKind::PackagePictures => 4,
         // (an idle warm-up of the Pages view's previews: after anything asked for, with compaction)
         BgKind::PagePreviews => 5,
+        // (handwriting read for Find: after everything, compaction too, a slice at a time)
+        BgKind::ReadInk => 6,
         _ => 5,
     }
 }
@@ -898,6 +919,7 @@ fn start_job(j: Job, extra: bool) -> bool {
             || (j.kind == BgKind::CopyFile && (rc == 2 || rc == 3 || rc == 4))
             || (template_pdf(&j) && (rc == crate::bgwork_tplpdf::CODE_MORE || rc == crate::bgwork_tplpdf::CODE_SANDBOX))
             || (j.kind == BgKind::EmptyTrash && rc == crate::bgwork_empty::CODE_MORE)
+            || (j.kind == BgKind::ReadInk && rc == crate::hwrindex::CODE_MORE)
             || (j.kind == BgKind::PackagePictures && rc == crate::pkgpics::CODE_SANDBOX);
         unsafe { libc::_exit(if rc == 0 { 0 } else if says_more { rc } else { 1 }) };
     }

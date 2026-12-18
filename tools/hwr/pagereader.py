@@ -2,6 +2,8 @@
 (words left to right, writing order inside a word), each line then read. The reference for the runtime's.
 
     pagereader.py --notebook DIR --set N --model model.bin --lm FILE [--show]
+    pagereader.py --fixture FOLDER        synthetic pages and their lines: the runtime's test (fixtures/pages)
+    pagereader.py --expect OUT NOTEBOOK...  every page's lines, for the runtime's test on private pages
 
 reads a notebook of handwriting sheets (prompts.py) as free pages and scores the reading against the rows the
 sheets asked for, beside the same model reading the rows as collect.py cuts them (by each stroke's mean height):
@@ -18,6 +20,7 @@ On the owner's second sheets (w02, 12 pages, 2026-12-17) it finds the 120 rows a
 model reads them at 14.53% CER with the shipped language model, as it reads the rows cut by the sheet's
 layout. On everyday pages of the owner's notebooks it finds every line of the pages looked at.
 """
+import json
 import os
 
 import numpy as np
@@ -158,8 +161,110 @@ def words_in_order(strokes_of_line, box, H, word_gap=0.5):
     return [j for w in words for j in sorted(w)]
 
 
+def _word(rng, x, y, u, letters):
+    """A joined word of synthetic ink (no font): one stroke waving through the letters' height from x along the
+    baseline y, with an ascender or a descender now and then. Returns the stroke and where the word ends."""
+    n = 12 * letters
+    t = np.linspace(0.0, 1.0, n)
+    w = 1.1 * u * letters
+    xs = x + w * t + 0.1 * u * np.sin(t * letters * 2 * np.pi)
+    ys = y - 0.5 * u - 0.45 * u * np.cos(t * letters * 2 * np.pi)
+    for k in rng.choice(letters, size=min(2, letters), replace=False):
+        a = slice(12 * k + 3, 12 * k + 9)
+        ys[a] += (-1.1 if rng.random() < 0.6 else 0.9) * u * np.sin(np.linspace(0, np.pi, 6))
+    return np.round(np.stack([xs, ys], 1), 2), x + w
+
+
+def _mark(x, y, u, kind):
+    """A dot (over a letter), a crossbar (through one's top) or a comma (under the baseline) at x on baseline y."""
+    if kind == "dot":
+        pts = [(x, y - 1.35 * u), (x + 0.04 * u, y - 1.33 * u)]
+    elif kind == "bar":
+        pts = [(x - 0.3 * u, y - 0.85 * u), (x, y - 0.86 * u), (x + 0.3 * u, y - 0.87 * u)]
+    else:
+        pts = [(x, y - 0.1 * u), (x - 0.05 * u, y + 0.15 * u), (x - 0.12 * u, y + 0.3 * u)]
+    return np.round(np.array(pts, dtype=np.float64), 2)
+
+
+def _page(rng, lines, u, late=(), marks_after_line=False):
+    """Strokes in writing order for lines [(x0, baseline, [letters a word, ...]), ...]. A word's marks follow it,
+    or with marks_after_line the line's marks follow the whole line. late: (line, gap, letters) words written after
+    every line, each `gap` x-heights after the end of its line."""
+    out, ends = [], []
+    for x0, y, words in lines:
+        x, marks = x0, []
+        for n in words:
+            s, end = _word(rng, x, y + rng.uniform(-0.1, 0.1) * u, u, n)
+            out.append(s)
+            m = [_mark(x + rng.uniform(0.2, 0.8) * (end - x), y, u, rng.choice(["dot", "bar", "comma"]))
+                 for _ in range(int(rng.integers(0, 3)))]
+            (marks.extend if marks_after_line else out.extend)(m)
+            x = end + rng.uniform(1.2, 2.0) * u
+        ends.append(end)
+        out.extend(marks)
+    for k, gap, n in late:
+        out.append(_word(rng, ends[k] + gap * u, lines[k][1], u, n)[0])
+    return out
+
+
+def fixture(folder):
+    """Synthetic pages (no font, no one's ink) and the lines `segment` finds on each: the runtime's test. Each page
+    is a case the reader is built for: lines a gap apart, tight lines one letter height apart (only the return to
+    the margin tells them apart), indents and a date over a paragraph, marks written after the line, a word added
+    to a line later, two columns, a page of marks only, one stroke, no ink."""
+    rng = np.random.default_rng(595)
+    # x-height 30 px. A word's stroke is about 0.9 x-heights tall, 2 with an ascender or a descender and 3 with
+    # both, so the page's H (scale_of) comes to about 2 x-heights: the line pitches below are in that H, as the
+    # owner's everyday lines stand 1.0 to 1.3 H apart.
+    u = 30.0
+    H = 2 * u
+    def para(x0, y0, pitch, n, first_indent=0.0):
+        return [(x0 + (first_indent if i == 0 else 0.0), y0 + i * pitch, [int(v) for v in rng.integers(2, 7, size=int(rng.integers(2, 5)))])
+                for i in range(n)]
+    cases = {
+        "gaps": _page(rng, para(100, 200, 2.2 * H, 10), u),
+        "tight": _page(rng, para(100, 200, 1.2 * H, 16), u),
+        "tighter": _page(rng, para(100, 200, 1.0 * H, 18), u),
+        "paragraphs": _page(rng, [(100, 150, [8, 1, 4])] + para(100, 150 + 1.6 * H, 1.15 * H, 6, 2 * H)
+                            + para(100, 150 + 10 * H, 1.15 * H, 5, 2 * H), u),
+        "marks after the line": _page(rng, para(100, 200, 1.2 * H, 10), u, marks_after_line=True),
+        "a word added later": _page(rng, para(100, 200, 1.3 * H, 8), u, late=[(2, 1.6, 3), (5, 2.5, 2), (0, 4.0, 2)]),
+        "two columns": _page(rng, [(80, y, w[:2]) for _, y, w in para(80, 200, 1.3 * H, 8)]
+                             + [(1100, y, w[:2]) for _, y, w in para(1100, 200, 1.3 * H, 8)], u),
+        "marks only": [_mark(200 + 40 * i, 300 + 90 * (i % 3), u, "dot") for i in range(9)],
+        "one stroke": [_word(rng, 300, 400, u, 5)[0]],
+        "no ink": [],
+    }
+    os.makedirs(folder, exist_ok=True)
+    out = []
+    for name, strokes in cases.items():
+        out.append({"name": name, "strokes": [s.tolist() for s in strokes], "lines": segment(strokes),
+                    "scale": round(scale_of(strokes), 6) if strokes else None})
+    with open(os.path.join(folder, "expected.json"), "w") as f:
+        json.dump(out, f, separators=(",", ":"))
+        f.write("\n")
+    return out
+
+
 def main():
     import argparse
+    import sys
+    if "--expect" in sys.argv:
+        # The lines of every page of the notebooks named, for the runtime's ignored test on private pages
+        # (hwrpage.rs real_pages_split_as_the_reference_splits_them): "path TAB lines" a page, lines split by ";"
+        # and a line's strokes by ",".
+        at = sys.argv.index("--expect")
+        with open(sys.argv[at + 1], "w") as f:
+            for nb in sys.argv[at + 2:]:
+                for path in pages.notebook_pages(nb):
+                    if os.path.exists(path):
+                        lines = segment(ink_of(path)[2])
+                        f.write("%s\t%s\n" % (path, ";".join(",".join(map(str, L)) for L in lines)))
+        return
+    if "--fixture" in sys.argv:
+        for c in fixture(sys.argv[sys.argv.index("--fixture") + 1]):
+            print("%-22s %3d strokes, %2d lines" % (c["name"], len(c["strokes"]), len(c["lines"])))
+        return
     ap = argparse.ArgumentParser()
     ap.add_argument("--notebook", required=True)
     ap.add_argument("--set", type=int, default=1, choices=sorted(prompts.SETS))
