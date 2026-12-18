@@ -89,12 +89,16 @@ and one artifact, `model.bin`. Little-endian throughout:
 | 12 | n | header: UTF-8 lines `key=value`, padded with newlines so the weights start at a multiple of 4 |
 | 12 + n | ... | the weights, in the order below, with no headers between them |
 | ... | `lexicon` | the word list: UTF-8, one word per line, most frequent first |
+| ... | `lm` | the language model file (`lm.py`'s, "Reading" below), when the header names one |
 
 Header keys: `format` (1), `features` (the feature spec's version, 1), `step`, `n_features`, `conv`,
 `kernel`, `stride`, `hidden`, `layers`, `n_out`, `dtype` (`f32` or `f16`), `alphabet` (the
 characters of outputs 1 and up as hexadecimal code points, separated by spaces), `lexicon` (its
-length in bytes, 0 for none). A reader refuses a file whose size is not exactly what the header
-implies, and a `format` or `features` it does not know.
+length in bytes, 0 for none), and `lm` (the language model's length in bytes) when the model carries
+one (`export.py --lm FILE`): the package's one artifact then holds all the device reads, and a model
+without one is the file it always was. A reader refuses a file whose size is not exactly what the
+header implies, a carried language model that is not one, and a `format` or `features` it does not
+know.
 
 Weights, row-major:
 
