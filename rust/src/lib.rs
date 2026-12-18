@@ -44,6 +44,8 @@ pub mod fontcheck; // your own fonts: the safe face, the check's worker and the 
 pub mod userfonts; // your own fonts: grimoire/fonts, its cache, the FontCheck job, the load and the crash guard
 pub mod gesturemap; // which action each gesture does: the built-ins and gestures.ini
 pub mod hidkeys;
+pub mod hwr; // handwriting to text: feature spec 1 and the recognizer's network (issues #404, #595)
+pub mod hwrread; // the reading of its output: the language model and the beam search (issues #404, #595)
 pub mod i18n;
 pub mod json_min;
 pub mod koreader;
