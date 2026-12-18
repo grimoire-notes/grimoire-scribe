@@ -112,7 +112,7 @@ fn real_now_ms() -> u64 {
 }
 
 /// What one notebook's pass did: pages read, and whether its time ran out first.
-fn read_notebook(id: &str, r: &Recognizer, reader: &Reader, stamp: &str, dpi: f32, until: u64) -> (u32, bool) {
+fn read_notebook(id: &str, r: &Recognizer, reader: &Reader, stamp: &str, until: u64) -> (u32, bool) {
     let mut nb = NotebookInfo::default();
     let mut dir = String::new();
     if store_load_info(id, &mut nb) != 0 || store_notebook_dir(id, &mut dir, 600) != 0 {
@@ -137,7 +137,8 @@ fn read_notebook(id: &str, r: &Recognizer, reader: &Reader, stamp: &str, dpi: f3
             continue;
         }
         let Some(p) = p else { continue };
-        let lines = read_page_text(r, reader, &p, dpi);
+        // (erased ink at the dpi the strokes were read at, as compaction checks it: bgwork_compact.rs)
+        let lines = read_page_text(r, reader, &p, store_dpi());
         // (the notebook's own folder only: one gone to the trash meanwhile is not made again)
         if std::fs::metadata(&dir).is_err() {
             return (read, false);
@@ -164,6 +165,7 @@ fn read_notebook(id: &str, r: &Recognizer, reader: &Reader, stamp: &str, dpi: f3
 /// empty, whose text is missing or not current, read with the recognizer installed. 0 when done (or there is no
 /// recognizer), CODE_MORE when its time ran out with pages left, -1 when the recognizer does not load.
 pub fn bg_read_ink(id: &str, dpi: f32) -> i32 {
+    let _ = dpi; // (the pages' erased ink is checked at store_dpi(), as compaction checks it)
     let Some(active) = recognizer_active() else { return 0 };
     let r = match recognizer_load(&active.id) {
         Ok(r) => r,
@@ -190,7 +192,7 @@ pub fn bg_read_ink(id: &str, dpi: f32) -> i32 {
     };
     let mut total = 0;
     for nb in &ids {
-        let (n, more) = read_notebook(nb, &r, &reader, &stamp, dpi, until);
+        let (n, more) = read_notebook(nb, &r, &reader, &stamp, until);
         total += n;
         if more {
             qlog!("hwr: %d page(s) read, more left", total as i32);

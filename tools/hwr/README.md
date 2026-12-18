@@ -1424,30 +1424,26 @@ sheets' held-out rule. The owner's first set (2026-12-18): n01, 8 pages and 3,75
 the test of whole pages and is never trained on; notes1, 20 other pages of their Grimoire notebooks
 (301 lines, 5,103 characters, 51 lines held out), trains. Both are private.
 
-## Left for the runtime (stage B)
+## The runtime (stage B, issue #595)
 
-- **Erased ink.** An erase stroke hides ink without removing it from the page file, so a reader
-  of strokes sees words that are no longer on the page. Compaction drops strokes erasing hid
-  entirely; the index job has to leave out the rest (the same rule, without its cost on a heavy
-  page), and a word erased in part is an open case.
-- **The reading**: `decode.py` and `lm.py`'s `LM` as Rust, tested against `fixtures/decode/`, and
-  the language model in the package ("Reading" above). Per-character alternates with a confidence,
-  for the index, are still open.
-- **The reading's constants**: `en.lm`'s header holds alpha 0.3, beta 1 and oov 6, tuned on
-  UNIPEN's validation writers with r3c ("Tuning on real writing"); the file shipped beside the
-  0.4.0 package holds r3-2ab's alpha 0.3, beta 0.5 and oov 5 ("Constants"). `lm.py` writes its
-  `DECODE`, or `--constants` over it, into every file it makes, and the runtime takes them from
-  the file. A network trained otherwise may read better at other values: tune them again with
-  `evaluate.py --unipen val --grid`.
-- **A character alone**: `decode.py` reads a unit of one character, or of characters written
-  apart, as characters (`Reader.as_chars`, "Reading as characters"), with the `chars_` constants
-  of the language model's header, and `fixtures/decode/` holds two such units. Whether the
-  runtime does the same is open; a runtime that does not reads a lone character otherwise than
-  `evaluate.py` does.
-- **The scale of a part of a line**: the caller passes the line's `s` when it reads one word.
-- **Speed**: the recommended model costs 8.4 million multiply-adds per written character, 3.7
-  times the first runs' 2.3 million (an average of two networks of one size costs what one does). 16-bit or 8-bit weights and the device's timing decide the
-  last sizes.
+What the device does with a model, in `rust/src/`: `hwr.rs` (feature spec 1, the model file,
+the network), `hwrread.rs` (the language model and the beam search: `decode.py` and `lm.py`'s
+`LM`, tested against `fixtures/decode/`, reading lone characters as `Reader.as_chars` does),
+`hwrpage.rs` (the page reader: `pagereader.py`, tested against `fixtures/pages/`), `hwrpkg.rs`
+(recognizer packages) and `hwrindex.rs` (the background reading into `.ink-index/` and the
+search). docs/FORMAT.md has the package and the index files.
+
+- **Erased ink.** The index job leaves out what erasing hid (`page_droppable`, in the
+  background child, at the dpi compaction checks it at). A word erased in part is an open case.
+- **Per-character alternates** with a confidence, for the index, are still open: a line's
+  best reading and its box are kept.
+- **The reading's constants** come from the language model the model file carries: `lm.py`
+  writes its `DECODE`, or `--constants` over it, into every file it makes. A network trained
+  otherwise may read better at other values: tune them again with `evaluate.py --unipen val
+  --grid`.
+- **Speed**: the recommended model costs 8.4 million multiply-adds per written character. On a
+  Kindle (one core of a Cortex-A53 in 32-bit mode) a line of writing takes about 0.8 s through
+  the network and 0.14 s to read; 16-bit weights halve the file, not the time.
 
 ## Files
 
