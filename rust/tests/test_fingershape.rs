@@ -17,10 +17,19 @@ fn none() {}
 /// A shape recorded the way the record card records it: three recording-like draws through the
 /// real capture and gates, then fs_prepare.
 fn rec(name: &str, seed: u32) -> FsGesture {
+    rec_drawn(name, seed, false, false)
+}
+
+/// rec, the shape mirrored left to right and/or drawn backward.
+fn rec_drawn(name: &str, seed: u32, mirror: bool, reverse: bool) -> FsGesture {
     let mut r = Rng::new(seed);
     let mut ss = Vec::new();
     for k in 0..3 {
-        let dv = vary_record(&mut r, seed * 10 + k);
+        let mut dv = vary_record(&mut r, seed * 10 + k);
+        if mirror {
+            dv.aspect = -dv.aspect;
+        }
+        dv.reverse = reverse;
         let mut s = FsSample::default();
         let l = capture(&shape_frames(name, &dv), 1000, FsMode::Record, &mut s);
         check!(l == FsLift::Shape);
@@ -1965,6 +1974,186 @@ fn format1_one_turn() {
 }
 const FORMAT1_ONE_TURN: [(i32, i32, i32, i32, i32); 2] = [(73, 179, 60, 55, 7), (70, 254, 60, 54, 12)];
 
+// ---- pairs: a shape and its mirror image, or itself drawn the other way (issue #602) ----
+
+fn winding_and_hand() {
+    let d = Draw::default();
+    let w = |name: &str, d: Draw| fs_winding(&ideal(name, &d));
+    // positive clockwise on the screen; a mirror image or a backward draw turns the other way
+    let got = [
+        w("circle", d),
+        w("circle", Draw { reverse: true, ..d }),
+        w("circle", Draw { shift: 40, ..d }),
+        w("spiral", d),
+        w("spiral", Draw { aspect: -100, ..d }),
+        w("spiral", Draw { reverse: true, ..d }),
+        w("spiral", Draw { aspect: -100, reverse: true, ..d }),
+        w("V", d),
+        w("C", d),
+        w("Z", d),
+        w("S", d),
+        w("N", d),
+    ];
+    eprintln!("  windings {got:?}");
+    check!(got == WINDINGS);
+    let h = |name: &str, d: Draw| fs_hand(&ideal(name, &d));
+    check!(h("spiral", d) == 1 && h("spiral", Draw { aspect: -100, ..d }) == -1);
+    check!(h("V", d) == -1 && h("V", Draw { reverse: true, ..d }) == 1);
+    check!(h("Z", d) == 0 && h("S", d) == 0 && h("N", d) == 0);
+    // a recorded shape has a hand when every sample turns the same way
+    check!(rec("spiral", 7).hand == 1 && rec_drawn("spiral", 8, true, false).hand == -1);
+    check!(rec("Z", 9).hand == 0);
+    let (cw, ccw) = (ideal("circle", &d), ideal("circle", &Draw { reverse: true, ..d }));
+    let mut g = FsGesture::default();
+    fs_prepare(&mut g, &[cw, cw, cw]);
+    check!(g.hand == 1 && g.pair.is_none());
+    fs_prepare(&mut g, &[cw, ccw, cw]);
+    check!(g.hand == 0);
+}
+const WINDINGS: [i32; 12] = [315, -315, 315, 602, -602, -602, 602, -128, -235, 0, 0, 0];
+
+fn pairs() {
+    let d = Draw::default();
+    // The owner's case: a spiral for Undo, its mirror image for Redo. The mirror's cloud is near
+    // the spiral's, within both thresholds: before, separation answered "That is the shape for
+    // Undo".
+    let undo = rec("spiral", 7);
+    let redo = rec_drawn("spiral", 8, true, false);
+    let dp = fs_shape_distance(&undo, &redo);
+    eprintln!("  spiral and its mirror: D {dp}, thr {} and {}", undo.thr, redo.thr);
+    check!((dp, undo.thr, redo.thr) == SPIRAL_PAIR);
+    check!(dp < undo.thr.max(redo.thr));
+    check!(fs_record_separation(&redo, &[undo]) == FsSeparation::Clear);
+    check!(fs_pair_distance(&undo, &redo) == Some(dp) && fs_pair_distance(&redo, &undo) == Some(dp));
+    // the spiral again, turning Undo's way, is still Undo's shape
+    check!(fs_record_separation(&rec("spiral", 9), &[undo]) == FsSeparation::SameAs(0));
+    // and the mirror drawn backward turns Undo's way too: its cloud is near, so it is Undo's
+    check!(fs_record_separation(&rec_drawn("spiral", 10, true, true), &[undo]) == FsSeparation::SameAs(0));
+    // A pair is the set's: fs_prepare leaves it unknown, fs_pair_all finds it.
+    let mut bank = [undo, redo];
+    check!(bank[0].pair.is_none() && bank[1].pair.is_none());
+    fs_pair_all(&mut bank);
+    check!(bank[0].pair == Some(dp) && bank[1].pair == Some(dp));
+    // Each fires drawn its own way, the other way's not standing in its way; the spiral drawn
+    // backward (from the outside in) turns the mirror's way, but its cloud is the spiral's: it
+    // fires neither.
+    let spiral = ideal("spiral", &d);
+    let mirrored = ideal("spiral", &Draw { aspect: -100, ..d });
+    let backward = ideal("spiral", &Draw { reverse: true, ..d });
+    check!(fs_match(&spiral, &bank, &mut none).fired == Some(0));
+    check!(fs_match(&mirrored, &bank, &mut none).fired == Some(1));
+    let m = fs_match(&backward, &bank, &mut none);
+    check!(m.fired.is_none() && m.why == FsReason::OtherWay && m.best == 1);
+    let m = fs_match(&ideal("spiral", &Draw { aspect: -100, reverse: true, ..d }), &bank, &mut none);
+    check!(m.fired.is_none() && m.why == FsReason::OtherWay && m.best == 0);
+    // Unpaired, as before: the spiral fires drawn either way.
+    let mut alone = [undo];
+    fs_pair_all(&mut alone);
+    check!(alone[0].pair.is_none());
+    check!(fs_match(&backward, &alone, &mut none).fired == Some(0));
+    // A circle each way: one cloud (9 apart), told apart by the hand alone, from any start.
+    let cw = rec("circle", 11);
+    let ccw = rec_drawn("circle", 12, false, true);
+    check!(fs_record_separation(&ccw, &[cw]) == FsSeparation::Clear);
+    let mut circles = [cw, ccw];
+    fs_pair_all(&mut circles);
+    eprintln!("  circle each way: pair {:?}", circles[0].pair);
+    check!(circles[0].pair == CIRCLE_PAIR && circles[1].pair == CIRCLE_PAIR);
+    for (reverse, want) in [(false, 0), (true, 1)] {
+        for shift in [0, 25, 50, 75] {
+            let s = ideal("circle", &Draw { reverse, shift, ..d });
+            check!(fs_match(&s, &circles, &mut none).fired == Some(want));
+        }
+    }
+    // An unpaired shape beside a pair still fires drawn either way: the circle beside the spirals.
+    let mut three = [undo, redo, cw];
+    fs_pair_all(&mut three);
+    check!(three[2].pair.is_none());
+    check!(fs_match(&ideal("circle", &Draw { reverse: true, ..d }), &three, &mut none).fired == Some(2));
+    // A shape that turns both ways about equally (an S, a Z) has no hand, mirrored or not, so it
+    // is never kept beside a mirror image near it.
+    let (s1, s2) = (rec("S", 13), rec_drawn("S", 14, true, false));
+    check!(s1.hand == 0 && s2.hand == 0 && fs_record_separation(&s2, &[s1]) != FsSeparation::Clear);
+    check!(rec_drawn("Z", 16, true, false).hand == 0);
+    // A pair is within a closure class: an open shape and a closed one are never a pair.
+    let e = rec("e", 17);
+    check!(e.hand == -1 && cw.hand == 1 && fs_pair_distance(&e, &cw).is_none());
+}
+const SPIRAL_PAIR: (i32, i32, i32) = (47, 82, 73);
+const CIRCLE_PAIR: Option<i32> = Some(9);
+
+/// Harsh draws (vary_use: any size, turned, stretched, jittered, rounded, hooked) of each shape of
+/// six pairs: drawn the way each was recorded, and for the mirror pairs drawn backward. Per kind:
+/// fired its own, fired the other, fired nothing; and, for the draws the way they were recorded,
+/// how many the shape alone (no pair recorded) fires. A draw the way it was recorded never fires
+/// the other, and fires about as often as alone. (The full measure, 200 draws a kind over twelve
+/// kinds of pair, is in fs_match's comment.)
+fn pair_draws() {
+    let mut got = Vec::new();
+    for &(name, mirror) in &[("spiral", true), ("tspiral", true), ("e", true), ("circle", false), ("C", false), ("V", false)] {
+        let a = rec(name, 7);
+        let b = if mirror { rec_drawn(name, 8, true, false) } else { rec_drawn(name, 8, false, true) };
+        let mut bank = [a, b];
+        fs_pair_all(&mut bank);
+        check!(bank[0].pair.is_some());
+        let kinds: &[(bool, bool, Option<usize>)] = if mirror {
+            &[(false, false, Some(0)), (true, false, Some(1)), (false, true, None), (true, true, None)]
+        } else {
+            &[(false, false, Some(0)), (false, true, Some(1))]
+        };
+        for &(mi, rv, want) in kinds {
+            let mut r = Rng::new(4242);
+            let (mut own, mut other, mut nothing, mut alone) = (0, 0, 0, 0);
+            for k in 0..40u32 {
+                let mut du = vary_use(&mut r, 9000 + k);
+                du.reverse = rv;
+                if mi {
+                    du.aspect = -du.aspect;
+                }
+                let mut s = FsSample::default();
+                if capture(&shape_frames(name, &du), 1000, FsMode::Runtime, &mut s) != FsLift::Shape {
+                    continue;
+                }
+                let fired = fs_match(&s, &bank, &mut none).fired;
+                match (fired, want) {
+                    (None, _) => nothing += 1,
+                    (Some(f), Some(w)) if f == w => own += 1,
+                    _ => other += 1,
+                }
+                if let Some(w) = want {
+                    alone += (fs_match(&s, &[[a, b][w]], &mut none).fired == Some(0)) as u32;
+                }
+            }
+            if want.is_some() {
+                check!(other == 0);
+            }
+            got.push((name, mi, rv, own, other, nothing, alone));
+        }
+    }
+    eprintln!("  pair draws {got:?}");
+    check!(got == PAIR_DRAWS);
+}
+const PAIR_DRAWS: [(&str, bool, bool, u32, u32, u32, u32); 18] = [
+    ("spiral", false, false, 40, 0, 0, 40),
+    ("spiral", true, false, 37, 0, 1, 38),
+    ("spiral", false, true, 0, 0, 39, 0),
+    ("spiral", true, true, 0, 0, 39, 0),
+    ("tspiral", false, false, 40, 0, 0, 40),
+    ("tspiral", true, false, 39, 0, 0, 39),
+    ("tspiral", false, true, 0, 0, 39, 0),
+    ("tspiral", true, true, 0, 0, 39, 0),
+    ("e", false, false, 37, 0, 0, 37),
+    ("e", true, false, 38, 0, 0, 38),
+    ("e", false, true, 0, 0, 38, 0),
+    ("e", true, true, 0, 0, 37, 0),
+    ("circle", false, false, 38, 0, 2, 38),
+    ("circle", false, true, 37, 0, 3, 38),
+    ("C", false, false, 38, 0, 2, 38),
+    ("C", false, true, 34, 0, 6, 35),
+    ("V", false, false, 38, 0, 2, 38),
+    ("V", false, true, 36, 0, 4, 36),
+];
+
 // ---- the corpus (10.2) ----
 
 /// What one corpus run measured.
@@ -2002,7 +2191,10 @@ fn corpus_run(per_shape: u32, per_kind: u32, quiet: bool) -> Corpus {
             kept.push((name, g));
         }
     }
-    let gs: Vec<FsGesture> = kept.iter().map(|k| k.1).collect();
+    // (paired as the gestures.ini reader pairs them: since issue #602 a near shape that turns the
+    // other way is kept, as the spiral is beside the e)
+    let mut gs: Vec<FsGesture> = kept.iter().map(|k| k.1).collect();
+    fs_pair_all(&mut gs);
     let mut c = Corpus { kept: kept.iter().map(|k| k.0).collect(), ok_use: 0, ok_rec: 0, tries: 0, matches: 0, wrong: 0, slips: Vec::new() };
     // Use-like (the design's harsh regime) and recording-like draws of each kept shape.
     let mut r = Rng::new(300);
@@ -2010,7 +2202,9 @@ fn corpus_run(per_shape: u32, per_kind: u32, quiet: bool) -> Corpus {
         for k in 0..per_shape {
             c.tries += 1;
             for regime in 0..2 {
-                let dv = if regime == 0 { vary_use(&mut r, k) } else { vary_record(&mut r, k) };
+                let mut dv = if regime == 0 { vary_use(&mut r, k) } else { vary_record(&mut r, k) };
+                // (a shape of a pair fires drawn the way it was recorded, its contract: never backward)
+                dv.reverse &= gs[i].pair.is_none();
                 let mut s = FsSample::default();
                 if capture(&shape_frames(name, &dv), 1000, FsMode::Runtime, &mut s) != FsLift::Shape {
                     continue;
@@ -2098,9 +2292,10 @@ fn corpus() {
     corpus_accept_gates(&c);
     // (300 slips of a kind cannot hold a rate per 1000: corpus_full holds the slip gates)
 }
-// (the 2, the spiral and the square are another kept shape's: the Z's, the e's and the circle's)
-const CORPUS_KEPT: [&str; 9] = ["N", "Z", "S", "circle", "alpha", "M", "e", "triangle", "W"];
-const CORPUS_ACCEPT: (u32, u32, u32) = (170, 180, 180);
+// (the 2 and the square are another kept shape's: the Z's and the circle's; the spiral, near the e
+// but turning the other way, is kept as its pair since issue #602)
+const CORPUS_KEPT: [&str; 10] = ["N", "Z", "S", "circle", "alpha", "M", "e", "triangle", "W", "spiral"];
+const CORPUS_ACCEPT: (u32, u32, u32) = (190, 200, 200);
 const CORPUS_SLIPS: [(&str, u32, u32); 7] =
     [("swipe", 91, 0), ("thumbarc", 126, 0), ("slide", 240, 0), ("hairpin", 289, 0), ("drift", 160, 0), ("scrub", 9, 0), ("scribble", 277, 1)];
 
@@ -2130,7 +2325,8 @@ const CORPUS_FULL_SLIPS: [(&str, u32, u32); 7] = [
     ("hairpin", 11651, 2),
     ("drift", 6829, 0),
     ("scrub", 183, 0),
-    ("scribble", 11223, 59),
+    // (59 before issue #602 kept the spiral, as the e's pair)
+    ("scribble", 11223, 54),
 ];
 
 /// The bench's gestures: 32 shapes of 3 samples, every corpus shape once and the first few twice.
@@ -2244,6 +2440,9 @@ fn test_fingershape() {
     run!(closure_band);
     run!(one_turn_with_hooks);
     run!(format1_one_turn);
+    run!(winding_and_hand);
+    run!(pairs);
+    run!(pair_draws);
     run!(corpus);
     run!(corpus_one_turn);
     run!(bench);

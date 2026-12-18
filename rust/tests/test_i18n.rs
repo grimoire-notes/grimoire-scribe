@@ -1016,8 +1016,12 @@ fn gestures_and_record_card_strings_fit() {
                             "Now for %s. Use moves it here.",
                             "That is the shape for %s. Use moves it here.",
                             "Too close to the shape for %s.",
+                            "Kept apart from %s by the way it turns. Draw each the way you drew it here.",
                         ] {
                             check!(card_fits(&cformat!(tr(source), action_label(action))));
+                            if language == "es" {
+                                check!(tr(source) != source);
+                            }
                         }
                     }
                 }
