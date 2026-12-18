@@ -1,7 +1,7 @@
 // test_kit_input.rs: the package kit's input (kithost.rs, docs/KIT.md, Events): the recogniser of a contact
 // (`KitPointer`: a tap, a press at HOLD_MS, the slop of TAP_SLOP_MM each way, a drag's start, gathered samples and
 // end, a cancel, the pen and a finger, more samples than a DRAG_MOVE holds), the pace of the passes input owes
-// (`KitInput`), the part of the screen a pass changed (`kit_keep`, `canvas_changed_rect`), and `kit_event`, `event_points` and `key_char`
+// (`KitInput`), the part of the screen a pass changed (`kit_keep`, `kit_keep_into`, `canvas_changed_rect`), and `kit_event`, `event_points` and `key_char`
 // in both hosts, with modules written for the purpose (tests/kitfix): their numbers, limits and charges, the body
 // before the first pass, the budget and stop rules of an event.
 mod kitfix;
@@ -324,6 +324,35 @@ fn the_part_a_pass_changed_is_the_box_of_the_pixels_that_differ_inside_the_part_
     canvas_fill(&mut c, Rect::new(399, 299, 1, 1), 0);
     assert_eq!(canvas_changed_rect(&kept, &c, cut), Rect::new(399, 299, 1, 1));
     assert!(kit_keep(&c, Rect::new(500, 500, 10, 10)).is_none(), "nothing of it on the screen");
+    canvas_free(&mut c);
+}
+
+/// The copy an app's passes keep (#598) answers as kit_keep's, pass after pass: the same memory while the part's size
+/// stays, a new copy when it changes, and none when nothing of the part is on the screen.
+#[test]
+fn the_copy_kept_from_pass_to_pass_answers_as_a_new_one_and_keeps_its_memory_while_the_size_stays() {
+    let mut c = Canvas::default();
+    assert_eq!(canvas_init(&mut c, 400, 300), 0);
+    let mut kept = KitKept::default();
+    let screen = Rect::new(0, 0, 400, 300);
+    assert_eq!(kit_keep_into(&c, screen, &mut kept), Some(screen));
+    let memory = kept.canvas().px.as_ptr();
+    for (i, at) in [Rect::new(150, 60, 10, 20), Rect::new(280, 230, 5, 5), Rect::new(0, 0, 1, 1), Rect::new(399, 0, 1, 300)].into_iter().enumerate() {
+        canvas_fill(&mut c, at, (i * 40) as u8);
+        assert_eq!(canvas_changed_rect(kept.canvas(), &c, screen), at, "pass {i}");
+        let (new, cut) = kit_keep(&c, screen).unwrap();
+        assert_eq!(kit_keep_into(&c, screen, &mut kept), Some(cut));
+        assert_eq!(kept.canvas().px, new.px, "pass {i}: the copy is the screen's");
+        assert_eq!(kept.canvas().px.as_ptr(), memory, "pass {i}: in the same memory");
+        assert!(rect_is_empty(canvas_changed_rect(kept.canvas(), &c, screen)));
+    }
+    // another size: a copy of it, and the change inside it alone
+    let part = Rect::new(350, 250, 200, 200);
+    assert_eq!(kit_keep_into(&c, part, &mut kept), Some(Rect::new(350, 250, 50, 50)));
+    assert_eq!((kept.canvas().w, kept.canvas().h), (50, 50));
+    canvas_fill(&mut c, Rect::new(399, 299, 1, 1), 0);
+    assert_eq!(canvas_changed_rect(kept.canvas(), &c, Rect::new(350, 250, 50, 50)), Rect::new(399, 299, 1, 1));
+    assert_eq!(kit_keep_into(&c, Rect::new(500, 500, 10, 10), &mut kept), None, "nothing of it on the screen");
     canvas_free(&mut c);
 }
 
@@ -1667,7 +1696,13 @@ fn asked_tick(a: &mut App, t: u32) -> Option<(Rect, RefreshMode)> {
 /// An App with the app `id` of `module` open (no status bar), launched at `t` by the app's clock.
 #[cfg(feature = "sim")]
 fn asked_open(id: &str, module: &[u8], t: u32) -> App {
-    app_package_install(&app_manifest(id, "Asked", &[], false, module), module, None, "", SCREEN.0, SCREEN.1).unwrap();
+    asked_open_as(id, &app_manifest(id, "Asked", &[], false, module), module, t)
+}
+
+/// asked_open with the manifest given.
+#[cfg(feature = "sim")]
+fn asked_open_as(id: &str, manifest: &str, module: &[u8], t: u32) -> App {
+    app_package_install(manifest, module, None, "", SCREEN.0, SCREEN.1).unwrap();
     let mut a = App { w: SCREEN.0, h: SCREEN.1, dpi: 300.0, input_drained: true, ..Default::default() };
     assert_eq!(canvas_init(&mut a.screen, a.w, a.h), 0);
     grimoire::library::library_init(&mut a);
@@ -1728,6 +1763,60 @@ fn a_pass_an_app_asks_for_is_refreshed_at_full_depth_after_a_rest_and_fast_back_
     assert_eq!(asked_tick(&mut a, 10_200), None);
     assert_eq!(asked_tick(&mut a, 10_500), None, "and owes no clean");
     assert!(a.app_view.status().starts_with("p004 "), "{}", a.app_view.status());
+    sim_clock_set(None);
+    app_done(a, id);
+    let _ = std::fs::remove_dir_all(root);
+}
+
+/// The code that leaves a square's gray from what `count` leaves: white (255) when it is odd, black when it is even.
+#[cfg(feature = "sim")]
+fn black_or_white(count: Vec<u8>) -> Vec<u8> {
+    seq(&[count, i(1), vec![AND], i(255), vec![MUL]])
+}
+
+/// asked_tick, and whether what the pass left to flush is quick (App::dirty_quick).
+#[cfg(feature = "sim")]
+fn quick_tick(a: &mut App, t: u32) -> Option<(Rect, RefreshMode, bool)> {
+    a.dirty_quick = false;
+    asked_tick(a, t).map(|(r, m)| (r, m, a.dirty_quick))
+}
+
+/// An app whose manifest sets `spec.quick_refresh` has each fast pass that is black and white where it changed, before
+/// and after, left to flush quick (app_invalidate_quick, so its present says display_quick: the Kindle's A2, #599). A
+/// pass at full depth, the clean, a fast pass with a gray where it changed, and any pass of an app that did not ask,
+/// are refreshed as before.
+#[cfg(feature = "sim")]
+#[test]
+fn a_fast_pass_black_and_white_where_it_changed_is_quick_when_the_app_asked() {
+    let root = fresh_root("quick");
+    let (ui, fast, clean) = (Some((ASKED_SQUARE, RefreshMode::Ui, false)), Some((ASKED_SQUARE, RefreshMode::Fast, false)), Some((ASKED_SQUARE, RefreshMode::Clean, false)));
+    let quick = Some((ASKED_SQUARE, RefreshMode::Fast, true));
+    let bw = square(Host::App, 200, black_or_white(load(value(V_PASSES))), Some((100, Some(4)))).bytes();
+    let asking = |id: &str, module: &[u8]| app_manifest(id, "Quick", &[], false, module) + "  quick_refresh: true\n";
+    // Black and white by turns (the launch's pass white on white, then black, white, black), asked for.
+    let id = "test.ki.quick";
+    let mut a = asked_open_as(id, &asking(id, &bw), &bw, 10_000);
+    assert!(a.app_view.quick_refresh);
+    assert_eq!(quick_tick(&mut a, 10_100), ui, "after a rest, at full depth: no quick one");
+    assert_eq!(quick_tick(&mut a, 10_200), quick, "white where black was");
+    assert_eq!(quick_tick(&mut a, 10_300), quick, "black where white was");
+    assert_eq!(quick_tick(&mut a, 10_450), clean, "the clean of what they covered, as before");
+    app_done(a, id);
+    // Grays (160 and 96), asked for: fast as before.
+    let id = "test.ki.quick.gray";
+    let gray = changing_square(Host::App, 200, 100, Some(4)).bytes();
+    let mut a = asked_open_as(id, &asking(id, &gray), &gray, 10_000);
+    assert_eq!(quick_tick(&mut a, 10_100), ui);
+    assert_eq!(quick_tick(&mut a, 10_200), fast, "a gray where it changed: no quick one");
+    assert_eq!(quick_tick(&mut a, 10_300), fast);
+    app_done(a, id);
+    // Black and white, not asked for: fast as before.
+    let id = "test.ki.quick.not";
+    let mut a = asked_open(id, &bw, 10_000);
+    assert!(!a.app_view.quick_refresh);
+    assert_eq!(quick_tick(&mut a, 10_100), ui);
+    assert_eq!(quick_tick(&mut a, 10_200), fast, "not asked for: no quick one");
+    assert_eq!(quick_tick(&mut a, 10_300), fast);
     sim_clock_set(None);
     app_done(a, id);
     let _ = std::fs::remove_dir_all(root);
@@ -2239,7 +2328,7 @@ fn a_pass_an_app_asks_for_between_a_lift_and_its_clean_is_fast() {
 #[cfg(feature = "sim")]
 fn key_at(a: &mut App, code: i32, t: u32) {
     sim_clock_set(Some(t));
-    grimoire::apphost::apphost_key(a, code, 0, true);
+    grimoire::apphost::apphost_key(a, code, 0, true, t);
 }
 
 /// The pass a key owes an app that animates (its passes back to back, 100 ms apart) is refreshed fast, as its frames

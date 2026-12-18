@@ -52,8 +52,8 @@
 
 use crate::globalui::{gui_app_tile, gui_chip, gui_fab, gui_select, gui_status_bar, gui_status_h, gui_surface, gui_text_field};
 use crate::kithost::{
-    drawn_text_charge, icon_charge, kit_keep, kit_link, kit_missing_import, kit_render, label_charge, KitCmd, KitEvent, KitHost,
-    KitInput, EV_KEY, EV_SETTINGS, KIT_EVENT,
+    drawn_text_charge, icon_charge, kit_keep_into, kit_link, kit_missing_import, kit_render, label_charge, KitCmd, KitEvent, KitHost,
+    KitInput, KitKept, EV_KEY, EV_SETTINGS, KIT_EVENT,
 };
 use crate::prelude::*;
 use crate::wasmhost::{charge, in_body, line_in_reach, on_screen, Redraw};
@@ -488,6 +488,8 @@ pub struct AppRun {
     pub name: String,
     pub icon: IconKind,
     pub status_bar: bool,
+    /// the manifest's `spec.quick_refresh`: a fast pass that is black and white goes out quick (apphost_pass)
+    pub quick_refresh: bool,
     pub error: String,
     pub body: Rect,
     runtime: Option<AppRuntime>,
@@ -512,6 +514,9 @@ pub struct AppRun {
     /// opened by the focus ring (keynav.rs: A or Enter on its tile) and not touched since: closing it brings the ring
     /// back, where the tile is (apphost_close)
     ring: bool,
+    /// the screen as it was before the last pass, in a copy made once and used again by every pass (apphost_pass,
+    /// issue #598); let go when the app closes
+    kept: KitKept,
 }
 
 /// A key or button an open app holds (AppRun::held): its code and its device as IN_KEY carries it (its name, numbers
@@ -683,6 +688,7 @@ pub fn apphost_launch(a: &mut App, id: &str) -> bool {
                 name: it.name.clone(),
                 icon,
                 status_bar: m.spec.status_bar,
+                quick_refresh: m.spec.quick_refresh,
                 error: String::new(),
                 body: RECT_EMPTY,
                 runtime: Some(r),
@@ -694,6 +700,7 @@ pub fn apphost_launch(a: &mut App, id: &str) -> bool {
                 quick_at: None,
                 held: Vec::new(),
                 ring,
+                kept: KitKept::default(),
             };
             // An app may override the manifest preference once, before its first frame.
             if let Some(want) = a.app_view.runtime.as_mut().and_then(|r| r.export_status_bar()) {
@@ -740,6 +747,7 @@ pub fn apphost_close(a: &mut App) {
     a.app_view.launched_at = None;
     a.app_view.held.clear();
     let ring = std::mem::take(&mut a.app_view.ring);
+    a.app_view.kept = KitKept::default();
     // The app owned the whole surface; put the Library back now.
     crate::library::library_app_closed(a);
     if ring {
@@ -1040,23 +1048,45 @@ fn apphost_waits_alone(a: &App, part: Rect) -> bool {
 /// part, or alone before it where the two together would be a large refresh (apphost_waits_alone).
 fn apphost_pass(a: &mut App, mode: RefreshMode) -> Rect {
     let screen = Rect::new(0, 0, a.w, a.h);
-    let kept = kit_keep(&a.screen, screen);
+    // (the screen before the pass, in the copy kept from pass to pass)
+    let mut kept = std::mem::take(&mut a.app_view.kept);
+    let at = kit_keep_into(&a.screen, screen, &mut kept);
     apphost_draw(a);
-    let changed = kept.as_ref().map_or(screen, |(k, at)| canvas_changed_rect(k, &a.screen, *at));
+    let changed = at.map_or(screen, |at| canvas_changed_rect(kept.canvas(), &a.screen, at));
+    // (a fast pass of an app that asked for it, black and white where it changed, before and after: quick, issue #599;
+    // each of its parts then is too)
+    let quick = mode == RefreshMode::Fast
+        && a.app_view.quick_refresh
+        && at == Some(screen)
+        && !rect_is_empty(changed)
+        && canvas_two_level(kept.canvas(), changed)
+        && canvas_two_level(&a.screen, changed);
+    let parts = if rect_is_empty(changed) {
+        Vec::new()
+    } else {
+        at.map_or_else(Vec::new, |at| apphost_apart(a, kept.canvas(), at, changed, mode))
+    };
+    a.app_view.kept = kept;
+    let invalidate = |a: &mut App, part: Rect| {
+        if quick {
+            app_invalidate_quick(a, part);
+        } else {
+            app_invalidate(a, part, mode);
+        }
+    };
     if !rect_is_empty(changed) {
-        let parts = kept.as_ref().map_or_else(Vec::new, |(k, at)| apphost_apart(a, k, *at, changed, mode));
         match parts.split_last() {
             Some((&last, first)) => {
                 if apphost_waits_alone(a, parts[0]) {
                     app_flush(a);
                 }
                 for &part in first {
-                    app_invalidate(a, part, mode);
+                    invalidate(a, part);
                     app_flush(a);
                 }
-                app_invalidate(a, last, mode);
+                invalidate(a, last);
             }
-            None => app_invalidate(a, changed, mode),
+            None => invalidate(a, changed),
         }
     }
     changed

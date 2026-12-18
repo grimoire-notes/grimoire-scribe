@@ -64,13 +64,14 @@ void grim_fbink_get_state(GrimFbState *out) {
 
 unsigned char *grim_fbink_get_fb_pointer(int fd, size_t *len) { return fbink_get_fb_pointer(fd, len); }
 
-// The waveforms display_fbink.c asks for, by Grimoire's RefreshMode order.
-enum { GRIM_WFM_DU = 0, GRIM_WFM_GL16 = 1, GRIM_WFM_GC16 = 2 };
+// The waveforms display_fbink.c asks for, by Grimoire's RefreshMode order, and A2 for a quick fast refresh
+// (display_quick: black and white only, issue #599).
+enum { GRIM_WFM_DU = 0, GRIM_WFM_GL16 = 1, GRIM_WFM_GC16 = 2, GRIM_WFM_A2 = 3 };
 
 int grim_fbink_refresh(int fd, uint32_t top, uint32_t left, uint32_t width, uint32_t height, int wfm, bool flashing) {
     FBInkConfig rc = g_cfg;
     rc.is_flashing = flashing;
-    rc.wfm_mode = wfm == GRIM_WFM_DU ? WFM_DU : wfm == GRIM_WFM_GL16 ? WFM_GL16 : WFM_GC16;
+    rc.wfm_mode = wfm == GRIM_WFM_DU ? WFM_DU : wfm == GRIM_WFM_GL16 ? WFM_GL16 : wfm == GRIM_WFM_A2 ? WFM_A2 : WFM_GC16;
     return fbink_refresh(fd, top, left, width, height, &rc);
 }
 
