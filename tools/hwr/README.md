@@ -1317,6 +1317,7 @@ HWR_DATA=DATA $PY -m unittest test_fetch_data test_lm  # and DATA's books agains
 ```sh
 $PY prompts.py --out DATA/hwr-sheets.pdf            # set 1: 12 sheets of 10 rows
 $PY prompts.py --set 2 --out DATA/hwr-sheets-2.pdf  # set 2: the same pages and rows, other lines
+$PY prompts.py --set 3 --out DATA/hwr-sheets-3.pdf  # set 3: the lines of everyday notes
 ```
 
 The PDF goes into the device's `import/` folder and becomes a notebook. The writer copies each
@@ -1362,6 +1363,18 @@ two rows of digits alone, `7 4 1 0 8 5 2 9 6 3 7 0`, is held out) and y not at a
 `r v r n v u r v y r w v`, is held out). The rows of characters are printed in Courier, where l,
 I and 1 differ (in Helvetica l and I are one glyph); the PDF import (hayro) draws Courier with the
 fixed-pitch face it carries, as it draws Helvetica with its sans face.
+
+**Set 3** (2026-12-18) has the same page, rows and kinds again, for a writer's third sheets, and
+aims at what the owner's everyday notes hold that sets 1 and 2 did not ask for: sheets 1 to 4 are
+sentences in a diary's voice (contractions such as I'm and won't, names, days and months, quotes, an
+ellipsis), 5 and 6 words (days and months, look-alikes of joined writing such as over and aver,
+contractions, place names with Q, Z, V, Y and X), 7 to 10 numbers as notes write them (dates with
+ordinals, times and ranges such as 5-6 PM, prices, a list, sums) and 11 and 12 characters: the
+capitals A, F, J, K, P, X and Y that set 2 never had written alone, look-alikes of joined writing
+(a d g q o, b h k l f, u v w n m) and the marks of notes (`* - -> [ ] TODO DONE`), in Courier
+(40, 20, 40 and 20 lines). No line is one of sets 1 or 2 or close to one, none is in a book the
+language model learned from, and all are CC0. Set 3 went to the Kindle's `import/` folder; its
+held-out slice is every 6th row, as for set 2.
 
 ```sh
 $PY collect.py --notebook DATA/donated/<id> --set 2 --writer w02 --out DATA/real/w02.jsonl

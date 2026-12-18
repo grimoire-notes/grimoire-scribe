@@ -2,6 +2,7 @@
 
     prompts.py --out hwr-sheets.pdf                 set 1
     prompts.py --set 2 --out hwr-sheets-2.pdf       set 2
+    prompts.py --set 3 --out hwr-sheets-3.pdf       set 3
 
 Each page has ten rows: a line of small print and a rule under it to write that line on. The PDF's
 pages are 3:4, the shape of the devices' pages, so a row lies at the same share of the page's height
@@ -287,15 +288,146 @@ el le et te lt tl il li it ti
 ei ie ec ce ic ci ee ll tt
 ell ett ice ile ite tle ele""".split("\n")
 
+# Set 3 (2026-12-18), for the owner's third sheets, written on the Kindle: what the owner's everyday notes hold
+# and sets 1 and 2 did not ask for. Sentences in a diary's voice (contractions, names, days and months, quotes,
+# an ellipsis), dates with ordinals, times and ranges as notes write them (5-6 PM), sums and lists; the capitals
+# set 2 never had written alone, and the marks of notes (* -> [ ] TODO DONE). Like set 2 it shares no line with
+# the sets before it, and its rows of characters are printed in Courier.
+SENTENCES_3 = """I'm going to bed early tonight.
+Don't forget to call Grandma.
+We'd better leave by noon.
+It's colder than I expected.
+Can't sleep, so I'm writing.
+What's the plan for Sunday?
+She said, "Maybe next week."
+The vet can see us Thursday.
+Ask Uncle Vic about the van.
+Our flight lands in Denver.
+Mom's birthday is coming up!
+I finally fixed the sink...
+Why does this keep happening?
+Remember: water the plants.
+You'll love the new cafe.
+He's been quiet all morning.
+Too tired to cook; ordered in.
+Grab my coat, it's freezing.
+I wonder what Yuki would say.
+Let's try again tomorrow.
+My knee hurts after the run.
+Nobody answered the phone.
+Is the library open late?
+Wow, that went well!
+We're out of milk and eggs.
+Quick note - pay the rent.
+June was busy, July was worse.
+I'll text you when I'm home.
+The dog barked at 3 am again.
+Who left the oven on, Quinn?
+Oh well, maybe next time.
+Patience is not my strength.
+Things feel lighter today.
+Xavier owes me twenty bucks.
+Everyone's asleep but me.
+Next year I want to travel.
+Halfway done, keep going!
+Should I take the job?
+Zoe's car broke down twice.
+Rain all week; stay inside.""".split("\n")
+
+WORDS_3 = """over aver ever oven open
+what whet that than then thin
+do da to too two tea
+occupied occur accrue accept
+Mon Tue Wed Thu Fri Sat Sun
+Thursday Friday Saturday Sunday
+Jan Feb Mar Apr Jun Jul Aug
+May June July August
+September October November
+December Spring Summer Autumn
+journal journey jolly jelly
+because became become bacon
+I'm I'll I've I'd it's its
+don't won't can't isn't wasn't
+Quebec Zurich Vienna Yukon
+Oslo Kyoto Dublin Austin
+Xerox Jazz Quiz Fuzz
+minimum maximum mime mimic
+anything nothing something
+within without whether weather""".split("\n")
+
+NUMBERS_3 = """December 3rd, 2026
+Jan 1st, Feb 2nd, Mar 23rd
+Wed, Nov 4th at 7:30 pm
+5-6 PM, maybe 6:15
+Slept 5-7 hours
+Back by 10:45 am
+12/24/2026 and 01/02/2027
+2026-12-31 23:59
+The 21st, 22nd or 30th
+Ran 3.1 miles in 28:40
+1. eggs 2. bread 3. coffee
+Step 4 of 9, page 117
+Rent $1,250 due the 1st
+Gas $3.89/gal, 12.4 gal
+Call at 555-0198 ext. 42
+Suite 9F, desk 31
+Mile 13.1 at 1:52:30
+Weight 172.4 lb (-1.6)
+Temp 101.2 F at 3 am
+50% off, now $19.50
+v2.5.0-beta.1 on 12/17
+Chapter 7, pp. 88-104
+Apt 6C, 1820 Elm St
+ZIP 78701, PO Box 340
+Flight AA 2291 at 06:55
+Score 3-2 in the 9th
+x2, x10, 1e6, 2^8 = 256
+1/4 + 3/8 = 5/8
+7 days, 24 hrs, 60 min
+Q3 2027: 14% growth
+Tues 8-9:30, Thurs 4-5
+Born 06/14/1990
+Dose: 2 x 250 mg daily
+Order 3 @ $4.25 = $12.75
+Year 1, week 52, day 365
+Ages 4, 7 and 11
+Lot 19-B, row 8, #0306
+Wake 6:00, gym 6:30
+100 - 37 = 63; 63 x 2 = 126
+Fri the 13th, 9 to 5""".split("\n")
+
+CHARS_3 = """* - + = ~ / | _ # @ & %
+( ) [ ] { } < > ( ) [ ]
+. , ; : ! ? ' " . , ; :
+-> => <- ... -- ** ++ ::
+a d g q o a d g q o a q
+b h k l f b h k l f t d
+u v w n m u v w n m r i
+A F J K P X Y A F J K P
+x y z X Y Z k K p P b B
+W M N H U V W M N H U V
+G 6 b 6 g 9 q 9 B 8 b 8
+D O 0 Q C G D O 0 Q C G
+7th 8th 11th 12th 13th 31st
+am pm AM PM a.m. p.m.
+e.g. i.e. etc. vs. w/ w/o
+TODO DONE NOTE IDEA WAIT
+I l 1 | ! i j ; : I l 1
+S 5 s $ Z 2 z 7 T t + f
+c e o a c e o a C E O A
+x X * + x X * + y Y v V""".split("\n")
+
+
 SETS = {
     1: (("sentence", SENTENCES), ("words", WORDS), ("numbers", NUMBERS), ("chars", CHARS)),
     2: (("sentence", SENTENCES_2), ("words", WORDS_2), ("numbers", NUMBERS_2), ("chars", CHARS_2)),
+    3: (("sentence", SENTENCES_3), ("words", WORDS_3), ("numbers", NUMBERS_3), ("chars", CHARS_3)),
 }
 
 # The face and size a set's rows of characters are printed in, when not Helvetica at 9 points: in
 # Courier, l, I and 1 differ (in Helvetica l and I are one glyph), and the space between two
 # characters is as wide as a character.
-CHARS_FACE = {2: ("Courier", 10)}
+CHARS_FACE = {2: ("Courier", 10), 3: ("Courier", 10)}
 
 
 def rows(set=1):
@@ -442,7 +574,7 @@ def pdf(path, set=1):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--out", required=True)
-    ap.add_argument("--set", type=int, default=1, choices=sorted(SETS), help="the lines: 1 (the first sheets) or 2")
+    ap.add_argument("--set", type=int, default=1, choices=sorted(SETS), help="the lines: 1 (the first sheets), 2 or 3")
     a = ap.parse_args()
     print("%d sheets, %d rows, set %d" % (pdf(a.out, a.set), len(rows(a.set)), a.set))
 

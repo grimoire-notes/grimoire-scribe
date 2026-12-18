@@ -47,6 +47,9 @@ SET1_PDF = "b3a2c1a6ddeaf466c265712d0c1b75e650aafd42e002d2bd98968097b8d9cdb0"
 # collect.RETIRED, so a notebook made from it is refused with the reason.
 SET2_ROWS = "54edb0acfcfc914b448328417ed66849b1e1f6b7755a1f1679e2370f2faf0cf7"
 SET2_PDF = "0d93e2ffd3832b7310a54408bb00f52c08ff4e460abfdfacb7eacdbc727d8982"
+# Set 3, pinned when its PDF went to the Kindle to be written on (2026-12-18).
+SET3_ROWS = "8a2e1b131e9b14b4b0e12d49612df6d6a5cd3a7aabbc4584618c3c011ed92284"
+SET3_PDF = "770a7dc9a13bd8aae50be394deb80cf90204defe1e9f4596099f031aa0deaedd"
 
 
 def rows_digest(rows):
@@ -183,12 +186,40 @@ class Sets(unittest.TestCase):
         self.assertEqual(rows_digest(prompts.rows(2)), SET2_ROWS)
         self.assertEqual(hashlib.sha256(prompts.pdf_bytes(2)).hexdigest(), SET2_PDF)
 
+    def test_set3_pinned(self):
+        self.assertEqual(rows_digest(prompts.rows(3)), SET3_ROWS)
+        self.assertEqual(hashlib.sha256(prompts.pdf_bytes(3)).hexdigest(), SET3_PDF)
+
+    def test_set3_kinds_and_lines(self):
+        # What the owner's notes hold: diary sentences, rows of numbers as notes write them, the
+        # capitals set 2 left out, and the marks of notes. It shares no line with sets 1 and 2.
+        counts = {kind: len(lines) for kind, lines in prompts.SETS[3]}
+        self.assertEqual(counts, {"sentence": 40, "words": 20, "numbers": 40, "chars": 20})
+        self.assertTrue(all(line[0].isupper() for line in prompts.SENTENCES_3))
+        chars = {c for line in prompts.CHARS_3 for c in line.split() if len(c) == 1}
+        self.assertEqual({c for c in "AFJKPXY" if c not in chars}, set())
+        for mark in ("*", "->", "[", "]", "TODO", "DONE"):
+            self.assertTrue(any(mark in line.split() for line in prompts.CHARS_3), mark)
+        self.assertGreaterEqual(sum(any(c.isdigit() for c in line) for line in prompts.NUMBERS_3), 38)
+        found = [(a, b, why) for a in prompts.lines([3]) for b in prompts.lines([1, 2]) for why in [near(a, b)] if why]
+        self.assertEqual(found, [])
+        lines = prompts.lines([3])
+        found = [(a, b, why) for i, a in enumerate(lines) for b in lines[i + 1:] for why in [near(a, b)] if why]
+        self.assertEqual(found, [])
+
+    def test_set3_prints_its_characters_in_courier(self):
+        blob = prompts.pdf_bytes(3)
+        self.assertEqual(blob.count(b"/BaseFont /Courier "), 1)
+        self.assertEqual(blob.count(b"/F2 10 Tf"), len(prompts.CHARS_3))
+        for s in range(12):
+            self.assertIn(("(Handwriting sheet %d of 12, set 3. " % (s + 1)).encode(), blob)
+
     def test_retired_pdfs_are_made_no_longer(self):
         # collect.py refuses a notebook made from a retired PDF whatever --set says, so none may be a
         # PDF prompts.py makes now. Set 2's first build (3 sheets of each kind) is one.
         import collect as C
         made = {hashlib.sha256(prompts.pdf_bytes(s)).hexdigest() for s in prompts.SETS}
-        self.assertEqual(made, {SET1_PDF, SET2_PDF})
+        self.assertEqual(made, {SET1_PDF, SET2_PDF, SET3_PDF})
         self.assertEqual(set(C.RETIRED) & made, set())
         self.assertTrue(all(re.fullmatch("[0-9a-f]{64}", d) for d in C.RETIRED), list(C.RETIRED))
         self.assertIn("f8d39db3d329f236b12cc48822bc803e37d454a129a180f7044e43760f75a94c", C.RETIRED)
@@ -326,6 +357,12 @@ class Guard(unittest.TestCase):
         guarded = set(prompts.guarded())
         for line in prompts.lines([2]):
             self.assertIn(prompts.normal(line), guarded, line)
+
+    def test_every_set3_line_of_three_words_is_looked_for(self):
+        guarded = set(prompts.guarded())
+        for line in prompts.lines([3]):
+            if len(prompts.normal(line).split()) >= 3:
+                self.assertIn(prompts.normal(line), guarded, line)
 
     def test_cut_lines(self):
         a, b = prompts.SENTENCES_2[0], prompts.SENTENCES[0]
