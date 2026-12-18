@@ -4627,11 +4627,12 @@ mod tests {
                 assert!(!with(|st| st.expect.pending), "{}", String::from_utf8_lossy(key));
             }
         }
-        assert_eq!(with(|st| (st.expect_total, st.expect_failed)), (16, 15));
+        let refused = 2 * RESET_ON_READ.len() as i32; // (two checks of each key, each refused)
+        assert_eq!(with(|st| (st.expect_total, st.expect_failed)), (2 + refused, 1 + refused));
         // An expect still reads them (the count starts again).
         with(|st| st.expect_read(b"expect display.presents is "));
         expect_check(None);
-        assert_eq!(with(|st| (st.expect_total, st.expect_failed)), (17, 15));
+        assert_eq!(with(|st| (st.expect_total, st.expect_failed)), (3 + refused, 1 + refused));
     }
 
     #[test]
