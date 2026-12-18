@@ -350,9 +350,9 @@ status_bar_height() -> i32
 `storage:app-local` ([Capabilities](#capabilities)). `setting` returns the
 saved value for one manifest setting; a missing or invalid value reads as its default. `status`
 sets a line a test or a debug view can read. `request_redraw` asks to be drawn again after the
-delay (100 ms to 24 hours, or from a shorter floor, 50 ms at the least, on a platform whose panel
-takes an app's frames sooner: the kit's metric REDRAW_MIN, 52, says the floor; a value outside is
-taken as the nearer end); timers and polling belong behind it rather than a busy loop. `close`
+delay (100 ms to 24 hours, or from a shorter floor on a platform whose screen takes an app's frames
+sooner: 50 ms at the least on a panel, 4 ms on a screen that shows each frame as it is presented;
+the kit's metric REDRAW_MIN, 52, says the floor; a value outside is taken as the nearer end); timers and polling belong behind it rather than a busy loop. `close`
 asks the host to run `app_stop`, save and return Home. `toast` shows a short Grimoire message.
 
 One redraw request stands at a time: the soonest asked for, whichever call of the module asked (a
@@ -472,7 +472,7 @@ The host calls a module's `app_draw` (a drawing pass), `app_pointer`, `app_key`,
 | an icon's name | 64 bytes, longer than any icon's; a longer one is not read and names no icon, so the grid is drawn, as for any name Grimoire does not know |
 | a key passed to `setting` | 64 bytes, the longest a setting's key can be; a longer one is no setting's and returns `0` |
 | what `wifi_ssid` writes | 32 bytes at most, the longest a network's name is |
-| `request_redraw`'s delay | 100 ms to 86,400,000 ms (24 hours); a value outside is taken as the nearer end, so an app has itself drawn again, and the screen refreshed, at most ten times a second. A platform whose panel takes an app's frames sooner gives a shorter floor, 50 ms at the least (twenty times a second); the kit's metric REDRAW_MIN (52) says the floor where the app runs |
+| `request_redraw`'s delay | 100 ms to 86,400,000 ms (24 hours); a value outside is taken as the nearer end, so an app has itself drawn again, and the screen refreshed, at most ten times a second. A platform whose panel takes an app's frames sooner gives a shorter floor, 50 ms at the least (twenty times a second), and a screen that shows each frame as it is presented gives its frame, 4 ms at the least; the kit's metric REDRAW_MIN (52) says the floor where the app runs |
 | a text's height, `px_milli` | 1 to 768,000 (768 px); a value outside is taken as the nearer end, by `text`, `text_at`, `text_width` and `text_height` alike |
 | an icon | 1,024 px each way; in a larger rectangle it is drawn at that size, in the middle. The icons of `button`, `row`, `app_tile`, `fab` and `text_field` are held to it too |
 | a line's width | 0.1 to 4,096 px; a value outside is taken as the nearer end |

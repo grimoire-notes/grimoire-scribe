@@ -48,7 +48,8 @@ pub trait Platform: Sync {
         false
     }
     /// app_redraw_min_ms: the shortest delay an app's `request_redraw` is given, in ms (the app host holds it to
-    /// 50..=100). 100 (the default) where a fast refresh is no sooner done than the Kindle's.
+    /// 4..=100). 100 (the default) where a fast refresh is no sooner done than the Kindle's; a panel's 50 or more; a
+    /// screen that shows each frame as it is presented, its frame.
     fn app_redraw_min_ms(&self) -> i32 {
         100
     }

@@ -109,10 +109,11 @@ pub const APP_STATUS_MAX: usize = 256;
 pub const APP_TOAST_MAX: usize = 256;
 /// The bytes of the connected network's name that `wifi_ssid` writes: the longest a network's name is.
 pub const APP_SSID_MAX: usize = 32;
-/// The shortest delay `request_redraw` is given on a platform whose panel takes an app's frames sooner than the
+/// The shortest delay `request_redraw` is given on a platform whose screen takes an app's frames sooner than the
 /// Kindle's (display.rs app_redraw_min_ms): a platform's floor is held to this..=APP_REDRAW_MIN_MS
-/// (app_redraw_floor_ms).
-pub const APP_REDRAW_FLOOR_MS: i32 = 50;
+/// (app_redraw_floor_ms). A panel answers 50 or more (the Supernote port 50); a screen that shows each frame as it
+/// is presented may answer its frame, down to this: a 250 Hz screen's (#591).
+pub const APP_REDRAW_FLOOR_MS: i32 = 4;
 /// The kit's metric REDRAW_MIN (docs/KIT.md, Metrics), the app host's own: the shortest delay `request_redraw` is given
 /// here, in ms (app_redraw_floor_ms). A widget, and a Grimoire before 2.5.0, answer -1.
 pub const M_REDRAW_MIN: i32 = 52;
@@ -824,6 +825,27 @@ pub fn app_redraw_floor_ms() -> i32 {
     app_redraw_min_ms().clamp(APP_REDRAW_FLOOR_MS, APP_REDRAW_MIN_MS)
 }
 
+/// How long the main loop waits for input, `wait` ms by its own rule, with an open app whose asked-for pass is due in
+/// `left` ms (None: none stands) on a platform whose floor is `floor` (app_redraw_floor_ms). Where the floor is under
+/// the loop's wait, a screen that shows each frame as it is presented (#591), the loop wakes when the pass is due:
+/// waking only every `wait` ms would hold the app to that many passes a second whatever its floor. Elsewhere, a panel,
+/// the wait is the loop's own, and an app's passes come at its wakes as they always have.
+pub fn app_loop_wait_ms(left: Option<u32>, floor: i32, wait: u32) -> u32 {
+    match left {
+        Some(left) if floor < wait as i32 => left.min(wait),
+        _ => wait,
+    }
+}
+
+/// `app_loop_wait_ms` for the main loop at `now`, by the app's clock: the open app's request, if any.
+pub fn apphost_loop_wait_ms(a: &App, now: u32, wait: u32) -> u32 {
+    if !a.app_view.open {
+        return wait;
+    }
+    let left = a.app_view.runtime.as_ref().and_then(|r| r.redraw_left(now));
+    app_loop_wait_ms(left, app_redraw_floor_ms(), wait)
+}
+
 /// Rows the same before and after a fast pass, this many in a row, part its changes into bands refreshed apart
 /// (apphost_apart). Fewer lie between the lines of one text, or between the cells of one board, which are one change
 /// and better one refresh; and two bands this close, refreshed as one, cost no more than this many rows of their width.
@@ -1382,6 +1404,15 @@ impl AppRuntime {
     /// stopped.
     pub fn redraw_due(&self, now: u32) -> bool {
         self.error.is_none() && self.store.data().redraw_at.is_some_and(|r| r.due(now))
+    }
+
+    /// How long, by the app's clock, until the module's asked-for pass is due (0 once it is): none while no request
+    /// stands, or for a module that has stopped.
+    pub fn redraw_left(&self, now: u32) -> Option<u32> {
+        if self.error.is_some() {
+            return None;
+        }
+        self.store.data().redraw_at.map(|r| r.left(now))
     }
 
     /// `redraw_due`, and the request is taken: the host's tick asks this once and then draws the app, so one
