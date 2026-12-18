@@ -492,6 +492,10 @@ pub struct WidgetSpec {
     pub minimizable: bool,
     /// App packages only: show Grimoire's shared status bar over the app. Widget packages ignore it.
     pub status_bar: bool,
+    /// App packages only: a fast pass whose changed part is black and white, before and after, may be sent with the
+    /// platform's quickest two-level refresh (the Kindle's A2, issue #599). False when absent; widget packages
+    /// ignore it, and a Grimoire before it ignores the key.
+    pub quick_refresh: bool,
     pub size: WidgetSize,
 }
 
@@ -721,6 +725,7 @@ pub fn widget_package_parse(text: &str) -> Result<WidgetPackage, String> {
             icon_size: ystr(s, "icon_size").parse().unwrap_or(0),
             minimizable: ybool(s, "minimizable", true),
             status_bar: ybool(s, "status_bar", true),
+            quick_refresh: ybool(s, "quick_refresh", false),
             size: ysize(s.get("size"))?,
         };
     }
@@ -1979,7 +1984,13 @@ spec:
         assert_eq!(p.platforms, ["all"]);
         assert_eq!(p.spec.size.default, (220, 160));
         assert_eq!(p.spec.size.mode, WidgetSizeMode::Resizable);
+        assert!(!p.spec.quick_refresh, "quick_refresh: false when absent");
         widget_package_validate(&p, 1860, 2480).unwrap();
+        // (quick_refresh read as status_bar is, issue #599)
+        for (line, want) in [("  quick_refresh: true\n", true), ("  quick_refresh: false\n", false)] {
+            let p = widget_package_parse(&manifest("com.example.test").replace("  minimizable: true\n", &format!("  minimizable: true\n{line}"))).unwrap();
+            assert_eq!(p.spec.quick_refresh, want, "{line}");
+        }
         // (a name that only begins as the state folder's or the manifest's does, and those names deeper in the path)
         for path in ["states/widget.bin", "state.bin", "package.yaml.bin", "dist/package.yaml", "dist/state/widget.bin", "Dist/Widget.BIN"] {
             let p = widget_package_parse(&manifest("com.example.test").replace("path: dist/widget.bin", &format!("path: {path}"))).unwrap();

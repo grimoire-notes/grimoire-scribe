@@ -869,6 +869,29 @@ pub fn canvas_downsample_keep_lines(dst: &mut Canvas, src: &Canvas, weight: f32)
 // (musl), and so did the search of a changed row's ends. On the Scribe an app's pass took 16.0 ms to compare the
 // whole screen so and 5.9 a word at a time (issue #598).
 
+/// Whether every pixel of `r` (cut to the canvas) is black or white, 0 or 255: what a two-level refresh shows as it is
+/// (display.rs display_quick, issue #599). True for a rect with nothing of it on the canvas. Eight pixels at a time:
+/// a byte is 0 or 255 when each of its bits but the lowest is the bit below it, so a word's bytes all are when
+/// `v ^ (v << 1)` holds no bit but at a byte's lowest (where the byte below's top bit lands).
+pub fn canvas_two_level(c: &Canvas, r: Rect) -> bool {
+    let r = rect_intersect(r, Rect { x: 0, y: 0, w: c.w, h: c.h });
+    if rect_is_empty(r) {
+        return true;
+    }
+    let stride = c.stride.max(0) as usize;
+    let (x0, w) = (r.x as usize, r.w as usize);
+    if stride < x0 + w || c.px.len() < stride * (r.y + r.h) as usize {
+        return false;
+    }
+    const LOW: u64 = 0x0101_0101_0101_0101;
+    (r.y..r.y + r.h).all(|y| {
+        let row = &c.px[y as usize * stride + x0..y as usize * stride + x0 + w];
+        let words = row.chunks_exact(8);
+        words.remainder().iter().all(|&p| p == 0 || p == 255)
+            && words.map(row_word).all(|v| (v ^ (v << 1)) & !LOW == 0)
+    })
+}
+
 /// Eight bytes of a row, from `chunks_exact(8)`, as one word.
 #[inline]
 fn row_word(b: &[u8]) -> u64 {
@@ -1337,6 +1360,31 @@ mod tests {
         assert_eq!(canvas_changed_rect(&kept, &c, part), Rect { x: 8, y: 5, w: 12, h: 7 });
         assert_eq!(canvas_changed_rect(&kept, &c, Rect { x: 30, y: 25, w: 12, h: 9 }), Rect { x: 30, y: 25, w: 12, h: 9 });
         assert_eq!(canvas_changed_rect(&canvas(12, 8), &c, part), part);
+    }
+
+    #[test]
+    fn two_level_is_every_pixel_black_or_white_a_word_at_a_time_as_a_pixel_at_a_time() {
+        let mut c = canvas(41, 6);
+        let all = Rect { x: 0, y: 0, w: 41, h: 6 };
+        assert!(canvas_two_level(&c, all));
+        canvas_fill(&mut c, Rect { x: 3, y: 1, w: 30, h: 4 }, 0);
+        assert!(canvas_two_level(&c, all));
+        assert!(canvas_two_level(&c, Rect { x: -5, y: -5, w: 100, h: 100 }), "cut to the canvas");
+        assert!(canvas_two_level(&c, Rect { x: 60, y: 0, w: 5, h: 5 }), "nothing of it on the canvas");
+        // each gray, at each place of a word and in the bytes past the last whole one, is seen; and not outside the rect
+        for gray in [1u8, 2, 64, 127, 128, 129, 191, 253, 254] {
+            for x in 0..41 {
+                let mut d = c.clone();
+                d.px[(2 * d.stride + x) as usize] = gray;
+                assert!(!canvas_two_level(&d, all), "gray {gray} at {x}");
+                assert!(!canvas_two_level(&d, Rect { x, y: 2, w: 1, h: 1 }));
+                assert!(canvas_two_level(&d, Rect { x: 0, y: 3, w: 41, h: 3 }), "gray {gray} at {x}: not in the rect");
+                if x > 0 {
+                    assert!(canvas_two_level(&d, Rect { x: 0, y: 0, w: x, h: 6 }));
+                }
+            }
+        }
+        assert!(!canvas_two_level(&Canvas { w: 41, h: 6, stride: 41, ..Canvas::default() }, all), "no pixels: not known");
     }
 
     /// The changed rect, a pixel at a time: what the word-wise compare must answer (issue #598).
