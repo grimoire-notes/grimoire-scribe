@@ -391,7 +391,7 @@ physical button bounce, e-ink appearance or owner success rates.
 
 | Command | Meaning |
 | --- | --- |
-| `shape NAME X Y SIZE_MM [MS] [ROT] [SEED] [REV]` | Synthetic one-finger frames through touchgest every 13 ms; names from `fingershape_synth::SHAPES`, including `Z`, `N`, `S`, `circle`, `alpha`, `triangle`, `V`, `check`, `zigzag`, `square`. Defaults: 900 ms, rotation 0 degrees, seed 1. A trailing REV token reverses drawing direction. Coordinates are the centre in screen pixels; size is millimetres. |
+| `shape NAME X Y SIZE_MM [MS] [ROT] [SEED] [REV]` | Synthetic one-finger frames through touchgest every 13 ms; names from `fingershape_synth::SHAPES`, including `Z`, `N`, `S`, `circle`, `alpha`, `triangle`, `V`, `check`, `zigzag`, `square`. Defaults: 900 ms, rotation 0 degrees, seed 1. A trailing token reverses the drawing direction; `mirror` instead draws the shape mirrored left to right (a spiral turning the other way), and `mirror-rev` mirrored and backward. Coordinates are the centre in screen pixels; size is millimetres. |
 | `fpath X1 Y1 X2 Y2 ... [MS]` | Exact screen-pixel polyline through touchgest; at least two points, default 600 ms. An odd final argument is the duration. |
 | `trace FILE` | Replay `F` contact frames and `P` pen states on their kernel-time deltas using the shared trace parser; advances ticks between frames. Recorded `E` decisions are evidence, not injected actions. |
 

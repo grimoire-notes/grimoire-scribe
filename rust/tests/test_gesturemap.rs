@@ -213,6 +213,40 @@ fn the_names() {
     }
 }
 
+/// A spiral for Undo and its mirror image for Redo (issue #602): kept side by side, as a pair the
+/// reader finds again at load and after every change, never stored.
+fn pairs_follow_the_set() {
+    use grimoire::fingershape_synth::*;
+    let d = Draw::default();
+    let spiral = ideal("spiral", &d);
+    let mirrored = ideal("spiral", &Draw { aspect: -100, ..d });
+    let pair = |m: &GestureMap, action: i32| gesturemap_shape_of(m, action).and_then(|g| g.pair);
+    let (mut m, _) = parsed("");
+    check!(gesturemap_shape_set(&mut m, SHORTCUT_UNDO, &[spiral, spiral], FS_SLIP_FAR) == 0);
+    check!(pair(&m, SHORTCUT_UNDO).is_none());
+    // kept beside the spiral, not moved from Undo
+    check!(gesturemap_shape_set(&mut m, SHORTCUT_REDO, &[mirrored, mirrored], FS_SLIP_FAR) == 0);
+    let p = pair(&m, SHORTCUT_UNDO);
+    check!(p.is_some() && pair(&m, SHORTCUT_REDO) == p);
+    // written as two format 1 lines and read back: the pair is found at load
+    let mut text = Vec::new();
+    check!(gesturemap_format(&m, &mut text));
+    let written = String::from_utf8(text).unwrap();
+    check!(written.contains("shape.undo=1,2,") && written.contains("shape.redo=1,2,"));
+    let (mut back, n) = parsed(&written);
+    check!(n == 0 && pair(&back, SHORTCUT_UNDO) == p && pair(&back, SHORTCUT_REDO) == p);
+    // clearing one leaves the other unpaired: it fires drawn either way again
+    gesturemap_clear_action(&mut back, SHORTCUT_REDO);
+    check!(gesturemap_shape_of(&back, SHORTCUT_REDO).is_none() && pair(&back, SHORTCUT_UNDO).is_none());
+    // the mirror image drawn backward turns the spiral's way: it is Undo's shape, and moves, and
+    // pairs with Redo's in its place
+    let mirrored_back = ideal("spiral", &Draw { aspect: -100, reverse: true, ..d });
+    check!(gesturemap_shape_set(&mut m, SHORTCUT_NEXT_PAGE, &[mirrored_back, mirrored_back], FS_SLIP_FAR) == SHORTCUT_UNDO);
+    check!(gesturemap_shape_of(&m, SHORTCUT_UNDO).is_none());
+    let moved = pair(&m, SHORTCUT_NEXT_PAGE);
+    check!(moved.is_some() && pair(&m, SHORTCUT_REDO) == moved);
+}
+
 fn recorded_samples(name: &str) -> [FsSample; 2] {
     let s = grimoire::fingershape_synth::ideal(name, &grimoire::fingershape_synth::Draw::default());
     [s, s]
@@ -715,6 +749,7 @@ fn test_gesturemap() {
     run!(key_for_order);
     run!(the_names);
     run!(writing_patterns_and_shapes);
+    run!(pairs_follow_the_set);
     run!(shape_formats_load_and_write_back);
     run!(owners_format_1_lines_load_and_fire);
     run!(format2_fixture_is_current);

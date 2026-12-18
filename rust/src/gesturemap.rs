@@ -219,6 +219,19 @@ fn value_action(v: &[u8]) -> Option<i32> {
 }
 
 impl GestureMap {
+    /// Every shape's pair from the whole set (fs_pair_all): after every change to the shapes.
+    fn pair_shapes(&mut self) {
+        let n = self.shapes.len().min(FS_SHAPES_MAX);
+        let mut bank = [FsGesture::default(); FS_SHAPES_MAX];
+        for (b, (_, g)) in bank.iter_mut().zip(self.shapes.iter()) {
+            *b = *g;
+        }
+        fs_pair_all(&mut bank[..n]);
+        for (b, (_, g)) in bank.iter().zip(self.shapes.iter_mut()) {
+            g.pair = b.pair;
+        }
+    }
+
     /// Carries a line for a later version, in place of an earlier one with the same key: false when
     /// it does not fit.
     fn carry(&mut self, key: &[u8], line: &[u8]) -> bool {
@@ -451,6 +464,7 @@ pub fn gesturemap_parse(m: &mut GestureMap, text: &[u8]) -> i32 {
             refused += 1;
         }
     }
+    m.pair_shapes();
     m.refused += refused;
     refused
 }
@@ -721,6 +735,7 @@ pub fn gesturemap_clear_action(m: &mut GestureMap, action: i32) {
         }
     }
     m.shapes.retain(|(a, _)| *a != action);
+    m.pair_shapes();
     m.uncarry(format!("shape.{}", shortcut_action_name(action).unwrap_or("")).as_bytes());
 }
 
@@ -787,6 +802,7 @@ pub fn gesturemap_shape_set(m: &mut GestureMap, action: i32, samples: &[FsSample
         .binary_search_by_key(&action, |(a, _)| *a)
         .unwrap_err();
     m.shapes.insert(at, (action, g));
+    m.pair_shapes();
     m.uncarry(format!("shape.{}", shortcut_action_name(action).unwrap_or("")).as_bytes());
     if lost != 0 {
         m.uncarry(format!("shape.{}", shortcut_action_name(lost).unwrap_or("")).as_bytes());

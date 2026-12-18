@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Grimoire 2.5.0-beta.0\n"
 "Report-Msgid-Bugs-To: https://github.com/ganten1998/grimoire-scribe/issues\n"
-"POT-Creation-Date: 2026-12-17 18:01-0600\n"
+"POT-Creation-Date: 2026-12-18 11:20-0600\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -7615,6 +7615,15 @@ msgstr ""
 #: rust/src/library.rs
 #, c-format
 msgid "That is the shape for %s. Use moves it here."
+msgstr ""
+
+#. TRANSLATORS: the record card's status line (two lines at 34 px in 1292 px) when the new
+#. shape is kept although it is much like another action's shape, because the two turn
+#. opposite ways (a spiral and its mirror image, a circle each way); %s is that action.
+#: rust/src/library.rs
+#, c-format
+msgid ""
+"Kept apart from %s by the way it turns. Draw each the way you drew it here."
 msgstr ""
 
 #. TRANSLATORS: the record card's status line (two lines at 34 px in 1292 px) when the new

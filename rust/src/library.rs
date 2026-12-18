@@ -4323,6 +4323,17 @@ fn check_shape_candidate(a: &mut App) -> bool {
         }
         FsSeparation::Clear => None,
     };
+    // A near shape recorded turning the other way is kept as its pair (issue #602): each fires only
+    // drawn its own way, which the card says.
+    let pair = if same.is_some() {
+        None
+    } else {
+        others[..no].iter().position(|h| fs_pair_distance(&candidate, h).is_some()).map(|i| other_actions[i])
+    };
+    if let Some(p) = pair {
+        qlog!("shape record: %s pairs with %s (they turn opposite ways)", name,
+            shortcut_action_name(p).unwrap_or("unknown"));
+    }
     {
         let s = lib(a);
         s.record_phase = RecordPhase::Checking;
@@ -4354,8 +4365,8 @@ fn check_shape_candidate(a: &mut App) -> bool {
             FS_MIXED => "mixed",
             _ => "open",
         };
-        qlog!("shape record: %s checked: %d samples, spread %d, thr %d, slip %d (path %s), cap %d, %s, %s",
-            name, n as i32, candidate.spread, candidate.thr, slip, &near, cap, &turn, closure);
+        qlog!("shape record: %s checked: %d samples, spread %d, thr %d, slip %d (path %s), cap %d, %s, %s, hand %d",
+            name, n as i32, candidate.spread, candidate.thr, slip, &near, cap, &turn, closure, candidate.hand);
     }
     let s = lib(a);
     s.record_slip = slip;
@@ -4366,6 +4377,14 @@ fn check_shape_candidate(a: &mut App) -> bool {
         // TRANSLATORS: the record card's status line; %s is the action that already owns this shape.
         csnprintf!(&mut line, 256, tr("That is the shape for %s. Use moves it here."), action_label(loser));
         s.record_same_action = loser;
+        s.record_line = line;
+    } else if let Some(p) = pair {
+        let mut line = String::new();
+        // TRANSLATORS: the record card's status line (two lines at 34 px in 1292 px) when the new
+        // shape is kept although it is much like another action's shape, because the two turn
+        // opposite ways (a spiral and its mirror image, a circle each way); %s is that action.
+        csnprintf!(&mut line, 256, tr("Kept apart from %s by the way it turns. Draw each the way you drew it here."),
+            action_label(p));
         s.record_line = line;
     } else if cap < candidate.thr {
         // TRANSLATORS: the record card's status line (two lines at 34 px in 1292 px) when the new

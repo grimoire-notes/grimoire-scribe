@@ -2670,6 +2670,21 @@ checks run before saving, with progress/refusal text in the line's own rectangle
   never compared, at recording or at runtime; any other shape, or a draw whose ends are between a
   seventh and a fifth apart, meets both. (An arc of 335 degrees, its ends under a fifth apart,
   read open at first, and over a third of its draws closed and fired a recorded circle's action.)
+- Pairs (issue #602): two shapes that turn opposite ways are never near either. A shape's hand is
+  the way it turns: its winding, the degrees its heading turns from start to end, at least 60 one
+  way in every sample (an S, a Z or an N turns both ways about equally and has none). A spiral and
+  its mirror image, or a circle and the same circle drawn the other way, are near as clouds (47 and
+  13 per mille, within both thresholds) and were refused as one action's shape; now the second is
+  kept as the first one's pair ("Kept apart from Undo by the way it turns. Draw each the way you
+  drew it here."). A pair is the set's, found again at load and after every change, never stored.
+  At runtime a draw that turns one way does not compare with a paired shape recorded the other
+  way, which stands in the winner's way only when the draw is nearer it by more than 35 less the
+  pair's own distance. So a circle each way is told apart by the hand alone, and a spiral drawn
+  backward (from the outside in, which turns the way its mirror does, its cloud still the
+  spiral's) fires neither of a spiral pair (`shape: no ACTION (OtherWay) ...`). An unpaired shape
+  fires drawn either way, as before. Measured on synthetic writers over twelve kinds of pair, a
+  draw the way it was recorded fires its own shape as often as that shape alone (within 2%) and
+  never the other.
 - The slip check refuses nothing. It measures the slip distance, the least distance from the
   shape to 1764 synthetic slips of the finger, once, before Use ("Checking how near a slip
   comes..."), and saves it with the shape (gestures.ini format 2, docs/FORMAT.md). At runtime it
@@ -2685,7 +2700,8 @@ checks run before saving, with progress/refusal text in the line's own rectangle
 
 grimoire.log has a line for each record check (`shape record: ACTION ...`: refused and why, a
 sample unlike the earlier ones with its distance, same as or too close to another action with the
-distances and thresholds, and the slip distance, cap, turn and closure once checked) and, on a
+distances and thresholds, a pair with the shape it pairs with, and the slip distance, cap, turn,
+closure and hand once checked) and, on a
 page, for each shape that fired or came near (`shape: fired ACTION d1 D cap C thr T d2 D2`, or
 `shape: no ACTION (REASON) ...`). Moving a
 binding names the losing action; replacing a carried newer shape requires an explicit second

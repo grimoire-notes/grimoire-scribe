@@ -274,7 +274,7 @@ pub struct Draw {
     pub size_mm: i32,
     /// turned by this, degrees
     pub rot: i32,
-    /// x stretched by this % (aspect)
+    /// x stretched by this % (aspect); negative mirrors the shape left to right
     pub aspect: i32,
     /// drawn backward
     pub reverse: bool,

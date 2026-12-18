@@ -2491,6 +2491,11 @@ The live keys are:
   from firing a shape of several turns; it now fires for them.) A stored
   SLIP is a distance to the slips of the version that measured it: a change to the generated slips
   must bump the format (3) or measure the shapes again when they load.
+- Drawing order is what tells a shape's pair apart (issue #602): two shapes near as clouds that
+  turn opposite ways as drawn (a spiral and its mirror image, a circle each way) are a pair, and
+  each fires only drawn its own way. A pair is not stored: the reader finds it from the samples at
+  load. A version before issue #602 reads both lines as before; at runtime it compares a draw with
+  both, so it fires either only when one is clearly nearer.
 
 Touch and shape bindings accept registered actions that allow the matching source, or `nothing` for
 a cleared built-in touch slot. `hold-eraser` is refused for touch and shapes because it needs a
