@@ -2,25 +2,25 @@
 language model, its lines joined with spaces, against a person's transcription of the page joined the same way, so
 a line found wrong costs what it costs the reading.
 
-    notescore.py TRUTH.jsonl MODEL LM|- [key=value ...] [--show]
+    notescore.py TRUTH.jsonl MODEL LM|- [key=value ...] [--show] --roots DIR[:DIR...]
 
 TRUTH holds a page a line: {"id", "notebook" (its folder's name), "page" (from 1), "lines": [the page's text, line by
 line, as written]}, with "unsure" (words the transcriber guessed) and "note" for a reader. The notebooks are looked
-for under ROOTS (private copies of the devices' Grimoire folders). LM "-" reads by best path; key=value pairs are
+for under the --roots folders (copies of the devices' Grimoire folders). LM "-" reads by best path; key=value pairs are
 the reading's constants (decode.reader_for). The owner's first set, n01 (8 pages, 173 lines, 3,758 characters, 2026-12-18),
-is private: ~/KindleLab/hwr/real/n01-truth.jsonl."""
+is private: DATA/real/n01-truth.jsonl."""
 import json, os, sys, multiprocessing
 sys.path.insert(0, os.getcwd())
 import data as D, decode, export, features, pages, pagereader as PR
-ROOTS = [os.path.expanduser("~/KindleLab/hwr/notes-src/kindle-20261217/grimoire/notebooks"),
-         os.path.expanduser("~/KindleLab/backups/manta-grimoire/Grimoire")]
+ROOTS = []
 G = {}
 def find(nb):
     for r in ROOTS:
         for dp, dn, fn in os.walk(r):
             if os.path.basename(dp) == nb and "notebook.ini" in fn:
                 return dp
-def init(model, lm, k):
+def init(model, lm, k, roots):
+    ROOTS[:] = roots
     G["m"] = export.read_model(model)
     G["rd"] = decode.reader_for(lm, **k) if lm != "-" else None
 def page(t):
@@ -34,9 +34,10 @@ def page(t):
     return t["id"], len(got), len(t["lines"]), D.edit_distance(a, b), len(b), got
 if __name__ == "__main__":
     truth, model, lm = sys.argv[1:4]
-    k = {kv.split("=")[0]: float(kv.split("=")[1]) for kv in sys.argv[4:] if "=" in kv}
+    k = {kv.split("=")[0]: float(kv.split("=")[1]) for kv in sys.argv[4:] if "=" in kv and not kv.startswith("-")}
+    roots = [os.path.expanduser(r) for r in sys.argv[sys.argv.index("--roots") + 1].split(":")]
     rows = [json.loads(l) for l in open(truth)]
-    with multiprocessing.get_context("spawn").Pool(8, init, (model, lm, k)) as pool:
+    with multiprocessing.get_context("spawn").Pool(8, init, (model, lm, k, roots)) as pool:
         res = pool.map(page, rows)
     E = N = 0
     per = []
