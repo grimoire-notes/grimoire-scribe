@@ -1400,6 +1400,26 @@ characters), each on an odd-numbered row of a page (1, 3, 5, 7 or 9, counting fr
 rows to train on. The `donated` source refuses w01 by name (`data.TEST_WRITERS`), every row of
 set 1 under any name, and a row whose text is not its set's.
 
+**Everyday notes.** A page of notes is read as a free page: `pagereader.py` finds its lines by
+writing order (a stroke near the height of the one before continues its line; one far above or
+below, or lower after the pen came back to the left margin, starts one), and inside a line reads
+words left to right. `notescore.py` scores whole pages against a person's transcription, so a line
+found wrong costs what it costs the reading; `notes.py` turns transcribed pages into donated rows
+of set `"notes"`, one a line, each line's ink as the page reader finds it:
+
+```sh
+$PY notescore.py DATA/real/n01-truth.jsonl MODEL.bin LM.lm --roots DIR[:DIR...]
+$PY notes.py LABELS.jsonl --writer notes1 --roots DIR[:DIR...] --out DATA/real/notes1.jsonl --test DATA/real/n01-truth.jsonl
+```
+
+A labels file has one label for each line the page reader finds (null for a drawing, a struck word
+or a line found wrong) and the lines whose reading was guessed, which are left out; `notes.py`
+refuses a page whose labels do not count the reader's lines and a page of the `--test` file. The
+`donated` source takes a notes row's text as given (there is no sheet to hold it to), with the
+sheets' held-out rule. The owner's first set (2026-12-18): n01, 8 pages and 3,758 characters, is
+the test of whole pages and is never trained on; notes1, 20 other pages of their Grimoire notebooks
+(301 lines, 5,103 characters, 51 lines held out), trains. Both are private.
+
 ## Left for the runtime (stage B)
 
 - **Erased ink.** An erase stroke hides ink without removing it from the page file, so a reader

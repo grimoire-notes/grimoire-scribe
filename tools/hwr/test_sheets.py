@@ -543,6 +543,36 @@ class Donated(unittest.TestCase):
             D.donated_units(self.data, "w03", "train")
         self.assertIn("set 1", str(e.exception))
 
+    def test_notes_rows_are_the_readers_lines_with_their_labels(self):
+        import notes, pages, pagereader as PR
+        nb = write_notebook(os.path.join(self.data, "notes", "20261201-000000-aaaa"), 2)
+        _, _, ink = PR.ink_of(pages.notebook_pages(nb)[0])
+        found = PR.segment(ink)
+        self.assertGreater(len(found), 3)
+        labels = ["line %d, as written" % r for r in range(len(found))]
+        labels[1] = None                                           # left out
+        page = {"id": "t1", "notebook": "20261201-000000-aaaa", "page": 1, "labels": labels, "unsure": [2]}
+        rows = notes.rows([page], "x1", [self.data])
+        kept = [r for r in range(len(found)) if r not in (1, 2)]
+        self.assertEqual([u["row"] for u in rows], kept)
+        self.assertEqual([u["text"] for u in rows], [labels[r] for r in kept])
+        self.assertTrue(all(u["set"] == "notes" and u["writer"] == "x1" and u["sheet"] == 0 for u in rows))
+        self.assertEqual([len(u["strokes"]) for u in rows], [len(found[r]) for r in kept])
+        os.makedirs(os.path.join(self.data, "real"), exist_ok=True)
+        with open(os.path.join(self.data, "real", "x1.jsonl"), "w") as f:
+            f.write("".join(json.dumps(u) + "\n" for u in rows))
+        train, val = D.donated_units(self.data, "x1", "train"), D.donated_units(self.data, "x1", "val")
+        self.assertEqual(sorted(t for _, t, _ in train + val), sorted(labels[r] for r in kept))   # no sheet to hold them to
+        self.assertEqual([t for _, t, _ in val], [labels[r] for r in kept if D.held_out(0, r)])
+        with self.assertRaises(SystemExit) as e:                   # the reader finds another count of lines
+            notes.rows([dict(page, labels=labels[:-1])], "x1", [self.data])
+        self.assertIn("labels for the %d lines" % len(found), str(e.exception))
+        with self.assertRaises(SystemExit) as e:                   # a page of the test
+            notes.rows([page], "x1", [self.data], test={("20261201-000000-aaaa", 1)})
+        self.assertIn("a page of the test", str(e.exception))
+        with self.assertRaises(SystemExit):
+            notes.rows([dict(page, notebook="20261201-000000-bbbb")], "x1", [self.data])
+
     def test_rows_that_are_not_their_sets_rows_are_refused(self):
         path = self.collected()
         rows = read_jsonl(path)

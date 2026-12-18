@@ -174,7 +174,9 @@ def donated_units(data, writer, part):
     every row but the held-out slice, "val" the held-out slice. A row with no ink or an erase stroke
     across it is left out, as evaluate.py --ink leaves it out. Refused: a test writer, a row written
     by one, a row of set 1, and a row whose text is not its set's row in prompts.py (sheets collected
-    with the wrong --set, or lines changed after they were written)."""
+    with the wrong --set, or lines changed after they were written). A row of set "notes" (notes.py:
+    a line of everyday notes and a person's transcription of it) has no sheet to hold its text to,
+    and is taken as it is."""
     if part not in ("train", "val"):
         raise ValueError("part: train or val, not %r" % part)
     _writers([writer])
@@ -192,10 +194,11 @@ def donated_units(data, writer, part):
         if s == 1:
             raise SystemExit("%s: a row of set 1, whose lines are the test's text; collect.py --set names "
                              "the sheets a notebook was made from" % where)
-        if s in prompts.SETS and s not in sets:
-            sets[s] = {(sh, r): (kind, t) for sh, r, kind, t in prompts.rows(s)}
-        if sets.get(s, {}).get((u["sheet"], u["row"])) != (u["kind"], u["text"]):
-            raise SystemExit("%s: not that row of set %s's sheets in prompts.py" % (where, s))
+        if s != "notes":
+            if s in prompts.SETS and s not in sets:
+                sets[s] = {(sh, r): (kind, t) for sh, r, kind, t in prompts.rows(s)}
+            if sets.get(s, {}).get((u["sheet"], u["row"])) != (u["kind"], u["text"]):
+                raise SystemExit("%s: not that row of set %s's sheets in prompts.py" % (where, s))
         if held_out(u["sheet"], u["row"]) != (part == "val"):
             continue
         if not u["strokes"] or "erased" in u["flags"]:
