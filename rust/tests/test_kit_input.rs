@@ -1,7 +1,7 @@
 // test_kit_input.rs: the package kit's input (kithost.rs, docs/KIT.md, Events): the recogniser of a contact
 // (`KitPointer`: a tap, a press at HOLD_MS, the slop of TAP_SLOP_MM each way, a drag's start, gathered samples and
 // end, a cancel, the pen and a finger, more samples than a DRAG_MOVE holds), the pace of the passes input owes
-// (`KitInput`), the part of the screen a pass changed (`kit_keep`, `canvas_changed_rect`), and `kit_event`, `event_points` and `key_char`
+// (`KitInput`), the part of the screen a pass changed (`kit_keep`, `kit_keep_into`, `canvas_changed_rect`), and `kit_event`, `event_points` and `key_char`
 // in both hosts, with modules written for the purpose (tests/kitfix): their numbers, limits and charges, the body
 // before the first pass, the budget and stop rules of an event.
 mod kitfix;
@@ -290,6 +290,35 @@ fn the_part_a_pass_changed_is_the_box_of_the_pixels_that_differ_inside_the_part_
     canvas_fill(&mut c, Rect::new(399, 299, 1, 1), 0);
     assert_eq!(canvas_changed_rect(&kept, &c, cut), Rect::new(399, 299, 1, 1));
     assert!(kit_keep(&c, Rect::new(500, 500, 10, 10)).is_none(), "nothing of it on the screen");
+    canvas_free(&mut c);
+}
+
+/// The copy an app's passes keep (#598) answers as kit_keep's, pass after pass: the same memory while the part's size
+/// stays, a new copy when it changes, and none when nothing of the part is on the screen.
+#[test]
+fn the_copy_kept_from_pass_to_pass_answers_as_a_new_one_and_keeps_its_memory_while_the_size_stays() {
+    let mut c = Canvas::default();
+    assert_eq!(canvas_init(&mut c, 400, 300), 0);
+    let mut kept = KitKept::default();
+    let screen = Rect::new(0, 0, 400, 300);
+    assert_eq!(kit_keep_into(&c, screen, &mut kept), Some(screen));
+    let memory = kept.canvas().px.as_ptr();
+    for (i, at) in [Rect::new(150, 60, 10, 20), Rect::new(280, 230, 5, 5), Rect::new(0, 0, 1, 1), Rect::new(399, 0, 1, 300)].into_iter().enumerate() {
+        canvas_fill(&mut c, at, (i * 40) as u8);
+        assert_eq!(canvas_changed_rect(kept.canvas(), &c, screen), at, "pass {i}");
+        let (new, cut) = kit_keep(&c, screen).unwrap();
+        assert_eq!(kit_keep_into(&c, screen, &mut kept), Some(cut));
+        assert_eq!(kept.canvas().px, new.px, "pass {i}: the copy is the screen's");
+        assert_eq!(kept.canvas().px.as_ptr(), memory, "pass {i}: in the same memory");
+        assert!(rect_is_empty(canvas_changed_rect(kept.canvas(), &c, screen)));
+    }
+    // another size: a copy of it, and the change inside it alone
+    let part = Rect::new(350, 250, 200, 200);
+    assert_eq!(kit_keep_into(&c, part, &mut kept), Some(Rect::new(350, 250, 50, 50)));
+    assert_eq!((kept.canvas().w, kept.canvas().h), (50, 50));
+    canvas_fill(&mut c, Rect::new(399, 299, 1, 1), 0);
+    assert_eq!(canvas_changed_rect(kept.canvas(), &c, Rect::new(350, 250, 50, 50)), Rect::new(399, 299, 1, 1));
+    assert_eq!(kit_keep_into(&c, Rect::new(500, 500, 10, 10), &mut kept), None, "nothing of it on the screen");
     canvas_free(&mut c);
 }
 

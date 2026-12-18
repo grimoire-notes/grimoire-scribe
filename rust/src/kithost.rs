@@ -1081,6 +1081,43 @@ pub fn kit_keep(screen: &Canvas, at: Rect) -> Option<(Canvas, Rect)> {
     Some((kept, at))
 }
 
+/// A copy of the screen kept from one pass to the next (`kit_keep_into`): its canvas is made once for a size and
+/// used again, so a pass pays for the copy alone and not for new memory as well (on the Kindle Scribe a new copy of
+/// the whole screen took 9.8 ms an app's pass, a copy into the kept one 2.7, issue #598). Its Debug shows its size alone.
+#[derive(Default)]
+pub struct KitKept(Canvas);
+
+impl std::fmt::Debug for KitKept {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "KitKept({}x{})", self.0.w, self.0.h)
+    }
+}
+
+impl KitKept {
+    /// The copy the last `kit_keep_into` made.
+    pub fn canvas(&self) -> &Canvas {
+        &self.0
+    }
+}
+
+/// `kit_keep`, into `kept`: its canvas is made again only when the part's size is not the last one's. The part of
+/// the screen copied, or None as for kit_keep (and what `kept` holds then is no copy of this part).
+pub fn kit_keep_into(screen: &Canvas, at: Rect, kept: &mut KitKept) -> Option<Rect> {
+    let at = rect_intersect(at, Rect { x: 0, y: 0, w: screen.w, h: screen.h });
+    if rect_is_empty(at) {
+        return None;
+    }
+    let c = &mut kept.0;
+    if (c.w, c.h) != (at.w, at.h) || c.px.len() != at.w as usize * at.h as usize {
+        if canvas_init(c, at.w, at.h) != 0 {
+            canvas_free(c);
+            return None;
+        }
+    }
+    canvas_blit(c, screen, at, 0, 0);
+    Some(at)
+}
+
 // ---- the work of each call ----
 //
 // Each pays the fixed charge first, whatever it is given. A drawing call then does nothing more (and returns 0)
