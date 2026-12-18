@@ -62,8 +62,8 @@ def segment(strokes, small_share=0.4, band=0.6, far=1.5, back=2.0, merge=0.5, co
     tall and 2 H wide: a crossbar, a dash) is a mark like a small one. Lines written apart on one band (a word
     added to a line later) are then joined when they do not overlap and are less than `column_gap` H apart. A small
     mark (a dot, a crossbar, a comma, a quote) joins the line of the stroke written before it when it lies over
-    that line's ink, else the line whose band is nearest. Inside a line the strokes keep their writing order; the
-    parts of a joined line go left to right."""
+    that line's ink, else the line whose band is nearest. Inside a line the words go left to right (a word added
+    later where it belongs), each word's strokes in writing order."""
     if not strokes:
         return []
     H = scale_of(strokes)
@@ -107,10 +107,7 @@ def segment(strokes, small_share=0.4, band=0.6, far=1.5, back=2.0, merge=0.5, co
                     break
             if changed:
                 break
-    lines = []
-    for g in groups:
-        g = sorted(g, key=lambda k: extent(parts[k])[0])
-        lines.append([j for k in g for j in parts[k]])
+    lines = [[j for k in g for j in parts[k]] for g in groups]
     which = {j: n for n, L in enumerate(lines) for j in L}
     # Small marks.
     last_big = None
@@ -141,22 +138,24 @@ def segment(strokes, small_share=0.4, band=0.6, far=1.5, back=2.0, merge=0.5, co
             extra[target].append(i)
     out = []
     for n, L in enumerate(lines):
-        # (a small mark keeps its place in writing order among the line's strokes)
-        out.append(_place(L, extra[n]))
+        out.append(words_in_order(L + extra[n], box, H))
     order = sorted(range(len(out)), key=lambda n: extent(lines[n])[2])
     return [out[n] for n in order]
 
 
-def _place(line, marks):
-    """The line's strokes with the marks put in writing order after the stroke written before each."""
-    res = list(line)
-    for m in sorted(marks):
-        at = 0
-        for k, j in enumerate(res):
-            if j < m:
-                at = k + 1
-        res.insert(at, m)
-    return res
+def words_in_order(strokes_of_line, box, H, word_gap=0.5):
+    """A line's strokes in reading order: its words left to right (a word: strokes whose spans overlap or stand
+    less than `word_gap` H apart), each word's strokes in writing order."""
+    idx = sorted(strokes_of_line, key=lambda j: box[j][0])
+    words, x1 = [], None
+    for j in idx:
+        if x1 is None or box[j][0] - x1 > word_gap * H:
+            words.append([j])
+            x1 = box[j][2]
+        else:
+            words[-1].append(j)
+            x1 = max(x1, box[j][2])
+    return [j for w in words for j in sorted(w)]
 
 
 def main():
