@@ -50,6 +50,8 @@ SET2_PDF = "0d93e2ffd3832b7310a54408bb00f52c08ff4e460abfdfacb7eacdbc727d8982"
 # Set 3, pinned when its PDF went to the Kindle to be written on (2026-12-18).
 SET3_ROWS = "8a2e1b131e9b14b4b0e12d49612df6d6a5cd3a7aabbc4584618c3c011ed92284"
 SET3_PDF = "770a7dc9a13bd8aae50be394deb80cf90204defe1e9f4596099f031aa0deaedd"
+SET4_ROWS = "4020886fdacc459ece13741d6294868afc9a420743dbed4c8138e4d63f5a942e"
+SET4_PDF = "a3f677b6e794c99722277752ba2b469637724a66dbde21b27a888cdf9259c859"
 
 
 def rows_digest(rows):
@@ -207,6 +209,31 @@ class Sets(unittest.TestCase):
         found = [(a, b, why) for i, a in enumerate(lines) for b in lines[i + 1:] for why in [near(a, b)] if why]
         self.assertEqual(found, [])
 
+    def test_set4_pinned(self):
+        self.assertEqual(rows_digest(prompts.rows(4)), SET4_ROWS)
+        self.assertEqual(hashlib.sha256(prompts.pdf_bytes(4)).hexdigest(), SET4_PDF)
+
+    def test_set4_is_printed_and_shares_no_line(self):
+        # The owner's print: its header asks for it, every letter both ways is on its rows of
+        # characters, and the pairs print confuses stand side by side. It shares no line with sets
+        # 1 to 3, nor two of its lines one another.
+        counts = {kind: len(lines) for kind, lines in prompts.SETS[4]}
+        self.assertEqual(counts, {"sentence": 40, "words": 30, "numbers": 30, "chars": 20})
+        self.assertEqual(prompts.PRINT_SETS, {4})
+        for s in range(12):
+            self.assertIn("PRINT each line", prompts.header(s, 12, 4))
+            self.assertNotIn("PRINT", prompts.header(s, 12, 3))
+        chars = {c for line in prompts.CHARS_4 for c in line.split() if len(c) == 1}
+        letters = "abcdefghijklmnopqrstuvwxyz"
+        self.assertEqual({c for c in letters + letters.upper() + "0123456789" if c not in chars}, set())
+        for pair in ("rn m", "cl d", "u v", "n h", "O 0"):
+            self.assertTrue(any(pair in line for line in prompts.CHARS_4), pair)
+        found = [(a, b, why) for a in prompts.lines([4]) for b in prompts.lines([1, 2, 3]) for why in [near(a, b)] if why]
+        self.assertEqual(found, [])
+        lines = prompts.lines([4])
+        found = [(a, b, why) for i, a in enumerate(lines) for b in lines[i + 1:] for why in [near(a, b)] if why]
+        self.assertEqual(found, [])
+
     def test_set3_prints_its_characters_in_courier(self):
         blob = prompts.pdf_bytes(3)
         self.assertEqual(blob.count(b"/BaseFont /Courier "), 1)
@@ -219,7 +246,7 @@ class Sets(unittest.TestCase):
         # PDF prompts.py makes now. Set 2's first build (3 sheets of each kind) is one.
         import collect as C
         made = {hashlib.sha256(prompts.pdf_bytes(s)).hexdigest() for s in prompts.SETS}
-        self.assertEqual(made, {SET1_PDF, SET2_PDF, SET3_PDF})
+        self.assertEqual(made, {SET1_PDF, SET2_PDF, SET3_PDF, SET4_PDF})
         self.assertEqual(set(C.RETIRED) & made, set())
         self.assertTrue(all(re.fullmatch("[0-9a-f]{64}", d) for d in C.RETIRED), list(C.RETIRED))
         self.assertIn("f8d39db3d329f236b12cc48822bc803e37d454a129a180f7044e43760f75a94c", C.RETIRED)

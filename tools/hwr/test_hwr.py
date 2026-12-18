@@ -151,7 +151,7 @@ class TestCharsText(unittest.TestCase):
         training and validation rows: the sampler never writes one."""
         import prompts
         lines = set(prompts.lines())
-        self.assertEqual(len(lines), 360)
+        self.assertEqual(len(lines), 120 * len(prompts.SETS))
         rng = np.random.default_rng(5)
         for _ in range(20000):
             self.assertNotIn(text.chars_sample(rng)[0], lines)
