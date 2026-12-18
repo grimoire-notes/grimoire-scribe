@@ -120,6 +120,16 @@ pub fn display_present(screen: &Canvas, r: Rect, mode: RefreshMode) {
 pub fn display_unasked(on: bool) {
     active().display_unasked(on)
 }
+/// Whether the next display_present, a Fast one, is quick: every pixel of its rect is black or white (0 or 255),
+/// on the screen and in what the panel showed there before, so a platform may send it with its quickest two-level
+/// waveform (the Kindle's A2, about half DU's time, issue #599). It holds for that one present: app_flush says it
+/// before each of its presents, on or off. Only an app that asked for it in its manifest (`spec.quick_refresh`)
+/// has its passes sent so (apphost.rs apphost_pass). Nothing where a platform has no such waveform: the Fast goes
+/// out as any other.
+#[inline]
+pub fn display_quick(on: bool) {
+    active().display_quick(on)
+}
 /// Device rotation (quarter turns clockwise): the logical screen the app draws is mapped onto
 /// the panel accordingly. Fills the logical width/height (swapped for 1 and 3).
 #[inline]

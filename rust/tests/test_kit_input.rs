@@ -1309,7 +1309,13 @@ fn asked_tick(a: &mut App, t: u32) -> Option<(Rect, RefreshMode)> {
 /// An App with the app `id` of `module` open (no status bar), launched at `t` by the app's clock.
 #[cfg(feature = "sim")]
 fn asked_open(id: &str, module: &[u8], t: u32) -> App {
-    app_package_install(&app_manifest(id, "Asked", &[], false, module), module, None, "", SCREEN.0, SCREEN.1).unwrap();
+    asked_open_as(id, &app_manifest(id, "Asked", &[], false, module), module, t)
+}
+
+/// asked_open with the manifest given.
+#[cfg(feature = "sim")]
+fn asked_open_as(id: &str, manifest: &str, module: &[u8], t: u32) -> App {
+    app_package_install(manifest, module, None, "", SCREEN.0, SCREEN.1).unwrap();
     let mut a = App { w: SCREEN.0, h: SCREEN.1, dpi: 300.0, input_drained: true, ..Default::default() };
     assert_eq!(canvas_init(&mut a.screen, a.w, a.h), 0);
     grimoire::library::library_init(&mut a);
@@ -1370,6 +1376,60 @@ fn a_pass_an_app_asks_for_is_refreshed_at_full_depth_after_a_rest_and_fast_back_
     assert_eq!(asked_tick(&mut a, 10_200), None);
     assert_eq!(asked_tick(&mut a, 10_500), None, "and owes no clean");
     assert!(a.app_view.status().starts_with("p004 "), "{}", a.app_view.status());
+    sim_clock_set(None);
+    app_done(a, id);
+    let _ = std::fs::remove_dir_all(root);
+}
+
+/// The code that leaves a square's gray from what `count` leaves: white (255) when it is odd, black when it is even.
+#[cfg(feature = "sim")]
+fn black_or_white(count: Vec<u8>) -> Vec<u8> {
+    seq(&[count, i(1), vec![AND], i(255), vec![MUL]])
+}
+
+/// asked_tick, and whether what the pass left to flush is quick (App::dirty_quick).
+#[cfg(feature = "sim")]
+fn quick_tick(a: &mut App, t: u32) -> Option<(Rect, RefreshMode, bool)> {
+    a.dirty_quick = false;
+    asked_tick(a, t).map(|(r, m)| (r, m, a.dirty_quick))
+}
+
+/// An app whose manifest sets `spec.quick_refresh` has each fast pass that is black and white where it changed, before
+/// and after, left to flush quick (app_invalidate_quick, so its present says display_quick: the Kindle's A2, #599). A
+/// pass at full depth, the clean, a fast pass with a gray where it changed, and any pass of an app that did not ask,
+/// are refreshed as before.
+#[cfg(feature = "sim")]
+#[test]
+fn a_fast_pass_black_and_white_where_it_changed_is_quick_when_the_app_asked() {
+    let root = fresh_root("quick");
+    let (ui, fast, clean) = (Some((ASKED_SQUARE, RefreshMode::Ui, false)), Some((ASKED_SQUARE, RefreshMode::Fast, false)), Some((ASKED_SQUARE, RefreshMode::Clean, false)));
+    let quick = Some((ASKED_SQUARE, RefreshMode::Fast, true));
+    let bw = square(Host::App, 200, black_or_white(load(value(V_PASSES))), Some((100, Some(4)))).bytes();
+    let asking = |id: &str, module: &[u8]| app_manifest(id, "Quick", &[], false, module) + "  quick_refresh: true\n";
+    // Black and white by turns (the launch's pass white on white, then black, white, black), asked for.
+    let id = "test.ki.quick";
+    let mut a = asked_open_as(id, &asking(id, &bw), &bw, 10_000);
+    assert!(a.app_view.quick_refresh);
+    assert_eq!(quick_tick(&mut a, 10_100), ui, "after a rest, at full depth: no quick one");
+    assert_eq!(quick_tick(&mut a, 10_200), quick, "white where black was");
+    assert_eq!(quick_tick(&mut a, 10_300), quick, "black where white was");
+    assert_eq!(quick_tick(&mut a, 10_450), clean, "the clean of what they covered, as before");
+    app_done(a, id);
+    // Grays (160 and 96), asked for: fast as before.
+    let id = "test.ki.quick.gray";
+    let gray = changing_square(Host::App, 200, 100, Some(4)).bytes();
+    let mut a = asked_open_as(id, &asking(id, &gray), &gray, 10_000);
+    assert_eq!(quick_tick(&mut a, 10_100), ui);
+    assert_eq!(quick_tick(&mut a, 10_200), fast, "a gray where it changed: no quick one");
+    assert_eq!(quick_tick(&mut a, 10_300), fast);
+    app_done(a, id);
+    // Black and white, not asked for: fast as before.
+    let id = "test.ki.quick.not";
+    let mut a = asked_open(id, &bw, 10_000);
+    assert!(!a.app_view.quick_refresh);
+    assert_eq!(quick_tick(&mut a, 10_100), ui);
+    assert_eq!(quick_tick(&mut a, 10_200), fast, "not asked for: no quick one");
+    assert_eq!(quick_tick(&mut a, 10_300), fast);
     sim_clock_set(None);
     app_done(a, id);
     let _ = std::fs::remove_dir_all(root);

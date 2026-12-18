@@ -117,6 +117,7 @@ spec:
   icon_sha256: <64 hex digits> # required with a .ico icon
   icon_size: 12345             # required with a .ico icon
   status_bar: true             # apps only: start with the shared status bar
+  quick_refresh: false         # apps only: black-and-white fast passes refreshed quick (A2 on the Kindle)
 ```
 
 An omitted `platforms` means every supported device. The artifact is at most 32 MiB. At most 64
@@ -376,6 +377,15 @@ asks in every pass is so drawn, and the screen refreshed, at most ten times a se
 nothing is drawn only when it is touched, a key is pressed or Grimoire itself redraws. A refresh of an
 e-ink panel takes a few hundred milliseconds and its share of the battery: ask for the next pass when there
 is something new to show (the next minute for a clock, the next poll for a request in flight).
+
+An app whose manifest sets `spec.quick_refresh: true` (a game, a timer) may have its fast refreshes sent
+quicker. A pass refreshed fast whose changed part is black and white (every pixel 0 or 255) before the pass and
+after it is sent with the platform's quickest two-level refresh: on the Kindle A2, which shows in about half the
+time of the fast refresh (about 94 ms against 188 on a Scribe), so the next pass waits half as long. A2 shows no
+gray: a pass with any gray in its changed part, a pass at full depth, and a pass refreshed with anything of
+Grimoire's over it (the toast, the corner's clock, a notice, the quick panel) go out as before, and so does the
+clean of what the fast refreshes covered. Elsewhere the key changes nothing. It is false when absent, and a
+Grimoire that does not know it ignores it, so an app may set it whatever version it asks for.
 
 `battery_percent` returns -1 when the device cannot tell. `wifi_connected` returns 1, 0 or -1.
 `wifi_ssid` returns the connected network's name, empty when there is none. `time_text` and

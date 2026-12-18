@@ -160,6 +160,10 @@ struct State {
     unasked_next: bool,
     /// the refreshes sent that way since the script last checked "display.unasked"
     unasked_presents: i32,
+    /// display_quick: the next refresh, a fast one, is black and white (the Kindle's A2, issue #599)
+    quick_next: bool,
+    /// the fast refreshes sent that way since the script last checked "display.quick"
+    quick_presents: i32,
 
     // Simulated front light (the simulator has no light to drive).
     light_i: i32,
@@ -299,6 +303,8 @@ impl Default for State {
             npresents: 0,
             unasked_next: false,
             unasked_presents: 0,
+            quick_next: false,
+            quick_presents: 0,
             light_i: 12,
             light_w: 8,
             light_auto: 0,
@@ -1010,6 +1016,7 @@ pub fn display_present(screen: &Canvas, r: Rect, mode: RefreshMode) {
     with(|st| {
         st.presented = true;
         let unasked = std::mem::take(&mut st.unasked_next); // (it holds for this one present)
+        let quick = std::mem::take(&mut st.quick_next) && mode == RefreshMode::Fast; // (and so does this)
         let r = rect_intersect(r, Rect { x: 0, y: 0, w: st.w, h: st.h });
         // (the C also leaves for a mode outside 0..2, which a RefreshMode cannot be)
         if rect_is_empty(r) {
@@ -1027,6 +1034,9 @@ pub fn display_present(screen: &Canvas, r: Rect, mode: RefreshMode) {
         st.npresents += 1;
         if unasked {
             st.unasked_presents += 1;
+        }
+        if quick {
+            st.quick_presents += 1;
         }
         st.stats[mode as usize] += 1;
         if mode == RefreshMode::Fast && st.ink.on {
@@ -1104,6 +1114,12 @@ pub(crate) fn sim_present_log(on: bool) -> Vec<(std::time::Instant, RefreshMode,
         *l = on.then(Vec::new);
         was
     })
+}
+
+/// The next present, a fast one, is black and white (display.rs): counted in "display.quick" when it goes out.
+/// Shown as any fast refresh (which the simulator already shows in black and white).
+pub fn display_quick(on: bool) {
+    with(|st| st.quick_next = on);
 }
 
 /// The next present is a refresh nobody asked for (display.rs): counted in "display.unasked" when it goes out.
@@ -1599,7 +1615,8 @@ impl State {
     // joined by ", " ("fast 50 1510 1760 120, fast 138 1970 167 150"), with ", and N more" past the
     // eighth, empty for none; the check starts the count again, so a first one only clears it.
     // "display.unasked" how many of the refreshes sent since this key was last checked went with
-    // display_unasked (a refresh nobody asked for), the count started again the same way.
+    // display_unasked (a refresh nobody asked for), the count started again the same way. "display.quick" the same
+    // of the fast refreshes that went with display_quick (black and white, the Kindle's A2).
     fn display_probe(&mut self, key: &[u8], out: &mut String, cap: usize) -> bool {
         if key == b"display.presents" {
             const NAMES: [&str; 4] = ["fast", "ui", "full", "clean"];
@@ -1631,6 +1648,9 @@ impl State {
         } else if key == b"display.unasked" {
             csnprintf!(out, cap, "%d", self.unasked_presents);
             self.unasked_presents = 0;
+        } else if key == b"display.quick" {
+            csnprintf!(out, cap, "%d", self.quick_presents);
+            self.quick_presents = 0;
         } else if key == b"display.last_fast_rect" {
             let r = self.last_fast_rect;
             if self.last_fast < 0 {
@@ -2020,12 +2040,13 @@ fn probe_app(a: Option<&mut App>, key: &[u8], out: &mut String, cap: usize) -> i
 }
 
 /// The keys whose check starts their count again (docs/SIM.md says so of each): display.presents,
-/// display.unasked, main.longest_unpumped_ms, pump.calls and keyboard.draws (here) and fshape.fired
+/// display.unasked, display.quick, main.longest_unpumped_ms, pump.calls and keyboard.draws (here) and fshape.fired
 /// (editor_probe, under both its names). waitfor refuses them: it tries its check again and again, and each
 /// try would clear what it waits for. (sim_reset_on_read_keys_are_the_docs checks the list against docs/SIM.md.)
-const RESET_ON_READ: [&[u8]; 7] = [
+const RESET_ON_READ: [&[u8]; 8] = [
     b"display.presents",
     b"display.unasked",
+    b"display.quick",
     b"main.longest_unpumped_ms",
     b"pump.calls",
     b"keyboard.draws",
@@ -4606,11 +4627,12 @@ mod tests {
                 assert!(!with(|st| st.expect.pending), "{}", String::from_utf8_lossy(key));
             }
         }
-        assert_eq!(with(|st| (st.expect_total, st.expect_failed)), (16, 15));
+        let refused = 2 * RESET_ON_READ.len() as i32; // (two checks of each key, each refused)
+        assert_eq!(with(|st| (st.expect_total, st.expect_failed)), (2 + refused, 1 + refused));
         // An expect still reads them (the count starts again).
         with(|st| st.expect_read(b"expect display.presents is "));
         expect_check(None);
-        assert_eq!(with(|st| (st.expect_total, st.expect_failed)), (17, 15));
+        assert_eq!(with(|st| (st.expect_total, st.expect_failed)), (3 + refused, 1 + refused));
     }
 
     #[test]
@@ -4758,6 +4780,31 @@ mod tests {
         assert!(with(|st| st.display_probe(b"display.presents", &mut got, GOT_CAP)));
         assert_eq!(got, "clean 5 6 7 8");
         assert_eq!(with(|st| (st.stats[3], st.area[3])), (1, 56));
+    }
+
+    /// A fast present that display_quick was said for is counted in display.quick; the word holds for that one present
+    /// alone (sent or not), a present other than a fast one is not counted, and the check starts the count again.
+    #[test]
+    fn display_quick_counts_the_fast_present_it_was_said_for() {
+        fresh();
+        with(|st| st.eink = white_panel(st.w, st.h).unwrap());
+        let mut c = Canvas::default();
+        assert_eq!(canvas_init(&mut c, 1860, 2480), 0);
+        let r = Rect { x: 10, y: 20, w: 300, h: 200 };
+        display_quick(true);
+        display_present(&c, r, RefreshMode::Fast);
+        display_present(&c, r, RefreshMode::Fast); // (nothing said for this one)
+        display_quick(true);
+        display_present(&c, r, RefreshMode::Ui); // (no fast one)
+        display_quick(false);
+        display_present(&c, r, RefreshMode::Fast);
+        assert_eq!(display_probe_read("display.quick").as_deref(), Some("1"));
+        assert_eq!(display_probe_read("display.quick").as_deref(), Some("0"));
+        // said for a present that shows nothing (off the panel): taken by it all the same
+        display_quick(true);
+        display_present(&c, Rect { x: -500, y: 0, w: 100, h: 100 }, RefreshMode::Fast);
+        display_present(&c, r, RefreshMode::Fast);
+        assert_eq!(display_probe_read("display.quick").as_deref(), Some("0"));
     }
 
     /// A present that display_unasked was said for is counted in display.unasked; the word holds for that one
