@@ -52,8 +52,8 @@
 
 use crate::globalui::{gui_app_tile, gui_chip, gui_fab, gui_select, gui_status_bar, gui_status_h, gui_surface, gui_text_field};
 use crate::kithost::{
-    drawn_text_charge, icon_charge, kit_keep, kit_link, kit_missing_import, kit_render, label_charge, KitCmd, KitEvent, KitHost,
-    KitInput, EV_KEY, EV_SETTINGS, KIT_EVENT,
+    drawn_text_charge, icon_charge, kit_keep_into, kit_link, kit_missing_import, kit_render, label_charge, KitCmd, KitEvent, KitHost,
+    KitInput, KitKept, EV_KEY, EV_SETTINGS, KIT_EVENT,
 };
 use crate::prelude::*;
 use crate::wasmhost::{charge, in_body, line_in_reach, on_screen, Redraw};
@@ -485,6 +485,9 @@ pub struct AppRun {
     /// when a pass the app asked for last refreshed something, or the app last sent a fast refresh, by the app's clock:
     /// a pass it asks for within the pause of this is back to back (apphost_tick)
     quick_at: Option<u32>,
+    /// the screen as it was before the last pass, in a copy made once and used again by every pass (apphost_pass,
+    /// issue #598); let go when the app closes
+    kept: KitKept,
 }
 
 impl AppRun {
@@ -616,6 +619,7 @@ pub fn apphost_launch(a: &mut App, id: &str) -> bool {
                 input: KitInput::default(),
                 worn: None,
                 quick_at: None,
+                kept: KitKept::default(),
             };
             // An app may override the manifest preference once, before its first frame.
             if let Some(want) = a.app_view.runtime.as_mut().and_then(|r| r.export_status_bar()) {
@@ -660,6 +664,7 @@ pub fn apphost_close(a: &mut App) {
     a.app_view.body = RECT_EMPTY;
     a.app_view.last_body = RECT_EMPTY;
     a.app_view.launched_at = None;
+    a.app_view.kept = KitKept::default();
     // The app owned the whole surface; put the Library back now.
     crate::library::library_app_closed(a);
 }
@@ -812,9 +817,12 @@ fn apphost_after_input(a: &mut App) -> bool {
 /// leave the screen ahead of the panel, and the next pass, compared with the screen, would not send it.
 fn apphost_pass(a: &mut App, mode: RefreshMode) -> Rect {
     let screen = Rect::new(0, 0, a.w, a.h);
-    let kept = kit_keep(&a.screen, screen);
+    // (the screen before the pass, in the copy kept from pass to pass)
+    let mut kept = std::mem::take(&mut a.app_view.kept);
+    let at = kit_keep_into(&a.screen, screen, &mut kept);
     apphost_draw(a);
-    let changed = kept.map_or(screen, |(k, at)| canvas_changed_rect(&k, &a.screen, at));
+    let changed = at.map_or(screen, |at| canvas_changed_rect(kept.canvas(), &a.screen, at));
+    a.app_view.kept = kept;
     if !rect_is_empty(changed) {
         app_invalidate(a, changed, mode);
     }
