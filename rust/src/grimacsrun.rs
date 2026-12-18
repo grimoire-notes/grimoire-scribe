@@ -1112,7 +1112,7 @@ pub(crate) fn mode_of(a: &mut App, name: &str) -> (&'static str, Dialect) {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     const INIT_DOC: &str = include_str!("../../docs/GRIMACS-INIT.md");
@@ -1146,9 +1146,20 @@ mod tests {
     /// is in each init folder.
     #[test]
     fn every_elisp_block_of_the_init_page_loads() {
-        let home = crate::gfile::tests::scratch("init-doc");
+        let all = doc_blocks();
+        assert!(all.len() >= 8, "{} blocks", all.len());
+        let fails = blocks_load("init-doc", &all);
+        assert!(fails.is_empty(), "{}", fails.join("\n"));
+    }
+
+    /// Init file blocks (the line each starts on, whether it is marked skipped, its text) loaded on a reader and on
+    /// a computer, each init folder holding the `keys.el` the init page loads and the home an `org-roam` folder (the
+    /// guide's recipe names one): what fails, one line each. A block fails with an error anywhere; unmarked, with a
+    /// note on a computer; marked skipped, with no note.
+    pub(crate) fn blocks_load(tag: &str, all: &[(usize, bool, String)]) -> Vec<String> {
+        let home = crate::gfile::tests::scratch(tag);
         let data = format!("{home}/grimoire");
-        for d in [format!("{data}/grimacs"), format!("{data}/notes"), format!("{home}/.grimacs.d")] {
+        for d in [format!("{data}/grimacs"), format!("{data}/notes"), format!("{home}/.grimacs.d"), format!("{home}/org-roam")] {
             std::fs::create_dir_all(d).unwrap();
         }
         for d in [format!("{data}/grimacs"), format!("{home}/.grimacs.d")] {
@@ -1157,10 +1168,8 @@ mod tests {
         assert_eq!(crate::store::store_init(&data), 0);
         let reader = gi::Env { computer: false, system_type: "gnu/linux", dir: gi::InitDir::Data, dir_shown: "/grimacs/".into(), notes_shown: "/notes/".into() };
         let computer = gi::Env { computer: true, system_type: "darwin", dir: gi::InitDir::Home(format!("{home}/.grimacs.d")), dir_shown: "~/.grimacs.d/".into(), notes_shown: "~/grimoire/notes/".into() };
-        let all = doc_blocks();
-        assert!(all.len() >= 8, "{} blocks", all.len());
         let mut fails = Vec::new();
-        for (at, skipped, text) in &all {
+        for (at, skipped, text) in all {
             for (env, name) in [(&reader, "reader"), (&computer, "computer")] {
                 crate::light::test_files_reach(Some((name == "computer").then(|| crate::gfile::tests::reach_at(&home, false) as &'static dyn FileReach)));
                 let c = gi::load(env, Some(text));
@@ -1177,7 +1186,7 @@ mod tests {
             }
         }
         crate::light::test_files_reach(None);
-        assert!(fails.is_empty(), "{}", fails.join("\n"));
+        fails
     }
 
     /// The init folder on a computer: `~/.grimacs.d` when it is there, and also when neither is; `~/.config/grimacs`
