@@ -412,11 +412,11 @@ impl Model {
         // The output layer and a log-softmax.
         let no = self.n_out;
         let mut logp = vec![0f32; frames * no];
+        matmul_nt(&self.out_w, no, n_in, &h, frames, &mut logp);
         for t in 0..frames {
-            let ht = &h[t * n_in..][..n_in];
             let z = &mut logp[t * no..][..no];
             for (o, v) in z.iter_mut().enumerate() {
-                *v = dot(&self.out_w[o * n_in..][..n_in], ht) + self.out_b[o];
+                *v += self.out_b[o];
             }
             let m = z.iter().copied().fold(f32::NEG_INFINITY, f32::max);
             let mut sum = 0f32;
@@ -457,17 +457,23 @@ fn sigmoid(v: f32) -> f32 {
 }
 
 /// One direction of one layer over x (frames rows of the layer's inputs), into out (frames rows of 2 hidden) from
-/// column `off`.
+/// column `off`. The input's share of every gate is worked out for all frames first (`matmul_nt`, which reads the
+/// weights once a line instead of once a frame); the recurrent share, which needs the step before, then step by
+/// step, four gates at a time.
 fn lstm_dir(x: &[f32], frames: usize, l: &Lstm, hs: usize, backward: bool, out: &mut [f32], off: usize) {
     let n_in = l.n_in;
+    let g4 = 4 * hs;
+    let mut gx = vec![0f32; frames * g4];
+    matmul_nt(&l.w_ih, g4, n_in, x, frames, &mut gx);
     let mut h = vec![0f32; hs];
     let mut c = vec![0f32; hs];
-    let mut z = vec![0f32; 4 * hs];
+    let mut z = vec![0f32; g4];
     for step in 0..frames {
         let t = if backward { frames - 1 - step } else { step };
-        let xt = &x[t * n_in..][..n_in];
-        for (r, v) in z.iter_mut().enumerate() {
-            *v = dot(&l.w_ih[r * n_in..][..n_in], xt) + dot(&l.w_hh[r * hs..][..hs], &h) + l.b[r];
+        let gt = &gx[t * g4..][..g4];
+        matvec4(&l.w_hh, g4, hs, &h, &mut z);
+        for r in 0..g4 {
+            z[r] = gt[r] + z[r] + l.b[r];
         }
         for j in 0..hs {
             let i = sigmoid(z[j]);
@@ -478,6 +484,76 @@ fn lstm_dir(x: &[f32], frames: usize, l: &Lstm, hs: usize, backward: bool, out: 
             h[j] = o * c[j].tanh();
         }
         out[t * 2 * hs + off..][..hs].copy_from_slice(&h);
+    }
+}
+
+/// out[t][r] = w[r] . x[t] for rows of w (rows x n) and frames of x (frames x n): blocks of four rows by four
+/// frames, sixteen running sums, so each weight and each input read is used four times.
+fn matmul_nt(w: &[f32], rows: usize, n: usize, x: &[f32], frames: usize, out: &mut [f32]) {
+    let rows4 = rows / 4 * 4;
+    let frames4 = frames / 4 * 4;
+    for r in (0..rows4).step_by(4) {
+        let (w0, w1, w2, w3) = (&w[r * n..][..n], &w[(r + 1) * n..][..n], &w[(r + 2) * n..][..n], &w[(r + 3) * n..][..n]);
+        for t in (0..frames4).step_by(4) {
+            let (x0, x1, x2, x3) = (&x[t * n..][..n], &x[(t + 1) * n..][..n], &x[(t + 2) * n..][..n], &x[(t + 3) * n..][..n]);
+            let mut a = [[0f32; 4]; 4];
+            for k in 0..n {
+                let wv = [w0[k], w1[k], w2[k], w3[k]];
+                let xv = [x0[k], x1[k], x2[k], x3[k]];
+                for i in 0..4 {
+                    for j in 0..4 {
+                        a[j][i] += wv[i] * xv[j];
+                    }
+                }
+            }
+            for j in 0..4 {
+                out[(t + j) * rows + r..][..4].copy_from_slice(&a[j]);
+            }
+        }
+        for t in frames4..frames {
+            let xt = &x[t * n..][..n];
+            for i in 0..4 {
+                out[t * rows + r + i] = dot(&w[(r + i) * n..][..n], xt);
+            }
+        }
+    }
+    for r in rows4..rows {
+        for t in 0..frames {
+            out[t * rows + r] = dot(&w[r * n..][..n], &x[t * n..][..n]);
+        }
+    }
+}
+
+/// out[r] = w[r] . v for rows of w (rows x n): four rows at a time, so each read of v is used four times.
+fn matvec4(w: &[f32], rows: usize, n: usize, v: &[f32], out: &mut [f32]) {
+    let rows4 = rows / 4 * 4;
+    let v = &v[..n];
+    for r in (0..rows4).step_by(4) {
+        let (w0, w1, w2, w3) = (&w[r * n..][..n], &w[(r + 1) * n..][..n], &w[(r + 2) * n..][..n], &w[(r + 3) * n..][..n]);
+        let mut a = [[0f32; 4]; 2];
+        let n2 = n / 2 * 2;
+        for k in (0..n2).step_by(2) {
+            for (h, kk) in [k, k + 1].into_iter().enumerate() {
+                let x = v[kk];
+                a[h][0] += w0[kk] * x;
+                a[h][1] += w1[kk] * x;
+                a[h][2] += w2[kk] * x;
+                a[h][3] += w3[kk] * x;
+            }
+        }
+        for kk in n2..n {
+            let x = v[kk];
+            a[0][0] += w0[kk] * x;
+            a[0][1] += w1[kk] * x;
+            a[0][2] += w2[kk] * x;
+            a[0][3] += w3[kk] * x;
+        }
+        for i in 0..4 {
+            out[r + i] = a[0][i] + a[1][i];
+        }
+    }
+    for r in rows4..rows {
+        out[r] = dot(&w[r * n..][..n], v);
     }
 }
 

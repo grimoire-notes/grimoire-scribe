@@ -12,7 +12,7 @@
 //! reads them as.
 
 use std::cell::RefCell;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 
 /// A language model file's first 8 bytes.
 pub const LM_MAGIC: &[u8; 8] = b"GRMHLM\x00\x01";
@@ -23,8 +23,8 @@ const NEG: f64 = -1e30;
 /// A character read alone, or characters read apart (`Reader::as_chars`); 0 is as words.
 pub const ALONE: u8 = 1;
 pub const APART: u8 = 2;
-/// Contexts kept before the cache starts again.
-const CACHE_MAX: usize = 300_000;
+/// Contexts kept before the cache starts again: 768 bytes each, so at most about 6 MB.
+const CACHE_MAX: usize = 8192;
 
 /// A character's symbol: the edge, or its place in the alphabet from 1.
 pub fn symbol(ch: char) -> Option<u8> {
@@ -54,10 +54,10 @@ struct Level {
 pub struct Lm {
     pub order: usize,
     levels: Vec<Level>,
-    /// The word list: lowercase, most frequent first.
-    pub words: Vec<String>,
-    known: HashSet<String>,
-    prefixes: HashSet<String>,
+    /// The word list as the file has it (lowercase, most frequent first, one a line), and where each word is in
+    /// it, sorted: a word and a word's beginning are found by bisection, without a set of every prefix.
+    text: String,
+    sorted: Vec<(u32, u32)>,
     /// The reading's constants the file holds, by name (`lm.DECODE`).
     pub decode: HashMap<String, f64>,
     cache: RefCell<HashMap<Vec<u8>, Box<[f64; V]>>>,
@@ -136,22 +136,49 @@ impl Lm {
             return Err("the size differs from the header's".into());
         }
         let text = std::str::from_utf8(&blob[at..]).ok().filter(|t| t.is_ascii()).ok_or("the word list is not ASCII")?;
-        let mut words: Vec<String> = text.split('\n').map(str::to_string).collect();
-        words.pop();
-        let known: HashSet<String> = words.iter().cloned().collect();
-        let mut prefixes = HashSet::new();
-        for w in &words {
-            for i in 1..=w.len() {
-                prefixes.insert(w[..i].to_string());
-            }
+        let mut sorted = Vec::new();
+        let mut at = 0usize;
+        for line in text.split_inclusive('\n').filter(|l| l.ends_with('\n')) {
+            sorted.push((at as u32, (line.len() - 1) as u32));
+            at += line.len();
         }
+        let text = text.to_string();
+        sorted.sort_unstable_by(|a, b| text[a.0 as usize..][..a.1 as usize].cmp(&text[b.0 as usize..][..b.1 as usize]));
         let mut decode = HashMap::new();
         for k in DECODE_KEYS {
             if let Ok(v) = get(k) {
                 decode.insert(k.to_string(), v.trim().parse::<f64>().map_err(|_| format!("{k} is not a number"))?);
             }
         }
-        Ok(Lm { order, levels, words, known, prefixes, decode, cache: RefCell::new(HashMap::new()) })
+        Ok(Lm { order, levels, text, sorted, decode, cache: RefCell::new(HashMap::new()) })
+    }
+
+    /// How many words the list holds.
+    pub fn word_count(&self) -> usize {
+        self.sorted.len()
+    }
+
+    fn word(&self, i: usize) -> &str {
+        let (a, n) = self.sorted[i];
+        &self.text[a as usize..][..n as usize]
+    }
+
+    /// The first word in sorted order that is not before `s`.
+    fn lower_bound(&self, s: &str) -> usize {
+        self.sorted.partition_point(|&(a, n)| &self.text[a as usize..][..n as usize] < s)
+    }
+
+    /// Whether `s` is a listed word.
+    pub fn is_word(&self, s: &str) -> bool {
+        let i = self.lower_bound(s);
+        i < self.sorted.len() && self.word(i) == s
+    }
+
+    /// Whether a listed word begins with `s`: the words that do stand together in sorted order, from the first
+    /// that is not before `s`.
+    pub fn is_prefix(&self, s: &str) -> bool {
+        let i = self.lower_bound(s);
+        i < self.sorted.len() && self.word(i).starts_with(s)
     }
 
     /// The index of the stored n-gram `ctx` (symbols) at its level, if it is stored. Level 1 holds all 96 symbols
@@ -356,7 +383,7 @@ impl<'a> Reader<'a> {
         };
         let mut run = run.to_string();
         run.push(ch.to_ascii_lowercase());
-        if state == 0 && oov != 0.0 && self.lm.is_some_and(|m| !m.prefixes.contains(&run)) {
+        if state == 0 && oov != 0.0 && self.lm.is_some_and(|m| !m.is_prefix(&run)) {
             return (-oov, run, 1);
         }
         (0.0, run, state)
@@ -364,7 +391,7 @@ impl<'a> Reader<'a> {
 
     /// The cost of ending a word: the penalty, if its letters began a listed word but are not one.
     fn close(&self, run: &str, state: u8, oov: f64) -> f64 {
-        if state == 0 && run.len() >= 2 && oov != 0.0 && self.lm.is_some_and(|m| !m.known.contains(run)) {
+        if state == 0 && run.len() >= 2 && oov != 0.0 && self.lm.is_some_and(|m| !m.is_word(run)) {
             return -oov;
         }
         0.0
@@ -503,7 +530,7 @@ mod tests {
     fn the_fixtures_language_model_gives_the_references_values() {
         let lm = Lm::parse(LM_BIN).expect("the fixture's language model reads");
         assert_eq!(lm.order, 3);
-        assert_eq!(lm.words.len(), 25);
+        assert_eq!(lm.word_count(), 25);
         let d = Doc::new(EXPECTED);
         let consts = d.get(0, "constants");
         for k in DECODE_KEYS {
