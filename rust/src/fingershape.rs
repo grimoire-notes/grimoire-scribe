@@ -113,6 +113,13 @@ pub const FS_NEAR: u8 = 3;
 /// and fired the circle's action. A gesture with a sample nearer than a quarter is FS_MIXED,
 /// compared with every candidate and every shape.
 pub const FS_OPEN_GAP: i64 = 4;
+/// A sample turns one way, its hand (fs_hand), when it winds at least this many degrees that way
+/// (fs_winding); a recorded shape has a hand when every sample turns the same way. Measured on
+/// synthetic writers (issue #602): a shape that turns one way (a V, a C, a circle, a spiral) reads
+/// at least 72 degrees its own way as recorded, and the harshest use draws (hooked ends, rounded
+/// corners, either direction) read the wrong way by at most 6, never past this. A shape that
+/// turns both ways about equally (an S, a Z, an N) has no hand.
+pub const FS_HAND_MIN: i32 = 60;
 /// fs_match calls its pump after this many comparisons of a recorded sample with one try of the
 /// candidate (the work_pump rhythm, section 4).
 pub const FS_MATCH_PUMP: usize = 4;
@@ -256,6 +263,9 @@ pub enum FsReason {
     /// recording: one turn of under 120 degrees near an end of the path (fs_hook), the shape a
     /// swipe draws as it hooks ("Too easy to make by accident. Make the short stroke longer.")
     Hook,
+    /// runtime: drawn turning one way, but clearly nearer a shape recorded turning the other way,
+    /// whose pair it would fire (a pair's shape drawn backward: fs_match)
+    OtherWay,
 }
 
 /// A reason's name, as the touch trace, the fshape.last probe and grimoire.log write it.
@@ -282,6 +292,7 @@ pub fn fs_reason_name(r: FsReason) -> &'static str {
         FsReason::Full => "Full",
         FsReason::TwoStrokes => "TwoStrokes",
         FsReason::Hook => "Hook",
+        FsReason::OtherWay => "OtherWay",
     }
 }
 
@@ -1038,6 +1049,50 @@ pub fn fs_turn_sig(s: &FsSample) -> (i32, i32, bool) {
     (cw, ccw, false)
 }
 
+/// The winding's tangent at a point is the chord from this many points before it to as many after
+/// (fs_winding): two, so the jitter of a finger slowing to land or lift does not read as a turn.
+const FS_WIND_SPAN: usize = 2;
+
+/// A sample's winding: the signed degrees its heading turns from the path's start to its end,
+/// positive clockwise on the screen (y down). The heading at each point is the chord across
+/// FS_WIND_SPAN points either side, and the winding is the sum of the turns from each heading to
+/// the next (each under 180 degrees, so a spiral of three turns counts all 1,080). Unlike
+/// fs_turn_sig it counts a closed sample's turns too: a circle drawn clockwise winds about +340
+/// (the turn where its ends meet is not counted), the same circle drawn back about -340, a spiral
+/// of two turns about 690. The cloud the matcher compares has no order, so this is what tells a
+/// shape from itself drawn the other way, and a spiral from its mirror image drawn as a mirror of
+/// the motion.
+pub fn fs_winding(s: &FsSample) -> i32 {
+    let pt = |i: usize| (s.xy[2 * i] as i32, s.xy[2 * i + 1] as i32);
+    let mut w = 0;
+    let mut last: Option<(i32, i32)> = None;
+    for i in FS_WIND_SPAN..FS_N - FS_WIND_SPAN {
+        let (a, b) = (pt(i - FS_WIND_SPAN), pt(i + FS_WIND_SPAN));
+        let t = (b.0 - a.0, b.1 - a.1);
+        if t == (0, 0) {
+            continue;
+        }
+        if let Some(p) = last {
+            w += signed_turn_deg(p.0, p.1, t.0, t.1);
+        }
+        last = Some(t);
+    }
+    w
+}
+
+/// A sample's hand: 1 when it winds at least FS_HAND_MIN clockwise (fs_winding), -1 when it winds
+/// at least that anticlockwise, 0 when it does neither.
+pub fn fs_hand(s: &FsSample) -> i32 {
+    let w = fs_winding(s);
+    if w >= FS_HAND_MIN {
+        1
+    } else if w <= -FS_HAND_MIN {
+        -1
+    } else {
+        0
+    }
+}
+
 /// A sample's total turn when it is one open turn (a V, an L, a check mark, a C, a U): not closed,
 /// its reverse turn at most rev_max, and the total within FS_ONE_TURN_MIN..=FS_ONE_TURN_MAX.
 pub fn fs_one_turn(s: &FsSample, rev_max: i32) -> Option<i32> {
@@ -1292,6 +1347,12 @@ pub struct FsGesture {
     /// FS_OPEN, FS_CLOSED or FS_MIXED, from the samples' closure (fs_turn_sig closes within a
     /// seventh; FS_OPEN only when every sample's ends are over FS_OPEN_GAP apart)
     pub closure: u8,
+    /// 1 or -1 when every sample turns that way (fs_hand), else 0
+    pub hand: i32,
+    /// the distance to the nearest recorded shape it is a pair with (fs_pair_distance), None with
+    /// no pair: set by fs_pair_all over the whole set (the gestures.ini reader does it at load and
+    /// at every change, as a pair is never stored), None from fs_prepare
+    pub pair: Option<i32>,
 }
 
 impl Default for FsGesture {
@@ -1306,6 +1367,8 @@ impl Default for FsGesture {
             slip: FS_SLIP_FAR,
             turn: 0,
             closure: FS_OPEN,
+            hand: 0,
+            pair: None,
         }
     }
 }
@@ -1317,14 +1380,16 @@ pub fn fs_threshold(spread: i32) -> i32 {
 }
 
 /// Derives a gesture from its samples (at most FS_SAMPLES_MAX are used): the clouds, the spread,
-/// T_g, the ratio, the one-turn class and the closure class. About 3 ms per shape on the Kindle;
+/// T_g, the ratio, the one-turn class, the closure class and the hand. About 3 ms per shape on the Kindle;
 /// gesturemap does it at load. The slip distance is FS_SLIP_FAR (unknown) until the caller sets it.
 pub fn fs_prepare(g: &mut FsGesture, samples: &[FsSample]) {
     *g = FsGesture::default();
     g.n = samples.len().min(FS_SAMPLES_MAX);
     let mut rsum = 0i64;
     let (mut ones, mut tsum, mut closed, mut open) = (0usize, 0i32, 0usize, 0usize);
+    let mut hands = [0i32; FS_SAMPLES_MAX];
     for i in 0..g.n {
+        hands[i] = fs_hand(&samples[i]);
         g.samples[i] = samples[i];
         g.clouds[i] = cloud_of(&samples[i], 0);
         rsum += ratio_of(&samples[i]) as i64;
@@ -1358,6 +1423,9 @@ pub fn fs_prepare(g: &mut FsGesture, samples: &[FsSample]) {
     } else {
         FS_MIXED
     };
+    if g.n > 0 && hands[..g.n].iter().all(|&h| h == hands[0]) {
+        g.hand = hands[0];
+    }
 }
 
 /// The distance within which a gesture fires (fs_match): min(T_g, max(slip - FS_BANK_PAD - 1,
@@ -1471,6 +1539,22 @@ pub fn fs_decide(d1: i32, thr: i32, d2: i32, ratio: i32, g_ratio: i32) -> FsReas
 /// - any other refuses an open one-direction turn that can be a finger slip, or Structure;
 /// - then d1 past fs_cap(g) is Slip: within T_g, but a slip of the finger comes near g.
 ///
+/// A pair (fs_pair_distance: two shapes kept apart only by their hands, issue #602) is told apart
+/// by the hand: a draw that turns one way (fs_hand) does not compare with a paired gesture x
+/// recorded the other way, so x counts for neither d1 nor d2. x still stands in the winner's way,
+/// OtherWay, when the draw is nearer x than the winner by max(0, 35 - P), P being x's distance to
+/// its pair. The cloud tells a pair apart by at most P, so the hand stands in for the rest of the
+/// usual margin of 35 (FS_MARGIN_MIN): a pair that is one cloud drawn two ways (a circle each way,
+/// P about 13) is told apart by the hand alone, and a draw that is nearer the other by noise still
+/// fires; a pair of mirror images (a spiral and its mirror, P about 47) is told apart by both, so a
+/// spiral drawn backward, from the outside in (which turns the way its mirror does, while its
+/// cloud stays its own), fires nothing. Measured on synthetic writers over twelve kinds of pair
+/// (spirals, an e, a question mark, circles, a square, C, U, V, a check mark): a draw the way it
+/// was recorded fires its own shape as often as it fires that shape recorded alone (within 2%) and
+/// the other never; a mirror pair's shape drawn backward fires its pair in at most 3 draws in 100
+/// (a tight spiral, P 33), else in none. A draw with no hand compares with both of a pair. An
+/// unpaired gesture compares with a draw either way, as before.
+///
 /// Nothing here is particular to a finger: any FsSample (a pen's path too) is matched the same way.
 /// pump is called after a gesture whenever the comparisons so far (a recorded sample against one
 /// of the candidate's three tries) have passed another multiple of FS_MATCH_PUMP (work_pump, so
@@ -1490,9 +1574,15 @@ pub fn fs_match(s: &FsSample, gestures: &[FsGesture], pump: &mut dyn FnMut()) ->
     };
     let gestures = &gestures[..gestures.len().min(FS_SHAPES_MAX)];
     let class = fs_closure_of(s);
+    let hand = fs_hand(s);
     let mut meets = [false; FS_SHAPES_MAX];
+    // (a paired gesture recorded turning the other way: compared only to see whether it stands in
+    // the winner's way)
+    let mut other_way = [false; FS_SHAPES_MAX];
     for (i, g) in gestures.iter().enumerate() {
-        meets[i] = g.n > 0 && fs_closure_meets(class, g.closure);
+        let fits = g.n > 0 && fs_closure_meets(class, g.closure);
+        other_way[i] = fits && g.pair.is_some() && hand != 0 && g.hand == -hand;
+        meets[i] = fits && !other_way[i];
     }
     let mut done = 0usize;
     let mut tick = |n: usize| {
@@ -1569,6 +1659,25 @@ pub fn fs_match(s: &FsSample, gestures: &[FsGesture], pump: &mut dyn FnMut()) ->
             m.why = FsReason::Structure;
         } else if m.d1 > m.cap {
             m.why = FsReason::Slip;
+        }
+    }
+    if m.why == FsReason::None {
+        // a shape of a pair recorded the other way stands in the way only when nearer by what its
+        // pair's clouds cannot tell apart
+        for (i, g) in gestures.iter().enumerate() {
+            let Some(p) = g.pair.filter(|_| other_way[i]) else {
+                continue;
+            };
+            let bound = m.d1 - (FS_MARGIN_MIN - p).max(0);
+            if bound < 0 {
+                continue;
+            }
+            let dx = gesture_dist(g, &c, bound);
+            tick(3 * g.n);
+            if dx <= bound {
+                m.why = FsReason::OtherWay;
+                break;
+            }
         }
     }
     if m.why == FsReason::None {
@@ -1787,6 +1896,43 @@ fn pair_dist(a: &FsGesture, b: &FsGesture, bound: i32) -> i32 {
     d
 }
 
+/// Whether two shapes turn opposite ways: both have a hand, and they differ.
+fn hands_apart(a: &FsGesture, b: &FsGesture) -> bool {
+    a.hand != 0 && a.hand == -b.hand
+}
+
+/// Whether two recorded shapes are a pair, and their distance if so: they turn opposite ways
+/// (hands_apart), their closure classes meet, and they are near as separation measures (pair_dist
+/// < max(T_a, T_b)), so they are recorded together only because separation keeps hands apart.
+/// fs_match tells a pair apart by the hand, and by the distance how much the cloud can help. About
+/// as costly as a separation check (tens of ms on the Kindle for a near pair); two shapes far
+/// apart or turning the same way cost next to nothing.
+pub fn fs_pair_distance(a: &FsGesture, b: &FsGesture) -> Option<i32> {
+    if a.n == 0 || b.n == 0 || !hands_apart(a, b) || closure_apart(a.closure, b.closure) {
+        return None;
+    }
+    let near = a.thr.max(b.thr);
+    Some(pair_dist(a, b, near - 1)).filter(|&d| d < near)
+}
+
+/// Sets every gesture's pair from the whole set (fs_pair_distance over every two of them, the
+/// nearest kept): what the gestures.ini reader runs at load and after every change, since a pair
+/// is a property of the set, never stored. At most FS_SHAPES_MAX gestures are read.
+pub fn fs_pair_all(gs: &mut [FsGesture]) {
+    let n = gs.len().min(FS_SHAPES_MAX);
+    for g in gs[..n].iter_mut() {
+        g.pair = None;
+    }
+    for i in 0..n {
+        for j in i + 1..n {
+            if let Some(d) = fs_pair_distance(&gs[i], &gs[j]) {
+                gs[i].pair = Some(gs[i].pair.map_or(d, |e| e.min(d)));
+                gs[j].pair = Some(gs[j].pair.map_or(d, |e| e.min(d)));
+            }
+        }
+    }
+}
+
 /// The distance separation measures between a new shape and another action's (pair_dist,
 /// exact): what the tests assert.
 pub fn fs_shape_distance(a: &FsGesture, b: &FsGesture) -> i32 {
@@ -1796,7 +1942,9 @@ pub fn fs_shape_distance(a: &FsGesture, b: &FsGesture) -> i32 {
 /// Separation (6.3a): d = the distance between the new shape and another action's shape h
 /// (fs_shape_distance, every sample and every turn both ways). h is near when d < max(T_h, T_new),
 /// and the new shape is h's shape when also d <= T_h. A pair of one open and one closed shape is
-/// never near (fs_match compares a candidate with one closure class). (Before issue #534 near was
+/// never near (fs_match compares a candidate with one closure class), nor is a pair recorded
+/// turning opposite ways (hands_apart): a near one becomes a pair (fs_pair_distance), which fs_match
+/// tells apart by the hand (issue #602: a spiral one way for Undo, its mirror image for Redo). (Before issue #534 near was
 /// d < max(T_h, T_new) + 20. With the closure classes the pad is not needed: measured on synthetic
 /// writers, dropping it left no wrong fires, and the matcher's margin refuses the rare draw that
 /// two kept shapes are equally near.)
@@ -1817,7 +1965,7 @@ pub fn fs_record_separation(new: &FsGesture, others: &[FsGesture]) -> FsSeparati
     let mut first: Option<(i32, usize, bool)> = None;
     let mut close: Option<(i32, usize)> = None;
     for (k, h) in others.iter().enumerate() {
-        if h.n == 0 || closure_apart(new.closure, h.closure) {
+        if h.n == 0 || closure_apart(new.closure, h.closure) || hands_apart(new, h) {
             continue;
         }
         let d = pair_dist(new, h, bound);

@@ -2272,7 +2272,11 @@ fn script_step_in(st: &mut State) -> Step {
             let ms = sc.int().unwrap_or(900).max(1) as u32;
             let rot = sc.int().unwrap_or(0);
             let seed = sc.int().unwrap_or(1) as u32;
-            let reverse = sc.word(16).is_some();
+            // (a last token: "mirror" draws the shape mirrored left to right, "mirror-rev" mirrored and
+            // backward, any other backward)
+            let last = sc.word(16);
+            let mirror = last.is_some_and(|w| w.starts_with(b"mirror"));
+            let reverse = last.is_some_and(|w| w != b"mirror");
             let Ok(name) = std::str::from_utf8(b) else {
                 err(&bformat("script: bad shape line: %s", &[B::S(s)]));
                 st.expect_unknown_line();
@@ -2283,7 +2287,8 @@ fn script_step_in(st: &mut State) -> Step {
                 st.expect_unknown_line();
                 continue;
             }
-            let draw = crate::fingershape_synth::Draw { cx: x, cy: y, size_mm: size, ms, rot, seed, reverse, ..Default::default() };
+            let aspect = if mirror { -100 } else { 100 };
+            let draw = crate::fingershape_synth::Draw { cx: x, cy: y, size_mm: size, ms, rot, seed, reverse, aspect, ..Default::default() };
             let frames = crate::fingershape_synth::shape_frames(name, &draw);
             let points: Vec<_> = frames.iter().map(|f| (f.t, f.x as f32, f.y as f32)).collect();
             st.tg_path(&points);

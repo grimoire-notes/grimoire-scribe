@@ -6,9 +6,9 @@
 #, fuzzy
 msgid ""
 msgstr ""
-"Project-Id-Version: Grimoire 2.4.0-beta.1\n"
+"Project-Id-Version: Grimoire 2.5.0-beta.0\n"
 "Report-Msgid-Bugs-To: https://github.com/ganten1998/grimoire-scribe/issues\n"
-"POT-Creation-Date: 2026-12-10 21:36-0600\n"
+"POT-Creation-Date: 2026-12-18 11:12-0600\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -4119,10 +4119,6 @@ msgid "Too straight: give it a turn."
 msgstr ""
 
 #: rust/src/library.rs
-msgid "Too straight: give it two turns."
-msgstr ""
-
-#: rust/src/library.rs
 msgid "Too many turns: draw a simpler shape."
 msgstr ""
 
@@ -4159,17 +4155,15 @@ msgstr ""
 msgid "Now for %s. Use moves it here."
 msgstr ""
 
-#. TRANSLATORS: the record card's status line; %s is the action that already owns this shape.
+#. TRANSLATORS: two lines on the record card when a slip or palm could match this shape.
+#. The second says how to make it unlike a swipe that hooks at its end (a short last or first
+#. stroke): lengthen that stroke.
 #: rust/src/library.rs
-#, c-format
-msgid "That is the shape for %s. Use moves it here."
+msgid "Too easy to make by accident."
 msgstr ""
 
-#. TRANSLATORS: the record card's status line (two lines at 34 px in 1292 px) when the new
-#. shape is kept but fires only for a close draw, because a slip of the finger can look like
-#. it (a V, an L, a check mark).
 #: rust/src/library.rs
-msgid "Kept strict: a slip looks like it. Draw it much like this."
+msgid "Make the short stroke longer."
 msgstr ""
 
 #. TRANSLATORS: the record card's status line; %s is the action whose shape is too close.
@@ -4184,26 +4178,26 @@ msgstr ""
 msgid "Checking how near a slip comes..."
 msgstr ""
 
+#. TRANSLATORS: the record card's status line; %s is the action that already owns this shape.
 #: rust/src/library.rs
-msgid "Checking that a slip cannot draw it..."
+#, c-format
+msgid "That is the shape for %s. Use moves it here."
 msgstr ""
 
-#. TRANSLATORS: two lines on the record card when a slip or palm could match this shape.
-#. The second says how to make it unlike a swipe that hooks at its end (a short last or first
-#. stroke): lengthen that stroke.
+#. TRANSLATORS: the record card's status line (two lines at 34 px in 1292 px) when the new
+#. shape is kept although it is much like another action's shape, because the two turn
+#. opposite ways (a spiral and its mirror image, a circle each way); %s is that action.
 #: rust/src/library.rs
-msgid "Too easy to make by accident."
+#, c-format
+msgid ""
+"Kept apart from %s by the way it turns. Draw each the way you drew it here."
 msgstr ""
 
-#. TRANSLATORS: two lines on the record card when a slip or palm could match this shape.
-#. The second says how to make it unlike a swipe that hooks at its end (a short last or first
-#. stroke): lengthen that stroke.
+#. TRANSLATORS: the record card's status line (two lines at 34 px in 1292 px) when the new
+#. shape is kept but fires only for a close draw, because a slip of the finger can look like
+#. it (a V, an L, a check mark).
 #: rust/src/library.rs
-msgid "Make the short stroke longer."
-msgstr ""
-
-#: rust/src/library.rs
-msgid "Give it two turns or a loop."
+msgid "Kept strict: a slip looks like it. Draw it much like this."
 msgstr ""
 
 #: rust/src/library.rs
@@ -4736,10 +4730,6 @@ msgstr ""
 
 #: rust/src/library.rs
 msgid "One stroke, without lifting. Turns and loops work best."
-msgstr ""
-
-#: rust/src/library.rs
-msgid "One stroke, without lifting. Two turns or a loop."
 msgstr ""
 
 #: rust/src/library.rs
