@@ -34,7 +34,8 @@ UJI training sources write every book but the two held out (data.load), the vali
 included, and the UJI writers are training writers (34 of the 40 since uji.VAL_WRITERS, all 40 for
 a2). So these sets tune the reading on network output for text and hands it was trained on;
 UNIPEN's validation writers (--unipen val) are writers it never saw. Neither a validation set nor a
-test set is ever written by w01's hand.
+test set is ever written by the owner's hand: their sheets are read with --ink (with --ink-part test,
+a set's test slice, data.test_row) and --donated.
 
 UNIPEN: every unit of the split's writers, by category, and "joined", the cursive words and the
 lines of text together, the round's primary measure; and by kind (unipen.KINDS): "kind:characters"
@@ -238,12 +239,16 @@ def chars_sets(data, n):
     return [("characters alone or apart and numbers, held-out fonts", items, kinds, {}, None)]
 
 
-def ink_set(path):
-    """[(kind, features, label)] of labeled real ink (collect.py's output)."""
+def ink_set(path, part=None):
+    """[(kind, features, label)] of labeled real ink (collect.py's output): every row, or with part
+    "test" a set's test slice alone (D.test_row: from set 3 on, the rows no round trains or
+    validates on)."""
     out = []
     for line in open(path):
         u = json.loads(line)
         if not u["strokes"] or "erased" in u["flags"]:
+            continue
+        if part == "test" and not D.test_row(u.get("set", 1), u["sheet"], u["row"]):
             continue
         strokes = [np.asarray(s)[:, :2] for s in u["strokes"]]
         out.append((u["kind"], features.features(strokes), u["text"]))
@@ -265,11 +270,12 @@ def main():
     ap.add_argument("--run")
     ap.add_argument("--model")
     ap.add_argument("--ink")
+    ap.add_argument("--ink-part", choices=("test",), help="with --ink: the set's test slice alone (data.test_row)")
     ap.add_argument("--val", action="store_true")
     ap.add_argument("--unipen", choices=("val",),
                     help="UNIPEN's validation writers (its test writers were retired on 2026-12-15)")
     ap.add_argument("--chars", action="store_true", help="characters alone or apart and numbers, held-out fonts")
-    ap.add_argument("--donated", help="a writer of donated sheets: the held-out rows, by kind (w01 is refused)")
+    ap.add_argument("--donated", help="a writer of donated sheets: the held-out rows, by kind")
     ap.add_argument("--hand", type=int, default=1, help="write the synthetic test sets in synth.py's hand 1 or 2")
     ap.add_argument("--n", type=int, default=None, help="units per set (2000); UNIPEN: per category (all)")
     ap.add_argument("--show", type=int, default=0)
@@ -301,7 +307,9 @@ def main():
         forward = lambda xs: log_probs(net, xs)
 
     if a.ink:
-        units = ink_set(a.ink)
+        units = ink_set(a.ink, a.ink_part)
+        if not units:
+            raise SystemExit("%s: no rows to read%s" % (a.ink, " in its test slice" if a.ink_part else ""))
         sets = [(a.ink, [(x, t) for _, x, t in units], [kd for kd, _, _ in units], {}, None)]
     elif a.unipen:
         sets = unipen_set(a.data, a.unipen, a.n)

@@ -514,34 +514,65 @@ class Donated(unittest.TestCase):
         self.assertTrue(same(D.donated_validation(self.data, ("w02",)), [u[:2] for u in val]))
         self.assertTrue(same(D.donated_units(self.data, "w02", "val"), val))     # the same every time
 
-    def test_w01_is_refused(self):
-        for call in (lambda: D.donated_units(self.data, "w01", "train"),
-                     lambda: D.donated_units(self.data, "w01", "val"),
-                     lambda: D.Donated(self.data, ("w01",)),
-                     lambda: D.Donated(self.data, ("w02", "w01")),
-                     lambda: D.source("donated", self.data, donated=("w01",))):
-            with self.assertRaises(SystemExit) as e:
-                call()
-            self.assertIn("w01", str(e.exception))
-        self.assertIn("w01", D.TEST_WRITERS)
+    def test_a_test_writer_is_refused(self):
+        # None is named since 2026-12-18 (w01 trains from round 7); the guard stays for one that is.
+        self.assertEqual(D.TEST_WRITERS, ())
+        self.collected()
+        saved = D.TEST_WRITERS
+        D.TEST_WRITERS = ("w02",)
+        try:
+            for call in (lambda: D.donated_units(self.data, "w02", "train"),
+                         lambda: D.donated_units(self.data, "w02", "test"),
+                         lambda: D.Donated(self.data, ("w02",)),
+                         lambda: D.source("donated", self.data, donated=("w02",))):
+                with self.assertRaises(SystemExit) as e:
+                    call()
+                self.assertIn("w02", str(e.exception))
+        finally:
+            D.TEST_WRITERS = saved
 
-    def test_w01s_rows_under_another_name_are_refused(self):
+    def test_rows_under_another_name_are_refused(self):
         path = self.collected()
         rows = read_jsonl(path)
         with open(path, "w") as f:
             for u in rows:
-                f.write(json.dumps(dict(u, writer="w01")) + "\n")
+                f.write(json.dumps(dict(u, writer="w09")) + "\n")
         with self.assertRaises(SystemExit):
             D.Donated(self.data, ("w02",))
 
-    def test_set1_rows_are_refused(self):
-        # The first sheets' lines are the test's text, whoever wrote them.
+    def test_set1_rows_train_and_have_no_test_slice(self):
+        # Set 1 was the test's text until round 7; its rows now train, its held-out slice validates.
         nb = write_notebook(os.path.join(self.data, "nb1"), 1)
-        got = collect(nb, "w03", os.path.join(self.data, "real", "w03.jsonl"), 1)
+        got = collect(nb, "w01", os.path.join(self.data, "real", "w01.jsonl"), 1)
         self.assertEqual(got.returncode, 0, got.stderr)
-        with self.assertRaises(SystemExit) as e:
-            D.donated_units(self.data, "w03", "train")
-        self.assertIn("set 1", str(e.exception))
+        train = D.donated_units(self.data, "w01", "train")
+        val = D.donated_units(self.data, "w01", "val")
+        self.assertEqual(len(train) + len(val), len(prompts.rows(1)))
+        self.assertEqual(len(val), len(prompts.rows(1)) // D.HELD_OUT)
+        self.assertEqual(D.donated_units(self.data, "w01", "test"), [])
+
+    def test_set3_test_slice_is_never_trained_or_validated_on(self):
+        path = self.collected("w03", 3)
+        rows = prompts.rows(3)
+        test = D.donated_units(self.data, "w03", "test")
+        train = D.donated_units(self.data, "w03", "train")
+        val = D.donated_units(self.data, "w03", "val")
+        self.assertEqual(len(test) + len(train) + len(val), len(rows))
+        want = [(sh, r) for sh, r, _, _ in rows if (sh * prompts.ROWS + r) % 3 == 1]
+        self.assertEqual(len(test), len(want))
+        self.assertEqual(len(test), 40)
+        self.assertEqual(len(val), 20)
+        self.assertFalse(any(D.held_out(sh, r) for sh, r in want))
+        # every kind is in the test, about as the set holds it
+        self.assertEqual(sorted({kind for _, _, kind in test}), ["chars", "numbers", "sentence", "words"])
+        texts = {t for _, t, _ in test}
+        self.assertFalse(any(t in texts for _, t, _ in train + val))
+        trained = D.Donated(self.data, ("w03",))
+        self.assertFalse(any(t in texts for _, t in trained.units))
+        self.assertFalse(any(t in texts for _, t in D.donated_validation(self.data, ("w03",))))
+        import evaluate
+        self.assertEqual(sorted(t for _, _, t in evaluate.ink_set(path, "test")), sorted(texts))
+        self.assertEqual(len(evaluate.ink_set(path)), len(rows))
 
     def test_notes_rows_are_the_readers_lines_with_their_labels(self):
         import notes, pages, pagereader as PR

@@ -176,7 +176,7 @@ def options():
     g.add_argument("--warm", type=int, default=0, help="steps over which the longest unit grows to full length")
     g.add_argument("--donated", default=",".join(D.DONATED_WRITERS),
                    help="the writers of donated sheets (DATA/real/WRITER.jsonl) the donated source trains on, "
-                        "comma separated; their held-out rows are donated_val. A test writer (w01) is refused.")
+                        "comma separated; their held-out rows are donated_val; a set's test slice (data.test_row) is never read.")
     g = ap.add_argument_group("augmentation for real pens (augment.py)")
     g.add_argument("--aug", type=float, default=0.5, help="share of units bent; 0 turns it off")
     g.add_argument("--aug-sources", default="fonts,uji,unipen,chars,unipen_chars,donated")
