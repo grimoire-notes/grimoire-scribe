@@ -7,15 +7,16 @@ reads a notebook of handwriting sheets (prompts.py) as free pages and scores the
 sheets asked for, beside the same model reading the rows as collect.py cuts them (by each stroke's mean height):
 the difference is what finding the lines costs.
 
-How lines are found (`segment`): a stroke's height on the page is the median of its points' heights, which stays
-on the line for a cursive word whatever its ascenders and descenders, and for a capital written first. The
-strokes taller or wider than 0.4 H (H: the 75th percentile of the page's stroke heights) sorted by that height
-fall into lines wherever two in a row are more than 0.9 H apart; the smaller marks (dots, crossbars, commas,
-quotes) then join the line whose band holds them, horizontally inside its ink. In a line, a gap over 0.5 H
-starts a word and one over 5 H another line (a second column).
+How lines are found (`segment`): by the order the hand wrote in. A stroke whose height on the page (the median
+of its points' heights) is near the stroke before it continues that stroke's line; one well above or below it,
+or lower after the pen came back to the left (the return to the margin), starts one. Small and flat marks (dots,
+crossbars, commas, dashes) then join the line of the stroke written before them, or the nearest band. Lines a
+gap apart on a page, which the sheets have, are not needed: the owner's everyday cursive stands about one letter
+height apart, where a first version that cut lines at gaps between strokes' heights joined up to six lines.
 
-On the owner's second sheets (w02, 12 pages of cursive, 2026-12-17) it finds the 120 rows as 120 lines; the
-0.4.0 model reads them at 14.62% CER with the shipped language model, against 14.53% for the rows as cut.
+On the owner's second sheets (w02, 12 pages, 2026-12-17) it finds the 120 rows as 120 lines, and the 0.4.0
+model reads them at 14.53% CER with the shipped language model, as it reads the rows cut by the sheet's
+layout. On everyday pages of the owner's notebooks it finds every line of the pages looked at.
 """
 import os
 
@@ -30,7 +31,7 @@ import prompts
 
 
 def ink_of(path):
-    """A page's writing strokes in writing order: (w, h, [(n, 2) arrays])."""
+    """A page's writing strokes in writing order (by each stroke's first point's time): (w, h, [(n, 2) arrays])."""
     w, h, strokes = pages.read_page(path)
     out = []
     for tool, ext, pts in strokes:
@@ -38,8 +39,9 @@ def ink_of(path):
             continue
         if tool == pages.ERASER or not pages.is_writing(tool, ext):
             continue
-        out.append(pts[:, :2].astype(np.float64))
-    return w, h, out
+        out.append((float(pts[0, 3]), len(out), pts[:, :2].astype(np.float64)))
+    out.sort(key=lambda v: (v[0], v[1]))
+    return w, h, [v[2] for v in out]
 
 
 def scale_of(strokes):
@@ -49,57 +51,112 @@ def scale_of(strokes):
     return float(np.percentile(hs, 75)) if hs else 1.0
 
 
-def segment(strokes, small_share=0.4, gap=0.9, word_gap=0.5, column_gap=5.0):
-    """Lines (top to bottom), each a list of stroke indices in reading order: words left to right, writing order
-    inside a word. A stroke's height is the median of its points' heights (it stays on the line for a cursive word
-    whatever its ascenders and descenders); the strokes sorted by it fall into lines where two in a row are more
-    than `gap` H apart. Small marks (dots, crossbars, commas, quotes) then join the line whose band holds them."""
+def segment(strokes, small_share=0.4, band=0.6, far=1.5, back=2.0, merge=0.5, column_gap=5.0):
+    """Lines (top to bottom), each a list of stroke indices in reading order. `strokes` are in writing order.
+
+    A line is what the hand wrote without leaving it. A stroke's height on the page is the median of its points'
+    heights, which stays on the line for a cursive word whatever its ascenders and descenders. Each stroke taller or
+    wider than `small_share` H starts a line when it is more than `far` H above or below the stroke written before
+    it, or more than `band` H when the pen came down more than `back` H left of where it left that stroke (the
+    return to the margin) or more than `column_gap` H right of it; else it continues that stroke's line. A flat stroke (under 0.2 H
+    tall and 2 H wide: a crossbar, a dash) is a mark like a small one. Lines written apart on one band (a word
+    added to a line later) are then joined when they do not overlap and are less than `column_gap` H apart. A small
+    mark (a dot, a crossbar, a comma, a quote) joins the line of the stroke written before it when it lies over
+    that line's ink, else the line whose band is nearest. Inside a line the strokes keep their writing order; the
+    parts of a joined line go left to right."""
     if not strokes:
         return []
     H = scale_of(strokes)
     box = [(s[:, 0].min(), s[:, 1].min(), s[:, 0].max(), s[:, 1].max()) for s in strokes]
     center = [float(np.median(s[:, 1])) for s in strokes]
-    big = [i for i, b in enumerate(box) if max(b[2] - b[0], b[3] - b[1]) >= small_share * H]
-    small = [i for i, b in enumerate(box) if max(b[2] - b[0], b[3] - b[1]) < small_share * H]
-    if not big:
-        big, small = small, []
+    is_big = [max(b[2] - b[0], b[3] - b[1]) >= small_share * H and not (b[3] - b[1] < 0.2 * H and b[2] - b[0] < 2 * H)
+              for b in box]
+    if not any(is_big):
+        is_big = [True] * len(strokes)
+    parts, line_of, prev = [], {}, None
+    for i in range(len(strokes)):
+        if not is_big[i]:
+            continue
+        dy = abs(center[i] - center[prev]) if prev is not None else 0.0
+        turn = prev is not None and (strokes[i][0, 0] < strokes[prev][-1, 0] - back * H or strokes[i][0, 0] > strokes[prev][-1, 0] + column_gap * H)
+        if prev is None or dy > far * H or (dy > band * H and turn):
+            parts.append([])
+        parts[-1].append(i)
+        line_of[i] = len(parts) - 1
+        prev = i
+
+    def extent(P):
+        return (min(box[j][0] for j in P), max(box[j][2] for j in P), float(np.median([center[j] for j in P])))
+
+    # Parts on one band, side by side: one line.
+    groups = [[k] for k in range(len(parts))]
+    changed = True
+    while changed:
+        changed = False
+        for g1 in range(len(groups)):
+            for g2 in range(g1 + 1, len(groups)):
+                A = [j for k in groups[g1] for j in parts[k]]
+                B = [j for k in groups[g2] for j in parts[k]]
+                (a0, a1, ay), (b0, b1, by) = extent(A), extent(B)
+                overlap = min(a1, b1) - max(a0, b0)
+                gap = -overlap
+                if abs(ay - by) < merge * H and overlap < 0.2 * min(a1 - a0, b1 - b0) and gap < column_gap * H:
+                    groups[g1] += groups[g2]
+                    del groups[g2]
+                    changed = True
+                    break
+            if changed:
+                break
     lines = []
-    for i in sorted(big, key=lambda j: center[j]):
-        if lines and center[i] - center[lines[-1][-1]] <= gap * H:
-            lines[-1].append(i)
-        else:
-            lines.append([i])
-    for i in small:
+    for g in groups:
+        g = sorted(g, key=lambda k: extent(parts[k])[0])
+        lines.append([j for k in g for j in parts[k]])
+    which = {j: n for n, L in enumerate(lines) for j in L}
+    # Small marks.
+    last_big = None
+    extra = [[] for _ in lines]
+    for i in range(len(strokes)):
+        if is_big[i]:
+            last_big = i
+            continue
         b, c = box[i], center[i]
-        best, bd = None, None
-        for L in lines:
-            lo, hi = min(box[j][1] for j in L), max(box[j][3] for j in L)
-            d = 0.0 if lo - 0.3 * H <= c <= hi + 0.3 * H else min(abs(c - lo), abs(c - hi))
-            x0, x1 = min(box[j][0] for j in L) - H, max(box[j][2] for j in L) + H
-            if x0 <= b[0] <= x1 and (bd is None or d < bd):
-                best, bd = L, d
-        if best is not None and bd < 1.5 * H:
-            best.append(i)
+        target = None
+        if last_big is not None:
+            n = which[last_big]
+            x0, x1, y = extent(lines[n])
+            if x0 - H <= b[0] <= x1 + H and -1.5 * H <= c - y <= 1.0 * H:
+                target = n
+        if target is None:
+            best = None
+            for n, L in enumerate(lines):
+                x0, x1, y = extent(L)
+                if not (x0 - H <= b[0] <= x1 + H):
+                    continue
+                d = abs(c - (y - 0.25 * H))
+                if best is None or d < best:
+                    best, target = d, n
+            if best is not None and best > 1.5 * H:
+                target = None
+        if target is not None:
+            extra[target].append(i)
     out = []
-    for L in sorted(lines, key=lambda L: float(np.median([center[j] for j in L]))):
-        idx = sorted(L, key=lambda j: box[j][0])
-        words, wx1 = [[idx[0]]], box[idx[0]][2]
-        parts = [words]
-        for j in idx[1:]:
-            g = box[j][0] - wx1
-            if g > column_gap * H:
-                words = [[j]]
-                parts.append(words)
-                wx1 = box[j][2]
-                continue
-            if g > word_gap * H:
-                words.append([j])
-            else:
-                words[-1].append(j)
-            wx1 = max(wx1, box[j][2])
-        for words in parts:
-            out.append([j for w in words for j in sorted(w)])
-    return out
+    for n, L in enumerate(lines):
+        # (a small mark keeps its place in writing order among the line's strokes)
+        out.append(_place(L, extra[n]))
+    order = sorted(range(len(out)), key=lambda n: extent(lines[n])[2])
+    return [out[n] for n in order]
+
+
+def _place(line, marks):
+    """The line's strokes with the marks put in writing order after the stroke written before each."""
+    res = list(line)
+    for m in sorted(marks):
+        at = 0
+        for k, j in enumerate(res):
+            if j < m:
+                at = k + 1
+        res.insert(at, m)
+    return res
 
 
 def main():
