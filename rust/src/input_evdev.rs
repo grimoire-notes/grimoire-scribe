@@ -508,6 +508,9 @@ struct KeyDev {
     trig: HidTriggers,
     /// its left stick, read as the d-pad (a controller's only; none: off)
     stick: HidStick,
+    /// its events are stamped in now_ms()'s clock (EVIOCSCLOCKID at open): a key's InEvent carries the kernel's
+    /// time of it in k_ms, which an app's KEY event passes on (#586)
+    mono: bool,
 }
 
 const POWERD_BUF: usize = 512;
@@ -1977,8 +1980,9 @@ impl State {
         (p, t)
     }
 
-    // A press or release of the device in slot i, which the event names (its shortcuts profile).
-    fn key_push(&mut self, i: usize, p: &HidPress) {
+    // A press or release of the device in slot i, which the event names (its shortcuts profile); `k_ms` the
+    // kernel's time of it in now_ms()'s clock, 0 where it is not known (a resync's let-gos).
+    fn key_push(&mut self, i: usize, p: &HidPress, k_ms: u32) {
         let k = &self.keys[i];
         let mut e = InEvent {
             type_: if p.up { InType::KeyUp } else { InType::Key },
@@ -1986,6 +1990,7 @@ impl State {
             key_mods: p.mods as u32,
             gamepad: p.gamepad,
             t_ms: now_ms(),
+            k_ms,
             hid_vendor: k.vendor,
             hid_product: k.product,
             hid_attach: k.attach,
@@ -2000,7 +2005,7 @@ impl State {
         let k = &mut self.keys[i];
         let n = hidkeys_resync(&mut k.keys, k.kind, held, hat_x, hat_y, &mut ups);
         for u in &ups[..n as usize] {
-            self.key_push(i, u);
+            self.key_push(i, u, 0);
         }
         self.mods_sync();
     }
@@ -2040,7 +2045,7 @@ impl State {
         // (the stick's direction, if one was held, is let go: its next report presses it again)
         let mut up = HidPress::default();
         if hidkeys_stick_release(&mut self.keys[i].stick, &mut up) != 0 {
-            self.key_push(i, &up);
+            self.key_push(i, &up, 0);
         }
         true
     }
@@ -2060,7 +2065,7 @@ impl State {
         // presses it again, and the engine's repeat never runs on without a release)
         let mut up = HidPress::default();
         if hidkeys_stick_release(&mut self.keys[i].stick, &mut up) != 0 {
-            self.key_push(i, &up);
+            self.key_push(i, &up, 0);
         }
         let k = &mut self.keys[i];
         k.trig_wait = !hidkeys_triggers(&mut k.trig, keys, axes, &info);
@@ -2191,6 +2196,8 @@ impl State {
             if fd < 0 {
                 continue;
             }
+            // (right after open, before any other ioctl and before a key is queued: clock_mono's own rule)
+            let mono = clock_mono(fd);
             opened += 1;
             let mut keys = [0u8; KEYB_BYTES];
             let mut axes = [0u8; ABSB_BYTES];
@@ -2215,6 +2222,7 @@ impl State {
                     kind,
                     attach,
                     switch_layout: kind == HidKind::Gamepad && hidkeys_switch(&name_s, &keys),
+                    mono,
                     ..Default::default()
                 };
                 self.keys[slot].path.set(&path);
@@ -2342,13 +2350,15 @@ impl State {
             return None;
         }
         let mut out = [HidPress::default(); 2];
+        // (the kernel's time of the event, when the device is stamped in now_ms()'s clock: pensync_ms's checks)
+        let k_ms = if self.keys[i].mono { pensync_ms(ev_us(ev), true, now_ms()) } else { 0 };
         let k = &mut self.keys[i];
         let mut n = if ev.type_ == EV_ABS { hidkeys_trigger_event(&mut k.keys, &k.trig, ev.code as i32, ev.value, &mut out[0]) } else { 0 };
         // (the left stick, as the d-pad)
         if n == 0 && ev.type_ == EV_ABS && (ev.code == 0 || ev.code == 1) {
             n = hidkeys_stick_event(&mut k.keys, &mut k.stick, ev.code as i32, ev.value, &mut out);
             for p in &out[..n as usize] {
-                self.key_push(i, p);
+                self.key_push(i, p, k_ms);
             }
             return None;
         }
@@ -2357,7 +2367,7 @@ impl State {
             );
         }
         for p in &out[..n as usize] {
-            self.key_push(i, p);
+            self.key_push(i, p, k_ms);
         }
         if ev.type_ == EV_KEY {
             self.mods_sync();

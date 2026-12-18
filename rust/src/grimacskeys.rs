@@ -105,6 +105,9 @@ pub enum Cmd {
     TextScaleUp,
     TextScaleDown,
     TextScaleSet,
+    /// Ctrl or Command with + (or =) and -: a step at once, no keys after it (#569)
+    ZoomIn,
+    ZoomOut,
     // (grimacsedit.rs, #551)
     QueryReplace,
     ReplaceString,
@@ -191,6 +194,14 @@ pub const BINDINGS: &[(&str, Cmd)] = &[
     ("C-x C-=", Cmd::TextScaleUp),
     ("C-x C--", Cmd::TextScaleDown),
     ("C-x C-0", Cmd::TextScaleSet),
+    // (the text size on the fly as a browser's or an editor's zoom, #569: Ctrl or Command with + or = up, with - down.
+    // In Emacs C-- is negative-argument, which Grimacs does not have)
+    ("C-+", Cmd::ZoomIn),
+    ("C-=", Cmd::ZoomIn),
+    ("C--", Cmd::ZoomOut),
+    ("s-+", Cmd::ZoomIn),
+    ("s-=", Cmd::ZoomIn),
+    ("s--", Cmd::ZoomOut),
     ("C-/", Cmd::Undo),
     ("C-_", Cmd::Undo),
     ("C-x h", Cmd::MarkWhole),
@@ -394,6 +405,8 @@ pub const COMMANDS: &[(&str, Cmd)] = &[
     ("grimacs-chord-chart", Cmd::ChordChart),
     ("grimacs-graph", Cmd::Graph),
     ("grimacs-on-screen-keyboard", Cmd::OnScreenKeyboard),
+    ("grimacs-zoom-in", Cmd::ZoomIn),
+    ("grimacs-zoom-out", Cmd::ZoomOut),
     ("insert-register", Cmd::InsertRegister),
     ("isearch-backward", Cmd::SearchBack),
     ("isearch-forward", Cmd::SearchFwd),

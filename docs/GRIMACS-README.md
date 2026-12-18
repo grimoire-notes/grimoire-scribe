@@ -67,6 +67,7 @@ backlinks use that folder.
 | M-d, M-DEL | kill a word forward, back |
 | C-d | delete a character |
 | C-x C-+, C-x C--, C-x C-0 | text larger, smaller, back to the default (then `+`, `-`, `0` alone repeat) |
+| Ctrl or Command with `+` or `-` | text larger or smaller at once |
 | C-t, M-t | swap two characters, two words |
 | M-u, M-l, M-c | a word in capitals, small letters, capitalized |
 | M-q | fill the paragraph to 70 columns (`(setq fill-column N)` in the init file to change it) |
@@ -116,7 +117,7 @@ region, a replace works only there; otherwise from the caret to the end.
 | C-c C-q | a heading's tags |
 | C-c C-c | tick a checkbox (`- [ ] item`); finish a capture |
 | C-c C-k | abort a capture |
-| M-RET | a new item or heading |
+| M-RET | a new item or heading (a blank line before a new item; init.el's `org-blank-before-new-entry` changes it) |
 | M-Left, M-Right | a heading's level |
 | TAB on a heading | fold it, then show its children, then all of it (a folded heading ends in `...`) |
 | S-TAB | fold the whole note: top headings, every heading, everything |

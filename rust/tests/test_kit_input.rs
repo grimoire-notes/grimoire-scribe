@@ -746,12 +746,12 @@ fn an_input_pass_drawn_when_a_request_is_due_answers_it() {
     assert_eq!(a.app_view.status(), "000001");
     // a key 50 ms later: its pass, and the request (due at 10,100) stands
     sim_clock_set(Some(10_050));
-    grimoire::apphost::apphost_key(&mut a, 30, 0, true);
+    grimoire::apphost::apphost_key(&mut a, 30, 0, true, 0);
     grimoire::apphost::apphost_tick(&mut a, 10_050);
     assert_eq!(a.app_view.status(), "000002");
     // a key when the request is due: one pass answers both
     sim_clock_set(Some(10_150));
-    grimoire::apphost::apphost_key(&mut a, 30, 0, false);
+    grimoire::apphost::apphost_key(&mut a, 30, 0, false, 0);
     grimoire::apphost::apphost_tick(&mut a, 10_150);
     assert_eq!(a.app_view.status(), "000003", "one pass for the key and the request");
     // and the request that pass asked for comes 100 ms later, once
@@ -1258,6 +1258,34 @@ fn the_back_key_metric_says_whether_the_back_key_is_the_apps() {
     app_done(a, id);
     let a = app_open_with(&root, id, &probe().bytes(), "");
     assert_eq!(a.app_view.status(), "b1", "not asked for: 0");
+    app_done(a, id);
+    let _ = std::fs::remove_dir_all(root);
+}
+
+/// #586: a key's own time (InEvent.k_ms: the kernel's on the Kindle, the OS's on a computer) reaches the app as its
+/// KEY event's `c`, pressed and let go; a key with none says 0.
+#[test]
+fn a_keys_own_time_reaches_the_app_in_its_key_event() {
+    let root = fresh_root("keytime");
+    let id = "test.ki.keytime";
+    let r = |n: i32| R_AT + 4 * n;
+    // (its pass says `k` the KEY events and `t` the last one's c)
+    let template = "k000 t00000";
+    let say = seq(&[load(r(0)), digits_of(SAID_AT + 1, 3), load(r(1)), digits_of(SAID_AT + 6, 5)]);
+    let mut k = Kit::new(Host::App, seq(&[say, host_status(SAID_AT, template.len() as i32)]));
+    k.data = vec![(SAID_AT as u32, template.as_bytes().to_vec())];
+    k.code.push(Vec::new()); // app_pointer
+    k.code.push(Vec::new()); // app_key
+    k.event = Some(seq(&[when(seq(&[arg(0), i(EV_KEY), vec![EQ]]), seq(&[bump(r(0), i(1)), store(r(1), arg(4))])), i(1)]));
+    let mut a = app_open_with(&root, id, &k.bytes(), "key.Escape=back\n");
+    for (down, k_ms) in [(true, 12_345u32), (false, 12_399)] {
+        let type_ = if down { InType::Key } else { InType::KeyUp };
+        grimoire::app::app_event(&mut a, &InEvent { type_, value: 30, t_ms: now_ms(), k_ms, ..Default::default() });
+        grimoire::apphost::apphost_tick(&mut a, now_ms());
+    }
+    assert_eq!(a.app_view.status(), "k002 t12399", "pressed at 12,345 and let go at 12,399");
+    press(&mut a, 30, 0, false, true);
+    assert_eq!(a.app_view.status(), "k003 t00000", "a key with no time of its own: 0");
     app_done(a, id);
     let _ = std::fs::remove_dir_all(root);
 }

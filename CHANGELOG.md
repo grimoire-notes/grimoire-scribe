@@ -147,6 +147,18 @@
   (skipped), the errors and notes of a load), the echo's Loaded %s and %s has errors, Eval:, Describe variable:, the
   starter's line, and the y-or-n forms of two questions (43 in all); Spanish has them, Polish and Japanese show them
   in English until their translator's text comes.
+- **Grimacs: text size, DONE, S-TAB** (#569). Ctrl or Command with + and - make Grimacs's text larger or smaller at
+  once, as C-x C-+ and C-x C-- do, with no repeat keys after them. A DONE keyword is drawn on a light gray badge with
+  black letters (it was gray text), in Grimacs and in a text note's .org view. S-TAB with the caret deep inside a
+  subtree now folds the whole note: the subtree holding the caret no longer opens again, and the caret goes to the end
+  of its top heading, as in Emacs.
+- New text: the echo's "Text size %d%%" after Ctrl or Command with + or -; Spanish has it, Polish and Japanese show it
+  in English until their translator's text comes.
+- **Grimacs: a blank line before a new list item** (#570). M-RET on a list item puts a blank line before the new
+  item, so list entries are spaced apart by default. A new heading gets one when the heading it follows has one. The
+  init file's `org-blank-before-new-entry` changes it as in Emacs: for example `(setq org-blank-before-new-entry
+  '((heading . auto) (plain-list-item . nil)))` keeps items together, and `auto` follows the spacing a list already
+  has.
 
 - **Apps get Shift, Ctrl, Alt and Meta on their own** (#495). A modifier key pressed and let go alone reaches an
   open app as a key with its own code (Ctrl 29 and 97, Shift 42 and 54, Alt 56 and 100, Meta 125 and 126), so an app
@@ -171,6 +183,9 @@
   last fast refresh still shows; it is drawn at the first tick after it ends, as a key's or a touch's pass already
   was. A frame sent over one still showing left parts of both on the screen for a moment: in a game, a piece's ghost
   jumping rows showed as another shape for a frame or two on the Kindle.
+- **Apps: a key's own time** (#586). An app's KEY event now carries the key's own time in `c`, on `clock_ms`'s
+  clock: the kernel's on the Kindle (keyboards and controllers are stamped as the pen is), the OS's on a computer; 0
+  when not known. A key read a drawing pass late no longer looks held longer to a game that times its keys.
 
 <!-- RELEASE-PLACEHOLDER (2.5.0): what 2.5.0 brings after 2.4.0-beta.1 (nebuff's Polish and Japanese texts, fixes, new features), one entry each in plain words, then delete this line. -->
 

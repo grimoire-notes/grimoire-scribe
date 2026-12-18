@@ -1,6 +1,7 @@
 # Grimacs
 
-For the keys as a user's guide, see [GRIMACS-README.md](GRIMACS-README.md).
+For the keys as a user's guide, see [GRIMACS-README.md](GRIMACS-README.md). For the owner's design decisions, in their own words,
+see [DESIGNER-FEEDBACK.md](DESIGNER-FEEDBACK.md).
 
 Grimacs (2.5, issue #492; Rust only) is a screen of Grimoire for notes kept as text: an Emacs-style editor over
 the `.org` and `.md` files in Grimoire's own Notes folder, read and written in org-roam's file format so the same
@@ -122,6 +123,7 @@ command (C-c, then `n +roam`, then `f`). M-x reaches every command by name.
 | C-s, C-r | isearch (C-s and C-r again: the next; RET stays; C-g goes back) | |
 | C-l | the screen cleaned (a flash) | |
 | C-x C-+, C-x C-=, C-x C--, C-x C-0 | text-scale-increase, text-scale-decrease, text-scale-set: every buffer's text a step of 1.2 larger or smaller, or back to the default 85% of the body's size; right after one, `+`, `=`, `-` or `0` alone again (text-scale-adjust's repeat). grimacs.ini keeps it (#550) | |
+| C-+, C-=, C--; Command (s-) with +, =, - | grimacs-zoom-in, grimacs-zoom-out: the same step at once, with no repeat keys after it, so a `-` typed next is a dash. (In Emacs C-- is negative-argument; Grimacs has no prefix arguments.) (#569) | |
 | C-x r m, C-x r b, C-x r l | bookmark-set, bookmark-jump, bookmark-bmenu-list | `C-x` chip, `r` |
 | M-%, M-x replace-string | query-replace (`y`/SPC replace, `n`/DEL skip, `!` the rest, `.` this one and stop, `q`/RET/Esc stop, C-g quit, `?` the keys; another key stops and does its own), replace-string: the text as typed, not a regexp; a search with no capital matches any case and the replacement then follows the case it replaces (case-fold-search, case-replace); in the region, else from the caret to the end; nothing typed: the last pair again ("Replaced %d occurrences"). `!` and replace-string are one undo step (#551) | |
 | M-q | fill-paragraph: the paragraph at the caret to fill-column (70; the init file's `(setq fill-column N)`), a list item's hang kept; a heading, keyword, drawer, table or comment line is no paragraph (#551) | |
@@ -130,7 +132,7 @@ command (C-c, then `n +roam`, then `f`). M-x reaches every command by name.
 | C-x ( C-x ) C-x e, F3 F4 | kmacro-start-macro, kmacro-end-macro, kmacro-end-and-call-macro (then `e` alone again), kmacro-start-macro-or-insert-counter, kmacro-end-or-call-macro: the keyboard's keys recorded as Grimacs takes them, Def in the mode line meanwhile; F3 in a macro puts in its counter (#551) | |
 | C-x r s (x), C-x r i (g), C-x r SPC, C-x r j | copy-to-register, insert-register, point-to-register, jump-to-register: the next key names the register (a run's; not kept) (#551) | `C-x` chip, `r` |
 | C-x r k, C-x r y, C-x r o, C-x r t | kill-rectangle, yank-rectangle, open-rectangle, string-rectangle: the rectangle between the mark and the caret, a column a character (a tab counts one) (#551) | `C-x` chip, `r` |
-| TAB on a heading, S-TAB | org-cycle (FOLDED, then CHILDREN: its own text and its children each folded, then SUBTREE; EMPTY ENTRY with nothing under it), org-global-cycle (OVERVIEW: the top headings, CONTENTS...: every heading, SHOW ALL). Markdown's `#` headings too (markdown-cycle). A folded heading's last line ends in `...` (org-ellipsis); the file is written whole. M-x outline-show-all opens every fold (#552) | |
+| TAB on a heading, S-TAB | org-cycle (FOLDED, then CHILDREN: its own text and its children each folded, then SUBTREE; EMPTY ENTRY with nothing under it), org-global-cycle (OVERVIEW: the top headings, CONTENTS...: every heading, SHOW ALL). Markdown's `#` headings too (markdown-cycle). A folded heading's last line ends in `...` (org-ellipsis); the file is written whole. M-x outline-show-all opens every fold (#552). S-TAB works from anywhere in the buffer: a fold that closes over the caret moves it to the end of the heading line the fold hangs from, where Emacs draws point, and the fold stays shut (#569) | |
 | M-Up, M-Down | org-metaup, org-metadown (org-move-subtree-up, -down): a heading's subtree past the subtree of its level before or after it (not past its parent: "Cannot move past superior level or buffer limit"), its folds kept; elsewhere the line past the line before or after it (#552) | |
 | M-S-Left, M-S-Right | org-promote-subtree, org-demote-subtree: every heading of the subtree at the caret a level up or down ("Cannot promote to level 0"; Markdown's stops at `######`) (#552) | |
 | S-Up, S-Down, S-Right, S-Left on an Org heading | org-priority-up, org-priority-down (none → `[#B]`, then `[#A]` or `[#C]`, past them none), org-shiftright, org-shiftleft (the TODO keyword a step on or back; back from none: the last keyword). Off a heading, the shifted arrows select (#552) | |
@@ -159,7 +161,7 @@ command (C-c, then `n +roam`, then `f`). M-x reaches every command by name.
 | C-c C-t, C-c C-q | the TODO keyword cycled; tags | |
 | C-c C-c | a checkbox toggled; in a capture, finish it | header's Check |
 | C-c C-k | a capture aborted: its file deleted | header's Close |
-| M-RET, M-Left, M-Right | a new item or heading; a heading's level | |
+| M-RET, M-Left, M-Right | a new item or heading; a heading's level. M-RET puts a blank line before the new entry as org-blank-before-new-entry says: by default before every new item, and before a new heading when the heading at the caret has one before it (`auto`) (#570) | |
 | C-x C-e, M-: | "Grimacs has no Lisp. Try the pen." | |
 
 A function key bound by Grimacs or the init file runs its command; one bound to nothing types nothing (#551).
@@ -593,7 +595,7 @@ line is read with only what the line above it left open, so a key lays out again
 |---|---|---|
 | Heading | one or more `*` at the line's start, then a space (`*bold*` is not one) | bold; level 1 at 1.15 times the text, level 2 at 1.07, deeper at the text's size; the stars gray. (Grimacs's sizes, #550: its text is 85% of the body's by default; a text note in Files keeps 1.25 and 1.12 at the body's size) |
 | Title | `#+title:` | bold at 1.25 times the text (a text note's: 1.5), `#+title:` gray |
-| TODO keyword | `TODO` or `DONE` right after a heading's stars | TODO white on a black badge; DONE gray |
+| TODO keyword | `TODO` or `DONE` right after a heading's stars | TODO white on a black badge; DONE black on a light gray badge, as org-modern's done label (#569) |
 | Priority, tags | `[#A]` after the keyword; `:a:b:` as a heading's last word | gray |
 | Keyword line | any other `#+key:` line, and any other line starting `#+` | gray |
 | Block | `#+begin_<kind>` .. `#+end_<kind>`, in any case | its begin and end lines gray in the fixed face; inside `src`, `example`, `export` and `comment` blocks the fixed face, nothing read as Org; inside others (`quote`, `center`, ...) Org, but no heading |

@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Grimoire 2.5.0-beta.0\n"
 "Report-Msgid-Bugs-To: https://github.com/ganten1998/grimoire-scribe/issues\n"
-"POT-Creation-Date: 2026-12-17 12:17-0600\n"
+"POT-Creation-Date: 2026-12-17 18:01-0600\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -3836,6 +3836,13 @@ msgstr ""
 #: rust/src/grimacscmd.rs
 #, c-format
 msgid "Text size %d%%. Use +,-,0 for further adjustment"
+msgstr ""
+
+#. TRANSLATORS: Grimacs's echo area after Ctrl or Command with + or - (the text size on the fly): %d the text's size
+#. in percent (keep %d%%). About 500 px at 44 px.
+#: rust/src/grimacscmd.rs
+#, c-format
+msgid "Text size %d%%"
 msgstr ""
 
 #. TRANSLATORS: Grimacs's echo area after M-x org-pretty (Emacs's words for a mode turned on): the notes are

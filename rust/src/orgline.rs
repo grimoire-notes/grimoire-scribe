@@ -349,7 +349,7 @@ fn walk(emph: &[(usize, usize, u8)], k: &mut usize, from: usize, to: usize, base
 
 /// The line's parts in order, from its start to its end, as org_line_after read it: markers gray (a heading's stars,
 /// a list's bullet, `#+title:`, a priority cookie, tags, emphasis markers), a box drawn as a box, a heading's and the
-/// title's text bold, a TODO keyword a badge and a DONE one gray, emphasis in its look (`/italic/` marked `italic`,
+/// title's text bold, a TODO keyword a black badge and a DONE one a light gray one, emphasis in its look (`/italic/` marked `italic`,
 /// which only org-pretty draws slanted: there is no italic face), keyword, comment and drawer lines gray throughout,
 /// a block's begin and end lines gray in the
 /// fixed face, what a verbatim block holds and a table's rows in the fixed face (the table's bars gray).
@@ -598,14 +598,108 @@ pub fn org_heading_at(text: &str, at: usize) -> Option<(usize, u8)> {
     got
 }
 
+/// org-blank-before-new-entry's value for one kind of entry: a blank line before M-RET's new entry always (`t`),
+/// never (`nil`), or as the entries around it have (`auto`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BlankBefore {
+    Never,
+    Always,
+    Auto,
+}
+
+/// org-blank-before-new-entry: before a new heading and before a new list item. Grimacs's default (#570) is a blank
+/// line before every new item and headings as Org's `auto`; Org's own default is `auto` for both.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct NewEntryBlank {
+    pub heading: BlankBefore,
+    pub item: BlankBefore,
+}
+
+impl Default for NewEntryBlank {
+    fn default() -> Self {
+        NewEntryBlank { heading: BlankBefore::Auto, item: BlankBefore::Always }
+    }
+}
+
+/// Whether the line before byte `ls` (a line's start) is empty or blank. False on the first line.
+fn blank_line_before(text: &str, ls: usize) -> bool {
+    if ls == 0 {
+        return false;
+    }
+    let prev = text[..ls - 1].rfind('\n').map_or(0, |k| k + 1);
+    text[prev..ls - 1].trim().is_empty()
+}
+
+/// `auto` for a new item after the item on line `ls..le` (org-list-separating-blank-lines-number): the spacing
+/// between it and the next item of its list at its indent, else between the item before it and it, else none.
+fn item_auto_blank(text: &str, ls: usize, le: usize, m: &MdLine) -> bool {
+    let indent = m.marker_start;
+    let mut lines: Vec<(usize, usize, MdLine)> = Vec::new();
+    org_lines(text, |s, e, l| {
+        lines.push((s, e, l.clone()));
+        true
+    });
+    let Some(i) = lines.iter().position(|&(s, e, _)| s == ls && e == le) else { return false };
+    let is_item = |l: &MdLine| matches!(l.block, Block::Item | Block::Task(_) | Block::Partial);
+    // (a line of the list: an item, a blank line, or text indented past this item's marker; two blank lines in a row
+    // end a list, as in Org)
+    let inside = |k: usize| {
+        let (s, e, l) = &lines[k];
+        let t = &text[*s..*e];
+        is_item(l) || t.trim().is_empty() || t.len() - t.trim_start().len() > indent
+    };
+    let sibling = |k: usize| is_item(&lines[k].2) && lines[k].2.marker_start == indent;
+    // (an item less indented than this one is its parent's list: this list ends there)
+    let parent = |k: usize| is_item(&lines[k].2) && lines[k].2.marker_start < indent;
+    let ends = |k: usize, step: isize| {
+        let j = k as isize + step;
+        j >= 0 && (j as usize) < lines.len() && text[lines[k].0..lines[k].1].trim().is_empty() && text[lines[j as usize].0..lines[j as usize].1].trim().is_empty()
+    };
+    let mut k = i + 1;
+    while k < lines.len() && inside(k) && !ends(k, 1) && !parent(k) {
+        if sibling(k) {
+            return blank_line_before(text, lines[k].0);
+        }
+        k += 1;
+    }
+    let mut k = i;
+    while k > 0 && inside(k - 1) && !ends(k - 1, -1) && !parent(k - 1) {
+        k -= 1;
+        if sibling(k) {
+            return blank_line_before(text, ls);
+        }
+    }
+    false
+}
+
+/// `auto` for a new heading (org--blank-before-heading-p): whether the heading holding the caret has a blank line
+/// before it; at the text's top, whether the next heading has one. None above the first heading: the first one.
+fn heading_auto_blank(text: &str, caret: usize) -> bool {
+    let mut heads = Vec::new();
+    org_lines(text, |s, _, l| {
+        if let Block::Heading(_) = l.block {
+            heads.push(s);
+        }
+        true
+    });
+    let at = heads.iter().rposition(|&h| h <= caret).unwrap_or(0);
+    match heads.get(at) {
+        Some(&h) if h > 0 => blank_line_before(text, h),
+        Some(_) => heads.get(at + 1).is_some_and(|&h| blank_line_before(text, h)),
+        None => false,
+    }
+}
+
 /// M-RET (org-meta-return): on a heading line or in its body, a new heading of the same level after the current
 /// line's subtree start line; on a list item, a new item; elsewhere a new top-level heading. The edits and the
-/// caret after them. (Each goes after the caret's line; on an empty line the heading's stars go on that line.)
-pub fn org_meta_return(text: &str, caret: usize) -> (Vec<TextEdit>, usize) {
+/// caret after them. (Each goes after the caret's line, a blank line before it as `blank` says
+/// (org-blank-before-new-entry, #570); on an empty line the heading's stars go on that line.)
+pub fn org_meta_return(text: &str, caret: usize, blank: NewEntryBlank) -> (Vec<TextEdit>, usize) {
     let caret = caret.min(text.len());
     let (ls, le, m) = line_at(text, caret);
+    let gap = |b: BlankBefore, auto: &dyn Fn() -> bool| if b == BlankBefore::Always || (b == BlankBefore::Auto && auto()) { "\n\n" } else { "\n" };
     if matches!(m.block, Block::Item | Block::Task(_) | Block::Partial) {
-        let ins = format!("\n{}", next_marker(&text[ls..le], &m));
+        let ins = format!("{}{}", gap(blank.item, &|| item_auto_blank(text, ls, le, &m)), next_marker(&text[ls..le], &m));
         let after = le + ins.len();
         return (vec![TextEdit { at: le, del: 0, ins }], after);
     }
@@ -615,7 +709,7 @@ pub fn org_meta_return(text: &str, caret: usize) -> (Vec<TextEdit>, usize) {
         let after = ls + stars.len();
         return (vec![TextEdit { at: ls, del: le - ls, ins: stars }], after);
     }
-    let ins = format!("\n{stars}");
+    let ins = format!("{}{stars}", gap(blank.heading, &|| heading_auto_blank(text, caret)));
     let after = le + ins.len();
     (vec![TextEdit { at: le, del: 0, ins }], after)
 }
@@ -1001,14 +1095,63 @@ mod tests {
             }
             (s, c)
         };
+        // (Org's spacing: no blank line before either, as `nil` for both)
+        let tight = NewEntryBlank { heading: BlankBefore::Never, item: BlankBefore::Never };
         let t = "* One\nbody\n** Two";
-        assert_eq!(apply(t, org_meta_return(t, 3)), ("* One\n* \nbody\n** Two".to_string(), 8));
-        assert_eq!(apply(t, org_meta_return(t, 8)), ("* One\nbody\n* \n** Two".to_string(), 13));
-        assert_eq!(apply(t, org_meta_return(t, t.len())), ("* One\nbody\n** Two\n** ".to_string(), t.len() + 4));
+        assert_eq!(apply(t, org_meta_return(t, 3, tight)), ("* One\n* \nbody\n** Two".to_string(), 8));
+        assert_eq!(apply(t, org_meta_return(t, 8, tight)), ("* One\nbody\n* \n** Two".to_string(), 13));
+        assert_eq!(apply(t, org_meta_return(t, t.len(), tight)), ("* One\nbody\n** Two\n** ".to_string(), t.len() + 4));
         let l = "- [X] a\n- b";
-        assert_eq!(apply(l, org_meta_return(l, 3)), ("- [X] a\n- [ ] \n- b".to_string(), 14));
-        assert_eq!(apply("x", org_meta_return("x", 1)), ("x\n* ".to_string(), 4));
-        assert_eq!(apply("a\n\nb", org_meta_return("a\n\nb", 2)), ("a\n* \nb".to_string(), 4));
+        assert_eq!(apply(l, org_meta_return(l, 3, tight)), ("- [X] a\n- [ ] \n- b".to_string(), 14));
+        assert_eq!(apply("x", org_meta_return("x", 1, tight)), ("x\n* ".to_string(), 4));
+        assert_eq!(apply("a\n\nb", org_meta_return("a\n\nb", 2, tight)), ("a\n* \nb".to_string(), 4));
+    }
+
+    /// #570: org-blank-before-new-entry. Grimacs's default puts a blank line before every new item, and before a new
+    /// heading as `auto` says: when the heading at the caret has one before it (at the text's top, the next one).
+    /// An item's `auto` follows its list: the spacing before its next sibling, else before itself, else none.
+    #[test]
+    fn meta_return_puts_a_blank_line_before_the_new_entry_as_set() {
+        use BlankBefore::*;
+        let run = |t: &str, at: usize, b: NewEntryBlank| {
+            let (e, c) = org_meta_return(t, at, b);
+            let mut s = t.to_string();
+            for ed in &e {
+                s.replace_range(ed.at..ed.at + ed.del, &ed.ins);
+            }
+            (s, c)
+        };
+        let def = NewEntryBlank::default();
+        assert_eq!(def, NewEntryBlank { heading: Auto, item: Always });
+        // (items: always, the default)
+        assert_eq!(run("- a\n- b", 1, def), ("- a\n\n- \n- b".to_string(), 7));
+        assert_eq!(run("1. a", 4, def), ("1. a\n\n2. ".to_string(), 9));
+        assert_eq!(run("- [ ] a", 7, def).0, "- [ ] a\n\n- [ ] ");
+        // (items: auto follows the list)
+        let auto = NewEntryBlank { heading: Auto, item: Auto };
+        assert_eq!(run("- a\n- b", 7, auto).0, "- a\n- b\n- ", "a tight list stays tight");
+        assert_eq!(run("- a\n\n- b", 8, auto).0, "- a\n\n- b\n\n- ", "a loose list stays loose (the item before)");
+        assert_eq!(run("- a\n\n- b\n- c", 1, auto).0, "- a\n\n- \n\n- b\n- c", "the next sibling's spacing first");
+        assert_eq!(run("- a", 3, auto).0, "- a\n- ", "a lone item: none");
+        assert_eq!(run("- a\n  - x\n\n  - y\n- b", 9, auto).0, "- a\n  - x\n\n  - \n\n  - y\n- b", "siblings at its own indent");
+        assert_eq!(run("- a\n\n\n- b", 8, auto).0, "- a\n\n\n- b\n- ", "two blank lines end a list");
+        assert_eq!(run("- a\n  - x\n- b\n\n  - y", 9, auto).0, "- a\n  - x\n  - \n- b\n\n  - y", "the parent's next item ends the sublist");
+        // (headings: auto, the default)
+        let t = "* One\nx\n\n* Two\ny";
+        assert_eq!(run(t, t.len(), def).0, "* One\nx\n\n* Two\ny\n\n* ", "Two has a blank line before it");
+        let t = "* One\nx\n* Two\ny";
+        assert_eq!(run(t, t.len(), def).0, "* One\nx\n* Two\ny\n* ", "Two has none");
+        let t = "* One\nx\n\n* Two";
+        assert_eq!(run(t, 3, def).0, "* One\n\n* \nx\n\n* Two", "at the top, the next heading says");
+        assert_eq!(run("* One", 5, def).0, "* One\n* ");
+        // (always and never)
+        let all = NewEntryBlank { heading: Always, item: Always };
+        assert_eq!(run("* One", 5, all).0, "* One\n\n* ");
+        assert_eq!(run("text", 4, all).0, "text\n\n* ");
+        let none = NewEntryBlank { heading: Never, item: Never };
+        assert_eq!(run("- a\n\n- b", 8, none).0, "- a\n\n- b\n- ");
+        // (an empty line still takes the stars on itself)
+        assert_eq!(run("a\n\nb", 2, all).0, "a\n* \nb");
     }
 
     #[test]

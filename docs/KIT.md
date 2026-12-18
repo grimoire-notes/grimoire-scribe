@@ -240,7 +240,7 @@ nothing is to be drawn. A module ignores a kind it does not know, and returns 0.
 | 3 | DRAG_START | as TAP | where it came down | as TAP. The contact moved past the slop |
 | 4 | DRAG_MOVE | as TAP | the newest sample | how many samples it holds (1 to 256), which `event_points` copies |
 | 5 | DRAG_END | as TAP | where it lifted (a cancelled drag: its newest sample) | 1 when the contact was cancelled, else 0 |
-| 6 | KEY (apps) | the key's code, as `app_key`'s (from Grimoire 2.5.0 a modifier alone too: [In each host](#in-each-host)) | its modifiers; 1 pressed, 0 let go | 0 |
+| 6 | KEY (apps) | the key's code, as `app_key`'s (from Grimoire 2.5.0 a modifier alone too: [In each host](#in-each-host)) | its modifiers; 1 pressed, 0 let go | the key's own time on `clock_ms`'s clock (a u32 in the i32, wrapping as that clock does), when the platform knows it: the kernel's on the Kindle, the OS's on a computer; 0 when it does not (before 2.5.0, #586, always 0). An app that times keys (a game's held keys) takes it over when it was called |
 | 9 | SETTINGS | 0 | 0, 0 | 0: the reader changed the package's settings, and `setting` answers the new values |
 
 A contact on the body is one of these, by one recogniser for both hosts (`kithost.rs`, `KitPointer`):
