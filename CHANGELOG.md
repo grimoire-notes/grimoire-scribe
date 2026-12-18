@@ -44,8 +44,9 @@
   the update. and the mismatch; %d need your approval; Spanish, Polish and Japanese show them in English until their
   translator's text comes.
 - **Apps: a platform's shorter redraw floor, and far-apart changes refreshed apart** (#542). The shortest delay an
-  app's `request_redraw` is given comes from the platform: 100 ms on the Kindle, as before, and down to 50 ms where the
-  panel takes an app's frames sooner. The kit's metric REDRAW_MIN (52) says it in an app; a widget and an older
+  app's `request_redraw` is given comes from the platform: 100 ms on the Kindle, as before, down to 50 ms where the
+  panel takes an app's frames sooner, and down to 4 ms on a screen that shows each frame as it is presented, which
+  may give its own frame; there the main loop wakes when an app's asked-for pass is due (#591). The kit's metric REDRAW_MIN (52) says it in an app; a widget and an older
   Grimoire answer -1. Where the panel's small fast refreshes are quicker than its large ones, an app's fast frame
   whose changes lie far apart (two pieces moving at opposite ends of the screen) is refreshed in up to four parts,
   each a refresh of its own, instead of one refresh of the box around them all. Nothing changes on the Kindle.

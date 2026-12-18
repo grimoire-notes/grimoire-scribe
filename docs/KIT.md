@@ -143,7 +143,7 @@ which no screen draws yet, is the kit's own.
 | 42 | GRAY_MUTED | 100 | a field's hint |
 | 43 | GRAY_DISABLED | 170 | a disabled control |
 | 44 | GRAY_RULE | 140 | a field's and a select's outline in Classic |
-| 52 | REDRAW_MIN | in an app, the shortest delay `request_redraw` is given, in ms: 100 on a Kindle, down to 50 on a platform whose panel takes an app's frames sooner; in a widget, and before Grimoire 2.5.0, -1 | the app host ([How a pass follows input](#how-a-pass-follows-input)) |
+| 52 | REDRAW_MIN | in an app, the shortest delay `request_redraw` is given, in ms: 100 on a Kindle, down to 50 on a platform whose panel takes an app's frames sooner, and down to 4 on a screen that shows each frame as it is presented (a computer's: its frame, 8 at 120 Hz); in a widget, and before Grimoire 2.5.0, -1 | the app host ([How a pass follows input](#how-a-pass-follows-input)) |
 
 ## Text
 
@@ -298,9 +298,12 @@ types into it with this.
   full depth, and every pass on a Kindle, whose fast refresh takes its waveform's time whatever its size. What the
   parts covered is cleaned once, as the box would be.
 - An app's `request_redraw` is given 100 ms at the least on a Kindle. A platform whose panel takes an app's frames
-  sooner gives it a shorter floor, 50 ms at the least; a delay under the floor (0 and a negative one too) is taken as
-  the floor. The metric REDRAW_MIN (52) says the floor where the app runs ([Metrics](#metrics)); a widget's host
-  keeps its 100 ms on every platform, and a widget gets -1 for the metric.
+  sooner gives it a shorter floor, 50 ms at the least on a panel; a screen that shows each frame as it is presented
+  may give its frame, 4 ms at the least. A delay under the floor (0 and a negative one too) is taken as the floor.
+  The metric REDRAW_MIN (52) says the floor where the app runs ([Metrics](#metrics)): an app may take an answer
+  under 50 as a screen with no panel to pace, and draw every frame. On such a screen Grimoire wakes for an asked-for
+  pass when it falls due; on a panel the pass comes at Grimoire's next wake for input, up to 30 ms later. A widget's host keeps its 100 ms on every
+  platform, and a widget gets -1 for the metric.
 - A pass that draws the whole body, for whatever reason (a redraw request, Grimoire drawing the notebook again),
   answers what input owed, and a redraw request whose time has come. A widget's pass of part of its body (Grimoire
   drawing a region that holds part of the frame) answers neither: the pass input owes follows, whole. A redraw request

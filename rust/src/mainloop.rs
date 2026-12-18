@@ -483,7 +483,10 @@ fn run() -> i32 {
         // (input_drained: the batch ended because nothing more was queued, not at its 64 events or
         // 8 ms: the prefetch and the Links bar's hold timer wait for a quiet moment.)
         // (The headless runner's script batch never ends at the 8 ms: script_batch.)
-        if poll(&mut ev, 30, &mut app) != 0 {
+        // (An open app on a screen whose floor is under the 30 ms wait is woken when its asked-for pass is due:
+        // apphost_loop_wait_ms, #591.)
+        let wait = crate::apphost::apphost_loop_wait_ms(&app, now_ms(), 30) as i32;
+        if poll(&mut ev, wait, &mut app) != 0 {
             phase!("reading input", &mut phase, 30);
             let batch_at = now_ms();
             let mut count = 0u32;

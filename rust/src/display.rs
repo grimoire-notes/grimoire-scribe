@@ -250,10 +250,10 @@ pub fn display_fast_busy() -> bool {
     active().display_fast_busy()
 }
 
-/// The shortest delay an app's `request_redraw` is given here, in ms: how soon the platform's panel takes an app's next
-/// frame. The app host holds it to 50..=100 ms (apphost.rs app_redraw_floor_ms). 100 on the Kindle, whose fast refresh
-/// takes its waveform's time (about 190 ms) whatever its size, and in the simulator unless a test says otherwise
-/// (`sim_redraw_min_set`).
+/// The shortest delay an app's `request_redraw` is given here, in ms: how soon the platform's screen takes an app's
+/// next frame. The app host holds it to 4..=100 ms (apphost.rs app_redraw_floor_ms). 100 on the Kindle, whose fast
+/// refresh takes its waveform's time (about 190 ms) whatever its size, and in the simulator unless a test says
+/// otherwise (`sim_redraw_min_set`); a screen that shows each frame as it is presented may answer its frame (#591).
 pub fn app_redraw_min_ms() -> i32 {
     #[cfg(feature = "sim")]
     if let Some(ms) = SIM_REDRAW_MIN.with(|m| m.get()) {
