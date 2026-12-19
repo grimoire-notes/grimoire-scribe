@@ -2503,6 +2503,8 @@ mod tests {
                 '+' => (13, KEYMOD_SHIFT),
                 '|' => (43, KEYMOD_SHIFT),
                 ' ' => (57, 0),
+                '[' => (26, 0),
+                ']' => (27, 0),
                 _ => panic!("{c}"),
             };
             key(a, code, mods);
@@ -4706,6 +4708,56 @@ mod tests {
         key(a, 45, M);
         typ(a, name);
         key(a, RET, 0);
+    }
+
+    /// #610: org-roam-link-auto-replace: a save of an Org note makes its roam: links that name one node id: links
+    /// (by the title or an alias, a description kept), and one undo step takes them back; a name two nodes have is
+    /// left and said; the idle write leaves the link the caret is in; a Markdown note, and the init file's
+    /// `(setq org-roam-link-auto-replace nil)`, keep them.
+    #[test]
+    fn a_save_makes_roam_links_id_links() {
+        let g = ":PROPERTIES:\n:ID:       G1\n:ROAM_ALIASES: Plot\n:END:\n#+title: Garden plan\n";
+        let t1 = ":PROPERTIES:\n:ID:       T1\n:END:\n#+title: Twice\n";
+        let t2 = ":PROPERTIES:\n:ID:       T2\n:ROAM_ALIASES: Twice\n:END:\n#+title: Other\n";
+        let files = [("g.org", g), ("t1.org", t1), ("t2.org", t2), ("w.org", "#+title: W\n"), ("m.md", "x\n")];
+        let links = "[[roam:Garden plan]] [[roam:Plot][my plot]] [[roam:Twice]] [[roam:None]]";
+        let (mut a, r) = front("roamsave", &files);
+        find_file(&mut a, "w.org");
+        key(&mut a, 108, 0);
+        typ(&mut a, links);
+        key(&mut a, 45, C);
+        key(&mut a, 31, C);
+        let made = "#+title: W\n[[id:G1][Garden plan]] [[id:G1][my plot]] [[roam:Twice]] [[roam:None]]";
+        assert_eq!(std::fs::read_to_string(r.join("notes/w.org")).unwrap(), made);
+        assert!(probe(&mut a, "messages").contains("Multiple nodes exist with title or alias \"Twice\""), "{}", probe(&mut a, "messages"));
+        assert_eq!(probe(&mut a, "caret"), made.len().to_string(), "the caret after the links");
+        // one undo step takes them back
+        key(&mut a, 53, C);
+        assert_eq!(probe(&mut a, "text"), format!("#+title: W\\n{links}"));
+        assert_eq!(probe(&mut a, "dirty"), "1");
+        // the idle write: the link the caret is in is being typed, and left
+        key(&mut a, 30, C);
+        for _ in 0..3 {
+            key(&mut a, 33, C);
+        }
+        grimacs_tick(&mut a, now_ms().wrapping_add(SAVE_IDLE_MS + 500));
+        assert_eq!(probe(&mut a, "dirty"), "0");
+        let idle = "#+title: W\n[[roam:Garden plan]] [[id:G1][my plot]] [[roam:Twice]] [[roam:None]]";
+        assert_eq!(std::fs::read_to_string(r.join("notes/w.org")).unwrap(), idle);
+        assert_eq!(probe(&mut a, "caret"), "14");
+        // a Markdown note keeps them (md-roam)
+        find_file(&mut a, "m.md");
+        typ(&mut a, "[[roam:Plot]] ");
+        key(&mut a, 45, C);
+        key(&mut a, 31, C);
+        assert_eq!(std::fs::read_to_string(r.join("notes/m.md")).unwrap(), "[[roam:Plot]] x\n");
+        let (mut a, r) = front_init("roamsave-nil", "(setq org-roam-link-auto-replace nil)\n", &files);
+        find_file(&mut a, "w.org");
+        key(&mut a, 108, 0);
+        typ(&mut a, "[[roam:Plot]]");
+        key(&mut a, 45, C);
+        key(&mut a, 31, C);
+        assert_eq!(std::fs::read_to_string(r.join("notes/w.org")).unwrap(), "#+title: W\n[[roam:Plot]]");
     }
 
     /// #610: org-roam-node-display-template from the init file (the manual's example): node-find's rows are the

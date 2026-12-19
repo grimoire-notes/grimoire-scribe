@@ -880,6 +880,10 @@ fn write_buffer(a: &mut App, i: usize) -> bool {
     if matches!(b.loc, Loc::File { .. }) {
         return write_file_buf(a, i);
     }
+    // (org-roam's before-save-hook in an Org note: roam: links made id: links, #610)
+    if matches!(b.loc, Loc::Note(_)) && b.doc.dialect == Dialect::Org && st(a).config.vars.link_auto_replace {
+        crate::roamlinks::roam_links_replace(a, i);
+    }
     let Some(abs) = save_abs(a, i) else { return false };
     let b = &st(a).bufs[i];
     let bytes = textdoc_bytes(&b.doc);
@@ -1855,7 +1859,7 @@ pub(crate) fn tick(a: &mut App, now: u32) {
         st(a).bufs[i].edited_at = 0;
         return;
     }
-    match save_asking(a, i, Then::Nothing) {
+    match crate::roamlinks::roam_links_idle(|| save_asking(a, i, Then::Nothing)) {
         None => {}
         Some(true) => g::sync_mode_now(a),
         Some(false) => st(a).bufs[i].edited_at = now.wrapping_add(SAVE_RETRY_MS - SAVE_IDLE_MS) | 1,

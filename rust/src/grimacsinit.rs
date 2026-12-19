@@ -508,6 +508,8 @@ pub struct Vars {
     pub mail: String,
     /// org-roam-node-display-template (#610)
     pub node_template: crate::roamdisplay::NodeTemplate,
+    /// org-roam-link-auto-replace: a save makes roam: links id: links (#610)
+    pub link_auto_replace: bool,
 }
 
 impl Default for Vars {
@@ -538,6 +540,7 @@ impl Default for Vars {
             full_name: String::new(),
             mail: String::new(),
             node_template: Default::default(),
+            link_auto_replace: true,
         }
     }
 }
@@ -1516,6 +1519,10 @@ impl<'e> Ld<'e> {
             }
             "user-full-name" => {
                 self.vars.full_name = string(self)?;
+                Ok(())
+            }
+            "org-roam-link-auto-replace" => {
+                self.vars.link_auto_replace = boolean(self)?;
                 Ok(())
             }
             "org-roam-node-display-template" => {
@@ -2730,7 +2737,7 @@ pub fn fill_column(cfg: &Config) -> usize {
 const VARS: &[&str] = &[
     "auto-mode-alist", "auto-save-default", "auto-save-timeout", "auto-save-visited-interval", "auto-save-visited-mode", "backup-directory-alist", "create-lockfiles",
     "default-directory", "evil-mode", "fill-column", "grimacs-file-reach", "inhibit-splash-screen", "inhibit-startup-message", "inhibit-startup-screen", "initial-buffer-choice",
-    "mac-command-modifier", "make-backup-files", "ns-command-modifier", "org-blank-before-new-entry", "org-pretty", "org-roam-dailies-directory", "org-roam-directory", "org-roam-node-display-template", "org-startup-indented", "recentf-max-saved-items",
+    "mac-command-modifier", "make-backup-files", "ns-command-modifier", "org-blank-before-new-entry", "org-pretty", "org-roam-dailies-directory", "org-roam-directory", "org-roam-link-auto-replace", "org-roam-node-display-template", "org-startup-indented", "recentf-max-saved-items",
     "system-type", "use-short-answers", "user-emacs-directory", "user-full-name", "user-init-file", "user-mail-address", "which-key-idle-delay", "which-key-mode",
 ];
 
@@ -2809,6 +2816,7 @@ fn var_in(v: &Vars, uvars: &[(String, Val)], env: &Env, name: &str) -> Option<Va
         "system-type" => Val::Sym(env.system_type.into()),
         "user-full-name" => Val::Str(v.full_name.clone()),
         "org-roam-node-display-template" => Val::Str(v.node_template.text.clone()),
+        "org-roam-link-auto-replace" => b(v.link_auto_replace),
         "user-mail-address" => Val::Str(v.mail.clone()),
         "create-lockfiles" => Val::Nil,
         "auto-mode-alist" => Val::Nil,
