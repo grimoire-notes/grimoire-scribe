@@ -1579,6 +1579,13 @@ fn make(a: &mut App, run: Run, p: Plan) {
     };
     let done = CapDone { fin: run.fin.clone(), back: run.origin.clone(), new_file: p.new_file, kill: p.kill, len0: p.text.len(), jump: props.jump_to_captured };
     let c = Capture { id: p.id.clone(), title: run.ctx.title.clone(), insert, tpl: Some(Box::new(done)) };
+    if props.immediate_finish {
+        if !p.new_file {
+            crate::grimacscmd::save_quiet(a, i);
+        }
+        finish(a, c);
+        return;
+    }
     if !props.unnarrowed {
         cur(a).doc.buf.set_narrow(Some(p.narrow));
     }
@@ -2555,6 +2562,27 @@ mod screen_tests {
             assert_eq!((probe(&mut a, "mini"), probe(&mut a, "echo")), (String::new(), "Abort".into()));
             assert!(!r.join("notes/never.org").exists());
         }
+        let _ = std::fs::remove_dir_all(&r);
+    }
+
+    /// :immediate-finish from C-c n i: the node made and the link put in at once, no capture buffer.
+    #[test]
+    fn immediate_finish_from_node_insert() {
+        let init = "(setq org-roam-capture-templates '((\"i\" \"now\" plain \"%?\" :target (file+head \"${slug}.org\" \"#+title: ${title}\\n\") :immediate-finish t)))\n";
+        let orig = ":PROPERTIES:\n:ID:       A1\n:END:\n#+title: Orig\n\n, said.\n";
+        let (mut a, r) = front_init("imm", init, &[("orig.org", orig)]);
+        key(&mut a, 45, C);
+        key(&mut a, 33, C);
+        typ(&mut a, "orig.org");
+        key(&mut a, RET, 0);
+        c_c_n(&mut a, "i");
+        typ(&mut a, "Now Made");
+        key(&mut a, RET, 0);
+        assert_eq!((probe(&mut a, "buffer"), probe(&mut a, "capture"), probe(&mut a, "mini")), ("orig.org".into(), "0".into(), String::new()));
+        let made = notes(&r, "now_made.org");
+        let id = made.strip_prefix(":PROPERTIES:\n:ID:       ").and_then(|t| t.split_once('\n')).map(|(id, _)| id.to_string()).unwrap();
+        assert!(made.ends_with(":END:\n#+title: Now Made\n\n"), "{made:?}");
+        assert!(probe(&mut a, "text").starts_with(&format!("[[id:{id}][Now Made]]")), "{}", probe(&mut a, "text"));
         let _ = std::fs::remove_dir_all(&r);
     }
 
