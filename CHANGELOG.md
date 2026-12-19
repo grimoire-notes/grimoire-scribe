@@ -156,6 +156,26 @@
   several in the minibuffer ("Select link to open, RET to open all:"), and elsewhere says "No link found".
 - New texts: C-c C-o's "No link found", "No links", "Select link to open, RET to open all: ", "Abort" and "Invalid
   link selection"; Spanish has them, Polish and Japanese show them in English until their translator's text comes.
+- **Grimacs: capture templates from the init file, and the dailies by date** (#611). The init file's
+  `org-roam-capture-templates` and `org-roam-dailies-capture-templates` work as in Emacs, set with setq, in
+  use-package's `:custom` or with add-to-list: C-c n f, C-c n i and M-x org-roam-capture make a new node through
+  them, `plain` and `entry` templates into `file`, `file+head` and `file+olp` targets, with `${title}`, `${slug}`, a
+  question for any other `${key}`, and Org's escapes (`%?`, `%<%Y-%m-%d>`, `%t`, `%U`, `%^{prompt|default|other}`,
+  `%^t` with the calendar, `%i`, `%a`...). One template is used at once; several bring up Org's template menu over
+  the screen ("Select a capture template"), where a key or a tap picks; a menu taller than the screen scrolls with
+  C-n, C-p, C-v and M-v as Org's does. `:immediate-finish` makes the node at once, with no capture buffer: from C-c
+  n i its link is put in straight away. What Grimacs does not carry is named in *Warnings* with the template's key.
+  The dailies gain goto-date and capture-date (C-c n d c and C-c n d v), with Emacs's calendar of three months over
+  the screen (today underlined, days with a daily note in bold; org-read-date's keys alone move it, the S-arrows,
+  `<` and `>` and C-., while C-f, the arrows and q stay the prompt's as in Emacs; a typed date shows after the
+  input as `=> <2026-12-01 Tue>`; a tap picks a day), next and previous note (C-c n d f and C-c n d b),
+  capture-yesterday and capture-tomorrow, and find-directory (C-c n d .); C-u and M-3 before them give a count, as
+  in Emacs. A day's move on the calendar redraws only the two days that changed.
+- New texts: Org's template menu ("Select a capture template", "Template key: ", "Customize
+  org-capture-templates", "Invalid key: `%s'", "No entry available", "Use C-n, C-p, C-v, M-v to navigate.", "End of buffer"), the dailies' "Find daily-note: ", "Capture to
+  daily-note: ", "Not in a daily-note", "Already at newest note", "Already at oldest note" and "Can't find current
+  note file - have you saved it yet?", and "No value for ${%s} in this node"; Spanish has them, Polish and Japanese
+  show them in English until their translator's text comes.
 
 - **App frames wait for the panel** (#567). A pass an app asks for (`request_redraw`) is no longer sent while the
   last fast refresh still shows; it is drawn at the first tick after it ends, as a key's or a touch's pass already

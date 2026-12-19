@@ -43,6 +43,13 @@ pub enum Cmd {
     DailyYesterday,
     DailyTomorrow,
     DailyCapture,
+    DailyCaptureYesterday,
+    DailyCaptureTomorrow,
+    DailyGotoDate,
+    DailyCaptureDate,
+    DailyNext,
+    DailyPrev,
+    DailyFindDirectory,
     Recenter,
     SearchFwd,
     SearchBack,
@@ -274,6 +281,11 @@ pub const BINDINGS: &[(&str, Cmd)] = &[
     ("C-c n d y", Cmd::DailyYesterday),
     ("C-c n d t", Cmd::DailyTomorrow),
     ("C-c n d n", Cmd::DailyCapture),
+    ("C-c n d f", Cmd::DailyNext),
+    ("C-c n d b", Cmd::DailyPrev),
+    ("C-c n d c", Cmd::DailyGotoDate),
+    ("C-c n d v", Cmd::DailyCaptureDate),
+    ("C-c n d .", Cmd::DailyFindDirectory),
     ("C-l", Cmd::Recenter),
     ("C-s", Cmd::SearchFwd),
     ("C-r", Cmd::SearchBack),
@@ -473,7 +485,14 @@ pub const COMMANDS: &[(&str, Cmd)] = &[
     ("org-roam-alias-remove", Cmd::AliasRemove),
     ("org-roam-buffer-toggle", Cmd::RoamBuffer),
     ("org-roam-capture", Cmd::Capture),
+    ("org-roam-dailies-capture-date", Cmd::DailyCaptureDate),
     ("org-roam-dailies-capture-today", Cmd::DailyCapture),
+    ("org-roam-dailies-capture-tomorrow", Cmd::DailyCaptureTomorrow),
+    ("org-roam-dailies-capture-yesterday", Cmd::DailyCaptureYesterday),
+    ("org-roam-dailies-find-directory", Cmd::DailyFindDirectory),
+    ("org-roam-dailies-goto-date", Cmd::DailyGotoDate),
+    ("org-roam-dailies-goto-next-note", Cmd::DailyNext),
+    ("org-roam-dailies-goto-previous-note", Cmd::DailyPrev),
     ("org-roam-dailies-goto-today", Cmd::DailyToday),
     ("org-roam-dailies-goto-tomorrow", Cmd::DailyTomorrow),
     ("org-roam-dailies-goto-yesterday", Cmd::DailyYesterday),
@@ -991,7 +1010,8 @@ mod tests {
         let c = which_key_rows("C-c");
         assert_eq!(c.iter().find(|r| r.key == "n").unwrap().desc, "+roam");
         let d = which_key_rows("C-c n d");
-        assert_eq!(d.len(), 4);
+        // (org-roam-dailies-map's nine, #611)
+        assert_eq!(d.iter().map(|r| r.key.as_str()).collect::<Vec<_>>(), [".", "b", "c", "d", "f", "n", "t", "v", "y"]);
         let goto = d.iter().find(|r| r.key == "y").unwrap();
         // "org-roam-dailies-goto-yesterday" is 31 characters: cut at 27, the last an ellipsis
         assert_eq!(goto.desc.chars().count(), WK_DESC_MAX);

@@ -112,6 +112,8 @@ pub struct Mini {
     pub kb: Keyboard,
     /// a file prompt on a computer
     pub path: Option<PathMode>,
+    /// shown after the input, four spaces on (org-read-date's live `=> <2026-12-24 Thu>`)
+    pub after: String,
 }
 
 /// A file prompt's state on a computer (C-x C-f, C-x d, M-x make-directory).
@@ -631,7 +633,10 @@ pub fn mini_draw_line(c: &mut Canvas, r: Rect, m: &Mini) {
     // (a file prompt's text before a restart in the marker gray: file-name-shadow-mode)
     let shadow = m.path.as_ref().map_or(0, |p| p.shadow.min(t.len()));
     let x2 = left + font_draw(c, FontFace::Fixed, px, left, base, &t[..shadow], 0x80);
-    font_draw(c, FontFace::Fixed, px, x2, base, &t[shadow..], 0);
+    let x3 = x2 + font_draw(c, FontFace::Fixed, px, x2, base, &t[shadow..], 0);
+    if !m.after.is_empty() {
+        font_draw(c, FontFace::Fixed, px, x3 + font_measure(FontFace::Fixed, px, "    "), base, &m.after, 0);
+    }
     canvas_fill(c, Rect::new(cx, base - asc, ui_px(4.0).max(2), asc + desc), 0);
     canvas_reset_clip(c);
     if m.path.as_ref().is_some_and(|p| p.prompt_sel) && !m.shown.is_empty() {
