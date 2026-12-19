@@ -156,7 +156,7 @@ command (C-c, then `n +roam`, then `f`). M-x reaches every command by name.
 | C-c n f, C-c n i | org-roam-node-find, org-roam-node-insert (where no link can go, as on the start screen, it opens the node asked for, as C-c n f does: #550) | header's Search, Insert link |
 | C-c n l, C-c n g, C-c n c | the backlinks buffer, the Graph, a chord chart | header's Links |
 | C-c n d d y t n | the dailies: today, yesterday, tomorrow, a capture today | `C-c` chip, `n`, `d` |
-| RET, C-c C-o | follow the link at the caret (a page, a node, a file in Notes, a web link's message) | a tap on the link |
+| RET, C-c C-o | follow the link at the caret (a page, a node, a file in Notes, a web link's message). C-c C-o off a link, as Org 9.8's org-open-at-point: on a heading's line the links of its entry (up to the next heading, each once, none in a source block) are offered: one is followed at once, several are listed in the minibuffer as Org lists them, `[1]  description (link)`, under "Select link to open, RET to open all:" (a row's digit or a tap follows it, RET every one, `q` "Abort", any other key "Invalid link selection"); a heading with none says "No links"; anywhere else "No link found" | a tap on the link |
 | C-c C-l, C-c & | insert or edit a link; back along the mark ring | |
 | C-c C-t, C-c C-q | the TODO keyword cycled; tags | |
 | C-c C-c | a checkbox toggled; in a capture, finish it | header's Check |
@@ -188,14 +188,25 @@ the mode line; after a tap, on the on-screen keyboard with the prompt as its tit
 first, then the rest); C-n and C-p or the arrows move; the page keys page; Tab completes the common prefix; RET
 takes the selected row; M-RET takes the input as typed; a `[Create] %s` row makes a new note; C-g quits ("Quit").
 y-or-n questions take only `y`, `n` and C-g. A prefix typed and a pause of 1 s shows which-key's sheet for it at
-the foot of the screen; the next key or a tap on a row goes on, C-g or a tap outside closes it.
+the foot of the screen; the next key or a tap on a row goes on, C-g or a tap outside closes it. The candidates' names
+are folded (accents, capitals) once for a list, and a character that only adds to the input searches only the rows
+the input before it found; node-find's list is made again only when the index, the notebooks' index, the notes folder
+or the language changed since it was last made (#606).
 
 ### 2.5 Refreshes
 
 Entering Grimacs is the only flash besides C-l and M-x butterfly. A typed key redraws only the lines that changed
 (fast, presented at once), and the grayscale settles 0.9 s after typing pauses. The mode line and the echo row are
-drawn again on their own (fast) when they change. A buffer switch, a minibuffer or which-key opening or closing
-redraws the screen in grays.
+drawn again on their own (fast) when they change. A buffer switch, a change of frame (an on-screen keyboard docked or
+put away, so the touch minibuffer and the composer), C-l and the text scale redraw the whole screen in grays.
+
+A minibuffer with a paired keyboard and which-key's sheet opening or closing (#606) refresh in grays only what the
+overlay covers and covered, with the mode line, the echo row and the body's lines that changed: what the old one
+covered is cleared, the body's lines under it drawn again (the dashboard drawn again inside it only), and nothing
+else of the screen is touched, so no pixel of it stays and the header never flashes. Rows that a narrowing input
+takes away refresh fast with the rest of the typing and settle in grays. When anything else of the frame changed
+with it (another buffer, its name, an overlay reaching the header or a capture buffer's line) it is the whole screen
+in grays, as a buffer switch.
 
 ### 2.6 Saving, files changed on disk, auto-save files
 
@@ -824,12 +835,12 @@ too long to save"). The `daily` folder is made when missing, never through a lin
 ### 4.6 The index: `grimoire/roam-index.ini`
 
 A cache like backlinks.ini: deleting it loses nothing, and a file that does not read (a bad line, over 4 MiB,
-another `v=`) is built again. Every answer comes from the notes. For a notes folder a computer chose (4.1) the
+another `v=`, a checksum that does not match) is built again. Every answer comes from the notes. For a notes folder a computer chose (4.1) the
 cache is `roam-index-<16 hex>.ini` (FNV-1a of the folder's path), so each folder keeps its own.
 
 ```
 # Grimoire: notes' nodes and links for Grimacs (a cache: deleting it loses nothing)
-v=1
+v=2
 file=<stamp, 16 hex>,<mtime s>,<o|m>,<path relative to notes>
 node=<level>,<pos>,<id>\t<title>
 olp=<id>\t<ancestor>...
@@ -840,28 +851,38 @@ link=<pos>,<n|p|t|f|w>,<source id, or ->\t<target>
 todo=<pos>,<level>,<0|1 done>,<line>\t<KEYWORD>\t<title>\t<file title>[\t<tag>...]
 book=<notebook id>,<links.ini stamp, 16 hex>
 page=<page id>\t<node id>
+end=<checksum of every byte before this line, 16 hex>
 ```
+
+`v=2` (2.5.0, #606) added the `end=` line: the file is written to `roam-index.ini.tmp` and renamed over the old one
+without an fsync (a cache, as the page previews are: on the Kindle an fsync of megabytes would hold the screen), and a
+file a crash tore, cut short or with a block of zeros or of another file in it, fails its checksum and is built
+again. A `v=1` file from an earlier version is built again once.
 
 Link kinds: `n` a node (its id), `p` a notebook's page (`n:<nb>:p<pid>`), `t` a title, `f` a file (with its
 `::search`), `w` the web. `book=` and `page=` are the notebooks' links to nodes, read from their `links.ini`
 (`link.<pid>=<seed>,id:<ID>` lines, read the same way however an older version carried them).
 
 It is kept current a step at a time on quiet ticks (Grimacs's own, the editor's idle chain after backlinks and the
-Graph's index, and the Graph's tick): a step reads the cache; or lists one folder; or checks 16 notes' stamps and
-reads at most one changed note; or checks 8 notebooks' `links.ini` stamps and reads at most one. A pass starts when
-the index is first used and whenever Grimacs, a notebook or the Graph of all notebooks opens; at its end what is
-gone is dropped and the file is written atomically, only when it changed. A note Grimacs saves is indexed from
-its text at once. When there is no cache to read, the first use also reads the notes at the top of Notes (at most
-64), so they are found at once. Queries never step. The index is per thread and starts again when the store's
-root changes.
+Graph's index, and the Graph's tick), each step short however big the notes are (#606: under 10 ms on the Kindle at
+5,000 nodes): a step reads and parses 64 KiB of the cache; or reads 128 entries of a folder, or looks at 128 of
+them; or checks up to 16 notes' stamps, ending at the first changed note, which it reads; or checks 8 notebooks'
+`links.ini` stamps and reads at most one; or writes 64 KiB of the cache. A pass starts once the cache is read and whenever Grimacs, a
+notebook or the Graph of all notebooks opens (opening one never reads the cache at once: its steps do); at its end
+what is gone is dropped and, when what the file holds changed, its writing begins, a part a step (begun again from
+the start when the index changes under it). A note Grimacs saves is indexed from its text at once. A query reads
+whatever of the cache is still unread at once; when there was no cache to read and no pass has ended, the first
+query also reads the notes at the top of Notes (at most 64), so they are found at once. Queries never step; node-find
+waits up to 300 ms for a pass only when the index has nothing from before (no cache read, no pass ended). The index
+is per thread and starts again when the store's root changes.
 
 ### 4.7 Safety
 
 Every path Grimacs uses inside Notes goes through `roam_rel_ok`, `roam_resolve_rel`, `roam_abs_of` and
 `roam_autosave_of` (1.2): no absolute path, no `~`, no drive or scheme, no backslash, no `.` or `..` leaving
 Notes, no name starting with `.` or `#`, no folder or note that is a link. Notes are read with O_NOFOLLOW up to 256
-KiB; new notes are made with O_EXCL; the cache is written atomically. Grimacs never reads or writes org-roam's
-database or any Emacs file.
+KiB; new notes are made with O_EXCL; the cache is written to a temporary made afresh and renamed into place (4.6).
+Grimacs never reads or writes org-roam's database or any Emacs file.
 
 On a computer (section 2.11) a path is expanded and made real before anything opens it. Inside Grimoire's data folder
 only notes are written, under the rules above, and Grimacs's own `grimacs/` folder; anything else there opens read
@@ -893,6 +914,25 @@ nodes, aliases, tags, refs and id links with the index's view (the ignored test 
 - Changing a TODO keyword leaves the heading's tags where they are; Org aligns them again.
 
 Grimacs's own state (recent files, bookmarks, buffers) is `grimoire/grimacs.ini`, written up in section 2.
+
+### 4.9 The roam bench
+
+`rust/src/roambench.rs` (#606) times Grimacs's org-roam over synthetic notes folders of 300, 1,000 and 5,000 nodes
+(file and heading nodes, aliases, refs, tags, about five id links in each node's text aimed so a few nodes have
+hundreds of backlinks, one note in twelve a `.md` node, folders, five long notes of about 3,000 lines of Org markup,
+accented and non-Latin titles; made from a fixed seed). Each operation runs as Grimacs runs it, keys through
+`grimacs_key` on the Scribe's 1860x2480 screen, the median of several runs, and the table gives this machine's
+milliseconds, the Kindle's estimate (x20, a Cortex-A53 in 32-bit mode), the budget, and at 5,000 nodes what the panel
+is asked to refresh (each mode's share of the screen) or what the slowest index step did. It is not part of the gate:
+
+```
+cd rust && GRIMOIRE_TEST_TMP=<a folder> cargo test --release --lib roam_bench -- --ignored --nocapture --test-threads=1
+```
+
+`GRIMOIRE_BENCH_STEPS=<ms>` also prints each index step slower than that, with what it did. The budgets (the
+Kindle's): a character typed in node-find under 5 ms; node-find opened, a link followed and the backlinks buffer
+under 50 ms; any one index step under 10 ms; a save's reindex under 20 ms; a character typed in a long note under
+8 ms.
 
 ## 5. Notebooks and nodes
 
