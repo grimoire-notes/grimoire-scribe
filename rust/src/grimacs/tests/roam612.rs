@@ -149,38 +149,167 @@ fn the_roam_buffer_folds_and_moves_as_magit_sections() {
     cur(&mut a).doc.buf.set_caret(0, false);
     key(&mut a, 15, 0);
     assert_eq!(probe(&mut a, "echo"), "Cannot hide root section");
+    // > and < (special-mode-map's, magit-section-mode-map's parent): the buffer's end and start
+    key(&mut a, 52, S);
+    assert_eq!(probe(&mut a, "caret"), text.len().to_string(), ">: end-of-buffer");
+    key(&mut a, 51, S);
+    assert_eq!(probe(&mut a, "caret"), "0", "<: beginning-of-buffer");
 }
 
-/// #612: evil mode's normal state on the *org-roam* buffer has evil-collection's magit-section keys where vanilla
-/// evil leaves them free: TAB folds, C-j and C-k go to the next and previous section, gh to the parent, gr builds
-/// it again, M-n to the next sibling, RET visits; j, n and 1 stay evil's.
-#[test]
-fn the_roam_buffer_in_evil_normal_state() {
-    let (mut a, _r) = roam_front("rb-evil", Some("(evil-mode 1)\n"), &[("b.org", BEE), ("a.org", ALPHA), ("c.org", CEE)]);
+/// The *org-roam* buffer in evil mode over b.org's backlinks, its text, and a place in it by what starts there.
+fn roam_evil(tag: &str, init: &str) -> (App, std::path::PathBuf, String) {
+    let (mut a, r) = roam_front(tag, Some(init), &[("b.org", BEE), ("a.org", ALPHA), ("c.org", CEE)]);
     find_file(&mut a, "b.org");
     roam_buffer(&mut a);
     let text = probe(&mut a, "text").replace("\\n", "\n");
+    (a, r, text)
+}
+
+/// The caret put where `s` starts in the text.
+fn caret_to(a: &mut App, text: &str, s: &str) {
+    cur(a).doc.buf.set_caret(text.find(s).unwrap(), false);
+}
+
+/// #612: in evil mode (Evil alone, no evil-collection) the *org-roam* buffer's keys are looked up as Emacs looks
+/// them up there. On an entry or a preview the map magit-section puts on the text (org-roam-node-map,
+/// org-roam-preview-map) is above evil's states: TAB folds, n and p go from section to section, 1 shows level 1, g
+/// builds it again, RET visits, q leaves; a key it leaves free, j, is evil's. On a section's heading (no map of
+/// its own) evil's keys win: TAB folds nothing, RET is evil-ret, n searches again, 1 is a count; keys evil leaves
+/// free are org-roam-mode-map's: M-n, C-TAB, <backtab>. evil-collection's keys (C-j, gh, gr) are none of these.
+#[test]
+fn the_roam_buffer_in_evil_mode_is_looked_up_as_emacs_does() {
+    let (mut a, _r, text) = roam_evil("rb-evil", "(evil-mode 1)\n");
     let at = |s: &str| text.find(s).unwrap().to_string();
-    key(&mut a, 36, C);
-    assert_eq!(probe(&mut a, "caret"), at("Backlinks (2)"), "C-j");
-    key(&mut a, 36, C);
-    assert_eq!(probe(&mut a, "caret"), at("[[id:A][Alpha]] (Top)"));
-    key(&mut a, 49, M);
-    assert_eq!(probe(&mut a, "caret"), at("[[id:A][Alpha]] (Second)"), "M-n");
-    key(&mut a, 37, C);
-    assert_eq!(probe(&mut a, "caret"), at("See [["), "C-k");
-    typ(&mut a, "gh");
-    assert_eq!(probe(&mut a, "caret"), at("[[id:A][Alpha]] (Top)"), "gh");
+    let lines = probe(&mut a, "lines").parse::<usize>().unwrap();
+    // an entry's line: org-roam-node-map's keys
+    caret_to(&mut a, &text, "[[id:A][Alpha]] (Top)");
+    typ(&mut a, "n");
+    assert_eq!(probe(&mut a, "caret"), at("See [["), "n: magit-section-forward, into the preview");
+    typ(&mut a, "p");
+    assert_eq!(probe(&mut a, "caret"), at("[[id:A][Alpha]] (Top)"), "p: back");
     key(&mut a, 15, 0);
-    assert_eq!(probe(&mut a, "line.3.seen"), format!("Alpha (Top){FOLD_DOTS}"), "TAB folds");
+    assert_eq!(probe(&mut a, "line.3.seen"), format!("Alpha (Top){FOLD_DOTS}"), "TAB folds the entry");
+    key(&mut a, 15, 0);
+    assert_eq!(probe(&mut a, "lines").parse::<usize>().unwrap(), lines);
     typ(&mut a, "j");
-    assert_eq!(probe(&mut a, "caret"), at("[[id:A][Alpha]] (Second)"), "j is evil's: the next line shown");
-    typ(&mut a, "gr");
-    assert_eq!(probe(&mut a, "caret"), "0", "gr builds it again");
-    assert_eq!(probe(&mut a, "line.3"), "[[id:A][Alpha]] (Top)");
-    cur(&mut a).doc.buf.set_caret(text.find("Visit").unwrap(), false);
+    assert_eq!(probe(&mut a, "caret"), at("See [["), "j: evil's, the next line");
+    key(&mut a, 52, S);
+    assert_eq!(probe(&mut a, "caret"), text.len().to_string(), "> on a preview: end-of-buffer, not evil-shift-right");
+    caret_to(&mut a, &text, "See [[");
+    typ(&mut a, "1");
+    assert_eq!((probe(&mut a, "caret"), probe(&mut a, "line.2.seen")), (at("Backlinks (2)"), format!("Backlinks (2){FOLD_DOTS}")), "1 on a preview: show-level-1");
+    key(&mut a, 5, M);
+    caret_to(&mut a, &text, "[[id:A][Alpha]] (Second)");
+    typ(&mut a, "g");
+    assert_eq!(probe(&mut a, "caret"), "0", "g: revert-buffer (org-roam-buffer-refresh), never evil's prefix");
+    // the heading of a section: evil's keys, then org-roam-mode-map's for the keys evil leaves free
+    caret_to(&mut a, &text, "Backlinks (2)");
+    key(&mut a, 15, 0);
+    assert_eq!(probe(&mut a, "lines").parse::<usize>().unwrap(), lines, "TAB is evil's C-i (evil-want-C-i-jump): no fold");
+    typ(&mut a, "n");
+    assert_eq!(probe(&mut a, "caret"), at("Backlinks (2)"), "n is evil-search-next");
+    typ(&mut a, "1j");
+    assert_eq!((probe(&mut a, "caret"), probe(&mut a, "lines")), (at("[[id:A][Alpha]] (Top)"), lines.to_string()), "1 is a count");
+    caret_to(&mut a, &text, "Backlinks (2)");
+    key(&mut a, RET, 0);
+    assert_eq!(probe(&mut a, "caret"), at("[[id:A][Alpha]] (Top)"), "RET is evil-ret");
+    assert_eq!(probe(&mut a, "buffer"), "*org-roam*");
+    caret_to(&mut a, &text, "Backlinks (2)");
+    key(&mut a, 36, C);
+    typ(&mut a, "gh");
+    assert_eq!(probe(&mut a, "caret"), at("Backlinks (2)"), "C-j and gh: evil-collection's, not here");
+    key(&mut a, 49, M);
+    assert_eq!(probe(&mut a, "caret"), at("Reflinks (1)"), "M-n: magit-section-forward-sibling");
+    key(&mut a, 15, S);
+    assert_eq!(probe(&mut a, "line.2.seen"), format!("Backlinks (2){FOLD_DOTS}"), "<backtab>: magit-section-cycle-global");
+    assert_eq!(probe(&mut a, "line.3.seen"), format!("Reflinks (1){FOLD_DOTS}"));
+    key(&mut a, 5, M);
+    assert_eq!(probe(&mut a, "lines").parse::<usize>().unwrap(), lines, "M-4: magit-section-show-level-4-all");
+    key(&mut a, 15, C);
+    assert_eq!(probe(&mut a, "line.10.seen"), format!("Reflinks (1){FOLD_DOTS}"), "C-TAB: magit-section-cycle");
+    key(&mut a, 5, M);
+    // a preview's line: RET visits the place of the link; q leaves the buffer
+    caret_to(&mut a, &text, "Visit");
     key(&mut a, RET, 0);
     assert_eq!((probe(&mut a, "buffer"), probe(&mut a, "caret")), ("c.org".to_string(), CEE.find("https").unwrap().to_string()));
+    roam_buffer(&mut a);
+    caret_to(&mut a, &text, "Again");
+    typ(&mut a, "q");
+    assert_ne!(probe(&mut a, "buffer"), "*org-roam*", "q: quit-window");
+}
+
+/// #612: with `(evil-collection-init)` evil-collection's magit-section and org-roam keys are there in normal
+/// state, under the map an entry or a preview puts on its text and over evil's own. On a section's heading TAB
+/// folds, 1 shows level 1, C-j and C-k go to the next and previous section, gj and gk, ]] and [[ to the siblings,
+/// gh to the parent, gr builds it again, RET is org-roam-buffer-visit-thing; n is still evil's. On an entry n and g
+/// are the entry's map's (g builds it again, no gj there) and C-j evil-collection's. With
+/// evil-collection-magit-section-use-z-for-folds, za, zc, zo and z1 fold; without unimpaired `]` and `[` alone.
+#[test]
+fn the_roam_buffer_with_evil_collection() {
+    let (mut a, _r, text) = roam_evil("rb-evc", "(evil-mode 1)\n(use-package evil-collection\n  :after evil\n  :config (evil-collection-init))\n");
+    let at = |s: &str| text.find(s).unwrap().to_string();
+    let lines = probe(&mut a, "lines").parse::<usize>().unwrap();
+    caret_to(&mut a, &text, "Backlinks (2)");
+    key(&mut a, 15, 0);
+    assert_eq!(probe(&mut a, "line.2.seen"), format!("Backlinks (2){FOLD_DOTS}"), "TAB: magit-section-toggle");
+    key(&mut a, 15, 0);
+    typ(&mut a, "n");
+    assert_eq!(probe(&mut a, "caret"), at("Backlinks (2)"), "n: evil's still");
+    typ(&mut a, "2");
+    assert_eq!(probe(&mut a, "line.3.seen"), format!("Alpha (Top){FOLD_DOTS}"), "2: show-level-2, no count");
+    key(&mut a, 5, M);
+    assert_eq!(probe(&mut a, "lines").parse::<usize>().unwrap(), lines);
+    key(&mut a, 36, C);
+    assert_eq!(probe(&mut a, "caret"), at("[[id:A][Alpha]] (Top)"), "C-j: magit-section-forward");
+    key(&mut a, 37, C);
+    assert_eq!(probe(&mut a, "caret"), at("Backlinks (2)"), "C-k: magit-section-backward");
+    typ(&mut a, "gj");
+    assert_eq!(probe(&mut a, "caret"), at("Reflinks (1)"), "gj: the next sibling");
+    typ(&mut a, "gk");
+    assert_eq!(probe(&mut a, "caret"), at("Backlinks (2)"), "gk: the previous one");
+    key(&mut a, 27, 0);
+    key(&mut a, 27, 0);
+    assert_eq!(probe(&mut a, "caret"), at("Reflinks (1)"), "]]: the next sibling (unimpaired)");
+    key(&mut a, 26, 0);
+    key(&mut a, 26, 0);
+    assert_eq!(probe(&mut a, "caret"), at("Backlinks (2)"), "[[");
+    typ(&mut a, "gh");
+    assert_eq!(probe(&mut a, "caret"), "0", "gh: magit-section-up, to the root");
+    caret_to(&mut a, &text, "Backlinks (2)");
+    key(&mut a, RET, 0);
+    assert_eq!(probe(&mut a, "echo"), "There is no thing at point that could be visited", "RET: org-roam-buffer-visit-thing");
+    typ(&mut a, "gr");
+    assert_eq!(probe(&mut a, "caret"), "0", "gr: org-roam-buffer-refresh");
+    // on an entry: its map first, evil-collection's for what it leaves free
+    caret_to(&mut a, &text, "[[id:A][Alpha]] (Top)");
+    typ(&mut a, "n");
+    assert_eq!(probe(&mut a, "caret"), at("See [["), "n: the entry's map");
+    key(&mut a, 36, C);
+    assert_eq!(probe(&mut a, "caret"), at("[[id:A][Alpha]] (Second)"), "C-j");
+    typ(&mut a, "gj");
+    assert_eq!(probe(&mut a, "caret"), (text.find('\n').unwrap() + 1).to_string(), "g on an entry: built again, point at the start; then j is evil's");
+    // evil-collection's two variables
+    let init = "(evil-mode 1)\n(setq evil-collection-magit-section-use-z-for-folds t evil-collection-want-unimpaired-p nil)\n(evil-collection-init '(magit-section))\n";
+    let (mut a, _r, text) = roam_evil("rb-evc-z", init);
+    let at = |s: &str| text.find(s).unwrap().to_string();
+    caret_to(&mut a, &text, "Backlinks (2)");
+    typ(&mut a, "za");
+    assert_eq!(probe(&mut a, "line.2.seen"), format!("Backlinks (2){FOLD_DOTS}"), "za: magit-section-toggle");
+    typ(&mut a, "zo");
+    assert_eq!(probe(&mut a, "lines").parse::<usize>().unwrap(), lines, "zo: magit-section-show");
+    typ(&mut a, "zc");
+    assert_eq!(probe(&mut a, "line.2.seen"), format!("Backlinks (2){FOLD_DOTS}"), "zc: magit-section-hide");
+    typ(&mut a, "zO");
+    typ(&mut a, "zC");
+    assert_eq!(probe(&mut a, "line.3.seen"), format!("Alpha (Top){FOLD_DOTS}"), "zO then zC: the children hidden");
+    typ(&mut a, "z4");
+    assert_eq!(probe(&mut a, "lines").parse::<usize>().unwrap(), lines, "z4: every level shown");
+    key(&mut a, 27, 0);
+    assert_eq!(probe(&mut a, "caret"), at("Reflinks (1)"), "]: the next sibling");
+    key(&mut a, 26, 0);
+    assert_eq!(probe(&mut a, "caret"), at("Backlinks (2)"), "[");
+    key(&mut a, RET, 0);
+    assert_eq!(probe(&mut a, "caret"), at("[[id:A][Alpha]] (Top)"), "org-roam's keys not turned on: RET is evil-ret");
 }
 
 /// #612: a tap on a preview visits the place of its link in the source (a link in the preview too); a tap on a

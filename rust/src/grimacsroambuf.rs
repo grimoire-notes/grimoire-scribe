@@ -8,9 +8,11 @@
 //!   "Pages (N)", a link a line. A section with no entries is left out, as org-roam leaves it, but for Unlinked
 //!   References ("Unlinked References:").
 //! - Sections fold as magit-section's: a hidden section's body is left out of the view (TextBuf::set_hidden), the
-//!   dots after its heading. The keys are magit-section-mode-map's and org-roam-mode-map's (TAB, C-c TAB, C-TAB,
-//!   M-TAB, <backtab>, ^, n, p, M-n, M-p, 1-4, M-1-M-4, g, RET), evil mode's normal state evil-collection's where
-//!   vanilla evil leaves the key free (TAB, <backtab>, C-j, C-k, gh, gr, M-1-M-4, M-n, M-p, RET).
+//!   dots after its heading. The keys are org-roam-mode-map's and its parents' (TAB, C-c TAB, C-TAB, M-TAB,
+//!   <backtab>, ^, n, p, M-n, M-p, 1-4, M-1-M-4, g, RET, q, SPC, DEL, <, >). In evil mode they are looked up as Emacs
+//!   looks them up: the map the section at point puts on its text first (an entry's, a preview's, an unlinked
+//!   reference's: every key it binds before evil's), then evil-collection's keys when the init file turns them on,
+//!   evil's own, and org-roam-mode-map's for the keys evil leaves free.
 //! - RET and a tap visit what the section at point is: a backlink's node (its heading), the place of the link in
 //!   the source (its preview, as org-roam-preview-visit), an unlinked reference's line (org-roam-grep-visit), a
 //!   page. A tap on a heading off its link folds it (magit-section's double click).
@@ -26,6 +28,7 @@ use std::collections::HashMap;
 use crate::grimacs::{self as g, cur, echo, st, Kind};
 use crate::grimacscmd::{self as cmd, Place};
 use crate::grimacsinit::RoamSection;
+use crate::grimacskeys::Cmd;
 use crate::notelink::{link_text, LinkTo};
 use crate::prelude::*;
 use crate::roam::RoamNode;
@@ -912,14 +915,17 @@ fn backward(rb: &RoamBuf, at: usize) -> Option<usize> {
 
 // ---- keys and taps ----
 
-/// A key on the *org-roam* buffer, nothing pending: magit-section-mode-map's and org-roam-mode-map's. False for
-/// any other key.
+/// A key on the *org-roam* buffer, nothing pending: org-roam-mode-map's, magit-section-mode-map's and
+/// special-mode-map's (that Grimacs has). False for any other key.
 pub(crate) fn roam_key(a: &mut App, ch: &str) -> bool {
-    if cur(a).roam.is_none() {
-        return false;
-    }
+    cur(a).roam.is_some() && mode_key(a, ch)
+}
+
+/// org-roam-mode-map's key `ch` (with magit-section-mode-map and special-mode-map, its parents) run: false for a
+/// key none of them binds, or binds to what Grimacs has not (describe-mode, digit-argument).
+fn mode_key(a: &mut App, ch: &str) -> bool {
     match ch {
-        "TAB" => section_cmd(a, Op::Toggle),
+        "TAB" | "C-i" => section_cmd(a, Op::Toggle),
         "C-TAB" | "C-<tab>" | "M-TAB" | "M-<tab>" => section_cmd(a, Op::Cycle),
         "<backtab>" => section_cmd(a, Op::CycleGlobal),
         "^" => section_cmd(a, Op::Up),
@@ -929,8 +935,14 @@ pub(crate) fn roam_key(a: &mut App, ch: &str) -> bool {
         "M-p" => section_cmd(a, Op::PrevSibling),
         "1" | "2" | "3" | "4" => section_cmd(a, Op::Level(ch.parse::<i32>().unwrap_or(1))),
         "M-1" | "M-2" | "M-3" | "M-4" => section_cmd(a, Op::Level(-ch[2..].parse::<i32>().unwrap_or(1))),
+        // (special-mode-map's revert-buffer, remapped to org-roam-buffer-refresh)
         "g" => refresh(a),
-        "RET" | "C-RET" | "C-<return>" => visit_thing(a),
+        "RET" | "C-m" | "C-RET" | "C-<return>" => visit_thing(a),
+        "q" => cmd::quit_window(a),
+        "SPC" => cmd::run(a, Cmd::ScrollUp),
+        "DEL" => cmd::run(a, Cmd::ScrollDown),
+        "<" => cmd::run(a, Cmd::BufStart),
+        ">" => cmd::run(a, Cmd::BufEnd),
         _ => return false,
     }
     true
@@ -946,45 +958,155 @@ pub(crate) fn roam_prefix_key(a: &mut App, ch: &str) -> bool {
     true
 }
 
-/// A key in evil mode's normal state on the *org-roam* buffer, before evil's own: evil-collection's
-/// magit-section and org-roam keys where vanilla evil leaves them free. False for any other.
-pub(crate) fn roam_evil_key(a: &mut App, ch: &str) -> bool {
+/// Whether the section at point puts a keymap on its text, as magit-section puts its type's map there as a `keymap`
+/// text property: a backlink's or reflink's entry (org-roam-node-map), its preview (org-roam-preview-map), an
+/// unlinked reference (org-roam-grep-map), a page's line (Grimoire's, as an entry). The title's lines and the
+/// sections' headings have none (magit-section-heading-map binds only the mouse).
+fn keymap_here(a: &mut App) -> bool {
+    let at = cur(a).doc.buf.caret();
+    cur(a).roam.as_ref().is_some_and(|rb| matches!(rb.secs[rb.at(at)].what, What::Node(_) | What::Preview(..) | What::Grep(..) | What::Page(..)))
+}
+
+/// The keys typed so far, and whether they are a count only (Emacs's digit-argument, after which the key is looked
+/// up again from the top).
+fn evil_pending(a: &mut App) -> (Vec<String>, bool) {
+    let k = st(a).evil.keys.clone();
+    let count = !k.is_empty() && k[0] != "0" && k.iter().all(|x| x.len() == 1 && x.as_bytes()[0].is_ascii_digit());
+    (k, count)
+}
+
+/// Whether evil mode's state is one the *org-roam* buffer's keys are looked at in (normal; visual too, but for
+/// evil-collection's, which it binds in normal state alone), nothing of Emacs's or the init file's keys pending.
+fn evil_here(a: &mut App, visual_too: bool) -> bool {
     use crate::grimacsevil::State;
     let s = st(a);
-    if !s.evil.on || s.evil.state != State::Normal || !s.prefix.is_empty() || s.wk.is_some() || cur(a).roam.is_none() {
+    s.evil.on && (s.evil.state == State::Normal || (visual_too && s.evil.state == State::Visual)) && s.prefix.is_empty() && s.wk.is_none() && s.user_keys.is_empty()
+}
+
+/// A key on the *org-roam* buffer in evil mode, looked at before the init file's evil keys and evil's own, as Emacs
+/// looks it up there: first the keymap the section at point puts on its text (a `keymap` text property, above every
+/// emulation map evil's states are), so on an entry, a preview or an unlinked reference every key org-roam-mode-map
+/// and its parents bind is theirs (TAB, RET, n, p, ^, 1 to 4, g, q, SPC...); then, when the init file turns them on,
+/// evil-collection's magit-section and org-roam keys (normal state keymaps of org-roam-mode-map and
+/// magit-section-mode-map, above evil's own normal state map). False for any other key.
+pub(crate) fn roam_evil_key(a: &mut App, ch: &str) -> bool {
+    if cur(a).roam.is_none() || !evil_here(a, true) {
         return false;
     }
-    let pending: Vec<String> = st(a).evil.keys.clone();
-    if pending.len() == 1 && pending[0] == "g" && matches!(ch, "h" | "r") {
+    let (pending, count) = evil_pending(a);
+    let digit = ch.len() == 1 && ch.as_bytes()[0].is_ascii_digit();
+    let fresh = pending.is_empty() || (count && !digit);
+    if fresh && keymap_here(a) {
         st(a).evil.keys.clear();
-        if ch == "h" {
-            section_cmd(a, Op::Up);
-        } else {
-            refresh(a);
+        if mode_key(a, ch) {
+            return true;
         }
+        st(a).evil.keys = pending.clone();
+    }
+    if !evil_here(a, false) {
+        return false;
+    }
+    let ec = st(a).config.vars.evil_collection;
+    let pend = |p: &[String], k: &str| p.len() == 1 && p[0] == k;
+    // (sequences: evil-collection's own, whatever evil's parser makes of their first key)
+    let seq = if pend(&pending, "g") {
+        match ch {
+            "h" if ec.magit_section => Some(Op::Up),
+            "j" if ec.magit_section => Some(Op::NextSibling),
+            "k" if ec.magit_section => Some(Op::PrevSibling),
+            "r" if ec.org_roam => {
+                st(a).evil.keys.clear();
+                refresh(a);
+                return true;
+            }
+            _ => None,
+        }
+    } else if pend(&pending, "z") && ec.magit_section && ec.z_folds {
+        match ch {
+            "1" | "2" | "3" | "4" => Some(Op::Level(-ch.parse::<i32>().unwrap_or(1))),
+            "r" => Some(Op::Level(-4)),
+            "a" => Some(Op::Toggle),
+            "o" => Some(Op::Show),
+            "O" => Some(Op::ShowChildren),
+            "c" => Some(Op::Hide),
+            "C" => Some(Op::HideChildren),
+            _ => None,
+        }
+    } else if (pend(&pending, "[") || pend(&pending, "]")) && ec.magit_section && ec.unimpaired && ch == pending[0] {
+        Some(if ch == "]" { Op::NextSibling } else { Op::PrevSibling })
+    } else {
+        None
+    };
+    if let Some(op) = seq {
+        st(a).evil.keys.clear();
+        section_cmd(a, op);
         return true;
     }
-    if !pending.is_empty() {
+    if !fresh {
         return false;
     }
-    match ch {
-        "TAB" => section_cmd(a, Op::Toggle),
-        "<backtab>" => section_cmd(a, Op::CycleGlobal),
-        "C-TAB" | "C-<tab>" | "M-TAB" | "M-<tab>" => section_cmd(a, Op::Cycle),
-        "C-j" => section_cmd(a, Op::Forward),
-        "C-k" => section_cmd(a, Op::Backward),
-        "M-n" => section_cmd(a, Op::NextSibling),
-        "M-p" => section_cmd(a, Op::PrevSibling),
-        "M-1" | "M-2" | "M-3" | "M-4" => section_cmd(a, Op::Level(-ch[2..].parse::<i32>().unwrap_or(1))),
-        "RET" | "C-RET" => visit_thing(a),
-        _ => return false,
+    if ec.magit_section {
+        let op = match ch {
+            "TAB" | "C-i" => Some(Op::Toggle),
+            "<backtab>" => Some(Op::CycleGlobal),
+            "C-TAB" | "C-<tab>" | "M-TAB" | "M-<tab>" => Some(Op::Cycle),
+            "1" | "2" | "3" | "4" => Some(Op::Level(ch.parse::<i32>().unwrap_or(1))),
+            "M-1" | "M-2" | "M-3" | "M-4" if !ec.z_folds => Some(Op::Level(-ch[2..].parse::<i32>().unwrap_or(1))),
+            "C-j" => Some(Op::Forward),
+            "C-k" => Some(Op::Backward),
+            "]" if !ec.unimpaired => Some(Op::NextSibling),
+            "[" if !ec.unimpaired => Some(Op::PrevSibling),
+            // (the first key of `[[`, `]]` and the z keys, held for the next: evil's when another follows)
+            "[" | "]" if pending.is_empty() => {
+                st(a).evil.keys = vec![ch.to_string()];
+                return true;
+            }
+            "z" if ec.z_folds && pending.is_empty() => {
+                st(a).evil.keys = vec![ch.to_string()];
+                return true;
+            }
+            _ => None,
+        };
+        if let Some(op) = op {
+            st(a).evil.keys.clear();
+            section_cmd(a, op);
+            return true;
+        }
     }
-    true
+    if ec.org_roam && matches!(ch, "RET" | "C-m" | "C-RET" | "C-<return>") {
+        st(a).evil.keys.clear();
+        visit_thing(a);
+        return true;
+    }
+    false
+}
+
+/// A key on the *org-roam* buffer in evil mode that evil leaves free (no state of it binds the key, and the init
+/// file's evil keys do not), after them and before evil's own: org-roam-mode-map's, the buffer's major mode map,
+/// as Emacs falls through to it (S-TAB, C-TAB, M-TAB, M-n, M-p, M-1 to M-4, C-RET). False for any other key.
+pub(crate) fn roam_evil_free_key(a: &mut App, ch: &str) -> bool {
+    if cur(a).roam.is_none() || !evil_here(a, true) {
+        return false;
+    }
+    let (pending, count) = evil_pending(a);
+    if !(pending.is_empty() || count) {
+        return false;
+    }
+    if !matches!(ch, "<backtab>" | "C-TAB" | "C-<tab>" | "M-TAB" | "M-<tab>" | "M-n" | "M-p" | "M-1" | "M-2" | "M-3" | "M-4" | "C-RET" | "C-<return>") {
+        return false;
+    }
+    st(a).evil.keys.clear();
+    mode_key(a, ch)
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Op {
     Toggle,
+    /// magit-section-show, -hide, -show-children, -hide-children (evil-collection's zo, zc, zO, zC)
+    Show,
+    Hide,
+    ShowChildren,
+    HideChildren,
     Cycle,
     CycleGlobal,
     Up,
@@ -1026,14 +1148,36 @@ fn sect_op(rb: &mut RoamBuf, op: Op, at: usize, len: usize) -> Result<(Option<us
     // TRANSLATORS: Grimacs's echo area (magit-section's own words) for p with no section before point in the
     // *org-roam* buffer. One line of about 700 px at 44 px.
     let no_prev = || tr("No previous section");
+    // TRANSLATORS: Grimacs's echo area (magit-section's own words) for TAB on the *org-roam* buffer's
+    // title. One line of about 700 px at 44 px.
+    let root = || tr("Cannot hide root section");
     Ok(match op {
         Op::Toggle => {
             if here == 0 {
-                // TRANSLATORS: Grimacs's echo area (magit-section's own words) for TAB on the *org-roam* buffer's
-                // title. One line of about 700 px at 44 px.
-                return Err(tr("Cannot hide root section"));
+                return Err(root());
             }
             rb.secs[here].hidden = !rb.secs[here].hidden;
+            (None, true)
+        }
+        Op::Show => {
+            show_sec(rb, here);
+            (None, true)
+        }
+        Op::Hide => {
+            if here == 0 {
+                return Err(root());
+            }
+            hide_sec(rb, here);
+            (None, true)
+        }
+        Op::ShowChildren => {
+            show_children(rb, here, None);
+            (None, true)
+        }
+        Op::HideChildren => {
+            for c in rb.children(here) {
+                hide_sec(rb, c);
+            }
             (None, true)
         }
         Op::Cycle => {

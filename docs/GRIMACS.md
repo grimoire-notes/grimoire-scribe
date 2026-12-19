@@ -204,11 +204,47 @@ Sections fold as magit-section's: a hidden section's body is left out of the vie
 | `g` | revert-buffer: built again, point at the start, every section shown |
 | RET, C-RET | org-roam-buffer-visit-thing: an entry's heading its node (org-roam-node-visit), a preview the source at the link (org-roam-preview-visit: the caret on the link, its line shown), an unlinked reference's line its place (org-roam-grep-visit), a page its page; a section's heading "There is no thing at point that could be visited" |
 | a tap | on an entry's link or a preview: as RET; on a heading off its link: TAB (magit's double click) |
-| `q` | back to the buffer it came from |
+| `q` | quit-window: back to the buffer it came from |
+| SPC, DEL, `<`, `>` | scroll-up-command, scroll-down-command, beginning-of-buffer, end-of-buffer (special-mode-map's, the parent of magit-section-mode-map) |
 
-In evil mode's normal state the keys are evil-collection's magit-section ones where vanilla Evil leaves them free:
-TAB, S-TAB, C-TAB, M-TAB, `gh` (up), `gr` (refresh), C-j and C-k (next and previous section), M-n, M-p, M-1 to M-4,
-RET and C-RET. `n`, `p`, `1` to `4`, `^`, `gj` and `gk`, `]]` and `[[` stay Evil's (motions and counts).
+`h` and `?` (describe-mode), `0`, `5` to `9` and `-` (digit-argument, negative-argument) are special-mode-map's too;
+Grimacs has neither command.
+
+**In evil mode** the keys are looked up as Emacs looks them up in org-roam's buffer with Evil alone (#607).
+magit-section puts a section's keymap on its text as a `keymap` text property, and that ranks above the emulation
+keymaps evil's states are; so what a key does depends on the line point is on:
+
+| Point on | Keys |
+|---|---|
+| an entry (org-roam-node-map), a preview (org-roam-preview-map), an unlinked reference (org-roam-grep-map), a page's line (as an entry) | every key of the table above, before evil's: TAB, C-TAB, M-TAB, S-TAB, C-c TAB, `^`, `n`, `p`, M-n, M-p, `1` to `4`, M-1 to M-4, `g` (org-roam-buffer-refresh, so no `gg` or `gj` there), RET and C-RET (org-roam-node-visit, org-roam-preview-visit, org-roam-grep-visit), `q`, SPC, DEL, `<`, `>`. The keys it leaves free are evil's: `j`, `k`, `w`, `G`, `/`, `v`... (and `h`, `?`, `0`, `-`, which Emacs gives describe-mode and the arguments there) |
+| the title's lines, a section's heading (`Backlinks (2)`; magit-section-heading-map binds only the mouse) | evil's keys: TAB is C-i, evil-jump-forward (evil-want-C-i-jump), RET evil-ret, `n` evil-search-next, `p` evil-paste-after ("Buffer is read-only"), `1` to `4` a count, `^` and `g` evil's. The keys evil leaves free fall to org-roam-mode-map: S-TAB, C-TAB, M-TAB, C-c TAB, M-n, M-p, M-1 to M-4, C-RET |
+
+A count typed before a key of the entry's map is dropped, as digit-argument's is by magit-section's commands. `q`
+leaves the buffer on every line (Grimacs's evil leaves `q` to its special buffers).
+
+evil-collection's keys are there only when the init file turns them on: `(evil-collection-init)` (the modes of
+evil-collection-mode-list: magit-section and org-roam by default), `(evil-collection-init 'magit-section)`,
+`(evil-collection-init '(magit-section org-roam))`, the same in `(use-package evil-collection ... :config ...)` or
+`:init`, or a hook (GRIMACS-INIT.md). They are evil-collection's own, read from its source at commit bbb8153
+(2026-12-14), `modes/magit-section` and `modes/org-roam`: normal state keymaps of magit-section-mode-map and
+org-roam-mode-map (evil-collection-define-key), which rank below an entry's keymap and above evil's own maps:
+
+| Keys (normal state) | Command | Mode |
+|---|---|---|
+| TAB, S-TAB | magit-section-toggle, magit-section-cycle-global | magit-section |
+| C-TAB, M-TAB | magit-section-cycle | magit-section |
+| `1` to `4`, M-1 to M-4 | magit-section-show-level-N, -N-all | magit-section |
+| C-j, C-k | magit-section-forward, magit-section-backward | magit-section |
+| `gj`, `gk`; `]]`, `[[` | magit-section-forward-sibling, -backward-sibling (`]` and `[` alone with evil-collection-want-unimpaired-p nil) | magit-section |
+| `gh` | magit-section-up | magit-section |
+| `z1` to `z4`, `zr`, `za`, `zo`, `zO`, `zc`, `zC` | with evil-collection-magit-section-use-z-for-folds t, in place of M-1 to M-4: show-level-N-all, -4-all, toggle, show, show-children, hide, hide-children | magit-section |
+| RET, C-RET | org-roam-buffer-visit-thing | org-roam |
+| `gr` | org-roam-buffer-refresh | org-roam |
+
+So on a section's heading TAB folds, `1` shows level 1 and RET says "There is no thing at point that could be
+visited"; `n` and `p` stay evil's there (evil-collection binds neither). On an entry the entry's map still comes
+first: `g` builds the buffer again, so `gj`, `gk`, `gh` and `gr` are keys of the headings and the title only; C-j,
+C-k, `]]` and `[[` work everywhere. evil-collection's other modes are not Grimacs's.
 
 When org-roam-mode-sections lists `org-roam-unlinked-references-section`, `Unlinked References:` comes last with
 `Searching...` under it: the notes the index holds (`.org` and `.md`, the node's own file left out) are searched a
@@ -428,6 +464,10 @@ at once from the `SPC` chip:
 | SPC d | the start screen |
 
 On the start screen in normal state `j`, `k` and RET work as before, and SPC and `:` are evil's.
+
+In the *org-roam* buffer a key is looked up as Emacs looks it up there with Evil: the keymap the section at point
+puts on its text first (an entry's binds TAB, `n`, `p`, `g`, RET...), then evil's; evil-collection's keys only when
+the init file calls evil-collection-init (section 2.3, The *org-roam* buffer).
 
 With evil mode on the echo row has two chips more after C-g: `SPC` (the leader's sheet) and the state (`<N>`: a tap
 goes into insert state at the cursor, again back to normal). When the six chips would leave the echo text less than

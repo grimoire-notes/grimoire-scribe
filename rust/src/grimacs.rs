@@ -1339,12 +1339,18 @@ pub(crate) fn key_chord(a: &mut App, chord: Option<String>, code: i32, mods: u32
             sync_echo(a);
             return;
         }
+        // (the *org-roam* buffer's keys in evil mode: the keymap its section at point puts on the text, and
+        // evil-collection's when the init file turns them on, before the init file's evil keys and evil's own)
+        if cur(a).kind == Kind::OrgRoam && crate::grimacsroambuf::roam_evil_key(a, ch) {
+            sync_echo(a);
+            return;
+        }
         if crate::grimacsrun::user_evil_key(a, ch, t) {
             sync_echo(a);
             return;
         }
-        // (the *org-roam* buffer's keys in evil mode's normal state: before evil's own)
-        if cur(a).kind == Kind::OrgRoam && crate::grimacsroambuf::roam_evil_key(a, ch) {
+        // (and org-roam-mode-map's keys that evil leaves free)
+        if cur(a).kind == Kind::OrgRoam && crate::grimacsroambuf::roam_evil_free_key(a, ch) {
             sync_echo(a);
             return;
         }

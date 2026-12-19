@@ -159,8 +159,10 @@
 - **Grimacs: the *org-roam* buffer as org-roam's, and org-roam's node commands** (#612). C-c n l shows
   `Backlinks (N)` and `Reflinks (N)` as org-roam-mode does, each entry its note's link with its outline path and the
   text around the link, the notebook pages after the backlinks as `Pages (N)`. Its sections fold and move as
-  magit-section's (TAB, S-TAB, C-TAB, `n`, `p`, `^`, M-n, M-p, `1` to `4`, M-1 to M-4, `g`), and in evil mode's
-  normal state with evil-collection's keys where Evil leaves them free (`gh`, `gr`, C-j, C-k). RET or a tap on a
+  magit-section's (TAB, S-TAB, C-TAB, `n`, `p`, `^`, M-n, M-p, `1` to `4`, M-1 to M-4, `g`, `q`, SPC). In evil mode
+  a key does what it does in Emacs with Evil: on an entry or a preview these keys come first, on a section's heading
+  evil's; evil-collection's keys (`gh`, `gr`, `gj`, `gk`, C-j, C-k, `]]`, `[[`, TAB and `1` to `4` on a heading)
+  only when the init file calls `(evil-collection-init)`. RET or a tap on a
   preview opens the note at the link; on an entry's heading, its node; a tap on a section's heading folds it. The
   first screen comes at once and the rest follows while nothing is typed. With
   `(add-to-list 'org-roam-mode-sections #'org-roam-unlinked-references-section t)` in the init file the buffer also
