@@ -9,7 +9,7 @@
 //! - refile: the subtree at point (before the first heading the whole note, demoted first) or the region (a tree)
 //!   goes last under the node picked (node-find's rows, the nodes alone), a level below it, in that node's buffer
 //!   (made, not shown, when none visits it): undo works in both. A note left empty is deleted and its buffer
-//!   killed, without a question, as org-roam does.
+//!   killed, without a question, as org-roam does: after the target is written, and not when it cannot be.
 //! - ref-find: "Ref: " over every node's refs as org-roam's refs table keeps them, each node's title beside its ref;
 //!   the node picked is visited.
 //! - promote-entire-buffer and demote-entire-buffer: one undo step each; the headings' tags aligned again as Org's
@@ -592,6 +592,7 @@ fn refile_answer(a: &mut App, buf: &str, text: &str, region: Option<(usize, usiz
         cmd::apply_edits(a, &edits, Some(c));
         return;
     }
+    let (was_dirty, was_at) = (st(a).bufs[ti].dirty, st(a).bufs[ti].edited_at);
     if st(a).bufs[ti].doc.readonly || !textdoc_edits(&mut st(a).bufs[ti].doc, &[TextEdit { at, del: 0, ins }], now_ms()) {
         echo(a, &cformat!(tr("Cannot write %s"), node.file.as_str()));
         return;
@@ -599,9 +600,21 @@ fn refile_answer(a: &mut App, buf: &str, text: &str, region: Option<(usize, usiz
     let b = &mut st(a).bufs[ti];
     b.dirty = true;
     b.edited_at = now_ms() | 1;
+    // (a note the move leaves empty is deleted, as org-roam deletes it: the target written first, by its own save,
+    // and nothing moved when that fails, so a crash or a flat battery in between never loses the text; a note has no
+    // auto-save file to fall back on)
+    let empties = ds == 0 && de == text.len();
+    if empties && (!cmd::save_quiet(a, ti) || st(a).bufs[ti].dirty) {
+        let b = &mut st(a).bufs[ti];
+        let d = &mut b.doc;
+        d.hist.undo(&mut d.buf);
+        (b.dirty, b.edited_at) = (was_dirty, was_at);
+        echo(a, &cformat!(tr("Cannot write %s"), node.file.as_str()));
+        return;
+    }
     cmd::apply_edits(a, &[TextEdit { at: ds, del: de - ds, ins: String::new() }], Some(ds));
-    // (a note left empty: its file deleted and its buffer killed, as org-roam does)
-    if st(a).cur == si && cur(a).doc.buf.len() == 0 {
+    // (its file deleted and its buffer killed, without a question)
+    if empties && st(a).cur == si && cur(a).doc.buf.len() == 0 {
         if let Some(abs) = crate::roam::roam_abs_of(&rel) {
             let _ = std::fs::remove_file(abs);
         }

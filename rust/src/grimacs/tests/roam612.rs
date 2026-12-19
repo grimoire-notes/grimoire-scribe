@@ -174,8 +174,9 @@ fn caret_to(a: &mut App, text: &str, s: &str) {
 /// them up there. On an entry or a preview the map magit-section puts on the text (org-roam-node-map,
 /// org-roam-preview-map) is above evil's states: TAB folds, n and p go from section to section, 1 shows level 1, g
 /// builds it again, RET visits, q leaves; a key it leaves free, j, is evil's. On a section's heading (no map of
-/// its own) evil's keys win: TAB folds nothing, RET is evil-ret, n searches again, 1 is a count; keys evil leaves
-/// free are org-roam-mode-map's: M-n, C-TAB, <backtab>. evil-collection's keys (C-j, gh, gr) are none of these.
+/// its own) evil's keys win: TAB folds nothing, RET is evil-ret, n searches again, 1 is a count, q is
+/// evil-record-macro; keys evil leaves free are org-roam-mode-map's: M-n, C-TAB, <backtab>. evil-collection's keys
+/// (C-j, gh, gr) are none of these.
 #[test]
 fn the_roam_buffer_in_evil_mode_is_looked_up_as_emacs_does() {
     let (mut a, _r, text) = roam_evil("rb-evil", "(evil-mode 1)\n");
@@ -232,10 +233,17 @@ fn the_roam_buffer_in_evil_mode_is_looked_up_as_emacs_does() {
     caret_to(&mut a, &text, "Visit");
     key(&mut a, RET, 0);
     assert_eq!((probe(&mut a, "buffer"), probe(&mut a, "caret")), ("c.org".to_string(), CEE.find("https").unwrap().to_string()));
+    find_file(&mut a, "b.org");
     roam_buffer(&mut a);
     caret_to(&mut a, &text, "Again");
     typ(&mut a, "q");
     assert_ne!(probe(&mut a, "buffer"), "*org-roam*", "q: quit-window");
+    // a section's heading: q is evil's (evil-record-macro), the buffer stays
+    find_file(&mut a, "b.org");
+    roam_buffer(&mut a);
+    caret_to(&mut a, &text, "Reflinks (1)");
+    typ(&mut a, "q");
+    assert_eq!(probe(&mut a, "buffer"), "*org-roam*", "q on a heading: evil's");
 }
 
 /// #612: with `(evil-collection-init)` evil-collection's magit-section and org-roam keys are there in normal
@@ -288,6 +296,9 @@ fn the_roam_buffer_with_evil_collection() {
     assert_eq!(probe(&mut a, "caret"), at("[[id:A][Alpha]] (Second)"), "C-j");
     typ(&mut a, "gj");
     assert_eq!(probe(&mut a, "caret"), (text.find('\n').unwrap() + 1).to_string(), "g on an entry: built again, point at the start; then j is evil's");
+    caret_to(&mut a, &text, "Backlinks (2)");
+    typ(&mut a, "q");
+    assert_eq!(probe(&mut a, "buffer"), "*org-roam*", "q on a heading: evil's (evil-collection binds no q here)");
     // evil-collection's two variables
     let init = "(evil-mode 1)\n(setq evil-collection-magit-section-use-z-for-folds t evil-collection-want-unimpaired-p nil)\n(evil-collection-init '(magit-section))\n";
     let (mut a, _r, text) = roam_evil("rb-evc-z", init);
@@ -514,7 +525,9 @@ fn refile_moves_the_subtree_under_the_node_picked() {
 }
 
 /// #612: before the first heading org-roam-refile moves the whole note (demoted first: its title the heading, its
-/// tags the heading's); the note left empty is deleted and its buffer killed, without a question.
+/// tags the heading's); the note left empty is deleted and its buffer killed, without a question, once the target
+/// is on disk with the moved text (written at once, not 2 s later by the auto-save). A target that cannot be
+/// written ("Cannot write %s") moves nothing: the source note and its file stay as they were.
 #[test]
 fn refile_of_a_file_node_deletes_the_note_it_empties() {
     let ra = ":PROPERTIES:\n:ID:       A-1\n:ROAM_ALIASES: al\n:END:\n#+title: Alpha\n#+filetags: :t:\n\nAlpha text.\n* Sub\nsub\n";
@@ -527,7 +540,31 @@ fn refile_of_a_file_node_deletes_the_note_it_empties() {
     assert!(!probe(&mut a, "buffer.list").split('|').any(|b| b == "a.org"), "its buffer killed");
     assert!(crate::roam::roam_node("A-1").is_none_or(|n| n.file != "a.org"));
     let alpha = format!("* Alpha{}:t:", " ".repeat(77 - 7 - 3));
-    assert_eq!(text_of(&mut a, "b.org"), format!("{rb}{alpha}\n:PROPERTIES:\n:ID:       A-1\n:ROAM_ALIASES: al\n:END:\n\nAlpha text.\n** Sub\nsub\n"));
+    let moved = format!("{rb}{alpha}\n:PROPERTIES:\n:ID:       A-1\n:ROAM_ALIASES: al\n:END:\n\nAlpha text.\n** Sub\nsub\n");
+    assert_eq!(std::fs::read_to_string(r.join("notes/b.org")).unwrap(), moved, "b.org written before a.org went");
+    assert_eq!(text_of(&mut a, "b.org"), moved);
+    // a target in a folder that cannot be written to
+    let r = std::env::temp_dir().join(format!("grimoire-grimacs-rx-refile-ro-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&r);
+    let sub = r.join("notes/sub");
+    std::fs::create_dir_all(&sub).unwrap();
+    std::fs::write(sub.join("b.org"), rb).unwrap();
+    let (mut a, r) = front_in(&r, &[("a.org", ra)]);
+    assert!(crate::roam::roam_sync_now(30_000));
+    find_file(&mut a, "a.org");
+    cur(&mut a).doc.buf.set_caret(ra.find("Alpha text").unwrap(), false);
+    let mode = |m: u32| std::fs::set_permissions(&sub, std::os::unix::fs::PermissionsExt::from_mode(m)).unwrap();
+    mode(0o555);
+    refile_to(&mut a, "Beta");
+    let (echo, src, dst) = (probe(&mut a, "echo"), std::fs::read_to_string(r.join("notes/a.org")), std::fs::read_to_string(sub.join("b.org")));
+    mode(0o755);
+    assert_eq!(echo, "Cannot write sub/b.org");
+    assert_eq!(src.ok().as_deref(), Some(ra), "a.org kept");
+    assert_eq!(dst.ok().as_deref(), Some(rb));
+    assert_eq!((probe(&mut a, "buffer"), raw_text(&mut a)), ("a.org".to_string(), ra.to_string()), "nothing cut");
+    assert_eq!(text_of(&mut a, "b.org"), rb, "nothing left in the target's buffer");
+    let ti = buf_index(&mut a, "b.org").unwrap();
+    assert!(!st(&mut a).bufs[ti].doc.readonly && !st(&mut a).bufs[ti].dirty, "its save failed, the insertion undone");
 }
 
 /// #612: with a region org-roam-refile moves the region when it is a tree (org-roam deletes from point instead,

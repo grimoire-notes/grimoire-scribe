@@ -169,7 +169,7 @@
   lists the lines of other notes that name the node's title or an alias, searched a part at a time without ever
   holding up typing. New M-x commands as org-roam's: org-roam-extract-subtree (a heading becomes a note of its own;
   `org-roam-extract-new-file-path` names it), org-roam-refile (a subtree or a region moved under any node, with undo
-  in both notes), org-roam-ref-find, org-roam-promote-entire-buffer and org-roam-demote-entire-buffer.
+  in both notes; a note it empties is deleted only once the moved text is written), org-roam-ref-find, org-roam-promote-entire-buffer and org-roam-demote-entire-buffer.
 - New texts: the *org-roam* buffer's "Cannot hide root section", "No next section", "No previous
   section", "No parent section", "There is no thing at point that could be visited"; "Extract node to: ", "Already
   a top-level node", "%s exists. Aborting", "Target is the same as current node", "The kill is not a (set of)

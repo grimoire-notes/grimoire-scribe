@@ -217,10 +217,10 @@ keymaps evil's states are; so what a key does depends on the line point is on:
 | Point on | Keys |
 |---|---|
 | an entry (org-roam-node-map), a preview (org-roam-preview-map), an unlinked reference (org-roam-grep-map), a page's line (as an entry) | every key of the table above, before evil's: TAB, C-TAB, M-TAB, S-TAB, C-c TAB, `^`, `n`, `p`, M-n, M-p, `1` to `4`, M-1 to M-4, `g` (org-roam-buffer-refresh, so no `gg` or `gj` there), RET and C-RET (org-roam-node-visit, org-roam-preview-visit, org-roam-grep-visit), `q`, SPC, DEL, `<`, `>`. The keys it leaves free are evil's: `j`, `k`, `w`, `G`, `/`, `v`... (and `h`, `?`, `0`, `-`, which Emacs gives describe-mode and the arguments there) |
-| the title's lines, a section's heading (`Backlinks (2)`; magit-section-heading-map binds only the mouse) | evil's keys: TAB is C-i, evil-jump-forward (evil-want-C-i-jump), RET evil-ret, `n` evil-search-next, `p` evil-paste-after ("Buffer is read-only"), `1` to `4` a count, `^` and `g` evil's. The keys evil leaves free fall to org-roam-mode-map: S-TAB, C-TAB, M-TAB, C-c TAB, M-n, M-p, M-1 to M-4, C-RET |
+| the title's lines, a section's heading (`Backlinks (2)`; magit-section-heading-map binds only the mouse) | evil's keys: TAB is C-i, evil-jump-forward (evil-want-C-i-jump), RET evil-ret, `n` evil-search-next, `p` evil-paste-after ("Buffer is read-only"), `1` to `4` a count, `q` evil-record-macro, `^` and `g` evil's. The keys evil leaves free fall to org-roam-mode-map: S-TAB, C-TAB, M-TAB, C-c TAB, M-n, M-p, M-1 to M-4, C-RET |
 
-A count typed before a key of the entry's map is dropped, as digit-argument's is by magit-section's commands. `q`
-leaves the buffer on every line (Grimacs's evil leaves `q` to its special buffers).
+A count typed before a key of the entry's map is dropped, as digit-argument's is by magit-section's commands. So
+`q` leaves the buffer from an entry or a preview, and is evil's on a heading (evil-collection binds no `q` here).
 
 evil-collection's keys are there only when the init file turns them on: `(evil-collection-init)` (the modes of
 evil-collection-mode-list: magit-section and org-roam by default), `(evil-collection-init 'magit-section)`,
@@ -273,7 +273,9 @@ By M-x, with org-roam's names:
   below it (a file node: a top heading at its note's end), its tags aligned, in the node's buffer (made without
   being shown when no buffer visits it): undo works in both buffers, which are saved as any edit is. Before the
   first heading the whole note goes (demoted first, as org-roam does); a note left empty is deleted and its buffer
-  killed, without a question. "Target is the same as current node"; a node inside what moves: "Cannot refile to
+  killed, without a question, but only after the target's note is written (org-roam deletes it first and leaves the
+  target to be saved; a note has no auto-save file to fall back on): when the target cannot be written, "Cannot
+  write %s" and nothing moves. "Target is the same as current node"; a node inside what moves: "Cannot refile to
   position inside the tree or region" (org-roam would paste it into itself and delete both); a Markdown note's node:
   "Not an Org note: %s". org-roam deletes the region from point, which is the region only when point is at its start;
   Grimacs deletes the region.
