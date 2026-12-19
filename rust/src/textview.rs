@@ -579,6 +579,8 @@ struct Row {
     indent: i32,
     caret: Option<i32>,
     sel: Option<(i32, i32)>,
+    /// what was drawn there is gone (an overlay covered it): drawn again whatever it holds
+    stale: bool,
 }
 
 /// What was drawn and where. `body` is set by the host before painting; the rest is private (lay, first, rows,
@@ -808,7 +810,7 @@ pub fn textview_paint(c: &mut Canvas, d: &mut TextDoc, full: bool, follow: bool)
                 links.push((Rect::new(body.x + x0, body.y + l.y - y0, x1 - x0, l.h), p.start + a));
             }
         }
-        let mut row = Row { y: l.y - y0, h: l.h, text: text[l.start..l.end].to_string(), spans, block: p.fmt.block, scale: p.fmt.scale, task: p.fmt.task, indent: l.indent, caret, sel };
+        let mut row = Row { y: l.y - y0, h: l.h, text: text[l.start..l.end].to_string(), spans, block: p.fmt.block, scale: p.fmt.scale, task: p.fmt.task, indent: l.indent, caret, sel, stale: false };
         // (a folded heading's last line: the dots after its text, gray)
         if p.fmt.dots && l.last {
             let n = row.text.len();
@@ -993,6 +995,29 @@ pub fn textview_settle_due(d: &mut TextDoc, now: u32) -> Option<Rect> {
 pub fn textview_forget(d: &mut TextDoc) {
     d.view.rows.clear();
     d.view.bar = None;
+}
+
+/// The next paint draws again the rows that reach into `r`, and the scroll bar when its strip does (an overlay
+/// covered them and is gone; the host cleared what it covered): the rest of the body as it is.
+pub fn textview_forget_in(d: &mut TextDoc, r: Rect) {
+    let body = d.view.body;
+    for row in d.view.rows.iter_mut() {
+        if !rect_is_empty(rect_intersect(Rect::new(body.x, body.y + row.y, body.w, row.h), r)) {
+            row.stale = true;
+        }
+    }
+    if !rect_is_empty(rect_intersect(bar_track(body), r)) {
+        d.view.bar = None;
+    }
+}
+
+/// textview_paint of the rows that changed (not `full`), the grayscale settle left as it was: for a host that
+/// refreshes what it returns in grays itself (Grimacs's overlays, #606).
+pub fn textview_paint_settled(c: &mut Canvas, d: &mut TextDoc, follow: bool) -> Vec<Rect> {
+    let (at, r) = (d.view.settle_at, d.view.settle_rect);
+    let rects = textview_paint(c, d, false, follow);
+    (d.view.settle_at, d.view.settle_rect) = (at, r);
+    rects
 }
 
 // ---- read-only accessors (what textnote's probe and control points read, and Grimacs's probes, taps and mode

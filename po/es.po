@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Grimoire 1.0.0-beta\n"
 "Report-Msgid-Bugs-To: https://github.com/ganten1998/grimoire-scribe/issues\n"
-"POT-Creation-Date: 2026-12-17 13:14-0600\n"
+"POT-Creation-Date: 2026-12-19 00:47-0600\n"
 "PO-Revision-Date: 2026-10-20 08:02-0500\n"
 "Last-Translator: draft\n"
 "Language-Team: Spanish\n"
@@ -3996,6 +3996,36 @@ msgstr "Cambiar a proyecto: "
 #, c-format
 msgid "%s, page %d"
 msgstr "%s, página %d"
+
+#. TRANSLATORS: Grimacs's echo area after C-c C-o with the caret on no link and on no heading (Org's own
+#. words, org-open-at-point). One line of about 600 px at 44 px.
+#: rust/src/grimacscmd.rs
+msgid "No link found"
+msgstr "No se encontró ningún enlace"
+
+#. TRANSLATORS: Grimacs's echo area after C-c C-o on a heading whose entry has no link (Org's own words,
+#. org-offer-links-in-entry). One line of about 400 px at 44 px.
+#: rust/src/grimacscmd.rs
+msgid "No links"
+msgstr "No hay enlaces"
+
+#. TRANSLATORS: Grimacs's minibuffer prompt after C-c C-o on a heading with several links under it, the
+#. links listed as rows below (Org's own words, org-offer-links-in-entry): a row's number picks it, RET
+#. (the Enter key, keep "RET") follows every one. One line of about 1100 px at 44 px.
+#: rust/src/grimacscmd.rs
+msgid "Select link to open, RET to open all: "
+msgstr "Elige el enlace que abrir, RET para abrirlos todos: "
+
+#. TRANSLATORS: Grimacs's echo area after q at C-c C-o's choice of links (Org's own word). One short word.
+#: rust/src/grimacscmd.rs
+msgid "Abort"
+msgstr "Cancelado"
+
+#. TRANSLATORS: Grimacs's echo area after a key at C-c C-o's choice of links that names none of them (Org's
+#. own words). One line of about 700 px at 44 px.
+#: rust/src/grimacscmd.rs
+msgid "Invalid link selection"
+msgstr "Selección de enlace no válida"
 
 #. TRANSLATORS: Grimacs's echo area when an Org link would run a command (shell: and elisp: links,
 #. which Emacs can run): Grimacs never does. Keep "shell:" and "elisp:". One line of about 1100 px at
@@ -12245,9 +12275,6 @@ msgstr "Copiado"
 #, c-format
 #~ msgid "Links on this page (%d)"
 #~ msgstr "Enlaces de esta página (%d)"
-
-#~ msgid "New link"
-#~ msgstr "Nuevo enlace"
 
 #~ msgid "Status display"
 #~ msgstr "Indicador de estado"

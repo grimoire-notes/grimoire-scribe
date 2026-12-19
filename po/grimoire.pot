@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Grimoire 2.5.0-beta.0\n"
 "Report-Msgid-Bugs-To: https://github.com/ganten1998/grimoire-scribe/issues\n"
-"POT-Creation-Date: 2026-12-17 13:14-0600\n"
+"POT-Creation-Date: 2026-12-19 00:47-0600\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -3932,6 +3932,36 @@ msgstr ""
 #: rust/src/grimacscmd.rs
 #, c-format
 msgid "%s, page %d"
+msgstr ""
+
+#. TRANSLATORS: Grimacs's echo area after C-c C-o with the caret on no link and on no heading (Org's own
+#. words, org-open-at-point). One line of about 600 px at 44 px.
+#: rust/src/grimacscmd.rs
+msgid "No link found"
+msgstr ""
+
+#. TRANSLATORS: Grimacs's echo area after C-c C-o on a heading whose entry has no link (Org's own words,
+#. org-offer-links-in-entry). One line of about 400 px at 44 px.
+#: rust/src/grimacscmd.rs
+msgid "No links"
+msgstr ""
+
+#. TRANSLATORS: Grimacs's minibuffer prompt after C-c C-o on a heading with several links under it, the
+#. links listed as rows below (Org's own words, org-offer-links-in-entry): a row's number picks it, RET
+#. (the Enter key, keep "RET") follows every one. One line of about 1100 px at 44 px.
+#: rust/src/grimacscmd.rs
+msgid "Select link to open, RET to open all: "
+msgstr ""
+
+#. TRANSLATORS: Grimacs's echo area after q at C-c C-o's choice of links (Org's own word). One short word.
+#: rust/src/grimacscmd.rs
+msgid "Abort"
+msgstr ""
+
+#. TRANSLATORS: Grimacs's echo area after a key at C-c C-o's choice of links that names none of them (Org's
+#. own words). One line of about 700 px at 44 px.
+#: rust/src/grimacscmd.rs
+msgid "Invalid link selection"
 msgstr ""
 
 #. TRANSLATORS: Grimacs's echo area when an Org link would run a command (shell: and elisp: links,
