@@ -71,6 +71,12 @@ impl FoldKeys {
         self.len() == 0
     }
 
+    /// The first `n` texts' keys (org-roam-refile's rows: node-find's without the pages after them).
+    pub fn first(&self, n: usize) -> FoldKeys {
+        let n = n.min(self.len());
+        FoldKeys { bytes: self.bytes[..self.at[n] as usize].to_vec(), at: self.at[..=n].to_vec() }
+    }
+
     fn get(&self, i: usize) -> &[u8] {
         &self.bytes[self.at[i] as usize..self.at[i + 1] as usize]
     }

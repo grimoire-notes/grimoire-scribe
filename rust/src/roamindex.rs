@@ -37,7 +37,7 @@
 
 use crate::prelude::*;
 use crate::roam::*;
-use crate::roamfile::{link_contexts, parse, FileLink, TextEntry};
+use crate::roamfile::{link_contexts, parse, FileLink};
 use crate::textedit::TEXT_MAX;
 use crate::textview::{dialect_of, Dialect};
 use std::cell::RefCell;
@@ -1704,24 +1704,15 @@ pub fn ix_graph() -> RoamGraph {
     })
 }
 
-/// The `*org-roam*` buffer's text for node `id`: each entry's outline path is the one where its link is.
-pub fn ix_backlinks_text(id: &str) -> Option<String> {
-    let (node, back, refl) = query(|x| {
-        let node = node_of(x, id)?;
-        let back = node_entries(x, &node_links(x, id), true);
-        let refl = node_entries(x, &ref_links(x, id), true);
-        Some((node, back, refl))
+/// The *org-roam* buffer's lists for node `id` (grimacsroambuf.rs builds its text from them): the backlinks and the
+/// reflinks, each as (source node, the link's place), sorted by the source's title; and the notebook pages that
+/// link, labelled (notebook id, page id, "Notebook, page N" or "Notebook / Name"). None for no such node.
+pub fn ix_buffer_lists(id: &str) -> Option<(Vec<(RoamNode, usize)>, Vec<(RoamNode, usize)>, Vec<(String, u32, String)>)> {
+    let (back, refl) = query(|x| {
+        node_of(x, id)?;
+        let strip = |v: Vec<(RoamNode, usize, usize)>| v.into_iter().map(|(n, pos, _)| (n, pos)).collect::<Vec<_>>();
+        Some((strip(node_links(x, id)), strip(ref_links(x, id))))
     })?;
-    let entries = |v: &'_ [(RoamNode, usize, String, Vec<String>)]| -> Vec<(String, String, Vec<String>, String)> {
-        v.iter().map(|(n, _, p, o)| (n.id.clone(), n.title.clone(), o.clone(), p.clone())).collect()
-    };
-    let (be, re) = (entries(&back), entries(&refl));
-    fn text_entry(e: &(String, String, Vec<String>, String)) -> TextEntry<'_> {
-        TextEntry { id: &e.0, title: &e.1, olp: &e.2, preview: &e.3 }
-    }
-    let back_e: Vec<TextEntry> = be.iter().map(text_entry).collect();
-    let refl_e: Vec<TextEntry> = re.iter().map(text_entry).collect();
-    // (the pages as ix_backlinks has them, without its nodes' previews made a second time)
     let pages: Vec<(String, u32, String)> = query(|x| page_backlinks(x, id))
         .into_iter()
         .filter_map(|(nb, pid)| {
@@ -1733,8 +1724,33 @@ pub fn ix_backlinks_text(id: &str) -> Option<String> {
             Some((nb, pid, label))
         })
         .collect();
-    Some(crate::roamfile::backlinks_text(&node.title, &back_e, &refl_e, &pages))
+    Some((back, refl, pages))
 }
+
+/// Every ref a node has, as org-roam's refs table keeps it (a citation's key without its `@`, a web address
+/// without its scheme: `//example.org`), with its node: org-roam-ref-find's list, by ref.
+pub fn ix_refs() -> Vec<(String, RoamNode)> {
+    let mut out = query(|x| {
+        let mut v = Vec::new();
+        for f in &x.files {
+            for n in &f.nodes {
+                for r in &n.refs {
+                    let shown = match r.strip_prefix('@') {
+                        Some(k) => Some(k.to_string()),
+                        None => after_scheme(r).map(str::to_string),
+                    };
+                    if let Some(s) = shown {
+                        v.push((s, n.clone()));
+                    }
+                }
+            }
+        }
+        v
+    });
+    out.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.title.cmp(&b.1.title)));
+    out
+}
+
 
 /// What the runner's `roam.*` checks read: complete, files, nodes, links, pagelinks, title.<id>, backlinks.<id>.
 pub fn ix_probe(key: &str, out: &mut String, cap: usize) -> i32 {

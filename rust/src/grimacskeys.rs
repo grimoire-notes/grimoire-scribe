@@ -175,6 +175,12 @@ pub enum Cmd {
     ExportHtmlBuffer,
     ExportTextFile,
     ExportTextBuffer,
+    // (grimacsroamedit.rs, #612)
+    RoamExtractSubtree,
+    RoamRefile,
+    RoamRefFind,
+    RoamPromoteBuffer,
+    RoamDemoteBuffer,
 }
 
 /// Every key sequence Grimacs binds (DESIGN 1.13, 1.11's dailies), keys as Emacs writes them, space-separated.
@@ -478,11 +484,16 @@ pub const COMMANDS: &[(&str, Cmd)] = &[
     ("org-roam-dailies-goto-tomorrow", Cmd::DailyTomorrow),
     ("org-roam-dailies-goto-yesterday", Cmd::DailyYesterday),
     ("org-roam-db-sync", Cmd::DbSync),
+    ("org-roam-demote-entire-buffer", Cmd::RoamDemoteBuffer),
+    ("org-roam-extract-subtree", Cmd::RoamExtractSubtree),
     ("org-roam-node-find", Cmd::NodeFind),
     ("org-roam-node-insert", Cmd::NodeInsert),
     ("org-roam-node-random", Cmd::NodeRandom),
+    ("org-roam-promote-entire-buffer", Cmd::RoamPromoteBuffer),
     ("org-roam-ref-add", Cmd::RefAdd),
+    ("org-roam-ref-find", Cmd::RoamRefFind),
     ("org-roam-ref-remove", Cmd::RefRemove),
+    ("org-roam-refile", Cmd::RoamRefile),
     ("org-roam-tag-add", Cmd::TagAdd),
     ("org-roam-tag-remove", Cmd::TagRemove),
     ("org-schedule", Cmd::Schedule),

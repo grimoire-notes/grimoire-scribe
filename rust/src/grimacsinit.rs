@@ -504,8 +504,88 @@ pub struct Vars {
     pub dailies_dir: String,
     /// org-roam-directory as the init file writes it, on a computer (#565): the next run's notes folder
     pub roam_dir: Option<String>,
+    /// org-roam-mode-sections: the *org-roam* buffer's sections, in order (#612)
+    pub roam_sections: Vec<RoamSection>,
+    /// org-roam-extract-new-file-path: the path org-roam-extract-subtree offers, in Notes (#612)
+    pub extract_path: String,
+    /// evil-collection's keys in the *org-roam* buffer (#612)
+    pub evil_collection: EvilCollection,
     pub full_name: String,
     pub mail: String,
+}
+
+/// evil-collection's keys Grimacs has (#612): its magit-section and org-roam modes' normal state keys in the
+/// *org-roam* buffer, each on when the init file calls evil-collection-init for it (no argument: for the modes of
+/// evil-collection-mode-list, both by default) or its setup function; and the two variables those keys read.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct EvilCollection {
+    pub magit_section: bool,
+    pub org_roam: bool,
+    /// evil-collection-mode-list: whether it holds magit-section, and org-roam
+    pub list: (bool, bool),
+    /// evil-collection-want-unimpaired-p (t): `[[` and `]]` to the sibling sections, else `[` and `]`
+    pub unimpaired: bool,
+    /// evil-collection-magit-section-use-z-for-folds (nil): z1 to z4, za, zo, zO, zc, zC and zr, not M-1 to M-4
+    pub z_folds: bool,
+}
+
+impl Default for EvilCollection {
+    fn default() -> Self {
+        EvilCollection { magit_section: false, org_roam: false, list: (true, true), unimpaired: true, z_folds: false }
+    }
+}
+
+/// A section of org-roam-mode-sections that Grimacs's *org-roam* buffer has (grimacsroambuf.rs).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RoamSection {
+    /// org-roam-backlinks-section; `:unique t`, one entry for each source node
+    Backlinks { unique: bool },
+    Reflinks,
+    Unlinked,
+}
+
+/// org-roam-mode-sections' default: backlinks, then reflinks.
+pub const ROAM_SECTIONS_DEFAULT: [RoamSection; 2] = [RoamSection::Backlinks { unique: false }, RoamSection::Reflinks];
+
+impl RoamSection {
+    /// The section function's name, as org-roam has it.
+    pub fn name(self) -> &'static str {
+        match self {
+            RoamSection::Backlinks { .. } => "org-roam-backlinks-section",
+            RoamSection::Reflinks => "org-roam-reflinks-section",
+            RoamSection::Unlinked => "org-roam-unlinked-references-section",
+        }
+    }
+
+    fn of_name(s: &str) -> Option<RoamSection> {
+        Some(match s {
+            "org-roam-backlinks-section" => RoamSection::Backlinks { unique: false },
+            "org-roam-reflinks-section" => RoamSection::Reflinks,
+            "org-roam-unlinked-references-section" => RoamSection::Unlinked,
+            _ => return None,
+        })
+    }
+
+    /// One element of the list as an init file writes it: `#'name`, `'name`, `name` in a quoted list, or a list of
+    /// the name and its keywords (`(list #'org-roam-backlinks-section :unique t)`). Err with the name Grimacs does
+    /// not have.
+    fn of_sexp(x: &Sexp) -> Result<Option<RoamSection>, String> {
+        let x = x.unquoted();
+        if let Some(n) = x.sym() {
+            return RoamSection::of_name(n).map(Some).ok_or_else(|| n.to_string());
+        }
+        let Some(items) = x.items() else { return Ok(None) };
+        let items: Vec<&Sexp> = match items.first().and_then(Sexp::sym) {
+            Some("list") => items[1..].iter().collect(),
+            _ => items.iter().collect(),
+        };
+        let Some(n) = items.first().map(|y| y.unquoted()).and_then(Sexp::sym) else { return Ok(None) };
+        let mut s = RoamSection::of_name(n).ok_or_else(|| n.to_string())?;
+        if let RoamSection::Backlinks { unique } = &mut s {
+            *unique = items.windows(2).any(|w| w[0].sym() == Some(":unique") && w[1].sym().is_some_and(|v| v != "nil"));
+        }
+        Ok(Some(s))
+    }
 }
 
 impl Default for Vars {
@@ -533,6 +613,9 @@ impl Default for Vars {
             notes_only: false,
             dailies_dir: "daily".into(),
             roam_dir: None,
+            roam_sections: ROAM_SECTIONS_DEFAULT.to_vec(),
+            extract_path: "%<%Y%m%d%H%M%S>-${slug}.org".into(),
+            evil_collection: EvilCollection::default(),
             full_name: String::new(),
             mail: String::new(),
         }
@@ -1287,12 +1370,60 @@ impl<'e> Ld<'e> {
                 }
                 Ok(())
             }
+            "evil-collection-init" | "evil-collection-magit-section-setup" | "evil-collection-org-roam-setup" => self.evil_collection_init(head, args.first(), line),
             h if QUIET_CALLS.contains(&h) => Ok(()),
             h => {
                 self.not_here(line, h);
                 Ok(())
             }
         }
+    }
+
+    /// `(evil-collection-init)`, `(evil-collection-init 'MODE)`, `(evil-collection-init '(MODE...))` (a mode
+    /// written `(MODE FEATURE...)` too) and the two setup functions: evil-collection's magit-section and org-roam
+    /// keys on for the modes named (no argument: evil-collection-mode-list's). Other modes' keys Grimacs has not, and
+    /// says nothing of, as evil-collection-init says nothing of a mode whose package is never loaded.
+    fn evil_collection_init(&mut self, head: &str, arg: Option<&Sexp>, line: u32) -> R {
+        let ec = &mut self.vars.evil_collection;
+        match head {
+            "evil-collection-magit-section-setup" => ec.magit_section = true,
+            "evil-collection-org-roam-setup" => ec.org_roam = true,
+            _ => {
+                let (ms, roam) = match arg.filter(|x| !x.is_nil()) {
+                    None => ec.list,
+                    Some(x) if x.sym() == Some("evil-collection-mode-list") => ec.list,
+                    Some(x) => Self::collection_modes(x).ok_or_else(|| self.wants_list(line, head))?,
+                };
+                let ec = &mut self.vars.evil_collection;
+                ec.magit_section |= ms;
+                ec.org_roam |= roam;
+            }
+        }
+        Ok(())
+    }
+
+    /// Whether a list of evil-collection's modes (`'MODE`, `'(MODE...)`, `(list 'MODE...)`; a mode `(MODE
+    /// FEATURE...)`) holds magit-section, and org-roam. None for any other form.
+    fn collection_modes(x: &Sexp) -> Option<(bool, bool)> {
+        let names: Vec<String> = match x.unquoted() {
+            Sexp::Sym(_, s) if x.is_quoted() => vec![s.clone()],
+            Sexp::Sym(..) => return None,
+            l => {
+                let items = l.items()?;
+                let listed = !x.is_quoted() && items.first().and_then(Sexp::sym) == Some("list");
+                let items = if listed { &items[1..] } else { &items[..] };
+                let mut v = Vec::new();
+                for it in items {
+                    let it = if listed { it.unquoted() } else { it };
+                    match it {
+                        Sexp::Sym(_, s) => v.push(s.clone()),
+                        l => v.push(l.items()?.first().and_then(Sexp::sym)?.to_string()),
+                    }
+                }
+                v
+            }
+        };
+        Some((names.iter().any(|n| n == "magit-section"), names.iter().any(|n| n == "org-roam")))
     }
 
     // ---- errors in words ----
@@ -1511,6 +1642,55 @@ impl<'e> Ld<'e> {
                 self.vars.dailies_dir = d.to_string();
                 Ok(())
             }
+            "org-roam-extract-new-file-path" => {
+                self.vars.extract_path = string(self)?;
+                Ok(())
+            }
+            "evil-collection-want-unimpaired-p" => {
+                self.vars.evil_collection.unimpaired = boolean(self)?;
+                Ok(())
+            }
+            "evil-collection-magit-section-use-z-for-folds" => {
+                self.vars.evil_collection.z_folds = boolean(self)?;
+                Ok(())
+            }
+            "evil-collection-mode-list" => {
+                // (a list written out; or the list with a mode taken out, as `(remove 'MODE evil-collection-mode-list)`
+                // or delete or delq writes it)
+                let items = v.items().unwrap_or_default();
+                let head = items.first().and_then(Sexp::sym).unwrap_or("");
+                let ec = &mut self.vars.evil_collection;
+                if matches!(head, "remove" | "delete" | "delq") && items.len() == 3 && items[2].sym() == Some("evil-collection-mode-list") {
+                    let gone = items[1].unquoted().sym().unwrap_or("");
+                    ec.list = (ec.list.0 && gone != "magit-section", ec.list.1 && gone != "org-roam");
+                    return Ok(());
+                }
+                let list = Self::collection_modes(v).ok_or_else(|| self.wants_list(line, name))?;
+                self.vars.evil_collection.list = list;
+                Ok(())
+            }
+            "org-roam-mode-sections" => {
+                // (a list of section functions, as `(list #'a #'b)` or `'(a b)` writes it; one with its keywords as a
+                // list of its own, `(list #'org-roam-backlinks-section :unique t)`)
+                let items: Vec<Sexp> = match v.unquoted() {
+                    Sexp::Sym(_, s) if s == "nil" => Vec::new(),
+                    x => match x.items() {
+                        Some(i) if matches!(v, Sexp::Quote(..)) => i.to_vec(),
+                        Some(i) if i.first().and_then(Sexp::sym) == Some("list") => i[1..].to_vec(),
+                        _ => return Err(self.wants_list(line, name)),
+                    },
+                };
+                let mut out = Vec::new();
+                for it in &items {
+                    match RoamSection::of_sexp(it) {
+                        Ok(Some(s)) => out.push(s),
+                        Ok(None) => return Err(self.wants_list(line, name)),
+                        Err(f) => self.not_here(line, &f),
+                    }
+                }
+                self.vars.roam_sections = out;
+                Ok(())
+            }
             "user-full-name" => {
                 self.vars.full_name = string(self)?;
                 Ok(())
@@ -1639,6 +1819,31 @@ impl<'e> Ld<'e> {
             "auto-mode-alist" => {
                 let e = args.get(1).map(Sexp::unquoted).ok_or_else(|| self.wants_list(line, "auto-mode-alist"))?.clone();
                 self.mode_add(&e, line)
+            }
+            "org-roam-mode-sections" => {
+                // (add-to-list's APPEND: at the end; else at the front; nothing when it is there)
+                let e = args.get(1).ok_or_else(|| self.wants_list(line, "org-roam-mode-sections"))?;
+                let s = match RoamSection::of_sexp(e) {
+                    Ok(Some(s)) => s,
+                    Ok(None) => return Err(self.wants_list(line, "org-roam-mode-sections")),
+                    Err(f) => {
+                        self.not_here(line, &f);
+                        return Ok(());
+                    }
+                };
+                let append = match args.get(2) {
+                    Some(x) => !matches!(self.eval(x)?, Val::Nil),
+                    None => false,
+                };
+                let v = &mut self.vars.roam_sections;
+                if !v.contains(&s) {
+                    if append {
+                        v.push(s);
+                    } else {
+                        v.insert(0, s);
+                    }
+                }
+                Ok(())
             }
             "load-path" | "package-archives" | "custom-theme-load-path" => Ok(()),
             l => {
@@ -2102,6 +2307,8 @@ impl<'e> Ld<'e> {
                     None => Step::Call(n.to_string()),
                 }
             }
+            // (evil-collection-init in a hook's or a command's body: its keys on now, as the hook runs it)
+            "evil-collection-init" | "evil-collection-magit-section-setup" | "evil-collection-org-roam-setup" => return self.evil_collection_init(head, args.first(), line),
             h if QUIET_CALLS.contains(&h) => return Ok(()),
             h => match cmd_by_name(h) {
                 Some(c) => {
@@ -2210,6 +2417,8 @@ impl<'e> Ld<'e> {
 
     fn hook_add(&mut self, h: HookId, def: Def, add: bool, line: u32) -> R {
         let def = match def {
+            // ((add-hook 'after-init-hook #'evil-collection-init): its keys on, as the hook runs it)
+            Def::Name(n) if n == "evil-collection-init" && add => return self.evil_collection_init(&n, None, line),
             Def::Name(n) if QUIET_CALLS.contains(&n.as_str()) => return Ok(()),
             Def::Lambda(mut c) => {
                 c.interactive = true;
@@ -2663,8 +2872,8 @@ pub fn fill_column(cfg: &Config) -> usize {
 /// The variables of design 4.6.A (and the quiet ones): defvar leaves them, boundp is t for them.
 const VARS: &[&str] = &[
     "auto-mode-alist", "auto-save-default", "auto-save-timeout", "auto-save-visited-interval", "auto-save-visited-mode", "backup-directory-alist", "create-lockfiles",
-    "default-directory", "evil-mode", "fill-column", "grimacs-file-reach", "inhibit-splash-screen", "inhibit-startup-message", "inhibit-startup-screen", "initial-buffer-choice",
-    "mac-command-modifier", "make-backup-files", "ns-command-modifier", "org-blank-before-new-entry", "org-pretty", "org-roam-dailies-directory", "org-roam-directory", "org-startup-indented", "recentf-max-saved-items",
+    "default-directory", "evil-collection-magit-section-use-z-for-folds", "evil-collection-want-unimpaired-p", "evil-mode", "fill-column", "grimacs-file-reach", "inhibit-splash-screen", "inhibit-startup-message", "inhibit-startup-screen", "initial-buffer-choice",
+    "mac-command-modifier", "make-backup-files", "ns-command-modifier", "org-blank-before-new-entry", "org-pretty", "org-roam-dailies-directory", "org-roam-directory", "org-roam-extract-new-file-path", "org-roam-mode-sections", "org-startup-indented", "recentf-max-saved-items",
     "system-type", "use-short-answers", "user-emacs-directory", "user-full-name", "user-init-file", "user-mail-address", "which-key-idle-delay", "which-key-mode",
 ];
 
@@ -2694,6 +2903,8 @@ fn var_in(v: &Vars, uvars: &[(String, Val)], env: &Env, name: &str) -> Option<Va
     let secs = |ms: u32| if ms % 1000 == 0 { Val::Int((ms / 1000) as i64) } else { Val::Float(ms as f64 / 1000.0) };
     Some(match name {
         "evil-mode" => b(v.evil.unwrap_or(false)),
+        "evil-collection-want-unimpaired-p" => b(v.evil_collection.unimpaired),
+        "evil-collection-magit-section-use-z-for-folds" => b(v.evil_collection.z_folds),
         "which-key-mode" => b(v.which_key),
         "which-key-idle-delay" => Val::Float(v.wk_delay_ms as f64 / 1000.0),
         "org-pretty" => b(v.pretty.unwrap_or(true)),
@@ -2738,6 +2949,17 @@ fn var_in(v: &Vars, uvars: &[(String, Val)], env: &Env, name: &str) -> Option<Va
         "grimacs-file-reach" => Val::Sym(if v.notes_only || !env.computer { "notes" } else { "home" }.into()),
         "org-roam-dailies-directory" => Val::Str(format!("{}/", v.dailies_dir)),
         "org-roam-directory" => Val::Str(env.notes_shown.clone()),
+        "org-roam-extract-new-file-path" => Val::Str(v.extract_path.clone()),
+        "org-roam-mode-sections" => {
+            let item = |s: &RoamSection| match s {
+                RoamSection::Backlinks { unique: true } => Sexp::List(0, vec![Sexp::Sym(0, s.name().into()), Sexp::Sym(0, ":unique".into()), Sexp::Sym(0, "t".into())]),
+                _ => Sexp::Sym(0, s.name().into()),
+            };
+            match v.roam_sections.is_empty() {
+                true => Val::Nil,
+                false => Val::Data(Sexp::List(0, v.roam_sections.iter().map(item).collect())),
+            }
+        }
         "user-emacs-directory" => Val::Str(env.dir_shown.clone()),
         "user-init-file" => Val::Str(env.init_shown()),
         "system-type" => Val::Sym(env.system_type.into()),
@@ -3329,6 +3551,37 @@ mod tests {
     /// The config `text` gives on the reader's reach, and its warnings as `LINE: text` (errors marked `E`).
     fn ld(text: &str) -> (Config, Vec<String>) {
         ld_in(&env(), text)
+    }
+
+    /// #612: evil-collection's keys for the *org-roam* buffer, on as evil-collection-init turns them on: no argument
+    /// (evil-collection-mode-list's modes, both by default), a mode, a list of modes (one as `(MODE FEATURE...)`),
+    /// the setup functions, a hook; the list written out or with a mode taken out; the two variables its keys read.
+    #[test]
+    fn evil_collection_init_turns_its_modes_on() {
+        let on = |t: &str| {
+            let (c, w) = ld(t);
+            assert!(w.is_empty(), "{t}: {w:?}");
+            (c.vars.evil_collection.magit_section, c.vars.evil_collection.org_roam)
+        };
+        assert_eq!(on(""), (false, false));
+        assert_eq!(on("(evil-collection-init)"), (true, true));
+        assert_eq!(on("(evil-collection-init 'magit-section)"), (true, false));
+        assert_eq!(on("(evil-collection-init '(dired (org-roam org-roam-mode)))"), (false, true));
+        assert_eq!(on("(evil-collection-init (list 'magit-section 'org-roam))"), (true, true));
+        assert_eq!(on("(evil-collection-init 'dired)"), (false, false));
+        assert_eq!(on("(use-package evil-collection\n  :after evil\n  :config (evil-collection-init))"), (true, true));
+        assert_eq!(on("(use-package evil-collection :init (evil-collection-init '(magit-section)))"), (true, false));
+        assert_eq!(on("(with-eval-after-load 'org-roam (evil-collection-org-roam-setup))"), (false, true));
+        assert_eq!(on("(add-hook 'after-init-hook #'evil-collection-init)"), (true, true));
+        assert_eq!(on("(add-hook 'after-init-hook (lambda () (evil-collection-init 'org-roam)))"), (false, true));
+        assert_eq!(on("(setq evil-collection-mode-list '(dired magit-section))\n(evil-collection-init)"), (true, false));
+        assert_eq!(on("(setq evil-collection-mode-list (remove 'org-roam evil-collection-mode-list))\n(evil-collection-init)"), (true, false));
+        let (c, w) = ld("(setq evil-collection-want-unimpaired-p nil evil-collection-magit-section-use-z-for-folds t)");
+        assert!(w.is_empty(), "{w:?}");
+        assert_eq!((c.vars.evil_collection.unimpaired, c.vars.evil_collection.z_folds), (false, true));
+        assert_eq!(var_value(&c, "evil-collection-want-unimpaired-p").map(|v| v.print()).as_deref(), Some("nil"));
+        let (_, w) = ld("(evil-collection-init \"x\")");
+        assert_eq!(w.len(), 1, "{w:?}");
     }
 
     /// #570: org-blank-before-new-entry as Org reads it (a key left out is nil), C-h v printing it back; Grimacs's

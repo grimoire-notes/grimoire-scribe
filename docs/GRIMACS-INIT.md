@@ -69,6 +69,7 @@ one a toggle just changed, the echo says so: `(your init file sets it again at t
 (which-key-mode -1)
 (auto-save-visited-mode 1)
 (org-pretty -1)                              ; Grimacs's Org display (M-x org-pretty)
+(add-to-list 'org-roam-mode-sections #'org-roam-unlinked-references-section t)
 ```
 
 A value of the wrong type, or out of range, is an error that names the range or the values the variable takes;
@@ -99,6 +100,11 @@ number, `t` or `nil` is kept, as `setq` makes the variable in Emacs, so the form
 | `mac-command-modifier` (or `ns-command-modifier`) | `'super` | `'super`, `'control`, `'meta` | the Command key, on a Mac |
 | `grimacs-file-reach` | `'home` on a computer | `'notes` only | narrows C-x C-f and C-x d to Notes |
 | `org-roam-dailies-directory` | `"daily/"` | a folder in Notes | the dailies' folder |
+| `org-roam-mode-sections` | `(list #'org-roam-backlinks-section #'org-roam-reflinks-section)` | a list of `org-roam-backlinks-section` (also as `(org-roam-backlinks-section :unique t)`, a node's entry once), `org-roam-reflinks-section` and `org-roam-unlinked-references-section`, as `(list #'a #'b)` or `'(a b)`; `add-to-list` adds one (APPEND at the end); another section is a note and left out | the *org-roam* buffer's sections, in order: unlinked references only when listed (GRIMACS.md 2.3, #612) |
+| `org-roam-extract-new-file-path` | `"%<%Y%m%d%H%M%S>-${slug}.org"` | a string: `%<format>` as format-time-string, `${slug}`, `${title}`, `${id}` | the path org-roam-extract-subtree offers, in Notes (#612) |
+| `evil-collection-mode-list` | evil-collection's (magit-section and org-roam in it) | a list of modes, or `(remove 'MODE evil-collection-mode-list)` (delete, delq) | the modes `(evil-collection-init)` turns on: Grimacs has magit-section's and org-roam's (#612) |
+| `evil-collection-want-unimpaired-p` | t | t, nil | the *org-roam* buffer's sibling keys: `]]` and `[[`, or `]` and `[` (#612) |
+| `evil-collection-magit-section-use-z-for-folds` | nil | t, nil | t: `z1` to `z4`, `za`, `zo`, `zO`, `zc`, `zC`, `zr` fold, in place of M-1 to M-4 (#612) |
 | `auto-mode-alist` | Grimacs's modes by name | `("\\.EXT\\'" . MODE)`, MODE one of org-mode, markdown-mode, text-mode, emacs-lisp-mode, fundamental-mode (another mode is a note) | modes by extension |
 | `user-full-name`, `user-mail-address` | `""` | strings | kept |
 | `create-lockfiles` | | t, nil | taken; Grimacs makes none |
@@ -245,6 +251,20 @@ A hook never runs inside itself, and holds at most 64 functions.
 **Packages Grimacs has,** whose use-package blocks run: `emacs`, `evil`, `evil-collection`, `which-key`, `vertico`,
 `crux`, `dashboard`, `org`, `org-roam`, `org-roam-dailies`, `md-roam`, `markdown-mode`, `recentf`, `savehist`,
 `saveplace`, `dired`, `bookmark`. Another package's block is skipped, with one note.
+
+**evil-collection** (#612): its keys come only from the init file, as in Emacs. `(evil-collection-init)` turns on
+the modes of evil-collection-mode-list, `(evil-collection-init 'MODE)` and `(evil-collection-init '(MODE...))` (a
+mode also as `(MODE FEATURE...)`) those named, and so do `(evil-collection-magit-section-setup)` and
+`(evil-collection-org-roam-setup)`, at the top level, in use-package's `:init` or `:config`, after
+`with-eval-after-load`, or in a hook (`(add-hook 'after-init-hook #'evil-collection-init)`). Grimacs has the keys of
+two of its modes, `magit-section` and `org-roam`, in the *org-roam* buffer (GRIMACS.md 2.3); the others are taken
+quietly, as evil-collection-init says nothing of a mode whose package is never loaded.
+
+```elisp
+(use-package evil-collection
+  :after evil
+  :config (evil-collection-init '(magit-section org-roam)))
+```
 
 **use-package's keywords:** `:custom`, `:bind` and `:bind*` (with `:map`), `:hook`, `:init`, `:config`, `:if`,
 `:when`, `:unless`, `:disabled` and `:mode` are run; `:ensure`, `:defer`, `:demand`, `:after`, `:commands`, `:vc`,

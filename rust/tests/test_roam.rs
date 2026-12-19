@@ -789,6 +789,17 @@ fn a_step_reads_one_file_and_finds_what_changed() {
     let _ = std::fs::remove_dir_all(&r);
 }
 
+/// #612: org-roam-ref-find's rows, every node's refs as org-roam's refs table keeps them (a web address without its
+/// scheme, a citation's key without its `@`), sorted, each with its node.
+#[test]
+fn ref_find_lists_the_refs_as_org_roams_table_keeps_them() {
+    let _r = fixture_root("refs");
+    assert!(roam_sync_now(30_000));
+    let got: Vec<(String, String)> = roam_refs().into_iter().map(|(r, n)| (r, n.id)).collect();
+    let want = [("//example.com/md", "14"), ("//example.org", "A1"), ("key", "A1"), ("key2", "E3"), ("mdkey", "14")];
+    assert_eq!(got, want.iter().map(|(r, i)| (r.to_string(), id(i))).collect::<Vec<_>>());
+}
+
 #[test]
 fn page_links_come_from_links_ini() {
     let r = fixture_root("pages");
@@ -817,7 +828,7 @@ fn page_links_come_from_links_ini() {
     assert!(roam_generation() != g);
     assert_eq!(roam_backlinks(&id("A")).iter().filter(|b| matches!(b, Backlink::Page { .. })).count(), 1);
     let text = roam_backlinks_text(&id("A")).unwrap();
-    assert!(text.ends_with("\nPages:\n\n[[grimoire:n:RoamBook:p2][Field notes, page 2]]\n"), "{text}");
+    assert!(text.ends_with("\nPages (1)\n[[grimoire:n:RoamBook:p2][Field notes, page 2]]\n\n"), "{text}");
     // a notebook gone: its links go at the end of the next pass
     std::fs::remove_dir_all(&book).unwrap();
     roam_revalidate();
@@ -924,12 +935,12 @@ fn the_backlinks_texts_are_their_goldens() {
     assert!(roam_sync_now(30_000));
     let text = roam_backlinks_text(&id("B")).unwrap();
     let want = format!(
-        "Standing waves\n\nBacklinks:\n\n\
+        "Standing waves\n\nBacklinks (4)\n\
 [[id:{A1}][Interference]] (Interference > Beats)\nMore on beats, and back to [[id:{B}]].\n\n\
 [[id:{G}][Links of all kinds]] (See Optics in a heading)\n#+begin_quote\nQuoted [[id:{B}][Standing waves]].\n#+end_quote\n| cell | [[id:{A}][Waves]] |\n\
 A file link [[file:20261201090000-waves.org::*Interference][Interference]].\nA web link [[https://example.org][Example]] and a missing node [[id:{X}][Gone]].\n\n\
 [[id:{F1}][Ship the parser]] (Projects > Ship the parser)\nParser notes linking [[id:{B}][Standing waves]].\n\n\
-[[id:{A}][Waves]] (Top)\nWaves carry energy. See [[id:{B}][Standing waves]].\n",
+[[id:{A}][Waves]] (Top)\nWaves carry energy. See [[id:{B}][Standing waves]].\n\n\n",
         A = id("A"),
         A1 = id("A1"),
         B = id("B"),
@@ -939,7 +950,7 @@ A file link [[file:20261201090000-waves.org::*Interference][Interference]].\nA w
     );
     assert_eq!(text, want);
     let text = roam_backlinks_text(&id("A1")).unwrap();
-    assert!(text.starts_with("Interference\n\nReflinks:\n\n"), "{text}");
+    assert!(text.starts_with("Interference\n\nReflinks ("), "{text}");
     assert!(text.contains(&format!("[[id:{}][Optics]] (Top)\nSee https://example.org for light", id("C"))));
     assert_eq!(roam_backlinks_text("NOPE"), None);
     let _ = std::fs::remove_dir_all(&r);
