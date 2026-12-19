@@ -5,12 +5,15 @@
 //!   note's edit keys) in the echo row, the candidates in up to MINI_ROWS rows above the mode line; on touch the
 //!   on-screen keyboard docked at the bottom with the prompt as its title, and a card of up to MINI_TOUCH_ROWS rows
 //!   (fewer sideways) above it.
-//! - Filtering: i18n_name_match (the beginning of a name, then of a word, then anywhere; accents and case ignored),
-//!   ties in the caller's order; an empty input (or only spaces) lists every candidate in the caller's order, so it
-//!   never finds nothing. A command that creates offers a last row "[Create] <input>" when no candidate is the input.
-//!   The candidates' texts are folded once (FoldKeys, made at the first filter or handed over with the candidates),
-//!   and an input that only grew searches only what the input before it found (#606): a typed character costs a
-//!   pass over the rows still found, never a fold of every candidate.
+//! - Filtering: Emacs's default completion styles (complstyle.rs, #610): the input as one string (the beginning of
+//!   a name, then of a word, then anywhere; accents and case ignored), then several words as partial-completion
+//!   finds them (`gar pl` finds "Garden plan"), then, with the caret inside the input and nothing found, what is
+//!   before the caret; ties in the caller's order; an empty input (or only spaces) lists every candidate in the
+//!   caller's order, so it never finds nothing. A command that creates offers a last row "[Create] <input>" when no
+//!   candidate is the input. The candidates' texts are folded once (FoldKeys, made at the first filter or handed
+//!   over with the candidates), and an input that only grew at its end (the caret there before and after) searches
+//!   only what the input before it found (#606): a typed character costs a pass over the rows still found, never a
+//!   fold of every candidate. A caret moved inside the input finds the rows again, as vertico does.
 //! - Keys: typing filters at once; C-n, C-p and the arrows move; C-v, M-v and the page keys page; Tab completes the
 //!   common prefix; RET takes the selected row (the input when there is none); M-RET takes the input as typed; C-g
 //!   and Esc quit. A y-or-n question answers only to y, n and C-g.
@@ -71,7 +74,8 @@ impl FoldKeys {
         self.len() == 0
     }
 
-    fn get(&self, i: usize) -> &[u8] {
+    /// Text i, folded.
+    pub fn get(&self, i: usize) -> &[u8] {
         &self.bytes[self.at[i] as usize..self.at[i + 1] as usize]
     }
 }
@@ -85,10 +89,11 @@ pub struct Mini {
     pub cands: Vec<Cand>,
     /// the candidates' texts folded (mini_set_cands hands them over; else made at the first filter)
     pub keys: Option<Rc<FoldKeys>>,
-    /// the input last filtered, folded, and the candidates it found in the caller's order: an input that only grew
-    /// searches these
+    /// the input last filtered, folded (spaces before it left out), the candidates it found in the caller's order,
+    /// and where its caret was: an input that only grew at its end searches these
     last: Vec<u8>,
     pool: Vec<usize>,
+    last_caret: usize,
     /// the candidates found for the input, best first (indices into cands)
     pub shown: Vec<usize>,
     /// the selected row (the [Create] row is the one after the last shown), and the first row drawn
@@ -353,8 +358,8 @@ pub fn mini_rows(m: &Mini) -> usize {
     m.shown.len() + m.create_row as usize
 }
 
-/// The candidates found again for the input: ranked by i18n_name_match, ties in the caller's order; an empty input
-/// lists them all. The selection goes to the first row.
+/// The candidates found again for the input: ranked by Emacs's completion styles (complstyle.rs), ties in the
+/// caller's order; an empty input lists them all. The selection goes to the first row.
 pub fn mini_filter(m: &mut Mini) {
     if m.path.is_some() {
         path_filter(m);
@@ -362,6 +367,7 @@ pub fn mini_filter(m: &mut Mini) {
     }
     let q = m.input.text().trim();
     m.shown.clear();
+    m.last_caret = m.input.caret();
     if q.is_empty() {
         m.shown.extend(0..m.cands.len());
         m.last.clear();
@@ -373,42 +379,76 @@ pub fn mini_filter(m: &mut Mini) {
             m.pool.clear();
         }
         let keys = m.keys.clone().unwrap_or_default();
-        let mut fq = Vec::with_capacity(q.len() + 4);
-        i18n_fold_into(q.as_bytes(), &mut fq);
-        // (an input that only grew finds nothing the one before it did not: only those are searched)
-        let narrow = !m.last.is_empty() && fq.starts_with(&m.last);
+        let t = m.input.text();
+        let caret = m.input.caret().min(t.len());
+        let at_end = t[caret..].trim().is_empty();
+        let mut fq = Vec::with_capacity(t.len() + 4);
+        i18n_fold_into(t[..caret].trim_start().as_bytes(), &mut fq);
+        let mut after = Vec::new();
+        if !at_end {
+            i18n_fold_into(t[caret..].as_bytes(), &mut after);
+        }
+        let sq = crate::complstyle::style_query(&fq, &after);
+        // (an input that only grew at its end finds nothing the one before it did not: only those are searched)
+        let narrow = at_end && !m.last.is_empty() && fq.starts_with(&m.last);
         let pool = std::mem::take(&mut m.pool);
         let mut found = Vec::with_capacity(if narrow { pool.len() } else { 64 });
-        // (best first, ties in the caller's order: the word starts and the insides after the beginnings)
-        let (mut words, mut inside) = (Vec::new(), Vec::new());
-        let mut take = |i: usize| match i18n_match_folded(keys.get(i), &fq) {
-            3 => {
+        // (best first, ties in the caller's order: basic's three classes, then partial-completion's three)
+        let mut by: [Vec<usize>; 6] = Default::default();
+        let mut take = |i: usize| {
+            let c = crate::complstyle::style_class(keys.get(i), &sq);
+            if c > 0 {
                 found.push(i);
-                m.shown.push(i);
+                if c == 6 {
+                    m.shown.push(i);
+                } else {
+                    by[c as usize].push(i);
+                }
             }
-            2 => {
-                found.push(i);
-                words.push(i);
-            }
-            1 => {
-                found.push(i);
-                inside.push(i);
-            }
-            _ => {}
         };
         if narrow {
             pool.iter().for_each(|&i| take(i));
         } else {
             (0..keys.len()).for_each(&mut take);
         }
-        m.shown.extend(words);
-        m.shown.extend(inside);
+        for c in (1..6).rev() {
+            m.shown.append(&mut by[c]);
+        }
+        if m.shown.is_empty() && !at_end {
+            // (emacs22: what is before the caret, as one string)
+            let mut by: [Vec<usize>; 4] = Default::default();
+            for i in 0..keys.len() {
+                if let Some(c @ 1..) = sq.emacs22_class(keys.get(i)) {
+                    by[c as usize].push(i);
+                }
+            }
+            for c in (1..4).rev() {
+                m.shown.append(&mut by[c]);
+            }
+        }
         m.pool = found;
-        m.last = fq;
+        // (a caret inside the input: the next input is found afresh)
+        m.last = if at_end { fq } else { Vec::new() };
     }
     m.create_row = m.create && !q.is_empty() && !m.cands.iter().any(|c| c.text == q);
     m.sel = 0;
     m.top = 0;
+}
+
+/// After a caret move: the rows found again when what the caret splits the input into matters (it is, or was,
+/// inside the input). True when they were.
+fn mini_refilter_caret(m: &mut Mini) -> bool {
+    if m.path.is_some() || m.input.caret() == m.last_caret {
+        return false;
+    }
+    let t = m.input.text();
+    let inside = |c: usize| !t[c.min(t.len())..].trim().is_empty();
+    if !inside(m.input.caret()) && !inside(m.last_caret) {
+        m.last_caret = m.input.caret();
+        return false;
+    }
+    mini_filter(m);
+    true
 }
 
 /// The candidates put in place (with their folded texts when the caller keeps them), the rows found again.
@@ -561,15 +601,21 @@ pub fn mini_key(m: &mut Mini, chord: Option<&str>, code: i32, mods: u32, rows: u
     }
     let max = m.input_max();
     let b = &mut m.input;
-    match chord.unwrap_or("") {
-        "C-f" | "<right>" => return did(b.move_char(false, false, false)),
-        "C-b" | "<left>" => return did(b.move_char(true, false, false)),
-        "M-f" => return did(b.move_char(false, true, false)),
-        "M-b" => return did(b.move_char(true, true, false)),
-        "C-a" | "<home>" => return did(b.move_doc(false, false)),
-        "C-e" | "<end>" => return did(b.move_doc(true, false)),
-        _ => {}
+    let moved = match chord.unwrap_or("") {
+        "C-f" | "<right>" => Some(b.move_char(false, false, false)),
+        "C-b" | "<left>" => Some(b.move_char(true, false, false)),
+        "M-f" => Some(b.move_char(false, true, false)),
+        "M-b" => Some(b.move_char(true, true, false)),
+        "C-a" | "<home>" => Some(b.move_doc(false, false)),
+        "C-e" | "<end>" => Some(b.move_doc(true, false)),
+        _ => None,
+    };
+    if let Some(moved) = moved {
+        // (the styles read the caret: basic's and partial-completion's `point`, emacs22)
+        mini_refilter_caret(m);
+        return did(moved);
     }
+    let b = &mut m.input;
     let changed = match chord.unwrap_or("") {
         "DEL" => b.backspace(),
         "C-d" | "<deletechar>" => b.delete_forward(),
@@ -772,6 +818,96 @@ mod tests {
         assert!(rows(&m).is_empty());
         assert_eq!(mini_count(&m), "0/0");
         assert_eq!(mini_ret(&m), MiniEnd::Input("zzz".into()));
+    }
+
+    // Several words find as partial-completion does, after the rows that hold the input as one string (#610):
+    // `gar pl` finds "Garden plan"; one word ranks as it did.
+    #[test]
+    fn several_words_find_as_partial_completion() {
+        let mut m = Mini::default();
+        let names = ["Cigars planes", "Garden plan", "My garden plan", "Gar pl notes", "Garden", "Garden-plan", "Plan garden"];
+        mini_open(&mut m, "Node: ", "", cands(&names), false, false);
+        typed(&mut m, "gar pl");
+        assert_eq!(rows(&m), ["Gar pl notes", "Garden plan", "My garden plan", "Cigars planes"]);
+        mini_set_input(&mut m, "gar-pl");
+        assert_eq!(rows(&m), ["Garden-plan"]);
+        mini_set_input(&mut m, "garden");
+        assert_eq!(rows(&m), ["Garden plan", "Garden", "Garden-plan", "My garden plan", "Plan garden"]);
+        // M-x's o-r-n-f
+        let mut x = Mini::default();
+        mini_open(&mut x, "M-x ", "", cands(&["org-roam-node-insert", "org-roam-node-find", "find-file"]), false, false);
+        typed(&mut x, "o-r-n-f");
+        assert_eq!(rows(&x), ["org-roam-node-find"]);
+    }
+
+    // An input that only grew at its end searches only the rows found before (#606), for every kind of growth: a
+    // letter, a space, a letter after a space, a delimiter and `*`; each step finds what a fresh search finds.
+    #[test]
+    fn a_grown_input_searches_the_rows_found_before() {
+        let names = [
+            "Garden plan", "Garden", "My garden plan", "Cigar planet", "Garden-plan", "Garden  plan", "Gar p", "Gardens of plenty",
+            "Xgarden plan", "Plan garden", "Cigar, garden plan", "Café plans", "gar", "Gare du Nord", "Ga*", "Org-roam",
+        ];
+        for input in ["gar plan", "gar  pl", "ga-p", "g*n p", "café pl", "o-r"] {
+            let mut m = Mini::default();
+            mini_open(&mut m, "Node: ", "", cands(&names), false, false);
+            let mut typed_so_far = String::new();
+            for ch in input.chars() {
+                let before = m.last.clone();
+                typed(&mut m, ch.encode_utf8(&mut [0u8; 4]));
+                typed_so_far.push(ch);
+                // (narrowed: the input before was kept, and this one grew from it)
+                if !before.is_empty() {
+                    assert!(m.last.starts_with(&before), "{typed_so_far:?}");
+                }
+                let mut fresh = Mini::default();
+                mini_open(&mut fresh, "Node: ", &typed_so_far, cands(&names), false, false);
+                assert_eq!(rows(&m), rows(&fresh), "{typed_so_far:?}");
+            }
+        }
+        // each growth narrows from the rows before it: a letter, a space, a letter after a space
+        let mut m = Mini::default();
+        mini_open(&mut m, "Node: ", "", cands(&names), false, false);
+        typed(&mut m, "gar");
+        let pool_gar = m.pool.clone();
+        assert_eq!(m.last, b"gar");
+        typed(&mut m, " ");
+        assert!(m.pool.iter().all(|i| pool_gar.contains(i)));
+        let pool_space = m.pool.clone();
+        assert_eq!(m.last, b"gar ");
+        typed(&mut m, "p");
+        assert!(m.pool.iter().all(|i| pool_space.contains(i)));
+        assert!(m.pool.len() < pool_space.len());
+        // (a row a narrowed search could not see is never found: the pool is all it reads)
+        m.pool.retain(|&i| names[i] != "Garden plan");
+        typed(&mut m, "l");
+        assert!(!rows(&m).contains(&"Garden plan".to_string()));
+    }
+
+    // The caret moved inside the input finds the rows again with basic's `point` (what is after the caret found
+    // after what is before it) and emacs22 (what is before the caret) when nothing else is; back at the end, the
+    // input as typed.
+    #[test]
+    fn the_caret_inside_the_input() {
+        let mut m = Mini::default();
+        mini_open(&mut m, "Node: ", "", cands(&["Garden plan", "Garden", "Gardens of plenty"]), false, false);
+        typed(&mut m, "garplan");
+        assert!(rows(&m).is_empty());
+        for _ in 0..4 {
+            assert_eq!(mini_key(&mut m, Some("C-b"), 48, 1, 10), MiniDid::Moved);
+        }
+        assert_eq!(rows(&m), ["Garden plan"]);
+        assert_eq!(mini_key(&mut m, Some("C-b"), 48, 1, 10), MiniDid::Moved);
+        // (gar before the caret, rplan after it: nothing; emacs22's "ga")
+        assert_eq!(rows(&m), ["Garden plan", "Garden", "Gardens of plenty"]);
+        assert_eq!(mini_key(&mut m, Some("C-e"), 18, 1, 10), MiniDid::Moved);
+        assert!(rows(&m).is_empty());
+        // a caret moved with the input found as typed both sides: nothing found again
+        mini_set_input(&mut m, "gar ");
+        let shown = m.shown.clone();
+        m.sel = 1;
+        assert_eq!(mini_key(&mut m, Some("C-b"), 48, 1, 10), MiniDid::Moved);
+        assert_eq!((m.shown.clone(), m.sel), (shown, 1));
     }
 
     // A command that creates offers "[Create] <input>" when no candidate is the input, and RET with nothing found

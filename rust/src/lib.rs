@@ -138,6 +138,7 @@ mod roambench; // the roam benchmark: Grimacs's org-roam timed over synthetic no
 pub mod grimacs; // the Grimacs screen: an Emacs-alike for the notes (Rust only, Grimacs)
 pub mod grimacskeys; // Grimacs's key chords, keymap and M-x table (Rust only, Grimacs)
 pub mod grimacsmini; // Grimacs's minibuffer and completion (Rust only, Grimacs)
+pub mod complstyle; // Emacs's completion styles over folded texts: basic, partial-completion, emacs22 (Rust only, Grimacs, #610)
 pub mod grimacspath; // Grimacs's file prompt on a computer: the input's parts, the rows and their order (Rust only, Grimacs)
 pub mod grimacsdash; // Grimacs's start screen and its icon (Rust only, Grimacs)
 pub mod grimacscmd; // Grimacs's commands: files, buffers, nodes, capture, dailies (Rust only, Grimacs)
