@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Grimoire 2.5.0-beta.0\n"
 "Report-Msgid-Bugs-To: https://github.com/ganten1998/grimoire-scribe/issues\n"
-"POT-Creation-Date: 2026-12-19 06:01-0600\n"
+"POT-Creation-Date: 2026-12-19 07:13-0600\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -3485,11 +3485,28 @@ msgstr ""
 msgid "Customize org-capture-templates"
 msgstr ""
 
+#. TRANSLATORS: Grimacs's capture template menu scrolled past its last line (Emacs's words). About 500
+#. px at 44 px.
+#: rust/src/grimacscapture.rs
+msgid "End of buffer"
+msgstr ""
+
+#. TRANSLATORS: Grimacs's echo area (Emacs's words) for C-t at the buffer's start. About 600 px at 44 px.
+#: rust/src/grimacscapture.rs rust/src/grimacsedit.rs
+msgid "Beginning of buffer"
+msgstr ""
+
 #. TRANSLATORS: Grimacs's capture template menu when a key picks nothing (Org's words): %s the key. About
 #. 600 px at 44 px.
 #: rust/src/grimacscapture.rs
 #, c-format
 msgid "Invalid key: `%s'"
+msgstr ""
+
+#. TRANSLATORS: the first line of Grimacs's capture template menu when it is taller than the screen (Org's
+#. words): its keys scroll it. About 1000 px at 44 px.
+#: rust/src/grimacscapture.rs
+msgid "Use C-n, C-p, C-v, M-v to navigate."
 msgstr ""
 
 #. TRANSLATORS: Grimacs's prompt for a daily note's date (org-roam's words), before org-read-date's
@@ -4257,11 +4274,6 @@ msgstr ""
 msgid ""
 "y or SPC: replace, n or DEL: skip, !: all the rest, .: this one and stop, q "
 "or RET: stop"
-msgstr ""
-
-#. TRANSLATORS: Grimacs's echo area (Emacs's words) for C-t at the buffer's start. About 600 px at 44 px.
-#: rust/src/grimacsedit.rs
-msgid "Beginning of buffer"
 msgstr ""
 
 #. TRANSLATORS: Grimacs's echo area (Emacs's words) for M-t with fewer than two words. About 800 px at 44 px.

@@ -852,17 +852,26 @@ where org-roam does (none added to a node that is there), and the caret on `%?`.
 left out. One template is used without asking; with several Org's menu comes up over the body ("Select a capture
 template", `[d]     default` rows, `[g]...  Group...` for a group's key, `[C]     Customize org-capture-templates`
 opening the init file, `[q]     Abort`): its key, or a tap on its row, picks; a key it does not have says "Invalid
-key: `x'" in the menu; C-g and q "Abort". It opens as the minibuffer does; a group's key redraws what it covers.
+key: `x'" in the menu (a control key as Emacs writes it, `^N`); C-g and q "Abort". A menu taller than the screen
+scrolls as org-mks scrolls it: its first line says "Use C-n, C-p, C-v, M-v to navigate.", C-n and C-p move it a
+line, C-v and M-v a screen less two lines, and past an end that line says "End of buffer" or "Beginning of buffer";
+a key picks whether its row is in sight or not. It opens as the minibuffer does; a group's key or a scroll redraws
+what it covers.
 
 **The dailies by date (#611).** C-c n d c and C-c n d v ask `Find daily-note:  Date+time [2026-12-19]: ` (or
 `Capture to daily-note: `) with a calendar over the body: three months, weeks from Sunday, today underlined, the days
 with a daily note in bold (from the index's notes: the first `YYYY-MM-DD` in a note's name below the dailies' folder),
-the day chosen inverted. org-read-date's keys move it: S-Left and S-Right a day, S-Up and S-Down a week, M-S-Left and
-M-S-Right a month, M-S-Up and M-S-Down a year, `<` and `>` scroll a month and C-v, M-v three (the day kept when still
-shown), `.` today; with nothing typed C-f, C-b, C-n, C-p and the arrows move it too, and q quits as C-g does. What is
-typed is read as C-c . reads it, the past taken (org-read-date-prefer-future is nil for the dailies: `12-01` is this
-year's), and moves the calendar as it is typed; RET takes it, or the chosen day with nothing typed; a tap on a day
-takes that day. The calendar opens as the minibuffer does; a move redraws its two days alone, a scroll the calendar.
+the day chosen inverted. Only org-read-date-minibuffer-local-map's keys move it: S-Left and S-Right a day, S-Up and
+S-Down a week, M-S-Left and M-S-Right a month, M-S-Up and M-S-Down a year, `<` and `>` scroll a month and C-v, M-v
+three (the day kept when still shown), C-. today, and `.` today when the caret is right after a prompt of one colon
+(`Date+time [2026-12-19]: `, a `%^t`'s), else typed (org-calendar-goto-today-or-insert-dot: org-roam's two-colon
+prompts here, a `%^T`'s with its time), where it still reads as today; `!` (the diary's entries) does nothing,
+Grimacs having no diary. Every other key is the minibuffer's,
+as in Emacs: C-f, C-b, the arrows, C-n and C-p move the caret or go through the history as in any other prompt, and
+q is typed. What is typed is read as C-c . reads it, the past taken (org-read-date-prefer-future is nil for the
+dailies: `12-01` is this year's), and the date it makes shows after the input as org-read-date shows it (`=>
+<2026-12-01 Tue>`), the calendar staying where it is; RET takes it, or the chosen day with nothing typed; a tap on a
+day takes that day. The calendar opens as the minibuffer does; a move redraws its two days alone, a scroll the calendar.
 C-c n d f and b go to the next and the previous daily note in org-roam's order ("Not in a daily-note", "Already at
 newest note", "Already at oldest note"). The prefix argument (C-u, C-u C-u, C-u 3, M-3, M--, typed before) counts
 for goto-yesterday, goto-tomorrow, the capture-yesterday and -tomorrow commands and next and previous note; with

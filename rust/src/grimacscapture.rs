@@ -1384,15 +1384,20 @@ pub(crate) struct Cal {
     pub marked: Vec<CivilDate>,
     /// org-read-date-prefer-future (the dailies': nil)
     pub future: bool,
+    /// `.` at the prompt's end goes to today: Org's prompt (in English, as Emacs has it) is `^[^:]+: `, one colon
+    /// only (not org-roam's dailies' prompts, nor a date with a time)
+    pub dot_today: bool,
     /// the day cells as drawn, for a move's two
     cells: Vec<(CivilDate, Rect)>,
 }
 
-/// The template menu's keys typed so far, and its message (a key that picks nothing).
+/// The template menu's keys typed so far, its message (a key that picks nothing, a scroll past an end), and its
+/// first line shown when it is taller than the screen.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Menu {
     pub prefix: String,
     pub msg: String,
+    pub top: usize,
 }
 
 /// A prefix argument being typed (C-u, C-u 3, M-3, M--), and whether a command's keys have started since.
@@ -1428,6 +1433,10 @@ pub(crate) struct CapState {
     days: Option<(u32, String, std::rc::Rc<Vec<String>>)>,
     /// the menu card's rows' keys (a tap's arg is the row)
     keys: Vec<String>,
+    /// the menu's lines the card shows when it is taller than the screen (0: it shows them all), and the rows as
+    /// drawn
+    menu_rows: usize,
+    shown: Vec<String>,
 }
 
 /// The init file's templates for C-c n f, C-c n i and M-x org-roam-capture (None: Grimacs's own).
@@ -1993,13 +2002,8 @@ pub(crate) fn mini_changed(a: &mut App) {
                 menu_key(a, &k.to_string());
             }
         }
-        Ask::Cap(CapAsk::Stamp(..) | CapAsk::Daily(_)) => {
-            let input = st(a).mini.input.text().to_string();
-            let Some(cal) = st(a).cap.cal.as_ref() else { return };
-            if let Some((d, _)) = parse_date(&input, cal.today, cal.future) {
-                cal_move(a, d);
-            }
-        }
+        // (as org-read-date-display: the calendar stays, the answer shows after the input)
+        Ask::Cap(CapAsk::Stamp(..) | CapAsk::Daily(_)) => date_shown(a),
         _ => {}
     }
 }
@@ -2059,17 +2063,42 @@ fn menu_key(a: &mut App, ch: &str) {
     let Some(tpls) = st(a).cap.run.as_ref().map(|r| r.tpls.clone()) else { return };
     let Some(menu) = st(a).cap.menu.clone() else { return };
     let lines = menu_lines(&tpls, &menu.prefix);
+    let rows = st(a).cap.menu_rows;
+    if rows > 0 && matches!(ch, "C-n" | "C-p" | "C-v" | "M-v") {
+        // (org-mks with lines out of sight: org-scroll, a line or a screen less two lines, "End of buffer" and
+        // "Beginning of buffer" at the ends)
+        let (len, top) = (lines.len(), menu.top);
+        let page = rows.saturating_sub(2).max(1);
+        let end = top + rows >= len;
+        let (top, msg) = match ch {
+            "C-n" if !end => (top + 1, String::new()),
+            "C-v" if !end => ((top + page).min(len - rows), String::new()),
+            "C-p" | "M-v" if top > 0 => (if ch == "C-p" { top - 1 } else { top.saturating_sub(page) }, String::new()),
+            // TRANSLATORS: Grimacs's capture template menu scrolled past its last line (Emacs's words). About 500
+            // px at 44 px.
+            "C-n" | "C-v" => (top, tr("End of buffer").to_string()),
+            _ => (top, tr("Beginning of buffer").to_string()),
+        };
+        st(a).cap.menu = Some(Menu { top, msg, ..menu });
+        g::redraw_over(a, false);
+        return;
+    }
     if !lines.iter().any(|(_, k)| k.as_deref() == Some(ch)) {
+        // (a control key as Emacs shows its character: C-n is ^N)
+        let shown = match ch.strip_prefix("C-").map(str::as_bytes) {
+            Some(&[c]) if c.is_ascii_lowercase() => format!("^{}", c.to_ascii_uppercase() as char),
+            _ => ch.to_string(),
+        };
         // TRANSLATORS: Grimacs's capture template menu when a key picks nothing (Org's words): %s the key. About
         // 600 px at 44 px.
-        let msg = cformat!(tr("Invalid key: `%s'"), ch);
+        let msg = cformat!(tr("Invalid key: `%s'"), shown.as_str());
         st(a).cap.menu = Some(Menu { msg, ..menu });
         g::redraw_over(a, false);
         return;
     }
     let keys = format!("{}{ch}", menu.prefix);
     if tpls.iter().any(|t| t.keys == keys && t.body.is_none()) {
-        st(a).cap.menu = Some(Menu { prefix: keys, msg: String::new() });
+        st(a).cap.menu = Some(Menu { prefix: keys, ..Default::default() });
         g::redraw_over(a, false);
         return;
     }
@@ -2146,17 +2175,30 @@ fn draw_menu(a: &mut App) -> Rect {
     let Some(tpls) = st(a).cap.run.as_ref().map(|r| r.tpls.clone()) else { return RECT_EMPTY };
     let menu = st(a).cap.menu.clone().unwrap_or_default();
     let mut lines = menu_lines(&tpls, &menu.prefix);
-    if !menu.msg.is_empty() {
-        lines[2].0 = menu.msg.clone();
-    }
     let px = ui_text_size();
     let row_h = (px * 1.45) as i32;
     let (r, inner) = card_rect(a, lines.len() as i32, row_h);
-    let fit = (inner.h / row_h).max(4) as usize;
+    let fit = (inner.h / row_h).max(2) as usize;
     canvas_fill(&mut a.screen, r, 255);
     canvas_fill(&mut a.screen, Rect::new(r.x, r.y, r.w, ui_px(3.0).max(2)), 0);
-    // (more lines than fit: the title and the last three kept, the templates cut)
-    let shown: Vec<&(String, Option<String>)> = if lines.len() > fit { lines.iter().take(fit - 3).chain(lines.iter().skip(lines.len() - 3)).collect() } else { lines.iter().collect() };
+    // (taller than the card: org-mks's header line, then the lines from the menu's top, scrolled by C-n, C-p,
+    // C-v and M-v; a message shows on the header line)
+    let shown: Vec<(String, Option<String>)> = if lines.len() > fit {
+        let rows = fit - 1;
+        let top = menu.top.min(lines.len() - rows);
+        // TRANSLATORS: the first line of Grimacs's capture template menu when it is taller than the screen (Org's
+        // words): its keys scroll it. About 1000 px at 44 px.
+        let head = if menu.msg.is_empty() { tr("Use C-n, C-p, C-v, M-v to navigate.").to_string() } else { menu.msg.clone() };
+        st(a).cap.menu_rows = rows;
+        std::iter::once((head, None)).chain(lines[top..top + rows].iter().cloned()).collect()
+    } else {
+        st(a).cap.menu_rows = 0;
+        if !menu.msg.is_empty() {
+            lines[2].0 = menu.msg.clone();
+        }
+        lines
+    };
+    st(a).cap.shown = shown.iter().map(|(t, _)| t.clone()).collect();
     let (mut hits, mut keys) = (Vec::new(), Vec::new());
     for (k, (text, key)) in shown.iter().enumerate() {
         let row = Rect::new(inner.x, inner.y + k as i32 * row_h, inner.w, row_h);
@@ -2191,9 +2233,38 @@ fn date_open(a: &mut App, q: CapAsk, prompt: Option<&str>, t: i64, future: bool,
         _ => String::new(),
     };
     let p = format!("{lead}{}", cformat!(tr("Date+time [%s]: "), shown.as_str()));
+    // (org-calendar-goto-today-or-insert-dot's looking-back "^[^:]+: ", on the prompt Emacs shows)
+    let en = match (&q, prompt) {
+        (_, Some(p)) => format!("{p} "),
+        (CapAsk::Daily(true), None) => "Find daily-note:  ".to_string(),
+        (CapAsk::Daily(false), None) => "Capture to daily-note:  ".to_string(),
+        _ => String::new(),
+    } + &format!("Date+time [{shown}]: ");
+    let dot_today = en.strip_suffix(": ").is_some_and(|x| !x.is_empty() && !x.contains(':'));
     let marked = marked_days(a);
-    st(a).cap.cal = Some(Cal { month: (today.y, today.m), sel: today, today, marked, future, cells: Vec::new() });
+    st(a).cap.cal = Some(Cal { month: (today.y, today.m), sel: today, today, marked, future, dot_today, cells: Vec::new() });
     crate::grimacscmd::open_mini(a, Ask::Cap(q), &p, "", Vec::new(), false);
+    date_shown(a);
+}
+
+/// org-read-date-display: the date the question would take now (what is typed, else the calendar's day) after the
+/// input, `=> <2026-12-24 Thu>` (with the time when one is typed, or the question has one; in brackets when
+/// inactive).
+fn date_shown(a: &mut App) {
+    let Some(cal) = st(a).cap.cal.as_ref() else { return };
+    let (sel, today, future) = (cal.sel, cal.today, cal.future);
+    let (d, time) = parse_date(st(a).mini.input.text(), today, future).unwrap_or((sel, None));
+    let (with_time, inactive) = match st(a).ask {
+        Ask::Cap(CapAsk::Stamp(t, i)) => (t, i),
+        _ => (false, false),
+    };
+    let time = time.or_else(|| {
+        let t = st(a).cap.run.as_ref().map_or_else(crate::light::sys_wall_clock, |r| r.ctx.t);
+        let tm = crate::util::local_tm(t);
+        with_time.then_some((tm.tm_hour as u8, tm.tm_min as u8))
+    });
+    let stamp = crate::grimacsagenda::stamp_text(&crate::grimacsagenda::Stamp { date: d, time, active: !inactive });
+    st(a).mini.after = format!("=> {stamp}");
 }
 
 /// The days with a daily note, from the index (sorted).
@@ -2263,13 +2334,14 @@ fn date_answer(a: &mut App, q: CapAsk, text: &str) {
     }
 }
 
-/// The calendar's keys: org-read-date's (S-<left> and S-<right> a day, S-<up> and S-<down> a week, M-S-<left>
-/// and M-S-<right> a month, M-S-<up> and M-S-<down> a year, `<` and `>` scroll a month, C-v and M-v three, `.`
-/// today with nothing typed) and, with nothing typed, the calendar's own (C-f, C-b, C-n, C-p and the arrows; q
-/// quits). RET is the minibuffer's.
+/// The calendar's keys, org-read-date-minibuffer-local-map's and no others (every other key is the minibuffer's,
+/// as in Emacs): S-<left> and S-<right> a day, S-<up> and S-<down> a week, M-S-<left> and M-S-<right> a month,
+/// M-S-<up> and M-S-<down> a year, `<` and `>` scroll a month, C-v and M-v three, C-. today, `.` today with the
+/// caret right after a prompt of one colon (else it is typed: org-roam's dailies' prompts, a date with a time),
+/// `!` (the diary's entries: Grimacs has no diary).
 fn cal_key(a: &mut App, ch: &str) -> bool {
-    let typed = !st(a).mini.input.text().is_empty();
-    let Some((sel, today)) = st(a).cap.cal.as_ref().map(|c| (c.sel, c.today)) else { return false };
+    let at_prompt = st(a).mini.input.caret() == 0;
+    let Some((sel, today, dot)) = st(a).cap.cal.as_ref().map(|c| (c.sel, c.today, c.dot_today)) else { return false };
     let d = match ch {
         "S-<right>" => civil_add_days(sel, 1),
         "S-<left>" => civil_add_days(sel, -1),
@@ -2283,15 +2355,9 @@ fn cal_key(a: &mut App, ch: &str) -> bool {
         "<" => return cal_scroll(a, -1),
         "C-v" => return cal_scroll(a, 3),
         "M-v" => return cal_scroll(a, -3),
-        "." if !typed => today,
-        "C-f" | "<right>" if !typed => civil_add_days(sel, 1),
-        "C-b" | "<left>" if !typed => civil_add_days(sel, -1),
-        "C-n" | "<down>" if !typed => civil_add_days(sel, 7),
-        "C-p" | "<up>" if !typed => civil_add_days(sel, -7),
-        "q" if !typed => {
-            crate::grimacscmd::mini_finish(a, crate::grimacsmini::MiniEnd::Quit);
-            return true;
-        }
+        "." if at_prompt && dot => today,
+        "C-." => today,
+        "!" => return true,
         _ => return false,
     };
     cal_move(a, d);
@@ -2318,6 +2384,7 @@ fn cal_scroll(a: &mut App, n: i32) -> bool {
             CivilDate { y, m, d: 1 }
         };
     }
+    date_shown(a);
     g::redraw_over(a, false);
     true
 }
@@ -2333,10 +2400,12 @@ fn cal_move(a: &mut App, d: CivilDate) {
     cal.sel = d;
     if !(-1..=1).any(|k| civil_add_months(cal.month.0, cal.month.1, k) == (d.y, d.m)) {
         cal.month = (d.y, d.m);
+        date_shown(a);
         g::redraw_over(a, false);
         return;
     }
     let cells: Vec<(CivilDate, Rect)> = cal.cells.iter().filter(|(c, _)| *c == old || *c == d).cloned().collect();
+    date_shown(a);
     // (each day a refresh of its own: together with the echo row after the key they would be one tall rect)
     for (c, r) in cells {
         draw_day(a, c, r);
@@ -2408,8 +2477,9 @@ fn draw_day(a: &mut App, d: CivilDate, cell: Rect) {
     }
 }
 
-/// The runner's and the tests' `cap.` probes: `menu` (the card's lines), `cal.sel`, `cal.month`, `cal.marked`,
-/// `count`, `redraws` (the screen's, whole or over the body).
+/// The runner's and the tests' `cap.` probes: `menu` (the menu's lines), `menu.shown` (the card's), `date`
+/// (org-read-date's `=> <...>` after the input), `cal.sel`, `cal.month`, `cal.marked`, `count`, `redraws` (the
+/// screen's, whole or over the body).
 pub(crate) fn probe(s: &g::GrimacsState, k: &str) -> Option<String> {
     Some(match k {
         "menu" => match (&s.cap.run, &s.cap.menu) {
@@ -2422,6 +2492,8 @@ pub(crate) fn probe(s: &g::GrimacsState, k: &str) -> Option<String> {
             }
             _ => String::new(),
         },
+        "menu.shown" => s.cap.shown.join("\n"),
+        "date" => s.mini.after.clone(),
         "cal.sel" => s.cap.cal.as_ref().map_or(String::new(), |c| civil_text(c.sel)),
         "cal.month" => s.cap.cal.as_ref().map_or(String::new(), |c| civil_month_text(c.month.0, c.month.1)),
         "cal.marked" => s.cap.cal.as_ref().map_or(String::new(), |c| c.marked.iter().map(|d| civil_text(*d)).collect::<Vec<_>>().join(" ")),
@@ -2799,6 +2871,43 @@ mod screen_tests {
 
     const MENU: &str = "(setq org-roam-capture-templates\n '((\"d\" \"default\" plain \"%?\" :target (file+head \"${slug}.org\" \"#+title: ${title}\\n\") :unnarrowed t)\n   (\"g\" \"Group\")\n   (\"ga\" \"A in group\" plain \"%^{Kind|book|film} %?\" :target (file+head \"ga-${slug}.org\" \"#+title: ${title}\\n\"))))\n";
 
+    /// A menu taller than the screen: org-mks's header line, C-n and C-p a line, C-v and M-v a screen less two
+    /// lines, Emacs's words at the ends; a key still picks.
+    #[test]
+    fn a_menu_taller_than_the_screen_scrolls() {
+        let keys: Vec<char> = ('a'..='z').filter(|&c| c != 'q').chain(('A'..='Z').filter(|&c| c != 'C')).chain('0'..='9').collect();
+        let tpls: String = keys.iter().map(|k| format!(" (\"{k}\" \"Kind {k}\" plain \"%?\" :target (file+head \"{k}-${{slug}}.org\" \"#+title: ${{title}}\\n\") :immediate-finish t)\n")).collect();
+        let (mut a, r) = front_init("tall", &format!("(setq org-roam-capture-templates\n '({tpls}))\n"), &[]);
+        c_c_n(&mut a, "f");
+        typ(&mut a, "Tall");
+        key(&mut a, RET, 0);
+        let full: Vec<String> = probe(&mut a, "cap.menu").lines().map(String::from).collect();
+        let shown = |a: &mut App| probe(a, "cap.menu.shown").lines().map(String::from).collect::<Vec<_>>();
+        let first = shown(&mut a);
+        assert!(first.len() < full.len(), "{} lines fit", first.len());
+        assert_eq!(first[0], "Use C-n, C-p, C-v, M-v to navigate.");
+        assert_eq!(first[1..], full[..first.len() - 1]);
+        let (rows, page) = (first.len() - 1, first.len() - 3);
+        key(&mut a, 25, C);
+        assert_eq!(shown(&mut a)[..2], ["Beginning of buffer".to_string(), full[0].clone()]);
+        key(&mut a, 49, C);
+        assert_eq!(shown(&mut a)[..2], [first[0].clone(), full[1].clone()]);
+        key(&mut a, 47, C);
+        assert_eq!(shown(&mut a)[1], full[1 + page]);
+        key(&mut a, 47, M);
+        assert_eq!(shown(&mut a)[1], full[1]);
+        for _ in 0..full.len() {
+            key(&mut a, 47, C);
+        }
+        let end = shown(&mut a);
+        assert_eq!((end[0].as_str(), end[1..].to_vec()), ("End of buffer", full[full.len() - rows..].to_vec()));
+        // (a key of a row out of sight still picks: org-mks reads keys, not rows)
+        typ(&mut a, "b");
+        assert_eq!(probe(&mut a, "mini"), String::new());
+        assert!(r.join("notes/b-tall.org").exists());
+        let _ = std::fs::remove_dir_all(&r);
+    }
+
     /// Several templates: Org's menu (org-mks) over the screen, a key or a tap picks; a group's key shows its own;
     /// a key that picks nothing is said in the menu; q and C-g abort.
     #[test]
@@ -2887,6 +2996,33 @@ mod screen_tests {
         let _ = std::fs::remove_dir_all(&r);
     }
 
+    /// `%^t` and `%^T` ask org-read-date's question: at `Date+time [...]: ` (one colon) `.` goes to today, at a
+    /// prompt with a time it is typed and reads as today (org-calendar-goto-today-or-insert-dot).
+    #[test]
+    fn a_dot_at_the_date_prompt() {
+        let init = "(setq org-roam-capture-templates '((\"d\" \"dated\" plain \"On %^t then %^T%?\" :target (file+head \"${slug}.org\" \"#+title: ${title}\\n\") :immediate-finish t)))\n";
+        let (mut a, r) = front_init("dot", init, &[]);
+        c_c_n(&mut a, "f");
+        typ(&mut a, "Dot");
+        key(&mut a, RET, 0);
+        assert_eq!(probe(&mut a, "mini"), format!("Date+time [{}]: ", ymd(0)));
+        key(&mut a, 106, S);
+        key(&mut a, 106, S);
+        typ(&mut a, ".");
+        assert_eq!((probe(&mut a, "cap.cal.sel"), probe(&mut a, "mini.input")), (ymd(0), String::new()));
+        key(&mut a, 106, S);
+        key(&mut a, RET, 0);
+        assert!(probe(&mut a, "mini").starts_with(&format!("Date+time [{} ", ymd(0))), "{}", probe(&mut a, "mini"));
+        key(&mut a, 106, S);
+        typ(&mut a, ".");
+        assert_eq!((probe(&mut a, "cap.cal.sel"), probe(&mut a, "mini.input")), (ymd(1), ".".to_string()));
+        assert!(probe(&mut a, "cap.date").starts_with(&format!("=> <{} ", ymd(0))));
+        key(&mut a, RET, 0);
+        let text = notes(&r, "dot.org");
+        assert!(text.contains(&format!("On <{} ", ymd(1))) && text.contains(&format!("then <{} ", ymd(0))), "{text:?}");
+        let _ = std::fs::remove_dir_all(&r);
+    }
+
     fn daily(d: &str) -> (String, String) {
         (format!("daily/{d}.org"), format!(":PROPERTIES:\n:ID:       D-{d}\n:END:\n#+title: {d}\n"))
     }
@@ -2907,26 +3043,49 @@ mod screen_tests {
         assert_eq!(probe(&mut a, "mini"), format!("Find daily-note:  Date+time [{}]: ", ymd(0)));
         assert_eq!(probe(&mut a, "cap.cal.marked"), days.join(" "));
         assert_eq!(probe(&mut a, "cap.cal.sel"), ymd(0));
-        // the calendar's moves: S-arrows always, C-f and the arrows with nothing typed, `.` today
+        assert!(probe(&mut a, "cap.date").starts_with(&format!("=> <{} ", ymd(0))));
+        // the calendar's moves: org-read-date-minibuffer-local-map's keys alone (S-arrows a day or a week)
         key(&mut a, 106, S);
         assert_eq!(probe(&mut a, "cap.cal.sel"), ymd(1));
-        key(&mut a, 108, 0);
+        assert!(probe(&mut a, "cap.date").starts_with(&format!("=> <{} ", ymd(1))));
+        key(&mut a, 108, S);
         assert_eq!(probe(&mut a, "cap.cal.sel"), ymd(8));
+        key(&mut a, 105, S);
+        key(&mut a, 103, S);
+        assert_eq!(probe(&mut a, "cap.cal.sel"), ymd(0));
+        // C-f, C-b, C-n, C-p, the arrows and q are the minibuffer's, as in Emacs: the calendar stays, q is typed
+        for (code, mods) in [(33, C), (48, C), (49, C), (25, C), (106, 0), (105, 0), (108, 0), (103, 0)] {
+            key(&mut a, code, mods);
+        }
+        assert_eq!(probe(&mut a, "cap.cal.sel"), ymd(0));
+        typ(&mut a, "q");
+        assert_eq!(probe(&mut a, "mini.input"), "q");
+        key(&mut a, 106, 0);
         key(&mut a, 48, C);
-        key(&mut a, 25, C);
         assert_eq!(probe(&mut a, "cap.cal.sel"), ymd(0));
-        let redraws = probe(&mut a, "cap.redraws");
         key(&mut a, 33, C);
+        key(&mut a, 14, 0);
+        assert_eq!(probe(&mut a, "mini.input"), "");
+        let redraws = probe(&mut a, "cap.redraws");
+        key(&mut a, 106, S);
         assert_eq!(probe(&mut a, "cap.redraws"), redraws, "a day's move draws its two days alone");
+        // `.` is typed, org-roam's prompt having two colons (Org's looking-back "^[^:]+: "), and reads as today;
+        // C-. goes to today
         typ(&mut a, ".");
-        assert_eq!(probe(&mut a, "cap.cal.sel"), ymd(0));
+        assert_eq!((probe(&mut a, "cap.cal.sel"), probe(&mut a, "mini.input")), (ymd(1), ".".to_string()));
+        assert!(probe(&mut a, "cap.date").starts_with(&format!("=> <{} ", ymd(0))));
+        key(&mut a, 52, C);
+        assert_eq!((probe(&mut a, "cap.cal.sel"), probe(&mut a, "mini.input")), (ymd(0), ".".to_string()));
+        key(&mut a, 14, 0);
         // `>` scrolls a month: today still shown, kept
         typ(&mut a, ">");
         assert_eq!(probe(&mut a, "cap.cal.sel"), ymd(0));
         typ(&mut a, "<");
-        // a typed date, RET: the note of that day
+        // a typed date: the calendar stays, the answer shows after the input (org-read-date-display); RET, the
+        // note of that day
         typ(&mut a, &days[1]);
-        assert_eq!(probe(&mut a, "cap.cal.sel"), days[1]);
+        assert_eq!(probe(&mut a, "cap.cal.sel"), ymd(0));
+        assert!(probe(&mut a, "cap.date").starts_with(&format!("=> <{} ", days[1])));
         key(&mut a, RET, 0);
         assert_eq!(probe(&mut a, "file"), format!("daily/{}.org", days[1]));
         // previous, next, with counts
