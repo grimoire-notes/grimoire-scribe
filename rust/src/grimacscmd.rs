@@ -3313,25 +3313,48 @@ fn node_cands(a: &mut App) {
     crate::libindex::libindex_load();
     // TRANSLATORS: (also) a page of a notebook.
     let page = tr("Page");
-    let key = g::NodeRowsKey { roam: roam_generation(), books: crate::libindex::libindex_generation(), dir: roam_dir(), page: page.to_string() };
+    let tmpl = st(a).config.vars.node_template.clone();
+    let cols = if tmpl.is_plain() { 0 } else { g::mini_cols(a) };
+    let key = g::NodeRowsKey { roam: roam_generation(), books: crate::libindex::libindex_generation(), dir: roam_dir(), page: page.to_string(), tmpl, cols };
     let s = st(a);
     if s.node_rows.as_ref().is_none_or(|r| r.key != key) {
         let c = roam_candidates("", true);
-        let cands: Vec<Cand> = c.iter().enumerate().map(|(i, c)| Cand { text: c.text.clone(), note: if matches!(c.kind, CandidateKind::Page { .. }) { page.to_string() } else { String::new() }, arg: i }).collect();
+        let mut cands: Vec<Cand> = c.iter().enumerate().map(|(i, c)| Cand { text: c.text.clone(), note: if matches!(c.kind, CandidateKind::Page { .. }) { page.to_string() } else { String::new() }, arg: i }).collect();
+        let looks = node_looks(&key.tmpl, key.cols, &mut cands);
         let keys = std::rc::Rc::new(FoldKeys::of(cands.iter().map(|c| c.text.as_str())));
         s.cands = c;
-        s.node_rows = Some(g::NodeRows { key: key.clone(), cands, keys });
+        s.node_rows = Some(g::NodeRows { key: key.clone(), cands, keys, looks });
     }
     let rows = s.node_rows.as_ref().unwrap();
-    let (cands, keys) = (rows.cands.clone(), rows.keys.clone());
+    let (cands, keys, looks) = (rows.cands.clone(), rows.keys.clone(), rows.looks.clone());
     s.roam_gen = key.roam;
+    mini_set_cands(&mut s.mini, cands, Some(keys));
+    crate::grimacsmini::mini_set_looks(&mut s.mini, looks);
     if s.mini.open {
-        mini_set_cands(&mut s.mini, cands, Some(keys));
         g::mini_refresh(a);
-    } else {
-        mini_set_cands(&mut s.mini, cands, Some(keys));
     }
     index_notice(a);
+}
+
+/// org-roam-node-display-template's rows (#610): each node's row made once per index generation, its text what the
+/// minibuffer matches (put in the candidate), its look what is drawn. None for `${title}` (the rows are the titles).
+fn node_looks(t: &crate::roamdisplay::NodeTemplate, cols: usize, cands: &mut [Cand]) -> Option<std::rc::Rc<Vec<crate::grimacsmini::Look>>> {
+    if t.is_plain() {
+        return None;
+    }
+    let mut looks = Vec::with_capacity(cands.len());
+    let width = cols.saturating_sub(1);
+    roam_each_node_text(&mut |n, text| {
+        let i = looks.len();
+        // (the rows come in the candidates' order: a node's row is the candidate's when its text is the same)
+        if cands.get(i).is_none_or(|c| c.text != text) {
+            return;
+        }
+        let r = crate::roamdisplay::node_row(t, n, text, width);
+        looks.push(crate::grimacsmini::Look { shown: r.shown, gray: r.gray, name: text.to_string() });
+        cands[i].text = r.matched;
+    });
+    Some(std::rc::Rc::new(looks))
 }
 
 /// "Indexing notes… %d/%d" while the index is building.
@@ -3393,7 +3416,8 @@ fn node_insert_answer(a: &mut App, e: &MiniEnd, s0: usize, s1: usize) {
     match e {
         MiniEnd::Pick(i, text) => {
             let (to, desc) = match st(a).cands.get(*i).map(|c| c.kind.clone()) {
-                Some(CandidateKind::Node { id, .. }) => (LinkTo::Node(id), if sel.is_empty() { text.clone() } else { sel }),
+                // (the node's title, or the alias picked: a display template's row is not the description)
+                Some(CandidateKind::Node { id, .. }) => (LinkTo::Node(id), if sel.is_empty() { st(a).cands.get(*i).map_or_else(|| text.clone(), |c| c.text.clone()) } else { sel }),
                 Some(CandidateKind::Page { nb, pid }) => (LinkTo::Page(nb, pid), text.clone()),
                 None => return,
             };

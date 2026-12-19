@@ -133,6 +133,7 @@ pub mod roam; // the notes' nodes: the roam API, its types and the paths inside 
 pub mod roamid; // node ids, slugs and timestamped names (Rust only, Grimacs)
 pub mod roamfile; // a .org or .md note's nodes, todos and links, and its edits (Rust only, Grimacs)
 pub mod roamindex; // root/roam-index.ini: the nodes' cache, its steps and queries (Rust only, Grimacs)
+pub mod roamdisplay; // org-roam-node-display-template: node-find's rows as a template makes them (Rust only, Grimacs, #610)
 #[cfg(test)]
 mod roambench; // the roam benchmark: Grimacs's org-roam timed over synthetic notes (#606; ignored, run by hand)
 pub mod grimacs; // the Grimacs screen: an Emacs-alike for the notes (Rust only, Grimacs)

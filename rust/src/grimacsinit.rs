@@ -506,6 +506,8 @@ pub struct Vars {
     pub roam_dir: Option<String>,
     pub full_name: String,
     pub mail: String,
+    /// org-roam-node-display-template (#610)
+    pub node_template: crate::roamdisplay::NodeTemplate,
 }
 
 impl Default for Vars {
@@ -535,6 +537,7 @@ impl Default for Vars {
             roam_dir: None,
             full_name: String::new(),
             mail: String::new(),
+            node_template: Default::default(),
         }
     }
 }
@@ -1515,6 +1518,12 @@ impl<'e> Ld<'e> {
                 self.vars.full_name = string(self)?;
                 Ok(())
             }
+            "org-roam-node-display-template" => {
+                if let Some(t) = self.display_template(v, line)? {
+                    self.vars.node_template = t;
+                }
+                Ok(())
+            }
             "user-mail-address" => {
                 self.vars.mail = string(self)?;
                 Ok(())
@@ -1588,6 +1597,63 @@ impl<'e> Ld<'e> {
                 Ok(())
             }
         }
+    }
+
+    /// org-roam-node-display-template's value (#610): a string, `(concat ...)` of them and `(propertize S 'face F)`
+    /// (S drawn gray). A function is not carried (a note; None: the rows stay `${title}`), and a field Grimacs has no
+    /// value for is a note too (it shows empty).
+    fn display_template(&mut self, v: &Sexp, line: u32) -> R<Option<crate::roamdisplay::NodeTemplate>> {
+        let mut parts = Vec::new();
+        if !self.template_parts(v, false, &mut parts, line, 0)? {
+            // TRANSLATORS: a line of Grimacs's *Warnings* buffer: the init file sets org-roam-node-display-template
+            // (%s) to a function, which Grimacs does not run; node-find's rows show the node's title. Keep %s and
+            // ${title} as they are.
+            let t = cformat!(tr("%s: a function is not carried; the rows show ${title}"), "org-roam-node-display-template");
+            self.note(line, t);
+            return Ok(None);
+        }
+        let t = crate::roamdisplay::node_template(&parts);
+        for f in &t.others {
+            self.not_here(line, f);
+        }
+        Ok(Some(t))
+    }
+
+    /// A template's strings in order, each gray or not; false for a function.
+    fn template_parts(&mut self, x: &Sexp, gray: bool, out: &mut Vec<(String, bool)>, line: u32, depth: u32) -> R<bool> {
+        if depth > 16 {
+            return Err(warn(line, cformat!(tr("%s wants a string."), "org-roam-node-display-template")));
+        }
+        match x {
+            Sexp::Str(_, s) => out.push((s.clone(), gray)),
+            Sexp::Function(..) => return Ok(false),
+            Sexp::Quote(_, y) if matches!(**y, Sexp::Sym(..) | Sexp::List(..)) => return Ok(false),
+            Sexp::List(_, items) => match items.first().and_then(Sexp::sym) {
+                Some("lambda") | Some("function") => return Ok(false),
+                Some("concat") => {
+                    for a in &items[1..] {
+                        if !self.template_parts(a, gray, out, line, depth + 1)? {
+                            return Ok(false);
+                        }
+                    }
+                }
+                Some("propertize") => {
+                    // (a face, or font-lock-face, among its properties: gray)
+                    let face = items[2.min(items.len())..].iter().step_by(2).any(|k| matches!(k.unquoted().sym(), Some("face") | Some("font-lock-face")));
+                    let Some(s) = items.get(1) else { return Err(warn(line, cformat!(tr("%s wants a string."), "propertize"))) };
+                    return self.template_parts(s, gray || face, out, line, depth + 1);
+                }
+                _ => match self.eval(x)? {
+                    Val::Str(s) => out.push((s, gray)),
+                    _ => return Err(warn(line, cformat!(tr("%s wants a string."), "org-roam-node-display-template"))),
+                },
+            },
+            _ => match self.eval(x)? {
+                Val::Str(s) => out.push((s, gray)),
+                _ => return Err(warn(line, cformat!(tr("%s wants a string."), "org-roam-node-display-template"))),
+            },
+        }
+        Ok(true)
     }
 
     /// A user variable's value: a string, a number, t or nil (quoted symbols too).
@@ -2664,7 +2730,7 @@ pub fn fill_column(cfg: &Config) -> usize {
 const VARS: &[&str] = &[
     "auto-mode-alist", "auto-save-default", "auto-save-timeout", "auto-save-visited-interval", "auto-save-visited-mode", "backup-directory-alist", "create-lockfiles",
     "default-directory", "evil-mode", "fill-column", "grimacs-file-reach", "inhibit-splash-screen", "inhibit-startup-message", "inhibit-startup-screen", "initial-buffer-choice",
-    "mac-command-modifier", "make-backup-files", "ns-command-modifier", "org-blank-before-new-entry", "org-pretty", "org-roam-dailies-directory", "org-roam-directory", "org-startup-indented", "recentf-max-saved-items",
+    "mac-command-modifier", "make-backup-files", "ns-command-modifier", "org-blank-before-new-entry", "org-pretty", "org-roam-dailies-directory", "org-roam-directory", "org-roam-node-display-template", "org-startup-indented", "recentf-max-saved-items",
     "system-type", "use-short-answers", "user-emacs-directory", "user-full-name", "user-init-file", "user-mail-address", "which-key-idle-delay", "which-key-mode",
 ];
 
@@ -2742,6 +2808,7 @@ fn var_in(v: &Vars, uvars: &[(String, Val)], env: &Env, name: &str) -> Option<Va
         "user-init-file" => Val::Str(env.init_shown()),
         "system-type" => Val::Sym(env.system_type.into()),
         "user-full-name" => Val::Str(v.full_name.clone()),
+        "org-roam-node-display-template" => Val::Str(v.node_template.text.clone()),
         "user-mail-address" => Val::Str(v.mail.clone()),
         "create-lockfiles" => Val::Nil,
         "auto-mode-alist" => Val::Nil,
@@ -3329,6 +3396,32 @@ mod tests {
     /// The config `text` gives on the reader's reach, and its warnings as `LINE: text` (errors marked `E`).
     fn ld(text: &str) -> (Config, Vec<String>) {
         ld_in(&env(), text)
+    }
+
+    /// #610: org-roam-node-display-template: a string, the manual's `(concat ... (propertize ... 'face 'org-tag))`,
+    /// use-package's :custom; a function is a note (the rows stay `${title}`), a field Grimacs lacks a note too;
+    /// C-h v prints the text.
+    #[test]
+    fn org_roam_node_display_template_is_read() {
+        let (c, w) = ld("");
+        assert!(w.is_empty() && c.vars.node_template.is_plain());
+        assert_eq!(var_value(&c, "org-roam-node-display-template").map(|v| v.print()).as_deref(), Some("\"${title}\""));
+        let (c, w) = ld("(setq org-roam-node-display-template (concat \"${title:*} \" (propertize \"${tags:10}\" 'face 'org-tag)))");
+        assert!(w.is_empty(), "{w:?}");
+        assert_eq!(c.vars.node_template, crate::roamdisplay::node_template(&[("${title:*} ".into(), false), ("${tags:10}".into(), true)]));
+        let (c, w) = ld("(use-package org-roam :custom (org-roam-node-display-template \"${title} ${olp}\"))");
+        assert!(w.is_empty(), "{w:?}");
+        assert_eq!(c.vars.node_template.text, "${title} ${olp}");
+        for f in ["#'my-format", "'my-format", "(lambda (node) (org-roam-node-title node))"] {
+            let (c, w) = ld(&format!("(setq org-roam-node-display-template {f})"));
+            assert_eq!(w, vec!["1: org-roam-node-display-template: a function is not carried; the rows show ${title}"], "{f}");
+            assert!(c.vars.node_template.is_plain());
+        }
+        let (c, w) = ld("(setq org-roam-node-display-template \"${title} ${todo:4}\")");
+        assert_eq!(w, vec!["1: Not in Grimacs: ${todo}"]);
+        assert_eq!(c.vars.node_template.text, "${title} ${todo:4}");
+        let (_, w) = ld("(setq org-roam-node-display-template 3)");
+        assert_eq!(w, vec!["E1: org-roam-node-display-template wants a string."]);
     }
 
     /// #570: org-blank-before-new-entry as Org reads it (a key left out is nil), C-h v printing it back; Grimacs's

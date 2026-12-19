@@ -45,6 +45,15 @@ pub struct Cand {
     pub arg: usize,
 }
 
+/// A row drawn otherwise than its candidate's text (org-roam-node-display-template's, #610): the text shown, its
+/// gray spans (byte ranges of `shown`), and the name a [Create] row is compared with (the node's title or alias).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Look {
+    pub shown: String,
+    pub gray: Vec<(u32, u32)>,
+    pub name: String,
+}
+
 /// Candidates' texts folded as i18n_name_match folds them (accents and capitals), in one buffer: what typing is
 /// matched against, made once for a list of candidates.
 #[derive(Debug, Default)]
@@ -117,6 +126,8 @@ pub struct Mini {
     pub kb: Keyboard,
     /// a file prompt on a computer
     pub path: Option<PathMode>,
+    /// the first candidates' rows as a display template draws them (None: their texts)
+    pub looks: Option<Rc<Vec<Look>>>,
 }
 
 /// A file prompt's state on a computer (C-x C-f, C-x d, M-x make-directory).
@@ -430,9 +441,29 @@ pub fn mini_filter(m: &mut Mini) {
         // (a caret inside the input: the next input is found afresh)
         m.last = if at_end { fq } else { Vec::new() };
     }
-    m.create_row = m.create && !q.is_empty() && !m.cands.iter().any(|c| c.text == q);
+    m.create_row = m.create && !q.is_empty() && !(0..m.cands.len()).any(|i| mini_name(m, i) == q);
     m.sel = 0;
     m.top = 0;
+}
+
+/// Candidate i's name: its look's (a display template's row), or its text.
+fn mini_name(m: &Mini, i: usize) -> &str {
+    match m.looks.as_ref().and_then(|l| l.get(i)) {
+        Some(l) => &l.name,
+        None => &m.cands[i].text,
+    }
+}
+
+/// Candidate i's look, when a display template draws it.
+fn mini_look(m: &Mini, i: usize) -> Option<&Look> {
+    m.looks.as_ref().and_then(|l| l.get(i))
+}
+
+/// The first candidates' looks put in place (the rows drawn again by the caller).
+pub fn mini_set_looks(m: &mut Mini, looks: Option<Rc<Vec<Look>>>) {
+    m.looks = looks;
+    let q = m.input.text().trim();
+    m.create_row = m.create && !q.is_empty() && !(0..m.cands.len()).any(|i| mini_name(m, i) == q);
 }
 
 /// After a caret move: the rows found again when what the caret splits the input into matters (it is, or was,
@@ -455,6 +486,7 @@ fn mini_refilter_caret(m: &mut Mini) -> bool {
 pub fn mini_set_cands(m: &mut Mini, cands: Vec<Cand>, keys: Option<Rc<FoldKeys>>) {
     m.cands = cands;
     m.keys = keys;
+    m.looks = None;
     m.last.clear();
     m.pool.clear();
     mini_filter(m);
@@ -557,6 +589,9 @@ pub fn mini_count(m: &Mini) -> String {
 /// Row `i`'s text as drawn: a candidate's, or "[Create] <input>".
 pub fn mini_row_text(m: &Mini, i: usize) -> Option<String> {
     if i < m.shown.len() {
+        if let Some(l) = mini_look(m, m.shown[i]) {
+            return Some(l.shown.clone());
+        }
         return Some(m.cands[m.shown[i]].text.clone());
     }
     // TRANSLATORS: Grimacs's minibuffer, the last row when what was typed names nothing yet: a tap (or Enter) makes
@@ -708,7 +743,10 @@ pub fn mini_draw_rows(c: &mut Canvas, r: Rect, m: &Mini, max: usize, row_h: i32)
         let note = (i < m.shown.len()).then(|| m.cands[m.shown[i]].note.as_str()).unwrap_or("");
         let nw = if note.is_empty() { 0 } else { font_measure(FontFace::Fixed, px, note) + pad };
         let tr_ = Rect::new(row.x + pad + lw, row.y, (row.w - 2 * pad - lw - nw).max(0), row.h);
-        font_draw_left_name(c, FontFace::Fixed, px, tr_, &text, 0);
+        match (i < m.shown.len()).then(|| mini_look(m, m.shown[i])).flatten() {
+            Some(l) => draw_look(c, tr_, px, l),
+            None => font_draw_left_name(c, FontFace::Fixed, px, tr_, &text, 0),
+        }
         if !note.is_empty() {
             font_draw_left_name(c, FontFace::Fixed, px, Rect::new(row.x + row.w - pad - nw + pad, row.y, nw - pad, row.h), note, 0x70);
         }
@@ -718,6 +756,27 @@ pub fn mini_draw_rows(c: &mut Canvas, r: Rect, m: &Mini, max: usize, row_h: i32)
         rects.push(row);
     }
     rects
+}
+
+/// A display template's row in `r`: its text, the gray spans in the note's gray (org-tag's face, a propertize'd
+/// part), cut at the row's end.
+fn draw_look(c: &mut Canvas, r: Rect, px: f32, l: &Look) {
+    let (asc, desc) = (font_ascent(FontFace::Fixed, px), font_descent(FontFace::Fixed, px));
+    let base = r.y + (r.h - (asc + desc)) / 2 + asc;
+    canvas_set_clip(c, r);
+    let (mut x, mut at) = (r.x, 0usize);
+    let t = l.shown.as_str();
+    for &(a, b) in &l.gray {
+        let (a, b) = ((a as usize).clamp(at, t.len()), (b as usize).clamp(at, t.len()));
+        if !t.is_char_boundary(a) || !t.is_char_boundary(b) {
+            continue;
+        }
+        x += font_draw(c, FontFace::Fixed, px, x, base, &t[at..a], 0);
+        x += font_draw(c, FontFace::Fixed, px, x, base, &t[a..b], 0x70);
+        at = b;
+    }
+    font_draw(c, FontFace::Fixed, px, x, base, &t[at..], 0);
+    canvas_reset_clip(c);
 }
 
 #[cfg(test)]
@@ -908,6 +967,30 @@ mod tests {
         m.sel = 1;
         assert_eq!(mini_key(&mut m, Some("C-b"), 48, 1, 10), MiniDid::Moved);
         assert_eq!((m.shown.clone(), m.sel), (shown, 1));
+    }
+
+    // A display template's row (#610): its gray spans drawn in the note's gray, the rest in black; the [Create] row
+    // compares the input with the node's name, not the row's text.
+    #[test]
+    fn a_look_draws_its_gray_spans() {
+        assert_eq!(font_init(), 0);
+        let mut c = Canvas::default();
+        assert_eq!(canvas_init(&mut c, 900, 80), 0);
+        canvas_fill(&mut c, Rect::new(0, 0, 900, 80), 255);
+        let l = Look { shown: "Title #tag".into(), gray: vec![(6, 10)], name: "Title".into() };
+        let r = Rect::new(0, 0, 900, 80);
+        draw_look(&mut c, r, 40.0, &l);
+        let x_of = |s: &str| font_measure(FontFace::Fixed, 40.0, s);
+        let darkest = |c: &Canvas, x0: i32, x1: i32| (0..c.h).flat_map(|y| (x0..x1).map(move |x| (x, y))).map(|(x, y)| c.px[(y * c.stride + x) as usize]).min().unwrap();
+        assert!(darkest(&c, 0, x_of("Title")) < 0x20);
+        let g = darkest(&c, x_of("Title "), x_of("Title #tag"));
+        assert!((0x60..=0x78).contains(&g), "{g:#x}");
+        let mut m = Mini::default();
+        mini_open(&mut m, "Node: ", "", cands(&["Title    #tag"]), true, false);
+        mini_set_looks(&mut m, Some(Rc::new(vec![l])));
+        typed(&mut m, "Title");
+        assert_eq!(rows(&m), ["Title #tag"]);
+        assert!(!m.create_row);
     }
 
     // A command that creates offers "[Create] <input>" when no candidate is the input, and RET with nothing found

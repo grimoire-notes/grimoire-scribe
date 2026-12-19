@@ -1468,6 +1468,21 @@ pub fn ix_candidates(query_s: &str, pages: bool) -> Vec<RoamCandidate> {
     out
 }
 
+/// Every node's title and each of its aliases in ix_candidates's order (the newest file first), with the node: what
+/// org-roam-node-display-template's rows are made from (#610), the nodes not copied.
+pub fn ix_each_node_text(f: &mut dyn FnMut(&RoamNode, &str)) {
+    query(|x| {
+        for fi in file_order(x) {
+            for n in &x.files[fi].nodes {
+                f(n, &n.title);
+                for a in &n.aliases {
+                    f(n, a);
+                }
+            }
+        }
+    })
+}
+
 /// The node of a link's source and the link, for each link to node `id` (Org: id links; Markdown: id links and
 /// title links that name it), sorted by the source's title.
 fn node_links(x: &Index, id: &str) -> Vec<(RoamNode, usize, usize)> {

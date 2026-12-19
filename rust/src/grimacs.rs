@@ -320,6 +320,9 @@ pub(crate) struct NodeRowsKey {
     pub books: u32,
     pub dir: String,
     pub page: String,
+    /// org-roam-node-display-template and the rows' columns (#610)
+    pub tmpl: crate::roamdisplay::NodeTemplate,
+    pub cols: usize,
 }
 
 /// node-find's rows as last made (GrimacsState.cands their candidates), kept while what they were made from stays.
@@ -327,6 +330,8 @@ pub(crate) struct NodeRows {
     pub key: NodeRowsKey,
     pub cands: Vec<Cand>,
     pub keys: std::rc::Rc<FoldKeys>,
+    /// the nodes' rows as a display template draws them (None: `${title}`)
+    pub looks: Option<std::rc::Rc<Vec<crate::grimacsmini::Look>>>,
 }
 
 /// What the whole screen was drawn for: while it is the same, an overlay shown or hidden changes only what it
@@ -872,6 +877,15 @@ fn draw_mini_rows(a: &mut App) -> Rect {
     }
     s.mini_rect = rect_inflate(r, ui_px(8.0));
     s.mini_rect
+}
+
+/// The columns of a minibuffer row's text (the count's room on the first row left out): org-roam's window-width,
+/// for a display template's `${field:*}` (#610).
+pub(crate) fn mini_cols(a: &mut App) -> usize {
+    let px = ui_text_size();
+    let inset = if st(a).mini.touch { ui_px(16.0) } else { 0 };
+    let w = st(a).frame.body.w - 2 * inset - 2 * ui_px(16.0) - font_measure(FontFace::Fixed, px, "9999/9999 ");
+    (w.max(0) / font_measure(FontFace::Fixed, px, "M").max(1)) as usize
 }
 
 /// The hits of one kind let go (a part of the screen drawn again adds its own).
@@ -4692,6 +4706,47 @@ mod tests {
         key(a, 45, M);
         typ(a, name);
         key(a, RET, 0);
+    }
+
+    /// #610: org-roam-node-display-template from the init file (the manual's example): node-find's rows are the
+    /// template's text (the title padded to `*`'s columns, the tags after `#` cut to 10), the minibuffer matches that
+    /// text (`home` finds the node by its tag), an alias's row is its alias, and C-c n i takes the alias picked as
+    /// the link's description. A function is a note, and the rows stay the titles.
+    #[test]
+    fn the_display_template_makes_node_find_s_rows() {
+        let init = "(setq org-roam-node-display-template (concat \"${title:*} \" (propertize \"${tags:10}\" 'face 'org-tag)))\n";
+        let p = ":PROPERTIES:\n:ID:       P1\n:ROAM_ALIASES: Plot\n:END:\n#+title: Garden plan\n#+filetags: :garden:home:\n";
+        let files = [("p.org", p), ("w.org", "#+title: Work\n")];
+        let (mut a, _r) = front_init("tmpl", init, &files);
+        assert_eq!((probe(&mut a, "init.errors"), probe(&mut a, "init.notes")), ("0".into(), "0".into()));
+        find_file(&mut a, "w.org");
+        key(&mut a, 107, 0);
+        key(&mut a, 46, C);
+        typ(&mut a, "nf");
+        // (what is cut is matched whole: `home`, the tag past the 10 columns)
+        typ(&mut a, "home");
+        let cols = mini_cols(&mut a);
+        let row = probe(&mut a, "mini.row.1");
+        assert!(row.starts_with("Garden plan  ") && row.ends_with(" #garden #h"), "{row:?}");
+        // (org-roam's own count of the template is 14 columns, "0 10" and the 10 of the tags: the title has the row's
+        // width less one, less 14)
+        assert_eq!(row.chars().count(), (cols - 1 - 14) + 1 + 10);
+        let row2 = probe(&mut a, "mini.row.2");
+        assert!(row2.starts_with("Plot  ") && row2.ends_with(" #garden #h"), "{row2:?}");
+        assert_eq!(probe(&mut a, "mini.row.3"), "[Create] home");
+        key(&mut a, 34, C);
+        key(&mut a, 46, C);
+        typ(&mut a, "ni");
+        typ(&mut a, "plot");
+        assert!(probe(&mut a, "mini.row.1").starts_with("Plot  "));
+        key(&mut a, RET, 0);
+        assert_eq!(probe(&mut a, "text"), "#+title: Work[[id:P1][Plot]]\\n");
+        let (mut a, _r) = front_init("tmpl-fn", "(setq org-roam-node-display-template #'my-format)\n", &files);
+        assert_eq!((probe(&mut a, "init.errors"), probe(&mut a, "init.notes")), ("0".into(), "1".into()));
+        key(&mut a, 46, C);
+        typ(&mut a, "nf");
+        typ(&mut a, "garden");
+        assert_eq!(probe(&mut a, "mini.row.1"), "Garden plan");
     }
 
     /// #560: the init file's `(setq org-startup-indented nil)` starts an Org file without org-indent, one whose

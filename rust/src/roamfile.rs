@@ -1272,7 +1272,7 @@ fn tag_ok(t: &str) -> bool {
 }
 
 /// A character's columns on a terminal: 2 for the wide East Asian ones, 0 for combining marks, else 1.
-fn char_width(c: char) -> usize {
+pub(crate) fn char_width(c: char) -> usize {
     let u = c as u32;
     if (0x300..=0x36F).contains(&u) || (0x20D0..=0x20FF).contains(&u) || (0xFE20..=0xFE2F).contains(&u) || u == 0x200B {
         return 0;
