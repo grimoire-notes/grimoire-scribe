@@ -9,8 +9,10 @@
 //!   textview_paint), the mode line (inverse, the fixed face) and the echo row (the chips C-x, C-c, M-x and C-g,
 //!   then the echo text, or the minibuffer's line).
 //! - Refresh: what textview_paint returns is refreshed fast run by run and settled in grayscale once typing pauses
-//!   (the mode line with it); an overlay (the minibuffer, which-key, the keyboard) shows and hides with a grayscale
-//!   refresh, the body's rows it covered forgotten and drawn again; a buffer switch is a grayscale refresh; C-l and
+//!   (the mode line with it). The paired keyboard's minibuffer and which-key's sheet show and hide with a grayscale
+//!   refresh of what they cover and covered, the mode line, the echo row and the body's rows that changed (#606,
+//!   redraw_over: the old overlay's area cleared, the rows under it drawn again); an overlay that changes the frame
+//!   (the on-screen keyboard's minibuffer, the composer) and a buffer switch redraw the whole screen in grays; C-l and
 //!   the butterfly clean the whole screen. Only entering and leaving are full refreshes.
 //! - Files: every buffer of a file is read through roam_abs_of and textdoc_open; a save writes textdoc_bytes
 //!   atomically. A file changed on disk behind a buffer is read again when the buffer is clean, and is never written
@@ -268,6 +270,8 @@ pub(crate) enum Ask {
     Refile(bool),
     /// C-h v (describe-variable)
     DescribeVar,
+    /// C-c C-o on a heading of several links (org-offer-links-in-entry): them, in order, and the buffer's name
+    OpenLinks(Vec<crate::notelink::LinkTo>, String),
 }
 
 /// Emacs's make-backup-files and backup-directory-alist (`(("." . "DIR"))`): whether a computer file's bytes from
@@ -306,6 +310,38 @@ pub(crate) struct Wk {
     pub rows: Vec<WkRow>,
     pub rects: Vec<Rect>,
     pub area: Rect,
+}
+
+/// What node-find's rows were made from: the index's and the notebooks' index's generations, the notes folder, and
+/// the word a page's row is marked with (the language).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct NodeRowsKey {
+    pub roam: u32,
+    pub books: u32,
+    pub dir: String,
+    pub page: String,
+}
+
+/// node-find's rows as last made (GrimacsState.cands their candidates), kept while what they were made from stays.
+pub(crate) struct NodeRows {
+    pub key: NodeRowsKey,
+    pub cands: Vec<Cand>,
+    pub keys: std::rc::Rc<FoldKeys>,
+}
+
+/// What the whole screen was drawn for: while it is the same, an overlay shown or hidden changes only what it
+/// covered, the mode line, the echo row and the body's rows (redraw_over).
+#[derive(Clone, Debug, PartialEq)]
+struct Drawn {
+    size: (i32, i32),
+    frame: GrimacsFrame,
+    cur: usize,
+    title: String,
+    kind: Kind,
+    capture: bool,
+    ro: bool,
+    osk: bool,
+    look: u64,
 }
 
 /// Where the frame's parts are.
@@ -372,11 +408,19 @@ pub struct GrimacsState {
     /// the minibuffer's rows as drawn (a paired keyboard's), and their settle
     mini_rect: Rect,
     mini_settle: u32,
-    /// how many times the whole screen was drawn again (a step that may redraw tells whether it did)
+    /// how many times the screen was drawn again for a buffer, a frame or an overlay (redraw, redraw_over: a step
+    /// that may redraw tells whether it did)
     pub(crate) redraws: u32,
+    /// what the whole screen was last drawn for, the header's hits, and what the overlays cover as last drawn
+    /// (redraw_over draws again only what an overlay changed while the rest stays)
+    drawn: Option<Drawn>,
+    head_hits: Vec<(Rect, i32)>,
+    over: Rect,
     /// node-find's candidates as roam_candidates gave them, and the index's generation they are of
     pub(crate) cands: Vec<crate::roam::RoamCandidate>,
     pub(crate) roam_gen: u32,
+    /// node-find's rows made from `cands`, with their folded texts, and what they were made from (#606)
+    pub(crate) node_rows: Option<NodeRows>,
     /// what a minibuffer's rows stand for (recent entries, notebook ids)
     pub(crate) picks: Vec<String>,
     /// the buffers C-x C-c was told not to save (their names), until it ends
@@ -559,12 +603,9 @@ pub(crate) fn draw_all(a: &mut App) {
     }
     let (aw, ah) = (a.w, a.h);
     canvas_fill(&mut a.screen, Rect::new(0, 0, aw, ah), 255);
-    let bottom = kb_area(a).map_or(ah, |r| r.y - ui_px(8.0));
-    let frame = grimacs_frame(aw, ah, bottom);
-    let (title, kind, capture, ro) = {
-        let b = cur(a);
-        (b.name.clone(), b.kind, b.capture.is_some(), b.doc.readonly)
-    };
+    let drawn = drawn_now(a);
+    let frame = drawn.frame;
+    let (title, kind, capture, ro) = (drawn.title.clone(), drawn.kind, drawn.capture, drawn.ro);
     let mut actions: Vec<(IconKind, i32)> = if kind == Kind::Dashboard {
         vec![(IconKind::Search, H_FIND)]
     } else if capture {
@@ -581,12 +622,15 @@ pub(crate) fn draw_all(a: &mut App) {
     let header = frame.head.then(|| crate::globalui::gui_header(&mut a.screen, aw, &title, true, &actions));
     let s = st(a);
     s.frame = frame;
+    s.drawn = Some(drawn);
     hits_clear(&mut s.hits);
+    s.head_hits.clear();
     if let Some((head, acts)) = header {
-        hits_add(&mut s.hits, head.back, H_BACK, 0);
-        for (r, id) in acts {
-            hits_add(&mut s.hits, r, id, 0);
-        }
+        s.head_hits.push((head.back, H_BACK));
+        s.head_hits.extend(acts);
+    }
+    for &(r, id) in &s.head_hits {
+        hits_add(&mut s.hits, r, id, 0);
     }
     if let Some(b) = s.bufs.get_mut(s.cur) {
         textview_forget(&mut b.doc);
@@ -595,6 +639,26 @@ pub(crate) fn draw_all(a: &mut App) {
     draw_mode(a);
     draw_echo(a);
     draw_overlays(a);
+}
+
+/// What the whole screen would be drawn for now.
+fn drawn_now(a: &mut App) -> Drawn {
+    let (aw, ah) = (a.w, a.h);
+    let bottom = kb_area(a).map_or(ah, |r| r.y - ui_px(8.0));
+    let osk = osk_on(a);
+    let i = st(a).cur;
+    let b = cur(a);
+    Drawn {
+        size: (aw, ah),
+        frame: grimacs_frame(aw, ah, bottom),
+        cur: i,
+        title: b.name.clone(),
+        kind: b.kind,
+        capture: b.capture.is_some(),
+        ro: b.doc.readonly,
+        osk,
+        look: textview_generation(),
+    }
 }
 
 /// The body's rect for the buffer in front: below the capture header line in a capture buffer.
@@ -643,6 +707,21 @@ pub(crate) fn paint_body(a: &mut App, full: bool, follow: bool) {
         let msg = tr("Capture buffer. Finish ‘C-c C-c’, abort ‘C-c C-k’.");
         font_draw_left(&mut a.screen, FontFace::Fixed, ui_text_size() * 0.85, r, msg, 0x50);
     }
+    let rects = paint_doc(a, full, follow, false);
+    if full {
+        return;
+    }
+    for r in rects {
+        app_invalidate(a, r, RefreshMode::Fast);
+        app_flush(a);
+    }
+    textview_settle_arm(&mut cur(a).doc);
+}
+
+/// A text buffer's lines drawn (textview_paint): every one (`full`), or the runs that changed, returned for the
+/// caller to refresh; `settled`: the grayscale settle left as it was (redraw_over refreshes them in grays itself).
+fn paint_doc(a: &mut App, full: bool, follow: bool, settled: bool) -> Vec<Rect> {
+    let body = body_of(a);
     // (the caret out of a fold or past the narrowing before it is drawn)
     crate::grimacsorg::caret_shown(a);
     let App { screen, gm, .. } = a;
@@ -656,15 +735,11 @@ pub(crate) fn paint_body(a: &mut App, full: bool, follow: bool) {
     b.doc.pretty = pretty;
     b.doc.look = look;
     b.doc.indent = indent;
-    let rects = textview_paint(screen, &mut b.doc, full, follow);
-    if full {
-        return;
+    if settled && !full {
+        textview_paint_settled(screen, &mut b.doc, follow)
+    } else {
+        textview_paint(screen, &mut b.doc, full, follow)
     }
-    for r in rects {
-        app_invalidate(a, r, RefreshMode::Fast);
-        app_flush(a);
-    }
-    textview_settle_arm(&mut cur(a).doc);
 }
 
 /// The dashboard's line under its items: the packages installed and the start's seconds.
@@ -690,6 +765,8 @@ pub(crate) fn draw_mode(a: &mut App) -> Rect {
 pub(crate) fn draw_echo(a: &mut App) -> Rect {
     let r = st(a).frame.echo;
     canvas_fill(&mut a.screen, r, 255);
+    // (the chips' hits as drawn now, never one more set of them each time the row is drawn again)
+    hits_drop(st(a), H_CHIP);
     if st(a).mini.open && !st(a).mini.touch {
         let App { screen, gm, .. } = a;
         mini_draw_line(screen, r, &gm.as_deref().unwrap().mini);
@@ -741,6 +818,7 @@ pub(crate) fn chip_labels(s: &GrimacsState, w: i32) -> Vec<String> {
 fn draw_overlays(a: &mut App) {
     let full = Rect::new(0, 0, a.w, a.h);
     st(a).mini_rect = RECT_EMPTY;
+    let mut over = RECT_EMPTY;
     if st(a).mini.open {
         draw_mini_rows(a);
         if st(a).mini.touch {
@@ -748,23 +826,29 @@ fn draw_overlays(a: &mut App) {
             let s = gm.as_deref_mut().unwrap();
             keyboard_draw(&mut s.mini.kb, screen, full);
             a.toast_floor = st(a).mini.kb.area.y;
+            over = rect_union(over, st(a).mini.kb.area);
         }
+        over = rect_union(over, st(a).mini_rect);
     }
     if st(a).kb.open {
         let App { screen, gm, .. } = a;
         let s = gm.as_deref_mut().unwrap();
         keyboard_draw(&mut s.kb, screen, full);
         a.toast_floor = st(a).kb.area.y;
+        over = rect_union(over, st(a).kb.area);
     }
     if st(a).wk.is_some() {
         draw_wk(a);
+        over = rect_union(over, st(a).wk.as_ref().map_or(RECT_EMPTY, |w| w.area));
     }
+    st(a).over = rect_intersect(over, full);
 }
 
 /// The minibuffer's rows above the mode line: a paired keyboard's (at most MINI_ROWS), or the touch card's taller
 /// rows (MINI_TOUCH_ROWS, fewer sideways) above the on-screen keyboard, the mode line and the chips. Returns their
 /// rect (empty for none).
 fn draw_mini_rows(a: &mut App) -> Rect {
+    hits_drop(st(a), H_MINI);
     let touch = st(a).mini.touch;
     let row_h = mini_row_h(touch);
     let max = mini_rows_max(a);
@@ -788,6 +872,11 @@ fn draw_mini_rows(a: &mut App) -> Rect {
     }
     s.mini_rect = rect_inflate(r, ui_px(8.0));
     s.mini_rect
+}
+
+/// The hits of one kind let go (a part of the screen drawn again adds its own).
+fn hits_drop(s: &mut GrimacsState, id: i32) {
+    s.hits.h.retain(|h| h.id != id);
 }
 
 /// A minibuffer row's height: a finger's on touch.
@@ -820,6 +909,7 @@ pub(crate) fn mini_rows_max(a: &mut App) -> usize {
 
 /// which-key's sheet at the foot of the screen: the prefix its title, `key → command` rows in columns.
 fn draw_wk(a: &mut App) {
+    hits_drop(st(a), H_WK);
     let (aw, ah) = (a.w, a.h);
     let Some(wk) = st(a).wk.clone() else { return };
     let cols = if aw > ah { 3 } else { 2 };
@@ -851,7 +941,8 @@ fn draw_wk(a: &mut App) {
     }
 }
 
-/// The whole screen drawn again and refreshed in grayscale (an overlay shown or hidden, a buffer switched).
+/// The whole screen drawn again and refreshed in grayscale (a buffer switched, the frame changed; an on-screen
+/// keyboard's minibuffer shown or hidden).
 pub(crate) fn redraw(a: &mut App) {
     if a.scr != ScreenId::Grimacs || !st(a).open {
         return;
@@ -860,6 +951,61 @@ pub(crate) fn redraw(a: &mut App) {
     draw_all(a);
     touch_context(a);
     app_invalidate_all(a, RefreshMode::Ui);
+}
+
+/// An overlay shown or hidden (the minibuffer's rows and line with a paired keyboard, which-key's sheet; #606): the
+/// screen drawn again where it changed, refreshed in grayscale only there: what the overlays cover and covered,
+/// the mode line, the echo row and the body's rows that changed (the Manta's log had 63 whole-screen gray
+/// refreshes in 6.5 minutes of minibuffers). What the old overlay covered is cleared and drawn again, so no pixel
+/// of it stays (the dashboard drawn again inside it only). When anything else of the frame changed (another
+/// buffer, its name, the frame, an on-screen keyboard, an overlay that reached the header or a capture buffer's
+/// line) it is redraw's whole screen. `fast`: refreshed fast and settled in grays once typing pauses (rows a narrowing input took away).
+pub(crate) fn redraw_over(a: &mut App, fast: bool) {
+    if a.scr != ScreenId::Grimacs || !st(a).open {
+        return;
+    }
+    let now = drawn_now(a);
+    let old = st(a).over;
+    let top = body_of(a).y;
+    let s = st(a);
+    let whole = s.drawn.as_ref() != Some(&now) || (s.mini.open && s.mini.touch) || s.kb.open || (!rect_is_empty(old) && old.y < top);
+    if whole {
+        redraw(a);
+        return;
+    }
+    s.redraws += 1;
+    canvas_fill(&mut a.screen, old, 255);
+    let s = st(a);
+    hits_clear(&mut s.hits);
+    for &(r, id) in &s.head_hits {
+        hits_add(&mut s.hits, r, id, 0);
+    }
+    let rows = if now.kind == Kind::Dashboard {
+        // (the dashboard drawn again inside what the overlay covered only, its hits all made again)
+        let clip = rect_intersect(old, st(a).frame.body);
+        canvas_set_clip(&mut a.screen, clip);
+        paint_body(a, true, false);
+        canvas_reset_clip(&mut a.screen);
+        Vec::new()
+    } else {
+        let i = s.cur;
+        textview_forget_in(&mut s.bufs[i].doc, old);
+        paint_doc(a, false, true, true)
+    };
+    let mut u = rect_union(draw_mode(a), draw_echo(a));
+    draw_overlays(a);
+    u = rect_union(u, rect_union(old, st(a).over));
+    for r in rows {
+        u = rect_union(u, r);
+    }
+    if fast {
+        app_invalidate(a, u, RefreshMode::Fast);
+        let s = st(a);
+        s.settle_rect = rect_union(s.settle_rect, u);
+        s.settle_at = now_ms().wrapping_add(SETTLE_MS) | 1;
+    } else {
+        app_invalidate(a, u, RefreshMode::Ui);
+    }
 }
 
 /// The echo row drawn again (fast) when it is not what it shows.
@@ -1291,7 +1437,7 @@ pub(crate) fn end_prefix(a: &mut App) {
     s.prefix.clear();
     s.prefix_at = 0;
     if s.wk.take().is_some() {
-        redraw(a);
+        redraw_over(a, false);
     }
 }
 
@@ -1304,7 +1450,7 @@ pub(crate) fn show_wk(a: &mut App, prefix: &str) {
     s.prefix_at = 0;
     s.wk = Some(Wk { prefix: prefix.to_string(), rows, ..Default::default() });
     s.echo = format!("{prefix}-");
-    redraw(a);
+    redraw_over(a, false);
 }
 
 /// describe-key: the keys typed after C-h k, until they name a command or nothing, said in the echo area (no
@@ -1446,6 +1592,9 @@ pub(crate) fn mini_refresh(a: &mut App) {
     if st(a).mini.touch {
         let old = st(a).mini_rect;
         let r = draw_mini_rows(a);
+        // (what is over the body now holds the rows, so the overlay's close clears them: redraw_over)
+        let s = st(a);
+        s.over = rect_union(s.over, r);
         let u = rect_union(old, r);
         if old != r && !rect_is_empty(old) {
             // (the card shrank: what it covered drawn again)
@@ -1457,8 +1606,11 @@ pub(crate) fn mini_refresh(a: &mut App) {
     } else {
         let old = st(a).mini_rect;
         let r = draw_mini_rows(a);
+        let s = st(a);
+        s.over = rect_union(s.over, r);
         if !rect_is_empty(old) && (r.y > old.y || rect_is_empty(r)) {
-            redraw(a);
+            // (rows the input took away: what they covered drawn again, fast, settled with the rest)
+            redraw_over(a, true);
             return;
         }
         let line = draw_echo(a);
@@ -1744,9 +1896,9 @@ fn tap(a: &mut App, id: i32, arg: i32) {
             if let Some(p) = s.mini.path.as_mut() {
                 p.prompt_sel = false;
             }
-            // (a tap picks the row it lands on, in a yes-or-no question too, whatever was typed)
+            // (a tap picks the row it lands on, in a yes-or-no question and a one-key choice too, whatever was typed)
             let e = match s.mini.shown.get(s.mini.sel) {
-                Some(&k) if s.mini.yes_no => MiniEnd::Pick(s.mini.cands[k].arg, s.mini.cands[k].text.clone()),
+                Some(&k) if s.mini.yes_no || s.mini.pick => MiniEnd::Pick(s.mini.cands[k].arg, s.mini.cands[k].text.clone()),
                 _ => mini_ret(&s.mini),
             };
             cmd::mini_finish(a, e);
@@ -2504,6 +2656,133 @@ mod tests {
         assert_eq!(probe(&mut a, "evil"), "normal");
     }
 
+    /// An action's refreshes (app.rs's present log), and the screen checked: drawn as drawing it whole draws it, and
+    /// every pixel that changed inside a rect refreshed (on the simulator's panel: no pixel stale, unless the action's
+    /// refresh was fast and its grays wait for the settle). Returns the refreshes.
+    fn refreshed(a: &mut App, what: &str, act: impl FnOnce(&mut App)) -> Vec<(Rect, RefreshMode)> {
+        let before = a.screen.px.clone();
+        crate::app::app_presents_log(true);
+        act(a);
+        app_flush(a);
+        let log = crate::app::app_presents_log(false);
+        let after = a.screen.px.clone();
+        let stride = a.screen.stride as usize;
+        let mut outside = 0;
+        for (k, (b, n)) in before.iter().zip(&after).enumerate() {
+            let (x, y) = ((k % stride) as i32, (k / stride) as i32);
+            if b != n && x < a.w && !log.iter().any(|(r, _)| rect_contains(*r, x, y)) {
+                outside += 1;
+            }
+        }
+        assert_eq!(outside, 0, "{what}: pixels changed outside what was refreshed {log:?}");
+        // (a settle due later: the grays a fast refresh drew wait for it)
+        #[cfg(feature = "sim")]
+        if st(a).settle_at == 0 && st(a).mini_settle == 0 && log.iter().all(|(_, m)| *m != RefreshMode::Fast) {
+            assert_eq!(crate::sim_sdl::display_stale_read(a, &format!("display.stale.0.0.{}.{}", a.w, a.h)).as_deref(), Some("0"), "{what}: the panel");
+        }
+        // (what the code itself keeps of the overlays is kept: a whole drawing would make it right when it is not)
+        let (over, mini_rect) = (st(a).over, st(a).mini_rect);
+        draw_all(a);
+        let differ = a.screen.px.iter().zip(&after).filter(|(w, n)| w != n).count();
+        assert_eq!(differ, 0, "{what}: pixels unlike the whole screen drawn");
+        (st(a).over, st(a).mini_rect) = (over, mini_rect);
+        log
+    }
+
+    /// The minibuffer (a paired keyboard's) and which-key's sheet shown and hidden refresh what they cover and covered,
+    /// the mode line and the echo row, in grays, never the whole screen (#606: the Manta's log had 63 whole-screen
+    /// gray refreshes in 6.5 minutes); rows a narrowing input takes away refresh fast and settle in grays. A buffer
+    /// switch is still the whole screen.
+    #[test]
+    fn overlays_refresh_what_they_cover_not_the_whole_screen() {
+        let long: String = (0..120).map(|k| format!("Line {k} of a note, with a few more words on it.\n")).collect();
+        let node = ":PROPERTIES:\n:ID:       N1\n:END:\n#+title: A node\n";
+        let (mut a, _r) = front("overlays", &[("long.org", &long), ("b.org", "* B\n"), ("n.org", node)]);
+        #[cfg(feature = "sim")]
+        {
+            // (the screen the simulator's panel's size, so its pixels can be compared)
+            let (mut w, mut h) = (0, 0);
+            crate::sim_sdl::display_set_orientation(0, &mut w, &mut h);
+            (a.w, a.h) = (w, h);
+            assert_eq!(canvas_init(&mut a.screen, w, h), 0);
+            redraw(&mut a);
+            app_flush(&mut a);
+        }
+        // on the dashboard: drawn again inside what the minibuffer covered only
+        let body = st(&mut a).frame.body;
+        assert_eq!(probe(&mut a, "buffer"), "*dashboard*");
+        for (what, k, m) in [("dashboard M-x", 45, M), ("dashboard C-g", 34, C)] {
+            let log = refreshed(&mut a, what, |a| key(a, k, m));
+            assert!(!log.is_empty() && log.iter().all(|(r, m)| *m == RefreshMode::Ui && r.y >= body.y && r.h < body.h), "{what}: {log:?}");
+        }
+        find_file(&mut a, "long.org");
+        key(&mut a, 47, C);
+        // (the page down's settle done first: what follows refreshes only what it changed)
+        grimacs_tick(&mut a, now_ms().wrapping_add(SETTLE_MS + 100));
+        app_flush(&mut a);
+        let whole = Rect::new(0, 0, a.w, a.h);
+        // (never the header: below the body's top)
+        let partial = |log: &[(Rect, RefreshMode)], mode: RefreshMode, what: &str| {
+            assert!(!log.is_empty(), "{what}: refreshed");
+            for (r, m) in log {
+                assert!(*m == mode && *r != whole && r.y >= body.y, "{what}: {r:?} {m:?}");
+            }
+        };
+        // which-key: shown after a pause in C-x, hidden by C-g
+        let log = refreshed(&mut a, "which-key shown", |a| {
+            let ev = InEvent { value: 45, key_mods: C as u32, ..Default::default() };
+            grimacs_key(a, &ev);
+            grimacs_key_up(a, &ev);
+            let at = st(a).prefix_at;
+            grimacs_tick(a, at.wrapping_add(WK_DELAY_MS + 50));
+        });
+        assert!(st(&mut a).wk.is_some());
+        partial(&log, RefreshMode::Ui, "which-key shown");
+        let log = refreshed(&mut a, "which-key hidden", |a| key(a, 34, C));
+        partial(&log, RefreshMode::Ui, "which-key hidden");
+        // M-x: the minibuffer's rows and line shown; typing that narrows them; C-g
+        let log = refreshed(&mut a, "M-x", |a| key(a, 45, M));
+        assert_eq!(probe(&mut a, "mini.touch"), "0");
+        partial(&log, RefreshMode::Ui, "M-x");
+        let log = refreshed(&mut a, "rows narrowed", |a| typ(a, "zzq"));
+        assert!(log.iter().all(|(r, m)| *m == RefreshMode::Fast && r.y >= body.y), "{log:?}");
+        let log = refreshed(&mut a, "rows settled", |a| grimacs_tick(a, now_ms().wrapping_add(SETTLE_MS + 100)));
+        partial(&log, RefreshMode::Ui, "rows settled");
+        let log = refreshed(&mut a, "M-x quit", |a| key(a, 34, C));
+        partial(&log, RefreshMode::Ui, "M-x quit");
+        // a question answered that switches the buffer: the whole screen, as a switch is
+        let log = refreshed(&mut a, "C-x C-f", |a| {
+            key(a, 45, C);
+            key(a, 33, C);
+        });
+        partial(&log, RefreshMode::Ui, "C-x C-f");
+        let log = refreshed(&mut a, "switched", |a| {
+            typ(a, "b.org");
+            key(a, RET, 0);
+        });
+        assert_eq!(probe(&mut a, "buffer"), "b.org");
+        assert!(log.iter().any(|(r, m)| *r == whole && *m == RefreshMode::Ui), "{log:?}");
+        // C-g right after typing: the settle due still cleans what the typing drew fast
+        let log = refreshed(&mut a, "M-x again", |a| key(a, 45, M));
+        partial(&log, RefreshMode::Ui, "M-x again");
+        refreshed(&mut a, "narrowed again", |a| typ(a, "zzq"));
+        let log = refreshed(&mut a, "quit at once", |a| key(a, 34, C));
+        partial(&log, RefreshMode::Ui, "quit at once");
+        let log = refreshed(&mut a, "settled", |a| grimacs_tick(a, now_ms().wrapping_add(SETTLE_MS + 100)));
+        partial(&log, RefreshMode::Ui, "settled");
+        // node-find: its rows drawn after it opens (the index asked) go with it too
+        refreshed(&mut a, "node-find", |a| {
+            key(a, 46, C);
+            key(a, 49, 0);
+            key(a, 33, 0);
+        });
+        assert_eq!(probe(&mut a, "mini.count").split('/').nth(1), Some("1"), "the node listed");
+        refreshed(&mut a, "node-find settled", |a| grimacs_tick(a, now_ms().wrapping_add(SETTLE_MS + 100)));
+        let log = refreshed(&mut a, "node-find quit", |a| key(a, 34, C));
+        partial(&log, RefreshMode::Ui, "node-find quit");
+        assert!(log.iter().any(|(r, _)| rect_contains_rect(*r, Rect::new(body.x, st(&mut a).frame.mode.y - 1, body.w, 1))), "the rows' place: {log:?}");
+    }
+
     /// which-key's longest sheet (C-x) and the touch minibuffer with its on-screen keyboard stay on the screen at
     /// the smallest size, upright and sideways: every row inside, the minibuffer's above the mode line.
     #[test]
@@ -2585,6 +2864,63 @@ mod tests {
             crate::light::test_files_reach(None);
             let _ = std::fs::remove_dir_all(&home);
         }
+    }
+
+    /// C-c C-o off a link, as Org 9.8.7's org-open-at-point: on a heading's line the links of its entry (to the next
+    /// heading of any level, each once, none in a source block): one followed at once, several offered in the
+    /// minibuffer as Org lists them, a digit or a tap picking one, RET every one, q "Abort", another key "Invalid link
+    /// selection"; a heading with none "No links"; anywhere else "No link found".
+    #[test]
+    fn c_c_c_o_off_a_link_does_as_org_does() {
+        let note = "* Two\nSee [[file:b.org][Bee]] and https://example.com/x here, [[file:b.org][Bee]] again.\n#+begin_src sh\n[[file:c.org]]\n#+end_src\n** One\nOnly [[file:c.org]].\n* None\nplain words\n";
+        let (mut a, _r) = front("cco", &[("links.org", note), ("b.org", "* B\n"), ("c.org", "* C\n")]);
+        find_file(&mut a, "links.org");
+        let at = |a: &mut App, needle: &str| {
+            let p = probe(a, "text").replace("\\n", "\n").find(needle).unwrap();
+            cur(a).doc.buf.set_caret(p, false);
+        };
+        let cco = |a: &mut App| {
+            key(a, 46, C);
+            key(a, 24, C);
+        };
+        // anywhere else: Org's user-error
+        at(&mut a, "plain words");
+        cco(&mut a);
+        assert_eq!((probe(&mut a, "echo"), probe(&mut a, "buffer")), ("No link found".into(), "links.org".into()));
+        // a heading with none
+        at(&mut a, "* None");
+        cco(&mut a);
+        assert_eq!(probe(&mut a, "echo"), "No links");
+        // one: followed at once (the child's link is its own entry's, not its parent's)
+        at(&mut a, "** One");
+        cco(&mut a);
+        assert_eq!(probe(&mut a, "buffer"), "c.org");
+        find_file(&mut a, "links.org");
+        // several: offered, each once, the source block's left out
+        at(&mut a, "* Two");
+        cco(&mut a);
+        assert_eq!(probe(&mut a, "mini"), "Select link to open, RET to open all: ");
+        assert_eq!((probe(&mut a, "mini.row.1"), probe(&mut a, "mini.row.2"), probe(&mut a, "mini.row.3")), ("[1]  Bee (file:b.org)".into(), "[2]  https://example.com/x".into(), String::new()));
+        typ(&mut a, "1");
+        assert_eq!((probe(&mut a, "mini"), probe(&mut a, "buffer")), (String::new(), "b.org".into()));
+        for (k, said) in [("q", "Abort"), ("7", "Invalid link selection"), ("2", "Web links open on your computer.")] {
+            find_file(&mut a, "links.org");
+            at(&mut a, "* Two");
+            cco(&mut a);
+            typ(&mut a, k);
+            assert_eq!((probe(&mut a, "mini"), probe(&mut a, "echo"), probe(&mut a, "buffer")), (String::new(), said.into(), "links.org".into()), "{k}");
+        }
+        // RET: every one, each from the heading's buffer (the last one's message said)
+        at(&mut a, "* Two");
+        cco(&mut a);
+        key(&mut a, RET, 0);
+        assert_eq!((probe(&mut a, "mini"), probe(&mut a, "echo")), (String::new(), "Web links open on your computer.".into()));
+        // a tap on a row
+        find_file(&mut a, "links.org");
+        at(&mut a, "* Two");
+        cco(&mut a);
+        tap(&mut a, H_MINI, 0);
+        assert_eq!(probe(&mut a, "buffer"), "b.org");
     }
 
     /// C-x C-f visits a note; keys move and edit it; C-x C-s writes it ("Wrote %s"); the mode line's flag follows.

@@ -1131,7 +1131,7 @@ pub(crate) fn open_path_mini(a: &mut App, ask: Ask, prompt: &str, r: &'static dy
     let s = st(a);
     let touch = s.touch;
     mini_open_path(&mut s.mini, prompt, &shown, &real, r, hist, touch);
-    g::redraw(a);
+    g::redraw_over(a, false);
 }
 
 /// A typed path visited on a computer (C-x C-f's answer, evil's `:e`, a `file:` link): a folder is listed in
@@ -2017,7 +2017,7 @@ pub(crate) fn open_mini(a: &mut App, ask: Ask, prompt: &str, initial: &str, cand
     s.echo.clear();
     let touch = s.touch;
     mini_open(&mut s.mini, prompt, initial, cands, create, touch);
-    g::redraw(a);
+    g::redraw_over(a, false);
 }
 
 /// A y-or-n question.
@@ -2026,7 +2026,7 @@ fn open_yn(a: &mut App, ask: Ask, prompt: &str) {
     let s = st(a);
     let touch = s.touch;
     mini_open_yn(&mut s.mini, prompt, touch);
-    g::redraw(a);
+    g::redraw_over(a, false);
 }
 
 /// The minibuffer closed with `e`: the question's answer acted on (or C-g's Quit).
@@ -2048,7 +2048,7 @@ pub(crate) fn mini_finish(a: &mut App, e: MiniEnd) {
     // (steps of the init file's commands waiting for this answer go on; C-g drops them)
     crate::grimacsrun::after_mini(a, quit);
     if st(a).redraws == r0 {
-        g::redraw(a);
+        g::redraw_over(a, false);
     }
 }
 
@@ -2060,6 +2060,13 @@ pub(crate) fn mini_changed(a: &mut App) {
             isearch_at(a, &q, start, back);
         }
         Ask::Ex => crate::grimacsevil::evil_ex_cands(a),
+        // (one key picks: the on-screen keyboard's first character typed is that key)
+        Ask::OpenLinks(..) => {
+            let c = st(a).mini.input.text().chars().next();
+            if let Some(c) = c {
+                mini_finish(a, MiniEnd::Input(c.to_string()));
+            }
+        }
         _ => {}
     }
 }
@@ -2259,6 +2266,7 @@ fn answer(a: &mut App, ask: Ask, e: MiniEnd) {
         Ask::MakeDirectory => make_directory_answer(a, &text),
         Ask::Eval => crate::grimacsrun::eval_answer(a, &text),
         Ask::DescribeVar => crate::grimacsrun::describe_variable_answer(a, &text),
+        Ask::OpenLinks(links, from) => open_links_answer(a, links, from, e),
         Ask::QuitAnyway => match text.trim() {
             "yes" => a.running = false,
             "no" => {}
@@ -2542,11 +2550,7 @@ pub(crate) fn run(a: &mut App, c: Cmd) {
                 g::after(a, Did::Edited);
             }
         }
-        Cmd::OpenAtPoint => {
-            if let Some(l) = link_here(a) {
-                follow(a, l.to);
-            }
-        }
+        Cmd::OpenAtPoint => open_at_point(a),
         Cmd::InsertLink => {
             if kind != Kind::File && kind != Kind::Scratch {
                 return;
@@ -2664,7 +2668,7 @@ fn quit(a: &mut App) {
     s.wk = None;
     let mark = std::mem::take(&mut s.mark);
     if had_wk {
-        g::redraw(a);
+        g::redraw_over(a, false);
     }
     if mark || cur(a).doc.buf.has_selection() {
         let b = &mut cur(a).doc.buf;
@@ -3057,6 +3061,86 @@ pub(crate) fn link_here(a: &mut App) -> Option<NoteLink> {
     link_at(d.buf.text(), d.buf.caret(), d.dialect)
 }
 
+/// C-c C-o (org-open-at-point, as Org 9.8.7 has it): the link at the caret followed. Off a link, on a heading's
+/// line: the links of its entry (org-offer-links-in-entry: up to the next heading, each once), one followed at
+/// once, several offered in the minibuffer as Org lists them ("[1]  description (link)"): a row's digit, or a tap,
+/// follows it, RET follows them all, q aborts; none: "No links". Anywhere else: "No link found".
+fn open_at_point(a: &mut App) {
+    if let Some(l) = link_here(a) {
+        follow(a, l.to);
+        return;
+    }
+    let (t, d, at) = here(a);
+    let Some(links) = crate::grimacsorg::entry_links(&t, d, at) else {
+        // TRANSLATORS: Grimacs's echo area after C-c C-o with the caret on no link and on no heading (Org's own
+        // words, org-open-at-point). One line of about 600 px at 44 px.
+        echo(a, tr("No link found"));
+        return;
+    };
+    match links.len() {
+        // TRANSLATORS: Grimacs's echo area after C-c C-o on a heading whose entry has no link (Org's own words,
+        // org-offer-links-in-entry). One line of about 400 px at 44 px.
+        0 => echo(a, tr("No links")),
+        1 => follow(a, links[0].0.to.clone()),
+        _ => {
+            // (Org's rows: [n], two spaces, then the description and the link in parentheses, or the link alone)
+            let cands = links
+                .iter()
+                .enumerate()
+                .map(|(i, (l, _))| {
+                    let n = char::from_u32('0' as u32 + 1 + i as u32).unwrap_or('?');
+                    let target = &t[l.target.0..l.target.1];
+                    let text = match l.desc {
+                        Some((d0, d1)) => format!("[{n}]  {} ({target})", &t[d0..d1]),
+                        None => format!("[{n}]  {target}"),
+                    };
+                    Cand { text, note: String::new(), arg: i }
+                })
+                .collect();
+            let tos = links.into_iter().map(|(l, _)| l.to).collect();
+            let from = cur(a).name.clone();
+            // TRANSLATORS: Grimacs's minibuffer prompt after C-c C-o on a heading with several links under it, the
+            // links listed as rows below (Org's own words, org-offer-links-in-entry): a row's number picks it, RET
+            // (the Enter key, keep "RET") follows every one. One line of about 1100 px at 44 px.
+            open_mini(a, Ask::OpenLinks(tos, from), tr("Select link to open, RET to open all: "), "", cands, false);
+            st(a).mini.pick = true;
+        }
+    }
+}
+
+/// org-offer-links-in-entry's answer: a row (a tap, or its digit typed), every row (RET) each followed from the
+/// buffer they are in, q: "Abort", any other key: "Invalid link selection".
+fn open_links_answer(a: &mut App, links: Vec<LinkTo>, from: String, e: MiniEnd) {
+    let n = match e {
+        MiniEnd::Pick(usize::MAX, _) => {
+            for to in links {
+                if let Some(i) = g::buf_index(a, &from) {
+                    if st(a).cur != i {
+                        show(a, i);
+                    }
+                }
+                follow(a, to);
+            }
+            return;
+        }
+        MiniEnd::Pick(i, _) => i as i64 + 1,
+        MiniEnd::Input(c) if c == "q" => {
+            // TRANSLATORS: Grimacs's echo area after q at C-c C-o's choice of links (Org's own word). One short word.
+            echo(a, tr("Abort"));
+            return;
+        }
+        // (Org reads one character: its code past '0')
+        MiniEnd::Input(c) if c.chars().count() == 1 => c.chars().next().map_or(0, |c| c as i64 - '0' as i64),
+        _ => 0,
+    };
+    match usize::try_from(n - 1).ok().and_then(|i| links.get(i)) {
+        Some(to) => follow(a, to.clone()),
+        // TRANSLATORS: Grimacs's echo area after a key at C-c C-o's choice of links that names none of them (Org's
+        // own words). One line of about 700 px at 44 px.
+        None => echo(a, tr("Invalid link selection")),
+    }
+}
+
 /// A tap on a link (the offset of its start).
 pub(crate) fn follow_at(a: &mut App, at: usize) {
     let d = &cur(a).doc;
@@ -3217,24 +3301,35 @@ pub(crate) fn isearch_step(a: &mut App, back: bool) {
 
 // ---- nodes and capture ----
 
-/// node-find's candidates (the nodes, then the named pages) as the index has them now.
+/// node-find's candidates (the nodes, then the named pages) as the index has them now: made again only when the
+/// index, the notebooks' index, the notes folder or the language moved since they were last made (#606), and
+/// handed to the minibuffer with their folded texts. The index is waited for (up to 300 ms) only while it has
+/// nothing from before: no cache was read and no pass has ended; else its pass goes on on idle ticks and the rows
+/// follow it (cmd::tick).
 fn node_cands(a: &mut App) {
-    if !roam_complete() {
+    if !roam_complete() && !roam_warm() {
         roam_sync_now(300);
     }
-    let c = roam_candidates("", true);
+    crate::libindex::libindex_load();
     // TRANSLATORS: (also) a page of a notebook.
     let page = tr("Page");
-    let cands = c.iter().enumerate().map(|(i, c)| Cand { text: c.text.clone(), note: if matches!(c.kind, CandidateKind::Page { .. }) { page.to_string() } else { String::new() }, arg: i }).collect();
+    let key = g::NodeRowsKey { roam: roam_generation(), books: crate::libindex::libindex_generation(), dir: roam_dir(), page: page.to_string() };
     let s = st(a);
-    s.roam_gen = roam_generation();
-    s.cands = c;
+    if s.node_rows.as_ref().is_none_or(|r| r.key != key) {
+        let c = roam_candidates("", true);
+        let cands: Vec<Cand> = c.iter().enumerate().map(|(i, c)| Cand { text: c.text.clone(), note: if matches!(c.kind, CandidateKind::Page { .. }) { page.to_string() } else { String::new() }, arg: i }).collect();
+        let keys = std::rc::Rc::new(FoldKeys::of(cands.iter().map(|c| c.text.as_str())));
+        s.cands = c;
+        s.node_rows = Some(g::NodeRows { key: key.clone(), cands, keys });
+    }
+    let rows = s.node_rows.as_ref().unwrap();
+    let (cands, keys) = (rows.cands.clone(), rows.keys.clone());
+    s.roam_gen = key.roam;
     if s.mini.open {
-        s.mini.cands = cands;
-        mini_filter(&mut s.mini);
+        mini_set_cands(&mut s.mini, cands, Some(keys));
         g::mini_refresh(a);
     } else {
-        s.mini.cands = cands;
+        mini_set_cands(&mut s.mini, cands, Some(keys));
     }
     index_notice(a);
 }
@@ -3345,7 +3440,10 @@ fn finish_capture(a: &mut App) {
     let s = st(a);
     let i = s.cur;
     let Some(c) = s.bufs[i].capture.take() else { return };
-    roam_sync_now(300);
+    // (the save told the index of the new node; the rest of a pass is waited for only with nothing from before)
+    if !roam_warm() {
+        roam_sync_now(300);
+    }
     if let Some((name, s0, s1, desc)) = c.insert {
         if let Some(j) = g::buf_index(a, &name) {
             show(a, j);

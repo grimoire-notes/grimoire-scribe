@@ -1869,6 +1869,7 @@ pub(crate) fn evil_ex_cands(a: &mut App) {
         let s = st(a);
         s.evil.ex_cands = want;
         s.mini.cands = cands;
+        s.mini.keys = None;
     }
     mini_filter(&mut st(a).mini);
 }

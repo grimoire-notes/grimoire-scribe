@@ -14,6 +14,7 @@ use std::collections::HashMap;
 
 use crate::grimacs::{self as g, cur, echo, st, Ask, Kind};
 use crate::grimacskeys::Cmd;
+use crate::notelink::{links_in_line, NoteLink};
 use crate::prelude::*;
 use crate::textedit::ranges_merged;
 use crate::textview::*;
@@ -218,6 +219,48 @@ pub(crate) fn heading_here(a: &mut App) -> bool {
     let le = t[at..].find('\n').map_or(t.len(), |k| at + k);
     // (the line read alone: a Markdown fence or front matter around it is not looked for)
     levels(&t[ls..le], &[(0, le - ls)], d)[0] > 0
+}
+
+/// The links of the entry whose heading's line holds byte `at` (C-c C-o off a link, org-offer-links-in-entry): from
+/// the heading's line to the next heading of any level, in order, each link's text once (org-uniquify), none in a
+/// code span or a block that is not a comment (a source, an example; a Markdown fence). None when `at` is not on a
+/// heading's line. Each with its text as written.
+pub(crate) fn entry_links(t: &str, d: Dialect, at: usize) -> Option<Vec<(NoteLink, String)>> {
+    let o = Outline::of(t, d);
+    let i = o.line_at(at);
+    if o.lev[i] == 0 {
+        return None;
+    }
+    let end = (i + 1..o.ls.len()).find(|&k| o.lev[k] > 0).unwrap_or(o.ls.len());
+    let mut out: Vec<(NoteLink, String)> = Vec::new();
+    let mut block = false;
+    for &(s, e) in &o.ls[i..end] {
+        let line = &t[s..e];
+        let lt = line.trim_start().to_ascii_lowercase();
+        if d == Dialect::Org && lt.starts_with("#+begin_") {
+            block = !lt.starts_with("#+begin_comment");
+            continue;
+        }
+        if d == Dialect::Org && lt.starts_with("#+end_") {
+            block = false;
+            continue;
+        }
+        if d == Dialect::Md && (lt.starts_with("```") || lt.starts_with("~~~")) {
+            block = !block;
+            continue;
+        }
+        if block {
+            continue;
+        }
+        for l in links_in_line(line, d) {
+            let text = line[l.start..l.end].to_string();
+            if !out.iter().any(|(_, x)| *x == text) {
+                let to = (s + l.start, s + l.end);
+                out.push((NoteLink { start: to.0, end: to.1, target: (l.target.0 + s, l.target.1 + s), desc: l.desc.map(|(a, b)| (a + s, b + s)), to: l.to }, text));
+            }
+        }
+    }
+    Some(out)
 }
 
 /// Whether a hidden range holds all of r.
