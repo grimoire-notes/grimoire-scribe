@@ -789,6 +789,17 @@ fn a_step_reads_one_file_and_finds_what_changed() {
     let _ = std::fs::remove_dir_all(&r);
 }
 
+/// #612: org-roam-ref-find's rows, every node's refs as org-roam's refs table keeps them (a web address without its
+/// scheme, a citation's key without its `@`), sorted, each with its node.
+#[test]
+fn ref_find_lists_the_refs_as_org_roams_table_keeps_them() {
+    let _r = fixture_root("refs");
+    assert!(roam_sync_now(30_000));
+    let got: Vec<(String, String)> = roam_refs().into_iter().map(|(r, n)| (r, n.id)).collect();
+    let want = [("//example.com/md", "14"), ("//example.org", "A1"), ("key", "A1"), ("key2", "E3"), ("mdkey", "14")];
+    assert_eq!(got, want.iter().map(|(r, i)| (r.to_string(), id(i))).collect::<Vec<_>>());
+}
+
 #[test]
 fn page_links_come_from_links_ini() {
     let r = fixture_root("pages");
