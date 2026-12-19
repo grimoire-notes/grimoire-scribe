@@ -5326,15 +5326,15 @@ mod tests {
         open(&mut a);
         key(&mut a, 15, 0);
         assert!(probe(&mut a, "text").contains("[[id:GN][Gardening]]"), "{}", probe(&mut a, "text"));
-        // C-n: Evil's; the popup closed, its selection where it was, the key gone on (here Grimacs's insert state
-        // leaves it to Emacs's next-line)
+        // C-n: Evil's; the popup closed, its selection where it was, the key gone on (evil-complete-next, #607:
+        // "Garden" completed from the buffer's words, never the popup's id link)
         typ(&mut a, " ");
         open(&mut a);
         let before = (probe(&mut a, "text"), probe(&mut a, "caret"));
         key(&mut a, 49, C);
         assert_eq!(probe(&mut a, "corfu"), "", "C-n closed it");
         assert_ne!((probe(&mut a, "text"), probe(&mut a, "caret")), before, "C-n went on");
-        assert!(probe(&mut a, "text").contains("[[Garden]]"), "nothing taken: {}", probe(&mut a, "text"));
+        assert!(probe(&mut a, "text").contains("[[id:GN][Gardening]] [[Gardening]]\\n"), "nothing taken: {}", probe(&mut a, "text"));
         // Esc: the popup closed and normal state
         key(&mut a, 107, 0);
         typ(&mut a, " ");

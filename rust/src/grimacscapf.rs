@@ -536,7 +536,8 @@ fn evil_takes(a: &mut App, ch: &str) -> bool {
     if !on || ch == "C-g" {
         return false;
     }
-    if ch == "ESC" || (state != E::Insert && pending) {
+    // (Emacs state binds only its toggle key: Esc there is no Evil key)
+    if (ch == "ESC" && state != E::Emacs) || (!matches!(state, E::Insert | E::Replace | E::Emacs) && pending) {
         return true;
     }
     let ctx = crate::grimacsrun::ctx_of(a);
@@ -544,7 +545,10 @@ fn evil_takes(a: &mut App, ch: &str) -> bool {
         return bound;
     }
     match state {
-        E::Insert => matches!(ch, "C-n" | "C-p" | "C-v" | "C-a" | "C-e" | "C-d"),
+        // (replace state has insert state's bindings: evil-maps.el's evil-insert-state-bindings in both)
+        E::Insert | E::Replace => matches!(ch, "C-n" | "C-p" | "C-v" | "C-a" | "C-e" | "C-d"),
+        // (evil-emacs-state-map: evil-toggle-key alone)
+        E::Emacs => ch == "C-z",
         E::Normal => matches!(ch, "C-n" | "C-p" | "C-v" | "<down>" | "<up>" | "RET" | "TAB" | "C-e" | "C-d" | "C-f" | "C-b"),
         E::Visual => matches!(ch, "C-v" | "<down>" | "<up>" | "RET" | "TAB" | "C-e" | "C-d" | "C-f" | "C-b"),
     }
