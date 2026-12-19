@@ -504,8 +504,63 @@ pub struct Vars {
     pub dailies_dir: String,
     /// org-roam-directory as the init file writes it, on a computer (#565): the next run's notes folder
     pub roam_dir: Option<String>,
+    /// org-roam-mode-sections: the *org-roam* buffer's sections, in order (#612)
+    pub roam_sections: Vec<RoamSection>,
     pub full_name: String,
     pub mail: String,
+}
+
+/// A section of org-roam-mode-sections that Grimacs's *org-roam* buffer has (grimacsroambuf.rs).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RoamSection {
+    /// org-roam-backlinks-section; `:unique t`, one entry for each source node
+    Backlinks { unique: bool },
+    Reflinks,
+    Unlinked,
+}
+
+/// org-roam-mode-sections' default: backlinks, then reflinks.
+pub const ROAM_SECTIONS_DEFAULT: [RoamSection; 2] = [RoamSection::Backlinks { unique: false }, RoamSection::Reflinks];
+
+impl RoamSection {
+    /// The section function's name, as org-roam has it.
+    pub fn name(self) -> &'static str {
+        match self {
+            RoamSection::Backlinks { .. } => "org-roam-backlinks-section",
+            RoamSection::Reflinks => "org-roam-reflinks-section",
+            RoamSection::Unlinked => "org-roam-unlinked-references-section",
+        }
+    }
+
+    fn of_name(s: &str) -> Option<RoamSection> {
+        Some(match s {
+            "org-roam-backlinks-section" => RoamSection::Backlinks { unique: false },
+            "org-roam-reflinks-section" => RoamSection::Reflinks,
+            "org-roam-unlinked-references-section" => RoamSection::Unlinked,
+            _ => return None,
+        })
+    }
+
+    /// One element of the list as an init file writes it: `#'name`, `'name`, `name` in a quoted list, or a list of
+    /// the name and its keywords (`(list #'org-roam-backlinks-section :unique t)`). Err with the name Grimacs does
+    /// not have.
+    fn of_sexp(x: &Sexp) -> Result<Option<RoamSection>, String> {
+        let x = x.unquoted();
+        if let Some(n) = x.sym() {
+            return RoamSection::of_name(n).map(Some).ok_or_else(|| n.to_string());
+        }
+        let Some(items) = x.items() else { return Ok(None) };
+        let items: Vec<&Sexp> = match items.first().and_then(Sexp::sym) {
+            Some("list") => items[1..].iter().collect(),
+            _ => items.iter().collect(),
+        };
+        let Some(n) = items.first().map(|y| y.unquoted()).and_then(Sexp::sym) else { return Ok(None) };
+        let mut s = RoamSection::of_name(n).ok_or_else(|| n.to_string())?;
+        if let RoamSection::Backlinks { unique } = &mut s {
+            *unique = items.windows(2).any(|w| w[0].sym() == Some(":unique") && w[1].sym().is_some_and(|v| v != "nil"));
+        }
+        Ok(Some(s))
+    }
 }
 
 impl Default for Vars {
@@ -533,6 +588,7 @@ impl Default for Vars {
             notes_only: false,
             dailies_dir: "daily".into(),
             roam_dir: None,
+            roam_sections: ROAM_SECTIONS_DEFAULT.to_vec(),
             full_name: String::new(),
             mail: String::new(),
         }
@@ -1511,6 +1567,28 @@ impl<'e> Ld<'e> {
                 self.vars.dailies_dir = d.to_string();
                 Ok(())
             }
+            "org-roam-mode-sections" => {
+                // (a list of section functions, as `(list #'a #'b)` or `'(a b)` writes it; one with its keywords as a
+                // list of its own, `(list #'org-roam-backlinks-section :unique t)`)
+                let items: Vec<Sexp> = match v.unquoted() {
+                    Sexp::Sym(_, s) if s == "nil" => Vec::new(),
+                    x => match x.items() {
+                        Some(i) if matches!(v, Sexp::Quote(..)) => i.to_vec(),
+                        Some(i) if i.first().and_then(Sexp::sym) == Some("list") => i[1..].to_vec(),
+                        _ => return Err(self.wants_list(line, name)),
+                    },
+                };
+                let mut out = Vec::new();
+                for it in &items {
+                    match RoamSection::of_sexp(it) {
+                        Ok(Some(s)) => out.push(s),
+                        Ok(None) => return Err(self.wants_list(line, name)),
+                        Err(f) => self.not_here(line, &f),
+                    }
+                }
+                self.vars.roam_sections = out;
+                Ok(())
+            }
             "user-full-name" => {
                 self.vars.full_name = string(self)?;
                 Ok(())
@@ -1639,6 +1717,31 @@ impl<'e> Ld<'e> {
             "auto-mode-alist" => {
                 let e = args.get(1).map(Sexp::unquoted).ok_or_else(|| self.wants_list(line, "auto-mode-alist"))?.clone();
                 self.mode_add(&e, line)
+            }
+            "org-roam-mode-sections" => {
+                // (add-to-list's APPEND: at the end; else at the front; nothing when it is there)
+                let e = args.get(1).ok_or_else(|| self.wants_list(line, "org-roam-mode-sections"))?;
+                let s = match RoamSection::of_sexp(e) {
+                    Ok(Some(s)) => s,
+                    Ok(None) => return Err(self.wants_list(line, "org-roam-mode-sections")),
+                    Err(f) => {
+                        self.not_here(line, &f);
+                        return Ok(());
+                    }
+                };
+                let append = match args.get(2) {
+                    Some(x) => !matches!(self.eval(x)?, Val::Nil),
+                    None => false,
+                };
+                let v = &mut self.vars.roam_sections;
+                if !v.contains(&s) {
+                    if append {
+                        v.push(s);
+                    } else {
+                        v.insert(0, s);
+                    }
+                }
+                Ok(())
             }
             "load-path" | "package-archives" | "custom-theme-load-path" => Ok(()),
             l => {
@@ -2664,7 +2767,7 @@ pub fn fill_column(cfg: &Config) -> usize {
 const VARS: &[&str] = &[
     "auto-mode-alist", "auto-save-default", "auto-save-timeout", "auto-save-visited-interval", "auto-save-visited-mode", "backup-directory-alist", "create-lockfiles",
     "default-directory", "evil-mode", "fill-column", "grimacs-file-reach", "inhibit-splash-screen", "inhibit-startup-message", "inhibit-startup-screen", "initial-buffer-choice",
-    "mac-command-modifier", "make-backup-files", "ns-command-modifier", "org-blank-before-new-entry", "org-pretty", "org-roam-dailies-directory", "org-roam-directory", "org-startup-indented", "recentf-max-saved-items",
+    "mac-command-modifier", "make-backup-files", "ns-command-modifier", "org-blank-before-new-entry", "org-pretty", "org-roam-dailies-directory", "org-roam-directory", "org-roam-mode-sections", "org-startup-indented", "recentf-max-saved-items",
     "system-type", "use-short-answers", "user-emacs-directory", "user-full-name", "user-init-file", "user-mail-address", "which-key-idle-delay", "which-key-mode",
 ];
 
@@ -2738,6 +2841,16 @@ fn var_in(v: &Vars, uvars: &[(String, Val)], env: &Env, name: &str) -> Option<Va
         "grimacs-file-reach" => Val::Sym(if v.notes_only || !env.computer { "notes" } else { "home" }.into()),
         "org-roam-dailies-directory" => Val::Str(format!("{}/", v.dailies_dir)),
         "org-roam-directory" => Val::Str(env.notes_shown.clone()),
+        "org-roam-mode-sections" => {
+            let item = |s: &RoamSection| match s {
+                RoamSection::Backlinks { unique: true } => Sexp::List(0, vec![Sexp::Sym(0, s.name().into()), Sexp::Sym(0, ":unique".into()), Sexp::Sym(0, "t".into())]),
+                _ => Sexp::Sym(0, s.name().into()),
+            };
+            match v.roam_sections.is_empty() {
+                true => Val::Nil,
+                false => Val::Data(Sexp::List(0, v.roam_sections.iter().map(item).collect())),
+            }
+        }
         "user-emacs-directory" => Val::Str(env.dir_shown.clone()),
         "user-init-file" => Val::Str(env.init_shown()),
         "system-type" => Val::Sym(env.system_type.into()),

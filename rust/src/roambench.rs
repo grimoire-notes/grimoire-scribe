@@ -628,6 +628,74 @@ fn bench_size(n: usize) -> (Vec<(&'static str, Cell)>, Corpus) {
     }
     put("backlinks: its text alone (query, previews)", blt, String::new());
 
+    // the rest of the backlinks buffer built on idle steps (#612), its slowest step; TAB on Backlinks (a fold of
+    // all of it) and TAB again
+    let (mut rest, mut fold, mut unfold) = (Vec::new(), Vec::new(), Vec::new());
+    let (mut rf_fold, mut rf_unfold, mut rest_steps) = (String::new(), String::new(), 0);
+    for _ in 0..RUNS {
+        let mut a = app_on(&root);
+        visit(&mut a, &top_rel, 0);
+        key(&mut a, 46, C);
+        key(&mut a, 49, 0);
+        key(&mut a, 38, 0);
+        let mut worst = 0f64;
+        rest_steps = 0;
+        while !cur(&mut a).roam.as_ref().is_none_or(|r| r.built()) {
+            let t = Instant::now();
+            crate::grimacsroambuf::step(&mut a);
+            worst = worst.max(ms(t));
+            rest_steps += 1;
+        }
+        rest.push(worst);
+        let at = cur(&mut a).doc.buf.text().find("Backlinks (").unwrap();
+        cur(&mut a).doc.buf.set_caret(at, false);
+        let (t, rf) = timed(&mut a, 15, 0);
+        assert!(!cur(&mut a).doc.buf.hidden().is_empty());
+        fold.push(t);
+        rf_fold = rf;
+        let (t, rf) = timed(&mut a, 15, 0);
+        unfold.push(t);
+        rf_unfold = rf;
+    }
+    put("roam buffer: the rest, slowest step", rest, format!("{rest_steps} steps"));
+    put("roam buffer: a fold (TAB on Backlinks)", fold, rf_fold);
+    put("roam buffer: shown again (TAB)", unfold, rf_unfold);
+
+    // unlinked references (org-roam-unlinked-references-section listed): the search's idle steps, all and the
+    // slowest
+    let (mut ul, mut ul_worst) = (Vec::new(), Vec::new());
+    let mut ul_note = String::new();
+    for _ in 0..COLD_RUNS {
+        let mut a = app_on(&root);
+        {
+            use crate::grimacsinit::RoamSection::*;
+            std::rc::Rc::make_mut(&mut st(&mut a).config).vars.roam_sections = vec![Backlinks { unique: false }, Reflinks, Unlinked];
+        }
+        visit(&mut a, &top_rel, 0);
+        key(&mut a, 46, C);
+        key(&mut a, 49, 0);
+        key(&mut a, 38, 0);
+        crate::grimacsroambuf::finish(&mut a);
+        let (mut worst, mut k) = (0f64, 0);
+        let t0 = Instant::now();
+        loop {
+            let t = Instant::now();
+            let more = crate::grimacsroambuf::step(&mut a);
+            worst = worst.max(ms(t));
+            k += 1;
+            if !more {
+                break;
+            }
+        }
+        ul.push(ms(t0));
+        ul_worst.push(worst);
+        let text = cur(&mut a).doc.buf.text().to_string();
+        let head = text.rfind("Unlinked References").map_or("", |i| text[i..].lines().next().unwrap_or(""));
+        ul_note = format!("{k} steps, {head}");
+    }
+    put("unlinked references: total", ul, ul_note);
+    put("unlinked references: slowest step", ul_worst, String::new());
+
     // a save (C-x C-s) of a short note, and the index told of it; a long note's reindex; the next query after one
     let (mut save, mut reix, mut reix_long, mut next_q) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
     let mut rf_save = String::new();

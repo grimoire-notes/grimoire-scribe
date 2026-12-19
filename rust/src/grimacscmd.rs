@@ -2480,7 +2480,7 @@ pub(crate) fn run(a: &mut App, c: Cmd) {
         Cmd::TableCreate | Cmd::TableAlign | Cmd::CtrlCMinus | Cmd::ShiftMetaUp | Cmd::ShiftMetaDown => {}
         Cmd::Refile | Cmd::RefileCopy | Cmd::ArchiveSubtree | Cmd::ArchiveTag | Cmd::ArchiveSibling => {}
         Cmd::Export | Cmd::ExportMdFile | Cmd::ExportMdBuffer | Cmd::ExportHtmlFile | Cmd::ExportHtmlBuffer | Cmd::ExportTextFile | Cmd::ExportTextBuffer => {}
-        Cmd::RoamBuffer => roam_buffer(a),
+        Cmd::RoamBuffer => crate::grimacsroambuf::toggle(a),
         Cmd::Graph => graph(a),
         Cmd::ChordChart => chord_chart(a),
         Cmd::DailyToday => daily_open(a, ymd_of(0), false),
@@ -3494,21 +3494,6 @@ fn chord_chart(a: &mut App) {
     }
     // TRANSLATORS: Grimacs's chord chart, its first question: the song's name. About 500 px at 44 px.
     open_mini(a, Ask::Song, tr("Song: "), "", Vec::new(), false);
-}
-
-/// C-c n l: *org-roam* for the node at point; again (or q) back to the node.
-fn roam_buffer(a: &mut App) {
-    if cur(a).kind == Kind::OrgRoam {
-        quit_window(a);
-        return;
-    }
-    let (rel, at) = (cur(a).rel().to_string(), cur(a).doc.buf.caret());
-    let node = if cur(a).kind == Kind::File { roam_node_at(&rel, at) } else { None };
-    let text = match &node {
-        Some(n) => roam_backlinks_text(&n.id).unwrap_or_else(|| format!("{}\n", n.title)),
-        None => String::new(),
-    };
-    special(a, Kind::OrgRoam, "*org-roam*", &text, Dialect::Org);
 }
 
 /// C-c n g: the Graph of all notebooks at the node at point.
