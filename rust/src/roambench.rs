@@ -733,6 +733,43 @@ fn bench_size(n: usize) -> (Vec<(&'static str, Cell)>, Corpus) {
     put("capture: a new node made (RET)", cap, rf_cap);
     put("capture: finished (C-c C-c)", fin, rf_fin);
 
+    // #611: the init file's templates: one (expanded, its capture buffer opened at RET), two (Org's menu at RET)
+    let init = root.join("grimacs/init.el");
+    std::fs::create_dir_all(root.join("grimacs")).unwrap();
+    let owner = "(\"d\" \"default\" plain \"%?\" :target (file+head \"%<%Y%m%d%H%M%S>-${slug}.org\" \"#+title: ${title}\\n#+date: %<%Y-%m-%d>\\n\\n\") :unnarrowed t)";
+    let (mut tpl, mut menu, mut rf_tpl, mut rf_menu, mut made) = (Vec::new(), Vec::new(), String::new(), String::new(), Vec::new());
+    for (k, two) in (0..RUNS).flat_map(|k| [(k, false), (k, true)]) {
+        let second = if two { " (\"r\" \"ref\" plain \"%?\" :target (file+head \"${slug}.org\" \"#+title: ${title}\\n\"))" } else { "" };
+        std::fs::write(&init, format!("(setq org-roam-capture-templates '({owner}{second}))\n")).unwrap();
+        let mut a = app_on(&root);
+        key(&mut a, 46, C);
+        key(&mut a, 49, 0);
+        key(&mut a, 33, 0);
+        typ(&mut a, "Qqzt");
+        typ(&mut a, &String::from((b'a' + k as u8) as char));
+        let (t, rf) = timed(&mut a, RET, 0);
+        if two {
+            assert_eq!(probe(&mut a, "mini"), "Template key: ");
+            menu.push(t);
+            rf_menu = rf;
+            key(&mut a, 34, C);
+        } else {
+            assert_eq!(probe(&mut a, "capture"), "1");
+            tpl.push(t);
+            rf_tpl = rf;
+            made.push(probe(&mut a, "file"));
+            key(&mut a, 46, C);
+            key(&mut a, 37, C);
+        }
+    }
+    let _ = std::fs::remove_file(&init);
+    for rel in made {
+        let _ = std::fs::remove_file(notes.join(&rel));
+        roam_note_gone(&rel);
+    }
+    put("capture template: expanded, buffer opened", tpl, rf_tpl);
+    put("capture template: the menu shown", menu, rf_menu);
+
     (out, corpus)
 }
 
@@ -748,6 +785,8 @@ fn budget_of(name: &str) -> &'static str {
         "20"
     } else if name.starts_with("long note: a character") {
         "8"
+    } else if name.starts_with("capture template") {
+        "50"
     } else {
         ""
     }

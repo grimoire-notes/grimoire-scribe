@@ -2061,6 +2061,7 @@ pub(crate) fn mini_changed(a: &mut App) {
         }
         Ask::Ex => crate::grimacsevil::evil_ex_cands(a),
         // (one key picks: the on-screen keyboard's first character typed is that key)
+        Ask::Cap(_) => crate::grimacscapture::mini_changed(a),
         Ask::OpenLinks(..) => {
             let c = st(a).mini.input.text().chars().next();
             if let Some(c) = c {
@@ -2091,6 +2092,11 @@ fn quit_ask(a: &mut App, ask: Ask) {
         Ask::SaveSome(_) => {
             st(a).kill_skip.clear();
             st(a).saved_some = 0;
+        }
+        Ask::Cap(q) => {
+            if crate::grimacscapture::quit(a, &q) {
+                return;
+            }
         }
         _ => {}
     }
@@ -2267,6 +2273,7 @@ fn answer(a: &mut App, ask: Ask, e: MiniEnd) {
         Ask::Eval => crate::grimacsrun::eval_answer(a, &text),
         Ask::DescribeVar => crate::grimacsrun::describe_variable_answer(a, &text),
         Ask::OpenLinks(links, from) => open_links_answer(a, links, from, e),
+        Ask::Cap(q) => crate::grimacscapture::answer(a, q, e),
         Ask::QuitAnyway => match text.trim() {
             "yes" => a.running = false,
             "no" => {}
@@ -2338,7 +2345,7 @@ pub(crate) fn run(a: &mut App, c: Cmd) {
         }
     }
     let key = |k: EditKey| k;
-    if crate::grimacstable::run(a, c) || crate::grimacsrefile::run(a, c) || crate::grimacsexport::run(a, c) || crate::grimacsedit::run(a, c) || crate::grimacsorg::run(a, c) || crate::grimacsagenda::run(a, c) {
+    if crate::grimacstable::run(a, c) || crate::grimacsrefile::run(a, c) || crate::grimacsexport::run(a, c) || crate::grimacsedit::run(a, c) || crate::grimacsorg::run(a, c) || crate::grimacsagenda::run(a, c) || crate::grimacscapture::run(a, c) {
         return;
     }
     match c {
@@ -3306,7 +3313,7 @@ pub(crate) fn isearch_step(a: &mut App, back: bool) {
 /// handed to the minibuffer with their folded texts. The index is waited for (up to 300 ms) only while it has
 /// nothing from before: no cache was read and no pass has ended; else its pass goes on on idle ticks and the rows
 /// follow it (cmd::tick).
-fn node_cands(a: &mut App) {
+pub(crate) fn node_cands(a: &mut App) {
     if !roam_complete() && !roam_warm() {
         roam_sync_now(300);
     }
@@ -3380,6 +3387,9 @@ fn node_find_answer(a: &mut App, e: &MiniEnd, md: bool) {
             if t.is_empty() {
                 return;
             }
+            if !md && crate::grimacscapture::create(a, t, crate::grimacscapture::Fin::FindFile) {
+                return;
+            }
             let template = if md { Template::Markdown } else { Template::Default };
             capture(a, NewNode { title: t.to_string(), template, ..Default::default() }, None);
         }
@@ -3409,6 +3419,9 @@ fn node_insert_answer(a: &mut App, e: &MiniEnd, s0: usize, s1: usize) {
                 return;
             }
             let desc = if sel.is_empty() { t.to_string() } else { sel };
+            if crate::grimacscapture::create(a, t, crate::grimacscapture::Fin::InsertLink(name.clone(), s0, s1, desc.clone())) {
+                return;
+            }
             capture(a, NewNode { title: t.to_string(), ..Default::default() }, Some((name, s0, s1, desc)));
         }
         _ => {}
@@ -3431,7 +3444,7 @@ fn capture(a: &mut App, n: NewNode, insert: Option<(String, usize, usize, String
     }
     let s = st(a);
     let i = s.cur;
-    s.bufs[i].capture = Some(Capture { id: created.id, title: n.title, insert });
+    s.bufs[i].capture = Some(Capture { id: created.id, title: n.title, insert, tpl: None });
     g::redraw(a);
 }
 
@@ -3443,6 +3456,10 @@ fn finish_capture(a: &mut App) {
     // (the save told the index of the new node; the rest of a pass is waited for only with nothing from before)
     if !roam_warm() {
         roam_sync_now(300);
+    }
+    if c.tpl.is_some() {
+        crate::grimacscapture::finish(a, c);
+        return;
     }
     if let Some((name, s0, s1, desc)) = c.insert {
         if let Some(j) = g::buf_index(a, &name) {
@@ -3462,6 +3479,9 @@ fn finish_capture(a: &mut App) {
 /// C-c C-k in a capture buffer: its new file deleted, nothing inserted ("Capture aborted").
 fn capture_kill(a: &mut App) {
     let i = st(a).cur;
+    if crate::grimacscapture::abort(a, i) {
+        return;
+    }
     let Some(c) = st(a).bufs[i].capture.clone() else { return };
     let rel = st(a).bufs[i].rel().to_string();
     if let Some(abs) = roam_abs_of(&rel) {
