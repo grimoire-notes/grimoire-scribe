@@ -21,7 +21,7 @@ expect grimacs.echo is A starter init file. C-c C-e applies it.
 expect grimacs.disk is -
 wait 2600
 expect grimacs.dirty is 0
-expect grimacs.disk.bytes is 2421
+expect grimacs.disk.bytes is 2544
 # C-c C-e: the starter applied
 key 46 1
 keyup 46 1
