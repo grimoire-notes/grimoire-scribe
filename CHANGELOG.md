@@ -156,6 +156,19 @@
   several in the minibuffer ("Select link to open, RET to open all:"), and elsewhere says "No link found".
 - New texts: C-c C-o's "No link found", "No links", "Select link to open, RET to open all: ", "Abort" and "Invalid
   link selection"; Spanish has them, Polish and Japanese show them in English until their translator's text comes.
+- **Grimacs: completion as org-roam and corfu do it** (#610). M-TAB in a note's `[[...]]` completes the note title
+  (completion-at-point) and makes the link `[[id:X][Title]]` (`[[Title]]` in Markdown); with several titles a popup
+  drawn as corfu draws one opens under the link: C-n and C-p or the arrows move, TAB or RET take, typing goes on
+  narrowing, C-g and Esc close, a tap takes a row. With `(setq corfu-auto t)` and `(global-corfu-mode)` in the init
+  file (the starter has both, commented out) it opens by itself once three characters are typed and typing pauses.
+  The popup refreshes only what it covers, and typing never waits for it. Every minibuffer now matches as Emacs's
+  default completion styles do: `gar pl` finds "Garden plan" (partial-completion). The init file's
+  `org-roam-node-display-template` sets node-find's rows (`${title:*}`, `${tags:10}` and the rest, a propertized
+  part in gray), and a save turns `[[roam:Title]]` into an id link, as `org-roam-link-auto-replace` does in Emacs;
+  `org-roam-completion-everywhere` completes the word at the caret too.
+- New texts: "No match", "Sole match", "Multiple nodes exist with title or alias "%s"" and a `*Warnings*` line for a
+  display template that is a function; Spanish has them, Polish and Japanese show them in English until their
+  translator's text comes.
 
 - **App frames wait for the panel** (#567). A pass an app asks for (`request_redraw`) is no longer sent while the
   last fast refresh still shows; it is drawn at the first tick after it ends, as a key's or a touch's pass already

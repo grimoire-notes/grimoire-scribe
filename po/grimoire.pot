@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Grimoire 2.5.0-beta.0\n"
 "Report-Msgid-Bugs-To: https://github.com/ganten1998/grimoire-scribe/issues\n"
-"POT-Creation-Date: 2026-12-19 00:47-0600\n"
+"POT-Creation-Date: 2026-12-19 06:05-0600\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -3388,6 +3388,26 @@ msgstr ""
 msgid "Agenda: a for the week, t for the TODO list"
 msgstr ""
 
+#. TRANSLATORS: Grimacs's echo area (Emacs's words) when completion-at-point (M-TAB) finds no note title
+#. for what is typed; also the popup's one row when what is typed has a space and finds nothing. A few
+#. words.
+#: rust/src/grimacscapf.rs
+msgid "No match"
+msgstr ""
+
+#. TRANSLATORS: Grimacs's echo area (Emacs's words) when what is typed is already a whole note title and
+#. no other title starts with it: completion-at-point takes it. A few words.
+#: rust/src/grimacscapf.rs
+msgid "Sole match"
+msgstr ""
+
+#. TRANSLATORS: Grimacs's echo area when a note is saved with a roam: link whose title several notes have (the
+#. link is left as it is; org-roam's own words). %s is the title. One line of about 1200 px at 44 px.
+#: rust/src/grimacscapf.rs rust/src/roamlinks.rs
+#, c-format
+msgid "Multiple nodes exist with title or alias \"%s\""
+msgstr ""
+
 #. TRANSLATORS: Grimacs's echo area when a note with no edits was changed by another program and is
 #. read again. One line of about 1000 px at 44 px.
 #: rust/src/grimacscmd.rs
@@ -4484,6 +4504,14 @@ msgstr ""
 #. which Grimacs does not have (its start screen is fixed).
 #: rust/src/grimacsinit.rs
 msgid "Not in Grimacs: dashboard settings"
+msgstr ""
+
+#. TRANSLATORS: a line of Grimacs's *Warnings* buffer: the init file sets org-roam-node-display-template
+#. (%s) to a function, which Grimacs does not run; node-find's rows show the node's title. Keep %s and
+#. ${title} as they are.
+#: rust/src/grimacsinit.rs
+#, c-format
+msgid "%s: a function is not carried; the rows show ${title}"
 msgstr ""
 
 #. TRANSLATORS: a line of Grimacs's *Warnings* buffer: %s is a key as the init file writes it, which is no

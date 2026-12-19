@@ -463,6 +463,8 @@ fn take(a: &mut App, f: &Field, text: &str) {
     }
     g::after(a, Did::Edited);
     if !f.md && ids.len() > 1 {
+        // TRANSLATORS: (also) when completion-at-point (M-TAB) takes a title several notes have: the title is put in
+        // as it is.
         echo(a, &cformat!(tr("Multiple nodes exist with title or alias \"%s\""), text));
     }
 }
