@@ -69,6 +69,7 @@ one a toggle just changed, the echo says so: `(your init file sets it again at t
 (which-key-mode -1)
 (auto-save-visited-mode 1)
 (org-pretty -1)                              ; Grimacs's Org display (M-x org-pretty)
+(add-to-list 'org-roam-mode-sections #'org-roam-unlinked-references-section t)
 ```
 
 A value of the wrong type, or out of range, is an error that names the range or the values the variable takes;
@@ -99,6 +100,8 @@ number, `t` or `nil` is kept, as `setq` makes the variable in Emacs, so the form
 | `mac-command-modifier` (or `ns-command-modifier`) | `'super` | `'super`, `'control`, `'meta` | the Command key, on a Mac |
 | `grimacs-file-reach` | `'home` on a computer | `'notes` only | narrows C-x C-f and C-x d to Notes |
 | `org-roam-dailies-directory` | `"daily/"` | a folder in Notes | the dailies' folder |
+| `org-roam-mode-sections` | `(list #'org-roam-backlinks-section #'org-roam-reflinks-section)` | a list of `org-roam-backlinks-section` (also as `(org-roam-backlinks-section :unique t)`, a node's entry once), `org-roam-reflinks-section` and `org-roam-unlinked-references-section`, as `(list #'a #'b)` or `'(a b)`; `add-to-list` adds one (APPEND at the end); another section is a note and left out | the *org-roam* buffer's sections, in order: unlinked references only when listed (GRIMACS.md 2.3, #612) |
+| `org-roam-extract-new-file-path` | `"%<%Y%m%d%H%M%S>-${slug}.org"` | a string: `%<format>` as format-time-string, `${slug}`, `${title}`, `${id}` | the path org-roam-extract-subtree offers, in Notes (#612) |
 | `auto-mode-alist` | Grimacs's modes by name | `("\\.EXT\\'" . MODE)`, MODE one of org-mode, markdown-mode, text-mode, emacs-lisp-mode, fundamental-mode (another mode is a note) | modes by extension |
 | `user-full-name`, `user-mail-address` | `""` | strings | kept |
 | `create-lockfiles` | | t, nil | taken; Grimacs makes none |

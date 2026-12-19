@@ -85,7 +85,7 @@ The feather under the start screen's items says Grimoire's version.
 | `*Messages*` | every echo of this run, the notes the index skipped and why (C-h e) | the buffer it came from |
 | a file's name | a note in Notes (`name<2>` for a second of the same name) | |
 | `*Bookmark List*` | C-x r l: one line each, the file a link | the buffer it came from |
-| `*org-roam*` | the node's backlinks (C-c n l, the header's Links; again goes back) | the buffer it came from |
+| `*org-roam*` | the node's backlinks, reflinks and (when the init file lists them) unlinked references as org-roam's sections (C-c n l, the header's Links; again goes back; section 2.3) | the buffer it came from |
 | `notes/` (a folder's name and `/`; `/` for the data folder) | dread's listing of a folder (C-x d, section 2.10); one at a time | the buffer it came from |
 
 At most eight file buffers: opening a ninth kills the saved one shown least recently ("Killed buffer %s to make
@@ -154,7 +154,7 @@ command (C-c, then `n +roam`, then `f`). M-x reaches every command by name.
 | C-h k, C-h e | describe-key (the echo area says what the keys run), view-echo-area-messages | |
 | C-c d | the start screen | |
 | C-c n f, C-c n i | org-roam-node-find, org-roam-node-insert (where no link can go, as on the start screen, it opens the node asked for, as C-c n f does: #550) | header's Search, Insert link |
-| C-c n l, C-c n g, C-c n c | the backlinks buffer, the Graph, a chord chart | header's Links |
+| C-c n l, C-c n g, C-c n c | org-roam-buffer-toggle (the *org-roam* buffer, below), the Graph, a chord chart | header's Links |
 | C-c n d d y t n | the dailies: today, yesterday, tomorrow, a capture today | `C-c` chip, `n`, `d` |
 | RET, C-c C-o | follow the link at the caret (a page, a node, a file in Notes, a web link's message). C-c C-o off a link, as Org 9.8's org-open-at-point: on a heading's line the links of its entry (up to the next heading, each once, none in a source block) are offered: one is followed at once, several are listed in the minibuffer as Org lists them, `[1]  description (link)`, under "Select link to open, RET to open all:" (a row's digit or a tap follows it, RET every one, `q` "Abort", any other key "Invalid link selection"); a heading with none says "No links"; anywhere else "No link found" | a tap on the link |
 | C-c C-l, C-c & | insert or edit a link; back along the mark ring | |
@@ -169,7 +169,8 @@ M-x has the rest by name: org-roam-capture, grimacs-capture-markdown, grimacs-ch
 grimacs-on-screen-keyboard (section 2.1), the alias, ref and tag
 add and remove commands, org-id-get-create, org-roam-node-random, org-roam-db-sync,
 recentf, revert-buffer, recover-this-file, make-directory, butterfly, org-pretty (section 3.6), org-indent-mode (section
-3.7) and dread. A key
+3.7), dread, and org-roam-extract-subtree, org-roam-refile, org-roam-ref-find, org-roam-promote-entire-buffer and
+org-roam-demote-entire-buffer (below; org-roam's maps bind none of them). A key
 bound to nothing says "%s is undefined"; Ctrl with Alt does nothing. On a computer Command is `s-` (section 2.11).
 
 C-x C-c leaves as Emacs's save-buffers-kill-terminal does (#524). With nothing unsaved Grimacs is left at once, for
@@ -179,6 +180,79 @@ asked, its first row `no` (RET alone stays, the edits kept): `yes` kills the uns
 their files as they were, and leaves. As Emacs's yes-or-no-p, a yes-or-no question takes what is typed as it is:
 `yes` typed whole (or its row picked), never `y`, which is asked again. C-g at either question stays. Every
 question has rows a finger taps. TAB on a heading folds (below); elsewhere it is the text note's Tab.
+
+#### The *org-roam* buffer (#612)
+
+C-c n l shows the node at point in *org-roam* as org-roam-mode draws it: the node's title and a blank line (org-roam's
+header line), then each section org-roam-mode-sections lists (the init file's, GRIMACS-INIT.md; by default Backlinks
+and Reflinks). A section is its heading with its count, `Backlinks (2)`, its entries, and a blank line; one with no
+entries is left out. An entry is its source's link and outline path, `[[id:A][Alpha]] (Top)` (a file node's `Top`),
+its preview (the text around the link, as org-roam-preview-default-function takes it) and a blank line;
+`:unique t` lists a node once. The notebook pages that link to the node come after the backlinks as `Pages (N)`, a link
+a line (Grimoire's own). Previews are read from at most 32 files a section, as before.
+
+Sections fold as magit-section's: a hidden section's body is left out of the view, `...` after its heading
+(magit's `…`). The keys are magit-section-mode-map's and org-roam-mode-map's:
+
+| Keys | Command |
+|---|---|
+| TAB | magit-section-toggle (the root: "Cannot hide root section") |
+| C-c TAB, C-TAB, M-TAB | magit-section-cycle: the section, then its children's headings, then all of it |
+| S-TAB (`<backtab>`) | magit-section-cycle-global: every section shown, then headings only, then all hidden |
+| `^`, `n`, `p`, M-n, M-p | magit-section-up, -forward, -backward, -forward-sibling, -backward-sibling ("No next section", "No previous section", "No parent section") |
+| `1` to `4`, M-1 to M-4 | magit-section-show-level-N (the section at point), magit-section-show-level-N-all |
+| `g` | revert-buffer: built again, point at the start, every section shown |
+| RET, C-RET | org-roam-buffer-visit-thing: an entry's heading its node (org-roam-node-visit), a preview the source at the link (org-roam-preview-visit: the caret on the link, its line shown), an unlinked reference's line its place (org-roam-grep-visit), a page its page; a section's heading "There is no thing at point that could be visited" |
+| a tap | on an entry's link or a preview: as RET; on a heading off its link: TAB (magit's double click) |
+| `q` | back to the buffer it came from |
+
+In evil mode's normal state the keys are evil-collection's magit-section ones where vanilla Evil leaves them free:
+TAB, S-TAB, C-TAB, M-TAB, `gh` (up), `gr` (refresh), C-j and C-k (next and previous section), M-n, M-p, M-1 to M-4,
+RET and C-RET. `n`, `p`, `1` to `4`, `^`, `gj` and `gk`, `]]` and `[[` stay Evil's (motions and counts).
+
+When org-roam-mode-sections lists `org-roam-unlinked-references-section`, `Unlinked References:` comes last with
+`Searching...` under it: the notes the index holds (`.org` and `.md`, the node's own file left out) are searched a
+part at a time on idle steps (none over 10 ms on the Kindle), each line where the node's title or an alias is a whole
+word, any case, as org-roam's ripgrep pattern means it (text in brackets, a link's, passed over), listed as
+org-roam lists them, `name:row:col line` (the name cut at 15). At the end `Searching...` goes and the heading
+counts them, `Unlinked References (3)`. Typing never waits for it; a key or touch in the buffer first finishes the
+build (not the search). org-roam searches with `rg` over the `.org` files with that pattern; there is no ripgrep on
+a reader, and the pattern's bracket part as org-roam writes it misses links inside a line.
+
+The first showing builds what the screen holds (and the lists of what comes after it) and paints it; the rest is
+added on idle steps after it, each under 10 ms on the Kindle (`roam bench`, section 4.9).
+
+#### org-roam's node commands (#612)
+
+By M-x, with org-roam's names:
+
+- org-roam-extract-subtree: the heading at point becomes a note of its own. `Extract node to: ` offers
+  org-roam-extract-new-file-path filled in (`20261219052220-top_heading.org`, in Notes); the subtree, given an id
+  when it has none, is cut, made a top heading and then the note's file node (promote-entire-buffer below), written
+  (never over a file: "%s exists. Aborting") and indexed at once; the source is saved, and one undo there takes the
+  cut back. Before the first heading (or on a heading at the very start): "Already a top-level node". C-g at the
+  path changes nothing (org-roam gives the heading its id and saves before it asks).
+- org-roam-refile: `Node: ` with node-find's rows, the nodes alone; the subtree at point, or the region when it is a
+  tree ("The kill is not a (set of) tree(s).  Use ‘C-y’ to yank anyway" when not), goes last under the node, a level
+  below it (a file node: a top heading at its note's end), its tags aligned, in the node's buffer (made without
+  being shown when no buffer visits it): undo works in both buffers, which are saved as any edit is. Before the
+  first heading the whole note goes (demoted first, as org-roam does); a note left empty is deleted and its buffer
+  killed, without a question. "Target is the same as current node"; a node inside what moves: "Cannot refile to
+  position inside the tree or region" (org-roam would paste it into itself and delete both); a Markdown note's node:
+  "Not an Org note: %s". org-roam deletes the region from point, which is the region only when point is at its start;
+  Grimacs deletes the region.
+- org-roam-ref-find: `Ref: ` over every node's refs as org-roam's refs table keeps them (`//example.org/page`, a
+  citation's key without its `@`), the node's title in gray beside each; the node picked is visited.
+- org-roam-promote-entire-buffer: a note of one top heading and nothing before it becomes its file node: the
+  heading's line goes, `#+title:` (its title without keyword, priority or tags) and its tags as `#+filetags:` go
+  after the drawer, every other heading a level up; else "Cannot promote: multiple root headings or there is extra
+  file-level text". A planning line under the heading goes after the keywords, so the drawer stays first and the
+  note keeps its id (org-roam leaves it first and its tag step fails, "No node at point").
+- org-roam-demote-entire-buffer: every heading a level down, `#+title:` the top heading with `#+filetags:` as its
+  tags (column 77), both keywords taken out; a note with no `#+title:` takes its name (org-roam stops with an error
+  there, its headings already demoted).
+
+Each is one undo step; the tags of a heading that moves are aligned again, as Org's promote and demote align them.
 
 ### 2.4 The minibuffer and which-key
 
@@ -933,7 +1007,12 @@ cd rust && GRIMOIRE_TEST_TMP=<a folder> cargo test --release --lib roam_bench --
 `GRIMOIRE_BENCH_STEPS=<ms>` also prints each index step slower than that, with what it did. The budgets (the
 Kindle's): a character typed in node-find under 5 ms; node-find opened, a link followed and the backlinks buffer
 under 50 ms; any one index step under 10 ms; a save's reindex under 20 ms; a character typed in a long note under
-8 ms.
+8 ms. #612 added the *org-roam* buffer's idle steps after its first showing (the slowest under 10 ms), a fold and
+its showing again (TAB on Backlinks), the unlinked references' search (all its steps, and the slowest, under 10 ms)
+and org-roam-extract-subtree and org-roam-refile of a long note's heading. At 5,000 nodes (Mac / Kindle): the first
+showing 1.3 / 27 ms (60 to 80 before), the rest's slowest step 0.32 / 6.3, a fold 0.39 / 7.8 and showing it again
+1.3 / 25, the unlinked search 47 / 936 in all with its slowest step 0.28 / 5.7, extract-subtree 1.1 / 23 and refile
+1.7 / 34.
 
 ## 5. Notebooks and nodes
 
@@ -1108,7 +1187,7 @@ notebooks also starts a new pass of the node index over the notes' files.
 |---|---|
 | `grimacs_e2e_1` | `C-c n i` puts a page's link in a note; RET on it opens the page; the editor's Back returns to Grimacs at the same caret |
 | `grimacs_e2e_2` | a page's link to a note, tapped, opens Grimacs; Back returns to the page |
-| `grimacs_e2e_3` | `C-c n l` lists a note linking to the node under Backlinks and the page linking to it under Pages |
+| `grimacs_e2e_3` | `C-c n l` lists a note linking to the node under Backlinks (N) and the page linking to it under Pages (N) |
 | `grimacs_e2e_4` | the Graph's Notes island; a note's Open, then Back to the Graph; `C-c n g`, then the Graph's Back, and its gesture |
 | `grimacs_e2e_5` | a text note's `id:` link, opened from Files, opens Grimacs; Back returns to Files at that folder |
 | `grimacs_e2e_6` | `capture-note` on a page makes a note linking back to it, and the page lists it under Linked from |
