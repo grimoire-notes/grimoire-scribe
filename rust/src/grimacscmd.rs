@@ -3356,9 +3356,15 @@ fn node_looks(t: &crate::roamdisplay::NodeTemplate, cols: usize, cands: &mut [Ca
         if cands.get(i).is_none_or(|c| c.text != text) {
             return;
         }
-        let r = crate::roamdisplay::node_row(t, n, text, width);
-        looks.push(crate::grimacsmini::Look { shown: r.shown, gray: r.gray, name: text.to_string() });
-        cands[i].text = r.matched;
+        // (made for every node: the candidate's text, the title, moves into the look, and a row with no field cut
+        // short is the candidate's text only)
+        let (shown, matched, gray) = crate::roamdisplay::node_row_parts(t, n, text, width);
+        let (shown, matched) = match matched {
+            Some(m) => (shown, m),
+            None => (String::new(), shown),
+        };
+        let name = std::mem::replace(&mut cands[i].text, matched);
+        looks.push(crate::grimacsmini::Look { shown, gray, name });
     });
     Some(std::rc::Rc::new(looks))
 }

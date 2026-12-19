@@ -45,8 +45,9 @@ pub struct Cand {
     pub arg: usize,
 }
 
-/// A row drawn otherwise than its candidate's text (org-roam-node-display-template's, #610): the text shown, its
-/// gray spans (byte ranges of `shown`), and the name a [Create] row is compared with (the node's title or alias).
+/// A row drawn otherwise than its candidate's text (org-roam-node-display-template's, #610): the text shown (empty:
+/// the candidate's text, when the two are the same), its gray spans (byte ranges of it), and the name a [Create] row
+/// is compared with (the node's title or alias).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Look {
     pub shown: String,
@@ -454,6 +455,15 @@ fn mini_name(m: &Mini, i: usize) -> &str {
     }
 }
 
+/// A look's text: its own, or its candidate's `cand` when it has none.
+fn look_text<'a>(l: &'a Look, cand: &'a str) -> &'a str {
+    if l.shown.is_empty() {
+        cand
+    } else {
+        &l.shown
+    }
+}
+
 /// Candidate i's look, when a display template draws it.
 fn mini_look(m: &Mini, i: usize) -> Option<&Look> {
     m.looks.as_ref().and_then(|l| l.get(i))
@@ -590,7 +600,7 @@ pub fn mini_count(m: &Mini) -> String {
 pub fn mini_row_text(m: &Mini, i: usize) -> Option<String> {
     if i < m.shown.len() {
         if let Some(l) = mini_look(m, m.shown[i]) {
-            return Some(l.shown.clone());
+            return Some(look_text(l, &m.cands[m.shown[i]].text).to_string());
         }
         return Some(m.cands[m.shown[i]].text.clone());
     }
@@ -744,7 +754,7 @@ pub fn mini_draw_rows(c: &mut Canvas, r: Rect, m: &Mini, max: usize, row_h: i32)
         let nw = if note.is_empty() { 0 } else { font_measure(FontFace::Fixed, px, note) + pad };
         let tr_ = Rect::new(row.x + pad + lw, row.y, (row.w - 2 * pad - lw - nw).max(0), row.h);
         match (i < m.shown.len()).then(|| mini_look(m, m.shown[i])).flatten() {
-            Some(l) => draw_look(c, tr_, px, l),
+            Some(l) => draw_look(c, tr_, px, l, &m.cands[m.shown[i]].text),
             None => font_draw_left_name(c, FontFace::Fixed, px, tr_, &text, 0),
         }
         if !note.is_empty() {
@@ -760,12 +770,12 @@ pub fn mini_draw_rows(c: &mut Canvas, r: Rect, m: &Mini, max: usize, row_h: i32)
 
 /// A display template's row in `r`: its text, the gray spans in the note's gray (org-tag's face, a propertize'd
 /// part), cut at the row's end.
-fn draw_look(c: &mut Canvas, r: Rect, px: f32, l: &Look) {
+fn draw_look(c: &mut Canvas, r: Rect, px: f32, l: &Look, cand: &str) {
     let (asc, desc) = (font_ascent(FontFace::Fixed, px), font_descent(FontFace::Fixed, px));
     let base = r.y + (r.h - (asc + desc)) / 2 + asc;
     canvas_set_clip(c, r);
     let (mut x, mut at) = (r.x, 0usize);
-    let t = l.shown.as_str();
+    let t = look_text(l, cand);
     for &(a, b) in &l.gray {
         let (a, b) = ((a as usize).clamp(at, t.len()), (b as usize).clamp(at, t.len()));
         if !t.is_char_boundary(a) || !t.is_char_boundary(b) {
@@ -979,7 +989,8 @@ mod tests {
         canvas_fill(&mut c, Rect::new(0, 0, 900, 80), 255);
         let l = Look { shown: "Title #tag".into(), gray: vec![(6, 10)], name: "Title".into() };
         let r = Rect::new(0, 0, 900, 80);
-        draw_look(&mut c, r, 40.0, &l);
+        // (a look with no text of its own draws its candidate's)
+        draw_look(&mut c, r, 40.0, &Look { shown: String::new(), ..l.clone() }, "Title #tag");
         let x_of = |s: &str| font_measure(FontFace::Fixed, 40.0, s);
         let darkest = |c: &Canvas, x0: i32, x1: i32| (0..c.h).flat_map(|y| (x0..x1).map(move |x| (x, y))).map(|(x, y)| c.px[(y * c.stride + x) as usize]).min().unwrap();
         assert!(darkest(&c, 0, x_of("Title")) < 0x20);

@@ -155,72 +155,116 @@ pub fn cols(s: &str) -> usize {
 
 /// truncate-string-to-width with padding: `s` cut to `w` columns (a wide character that would cross it left out
 /// and a space put in its place), or padded with spaces to them. The second value: whether it was cut.
+#[cfg(test)]
 fn fit(s: &str, w: usize) -> (String, bool) {
     let mut out = String::new();
+    let cut = fit_into(s, w, &mut out);
+    (out, cut)
+}
+
+/// fit's text put at the end of `out`; whether it was cut. An ASCII text's columns are its bytes.
+fn fit_into(s: &str, w: usize, out: &mut String) -> bool {
+    if s.is_ascii() {
+        let n = s.len().min(w);
+        out.push_str(&s[..n]);
+        out.extend(std::iter::repeat_n(' ', w - n));
+        return s.len() > w;
+    }
     let mut c = 0;
     for ch in s.chars() {
         let cw = crate::roamfile::char_width(ch);
         if c + cw > w {
             out.extend(std::iter::repeat_n(' ', w - c));
-            return (out, true);
+            return true;
         }
         out.push(ch);
         c += cw;
     }
     out.extend(std::iter::repeat_n(' ', w - c));
-    (out, false)
+    false
 }
 
 /// Node `n`'s row (`title`: its title, or the alias the row is for) at `width` columns (the minibuffer's row less
 /// one, as org-roam-node-read--to-candidate gives it).
 pub fn node_row(t: &NodeTemplate, n: &RoamNode, title: &str, width: usize) -> NodeRow {
-    let mut row = NodeRow::default();
+    let (shown, matched, gray) = node_row_parts(t, n, title, width);
+    let matched = matched.unwrap_or_else(|| shown.clone());
+    NodeRow { shown, matched, gray }
+}
+
+/// node_row's row as (shown, matched, gray), `matched` None when it is `shown` (no field was cut short). Made for
+/// every node at once, so it makes no string it can borrow, and `matched` apart from `shown` only from the first
+/// field cut short.
+pub fn node_row_parts(t: &NodeTemplate, n: &RoamNode, title: &str, width: usize) -> (String, Option<String>, Vec<(u32, u32)>) {
+    use std::borrow::Cow;
+    let mut shown = String::with_capacity(width.max(t.own) + 8);
+    let mut matched: Option<String> = None;
+    let mut gray = Vec::new();
     for p in &t.parts {
         match p {
-            Part::Lit(s, gray) => {
-                let at = row.shown.len() as u32;
-                row.shown.push_str(s);
-                row.matched.push_str(s);
-                if *gray {
-                    row.gray.push((at, row.shown.len() as u32));
+            Part::Lit(s, g) => {
+                let at = shown.len() as u32;
+                shown.push_str(s);
+                if let Some(m) = matched.as_mut() {
+                    m.push_str(s);
+                }
+                if *g {
+                    gray.push((at, shown.len() as u32));
                 }
             }
-            Part::Field(f, w, gray) => {
-                let v = match f {
-                    Field::Title => title.to_string(),
-                    Field::Tags => n.tags.iter().map(|t| format!("#{t}")).collect::<Vec<_>>().join(" "),
-                    Field::Olp => n.olp.join(" > "),
-                    Field::File => n.file.clone(),
-                    Field::Aliases => n.aliases.join(" "),
-                    Field::Refs => n.refs.join(" "),
-                    Field::Id => n.id.clone(),
-                    Field::Other => String::new(),
+            Part::Field(f, w, g) => {
+                let v: Cow<str> = match f {
+                    Field::Title => Cow::Borrowed(title),
+                    Field::Tags => {
+                        let mut v = String::new();
+                        for (k, tag) in n.tags.iter().enumerate() {
+                            if k > 0 {
+                                v.push(' ');
+                            }
+                            v.push('#');
+                            v.push_str(tag);
+                        }
+                        Cow::Owned(v)
+                    }
+                    Field::Olp => Cow::Owned(n.olp.join(" > ")),
+                    Field::File => Cow::Borrowed(&n.file),
+                    Field::Aliases => Cow::Owned(n.aliases.join(" ")),
+                    Field::Refs => Cow::Owned(n.refs.join(" ")),
+                    Field::Id => Cow::Borrowed(&n.id),
+                    Field::Other => Cow::Borrowed(""),
                 };
                 let w = match w {
                     Width::Free => None,
                     Width::Cols(c) => Some(*c),
                     Width::Rest => Some(width.saturating_sub(t.own)),
                 };
-                let (shown, matched) = match w {
-                    None => (v.clone(), v),
-                    Some(w) => match fit(&v, w) {
-                        (cut, true) => (cut, v),
-                        (padded, false) => (padded.clone(), padded),
-                    },
-                };
-                let at = row.shown.len() as u32;
-                row.shown.push_str(&shown);
-                row.matched.push_str(&matched);
-                if *gray || *f == Field::Tags {
-                    let end = at + shown.trim_end_matches(' ').len() as u32;
+                let at = shown.len();
+                match w {
+                    None => {
+                        shown.push_str(&v);
+                        if let Some(m) = matched.as_mut() {
+                            m.push_str(&v);
+                        }
+                    }
+                    Some(w) => {
+                        if fit_into(&v, w, &mut shown) {
+                            // (the minibuffer matches the field whole)
+                            matched.get_or_insert_with(|| shown[..at].to_string()).push_str(&v);
+                        } else if let Some(m) = matched.as_mut() {
+                            m.push_str(&shown[at..]);
+                        }
+                    }
+                }
+                if *g || *f == Field::Tags {
+                    let end = at + shown[at..].trim_end_matches(' ').len();
                     if end > at {
-                        row.gray.push((at, end));
+                        gray.push((at as u32, end as u32));
                     }
                 }
             }
         }
     }
-    row
+    (shown, matched, gray)
 }
 
 #[cfg(test)]
