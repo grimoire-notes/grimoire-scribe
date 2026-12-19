@@ -19,7 +19,7 @@ There is one init folder. `(load "keys")` reads `keys.el` beside init.el; nothin
 `user-emacs-directory` reads as the folder and `user-init-file` as the file. There is no `early-init.el` and no
 custom file: Grimacs never writes the init file itself.
 
-**Opening it:** `C-c I`, `M-x find-user-init-file` (or `crux-find-user-init-file`), `SPC f P` with evil mode on,
+**Opening it:** `C-c I`, `M-x find-user-init-file` (or `crux-find-user-init-file`), `<leader> f P` with evil mode on and a leader set,
 or the start screen's fourth item, "Open private configuration". When there is no init file yet, the buffer holds
 a starter, marked modified: on a computer `C-x C-s` writes it and makes `~/.grimacs.d/` (mode 0700); on a reader
 the 2-second write puts it in the data folder, as it writes a note.
@@ -79,6 +79,13 @@ number, `t` or `nil` is kept, as `setq` makes the variable in Emacs, so the form
 | Variable | Default | Takes | Does |
 |---|---|---|---|
 | `evil-mode` (a mode) | off, or what M-x evil-mode last left | on, off | Vim's keys |
+| `evil-want-C-u-scroll` | nil (Evil's: C-u is universal-argument, a count of 4) | t, nil | t: C-u scrolls up half a screen in normal and visual state, as Doom has it |
+| `evil-want-Y-yank-to-eol` | nil (Evil's: Y yanks the line) | t, nil | t: Y yanks to the line's end, as Doom has it |
+| `evil-want-C-i-jump` | t (Evil's: C-i and TAB go on in the jump list) | t, nil | nil: TAB in normal state is the mode's |
+| `evil-want-C-u-delete` | nil (Evil's: C-u in insert state is universal-argument) | t, nil | t: C-u in insert state deletes back to the indentation |
+| `evil-want-C-d-scroll` | t (Evil's: C-d scrolls down half a screen) | t, nil | nil: C-d in normal state is Emacs's delete-char |
+| `evil-want-C-w-delete` | t (Evil's: C-w in insert state deletes the word before) | t, nil | nil: C-w in insert state is Evil's window map, which Grimacs has not ("C-w is undefined") |
+| `evil-shift-width` | 4 (Evil's) | 1 to 16 | the columns `>`, `<`, C-t and C-d shift by |
 | `which-key-mode` (a mode) | on | on, off | the keys that can follow a prefix |
 | `which-key-idle-delay` | 1.0 | 0 to 10 | seconds before that list |
 | `org-pretty` (a mode, Grimacs's own) | on, or what M-x left | on, off | Grimacs's Org display |
@@ -122,10 +129,12 @@ its notes in ...`).
 (keymap-global-set "C-x C-b" #'switch-to-buffer)       ; over a built-in key
 (global-set-key [remap undo] #'undo-redo)              ; every key that runs undo runs undo-redo
 (keymap-global-set "s-k" #'kill-buffer)                ; Command+K on a Mac
+(evil-set-leader 'normal (kbd "SPC"))                  ; SPC as evil's leader, as Doom has it
 (evil-define-key 'normal 'global (kbd "<leader>fz") #'org-roam-node-find)
 (evil-define-key '(normal visual) org-mode-map (kbd "gh") #'org-metaleft)
 (evil-global-set-key 'normal (kbd "gb") #'switch-to-buffer)
 (define-key evil-normal-state-map (kbd "C-u") #'scroll-down-command)
+(setq evil-want-C-u-scroll t)                          ; or Evil's own C-u scroll, as Doom has it
 (which-key-add-key-based-replacements "C-c n" "notes")
 (which-key-add-keymap-based-replacements org-mode-map "C-c t" "todo")
 ```
@@ -140,7 +149,7 @@ string or `(kmacro "...")`, which plays those keys; or `(lambda () (interactive)
 
 **Key syntax** is kbd's: the modifiers `C-`, `M-`, `S-` and `s-`; `RET`, `TAB`, `SPC`, `DEL`, `ESC`; `<f1>` to
 `<f10>`; `<up>`, `<down>`, `<left>`, `<right>`, `<home>`, `<end>`, `<prior>`, `<next>`, `<delete>`, `<backspace>`,
-`<return>`, `<tab>`, `<escape>`; `<leader>` in evil's maps (SPC, Grimacs's only leader); and `<remap> <command>`.
+`<return>`, `<tab>`, `<escape>`, `<insert>`; `<leader>` in evil's maps; and `<remap> <command>`.
 At most 6 keys in a sequence. No keyboard gives Grimacs a `C-M-` chord (Ctrl with Alt is AltGr, which types) or
 `<f11>` and `<f12>`: a binding with one is skipped, with a note.
 
@@ -150,10 +159,17 @@ order, and C-h k names the line: `C-c j runs the command org-roam-dailies-goto-t
 
 **Rules:**
 - `C-g`, `ESC` and `M-x` can never be bound or unbound (`C-g can't be bound`).
-- A key with keys under it (`C-x`, `C-c`, `C-h`, `C-c n`, `SPC` in normal state) cannot be bound: `C-x has keys
-  under it: bind a key under it instead`.
+- A key with keys under it (`C-x`, `C-c`, `C-h`, `C-c n`, `<leader>`) cannot be bound: `C-x has keys under it: bind
+  a key under it instead`.
 - With evil mode on, your keys in normal and visual state run when no count or operator is waiting; a sequence
   that is none of yours goes on to evil's own keys.
+
+**The leader,** as in Evil: there is none until `(evil-set-leader STATE KEY)` sets one. STATE is `'normal`,
+`'visual`, `'insert`, `'replace`, `'emacs`, `'motion` (normal and visual), a list of them, or `nil` for all; KEY is one
+key (`(kbd "SPC")`, `(kbd ",")`, `(kbd "C-SPC")`). That key then runs `<leader>`'s keys: Grimacs's own, Doom's
+(`<leader> f f` find-file, `<leader> b b`, `<leader> n r f`, `<leader> t e` evil-mode, docs/GRIMACS.md section 2.9),
+and those you bind with `<leader>` in evil-define-key or define-key. Without it SPC in normal state is Evil's
+`evil-forward-char`, and a `<leader>` binding waits for a leader. A local leader (the third argument) is a note.
 - Keys in insert state start with a modifier or a named key (`C-c a`, `<f5>`), never a plain letter.
 - The chips at the bottom of the screen and Back are not keys, and stay as they are.
 
@@ -219,7 +235,7 @@ y-or-n or yes-or-no opens, it stops and the question waits for you. It may fill 
 | `after-init-hook`, `emacs-startup-hook` | once, at Grimacs's first open in a run, after init.el. A command that leaves Grimacs (`save-buffers-kill-terminal`, `butterfly`, `kill-emacs`) is refused there, so a start can always be undone |
 | `find-file-hook` | after a file or note is visited |
 | `org-mode-hook`, `markdown-mode-hook`, `text-mode-hook` (all three text modes), `emacs-lisp-mode-hook` | when a buffer of that mode is made |
-| `before-save-hook`, `after-save-hook` | on the saves you ask for (`C-x C-s`, `s-s`, `:w`, `SPC f s`); never on the 2-second write or an auto-save copy |
+| `before-save-hook`, `after-save-hook` | on the saves you ask for (`C-x C-s`, `s-s`, `:w`, `<leader> f s`); never on the 2-second write or an auto-save copy |
 
 A hook never runs inside itself, and holds at most 64 functions.
 
@@ -291,7 +307,6 @@ Taken quietly, because Grimacs already behaves so or has nothing to set:
 (save-place-mode 1)
 (vertico-mode 1)
 (org-roam-db-autosync-mode)
-(evil-set-leader 'normal (kbd "SPC"))
 (put 'narrow-to-region 'disabled nil)
 ```
 
@@ -307,7 +322,7 @@ Listed under `Not in Grimacs (skipped)`, one line each:
 (let ((x 1)) (message "%d" x))
 (shell-command "make")
 (require 'init-evil)                  ; a file of the init folder loads with (load "init-evil")
-(evil-set-leader 'normal (kbd ","))   ; Grimacs's leader is SPC
+(evil-set-leader 'normal (kbd "SPC m") t)   ; no local leader in Grimacs
 ```
 
 ## Limits, and what an init file never does
