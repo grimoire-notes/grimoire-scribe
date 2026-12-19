@@ -753,8 +753,9 @@ M-x has the rest by name: org-id-get-create; org-roam-alias-add and -remove, org
 org-roam-ref-add and -remove (in `.org` notes only); org-roam-node-random, org-roam-db-sync, org-roam-capture,
 grimacs-capture-markdown, grimacs-chord-chart, recentf, revert-buffer, recover-this-file and butterfly.
 
-`M-x evil-mode` turns on vim's keys as Doom Emacs has them (normal, insert and visual state, operators and text
-objects, `.`, `:` and the SPC leader; docs/GRIMACS.md section 2.9); C-x, C-c and M-x keep working in every state.
+`M-x evil-mode` turns on vim's keys as standard Evil has them (normal, insert, visual, replace and Emacs state,
+operators and text objects, registers, marks, macros, `.` and `:`; a leader only when the init file sets one with
+evil-set-leader; docs/GRIMACS.md section 2.9); C-x, C-c and M-x keep working in every state.
 
 In the minibuffer typing filters at once; C-n, C-p and the arrows move; Page Down and Up (C-v, M-v) page; Tab
 completes the common prefix; RET takes the selected row (or the input when nothing matches); M-RET takes the input
