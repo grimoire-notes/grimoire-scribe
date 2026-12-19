@@ -1337,15 +1337,30 @@ announcements: goingToScreenSaver draws the sleep screen, outOfScreenSaver is th
    drawn, since the inversion is applied as it presents) and the front light's warmth
    (`live_set_warmth`: `light_warmth()`, as read once at Grimoire's start or as the Display sheet
    last set it, at every tick, so the main loop never waits on lipc for it; 255 without warm light);
-   every stream starts with one. The browser's picture follows both until its own Invert colors
-   switch or Warmth slider says otherwise: inverted, the whole page is black; warmth tints the
-   picture's light (the paper, or the ink when inverted) from white at 0 to 2400 K at 24, in even
-   steps of mireds, in the pixels so a recording has it. Its Brightness slider (10% to 100%,
-   remembered by the browser in localStorage, never sent to the Kindle) dims that light the same
-   way, warm or not: black stays black, and on transparent paper only inverted ink has light to
-   dim. A slider's step only asks for a frame, which draws the whole picture once however many
-   steps came, and nothing sets a slider a pointer holds: a state frame meanwhile changes what the
-   Kindle has, not the thumb, and a warmth let go on the Kindle's follows the Kindle's again. The page itself is dark, as every share
+   every stream starts with one. The browser's picture follows Invert colors until its own switch
+   says otherwise (for that visit), and the front light's warmth only while its Warmth is "As on
+   the Kindle": inverted, the whole page is black; warmth tints the picture's light (the paper, or
+   the ink when inverted) from white at 0 to 2400 K at 24, in even steps of mireds, in the pixels
+   so a recording has it. Its Brightness slider (10% to 100%; the Kindle's own light is never
+   changed) dims that light the same way, warm or not: black stays black, and on transparent paper
+   only inverted ink has light to dim. The Warmth (a level, or follow) and the Brightness are kept
+   on the Kindle (issue #604; settings.ini `live_warmth`, `live_brightness`): every viewer asks for
+   them at each connection (`GET /live/look`, answered from what the app gave the server at Live
+   view's start, `httpd_live_look_set`), so a browser, a profile or an app's in-memory pane that
+   keeps nothing starts from the newest any viewer chose; where nothing is kept they are halfway
+   (12) and 90%, the owner's defaults. A choice goes back once a slider is let go and has rested
+   400 ms (a drag sends nothing until then, a run of key presses one), and "As on the Kindle" as
+   follow: `POST /live/look` with no body and the choice in an `X-Grimoire-Look` header
+   (`warmth=8`, `brightness=60`, or both), as `/live/key` takes a key, from any paired viewer,
+   Share's or the link's (the look is how the browsers show the picture, not an action on the
+   Kindle), and only what that page changed, so a page that has not seen another viewer's newer
+   warmth never puts its own back with a brightness. The app takes it at its next tick
+   (`live_look_tick`) and saves settings.ini; a choice the Kindle did not take (asleep, out of
+   reach) is sent at the page's next connection, and the browser keeps it in localStorage too,
+   which is all a Grimoire without `/live/look` has. A slider's step only asks for a frame, which
+   draws the whole picture once however many steps came, and nothing sets a slider a pointer holds:
+   a state frame meanwhile changes what the Kindle has, not the thumb, and a warmth let go on the
+   front light's own level stays that level (only "As on the Kindle" follows the light). The page itself is dark, as every share
    page is (httpd.c's :root colors), around a screen drawn as the Kindle draws it. The canvas on
    the page has a pixel for each of the screen's and is filled by averaging (web/live.js present():
    each pixel the alpha-weighted mean of the area of the full-size picture it covers, for the rect
@@ -1693,7 +1708,9 @@ announcements: goingToScreenSaver draws the sleep screen, outOfScreenSaver is th
    quick ink painted while PNGs decode and retired by the batch that holds it, the ink epochs in
    either order, the pen stream's states, Monitor mode, how the pen stream retries, and the Warmth
    and Brightness sliders: never moved while held, one draw a frame, brightness composed with
-   warmth, inverted colors and transparent paper and remembered), and checks
+   warmth, inverted colors and transparent paper, halfway and 90% where nothing is kept, the
+   Kindle's kept look at each connection, one POST of what changed once a slider rests, "As on the
+   Kindle" kept as follow, and this browser's localStorage where the Kindle keeps none), and checks
    that no viewer outlives the app. test_live (rust/tests/test_live.rs) checks the ring, the frames
    and the watermark against the viewer children over socket pairs.
 2. **SSH / rsync** - `tools/grimoire-pull` (Mac) rsyncs `root/notebooks` from the Kindle
@@ -5423,7 +5440,8 @@ included. The log says when its frame reached the panel (`link: the watch questi
 a slow start can be read from it. A yes is spent when the token is issued. The token is the link's own
 (`link_live_open`): one at a time, good from the address that asked for it and from no other (`session_scopes`), first
 used within 30 s (`LINK_LIVE_FIRST_MS`), for watching only (`/live/keys` lists no keys for it and `POST /live/key`
-answers 403), and it takes none of Share's sessions. Allowing another computer ends the first one's Live view. Its
+answers 403), and it takes none of Share's sessions. Its viewer keeps the picture's look as a browser does
+(`/live/look`, issue #604: how the viewers show the picture, not an action on the Kindle). Allowing another computer ends the first one's Live view. Its
 viewers stop with its session (`live::live_end_link_viewers`), and Live view stops 8 s after the link's last viewer
 left, unless Share's own viewers watch; Share's screen opening Live view makes it Share's (`link::live_shared`), from
 its Live view button or by Share opening while Live view runs (`share_open_live`). Live view's frames travel as for

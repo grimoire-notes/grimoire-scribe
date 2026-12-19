@@ -4,7 +4,8 @@
 // stream retries. Then the size engine (stored sizes, keys, Ctrl+wheel), one compose a frame and
 // no canvas made again for a resize that keeps the size, the rail (its sheets, fading, clicks
 // that give focus back), the held eraser's renewals, picture in picture in each tier (the page's
-// own view drawing nothing while it floats), and View settings' Warmth and Brightness sliders.
+// own view drawing nothing while it floats), and View settings' Warmth and Brightness sliders and
+// the look the Kindle keeps (#604).
 'use strict';
 const fs = require('fs'), path = require('path'), vm = require('vm');
 const SOURCE = fs.readFileSync(path.join(__dirname, '../web/live.js'), 'utf8');
@@ -773,36 +774,46 @@ module.exports = async function browserChecks(ok) {
         await turn();
         ok('pip: without picture in picture, the button pops the picture out', !!q.button('pip') && !q.button('pictureInPicture'));
     }
-    // View settings' sliders. A drag's steps draw the picture once a frame; a state frame while one is
-    // held never moves its thumb or the picture; let go on the Kindle's warmth (with no change event,
-    // as Chrome sends none for a drag that ends where the last one did) the picture follows the
-    // Kindle's again. Brightness dims the light, warm or not, inverted or on transparent paper, is
-    // remembered, and "As on the Kindle" leaves it be.
-    {
-        const {pictureLight} = require('../web/live.js');
-        const store = {'grimoire.live.brightness': '60'};
-        const q = page(null, {storage: store});
-        // (the Kindle's pixels: paper at the first, ink at the second, paper after)
+    // View settings' sliders, on a Grimoire that keeps no look (no /live/look: this browser's
+    // localStorage keeps it, as before #604). A drag's steps draw the picture once a frame; a state
+    // frame while one is held never moves its thumb or the picture; let go (with no change event, as
+    // Chrome sends none for a drag that ends where the last one did) the level chosen stays, the
+    // front light's own level too, and is kept. Brightness dims the light, warm or not, inverted or
+    // on transparent paper, is kept, and "As on the Kindle" takes warmth back to the front light's,
+    // kept as follow, and leaves brightness be.
+    const {pictureLight} = require('../web/live.js');
+    const lit = (warm, b, a = 255) => pictureLight(warm, b).concat(a).join();
+    // (a page whose Kindle's pixels are paper at the first, ink at the second, paper after; what it
+    // last drew, and its sliders)
+    function lookPage(respond, store) {
+        const q = page(respond, store ? {storage: store} : {});
         q.raw.getImageData = (x, y, w, h) => {
             const data = new Uint8ClampedArray(w * h * 4).fill(255);
             data[4] = data[5] = data[6] = 0;
             return {data};
         };
         const shownCtx = q.canvases[2].ctx;
-        const draws = () => shownCtx.calls.filter(c => c[0] === 'putImageData').length;
-        const px = i => {  // (pixel i of the picture as last drawn: r,g,b,a)
+        q.draws = () => shownCtx.calls.filter(c => c[0] === 'putImageData').length;
+        q.px = i => {  // (pixel i of the picture as last drawn: r,g,b,a)
             const c = shownCtx.calls.filter(c => c[0] === 'putImageData').pop();
             return Array.from(c[1].data.slice(i * 4, i * 4 + 4)).join();
         };
-        const lit = (warm, b, a = 255) => pictureLight(warm, b).concat(a).join();
+        const range = max => q.elements.find(e => e.tag === 'input' && e.type === 'range' && e.max === max);
+        q.warmth = range('24'); q.bright = range('100');
+        q.keepTimers = () => q.timers.filter(x => x.ms === 400);
+        return q;
+    }
+    {
+        const store = {'grimoire.live.brightness': '60', 'grimoire.live.warmth': 'follow'};
+        const posts = [];
+        const q = lookPage((url, now, o) => { if (o && o.method === 'POST') posts.push(url); return null; }, store);
+        const {draws, px, warmth, bright} = q;
         await turn();
         const t = q.readers['/live/stream'];
         t.push(hello(1)); t.push(frame(5, new Uint8Array([0, 0, 8]))); await turn(); q.paint();
-        const range = max => q.elements.find(e => e.tag === 'input' && e.type === 'range' && e.max === max);
-        const warmth = range('24'), bright = range('100');
-        ok('sliders: warmth shows the Kindle\'s, brightness the one remembered, its percent said', warmth.value === '8' &&
-            bright.value === '60' && bright['@aria-valuetext'] === '60%');
-        ok('sliders: the picture is in the Kindle\'s warmth at the remembered brightness, ink black', px(0) === lit(8, 60) &&
+        ok('sliders: warmth shows the Kindle\'s (kept as follow), brightness the one kept, its percent said', warmth.value === '8' &&
+            bright.value === '60' && bright['@aria-valuetext'] === '60%' && q.button('follow').hidden === true);
+        ok('sliders: the picture is in the Kindle\'s warmth at the kept brightness, ink black', px(0) === lit(8, 60) &&
             px(1) === '0,0,0,255');
         warmth.listeners.pointerdown[0]({});
         const before = draws();
@@ -819,25 +830,101 @@ module.exports = async function browserChecks(ok) {
         q.handlers['document.pointerup']({});
         q.paint();
         t.push(frame(5, new Uint8Array([0, 0, 22]))); await turn(); q.paint();
-        ok('sliders: let go on the Kindle\'s warmth, the picture follows the Kindle\'s again', warmth.value === '22' &&
-            px(0) === lit(22, 60) && q.button('follow').hidden === true);
+        ok('sliders: let go on the Kindle\'s own warmth, the level chosen stays, kept as a level, not followed',
+            warmth.value === '20' && px(0) === lit(20, 60) && q.button('follow').hidden === false &&
+            store['grimoire.live.warmth'] === '20');
         bright.listeners.pointerdown[0]({});
         bright.value = '35'; bright.input(); q.paint();
+        ok('sliders: a brightness step is not kept yet', store['grimoire.live.brightness'] === '60');
         bright.change();
-        ok('sliders: brightness is the picture\'s at the next frame, and remembered', store['grimoire.live.brightness'] === '35' &&
-            px(0) === lit(22, 35) && px(1) === '0,0,0,255' && bright['@aria-valuetext'] === '35%');
+        ok('sliders: brightness is the picture\'s at the next frame, and kept once let go', store['grimoire.live.brightness'] === '35' &&
+            px(0) === lit(20, 35) && px(1) === '0,0,0,255' && bright['@aria-valuetext'] === '35%');
         const invert = q.button('invert');
         invert.click(); q.paint();
-        ok('sliders: inverted, the paper is black and the ink in the dimmed warm light', px(0) === '0,0,0,255' && px(1) === lit(22, 35));
+        ok('sliders: inverted, the paper is black and the ink in the dimmed warm light', px(0) === '0,0,0,255' && px(1) === lit(20, 35));
         q.button('clear').click(); q.paint();
         ok('sliders: on transparent paper too, inverted: the ink in the dimmed light, the paper clear', px(0).endsWith(',0') &&
-            px(1) === lit(22, 35));
+            px(1) === lit(20, 35));
         invert.click(); q.paint();
         ok('sliders: transparent paper, not inverted: black ink, no light to dim', px(0).endsWith(',0') && px(1) === '0,0,0,255');
         q.button('clear').click();
         warmth.listeners.pointerdown[0]({}); warmth.value = '2'; warmth.input(); warmth.change(); q.paint();
         q.button('follow').click(); q.paint();
-        ok('sliders: As on the Kindle takes warmth back to the Kindle\'s and leaves brightness be', warmth.value === '22' &&
-            bright.value === '35' && px(0) === lit(22, 35));
+        ok('sliders: As on the Kindle takes warmth back to the Kindle\'s, kept as follow, and leaves brightness be',
+            warmth.value === '22' && bright.value === '35' && px(0) === lit(22, 35) && store['grimoire.live.warmth'] === 'follow' &&
+            q.button('follow').hidden === true);
+        ok('sliders: a Grimoire without /live/look is sent no look', posts.length === 0 && q.keepTimers().length === 0);
+    }
+    // Nothing kept, in this browser or on the Kindle: warmth halfway and 90% brightness, whatever the
+    // front light's (#604, the owner: "change the default to 90 Brightness and warmth at halfway"),
+    // with "As on the Kindle" there to follow it. The same where the browser keeps nothing at all.
+    for (const store of [{}, null]) {
+        const q = lookPage(null, store);
+        await turn();
+        q.readers['/live/stream'].push(hello(1)); q.readers['/live/stream'].push(frame(5, new Uint8Array([0, 0, 8])));
+        await turn(); q.paint();
+        ok('look: nothing kept' + (store ? '' : ' (no storage)') + ', warmth halfway and brightness 90%, As on the Kindle offered',
+            q.warmth.value === '12' && q.bright.value === '90' && q.px(0) === lit(12, 90) && q.button('follow').hidden === false);
+    }
+    // The look the Kindle keeps (#604): GET /live/look at each connection gives it, over this
+    // browser's own. A drag sends nothing at its steps; let go, once the choice has rested, one POST
+    // (X-Grimoire-Look) of what changed; a run of key presses one too; "As on the Kindle" is kept as
+    // follow. A reconnection takes the newest any viewer chose, but for what this page chose and
+    // the Kindle did not take, which it sends then.
+    {
+        let kept = {warmth: 5, brightness: 70}, refuse = false;
+        const posts = [];
+        const store = {'grimoire.live.brightness': '40', 'grimoire.live.warmth': '20'};
+        const q = lookPage((url, now, o) => {
+            if (url !== '/live/look') return null;
+            if (o && o.method === 'POST') {
+                posts.push(o.headers['X-Grimoire-Look']);
+                return refuse ? {ok: false, status: 503} : {ok: true};
+            }
+            return {ok: true, json: async () => kept};
+        }, store);
+        const {px, warmth, bright} = q;
+        await turn();
+        let t = q.readers['/live/stream'];
+        t.push(hello(1)); t.push(frame(5, new Uint8Array([0, 0, 8]))); await turn(); q.paint();
+        ok('look: the Kindle\'s kept look at the connection, over this browser\'s', q.fetches.includes('/live/look') &&
+            warmth.value === '5' && bright.value === '70' && px(0) === lit(5, 70) && q.button('follow').hidden === false);
+        bright.listeners.pointerdown[0]({});
+        for (const v of ['65', '60', '55']) { bright.value = v; bright.input(); }
+        q.paint();
+        ok('look: a drag\'s steps send nothing', posts.length === 0 && q.keepTimers().length === 0 && px(0) === lit(5, 55));
+        q.handlers['document.pointerup']({}); bright.change();
+        ok('look: let go, kept in this browser at once, sent to the Kindle once it rests',
+            store['grimoire.live.brightness'] === '55' && posts.length === 0 && q.keepTimers().length > 0);
+        q.keepTimers().pop().fn(); await turn();
+        ok('look: one POST, of the brightness alone', posts.join('|') === 'brightness=55');
+        for (const v of ['6', '7', '8']) { warmth.value = v; warmth.input(); warmth.change(); }
+        q.paint();
+        q.keepTimers().pop().fn(); await turn();
+        ok('look: a run of key presses sends one POST, the warmth alone (the front light\'s level, kept as a level)',
+            posts.join('|') === 'brightness=55|warmth=8' && warmth.value === '8' && q.button('follow').hidden === false);
+        for (const x of q.keepTimers()) x.fn();
+        await turn();
+        ok('look: nothing sent twice', posts.length === 2);
+        q.button('follow').click(); q.paint();
+        q.keepTimers().pop().fn(); await turn();
+        ok('look: As on the Kindle is kept as follow', posts[2] === 'warmth=follow' && store['grimoire.live.warmth'] === 'follow' &&
+            warmth.value === '8' && q.button('follow').hidden === true);
+        // Another viewer chooses meanwhile; this page's next brightness is not taken (the Kindle asleep).
+        kept = {warmth: 3, brightness: 30};
+        refuse = true;
+        bright.listeners.pointerdown[0]({}); bright.value = '35'; bright.input(); q.handlers['document.pointerup']({});
+        q.keepTimers().pop().fn(); await turn();
+        ok('look: a choice the Kindle does not take', posts[3] === 'brightness=35');
+        refuse = false;
+        t.end();
+        for (let i = 0; i < 3; i++) await turn();
+        q.timers.filter(x => x.ms === 500).pop().fn();
+        for (let i = 0; i < 3; i++) await turn();
+        t = q.readers['/live/stream'];
+        t.push(hello(2)); t.push(frame(5, new Uint8Array([0, 0, 8]))); await turn(); q.paint();
+        ok('look: a reconnection takes the newest kept warmth, and sends the brightness the Kindle did not take',
+            warmth.value === '3' && bright.value === '35' && px(0) === lit(3, 35) && posts[4] === 'brightness=35' &&
+            posts.length === 5 && q.button('follow').hidden === false);
     }
 };

@@ -91,14 +91,23 @@
         const c = rgb(1e6 / (1e6 / 6500 + (1e6 / 2400 - 1e6 / 6500) * w)), white = rgb(6500);
         return c.map((v, i) => Math.round(Math.min(255, Math.max(0, v * 255 / white[i]))));
     }
-    // The picture's brightness, this page's own (the Kindle's light is never told): a percent of the
-    // light, BRIGHT_MIN..100 in steps of BRIGHT_STEP, stored as one. A stored value it cannot read
-    // is 100.
-    const BRIGHT_MIN = 10, BRIGHT_STEP = 5;
+    // The picture's look, the viewers' own (the Kindle's light is never told), kept on the Kindle
+    // (GET and POST /live/look, settings.ini; this browser's localStorage too, all an older Grimoire
+    // has): its warmth, a level 0..WARMEST or null to follow the front light's own ('follow' as
+    // kept), and its brightness, a percent of the light, BRIGHT_MIN..100 in steps of BRIGHT_STEP.
+    // Halfway and 90% where nothing is kept (#604, the owner: "change the default to 90 Brightness
+    // and warmth at halfway"), and for a kept value it cannot read.
+    const BRIGHT_MIN = 10, BRIGHT_STEP = 5, LOOK_WARMTH = 12, LOOK_BRIGHT = 90;
     function liveBrightness(v) {
         const n = Number(v);
-        if (v === null || v === undefined || v === '' || !Number.isFinite(n)) return 100;
+        if (v === null || v === undefined || v === '' || !Number.isFinite(n)) return LOOK_BRIGHT;
         return Math.min(100, Math.max(BRIGHT_MIN, Math.round(n / BRIGHT_STEP) * BRIGHT_STEP));
+    }
+    function liveWarmth(v) {
+        if (v === 'follow') return null;
+        const n = Number(v);
+        if (v === null || v === undefined || v === '' || typeof v === 'boolean' || !Number.isFinite(n)) return LOOK_WARMTH;
+        return Math.min(WARMEST, Math.max(0, Math.round(n)));
     }
     // The light the picture is drawn in: the front light's color at a warmth, dimmed to a brightness
     // (a percent). The paper is in it, and the ink while inverted; black stays black.
@@ -1065,7 +1074,7 @@
     }
 
     if (typeof module !== 'undefined' && module.exports) {
-        module.exports = {Frames, lightColor, liveBrightness, pictureLight, BRIGHT_MIN, readPen, penMark, drawMark,
+        module.exports = {Frames, lightColor, liveBrightness, liveWarmth, pictureLight, BRIGHT_MIN, LOOK_WARMTH, LOOK_BRIGHT, readPen, penMark, drawMark,
             filmFit, recordType, H264, filmConfig, filmChoices, annexbNals, annexbSample, avcCOf, mp4Boxes, MP4_SCALE,
             CodecRecorder, readStyle, readSamples, FastInk, Playout, Timeline, inkWidth, PaintAges, shade, INK_LEVEL, areaAverage, DOT_SIZES, DOT_COLORS,
             dotColor, dotSize, liveKeyCode, liveKeyMods, keyEditing, LiveKeyboard, LivePopout, ZOOMS, liveSize, sizeValue,
@@ -1128,8 +1137,8 @@
     const ORDER = [0, 1, RING, TOAST];
     // size: the picture's size (liveSize), remembered; Monitor mode and a pop-out or PiP window fit
     // it whatever it is. shownSize: viewSize's answer at the last layout. bright: the picture's
-    // brightness (liveBrightness), remembered.
-    let size = {mode: 'fit'}, shownSize = null, bright = 100;
+    // brightness (liveBrightness), as this browser keeps it until the Kindle says (fetchLook).
+    let size = {mode: 'fit'}, shownSize = null, bright = LOOK_BRIGHT;
     try {
         layerOn[0] = localStorage.getItem('grimoire.layer.toolbar') !== '0';
         layerOn[1] = localStorage.getItem('grimoire.layer.status') !== '0';
@@ -1447,9 +1456,12 @@
     // the browser has no Document Picture-in-Picture, how to give it one.
     const pictureBox = group(settingsSheet, words.picture);
     // invertChoice, warmthChoice: null while the picture follows the Kindle's Invert colors and front
-    // light warmth, else this page's own. kindleWarmth: null on a Kindle without warm light.
+    // light warmth, else this page's own (invertChoice for this visit; warmthChoice kept, liveWarmth,
+    // as this browser keeps it until the Kindle says: fetchLook). kindleWarmth: null on a Kindle
+    // without warm light.
     let clear = false, recorder = null, chunks = [], kindleInvert = false, invertChoice = null;
-    let kindleWarmth = null, warmthChoice = null, light = [255, 255, 255];
+    let kindleWarmth = null, warmthChoice = LOOK_WARMTH, light = [255, 255, 255];
+    try { warmthChoice = liveWarmth(localStorage.getItem('grimoire.live.warmth')); } catch (e) { /* private browsing: the default */ }
     const invertSwitch = switchRow(words.invert, pictureBox, false, () => {
         const want = !inverted();
         invertChoice = want === kindleInvert ? null : want;  // (back to the Kindle's: following it again)
@@ -1458,8 +1470,9 @@
     // The sliders. A step only takes the value and asks for a frame, whose look() draws the picture
     // once however many steps came (a look draws the whole screen again, too slow for every step of
     // a drag). held: the slider a pointer is dragging, whose value nothing else sets until it is let
-    // go (a state frame meanwhile changes what the Kindle has, never the thumb); let go, a warmth
-    // that is the Kindle's follows the Kindle's again.
+    // go (a state frame meanwhile changes what the Kindle has, never the thumb); let go, the value is
+    // kept (keepLook), a warmth that is the front light's too as the level chosen: only "As on the
+    // Kindle" follows the front light.
     let held = null, lookQueued = false;
     function slider(label, min, max, step, take) {
         const row = el('label', 'slider', pictureBox);
@@ -1473,25 +1486,72 @@
             take(Number(s.value));
             lookSoon();
         });
-        s.addEventListener('change', letGo);
+        s.addEventListener('change', () => letGo(s));
         row.append(label, s);
         return s;
     }
-    function letGo() {
+    function letGo(s) {
         held = null;
-        if (warmthChoice === (kindleWarmth || 0)) warmthChoice = null;
         lookSoon();
+        keepLook(s === warmthSlider ? 'warmth' : 'brightness');
     }
-    for (const type of ['pointerup', 'pointercancel']) document.addEventListener(type, () => { if (held) letGo(); });
+    for (const type of ['pointerup', 'pointercancel']) document.addEventListener(type, () => { if (held) letGo(held); });
     const warmthSlider = slider(words.warmth, 0, WARMEST, 1, v => { warmthChoice = v; });
     const followButton = button(words.follow, () => {
         invertChoice = warmthChoice = null;
         look();
+        keepLook('warmth');
     }, pictureBox, 'follow');
-    const brightSlider = slider(words.brightness, BRIGHT_MIN, 100, BRIGHT_STEP, v => {
-        bright = liveBrightness(v);
-        try { localStorage.setItem('grimoire.live.brightness', String(bright)); } catch (e) { /* this visit only */ }
-    });
+    const brightSlider = slider(words.brightness, BRIGHT_MIN, 100, BRIGHT_STEP, v => { bright = liveBrightness(v); });
+    // The look kept (#604). This browser keeps it at once (localStorage); the Kindle (POST
+    // /live/look, its X-Grimoire-Look header: "warmth=follow", "brightness=60") once the choice has
+    // rested KEEP_MS, so a drag sends nothing until it is let go and a run of key presses sends one.
+    // Only what was chosen here goes (unkept: not taken by the Kindle yet), so a page that has not
+    // seen another viewer's newer warmth never puts its own back with a brightness; what the Kindle
+    // did not take (asleep, out of reach) goes at the next connection. GET /live/look at each
+    // connection (run) gives this page the newest kept, but for what it has not got to the Kindle
+    // yet or a pointer holds; keeps: the Kindle answered it (an older Grimoire has no /live/look:
+    // the look is this browser's then).
+    const KEEP_MS = 400;
+    let keeps = false, keepTimer = null;
+    const unkept = new Set();
+    function lookWord(k) {
+        return k === 'warmth' ? (warmthChoice === null ? 'follow' : String(warmthChoice)) : String(bright);
+    }
+    function keepLook(k) {
+        try { localStorage.setItem('grimoire.live.' + k, lookWord(k)); } catch (e) { /* this visit only */ }
+        if (!keeps) return;
+        unkept.add(k);
+        clearTimeout(keepTimer);
+        keepTimer = setTimeout(sendLook, KEEP_MS);
+    }
+    async function sendLook() {
+        keepTimer = null;
+        const sent = [...unkept].map(k => [k, lookWord(k)]);
+        if (!sent.length) return;
+        try {
+            const r = await fetch('/live/look', {method: 'POST', cache: 'no-store', credentials: 'same-origin',
+                headers: {'X-Grimoire-Look': sent.map(([k, v]) => k + '=' + v).join(',')}});
+            if (!r.ok) return;
+        } catch (e) { return; /* sent again at the next connection */ }
+        for (const [k, v] of sent) if (lookWord(k) === v) unkept.delete(k);  // (chosen again since: its own send follows)
+    }
+    async function fetchLook() {
+        let kept;
+        try {
+            const r = await fetch('/live/look', {cache: 'no-store', credentials: 'same-origin'});
+            if (!r.ok || !r.json) return;
+            kept = await r.json();
+        } catch (e) { return; /* an older Grimoire, or out of reach: the look stays as it is */ }
+        if (!kept || typeof kept !== 'object') return;
+        keeps = true;
+        if (unkept.size && keepTimer === null) sendLook();
+        const w = liveWarmth(kept.warmth), b = liveBrightness(kept.brightness);
+        let changed = false;
+        if (!unkept.has('warmth') && held !== warmthSlider && w !== warmthChoice) { warmthChoice = w; changed = true; }
+        if (!unkept.has('brightness') && held !== brightSlider && b !== bright) { bright = b; changed = true; }
+        if (changed) look();
+    }
     const clearButton = switchRow(words.clear, pictureBox, false, () => {
         clear = !clear;
         clearButton.setAttribute('aria-checked', String(clear));
@@ -1806,7 +1866,8 @@
     function inverted() { return invertChoice === null ? kindleInvert : invertChoice; }
     function warmth() { return warmthChoice === null ? (kindleWarmth || 0) : warmthChoice; }
     // The Invert switch and the Warmth and Brightness sliders as they stand, "As on the Kindle" only
-    // while the first two say otherwise, the page (black while inverted) and the picture.
+    // while the picture does not follow the Kindle's Invert colors or front light, the page (black
+    // while inverted) and the picture.
     function look() {
         lookQueued = false;
         const on = inverted();
@@ -1814,8 +1875,7 @@
         showSlider(warmthSlider, warmth());
         showSlider(brightSlider, bright);
         brightSlider.setAttribute('aria-valuetext', pct(bright / 100));
-        followButton.hidden = (invertChoice === null || invertChoice === kindleInvert) &&
-            (warmthChoice === null || warmthChoice === (kindleWarmth || 0));
+        followButton.hidden = (invertChoice === null || invertChoice === kindleInvert) && warmthChoice === null;
         light = pictureLight(warmth(), bright);
         bodies(b => {
             b.classList.toggle('inverted', on);
@@ -2711,6 +2771,7 @@
                 }
                 if (r.ok && r.body) {
                     delay = 500;
+                    fetchLook();  // (the newest look kept, at each connection: it comes long before the first tiles are drawn)
                     how = await read(r.body.getReader());
                 }
             } catch (e) { /* the Kindle went to sleep, or out of reach: try again */ }
