@@ -53,8 +53,8 @@ const H_WK: i32 = 9;
 const H_MINI: i32 = 10;
 const H_DASH: i32 = 11;
 const H_FOOTER: i32 = 12;
-/// the capture's card: the template menu's rows, the calendar's days (grimacscapture.rs)
-const H_CAP: i32 = 13;
+/// the capture's card: the template menu's rows, the calendar's days (grimacscapture.rs; 14: #610's corfu popup has 13)
+const H_CAP: i32 = 14;
 
 /// The chips of the echo row.
 pub(crate) const CHIPS: [&str; 4] = ["C-x", "C-c", "M-x", "C-g"];
