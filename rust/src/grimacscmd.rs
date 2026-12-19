@@ -668,6 +668,27 @@ pub(crate) fn visit(a: &mut App, rel: &str, place: Place) -> bool {
     made_and_shown(a, i, fresh, place)
 }
 
+/// A note's buffer, made (not shown) when none visits it yet, as org-roam's find-file-noselect makes it
+/// (grimacsroamedit.rs): its index. None when the note cannot be read or no buffer may be made (said in the echo
+/// area).
+pub(crate) fn note_buffer(a: &mut App, rel: &str) -> Option<usize> {
+    if !roam_rel_ok(rel, true) {
+        echo(a, note_refusal(rel));
+        return None;
+    }
+    if let Some(i) = buffer_of_rel(a, rel) {
+        return (!st(a).bufs[i].lazy || load_lazy(a, i)).then_some(i);
+    }
+    let (d, why, stamp, dirs_missing) = read_doc(a, rel)?;
+    if !make_room(a) {
+        return None;
+    }
+    let name = unique_name(a, base_name(rel));
+    let folder = rel.rsplit_once('/').map_or("", |(d, _)| d).to_string();
+    st(a).bufs.push(Buffer { name, loc: Loc::Note(rel.to_string()), folder, doc: d, why, stamp, dirs_missing, ..Default::default() });
+    Some(st(a).bufs.len() - 1)
+}
+
 /// A visited buffer shown; one just made runs its mode's hooks and find-file-hook (grimacsrun.rs) once it is in
 /// front.
 fn made_and_shown(a: &mut App, i: usize, fresh: bool, place: Place) -> bool {
@@ -2481,7 +2502,7 @@ pub(crate) fn run(a: &mut App, c: Cmd) {
         Cmd::TableCreate | Cmd::TableAlign | Cmd::CtrlCMinus | Cmd::ShiftMetaUp | Cmd::ShiftMetaDown => {}
         Cmd::Refile | Cmd::RefileCopy | Cmd::ArchiveSubtree | Cmd::ArchiveTag | Cmd::ArchiveSibling => {}
         Cmd::Export | Cmd::ExportMdFile | Cmd::ExportMdBuffer | Cmd::ExportHtmlFile | Cmd::ExportHtmlBuffer | Cmd::ExportTextFile | Cmd::ExportTextBuffer => {}
-        Cmd::RoamExtractSubtree | Cmd::RoamRefFind | Cmd::RoamPromoteBuffer | Cmd::RoamDemoteBuffer => {}
+        Cmd::RoamExtractSubtree | Cmd::RoamRefile | Cmd::RoamRefFind | Cmd::RoamPromoteBuffer | Cmd::RoamDemoteBuffer => {}
         Cmd::RoamBuffer => crate::grimacsroambuf::toggle(a),
         Cmd::Graph => graph(a),
         Cmd::ChordChart => chord_chart(a),
@@ -3308,7 +3329,7 @@ pub(crate) fn isearch_step(a: &mut App, back: bool) {
 /// handed to the minibuffer with their folded texts. The index is waited for (up to 300 ms) only while it has
 /// nothing from before: no cache was read and no pass has ended; else its pass goes on on idle ticks and the rows
 /// follow it (cmd::tick).
-fn node_cands(a: &mut App) {
+pub(crate) fn node_cands(a: &mut App) {
     if !roam_complete() && !roam_warm() {
         roam_sync_now(300);
     }

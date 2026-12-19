@@ -1,23 +1,30 @@
 //! Grimacs's org-roam node commands (Rust only, Grimacs, issue #612; docs/GRIMACS.md, section 2.3): M-x
-//! org-roam-extract-subtree, org-roam-ref-find, org-roam-promote-entire-buffer and
+//! org-roam-extract-subtree, org-roam-refile, org-roam-ref-find, org-roam-promote-entire-buffer and
 //! org-roam-demote-entire-buffer, as org-roam does them (its maps bind none of them to a key).
 //!
 //! - extract-subtree: the heading at point becomes a note of its own. Its path is asked ("Extract node to: ", in
 //!   Notes, org-roam-extract-new-file-path filled in: `%<%Y%m%d%H%M%S>-${slug}.org`); the subtree, given an id when
 //!   it has none, is cut, made a top heading and then the file's node as promote-entire-buffer makes it, written
 //!   (never over a file) and indexed at once. The source is saved; one undo there takes the cut back.
+//! - refile: the subtree at point (before the first heading the whole note, demoted first) or the region (a tree)
+//!   goes last under the node picked (node-find's rows, the nodes alone), a level below it, in that node's buffer
+//!   (made, not shown, when none visits it): undo works in both. A note left empty is deleted and its buffer
+//!   killed, without a question, as org-roam does.
 //! - ref-find: "Ref: " over every node's refs as org-roam's refs table keeps them, each node's title beside its ref;
 //!   the node picked is visited.
 //! - promote-entire-buffer and demote-entire-buffer: one undo step each; the headings' tags aligned again as Org's
 //!   promote and demote align them (column 77).
 
+use std::rc::Rc;
+
 use crate::grimacs::{self as g, cur, echo, st, Ask, Kind};
 use crate::grimacscmd as cmd;
 use crate::grimacskeys::Cmd;
-use crate::grimacsmini::{Cand, MiniEnd};
+use crate::grimacsmini::{mini_set_cands, Cand, MiniEnd};
 use crate::grimacsorg::{headings, subtree_at};
 use crate::notelink::LinkTo;
 use crate::prelude::*;
+use crate::roam::CandidateKind;
 use crate::textview::*;
 
 /// Org's org-tags-column (-77): a heading's tags end at column 77, a space before them at least.
@@ -29,6 +36,8 @@ pub(crate) enum RoamAsk {
     /// extract-subtree's path: the buffer, its text when asked, the subtree and its level, and the edits that give
     /// it its id
     Extract { buf: String, text: String, s: usize, e: usize, level: usize, ids: Vec<TextEdit> },
+    /// refile's node: the buffer, its text when asked, and the region (None: the node at point)
+    Refile { buf: String, text: String, region: Option<(usize, usize)> },
     /// ref-find's ref: each row's ref and node
     RefFind(Vec<(String, String)>),
 }
@@ -285,6 +294,43 @@ fn name_title(rel: &str) -> String {
     b.rsplit_once('.').map_or(b, |x| x.0).to_string()
 }
 
+// ---- refile's tree ----
+
+/// org-kill-is-subtree-p: the text starts with a heading (blank lines before it at most) and none after it is
+/// above its level.
+fn is_tree(t: &str) -> bool {
+    let mut first = 0;
+    for (_, l, _) in lines(t) {
+        let n = level_of(l);
+        if first == 0 {
+            if n > 0 {
+                first = n;
+            } else if !l.trim().is_empty() {
+                return false;
+            }
+        } else if n > 0 && n < first {
+            return false;
+        }
+    }
+    first > 0
+}
+
+/// org-paste-subtree's text for a tree put at `level`: its headings moved so its first is at `level`, a line break
+/// at its end, its first heading's tags aligned (org-align-tags).
+fn pasted(tree: &str, level: usize) -> String {
+    let mut t = tree.to_string();
+    if !t.ends_with('\n') {
+        t.push('\n');
+    }
+    let old = lines(&t).map(|(_, l, _)| level_of(l)).find(|&n| n > 0).unwrap_or(level);
+    let mut out = apply_str(&t, &sorted(shift_edits(&t, 0, level as isize - old as isize)));
+    let first = lines(&out).find(|(_, l, _)| level_of(l) > 0).map(|(ls, l, _)| (ls, l.len(), aligned(l)));
+    if let Some((ls, n, a)) = first {
+        out.replace_range(ls..ls + n, &a);
+    }
+    out
+}
+
 // ---- the commands ----
 
 /// The buffer in front as an Org buffer whose text may change: its text. None (nothing said, as Org's commands in
@@ -436,6 +482,137 @@ fn extract_answer(a: &mut App, buf: &str, text: &str, s: usize, e: usize, level:
     g::sync_mode_now(a);
 }
 
+/// M-x org-roam-refile: the node asked for (node-find's rows, the nodes alone; org-roam-node-read's "Node: ").
+fn refile(a: &mut App) {
+    let Some(t) = org_text(a, true) else { return };
+    let b = cur(a);
+    let region = b.doc.buf.has_selection().then(|| b.doc.buf.selection());
+    let buf = b.name.clone();
+    // TRANSLATORS: (also) M-x org-roam-refile's prompt (org-roam's): the node the subtree goes under.
+    cmd::open_mini(a, Ask::Roam(RoamAsk::Refile { buf, text: t, region }), tr("Node: "), "", Vec::new(), false);
+    // (node-find's rows made without drawing them, the pages after the nodes left out, then drawn once)
+    st(a).mini.open = false;
+    cmd::node_cands(a);
+    let s = st(a);
+    s.mini.open = true;
+    let n = s.cands.iter().take_while(|c| matches!(c.kind, CandidateKind::Node { .. })).count();
+    if n < s.mini.cands.len() {
+        let cands: Vec<Cand> = s.mini.cands[..n].to_vec();
+        let keys = s.mini.keys.as_ref().map(|k| Rc::new(k.first(n)));
+        mini_set_cands(&mut s.mini, cands, keys);
+    }
+    g::mini_refresh(a);
+}
+
+/// The node a node-read answer names: the row picked, or the input as a row's text.
+fn node_answered(a: &mut App, e: &MiniEnd) -> Option<String> {
+    let s = st(a);
+    let k = match e {
+        MiniEnd::Pick(i, _) => s.cands.get(*i).map(|c| c.kind.clone()),
+        MiniEnd::Input(t) | MiniEnd::Create(t) => s.cands.iter().find(|c| c.text == t.trim()).map(|c| c.kind.clone()),
+        _ => return None,
+    };
+    match k {
+        Some(CandidateKind::Node { id, .. }) => Some(id),
+        _ => {
+            // TRANSLATORS: (also) when M-x org-roam-refile's answer is no node.
+            echo(a, tr("No matches"));
+            None
+        }
+    }
+}
+
+/// refile's node answered: the tree put last under it, taken from where it was.
+fn refile_answer(a: &mut App, buf: &str, text: &str, region: Option<(usize, usize)>, e: &MiniEnd) {
+    let Some(id) = node_answered(a, e) else { return };
+    let Some(_) = asked_in(a, buf, text) else { return };
+    let rel = cur(a).rel().to_string();
+    let caret = cur(a).doc.buf.caret();
+    if crate::roamfile::node_at(text, Dialect::Org, &rel, caret, 0).is_some_and(|n| n.id == id) {
+        // TRANSLATORS: Grimacs's echo area (org-roam's own words) when M-x org-roam-refile's node is the one at
+        // point. One line of about 1100 px at 44 px.
+        echo(a, tr("Target is the same as current node"));
+        return;
+    }
+    let Some(node) = crate::roam::roam_node(&id) else {
+        // TRANSLATORS: (also) when M-x org-roam-refile's node is gone from the index: %s its id.
+        echo(a, &cformat!(tr("No node with ID %s"), id.as_str()));
+        return;
+    };
+    if node.dialect != Dialect::Org {
+        // TRANSLATORS: Grimacs's echo area when M-x org-roam-refile's node is in a Markdown note, which an Org
+        // subtree cannot go in: %s the note's path in Notes. One line of about 1500 px at 44 px.
+        echo(a, &cformat!(tr("Not an Org note: %s"), node.file.as_str()));
+        return;
+    }
+    // (the tree, and what goes from the source: the region; the subtree at point; before the first heading the
+    // whole note, demoted)
+    let (tree, ds, de) = match region {
+        Some((r0, r1)) => {
+            if !is_tree(&text[r0..r1]) {
+                // TRANSLATORS: Grimacs's echo area (Org's own words, two spaces after the first sentence as Emacs
+                // writes it) when M-x org-roam-refile's region does not start with a heading or holds one above
+                // its first. C-y is a key (keep it). One line of about 1900 px at 44 px.
+                echo(a, tr("The kill is not a (set of) tree(s).  Use ‘C-y’ to yank anyway"));
+                return;
+            }
+            (text[r0..r1].to_string(), r0, r1)
+        }
+        None => match subtree_at(text, Dialect::Org, caret) {
+            Some((s, e, _)) => (text[s..e].to_string(), s, e),
+            None => (apply_str(text, &demote_edits(text, &name_title(&rel))), 0, text.len()),
+        },
+    };
+    let same = node.file == rel;
+    let ti = if same { st(a).cur } else {
+        match cmd::note_buffer(a, &node.file) {
+            Some(i) => i,
+            None => return,
+        }
+    };
+    let Some(si) = g::buf_index(a, buf) else { return };
+    let tt = st(a).bufs[ti].doc.buf.text().to_string();
+    // (the node where its buffer has it now)
+    let Some(tn) = crate::roamfile::parse(&node.file, &tt, Dialect::Org, 0).nodes.into_iter().find(|n| n.id == id) else {
+        echo(a, &cformat!(tr("No node with ID %s"), id.as_str()));
+        return;
+    };
+    let level = tn.level as usize + 1;
+    let at = if tn.level == 0 { tt.len() } else { headings(&tt, Dialect::Org).into_iter().find(|h| h.at == tn.pos).map_or(tt.len(), |h| h.end) };
+    let lead = if at == tt.len() && !tt.is_empty() && !tt.ends_with('\n') { "\n" } else { "" };
+    let ins = format!("{lead}{}", pasted(&tree, level));
+    if same {
+        if (ds..de).contains(&tn.pos) || (ds < at && at < de) {
+            // TRANSLATORS: (also) when M-x org-roam-refile's node is inside the subtree or the region.
+            echo(a, tr("Cannot refile to position inside the tree or region"));
+            return;
+        }
+        let edits = sorted(vec![TextEdit { at, del: 0, ins: ins.clone() }, TextEdit { at: ds, del: de - ds, ins: String::new() }]);
+        let c = if at <= ds { ds + ins.len() } else { ds };
+        cmd::apply_edits(a, &edits, Some(c));
+        return;
+    }
+    if st(a).bufs[ti].doc.readonly || !textdoc_edits(&mut st(a).bufs[ti].doc, &[TextEdit { at, del: 0, ins }], now_ms()) {
+        echo(a, &cformat!(tr("Cannot write %s"), node.file.as_str()));
+        return;
+    }
+    let b = &mut st(a).bufs[ti];
+    b.dirty = true;
+    b.edited_at = now_ms() | 1;
+    cmd::apply_edits(a, &[TextEdit { at: ds, del: de - ds, ins: String::new() }], Some(ds));
+    // (a note left empty: its file deleted and its buffer killed, as org-roam does)
+    if st(a).cur == si && cur(a).doc.buf.len() == 0 {
+        if let Some(abs) = crate::roam::roam_abs_of(&rel) {
+            let _ = std::fs::remove_file(abs);
+        }
+        crate::roam::roam_note_gone(&rel);
+        st(a).bufs[si].dirty = false;
+        cmd::kill_at(a, si);
+        let c = st(a).cur;
+        cmd::show(a, c);
+    }
+}
+
 /// M-x org-roam-ref-find: "Ref: " over every node's refs, each node's title beside its ref.
 fn ref_find(a: &mut App) {
     if !crate::roam::roam_complete() && !crate::roam::roam_warm() {
@@ -471,6 +648,7 @@ pub(crate) fn answer(a: &mut App, q: RoamAsk, e: &MiniEnd) {
             };
             extract_answer(a, &buf, &text, s, end, level, &ids, &typed);
         }
+        RoamAsk::Refile { buf, text, region } => refile_answer(a, &buf, &text, region, e),
         RoamAsk::RefFind(rows) => ref_find_answer(a, &rows, e),
     }
 }
@@ -479,6 +657,7 @@ pub(crate) fn answer(a: &mut App, q: RoamAsk, e: &MiniEnd) {
 pub(crate) fn run(a: &mut App, c: Cmd) -> bool {
     match c {
         Cmd::RoamExtractSubtree => extract(a),
+        Cmd::RoamRefile => refile(a),
         Cmd::RoamRefFind => ref_find(a),
         Cmd::RoamPromoteBuffer => promote(a),
         Cmd::RoamDemoteBuffer => demote(a),
@@ -527,5 +706,15 @@ mod tests {
         let p = fill_path("%<%Y>-${slug}.org", "Top heading!", "ID", 0);
         assert!(p.ends_with("-top_heading.org") && p.len() == "1970-top_heading.org".len(), "{p}");
         assert_eq!(fill_path(" ${title}/${id}-${other} ", "T", "I", 0), "T/I-${other}");
+    }
+
+    /// org-kill-is-subtree-p's trees, and org-paste-subtree's levels.
+    #[test]
+    fn refile_takes_trees() {
+        assert!(is_tree("* A\nbody\n** B\n* C\n"));
+        assert!(is_tree("\n  \n** A\n*** B\n"));
+        assert!(!is_tree("line one\nline two\n"));
+        assert!(!is_tree("** A\n* B\n"));
+        assert_eq!(pasted("* A\nx\n** B", 3), "*** A\nx\n**** B\n");
     }
 }

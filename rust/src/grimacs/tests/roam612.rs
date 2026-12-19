@@ -299,6 +299,12 @@ fn undo(a: &mut App) {
     key(a, 22, 0);
 }
 
+/// The text of buffer `name`, in front or not.
+fn text_of(a: &mut App, name: &str) -> String {
+    let i = buf_index(a, name).unwrap_or_else(|| panic!("{name}"));
+    st(a).bufs[i].doc.buf.text().to_string()
+}
+
 /// #612: M-x org-roam-extract-subtree asks for the path org-roam offers ("Extract node to: ", the time and the
 /// heading's slug), writes the subtree as its own note with org-roam's file node (the drawer with the id made for
 /// it first, `#+title:` and the tags as `#+filetags:`, the child a top heading), indexes it at once and saves the
@@ -335,6 +341,91 @@ fn extract_subtree_makes_the_heading_a_note_of_its_own() {
     assert_eq!(std::fs::read_to_string(r.join("notes/s.org")).unwrap(), left, "the source saved");
     undo(&mut a);
     assert_eq!(raw_text(&mut a), src, "one undo: the subtree back as it was");
+}
+
+const RA: &str = ":PROPERTIES:\n:ID:       A-1\n:END:\n#+title: Alpha\n\nAlpha text.\n* Moving :m:\n:PROPERTIES:\n:ID:       M-1\n:END:\nmoving body\n** Sub\n* Stay\nstay body\n";
+const RB: &str = ":PROPERTIES:\n:ID:       B-1\n:END:\n#+title: Beta\n\nBeta text.\n* Target\n:PROPERTIES:\n:ID:       T-1\n:END:\ntarget body\n** Existing child\n* Later\n";
+
+/// M-x org-roam-refile with `title` typed and RET.
+fn refile_to(a: &mut App, title: &str) {
+    mx(a, "org-roam-refile");
+    assert_eq!(probe(a, "mini"), "Node: ");
+    typ(a, title);
+    key(a, RET, 0);
+}
+
+/// #612: M-x org-roam-refile moves the subtree at point last under the node picked, a level below it, its tags
+/// aligned (the texts org-roam 20260425 left); the target's buffer is made without being shown, and undo works in
+/// both buffers. A file node takes it as a top heading at the note's end.
+#[test]
+fn refile_moves_the_subtree_under_the_node_picked() {
+    let (mut a, _r) = roam_front("rx-refile", None, &[("a.org", RA), ("b.org", RB)]);
+    find_file(&mut a, "a.org");
+    cur(&mut a).doc.buf.set_caret(RA.find("moving body").unwrap(), false);
+    refile_to(&mut a, "Target");
+    assert_eq!(probe(&mut a, "buffer"), "a.org");
+    let a_left = ":PROPERTIES:\n:ID:       A-1\n:END:\n#+title: Alpha\n\nAlpha text.\n* Stay\nstay body\n";
+    assert_eq!(raw_text(&mut a), a_left);
+    let moving = format!("** Moving{}:m:", " ".repeat(77 - 9 - 3));
+    let b_now = format!(":PROPERTIES:\n:ID:       B-1\n:END:\n#+title: Beta\n\nBeta text.\n* Target\n:PROPERTIES:\n:ID:       T-1\n:END:\ntarget body\n** Existing child\n{moving}\n:PROPERTIES:\n:ID:       M-1\n:END:\nmoving body\n*** Sub\n* Later\n");
+    assert_eq!(text_of(&mut a, "b.org"), b_now);
+    // the rest of a.org to Beta's file node: last, a top heading
+    cur(&mut a).doc.buf.set_caret(a_left.find("stay body").unwrap(), false);
+    refile_to(&mut a, "Beta");
+    assert_eq!(raw_text(&mut a), ":PROPERTIES:\n:ID:       A-1\n:END:\n#+title: Alpha\n\nAlpha text.\n");
+    assert_eq!(text_of(&mut a, "b.org"), format!("{b_now}* Stay\nstay body\n"));
+    // undo in a.org, then in b.org
+    undo(&mut a);
+    undo(&mut a);
+    assert_eq!(raw_text(&mut a), RA);
+    find_file(&mut a, "b.org");
+    undo(&mut a);
+    undo(&mut a);
+    assert_eq!(raw_text(&mut a), RB);
+}
+
+/// #612: before the first heading org-roam-refile moves the whole note (demoted first: its title the heading, its
+/// tags the heading's); the note left empty is deleted and its buffer killed, without a question.
+#[test]
+fn refile_of_a_file_node_deletes_the_note_it_empties() {
+    let ra = ":PROPERTIES:\n:ID:       A-1\n:ROAM_ALIASES: al\n:END:\n#+title: Alpha\n#+filetags: :t:\n\nAlpha text.\n* Sub\nsub\n";
+    let rb = ":PROPERTIES:\n:ID:       B-1\n:END:\n#+title: Beta\n\nBeta text.\n";
+    let (mut a, r) = roam_front("rx-refile-file", None, &[("a.org", ra), ("b.org", rb)]);
+    find_file(&mut a, "a.org");
+    cur(&mut a).doc.buf.set_caret(ra.find("Alpha text").unwrap(), false);
+    refile_to(&mut a, "Beta");
+    assert!(!r.join("notes/a.org").exists(), "a.org deleted");
+    assert!(!probe(&mut a, "buffer.list").split('|').any(|b| b == "a.org"), "its buffer killed");
+    assert!(crate::roam::roam_node("A-1").is_none_or(|n| n.file != "a.org"));
+    let alpha = format!("* Alpha{}:t:", " ".repeat(77 - 7 - 3));
+    assert_eq!(text_of(&mut a, "b.org"), format!("{rb}{alpha}\n:PROPERTIES:\n:ID:       A-1\n:ROAM_ALIASES: al\n:END:\n\nAlpha text.\n** Sub\nsub\n"));
+}
+
+/// #612: with a region org-roam-refile moves the region when it is a tree (org-roam deletes from point instead,
+/// which is the region only when point is at its start: Grimacs deletes the region either way); a region that is
+/// no tree is refused with Org's words; the node at point is no target.
+#[test]
+fn refile_of_a_region_and_its_refusals() {
+    let ra = ":PROPERTIES:\n:ID:       A-1\n:END:\n#+title: Alpha\n\nIntro.\n* R1\nr1 body\n* R2\nr2 body\n* Keep\nkeep body\n";
+    let rb = ":PROPERTIES:\n:ID:       B-1\n:END:\n#+title: Beta\n\nBeta text.\n* H\n:PROPERTIES:\n:ID:       H-1\n:END:\nh text\n";
+    let (mut a, _r) = roam_front("rx-refile-region", None, &[("a.org", ra), ("b.org", rb)]);
+    find_file(&mut a, "a.org");
+    // (no tree: nothing moves)
+    cur(&mut a).doc.buf.set_caret(ra.find("Intro").unwrap(), false);
+    cur(&mut a).doc.buf.set_caret(ra.find("* R1").unwrap(), true);
+    refile_to(&mut a, "H");
+    assert_eq!(probe(&mut a, "echo"), "The kill is not a (set of) tree(s).  Use ‘C-y’ to yank anyway");
+    assert_eq!(raw_text(&mut a), ra);
+    // (the node at point: refused)
+    cur(&mut a).doc.buf.set_caret(ra.find("Intro").unwrap(), false);
+    refile_to(&mut a, "Alpha");
+    assert_eq!(probe(&mut a, "echo"), "Target is the same as current node");
+    // R1 and R2, point at the region's end
+    cur(&mut a).doc.buf.set_caret(ra.find("* R1").unwrap(), false);
+    cur(&mut a).doc.buf.set_caret(ra.find("* Keep").unwrap(), true);
+    refile_to(&mut a, "H");
+    assert_eq!(raw_text(&mut a), ":PROPERTIES:\n:ID:       A-1\n:END:\n#+title: Alpha\n\nIntro.\n* Keep\nkeep body\n");
+    assert_eq!(text_of(&mut a, "b.org"), format!("{rb}** R1\nr1 body\n** R2\nr2 body\n"));
 }
 
 /// #612: M-x org-roam-ref-find lists every node's refs as org-roam's refs table keeps them (a web address without

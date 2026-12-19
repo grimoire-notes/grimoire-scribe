@@ -775,9 +775,9 @@ fn bench_size(n: usize) -> (Vec<(&'static str, Cell)>, Corpus) {
     put("long note: a page down (C-v)", pg, rf_pg);
 
     // org-roam-extract-subtree on a long note (a heading in its middle): the path's RET, the note written, the
-    // source cut and saved
-    let mut ext = Vec::new();
-    let mut rf_ext = String::new();
+    // source cut and saved; org-roam-refile of that heading to another long note's node: the node's RET
+    let (mut ext, mut rfl) = (Vec::new(), Vec::new());
+    let (mut rf_ext, mut rf_rfl) = (String::new(), String::new());
     {
         let lrel = corpus.long[3].clone();
         let lorig = std::fs::read_to_string(notes.join(&lrel)).unwrap();
@@ -802,8 +802,22 @@ fn bench_size(n: usize) -> (Vec<(&'static str, Cell)>, Corpus) {
             std::fs::write(notes.join(&lrel), &lorig).unwrap();
             roam_note_saved(&lrel, &lorig);
         }
+        for _ in 0..RUNS {
+            let mut a = app_on(&root);
+            visit(&mut a, &lrel, mid);
+            let n0 = cur(&mut a).doc.buf.len();
+            mx(&mut a, "org-roam-refile");
+            typ(&mut a, "Long note 5");
+            let (t, rf) = timed(&mut a, RET, 0);
+            assert!(cur(&mut a).doc.buf.len() < n0, "moved");
+            rfl.push(t);
+            rf_rfl = rf;
+            // (neither note saved: the next run reads them as they were)
+            st(&mut a).bufs.iter_mut().for_each(|b| b.dirty = false);
+        }
     }
     put("extract-subtree: a long note's heading (RET)", ext, rf_ext);
+    put("refile: a long note's heading (RET)", rfl, rf_rfl);
 
     // capture: C-c n f with a new title, RET (the [Create] row); then C-c C-c
     let (mut cap, mut fin) = (Vec::new(), Vec::new());
