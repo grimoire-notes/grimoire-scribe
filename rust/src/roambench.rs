@@ -733,12 +733,138 @@ fn bench_size(n: usize) -> (Vec<(&'static str, Cell)>, Corpus) {
     put("capture: a new node made (RET)", cap, rf_cap);
     put("capture: finished (C-c C-c)", fin, rf_fin);
 
+    // #610: completion at point. The titles made (once per index generation); M-TAB in `[[]]` at a short note's end
+    // (corfu's popup on every title); then each character of "harbou" typed and the popup found again at the pause
+    // (the key and the tick that follows it)
+    let mut made_t = Vec::new();
+    for _ in 0..RUNS {
+        let t = Instant::now();
+        let n = crate::grimacscapf::Names::of_index();
+        made_t.push(ms(t));
+        assert!(!n.texts.is_empty());
+    }
+    put("completion: titles made (once per index)", made_t, String::new());
+    let (mut cpop, mut cch, mut cworst, mut rf_cpop, mut rf_cch) = (Vec::new(), Vec::new(), Vec::new(), String::new(), String::new());
+    {
+        let mut a = app_on(&root);
+        visit(&mut a, &corpus.short, 0);
+        for _ in 0..RUNS {
+            let n = cur(&mut a).doc.buf.len();
+            cur(&mut a).doc.buf.set_caret(n, false);
+            for code in [57, 26, 26, 27, 27] {
+                key(&mut a, code, 0);
+            }
+            key(&mut a, 48, C);
+            key(&mut a, 48, C);
+            let (t, rf) = timed(&mut a, 15, KEYMOD_ALT);
+            assert_ne!(probe(&mut a, "corfu"), "", "the popup");
+            cpop.push(t);
+            rf_cpop = rf;
+            let mut worst = 0.0f64;
+            for ch in "harbou".chars() {
+                let (k, m) = code_of(ch);
+                app_flush(&mut a);
+                app_presents_log(true);
+                let t = Instant::now();
+                grimacs_key(&mut a, &ev_of(k, m));
+                a.input_drained = true;
+                a.last_input = now_ms();
+                crate::grimacs::grimacs_tick(&mut a, now_ms());
+                let dt = ms(t);
+                a.input_drained = false;
+                grimacs_key_up(&mut a, &ev_of(k, m));
+                app_flush(&mut a);
+                rf_cch = refresh_of(&app_presents_log(false));
+                cch.push(dt);
+                worst = worst.max(dt);
+            }
+            assert_ne!(probe(&mut a, "corfu"), "", "the popup narrowed, still open");
+            cworst.push(worst);
+            key(&mut a, 34, C);
+        }
+        st(&mut a).bufs.iter_mut().for_each(|b| b.dirty = false);
+    }
+    put("completion: popup opened (M-TAB, all titles)", cpop, rf_cpop);
+    put("completion: a character typed (filter, draw)", cch, rf_cch);
+    put("completion: slowest of 6 characters", cworst, String::new());
+
+    // node-find with a two-word query (partial-completion): each character of "harb gard" typed
+    let (mut two, mut two_worst, mut rf_two) = (Vec::new(), Vec::new(), String::new());
+    {
+        let mut a = app_on(&root);
+        for _ in 0..RUNS {
+            key(&mut a, 46, C);
+            key(&mut a, 49, 0);
+            key(&mut a, 33, 0);
+            let mut worst = 0.0f64;
+            for ch in "harb gard".chars() {
+                let (k, m) = code_of(ch);
+                let (t, rf) = timed(&mut a, k, m);
+                two.push(t);
+                worst = worst.max(t);
+                rf_two = rf;
+            }
+            two_worst.push(worst);
+            key(&mut a, 34, C);
+        }
+    }
+    put("node-find: a character, two-word query", two, rf_two);
+    put("node-find: slowest of a two-word query", two_worst, String::new());
+
+    // node-find's rows made with a display template (the manual's: the title to `*`, the tags in gray), on the
+    // first C-c n f after the index changed
+    let (mut rows_t, mut rf_rows) = (Vec::new(), String::new());
+    {
+        let mut a = app_on(&root);
+        let mut cfg = (*st(&mut a).config).clone();
+        cfg.vars.node_template = crate::roamdisplay::node_template(&[("${title:*} ".into(), false), ("${tags:10}".into(), true)]);
+        st(&mut a).config = std::rc::Rc::new(cfg);
+        for _ in 0..RUNS {
+            st(&mut a).node_rows = None;
+            key(&mut a, 46, C);
+            key(&mut a, 49, 0);
+            let (t, rf) = timed(&mut a, 33, 0);
+            assert!(probe(&mut a, "mini").starts_with("Node: "));
+            rows_t.push(t);
+            rf_rows = rf;
+            key(&mut a, 34, C);
+        }
+    }
+    put("node-find: opened, display template rows made", rows_t, rf_rows);
+
+    // a save (C-x C-s) of a short note with 20 roam: links to titles (org-roam-link-auto-replace)
+    let (mut sv, mut rf_sv) = (Vec::new(), String::new());
+    {
+        let path = notes.join(&corpus.short);
+        let orig = std::fs::read_to_string(&path).unwrap();
+        let links: String = (0..20).map(|k| format!(" [[roam:{}]]", corpus.nodes[(k * 37) % corpus.nodes.len()].title)).collect();
+        for _ in 0..RUNS {
+            let mut a = app_on(&root);
+            visit(&mut a, &corpus.short, 0);
+            let n = cur(&mut a).doc.buf.len();
+            assert!(crate::textview::textdoc_replace(&mut cur(&mut a).doc, n, n, &links, now_ms()));
+            crate::grimacs::after(&mut a, crate::textview::Did::Edited);
+            app_flush(&mut a);
+            key(&mut a, 45, C);
+            let (t, rf) = timed(&mut a, 31, C);
+            assert_eq!(probe(&mut a, "dirty"), "0");
+            assert!(std::fs::read_to_string(&path).unwrap().contains("[[id:"), "made id links");
+            sv.push(t);
+            rf_sv = rf;
+            std::fs::write(&path, &orig).unwrap();
+            roam_note_saved(&corpus.short, &orig);
+        }
+        roam_revalidate();
+        pass(1_000_000);
+    }
+    put("save (C-x C-s) with 20 roam: links", sv, rf_sv);
+
     (out, corpus)
 }
 
 /// An operation's budget on the Kindle (#606), in ms, where it has one.
 fn budget_of(name: &str) -> &'static str {
-    if name.starts_with("node-find: a character") || name.starts_with("node-find: slowest") {
+    if name.starts_with("node-find: a character") || name.starts_with("node-find: slowest") || name.starts_with("completion: a character") || name.starts_with("completion: slowest") {
         "5"
     } else if name.starts_with("node-find: opened") || name.starts_with("id link") || name.starts_with("backlinks") {
         "50"

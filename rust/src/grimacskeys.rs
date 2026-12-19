@@ -36,6 +36,8 @@ pub enum Cmd {
     Dashboard,
     NodeFind,
     NodeInsert,
+    /// completion-at-point (M-TAB): org-roam's link completion, in corfu's popup (grimacscapf.rs, #610)
+    CompletionAtPoint,
     RoamBuffer,
     Graph,
     ChordChart,
@@ -267,6 +269,9 @@ pub const BINDINGS: &[(&str, Cmd)] = &[
     ("C-c d", Cmd::Dashboard),
     ("C-c n f", Cmd::NodeFind),
     ("C-c n i", Cmd::NodeInsert),
+    // (org-roam's completion-at-point functions; C-M-i, Emacs's other key for it, is Ctrl with Alt: AltGr, never a
+    // binding here)
+    ("M-TAB", Cmd::CompletionAtPoint),
     ("C-c n l", Cmd::RoamBuffer),
     ("C-c n g", Cmd::Graph),
     ("C-c n c", Cmd::ChordChart),
@@ -379,6 +384,7 @@ pub const COMMANDS: &[(&str, Cmd)] = &[
     ("bookmark-set", Cmd::BookmarkSet),
     ("butterfly", Cmd::Butterfly),
     ("capitalize-word", Cmd::CapitalizeWord),
+    ("completion-at-point", Cmd::CompletionAtPoint),
     ("copy-to-register", Cmd::CopyToRegister),
     ("crux-find-user-init-file", Cmd::FindInit),
     ("dashboard-open", Cmd::Dashboard),

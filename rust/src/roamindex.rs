@@ -1468,6 +1468,45 @@ pub fn ix_candidates(query_s: &str, pages: bool) -> Vec<RoamCandidate> {
     out
 }
 
+/// Every node's title and each of its aliases in ix_candidates's order (the newest file first), with the node: what
+/// org-roam-node-display-template's rows are made from (#610), the nodes not copied.
+pub fn ix_each_node_text(f: &mut dyn FnMut(&RoamNode, &str)) {
+    query(|x| {
+        for fi in file_order(x) {
+            for n in &x.files[fi].nodes {
+                f(n, &n.title);
+                for a in &n.aliases {
+                    f(n, a);
+                }
+            }
+        }
+    })
+}
+
+/// For each name, the ids of the nodes whose title or an alias is that name, exactly (org-roam-node-from-title-or-alias:
+/// case kept, each node once): one pass over the nodes for all of a save's roam: links (#610).
+pub fn ix_ids_named(names: &[String]) -> Vec<Vec<String>> {
+    let mut out = vec![Vec::new(); names.len()];
+    let mut at: HashMap<&str, Vec<usize>> = HashMap::new();
+    for (k, n) in names.iter().enumerate() {
+        at.entry(n.as_str()).or_default().push(k);
+    }
+    query(|x| {
+        for f in &x.files {
+            for n in &f.nodes {
+                for name in std::iter::once(&n.title).chain(&n.aliases) {
+                    for &k in at.get(name.as_str()).map_or(&[][..], |v| v.as_slice()) {
+                        if !out[k].contains(&n.id) {
+                            out[k].push(n.id.clone());
+                        }
+                    }
+                }
+            }
+        }
+    });
+    out
+}
+
 /// The node of a link's source and the link, for each link to node `id` (Org: id links; Markdown: id links and
 /// title links that name it), sorted by the source's title.
 fn node_links(x: &Index, id: &str) -> Vec<(RoamNode, usize, usize)> {
