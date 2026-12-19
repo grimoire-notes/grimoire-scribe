@@ -1369,6 +1369,8 @@ pub(crate) enum CapAsk {
     Prompt(Option<String>),
     /// `%^t` and the others: with a time, inactive
     Stamp(bool, bool),
+    /// a daily note's date: goto (else capture)
+    Daily(bool),
 }
 
 /// The calendar shown over a date question.
@@ -1393,12 +1395,37 @@ pub(crate) struct Menu {
     pub msg: String,
 }
 
+/// A prefix argument being typed (C-u, C-u 3, M-3, M--), and whether a command's keys have started since.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Count {
+    pub n: i64,
+    pub digits: bool,
+    pub neg: bool,
+    pub cu: u32,
+    pub armed: bool,
+}
+
+impl Count {
+    /// prefix-numeric-value
+    pub fn value(&self) -> i64 {
+        match (self.digits, self.neg) {
+            (true, false) => self.n,
+            (true, true) => -self.n,
+            (false, true) => -1,
+            (false, false) => 4i64.pow(self.cu.min(8)),
+        }
+    }
+}
+
 /// The capture's state in GrimacsState.
 #[derive(Default)]
 pub(crate) struct CapState {
     pub(crate) run: Option<Run>,
     pub(crate) menu: Option<Menu>,
     pub(crate) cal: Option<Cal>,
+    pub(crate) count: Option<Count>,
+    /// the daily notes as last listed: the index's generation and the folder they are of
+    days: Option<(u32, String, std::rc::Rc<Vec<String>>)>,
     /// the menu card's rows' keys (a tap's arg is the row)
     keys: Vec<String>,
 }
@@ -1406,6 +1433,11 @@ pub(crate) struct CapState {
 /// The init file's templates for C-c n f, C-c n i and M-x org-roam-capture (None: Grimacs's own).
 fn templates(a: &mut App) -> Option<Vec<CapTemplate>> {
     st(a).config.vars.capture_templates.clone()
+}
+
+/// The dailies' templates: the init file's, else org-roam's default.
+fn daily_templates(a: &mut App) -> Vec<CapTemplate> {
+    st(a).config.vars.dailies_templates.clone().unwrap_or_else(default_dailies)
 }
 
 /// A capture's context taken where it starts: the time, a new id, the selection, the clipboards, the note and the
@@ -1670,8 +1702,9 @@ pub(crate) fn abort(a: &mut App, i: usize) -> bool {
 
 // ---- the commands ----
 
-/// The capture's commands (grimacscmd::run asks here first): false for any other.
+/// The capture's and the dailies' commands (grimacscmd::run asks here first): false for any other.
 pub(crate) fn run(a: &mut App, c: Cmd) -> bool {
+    let now = crate::light::sys_wall_clock();
     match c {
         Cmd::Capture => {
             if templates(a).is_none() {
@@ -1680,9 +1713,212 @@ pub(crate) fn run(a: &mut App, c: Cmd) -> bool {
             crate::grimacscmd::open_mini(a, Ask::Cap(CapAsk::Node), tr("Node: "), "", Vec::new(), true);
             crate::grimacscmd::node_cands(a);
         }
+        Cmd::DailyToday => {
+            take_count(a);
+            daily(a, now, true);
+        }
+        Cmd::DailyCapture => {
+            let goto = take_count(a).is_some();
+            daily(a, now, goto);
+        }
+        Cmd::DailyYesterday | Cmd::DailyTomorrow | Cmd::DailyCaptureYesterday | Cmd::DailyCaptureTomorrow => {
+            let k = take_count(a).map_or(1, |c| c.value());
+            let back = matches!(c, Cmd::DailyYesterday | Cmd::DailyCaptureYesterday);
+            let days = if back { -k } else { k };
+            daily(a, now + days * 86400, matches!(c, Cmd::DailyYesterday | Cmd::DailyTomorrow));
+        }
+        Cmd::DailyGotoDate => {
+            take_count(a);
+            date_open(a, CapAsk::Daily(true), None, now, false, false);
+        }
+        Cmd::DailyCaptureDate => {
+            let goto = take_count(a).is_some();
+            date_open(a, CapAsk::Daily(goto), None, now, false, false);
+        }
+        Cmd::DailyNext | Cmd::DailyPrev => {
+            let k = take_count(a).map_or(1, |c| c.value());
+            daily_step(a, if c == Cmd::DailyPrev { -k } else { k });
+        }
+        Cmd::DailyFindDirectory => {
+            take_count(a);
+            let dir = st(a).config.vars.dailies_dir.clone();
+            let _ = crate::roam::roam_dir_ensure().and_then(|_| crate::roam::roam_mkdirs(&dir));
+            crate::dread::dread_open_notes(a, &dir);
+        }
         _ => return false,
     }
     true
+}
+
+/// A daily note's capture for the day of `t` (org-roam-dailies--capture): its templates, the time `t`.
+fn daily(a: &mut App, t: i64, goto: bool) {
+    let tpls = daily_templates(a);
+    let ctx = ctx_here(a, "", t);
+    let origin = cur(a).name.clone();
+    start(a, Run { daily: true, goto, tpls, ctx, origin, ..Default::default() });
+}
+
+/// org-roam-dailies--list-files: the index's notes inside the dailies' folder, made again only when the index
+/// moved.
+pub(crate) fn dailies(a: &mut App) -> std::rc::Rc<Vec<String>> {
+    if !crate::roam::roam_complete() && !crate::roam::roam_warm() {
+        crate::roam::roam_sync_now(300);
+    }
+    let dir = st(a).config.vars.dailies_dir.clone();
+    let gen = crate::roam::roam_generation();
+    if let Some((g0, d0, v)) = &st(a).cap.days {
+        if *g0 == gen && *d0 == dir {
+            return v.clone();
+        }
+    }
+    let v = std::rc::Rc::new(daily_list(&dir, crate::roam::roam_files().into_iter().map(|(r, _)| r)));
+    st(a).cap.days = Some((gen, dir, v.clone()));
+    v
+}
+
+/// The daily notes among `files` (relative to Notes): inside `dir`, `.org` and `.md`, no auto-save, backup or dot
+/// file; in directory-files-recursively's order (a folder's folders' notes before its own, each sorted).
+pub fn daily_list(dir: &str, files: impl Iterator<Item = String>) -> Vec<String> {
+    let pre = format!("{dir}/");
+    let mut v: Vec<String> = files
+        .filter(|r| {
+            let name = r.rsplit('/').next().unwrap_or(r);
+            let ext = name.rsplit_once('.').map_or("", |(_, e)| e);
+            r.starts_with(&pre) && (ext == "org" || ext == "md") && !name.starts_with('.') && !name.starts_with('#') && !name.ends_with('~')
+        })
+        .collect();
+    v.sort_by(|x, y| {
+        let (xs, ys): (Vec<&str>, Vec<&str>) = (x.split('/').collect(), y.split('/').collect());
+        for k in 0..xs.len().min(ys.len()) {
+            if xs[k] == ys[k] {
+                continue;
+            }
+            return match (k + 1 < xs.len(), k + 1 < ys.len()) {
+                (true, false) => std::cmp::Ordering::Less,
+                (false, true) => std::cmp::Ordering::Greater,
+                (true, true) => format!("{}/", xs[k]).cmp(&format!("{}/", ys[k])),
+                (false, false) => xs[k].cmp(ys[k]),
+            };
+        }
+        xs.len().cmp(&ys.len())
+    });
+    v
+}
+
+/// The date a daily note's name has (org-roam-dailies-calendar--file-to-date: the first YYYY-MM-DD in it).
+pub fn date_of_name(rel: &str) -> Option<CivilDate> {
+    let name = rel.rsplit('/').next().unwrap_or(rel);
+    let b = name.as_bytes();
+    (0..b.len().saturating_sub(9)).find_map(|i| {
+        let w = &b[i..i + 10];
+        let ok = w.iter().enumerate().all(|(k, c)| if k == 4 || k == 7 { *c == b'-' } else { c.is_ascii_digit() });
+        if !ok {
+            return None;
+        }
+        let n = |r: std::ops::Range<usize>| std::str::from_utf8(&w[r]).ok()?.parse::<u32>().ok();
+        let (y, m, d) = (n(0..4)?, n(5..7)?, n(8..10)?);
+        civil_valid(y as i32, m, d).then_some(CivilDate { y: y as i32, m: m as u8, d: d as u8 })
+    })
+}
+
+/// org-roam-dailies-goto-next-note (negative: previous) from the daily note in front.
+fn daily_step(a: &mut App, n: i64) {
+    let dir = st(a).config.vars.dailies_dir.clone();
+    let rel = if cur(a).kind == Kind::File { cur(a).loc.rel().map(str::to_string) } else { None };
+    let Some(rel) = rel.filter(|r| r.starts_with(&format!("{dir}/"))) else {
+        // TRANSLATORS: Grimacs's echo area for C-c n d f and C-c n d b outside a daily note (org-roam's words).
+        // About 600 px at 44 px.
+        echo(a, tr("Not in a daily-note"));
+        return;
+    };
+    let list = dailies(a);
+    let Some(pos) = list.iter().position(|r| *r == rel) else {
+        // TRANSLATORS: Grimacs's echo area for C-c n d f in a daily note the notes' index does not have yet
+        // (org-roam's words). One line of about 1500 px at 44 px.
+        echo(a, tr("Can't find current note file - have you saved it yet?"));
+        return;
+    };
+    if n >= 0 && pos + 1 == list.len() {
+        // TRANSLATORS: Grimacs's echo area for C-c n d f on the newest daily note (org-roam's words). About 600 px.
+        echo(a, tr("Already at newest note"));
+        return;
+    }
+    if n < 0 && pos == 0 {
+        // TRANSLATORS: Grimacs's echo area for C-c n d b on the oldest daily note (org-roam's words). About 600 px.
+        echo(a, tr("Already at oldest note"));
+        return;
+    }
+    let to = (pos as i64 + n).clamp(0, list.len() as i64 - 1) as usize;
+    let r = list[to].clone();
+    crate::grimacscmd::visit(a, &r, crate::grimacscmd::Place::Keep);
+}
+
+// ---- the prefix argument (C-u, M-3) ----
+
+/// C-u, M-0..M-9 and M-- typed as Emacs's prefix argument (where the keymaps leave them unbound, and evil mode is
+/// not in normal state), digits and `-` after them; the dailies' commands take it. True when the key was one.
+pub(crate) fn count_key(a: &mut App, ch: &str) -> bool {
+    let s = st(a);
+    if s.evil.on && s.evil.state != crate::grimacsevil::State::Insert {
+        s.cap.count = None;
+        return false;
+    }
+    if let Some(c) = s.cap.count {
+        if c.armed {
+            if !s.prefix.is_empty() {
+                return false;
+            }
+            s.cap.count = None;
+        }
+    }
+    let free = |a: &mut App, k: &str| crate::grimacsrun::lookup(a, k) == crate::grimacsinit::Found::Undefined;
+    let digit = |k: &str| k.len() == 1 && k.as_bytes()[0].is_ascii_digit();
+    let meta = ch.strip_prefix("M-").filter(|k| digit(k) || *k == "-");
+    let idle = st(a).prefix.is_empty();
+    let c = match st(a).cap.count {
+        None if !idle => return false,
+        None => {
+            if ch == "C-u" && free(a, ch) {
+                Count { cu: 1, ..Default::default() }
+            } else if let Some(k) = meta.filter(|_| free(a, ch)) {
+                if k == "-" {
+                    Count { neg: true, ..Default::default() }
+                } else {
+                    Count { n: k.parse().unwrap_or(0), digits: true, ..Default::default() }
+                }
+            } else {
+                return false;
+            }
+        }
+        Some(mut c) => {
+            let k = meta.unwrap_or(ch);
+            if digit(k) {
+                c.n = (c.n * 10 + k.parse::<i64>().unwrap_or(0)).min(999_999);
+                c.digits = true;
+            } else if k == "-" && !c.digits && !c.neg {
+                c.neg = true;
+            } else if ch == "C-u" && !c.digits && !c.neg {
+                c.cu += 1;
+            } else {
+                c.armed = true;
+                st(a).cap.count = Some(c);
+                return false;
+            }
+            c
+        }
+    };
+    st(a).cap.count = Some(c);
+    st(a).echo = match (c.digits, c.neg) {
+        (true, _) => format!("C-u {}{}-", if c.neg { "-" } else { "" }, c.n),
+        (false, true) => "C-u --".to_string(),
+        (false, false) => format!("{}-", vec!["C-u"; c.cu.max(1) as usize].join(" ")),
+    };
+    true
+}
+
+/// The prefix argument given to the command running, taken (None: none).
+fn take_count(a: &mut App) -> Option<Count> {
+    st(a).cap.count.take()
 }
 
 // ---- the minibuffer's answers ----
@@ -1730,7 +1966,7 @@ pub(crate) fn answer(a: &mut App, q: CapAsk, e: crate::grimacsmini::MiniEnd) {
             }
             step(a);
         }
-        CapAsk::Stamp(..) => date_answer(a, q, &text),
+        CapAsk::Stamp(..) | CapAsk::Daily(_) => date_answer(a, q, &text),
     }
 }
 
@@ -1757,7 +1993,7 @@ pub(crate) fn mini_changed(a: &mut App) {
                 menu_key(a, &k.to_string());
             }
         }
-        Ask::Cap(CapAsk::Stamp(..)) => {
+        Ask::Cap(CapAsk::Stamp(..) | CapAsk::Daily(_)) => {
             let input = st(a).mini.input.text().to_string();
             let Some(cal) = st(a).cap.cal.as_ref() else { return };
             if let Some((d, _)) = parse_date(&input, cal.today, cal.future) {
@@ -1779,7 +2015,7 @@ pub(crate) fn mini_key(a: &mut App, ch: &str) -> bool {
             menu_key(a, ch);
             true
         }
-        Ask::Cap(CapAsk::Stamp(..)) => cal_key(a, ch),
+        Ask::Cap(CapAsk::Stamp(..) | CapAsk::Daily(_)) => cal_key(a, ch),
         _ => false,
     }
 }
@@ -1865,7 +2101,7 @@ pub(crate) fn tap(a: &mut App, arg: i32) {
                 menu_key(a, &k);
             }
         }
-        Ask::Cap(CapAsk::Stamp(..)) => {
+        Ask::Cap(CapAsk::Stamp(..) | CapAsk::Daily(_)) => {
             let d = civil_from_days(arg as i64);
             if let Some(c) = st(a).cap.cal.as_mut() {
                 c.sel = d;
@@ -1883,7 +2119,7 @@ pub(crate) fn tap(a: &mut App, arg: i32) {
 pub(crate) fn draw_card(a: &mut App) -> Rect {
     match st(a).ask {
         Ask::Cap(CapAsk::Menu) => draw_menu(a),
-        Ask::Cap(CapAsk::Stamp(..)) => draw_cal(a),
+        Ask::Cap(CapAsk::Stamp(..) | CapAsk::Daily(_)) => draw_cal(a),
         _ => RECT_EMPTY,
     }
 }
@@ -1944,10 +2180,28 @@ const MONTHS: [&str; 12] = ["January", "February", "March", "April", "May", "Jun
 fn date_open(a: &mut App, q: CapAsk, prompt: Option<&str>, t: i64, future: bool, time: bool) {
     let today = calendar_today();
     let shown = crate::grimacsinit::format_time(if time { "%Y-%m-%d %H:%M" } else { "%Y-%m-%d" }, t);
-    let lead = prompt.map_or(String::new(), |p| format!("{p} "));
+    let lead = match (&q, prompt) {
+        (_, Some(p)) => format!("{p} "),
+        // TRANSLATORS: Grimacs's prompt for a daily note's date (org-roam's words), before org-read-date's
+        // "Date+time [...]: ". About 500 px at 44 px.
+        (CapAsk::Daily(true), None) => format!("{} ", tr("Find daily-note: ")),
+        // TRANSLATORS: Grimacs's prompt for the date a daily note's capture goes to (org-roam's words), before
+        // org-read-date's "Date+time [...]: ". About 600 px at 44 px.
+        (CapAsk::Daily(false), None) => format!("{} ", tr("Capture to daily-note: ")),
+        _ => String::new(),
+    };
     let p = format!("{lead}{}", cformat!(tr("Date+time [%s]: "), shown.as_str()));
-    st(a).cap.cal = Some(Cal { month: (today.y, today.m), sel: today, today, marked: Vec::new(), future, cells: Vec::new() });
+    let marked = marked_days(a);
+    st(a).cap.cal = Some(Cal { month: (today.y, today.m), sel: today, today, marked, future, cells: Vec::new() });
     crate::grimacscmd::open_mini(a, Ask::Cap(q), &p, "", Vec::new(), false);
+}
+
+/// The days with a daily note, from the index (sorted).
+fn marked_days(a: &mut App) -> Vec<CivilDate> {
+    let mut v: Vec<CivilDate> = dailies(a).iter().filter_map(|r| date_of_name(r)).collect();
+    v.sort();
+    v.dedup();
+    v
 }
 
 /// What is typed read as org-read-date reads it (grimacsagenda's subset: `2026-12-24`, `12-24`, `24`, `+3`, `-1`,
@@ -1990,6 +2244,20 @@ fn date_answer(a: &mut App, q: CapAsk, text: &str) {
             let s = crate::grimacsagenda::stamp_text(&crate::grimacsagenda::Stamp { date: d, time, active: !inactive });
             run.ctx.answers.push(s);
             step(a);
+        }
+        CapAsk::Daily(goto) => {
+            // (org-read-date's time: that day at this time of day)
+            let now = crate::light::sys_wall_clock();
+            let mut t = now + (civil_days(d) - civil_days(cal.today)) * 86400;
+            for _ in 0..3 {
+                let tm = crate::util::local_tm(t);
+                let got = CivilDate { y: tm.tm_year + 1900, m: (tm.tm_mon + 1) as u8, d: tm.tm_mday as u8 };
+                if got == d {
+                    break;
+                }
+                t += if got < d { 3600 } else { -3600 };
+            }
+            daily(a, t, goto);
         }
         _ => {}
     }
@@ -2141,7 +2409,7 @@ fn draw_day(a: &mut App, d: CivilDate, cell: Rect) {
 }
 
 /// The runner's and the tests' `cap.` probes: `menu` (the card's lines), `cal.sel`, `cal.month`, `cal.marked`,
-/// `redraws` (the screen's, whole or over the body).
+/// `count`, `redraws` (the screen's, whole or over the body).
 pub(crate) fn probe(s: &g::GrimacsState, k: &str) -> Option<String> {
     Some(match k {
         "menu" => match (&s.cap.run, &s.cap.menu) {
@@ -2157,6 +2425,7 @@ pub(crate) fn probe(s: &g::GrimacsState, k: &str) -> Option<String> {
         "cal.sel" => s.cap.cal.as_ref().map_or(String::new(), |c| civil_text(c.sel)),
         "cal.month" => s.cap.cal.as_ref().map_or(String::new(), |c| civil_month_text(c.month.0, c.month.1)),
         "cal.marked" => s.cap.cal.as_ref().map_or(String::new(), |c| c.marked.iter().map(|d| civil_text(*d)).collect::<Vec<_>>().join(" ")),
+        "count" => s.cap.count.map_or(String::new(), |c| c.value().to_string()),
         "redraws" => s.redraws.to_string(),
         _ => return None,
     })
@@ -2450,6 +2719,7 @@ mod screen_tests {
 
     const C: i32 = KEYMOD_CTRL;
     const M: i32 = KEYMOD_ALT;
+    const S: i32 = KEYMOD_SHIFT;
     const RET: i32 = 28;
 
     /// C-c n then `k`.
@@ -2614,6 +2884,109 @@ mod screen_tests {
         key(&mut a, 37, C);
         assert_eq!(probe(&mut a, "echo"), "Capture aborted");
         assert_eq!(notes(&r, "orig.org"), ":PROPERTIES:\n:ID:       A1\n:END:\n#+title: Orig\n\n, said.\nAdded \n");
+        let _ = std::fs::remove_dir_all(&r);
+    }
+
+    fn daily(d: &str) -> (String, String) {
+        (format!("daily/{d}.org"), format!(":PROPERTIES:\n:ID:       D-{d}\n:END:\n#+title: {d}\n"))
+    }
+
+    /// #611 dailies: goto-date and capture-date ask for the date with the calendar (days with a note marked, the
+    /// keys move it, a typed date or a tap picks); next and previous note with counts; find-directory.
+    #[test]
+    fn dailies_by_date() {
+        let days = [ymd(-20), ymd(-3), ymd(-1)];
+        let files: Vec<(String, String)> = days.iter().map(|d| daily(d)).collect();
+        let fs: Vec<(&str, &str)> = files.iter().map(|(a, b)| (a.as_str(), b.as_str())).collect();
+        let (mut a, r) = front_init("daily", "", &fs);
+        c_c_n(&mut a, "d");
+        typ(&mut a, "f");
+        assert_eq!(probe(&mut a, "echo"), "Not in a daily-note");
+        c_c_n(&mut a, "d");
+        typ(&mut a, "c");
+        assert_eq!(probe(&mut a, "mini"), format!("Find daily-note:  Date+time [{}]: ", ymd(0)));
+        assert_eq!(probe(&mut a, "cap.cal.marked"), days.join(" "));
+        assert_eq!(probe(&mut a, "cap.cal.sel"), ymd(0));
+        // the calendar's moves: S-arrows always, C-f and the arrows with nothing typed, `.` today
+        key(&mut a, 106, S);
+        assert_eq!(probe(&mut a, "cap.cal.sel"), ymd(1));
+        key(&mut a, 108, 0);
+        assert_eq!(probe(&mut a, "cap.cal.sel"), ymd(8));
+        key(&mut a, 48, C);
+        key(&mut a, 25, C);
+        assert_eq!(probe(&mut a, "cap.cal.sel"), ymd(0));
+        let redraws = probe(&mut a, "cap.redraws");
+        key(&mut a, 33, C);
+        assert_eq!(probe(&mut a, "cap.redraws"), redraws, "a day's move draws its two days alone");
+        typ(&mut a, ".");
+        assert_eq!(probe(&mut a, "cap.cal.sel"), ymd(0));
+        // `>` scrolls a month: today still shown, kept
+        typ(&mut a, ">");
+        assert_eq!(probe(&mut a, "cap.cal.sel"), ymd(0));
+        typ(&mut a, "<");
+        // a typed date, RET: the note of that day
+        typ(&mut a, &days[1]);
+        assert_eq!(probe(&mut a, "cap.cal.sel"), days[1]);
+        key(&mut a, RET, 0);
+        assert_eq!(probe(&mut a, "file"), format!("daily/{}.org", days[1]));
+        // previous, next, with counts
+        c_c_n(&mut a, "d");
+        typ(&mut a, "b");
+        assert_eq!(probe(&mut a, "file"), format!("daily/{}.org", days[0]));
+        key(&mut a, 3, M);
+        c_c_n(&mut a, "d");
+        typ(&mut a, "f");
+        assert_eq!(probe(&mut a, "file"), format!("daily/{}.org", days[2]));
+        c_c_n(&mut a, "d");
+        typ(&mut a, "f");
+        assert_eq!(probe(&mut a, "echo"), "Already at newest note");
+        key(&mut a, 12, M);
+        c_c_n(&mut a, "d");
+        typ(&mut a, "f");
+        assert_eq!(probe(&mut a, "file"), format!("daily/{}.org", days[1]));
+        // capture-date: a tap on a day; the default template's entry
+        c_c_n(&mut a, "d");
+        typ(&mut a, "v");
+        assert!(probe(&mut a, "mini").starts_with("Capture to daily-note:  Date+time ["));
+        let day = civil_add_days(calendar_today(), -1);
+        tap(&mut a, &format!("cap.{}", civil_days(day)));
+        assert_eq!((probe(&mut a, "file"), probe(&mut a, "capture")), (format!("daily/{}.org", days[2]), "1".into()), "{} {}", probe(&mut a, "echo"), probe(&mut a, "text"));
+        typ(&mut a, "Done");
+        key(&mut a, 46, C);
+        key(&mut a, 46, C);
+        assert_eq!(notes(&r, &format!("daily/{}.org", days[2])), format!("{}* Done\n", files[2].1));
+        // find-directory
+        c_c_n(&mut a, "d");
+        typ(&mut a, ".");
+        assert_eq!(probe(&mut a, "dread.dir"), "/notes/daily");
+        let _ = std::fs::remove_dir_all(&r);
+    }
+
+    /// The prefix argument: C-u and M-digits typed before a dailies command (goto-yesterday with 2: the day
+    /// before yesterday); any other command lets it go.
+    #[test]
+    fn prefix_argument_for_the_dailies() {
+        // (the init file's dailies template: its entry under the time)
+        let init = "(setq org-roam-dailies-capture-templates '((\"d\" \"default\" entry \"* %<%Y> %?\" :target (file+head \"%<%Y-%m-%d>.org\" \"#+title: %<%Y-%m-%d>\\n\"))))\n";
+        let (mut a, r) = front_init("dtpl", init, &[]);
+        c_c_n(&mut a, "d");
+        typ(&mut a, "n");
+        assert_eq!((probe(&mut a, "file"), probe(&mut a, "capture")), (format!("daily/{}.org", ymd(0)), "1".into()));
+        assert!(probe(&mut a, "text").ends_with(&format!("#+title: {}\\n* {} \\n", ymd(0), &ymd(0)[..4])), "{}", probe(&mut a, "text"));
+        let _ = std::fs::remove_dir_all(&r);
+        let (mut a, r) = front_init("count", "", &[]);
+        key(&mut a, 3, M);
+        assert_eq!((probe(&mut a, "cap.count"), probe(&mut a, "echo")), ("2".into(), "C-u 2-".into()));
+        c_c_n(&mut a, "d");
+        typ(&mut a, "y");
+        assert_eq!(probe(&mut a, "file"), format!("daily/{}.org", ymd(-2)));
+        assert_eq!(probe(&mut a, "cap.count"), "");
+        key(&mut a, 12, M);
+        key(&mut a, 3, 0);
+        assert_eq!(probe(&mut a, "echo"), "C-u -2-");
+        c_c_n(&mut a, "d");
+        typ(&mut a, "t");
+        assert_eq!(probe(&mut a, "file"), format!("daily/{}.org", ymd(-2)));
         let _ = std::fs::remove_dir_all(&r);
     }
 }

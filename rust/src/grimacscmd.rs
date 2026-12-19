@@ -2490,10 +2490,8 @@ pub(crate) fn run(a: &mut App, c: Cmd) {
         Cmd::RoamBuffer => roam_buffer(a),
         Cmd::Graph => graph(a),
         Cmd::ChordChart => chord_chart(a),
-        Cmd::DailyToday => daily_open(a, ymd_of(0), false),
-        Cmd::DailyYesterday => daily_open(a, ymd_of(-1), false),
-        Cmd::DailyTomorrow => daily_open(a, ymd_of(1), false),
-        Cmd::DailyCapture => daily_open(a, ymd_of(0), true),
+        // (the dailies' commands are grimacscapture.rs's)
+        Cmd::DailyToday | Cmd::DailyYesterday | Cmd::DailyTomorrow | Cmd::DailyCapture | Cmd::DailyCaptureYesterday | Cmd::DailyCaptureTomorrow | Cmd::DailyGotoDate | Cmd::DailyCaptureDate | Cmd::DailyNext | Cmd::DailyPrev | Cmd::DailyFindDirectory => {}
         Cmd::Recenter => {
             // (C-l: the screen drawn again and cleaned, the one flash a user asks for)
             g::draw_all(a);
@@ -3599,33 +3597,6 @@ fn recover(a: &mut App) {
     let n = cur(a).doc.buf.len();
     if g::may_edit(a) && textdoc_replace(&mut cur(a).doc, 0, n, d.buf.text(), now_ms()) {
         cur(a).doc.buf.set_caret(0, false);
-        g::after(a, Did::Edited);
-    }
-}
-
-// ---- dailies ----
-
-/// Today moved on `days` days, as (year, month, day).
-fn ymd_of(days: i64) -> (i32, i32, i32) {
-    let tm = local_tm(sys_wall_clock() + days * 86400);
-    (tm.tm_year + 1900, tm.tm_mon + 1, tm.tm_mday)
-}
-
-/// A daily note visited (made when missing); with `capture` an entry `\n* ` added at its end, the caret after it.
-fn daily_open(a: &mut App, ymd: (i32, i32, i32), capture: bool) {
-    let dir = st(a).config.vars.dailies_dir.clone();
-    let c = match crate::roam::roam_daily_in(&dir, ymd, true) {
-        Ok(c) => c,
-        Err(_) => {
-            echo(a, tr("Couldn't make note."));
-            return;
-        }
-    };
-    if !visit(a, &c.rel, Place::At(c.caret)) || !capture {
-        return;
-    }
-    let n = cur(a).doc.buf.len();
-    if g::may_edit(a) && textdoc_replace(&mut cur(a).doc, n, n, "\n* ", now_ms()) {
         g::after(a, Did::Edited);
     }
 }

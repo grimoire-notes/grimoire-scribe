@@ -342,6 +342,23 @@ fn open_dir(a: &mut App, rel: &str, at: Option<&str>) -> bool {
     show_dread(a, d, name)
 }
 
+/// The folder `rel` of the notes listed (org-roam-dailies-find-directory): inside the data folder as dread lists it;
+/// a notes folder chosen elsewhere through gfile where Grimoire reaches it.
+pub(crate) fn dread_open_notes(a: &mut App, rel: &str) -> bool {
+    let dir = format!("{}/{rel}", crate::roam::roam_dir().trim_end_matches('/'));
+    if light::files_reach().is_some() {
+        return open_real(a, &dir, None);
+    }
+    let root = format!("{}/", store_root().trim_end_matches('/'));
+    match dir.strip_prefix(&root) {
+        Some(r) => open_dir(a, r, None),
+        None => {
+            echo(a, &cformat!(tr("Can't list %s"), dir.as_str()));
+            false
+        }
+    }
+}
+
 /// A listing put in the dread buffer (made, or the one there filled again) and shown.
 fn show_dread(a: &mut App, d: Dread, name: String) -> bool {
     let text = dread_text(&d, sys_wall_clock());

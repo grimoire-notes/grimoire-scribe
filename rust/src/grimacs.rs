@@ -1339,7 +1339,7 @@ pub(crate) fn key_chord(a: &mut App, chord: Option<String>, code: i32, mods: u32
     }
     // (query-replace's answers, a register's name, `e` again after C-x e, the key after C-c a)
     if let Some(ch) = chord.as_deref() {
-        if crate::grimacsedit::edit_key(a, ch) || crate::grimacsagenda::pending_key(a, ch) || crate::grimacsexport::pending_key(a, ch) {
+        if crate::grimacsedit::edit_key(a, ch) || crate::grimacsagenda::pending_key(a, ch) || crate::grimacsexport::pending_key(a, ch) || crate::grimacscapture::count_key(a, ch) {
             sync_echo(a);
             return;
         }
