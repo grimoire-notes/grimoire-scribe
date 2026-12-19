@@ -113,6 +113,8 @@ number, `t` or `nil` is kept, as `setq` makes the variable in Emacs, so the form
 | `corfu-auto` | nil | t, nil | with corfu's mode, the popup opens after a pause in typing (#610) |
 | `corfu-auto-prefix` | 3 | 0 to 100 | characters of the field before the caret it needs (#610) |
 | `corfu-auto-delay` | 0.2 | 0 to 10 | seconds of pause before it opens (#610) |
+| `org-roam-capture-templates` | Grimacs's own (GRIMACS.md 4.5) | org-roam's templates (see New notes) | C-c n f, C-c n i and M-x org-roam-capture's new nodes (#611) |
+| `org-roam-dailies-capture-templates` | org-roam's: `* %?` in `%<%Y-%m-%d>.org` | org-roam's templates | the dailies' notes (#611) |
 | `auto-mode-alist` | Grimacs's modes by name | `("\\.EXT\\'" . MODE)`, MODE one of org-mode, markdown-mode, text-mode, emacs-lisp-mode, fundamental-mode (another mode is a note) | modes by extension |
 | `user-full-name`, `user-mail-address` | `""` | strings | kept |
 | `create-lockfiles` | | t, nil | taken; Grimacs makes none |
@@ -299,8 +301,27 @@ outside the folder is an error, and `(load "keys" t)` says nothing when the file
 
 `C-c n f`, `C-c n i` and the dailies make notes as org-roam's default template does: an ID drawer, `#+title:`, and
 `#+date:` for a new node; `org-roam-dailies-directory` sets the dailies' folder (a folder in Notes, made when a daily
-is). Templates of your own (`org-roam-capture-templates`, `org-roam-dailies-capture-templates`) are not in Grimacs
-yet; setting them is a note.
+is). Templates of your own replace them, as in Emacs:
+
+```elisp
+(setq org-roam-capture-templates
+ '(("d" "default" plain "%?"
+    :target (file+head "%<%Y%m%d%H%M%S>-${slug}.org"
+                       "#+title: ${title}\n#+date: %<%Y-%m-%d>\n\n")
+    :unnarrowed t)
+   ("r" "reference" entry "* ${title}\n%?"
+    :target (file+head "refs/${slug}.org" "#+title: ${title}\n"))))
+
+(setq org-roam-dailies-capture-templates
+ '(("d" "default" entry "* %<%H:%M> %?"
+    :target (file+head "%<%Y-%m-%d>.org" "#+title: %<%Y-%m-%d>\n"))))
+```
+
+`use-package org-roam`'s `:custom` sets them too, and `(add-to-list 'org-roam-capture-templates '(...))` adds one to
+org-roam's default (at the end with a third argument). With one template C-c n f uses it; with several Org's
+template menu asks for its key. What a template may hold, and the dailies' calendar, are in GRIMACS.md 4.5; what
+Grimacs does not carry (`file+datetree`, `%(sexp)`, `:clock-in`...) is a note in *Warnings* naming the template's
+key, and a template whose type or target Grimacs lacks is left out.
 
 ## Snippets
 

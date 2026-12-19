@@ -13,23 +13,23 @@ keyup 45 4
 wait 200
 expect grimacs.mini has M-x
 expect grimacs.mini.input is
-expect grimacs.mini.count is 1/163
+expect grimacs.mini.count is 1/170
 expect grimacs.mini.row.1 is backward-char
 key 49 1
 keyup 49 1
-expect grimacs.mini.count is 2/163
+expect grimacs.mini.count is 2/170
 key 108 0
 keyup 108 0
-expect grimacs.mini.count is 3/163
+expect grimacs.mini.count is 3/170
 key 25 1
 keyup 25 1
-expect grimacs.mini.count is 2/163
+expect grimacs.mini.count is 2/170
 key 109 0
 keyup 109 0
-expect grimacs.mini.count is 12/163
+expect grimacs.mini.count is 12/170
 key 47 4
 keyup 47 4
-expect grimacs.mini.count is 2/163
+expect grimacs.mini.count is 2/170
 key 34 1
 keyup 34 1
 wait 200

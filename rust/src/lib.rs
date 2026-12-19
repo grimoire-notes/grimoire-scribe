@@ -146,6 +146,7 @@ pub mod grimacspath; // Grimacs's file prompt on a computer: the input's parts, 
 pub mod grimacsdash; // Grimacs's start screen and its icon (Rust only, Grimacs)
 pub mod grimacscmd; // Grimacs's commands: files, buffers, nodes, capture, dailies (Rust only, Grimacs)
 pub mod grimacsagenda; // Grimacs's dates and agenda: timestamps, schedule, deadline, the week and the TODO list
+pub mod grimacscapture; // Grimacs's org-roam capture templates and dailies: the template menu, the calendar (#611)
 pub mod grimacsexport; // Grimacs's export: C-c C-e to Markdown, HTML and plain text
 pub mod grimacsorg;
 pub mod grimacsrefile; // Grimacs's refile and archive: C-c C-w, C-c $, C-c C-x a, C-c C-x A

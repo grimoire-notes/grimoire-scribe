@@ -28,6 +28,7 @@ const KINDLE_X: f64 = 20.0;
 
 const C: i32 = KEYMOD_CTRL;
 const RET: i32 = 28;
+const S: i32 = KEYMOD_SHIFT;
 
 // ---- the notes ----
 
@@ -858,6 +859,80 @@ fn bench_size(n: usize) -> (Vec<(&'static str, Cell)>, Corpus) {
         pass(1_000_000);
     }
     put("save (C-x C-s) with 20 roam: links", sv, rf_sv);
+    // #611: the init file's templates: one (expanded, its capture buffer opened at RET), two (Org's menu at RET)
+    let init = root.join("grimacs/init.el");
+    std::fs::create_dir_all(root.join("grimacs")).unwrap();
+    let owner = "(\"d\" \"default\" plain \"%?\" :target (file+head \"%<%Y%m%d%H%M%S>-${slug}.org\" \"#+title: ${title}\\n#+date: %<%Y-%m-%d>\\n\\n\") :unnarrowed t)";
+    let (mut tpl, mut menu, mut rf_tpl, mut rf_menu, mut made) = (Vec::new(), Vec::new(), String::new(), String::new(), Vec::new());
+    for (k, two) in (0..RUNS).flat_map(|k| [(k, false), (k, true)]) {
+        let second = if two { " (\"r\" \"ref\" plain \"%?\" :target (file+head \"${slug}.org\" \"#+title: ${title}\\n\"))" } else { "" };
+        std::fs::write(&init, format!("(setq org-roam-capture-templates '({owner}{second}))\n")).unwrap();
+        let mut a = app_on(&root);
+        key(&mut a, 46, C);
+        key(&mut a, 49, 0);
+        key(&mut a, 33, 0);
+        typ(&mut a, "Qqzt");
+        typ(&mut a, &String::from((b'a' + k as u8) as char));
+        let (t, rf) = timed(&mut a, RET, 0);
+        if two {
+            assert_eq!(probe(&mut a, "mini"), "Template key: ");
+            menu.push(t);
+            rf_menu = rf;
+            key(&mut a, 34, C);
+        } else {
+            assert_eq!(probe(&mut a, "capture"), "1");
+            tpl.push(t);
+            rf_tpl = rf;
+            made.push(probe(&mut a, "file"));
+            key(&mut a, 46, C);
+            key(&mut a, 37, C);
+        }
+    }
+    let _ = std::fs::remove_file(&init);
+    for rel in made {
+        let _ = std::fs::remove_file(notes.join(&rel));
+        roam_note_gone(&rel);
+    }
+    put("capture template: expanded, buffer opened", tpl, rf_tpl);
+    put("capture template: the menu shown", menu, rf_menu);
+
+    // the dailies: n/5 daily notes more (1,000 at 5,000 nodes), the days before today
+    let today = crate::calendar::calendar_today();
+    for k in 0..n / 5 {
+        let d = crate::calendar::civil_add_days(today, -(k as i64) - 1);
+        let ymd = crate::calendar::civil_text(d);
+        std::fs::write(notes.join(format!("daily/{ymd}.org")), format!(":PROPERTIES:\n:ID:       DAY-{ymd}\n:END:\n#+title: {ymd}\n* Morning\n")).unwrap();
+    }
+    roam_revalidate();
+    roam_sync_now(u32::MAX);
+    let (mut found, mut days) = (Vec::new(), 0);
+    for _ in 0..RUNS {
+        let t = Instant::now();
+        let list = crate::grimacscapture::daily_list("daily", roam_files().into_iter().map(|(r, _)| r));
+        let mut v: Vec<_> = list.iter().filter_map(|r| crate::grimacscapture::date_of_name(r)).collect();
+        v.sort();
+        v.dedup();
+        found.push(ms(t));
+        days = v.len();
+    }
+    put("dailies: the days with a note found", found, format!("{days} days"));
+    let (mut cal, mut mv, mut rf_cal, mut rf_mv) = (Vec::new(), Vec::new(), String::new(), String::new());
+    let mut a = app_on(&root);
+    for _ in 0..RUNS {
+        key(&mut a, 46, C);
+        key(&mut a, 49, 0);
+        key(&mut a, 32, 0);
+        let (t, rf) = timed(&mut a, 46, 0);
+        assert!(probe(&mut a, "mini").starts_with("Find daily-note: "));
+        cal.push(t);
+        rf_cal = rf;
+        let (t, rf) = timed(&mut a, 105, S);
+        mv.push(t);
+        rf_mv = rf;
+        key(&mut a, 34, C);
+    }
+    put("dailies: calendar opened (C-c n d c)", cal, rf_cal);
+    put("dailies: calendar's day moved (S-<left>)", mv, rf_mv);
 
     (out, corpus)
 }
@@ -874,6 +949,10 @@ fn budget_of(name: &str) -> &'static str {
         "20"
     } else if name.starts_with("long note: a character") {
         "8"
+    } else if name.starts_with("dailies: calendar's day") {
+        "5"
+    } else if name.starts_with("capture template") || name.starts_with("dailies") {
+        "50"
     } else {
         ""
     }
