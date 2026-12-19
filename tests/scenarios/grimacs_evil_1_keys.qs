@@ -2,7 +2,7 @@
 # rust-only
 # copy: tests/fixtures/grimacs/notes notes
 # Grimacs (#492) evil mode with a paired keyboard: M-x evil-mode turns it on (normal state, <N> on the mode line, the
-# SPC and state chips after C-g); C-x C-f still visits a note; w and a count, $, 0, k; d w and u; c i w with typing
+# state chip after C-g, no leader chip: #607); C-x C-f still visits a note; w and a count, $, 0, k; d w and u; c i w with typing
 # and Esc, then w and . (one undo step); v e d; y y p; / and a search; :w, :2, gg and G; M-x evil-mode again off.
 wait 300
 action grimacs
@@ -36,7 +36,7 @@ keyup 28 0
 wait 200
 expect grimacs.echo is Evil mode enabled
 expect grimacs.evil is normal
-expect grimacs.chips is C-x C-c M-x C-g SPC <N>
+expect grimacs.chips is C-x C-c M-x C-g <N>
 key 45 1
 keyup 45 1
 key 33 1
@@ -94,7 +94,7 @@ key 17 0
 keyup 17 0
 expect grimacs.evil is insert
 expect grimacs.modeline has <I> keys.md
-expect grimacs.chips is C-x C-c M-x C-g SPC <I>
+expect grimacs.chips is C-x C-c M-x C-g <I>
 key 24 0
 keyup 24 0
 key 50 0
