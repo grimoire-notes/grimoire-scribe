@@ -12,7 +12,7 @@
 const fs = require('fs');
 const path = require('path');
 const { execFileSync, spawnSync } = require('child_process');
-const { Frames, lightColor, liveBrightness, pictureLight, BRIGHT_MIN, readPen, penMark, drawMark, filmFit, recordType, H264, filmConfig, filmChoices, annexbNals,
+const { Frames, lightColor, liveBrightness, liveWarmth, pictureLight, BRIGHT_MIN, LOOK_WARMTH, LOOK_BRIGHT, readPen, penMark, drawMark, filmFit, recordType, H264, filmConfig, filmChoices, annexbNals,
     annexbSample, avcCOf, mp4Boxes,
         MP4_SCALE, CodecRecorder } = require(path.join(__dirname, '..', 'web', 'live.js'));
 
@@ -61,14 +61,21 @@ light('light: the warmest is amber (' + steps[24] + ')', steps[24][1] > 140 && s
 light('light: past the warmest is the warmest', lightColor(99).join() === steps[24].join() &&
     lightColor(-5).join() === steps[0].join());
 // The picture's brightness: the light dimmed in proportion, warm or not, black staying black; as
-// stored, a percent in steps of 5 from BRIGHT_MIN to 100, and 100 for what cannot be read.
+// kept, a percent in steps of 5 from BRIGHT_MIN to 100, and 90 (#604) for what cannot be read.
 light('brightness: 100% is the light itself', pictureLight(12, 100).join() === lightColor(12).join());
 light('brightness: half is half the light, its warmth kept (' + pictureLight(24, 50) + ')',
     pictureLight(24, 50).every((v, i) => Math.abs(v - lightColor(24)[i] / 2) <= 0.5) && pictureLight(0, 50).join() === '128,128,128');
 light('brightness: the dimmest still shows paper apart from ink', pictureLight(0, BRIGHT_MIN)[0] > 0);
 light('brightness: stored values read back clamped to steps', liveBrightness('70') === 70 && liveBrightness('72') === 70 &&
-    liveBrightness('3') === BRIGHT_MIN && liveBrightness('250') === 100 && liveBrightness(null) === 100 &&
-    liveBrightness('') === 100 && liveBrightness('dim') === 100);
+    liveBrightness('3') === BRIGHT_MIN && liveBrightness('250') === 100 && liveBrightness(70) === 70);
+light('brightness: 90% where nothing is kept, or nothing readable', LOOK_BRIGHT === 90 && liveBrightness(null) === 90 &&
+    liveBrightness(undefined) === 90 && liveBrightness('') === 90 && liveBrightness('dim') === 90);
+// The picture's warmth as kept: 'follow' (null: the front light's own), a level 0..24 (clamped,
+// whole), and halfway, 12 (#604), for nothing kept or nothing readable.
+light('warmth: kept levels and follow read back', liveWarmth('follow') === null && liveWarmth('7') === 7 &&
+    liveWarmth(0) === 0 && liveWarmth(24) === 24 && liveWarmth('30') === 24 && liveWarmth('-2') === 0 && liveWarmth(6.6) === 7);
+light('warmth: halfway where nothing is kept, or nothing readable', LOOK_WARMTH === 12 && liveWarmth(null) === 12 &&
+    liveWarmth(undefined) === 12 && liveWarmth('') === 12 && liveWarmth('warm') === 12 && liveWarmth(true) === 12);
 const ok = light;
 // The pen frame: the stream's own (the pen live_stream.py read), little-endian, and away as null.
 if (pentxt && fs.existsSync(pentxt) && fs.readFileSync(pentxt, 'utf8').trim()) {

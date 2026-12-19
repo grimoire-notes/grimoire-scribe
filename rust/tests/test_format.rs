@@ -1089,6 +1089,55 @@ fn symmetry_setting_is_kept_and_carried() {
     unlink(&path);
 }
 
+// Live view's look (2.5, issue #604): `live_warmth=` (`follow` or 0 to 24) and `live_brightness=` (10 to 100 in steps
+// of 5), no line at their defaults, halfway and 90%, which a file without them (a fresh install, an update) reads as. A
+// look chosen is written and read back; a value this version cannot use is the default and is written back as it was
+// until a browser chooses again. A version before 2.5 carries both lines as ones it does not know (after its own keys),
+// and they read as the look again here.
+fn live_look_setting_is_kept_and_carried() {
+    let path = format!("{}/settings.ini", store_root());
+    let mut s = Settings::default();
+    unlink(&path);
+    check!(settings_load(&mut s) != 0 && s.live_warmth == 12 && s.live_brightness == 90);
+    check!(LIVE_WARMTH_DEFAULT == 12 && LIVE_BRIGHT_DEFAULT == 90);
+    check!(settings_save(&s) == 0);
+    check!(file_text(&path).as_deref().is_some_and(|t| !t.contains("live_")));
+    for (w, b, lines) in [(LIVE_WARMTH_FOLLOW, 60, ["live_warmth=follow", "live_brightness=60"]), (0, 10, ["live_warmth=0", "live_brightness=10"]),
+        (24, 100, ["live_warmth=24", "live_brightness=100"]), (5, 90, ["live_warmth=5", ""])] {
+        s.live_warmth = w;
+        s.live_brightness = b;
+        check!(settings_save(&s) == 0);
+        let t = file_text(&path);
+        check!(t.as_ref().is_some_and(|t| has_line(t, lines[0]) == 1 && (lines[1].is_empty() || has_line(t, lines[1]) == 1)));
+        check!(t.as_ref().is_some_and(|t| t.matches("live_").count() == if lines[1].is_empty() { 1 } else { 2 }));
+        let mut r = Settings::default();
+        check!(settings_load(&mut r) == 0 && r.live_warmth == w && r.live_brightness == b);
+    }
+    s.live_warmth = LIVE_WARMTH_DEFAULT;
+    s.live_brightness = LIVE_BRIGHT_DEFAULT;
+    check!(settings_save(&s) == 0);
+    check!(file_text(&path).as_deref().is_some_and(|t| !t.contains("live_")));
+    // values this version cannot use: the defaults, the line written back as it was
+    for line in ["live_warmth=25", "live_warmth=-1", "live_warmth=07", "live_warmth=1.5", "live_warmth=Follow", "live_warmth=",
+        "live_brightness=92", "live_brightness=5", "live_brightness=105", "live_brightness=090", "live_brightness=dim"] {
+        let f = format!("side_button=1\n{line}\n");
+        check!(write_file_atomic(&path, f.as_bytes()) == 0);
+        check!(settings_load(&mut s) == 0 && s.live_warmth == 12 && s.live_brightness == 90);
+        check!(settings_save(&s) == 0);
+        check!(file_text(&path).as_deref().is_some_and(|t| has_line(t, line) == 1));
+    }
+    // until a browser chooses again
+    check!(write_file_atomic(&path, b"side_button=1\nlive_warmth=warm\n") == 0);
+    check!(settings_load(&mut s) == 0 && s.live_warmth == 12);
+    s.live_warmth = 3;
+    check!(settings_save(&s) == 0);
+    check!(file_text(&path).as_deref().is_some_and(|t| has_line(t, "live_warmth=3") == 1 && !t.contains("warm\n")));
+    // the lines as a version before 2.5 carries them (unknown lines, kept after its own keys) read as the look
+    check!(write_file_atomic(&path, b"side_button=1\nlink_on=1\nlive_warmth=follow\nlive_brightness=45\n") == 0);
+    check!(settings_load(&mut s) == 0 && s.live_warmth == LIVE_WARMTH_FOLLOW && s.live_brightness == 45);
+    unlink(&path);
+}
+
 // Gray ink (2.4, #418): Dots for a fresh install (no settings.ini) and for an update (a settings.ini of an earlier
 // version, which has no gray_ink line), and Dots is written as no line. Smooth is written as gray_ink=smooth and read
 // back; a value this version does not know reads as Smooth and is written back as it was until the setting changes.
@@ -1769,6 +1818,7 @@ fn test_format() {
     run!(fuzz_new_paths);
     run!(settings_carry_unknown_lines);
     run!(symmetry_setting_is_kept_and_carried);
+    run!(live_look_setting_is_kept_and_carried);
     run!(gray_ink_setting_is_dots_unless_set);
     run!(notebook_ini_carries_unknown_lines);
     run!(changed_settings_stay_changed);

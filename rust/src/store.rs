@@ -297,6 +297,55 @@ pub struct Settings {
     /// and is written back as it was). The Highlighter picked anywhere is that tool (settings_tool_pen), and the
     /// Highlighter in use, on the tool button, pinned or before the eraser is always it (settings_highlighter_tip_set).
     pub highlighter_tip: u8,
+    /// Live view's picture as a browser last chose it (2.5, #604; settings.ini `live_warmth`, `live_brightness`): its
+    /// Warmth, 0..LIGHT_MAX or LIVE_WARMTH_FOLLOW ("As on the Kindle": the front light's own), and its Brightness, a
+    /// percent LIVE_BRIGHT_MIN..100 in steps of LIVE_BRIGHT_STEP. Every viewer starts from them (httpd.rs, GET
+    /// /live/look), and any paired viewer's sliders change them (POST /live/look, saved by app.rs live_look_tick).
+    pub live_warmth: i32,
+    pub live_brightness: i32,
+}
+
+/// Live view's Warmth (Settings.live_warmth) while the picture follows the front light's own warmth.
+pub const LIVE_WARMTH_FOLLOW: i32 = -1;
+/// Live view's Warmth and Brightness when nothing is kept: halfway, and 90% (the owner, 2026-12-18, #604).
+pub const LIVE_WARMTH_DEFAULT: i32 = 12;
+pub const LIVE_BRIGHT_DEFAULT: i32 = 90;
+/// Live view's Brightness slider: LIVE_BRIGHT_MIN..100 in steps of LIVE_BRIGHT_STEP (web/live.js BRIGHT_MIN, BRIGHT_STEP).
+pub const LIVE_BRIGHT_MIN: i32 = 10;
+pub const LIVE_BRIGHT_STEP: i32 = 5;
+
+/// A whole number in plain decimal digits as it is always written (no sign, no leading zero, three digits at most).
+fn plain_number(v: &[u8]) -> Option<i32> {
+    if v.is_empty() || v.len() > 3 || !v.iter().all(u8::is_ascii_digit) || (v.len() > 1 && v[0] == b'0') {
+        return None;
+    }
+    std::str::from_utf8(v).ok()?.parse().ok()
+}
+
+/// A Live view Warmth as settings.ini and /live/look spell it: `follow` (LIVE_WARMTH_FOLLOW) or a level 0..LIGHT_MAX.
+/// None for anything else.
+pub fn live_warmth_read(v: &[u8]) -> Option<i32> {
+    if v == b"follow" {
+        return Some(LIVE_WARMTH_FOLLOW);
+    }
+    plain_number(v).filter(|w| (0..=crate::light::LIGHT_MAX).contains(w))
+}
+
+/// A Live view Brightness as settings.ini and /live/look spell it: a percent LIVE_BRIGHT_MIN..100, a multiple of
+/// LIVE_BRIGHT_STEP. None for anything else.
+pub fn live_brightness_read(v: &[u8]) -> Option<i32> {
+    plain_number(v).filter(|b| (LIVE_BRIGHT_MIN..=100).contains(b) && b % LIVE_BRIGHT_STEP == 0)
+}
+
+/// How live_warmth_read reads `w` back: `follow`, or the level (a value out of range as the nearest).
+pub fn live_warmth_text(w: i32) -> String {
+    if w == LIVE_WARMTH_FOLLOW { "follow".to_string() } else { clampi(w, 0, crate::light::LIGHT_MAX).to_string() }
+}
+
+/// How live_brightness_read reads `b` back (a value out of range or between steps as the nearest step in range).
+pub fn live_brightness_text(b: i32) -> String {
+    let b = clampi(b, LIVE_BRIGHT_MIN, 100);
+    ((b + LIVE_BRIGHT_STEP / 2) / LIVE_BRIGHT_STEP * LIVE_BRIGHT_STEP).min(100).to_string()
 }
 
 /// settings.ini files_sort's values, by Settings.files_sort (2.2).
@@ -5500,6 +5549,8 @@ pub fn settings_default(s: &mut Settings) {
     s.spray_pattern = TIP_SPRAY_MIST; // (2.4, #389: Mist, the owner's pick for the default)
     s.symmetry = 0; // off (2.4, #401)
     s.highlighter_tip = 0; // (2.4, #400: its own edge)
+    s.live_warmth = LIVE_WARMTH_DEFAULT; // (2.5, #604: halfway)
+    s.live_brightness = LIVE_BRIGHT_DEFAULT; // (and 90%)
 }
 
 /// pen.panel / touch.panel: the panel the calibration was made on, "WxH" (1.1 on). A value that does
@@ -5898,6 +5949,20 @@ fn settings_cb(s: &mut Settings, k: &[u8], v: &[u8]) -> bool {
         // 2.4: Symmetry (#401), 0 to 3; a later version's mode is used as the nearest (four ways) and kept
         b"symmetry" => s.symmetry = keep_int("symmetry", v, SYMMETRY_OFF, SYMMETRY_MODES - 1),
         b"highlighter_tip" => s.highlighter_tip = keep_named("highlighter_tip", v, &HIGHLIGHTER_TIP_NAMES) as u8,
+        // 2.5: Live view's picture (#604), read strictly: a value this build cannot use is the default (halfway, 90%)
+        // and is written back as it was until a browser chooses again
+        b"live_warmth" => {
+            let w = live_warmth_read(v);
+            let used = live_warmth_text(LIVE_WARMTH_DEFAULT);
+            keep_value("live_warmth", v, if w.is_some() { None } else { Some(&used) });
+            s.live_warmth = w.unwrap_or(LIVE_WARMTH_DEFAULT);
+        }
+        b"live_brightness" => {
+            let b = live_brightness_read(v);
+            let used = live_brightness_text(LIVE_BRIGHT_DEFAULT);
+            keep_value("live_brightness", v, if b.is_some() { None } else { Some(&used) });
+            s.live_brightness = b.unwrap_or(LIVE_BRIGHT_DEFAULT);
+        }
         b"recent_apps" => {
             s.recent_apps.set(&app_order_canonical(v));
         }
@@ -6829,6 +6894,9 @@ pub fn settings_save(s: &Settings) -> i32 {
     put_unless_default(&mut b, "highlighter_tip", tip, HIGHLIGHTER_TIP_NAMES[0]);
     // 2.4: Link to Napture (link.rs), a line only when it is on: a new key goes after the older ones.
     put_unless_default(&mut b, "link_on", if s.link_on { "1" } else { "0" }, "0");
+    // 2.5: Live view's picture (#604), a line each only away from its default (warmth halfway, brightness 90%).
+    put_unless_default(&mut b, "live_warmth", &live_warmth_text(s.live_warmth), &live_warmth_text(LIVE_WARMTH_DEFAULT));
+    put_unless_default(&mut b, "live_brightness", &live_brightness_text(s.live_brightness), &live_brightness_text(LIVE_BRIGHT_DEFAULT));
     // Lines this build does not know, as they were; but a pen.panel or touch.panel this build could
     // not read goes once the calibration's panel is recorded (written above in its place).
     let unknown = with(|st| st.g_set_unknown.clone());
