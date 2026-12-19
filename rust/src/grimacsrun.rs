@@ -324,7 +324,7 @@ fn result_of(a: &mut App, head: &str, items: &[Sexp]) -> String {
                 None => arrow("t".into()),
             }
         }
-        "evil-mode" | "which-key-mode" | "org-pretty" | "auto-save-visited-mode" => arrow(gi::var_value(&cfg, head).map_or_else(|| "nil".into(), |v| v.print())),
+        "evil-mode" | "which-key-mode" | "org-pretty" | "auto-save-visited-mode" | "global-corfu-mode" | "corfu-mode" => arrow(gi::var_value(&cfg, head).map_or_else(|| "nil".into(), |v| v.print())),
         _ => arrow("t".into()),
     }
 }

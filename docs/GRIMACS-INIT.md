@@ -106,6 +106,13 @@ number, `t` or `nil` is kept, as `setq` makes the variable in Emacs, so the form
 | `mac-command-modifier` (or `ns-command-modifier`) | `'super` | `'super`, `'control`, `'meta` | the Command key, on a Mac |
 | `grimacs-file-reach` | `'home` on a computer | `'notes` only | narrows C-x C-f and C-x d to Notes |
 | `org-roam-dailies-directory` | `"daily/"` | a folder in Notes | the dailies' folder |
+| `org-roam-node-display-template` | `"${title}"` | a string, or `(concat ...)` of strings and `(propertize S 'face F)`; fields `${title}`, `${tags}`, `${olp}`, `${file}`, `${aliases}`, `${refs}`, `${id}`, each with `:N` or `:*` | node-find's and node-insert's rows (GRIMACS.md 2.4); a propertized part is gray; another field is empty, with a note; a function is a note and the rows stay `${title}` (#610) |
+| `org-roam-link-auto-replace` | t | t, nil | a save turns `[[roam:Title]]` into `[[id:X][Title]]` (GRIMACS.md 4.4) (#610) |
+| `org-roam-completion-everywhere` | nil | t, nil | M-TAB and corfu's popup complete the word at the caret outside a link too, and make it a link (#610) |
+| `global-corfu-mode`, `corfu-mode` (modes) | off | on, off | completion's popup opens by itself when `corfu-auto` is t; `corfu-mode` in a mode hook turns it on for every note (#610) |
+| `corfu-auto` | nil | t, nil | with corfu's mode, the popup opens after a pause in typing (#610) |
+| `corfu-auto-prefix` | 3 | 0 to 100 | characters of the field before the caret it needs (#610) |
+| `corfu-auto-delay` | 0.2 | 0 to 10 | seconds of pause before it opens (#610) |
 | `auto-mode-alist` | Grimacs's modes by name | `("\\.EXT\\'" . MODE)`, MODE one of org-mode, markdown-mode, text-mode, emacs-lisp-mode, fundamental-mode (another mode is a note) | modes by extension |
 | `user-full-name`, `user-mail-address` | `""` | strings | kept |
 | `create-lockfiles` | | t, nil | taken; Grimacs makes none |
@@ -259,8 +266,20 @@ A hook never runs inside itself, and holds at most 64 functions.
 ```
 
 **Packages Grimacs has,** whose use-package blocks run: `emacs`, `evil`, `evil-collection`, `which-key`, `vertico`,
-`crux`, `dashboard`, `org`, `org-roam`, `org-roam-dailies`, `md-roam`, `markdown-mode`, `recentf`, `savehist`,
-`saveplace`, `dired`, `bookmark`. Another package's block is skipped, with one note.
+`corfu`, `crux`, `dashboard`, `org`, `org-roam`, `org-roam-dailies`, `md-roam`, `markdown-mode`, `recentf`,
+`savehist`, `saveplace`, `dired`, `bookmark`. Another package's block is skipped, with one note. For example, completion
+at point as org-roam's manual sets it up (#610):
+
+```elisp
+(use-package corfu
+  :custom (corfu-auto t)
+  :init (global-corfu-mode))
+(use-package org-roam
+  :custom (org-roam-completion-everywhere nil)
+  :config
+  (setq org-roam-node-display-template
+        (concat "${title:*} " (propertize "${tags:10}" 'face 'org-tag))))
+```
 
 **use-package's keywords:** `:custom`, `:bind` and `:bind*` (with `:map`), `:hook`, `:init`, `:config`, `:if`,
 `:when`, `:unless`, `:disabled` and `:mode` are run; `:ensure`, `:defer`, `:demand`, `:after`, `:commands`, `:vc`,

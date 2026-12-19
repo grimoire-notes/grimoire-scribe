@@ -594,6 +594,16 @@ pub fn roam_candidates(query: &str, pages: bool) -> Vec<RoamCandidate> {
     roamindex::ix_candidates(query, pages)
 }
 
+/// Every node's title and alias, with the node, in roam_candidates's order (#610's display template).
+pub fn roam_each_node_text(f: &mut dyn FnMut(&RoamNode, &str)) {
+    roamindex::ix_each_node_text(f)
+}
+
+/// For each name, the ids of the nodes it is the title or an alias of (#610's roam: links made id: on save).
+pub fn roam_ids_named(names: &[String]) -> Vec<Vec<String>> {
+    roamindex::ix_ids_named(names)
+}
+
 /// The nodes (one per link, sorted by the source's title, with previews) and pages that link to node `id`.
 pub fn roam_backlinks(id: &str) -> Vec<Backlink> {
     roamindex::ix_backlinks(id, true)

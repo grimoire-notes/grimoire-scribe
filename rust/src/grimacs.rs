@@ -53,6 +53,8 @@ const H_WK: i32 = 9;
 const H_MINI: i32 = 10;
 const H_DASH: i32 = 11;
 const H_FOOTER: i32 = 12;
+/// corfu's popup's rows (grimacscapf.rs, #610): the visible row
+pub(crate) const H_CORFU: i32 = 13;
 
 /// The chips of the echo row.
 pub(crate) const CHIPS: [&str; 4] = ["C-x", "C-c", "M-x", "C-g"];
@@ -320,6 +322,9 @@ pub(crate) struct NodeRowsKey {
     pub books: u32,
     pub dir: String,
     pub page: String,
+    /// org-roam-node-display-template and the rows' columns (#610)
+    pub tmpl: crate::roamdisplay::NodeTemplate,
+    pub cols: usize,
 }
 
 /// node-find's rows as last made (GrimacsState.cands their candidates), kept while what they were made from stays.
@@ -327,6 +332,8 @@ pub(crate) struct NodeRows {
     pub key: NodeRowsKey,
     pub cands: Vec<Cand>,
     pub keys: std::rc::Rc<FoldKeys>,
+    /// the nodes' rows as a display template draws them (None: `${title}`)
+    pub looks: Option<std::rc::Rc<Vec<crate::grimacsmini::Look>>>,
 }
 
 /// What the whole screen was drawn for: while it is the same, an overlay shown or hidden changes only what it
@@ -453,6 +460,8 @@ pub struct GrimacsState {
     pub(crate) refile: crate::grimacsrefile::RefileState,
     /// C-c C-e's keys so far (grimacsexport.rs)
     pub(crate) export: crate::grimacsexport::ExportState,
+    /// completion-at-point's popup and corfu-auto's timer (grimacscapf.rs, #610)
+    pub(crate) capf: crate::grimacscapf::Capf,
 }
 
 pub(crate) fn st(a: &mut App) -> &mut GrimacsState {
@@ -711,6 +720,8 @@ pub(crate) fn paint_body(a: &mut App, full: bool, follow: bool) {
     if full {
         return;
     }
+    // (corfu's popup over lines drawn again: drawn again over them, in their refresh)
+    crate::grimacscapf::pop_over(a, &rects);
     for r in rects {
         app_invalidate(a, r, RefreshMode::Fast);
         app_flush(a);
@@ -821,6 +832,8 @@ fn draw_overlays(a: &mut App) {
     let full = Rect::new(0, 0, a.w, a.h);
     st(a).mini_rect = RECT_EMPTY;
     let mut over = RECT_EMPTY;
+    // (corfu's popup at the caret, under the rest; it refreshes on its own, so it is not in `over`)
+    crate::grimacscapf::pop_draw(a);
     if st(a).mini.open {
         draw_mini_rows(a);
         if st(a).mini.touch {
@@ -874,6 +887,51 @@ fn draw_mini_rows(a: &mut App) -> Rect {
     }
     s.mini_rect = rect_inflate(r, ui_px(8.0));
     s.mini_rect
+}
+
+/// A kind of hits put in place: the ones of `id` let go, `rows` (a rect and its arg) added.
+pub(crate) fn hits_set(a: &mut App, id: i32, rows: &[(Rect, i32)]) {
+    let s = st(a);
+    hits_drop(s, id);
+    for &(r, k) in rows {
+        hits_add(&mut s.hits, r, id, k);
+    }
+}
+
+/// What a popup over the body covered given back (#610, corfu's popup closed or moved): cleared and the lines under
+/// it drawn again as they are, the grays left for the caller's refresh of `r`.
+pub(crate) fn body_under(a: &mut App, r: Rect) {
+    if a.scr != ScreenId::Grimacs || rect_is_empty(r) {
+        return;
+    }
+    canvas_fill(&mut a.screen, r, 255);
+    if cur(a).kind == Kind::Dashboard {
+        return;
+    }
+    let i = st(a).cur;
+    textview_forget_in(&mut st(a).bufs[i].doc, r);
+    paint_doc(a, false, false, true);
+}
+
+/// `r` refreshed fast now and in grays once typing pauses (the settle).
+pub(crate) fn refresh_settled(a: &mut App, r: Rect) {
+    if rect_is_empty(r) {
+        return;
+    }
+    app_invalidate(a, r, RefreshMode::Fast);
+    app_flush(a);
+    let s = st(a);
+    s.settle_rect = rect_union(s.settle_rect, r);
+    s.settle_at = now_ms().wrapping_add(SETTLE_MS) | 1;
+}
+
+/// The columns of a minibuffer row's text (the count's room on the first row left out): org-roam's window-width,
+/// for a display template's `${field:*}` (#610).
+pub(crate) fn mini_cols(a: &mut App) -> usize {
+    let px = ui_text_size();
+    let inset = if st(a).mini.touch { ui_px(16.0) } else { 0 };
+    let w = st(a).frame.body.w - 2 * inset - 2 * ui_px(16.0) - font_measure(FontFace::Fixed, px, "9999/9999 ");
+    (w.max(0) / font_measure(FontFace::Fixed, px, "M").max(1)) as usize
 }
 
 /// The hits of one kind let go (a part of the screen drawn again adds its own).
@@ -1299,6 +1357,17 @@ pub fn grimacs_key(a: &mut App, ev: &InEvent) -> bool {
 /// for a character no key types): the minibuffer, describe-key, the user's evil keys, evil, *Warnings* and dread's
 /// own keys, the keymaps, then typing.
 pub(crate) fn key_chord(a: &mut App, chord: Option<String>, code: i32, mods: u32, t: u32) {
+    // (corfu's popup takes its own keys; another key closes it first, or does its own and the popup's field is
+    // found again after it)
+    if crate::grimacscapf::capf_key(a, chord.as_deref()) {
+        sync_echo(a);
+        return;
+    }
+    key_chord_in(a, chord.clone(), code, mods, t);
+    crate::grimacscapf::capf_after(a, chord.as_deref());
+}
+
+fn key_chord_in(a: &mut App, chord: Option<String>, code: i32, mods: u32, t: u32) {
     if st(a).mini.open {
         mini_hw_key(a, chord.as_deref(), code, mods);
         sync_echo(a);
@@ -1715,13 +1784,18 @@ pub fn grimacs_event(a: &mut App, ev: &InEvent) {
         let s = st(a);
         s.drag = Drag::None;
         press_begin(&mut s.press, x, y, ev.t_ms);
+        // (corfu's popup: a press on a row takes it at the lift, anywhere else closes it first)
+        if s.capf.pop.is_some() && !hits_find(&s.hits, x, y).is_some_and(|h| h.id == H_CORFU) {
+            crate::grimacscapf::pop_close(a);
+        }
+        let s = st(a);
         let on_kb = |k: &Keyboard| k.open && rect_contains(k.area, x as i32, y as i32);
         if (s.mini.open && s.mini.touch && on_kb(&s.mini.kb)) || (!s.mini.open && on_kb(&s.kb)) || inject {
             s.drag = Drag::Keys;
         } else if let Some(h) = hits_find(&s.hits, x, y).copied() {
             // (with an overlay up, only its own controls and the chips take a tap)
             let overlay = s.mini.open || s.wk.is_some();
-            if !overlay || matches!(h.id, H_MINI | H_WK | H_CHIP) {
+            if !overlay || matches!(h.id, H_MINI | H_WK | H_CHIP | H_CORFU) {
                 s.drag = Drag::Hit(h.id, h.arg);
                 s.pressed = Some(h.r);
                 app_press_feedback(a, h.r);
@@ -1905,6 +1979,7 @@ fn tap(a: &mut App, id: i32, arg: i32) {
             };
             cmd::mini_finish(a, e);
         }
+        H_CORFU => crate::grimacscapf::pop_tap(a, arg as usize),
         H_DASH => {
             st(a).dash_sel = Some(arg as usize);
             cmd::dash_item(a, arg as usize);
@@ -2032,6 +2107,7 @@ pub fn grimacs_tick(a: &mut App, now: u32) {
             app_invalidate(a, r, RefreshMode::Ui);
         }
     }
+    crate::grimacscapf::tick(a, now);
     cmd::tick(a, now);
     sync_echo(a);
 }
@@ -2049,6 +2125,7 @@ pub fn grimacs_back(a: &mut App) {
 
 /// Back's and C-x C-c's leaving, once every buffer is written (or, for C-x C-c, its edits let go).
 pub(crate) fn grimacs_leave_now(a: &mut App) {
+    st(a).capf.pop = None;
     grimacs_save_all(a);
     let from = std::mem::take(&mut st(a).from);
     match from {
@@ -2430,7 +2507,9 @@ pub fn grimacs_probe(a: &mut App, key: &str, out: &mut String, cap: usize) -> i3
         "init.files" => s.config.files.iter().map(|f| f.name.as_str()).collect::<Vec<_>>().join(" "),
         "messages" => s.messages.iter().rev().take(8).rev().cloned().collect::<Vec<_>>().join(" | "),
         _ => {
-            if let Some(n) = key.strip_prefix("mini.row.") {
+            if let Some(v) = crate::grimacscapf::capf_probe(&s.capf, key) {
+                v
+            } else if let Some(n) = key.strip_prefix("mini.row.") {
                 rows(n.parse().unwrap_or(0)).unwrap_or_default()
             } else if let Some(n) = key.strip_prefix("whichkey.row.") {
                 let k = n.parse::<usize>().unwrap_or(0);
@@ -2496,6 +2575,9 @@ pub fn grimacs_control_point(a: &App, name: &str) -> Option<(f32, f32)> {
     }
     if let Some(k) = num("mini.row.") {
         return find(H_MINI, k);
+    }
+    if let Some(k) = num("corfu.row.") {
+        return find(H_CORFU, k);
     }
     if let Some(k) = num("dash.") {
         return find(H_DASH, k);
@@ -2655,6 +2737,8 @@ mod tests {
                 '@' => (3, KEYMOD_SHIFT),
                 '%' => (6, KEYMOD_SHIFT),
                 ' ' => (57, 0),
+                '[' => (26, 0),
+                ']' => (27, 0),
                 _ => panic!("{c}"),
             };
             key(a, code, mods);
@@ -5054,6 +5138,365 @@ mod tests {
         key(a, 45, M);
         typ(a, name);
         key(a, RET, 0);
+    }
+
+    /// #610: org-roam-link-auto-replace: a save of an Org note makes its roam: links that name one node id: links
+    /// (by the title or an alias, a description kept), and one undo step takes them back; a name two nodes have is
+    /// left and said; the idle write leaves the link the caret is in; a Markdown note, and the init file's
+    /// `(setq org-roam-link-auto-replace nil)`, keep them.
+    #[test]
+    fn a_save_makes_roam_links_id_links() {
+        let g = ":PROPERTIES:\n:ID:       G1\n:ROAM_ALIASES: Plot\n:END:\n#+title: Garden plan\n";
+        let t1 = ":PROPERTIES:\n:ID:       T1\n:END:\n#+title: Twice\n";
+        let t2 = ":PROPERTIES:\n:ID:       T2\n:ROAM_ALIASES: Twice\n:END:\n#+title: Other\n";
+        let files = [("g.org", g), ("t1.org", t1), ("t2.org", t2), ("w.org", "#+title: W\n"), ("m.md", "x\n")];
+        let links = "[[roam:Garden plan]] [[roam:Plot][my plot]] [[roam:Twice]] [[roam:None]]";
+        let (mut a, r) = front("roamsave", &files);
+        find_file(&mut a, "w.org");
+        key(&mut a, 108, 0);
+        typ(&mut a, links);
+        key(&mut a, 45, C);
+        key(&mut a, 31, C);
+        let made = "#+title: W\n[[id:G1][Garden plan]] [[id:G1][my plot]] [[roam:Twice]] [[roam:None]]";
+        assert_eq!(std::fs::read_to_string(r.join("notes/w.org")).unwrap(), made);
+        assert!(probe(&mut a, "messages").contains("Multiple nodes exist with title or alias \"Twice\""), "{}", probe(&mut a, "messages"));
+        assert_eq!(probe(&mut a, "caret"), made.len().to_string(), "the caret after the links");
+        // one undo step takes them back
+        key(&mut a, 53, C);
+        assert_eq!(probe(&mut a, "text"), format!("#+title: W\\n{links}"));
+        assert_eq!(probe(&mut a, "dirty"), "1");
+        // the idle write: the link the caret is in is being typed, and left
+        key(&mut a, 30, C);
+        for _ in 0..3 {
+            key(&mut a, 33, C);
+        }
+        grimacs_tick(&mut a, now_ms().wrapping_add(SAVE_IDLE_MS + 500));
+        assert_eq!(probe(&mut a, "dirty"), "0");
+        let idle = "#+title: W\n[[roam:Garden plan]] [[id:G1][my plot]] [[roam:Twice]] [[roam:None]]";
+        assert_eq!(std::fs::read_to_string(r.join("notes/w.org")).unwrap(), idle);
+        assert_eq!(probe(&mut a, "caret"), "14");
+        // a Markdown note keeps them (md-roam)
+        find_file(&mut a, "m.md");
+        typ(&mut a, "[[roam:Plot]] ");
+        key(&mut a, 45, C);
+        key(&mut a, 31, C);
+        assert_eq!(std::fs::read_to_string(r.join("notes/m.md")).unwrap(), "[[roam:Plot]] x\n");
+        let (mut a, r) = front_init("roamsave-nil", "(setq org-roam-link-auto-replace nil)\n", &files);
+        find_file(&mut a, "w.org");
+        key(&mut a, 108, 0);
+        typ(&mut a, "[[roam:Plot]]");
+        key(&mut a, 45, C);
+        key(&mut a, 31, C);
+        assert_eq!(std::fs::read_to_string(r.join("notes/w.org")).unwrap(), "#+title: W\n[[roam:Plot]]");
+    }
+
+    /// #610: org-roam-node-display-template from the init file (the manual's example): node-find's rows are the
+    /// template's text (the title padded to `*`'s columns, the tags after `#` cut to 10), the minibuffer matches that
+    /// text (`home` finds the node by its tag), an alias's row is its alias, and C-c n i takes the alias picked as
+    /// the link's description. A function is a note, and the rows stay the titles.
+    #[test]
+    fn the_display_template_makes_node_find_s_rows() {
+        let init = "(setq org-roam-node-display-template (concat \"${title:*} \" (propertize \"${tags:10}\" 'face 'org-tag)))\n";
+        let p = ":PROPERTIES:\n:ID:       P1\n:ROAM_ALIASES: Plot\n:END:\n#+title: Garden plan\n#+filetags: :garden:home:\n";
+        let files = [("p.org", p), ("w.org", "#+title: Work\n")];
+        let (mut a, _r) = front_init("tmpl", init, &files);
+        assert_eq!((probe(&mut a, "init.errors"), probe(&mut a, "init.notes")), ("0".into(), "0".into()));
+        find_file(&mut a, "w.org");
+        key(&mut a, 107, 0);
+        key(&mut a, 46, C);
+        typ(&mut a, "nf");
+        // (what is cut is matched whole: `home`, the tag past the 10 columns)
+        typ(&mut a, "home");
+        let cols = mini_cols(&mut a);
+        let row = probe(&mut a, "mini.row.1");
+        assert!(row.starts_with("Garden plan  ") && row.ends_with(" #garden #h"), "{row:?}");
+        // (org-roam's own count of the template is 14 columns, "0 10" and the 10 of the tags: the title has the row's
+        // width less one, less 14)
+        assert_eq!(row.chars().count(), (cols - 1 - 14) + 1 + 10);
+        let row2 = probe(&mut a, "mini.row.2");
+        assert!(row2.starts_with("Plot  ") && row2.ends_with(" #garden #h"), "{row2:?}");
+        assert_eq!(probe(&mut a, "mini.row.3"), "[Create] home");
+        key(&mut a, 34, C);
+        key(&mut a, 46, C);
+        typ(&mut a, "ni");
+        typ(&mut a, "plot");
+        assert!(probe(&mut a, "mini.row.1").starts_with("Plot  "));
+        key(&mut a, RET, 0);
+        assert_eq!(probe(&mut a, "text"), "#+title: Work[[id:P1][Plot]]\\n");
+        let (mut a, _r) = front_init("tmpl-fn", "(setq org-roam-node-display-template #'my-format)\n", &files);
+        assert_eq!((probe(&mut a, "init.errors"), probe(&mut a, "init.notes")), ("0".into(), "1".into()));
+        key(&mut a, 46, C);
+        typ(&mut a, "nf");
+        typ(&mut a, "garden");
+        assert_eq!(probe(&mut a, "mini.row.1"), "Garden plan");
+    }
+
+    /// The notes completion at point completes from (#610): Harbour (H1), Garden plan (G1, alias Plot), Gardening
+    /// (GN), Vegetable garden (V1), and Twice, a title (T1) and another node's alias (T2).
+    fn capf_notes() -> Vec<(&'static str, &'static str)> {
+        vec![
+            ("h.org", ":PROPERTIES:\n:ID:       H1\n:END:\n#+title: Harbour\n"),
+            ("g.org", ":PROPERTIES:\n:ID:       G1\n:ROAM_ALIASES: Plot\n:END:\n#+title: Garden plan\n"),
+            ("gn.org", ":PROPERTIES:\n:ID:       GN\n:END:\n#+title: Gardening\n"),
+            ("v.org", ":PROPERTIES:\n:ID:       V1\n:END:\n#+title: Vegetable garden\n"),
+            ("t1.org", ":PROPERTIES:\n:ID:       T1\n:END:\n#+title: Twice\n"),
+            ("t2.org", ":PROPERTIES:\n:ID:       T2\n:ROAM_ALIASES: Twice\n:END:\n#+title: Other\n"),
+            ("w.org", "#+title: W\n"),
+            ("m.md", "x\n"),
+        ]
+    }
+
+    /// `[[]]` typed and the caret put inside it.
+    fn brackets(a: &mut App) {
+        typ(a, "[[]]");
+        key(a, 48, C);
+        key(a, 48, C);
+    }
+
+    /// The tick `ms` after now, input drained (nothing more typed).
+    fn pause(a: &mut App, ms: u32) {
+        a.input_drained = true;
+        grimacs_tick(a, now_ms().wrapping_add(ms));
+        a.input_drained = false;
+    }
+
+    /// #610: M-TAB in `[[...]]` (org-roam-complete-link-at-point): one title found is taken at once and made an id
+    /// link, the caret after its `]]`, one undo step; nothing found says "No match"; a whole title says "Sole match"
+    /// (one two nodes have is put in and said, as org-roam's user-error leaves it); several put in the part they share
+    /// and open corfu's popup, its keys (C-n, C-p and the arrows never round, C-g, Esc, RET, TAB, M-TAB), typing
+    /// narrowing it once input pauses, a tap on a row, a press elsewhere and a move out of the field closing it.
+    /// A `.md` note gets md-roam's `[[Title]]`; org-roam-completion-everywhere completes a word.
+    #[test]
+    fn completion_at_point_in_a_link() {
+        let (mut a, _r) = front("capf", &capf_notes());
+        find_file(&mut a, "w.org");
+        key(&mut a, 108, 0);
+        brackets(&mut a);
+        typ(&mut a, "harb");
+        key(&mut a, 15, M);
+        let one = "#+title: W\n[[id:H1][Harbour]]";
+        assert_eq!(probe(&mut a, "text"), one.replace('\n', "\\n"));
+        assert_eq!((probe(&mut a, "caret"), probe(&mut a, "corfu")), (one.len().to_string(), String::new()));
+        key(&mut a, 53, C);
+        assert_eq!(probe(&mut a, "text"), "#+title: W\\n[[harb]]", "one undo step");
+        key(&mut a, 107, 0);
+        typ(&mut a, " [[roam:]]");
+        key(&mut a, 48, C);
+        key(&mut a, 48, C);
+        typ(&mut a, "zq");
+        key(&mut a, 15, M);
+        assert_eq!((probe(&mut a, "echo"), probe(&mut a, "corfu")), ("No match".into(), String::new()));
+        for _ in 0..2 {
+            key(&mut a, 14, 0);
+        }
+        // several: the part they start with put in ("gar" to "Garden"), the popup in corfu's order
+        typ(&mut a, "gar");
+        key(&mut a, 15, M);
+        assert!(probe(&mut a, "text").ends_with("[[roam:Garden]]"), "{}", probe(&mut a, "text"));
+        assert_eq!(probe(&mut a, "corfu"), "3");
+        let rows: Vec<String> = (1..=3).map(|k| probe(&mut a, &format!("corfu.row.{k}"))).collect();
+        assert_eq!(rows, ["Gardening", "Garden plan", "Vegetable garden"]);
+        assert_eq!(probe(&mut a, "corfu.sel"), "1");
+        for (k, m, sel) in [(49, C, "2"), (25, C, "1"), (25, C, "1"), (108, 0, "2"), (108, 0, "3"), (108, 0, "3"), (103, 0, "2")] {
+            key(&mut a, k, m);
+            assert_eq!(probe(&mut a, "corfu.sel"), sel, "{k}");
+        }
+        key(&mut a, 34, C);
+        assert_eq!(probe(&mut a, "corfu"), "", "C-g");
+        assert!(probe(&mut a, "text").ends_with("[[roam:Garden]]"));
+        key(&mut a, 15, M);
+        key(&mut a, 1, 0);
+        assert_eq!(probe(&mut a, "corfu"), "", "Esc");
+        // RET takes the selected one: the roam: link made an id link from its `[[`
+        key(&mut a, 15, M);
+        key(&mut a, 49, C);
+        key(&mut a, RET, 0);
+        let two = "#+title: W\n[[harb]] [[id:G1][Garden plan]]";
+        assert_eq!(probe(&mut a, "text"), two.replace('\n', "\\n"));
+        assert_eq!((probe(&mut a, "caret"), probe(&mut a, "corfu")), (two.len().to_string(), String::new()));
+        // typing narrows it once input pauses (never while keys come); TAB takes it
+        typ(&mut a, " ");
+        brackets(&mut a);
+        typ(&mut a, "gar");
+        key(&mut a, 15, M);
+        typ(&mut a, "i");
+        assert_eq!(probe(&mut a, "corfu"), "3", "found again only once typing pauses");
+        pause(&mut a, 0);
+        assert_eq!((probe(&mut a, "corfu"), probe(&mut a, "corfu.row.1")), ("1".into(), "Gardening".into()));
+        key(&mut a, 15, 0);
+        assert!(probe(&mut a, "text").ends_with(" [[id:GN][Gardening]]"), "{}", probe(&mut a, "text"));
+        // a typed space that finds nothing: the "No match" row (corfu-quit-no-match's separator); a letter that finds
+        // nothing closes it
+        typ(&mut a, " ");
+        brackets(&mut a);
+        typ(&mut a, "gar");
+        key(&mut a, 15, M);
+        typ(&mut a, "x y");
+        pause(&mut a, 0);
+        assert_eq!(probe(&mut a, "corfu"), "0");
+        for _ in 0..3 {
+            key(&mut a, 14, 0);
+        }
+        typ(&mut a, "q");
+        pause(&mut a, 0);
+        assert_eq!(probe(&mut a, "corfu"), "");
+        key(&mut a, 14, 0);
+        // a tap on a row takes it; a press elsewhere, and a move out of the field, close it
+        key(&mut a, 15, M);
+        let (x, y) = grimacs_control_point(&a, "corfu.row.2").unwrap();
+        for t in [InType::TouchDown, InType::TouchUp] {
+            grimacs_event(&mut a, &InEvent { type_: t, x, y, ..Default::default() });
+        }
+        assert!(probe(&mut a, "text").ends_with(" [[id:G1][Garden plan]]"), "{}", probe(&mut a, "text"));
+        typ(&mut a, " ");
+        brackets(&mut a);
+        typ(&mut a, "gar");
+        key(&mut a, 15, M);
+        let (x, y) = grimacs_control_point(&a, "line.0").unwrap();
+        grimacs_event(&mut a, &InEvent { type_: InType::TouchDown, x: x + 30.0, y, ..Default::default() });
+        assert_eq!(probe(&mut a, "corfu"), "", "a press elsewhere");
+        grimacs_event(&mut a, &InEvent { type_: InType::TouchUp, x: x + 30.0, y, ..Default::default() });
+        key(&mut a, 52, M | S);
+        key(&mut a, 48, C);
+        key(&mut a, 48, C);
+        key(&mut a, 15, M);
+        assert_eq!(probe(&mut a, "corfu"), "3");
+        key(&mut a, 18, C);
+        assert_eq!(probe(&mut a, "corfu"), "", "C-e: the caret out of the field");
+        // a whole title: Sole match; one two nodes have: put in, and said
+        key(&mut a, 48, C);
+        key(&mut a, 48, C);
+        for _ in 0..6 {
+            key(&mut a, 14, 0);
+        }
+        typ(&mut a, "Harbour");
+        key(&mut a, 15, M);
+        assert_eq!(probe(&mut a, "echo"), "Sole match");
+        assert!(probe(&mut a, "text").ends_with(" [[id:H1][Harbour]]"), "{}", probe(&mut a, "text"));
+        typ(&mut a, " ");
+        brackets(&mut a);
+        typ(&mut a, "Twice");
+        key(&mut a, 15, M);
+        assert!(probe(&mut a, "text").ends_with(" [[Twice]]"), "{}", probe(&mut a, "text"));
+        assert_eq!(probe(&mut a, "echo"), "Multiple nodes exist with title or alias \"Twice\"");
+        // md-roam: `[[Title]]`, the caret after it
+        find_file(&mut a, "m.md");
+        brackets(&mut a);
+        typ(&mut a, "harb");
+        key(&mut a, 15, M);
+        assert_eq!((probe(&mut a, "text"), probe(&mut a, "caret")), ("[[Harbour]]x\\n".into(), "11".into()));
+        // org-roam-completion-everywhere: a word (nothing without it)
+        find_file(&mut a, "w.org");
+        key(&mut a, 107, 0);
+        typ(&mut a, " plo");
+        let before = probe(&mut a, "text");
+        key(&mut a, 15, M);
+        assert_eq!(probe(&mut a, "text"), before);
+        let (mut a, _r) = front_init("capf-everywhere", "(setq org-roam-completion-everywhere t)\n", &capf_notes());
+        find_file(&mut a, "w.org");
+        key(&mut a, 108, 0);
+        typ(&mut a, "A plo");
+        key(&mut a, 15, M);
+        assert_eq!(probe(&mut a, "text"), "#+title: W\\nA [[id:G1][Plot]]");
+    }
+
+    /// #610: corfu-auto with global-corfu-mode (the init file's): the popup opens by itself after
+    /// corfu-auto-prefix characters (3) once typing pauses corfu-auto-delay (0.2 s), not before, not for two, not
+    /// when nothing is found or its one title is the input; never without corfu-auto.
+    #[test]
+    fn corfu_auto_opens_the_popup_on_a_pause() {
+        let (mut a, _r) = front_init("corfu-auto", "(use-package corfu\n  :custom (corfu-auto t)\n  :init (global-corfu-mode))\n", &capf_notes());
+        assert_eq!((probe(&mut a, "init.errors"), probe(&mut a, "init.notes")), ("0".into(), "0".into()));
+        find_file(&mut a, "w.org");
+        key(&mut a, 108, 0);
+        brackets(&mut a);
+        typ(&mut a, "ga");
+        pause(&mut a, 400);
+        assert_eq!(probe(&mut a, "corfu"), "", "two characters");
+        typ(&mut a, "r");
+        pause(&mut a, 100);
+        assert_eq!(probe(&mut a, "corfu"), "", "before the delay");
+        pause(&mut a, 250);
+        assert_eq!(probe(&mut a, "corfu"), "3");
+        assert_eq!(probe(&mut a, "text"), "#+title: W\\n[[gar]]", "nothing put in");
+        key(&mut a, 34, C);
+        // (a delete starts it again)
+        key(&mut a, 14, 0);
+        typ(&mut a, "r");
+        pause(&mut a, 250);
+        assert_eq!(probe(&mut a, "corfu"), "3");
+        key(&mut a, 34, C);
+        key(&mut a, 18, C);
+        for (typed, what) in [("[[zqx]]", "nothing found"), ("[[Harbour]]", "only the input")] {
+            typ(&mut a, typed);
+            key(&mut a, 48, C);
+            key(&mut a, 48, C);
+            key(&mut a, 14, 0);
+            let last = typed.chars().rev().nth(2).unwrap().to_ascii_lowercase();
+            typ(&mut a, &last.to_string());
+            pause(&mut a, 250);
+            assert_eq!(probe(&mut a, "corfu"), "", "{what}");
+            key(&mut a, 18, C);
+        }
+        let (mut a, _r) = front("corfu-auto-off", &capf_notes());
+        find_file(&mut a, "w.org");
+        key(&mut a, 108, 0);
+        brackets(&mut a);
+        typ(&mut a, "gar");
+        pause(&mut a, 250);
+        assert_eq!(probe(&mut a, "corfu"), "", "corfu-auto is off by default");
+    }
+
+    /// #610: the popup on e-ink: it opens in one gray refresh of its rect, narrowing and the selection's moves are
+    /// fast refreshes of what changed (settled in grays), and C-g refreshes exactly its rect, the lines under it drawn
+    /// again; never the whole screen, the screen drawn whole the same as what was refreshed.
+    #[test]
+    fn the_popup_refreshes_only_what_it_covers() {
+        let (mut a, _r) = front("capf-refresh", &capf_notes());
+        #[cfg(feature = "sim")]
+        {
+            let (mut w, mut h) = (0, 0);
+            crate::sim_sdl::display_set_orientation(0, &mut w, &mut h);
+            (a.w, a.h) = (w, h);
+            assert_eq!(canvas_init(&mut a.screen, w, h), 0);
+            redraw(&mut a);
+            app_flush(&mut a);
+        }
+        find_file(&mut a, "w.org");
+        key(&mut a, 108, 0);
+        typ(&mut a, "Some words.");
+        for t in ["", "More words.", "", "And more.", ""] {
+            key(&mut a, RET, 0);
+            typ(&mut a, t);
+        }
+        for _ in 0..5 {
+            key(&mut a, 103, 0);
+        }
+        key(&mut a, 102, 0);
+        brackets(&mut a);
+        typ(&mut a, "Garden");
+        pause(&mut a, SETTLE_MS + 100);
+        app_flush(&mut a);
+        let whole = Rect::new(0, 0, a.w, a.h);
+        let log = refreshed(&mut a, "open", |a| key(a, 15, M));
+        let rect: Vec<i32> = probe(&mut a, "corfu.rect").split(' ').map(|v| v.parse().unwrap()).collect();
+        let pr = Rect::new(rect[0], rect[1], rect[2], rect[3]);
+        assert_eq!(log, vec![(pr, RefreshMode::Ui)], "one gray refresh of its rect");
+        let body = st(&mut a).frame.body;
+        assert!(rect_contains_rect(body, pr), "{pr:?} {body:?}");
+        let log = refreshed(&mut a, "moved", |a| key(a, 49, C));
+        assert!(!log.is_empty() && log.iter().all(|(r, m)| *m == RefreshMode::Fast && *r != whole && rect_contains_rect(pr, *r)), "{log:?}");
+        let log = refreshed(&mut a, "narrowed", |a| {
+            typ(a, "i");
+            pause(a, 0);
+        });
+        assert!(!log.is_empty() && log.iter().all(|(r, m)| *m == RefreshMode::Fast && *r != whole && r.y >= body.y), "{log:?}");
+        let rect: Vec<i32> = probe(&mut a, "corfu.rect").split(' ').map(|v| v.parse().unwrap()).collect();
+        let pr = Rect::new(rect[0], rect[1], rect[2], rect[3]);
+        pause(&mut a, SETTLE_MS + 100);
+        app_flush(&mut a);
+        let log = refreshed(&mut a, "closed", |a| key(a, 34, C));
+        assert_eq!(log, vec![(pr, RefreshMode::Ui)], "exactly its rect");
     }
 
     /// #560: the init file's `(setq org-startup-indented nil)` starts an Org file without org-indent, one whose

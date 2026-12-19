@@ -1151,6 +1151,20 @@ pub fn textview_line_seen(d: &TextDoc, n: usize) -> String {
     out
 }
 
+/// Where offset `off` is drawn (#610: corfu's popup under the field it completes): x at it on its visual line,
+/// that line's row's y and h (w 0). None while its line is not on screen.
+pub fn textview_place_at(d: &TextDoc, off: usize) -> Option<Rect> {
+    let s = &d.view;
+    if s.lay.paras.is_empty() || off > d.buf.text().len() {
+        return None;
+    }
+    let sh = shaper_of(d);
+    let g = s.lay.line_of(off, false);
+    let row = s.rows.get(g.checked_sub(s.first)?)?;
+    let x = s.lay.x_of(&sh, d.buf.text(), off, false);
+    Some(Rect::new(s.body.x + x, s.body.y + row.y, 0, row.h))
+}
+
 /// The caret's visual line.
 pub fn textview_caret_line(d: &TextDoc) -> usize {
     d.view.lay.line_of(d.buf.caret(), d.buf.at_end)

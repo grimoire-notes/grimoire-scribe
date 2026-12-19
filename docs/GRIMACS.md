@@ -20,8 +20,8 @@ backlinks, and the Graph of all notebooks shows the notes as one more island. Ev
 route, because a Kindle without a keyboard has no Ctrl key.
 
 It is a copy in spirit. No Lisp evaluation: the init file is read as data, a fixed set of forms, each doing what keys
-can do (section 2.12). One window at a time, completion ranked by prefix with substring
-matches after them, and e-ink rules first: no flash except on entering, `C-l`, and one easter egg.
+can do (section 2.12). One window at a time, completion as Emacs's default completion styles find it (with
+matches inside a word too), and e-ink rules first: no flash except on entering, `C-l`, and one easter egg.
 
 ### 1.2 How Grimacs is opened
 
@@ -154,6 +154,7 @@ command (C-c, then `n +roam`, then `f`). M-x reaches every command by name.
 | C-h k, C-h e | describe-key (the echo area says what the keys run), view-echo-area-messages | |
 | C-c d | the start screen | |
 | C-c n f, C-c n i | org-roam-node-find, org-roam-node-insert (where no link can go, as on the start screen, it opens the node asked for, as C-c n f does: #550) | header's Search, Insert link |
+| M-TAB | completion-at-point: the note title in `[[...]]` at the caret, in corfu's popup (section 2.4). Emacs's other key for it, C-M-i, is Ctrl with Alt, which Grimacs never reads (#610) | a tap on the popup's row |
 | C-c n l, C-c n g, C-c n c | the backlinks buffer, the Graph, a chord chart | header's Links |
 | C-c n d d y t n | the dailies: today, yesterday, tomorrow, a capture today | `C-c` chip, `n`, `d` |
 | RET, C-c C-o | follow the link at the caret (a page, a node, a file in Notes, a web link's message). C-c C-o off a link, as Org 9.8's org-open-at-point: on a heading's line the links of its entry (up to the next heading, each once, none in a source block) are offered: one is followed at once, several are listed in the minibuffer as Org lists them, `[1]  description (link)`, under "Select link to open, RET to open all:" (a row's digit or a tap follows it, RET every one, `q` "Abort", any other key "Invalid link selection"); a heading with none says "No links"; anywhere else "No link found" | a tap on the link |
@@ -193,6 +194,42 @@ are folded (accents, capitals) once for a list, and a character that only adds t
 the input before it found; node-find's list is made again only when the index, the notebooks' index, the notes folder
 or the language changed since it was last made (#606).
 
+**Completion styles** (complstyle.rs, #610). Every minibuffer matches as Emacs's default `completion-styles` (basic,
+partial-completion, emacs22) do, with Grimoire's folding on top (accents and capitals ignored, and a match inside a
+word as well as at its start). One word ranks as before: a name's beginning, a word's beginning, then inside. Several
+words (or a `*`) match as partial-completion cuts them, at `-`, `_`, `.`, `/`, `:`, `|` and spaces: `gar pl` finds
+"Garden plan" and `o-r-n` finds org-roam-node-find, ranked after the names the input matches as one string. With the
+caret moved inside the input, what is before it and what is after it are matched in that order (basic's), and when
+that finds nothing, what is before it alone (emacs22). An input that only grew at its end still searches only the
+rows found before.
+
+**Node rows** (roamdisplay.rs, #610). node-find's and node-insert's rows follow `org-roam-node-display-template`, as
+org-roam-node--format-entry makes them: the string form, `(concat ...)` of strings and `(propertize S 'face F)`, with
+`${title}`, `${tags}` (each `#tag`), `${olp}` (joined by ` > `), `${file}`, `${aliases}`, `${refs}` and `${id}`, each
+with a width (`${tags:10}`, padded or cut) or `*` (the room left: the row's columns less one, less org-roam's own count
+of the template). A propertized part, such as the manual's tags with org-tag's face, is drawn gray. The minibuffer
+matches the whole text the template makes, so a tag cut short is still found; C-c n i's description is the title or
+alias picked. A field Grimacs lacks (`${todo}`) is empty and noted in *Warnings*; a function is noted there too, and
+the rows stay `${title}`, the default. The rows are made once for each generation of the index.
+
+**Completion at point** (grimacscapf.rs, #610). M-TAB runs completion-at-point with org-roam's completion functions.
+In a note's `[[...]]` or `[[roam:...]]` (org-roam-bracket-completion-re: the caret from the title's start to its
+end, the closing `]]` there, not in a src block) it completes the title against every title and alias. The title
+taken makes the link `[[id:X][Title]]` from its `[[`, with the caret after the `]]`, in one undo step; in a `.md`
+note it is md-roam's `[[Title]]`. A name two nodes have is put in as it is and said ("Multiple nodes exist with title
+or alias"), as org-roam's error leaves it. With `org-roam-completion-everywhere` the word at the caret (not in a link)
+completes too, and becomes the link. Nothing found says "No match"; a whole title no other one starts with says "Sole
+match" and is taken; one title is taken at once; several put in the part they start with and open corfu's popup
+under the field: up to ten rows, by length and then alphabetically, those starting with the input first, the input
+itself first of all, a bar when there are more. C-n, C-p, M-n, M-p and the arrows move the selection (never round),
+the page keys page, M-< and M-> go to the first and the last; TAB and RET take it; M-TAB puts in the part they share;
+C-g and Esc close it; a tap on a row takes it, and a press anywhere else closes it. Typing, deleting and moving along
+the line keep it while the caret stays in the field, and it is found again once typing pauses (an input with a space
+that finds nothing shows a "No match" row); any other key closes it first. With `(global-corfu-mode)` and
+`corfu-auto` it opens by itself: after a typed character or a delete, `corfu-auto-delay` (0.2 s) with no other key,
+and `corfu-auto-prefix` (3) characters of the field before the caret; not when its one title is the input already.
+Grimacs has no electric-pair-mode: as in Emacs without it, the field needs its `]]` (type `[[]]`, then C-b C-b).
+
 ### 2.5 Refreshes
 
 Entering Grimacs is the only flash besides C-l and M-x butterfly. A typed key redraws only the lines that changed
@@ -207,6 +244,11 @@ else of the screen is touched, so no pixel of it stays and the header never flas
 takes away refresh fast with the rest of the typing and settle in grays. When anything else of the frame changed
 with it (another buffer, its name, an overlay reaching the header or a capture buffer's line) it is the whole screen
 in grays, as a buffer switch.
+
+Completion's popup (#610) opens in one gray refresh of its own rect. As it narrows or its selection moves, what it
+covers and covered is refreshed fast and settles in grays; a line typed under it is drawn with the popup over it, in
+that line's own refresh. Closed, it is cleared, the lines under it are drawn again, and exactly its rect is refreshed
+in grays. Typing never waits for it: it is found again and drawn once input pauses.
 
 ### 2.6 Saving, files changed on disk, auto-save files
 
@@ -641,6 +683,10 @@ none; none of the three names `std::process` or `std::net`); write a file by its
 (`grimacs-file-reach` only narrows to `'notes`); take the way back (C-g, ESC, M-x, Back, `C-c I`; startup hooks
 cannot leave); answer a question; change anything outside Grimacs; stop Grimacs from opening.
 
+Completion's settings are read too (section 2.4, #610): `org-roam-node-display-template`, `org-roam-link-auto-replace`,
+`org-roam-completion-everywhere`, and corfu's `global-corfu-mode` (or `corfu-mode`, in a hook too), `corfu-auto`,
+`corfu-auto-prefix` and `corfu-auto-delay`. The starter has corfu's two lines commented out.
+
 Not yet (docs/BACKLOG.md): capture templates of one's own, snippets and org-tempo, `vertico-map`.
 
 ## 3. Org styling and links in text
@@ -865,6 +911,7 @@ rewrite of the file:
 | an alias or ref removed | the value taken out; the line goes with the last one | none, as above |
 | a tag added or removed | the file's node: the first `#+filetags:` line, or a new one after the drawer as org-roam places it; a heading: its tags, which (as org-roam's tag commands do) include the inherited ones, aligned to end at column 77 | none, as above |
 | the TODO keyword (`C-c C-t`) | the next keyword of the heading's sequence, then none; only the keyword changes | none |
+| roam: links, on a save (`org-roam-link-auto-replace`, t by default; #610) | before the note is written, as org-roam-link-replace-all: each `[[roam:Title]]` and `[[roam:Title][desc]]` where Org reads links (a paragraph, a heading, a table, a verse block, `#+caption:`, a drawer that is not the property drawer; not a comment, a fixed-width line, another keyword, a src, example, export or comment block, `=verbatim=` or `~code~`) that names one node by its title, then an alias (exactly, case kept) becomes `[[id:X][Title]]` or `[[id:X][desc]]`, all of a save's in one undo step. A name several nodes have is left and said ("Multiple nodes exist with title or alias"), and the note is still written (org-roam's error stops its save). The 2-second write leaves the link the caret is in | none (md-roam turns it off) |
 
 ### 4.5 Templates and dailies
 
@@ -985,6 +1032,24 @@ cd rust && GRIMOIRE_TEST_TMP=<a folder> cargo test --release --lib roam_bench --
 Kindle's): a character typed in node-find under 5 ms; node-find opened, a link followed and the backlinks buffer
 under 50 ms; any one index step under 10 ms; a save's reindex under 20 ms; a character typed in a long note under
 8 ms.
+
+#610 added completion's operations: its titles made (once for each generation of the index), the popup opened by
+M-TAB on every title, a character typed with the popup up (its key and the tick that finds it again; under 5 ms),
+node-find with a two-word query (partial-completion; under 5 ms a character), node-find opened when its rows are made
+with a display template, and a save with 20 roam: links. At 5,000 nodes, this Mac and the Kindle's estimate:
+| Operation, 5,000 nodes | This Mac (ms) | Kindle x20 (ms) | Budget | Refresh |
+|---|---|---|---|---|
+| completion: titles made (once per index) | 0.936 | 18.71 | | |
+| completion: popup opened (M-TAB, all titles) | 0.481 | 9.61 | | gray 4% |
+| completion: a character typed (filter, draw) | 0.068 | 1.37 | 5 | fast 2% |
+| completion: slowest of 6 characters | 0.139 | 2.77 | 5 | |
+| node-find: a character, two-word query | 0.079 | 1.59 | 5 | fast 19% |
+| node-find: slowest of a two-word query | 0.183 | 3.66 | 5 | |
+| node-find: opened, display template rows made | 2.261 | 45.21 | 50 | fast 29% gray 7% |
+| save (C-x C-s) with 20 roam: links | 0.861 | 17.23 | | fast 17% |
+
+The template's rows are made with no string a row can borrow (the title, a field not cut short), which took them
+from 3.6 ms to 2.3 ms here.
 
 ## 5. Notebooks and nodes
 
