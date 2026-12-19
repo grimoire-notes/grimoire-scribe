@@ -3299,6 +3299,24 @@ fn found_of(b: &Binding) -> Found {
     }
 }
 
+/// What the init file binds `key` to in the evil state's own maps, the two levels before Emacs's maps (#610: a key
+/// bound there is Evil's even with corfu's popup up): Some(true) a command, a macro or keys under it; Some(false)
+/// nil, the key taken out of evil's map; None when the init file has it in none of them (or evil is off).
+pub fn evil_state_bind(cfg: &Config, ctx: Ctx, key: &str) -> Option<bool> {
+    let head = format!("{key} ");
+    for level in user_levels(ctx).iter().take(2) {
+        for map in level {
+            if let Some(b) = cfg.binds.iter().find(|b| b.map == *map && b.keys == key) {
+                return Some(b.to != Binding::Unbound);
+            }
+        }
+        if cfg.binds.iter().any(|b| level.contains(&b.map) && b.keys.starts_with(&head) && b.to != Binding::Unbound) {
+            return Some(true);
+        }
+    }
+    None
+}
+
 /// A key sequence through the six levels (design 4.6.B): the first level with the keys bound (nil: undefined) or
 /// with keys under them (a prefix) answers; then Grimacs's per-mode table, then BINDINGS and the leader's. A command
 /// a `[remap]` names runs its replacement. The Src is where the user's binding was made.
