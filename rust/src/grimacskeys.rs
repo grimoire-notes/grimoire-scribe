@@ -176,6 +176,7 @@ pub enum Cmd {
     ExportTextFile,
     ExportTextBuffer,
     // (grimacsroamedit.rs, #612)
+    RoamExtractSubtree,
     RoamRefFind,
     RoamPromoteBuffer,
     RoamDemoteBuffer,
@@ -483,6 +484,7 @@ pub const COMMANDS: &[(&str, Cmd)] = &[
     ("org-roam-dailies-goto-yesterday", Cmd::DailyYesterday),
     ("org-roam-db-sync", Cmd::DbSync),
     ("org-roam-demote-entire-buffer", Cmd::RoamDemoteBuffer),
+    ("org-roam-extract-subtree", Cmd::RoamExtractSubtree),
     ("org-roam-node-find", Cmd::NodeFind),
     ("org-roam-node-insert", Cmd::NodeInsert),
     ("org-roam-node-random", Cmd::NodeRandom),

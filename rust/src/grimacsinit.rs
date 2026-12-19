@@ -506,6 +506,8 @@ pub struct Vars {
     pub roam_dir: Option<String>,
     /// org-roam-mode-sections: the *org-roam* buffer's sections, in order (#612)
     pub roam_sections: Vec<RoamSection>,
+    /// org-roam-extract-new-file-path: the path org-roam-extract-subtree offers, in Notes (#612)
+    pub extract_path: String,
     pub full_name: String,
     pub mail: String,
 }
@@ -589,6 +591,7 @@ impl Default for Vars {
             dailies_dir: "daily".into(),
             roam_dir: None,
             roam_sections: ROAM_SECTIONS_DEFAULT.to_vec(),
+            extract_path: "%<%Y%m%d%H%M%S>-${slug}.org".into(),
             full_name: String::new(),
             mail: String::new(),
         }
@@ -1565,6 +1568,10 @@ impl<'e> Ld<'e> {
                     return Err(warn(line, cformat!(tr("%s is out of range (%s to %s)."), name, "\"daily/\"", "\"a/b/c/\"")));
                 }
                 self.vars.dailies_dir = d.to_string();
+                Ok(())
+            }
+            "org-roam-extract-new-file-path" => {
+                self.vars.extract_path = string(self)?;
                 Ok(())
             }
             "org-roam-mode-sections" => {
@@ -2767,7 +2774,7 @@ pub fn fill_column(cfg: &Config) -> usize {
 const VARS: &[&str] = &[
     "auto-mode-alist", "auto-save-default", "auto-save-timeout", "auto-save-visited-interval", "auto-save-visited-mode", "backup-directory-alist", "create-lockfiles",
     "default-directory", "evil-mode", "fill-column", "grimacs-file-reach", "inhibit-splash-screen", "inhibit-startup-message", "inhibit-startup-screen", "initial-buffer-choice",
-    "mac-command-modifier", "make-backup-files", "ns-command-modifier", "org-blank-before-new-entry", "org-pretty", "org-roam-dailies-directory", "org-roam-directory", "org-roam-mode-sections", "org-startup-indented", "recentf-max-saved-items",
+    "mac-command-modifier", "make-backup-files", "ns-command-modifier", "org-blank-before-new-entry", "org-pretty", "org-roam-dailies-directory", "org-roam-directory", "org-roam-extract-new-file-path", "org-roam-mode-sections", "org-startup-indented", "recentf-max-saved-items",
     "system-type", "use-short-answers", "user-emacs-directory", "user-full-name", "user-init-file", "user-mail-address", "which-key-idle-delay", "which-key-mode",
 ];
 
@@ -2841,6 +2848,7 @@ fn var_in(v: &Vars, uvars: &[(String, Val)], env: &Env, name: &str) -> Option<Va
         "grimacs-file-reach" => Val::Sym(if v.notes_only || !env.computer { "notes" } else { "home" }.into()),
         "org-roam-dailies-directory" => Val::Str(format!("{}/", v.dailies_dir)),
         "org-roam-directory" => Val::Str(env.notes_shown.clone()),
+        "org-roam-extract-new-file-path" => Val::Str(v.extract_path.clone()),
         "org-roam-mode-sections" => {
             let item = |s: &RoamSection| match s {
                 RoamSection::Backlinks { unique: true } => Sexp::List(0, vec![Sexp::Sym(0, s.name().into()), Sexp::Sym(0, ":unique".into()), Sexp::Sym(0, "t".into())]),

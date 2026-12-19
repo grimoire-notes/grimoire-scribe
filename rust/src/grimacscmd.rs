@@ -2481,7 +2481,7 @@ pub(crate) fn run(a: &mut App, c: Cmd) {
         Cmd::TableCreate | Cmd::TableAlign | Cmd::CtrlCMinus | Cmd::ShiftMetaUp | Cmd::ShiftMetaDown => {}
         Cmd::Refile | Cmd::RefileCopy | Cmd::ArchiveSubtree | Cmd::ArchiveTag | Cmd::ArchiveSibling => {}
         Cmd::Export | Cmd::ExportMdFile | Cmd::ExportMdBuffer | Cmd::ExportHtmlFile | Cmd::ExportHtmlBuffer | Cmd::ExportTextFile | Cmd::ExportTextBuffer => {}
-        Cmd::RoamRefFind | Cmd::RoamPromoteBuffer | Cmd::RoamDemoteBuffer => {}
+        Cmd::RoamExtractSubtree | Cmd::RoamRefFind | Cmd::RoamPromoteBuffer | Cmd::RoamDemoteBuffer => {}
         Cmd::RoamBuffer => crate::grimacsroambuf::toggle(a),
         Cmd::Graph => graph(a),
         Cmd::ChordChart => chord_chart(a),

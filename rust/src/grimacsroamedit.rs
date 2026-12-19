@@ -1,17 +1,21 @@
 //! Grimacs's org-roam node commands (Rust only, Grimacs, issue #612; docs/GRIMACS.md, section 2.3): M-x
-//! org-roam-ref-find, org-roam-promote-entire-buffer and
+//! org-roam-extract-subtree, org-roam-ref-find, org-roam-promote-entire-buffer and
 //! org-roam-demote-entire-buffer, as org-roam does them (its maps bind none of them to a key).
 //!
+//! - extract-subtree: the heading at point becomes a note of its own. Its path is asked ("Extract node to: ", in
+//!   Notes, org-roam-extract-new-file-path filled in: `%<%Y%m%d%H%M%S>-${slug}.org`); the subtree, given an id when
+//!   it has none, is cut, made a top heading and then the file's node as promote-entire-buffer makes it, written
+//!   (never over a file) and indexed at once. The source is saved; one undo there takes the cut back.
 //! - ref-find: "Ref: " over every node's refs as org-roam's refs table keeps them, each node's title beside its ref;
 //!   the node picked is visited.
 //! - promote-entire-buffer and demote-entire-buffer: one undo step each; the headings' tags aligned again as Org's
 //!   promote and demote align them (column 77).
 
-use crate::grimacs::{self as g, cur, echo, Ask, Kind};
+use crate::grimacs::{self as g, cur, echo, st, Ask, Kind};
 use crate::grimacscmd as cmd;
 use crate::grimacskeys::Cmd;
 use crate::grimacsmini::{Cand, MiniEnd};
-use crate::grimacsorg::headings;
+use crate::grimacsorg::{headings, subtree_at};
 use crate::notelink::LinkTo;
 use crate::prelude::*;
 use crate::textview::*;
@@ -22,6 +26,9 @@ const TAGS_COLUMN: usize = 77;
 /// What a command asked in the minibuffer, and what it carries on with.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum RoamAsk {
+    /// extract-subtree's path: the buffer, its text when asked, the subtree and its level, and the edits that give
+    /// it its id
+    Extract { buf: String, text: String, s: usize, e: usize, level: usize, ids: Vec<TextEdit> },
     /// ref-find's ref: each row's ref and node
     RefFind(Vec<(String, String)>),
 }
@@ -118,7 +125,6 @@ fn sorted(mut e: Vec<TextEdit>) -> Vec<TextEdit> {
 }
 
 /// A text with its edits made (end to start, as sorted gives them).
-#[cfg(test)]
 fn apply_str(t: &str, e: &[TextEdit]) -> String {
     let mut s = t.to_string();
     for x in e {
@@ -311,6 +317,125 @@ fn demote(a: &mut App) {
     cmd::apply_edits(a, &demote_edits(&t, &name), None);
 }
 
+/// org-roam-extract-new-file-path filled in for a node: `%<format>` as format-time-string writes the time,
+/// `${slug}`, `${title}` and `${id}` the node's (any other `${...}` left as it is), trimmed.
+fn fill_path(tpl: &str, title: &str, id: &str, t: i64) -> String {
+    let mut out = String::new();
+    let mut r = tpl;
+    while let Some(c) = r.chars().next() {
+        if let Some(x) = r.strip_prefix("%<") {
+            if let Some(k) = x.find('>') {
+                out.push_str(&crate::grimacsinit::format_time(&x[..k], t));
+                r = &x[k + 1..];
+                continue;
+            }
+        }
+        if let Some(x) = r.strip_prefix("${") {
+            if let Some(k) = x.find('}') {
+                let key = x[..k].split_once('=').map_or(&x[..k], |p| p.0);
+                match key {
+                    "slug" => out.push_str(&crate::roam::roam_slug(title)),
+                    "title" => out.push_str(title),
+                    "id" => out.push_str(id),
+                    _ => out.push_str(&r[..k + 3]),
+                }
+                r = &x[k + 1..];
+                continue;
+            }
+        }
+        out.push(c);
+        r = &r[c.len_utf8()..];
+    }
+    out.trim().to_string()
+}
+
+/// M-x org-roam-extract-subtree: the new note's path asked for.
+fn extract(a: &mut App) {
+    let Some(t) = org_text(a, true) else { return };
+    let caret = cur(a).doc.buf.caret();
+    let sub = subtree_at(&t, Dialect::Org, caret).filter(|x| x.0 > 0);
+    let Some((s, e, level)) = sub else {
+        // TRANSLATORS: Grimacs's echo area (org-roam's own words) for M-x org-roam-extract-subtree before the note's
+        // first heading (or on a heading at its very start). One line of about 800 px at 44 px.
+        echo(a, tr("Already a top-level node"));
+        return;
+    };
+    let (ids, id) = crate::roam::roam_ensure_id(&t, Dialect::Org, s);
+    let title = headings(&t, Dialect::Org).into_iter().find(|h| h.at == s).map(|h| h.title).unwrap_or_default();
+    let tpl = st(a).config.vars.extract_path.clone();
+    let path = fill_path(&tpl, &title, &id, sys_wall_clock());
+    let buf = cur(a).name.clone();
+    let ask = Ask::Roam(RoamAsk::Extract { buf, text: t, s, e, level, ids });
+    // TRANSLATORS: Grimacs's prompt (org-roam's own words) for M-x org-roam-extract-subtree: the new note's path
+    // in Notes, its time and title's slug filled in. About 500 px at 44 px.
+    cmd::open_mini(a, ask, tr("Extract node to: "), &path, Vec::new(), false);
+}
+
+/// The buffer a question was asked in, in front and as it was: its index.
+fn asked_in(a: &mut App, buf: &str, text: &str) -> Option<usize> {
+    let i = g::buf_index(a, buf)?;
+    (st(a).cur == i && cur(a).doc.buf.text() == text).then_some(i)
+}
+
+/// extract-subtree's path answered: the note written, the subtree cut from its source (one undo step), the source
+/// saved.
+#[allow(clippy::too_many_arguments)]
+fn extract_answer(a: &mut App, buf: &str, text: &str, s: usize, e: usize, level: usize, ids: &[TextEdit], typed: &str) {
+    let Some(i) = asked_in(a, buf, text) else { return };
+    let rel = typed.trim().trim_start_matches("./").to_string();
+    if rel.is_empty() {
+        return;
+    }
+    if !crate::roam::roam_rel_ok(&rel, true) || !crate::roam::roam_name_saves(&rel) {
+        echo(a, cmd::note_refusal(&rel));
+        return;
+    }
+    let exists = |a: &mut App| {
+        // TRANSLATORS: Grimacs's echo area (org-roam's own words) when M-x org-roam-extract-subtree's path names a
+        // file that is there already: %s the path in Notes. One line of about 1500 px at 44 px.
+        echo(a, &cformat!(tr("%s exists. Aborting"), rel.as_str()));
+    };
+    if crate::roam::roam_abs_of(&rel).is_some_and(|p| std::fs::symlink_metadata(p).is_ok()) {
+        exists(a);
+        return;
+    }
+    // (the subtree with its id, a top heading, then the file's node)
+    let t2 = apply_str(text, &sorted(ids.to_vec()));
+    let delta: isize = ids.iter().map(|x| x.ins.len() as isize - x.del as isize).sum();
+    let mut sub = t2[s..(e as isize + delta) as usize].to_string();
+    if !sub.ends_with('\n') {
+        sub.push('\n');
+    }
+    let top = apply_str(&sub, &sorted(shift_edits(&sub, 0, 1 - level as isize)));
+    let new = match promote_edits(&top) {
+        Ok(pe) => apply_str(&top, &pe),
+        Err(m) => {
+            echo(a, m);
+            return;
+        }
+    };
+    match crate::roamid::write_new(&rel, &new) {
+        Ok(_) => crate::roam::roam_note_saved(&rel, &new),
+        Err(crate::roam::RoamErr::Exists) => {
+            exists(a);
+            return;
+        }
+        Err(crate::roam::RoamErr::BadName) => {
+            echo(a, cmd::note_refusal(&rel));
+            return;
+        }
+        Err(_) => {
+            // TRANSLATORS: (also) when M-x org-roam-extract-subtree cannot write the new note: %s its path in Notes.
+            echo(a, &cformat!(tr("Cannot write %s"), rel.as_str()));
+            return;
+        }
+    }
+    // (the source: the subtree cut, its id with it, as one undo step; then saved, as org-roam saves it)
+    cmd::apply_edits(a, &[TextEdit { at: s, del: e - s, ins: String::new() }], Some(s));
+    cmd::save_quiet(a, i);
+    g::sync_mode_now(a);
+}
+
 /// M-x org-roam-ref-find: "Ref: " over every node's refs, each node's title beside its ref.
 fn ref_find(a: &mut App) {
     if !crate::roam::roam_complete() && !crate::roam::roam_warm() {
@@ -339,6 +464,13 @@ fn ref_find_answer(a: &mut App, rows: &[(String, String)], e: &MiniEnd) {
 /// A question of this module answered.
 pub(crate) fn answer(a: &mut App, q: RoamAsk, e: &MiniEnd) {
     match q {
+        RoamAsk::Extract { buf, text, s, e: end, level, ids, .. } => {
+            let typed = match e {
+                MiniEnd::Input(t) | MiniEnd::Create(t) | MiniEnd::Pick(_, t) => t.clone(),
+                _ => return,
+            };
+            extract_answer(a, &buf, &text, s, end, level, &ids, &typed);
+        }
         RoamAsk::RefFind(rows) => ref_find_answer(a, &rows, e),
     }
 }
@@ -346,6 +478,7 @@ pub(crate) fn answer(a: &mut App, q: RoamAsk, e: &MiniEnd) {
 /// The commands of this module, by Cmd. False for any other.
 pub(crate) fn run(a: &mut App, c: Cmd) -> bool {
     match c {
+        Cmd::RoamExtractSubtree => extract(a),
         Cmd::RoamRefFind => ref_find(a),
         Cmd::RoamPromoteBuffer => promote(a),
         Cmd::RoamDemoteBuffer => demote(a),
@@ -385,5 +518,14 @@ mod tests {
         // (tags aligned again on a heading that moves)
         let t = format!("* A{}:t:\n", " ".repeat(77 - 3 - 3));
         assert_eq!(apply_str(&t, &sorted(shift_edits(&t, 0, 1))), format!("** A{}:t:\n", " ".repeat(77 - 4 - 3)));
+    }
+
+    /// org-roam-extract-new-file-path filled in as org-roam fills it (org-capture-fill-template's `%<...>`, then
+    /// org-roam-format-template's `${...}`).
+    #[test]
+    fn extract_paths_are_filled_in() {
+        let p = fill_path("%<%Y>-${slug}.org", "Top heading!", "ID", 0);
+        assert!(p.ends_with("-top_heading.org") && p.len() == "1970-top_heading.org".len(), "{p}");
+        assert_eq!(fill_path(" ${title}/${id}-${other} ", "T", "I", 0), "T/I-${other}");
     }
 }

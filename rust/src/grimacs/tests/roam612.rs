@@ -299,6 +299,44 @@ fn undo(a: &mut App) {
     key(a, 22, 0);
 }
 
+/// #612: M-x org-roam-extract-subtree asks for the path org-roam offers ("Extract node to: ", the time and the
+/// heading's slug), writes the subtree as its own note with org-roam's file node (the drawer with the id made for
+/// it first, `#+title:` and the tags as `#+filetags:`, the child a top heading), indexes it at once and saves the
+/// source without it; one undo takes the cut back. Before the first heading: "Already a top-level node"; a path
+/// that is there: "... exists. Aborting".
+#[test]
+fn extract_subtree_makes_the_heading_a_note_of_its_own() {
+    let src = "#+title: Source\n\n* Top heading :t1:\n:PROPERTIES:\n:ROAM_ALIASES: \"Alt name\"\n:END:\nText\n** Child\nchild text\n* Other\n";
+    let (mut a, r) = roam_front("rx-extract", None, &[("s.org", src), ("taken.org", "#+title: Taken\n")]);
+    find_file(&mut a, "s.org");
+    mx(&mut a, "org-roam-extract-subtree");
+    assert_eq!((probe(&mut a, "mini"), probe(&mut a, "echo")), (String::new(), "Already a top-level node".to_string()));
+    cur(&mut a).doc.buf.set_caret(src.find("Text").unwrap(), false);
+    mx(&mut a, "org-roam-extract-subtree");
+    assert_eq!(probe(&mut a, "mini"), "Extract node to: ");
+    let path = probe(&mut a, "mini.input");
+    assert!(path.ends_with("-top_heading.org") && path.len() == 14 + "-top_heading.org".len(), "{path}");
+    // (a name that is there: refused, nothing changed)
+    key(&mut a, 30, C);
+    key(&mut a, 37, C);
+    typ(&mut a, "taken.org");
+    key(&mut a, RET, 0);
+    assert_eq!(probe(&mut a, "echo"), "taken.org exists. Aborting");
+    assert_eq!(raw_text(&mut a), src);
+    mx(&mut a, "org-roam-extract-subtree");
+    key(&mut a, RET, 0);
+    let new = std::fs::read_to_string(r.join("notes").join(&path)).unwrap();
+    let id = new.lines().find_map(|l| l.strip_prefix(":ID:")).unwrap().trim().to_string();
+    assert_eq!(new, format!(":PROPERTIES:\n:ROAM_ALIASES: \"Alt name\"\n:ID:       {id}\n:END:\n#+title: Top heading\n#+filetags: :t1:\nText\n* Child\nchild text\n"));
+    let n = crate::roam::roam_node(&id).expect("indexed at once");
+    assert_eq!((n.file.as_str(), n.level, n.title.as_str()), (path.as_str(), 0, "Top heading"));
+    let left = "#+title: Source\n\n* Other\n";
+    assert_eq!((raw_text(&mut a), probe(&mut a, "dirty")), (left.to_string(), "0".to_string()));
+    assert_eq!(std::fs::read_to_string(r.join("notes/s.org")).unwrap(), left, "the source saved");
+    undo(&mut a);
+    assert_eq!(raw_text(&mut a), src, "one undo: the subtree back as it was");
+}
+
 /// #612: M-x org-roam-ref-find lists every node's refs as org-roam's refs table keeps them (a web address without
 /// its scheme, a citation's key without its @), and visits the node of the one picked.
 #[test]
