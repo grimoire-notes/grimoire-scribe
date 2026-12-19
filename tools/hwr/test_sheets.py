@@ -630,6 +630,11 @@ class Donated(unittest.TestCase):
         self.assertIn("a page of the test", str(e.exception))
         with self.assertRaises(SystemExit):
             notes.rows([dict(page, notebook="20261201-000000-bbbb")], "x1", [self.data])
+        # labels made against the finder as it is (2) read alike here (no long straight stroke); an unknown one is refused
+        self.assertEqual(notes.rows([dict(page, finder=2)], "x1", [self.data]), rows)
+        with self.assertRaises(SystemExit) as e:
+            notes.rows([dict(page, finder=9)], "x1", [self.data])
+        self.assertIn("no line finder 9", str(e.exception))
 
     def test_rows_that_are_not_their_sets_rows_are_refused(self):
         path = self.collected()
@@ -728,6 +733,55 @@ class Donated(unittest.TestCase):
         with self.assertRaises(SystemExit) as e:
             D.Donated(self.data, ("w03",))
         self.assertIn("(w03): 1 over 2400 points", str(e.exception))
+
+
+def word(x0, y, h=20.0, w=60.0):
+    """A written word: a wave h tall and w wide, its middle at height y."""
+    xs = np.linspace(x0, x0 + w, 40)
+    return np.stack([xs, y + 0.5 * h * np.sin(xs / 3.0)], axis=1)
+
+
+def straight(x0, y0, x1, y1, n=12):
+    return np.stack([np.linspace(x0, x1, n), np.linspace(y0, y1, n)], axis=1)
+
+
+class LineFinder(unittest.TestCase):
+    """pagereader.segment's rule (2026-12-18): a long straight stroke (a strike, an X, a rule, an underline) is not
+    writing, and segscore.score, which measured it."""
+
+    def page(self):
+        # one written line of six words (a letter is 20 tall), written left to right, then struck and underlined
+        strokes = [word(100 + 80 * k, 300) for k in range(6)]
+        strokes += [straight(180, 300, 240, 300)]                       # a strike through the second word: 3 H
+        strokes += [straight(260, 285, 320, 315), straight(260, 315, 320, 285)]   # an X over the third
+        strokes += [straight(90, 325, 590, 325)]                        # an underline: 25 H
+        strokes += [straight(350, 292, 350, 308)]                       # a short straight stroke (an l): writing
+        return strokes
+
+    def test_a_long_straight_stroke_is_not_writing(self):
+        import pagereader as PR
+        strokes = self.page()
+        self.assertGreater(PR.straightness(strokes[6]), 0.99)
+        self.assertLess(PR.straightness(strokes[0]), 0.9)
+        lines = PR.segment(strokes)
+        self.assertEqual(len(lines), 1)
+        self.assertEqual(sorted(lines[0]), [0, 1, 2, 3, 4, 5, 10], "the words and the short stroke, no rule")
+        old = PR.segment(strokes, rule=0)     # the finder before: the underline a line, the l written after it another
+        self.assertEqual(sorted(sorted(L) for L in old), [[0, 1, 2, 3, 4, 5, 6, 7, 8], [9], [10]])
+        self.assertEqual(PR.segment([straight(0, 0, 500, 0), straight(0, 50, 500, 60)]), [], "nothing but rules")
+
+    def test_segscore_counts_exact_split_merged_lost_and_textless(self):
+        import segscore
+        ink = [word(100 + 80 * k, 300) for k in range(4)] + [word(100 + 80 * k, 400) for k in range(4)]
+        ink += [word(900, 900, h=60.0, w=200.0)]                       # a drawing, in no box
+        boxes = [[90, 280, 420, 320], [90, 380, 420, 420]]
+        r = segscore.score(ink, boxes, [[0, 1, 2, 3], [4, 5, 6, 7], [8]])
+        self.assertEqual({k: r[k] for k in ("exact", "split", "frags", "merged", "lost", "textless")},
+                         dict(exact=2, split=0, frags=0, merged=0, lost=0, textless=1))
+        r = segscore.score(ink, boxes, [[0, 1, 2], [3], [4, 5, 6, 7]])  # the first line split
+        self.assertEqual((r["exact"], r["split"], r["frags"]), (1, 1, 1))
+        r = segscore.score(ink, boxes, [[0, 1, 2, 3, 4, 5, 6, 7]])     # both in one: merged, the second lost
+        self.assertEqual((r["exact"], r["merged"], r["lost"]), (0, 1, 1))
 
 
 @unittest.skipUnless(DATA, "HWR_DATA is not set")

@@ -51,8 +51,26 @@ def scale_of(strokes):
     return float(np.percentile(hs, 75)) if hs else 1.0
 
 
-def segment(strokes, small_share=0.4, band=0.6, far=1.5, back=2.0, merge=0.5, column_gap=5.0):
+# A stroke at least RULE letter heights from end to end whose path is at least STRAIGHT as straight as a line is not
+# writing: a strike through words, a stroke of an X over them, a rule, an underline, an arrow's shaft. No letter is
+# that long and that straight. Measured 2026-12-18 on twelve of the owner's pages transcribed for it (d01, never the
+# test): exact lines 158 of 191 -> 167, a line's extra fragments 24 -> 11, whole-page CER 13.17% -> 12.16%.
+RULE = 2.0
+STRAIGHT = 0.9
+
+
+def straightness(s):
+    """How straight a stroke is: the distance between its ends over its path's length (1 for a straight line)."""
+    d = float(np.hypot(np.diff(s[:, 0]), np.diff(s[:, 1])).sum())
+    return 0.0 if d == 0 else float(np.hypot(s[-1, 0] - s[0, 0], s[-1, 1] - s[0, 1])) / d
+
+
+def segment(strokes, small_share=0.4, band=0.6, far=1.5, back=2.0, merge=0.5, column_gap=5.0, rule=RULE,
+            straight=STRAIGHT):
     """Lines (top to bottom), each a list of stroke indices in reading order. `strokes` are in writing order.
+
+    First, a stroke at least `rule` H from end to end and at least `straight` straight (straightness) is not writing
+    and is left out of every line (rule 0: none is; the finder before 2026-12-18, notes.py's labels' FINDERS 1).
 
     A line is what the hand wrote without leaving it. A stroke's height on the page is the median of its points'
     heights, which stays on the line for a cursive word whatever its ascenders and descenders. Each stroke taller or
@@ -69,10 +87,17 @@ def segment(strokes, small_share=0.4, band=0.6, far=1.5, back=2.0, merge=0.5, co
     H = scale_of(strokes)
     box = [(s[:, 0].min(), s[:, 1].min(), s[:, 0].max(), s[:, 1].max()) for s in strokes]
     center = [float(np.median(s[:, 1])) for s in strokes]
+    gone = set()
+    if rule:
+        gone = {i for i, s in enumerate(strokes)
+                if len(s) > 1 and float(np.hypot(s[-1, 0] - s[0, 0], s[-1, 1] - s[0, 1])) >= rule * H
+                and straightness(s) >= straight}
     is_big = [max(b[2] - b[0], b[3] - b[1]) >= small_share * H and not (b[3] - b[1] < 0.2 * H and b[2] - b[0] < 2 * H)
-              for b in box]
+              and i not in gone for i, b in enumerate(box)]
     if not any(is_big):
-        is_big = [True] * len(strokes)
+        is_big = [i not in gone for i in range(len(strokes))]
+        if not any(is_big):
+            return []
     parts, line_of, prev = [], {}, None
     for i in range(len(strokes)):
         if not is_big[i]:
@@ -115,6 +140,8 @@ def segment(strokes, small_share=0.4, band=0.6, far=1.5, back=2.0, merge=0.5, co
     for i in range(len(strokes)):
         if is_big[i]:
             last_big = i
+            continue
+        if i in gone:
             continue
         b, c = box[i], center[i]
         target = None

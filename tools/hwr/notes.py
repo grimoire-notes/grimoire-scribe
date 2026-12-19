@@ -5,7 +5,8 @@
 
 LABELS holds a page a line: {"id", "notebook" (its folder's name), "page" (from 1), "labels": [one for each line
 pagereader.segment finds on the page, top to bottom: the line's text as written, or null for a line left out (a
-drawing, a struck word, a line found wrong)], "unsure": [the lines whose reading the transcriber guessed]}. The
+drawing, a struck word, a line found wrong)], "unsure": [the lines whose reading the transcriber guessed], "finder": the
+line finder they were made against (FINDERS; 1 when absent: every label file before 2026-12-18)}. The
 notebooks are looked for under the --roots folders (copies of the devices' Grimoire folders).
 
 Refused: a page whose labels do not count the lines the reader finds there (the reader changed after the page was
@@ -21,6 +22,11 @@ import sys
 
 import pagereader as PR
 import pages
+
+
+# The line finders a page's labels may have been made against ("finder", 1 when absent): their labels count that
+# finder's lines. 1: before 2026-12-18 (long straight strokes were writing); 2: pagereader.segment as it is.
+FINDERS = {1: dict(rule=0), 2: {}}
 
 
 def find(roots, notebook):
@@ -39,7 +45,10 @@ def rows(labels, writer, roots, test=()):
         if (t["notebook"], t["page"]) in test:
             raise SystemExit("%s: a page of the test" % where)
         w, h, ink = PR.ink_of(pages.notebook_pages(find(roots, t["notebook"]))[t["page"] - 1])
-        lines = PR.segment(ink)
+        finder = t.get("finder", 1)
+        if finder not in FINDERS:
+            raise SystemExit("%s: no line finder %r" % (where, finder))
+        lines = PR.segment(ink, **FINDERS[finder])
         if len(lines) != len(t["labels"]):
             raise SystemExit("%s: %d labels for the %d lines the page reader finds" % (where, len(t["labels"]), len(lines)))
         unsure = set(t.get("unsure", []))

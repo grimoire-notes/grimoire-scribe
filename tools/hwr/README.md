@@ -1403,13 +1403,16 @@ set 1 under any name, and a row whose text is not its set's.
 **Everyday notes.** A page of notes is read as a free page: `pagereader.py` finds its lines by
 writing order (a stroke near the height of the one before continues its line; one far above or
 below, or lower after the pen came back to the left margin, starts one), and inside a line reads
-words left to right. `notescore.py` scores whole pages against a person's transcription, so a line
+words left to right. A stroke at least two letter heights from end to end and nearly straight (a
+strike through words, a stroke of an X over them, a rule, an underline) is not writing and is left
+out of every line (`segment`'s `rule`, since 2026-12-18). `notescore.py` scores whole pages against a person's transcription, so a line
 found wrong costs what it costs the reading; `notes.py` turns transcribed pages into donated rows
 of set `"notes"`, one a line, each line's ink as the page reader finds it:
 
 ```sh
 $PY notescore.py DATA/real/n01-truth.jsonl MODEL.bin LM.lm --roots DIR[:DIR...]
 $PY notes.py LABELS.jsonl --writer notes1 --roots DIR[:DIR...] --out DATA/real/notes1.jsonl --test DATA/real/n01-truth.jsonl
+$PY segscore.py DATA/real/d01-truth.jsonl --roots DIR[:DIR...] [rule=0] [--show]
 ```
 
 A labels file has one label for each line the page reader finds (null for a drawing, a struck word
@@ -1419,6 +1422,15 @@ refuses a page whose labels do not count the reader's lines and a page of the `-
 sheets' held-out rule. The owner's first set (2026-12-18): n01, 8 pages and 3,758 characters, is
 the test of whole pages and is never trained on; notes1, 20 other pages of their Grimoire notebooks
 (301 lines, 5,103 characters, 51 lines held out), trains. Both are private.
+
+A labels file names the line finder its labels were made against (`"finder"`, `notes.FINDERS`; 1,
+the finder before the rule, when absent), so a change to the finder never moves a label onto
+another line's ink. `segscore.py` measures the finder itself against pages whose written lines
+carry boxes: exact lines, a line split into fragments, two lines merged, a line lost, a drawing
+read as a line. The line finder is tuned on d01, the owner's development set (12 other pages, 191
+lines, private), never on n01. On d01 the rule took exact lines from 158 to 167 of 191, fragments
+from 24 to 11, and the reading from 13.17% to 12.16% CER; n01 from 6.95% to 6.81% with the owner's
+word list.
 
 ## Left for the runtime (stage B)
 
