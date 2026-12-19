@@ -279,6 +279,16 @@ Set: eight modes, the handling settings, a Grimoire app package for every device
 
 ## Grimoire
 
+**2026-12-18, Live view's warmth and brightness.**
+
+> is there a way to have live view on the manta store a Preferred Warmth and Brightness level? It's frustrating that
+> every time I reconnect, I have to change it from the gross default. Also - change the default to 90 Brightness and
+> warmth at halfway.
+
+Set: the device keeps Live view's Warmth and Brightness (settings.ini `live_warmth`, `live_brightness`) and gives them
+to every viewer at each connection; moving either slider, or "As on the Kindle", in any paired viewer saves the
+choice there. Where nothing is kept, Brightness 90% and Warmth halfway, 12 of 24 (#604).
+
 **2026-12-14, keys and controllers everywhere.**
 
 > 4. The whole app must be navigable via keyboard/controller now - With the games + Markdown usable, the manta will

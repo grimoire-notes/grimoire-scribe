@@ -150,6 +150,11 @@
 - **Apps: a key's own time** (#586). An app's KEY event now carries the key's own time in `c`, on `clock_ms`'s
   clock: the kernel's on the Kindle (keyboards and controllers are stamped as the pen is), the OS's on a computer; 0
   when not known. A key read a drawing pass late no longer looks held longer to a game that times its keys.
+- **Live view keeps its warmth and brightness on the device** (#604). The picture's Warmth and Brightness chosen in
+  any paired browser (or the link's Live view pane) are saved in Grimoire's settings and given to every viewer each
+  time it connects, so a new browser, profile or app starts from them instead of the defaults. "As on the Kindle" is
+  kept too, as following the device's light. With nothing kept, Brightness starts at 90% and Warmth halfway (12 of
+  24). A Warmth set to the device's own level stays that level; only "As on the Kindle" follows the light.
 
 <!-- RELEASE-PLACEHOLDER (2.5.0): what 2.5.0 brings after 2.4.0-beta.1 (nebuff's Polish and Japanese texts, fixes, new features), one entry each in plain words, then delete this line. -->
 
