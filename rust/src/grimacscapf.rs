@@ -492,6 +492,10 @@ pub(crate) fn capf_key(a: &mut App, chord: Option<&str>) -> bool {
         return false;
     }
     let Some(ch) = chord else { return false };
+    if evil_takes(a, ch) {
+        pop_close(a);
+        return false;
+    }
     let page = COUNT as i64;
     match ch {
         "C-n" | "<down>" | "M-n" => pop_move(a, 1),
@@ -510,6 +514,40 @@ pub(crate) fn capf_key(a: &mut App, chord: Option<&str>) -> bool {
         }
     }
     true
+}
+
+/// Under Evil, a key Evil's state map takes before the popup (#610). corfu's map is completion-in-region-mode's, in
+/// minor-mode-overriding-map-alist, and Evil's state maps are in emulation-mode-map-alists, which Emacs looks in
+/// first: a key Evil binds is Evil's with the popup up, and corfu's `<remap>`s never see it. In insert state that is
+/// Esc (evil-normal-state) and, of the keys corfu reaches through a remap or the popup stays up for, C-n and C-p
+/// (evil-complete-next, -previous), C-v (evil-quoted-insert), C-a (evil-paste-last-insertion), C-e
+/// (evil-copy-from-below) and C-d (evil-shift-left-line); corfu's own keys (C-g, RET, TAB, M-TAB, the arrows, M-n,
+/// M-p) are bound by no insert-state key and stay the popup's. In normal and visual state Evil's motion map also
+/// binds <down>, <up>, RET (evil-ret), TAB (C-i, evil-jump-forward), C-v, C-e, C-d, C-f and C-b, and normal state's
+/// C-n and C-p (evil-paste-pop-next, evil-paste-pop); a key pending in normal state is Evil's too. The init file's
+/// own evil bindings count first: a key bound in the state's map is Evil's, one unbound there (nil) the popup's.
+/// Such a key closes the popup and goes on. evil-collection's corfu keys are not read here (#612).
+fn evil_takes(a: &mut App, ch: &str) -> bool {
+    use crate::grimacsevil::State as E;
+    let (on, state, pending) = {
+        let e = &st(a).evil;
+        (e.on, e.state, !e.keys.is_empty())
+    };
+    if !on || ch == "C-g" {
+        return false;
+    }
+    if ch == "ESC" || (state != E::Insert && pending) {
+        return true;
+    }
+    let ctx = crate::grimacsrun::ctx_of(a);
+    if let Some(bound) = crate::grimacsinit::evil_state_bind(&st(a).config, ctx, ch) {
+        return bound;
+    }
+    match state {
+        E::Insert => matches!(ch, "C-n" | "C-p" | "C-v" | "C-a" | "C-e" | "C-d"),
+        E::Normal => matches!(ch, "C-n" | "C-p" | "C-v" | "<down>" | "<up>" | "RET" | "TAB" | "C-e" | "C-d" | "C-f" | "C-b"),
+        E::Visual => matches!(ch, "C-v" | "<down>" | "<up>" | "RET" | "TAB" | "C-e" | "C-d" | "C-f" | "C-b"),
+    }
 }
 
 /// A key the popup stays up for: it types, deletes, undoes, or moves along the line (the field found again after).

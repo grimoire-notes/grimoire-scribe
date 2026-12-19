@@ -5260,6 +5260,79 @@ mod tests {
         a.input_drained = false;
     }
 
+    /// #610 under Evil: with the popup up in insert state, Esc closes it and the state is normal (evil-normal-state);
+    /// C-n (evil-complete-next in Evil's insert map, which corfu reaches only by remapping next-line) closes it and
+    /// goes on, the selection not moved; the arrows, M-n, RET and TAB stay the popup's. An init file that takes C-n
+    /// out of evil's insert map gives it back to the popup, as corfu's remap then reaches it.
+    #[test]
+    fn under_evil_the_popup_leaves_evil_its_keys() {
+        let mut files = capf_notes();
+        files.push(("e.org", "#+title: E\n\nlast\n"));
+        let (mut a, _r) = front_init("capf-evil", "(evil-mode 1)\n", &files);
+        find_file(&mut a, "e.org");
+        assert_eq!(probe(&mut a, "evil"), "normal");
+        key(&mut a, 108, 0);
+        typ(&mut a, "i");
+        assert_eq!(probe(&mut a, "evil"), "insert");
+        let open = |a: &mut App| {
+            brackets(a);
+            typ(a, "gar");
+            key(a, 15, M);
+            assert_eq!(probe(a, "corfu"), "3");
+            assert_eq!(probe(a, "corfu.sel"), "1");
+        };
+        // the arrows and M-n move it, RET takes it
+        open(&mut a);
+        key(&mut a, 108, 0);
+        assert_eq!(probe(&mut a, "corfu.sel"), "2");
+        key(&mut a, 49, M);
+        assert_eq!(probe(&mut a, "corfu.sel"), "3");
+        key(&mut a, 103, 0);
+        assert_eq!(probe(&mut a, "corfu.sel"), "2");
+        key(&mut a, RET, 0);
+        assert!(probe(&mut a, "text").contains("[[id:G1][Garden plan]]"), "{}", probe(&mut a, "text"));
+        assert_eq!((probe(&mut a, "corfu"), probe(&mut a, "evil")), (String::new(), "insert".into()));
+        // TAB takes it
+        typ(&mut a, " ");
+        open(&mut a);
+        key(&mut a, 15, 0);
+        assert!(probe(&mut a, "text").contains("[[id:GN][Gardening]]"), "{}", probe(&mut a, "text"));
+        // C-n: Evil's; the popup closed, its selection where it was, the key gone on (here Grimacs's insert state
+        // leaves it to Emacs's next-line)
+        typ(&mut a, " ");
+        open(&mut a);
+        let before = (probe(&mut a, "text"), probe(&mut a, "caret"));
+        key(&mut a, 49, C);
+        assert_eq!(probe(&mut a, "corfu"), "", "C-n closed it");
+        assert_ne!((probe(&mut a, "text"), probe(&mut a, "caret")), before, "C-n went on");
+        assert!(probe(&mut a, "text").contains("[[Garden]]"), "nothing taken: {}", probe(&mut a, "text"));
+        // Esc: the popup closed and normal state
+        key(&mut a, 107, 0);
+        typ(&mut a, " ");
+        open(&mut a);
+        key(&mut a, 1, 0);
+        assert_eq!((probe(&mut a, "corfu"), probe(&mut a, "evil")), (String::new(), "normal".into()));
+        // with Evil off, C-n is the popup's
+        mx(&mut a, "evil-mode");
+        assert!(probe(&mut a, "echo").starts_with("Evil mode disabled"), "{}", probe(&mut a, "echo"));
+        key(&mut a, 107, 0);
+        typ(&mut a, " ");
+        open(&mut a);
+        key(&mut a, 49, C);
+        assert_eq!((probe(&mut a, "corfu"), probe(&mut a, "corfu.sel")), ("3".into(), "2".into()));
+        key(&mut a, 34, C);
+
+        // C-n taken out of evil's insert map: corfu's remap reaches it
+        let (mut a, _r) = front_init("capf-evil-nil", "(evil-mode 1)\n(define-key evil-insert-state-map (kbd \"C-n\") nil)\n", &files);
+        assert_eq!((probe(&mut a, "init.errors"), probe(&mut a, "init.notes")), ("0".into(), "0".into()));
+        find_file(&mut a, "e.org");
+        key(&mut a, 108, 0);
+        typ(&mut a, "i");
+        open(&mut a);
+        key(&mut a, 49, C);
+        assert_eq!((probe(&mut a, "corfu"), probe(&mut a, "corfu.sel")), ("3".into(), "2".into()));
+    }
+
     /// #610: M-TAB in `[[...]]` (org-roam-complete-link-at-point): one title found is taken at once and made an id
     /// link, the caret after its `]]`, one undo step; nothing found says "No match"; a whole title says "Sole match"
     /// (one two nodes have is put in and said, as org-roam's user-error leaves it); several put in the part they share

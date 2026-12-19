@@ -230,6 +230,18 @@ that finds nothing shows a "No match" row); any other key closes it first. With 
 and `corfu-auto-prefix` (3) characters of the field before the caret; not when its one title is the input already.
 Grimacs has no electric-pair-mode: as in Emacs without it, the field needs its `]]` (type `[[]]`, then C-b C-b).
 
+Under Evil the popup leaves Evil its keys, as Emacs does with Evil alone (#610). corfu's map is a minor mode's
+(completion-in-region-mode, in minor-mode-overriding-map-alist) and Evil's state maps come before it
+(emulation-mode-map-alists), so a key Evil binds is Evil's with the popup up; and corfu reaches C-n, C-p, C-v, M-v,
+C-a, C-e, M-< and M-> only by `<remap>` of next-line, previous-line, scroll-up-command and the rest, which never
+see a key Evil's map took. In insert state Esc (evil-normal-state), C-n and C-p (evil-complete-next, -previous),
+C-v (evil-quoted-insert), C-a (evil-paste-last-insertion), C-e (evil-copy-from-below) and C-d (evil-shift-left-line)
+close the popup and go on to Evil, Esc also making the state normal; C-g, RET, TAB, M-TAB, the arrows, M-n and M-p,
+which corfu binds itself and Evil's insert map does not, stay the popup's. In normal and visual state Evil's motion
+map also takes the arrows, RET, TAB (C-i), C-f, C-b and the scroll keys. A key the init file binds in the state's
+evil map is Evil's; one it takes out of it (`(define-key evil-insert-state-map (kbd "C-n") nil)`) is the popup's
+again. evil-collection's corfu keys (evil-collection-corfu) come with Grimacs's evil-collection reader (#612).
+
 ### 2.5 Refreshes
 
 Entering Grimacs is the only flash besides C-l and M-x butterfly. A typed key redraws only the lines that changed
