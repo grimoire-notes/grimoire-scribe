@@ -191,6 +191,21 @@
   picks and hints, and Erase an area while held; Spanish has them, Polish and Japanese show them in English until
   their translator's text comes.
 
+- **Grimacs: org-roam made fast, minibuffers without the whole-screen gray** (#606). A benchmark over notes folders of
+  300, 1,000 and 5,000 nodes (docs/GRIMACS.md 4.9) set the Kindle's budgets, and what missed them was made to fit. A
+  character typed in node-find no longer folds every candidate again: the names are folded once, and a character
+  that adds to the input searches only the rows already found; the list is kept while the index has not changed.
+  The backlinks buffer reads each note it quotes once (a long note that links a node many times was read again for
+  every link). The index's quiet steps stay short however many notes there are: the cache is read, written and a
+  big folder listed a part at a time, and opening a notebook no longer reads the whole cache at once. The cache is
+  `v=2` with a checksum line and is written without an fsync (a torn one is built again; an older one is built
+  again once). A minibuffer with a paired keyboard and which-key's sheet now refresh only what they cover and
+  covered, with the mode line and the echo row, in grays, never the whole screen; a buffer switch and C-l are still
+  the whole screen. C-c C-o off a link does what Org does: on a heading it follows the entry's one link, or lists
+  several in the minibuffer ("Select link to open, RET to open all:"), and elsewhere says "No link found".
+- New texts: C-c C-o's "No link found", "No links", "Select link to open, RET to open all: ", "Abort" and "Invalid
+  link selection"; Spanish has them, Polish and Japanese show them in English until their translator's text comes.
+
 - **App frames wait for the panel** (#567). A pass an app asks for (`request_redraw`) is no longer sent while the
   last fast refresh still shows; it is drawn at the first tick after it ends, as a key's or a touch's pass already
   was. A frame sent over one still showing left parts of both on the screen for a moment: in a game, a piece's ghost

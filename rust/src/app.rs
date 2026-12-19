@@ -3019,6 +3019,19 @@ pub fn app_invalidate_all(a: &mut App, m: RefreshMode) {
     );
 }
 
+#[cfg(test)]
+thread_local! {
+    /// The presents app_flush made while a test keeps the log (app_presents_log): each one's rect and mode.
+    static TEST_PRESENTS: RefCell<Option<Vec<(Rect, RefreshMode)>>> = const { RefCell::new(None) };
+}
+
+/// The presents made since the log was last started (`on` starts it again; off stops it), in order: what a unit
+/// test that has no simulated panel reads a screen's refreshes from.
+#[cfg(test)]
+pub(crate) fn app_presents_log(on: bool) -> Vec<(Rect, RefreshMode)> {
+    TEST_PRESENTS.with(|p| std::mem::replace(&mut *p.borrow_mut(), on.then(Vec::new)).unwrap_or_default())
+}
+
 /// presents dirty rect (if any)
 pub fn app_flush(a: &mut App) {
     app_flush_in(a);
@@ -3172,6 +3185,12 @@ fn app_flush_in(a: &mut App) {
         && a.dirty == quick_dirty
         && m == RefreshMode::Fast;
     display_quick(quick);
+    #[cfg(test)]
+    TEST_PRESENTS.with(|p| {
+        if let Some(v) = p.borrow_mut().as_mut() {
+            v.push((a.dirty, m));
+        }
+    });
     display_present(&a.screen, a.dirty, m);
     du_wear_presented(&mut a.du_wear, a.dirty, m);
     if a.asked == Asked::Drawn {
