@@ -474,6 +474,11 @@ fn angle_id_at(line: &str, i: usize) -> Option<usize> {
 pub fn links_in_line(line: &str, d: Dialect) -> Vec<NoteLink> {
     let b = line.as_bytes();
     let org = d == Dialect::Org;
+    // (an Org line holding none of what starts an Org link has none: `[[`, `id:` (also `<id:`), a bare address's
+    // scheme. Most lines of a long note, for a few scans of the line, not a look at each byte)
+    if org && !line.contains("[[") && !line.contains("id:") && !line.contains("http") && !line.contains("mailto:") {
+        return Vec::new();
+    }
     let mut out = Vec::new();
     let mut t = Tables::default();
     let mut i = 0;
@@ -483,7 +488,8 @@ pub fn links_in_line(line: &str, d: Dialect) -> Vec<NoteLink> {
             let found = bracket_at(b, i, org, &mut t).map(|f| (f, true)).or_else(|| if org || (i > 0 && b[i - 1] == b'!') { None } else { md_inline_at(b, i, &mut t).map(|f| (f, false)) });
             if let Some(((end, (t0, t1), desc), bracket)) = found {
                 let raw = &line[t0..t1];
-                let to = if org { classify(&org_link_unescape(raw), true) } else { classify(raw, bracket) };
+                // (a target with no backslash is as it is: nothing to unescape, nothing made)
+                let to = if org && raw.contains('\\') { classify(&org_link_unescape(raw), true) } else { classify(raw, bracket || org) };
                 out.push(NoteLink { start: i, end, target: (t0, t1), desc, to });
                 i = end;
                 continue;

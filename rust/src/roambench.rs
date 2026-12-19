@@ -414,10 +414,15 @@ const COLD_RUNS: usize = 3;
 /// Every step of the index's pass to its end: the total, the slowest step and what it did, the steps.
 fn pass(budget_steps: usize) -> (f64, (f64, &'static str), usize) {
     let (mut total, mut worst, mut n) = (0.0, (0.0f64, ""), 0);
+    // (GRIMOIRE_BENCH_STEPS=<ms>: each step slower than that printed, with what it did)
+    let trace: Option<f64> = std::env::var("GRIMOIRE_BENCH_STEPS").ok().and_then(|v| v.parse().ok());
     loop {
         let t = Instant::now();
         let more = roam_step();
         let dt = ms(t);
+        if trace.is_some_and(|m| dt > m) {
+            eprintln!("  step {n}: {dt:.3} ms, {}", crate::roamindex::roamindex_step_kind());
+        }
         total += dt;
         if dt > worst.0 {
             worst = (dt, crate::roamindex::roamindex_step_kind());
@@ -462,17 +467,31 @@ fn bench_size(n: usize) -> (Vec<(&'static str, Cell)>, Corpus) {
     put("index cold: total", cold, format!("{steps} steps"));
     let (w, kind) = worst_of(&cold_worst);
     put("index cold: slowest step", w, kind);
-    let (mut load, mut rev, mut rev_worst) = (Vec::new(), Vec::new(), Vec::new());
+    let (mut load, mut load_worst, mut load_steps, mut rev, mut rev_worst) = (Vec::new(), Vec::new(), 0, Vec::new(), Vec::new());
     for _ in 0..RUNS {
         crate::roamindex::roamindex_forget();
-        let t = Instant::now();
-        roam_step();
-        load.push(ms(t));
+        // (the load's steps: each one "load"; the first step after them is the pass's)
+        let (mut total, mut worst, mut k) = (0.0, 0.0f64, 0);
+        loop {
+            let t = Instant::now();
+            roam_step();
+            let dt = ms(t);
+            if crate::roamindex::roamindex_step_kind() != "load" {
+                break;
+            }
+            total += dt;
+            worst = worst.max(dt);
+            k += 1;
+        }
+        load.push(total);
+        load_worst.push(worst);
+        load_steps = k;
         let (t, w, _) = pass(1_000_000);
         rev.push(t);
         rev_worst.push(w);
     }
-    put("index warm: cache loaded", load, format!("{} KiB", std::fs::metadata(&cache).map_or(0, |m| m.len() / 1024)));
+    put("index warm: cache loaded, total", load, format!("{} KiB, {load_steps} steps", std::fs::metadata(&cache).map_or(0, |m| m.len() / 1024)));
+    put("index warm: slowest load step", load_worst, String::new());
     put("pass, nothing changed: total", rev, String::new());
     let (w, kind) = worst_of(&rev_worst);
     put("pass, nothing changed: slowest step", w, kind);
@@ -600,6 +619,14 @@ fn bench_size(n: usize) -> (Vec<(&'static str, Cell)>, Corpus) {
         rf_bl = rf;
     }
     put("backlinks buffer (C-c n l), most linked", bl, rf_bl);
+    let top_id = corpus.nodes[corpus.top].id.clone();
+    let mut blt = Vec::new();
+    for _ in 0..RUNS {
+        let t = Instant::now();
+        assert!(crate::roam::roam_backlinks_text(&top_id).is_some());
+        blt.push(ms(t));
+    }
+    put("backlinks: its text alone (query, previews)", blt, String::new());
 
     // a save (C-x C-s) of a short note, and the index told of it; a long note's reindex; the next query after one
     let (mut save, mut reix, mut reix_long, mut next_q) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
@@ -715,7 +742,7 @@ fn budget_of(name: &str) -> &'static str {
         "5"
     } else if name.starts_with("node-find: opened") || name.starts_with("id link") || name.starts_with("backlinks") {
         "50"
-    } else if name.contains("slowest step") || name.starts_with("index warm") {
+    } else if name.contains("slowest step") || name.contains("slowest load step") {
         "10"
     } else if name.starts_with("save's reindex") {
         "20"
