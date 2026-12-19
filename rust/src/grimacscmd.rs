@@ -2143,6 +2143,7 @@ fn answer(a: &mut App, ask: Ask, e: MiniEnd) {
         Ask::Date(q) => crate::grimacsagenda::answer(a, q, &text),
         Ask::Table => crate::grimacstable::answer(a, &text),
         Ask::Refile(copy) => crate::grimacsrefile::answer(a, copy, pick, &text),
+        Ask::Roam(q) => crate::grimacsroamedit::answer(a, q, &e),
         Ask::BookmarkSet => bookmark_set(a, text.trim()),
         Ask::BookmarkJump => {
             let bm = st(a).ini.bookmarks.iter().find(|b| b.2 == text).cloned();
@@ -2338,7 +2339,7 @@ pub(crate) fn run(a: &mut App, c: Cmd) {
         }
     }
     let key = |k: EditKey| k;
-    if crate::grimacstable::run(a, c) || crate::grimacsrefile::run(a, c) || crate::grimacsexport::run(a, c) || crate::grimacsedit::run(a, c) || crate::grimacsorg::run(a, c) || crate::grimacsagenda::run(a, c) {
+    if crate::grimacstable::run(a, c) || crate::grimacsrefile::run(a, c) || crate::grimacsroamedit::run(a, c) || crate::grimacsexport::run(a, c) || crate::grimacsedit::run(a, c) || crate::grimacsorg::run(a, c) || crate::grimacsagenda::run(a, c) {
         return;
     }
     match c {
@@ -2480,6 +2481,7 @@ pub(crate) fn run(a: &mut App, c: Cmd) {
         Cmd::TableCreate | Cmd::TableAlign | Cmd::CtrlCMinus | Cmd::ShiftMetaUp | Cmd::ShiftMetaDown => {}
         Cmd::Refile | Cmd::RefileCopy | Cmd::ArchiveSubtree | Cmd::ArchiveTag | Cmd::ArchiveSibling => {}
         Cmd::Export | Cmd::ExportMdFile | Cmd::ExportMdBuffer | Cmd::ExportHtmlFile | Cmd::ExportHtmlBuffer | Cmd::ExportTextFile | Cmd::ExportTextBuffer => {}
+        Cmd::RoamRefFind | Cmd::RoamPromoteBuffer | Cmd::RoamDemoteBuffer => {}
         Cmd::RoamBuffer => crate::grimacsroambuf::toggle(a),
         Cmd::Graph => graph(a),
         Cmd::ChordChart => chord_chart(a),

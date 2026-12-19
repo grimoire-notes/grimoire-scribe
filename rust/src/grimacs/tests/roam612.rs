@@ -290,3 +290,48 @@ fn the_init_file_lists_the_roam_buffers_sections() {
     let v = crate::grimacsinit::var_value(&st(&mut a).config, "org-roam-mode-sections").unwrap();
     assert_eq!(v.print(), "((org-roam-backlinks-section :unique t) org-roam-reflinks-section)");
 }
+
+// ---- org-roam's node commands (grimacsroamedit.rs) ----
+
+/// C-x u.
+fn undo(a: &mut App) {
+    key(a, 45, C);
+    key(a, 22, 0);
+}
+
+/// #612: M-x org-roam-ref-find lists every node's refs as org-roam's refs table keeps them (a web address without
+/// its scheme, a citation's key without its @), and visits the node of the one picked.
+#[test]
+fn ref_find_visits_the_node_of_a_ref() {
+    let cite = ":PROPERTIES:\n:ID:       K\n:ROAM_REFS: @smith2026\n:END:\n#+title: Smith\n\n* Notes\n";
+    let (mut a, _r) = roam_front("rx-ref-find", None, &[("b.org", BEE), ("k.org", cite)]);
+    mx(&mut a, "org-roam-ref-find");
+    assert_eq!(probe(&mut a, "mini"), "Ref: ");
+    assert_eq!((probe(&mut a, "mini.row.1"), probe(&mut a, "mini.row.2")), ("//example.org/bee".to_string(), "smith2026".to_string()));
+    typ(&mut a, "smith");
+    key(&mut a, RET, 0);
+    assert_eq!((probe(&mut a, "buffer"), probe(&mut a, "caret")), ("k.org".to_string(), "0".to_string()));
+}
+
+/// #612: M-x org-roam-promote-entire-buffer and org-roam-demote-entire-buffer, each one undo step; promote refuses
+/// a note of two top headings with org-roam's words.
+#[test]
+fn promote_and_demote_the_entire_buffer() {
+    let p = "* Only heading :x:\n:PROPERTIES:\n:ID:       P-1\n:END:\nBody.\n** Sub\n";
+    let (mut a, _r) = roam_front("rx-promote", None, &[("p.org", p), ("two.org", "* A\n* B\n")]);
+    find_file(&mut a, "p.org");
+    mx(&mut a, "org-roam-promote-entire-buffer");
+    let promoted = ":PROPERTIES:\n:ID:       P-1\n:END:\n#+title: Only heading\n#+filetags: :x:\nBody.\n* Sub\n";
+    assert_eq!(raw_text(&mut a), promoted);
+    mx(&mut a, "org-roam-demote-entire-buffer");
+    let head = format!("* Only heading{}:x:", " ".repeat(77 - 14 - 3));
+    assert_eq!(raw_text(&mut a), format!("{head}\n:PROPERTIES:\n:ID:       P-1\n:END:\nBody.\n** Sub\n"));
+    undo(&mut a);
+    assert_eq!(raw_text(&mut a), promoted);
+    undo(&mut a);
+    assert_eq!(raw_text(&mut a), p);
+    find_file(&mut a, "two.org");
+    mx(&mut a, "org-roam-promote-entire-buffer");
+    assert_eq!(probe(&mut a, "echo"), "Cannot promote: multiple root headings or there is extra file-level text");
+    assert_eq!(raw_text(&mut a), "* A\n* B\n");
+}

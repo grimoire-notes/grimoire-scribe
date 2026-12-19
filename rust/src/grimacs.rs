@@ -274,6 +274,8 @@ pub(crate) enum Ask {
     DescribeVar,
     /// C-c C-o on a heading of several links (org-offer-links-in-entry): them, in order, and the buffer's name
     OpenLinks(Vec<crate::notelink::LinkTo>, String),
+    /// org-roam-extract-subtree's path, org-roam-refile's node, org-roam-ref-find's ref (grimacsroamedit.rs)
+    Roam(crate::grimacsroamedit::RoamAsk),
 }
 
 /// Emacs's make-backup-files and backup-directory-alist (`(("." . "DIR"))`): whether a computer file's bytes from
