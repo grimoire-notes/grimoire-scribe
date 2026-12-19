@@ -720,13 +720,15 @@ pub(crate) fn draw_echo(a: &mut App) -> Rect {
     r
 }
 
-/// The echo row's chips for a row `w` wide: C-x, C-c, M-x and C-g; with evil mode on SPC (the leader) and its state
-/// (`<N>`, a tap goes in and out of insert state) after them, SPC taking C-x's place (M-x still has every command)
-/// when all six would leave the echo text under 400 px.
+/// The echo row's chips for a row `w` wide: C-x, C-c, M-x and C-g; with evil mode on the leader key (when the init
+/// file's evil-set-leader set one for evil's state) and the state (`<N>`, a tap goes in and out of insert state)
+/// after them, C-x dropped (M-x still has every command) when they would leave the echo text under 400 px.
 pub(crate) fn chip_labels(s: &GrimacsState, w: i32) -> Vec<String> {
     let mut v: Vec<String> = CHIPS.iter().map(|c| c.to_string()).collect();
     if s.evil.on {
-        v.push("SPC".into());
+        if let Some(k) = crate::grimacsevil::leader_chip(s).filter(|k| !v.contains(k)) {
+            v.push(k);
+        }
         v.push(crate::grimacsevil::evil_tag(&s.evil).trim_end().to_string());
         let used: i32 = v.iter().map(|l| crate::globalui::gui_chip_w(l) + ui_px(12.0)).sum();
         if w - used - ui_px(12.0) < ui_px(400.0) {
@@ -1780,7 +1782,7 @@ pub(crate) fn chip(a: &mut App, i: usize) {
             cmd::run(a, Cmd::Mx);
         }
         "C-g" => cmd::run(a, Cmd::Quit),
-        l if l.starts_with('<') => {
+        l if crate::grimacsevil::is_state_tag(l) => {
             end_prefix(a);
             crate::grimacsevil::evil_state_chip(a);
         }
@@ -2334,7 +2336,7 @@ pub fn grimacs_control_point(a: &App, name: &str) -> Option<(f32, f32)> {
         _ => {}
     }
     if let Some(c) = name.strip_prefix("chip.") {
-        let at = s.chips.iter().position(|x| x == c || (c == "state" && x.starts_with('<')))?;
+        let at = s.chips.iter().position(|x| x == c || (c == "state" && crate::grimacsevil::is_state_tag(x)))?;
         return find(H_CHIP, at as i32);
     }
     if let Some(k) = num("wk.") {
@@ -2498,6 +2500,8 @@ mod tests {
                 ':' => (39, KEYMOD_SHIFT),
                 '+' => (13, KEYMOD_SHIFT),
                 '|' => (43, KEYMOD_SHIFT),
+                '@' => (3, KEYMOD_SHIFT),
+                '%' => (6, KEYMOD_SHIFT),
                 ' ' => (57, 0),
                 _ => panic!("{c}"),
             };
@@ -2594,6 +2598,144 @@ mod tests {
         assert!(!grimacs_overlay_back(&mut a));
     }
 
+    /// Issue #607, Evil's keys as evil-maps.el has them, through the screen: C-g is keyboard-quit (insert state stays,
+    /// a pending command and an Emacs prefix are dropped, visual state is left); SPC moves right in normal state and
+    /// types a space in insert state; Y yanks the line; C-u is a count of 4; Esc in normal state says nothing; the
+    /// leader only after the init file's evil-set-leader, then Doom's keys under it; evil-want-C-u-scroll makes C-u
+    /// scroll; insert state's C-w; q and @; `:%s`; a held key Evil leaves alone goes on to Emacs.
+    #[test]
+    fn evil_standard_keys() {
+        let (mut a, _r) = front("evil607", &[("e.md", "one two\nthree\nfour five\nsix\nseven\neight\n")]);
+        key(&mut a, 45, M);
+        typ(&mut a, "evil-mode");
+        key(&mut a, RET, 0);
+        find_file(&mut a, "e.md");
+        assert_eq!(probe(&mut a, "evil"), "normal");
+        // SPC: evil-forward-char, no leader
+        key(&mut a, 57, 0);
+        assert_eq!((probe(&mut a, "caret"), probe(&mut a, "prefix")), ("1".to_string(), String::new()));
+        // Esc in normal state: nothing said
+        key(&mut a, 1, 0);
+        assert_eq!((probe(&mut a, "evil"), probe(&mut a, "echo")), ("normal".to_string(), String::new()));
+        // a pending command: C-g drops it, normal state stays
+        typ(&mut a, "d");
+        assert_eq!(probe(&mut a, "evil.keys"), "d");
+        key(&mut a, 34, C);
+        assert_eq!((probe(&mut a, "evil.keys"), probe(&mut a, "evil"), probe(&mut a, "echo")), (String::new(), "normal".to_string(), "Quit".to_string()));
+        // insert state: SPC types a space; C-g quits and insert state stays; C-x then C-g drops the prefix
+        typ(&mut a, "i");
+        key(&mut a, 57, 0);
+        assert_eq!(probe(&mut a, "text"), "o ne two\\nthree\\nfour five\\nsix\\nseven\\neight\\n");
+        key(&mut a, 34, C);
+        assert_eq!((probe(&mut a, "evil"), probe(&mut a, "echo")), ("insert".to_string(), "Quit".to_string()));
+        key(&mut a, 45, C);
+        assert_eq!(probe(&mut a, "prefix"), "C-x");
+        key(&mut a, 34, C);
+        assert_eq!((probe(&mut a, "prefix"), probe(&mut a, "evil")), (String::new(), "insert".to_string()));
+        // C-w in insert state: the word before, not kill-region
+        typ(&mut a, "xy");
+        key(&mut a, 17, C);
+        assert_eq!(probe(&mut a, "text"), "o ne two\\nthree\\nfour five\\nsix\\nseven\\neight\\n");
+        key(&mut a, 1, 0);
+        typ(&mut a, "x");
+        assert_eq!(probe(&mut a, "text"), "one two\\nthree\\nfour five\\nsix\\nseven\\neight\\n");
+        // visual state: C-g leaves it
+        typ(&mut a, "v");
+        key(&mut a, 34, C);
+        assert_eq!(probe(&mut a, "evil"), "normal");
+        // Y: the line; C-u: a count of 4
+        typ(&mut a, "Y");
+        assert_eq!(probe(&mut a, "evil.reg"), "one two\\n");
+        key(&mut a, 22, C);
+        typ(&mut a, "x");
+        assert_eq!(probe(&mut a, "text"), "owo\\nthree\\nfour five\\nsix\\nseven\\neight\\n", "four characters");
+        // a held key Evil does not bind goes on to Emacs: C-x C-s saves
+        assert_eq!(probe(&mut a, "dirty"), "1");
+        key(&mut a, 45, C);
+        key(&mut a, 31, C);
+        assert_eq!(probe(&mut a, "dirty"), "0");
+        // q and @: a macro by register
+        typ(&mut a, "qaxq");
+        assert_eq!(probe(&mut a, "text"), "oo\\nthree\\nfour five\\nsix\\nseven\\neight\\n");
+        typ(&mut a, "@a");
+        assert_eq!(probe(&mut a, "text"), "o\\nthree\\nfour five\\nsix\\nseven\\neight\\n");
+        // :%s (literal) on every line
+        key(&mut a, 39, KEYMOD_SHIFT);
+        typ(&mut a, "%s/e/E/g");
+        key(&mut a, RET, 0);
+        assert_eq!(probe(&mut a, "text"), "o\\nthrEE\\nfour fivE\\nsix\\nsEvEn\\nEight\\n");
+        // the leader: none until set; then SPC is its key in normal state, and Doom's keys are under it
+        typ(&mut a, "gg");
+        let (cfg, w) = crate::grimacsinit::load_on_top(&st(&mut a).config, "*test*", "(evil-set-leader 'normal (kbd \"SPC\"))\n(evil-define-key 'normal 'global (kbd \"<leader>x\") #'evil-mode)");
+        assert!(w.is_empty(), "{w:?}");
+        st(&mut a).config = std::rc::Rc::new(cfg);
+        key(&mut a, 57, 0);
+        assert_eq!((probe(&mut a, "prefix"), probe(&mut a, "echo")), ("SPC".to_string(), "SPC-".to_string()));
+        typ(&mut a, "f");
+        assert_eq!(probe(&mut a, "prefix"), "SPC f");
+        typ(&mut a, "f");
+        assert!(probe(&mut a, "mini").starts_with("Find file"), "{}", probe(&mut a, "mini"));
+        key(&mut a, 34, C);
+        // (SPC in insert state still types: the leader was set for normal state)
+        typ(&mut a, "i");
+        key(&mut a, 57, 0);
+        assert_eq!(probe(&mut a, "prefix"), "");
+        key(&mut a, 1, 0);
+        // evil-want-C-u-scroll: C-u scrolls up (the cursor up half the screen at most)
+        typ(&mut a, "G");
+        let before = probe(&mut a, "caret");
+        let (cfg, _) = crate::grimacsinit::load_on_top(&st(&mut a).config, "*test*", "(setq evil-want-C-u-scroll t)");
+        st(&mut a).config = std::rc::Rc::new(cfg);
+        key(&mut a, 22, C);
+        assert_eq!(probe(&mut a, "text"), " o\\nthrEE\\nfour fivE\\nsix\\nsEvEn\\nEight\\n", "the space typed, no count: nothing deleted");
+        assert!(probe(&mut a, "caret").parse::<usize>().unwrap() < before.parse::<usize>().unwrap());
+        // the leader's own key bound in the init file
+        key(&mut a, 57, 0);
+        typ(&mut a, "x");
+        assert_eq!(probe(&mut a, "evil"), "off");
+    }
+
+    /// Issue #607, the states' own keys: C-z from insert state to Emacs state and back to insert (Evil's previous
+    /// state), from normal state back to normal; `<insert>` in insert state is replace state, in replace state insert
+    /// state a character on (evil-append); `\` one Emacs command.
+    #[test]
+    fn evil_states_c_z_and_insert() {
+        let (mut a, _r) = front("evil607s", &[("s.md", "abcd\n"), ("t.md", "one\ntwo\n"), ("u.md", "one t.md:2\n")]);
+        key(&mut a, 45, M);
+        typ(&mut a, "evil-mode");
+        key(&mut a, RET, 0);
+        find_file(&mut a, "s.md");
+        typ(&mut a, "i");
+        key(&mut a, 44, C);
+        assert_eq!(probe(&mut a, "evil"), "emacs");
+        typ(&mut a, "x");
+        assert_eq!(probe(&mut a, "text"), "xabcd\\n", "Emacs state types");
+        key(&mut a, 44, C);
+        assert_eq!(probe(&mut a, "evil"), "insert");
+        key(&mut a, 1, 0);
+        key(&mut a, 44, C);
+        assert_eq!(probe(&mut a, "evil"), "emacs");
+        key(&mut a, 44, C);
+        assert_eq!(probe(&mut a, "evil"), "normal");
+        typ(&mut a, "0R");
+        assert_eq!(probe(&mut a, "evil"), "replace");
+        typ(&mut a, "y");
+        key(&mut a, 110, 0);
+        assert_eq!(probe(&mut a, "evil"), "insert");
+        typ(&mut a, "z");
+        assert_eq!(probe(&mut a, "text"), "yazbcd\\n");
+        key(&mut a, 110, 0);
+        assert_eq!(probe(&mut a, "evil"), "replace");
+        key(&mut a, 1, 0);
+        assert_eq!(probe(&mut a, "evil"), "normal");
+        // gF: the file named at the cursor, at the line after its colon; C-^ the buffer before
+        find_file(&mut a, "u.md");
+        typ(&mut a, "wgF");
+        assert_eq!((probe(&mut a, "buffer"), probe(&mut a, "caret")), ("t.md".to_string(), "4".to_string()));
+        key(&mut a, 7, C);
+        assert_eq!(probe(&mut a, "buffer"), "u.md");
+    }
+
     /// Evil mode on the screen: M-x evil-mode (kept in grimacs.ini), the state on the mode line and its chips (SPC
     /// taking C-x's place upright at 1404x1872, not sideways), Emacs's keys in normal state, a change and insert
     /// state, Esc, a read-only buffer, the leader on the start screen, and off again.
@@ -2607,19 +2749,26 @@ mod tests {
         assert_eq!(probe(&mut a, "evil"), "normal");
         let ini = std::fs::read_to_string(r.join("grimacs.ini")).unwrap();
         assert!(ini.lines().any(|l| l == "evil=1"), "{ini}");
+        // (no leader until the init file sets one, as in Evil: no SPC chip; issue #607)
+        assert_eq!(probe(&mut a, "chips"), "C-c M-x C-g <N>");
+        assert!(grimacs_control_point(&a, "chip.SPC").is_none());
+        (a.w, a.h) = (1872, 1404);
+        assert_eq!(canvas_init(&mut a.screen, 1872, 1404), 0);
+        draw_all(&mut a);
+        assert_eq!(probe(&mut a, "chips"), "C-x C-c M-x C-g <N>");
+        (a.w, a.h) = (1404, 1872);
+        assert_eq!(canvas_init(&mut a.screen, 1404, 1872), 0);
+        // (evil-set-leader 'normal (kbd "SPC")): its chip, after C-g
+        let (cfg, w) = crate::grimacsinit::load_on_top(&st(&mut a).config, "*test*", "(evil-set-leader 'normal (kbd \"SPC\"))");
+        assert!(w.is_empty(), "{w:?}");
+        st(&mut a).config = std::rc::Rc::new(cfg);
+        draw_all(&mut a);
         assert_eq!(probe(&mut a, "chips"), "C-c M-x C-g SPC <N>");
         for c in ["SPC", "state", "C-g"] {
             let p = grimacs_control_point(&a, &format!("chip.{c}")).unwrap();
             assert!(p.0 > 0.0 && p.0 < 1404.0, "{c} {p:?}");
         }
         assert!(grimacs_control_point(&a, "chip.C-x").is_none());
-        (a.w, a.h) = (1872, 1404);
-        assert_eq!(canvas_init(&mut a.screen, 1872, 1404), 0);
-        draw_all(&mut a);
-        assert_eq!(probe(&mut a, "chips"), "C-x C-c M-x C-g SPC <N>");
-        (a.w, a.h) = (1404, 1872);
-        assert_eq!(canvas_init(&mut a.screen, 1404, 1872), 0);
-        draw_all(&mut a);
         // the start screen: j moves, SPC is the leader's prefix
         typ(&mut a, "j");
         assert_eq!(probe(&mut a, "dash.sel"), "1");
@@ -2637,17 +2786,21 @@ mod tests {
         typ(&mut a, "i");
         assert_eq!(probe(&mut a, "evil"), "insert");
         assert!(probe(&mut a, "modeline").contains("<I> e.md"));
-        assert_eq!(probe(&mut a, "chips"), "C-c M-x C-g SPC <I>");
+        // (the leader was set for normal state: none in insert state)
+        assert_eq!(probe(&mut a, "chips"), "C-c M-x C-g <I>");
         typ(&mut a, "x");
         key(&mut a, 1, 0);
         assert_eq!(probe(&mut a, "evil"), "normal");
         assert_eq!(probe(&mut a, "text"), "xtwo\\nthree\\n");
         typ(&mut a, "u");
         assert_eq!(probe(&mut a, "text"), "two\\nthree\\n");
-        // the state chip, then C-g: insert and back
+        // the state chip, then C-g (keyboard-quit: insert state stays, as in Evil), then Esc
         tap(&mut a, H_CHIP, 4);
         assert_eq!(probe(&mut a, "evil"), "insert");
         key(&mut a, 34, C);
+        assert_eq!(probe(&mut a, "evil"), "insert");
+        assert_eq!(probe(&mut a, "echo"), "Quit");
+        key(&mut a, 1, 0);
         assert_eq!(probe(&mut a, "evil"), "normal");
         // v and C-[ (Esc while evil is on)
         typ(&mut a, "v");

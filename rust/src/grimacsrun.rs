@@ -318,7 +318,7 @@ fn result_of(a: &mut App, head: &str, items: &[Sexp]) -> String {
             match keys {
                 Some(keys) => {
                     let ctx = ctx_of(a);
-                    let ctx = if head.starts_with("evil-") { Ctx { state: State::Normal, ..ctx } } else { ctx };
+                    let ctx = if head.starts_with("evil-") { Ctx { state: State::Normal, lead: gi::LEAD_NORMAL, ..ctx } } else { ctx };
                     gi::describe_key_text(&cfg, ctx, &keys.join(" "))
                 }
                 None => arrow("t".into()),
@@ -531,21 +531,24 @@ fn command_mods_on(system_type: &str, command_mod: gi::CmdMod, mods: u32) -> u32
     (mods & !(KEYMOD_META as u32)) | to as u32
 }
 
-/// Where a key is looked up now: evil's state (Emacs's while evil mode is off) and the buffer's mode.
+/// Where a key is looked up now: evil's state (Emacs's while evil mode is off, and in evil's Emacs state; insert's
+/// in replace state) and the buffer's mode.
 pub(crate) fn ctx_of(a: &mut App) -> Ctx {
     use crate::grimacsevil::State as E;
     let s = st(a);
-    let state = if !s.evil.on {
-        State::Emacs
+    let (state, lead) = if !s.evil.on {
+        (State::Emacs, 0)
     } else {
         match s.evil.state {
-            E::Normal => State::Normal,
-            E::Insert => State::Insert,
-            E::Visual => State::Visual,
+            E::Normal => (State::Normal, gi::LEAD_NORMAL),
+            E::Insert => (State::Insert, gi::LEAD_INSERT),
+            E::Visual => (State::Visual, gi::LEAD_VISUAL),
+            E::Replace => (State::Insert, gi::LEAD_REPLACE),
+            E::Emacs => (State::Emacs, gi::LEAD_EMACS),
         }
     };
     if s.mini.open {
-        return Ctx { state: State::Emacs, mode: Mode::Minibuffer };
+        return Ctx { state: State::Emacs, mode: Mode::Minibuffer, lead: 0 };
     }
     let b = cur(a);
     let mode = match b.kind {
@@ -560,7 +563,7 @@ pub(crate) fn ctx_of(a: &mut App) -> Ctx {
         },
         _ => Mode::Fundamental,
     };
-    Ctx { state, mode }
+    Ctx { state, mode, lead }
 }
 
 /// A key sequence looked up through the six levels in the context now.
@@ -596,7 +599,7 @@ pub(crate) fn run_found(a: &mut App, f: Found) {
 
 /// Evil's normal and visual state with nothing pending: a key of the user's evil maps (`g h`, `C-u`) runs its command;
 /// a prefix of theirs waits; a sequence that leaves their maps is played again into evil's own keys. True when it
-/// took the key. Sequences under SPC are the leader's (seq_key looks them up).
+/// took the key. Sequences under the leader key are the leader's (evil_key starts it, seq_key looks them up).
 pub(crate) fn user_evil_key(a: &mut App, ch: &str, t: u32) -> bool {
     use crate::grimacsevil::State as E;
     let s = st(a);
@@ -604,8 +607,14 @@ pub(crate) fn user_evil_key(a: &mut App, ch: &str, t: u32) -> bool {
         return false;
     }
     let pending = std::mem::take(&mut s.user_keys);
-    if pending.is_empty() && (!s.prefix.is_empty() || s.wk.is_some() || ch == "SPC" || ch == "ESC" || ch == "C-g") {
+    if pending.is_empty() && (!s.prefix.is_empty() || s.wk.is_some() || ch == "ESC" || ch == "C-g") {
         return false;
+    }
+    if pending.is_empty() {
+        let ctx = ctx_of(a);
+        if gi::is_leader(&st(a).config, ctx.lead, ch) {
+            return false;
+        }
     }
     let mut keys = pending.clone();
     keys.push(ch.to_string());
@@ -1006,6 +1015,7 @@ pub(crate) fn code_of(ch: &str) -> Option<(i32, u32)> {
         "<down>" => Some(108),
         "<next>" => Some(109),
         "<deletechar>" => Some(111),
+        "<insert>" => Some(110),
         _ => None,
     };
     if let Some(c) = fixed {

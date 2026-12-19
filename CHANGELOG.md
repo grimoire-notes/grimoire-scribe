@@ -159,6 +159,18 @@
   init file's `org-blank-before-new-entry` changes it as in Emacs: for example `(setq org-blank-before-new-entry
   '((heading . auto) (plain-list-item . nil)))` keeps items together, and `auto` follows the spacing a list already
   has.
+- **Grimacs: Evil mode is standard Evil** (#607). Evil mode's keys are now a copy of standard Evil's (evil-maps.el,
+  at Evil's defaults) instead of Doom's. C-g quits as Emacs's keyboard-quit and no longer leaves insert state (Esc and
+  C-[ do), so the spaces typed after it are spaces. SPC is evil-forward-char: there is no leader until the init file
+  sets one, as in Emacs, with `(evil-set-leader 'normal (kbd "SPC"))` for Doom's SPC keys. Y yanks the line and C-u
+  is a count of 4; `(setq evil-want-Y-yank-to-eol t)` and `(setq evil-want-C-u-scroll t)` bring Doom's back. Also
+  new: registers (`"a`, `"0`, `"1` to `"9`...), marks and the jump list (m, \`, ', C-o, C-i, g;), macros (q, @),
+  replace state (R), Emacs state (C-z), Evil's insert keys (C-w, C-t, C-d, C-r, C-k digraphs, C-o, C-n, C-p...),
+  g~ gu gU g? gq gw, gJ gi gI gp gP gv, folds (zo zc za zr zm), more of `:` (ranges, s, d, y, m, t, j, sor, wa, qa,
+  bn, bp, bd), and the variables `evil-shift-width`, `evil-want-C-i-jump`, `evil-want-C-u-delete`,
+  `evil-want-C-d-scroll` and `evil-want-C-w-delete`. RET in a note goes to the next line as Evil's does (C-c C-o
+  opens a link). What Grimacs has no place for (windows, tabs, tags, outside programs, regular expressions) and what
+  is not there yet (block visual, sentences, spelling...) are listed in docs/GRIMACS.md section 2.9.
 
 - **Apps get Shift, Ctrl, Alt and Meta on their own** (#495). A modifier key pressed and let go alone reaches an
   open app as a key with its own code (Ctrl 29 and 97, Shift 42 and 54, Alt 56 and 100, Meta 125 and 126), so an app

@@ -29,6 +29,20 @@ auto shift in Muertris (below); this document.
 
 ## Grimacs
 
+**2026-12-18, Evil mode is standard Evil.** Asked whether Evil mode should copy standard Evil's keys where Doom's
+differ (C-g, SPC, Y, C-u):
+
+> Yes, Emacs Evil mode should be essentially a copy in terms of keybinds.
+
+and, asked about SPC as the leader:
+
+> Standard Evil is the answer.
+
+Set: Evil mode's keys are evil-maps.el's at Evil's defaults; C-g is keyboard-quit and leaves insert state alone; SPC
+is evil-forward-char, and a leader comes only from the init file's `evil-set-leader`; Y yanks the line; C-u is
+universal-argument (`evil-want-C-u-scroll` and `evil-want-Y-yank-to-eol` bring Doom's back); what Grimacs cannot
+have is named in docs/GRIMACS.md section 2.9 (#607).
+
 **2026-12-17, a blank line before a new heading.** Asked whether a new heading should always get a blank line:
 
 > However it works in emacs.

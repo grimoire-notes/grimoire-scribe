@@ -53,6 +53,9 @@ pub struct TextBuf {
     narrow: Option<(usize, usize)>,
     /// Counted up when hidden or narrow is set (an edit moving them leaves it): a view lays its text out again.
     pub shown_gen: u64,
+    /// Places kept by name as the text changes (Grimacs's evil marks and jumps, as Emacs's markers): each moves with
+    /// the text before it; one inside a part taken out goes to its start; what is typed at one goes after it.
+    pub marks: Vec<(u32, usize)>,
 }
 
 /// A caret and its selection as undo gives them back: the caret, the selection's other end, and at_end.
@@ -285,6 +288,16 @@ impl TextBuf {
                 let a = if a <= s { a } else if a >= e { moved(a) } else { s };
                 let b = if b >= e { moved(b) } else if b <= s { b } else { s + ins.len() };
                 self.narrow = Some((a, b.max(a)));
+            }
+        }
+        if !self.marks.is_empty() {
+            let delta = ins.len() as i64 - (e - s) as i64;
+            for m in &mut self.marks {
+                if m.1 >= e && m.1 > s {
+                    m.1 = (m.1 as i64 + delta) as usize;
+                } else if m.1 > s {
+                    m.1 = s;
+                }
             }
         }
         // (what stayed: the bytes before s, and after e; merged with what changed before the layout read it)
