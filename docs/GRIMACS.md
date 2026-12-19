@@ -864,17 +864,18 @@ Link kinds: `n` a node (its id), `p` a notebook's page (`n:<nb>:p<pid>`), `t` a 
 (`link.<pid>=<seed>,id:<ID>` lines, read the same way however an older version carried them).
 
 It is kept current a step at a time on quiet ticks (Grimacs's own, the editor's idle chain after backlinks and the
-Graph's index, and the Graph's tick), each step short however big the notes are (#606: under 10 ms on the Kindle at
-5,000 nodes): a step reads and parses 64 KiB of the cache; or reads 128 entries of a folder, or looks at 128 of
-them; or checks up to 16 notes' stamps, ending at the first changed note, which it reads; or checks 8 notebooks'
-`links.ini` stamps and reads at most one; or writes 64 KiB of the cache. A pass starts once the cache is read and whenever Grimacs, a
-notebook or the Graph of all notebooks opens (opening one never reads the cache at once: its steps do); at its end
-what is gone is dropped and, when what the file holds changed, its writing begins, a part a step (begun again from
-the start when the index changes under it). A note Grimacs saves is indexed from its text at once. A query reads
-whatever of the cache is still unread at once; when there was no cache to read and no pass has ended, the first
-query also reads the notes at the top of Notes (at most 64), so they are found at once. Queries never step; node-find
-waits up to 300 ms for a pass only when the index has nothing from before (no cache read, no pass ended). The index
-is per thread and starts again when the store's root changes.
+Graph's index, and the Graph's tick), each step short however big the notes are (#606: about 10 ms on the Kindle at
+most at 5,000 nodes, the parse of a 3,000-line note the longest): a step reads and parses 64 KiB of the cache; or
+reads 128 entries of a folder, or looks at 128 of them; or checks up to 16 notes' stamps, stopping at a changed one;
+or reads and parses that one note, alone in its step; or checks 8 notebooks' `links.ini` stamps and reads at most
+one; or writes about 64 KiB of the cache (a long note's lines a part of their own). A pass starts once the cache is
+read and whenever Grimacs, a notebook or the Graph of all notebooks opens (opening one never reads the cache at
+once: its steps do); at its end what is gone is dropped and, when what the file holds changed, its writing begins, a
+part a step (begun again from the start when the index changes under it). A note Grimacs saves is indexed from its
+text at once. A query reads whatever of the cache is still unread at once; when there was no cache to read and no
+pass has ended, the first query also reads the notes at the top of Notes (at most 64), so they are found at once.
+Queries never step; node-find waits up to 300 ms for a pass only when the index has nothing from before (no cache
+read, no pass ended). The index is per thread and starts again when the store's root changes.
 
 ### 4.7 Safety
 

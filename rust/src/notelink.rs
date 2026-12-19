@@ -476,13 +476,24 @@ pub fn links_in_line(line: &str, d: Dialect) -> Vec<NoteLink> {
     let org = d == Dialect::Org;
     // (an Org line holding none of what starts an Org link has none: `[[`, `id:` (also `<id:`), a bare address's
     // scheme. Most lines of a long note, for a few scans of the line, not a look at each byte)
-    if org && !line.contains("[[") && !line.contains("id:") && !line.contains("http") && !line.contains("mailto:") {
+    let (has_id, has_web) = if org { (line.contains("id:"), line.contains("http") || line.contains("mailto:")) } else { (false, false) };
+    if org && !line.contains("[[") && !has_id && !has_web {
         return Vec::new();
     }
     let mut out = Vec::new();
     let mut t = Tables::default();
     let mut i = 0;
     while i < b.len() {
+        if org {
+            // (the next byte that may start something here, the bytes before it passed over at once: an `i` or a `<`
+            // only when the line holds `id:`, an `h` or an `m` only when it holds a scheme. All ASCII, so each is a
+            // character's start)
+            let may = |c: u8| matches!(c, b'[' | b'=' | b'~') || (has_id && matches!(c, b'i' | b'<')) || (has_web && matches!(c, b'h' | b'm'));
+            match b[i..].iter().position(|&c| may(c)) {
+                Some(k) => i += k,
+                None => break,
+            }
+        }
         let c = b[i];
         if c == b'[' {
             let found = bracket_at(b, i, org, &mut t).map(|f| (f, true)).or_else(|| if org || (i > 0 && b[i - 1] == b'!') { None } else { md_inline_at(b, i, &mut t).map(|f| (f, false)) });

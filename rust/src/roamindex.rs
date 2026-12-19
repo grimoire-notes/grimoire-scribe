@@ -25,9 +25,9 @@
 //! line has neither), kept for the agenda (cut from 2.5 for the zip: DESIGN 8).
 //!
 //! Kept current by steps on idle ticks (roam_step), each short however big the notes are (#606): 64 KiB of the cache
-//! read and parsed; or 128 entries of a folder read, or looked at; or up to 16 files' stamps checked, ending at the
-//! first changed file, read and parsed; or 8 notebooks' links.ini stamps checked with at most one read; or 64 KiB of
-//! the cache written. A pass starts when the state is loaded and at roam_revalidate (which never loads: a state not
+//! read and parsed; or 128 entries of a folder read, or looked at; or up to 16 files' stamps checked, stopping at a
+//! changed one; or that one file read and parsed, alone in its step; or 8 notebooks' links.ini stamps checked with at
+//! most one read; or about 64 KiB of the cache written (a long note's lines a part of their own). A pass starts when the state is loaded and at roam_revalidate (which never loads: a state not
 //! loaded is loaded by the steps or the first query); at its end the missing are dropped and, when what the file
 //! holds changed, its write begins: to `<file>.tmp`, a part a step, renamed over the file, never fsynced (Sum), begun
 //! again when the index changes under it. Queries never step: each reads what of the cache is unread first. When the
@@ -197,18 +197,19 @@ fn hex16(s: &str) -> Option<u64> {
 }
 
 /// A value as the cache keeps it: tabs and line breaks as spaces.
-fn clean(s: &str) -> String {
+fn clean(s: &str) -> std::borrow::Cow<'_, str> {
+    // (borrowed when there is nothing to change: the cache's writing makes no copy of each value, #606)
     if s.contains(['\t', '\n', '\r']) {
-        s.replace(['\t', '\n', '\r'], " ")
+        std::borrow::Cow::Owned(s.replace(['\t', '\n', '\r'], " "))
     } else {
-        s.to_string()
+        std::borrow::Cow::Borrowed(s)
     }
 }
 
 fn clean_all(v: &mut [String]) {
     for s in v.iter_mut() {
         if s.contains(['\t', '\n', '\r']) {
-            *s = clean(s);
+            *s = clean(s).into_owned();
         }
     }
 }
@@ -685,7 +686,10 @@ fn put(x: &mut Index, mut e: FileEnt, skipped: &mut Vec<(RoamSkip, String)>) {
         if x.files[i] == e {
             return;
         }
-        if x.files[i].stamp != e.stamp && (FileEnt { stamp: e.stamp, ..x.files[i].clone() }) == e {
+        // (compared field by field, every field named so a new one is not missed, the old entry never copied for
+        // it: a long note's is hundreds of links, #606)
+        let FileEnt { rel, stamp, mtime, dialect, nodes, links, todos } = &x.files[i];
+        if *stamp != e.stamp && *rel == e.rel && *mtime == e.mtime && *dialect == e.dialect && *nodes == e.nodes && *links == e.links && *todos == e.todos {
             // (only the stamp moved: the cache's line changes, no answer does)
             x.files[i].stamp = e.stamp;
             mark(x);
@@ -1057,6 +1061,8 @@ fn step(x: &mut Index) -> bool {
                 Some((stamp, _, _)) if cur.is_some_and(|i| x.files[i].stamp == stamp) => {
                     p.kept.insert(rel);
                 }
+                // (a changed note found after other stamps: read first thing in the next step, on its own)
+                Some(_) if n > 0 => break,
                 Some(_) => {
                     match read_note(x, &rel) {
                         Ok(e) => {
@@ -1188,7 +1194,13 @@ fn out_part(x: &mut Index, whole: bool) -> bool {
     }
     loop {
         while o.buf.len() < CACHE_STEP_BYTES && o.fi < x.files.len() {
-            file_text(&mut o.buf, &x.files[o.fi]);
+            // (a note whose lines would take the part past its size, by a guess of 64 bytes a line, starts the next
+            // part: a long note's hundreds of links are a part of their own, #606)
+            let f = &x.files[o.fi];
+            if !whole && !o.buf.is_empty() && o.buf.len() + 64 * (1 + f.nodes.len() + f.links.len() + f.todos.len()) > CACHE_STEP_BYTES {
+                break;
+            }
+            file_text(&mut o.buf, f);
             o.fi += 1;
         }
         while o.buf.len() < CACHE_STEP_BYTES && o.fi == x.files.len() && o.bi < x.books.len() {
