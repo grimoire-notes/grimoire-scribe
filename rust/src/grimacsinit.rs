@@ -40,7 +40,7 @@ pub const RESERVED: [&str; 3] = ["C-g", "ESC", "M-x"];
 
 /// The packages Grimacs has: use-package runs their blocks, and featurep is t for them (and for `grimacs`).
 pub const PACKAGES: &[&str] = &[
-    "bookmark", "crux", "dashboard", "dired", "emacs", "evil", "evil-collection", "markdown-mode", "md-roam", "org", "org-roam", "org-roam-dailies", "recentf",
+    "bookmark", "corfu", "crux", "dashboard", "dired", "emacs", "evil", "evil-collection", "markdown-mode", "md-roam", "org", "org-roam", "org-roam-dailies", "recentf",
     "savehist", "saveplace", "vertico", "which-key",
 ];
 
@@ -510,6 +510,15 @@ pub struct Vars {
     pub node_template: crate::roamdisplay::NodeTemplate,
     /// org-roam-link-auto-replace: a save makes roam: links id: links (#610)
     pub link_auto_replace: bool,
+    /// global-corfu-mode (or corfu-mode): completion-at-point's candidates in corfu's popup at the caret (#610)
+    pub corfu: bool,
+    /// corfu-auto, corfu-auto-prefix and corfu-auto-delay: the popup opens by itself after that many characters
+    /// once typing pauses that long
+    pub corfu_auto: bool,
+    pub corfu_auto_prefix: usize,
+    pub corfu_auto_delay_ms: u32,
+    /// org-roam-completion-everywhere: the word at the caret completes to a link
+    pub completion_everywhere: bool,
 }
 
 impl Default for Vars {
@@ -541,6 +550,11 @@ impl Default for Vars {
             mail: String::new(),
             node_template: Default::default(),
             link_auto_replace: true,
+            corfu: false,
+            corfu_auto: false,
+            corfu_auto_prefix: 3,
+            corfu_auto_delay_ms: 200,
+            completion_everywhere: false,
         }
     }
 }
@@ -1172,7 +1186,7 @@ impl<'e> Ld<'e> {
             }
             "defvar" | "defconst" | "defcustom" | "defvar-local" => self.defvar(head, args, line),
             "add-to-list" => self.add_to_list(args, line),
-            "evil-mode" | "which-key-mode" | "org-pretty" | "auto-save-visited-mode" => {
+            "evil-mode" | "which-key-mode" | "org-pretty" | "auto-save-visited-mode" | "global-corfu-mode" | "corfu-mode" => {
                 let on = self.mode_arg(args.first(), line)?;
                 self.set_mode(head, on)
             }
@@ -1371,9 +1385,25 @@ impl<'e> Ld<'e> {
             }
         };
         match name {
-            "evil-mode" | "which-key-mode" | "org-pretty" | "auto-save-visited-mode" => {
+            "evil-mode" | "which-key-mode" | "org-pretty" | "auto-save-visited-mode" | "global-corfu-mode" | "corfu-mode" => {
                 let on = boolean(self)?;
                 self.set_mode(name, Some(on))
+            }
+            "corfu-auto" => {
+                self.vars.corfu_auto = boolean(self)?;
+                Ok(())
+            }
+            "corfu-auto-prefix" => {
+                self.vars.corfu_auto_prefix = num(self, 0.0, 100.0)?.round() as usize;
+                Ok(())
+            }
+            "corfu-auto-delay" => {
+                self.vars.corfu_auto_delay_ms = (num(self, 0.0, 10.0)? * 1000.0).round() as u32;
+                Ok(())
+            }
+            "org-roam-completion-everywhere" => {
+                self.vars.completion_everywhere = boolean(self)?;
+                Ok(())
             }
             "which-key-idle-delay" => {
                 self.vars.wk_delay_ms = (num(self, 0.0, 10.0)? * 1000.0).round() as u32;
@@ -1768,6 +1798,7 @@ impl<'e> Ld<'e> {
             "which-key-mode" => v.which_key = on.unwrap_or(!v.which_key),
             "org-pretty" => v.pretty = Some(on.unwrap_or(!v.pretty.unwrap_or(true))),
             "auto-save-visited-mode" => v.auto_save_visited = on.unwrap_or(!v.auto_save_visited),
+            "global-corfu-mode" | "corfu-mode" => v.corfu = on.unwrap_or(!v.corfu),
             _ => {}
         }
         Ok(())
@@ -2167,7 +2198,7 @@ impl<'e> Ld<'e> {
                 }
                 return Ok(());
             }
-            "evil-mode" | "which-key-mode" | "org-pretty" | "auto-save-visited-mode" | "org-indent-mode" => Step::Mode(head.to_string(), self.mode_arg(args.first(), line)?),
+            "evil-mode" | "which-key-mode" | "org-pretty" | "auto-save-visited-mode" | "org-indent-mode" | "global-corfu-mode" | "corfu-mode" => Step::Mode(head.to_string(), self.mode_arg(args.first(), line)?),
             "call-interactively" | "command-execute" => {
                 let n = args.first().map(Sexp::unquoted).and_then(Sexp::sym).ok_or_else(|| self.not_step(line, owner, x))?;
                 match cmd_by_name(n) {
@@ -2284,6 +2315,13 @@ impl<'e> Ld<'e> {
     fn hook_add(&mut self, h: HookId, def: Def, add: bool, line: u32) -> R {
         let def = match def {
             Def::Name(n) if QUIET_CALLS.contains(&n.as_str()) => return Ok(()),
+            // (corfu in a mode's hook: on in every note, the only buffers it completes in, #610)
+            Def::Name(n) if n == "corfu-mode" || n == "global-corfu-mode" => {
+                if add {
+                    self.vars.corfu = true;
+                }
+                return Ok(());
+            }
             Def::Lambda(mut c) => {
                 c.interactive = true;
                 let i = self.d.cmds.len();
@@ -2735,9 +2773,9 @@ pub fn fill_column(cfg: &Config) -> usize {
 
 /// The variables of design 4.6.A (and the quiet ones): defvar leaves them, boundp is t for them.
 const VARS: &[&str] = &[
-    "auto-mode-alist", "auto-save-default", "auto-save-timeout", "auto-save-visited-interval", "auto-save-visited-mode", "backup-directory-alist", "create-lockfiles",
-    "default-directory", "evil-mode", "fill-column", "grimacs-file-reach", "inhibit-splash-screen", "inhibit-startup-message", "inhibit-startup-screen", "initial-buffer-choice",
-    "mac-command-modifier", "make-backup-files", "ns-command-modifier", "org-blank-before-new-entry", "org-pretty", "org-roam-dailies-directory", "org-roam-directory", "org-roam-link-auto-replace", "org-roam-node-display-template", "org-startup-indented", "recentf-max-saved-items",
+    "auto-mode-alist", "auto-save-default", "auto-save-timeout", "auto-save-visited-interval", "auto-save-visited-mode", "backup-directory-alist", "corfu-auto", "corfu-auto-delay",
+    "corfu-auto-prefix", "corfu-mode", "create-lockfiles", "default-directory", "evil-mode", "global-corfu-mode", "fill-column", "grimacs-file-reach", "inhibit-splash-screen", "inhibit-startup-message", "inhibit-startup-screen", "initial-buffer-choice",
+    "mac-command-modifier", "make-backup-files", "ns-command-modifier", "org-blank-before-new-entry", "org-pretty", "org-roam-completion-everywhere", "org-roam-dailies-directory", "org-roam-directory", "org-roam-link-auto-replace", "org-roam-node-display-template", "org-startup-indented", "recentf-max-saved-items",
     "system-type", "use-short-answers", "user-emacs-directory", "user-full-name", "user-init-file", "user-mail-address", "which-key-idle-delay", "which-key-mode",
 ];
 
@@ -2817,6 +2855,11 @@ fn var_in(v: &Vars, uvars: &[(String, Val)], env: &Env, name: &str) -> Option<Va
         "user-full-name" => Val::Str(v.full_name.clone()),
         "org-roam-node-display-template" => Val::Str(v.node_template.text.clone()),
         "org-roam-link-auto-replace" => b(v.link_auto_replace),
+        "global-corfu-mode" | "corfu-mode" => b(v.corfu),
+        "corfu-auto" => b(v.corfu_auto),
+        "corfu-auto-prefix" => Val::Int(v.corfu_auto_prefix as i64),
+        "corfu-auto-delay" => secs(v.corfu_auto_delay_ms),
+        "org-roam-completion-everywhere" => b(v.completion_everywhere),
         "user-mail-address" => Val::Str(v.mail.clone()),
         "create-lockfiles" => Val::Nil,
         "auto-mode-alist" => Val::Nil,
@@ -3173,6 +3216,10 @@ pub const STARTER: &str = r#";;; init.el --- Grimacs's init file  -*- lexical-bi
 ;; Where C-x C-f starts in a buffer that has no file.
 ;; (setq default-directory "~/Documents/")
 
+;; Note titles pop up as you type inside [[ ]] (M-TAB shows them any time).
+;; (setq corfu-auto t)
+;; (global-corfu-mode)
+
 ;;;; Keys
 
 ;; C-c j: today's daily note, from any buffer.
@@ -3430,6 +3477,35 @@ mod tests {
         assert_eq!(c.vars.node_template.text, "${title} ${todo:4}");
         let (_, w) = ld("(setq org-roam-node-display-template 3)");
         assert_eq!(w, vec!["E1: org-roam-node-display-template wants a string."]);
+    }
+
+    /// #610: corfu as its README sets it up (setq, or use-package's :custom and :init), its auto prefix and delay,
+    /// org-roam-completion-everywhere; off by default; C-h v prints them; the starter's lines are comments.
+    #[test]
+    fn corfu_and_completion_everywhere_are_read() {
+        let (c, w) = ld("");
+        assert!(w.is_empty());
+        assert!(!c.vars.corfu && !c.vars.corfu_auto && !c.vars.completion_everywhere);
+        assert_eq!((c.vars.corfu_auto_prefix, c.vars.corfu_auto_delay_ms), (3, 200));
+        for text in ["(setq corfu-auto t)\n(global-corfu-mode)", "(use-package corfu\n  :custom (corfu-auto t)\n  :init (global-corfu-mode))", "(use-package corfu :custom ((corfu-auto t)) :hook (org-mode . corfu-mode))"] {
+            let (c, w) = ld(text);
+            assert!(w.is_empty(), "{text}: {w:?}");
+            assert!(c.vars.corfu_auto, "{text}");
+            assert!(c.vars.corfu, "{text}");
+        }
+        let (c, w) = ld("(global-corfu-mode 1)\n(setq corfu-auto-prefix 2 corfu-auto-delay 0.5 org-roam-completion-everywhere t)");
+        assert!(w.is_empty(), "{w:?}");
+        assert!(c.vars.corfu && c.vars.completion_everywhere);
+        assert_eq!((c.vars.corfu_auto_prefix, c.vars.corfu_auto_delay_ms), (2, 500));
+        assert_eq!(var_value(&c, "corfu-auto-delay").map(|v| v.print()).as_deref(), Some("0.5"));
+        assert_eq!(var_value(&c, "global-corfu-mode"), Some(Val::T));
+        let (c, _) = ld("(global-corfu-mode)\n(global-corfu-mode -1)");
+        assert!(!c.vars.corfu);
+        let (_, w) = ld("(setq corfu-auto-delay 20)");
+        assert_eq!(w, vec!["E1: corfu-auto-delay is out of range (0 to 10)."]);
+        let (c, _) = ld(STARTER);
+        assert!(!c.vars.corfu && !c.vars.corfu_auto);
+        assert!(STARTER.contains(";; (setq corfu-auto t)\n;; (global-corfu-mode)\n"));
     }
 
     /// #570: org-blank-before-new-entry as Org reads it (a key left out is nil), C-h v printing it back; Grimacs's
