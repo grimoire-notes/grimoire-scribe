@@ -1432,6 +1432,13 @@ lines, private), never on n01. On d01 the rule took exact lines from 158 to 167 
 from 24 to 11, and the reading from 13.17% to 12.16% CER; n01 from 6.95% to 6.81% with the owner's
 word list.
 
+A found line the network reads with little confidence is a drawing, a sketch or a scribble, and the
+page's reading leaves it out: `decode.confidence` is the mean probability of the network's likeliest
+output over the frames where it names a character, and under `decode.DRAWING_FLOOR` (0.6) the line
+goes (`notescore.py --floor F`, 0 for none). On d01 it took the reading from 12.16% to 10.88% (a
+perfect filter: 10.67%; at 0.75 real lines go, 11.81%); n01 from 6.81% to 6.73%. A page reader in
+the runtime has both: the finder's rule and the floor.
+
 ## Left for the runtime (stage B)
 
 - **Erased ink.** An erase stroke hides ink without removing it from the page file, so a reader
