@@ -206,7 +206,8 @@ covered is cleared, the body's lines under it drawn again (the dashboard drawn a
 else of the screen is touched, so no pixel of it stays and the header never flashes. Rows that a narrowing input
 takes away refresh fast with the rest of the typing and settle in grays. When anything else of the frame changed
 with it (another buffer, its name, an overlay reaching the header or a capture buffer's line) it is the whole screen
-in grays, as a buffer switch.
+in grays, as a buffer switch. The status bar's clock is drawn again when the minute changes, the bar alone refreshed
+in grays, as the home screen's is: no overlay redraws the whole screen to bring it up to date any more.
 
 ### 2.6 Saving, files changed on disk, auto-save files
 

@@ -152,7 +152,8 @@
   `v=2` with a checksum line and is written without an fsync (a torn one is built again; an older one is built
   again once). A minibuffer with a paired keyboard and which-key's sheet now refresh only what they cover and
   covered, with the mode line and the echo row, in grays, never the whole screen; a buffer switch and C-l are still
-  the whole screen. C-c C-o off a link does what Org does: on a heading it follows the entry's one link, or lists
+  the whole screen. The status bar's clock in Grimacs now moves on each minute (the bar alone refreshed), as the
+  home screen's does. C-c C-o off a link does what Org does: on a heading it follows the entry's one link, or lists
   several in the minibuffer ("Select link to open, RET to open all:"), and elsewhere says "No link found".
 - New texts: C-c C-o's "No link found", "No links", "Select link to open, RET to open all: ", "Abort" and "Invalid
   link selection"; Spanish has them, Polish and Japanese show them in English until their translator's text comes.
