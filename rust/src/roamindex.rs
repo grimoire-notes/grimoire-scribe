@@ -680,14 +680,35 @@ fn finish(x: &mut Index, p: Pass) {
     flush(x);
 }
 
+#[cfg(test)]
+thread_local! {
+    /// What the last step did (the roam bench names the slowest one by it).
+    static STEP_KIND: std::cell::Cell<&'static str> = const { std::cell::Cell::new("") };
+}
+
+/// What a step does, for the roam bench.
+#[inline]
+fn step_kind(_k: &'static str) {
+    #[cfg(test)]
+    STEP_KIND.with(|c| c.set(_k));
+}
+
+/// What the last step did: "load", "list", "stat", "books" or "finish" (the roam bench's).
+#[cfg(test)]
+pub(crate) fn roamindex_step_kind() -> &'static str {
+    STEP_KIND.with(|c| c.get())
+}
+
 /// One step of the pass: true while there is more to do.
 fn step(x: &mut Index) -> bool {
     if !x.loaded {
+        step_kind("load");
         load(x);
         return x.pass.is_some();
     }
     let Some(mut p) = x.pass.take() else { return false };
     if !p.dirs.is_empty() {
+        step_kind("list");
         let (dir, depth) = p.dirs.remove(0);
         list_dir(&mut p, &dir, depth);
         x.pass = Some(p);
@@ -712,6 +733,7 @@ fn step(x: &mut Index) -> bool {
         }
     }
     if p.at < p.found.len() {
+        step_kind("stat");
         let mut read = false;
         let mut n = 0;
         while p.at < p.found.len() && n < ROAM_STATS_PER_STEP {
@@ -751,6 +773,7 @@ fn step(x: &mut Index) -> bool {
         return true;
     }
     if p.books.is_none() {
+        step_kind("books");
         let mut ids = Vec::new();
         if let Ok(rd) = std::fs::read_dir(format!("{}/notebooks", store_root().trim_end_matches('/'))) {
             for e in rd.flatten() {
@@ -768,6 +791,7 @@ fn step(x: &mut Index) -> bool {
     }
     let books = p.books.as_ref().map_or(0, Vec::len);
     if p.book_at < books {
+        step_kind("books");
         let mut read = false;
         let mut n = 0;
         while p.book_at < books && n < ROAM_BOOKS_PER_STEP {
@@ -790,6 +814,7 @@ fn step(x: &mut Index) -> bool {
         x.pass = Some(p);
         return true;
     }
+    step_kind("finish");
     finish(x, p);
     false
 }
@@ -896,6 +921,12 @@ pub fn ix_flush() -> bool {
 /// Files read (notes, links.ini and the cache) since this thread's state started: what the tests count steps by.
 pub fn roamindex_reads() -> u32 {
     with(|x| x.reads)
+}
+
+/// This thread's state let go, as at a new run (the roam bench's cold and warm starts).
+#[cfg(test)]
+pub(crate) fn roamindex_forget() {
+    IX.with(|x| *x.borrow_mut() = Index::default());
 }
 
 /// The notes and notebooks the index holds now (the tests' view of it).
