@@ -1215,5 +1215,88 @@ module.exports = async function browserChecks(ok) {
         ok('memory (#616): a page turn: read ' + mb(m.turn.read) + ' (the screen once), made ' + mb(m.turn.made) + ', typed arrays ' +
            mb(m.turn.arrays), m.turn.read <= screen && m.turn.made === 0 && m.turn.arrays < 1024);
     }
+    // #616: video PiP where the capture would take frames by itself (no requestFrame): nothing made
+    // at the first hello (a probe of one pixel aside, stopped at once); the press makes it, which
+    // cannot float it yet, and the page says to press again; the next press floats it. An older
+    // Firefox (no API: a capture at 30 a second always) makes it at the press too, shown at once.
+    {
+        const track = {stopped: 0, stop() { this.stopped++; }}, rates = [];
+        let asked = 0;
+        const vwin = {width: 80, height: 80, addEventListener() {}};
+        const q = page(null, {
+            window: {HTMLCanvasElement: {prototype: {captureStream() {}}}, HTMLVideoElement: {prototype: {requestPictureInPicture() {}}}},
+            document: {pictureInPictureEnabled: true, pictureInPictureElement: null},
+            canvas: {captureStream(f) { rates.push(f); return {getVideoTracks: () => [track]}; }},
+            video: {play: () => Promise.resolve(), requestPictureInPicture: () => asked++ ? Promise.resolve(vwin) :
+                Promise.reject(Object.assign(new Error('no frame yet'), {name: 'InvalidStateError'}))}});
+        await turn();
+        q.readers['/live/stream'].push(hello(1)); await turn(); q.paint();
+        const pip = q.button('pictureInPicture'), note = q.elements.find(e => e.className === 'note');
+        ok('pip (video, frames by themselves): nothing made at the first hello but a probe, stopped at once',
+           !q.elements.some(e => e.tag === 'video') && rates.join() === '0' && track.stopped === 1);
+        pip.click(); await turn(); await turn();
+        ok('pip (video, frames by themselves): the press makes it (a capture at 30 a second), cannot float it yet, and says to press again',
+           q.elements.some(e => e.tag === 'video') && rates.join() === '0,0,30' && pip['@aria-pressed'] === 'false' &&
+           note.hidden === false && note.textContent === 'pipAgain');
+        pip.click(); await turn(); await turn();
+        ok('pip (video, frames by themselves): the next press floats it, the line gone', pip['@aria-pressed'] === 'true' && note.hidden === true);
+    }
+    {
+        const fps = [];
+        const q = page(null, {
+            window: {HTMLCanvasElement: {prototype: {captureStream() {}}}, navigator: {userAgent: 'Mozilla/5.0 (X11) Gecko/20100101 Firefox/128.0'}},
+            canvas: {captureStream(f) { fps.push(f); return {getVideoTracks: () => [{}]}; }}, video: {play: () => Promise.resolve()}});
+        await turn();
+        q.readers['/live/stream'].push(hello(1)); await turn(); q.paint();
+        const made = q.elements.some(e => e.tag === 'video'), pip = q.button('pictureInPicture');
+        pip.click(); await turn();
+        const video = q.elements.find(e => e.tag === 'video');
+        ok('pip (older Firefox): made at the press, not the first hello, and in the page at once', !made && fps.join() === '30' &&
+           !!video && video.classList.contains('shown') && pip['@aria-pressed'] === 'true');
+    }
+    // #617: a tier that fails falls to the next, in pipTiers' order; where none floats the picture a
+    // line beside the rail says so (and the rail does not fade while it shows), gone after 10 s.
+    {
+        const track = {requestFrame() {}};
+        const vwin = {width: 80, height: 80, addEventListener() {}};
+        const video = refuse => ({play: () => Promise.resolve(), requestPictureInPicture: () => refuse ?
+            Promise.reject(Object.assign(new Error('refused'), {name: 'NotAllowedError'})) : Promise.resolve(vwin)});
+        const vtier = {HTMLCanvasElement: {prototype: {captureStream() {}}}, HTMLVideoElement: {prototype: {requestPictureInPicture() {}}}};
+        const docPip = how => ({documentPictureInPicture: {requestWindow() {
+            if (how === 'throw') throw new Error('refused');
+            return Promise.reject(new Error('refused'));
+        }}});
+        const pipBody = {className: '', style: {}, append() {}};
+        const popWin = {document: {head: {append() {}}, body: pipBody, addEventListener() {}}, closed: false, innerWidth: 100, innerHeight: 100,
+            devicePixelRatio: 1, focus() {}, addEventListener() {}, requestAnimationFrame() {}, close() { this.closed = true; }};
+        const make = async (win, refuse) => {
+            const q = page(null, {window: win, document: {pictureInPictureEnabled: true, pictureInPictureElement: null},
+                canvas: {captureStream() { return {getVideoTracks: () => [track]}; }}, video: video(refuse)});
+            await turn();
+            q.readers['/live/stream'].push(hello(1)); q.readers['/live/stream'].push(batch(0, 1)); await turn(); q.paint();
+            q.pip = q.elements.find(e => e.className === 'ic ic-pip');
+            q.pip.click();
+            for (let i = 0; i < 4; i++) await turn();
+            q.paint();
+            q.note = q.elements.find(e => e.className === 'note');
+            return q;
+        };
+        let q = await make(Object.assign({open: () => null}, docPip('reject'), vtier), false);
+        ok('pip (#617): Document PiP refused, the video floats instead', q.pip['@aria-pressed'] === 'true' && q.note.hidden);
+        q = await make(Object.assign({open: () => popWin}, docPip('throw')), false);
+        ok('pip (#617): Document PiP throwing, with no video PiP, the pop-out opens instead', pipBody.className.endsWith(' pip') &&
+           q.pip['@aria-pressed'] === 'true' && q.note.hidden);
+        // A browser's view on the Kindle's plain http address that floats no video and opens no window.
+        q = await make(Object.assign({open: () => null}, vtier), true);
+        ok('pip (#617): the video refused and the window refused, a line says nothing floats the picture', q.pip['@aria-pressed'] === 'false' &&
+           q.note.hidden === false && q.note.textContent === 'pipNone');
+        q.handlers.keydown({key: 'm'});
+        q.advance(3000); q.intervals[0].fn();
+        ok('pip (#617): the rail does not fade while the line shows', !q.toggles.some(x => x[0] === 'chrome-idle' && x[1]));
+        q.timers.filter(x => x.ms === 10000).pop().fn();
+        ok('pip (#617): the line goes after 10 s', q.note.hidden === true);
+        q = await make({open: () => null}, false);
+        ok('pip (#617): Pop out refused, the same line', q.note.hidden === false && q.note.textContent === 'pipNone');
+    }
 };
 module.exports.memory = memory;

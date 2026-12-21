@@ -1098,15 +1098,18 @@
     // video of the picture that the browser floats: Safari, Chromium on plain http, and Firefox 159
     // on, which has the API too), 'firefox' (an older Firefox: no API, but Firefox floats a video
     // from its own button on it), else 'popout' (a window of its own, which does not float), or ''
-    // for none.
-    function pipTier(win) {
-        if (win.documentPictureInPicture && win.documentPictureInPicture.requestWindow) return 'document';
+    // for none. pipTiers: every one it has, in that order: where one fails (#617) the next is tried.
+    function pipTiers(win) {
+        const out = [];
+        if (win.documentPictureInPicture && win.documentPictureInPicture.requestWindow) out.push('document');
         const canvas = win.HTMLCanvasElement && win.HTMLCanvasElement.prototype.captureStream;
         if (canvas && win.document && win.document.pictureInPictureEnabled && win.HTMLVideoElement &&
-            win.HTMLVideoElement.prototype.requestPictureInPicture) return 'video';
-        if (canvas && win.navigator && /Firefox\//.test(win.navigator.userAgent || '')) return 'firefox';
-        return win.open ? 'popout' : '';
+            win.HTMLVideoElement.prototype.requestPictureInPicture) out.push('video');
+        if (canvas && win.navigator && /Firefox\//.test(win.navigator.userAgent || '')) out.push('firefox');
+        if (win.open) out.push('popout');
+        return out;
     }
+    function pipTier(win) { return pipTiers(win)[0] || ''; }
     // What asks a canvas capture for its next frame: the track's requestFrame (Chromium, Safari),
     // else the stream's (Firefox has it on the CanvasCaptureMediaStream, not on the track), else
     // null: such a browser gets a capture that takes frames by itself (captureStream(30)).
@@ -1125,7 +1128,8 @@
         }
         open(width = 600, height = 800) {
             if (this.win && !this.win.closed) { this.win.focus(); return true; }
-            const win = this.opener.open('', '', 'popup,width=' + width + ',height=' + height);
+            let win = null;
+            try { win = this.opener.open('', '', 'popup,width=' + width + ',height=' + height); } catch (e) { /* refused */ }
             if (!win) return false;
             return this.adopt(win, 'popout');
         }
@@ -1174,7 +1178,7 @@
             CodecRecorder, readStyle, readSamples, FastInk, Playout, Timeline, inkWidth, PaintAges, shade, INK_LEVEL, areaAverage, DOT_SIZES, DOT_COLORS,
             lookTable, plainLook, lookRect, grayAverage, BAND,
             dotColor, dotSize, liveKeyCode, liveKeyMods, keyEditing, LiveKeyboard, LivePopout, ZOOMS, liveSize, sizeValue,
-            viewSize, zoomStep, anchorScroll, pipTier, frameRequester};
+            viewSize, zoomStep, anchorScroll, pipTier, pipTiers, frameRequester};
         return;
     }
 
@@ -1312,7 +1316,7 @@
     // vpip: video picture in picture's parts and state (vpipMake).
     const vpip = {made: false, on: false, firefox: false, video: null, track: null, out: null, outCtx: null,
         base: null, baseCtx: null, pic: null, unit: 1, win: null, away: null, refit: false, keep: 0, frame: null,
-        over: null, changed: null, whole: true, scratch: null, scratchCtx: null};
+        over: null, changed: null, whole: true, scratch: null, scratchCtx: null, onRequest: undefined};
     // (rafAsked, tickAsked: a frame asked of each clock and not come yet, so a hidden tab, whose
     // animation frames wait, piles up no requests. nowAsked, nowFraming, nowAt, nowHeavy: the same
     // for a hidden tab's video PiP, below.)
@@ -1446,6 +1450,10 @@
     const pill = el('span', 'pill', rail);           // (the words: a flag beside the rail while not live)
     pill.setAttribute('role', 'status');
     pill.setAttribute('aria-live', 'polite');
+    const note = el('span', 'note', rail);           // (what picture in picture could not do: say)
+    note.setAttribute('role', 'status');
+    note.setAttribute('aria-live', 'polite');
+    note.hidden = true;
     el('span', 'sep', rail).setAttribute('aria-hidden', 'true');
     const sizeSheet = sheet('live-size', words.size), settingsSheet = sheet('live-settings', words.settings);
     const keysPanel = sheet('live-keys', words.keys);
@@ -1485,7 +1493,7 @@
         openSheet.style.top = Math.max(12, Math.min(r.top, (innerHeight || 0) - tall - 12)) + 'px';
     }
     const sizeButton = sheetButton(words.size, sizeSheet, 'ic ic-size');
-    const tier = pipTier(window);
+    const tiers = pipTiers(window), tier = tiers[0] || '';
     const pipButton = button(tier === 'popout' ? words.pip : words.pictureInPicture, pip, rail, 'ic ic-pip');
     pipButton.setAttribute('aria-pressed', 'false');
     pipButton.title = pipButton.textContent;
@@ -1884,7 +1892,7 @@
     rail.addEventListener('focusin', () => { railFocus = true; awake(); });
     rail.addEventListener('focusout', () => { railFocus = false; awake(); });
     setInterval(() => {
-        const want = live && !openSheet && !railHover && !railFocus && !popout.win && !vpip.on &&
+        const want = live && !openSheet && !railHover && !railFocus && !popout.win && !vpip.on && note.hidden &&
             (monitor || narrow || size.mode !== 'fit') && performance.now() - lastActivity > 2500;
         if (want !== idle) setIdle(want);
     }, 500);
@@ -2394,26 +2402,36 @@
         const done = doc.fullscreenElement ? doc.exitFullscreen() : el.requestFullscreen ? el.requestFullscreen() : null;
         if (done && done.catch) done.catch(() => {});  // (a PiP window may not go full screen)
     }
-    // Picture in picture, the best this browser has (pipTier). Document PiP and the pop-out move
-    // the live picture itself (stage) to their window, with no video, second renderer, stream
-    // connection or watcher: its animation frames, size and pixel ratio are that window's, and this
-    // tab draws nothing until it closes and the same picture comes back. Video PiP floats a video
-    // of the picture instead (vpip). Each call that opens a window comes first in the click, which
-    // it needs.
+    // Picture in picture, the best this browser has (pipTiers, in order), and where one fails (a
+    // window refused, a request rejected or thrown: #617, a browser's view that allows neither) the
+    // next; where none floats the picture a line beside the rail says so (say). Document PiP and the
+    // pop-out move the live picture itself (stage) to their window, with no video, second renderer,
+    // stream connection or watcher: its animation frames, size and pixel ratio are that window's,
+    // and this tab draws nothing until it closes and the same picture comes back. Video PiP floats a
+    // video of the picture instead (vpip). Each call that opens a window comes first in the click,
+    // which it needs.
     function pip() {
         if (popout.win) { popout.close(); return; }
         if (vpip.on) { vpipClose(); return; }
+        say('');
+        pipFrom(0);
+    }
+    function pipFrom(i) {
+        const t = tiers[i], next = () => { if (!popout.win && !vpip.on) pipFrom(i + 1); };
         const tall = Math.round(((typeof screen !== 'undefined' && screen.availHeight) || 1000) * 0.5);
         const aspect = raw.width && raw.height ? raw.width / raw.height : 0.75;
-        if (tier === 'document') {
-            let asked;
+        if (!t) say(words.pipNone);
+        else if (t === 'document') {
+            let asked = null;
             try {
                 asked = window.documentPictureInPicture.requestWindow({width: Math.round(tall * aspect), height: tall});
-            } catch (e) { return; }
-            asked.then(win => { if (!popout.win && popout.adopt(win, 'pip')) wire(win); }, () => {});
-        } else if (tier === 'video') vpipOpen();
-        else if (tier === 'firefox') vpipFirefox();
+            } catch (e) { /* refused: the next */ }
+            if (!asked || !asked.then) { next(); return; }
+            asked.then(win => { if (!popout.win && popout.adopt(win, 'pip')) wire(win); }, next);
+        } else if (t === 'video') vpipOpen(next);
+        else if (t === 'firefox') { if (!vpipFirefox()) next(); }
         else if (popout.open(Math.round(tall * 1.2 * aspect), Math.round(tall * 1.2))) wire(popout.win);
+        else next();
     }
     function wire(win) {
         win.addEventListener('keydown', handleKeyDown);
@@ -2423,6 +2441,15 @@
         win.addEventListener('fullscreenchange', () => layoutSoon());
         win.document.addEventListener('visibilitychange', () => { if (win.document.hidden) keyboard.release(); });
     }
+    // A line beside the rail for what a press of picture in picture could not do, for 10 s (the
+    // rail does not fade meanwhile); '' takes it away.
+    let noteTimer = 0;
+    function say(text) {
+        clearTimeout(noteTimer);
+        note.textContent = text;
+        note.hidden = !text;
+        if (text) noteTimer = setTimeout(() => say(''), 10000);
+    }
     // Video PiP (where there is no Document PiP: Safari, Chromium on plain http, and Firefox there,
     // whose own button floats a video): out, a canvas of its own as big as the PiP window's pixels,
     // is its video (captureStream(0): a frame only when requestFrame says it changed, none while
@@ -2430,10 +2457,15 @@
     // only, and only while it floats); drawPen lays it, the quick ink and the dot in out and sends
     // the frame. While it floats the page's view is off (a placeholder in its place), and frames come
     // from the ticker as well as animation frames, since the tab is usually hidden then. Made at the
-    // first hello, so a click can float it at once (the video must have had a frame).
-    function vpipMake() {
-        if (vpip.made || (tier !== 'video' && tier !== 'firefox') || !raw.width) return;
+    // first hello where it is this browser's tier and its capture sends frames only when asked, so a
+    // click can float it at once (the video must have had a frame); where the capture would take
+    // frames by itself (30 a second, used or not: #616), and where it is a tier to fall to, at the
+    // press (now), which then cannot float it yet: the page says to press again.
+    function vpipMake(now) {
+        if (vpip.made || !raw.width || (!tiers.includes('video') && !tiers.includes('firefox'))) return;
+        if (!now && (tier !== 'video' || !framesOnRequest())) return;
         vpip.made = true;
+        const ff = !tiers.includes('video');  // (an older Firefox's own tier)
         // (In memory, as raw is: the capture takes each frame from out, which on the GPU can mean
         // reading all its pixels back at every frame; base is written from memory, putImageData.)
         vpip.base = document.createElement('canvas');
@@ -2446,10 +2478,10 @@
         try {
             // (Firefox floats only a video that is playing: frames as the canvas changes, at most 30 a
             // second, plus the keepalive below; elsewhere frames only when vpipDraw asks for one.)
-            let stream = vpip.out.captureStream(tier === 'firefox' ? 30 : 0);
+            let stream = vpip.out.captureStream(ff ? 30 : 0);
             let track = stream.getVideoTracks()[0];
             vpip.frame = frameRequester(stream, track);
-            if (!vpip.frame && tier !== 'firefox') {  // (no way to ask for frames: one that takes them)
+            if (!vpip.frame && !ff) {  // (no way to ask for frames: one that takes them)
                 if (track && track.stop) track.stop();
                 stream = vpip.out.captureStream(30);
                 track = stream.getVideoTracks()[0];
@@ -2470,6 +2502,22 @@
         const played = vpip.video.play();
         if (played && played.catch) played.catch(() => {});
     }
+    // Whether this browser's canvas capture sends a frame only when asked (frameRequester): asked
+    // once, of a capture of a canvas of one pixel, stopped at once.
+    function framesOnRequest() {
+        if (vpip.onRequest === undefined) {
+            vpip.onRequest = false;
+            try {
+                const c = document.createElement('canvas');
+                c.width = c.height = 1;
+                c.getContext('2d');
+                const stream = c.captureStream(0), track = stream.getVideoTracks()[0];
+                vpip.onRequest = !!frameRequester(stream, track);
+                if (track && track.stop) track.stop();
+            } catch (e) { /* no capture: none */ }
+        }
+        return vpip.onRequest;
+    }
     // out and base sized to a w x h window (CSS pixels; half the screen's height before one is
     // known), the screen whole in it, in device pixels, at most the Kindle's own. base gets the
     // picture at its new size while it floats (vpipOn gives it the whole picture when it starts).
@@ -2486,26 +2534,31 @@
         if (vpip.on) picUpdate(vpip.pic, {x: 0, y: 0, w: raw.width, h: raw.height});
         vpip.whole = true;
     }
-    function vpipOpen() {
-        vpipMake();
-        if (!vpip.video) return;
-        let asked;
-        try { asked = vpip.video.requestPictureInPicture(); } catch (e) { vpipRefused(e); return; }
-        asked.then(w => vpipOn(w), vpipRefused);
-    }
-    // The browser would not float the video. Firefox still floats it from its own button (the
-    // video in the page, as an older Firefox does); elsewhere nothing changes, as before.
-    function vpipRefused(e) {
-        if (vpip.on || (e && e.name === 'AbortError')) return;
-        if (/Firefox\//.test((window.navigator && window.navigator.userAgent) || '')) vpipFirefox();
+    // A video made at this press has had no frame, and is floated by no browser before its first:
+    // this press cannot float it, and the page says to press again (#616). One made before that the
+    // browser would not float falls to the next tier (next).
+    function vpipOpen(next) {
+        const fresh = !vpip.made;
+        vpipMake(true);
+        if (!vpip.video) { next(); return; }
+        const failed = () => {
+            if (vpip.on) return;
+            if (fresh) say(words.pipAgain);
+            else next();
+        };
+        let asked = null;
+        try { asked = vpip.video.requestPictureInPicture(); } catch (e) { failed(); return; }
+        if (asked && asked.then) asked.then(w => vpipOn(w), failed);
     }
     // Firefox: the video in the page in the picture's place, for its own picture-in-picture button
-    // (shown while the pointer is on it, or in its context menu); Bring back ends it.
+    // (shown while the pointer is on it, or in its context menu); Bring back ends it. Also where
+    // Firefox would not float the video itself (the tier after 'video'). false: no video to show.
     function vpipFirefox() {
-        vpipMake();
-        if (!vpip.video) return;
+        vpipMake(true);
+        if (!vpip.video) return false;
         vpip.firefox = true;
         vpipOn(null);
+        return true;
     }
     function vpipOn(w) {
         if (w && !vpip.win) {
