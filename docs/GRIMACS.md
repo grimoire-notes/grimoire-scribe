@@ -259,8 +259,8 @@ The recent entries are of both kinds.
 
 ### 2.8 Probes and taps
 
-`expect grimacs.KEY` reads: `evil` (off, normal, insert, visual), `evil.keys` (a command's keys typed so far),
-`evil.reg` (the register), `chips` (the echo row's chips as drawn), `open`, `from` (library, apps, page, graph, files), `buffer`, `buffers` (file buffers),
+`expect grimacs.KEY` reads: `evil` (off, normal, insert, visual, replace, emacs), `evil.keys` (a command's keys typed so far),
+`evil.reg` (the unnamed register), `chips` (the echo row's chips as drawn), `open`, `from` (library, apps, page, graph, files), `buffer`, `buffers` (file buffers),
 `buffer.list`, `file`, `caret`, `selection`, `mark`, `text`, `disk`, `disk.bytes`, `lines`, `dirty`, `saves`,
 `echo`, `modeline`, `mini` (the prompt), `mini.input`, `mini.count` (`3/12`), `mini.touch`, `mini.row.N`,
 `whichkey` (its prefix), `whichkey.row.N` (`key → command`), `capture`, `readonly` (0, utf8, controls, endings,
@@ -276,61 +276,99 @@ and dread's `dread.dir` (`/notes`), `dread.sel` (the entry at point), `dread.ent
 before a marked one: `*a.org`, `Dc.org`) and `dread.count`. Text is escaped (`\n`, `\t`, `\\`).
 
 `tap grimacs NAME` taps: `back`, `keys`, `find`, `insert`, `links`, `finish`, `abort`, `footer`, `chip.C-x`,
-`chip.C-c`, `chip.M-x`, `chip.C-g`, `chip.SPC` and `chip.state` (evil mode's), `wk.N`, `mini.row.N`, `dash.N`, `link.N` and `line.N` (each from 1).
+`chip.C-c`, `chip.M-x`, `chip.C-g`, `chip.SPC` (evil mode's leader, by its key, when the init file set one) and
+`chip.state`, `wk.N`, `mini.row.N`, `dash.N`, `link.N` and `line.N` (each from 1).
 
 ### 2.9 Evil mode
 
-`M-x evil-mode` (or `SPC t e`) turns vim's keys on and off, as Doom Emacs has them; it is off at first and
-grimacs.ini keeps it (`evil=1`). The echo area says "Evil mode enabled" or "Evil mode disabled". The mode line shows
-the state before the buffer's name: `<N>` normal, `<I>` insert, `<V>` visual (by character or by line). Every buffer
-shown starts in normal state. The code is grimacsevil.rs.
+`M-x evil-mode` (or the init file's `(evil-mode 1)`) turns vim's keys on and off; it is off at first and
+grimacs.ini keeps it (`evil=1`). The keys are standard Evil's, a copy of evil-maps.el at emacs-evil/evil 76e094309f
+with Evil's defaults (#607). What Doom changes in Evil comes from the init file, as it does in Emacs: a leader with
+`evil-set-leader`, `evil-want-C-u-scroll`, `evil-want-Y-yank-to-eol` (docs/GRIMACS-INIT.md: "Keys" for the leader,
+"Settings" for the variables). The echo area
+says "Evil mode enabled" or "Evil mode disabled". The mode line shows the state before the buffer's name: `<N>`
+normal, `<I>` insert, `<V>` visual (by character or by line), `<R>` replace, `<E>` Emacs. Every buffer shown starts
+in normal state. The code is grimacsevil.rs.
 
-In insert state every key types and every Emacs key works as with evil mode off. In normal and visual state the
-keys below are evil's; keys with Ctrl or Alt (C-x, C-c, M-x, C-s...) stay Emacs's, but C-d, C-u and C-r. Esc and
-C-[ leave insert and visual state; in normal state with nothing pending Esc quits, as C-g does (#524: `:q` and C-x
-C-c leave). C-g leaves insert
-and visual state too, and still quits a prefix, which-key or the minibuffer. A change typed in a read-only buffer
-says "Buffer is read-only". Lines are the text's lines, not the rows a long line wraps to.
+**States.** In normal and visual state the keys below are Evil's, and a held key Evil does not bind (C-x, C-c, M-x,
+C-s, C-a...) goes on to Emacs's, as Evil's global map has it. Insert state takes Evil's insert keys (below) and leaves
+every other key to Emacs, typing included. Replace state (`R`, or `<insert>` in insert state) types over the text; DEL
+gives back what it took; `<insert>` there is insert state a character on. Emacs state (`C-z`) leaves every key but C-z to Emacs; `\` runs one Emacs command. Esc and
+C-[ go back to normal state; in normal state Esc says nothing. C-g is keyboard-quit, as in Evil: it drops a command
+being typed, a prefix, which-key or the minibuffer and leaves visual state, but insert, replace and Emacs state stay.
+A change typed in a read-only buffer says "Buffer is read-only"; a key Evil does not have says "%s is undefined".
+Lines are the text's lines, not the rows a long line wraps to (gj, gk, g0, g^ and g$ go by the rows).
 
 | Keys (normal state) | What they do |
 |---|---|
-| h j k l, the arrows | a character, a line (the column kept) |
-| w b e, W B E | words (letters, digits, `_`; punctuation a word of its own), WORDs (anything but blanks) |
-| 0 ^ $ | the line's start, its first non-blank, its end |
-| gg, G | the first line, the last (a count: that line) |
+| h j k l, the arrows, SPC DEL | a character, a line (the column kept); SPC as l, DEL as h |
+| w b e ge, W B E gE | words (letters, digits, `_`; punctuation a word of its own), WORDs (anything but blanks) |
+| 0 ^ $ g_, N\| | the line's start, its first non-blank, its end, its last non-blank; column N |
+| gg G, N% go gM | the first line, the last (a count: that line; the column kept); N percent down; the Nth character; the line's middle |
 | f F t T, ; , | to (before) a character on the line; again, reversed |
-| %, { } | the matching bracket; the paragraph's end, start |
-| C-d C-u, H M L | half a screen down, up; the screen's top, middle, bottom line |
-| RET, + - | a link at the cursor followed, else the next line; the next, previous line |
-| a count before any of them | that many times (`3w`, `2dd`, `d2w`, `2d3w` six words) |
-| d c y with a motion or an object | delete, change (then insert state), yank (`cw` to the word's end) |
-| iw aw iW aW, i" a" i' a', i( a( i[ a[ i{ a{, ip ap | text objects: inner and around (`ib`, `iB` too) |
-| dd cc yy, >> << | whole lines (`cc` keeps the indent); indent, outdent as Tab and Shift+Tab do |
-| D C Y; x X s S | to the line's end (`Y` too, as in Doom); a character after, before; s and S change |
-| r, J, ~ | replace a character; join lines; turn the case |
-| p P | put after, before (lines below, above) |
-| u, C-r | undo, redo (a change and its typing are one step) |
-| . | the last change again (with what was typed after it; a count replaces its own) |
-| i a I A o O | insert state: here, after, at the first non-blank, at the end, a new line below, above |
-| v V | visual state by character, by line |
-| / ?, n N, * # | search forward, backward (the minibuffer, as isearch); again, reversed; the word at the cursor |
-| : | the `:` line |
-| SPC | the leader |
+| % [( [{ ]) ]}, { } | the matching bracket, the unmatched one; the paragraph's end, start |
+| H M L, RET + -, _ | the screen's top, middle, bottom line; the next, previous line's first non-blank; N-1 lines down |
+| C-d, C-f C-b, C-e C-y | half a screen down; a screen down, up; the view a line down, up |
+| zt zz zb, z RET z. z- | the cursor's line to the top, middle, bottom; the same with the cursor on its first non-blank |
+| m, \` and ' | a mark set (a to z, and \` ' < > [ ]); to it, to its line. Marks of Evil's own: `<` `>` the last selection's ends, `^` where insert state was left, `.` the last change, \` the place before the last jump |
+| C-o, C-i (TAB) | the jump list, back and on (G, gg, %, { }, searches, marks are jumps); \`\` and '' the place before the last |
+| g; g, | the last change |
+| a count before any | that many times (`3w`, `2dd`, `d2w`, `2d3w` six words); C-u a count of 4 (C-u C-u 16, C-u 3 the 3) |
+| d c y, > <, g~ gu gU g?, gq gw | with a motion or an object: delete, change (then insert state), yank; shift by evil-shift-width (4) to a multiple of it; turn the case, down, up; rot13; fill the lines to fill-column (gw the cursor stays) |
+| iw aw iW aW io ao, i" i' i\` a" a' a\`, i( ib i[ i{ iB i< and a..., ip ap | text objects: inner and around |
+| dd cc yy >> <<, g~~ guu gUU g?? gqq gww | whole lines (`cc` keeps the indent) |
+| D C Y; x X s S | to the line's end; Y the line (evil-want-Y-yank-to-eol: to its end); a character after, before; s and S change |
+| r, J gJ, ~ | replace a character; join lines (one space between, none); turn the case |
+| p P gp gP; C-p (M-y) C-n after one | put after, before (gp gP: the cursor after it); the kill ring's earlier, later text in its place |
+| u, C-r, . | undo, redo (a change and its typing are one step); the last change again (with what was typed after it; a count replaces its own) |
+| i a I A o O, gi gI | insert state: here, after, at the first non-blank, at the end, a new line below, above; where insert state was last left, at the line's start |
+| v V, gv | visual state by character, by line; the last selection again |
+| R, C-z, \\ | replace state; Emacs state; one Emacs command |
+| / ?, n N, * # g* g# | search forward, backward (the minibuffer, as isearch); again, reversed; the word at the cursor (whole; or within words) |
+| gd | to the word's first use in the buffer |
+| q and a register, q; @ and a register, @@; Q | record a macro, stop; play it (a count times), the last again; play the last recorded |
+| :, & g& | the `:` line; the last `:s` again on the line, on every line |
+| zo zO zc za zr zm | in Org and Markdown: show the heading's children, all below it; hide it; toggle; show all; hide all |
+| ZZ ZQ | `:x`, `:q!` |
+| gf [f ]f, gF [F ]F, gx, C-^ C-6 | visit the file named at the cursor (gF [F ]F: at the line after its colon, `notes.org:12`); open the web address at the cursor as C-c C-o does; the buffer shown before |
+| "x before a command | the register it reads or keeps |
 
-In visual state the motions move the cursor and the selection follows; `d` `x` delete, `c` `s` change, `y` yanks,
-`>` `<` indent and outdent the lines, `~` turns the case, `o` goes to the other end; `X` `D` `Y` `C` `S` take whole
-lines; `v` and `V` switch or leave; Esc leaves.
+**Visual state:** the motions move the cursor and the selection follows; `d` `x` delete, `c` `s` change, `y` yanks;
+`X` `D` `Y` `C` `S` `R` take whole lines; `>` `<` shift the lines; `~` `u` `U` (and `g~` `gu` `gU` `g?`) turn the case;
+`gq` `gw` fill; `J` `gJ` join; `r` and a character replace every character; `p` puts the register in the selection's
+place and keeps what it held, `P` the same but keeps the register as it was; `I` `A` insert at its start, after its
+end; `i` and `a` with an object select it; `o` `O` go to the other end; `gv` the last selection; `v` and `V` switch or
+leave; Esc and C-g leave.
 
-There is one register. A delete or a yank also goes to the keyboard's clipboard (as M-w); when the clipboard holds
-something else (M-w, a copy made elsewhere), `p` and `P` put that.
+**Insert state:** C-w deletes the word before; C-t C-d shift the line by evil-shift-width; C-y C-e copy the
+character above, below; C-n C-p complete the word from the buffer (the nearest first, again for the next); C-r and a
+register puts it in; C-k and two characters type a digraph (`a:` is ä, `Eu` €); C-q and C-v a character as it is; C-a
+types the last insertion again (C-@ then leaves); C-o runs one normal-state command; S-left S-right go a word;
+`<insert>` replace state; C-z Emacs state. TAB, RET, DEL, C-u and everything else are Emacs's.
 
-The `:` line takes `w` (save-buffer), `q` and `wq` and `x` (save every buffer and leave, as Back), `q!` (the
-buffer's edits not yet written dropped, then leave), `e FILE` (find-file; after `e ` the files in Notes complete as
-C-x C-f's do; `e` alone is C-x C-f), `b NAME` (a buffer; after `b ` the buffers complete; `b` alone is C-x b) and a
-line's number. Anything else says "Not an editor command: %s".
+**Registers,** as Evil's: the unnamed one (the kill ring's latest, which also goes on the keyboard's clipboard as
+M-w), `"a` to `"z` (`"A` to `"Z` append), `"0` the last yank, `"1` to `"9` the kill ring, `"-` a delete within a line,
+`"_` nothing kept, `"+` and `"*` the clipboard, and `".` (the last insertion), `":` (the last `:` line), `"/` (the last
+search) and `"%` (the buffer's name) to read. When the clipboard holds something else (M-w, a copy made elsewhere),
+`p` and `P` put that, as Evil does with Emacs's kill ring.
 
-The leader, SPC in normal and visual state (and on the start screen), shows which-key's sheet after the pause, or
-at once from the `SPC` chip:
+**The `:` line** takes `w`, `q` (leave, as Back), `wq` and `x` (save every buffer and leave), `q!` (the buffer's
+edits not yet written dropped, then leave), `wa`, `qa`, `wqa`, `up`, `e FILE` (find-file; after `e ` the files in
+Notes complete as C-x C-f's do; `e` alone is C-x C-f; `e!` reverts), `b NAME` (a buffer, completing; `b` alone is C-x
+b), `bn` `bp`, `bd`, `ls`, `noh`, a line's number, and with a range (`N`, `N,M`, `.`, `$`, `%`, `'x`, `'<,'>` from
+visual state, `+N` `-N`): `d`, `y` (a register after it), `j`, `>` `<`, `m N`, `t N` (or `co`), `s/old/new/flags`
+(`g`, `i`; `&` and `&&` again), `sor`, `u`, `red`. Anything else says "Not an editor command: %s".
+
+**The leader.** As in Evil there is none at first: SPC is evil-forward-char. The init file sets one:
+
+```elisp
+(evil-set-leader 'normal (kbd "SPC"))   ; as Doom: SPC in normal state
+(evil-set-leader 'motion (kbd ","))     ; or another key, in normal and visual state
+(evil-set-leader nil (kbd "C-SPC"))     ; in every state, insert too
+```
+
+Its key then runs `<leader>`'s keys, which-key's sheet after the pause, and those you bind with `(kbd "<leader>...")`
+in evil-define-key or define-key. Grimacs's own, as Doom has them (written with SPC):
 
 | Keys | Command |
 |---|---|
@@ -345,11 +383,24 @@ at once from the `SPC` chip:
 | SPC t e | evil mode off (`+toggle`) |
 | SPC d | the start screen |
 
-On the start screen in normal state `j`, `k` and RET work as before, and SPC and `:` are evil's.
+On the start screen in normal state `j`, `k` and RET work as before, and the leader and `:` are evil's.
 
-With evil mode on the echo row has two chips more after C-g: `SPC` (the leader's sheet) and the state (`<N>`: a tap
-goes into insert state at the cursor, again back to normal). When the six chips would leave the echo text less than
-400 px (1404x1872 upright), `SPC` takes C-x's place, and C-x's keys stay on the keyboard and in M-x.
+**Kept different,** where Grimacs cannot do what Evil does: TAB on an Org heading or table row is org-cycle (Evil's
+C-i, the jump list, elsewhere), as Grimacs has no evil-org; RET in the start screen, dread and the special buffers
+keeps their own (in a note it is Evil's, the next line; C-c C-o opens a link). Grimacs has no windows (C-w, `:sp`
+`:vs` `:new` `:clo` `:on` `:res`), tabs (gt gT, `:tabnew`...), tags (C-] g C-] C-t), outside programs (K, `!`, `:!`,
+`:make`) or sideways scrolling (zh zl ze zs zH zL: it wraps lines), so those keys say "%s is undefined" and those
+commands "Not an editor command: %s". `/`, `?` and `:s` match text as it is written (Grimacs has no regular
+expressions); a jump list is the buffer's own; `>` and C-t indent with spaces (Evil follows indent-tabs-mode); the `:`
+line is Grimacs's minibuffer, with its rows and keys (C-n C-p go through the completions). Not here yet: C-v (block
+visual), ( ) is as (sentences), it at (tags), [[ ]] [] ][ (sections), ]' ]\` [' [\` (the marks in order), z^ z+, gm,
+gn gN, g8 ga, = (indent), z= ]s [s (spelling), C-. M-. (repeat-pop), C-x C-n C-x C-p in insert state, and `:`
+commands beyond those above (`:g`, `:norm`, `:pu`, `:reg`, `:marks`...).
+
+With evil mode on the echo row has a chip or two more after C-g: the leader's (its key, while one is set for the
+state) and the state (`<N>`: a tap goes into insert state at the cursor, again back to normal). When the chips would
+leave the echo text less than 400 px (1404x1872 upright), the state takes C-x's place, and C-x's keys stay on the
+keyboard and in M-x.
 
 ### 2.10 dread (C-x d)
 

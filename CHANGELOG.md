@@ -150,6 +150,18 @@
   guide lists it as new.
 - New text: the start screen's "Guide and quickstart"; Spanish has it, Polish and Japanese show it in English until
   their translator's text comes.
+- **Grimacs: Evil mode is standard Evil** (#607). Evil mode's keys are now a copy of standard Evil's (evil-maps.el,
+  at Evil's defaults) instead of Doom's. C-g quits as Emacs's keyboard-quit and no longer leaves insert state (Esc and
+  C-[ do), so the spaces typed after it are spaces. SPC is evil-forward-char: there is no leader until the init file
+  sets one, as in Emacs, with `(evil-set-leader 'normal (kbd "SPC"))` for Doom's SPC keys. Y yanks the line and C-u
+  is a count of 4; `(setq evil-want-Y-yank-to-eol t)` and `(setq evil-want-C-u-scroll t)` bring Doom's back. Also
+  new: registers (`"a`, `"0`, `"1` to `"9`...), marks and the jump list (m, \`, ', C-o, C-i, g;), macros (q, @),
+  replace state (R), Emacs state (C-z), Evil's insert keys (C-w, C-t, C-d, C-r, C-k digraphs, C-o, C-n, C-p...),
+  g~ gu gU g? gq gw, gJ gi gI gp gP gv, folds (zo zc za zr zm), more of `:` (ranges, s, d, y, m, t, j, sor, wa, qa,
+  bn, bp, bd), and the variables `evil-shift-width`, `evil-want-C-i-jump`, `evil-want-C-u-delete`,
+  `evil-want-C-d-scroll` and `evil-want-C-w-delete`. RET in a note goes to the next line as Evil's does (C-c C-o
+  opens a link). What Grimacs has no place for (windows, tabs, tags, outside programs, regular expressions) and what
+  is not there yet (block visual, sentences, spelling...) are listed in docs/GRIMACS.md section 2.9.
 
 - **App frames wait for the panel** (#567). A pass an app asks for (`request_redraw`) is no longer sent while the
   last fast refresh still shows; it is drawn at the first tick after it ends, as a key's or a touch's pass already

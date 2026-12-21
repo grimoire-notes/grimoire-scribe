@@ -2793,7 +2793,7 @@ fn switch_default(a: &mut App) -> String {
 /// unsaved edits asked about first (Emacs's question; yes keeps its edits in its auto-save copy only); the
 /// dashboard, *scratch* and *Messages* stay. A buffer whose edits could be written nowhere (the storage full, its
 /// folder gone) is kept, with "Not saved": its text is in no file yet.
-fn kill_buffer(a: &mut App, i: usize) {
+pub(crate) fn kill_buffer(a: &mut App, i: usize) {
     if i < 3 {
         show(a, i);
         return;

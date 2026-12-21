@@ -146,6 +146,7 @@ pub mod grimacsrefile; // Grimacs's refile and archive: C-c C-w, C-c $, C-c C-x 
 pub mod grimacstable; // Grimacs's Org tables: align, cells, rows and columns // Grimacs's Org structure: folding, subtree moves and levels, priorities, cookies, narrowing
 pub mod grimacsedit; // Grimacs's editing commands: query-replace, fill, transpose, case, occur, macros, registers, rectangles
 pub mod grimacsevil; // Grimacs's evil mode: vim's keys on a toggle (Rust only, Grimacs)
+pub mod grimacsdigraph; // Evil's digraphs, C-k in insert state (Rust only, Grimacs)
 pub mod grimacsread; // Grimacs's init file read as data: the reader, pure (Rust only, Grimacs)
 pub mod grimacsinit; // Grimacs's init file: where it is, its one read, its forms applied to a Config (Rust only, Grimacs)
 pub mod grimacsrun; // Grimacs's init file at run time: steps, macros, hooks, its commands (Rust only, Grimacs)

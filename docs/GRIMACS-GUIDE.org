@@ -91,8 +91,12 @@ notes instead: see the recipes.
 
 * With evil mode on
 
-M-x evil-mode turns Vim's keys on and off; Grimacs remembers the choice. With
-evil on, SPC in normal state is a leader:
+M-x evil-mode turns Vim's keys on and off; Grimacs remembers the choice. The
+keys are standard Evil's. Esc goes back to normal state; C-g quits what is
+pending, as in Emacs, and leaves insert state on. In a note RET goes to the
+next line; C-c C-o follows a link. SPC moves right, as l does: Evil has no
+leader until your init file sets one (see the recipes). With
+(evil-set-leader 'normal (kbd "SPC")) in it, SPC in normal state is a leader:
 
 - SPC f f :: find-file, open a note or a file
 - SPC f r :: recentf, a recent file
@@ -140,6 +144,23 @@ repository.
 
 #+begin_src emacs-lisp
 (evil-mode 1)
+#+end_src
+
+** SPC as evil's leader
+
+SPC in normal state then leads to the keys under With evil mode on.
+
+#+begin_src emacs-lisp
+(evil-set-leader 'normal (kbd "SPC"))
+#+end_src
+
+** Y to the line's end, C-u to scroll up
+
+In standard Evil, Y yanks the whole line and C-u is a count of 4.
+
+#+begin_src emacs-lisp
+(setq evil-want-Y-yank-to-eol t)
+(setq evil-want-C-u-scroll t)
 #+end_src
 
 ** which-key sooner
@@ -258,6 +279,7 @@ Newest first. Each change to Grimacs adds its line here.
 
 Grimacs's first version.
 
+- 2026-12-19: evil mode is standard Evil: SPC moves right, and the leader is the one your init file sets (evil-set-leader); registers, marks and the jump list, macros, replace and Emacs state, digraphs (C-k), and folds (zo, zc, za).
 - 2026-12-17: this guide (C-h t, M-x grimacs-guide, the start screen's last item).
 - 2026-12-17: M-RET puts a blank line before a new list item, as org-blank-before-new-entry says.
 - 2026-12-17: Ctrl and + or - (Cmd on a Mac) change the text's size; DONE on a gray badge; S-TAB from inside a subtree folds everything.
