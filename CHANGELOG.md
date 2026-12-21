@@ -142,6 +142,41 @@
   init file's `org-blank-before-new-entry` changes it as in Emacs: for example `(setq org-blank-before-new-entry
   '((heading . auto) (plain-list-item . nil)))` keeps items together, and `auto` follows the spacing a list already
   has.
+- **Grimacs: a guide and quickstart** (#592). C-h t, M-x grimacs-guide and a fifth start screen item, Guide and
+  quickstart, open `*Grimacs Guide*`: the first keys, notes and links, Org, evil's leader, every package Grimacs
+  has, recipes to copy into the init file, what is not in Grimacs yet, and what is new in each version. It is
+  read-only Org (TAB and S-TAB fold it, q goes back) and in English. Tests keep it current: its packages, keys,
+  command names and recipes are checked against Grimacs itself, and a planned feature that lands fails them until the
+  guide lists it as new.
+- New text: the start screen's "Guide and quickstart"; Spanish has it, Polish and Japanese show it in English until
+  their translator's text comes.
+- **Grimacs: Evil mode is standard Evil** (#607). Evil mode's keys are now a copy of standard Evil's (evil-maps.el,
+  at Evil's defaults) instead of Doom's. C-g quits as Emacs's keyboard-quit and no longer leaves insert state (Esc and
+  C-[ do), so the spaces typed after it are spaces. SPC is evil-forward-char: there is no leader until the init file
+  sets one, as in Emacs, with `(evil-set-leader 'normal (kbd "SPC"))` for Doom's SPC keys. Y yanks the line and C-u
+  is a count of 4; `(setq evil-want-Y-yank-to-eol t)` and `(setq evil-want-C-u-scroll t)` bring Doom's back. Also
+  new: registers (`"a`, `"0`, `"1` to `"9`...), marks and the jump list (m, \`, ', C-o, C-i, g;), macros (q, @),
+  replace state (R), Emacs state (C-z), Evil's insert keys (C-w, C-t, C-d, C-r, C-k digraphs, C-o, C-n, C-p...),
+  g~ gu gU g? gq gw, gJ gi gI gp gP gv, folds (zo zc za zr zm), more of `:` (ranges, s, d, y, m, t, j, sor, wa, qa,
+  bn, bp, bd), and the variables `evil-shift-width`, `evil-want-C-i-jump`, `evil-want-C-u-delete`,
+  `evil-want-C-d-scroll` and `evil-want-C-w-delete`. RET in a note goes to the next line as Evil's does (C-c C-o
+  opens a link). What Grimacs has no place for (windows, tabs, tags, outside programs, regular expressions) and what
+  is not there yet (block visual, sentences, spelling...) are listed in docs/GRIMACS.md section 2.9.
+- **Grimacs: org-roam made fast, minibuffers without the whole-screen gray** (#606). A benchmark over notes folders of
+  300, 1,000 and 5,000 nodes (docs/GRIMACS.md 4.9) set the Kindle's budgets, and what missed them was made to fit. A
+  character typed in node-find no longer folds every candidate again: the names are folded once, and a character
+  that adds to the input searches only the rows already found; the list is kept while the index has not changed.
+  The backlinks buffer reads each note it quotes once (a long note that links a node many times was read again for
+  every link). The index's quiet steps stay short however many notes there are: the cache is read, written and a
+  big folder listed a part at a time, and opening a notebook no longer reads the whole cache at once. The cache is
+  `v=2` with a checksum line and is written without an fsync (a torn one is built again; an older one is built
+  again once). A minibuffer with a paired keyboard and which-key's sheet now refresh only what they cover and
+  covered, with the mode line and the echo row, in grays, never the whole screen; a buffer switch and C-l are still
+  the whole screen. The status bar's clock in Grimacs now moves on each minute (the bar alone refreshed), as the
+  home screen's does. C-c C-o off a link does what Org does: on a heading it follows the entry's one link, or lists
+  several in the minibuffer ("Select link to open, RET to open all:"), and elsewhere says "No link found".
+- New texts: C-c C-o's "No link found", "No links", "Select link to open, RET to open all: ", "Abort" and "Invalid
+  link selection"; Spanish has them, Polish and Japanese show them in English until their translator's text comes.
 
 - **App frames wait for the panel** (#567). A pass an app asks for (`request_redraw`) is no longer sent while the
   last fast refresh still shows; it is drawn at the first tick after it ends, as a key's or a touch's pass already

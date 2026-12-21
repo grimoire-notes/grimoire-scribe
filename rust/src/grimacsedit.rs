@@ -741,6 +741,35 @@ fn macro_end(a: &mut App, keys: usize) {
     echo(a, tr("Keyboard macro defined"));
 }
 
+/// Evil's `q` and a register: recording begins (kmacro's, as Evil's evil-record-macro). False when one is being
+/// recorded already (said).
+pub(crate) fn evil_record_start(a: &mut App) -> bool {
+    let was = es(a).recording.is_some();
+    macro_start(a);
+    !was
+}
+
+/// Evil's `q` again: recording ends, that `q` left out; the keys recorded (C-x e plays them too, as Emacs's
+/// last-kbd-macro).
+pub(crate) fn evil_record_end(a: &mut App) -> Vec<MacroKey> {
+    macro_end(a, 1);
+    es(a).last_macro.clone()
+}
+
+/// Evil's `@`: `keys` played `n` times, each key through Grimacs's keys as typed; nothing while a macro plays.
+pub(crate) fn evil_play(a: &mut App, keys: &[MacroKey], n: usize) {
+    if es(a).playing || keys.is_empty() {
+        return;
+    }
+    es(a).playing = true;
+    for _ in 0..n.clamp(1, 999) {
+        for k in keys {
+            g::key_chord(a, k.chord.clone(), k.code, k.mods, now_ms());
+        }
+    }
+    es(a).playing = false;
+}
+
 /// C-x e and F4: the last macro played, each key through Grimacs's keys as typed.
 fn macro_call(a: &mut App) {
     let keys = es(a).last_macro.clone();
