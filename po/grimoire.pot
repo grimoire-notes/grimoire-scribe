@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Grimoire 2.5.0-beta.0\n"
 "Report-Msgid-Bugs-To: https://github.com/ganten1998/grimoire-scribe/issues\n"
-"POT-Creation-Date: 2026-12-21 12:53-0600\n"
+"POT-Creation-Date: 2026-12-21 13:51-0600\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -4051,6 +4051,12 @@ msgstr ""
 #. configuration. Keep it under 30 characters.
 #: rust/src/grimacsdash.rs
 msgid "Open private configuration"
+msgstr ""
+
+#. TRANSLATORS: an item of Grimacs's start screen: opens Grimacs's guide, a quickstart (its keys, packages and
+#. init file recipes). Keep it under 30 characters.
+#: rust/src/grimacsdash.rs
+msgid "Guide and quickstart"
 msgstr ""
 
 #. TRANSLATORS: the line under Grimacs's start screen's items (a joke on Emacs's start line: the count is the
