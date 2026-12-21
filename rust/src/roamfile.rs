@@ -1602,45 +1602,6 @@ pub fn template(n: &NewNode, id: &str, ymd: &str) -> Result<(String, usize, Stri
 
 // ---- generated buffers ----
 
-/// One entry of a generated backlinks section: the source node, its outline at the link and the preview.
-pub struct TextEntry<'b> {
-    pub id: &'b str,
-    pub title: &'b str,
-    pub olp: &'b [String],
-    pub preview: &'b str,
-}
-
-/// The `*org-roam*` buffer's text (org-roam-mode's sections as Org text, every entry a link): the node's title,
-/// then "Backlinks:" (one entry per link: "<title> (<outline> or Top)" and its preview), "Reflinks:" and "Pages:"
-/// (notebook pages, as (notebook id, page id, label)), each only when it has entries. English, as Emacs's are.
-pub fn backlinks_text(title: &str, back: &[TextEntry], refl: &[TextEntry], pages: &[(String, u32, String)]) -> String {
-    let mut out = format!("{title}\n");
-    let section = |out: &mut String, name: &str, list: &[TextEntry]| {
-        if list.is_empty() {
-            return;
-        }
-        out.push_str(&format!("\n{name}\n"));
-        for e in list {
-            let olp = if e.olp.is_empty() { "Top".to_string() } else { e.olp.join(" > ") };
-            out.push_str(&format!("\n{} ({olp})\n", link_text(&LinkTo::Node(e.id.to_string()), e.title, Dialect::Org)));
-            if !e.preview.is_empty() {
-                out.push_str(e.preview);
-                out.push('\n');
-            }
-        }
-    };
-    section(&mut out, "Backlinks:", back);
-    section(&mut out, "Reflinks:", refl);
-    if !pages.is_empty() {
-        out.push_str("\nPages:\n\n");
-        for (nb, pid, label) in pages {
-            out.push_str(&link_text(&LinkTo::Page(nb.clone(), *pid), label, Dialect::Org));
-            out.push('\n');
-        }
-    }
-    out
-}
-
 /// The node byte `at` of a file's text is in (the nearest enclosing one), as parse reads it.
 pub fn node_at(text: &str, d: Dialect, rel: &str, at: usize, mtime: i64) -> Option<RoamNode> {
     let p = parse(rel, text, d, mtime);

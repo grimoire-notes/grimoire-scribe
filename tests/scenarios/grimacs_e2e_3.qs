@@ -86,9 +86,9 @@ wait 300
 expect grimacs.buffer is *org-roam*
 expect grimacs.modeline has (Org-Roam)
 expect grimacs.text has Waves
-expect grimacs.text has Backlinks:
+expect grimacs.text has Backlinks (
 expect grimacs.text has Harbour
-expect grimacs.text has Pages:
+expect grimacs.text has Pages (
 expect grimacs.text has [[grimoire:n:A:p1][Field notes, page 1]]
 shot 01-org-roam
 key 46 1

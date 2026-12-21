@@ -162,6 +162,8 @@ pub(crate) struct Buffer {
     pub back: String,
     /// dread's folder and entries (Kind::Dread)
     pub dread: Option<Box<crate::dread::Dread>>,
+    /// the *org-roam* buffer's sections (Kind::OrgRoam, grimacsroambuf.rs)
+    pub roam: Option<Box<crate::grimacsroambuf::RoamBuf>>,
     /// a new note whose folders are not there yet: the 2 s write leaves it, and a save asks to make them
     pub dirs_missing: bool,
     /// a computer file's major mode by its name (Emacs's auto-mode-alist): "" for a note (its dialect says)
@@ -273,6 +275,8 @@ pub(crate) enum Ask {
     DescribeVar,
     /// C-c C-o on a heading of several links (org-offer-links-in-entry): them, in order, and the buffer's name
     OpenLinks(Vec<crate::notelink::LinkTo>, String),
+    /// org-roam-extract-subtree's path, org-roam-refile's node, org-roam-ref-find's ref (grimacsroamedit.rs)
+    Roam(crate::grimacsroamedit::RoamAsk),
 }
 
 /// Emacs's make-backup-files and backup-directory-alist (`(("." . "DIR"))`): whether a computer file's bytes from
@@ -1301,6 +1305,8 @@ pub fn grimacs_key(a: &mut App, ev: &InEvent) -> bool {
 /// for a character no key types): the minibuffer, describe-key, the user's evil keys, evil, *Warnings* and dread's
 /// own keys, the keymaps, then typing.
 pub(crate) fn key_chord(a: &mut App, chord: Option<String>, code: i32, mods: u32, t: u32) {
+    // (the *org-roam* buffer's build finished first: what the key does sees all of it)
+    crate::grimacsroambuf::finish(a);
     if st(a).mini.open {
         mini_hw_key(a, chord.as_deref(), code, mods);
         sync_echo(a);
@@ -1337,7 +1343,18 @@ pub(crate) fn key_chord(a: &mut App, chord: Option<String>, code: i32, mods: u32
             sync_echo(a);
             return;
         }
+        // (the *org-roam* buffer's keys in evil mode: the keymap its section at point puts on the text, and
+        // evil-collection's when the init file turns them on, before the init file's evil keys and evil's own)
+        if cur(a).kind == Kind::OrgRoam && crate::grimacsroambuf::roam_evil_key(a, ch) {
+            sync_echo(a);
+            return;
+        }
         if crate::grimacsrun::user_evil_key(a, ch, t) {
+            sync_echo(a);
+            return;
+        }
+        // (and org-roam-mode-map's keys that evil leaves free)
+        if cur(a).kind == Kind::OrgRoam && crate::grimacsroambuf::roam_evil_free_key(a, ch) {
             sync_echo(a);
             return;
         }
@@ -1356,6 +1373,11 @@ pub(crate) fn key_chord(a: &mut App, chord: Option<String>, code: i32, mods: u32
         }
         // (*Occur*'s own keys, with nothing pending: RET, o, n, p)
         if cur(a).kind == Kind::Occur && idle && crate::grimacsedit::occur_key(a, ch) {
+            sync_echo(a);
+            return;
+        }
+        // (the *org-roam* buffer's own keys: magit-section's and org-roam's, and C-c TAB)
+        if cur(a).kind == Kind::OrgRoam && ((idle && crate::grimacsroambuf::roam_key(a, ch)) || crate::grimacsroambuf::roam_prefix_key(a, ch)) {
             sync_echo(a);
             return;
         }
@@ -1711,6 +1733,7 @@ pub fn grimacs_event(a: &mut App, ev: &InEvent) {
     let pen = matches!(ev.type_, InType::PenDown | InType::PenMove | InType::PenUp);
     let (x, y) = (ev.x, ev.y);
     if phase == 0 {
+        crate::grimacsroambuf::finish(a);
         let inject = a.kb_inject.is_some();
         // (without Settings' On-screen keyboard in Grimacs a tap or a click keeps the keys: no prompt brings it up)
         st(a).touch = !inject && osk_on(a);
@@ -1808,6 +1831,8 @@ pub fn grimacs_event(a: &mut App, ev: &InEvent) {
                 }
             } else if !p.moved && cur(a).kind == Kind::Dread {
                 crate::dread::dread_tap(a, p.x0, p.y0, true);
+            } else if !p.moved && cur(a).kind == Kind::OrgRoam && crate::grimacsroambuf::tap(a, p.x0, p.y0) {
+                // (a heading folded or shown, an entry or its preview visited: grimacsroambuf.rs)
             } else if !p.moved {
                 if let ViewHit::Link(at) = textview_hit(&cur(a).doc, p.x0 as i32, p.y0 as i32) {
                     cmd::follow_at(a, at);
@@ -1947,8 +1972,9 @@ pub(crate) fn chip(a: &mut App, i: usize) {
 // ---- the tick ----
 
 pub fn grimacs_tick(a: &mut App, now: u32) {
-    if a.input_drained && now.wrapping_sub(a.last_input) > 250 {
-        crate::roam::roam_step();
+    if a.input_drained && now.wrapping_sub(a.last_input) > 250 && !crate::roam::roam_step() {
+        // (the *org-roam* buffer's build and unlinked references, once the index has nothing to do)
+        crate::grimacsroambuf::step(a);
     }
     if !st(a).open || a.scr != ScreenId::Grimacs {
         return;
@@ -2178,6 +2204,8 @@ fn look_of(s: &GrimacsState) -> Option<f32> {
 
 /// What the runner's `grimacs.*` checks read (docs/SIM.md, docs/GRIMACS.md section 2). -1 for any other.
 pub fn grimacs_probe(a: &mut App, key: &str, out: &mut String, cap: usize) -> i32 {
+    // (the *org-roam* buffer as a key would find it: built whole)
+    crate::grimacsroambuf::finish(a);
     let osk = osk_on(a);
     let Some(s) = a.gm.as_deref_mut() else { return -1 };
     let esc = |t: &str| t.replace('\\', "\\\\").replace('\n', "\\n").replace('\t', "\\t");
@@ -5099,4 +5127,7 @@ mod tests {
         crate::light::test_files_reach(None);
         let _ = std::fs::remove_dir_all(&home);
     }
+
+    /// #612's: the *org-roam* buffer and org-roam's node commands (grimacs/tests/roam612.rs).
+    mod roam612;
 }
