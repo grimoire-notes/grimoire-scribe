@@ -200,8 +200,9 @@
   Home key, the two-finger swipe and the quick settings panel's Settings still leave it, and the app leaves by itself.
   Older Grimoire versions ignore the field. Apps can tell with the kit's metric BACK_KEY (51).
 - **Apps: a platform's shorter redraw floor, and far-apart changes refreshed apart** (#542). The shortest delay an
-  app's `request_redraw` is given comes from the platform: 100 ms on the Kindle, as before, and down to 50 ms where the
-  panel takes an app's frames sooner. The kit's metric REDRAW_MIN (52) says it in an app; a widget and an older
+  app's `request_redraw` is given comes from the platform: 100 ms on the Kindle, as before, down to 50 ms where the
+  panel takes an app's frames sooner, and down to 4 ms on a screen that shows each frame as it is presented, which
+  may give its own frame; there the main loop wakes when an app's asked-for pass is due (#591). The kit's metric REDRAW_MIN (52) says it in an app; a widget and an older
   Grimoire answer -1. Where the panel's small fast refreshes are quicker than its large ones, an app's fast frame
   whose changes lie far apart (two pieces moving at opposite ends of the screen) is refreshed in up to four parts,
   each a refresh of its own, instead of one refresh of the box around them all. Nothing changes on the Kindle.

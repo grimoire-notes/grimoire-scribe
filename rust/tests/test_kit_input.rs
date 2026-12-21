@@ -1794,21 +1794,25 @@ fn the_rest_before_a_pass_an_app_asks_for_and_its_clean_hold_across_the_clocks_w
     let _ = std::fs::remove_dir_all(root);
 }
 
-/// `request_redraw`'s shortest delay is the platform's floor (display.rs app_redraw_min_ms) held to 50..=100 ms
-/// (apphost.rs app_redraw_floor_ms): 100 where the platform says nothing shorter, as the Kindle and the simulator do.
-/// A delay under the floor, 0 and a negative one among them, is taken as the floor; one from it up is kept.
+/// `request_redraw`'s shortest delay is the platform's floor (display.rs app_redraw_min_ms) held to 4..=100 ms
+/// (apphost.rs app_redraw_floor_ms): 100 where the platform says nothing shorter, as the Kindle and the simulator do;
+/// a panel's 50, or a computer screen's frame (8 ms at 120 Hz, #591). A delay under the floor, 0 and a negative one
+/// among them, is taken as the floor; one from it up is kept.
 #[cfg(feature = "sim")]
 #[test]
-fn request_redraw_is_given_the_platforms_floor_held_to_50_to_100_ms() {
+fn request_redraw_is_given_the_platforms_floor_held_to_4_to_100_ms() {
     let root = fresh_root("floor");
-    let cases: [(Option<i32>, i32, &[(i32, i32)]); 5] = [
+    let cases: [(Option<i32>, i32, &[(i32, i32)]); 8] = [
         (None, 100, &[(i32::MIN, 100), (-5, 100), (0, 100), (30, 100), (99, 100), (100, 100), (101, 101)]),
         (Some(50), 50, &[(i32::MIN, 50), (-5, 50), (0, 50), (30, 50), (49, 50), (50, 50), (51, 51), (75, 75), (99, 99), (100, 100), (5000, 5000)]),
         (Some(70), 70, &[(30, 70), (69, 70), (70, 70), (71, 71)]),
-        (Some(10), 50, &[(0, 50), (30, 50), (51, 51)]),
+        (Some(10), 10, &[(0, 10), (9, 10), (10, 10), (30, 30), (51, 51)]),
+        (Some(8), 8, &[(i32::MIN, 8), (0, 8), (7, 8), (8, 8), (9, 9), (16, 16)]),
+        (Some(4), 4, &[(0, 4), (3, 4), (4, 4), (5, 5)]),
+        (Some(1), 4, &[(0, 4), (2, 4), (4, 4), (8, 8)]),
         (Some(250), 100, &[(30, 100), (99, 100), (150, 150)]),
     ];
-    assert_eq!((APP_REDRAW_FLOOR_MS, APP_REDRAW_MIN_MS), (50, 100));
+    assert_eq!((APP_REDRAW_FLOOR_MS, APP_REDRAW_MIN_MS), (4, 100));
     for (k, (platform, floor, pairs)) in cases.into_iter().enumerate() {
         sim_redraw_min_set(platform);
         assert_eq!(app_redraw_floor_ms(), floor, "{platform:?}");
@@ -1829,8 +1833,55 @@ fn request_redraw_is_given_the_platforms_floor_held_to_50_to_100_ms() {
     let _ = std::fs::remove_dir_all(root);
 }
 
+/// The main loop's wait for input with an app open (apphost.rs app_loop_wait_ms, #591): on a platform whose floor is
+/// under the wait, a screen that shows each frame as it is presented, the loop wakes when the app's asked-for pass is
+/// due; on a panel, whose floor is the wait or more, and with no request standing, the wait is the loop's own.
+#[test]
+fn the_loop_wakes_for_an_apps_pass_only_where_the_floor_is_under_its_wait() {
+    for (left, floor, wait, want) in [
+        (Some(5), 8, 30, 5),
+        (Some(0), 8, 30, 0),
+        (Some(8), 8, 30, 8),
+        (Some(100), 8, 30, 30),
+        (None, 8, 30, 30),
+        (Some(5), 29, 30, 5),
+        (Some(5), 30, 30, 30),
+        (Some(5), 50, 30, 30),
+        (Some(5), 100, 30, 30),
+        (None, 100, 30, 30),
+    ] {
+        assert_eq!(app_loop_wait_ms(left, floor, wait), want, "{left:?} left, floor {floor}");
+    }
+}
+
+/// What is left of an app's asked-for pass, by the app's clock (AppRuntime::redraw_left): what the main loop waits on a
+/// screen whose floor is under its wait. None before a request and once it is taken.
+#[cfg(feature = "sim")]
+#[test]
+fn an_apps_asked_for_pass_says_how_long_it_has_left() {
+    let root = fresh_root("left");
+    sim_redraw_min_set(Some(8));
+    let mut kit = Kit::new(Host::App, Vec::new());
+    kit.imports.push(("grimoire", "request_redraw", "i", 'v'));
+    kit.code[0] = extra(&kit, 0, &[8]);
+    let mut rt = loaded("test.ki.left", &kit);
+    sim_clock_set(Some(50_000));
+    {
+        let Rt::A(r) = &rt else { unreachable!("an app") };
+        assert_eq!(r.redraw_left(50_000), None, "no request before the first pass");
+    }
+    rt.draw();
+    let Rt::A(r) = &mut rt else { unreachable!("an app") };
+    assert_eq!((r.redraw_left(50_000), r.redraw_left(50_005), r.redraw_left(50_008), r.redraw_left(50_020)), (Some(8), Some(3), Some(0), Some(0)));
+    assert!(r.redraw_taken(50_008));
+    assert_eq!(r.redraw_left(50_008), None, "taken");
+    sim_redraw_min_set(None);
+    sim_clock_set(None);
+    let _ = std::fs::remove_dir_all(root);
+}
+
 /// The kit's metric REDRAW_MIN (52) is the app host's floor for `request_redraw` (app_redraw_floor_ms): 100 where the
-/// platform says nothing shorter, the platform's own held to 50..=100 ms where it does. A widget, whose host has a
+/// platform says nothing shorter, the platform's own held to 4..=100 ms where it does. A widget, whose host has a
 /// floor of its own that no metric says, answers -1, as for a metric it does not know. The probe says the metric plus
 /// one.
 #[test]
@@ -1851,7 +1902,7 @@ fn the_redraw_min_metric_says_the_apps_floor_and_a_widget_does_not_know_it() {
     assert_eq!(answer(Host::Widget, 0), "r000", "a widget's: -1");
     #[cfg(feature = "sim")]
     {
-        for (k, (platform, says)) in [(Some(50), "r051"), (Some(75), "r076"), (Some(10), "r051"), (Some(500), "r101")].into_iter().enumerate() {
+        for (k, (platform, says)) in [(Some(50), "r051"), (Some(75), "r076"), (Some(10), "r011"), (Some(8), "r009"), (Some(2), "r005"), (Some(500), "r101")].into_iter().enumerate() {
             sim_redraw_min_set(platform);
             assert_eq!(answer(Host::App, k + 1), says, "{platform:?}");
             assert_eq!(answer(Host::Widget, k + 1), "r000", "{platform:?}");

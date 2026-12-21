@@ -202,7 +202,8 @@ About shows the name as its title, as it is, where the host build says This comp
 `GRIMOIRE_SIM_DEVICE_NAME` is that name for the scenarios.
 
 A platform whose panel shows a fast refresh sooner than the Kindle's can say two things of it (display.rs).
-`app_redraw_min_ms` is the shortest delay an app's `request_redraw` is given: the app host holds it to 50..=100 ms,
+`app_redraw_min_ms` is the shortest delay an app's `request_redraw` is given: the app host holds it to 4..=100 ms
+(a panel answers 50 or more; a screen that shows each frame as it is presented may answer its frame),
 and the kit's metric REDRAW_MIN answers it (docs/KIT.md, Metrics); the default is the Kindle's 100, and a widget's
 host keeps its own 100 ms whatever the platform says. `display_fast_apart_area` is the panel's pixels under which a
 fast refresh is of the quick kind: an app's fast pass whose changes lie far apart, in a box at least that large, is
