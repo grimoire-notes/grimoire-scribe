@@ -1,6 +1,7 @@
 //! The Index map. This view owns its raster and interaction; the editor owns navigation and names.
 use crate::globalui::{gui_status_bar, gui_status_h};
 use crate::prelude::*;
+use crate::roamgraph::{roamgraph_card, roamgraph_generation, roamgraph_is_book, roamgraph_label, roamgraph_name, roamgraph_target};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub enum MapResult {
@@ -115,9 +116,13 @@ pub struct MapView {
     /// All: each node's page name ("" for none), and each notebook's name (by GraphNode.book)
     node_names: Vec<String>,
     book_names: Vec<String>,
+    /// All: the notes' book's pages and their nodes' ids (Grimacs, #492: roamgraph.rs), (pid, id) sorted by pid
+    notes: Vec<(u32, String)>,
     /// All: the library index's generation the model was built from, and when it was last built again
     index_gen: u32,
     index_built_ms: u32,
+    /// the notes' generation (roamgraph_generation) the model (All) or the anchors (one notebook) were made at
+    roam_gen: u32,
     /// All: notebooks the index left out, broken links in all, the notebooks' names drawn by the last render
     left_out: usize,
     broken: usize,
@@ -324,6 +329,21 @@ fn editor_page(v: &MapView, i: usize) -> bool {
 fn node_notebook(v: &MapView, i: usize) -> FixedStr<STORE_ID_LEN> {
     if v.scope == MapScope::All { v.g.books.get(v.g.nodes[i].book as usize).copied().unwrap_or_default() } else { v.id }
 }
+// The notes' book's index in an All model's notebooks (Grimacs, #492: roamgraph.rs), u16::MAX when it has none.
+fn note_book(v: &MapView) -> u16 {
+    if v.scope != MapScope::All {
+        return u16::MAX;
+    }
+    v.g.books.iter().position(|b| roamgraph_is_book(b.as_str())).map_or(u16::MAX, |b| b as u16)
+}
+// Node i is a note (a dot of the notes' book): its node's id, else None.
+fn note_of(v: &MapView, i: usize) -> Option<&str> {
+    let n = v.g.nodes.get(i)?;
+    if n.book != note_book(v) {
+        return None;
+    }
+    v.notes.binary_search_by_key(&n.pid, |e| e.0).ok().map(|k| v.notes[k].1.as_str())
+}
 fn save(v: &mut MapView) {
     if v.scope == MapScope::All {
         if !v.all_ini.writable {return;}
@@ -339,8 +359,9 @@ fn save(v: &mut MapView) {
         // checked, those of a notebook the index no longer has, gone to the trash, are forgotten)
         let forgot = libindex_complete() && libindex_with(|e| {
             let books = &v.g.books;
+            // (the notes' dots are kept too, whether the model has them now or not: #492)
             graph_all_ini_forget(&mut v.all_ini, |id| books.iter().any(|b| b.as_str() == id)
-                || e.binary_search_by(|x| x.book.id.as_bytes().cmp(id.as_bytes())).is_ok())
+                || e.binary_search_by(|x| x.book.id.as_bytes().cmp(id.as_bytes())).is_ok() || roamgraph_is_book(id))
         });
         // (graph-all.ini is written only when it changed: one file on the Kindle's slow storage)
         let stored = graph_all_ini_store(&mut v.all_ini, &v.g);
@@ -401,6 +422,10 @@ fn names<'a>(v: &'a MapView, nav: &'a Nav) -> &'a Nav {
 fn label(v: &MapView, nav: &Nav, i: usize) -> String {
     if v.scope == MapScope::All {
         let name = v.node_names.get(i).map_or("", |s| s.as_str());
+        // (a note's dot is its title, never "Page %d": #492)
+        if let Some(id) = note_of(v, i) {
+            return roamgraph_label(name, id);
+        }
         return if name.is_empty() { cformat!(tr("Page %d"), page_number(v, i) as i32) } else { name.to_string() };
     }
     let name = nav_name(names(v, nav), v.g.nodes[i].pid);
@@ -1098,7 +1123,8 @@ fn begin(v: &mut MapView, a: &mut App, nb: &NotebookInfo, nav: &Nav, open_pid: u
         return false;
     }
     v.list_pages.extend_from_slice(&nb.page_ids);
-    v.list_rows = nav.links.iter().filter(|l| nb.page_ids.contains(&l.pid)).copied().collect();
+    // (a page's links to notes, #492, are not the List's: their notes are the Graph's dots and anchors)
+    v.list_rows = nav.links.iter().filter(|l| nb.page_ids.contains(&l.pid) && !l.target.as_str().starts_with("id:")).copied().collect();
     // (cached: the key parses the target and allocates its notebook id, so it is made once a row;
     // sort_by_key would make it at every comparison, O(n log n) parses and allocations)
     v.list_rows.sort_by_cached_key(|l| (nav_external_target(l.target.as_str()).map_or(String::new(), |(id, _)| id.to_string()), l.pid, l.seed));
@@ -1188,6 +1214,9 @@ fn build_all(v: &mut MapView, nb: &NotebookInfo, nav: &Nav, open_pid: u32) -> i3
     if !reserve(&mut node_names, n) || !reserve(&mut book_names, g.books.len()) || !reserve(&mut v.hits, n + 32) || !reserve(&mut v.labels, n) {
         return -1;
     }
+    // (the notes' book, #492: its name, its dots' titles and their nodes' ids, from what libindex_graph made it of)
+    let roam = g.books.iter().position(|b| roamgraph_is_book(b.as_str()));
+    let notes = if roam.is_some() { crate::roamgraph::roamgraph_notes() } else { Vec::new() };
     libindex_with(|entries| {
         let book = |b: usize| -> Option<&GraphBook> {
             let id = g.books[b];
@@ -1197,13 +1226,21 @@ fn build_all(v: &mut MapView, nb: &NotebookInfo, nav: &Nav, open_pid: u32) -> i3
             entries.binary_search_by(|e| e.book.id.as_bytes().cmp(id.as_bytes())).ok().map(|k| &entries[k].book)
         };
         for b in 0..g.books.len() {
-            book_names.push(book(b).map_or_else(String::new, |b| b.name.clone()));
+            book_names.push(if Some(b) == roam { roamgraph_name().to_string() } else { book(b).map_or_else(String::new, |b| b.name.clone()) });
         }
         for nd in &g.nodes {
-            let name = if nd.named { book(nd.book as usize).and_then(|b| b.names.binary_search_by_key(&nd.pid, |e| e.0).ok().map(|k| b.names[k].1.clone())) } else { None };
+            let name = if Some(nd.book as usize) == roam {
+                notes.binary_search_by_key(&nd.pid, |e| e.0).ok().map(|k| notes[k].2.clone())
+            } else if nd.named {
+                book(nd.book as usize).and_then(|b| b.names.binary_search_by_key(&nd.pid, |e| e.0).ok().map(|k| b.names[k].1.clone()))
+            } else {
+                None
+            };
             node_names.push(name.unwrap_or_default());
         }
     });
+    v.notes = notes.into_iter().map(|(pid, id, _)| (pid, id)).collect();
+    v.roam_gen = roamgraph_generation();
     v.broken = g.nodes.iter().map(|n| n.broken.max(0) as usize).sum();
     v.left_out = libindex_left_out();
     v.index_gen = libindex_generation();
@@ -1436,15 +1473,86 @@ fn anchors_build(v: &mut MapView, nb: &NotebookInfo) {
             add(v, &mut books, &t, here, false, (0, 0));
         }
     }
+    notes_anchors(v, nb);
     // Grouped by notebook (their ids' order, as the List groups them), pages in their order there, the
-    // broken ones last in each group.
-    v.foreign.sort_by(|a, b| (a.key, a.broken, a.number, a.target).cmp(&(b.key, b.broken, b.number, b.target)));
+    // broken ones last in each group; the notes last.
+    v.foreign.sort_by(|a, b| {
+        let (ra, rb) = (roamgraph_is_book(a.key.as_str()), roamgraph_is_book(b.key.as_str()));
+        (ra, a.key, a.broken, a.number, a.target).cmp(&(rb, b.key, b.broken, b.number, b.target))
+    });
+}
+
+// One notebook's view (past the caps of the Graph of all notebooks, #492): the notes its pages link to and the notes
+// that link to its pages, as one more group of anchors, "Notes", each a note's title, in title order. A tap opens the
+// note (`id:<ID>`). Notes are never broken anchors: a link to a note the index does not know is not drawn.
+fn notes_anchors(v: &mut MapView, nb: &NotebookInfo) {
+    v.roam_gen = roamgraph_generation();
+    if nb.id.is_empty() || roamgraph_is_book(nb.id.as_str()) {
+        return;
+    }
+    let rg = crate::roamgraph::roamgraph_graph();
+    if rg.nodes.is_empty() {
+        return;
+    }
+    let mut by_title: Vec<usize> = (0..rg.nodes.len()).collect();
+    by_title.sort_by(|&a, &b| rg.nodes[a].1.cmp(&rg.nodes[b].1).then(a.cmp(&b)));
+    let mut rank = vec![0usize; rg.nodes.len()];
+    for (k, &i) in by_title.iter().enumerate() {
+        rank[i] = k + 1;
+    }
+    let put = |v: &mut MapView, node: u32, here: u32, out: bool| {
+        let Some((id, title)) = rg.nodes.get(node as usize) else { return };
+        let Some(target) = roamgraph_target(id) else { return };
+        if !nb.page_ids.contains(&here) {
+            return;
+        }
+        if let Some(f) = v.foreign.iter_mut().find(|f| f.target == target) {
+            f.out |= out;
+            f.inc |= !out;
+            match f.here.iter().position(|&p| p == here) {
+                Some(k) => f.here_out[k] |= out,
+                None => {
+                    f.here.push(here);
+                    f.here_out.push(out);
+                }
+            }
+            return;
+        }
+        if v.foreign.try_reserve(1).is_err() {
+            return;
+        }
+        v.foreign.push(ForeignPlace {
+            target,
+            key: FixedStr::from_str(crate::roamgraph::ROAM_BOOK),
+            notebook: roamgraph_name().to_string(),
+            label: roamgraph_label(title, id),
+            number: rank[node as usize],
+            out,
+            inc: !out,
+            broken: false,
+            here: vec![here],
+            here_out: vec![out],
+            first: (0, 0),
+        });
+    };
+    for (book, page, node) in &rg.page_links {
+        if *book == nb.id {
+            put(v, *node, *page, true);
+        }
+    }
+    for (node, to) in &rg.links {
+        if let crate::roam::RoamGraphTo::Page(book, page) = to {
+            if *book == nb.id {
+                put(v, *node, *page, false);
+            }
+        }
+    }
 }
 
 /// The backlinks cache learned more since the map opened (its idle check): the anchors made again and the
 /// map drawn again. No dot moves. True when it changed.
 pub fn mapview_anchors_refresh(v: &mut MapView, nb: &NotebookInfo, _nav: &Nav) -> bool {
-    if !v.open || v.scope == MapScope::All || v.anchors_gen == backlinks_generation() {
+    if !v.open || v.scope == MapScope::All || (v.anchors_gen == backlinks_generation() && v.roam_gen == roamgraph_generation()) {
         return false;
     }
     let before: Vec<(FixedStr<NAV_TARGET_LEN>, bool, bool)> = v.foreign.iter().map(|f| (f.target, f.out, f.inc)).collect();
@@ -1540,6 +1648,22 @@ pub fn mapview_restore(v: &mut MapView, a: &mut App, nav: &Nav, keep: &MapKeep) 
         v.view_touched = true;
     }
     paint(v, a, nav, RefreshMode::Full);
+}
+
+/// The Graph of all notebooks just opened, with node `id`'s dot selected (Grimacs's `C-c n g`, #492), drawn whole.
+/// False when that note has no dot shown (it links nowhere and nothing links to it), or the Graph is one notebook's.
+pub fn mapview_select_note(v: &mut MapView, a: &mut App, nav: &Nav, id: &str) -> bool {
+    if !v.open || v.scope != MapScope::All {
+        return false;
+    }
+    let Some(pid) = v.notes.iter().find(|n| n.1 == id).map(|n| n.0) else { return false };
+    let i = graph_node_in(&v.g, note_book(v), pid);
+    if i < 0 || location(v, i as usize).is_none() {
+        return false;
+    }
+    select_only(v, i as usize);
+    paint(v, a, nav, RefreshMode::Full);
+    true
 }
 
 pub fn mapview_close(v: &mut MapView) {
@@ -1814,20 +1938,10 @@ fn render(v: &mut MapView, c: &mut Canvas, nav: &Nav) {
         ui_text(c,FontFace::Regular,u(30.0)as f32,u(24.0)as f32,Rect::new(sx,panel.y+u(12.0)+row as i32*u(52.0),sw,u(52.0)),text,1,true,0);
     }
     if v.selected>=0 {
-        let i=v.selected as usize;let n=v.g.nodes[i];
-        font_draw_left_name(c,FontFace::Bold,u(40.0)as f32,Rect::new(u(30.0),v.h-u(350.0),v.w-u(60.0),u(55.0)),&label(v,nav,i),0);
+        let i=v.selected as usize;
+        let (title, details) = card_text(v, nav, i);
+        font_draw_left_name(c,FontFace::Bold,u(40.0)as f32,Rect::new(u(30.0),v.h-u(350.0),v.w-u(60.0),u(55.0)),&title,0);
         let mine = editor_page(v, i);
-        let mut details = if v.scope == MapScope::All && !mine {
-            let book = v.book_names.get(n.book as usize).map_or("", |s| s.as_str());
-            // TRANSLATORS: the Graph of all notebooks' card for a page of another notebook than the open one: its
-            // notebook's name, its page number there, then its links (small text, the screen's width).
-            cformat!(tr("%s, page %d. Links to %d, linked from %d."), book, page_number(v,i) as i32, n.links_to, n.linked_from)
-        } else {
-            cformat!(tr("Page %d. Links to %d, linked from %d."),page_number(v,i)as i32,n.links_to,n.linked_from)
-        };
-        if n.broken > 0 {
-            details = format!("{details} {}", cformat!(ng_("%d broken link", "%d broken links", n.broken as i64), n.broken));
-        }
         font_draw_left_name(c,FontFace::Regular,u(28.0)as f32,Rect::new(u(30.0),v.h-u(295.0),v.w-u(60.0),u(45.0)),&details,0);
         let gap=u(12.0);let bw=((v.w-u(64.0))/3).min(u(360.0));
         for (k,id,text) in [(0,OPEN,tr("Open")),(1,ADJACENT,view_word(GraphMode::Around)),(2,RENAME,tr("Rename"))] {
@@ -1836,11 +1950,38 @@ fn render(v: &mut MapView, c: &mut Canvas, nav: &Nav) {
     }
 }
 
+// The selected node's card: its title line and its details line. A note's dot (#492) is its title marked as a note,
+// then its links, with no page number.
+fn card_text(v: &MapView, nav: &Nav, i: usize) -> (String, String) {
+    let n = v.g.nodes[i];
+    let note = note_of(v, i).is_some();
+    let title = if note { roamgraph_card(&label(v, nav, i)) } else { label(v, nav, i) };
+    let mut details = if note {
+        // TRANSLATORS: the Graph's card for a note's dot (a note of Grimacs, not a notebook's page): the pages and
+        // notes it links to, and those that link to it (small text, the screen's width).
+        cformat!(tr("Links to %d, linked from %d."), n.links_to, n.linked_from)
+    } else if v.scope == MapScope::All && !editor_page(v, i) {
+        let book = v.book_names.get(n.book as usize).map_or("", |s| s.as_str());
+        // TRANSLATORS: the Graph of all notebooks' card for a page of another notebook than the open one: its
+        // notebook's name, its page number there, then its links (small text, the screen's width).
+        cformat!(tr("%s, page %d. Links to %d, linked from %d."), book, page_number(v,i) as i32, n.links_to, n.linked_from)
+    } else {
+        cformat!(tr("Page %d. Links to %d, linked from %d."),page_number(v,i)as i32,n.links_to,n.linked_from)
+    };
+    if n.broken > 0 {
+        details = format!("{details} {}", cformat!(ng_("%d broken link", "%d broken links", n.broken as i64), n.broken));
+    }
+    (title, details)
+}
+
 // The pages with no link: in one notebook's view its own, in the Graph of all notebooks every notebook's
 // (the library's pages less the linked ones).
 fn orphan_count(v: &MapView) -> usize {
     if v.scope == MapScope::All {
-        return v.page_totals.map_or(0, |t| t.0.saturating_sub(v.g.nodes.len()));
+        // (the notes' dots are no notebook's pages: #492)
+        let nb = note_book(v);
+        let pages = v.g.nodes.iter().filter(|n| n.book != nb).count();
+        return v.page_totals.map_or(0, |t| t.0.saturating_sub(pages));
     }
     v.g.nodes.iter().filter(|n|!n.linked).count()
 }
@@ -2553,6 +2694,10 @@ pub fn mapview_pointer(v: &mut MapView, a: &mut App, nav: &Nav, phase: i32, e: &
 // notebook's target, so the editor opens it there and Back comes back here.
 fn open_result(v: &MapView, i: usize) -> MapResult {
     let pid = v.g.nodes[i].pid;
+    // (a note's dot opens its node in Grimacs: `id:<ID>`, which the Library and the editor follow, #492)
+    if let Some(id) = note_of(v, i) {
+        return roamgraph_target(id).map_or(MapResult::None, MapResult::Target);
+    }
     if editor_page(v, i) {
         return MapResult::Open(pid);
     }
@@ -2777,7 +2922,8 @@ fn node_notebook_of(g: &GraphModel, i: usize) -> FixedStr<STORE_ID_LEN> {
 /// screen is not refreshed for every notebook read). True when it was drawn again.
 pub fn mapview_library_refresh(v: &mut MapView, a: &mut App, nb: &NotebookInfo, nav: &Nav, now: u32) -> bool {
     if !v.open || v.list || v.drag.is_some() || v.layout == MapLayout::Running
-        || now.wrapping_sub(v.last_input_ms) < 500 || libindex_generation() == v.index_gen {
+        || now.wrapping_sub(v.last_input_ms) < 500
+        || (libindex_generation() == v.index_gen && (v.scope == MapScope::One || roamgraph_generation() == v.roam_gen)) {
         return false;
     }
     if v.scope == MapScope::One {
@@ -2797,6 +2943,7 @@ pub fn mapview_library_refresh(v: &mut MapView, a: &mut App, nb: &NotebookInfo, 
     let open_pid = v.open_pid;
     if !rebuild_all(v, a, nb, nav, open_pid) {
         v.index_gen = libindex_generation(); // (not tried again until it learns more)
+        v.roam_gen = roamgraph_generation();
         return false;
     }
     if before == (graph_gen(&v.g), v.g.nodes.len(), v.left_out, v.broken) && libindex_building().is_some() {
@@ -2944,6 +3091,16 @@ pub fn mapview_probe(v: &MapView, key: &str, out: &mut String) -> bool {
             if v.selected >= 0 {
                 out.push_str(node_notebook(v, v.selected as usize).as_str());
             }
+        }
+        // (#492: the selected note's node id, empty for none or a page; the notes' dots in the model; the card's title)
+        "selected.note" => {
+            if let Some(id) = usize::try_from(v.selected).ok().and_then(|i| note_of(v, i)) {
+                out.push_str(id);
+            }
+        }
+        "notes" => {
+            let nb = note_book(v);
+            out.push_str(&v.g.nodes.iter().filter(|n| nb != u16::MAX && n.book == nb).count().to_string());
         }
         "list" => out.push_str(if v.list{"1"}else{"0"}),
         // (the Index's tabs drawn: graph list pages, or graph alone when opened from the Library)
@@ -5178,8 +5335,11 @@ pub fn mapview_node_point(v: &MapView, spec: &str) -> Option<(f32, f32)> {
 }
 
 // A node named as the runner and the probes name one: "<page id>" (a page of the notebook shown, the editor's
-// in the Graph of all notebooks) or "<notebook id>:<page id>". -1 for none.
+// in the Graph of all notebooks), "<notebook id>:<page id>", or "note:<node id>" (a note's dot, #492). -1 for none.
 fn node_spec(v: &MapView, spec: &str) -> i32 {
+    if let Some(id) = spec.strip_prefix("note:") {
+        return v.notes.iter().find(|n| n.1 == id).map_or(-1, |n| graph_node_in(&v.g, note_book(v), n.0));
+    }
     match spec.split_once(':') {
         Some((id, pid)) => {
             let Ok(pid) = pid.parse::<u32>() else { return -1 };
@@ -5306,4 +5466,177 @@ fn dim_rect(c:&mut Canvas,r:Rect) {
     for y in r.y..r.y+r.h {for x in r.x..r.x+r.w {
         let p=&mut c.px[(y*c.stride+x) as usize];if *p<128 && ((x^y)&1)==1 {*p=255;}
     }}
+}
+
+#[cfg(test)]
+mod notes_tests {
+    use super::*;
+    use crate::roam::RoamGraph;
+    use crate::roamgraph::{roamgraph_inject, roamgraph_parse_spec, roamgraph_pids};
+
+    fn store(tag: &str) -> std::path::PathBuf {
+        ui_init(300.0);
+        assert_eq!(font_init(), 0);
+        i18n_set("en");
+        let root = std::env::temp_dir().join(format!("grimoire-map-notes-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        store_init(root.to_str().unwrap());
+        mapview_forget_all_ini();
+        root
+    }
+    fn mk(name: &str, n: u32) -> NotebookInfo {
+        let mut nb = NotebookInfo::default();
+        assert_eq!(store_create(name, "", PAPER_BLANK, &mut nb), 0);
+        nb.page_ids = (1..=n).collect();
+        nb.next_page_id = n + 1;
+        assert_eq!(store_save_info(&mut nb), 0);
+        nb
+    }
+    fn settle() {
+        let mut n = 0;
+        while libindex_step() {
+            n += 1;
+            assert!(n < 10_000);
+        }
+    }
+    fn done(root: std::path::PathBuf) {
+        while bg_busy() {
+            let mut k = -1;
+            bg_poll_job(Some(&mut k), None);
+            sleep_ms(2);
+        }
+        roamgraph_inject(None);
+        mapview_forget_all_ini();
+        let _ = std::fs::remove_dir_all(root);
+    }
+    fn probe(v: &MapView, key: &str) -> String {
+        let mut out = String::new();
+        assert!(mapview_probe(v, key, &mut out), "{key}");
+        out
+    }
+
+    // The Graph of all notebooks with notes (Grimacs, #492): one more island, "Notes", its dots the notes' titles
+    // (never "Page %d"), a note's card "Waves (note)" with its links and no page number, Open is `id:<ID>`, Rename is
+    // off, the orphans are the notebooks' pages only, and a note can be picked by its id (C-c n g). Positions are kept
+    // as `pos._roam.<pid>`, also while the notes are not in the model (the roam index being built).
+    #[test]
+    fn the_notes_are_an_island_of_titled_dots_that_open_in_grimacs() {
+        let root = store("island");
+        let (a, b) = (mk("A", 3), mk("B", 3));
+        let mut anav = Nav::default();
+        nav_init(&mut anav);
+        assert_eq!(nav_link_set(&mut anav, 1, 1, &nav_notebook_target(b.id.as_str(), 2).unwrap()), 0);
+        assert_eq!(nav_save_links(a.id.as_str(), &mut anav, &a), 0);
+        settle();
+        let spec = format!("N1=Waves;N2=Tides;N3=Alone;N1>N2;N1>{}:3;{}:3>N1", a.id.as_str(), b.id.as_str());
+        roamgraph_inject(Some(roamgraph_parse_spec(&spec)));
+        let (none, nonav) = (NotebookInfo::default(), Nav::default());
+        let mut app = App { w: 1860, h: 2480, dpi: 300.0, ..Default::default() };
+        canvas_init(&mut app.screen, app.w, app.h);
+        let mut v = MapView::default();
+        assert!(mapview_open_scoped(&mut v, &mut app, &none, &nonav, 0, false, None));
+        assert_eq!(v.scope, MapScope::All);
+        assert_eq!(probe(&v, "books"), "3");
+        assert_eq!(probe(&v, "notes"), "2", "N3 links nowhere: no dot");
+        let rb = note_book(&v) as usize;
+        assert_eq!(v.book_names[rb], "Notes");
+        let n1 = node_spec(&v, "note:N1");
+        let n2 = node_spec(&v, "note:N2");
+        assert!(n1 >= 0 && n2 >= 0 && node_spec(&v, "note:N3") < 0);
+        assert_eq!(v.g.nodes[n1 as usize].pid, roamgraph_pids(&["N1"])[0]);
+        assert_eq!(node_spec(&v, &format!("_roam:{}", v.g.nodes[n1 as usize].pid)), n1);
+        assert_eq!(label(&v, &nonav, n1 as usize), "Waves");
+        assert_eq!(label(&v, &nonav, n2 as usize), "Tides");
+        assert_eq!(card_text(&v, &nonav, n1 as usize), ("Waves (note)".to_string(), "Links to 2, linked from 1.".to_string()));
+        let b3 = node_spec(&v, &format!("{}:3", b.id.as_str()));
+        assert!(b3 >= 0 && note_of(&v, b3 as usize).is_none());
+        assert_eq!(card_text(&v, &nonav, b3 as usize).1, "B, page 3. Links to 1, linked from 0.");
+        assert_eq!(open_result(&v, n1 as usize), MapResult::Target(FixedStr::from_str("id:N1")));
+        assert!(!editor_page(&v, n1 as usize));
+        assert_eq!(orphan_count(&v), 2, "A2 and B1: the notes are no notebook's pages");
+        // C-c n g: the note's dot picked, its card up, Rename off.
+        assert!(!mapview_select_note(&mut v, &mut app, &nonav, "N3"));
+        assert!(mapview_select_note(&mut v, &mut app, &nonav, "N1"));
+        assert_eq!(v.selected, n1);
+        assert_eq!((probe(&v, "selected.id"), probe(&v, "selected.note")), ("_roam".to_string(), "N1".to_string()));
+        assert!(mapview_control_point(&v, "open").is_some() && mapview_control_point(&v, "rename").is_none());
+        // Positions: kept as pos._roam.<pid>, and not forgotten while the notes are not in the model.
+        mapview_close(&mut v);
+        let pos = format!("pos._roam.{}=", roamgraph_pids(&["N1"])[0]);
+        let line = || {
+            let ini = std::fs::read_to_string(root.join("graph-all.ini")).unwrap_or_default();
+            ini.lines().find(|l| l.starts_with(&pos)).map(str::to_string)
+        };
+        let kept = line();
+        assert!(kept.is_some());
+        roamgraph_inject(Some(RoamGraph::default()));
+        assert!(mapview_open_scoped(&mut v, &mut app, &none, &nonav, 0, false, None));
+        assert_eq!((probe(&v, "books"), probe(&v, "notes")), ("2".to_string(), "0".to_string()));
+        assert!(libindex_complete());
+        mapview_close(&mut v);
+        assert_eq!(line(), kept, "kept as it was");
+        roamgraph_inject(Some(roamgraph_parse_spec(&spec)));
+        assert!(mapview_open_scoped(&mut v, &mut app, &none, &nonav, 0, false, None));
+        let n1 = node_spec(&v, "note:N1");
+        assert!(n1 >= 0 && v.g.nodes[n1 as usize].placed);
+        // The notes changed while the Graph is open and untouched: it is built again with them.
+        roamgraph_inject(Some(roamgraph_parse_spec(&format!("{spec};N4=Late;N4>N1"))));
+        assert!(mapview_library_refresh(&mut v, &mut app, &none, &nonav, now_ms().wrapping_add(10_000)));
+        assert_eq!(probe(&v, "notes"), "3");
+        mapview_close(&mut v);
+        assert!(!std::fs::read_to_string(root.join("graph-index.ini")).unwrap_or_default().contains("_roam"));
+        done(root);
+    }
+
+    // Past the caps (the notes count toward GRAPH_ALL_NODES_MAX): the editor's Graph falls back to its notebook, whose
+    // anchors show the notes linked with its pages as one more group, "Notes", last; a tap on one opens the note. The
+    // List tab leaves a page's links to notes out.
+    #[test]
+    fn past_the_caps_the_notes_are_a_group_of_anchors() {
+        let root = store("caps");
+        for k in 0..4 {
+            let dir = root.join(format!("notebooks/cap{k}"));
+            std::fs::create_dir_all(&dir).unwrap();
+            let pages = (1..=2000).map(|p| p.to_string()).collect::<Vec<_>>().join(",");
+            std::fs::write(dir.join("notebook.ini"), format!("name=Cap {k}\nfolder=\npaper=4\ncreated=1\nmodified=1\nlast_page=0\nnext_page_id=2001\npage_w=1860\npage_h=2480\npages={pages}\n")).unwrap();
+            let links: String = (1..2000).map(|p| format!("link.{p}=00000001,p{}\n", p + 1)).collect();
+            std::fs::write(dir.join("links.ini"), links).unwrap();
+        }
+        settle();
+        let mut g = GraphModel::default();
+        assert_eq!(libindex_graph(&mut g, None, None), 0, "8000 linked pages: at the cap");
+        roamgraph_inject(Some(roamgraph_parse_spec("N1=Waves;N2=Tides;N1>cap0:5;cap0:7>N2;N1>cap1:4")));
+        assert_eq!(libindex_graph(&mut g, None, None), GRAPH_ALL_TOO_BIG, "the notes pass it");
+        let mut nb = NotebookInfo::default();
+        assert_eq!(store_load_info("cap0", &mut nb), 0);
+        let mut nav = Nav::default();
+        nav_init(&mut nav);
+        nav_load("cap0", &mut nav);
+        // (a page's link to a note, as the Note... chip makes it: L4's nav takes `id:` targets)
+        if nav_link_set(&mut nav, 7, 9, "id:N2") != 0 {
+            nav.links.push(NavLink { pid: 7, seed: 9, target: FixedStr::from_str("id:N2"), ..NavLink::default() });
+        }
+        let mut app = App { w: 1860, h: 2480, dpi: 300.0, ..Default::default() };
+        canvas_init(&mut app.screen, app.w, app.h);
+        let mut v = MapView::default();
+        assert!(mapview_open_scoped(&mut v, &mut app, &nb, &nav, 1, false, None));
+        assert_eq!(v.scope, MapScope::One);
+        let notes: Vec<_> = v.foreign.iter().filter(|f| roamgraph_is_book(f.key.as_str())).collect();
+        assert_eq!(notes.len(), 2, "cap1's note link is not cap0's");
+        assert!(v.foreign.iter().skip_while(|f| !roamgraph_is_book(f.key.as_str())).all(|f| roamgraph_is_book(f.key.as_str())), "the notes last");
+        assert_eq!((notes[0].label.as_str(), notes[0].inc, notes[0].here.as_slice()), ("Tides", false, &[7][..]));
+        assert_eq!((notes[1].label.as_str(), notes[1].inc, notes[1].here.as_slice()), ("Waves", true, &[5][..]));
+        assert!(notes.iter().all(|f| f.notebook == "Notes" && !f.broken));
+        let k = v.foreign.iter().position(|f| f.target.as_str() == "id:N2").unwrap();
+        let all = full(&v);
+        mapview_draw(&mut v, &mut app, &nav, all);
+        let (x, y) = mapview_control_point(&v, &format!("anchor.{}", k + 1)).expect("the note's anchor is drawn");
+        let down = InEvent { type_: InType::TouchDown, x, y, t_ms: 100, ..Default::default() };
+        let up = InEvent { type_: InType::TouchUp, x, y, t_ms: 150, ..Default::default() };
+        mapview_pointer(&mut v, &mut app, &nav, 0, &down);
+        assert_eq!(mapview_pointer(&mut v, &mut app, &nav, 2, &up), MapResult::Target(FixedStr::from_str("id:N2")));
+        assert!(!v.list_rows.iter().any(|l| l.target.as_str().starts_with("id:")), "the List leaves notes out");
+        mapview_close(&mut v);
+        done(root);
+    }
 }

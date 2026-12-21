@@ -185,6 +185,16 @@ and no links, as on the Kindle; the simulator's `GRIMOIRE_SIM_RELEASE_FEED` with
 `GRIMOIRE_SIM_RELEASE_PAGES` (both, or there is no feed), and `GRIMOIRE_SIM_OPENS_LINKS`, are those answers
 for the scenarios.
 
+A computer tells Grimacs about its files and keys (docs/GRIMACS.md 2.11). `files_reach` hands out the files
+reach (gfile.rs, `FileReach`: the home folder, the path rules, how a save replaces a file and how the trash
+takes one); with it Grimacs's C-x C-f, dread and saves reach any file the account may read or write, and
+without it (the default, as on the Kindle) Grimacs stays inside Notes. `sys_system_type` is Emacs's
+`system-type` (default "gnu/linux"). `sys_clipboard_text` and `sys_clipboard_set` are the system clipboard
+other programs share (default: none, Grimoire's own only). `input_keyboard_first` says a click or a tap leaves
+Grimacs's prompts to the keyboard, with no on-screen keyboard (default false). The simulator's
+`GRIMOIRE_SIM_COMPUTER`, `GRIMOIRE_SIM_ONLINE_ONLY`, `GRIMOIRE_SIM_SYSTEM_TYPE`, `GRIMOIRE_SIM_CLIPBOARD` and
+`GRIMOIRE_SIM_KEYBOARD_FIRST` are those answers for the scenarios (docs/SIM.md).
+
 And it says what the device is called (`sys_device_name`). The English and the translations say
 Kindle; on a platform with another name every looked-up text has that name in its place, "Kindle
 Scribe" as a whole (i18n.rs, the device's name). No string changes for it. Settings > System >
@@ -274,6 +284,16 @@ Text notes (2.4, issue #405) are Rust only too: `textedit.rs`, `notemd.rs` and `
 (SCR_COUNT is 6 here), Files' text rows, its Notes place and New text note button (browser.rs), `notes` in
 fsview's write allow-list, `keyboard_clipboard_set`, the runner's `tap text NAME` and `textnote.*` probes. The C
 tree has none of them; tests/scenarios/text_*.qs are `# rust-only`.
+
+Grimacs (2.5, issue #492, docs/GRIMACS.md) is Rust only too: `ScreenId::Grimacs` (SCR_COUNT is 7 here) and its
+modules `grimacs.rs`, `grimacskeys.rs`, `grimacsmini.rs`, `grimacsdash.rs` and `grimacscmd.rs`; the text note's
+view and edit core `textview.rs`, which the text note and Grimacs share, with `orgline.rs` (Org) and `notelink.rs`
+(links in notes); the notes' nodes and index `roam.rs`, `roamid.rs`, `roamfile.rs` and `roamindex.rs`
+(root/roam-index.ini, root/grimacs.ini); the Graph's notes `roamgraph.rs`; the editor's node picker `nodepick.rs`;
+`id:` targets in links.ini (nav.rs); the actions `grimacs` (125) and `capture-note` (126); the All apps page's
+Grimacs tile; `.org` in Files' text rows; the runner's `tap grimacs NAME`, `tap map-node note:ID`, `grimacs.*`,
+`roam.*` and `editor.nodepick.*` probes and `GRIMOIRE_SIM_ROAM_GRAPH`. The C tree has none of them; the
+scenarios grimacs_*, roam_*, text_8_org and text_9_links are `# rust-only`.
 
 Live view's version 3 (2.0.0-beta.5) is Rust only too: the pen viewers' own reader of the raw
 digitizer (`input_raw_pen`, `live_set_raw_map`, `live_set_capture`, `live_set_blocked`, the

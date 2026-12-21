@@ -6,8 +6,8 @@
 # The home's header (#332; this was z_home_bat.qs, #319's bat): the title at the left with nothing beside it, and
 # nothing on it that opens What's new (a tap on the title or where the bat stood opens nothing); Search, then
 # Settings at the far right. What's new opens from the Apps page's foot button, on this version's notes. In a
-# folder Back and the folder's name are there. Under the header the row is Files, Package Store and Share, then the
-# installed app, and Show All in the row's last square. Gothic, upright and sideways (z_home_header_classic.qs: the
+# folder Back and the folder's name are there. Under the header the row is Files, Package Store, Share and Grimacs
+# (#524), then the installed app, and Show All in the row's last square. Gothic, upright and sideways (z_home_header_classic.qs: the
 # same in Classic, at the small status bar; this one at the medium bar, z_home_ruled at the small and the large). The
 # status bar's clock is held still, so the shots are the same on every run.
 clock 1700000000
@@ -17,7 +17,7 @@ expect library.sheet is none
 waitfor library.apps.icons is 1
 expect settings.status_size is 1
 # (the medium bar: everything under the header 6 px lower than at the small one, the foot where it was)
-expect library.home.squares is 51 276 176 176, 277 276 176 176, 503 276 176 176, 729 276 176 176, 1633 276 176 176
+expect library.home.squares is 51 276 176 176, 277 276 176 176, 503 276 176 176, 729 276 176 176, 955 276 176 176, 1633 276 176 176
 expect library.home.marks is title 233 11, break 533 32, light 709 2, foot 2235 11
 expect library.home.marks_in_hits is 0
 expect library.home.header is title search settings
@@ -30,7 +30,8 @@ expect library.ui_at.1762.153 is settings
 expect library.ui_at.139.364 is app.files
 expect library.ui_at.365.364 is app.store
 expect library.ui_at.591.364 is app.share
-expect library.ui_at.817.364 is app.com.example.fixture
+expect library.ui_at.817.364 is app.grimacs
+expect library.ui_at.1043.364 is app.com.example.fixture
 expect library.ui_at.1721.364 is apps
 expect library.ui_has.app.settings is 0
 shot 01-home
@@ -63,7 +64,8 @@ expect library.ui_at.2382.153 is settings
 expect library.ui_at.140.364 is app.files
 expect library.ui_at.360.364 is app.store
 expect library.ui_at.580.364 is app.share
-expect library.ui_at.800.364 is app.com.example.fixture
+expect library.ui_at.800.364 is app.grimacs
+expect library.ui_at.1020.364 is app.com.example.fixture
 expect library.ui_at.2340.364 is apps
 shot 02-home-sideways
 tap library apps

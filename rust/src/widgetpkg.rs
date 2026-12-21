@@ -492,7 +492,18 @@ pub struct WidgetSpec {
     pub minimizable: bool,
     /// App packages only: show Grimoire's shared status bar over the app. Widget packages ignore it.
     pub status_bar: bool,
+    /// App packages only: `app` gives the app the keys bound to Grimoire's `back` shortcut (Esc) as keys of its own,
+    /// in place of leaving it; empty or `grimoire`, they leave it (apppkg.rs checks the value; `back_key_app`).
+    /// A Grimoire before 2.5.0 does not read it. Widget packages ignore it.
+    pub back_key: String,
     pub size: WidgetSize,
+}
+
+impl WidgetSpec {
+    /// The app asks for the keys bound to `back` (`back_key: app`, docs/APPS.md, Returning Home).
+    pub fn back_key_app(&self) -> bool {
+        self.back_key == "app"
+    }
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -721,6 +732,7 @@ pub fn widget_package_parse(text: &str) -> Result<WidgetPackage, String> {
             icon_size: ystr(s, "icon_size").parse().unwrap_or(0),
             minimizable: ybool(s, "minimizable", true),
             status_bar: ybool(s, "status_bar", true),
+            back_key: ystr(s, "back_key"),
             size: ysize(s.get("size"))?,
         };
     }
@@ -1547,13 +1559,25 @@ pub(crate) fn curl_env() -> Vec<String> {
     env
 }
 
+/// The fetcher a platform without curl at CURL_PATHS names for itself (the Supernote's stand-in, which takes the
+/// same two argument lists): an absolute path, set once at start before any fetch, external-platform builds only.
+#[cfg(feature = "external-platform")]
+static PLATFORM_CURL: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+
+/// Names the platform's own fetcher (PLATFORM_CURL). Only an absolute path, and only the first call counts; false
+/// when it is refused or one was named before.
+#[cfg(feature = "external-platform")]
+pub fn set_platform_curl(path: &str) -> bool {
+    path.starts_with('/') && !path.contains("/../") && PLATFORM_CURL.set(path.to_string()).is_ok()
+}
+
 fn executable(path: &std::path::Path) -> bool {
     use std::os::unix::fs::PermissionsExt;
     std::fs::metadata(path).is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
 }
 
-/// The curl a fetcher (and an app's request) starts: the system's, by its absolute path (CURL_PATHS); the
-/// simulator's runs and the tests take the first on PATH instead, so that a stand-in can answer for it.
+/// The curl a fetcher (and an app's request) starts: the platform's own when it named one (PLATFORM_CURL), else the
+/// system's, by its absolute path (CURL_PATHS); the simulator's runs and the tests take the first on PATH instead, so that a stand-in can answer for it.
 pub(crate) fn curl_program() -> String {
     #[cfg(any(test, feature = "sim"))]
     {
@@ -1561,6 +1585,10 @@ pub(crate) fn curl_program() -> String {
         if let Some(found) = std::env::split_paths(&path).map(|d| d.join("curl")).find(|c| executable(c)) {
             return found.to_string_lossy().into_owned();
         }
+    }
+    #[cfg(feature = "external-platform")]
+    if let Some(named) = PLATFORM_CURL.get().filter(|p| executable(std::path::Path::new(p))) {
+        return named.clone();
     }
     CURL_PATHS.iter().find(|p| executable(std::path::Path::new(p))).unwrap_or(&CURL_PATHS[0]).to_string()
 }

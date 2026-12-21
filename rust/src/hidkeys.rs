@@ -190,8 +190,9 @@ pub fn hidkeys_mods(state: &HidKeys) -> i32 {
     mods(state)
 }
 /// The KEYMOD_* bits an event of type t carries from the keyboards given (those open): the modifier keys
-/// held on any of them for a pen or touch event, as a modifier alone is no event (hidkeys_event); 0 for
-/// any other event. Shift held on a keyboard while the pen or a finger taps New page opens its count pad.
+/// held on any of them for a pen or touch event, as Grimoire's screens take a modifier only as these bits
+/// (a modifier's own press is an open app's alone: app.rs); 0 for any other event. Shift held on a
+/// keyboard while the pen or a finger taps New page opens its count pad.
 pub fn hidkeys_pointer_mods<'a>(t: InType, keyboards: impl IntoIterator<Item = &'a HidKeys>) -> u32 {
     if !(InType::PenDown as i32..=InType::TouchUp as i32).contains(&(t as i32)) {
         return 0;
@@ -204,15 +205,18 @@ fn mods(state: &HidKeys) -> i32 {
         | (if bit(&state.held, 56) || bit(&state.held, 100) { KEYMOD_ALT } else { 0 })
         | (if bit(&state.held, 125) || bit(&state.held, 126) { KEYMOD_META } else { 0 })
 }
-/// Ctrl, Shift, Alt or Meta, left or right (evdev codes): held, never an event of its own.
+/// Ctrl, Shift, Alt or Meta, left or right (evdev codes 29 and 97, 42 and 54, 56 and 100, 125 and 126).
+/// Its press and its let-go are key events as any key's (hidkeys_event), which only an open app takes
+/// (app.rs): Grimoire's shortcuts, keyboards and text take a modifier as the KEYMOD_* bits of the key
+/// pressed with it, and of each pen and touch event (hidkeys_pointer_mods).
 pub fn hidkeys_modifier(code: i32) -> bool {
     modifier(code)
 }
-/// The modifiers (KEYMOD_*) the keyboards hold down now: modifiers alone make no key event on the Kindle,
-/// so whatever wants one held at a moment (the exact-area lasso's Shift or Alt as it begins,
-/// editor/select.rs) reads it here. input_evdev.rs sets it to every attached device's modifiers together
-/// (hidkeys_mods) after each of their events, resyncs and detaches; the simulator's script `mods` line
-/// sets it directly.
+/// The modifiers (KEYMOD_*) the keyboards hold down now: Grimoire's screens take no event for a modifier
+/// alone (only an open app does), so whatever wants one held at a moment (the exact-area lasso's Shift or
+/// Alt as it begins, editor/select.rs) reads it here. input_evdev.rs sets it to every attached device's
+/// modifiers together (hidkeys_mods) after each of their events, resyncs and detaches; the simulator's
+/// script `mods` line sets it directly.
 static MODS_HELD: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(0);
 
 pub fn hidkeys_mods_held() -> i32 {
@@ -223,8 +227,10 @@ pub fn hidkeys_set_mods_held(m: i32) {
     MODS_HELD.store(m, std::sync::atomic::Ordering::Relaxed);
 }
 
+/// The modifier keys' codes (hidkeys_modifier), in order.
+const MODIFIERS: [i32; 8] = [29, 42, 54, 56, 97, 100, 125, 126];
 fn modifier(code: i32) -> bool {
-    code == 29 || code == 97 || code == 42 || code == 54 || code == 56 || code == 100 || code == 125 || code == 126
+    MODIFIERS.contains(&code)
 }
 fn key(state: &HidKeys, kind: HidKind, code: i32, up: bool) -> HidPress {
     HidPress { code, mods: hidkeys_mods(state), gamepad: kind == HidKind::Gamepad && code >= 256, up }
@@ -242,16 +248,19 @@ fn hat(axis: i32, value: i32, up: bool) -> HidPress {
 }
 /// The same after a lost frame, or with native PIN input up (held None: nothing held now): the keys,
 /// buttons and hat directions held before and not now are released into ups, at most ups.len() of
-/// them; how many. One still held is released later, as any is.
+/// them; how many. One still held is released later, as any is. The modifiers come last, each let go
+/// with the modifiers still held after it, as hidkeys_event lets one go; a key before them carries the
+/// modifiers held before.
 pub fn hidkeys_resync(state: &mut HidKeys, kind: HidKind, held: Option<&[u8; HID_KEY_BYTES]>, hat_x: i32, hat_y: i32, ups: &mut [HidPress]) -> i32 {
     let cap = ups.len();
     let mut n = 0usize;
     let now = [hat_x, hat_y];
+    let gone = |state: &HidKeys, code: i32| bit(&state.held, code) && !held.is_some_and(|h| bit(h, code)) && !power(code);
     for code in 1..(HID_KEY_BYTES * 8) as i32 {
         if n >= cap {
             break;
         }
-        if bit(&state.held, code) && !held.is_some_and(|h| bit(h, code)) && !modifier(code) && !power(code) {
+        if gone(state, code) && !modifier(code) {
             ups[n] = key(state, kind, code, true);
             n += 1;
         }
@@ -263,12 +272,24 @@ pub fn hidkeys_resync(state: &mut HidKeys, kind: HidKind, held: Option<&[u8; HID
             n += 1;
         }
     }
+    for code in MODIFIERS {
+        if n >= cap {
+            break;
+        }
+        if gone(state, code) {
+            set(&mut state.held, code, false);
+            ups[n] = key(state, kind, code, true);
+            n += 1;
+        }
+    }
     hidkeys_sync(state, held, hat_x, hat_y);
     n as i32
 }
 /// Linux evdev event numbers: what one event does, in out, 0 to 2 of them. A new actionable press,
 /// or the release of a key or button held (a hat back to its middle releases its direction; turned
-/// straight across it releases it, then presses the other). Repeats, modifiers and power do nothing.
+/// straight across it releases it, then presses the other). A modifier's press and let-go are events
+/// too (hidkeys_modifier: only an open app takes them), its press carrying its own KEYMOD_* bit and its
+/// let-go the modifiers still held after it. Repeats and power do nothing.
 pub fn hidkeys_event(state: &mut HidKeys, kind: HidKind, type_: i32, code: i32, value: i32, out: &mut [HidPress; 2]) -> i32 {
     if type_ == 0 && code == 3 {
         // EV_SYN / SYN_DROPPED: caller must obtain a fresh device state
@@ -305,7 +326,7 @@ pub fn hidkeys_event(state: &mut HidKeys, kind: HidKind, type_: i32, code: i32, 
     if value == 0 {
         let was = bit(&state.held, code);
         set(&mut state.held, code, false);
-        if !was || modifier(code) {
+        if !was {
             return 0;
         }
         out[0] = key(state, kind, code, true);
@@ -315,9 +336,6 @@ pub fn hidkeys_event(state: &mut HidKeys, kind: HidKind, type_: i32, code: i32, 
         return 0;
     }
     set(&mut state.held, code, true);
-    if modifier(code) {
-        return 0;
-    }
     out[0] = key(state, kind, code, false);
     1
 }

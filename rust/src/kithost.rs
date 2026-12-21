@@ -130,6 +130,9 @@ pub const M_GRAY_PAPER: i32 = 41;
 pub const M_GRAY_MUTED: i32 = 42;
 pub const M_GRAY_DISABLED: i32 = 43;
 pub const M_GRAY_RULE: i32 = 44;
+/// 1: the pass input owes an app with no contact down (a key's, a tap's) is refreshed fast while the app animates
+/// (apphost.rs apphost_tick). A Grimoire before 2.5.0 answers -1.
+pub const M_KEYS_FAST: i32 = 50;
 
 /// The theme's standard size or value `id`, in screen pixels unless docs/KIT.md says otherwise, for a call drawing
 /// on a body of `body` under a status bar `status_bar_h` high; -1 for an id this level does not have. Each size a
@@ -188,6 +191,7 @@ pub fn kit_metric(id: i32, body: (i32, i32), status_bar_h: i32) -> i32 {
         M_GRAY_MUTED => GUI_GRAY_MUTED as i32,
         M_GRAY_DISABLED => GUI_GRAY_DISABLED as i32,
         M_GRAY_RULE => GUI_GRAY_RULE as i32,
+        M_KEYS_FAST => 1,
         _ => -1,
     }
 }
@@ -1059,13 +1063,14 @@ impl KitInput {
     /// Whether the pass input owes is drawn now (`turn`: this tick took the pace's turn), and the refresh it takes:
     /// none while the panel's last fast refresh is still showing; while a contact is down, on the pace's turn alone,
     /// refreshed fast (none while it may still be a tap: one pass for a tap, at its lift); with no contact down, at
-    /// once, refreshed as the screen's UI is.
-    pub fn pass_now(&self, turn: bool, fast_busy: bool) -> Option<RefreshMode> {
+    /// once, refreshed as the screen's UI is, or fast when the body is `animating` (an app whose fast refreshes are
+    /// still going on, apphost.rs apphost_tick: a key's pass then shows as soon as the animation's frames do).
+    pub fn pass_now(&self, turn: bool, fast_busy: bool, animating: bool) -> Option<RefreshMode> {
         if !self.due || fast_busy {
             return None;
         }
         if !self.pointer.is_down() {
-            return Some(RefreshMode::Ui);
+            return Some(if animating { RefreshMode::Fast } else { RefreshMode::Ui });
         }
         turn.then_some(RefreshMode::Fast)
     }

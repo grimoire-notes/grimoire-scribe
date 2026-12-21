@@ -152,6 +152,9 @@ pub struct Settings {
     /// from GitHub, the Packages page's Install from repository...) and from `packages/import/` are offered. Off by
     /// default.
     pub developer: bool,
+    /// Settings > Controls > On-screen keyboard in Grimacs (#563): Grimacs's header has its keyboard button, and a tap
+    /// or a click on a question opens the on-screen keyboard (a computer's too). Off by default.
+    pub grimacs_keyboard: bool,
     /// the "passcode paused while Grimoire is open" notice was shown once
     pub passcode_told: bool,
     /// settings.ini language=: "auto" (the Kindle's), or a code of i18n.h's list
@@ -1642,13 +1645,15 @@ pub fn store_note_papers_in(bgdir: &str, pids: &[u32], papers: &[PaperKind]) -> 
 }
 
 /// The paper of a page added after (or left in place of) a page on `after`: the same paper, but a
-/// document page's picture (an imported page image, paper_is_document) belongs to that page alone:
-/// then the notebook's own paper (Blank if that is a document page's too). A template stays.
+/// document page's picture (an imported page image, paper_is_document) belongs to that page alone, and so does a
+/// fixed Custom layout (a dated planner page, LYT_ROLE_FIXED: a second "Monday 4 January" would mislead): then the
+/// notebook's own paper (Blank if that is one of those too). A template and a repeating layout stay.
 pub fn store_new_page_paper(nb: &NotebookInfo, after: PaperKind) -> PaperKind {
-    if !paper_is_document(after) {
+    let fixed = |k: PaperKind| paper_is_document(k) || (paper_is_layout(k) && paper_layout_role(k) == LYT_ROLE_FIXED);
+    if !fixed(after) {
         return after;
     }
-    if paper_is_document(nb.paper) {
+    if fixed(nb.paper) {
         PAPER_BLANK
     } else {
         nb.paper
@@ -2932,7 +2937,8 @@ fn list_page(nb: &mut NotebookInfo, at: i32, pid: u32) -> i32 {
 /// Pages. Index is the position in nb->page_ids.
 /// Writes an empty page at the notebook's page size (never over a page file already there: the
 /// next free id) + info. Its paper is store_new_page_paper(nb, paper): callers pass the paper of
-/// the page it follows (or replaces).
+/// the page it follows (or replaces). A custom layout's page is dated the day it is added
+/// (layoutstore.rs lyt_date_new_page, #527).
 pub fn store_add_page(nb: &mut NotebookInfo, at_index: i32, paper: PaperKind) -> i32 {
     if nb.page_ids.len() >= STORE_MAX_PAGES {
         return -1;
@@ -2947,6 +2953,7 @@ pub fn store_add_page(nb: &mut NotebookInfo, at_index: i32, paper: PaperKind) ->
     let paper = store_new_page_paper(nb, paper); // never another page's document picture
     let mut p = page_new(w, h, paper);
     p.nb.set_bytes(nb.id.as_bytes());
+    lyt_date_new_page(nb, &mut p, calendar_today()); // (a custom layout's page: its own date, #527)
     let rc = write_page_file(nb, pid, &p);
     drop(p);
     if rc != 0 {
@@ -3004,6 +3011,7 @@ pub fn store_add_pages(nb: &mut NotebookInfo, at_index: i32, n: i32, paper: Pape
     let paper = store_new_page_paper(nb, paper); // never another page's document picture
     let mut p = page_new(w, h, paper);
     p.nb.set_bytes(nb.id.as_bytes());
+    lyt_date_new_page(nb, &mut p, calendar_today()); // (a custom layout's pages: the day they were added, #527)
     let mut blank = Vec::new();
     if page_serialize(&p, &mut blank) != 0 {
         return -1;
@@ -3460,9 +3468,13 @@ fn copied_picture_key(src_ix: &BgIndex, src_id: &str, pic: u32, data: Option<&[u
 /// template, a photo, an imported or book page) takes its picture along into dst's bg/: under the
 /// same id when dst has it free (or holds the same picture there), else under a new one, and then the
 /// copy's paper value (bytes 16 to 19) is the only change to its bytes. A read-only page whose picture
-/// would need a new id is refused. Then dst's bg/index.ini and bg/pages.ini, and last its notebook.ini,
-/// which lists the copies. 0 with `out` (one PageCopy per page, in order) and dst updated; -1 with dst
-/// as it was and no page file left behind.
+/// would need a new id is refused. A page on a Custom layout takes its layout into dst's layouts/ the
+/// same way (layoutstore.rs lyt_copy_across: claimed there by its content, the copy's value and `lout`
+/// chunk pointed at dst's id, the page then written from what was read; a read-only page that would
+/// need that is refused, and a layout file the copy wrote goes with it on a failure). Then dst's
+/// bg/index.ini and bg/pages.ini, and last its notebook.ini, which lists the copies. 0 with `out`
+/// (one PageCopy per page, in order) and dst updated; -1 with dst as it was and no page file left
+/// behind.
 pub fn store_copy_pages_to(src: &NotebookInfo, pids: &[u32], dst: &mut NotebookInfo, at: i32, out: &mut Vec<PageCopy>) -> i32 {
     out.clear();
     if pids.is_empty() || src.id == dst.id || at < 0 || at > dst.npages() || dst.page_ids.len() + pids.len() > STORE_MAX_PAGES {
@@ -3571,6 +3583,19 @@ pub fn store_copy_pages_to(src: &NotebookInfo, pids: &[u32], dst: &mut NotebookI
                 pg.paper = want;
                 paper = want;
             }
+        }
+        // Custom layout (#493): the page's layout claimed in dst and the page pointed at it (layoutstore.rs lyt_copy_across)
+        match lyt_copy_across(src, dst, &mut pg, &mut written) {
+            LytCopy::Unchanged => {}
+            LytCopy::Changed => {
+                if pg.readonly {
+                    qlog!("store: p%u.qpg of %s is read-only and its layout needs another id in %s; not copied", pid, &src.id, &dst.id);
+                    bail!();
+                }
+                data = None;
+                paper = pg.paper;
+            }
+            LytCopy::Refuse => bail!(),
         }
         // The copy's id: dst's next, never one whose file is there already (as take_page_id).
         let mut tries = 0;
@@ -5442,6 +5467,7 @@ pub fn settings_default(s: &mut Settings) {
     s.link_on = false;
     s.share_trusted = false;
     s.developer = false;
+    s.grimacs_keyboard = false;
     s.language.set("auto");
     s.eraser_mode = 0; // whole strokes, as before 1.1
     s.white = false;
@@ -5836,6 +5862,7 @@ fn settings_cb(s: &mut Settings, k: &[u8], v: &[u8]) -> bool {
         b"passcode_told" => s.passcode_told = keep_bool("passcode_told", v),
         b"share_trusted" => s.share_trusted = keep_bool("share_trusted", v),
         b"developer" => s.developer = keep_bool("developer", v),
+        b"grimacs_keyboard" => s.grimacs_keyboard = keep_bool("grimacs_keyboard", v),
         b"language" => {
             // A language this version does not speak (a newer one's) acts as auto, and stays in the file.
             let known = std::str::from_utf8(v).is_ok_and(i18n_setting_known);
@@ -6795,6 +6822,8 @@ pub fn settings_save(s: &Settings) -> i32 {
     put_unless_default(&mut b, "share_trusted", if s.share_trusted { "1" } else { "0" }, "0");
     // 2.4: Developer mode (#426), a line only while it is on.
     put_unless_default(&mut b, "developer", if s.developer { "1" } else { "0" }, "0");
+    // 2.5: Grimacs's on-screen keyboard (#563), a line only while it is on.
+    put_unless_default(&mut b, "grimacs_keyboard", if s.grimacs_keyboard { "1" } else { "0" }, "0");
     // 2.4: the Highlighter's tip (#400), a line only away from its own edge.
     let tip = HIGHLIGHTER_TIP_NAMES[(s.highlighter_tip as usize).min(HIGHLIGHTER_TIP_NAMES.len() - 1)];
     put_unless_default(&mut b, "highlighter_tip", tip, HIGHLIGHTER_TIP_NAMES[0]);
@@ -6866,6 +6895,25 @@ pub fn settings_save(s: &Settings) -> i32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // Custom layout (#493): a page added after a repeating layout page gets the same layout; after a fixed one (a
+    // dated planner page) the notebook's paper, or Blank when that is a fixed layout or a document page too; a
+    // template and a document page as before.
+    #[test]
+    fn a_new_page_after_a_fixed_layout_takes_the_notebooks_paper() {
+        let mut nb = NotebookInfo { paper: PAPER_DOTS, ..Default::default() };
+        let (rep, fix) = (paper_layout(LYT_ROLE_REPEAT, 7), paper_layout(LYT_ROLE_FIXED, 7));
+        assert_eq!(store_new_page_paper(&nb, rep), rep);
+        assert_eq!(store_new_page_paper(&nb, fix), PAPER_DOTS);
+        nb.paper = rep; // (a planner's notebook: its Notes layout)
+        assert_eq!(store_new_page_paper(&nb, fix), rep);
+        nb.paper = paper_layout(LYT_ROLE_FIXED, 9);
+        assert_eq!(store_new_page_paper(&nb, fix), PAPER_BLANK);
+        assert_eq!(store_new_page_paper(&nb, paper_image(PAPER_ROLE_DOCUMENT, 3)), PAPER_BLANK);
+        assert_eq!(store_new_page_paper(&nb, paper_image(PAPER_ROLE_TEMPLATE, 3)), paper_image(PAPER_ROLE_TEMPLATE, 3));
+        // (a newer version's role: kept, as every unknown paper is)
+        assert_eq!(store_new_page_paper(&nb, PaperKind(0x6300_0007)), PaperKind(0x6300_0007));
+    }
 
     // Notebook ids' random part comes from the system: ids made back to back on one thread, in the same
     // millisecond, differ.

@@ -51,6 +51,8 @@ const TPLSHEET: File = ("rust/src/tplsheet.rs", include_str!("../src/tplsheet.rs
 const WEBLINKS: File = ("rust/src/weblinks.rs", include_str!("../src/weblinks.rs"));
 const DOCLINKS: File = ("rust/src/doclinks.rs", include_str!("../src/doclinks.rs"));
 const LINKCARD: File = ("rust/src/linkcard.rs", include_str!("../src/linkcard.rs"));
+const ROAM: File = ("rust/src/roam.rs", include_str!("../src/roam.rs"));
+const TEXTNOTE: File = ("rust/src/textnote.rs", include_str!("../src/textnote.rs"));
 const EDITOR: File = ("rust/src/editor.rs", include_str!("../src/editor.rs"));
 const HTTPD: File = ("rust/src/httpd.rs", include_str!("../src/httpd.rs"));
 const UPLOAD: File = ("rust/src/upload.rs", include_str!("../src/upload.rs"));
@@ -75,6 +77,11 @@ const APPPKG: File = ("rust/src/apppkg.rs", include_str!("../src/apppkg.rs"));
 const APPHOST: File = ("rust/src/apphost.rs", include_str!("../src/apphost.rs"));
 const PACKAGESTORE: File = ("rust/src/packagestore.rs", include_str!("../src/packagestore.rs"));
 const WIDGETPKGUI: File = ("rust/src/widgetpkgui.rs", include_str!("../src/widgetpkgui.rs"));
+const PLATFORM: File = ("rust/src/platform.rs", include_str!("../src/platform.rs"));
+const GFILE: File = ("rust/src/gfile.rs", include_str!("../src/gfile.rs"));
+const GRIMACSINIT: File = ("rust/src/grimacsinit.rs", include_str!("../src/grimacsinit.rs"));
+const GRIMACSREAD: File = ("rust/src/grimacsread.rs", include_str!("../src/grimacsread.rs"));
+const GRIMACSRUN: File = ("rust/src/grimacsrun.rs", include_str!("../src/grimacsrun.rs"));
 
 /// A file's text with every run of white space (a line's end too) made one space. In a file that is no document
 /// the mark that opens a comment's line is left out first (`//`, `///` and `//!` in Rust, `#` elsewhere), so a
@@ -850,6 +857,107 @@ fn files_in_documents_are_told_as_they_are() {
     told_on_code(&mut fails, DESIGN, layout, FSVIEW, "fn kindle_documents(", KINDLE_DOCUMENTS);
     told_on(&mut fails, DESIGN, layout, FSVIEW, "kindle_docs: kindle_documents(),");
     none_failed(&fails, "Files in documents");
+}
+
+// Grimacs (2.5, issue #492): every file it opens or writes in Notes is named by a path relative to Notes, checked by
+// one resolver in roam.rs. DESIGN.md's sentence stands on the whole of that resolver: the check of a path
+// (roam_rel_ok), a link's path folded from its note's folder (roam_resolve_rel), and the join to the Notes folder
+// that refuses a link on the way (roam_abs_of, roam_autosave_of and the checked_abs they share), with the Notes
+// folder itself, and on the text note's one way of handing a file link on. A change to any of them fails here until
+// the sentence is read again and follows.
+#[test]
+fn grimacs_files_inside_notes_are_told_as_they_are() {
+    let mut fails = Vec::new();
+    const REL_OK: &str = r#"pub fn roam_rel_ok(rel: &str, note: bool) -> bool { if rel.is_empty() || rel.len() > PATH_MAX || rel.starts_with('/') || rel.starts_with('~') { return false; } if rel.chars().any(|c| c == '\\' || c == ':' || c.is_control()) { return false; } let mut n = 0; for part in rel.split('/') { n += 1; if n > PATH_DEPTH_MAX || part.is_empty() || part.len() > NAME_MAX || part.starts_with('.') || part.starts_with('#') { return false; } } !note || is_note_name(rel.rsplit('/').next().unwrap_or(rel)) }"#;
+    const RESOLVE: &str = r#"pub fn roam_resolve_rel(dir: &str, path: &str) -> Option<String> { if path.is_empty() || path.starts_with('/') || path.starts_with('~') || path.contains('\\') || path.contains(':') { return None; } if !dir.is_empty() && !roam_rel_ok(dir, false) { return None; } let mut parts: Vec<&str> = if dir.is_empty() { Vec::new() } else { dir.split('/').collect() }; for part in path.split('/') { match part { "" => return None, "." => {} ".." => { parts.pop()?; } p => parts.push(p), } } let rel = parts.join("/"); roam_rel_ok(&rel, true).then_some(rel) }"#;
+    const ABS_OF: &str = r#"pub fn roam_abs_of(rel: &str) -> Option<String> { if !roam_rel_ok(rel, false) { return None; } let parts: Vec<&str> = rel.split('/').collect(); let (name, dirs) = parts.split_last()?; checked_abs(dirs, name) }"#;
+    const AUTOSAVE_OF: &str = r##"pub fn roam_autosave_of(rel: &str) -> Option<String> { if !roam_rel_ok(rel, false) { return None; } let parts: Vec<&str> = rel.split('/').collect(); let (name, dirs) = parts.split_last()?; checked_abs(dirs, &format!("#{name}#")) }"##;
+    const CHECKED_ABS: &str = r#"fn checked_abs(dirs: &[&str], name: &str) -> Option<String> { let mut p = roam_dir(); let real_dir = |p: &str| std::fs::symlink_metadata(p).is_ok_and(|m| m.file_type().is_dir()); if !real_dir(&p) { return None; } for d in dirs { p.push('/'); p.push_str(d); if !real_dir(&p) { return None; } } p.push('/'); p.push_str(name); match std::fs::symlink_metadata(&p) { Ok(m) if m.file_type().is_file() => Some(p), Ok(_) => None, Err(e) if e.kind() == std::io::ErrorKind::NotFound => Some(p), Err(_) => None, } }"#;
+    let inside = "Grimacs opens and writes files inside Notes only.";
+    told_on_code(&mut fails, DESIGN, inside, ROAM, "pub fn roam_rel_ok(", REL_OK);
+    told_on_code(&mut fails, DESIGN, inside, ROAM, "pub fn roam_resolve_rel(", RESOLVE);
+    told_on_code(&mut fails, DESIGN, inside, ROAM, "pub fn roam_abs_of(", ABS_OF);
+    told_on_code(&mut fails, DESIGN, inside, ROAM, "pub fn roam_autosave_of(", AUTOSAVE_OF);
+    told_on_code(&mut fails, DESIGN, inside, ROAM, "fn checked_abs(", CHECKED_ABS);
+    told_on(&mut fails, DESIGN, inside, ROAM, "format!(\"{}/notes\", store_root().trim_end_matches('/'))");
+    let handed = "A text note opened from outside Notes hands no `file:` target to Grimacs.";
+    const NOTE_FILE: &str = r#"pub(crate) fn note_file_target(note_path: &str, notes: &str, path: &str, search: Option<&str>) -> Option<String> { let rel = note_path.strip_prefix(notes.trim_end_matches('/'))?.strip_prefix('/').filter(|r| !r.is_empty() && !r.ends_with('/'))?; let dir = rel.rsplit_once('/').map_or("", |(d, _)| d); let r = crate::roam::roam_resolve_rel(dir, path)?; Some(match search { Some(s) => format!("file:{r}::{s}"), None => format!("file:{r}"), }) }"#;
+    told_on_code(&mut fails, DESIGN, handed, TEXTNOTE, "pub(crate) fn note_file_target(", NOTE_FILE);
+    told_on(&mut fails, DESIGN, handed, TEXTNOTE, "LinkTo::File(p, search) => match note_file_target(&path, &crate::roam::roam_dir(), p, search.as_deref()) {");
+    none_failed(&fails, "Grimacs's files inside Notes");
+}
+
+// Grimacs on a computer (2.5, issue #544): DESIGN.md's paragraphs on where Grimacs reaches. On a device whose platform
+// names no files reach, the Notes-only rules above hold: the trait's default answers None, and the Kindle's platform
+// never names the hook, so its answer is that default; a note in folders not made yet is joined and its folders made
+// under the same rules. On a computer, the data folder keeps the storage layer's writable folders (fsview.rs,
+// unchanged) and gfile's own rule: inside it only notes and Grimacs's own folder are written. A save writes a
+// temporary made with O_EXCL beside the file, then puts it in the file's place. A change to any of them fails here
+// until the paragraph is read again and follows.
+#[test]
+fn grimacs_on_a_computer_is_told_as_it_is() {
+    let mut fails = Vec::new();
+    let reach = "On a device whose platform names no files reach (`files_reach` answers None, its default)";
+    told_on_code(&mut fails, DESIGN, reach, PLATFORM, "fn files_reach(&self)", "fn files_reach(&self) -> Option<&'static dyn crate::gfile::FileReach> { None }");
+    let kindle = PLATFORM.1.split("#[cfg(feature = \"kindle\")]\nin_tree_platform!(").nth(1).and_then(|b| b.split("\n);").next());
+    match kindle {
+        None => fails.push(format!("{} has no Kindle in_tree_platform! block", PLATFORM.0)),
+        Some(b) if b.contains("files_reach") => fails.push(format!("{}'s Kindle block names files_reach, and DESIGN.md says \"{reach}\"", PLATFORM.0)),
+        Some(_) => {}
+    }
+    let planned = "A note in folders not made yet is joined by `roam_abs_planned`";
+    const ABS_PLANNED: &str = r#"pub fn roam_abs_planned(rel: &str) -> Option<(String, usize)> { if !roam_rel_ok(rel, true) { return None; } let parts: Vec<&str> = rel.split('/').collect(); let (name, dirs) = parts.split_last()?; let mut p = roam_dir(); if !std::fs::symlink_metadata(&p).is_ok_and(|m| m.file_type().is_dir()) { return None; } for (k, d) in dirs.iter().enumerate() { p.push('/'); p.push_str(d); match std::fs::symlink_metadata(&p) { Ok(m) if m.file_type().is_dir() => {} Err(e) if e.kind() == std::io::ErrorKind::NotFound => { for rest in &dirs[k + 1..] { p.push('/'); p.push_str(rest); } p.push('/'); p.push_str(name); return Some((p, dirs.len() - k)); } _ => return None, } } roam_abs_of(rel).map(|p| (p, 0)) }"#;
+    const MKDIRS: &str = r#"pub fn roam_mkdirs(rel_dir: &str) -> Result<(), ()> { if !roam_rel_ok(rel_dir, false) { return Err(()); } let real_dir = |p: &str| std::fs::symlink_metadata(p).is_ok_and(|m| m.file_type().is_dir()); let mut p = roam_dir(); if !real_dir(&p) { return Err(()); } for d in rel_dir.split('/').take(PATH_DEPTH_MAX) { p.push('/'); p.push_str(d); if std::fs::symlink_metadata(&p).is_err() { let _ = std::fs::create_dir(&p); } if !real_dir(&p) { return Err(()); } } Ok(()) }"#;
+    told_on_code(&mut fails, DESIGN, planned, ROAM, "pub fn roam_abs_planned(", ABS_PLANNED);
+    told_on_code(&mut fails, DESIGN, planned, ROAM, "pub fn roam_mkdirs(", MKDIRS);
+    let own = "Inside Grimoire's data folder it still writes only notes and its own files";
+    const INSIDE_DATA: &str = r#"pub fn inside_data(real: &str, reach: &dyn FileReach) -> bool { strip_folder(real, &data_real(reach), reach.fold_case()).is_some() }"#;
+    told_on_code(&mut fails, DESIGN, own, GFILE, "pub fn inside_data(", INSIDE_DATA);
+    told_on(&mut fails, DESIGN, own, FSVIEW, r#"const OWN_WRITABLE: [&[u8]; 6] = [b"import", b"templates", b"photos", b"fonts", b"stickers", b"notes"];"#);
+    told_on(&mut fails, DESIGN, own, GFILE, r#"if inside_data(&dir, reach) && strip_folder(&dir, &format!("{}/grimacs", data_real(reach)), reach.fold_case()).is_none() { return Err(std::io::ErrorKind::PermissionDenied.into()); }"#);
+    let excl = "the new text goes to a new name beside it, made with O_EXCL";
+    const TMP_BESIDE: &str = r#"pub fn tmp_beside(real: &str, private: bool) -> std::io::Result<(String, std::fs::File, (u64, u64))> { use std::sync::atomic::{AtomicU32, Ordering}; static N: AtomicU32 = AtomicU32::new(0); let dir = parent_of(real); let name = &real[real.rfind('/').map_or(0, |k| k + 1)..]; let mut last = std::io::Error::from(std::io::ErrorKind::AlreadyExists); for _ in 0..16 { let n = N.fetch_add(1, Ordering::Relaxed); let tmp = format!("{}/.{name}.grimacs-{}-{n}", dir.trim_end_matches('/'), std::process::id()); let mut o = std::fs::OpenOptions::new(); o.write(true).create_new(true); #[cfg(unix)] { use std::os::unix::fs::OpenOptionsExt; o.mode(if private { 0o600 } else { 0o666 }); } #[cfg(not(unix))] let _ = private; match o.open(&tmp) { Ok(f) => match f.metadata() { Ok(m) => return Ok((tmp, f, file_id(&m))), Err(e) => { drop(f); let _ = std::fs::remove_file(&tmp); return Err(e); } }, Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => last = e, Err(e) => return Err(e), } } Err(last) }"#;
+    told_on_code(&mut fails, DESIGN, excl, GFILE, "pub fn tmp_beside(", TMP_BESIDE);
+    told_on(&mut fails, DESIGN, "which then takes the file's place in one step, so a failed save leaves the file as it was", GFILE, "reach.replace(&tmp, real).map_err(fail)?;");
+    none_failed(&fails, "Grimacs on a computer");
+}
+
+// Grimacs's init file (2.5, issue #548): DESIGN.md's words on it. On a reader the init files are the `.el` files of
+// the data root's `grimacs` folder, joined by config_abs_of and config_autosave_of as a note is joined (both held
+// whole, with what they call). The file is read as data: the three modules that read and run it name no program and
+// no connection, the reader reads no file, and the loader's one file read is init_read's. The keys it can never bind
+// are the RESERVED line. A change to any of them fails here until the paragraph is read again and follows.
+#[test]
+fn grimacs_init_file_is_told_as_it_is() {
+    let mut fails = Vec::new();
+    let joined = "which `config_abs_of` and `config_autosave_of` join as `roam_abs_of` and `roam_autosave_of` join a note";
+    const CONFIG_ABS_OF: &str = r#"pub fn config_abs_of(name: &str) -> Option<String> { if !config_name_ok(name) { return None; } config_checked(name) }"#;
+    const CONFIG_AUTOSAVE_OF: &str = r##"pub fn config_autosave_of(name: &str) -> Option<String> { if !config_name_ok(name) { return None; } config_checked(&format!("#{name}#")) }"##;
+    const CONFIG_NAME_OK: &str = r#"fn config_name_ok(name: &str) -> bool { name.len() > 3 && name.len() <= CONFIG_NAME_MAX && name.ends_with(".el") && !name.starts_with('.') && !name.starts_with('#') && !name.chars().any(|c| c == '/' || c == '\\' || c == ':' || c.is_control()) }"#;
+    const CONFIG_CHECKED: &str = r#"fn config_checked(file: &str) -> Option<String> { let dir = config_dir(); match std::fs::symlink_metadata(&dir) { Ok(m) if m.file_type().is_dir() => {} Err(e) if e.kind() == std::io::ErrorKind::NotFound => {} _ => return None, } let p = format!("{dir}/{file}"); match std::fs::symlink_metadata(&p) { Ok(m) if m.file_type().is_file() => Some(p), Ok(_) => None, Err(e) if e.kind() == std::io::ErrorKind::NotFound => Some(p), Err(_) => None, } }"#;
+    told_on_code(&mut fails, DESIGN, joined, ROAM, "pub fn config_abs_of(", CONFIG_ABS_OF);
+    told_on_code(&mut fails, DESIGN, joined, ROAM, "pub fn config_autosave_of(", CONFIG_AUTOSAVE_OF);
+    told_on_code(&mut fails, DESIGN, joined, ROAM, "fn config_name_ok(", CONFIG_NAME_OK);
+    told_on_code(&mut fails, DESIGN, joined, ROAM, "fn config_checked(", CONFIG_CHECKED);
+    told_on(&mut fails, DESIGN, joined, ROAM, "const CONFIG_NAME_MAX: usize = 64;");
+    told_on(&mut fails, DESIGN, joined, ROAM, "format!(\"{}/grimacs\", store_root().trim_end_matches('/'))");
+    let data = "It runs no program, opens no connection and reads no file but those of its own folder";
+    present(&mut fails, DESIGN, data);
+    for f in [GRIMACSINIT, GRIMACSREAD, GRIMACSRUN] {
+        gone(&mut fails, f, "std::process");
+        gone(&mut fails, f, "std::net");
+    }
+    gone(&mut fails, GRIMACSREAD, "std::fs");
+    let n = flat(GRIMACSINIT).matches("std::fs").count();
+    if n != 1 {
+        fails.push(format!("{} names std::fs {n} times, and DESIGN.md says \"{data}\": its one file read is init_read's", GRIMACSINIT.0));
+    }
+    match code_of(GRIMACSINIT, "pub fn init_read(") {
+        Some(c) if c.contains("std::fs::File::open(&real)") => {}
+        _ => fails.push(format!("{}'s init_read no longer holds its file read (std::fs::File::open(&real))", GRIMACSINIT.0)),
+    }
+    told_on(&mut fails, DESIGN, "it cannot bind C-g, ESC or M-x", GRIMACSINIT, r#"pub const RESERVED: [&str; 3] = ["C-g", "ESC", "M-x"];"#);
+    none_failed(&fails, "Grimacs's init file");
 }
 
 // Add a font... and Add to fonts (2.2, issue #161): a font file copied into grimoire/fonts by the copy job is no

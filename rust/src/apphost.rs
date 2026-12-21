@@ -121,6 +121,9 @@ pub const M_REDRAW_MIN: i32 = 52;
 /// floor (app_redraw_floor_ms).
 pub const APP_REDRAW_MIN_MS: i32 = 100;
 pub const APP_REDRAW_MAX_MS: i32 = 86_400_000;
+/// The kit's metric BACK_KEY (docs/KIT.md, Metrics), the app host's own: 1 when the keys bound to `back` are the app's
+/// (its manifest's `spec.back_key: app`), 0 when they leave it. A widget, and a Grimoire before 2.5.0, answer -1.
+pub const M_BACK_KEY: i32 = 51;
 /// A text is drawn and measured at most this many pixels high; a larger height is taken as this one. Five
 /// digits this high are as wide as the screen.
 pub const APP_TEXT_PX_MAX: i32 = 768;
@@ -247,6 +250,8 @@ struct HostState {
     settings: Vec<(String, String)>,
     close_requested: bool,
     status_bar: bool,
+    /// the manifest's `spec.back_key: app`: the keys bound to `back` are the app's (app.rs app_leave_key)
+    back_key: bool,
     status: String,
     texts: Vec<String>,
     toast: Option<(String, u32)>,
@@ -310,6 +315,7 @@ impl KitHost for HostState {
     }
     fn kit_host_metric(&self, id: i32) -> Option<i32> {
         match id {
+            M_BACK_KEY => Some(i32::from(self.back_key)),
             M_REDRAW_MIN => Some(app_redraw_floor_ms()),
             _ => None,
         }
@@ -499,6 +505,57 @@ pub struct AppRun {
     /// when a pass the app asked for last refreshed something, or the app last sent a fast refresh, by the app's clock:
     /// a pass it asks for within the pause of this is back to back (apphost_tick)
     quick_at: Option<u32>,
+    /// the keys and buttons the app was told are pressed and has not been told were let go, each with the device it
+    /// came from, oldest first: a device that goes owes the app a let-go of each of its own (apphost_hid_gone,
+    /// apphost_let_go_next)
+    held: Vec<AppHeldKey>,
+}
+
+/// A key or button an open app holds (AppRun::held): its code and its device as IN_KEY carries it (its name, numbers
+/// and connection; all empty and 0 for a key no device sent), and whether that device has gone, so that the app is
+/// owed its let-go.
+#[derive(Clone, Copy, Debug, Default)]
+struct AppHeldKey {
+    code: i32,
+    name: FixedStr<41>,
+    vendor: u16,
+    product: u16,
+    attach: u32,
+    gone: bool,
+}
+
+impl AppHeldKey {
+    fn of(ev: &InEvent) -> AppHeldKey {
+        AppHeldKey { code: ev.value, name: ev.hid_name, vendor: ev.hid_vendor, product: ev.hid_product, attach: ev.hid_attach, gone: false }
+    }
+    /// It came from the device (the connection) that ev names: the same name, numbers and connection. Two devices of
+    /// one name and numbers attached at once are two devices where the platform numbers each connection (input_evdev.rs,
+    /// the headless runner), and one where it gives none (0).
+    fn from_device(&self, ev: &InEvent) -> bool {
+        self.name == ev.hid_name && self.vendor == ev.hid_vendor && self.product == ev.hid_product && self.attach == ev.hid_attach
+    }
+    fn same_device(&self, o: &AppHeldKey) -> bool {
+        self.name == o.name && self.vendor == o.vendor && self.product == o.product && self.attach == o.attach
+    }
+}
+
+/// The keys and buttons held that are kept for an app (AppRun::held): at most APP_HELD_PER_DEVICE of one device, so
+/// that one device's many never push another's out, and APP_HELD_MAX in all (five devices' worth: the four
+/// keyboards and controllers input_evdev.rs reads, and the keys no device sent). One pressed past either forgets the
+/// oldest of its device, or of all, which then gets no let-go when its device goes (docs/APPS.md).
+pub const APP_HELD_PER_DEVICE: usize = 32;
+pub const APP_HELD_MAX: usize = 5 * APP_HELD_PER_DEVICE;
+
+/// A key pressed that the app now holds (AppRun::held), within APP_HELD_PER_DEVICE and APP_HELD_MAX.
+fn app_held_push(held: &mut Vec<AppHeldKey>, key: AppHeldKey) {
+    if held.iter().filter(|h| h.same_device(&key)).count() >= APP_HELD_PER_DEVICE {
+        if let Some(i) = held.iter().position(|h| h.same_device(&key)) {
+            held.remove(i);
+        }
+    } else if held.len() >= APP_HELD_MAX {
+        held.remove(0);
+    }
+    held.push(key);
 }
 
 impl AppRun {
@@ -630,6 +687,7 @@ pub fn apphost_launch(a: &mut App, id: &str) -> bool {
                 input: KitInput::default(),
                 worn: None,
                 quick_at: None,
+                held: Vec::new(),
             };
             // An app may override the manifest preference once, before its first frame.
             if let Some(want) = a.app_view.runtime.as_mut().and_then(|r| r.export_status_bar()) {
@@ -674,6 +732,7 @@ pub fn apphost_close(a: &mut App) {
     a.app_view.body = RECT_EMPTY;
     a.app_view.last_body = RECT_EMPTY;
     a.app_view.launched_at = None;
+    a.app_view.held.clear();
     // The app owned the whole surface; put the Library back now.
     crate::library::library_app_closed(a);
 }
@@ -681,6 +740,13 @@ pub fn apphost_close(a: &mut App) {
 /// True when an app currently owns the screen.
 pub fn apphost_open(a: &App) -> bool {
     a.app_view.open
+}
+
+/// Whether the open app's manifest asks for the keys bound to `back` (`spec.back_key: app`): they reach it as keys of
+/// its own (app_key and KEY) in place of leaving it (app.rs app_leave_key). The `home` shortcut, the two-finger swipe
+/// and every other way out still leave; the app leaves by itself with `close`.
+pub fn apphost_back_key(a: &App) -> bool {
+    a.app_view.open && a.app_view.runtime.as_ref().is_some_and(|r| r.store.data().back_key)
 }
 
 /// Draw the app and, when it asks for it, the shared status bar over the top.
@@ -717,7 +783,7 @@ pub fn apphost_event(a: &mut App, ev: &InEvent) -> bool {
         return true;
     }
     if ev.type_ == InType::Key || ev.type_ == InType::KeyUp {
-        apphost_key(a, ev.value, ev.key_mods as i32, ev.type_ == InType::Key);
+        apphost_key_event(a, ev);
         return true;
     }
     let ph = app_pointer_phase(ev);
@@ -762,15 +828,79 @@ pub fn apphost_event(a: &mut App, ev: &InEvent) -> bool {
     true
 }
 
+/// A key or a controller's button pressed or let go (ev: its IN_KEY or IN_KEY_UP, with the device it came from), for
+/// the open app: as apphost_key, and kept while the app holds it, so that its device's going lets it go
+/// (apphost_hid_gone).
+pub fn apphost_key_event(a: &mut App, ev: &InEvent) {
+    if !a.app_view.open {
+        return;
+    }
+    let down = ev.type_ == InType::Key;
+    let key = AppHeldKey::of(ev);
+    let held = &mut a.app_view.held;
+    match held.iter().position(|h| h.code == key.code && h.from_device(ev)) {
+        Some(i) if !down => {
+            held.remove(i);
+        }
+        None if down => app_held_push(held, key),
+        _ => {}
+    }
+    apphost_key(a, ev.value, ev.key_mods as i32, down, ev.k_ms);
+}
+
+/// Whether the open app holds ev's key: it was told the key was pressed on ev's device and not yet that it was let
+/// go. A modifier's let-go reaches the app only then (app.rs), so that the app never gets one whose press it was not
+/// told (held before it opened, or pressed while a keyboard of Grimoire's was over it).
+pub fn apphost_holds(a: &App, ev: &InEvent) -> bool {
+    a.app_view.open && a.app_view.held.iter().any(|h| h.code == ev.value && h.from_device(ev))
+}
+
+/// A keyboard or controller went (ev: its IN_HID_DETACH, with its name, numbers and connection): each key and button
+/// of it that the open app was told is pressed, and was not told was let go, is owed a let-go. Nothing is called here:
+/// the main loop hands them over one at a time, each as an input event of its own (apphost_let_go_next), so the
+/// detach calls the module no more than any input event does (docs/KIT.md, How a pass follows input). While the
+/// Kindle sleeps they wait for the wake.
+pub fn apphost_hid_gone(a: &mut App, ev: &InEvent) {
+    if !a.app_view.open {
+        return;
+    }
+    for h in a.app_view.held.iter_mut().filter(|h| h.from_device(ev)) {
+        h.gone = true;
+    }
+}
+
+/// Whether the open app is owed a let-go of a key or button of a device that went (apphost_hid_gone), and can be
+/// given it now (awake).
+pub fn apphost_let_go_owed(a: &App) -> bool {
+    !a.asleep && a.app_view.open && a.app_view.held.iter().any(|h| h.gone)
+}
+
+/// The next let-go the open app is owed for a device that went, in the order the keys were pressed: `app_key` with
+/// `down` 0 and `mods` 0 (the device holds nothing any more) and a KEY event, as apphost_key, its time 0 (not known:
+/// no key was let go). False when none is owed or the Kindle sleeps. The main loop calls it before it reads each input
+/// event, and counts each as one (mainloop.rs), so the let-gos come before anything read after the detach and the
+/// batch's bounds hold.
+pub fn apphost_let_go_next(a: &mut App) -> bool {
+    if !apphost_let_go_owed(a) {
+        return false;
+    }
+    let Some(i) = a.app_view.held.iter().position(|h| h.gone) else { return false };
+    let h = a.app_view.held.remove(i);
+    apphost_key(a, h.code, 0, false, 0);
+    true
+}
+
 /// A key pressed (`down`) or let go, for the open app: `app_key`, and a KEY event for `kit_event` (the key's code,
-/// its modifiers, 1 down or 0 up). The drawing pass either owes is drawn by the tick.
-pub fn apphost_key(a: &mut App, code: i32, mods: i32, down: bool) {
+/// its modifiers, 1 down or 0 up, and `at`: the key's own time on `clock_ms`'s clock, now_ms(), from the kernel or the
+/// OS (InEvent.k_ms), 0 when not known, #586). The drawing pass either owes is drawn by the tick.
+pub fn apphost_key(a: &mut App, code: i32, mods: i32, down: bool, at: u32) {
     if !a.app_view.open {
         return;
     }
     let Some(mut r) = a.app_view.runtime.take() else { return };
     let mut owe = r.key(code, mods, down);
-    owe |= r.event(&KitEvent::new(EV_KEY, code, mods, i32::from(down), 0)) == Some(true);
+    // (a u32 in the i32: it wraps as clock_ms's value does)
+    owe |= r.event(&KitEvent::new(EV_KEY, code, mods, i32::from(down), at as i32)) == Some(true);
     a.app_view.runtime = Some(r);
     if owe {
         a.app_view.input.owe();
@@ -941,6 +1071,29 @@ fn apphost_failed(a: &mut App) -> bool {
     true
 }
 
+/// Whether the app's last fast refresh (`quick_at`) is within the pause of `now` (apphost_pause, counted across the
+/// clock's wrap): a pass at `now` is back to back with it.
+fn apphost_back_to_back(a: &App, now: u32) -> bool {
+    let pause = apphost_pause(a);
+    a.app_view.quick_at.is_some_and(|at| now.wrapping_sub(at) < pause)
+}
+
+/// Whether the app is animating at `now`: a pass is back to back with its last fast refresh, or what fast refreshes
+/// covered still waits for its clean. A pass it asks for is then refreshed fast, and so is one input owes with no
+/// contact down (apphost_tick).
+fn apphost_animating(a: &App, now: u32) -> bool {
+    let v = &a.app_view;
+    apphost_back_to_back(a, now) || v.worn.is_some() || v.input.fast_refreshed()
+}
+
+/// A fast pass back to back that changed nothing holds the owed clean back, as a frame that changed would: a frame
+/// that does not change in the middle of an animation does not let the clean out (apphost_tick).
+fn apphost_hold_clean(a: &mut App, now: u32) {
+    if let Some((w, _)) = a.app_view.worn {
+        a.app_view.worn = Some((w, now));
+    }
+}
+
 /// Ticks an app's timers and its requested redraws. Called from the Library tick.
 pub fn apphost_tick(a: &mut App, now: u32) {
     if !a.app_view.open {
@@ -971,9 +1124,21 @@ pub fn apphost_tick(a: &mut App, now: u32) {
             return;
         }
     }
-    if let Some(mode) = a.app_view.input.pass_now(turn, fast_busy) {
+    // With no contact down (a key's pass, a tap's at its lift) the pass is refreshed as the UI is, unless the app is
+    // animating: its last fast refresh within the pause, or a clean still owed (apphost_animating). Then it is refreshed
+    // fast, as a pass the app asks for back to back is: it still waits while the last fast refresh shows, it moves
+    // `quick_at` when it changed something, what it covered joins what the clean owes, and as a fast refresh it is not
+    // counted toward the cleaning Full (app_flush). A key in a game shows with the game's next frame, not a full-depth
+    // refresh later.
+    let animating = apphost_animating(a, now);
+    let back_to_back = apphost_back_to_back(a, now);
+    let contact = a.app_view.input.pointer.is_down();
+    if let Some(mode) = a.app_view.input.pass_now(turn, fast_busy, animating) {
         let changed = apphost_pass(a, mode);
         a.app_view.refreshed(changed, mode, now);
+        if !contact && back_to_back && rect_is_empty(changed) {
+            apphost_hold_clean(a, now);
+        }
         if apphost_failed(a) {
             return;
         }
@@ -987,21 +1152,26 @@ pub fn apphost_tick(a: &mut App, now: u32) {
     // does not move `quick_at`; back to back, it holds an owed clean back as a frame that changed would, so a frame
     // that does not change in the middle of an animation does not let the clean out. A pass that wants another asks
     // again, and gets it no sooner than app_redraw_floor_ms later; while no request is due nothing is drawn and nothing
-    // is refreshed.
-    if a.app_view.runtime.as_mut().is_some_and(|r| r.redraw_taken(now)) {
-        let pause = apphost_pause(a);
-        let v = &a.app_view;
-        let back_to_back = v.quick_at.is_some_and(|at| now.wrapping_sub(at) < pause);
-        let rested = v.worn.is_none() && !v.input.fast_refreshed() && !back_to_back;
-        let mode = if rested { RefreshMode::Ui } else { RefreshMode::Fast };
+    // is refreshed. A request that is due waits, as the pass input owes does, while the panel still shows the last
+    // fast refresh, and is taken at the first tick after it ends: a frame sent over one still showing has the pixels
+    // still moving held back by the driver and the rest shown at once, two frames on the panel for a moment (a game's
+    // ghost piece jumping rows showed as another shape, #567). Asked again then, not before: a fresh look, since a
+    // pass of this tick may already have refreshed fast. While it waits it holds an owed clean back, as a frame that
+    // changed nothing does: the animation has not stopped, and a clean at full depth would go out between its frames.
+    let panel_busy = display_fast_busy();
+    if panel_busy && a.app_view.runtime.as_ref().is_some_and(|r| r.redraw_due(now)) {
+        if let Some((w, _)) = a.app_view.worn {
+            a.app_view.worn = Some((w, now));
+        }
+    } else if !panel_busy && a.app_view.runtime.as_mut().is_some_and(|r| r.redraw_taken(now)) {
+        let back_to_back = apphost_back_to_back(a, now);
+        let mode = if apphost_animating(a, now) { RefreshMode::Fast } else { RefreshMode::Ui };
         let changed = apphost_pass(a, mode);
         a.app_view.refreshed(changed, mode, now);
         if !rect_is_empty(changed) {
             a.app_view.quick_at = Some(now);
         } else if back_to_back {
-            if let Some((w, _)) = a.app_view.worn {
-                a.app_view.worn = Some((w, now));
-            }
+            apphost_hold_clean(a, now);
         }
     }
     // (once no contact is down, what the fast refreshes covered is owed one Clean refresh, the pause after the last
@@ -1081,6 +1251,7 @@ impl AppRuntime {
             settings,
             close_requested: false,
             status_bar: m.spec.status_bar,
+            back_key: m.spec.back_key_app(),
             status: String::new(),
             texts: Vec::new(),
             toast: None,
@@ -2601,6 +2772,7 @@ mod tests {
             settings: Vec::new(),
             close_requested: false,
             status_bar: false,
+            back_key: false,
             status: String::new(),
             texts: Vec::new(),
             toast: None,

@@ -4187,3 +4187,142 @@ on the device's own library:
 5. **Nothing written**: note graph-all.ini's size and time (`ls -l --full-time /mnt/us/grimoire/graph-all.ini`) before
    opening the Graph twice without changing a link: they stay. In Classic (Settings, theme) the tags have Classic's
    rounded button frame.
+
+## 2.5, Grimacs (issue #492): device checks
+
+Not run on a device. The Mac's tests: the unit tests of textview.rs, orgline.rs, notelink.rs, roam.rs, roamid.rs,
+roamfile.rs, roamindex.rs, roamgraph.rs, grimacs*.rs, nodepick.rs, nav.rs, linkbar.rs, linkcard.rs, libindex.rs and
+mapview.rs, rust/tests/test_roam.rs and test_nav_node_links.rs, test_sec_invariants (Grimacs opens and writes files
+inside Notes only), and the `# rust-only` scenarios grimacs_0 to grimacs_11, grimacs_e2e_1 to _8, roam_1_index,
+roam_page_1 to _3, roam_graph_1, text_8_org and text_9_links, with tests/l10n/grimacs.qs fitting every text in every
+language and style. `tools/roam_emacs_check.sh` compares the index with org-roam's own for the `.org` fixtures.
+
+On the Kindle Scribe on its new firmware, once with a paired keyboard and once with none paired (the touch-only
+run: the chips, which-key's sheet, the on-screen minibuffer). Each item is a question; only what the owner reports
+is a result.
+
+1. **Opening**: does the All apps page show Grimacs last, after the packages, with the banner's "G" as its icon, and
+   is the home row as it was? Does the start screen's banner show its grays (no black smears) after the full
+   refresh of entering?
+2. **Touch only**: with no keyboard, can every command be reached through the `C-x`, `C-c`, `M-x` and `C-g` chips and
+   which-key's rows? Does the on-screen minibuffer list rows that a tap picks?
+3. **Typing speed**: in a 200 KiB `.org` file, does typing keep up (the changed lines fast, the grays settling about a
+   second after a pause)? Does anything flash besides entering, `C-l` and M-x butterfly?
+4. **Your notes**: with the `.org` files of `~/notes` copied in (docs/GRIMACS.md section 4.8: the `.org` files only,
+   after the sync service has them downloaded), does `M-x org-roam-db-sync` index them, and do `C-c n f`, `C-c n i`
+   and `C-c n l` find what Emacs finds? After a few edits, copied back and synced in Emacs, does a `git diff` (or a
+   byte compare) show only the edits made?
+5. **Capture from a page**: does `capture-note` (bound in Settings > Buttons or Gestures, Index group) ask for a
+   title, make the note with its link back to the page, and does Back return to the page as it was? Does the page's
+   Links bar then list the note under Linked from?
+6. **A page's link to a note**: made with Link to... > Note..., tapped, does it open Grimacs at the note, and does
+   Back return to the page? Does an older 2.4 build, opening that notebook, keep the link (back in 2.5 it is still
+   there)?
+7. **The Graph**: does the Graph of all notebooks show the Notes island with the notes' titles? Does a note's Open
+   go to Grimacs, and Back to the Graph? Does `C-c n g` open the Graph at the node and its Back (and two fingers
+   up) return to Grimacs?
+8. **A changed file**: with a buffer edited and not saved, the Kindle put to sleep and the note replaced over USB,
+   does Grimacs ask on waking, and are the edits in `#name#` beside the note whatever the answer?
+
+## 2.5, Grimacs on a computer (issue #544): device checks
+
+Not run on a device. The Mac's tests: gfile.rs's, grimacspath.rs's, grimacsmini.rs's and grimacs*.rs's unit tests
+(on a test reach), test_sec_invariants (DESIGN.md's paragraph on a computer), and the `# rust-only` scenarios
+grimacs_15 to grimacs_23 (grimacs_17 to grimacs_23 with `GRIMOIRE_SIM_COMPUTER=1`, home being the run's folder).
+Each item is a question; only what the owner reports is a result.
+
+1. **The Kindle, without `notes/`**: on a fresh install with no `grimoire/notes` folder, does entering Grimacs and
+   C-x C-f `foo.org` RET open "(New file)", and C-x C-s write it? Is C-x C-f still "Find file: ~/" with the notes in
+   one list, and does C-x C-f `ideas/x.org` ask before making `ideas/` on the save?
+2. **A computer, a file on the desktop**: once the computer's platform names its files reach, does C-x C-f
+   `~/Desktop/x.txt` RET say "(New file)", and after typing does C-x C-s say "Wrote ~/Desktop/x.txt", the file there
+   with what was typed? Does a second C-x C-s say "(No changes need to be saved)"?
+3. **The prompt's keys**: does TAB enter a folder, M-DEL climb one, `~/` typed after a folder start again at home,
+   and RET on a folder row list it in dread? Does M-p bring back a file visited earlier?
+4. **Clipboard and Command**: does C-y paste text copied in a browser, and `s-v` text copied in the file manager?
+   Does M-w then paste in another program? Does `s-s` save, and C-h k `s-s` say "s-s runs the command save-buffer"?
+5. **A click, then typing**: after a click on the buffer or a row, does typing go on with no on-screen keyboard?
+6. **Leaving with an unsaved file**: does closing the window (or quitting the app) ask "Modified buffers exist; exit
+   anyway? (yes or no)", and does `no` stay with the edits?
+7. **Another Emacs**: with the file open in Emacs and edited there unsaved, does the first edit in Grimacs say it is
+   locked by Emacs? After Emacs saves, does Grimacs ask before writing over it?
+
+## 2.6, Grimacs's init file (issue #548): device checks
+
+Not run on a device. The Mac's tests: grimacsread.rs's, grimacsinit.rs's, grimacsrun.rs's and grimacs.rs's unit tests
+(docs/GRIMACS-INIT.md's `elisp` blocks among them), test_sec_invariants (DESIGN.md's paragraph on the init file), and
+the `# rust-only` scenarios grimacs_24 to grimacs_29 (grimacs_25 with `GRIMOIRE_SIM_COMPUTER=1`). Each item is a
+question; only what the owner reports is a result.
+
+1. **The Kindle, the starter**: on a Kindle with no `grimoire/grimacs` folder, does C-c I open init.el with the
+   starter and "A starter init file. C-c C-e applies it."? After C-c C-e, does the echo say "Loaded /grimacs/init.el",
+   and C-c j open today's daily? Does the start screen's fourth item, "Open private configuration", open the same file?
+2. **The Kindle, an edit over USB**: with init.el changed on a computer over USB (a key or which-key's delay), does the
+   next entry into Grimacs apply it with no restart?
+3. **Errors**: with a line of init.el misspelled (a command that does not exist), does Grimacs open, say
+   "/grimacs/init.el has errors (C-x b *Warnings*)", and does RET on the line in `*Warnings*` visit it?
+4. **A computer, the init folder**: once the computer's platform names its files reach, does C-c I open
+   `~/.grimacs.d/init.el`, and does its first C-x C-s make `~/.grimacs.d` (mode 0700) and say "Wrote
+   ~/.grimacs.d/init.el (C-c C-e applies it)"? Edited in Emacs and saved there, does C-c C-e in Grimacs apply it?
+5. **Linux, the config folder**: with `~/.grimacs.d` absent and `~/.config/grimacs/init.el` there, does C-c I open the
+   latter?
+6. **Command**: on a Mac, with `(setq mac-command-modifier 'control)`, does Command+N move down a line, and C-h k on it
+   name C-n?
+
+## 2.5, Grimacs's guide (issue #592): device checks
+
+Not run on a device. The Mac's tests: grimacsguide.rs's (the guide held to Grimacs's packages, keys, commands and
+init file), grimacs.rs's `the_guide_opens_from_c_h_t_m_x_and_the_start_screen`, and the scenario grimacs_1_dashboard.
+Each item is a question; only what the owner reports is a result.
+
+1. **The Kindle**: does C-h t open `*Grimacs Guide*`, and the start screen's fifth item, "Guide and quickstart", the
+   same? Does it read well at the default text size?
+2. **Folding**: does S-TAB show the guide's outline, and TAB on a heading open it, each in one refresh?
+3. **Back**: from a note, does C-h t and then q come back to the note, with the caret where it was?
+4. **The start screen on small screens**: with five items, does the start screen still fit sideways and on the
+   smallest display, with nothing cut off?
+
+## 2.5, Custom layouts and planners (issue #493): device checks
+
+Not yet run on a device. The Mac's tests cover the model, drawing, storage, the builder's fit on 1404 x 1872, 1860 x
+2480, 1920 x 2560 and 1986 x 2648 both ways, the planner's counts and links (docs/DESIGN.md, Custom layouts and
+planners), and the scenarios z_layout_*, z_layout_host_* and z_planner_*. On a Kindle Scribe (and a 1404 x 1872
+screen where noted):
+
+1. **Building with the pen**: in a notebook, Paper, Custom layout..., Start from... Dot grid. Does a pen line across
+   the preview split the region where it was drawn, snapping to a half or a third when near one? Does a finger tap
+   select a region and a finger drag on a line between regions resize it, with the pen's hand resting on the screen
+   ignored? Does Use layout draw the page crisply, and does Undo take it back in one step?
+2. **Planner tabs by finger**: New planner from the + menu, Create planner. Does it open on today's page? Does a
+   finger tap on a month tab, a day cell of the Year page and a heading's arrows go to the right page, with the page's
+   own tab drawn black? Where the toolbar panel covers the tab column, is moving the panel enough, or should the tabs
+   sit at the left?
+3. **1404 x 1872 upright fit**: is every control of the builder (each inspector tab, the paper grid, Start from...,
+   the name keyboard) whole and easy to hit, and is the preview large enough to draw a cut on?
+4. **A planner PDF in a desktop reader**: export a planner's PDF. Do its tabs and day cells work as links, and does
+   the outline list the months, weeks and days by name?
+5. **Erasing on two planner day pages**: write over the date heading on one day page, turn to the next, write and
+   erase there with the precise eraser. Does the erased area show the second page's own date, never the first's?
+6. **A planner day page's layout changed**: on a day page, Paper, Custom layout.... Does the preview show the page's
+   own date and arrows? Change a region, Use layout, This page: does the page keep its date and its tabs? Then go to
+   the Home and open the planner again: does it open on today's page?
+7. **A centered page and its background** (#527; tests/scenarios/z_layout_6_center.qs, z_layout_7_center_margins.qs,
+   z_layout_8_center_small.qs): Paper, Custom layout..., Page, Layout area Centered. Do the size chips, the margin
+   steppers and Keep centered read clearly to someone who never used the sheet? Drag the center's edge with a finger:
+   does the readout stay readable under the finger, and does the opposite margin follow? Background Quatrefoils,
+   Strong: on the page, are the motifs crisp and none cut in half at the center's edge? Start from... Daily, Into the
+   center: is the frame and the background kept?
+8. **The sheet for a first-time user** (#527): with no explanation, can someone make a page of a heading over a
+   checklist (Contents tab, Holds), resize it (Size tab, or a drag with the readout), and find their way back up with
+   the crumb line? Does a pen line too short to cut say why? On a paired keyboard, do the arrows, Shift+arrows, Delete,
+   Ctrl+Z and Escape do what the sheet's buttons do?
+9. **Pick a date** (#527): on a page made from a layout with a date heading, Paper, Custom layout..., Page, Date this
+   page, Pick a date, a day and a month on, Use layout. Does the heading show that date, and does reopening the sheet
+   show it again (and None take it away)?
+10. **A page of tabs outside a planner** (#527; tests/scenarios/z_layout_6_tabs.qs): on a notebook's page made of one
+    Tabs block, Paper, Custom layout..., the Tabs region, Contents: rename the Index tab, switch the Year tab off; Page,
+    Date this page: None keeps the page undated (no month filled black, the Year tab its word), Today fills this
+    month. Use layout. A finger tap on the Index tab opens the Index; on a month tab, Link to...; once linked, the tab
+    follows. A box drawn by hand over part of a tab before this version: does a tap anywhere on that tab follow it,
+    never offering a second link? A planner's Index page, Custom layout..., Use layout: is its heading unchanged (no
+    date added)?
