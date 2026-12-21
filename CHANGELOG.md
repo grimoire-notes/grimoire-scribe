@@ -185,6 +185,12 @@
 - **Apps: a key's own time** (#586). An app's KEY event now carries the key's own time in `c`, on `clock_ms`'s
   clock: the kernel's on the Kindle (keyboards and controllers are stamped as the pen is), the OS's on a computer; 0
   when not known. A key read a drawing pass late no longer looks held longer to a game that times its keys.
+- **Apps get Shift, Ctrl, Alt and Meta on their own** (#495). A modifier key pressed and let go alone reaches an
+  open app as a key with its own code (Ctrl 29 and 97, Shift 42 and 54, Alt 56 and 100, Meta 125 and 126), so an app
+  can bind an action to Shift alone. When a keyboard or controller goes away while keys or buttons of it are held, the
+  open app is told each of them was let go, so nothing stays held, also when it goes while the Kindle sleeps (at the
+  wake), and of two of the same model only the one that went. Grimoire's own shortcuts, keyboards and text are as
+  before: a modifier counts only with the key pressed with it.
 
 <!-- RELEASE-PLACEHOLDER (2.5.0): what 2.5.0 brings after 2.4.0-beta.1 (nebuff's Polish and Japanese texts, fixes, new features), one entry each in plain words, then delete this line. -->
 

@@ -483,19 +483,28 @@ fn run() -> i32 {
         // (input_drained: the batch ended because nothing more was queued, not at its 64 events or
         // 8 ms: the prefetch and the Links bar's hold timer wait for a quiet moment.)
         // (The headless runner's script batch never ends at the 8 ms: script_batch.)
-        if poll(&mut ev, 30, &mut app) != 0 {
+        // A let-go an open app is owed for a keyboard or controller that went (apphost_let_go_next) is an input event
+        // of its own, taken before the next one is read: the app gets them before anything read after the detach,
+        // and the batch's bounds count them as any (docs/KIT.md, How a pass follows input).
+        let mut owed = crate::apphost::apphost_let_go_owed(&app);
+        if owed || poll(&mut ev, 30, &mut app) != 0 {
             phase!("reading input", &mut phase, 30);
             let batch_at = now_ms();
             let mut count = 0u32;
             let mut slow = Slowest::default();
             loop {
-                event_timed(&mut app, &ev, &mut slow);
+                if owed {
+                    crate::apphost::apphost_let_go_next(&mut app);
+                } else {
+                    event_timed(&mut app, &ev, &mut slow);
+                }
                 count += 1;
                 if !(app.running && count < INPUT_BATCH_MAX && (now_ms().wrapping_sub(batch_at) < INPUT_BATCH_MS || script_batch())) {
                     app.input_drained = false;
                     break;
                 }
-                if poll(&mut ev, 0, &mut app) == 0 {
+                owed = crate::apphost::apphost_let_go_owed(&app);
+                if !owed && poll(&mut ev, 0, &mut app) == 0 {
                     app.input_drained = true;
                     break;
                 }
