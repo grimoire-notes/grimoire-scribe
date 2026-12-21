@@ -3,9 +3,12 @@
 # settings: grimacs_keyboard=1
 # rust-only
 # copy: tests/fixtures/grimacs/notes notes
-# Grimacs (#492) evil mode with no keyboard at 1404x1872: M-x evil-mode from the M-x chip; upright the SPC chip takes
-# C-x's place; the SPC chip's which-key sheet tapped down to find-file (SPC f f); the state chip goes into insert
-# state and back; the C-g chip leaves insert state too; sideways the six chips fit and C-x is back.
+# copy: tests/fixtures/grimacs/init-leader grimacs
+# Grimacs (#492) evil mode with no keyboard at 1404x1872: M-x evil-mode from the M-x chip; with the init file's
+# (evil-set-leader 'normal (kbd "SPC")) upright the SPC chip takes C-x's place; the SPC chip's which-key sheet tapped
+# down to find-file (SPC f f); the state chip goes into insert state (no leader chip there: it was set for normal
+# state) and back; the C-g chip quits and insert state stays, as Evil's keyboard-quit (#607); sideways the six chips
+# fit and C-x is back.
 wait 300
 tap library apps
 wait 200
@@ -63,19 +66,22 @@ expect grimacs.modeline has <N> b1.md
 tap grimacs chip.state
 wait 200
 expect grimacs.evil is insert
-expect grimacs.chips is C-c M-x C-g SPC <I>
+expect grimacs.chips is C-c M-x C-g <I>
 expect grimacs.modeline has <I> b1.md
 tap grimacs chip.state
 wait 200
 expect grimacs.evil is normal
-# C-g leaves insert state too
+# C-g quits; insert state stays (Evil's keyboard-quit); the state chip leaves it
 tap grimacs chip.state
 wait 200
 expect grimacs.evil is insert
 tap grimacs chip.C-g
 wait 200
-expect grimacs.evil is normal
+expect grimacs.evil is insert
 expect grimacs.echo is Quit
+tap grimacs chip.state
+wait 200
+expect grimacs.evil is normal
 # sideways: six chips fit, C-x among them
 rotate 1
 wait 400

@@ -1,0 +1,298 @@
+#+title: Grimacs guide
+
+Grimacs is Grimoire's built-in Emacs: an editor for text notes, with Org and
+org-roam's keys, beside your handwritten notebooks. This guide is a quickstart:
+the first keys, notes and links, Org, the packages Grimacs has, and recipes for
+your init file. Each change to Grimacs updates it.
+
+Open it again with C-h t, M-x grimacs-guide, or the start screen's last item.
+S-TAB folds every heading, to show the outline; TAB on a heading opens it.
+q goes back.
+
+* Start here
+
+- C- is Ctrl, the real Control key, on a Mac too.
+- M- is Alt, Option on a Mac.
+- s- is Cmd on a Mac, the Windows key on Windows.
+- C-x C-f means Ctrl+X, then Ctrl+F.
+
+No keyboard at hand? The chips at the foot of the screen (C-x, C-c, M-x, C-g)
+open a list of what can come next. Settings > Controls > On-screen keyboard in
+Grimacs (off at first) adds a keyboard button at the top, and so does
+M-x grimacs-on-screen-keyboard.
+
+Lost? C-g quits what is pending. C-h k, then a key, says what the key runs.
+Pause after C-x or C-c, and which-key lists the keys that can follow. Every
+command can be run by its name: M-x, then the name.
+
+* The first keys
+
+- C-x C-f :: find-file, open a note or a file, or make a new one
+- C-x C-s :: save-buffer, save it
+- C-x b :: switch-to-buffer, go to another open buffer
+- C-x k :: kill-buffer, close a buffer
+- C-/ :: undo, undo the last change
+- C-s :: isearch-forward, search forward (C-s again for the next match)
+- C-g :: keyboard-quit, quit what is pending
+- M-x :: execute-extended-command, run any command by name
+- C-h k :: describe-key, say what a key runs
+- C-h t :: grimacs-guide, this guide
+- C-c d :: dashboard-open, the start screen
+- C-+ :: grimacs-zoom-in, larger text (Cmd and + on a Mac)
+- C-- :: grimacs-zoom-out, smaller text
+- C-x C-c :: save-buffers-kill-terminal, save and leave Grimacs
+
+* Notes and links
+
+Your notes are org-roam notes: each has an ID and a title, and links between
+notes are kept both ways. They live in the Notes folder of Grimoire's data
+folder. On a Mac or Linux, an org-roam folder you already have can be your
+notes instead: see the recipes.
+
+- C-c n f :: org-roam-node-find, find a note by its title, or make one
+- C-c n i :: org-roam-node-insert, link to a note at the caret; a new title makes the note
+- C-c n l :: org-roam-buffer-toggle, what links here: notes and notebook pages
+- C-c n g :: grimacs-graph, the Graph of your notes and notebooks
+- C-c n d d :: org-roam-dailies-goto-today, today's daily note
+- C-c n d n :: org-roam-dailies-capture-today, add to today's daily note
+- C-c C-o :: org-open-at-point, follow the link at the caret (RET does too); on a heading, its entry's links
+
+** Handwriting beside text
+
+- On a notebook page, Links bar > New link, then the lasso, then Link to... >
+  Note... links what you circled to a note, or makes a new note for it. The
+  page and the note then list each other in their backlinks.
+- Following that link on the page opens the note in Grimacs. Back returns to
+  the page as you left it.
+- C-x p p opens a notebook from Grimacs.
+- The Graph shows your notes as one more island beside the notebooks.
+
+* Org basics
+
+- TAB :: org-cycle, on a heading: fold or open it; in a table: the next cell
+- S-TAB :: org-global-cycle, the top headings only, then every heading, then all
+- M-RET :: org-meta-return, a new heading or list item like the one at the caret
+- M-<left> :: org-metaleft, a heading or item one level up
+- M-<right> :: org-metaright, a heading or item one level down
+- M-<up> :: org-metaup, move the heading or item up, before the one above it
+- M-<down> :: org-metadown, move it down, after the one below it
+- C-c C-t :: org-todo, TODO, then DONE, then neither
+- S-<right> :: org-shiftright, on a heading: the next TODO keyword
+- S-<up> :: org-priority-up, on a heading: a higher priority
+- C-c C-q :: org-set-tags-command, a heading's tags
+- C-c . :: org-time-stamp, a date
+- C-c C-s :: org-schedule, schedule a heading
+- C-c C-d :: org-deadline, give a heading a deadline
+- C-c a :: org-agenda, the week ahead and the TODO list
+- C-c | :: org-table-create-or-convert-from-region, a table
+- C-c C-w :: org-refile, move a heading under another one
+- C-c C-l :: org-insert-link, a link to anything
+- C-c C-e :: org-export-dispatch, export to Markdown, HTML or plain text
+
+* With evil mode on
+
+M-x evil-mode turns Vim's keys on and off; Grimacs remembers the choice. The
+keys are standard Evil's. Esc goes back to normal state; C-g quits what is
+pending, as in Emacs, and leaves insert state on. In a note RET goes to the
+next line; C-c C-o follows a link. SPC moves right, as l does: Evil has no
+leader until your init file sets one (see the recipes). With
+(evil-set-leader 'normal (kbd "SPC")) in it, SPC in normal state is a leader:
+
+- SPC f f :: find-file, open a note or a file
+- SPC f r :: recentf, a recent file
+- SPC b b :: switch-to-buffer, another buffer
+- SPC n r f :: org-roam-node-find, find a note
+- SPC n r i :: org-roam-node-insert, link to a note
+- SPC n r d t :: org-roam-dailies-goto-today, today's daily note
+- SPC : :: execute-extended-command, M-x
+- SPC t e :: evil-mode, evil off again
+
+* Packages
+
+Each package below is part of Grimacs. Its use-package block in your init file
+runs, and (featurep 'NAME) is t. Another package's block is skipped, with one
+line in *Warnings*.
+
+- org :: Org mode for .org notes: headings, lists, TODO, dates, tables and export. Always on.
+- org-roam :: notes with IDs, links both ways, and the Graph. Always on.
+- org-roam-dailies :: a note a day (C-c n d d). org-roam-dailies-directory sets their folder, "daily/" at first.
+- md-roam :: .md notes are org-roam notes too, as md-roam reads them: the id: and title: of a front matter between --- lines.
+- markdown-mode :: .md files open in Markdown mode.
+- evil :: Vim's keys. Off at first: M-x evil-mode, or (evil-mode 1) in your init file.
+- evil-collection :: its block runs; Grimacs's own buffers already take evil's keys.
+- which-key :: after C-x, C-c or another prefix, the keys that can follow. On at first; (which-key-mode -1) turns it off.
+- vertico :: M-x, C-x C-f and C-x b show what matches in a column as you type. Always on.
+- dashboard :: the start screen (C-c d). (setq initial-buffer-choice t) starts in *scratch* instead.
+- dired :: C-x d lists a folder, in dread, Grimacs's dired.
+- recentf :: M-x recentf: the files opened last. recentf-max-saved-items keeps 20 at first.
+- bookmark :: C-x r m sets a bookmark, C-x r b jumps to one, C-x r l lists them.
+- saveplace :: the buffers open when Grimacs closed are back in C-x b's list at the next start, each with its caret where it was.
+- savehist :: its block runs; Grimacs keeps its recent files, bookmarks and buffers by itself.
+- crux :: C-c I opens your init file (crux-find-user-init-file).
+- emacs :: (use-package emacs ...) blocks run, for settings of Emacs itself.
+
+* Recipes for your init file
+
+Your init file is ~/.grimacs.d/init.el on a computer, and grimoire/grimacs/init.el
+in the data folder on a reader. C-c I opens it; in it, C-c C-e applies it.
+Copy any block below into it. A form Grimacs does not have is listed in
+*Warnings* (C-x b *Warnings*), and Grimacs always opens, whatever the file
+holds. Every form Grimacs reads is in docs/GRIMACS-INIT.md, in Grimoire's
+repository.
+
+** Vim's keys
+
+#+begin_src emacs-lisp
+(evil-mode 1)
+#+end_src
+
+** SPC as evil's leader
+
+SPC in normal state then leads to the keys under With evil mode on.
+
+#+begin_src emacs-lisp
+(evil-set-leader 'normal (kbd "SPC"))
+#+end_src
+
+** Y to the line's end, C-u to scroll up
+
+In standard Evil, Y yanks the whole line and C-u is a count of 4.
+
+#+begin_src emacs-lisp
+(setq evil-want-Y-yank-to-eol t)
+(setq evil-want-C-u-scroll t)
+#+end_src
+
+** which-key sooner
+
+#+begin_src emacs-lisp
+(setq which-key-idle-delay 0.4)
+#+end_src
+
+** y or n for yes or no
+
+#+begin_src emacs-lisp
+(setq use-short-answers t)
+#+end_src
+
+** No blank line between list items
+
+Grimacs puts a blank line before M-RET's new item. To keep items together:
+
+#+begin_src emacs-lisp
+(setq org-blank-before-new-entry '((heading . auto) (plain-list-item . nil)))
+#+end_src
+
+** Your daily notes in another folder
+
+#+begin_src emacs-lisp
+(setq org-roam-dailies-directory "journal/")
+#+end_src
+
+** Your org-roam folder as your notes, on a Mac or Linux
+
+From the next start, Grimacs, the Graph and the backlinks use it.
+
+#+begin_src emacs-lisp
+(setq org-roam-directory "~/org-roam")
+#+end_src
+
+** Longer lines for M-q
+
+#+begin_src emacs-lisp
+(setq fill-column 80)
+#+end_src
+
+** Save files as you type, on a computer
+
+Notes are always saved as you go; this does the same for other files.
+
+#+begin_src emacs-lisp
+(auto-save-visited-mode 1)
+(setq auto-save-visited-interval 10)
+#+end_src
+
+** Your own keys
+
+#+begin_src emacs-lisp
+(keymap-global-set "C-c j" #'org-roam-dailies-goto-today)
+(keymap-set org-mode-map "C-c t" #'org-todo)
+(which-key-add-key-based-replacements "C-c n" "notes")
+#+end_src
+
+** A command of your own
+
+It is in M-x's list, with its first line beside it, and a key can run it.
+
+#+begin_src emacs-lisp
+(defun my/inbox ()
+  "Open the inbox note and go to its end."
+  (interactive)
+  (find-file (expand-file-name "inbox.org" org-roam-directory))
+  (end-of-buffer))
+(keymap-global-set "C-c i" #'my/inbox)
+#+end_src
+
+** Today's daily note at every start
+
+#+begin_src emacs-lisp
+(add-hook 'emacs-startup-hook #'org-roam-dailies-goto-today)
+#+end_src
+
+** Settings in one use-package block
+
+#+begin_src emacs-lisp
+(use-package org-roam
+  :custom (org-roam-dailies-directory "journal/")
+  :bind (("C-c n l" . org-roam-buffer-toggle)))
+#+end_src
+
+** The Command key as Meta, on a Mac
+
+#+begin_src emacs-lisp
+(setq mac-command-modifier 'meta)
+#+end_src
+
+* Not yet in Grimacs
+
+Asked for, and planned. Each moves to New in Grimacs when it lands.
+
+- Search the text of every note: ~consult-ripgrep~, ~rgrep~.
+- Words in any order in the minibuffer's prompts: ~orderless~.
+- Snippets, and org-tempo's <s TAB: ~yasnippet~, ~org-tempo~.
+- A centered text column: ~olivetti-mode~.
+- TODO keywords of your own: ~org-todo-keywords~.
+- A CLOSED: time on DONE: ~org-log-done~.
+- Link completion while typing [[: ~org-roam-completion-everywhere~.
+- Capture templates of your own: ~org-capture-templates~, ~org-roam-capture-templates~.
+- RET continues a list: ~org-autolist~.
+- Brackets and quotes closed as you type them: ~electric-pair-mode~.
+- Jump to any word on the screen: ~avy~, ~avy-goto-char~.
+- The last session's buffers, folds and layout, restored at the next open: ~desktop-save-mode~.
+- Spell checking: ~flyspell-mode~, ~jinx~.
+
+* New in Grimacs
+
+Newest first. Each change to Grimacs adds its line here.
+
+** 2.5
+
+Grimacs's first version.
+
+- 2026-12-19: org-roam made fast, measured up to 5,000 notes: C-c n f, the backlinks buffer and the index; C-c C-o on a heading follows its entry's links, as Org does.
+- 2026-12-19: evil mode is standard Evil: SPC moves right, and the leader is the one your init file sets (evil-set-leader); registers, marks and the jump list, macros, replace and Emacs state, digraphs (C-k), and folds (zo, zc, za).
+- 2026-12-17: this guide (C-h t, M-x grimacs-guide, the start screen's last item).
+- 2026-12-17: M-RET puts a blank line before a new list item, as org-blank-before-new-entry says.
+- 2026-12-17: Ctrl and + or - (Cmd on a Mac) change the text's size; DONE on a gray badge; S-TAB from inside a subtree folds everything.
+- 2026-12-17: on a Mac or Linux, org-roam-directory in your init file chooses the notes folder.
+- 2026-12-16: the on-screen keyboard is a setting, off at first.
+- 2026-12-16: org-indent-mode; a link or emphasis shows its markup only while the caret is inside it.
+- 2026-12-16: tables, refile and archive, and export (C-c C-e).
+- 2026-12-16: dates and the agenda: timestamps, schedule, deadline, C-c a.
+- 2026-12-16: folding, subtree moves and levels, priorities, TODO by S-arrows, statistics cookies, narrowing.
+- 2026-12-16: query-replace, fill, transpose, word case, occur, keyboard macros, registers and rectangles.
+- 2026-12-16: a new note's header, subtler heading sizes, and C-c n i anywhere.
+- 2026-12-16: your init file, read as data.
+- 2026-12-16: on a Mac or Linux, C-x C-f and dread reach your home folder.
+- 2026-12-16: C-x C-c, org-pretty, dread (C-x d), and Grimacs on the home row.
+- 2026-12-16: Grimacs itself: org-roam notes beside your notebooks.

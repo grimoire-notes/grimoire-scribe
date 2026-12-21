@@ -183,6 +183,12 @@ pub fn line_in_reach(body: Rect, x0: f32, y0: f32, x1: f32, y1: f32) -> Option<(
 /// was asked, by the app's clock (`now_ms`), and how long after. It is due once that long has gone since it was
 /// asked, a duration on the u32 clock (`now.wrapping_sub(asked)`), so a request comes due the same at any uptime,
 /// past 2^31 ms and across the clock's wrap at 2^32 too. One stands at a time, the soonest asked for.
+///
+/// A host's tick reads the clock once, at its start, and may draw a pass in which the module asks again: that request
+/// is stamped a little after the `now` the tick then asks `due` with. A request asked up to REDRAW_AHEAD_MAX after
+/// `now` is one of these, not yet due (and not one asked 2^32 ms less that much before): its time runs from when it was
+/// asked.
+pub const REDRAW_AHEAD_MAX: u32 = 60_000;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Redraw {
     asked: u32,
@@ -201,11 +207,16 @@ impl Redraw {
 
     /// Whether the request is due at `now`.
     pub fn due(&self, now: u32) -> bool {
-        now.wrapping_sub(self.asked) >= self.after
+        self.left(now) == 0
     }
 
-    /// How long until the request is due at `now`; 0 once it is.
+    /// How long until the request is due at `now`; 0 once it is. A request asked after `now` (by REDRAW_AHEAD_MAX at
+    /// most: a pass of the tick whose start `now` is) is due its delay after it was asked.
     pub fn left(&self, now: u32) -> u32 {
+        let ahead = self.asked.wrapping_sub(now);
+        if ahead <= REDRAW_AHEAD_MAX {
+            return self.after.saturating_add(ahead);
+        }
         self.after.saturating_sub(now.wrapping_sub(self.asked))
     }
 }
