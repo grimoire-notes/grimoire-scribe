@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Grimoire 1.0.0-beta\n"
 "Report-Msgid-Bugs-To: https://github.com/ganten1998/grimoire-scribe/issues\n"
-"POT-Creation-Date: 2026-12-21 13:56-0600\n"
+"POT-Creation-Date: 2026-12-21 17:34-0600\n"
 "PO-Revision-Date: 2026-10-20 08:02-0500\n"
 "Last-Translator: draft\n"
 "Language-Team: Spanish\n"
@@ -5334,6 +5334,23 @@ msgid ""
 msgstr ""
 "Señala la imagen y pulsa el botón Picture-in-Picture de Firefox, o haz clic "
 "derecho sobre ella y elige Picture-in-Picture."
+
+#. TRANSLATORS: Live view in the browser, beside its buttons for a few seconds, when its picture
+#. in picture button could do nothing: the browser would neither float the picture nor open a
+#. window of its own for it (an app that shows the page in a view of its own may allow neither).
+#: rust/src/httpd.rs
+msgid "This browser would not float the picture or open another window for it."
+msgstr ""
+"Este navegador no quiso hacer flotar la imagen ni abrirle otra ventana."
+
+#. TRANSLATORS: Live view in the browser, beside its buttons for a few seconds: picture in picture
+#. was only set up by this press (the browser floats it from the next one), so the button is to
+#. be pressed once more.
+#: rust/src/httpd.rs
+msgid "Picture in picture needed a moment to start. Press it again."
+msgstr ""
+"La imagen en imagen necesitaba un momento para arrancar. Vuelve a pulsar el "
+"botón."
 
 #. TRANSLATORS: Live view's help in the browser on how to get the sharpest picture in picture,
 #. which browsers give only to pages they treat as secure (the Kindle's page is plain HTTP).

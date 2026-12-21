@@ -4282,6 +4282,45 @@ Each item is a question; only what the owner reports is a result.
 4. **The start screen on small screens**: with five items, does the start screen still fit sideways and on the
    smallest display, with nothing cut off?
 
+## 2.5, Live view in Safari: the look at the view's size, picture in picture that falls back (issues #616, #617): browser checks
+
+Not yet run in Safari. Automated, in `make check` through tests/live_check.sh: tests/live_browser_check.js keeps the
+look's loop from before 2.5 as the reference and checks that the view's pixels (and video PiP's, and a recording's)
+match it within 1 of 255 a channel on a screen of 1 px ruling, dither, a ramp and gray ink, in the plain look,
+inverted, a warm light, a dim light, transparent paper (inverted and not), at Fit, Actual size and a PiP window's
+size, with quick ink over them and video PiP's fill under them (a recording's to the bit); that a Warmth or
+Brightness step reads none of the screen's pixels and draws the view once; that a page turn reads the screen once,
+64 rows at a time; that a recording's picture waits while a slider is held and catches up once when it is let go;
+the memory a step and a page turn ask for at 1920 x 2560 (memory(): a step 0 bytes read or made, a turn 19.66 MB
+read, nothing made; before 2.5 each 39.32 MB read and 18.08 MB made); a tier that fails falling to the next and the
+line when none floats; video PiP made at the press where the capture would take frames by itself; and a stream quiet
+for 40 s ended and connected again (not while asleep).
+
+In Safari on a Mac (the latest, and the oldest the owner still uses), over the Kindle's plain http address, with the
+Kindle showing a page of ruled lines and some writing:
+
+1. **A Warmth drag**: Live view Settings, drag Warmth from end to end and back for ten seconds without letting go,
+   then Brightness the same. Does the picture follow the thumb smoothly, the tab never reloading or showing "This
+   webpage was reloaded because a problem occurred"? Write on the Kindle during the drag: does the ink keep coming?
+   Safari's Develop, Show Web Inspector, Timelines, Memory: does the page's memory stay flat during the drag (before
+   2.5 it climbed by tens of MB a step)?
+2. **The same picture**: compare the page with a screenshot taken before updating, at the same Fit and look (plain,
+   Invert, Warmth 24 at 100%, Brightness 10%, Transparent paper): the ruled lines as heavy, the gray ink the same gray?
+3. **Falling out of step**: leave the tab in the background for five minutes while writing on the Kindle, then come
+   back. Within a few seconds, does the picture match the Kindle's screen whole (if not at once, within 40 s, when a
+   quiet stream is ended and the page connects again)? Turn the Kindle's Wi-Fi off for a minute and on: does the page
+   connect again and draw the whole screen, with no tiles left from before?
+4. **Picture in picture**: press the rail's Picture in picture. Does the picture float at the first press? If the line
+   "Picture in picture needed a moment to start. Press it again." shows, does the second press float it? Write on the
+   Kindle: does the floating picture follow the pen? Change Warmth while it floats: does it follow?
+5. **Record** while dragging Warmth: does the recording show the look at the moment the slider was let go, with no
+   stall in the page during the drag?
+6. **Napture** (#617): in Napture's Live view, press Picture in picture. Either the picture floats, or a window opens,
+   or a line beside the rail says "This browser would not float the picture or open another window for it." for ten
+   seconds: never nothing.
+7. **Resize**: drag the Safari window's corner around for a few seconds. Does the picture scale smoothly, and come
+   sharp (ruled lines even) a moment after letting go?
+
 ## 2.5, Custom layouts and planners (issue #493): device checks
 
 Not yet run on a device. The Mac's tests cover the model, drawing, storage, the builder's fit on 1404 x 1872, 1860 x
