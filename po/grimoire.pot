@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Grimoire 2.5.0-beta.0\n"
 "Report-Msgid-Bugs-To: https://github.com/ganten1998/grimoire-scribe/issues\n"
-"POT-Creation-Date: 2026-12-19 08:32-0600\n"
+"POT-Creation-Date: 2026-12-21 02:24-0600\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -3577,7 +3577,9 @@ msgid "Capture aborted"
 msgstr ""
 
 #. TRANSLATORS: Grimacs's C-c n f and C-c n i prompt (org-roam's): a note's title. About 400 px at 44 px.
+#. TRANSLATORS: (also) M-x org-roam-refile's prompt (org-roam's): the node the subtree goes under.
 #: rust/src/grimacscapture.rs rust/src/grimacscmd.rs
+#: rust/src/grimacsroamedit.rs
 msgid "Node: "
 msgstr ""
 
@@ -4036,9 +4038,12 @@ msgid "On-screen keyboard disabled"
 msgstr ""
 
 #. TRANSLATORS: (also) when a search finds nothing.
+#. TRANSLATORS: (also) when M-x org-roam-refile's answer is no node.
+#. TRANSLATORS: (also) when M-x org-roam-ref-find's answer is no ref.
 #. TRANSLATORS: the home's search found nothing, above the hint under it.
 #. TRANSLATORS: (also) a toast when a text note's find line (Ctrl+F) finds nothing in the note.
-#: rust/src/grimacscmd.rs rust/src/library.rs rust/src/textnote.rs
+#: rust/src/grimacscmd.rs rust/src/grimacsroamedit.rs rust/src/library.rs
+#: rust/src/textnote.rs
 msgid "No matches"
 msgstr ""
 
@@ -4251,7 +4256,8 @@ msgstr ""
 
 #. TRANSLATORS: Grimacs's echo area when an id: link names no note: %s the id. One line of about 1500 px
 #. at 44 px.
-#: rust/src/grimacscmd.rs
+#. TRANSLATORS: (also) when M-x org-roam-refile's node is gone from the index: %s its id.
+#: rust/src/grimacscmd.rs rust/src/grimacsroamedit.rs
 #, c-format
 msgid "No node with ID %s"
 msgstr ""
@@ -4304,7 +4310,8 @@ msgstr ""
 
 #. TRANSLATORS: Grimacs's prompt for a node's reference, a web address or a citation key (org-roam-ref-add
 #. and -remove). About 400 px at 44 px.
-#: rust/src/grimacscmd.rs
+#. TRANSLATORS: (also) M-x org-roam-ref-find's prompt (org-roam's): a ref, the node that has it visited.
+#: rust/src/grimacscmd.rs rust/src/grimacsroamedit.rs
 msgid "Ref: "
 msgstr ""
 
@@ -4573,7 +4580,9 @@ msgid "Exported to %s"
 msgstr ""
 
 #. TRANSLATORS: Grimacs's echo area when C-c C-w or C-c $ cannot change the other note: %s its name.
+#. TRANSLATORS: (also) when M-x org-roam-extract-subtree cannot write the new note: %s its path in Notes.
 #: rust/src/grimacsexport.rs rust/src/grimacsrefile.rs
+#: rust/src/grimacsroamedit.rs
 #, c-format
 msgid "Cannot write %s"
 msgstr ""
@@ -4923,7 +4932,8 @@ msgid "No such target"
 msgstr ""
 
 #. TRANSLATORS: Grimacs's echo area (Org's own words) for refiling a subtree into itself.
-#: rust/src/grimacsrefile.rs
+#. TRANSLATORS: (also) when M-x org-roam-refile's node is inside the subtree or the region.
+#: rust/src/grimacsrefile.rs rust/src/grimacsroamedit.rs
 msgid "Cannot refile to position inside the tree or region"
 msgstr ""
 
@@ -4942,6 +4952,82 @@ msgstr ""
 #. TRANSLATORS: Grimacs's echo area after C-c C-x A. About 700 px at 44 px.
 #: rust/src/grimacsrefile.rs
 msgid "Subtree archived in sibling Archive"
+msgstr ""
+
+#. TRANSLATORS: Grimacs's echo area (magit-section's own words) for n with no section after point in the
+#. *org-roam* buffer. One line of about 700 px at 44 px.
+#: rust/src/grimacsroambuf.rs
+msgid "No next section"
+msgstr ""
+
+#. TRANSLATORS: Grimacs's echo area (magit-section's own words) for p with no section before point in the
+#. *org-roam* buffer. One line of about 700 px at 44 px.
+#: rust/src/grimacsroambuf.rs
+msgid "No previous section"
+msgstr ""
+
+#. TRANSLATORS: Grimacs's echo area (magit-section's own words) for TAB on the *org-roam* buffer's
+#. title. One line of about 700 px at 44 px.
+#: rust/src/grimacsroambuf.rs
+msgid "Cannot hide root section"
+msgstr ""
+
+#. TRANSLATORS: Grimacs's echo area (magit-section's own words) for ^ on the *org-roam* buffer's
+#. title. One line of about 700 px at 44 px.
+#: rust/src/grimacsroambuf.rs
+msgid "No parent section"
+msgstr ""
+
+#. TRANSLATORS: Grimacs's echo area (org-roam's own words) for RET where the *org-roam* buffer has nothing
+#. to visit (a section's heading). One line of about 1300 px at 44 px.
+#: rust/src/grimacsroambuf.rs
+msgid "There is no thing at point that could be visited"
+msgstr ""
+
+#. TRANSLATORS: Grimacs's echo area (org-roam's own words) for M-x org-roam-promote-entire-buffer when the
+#. note has more than one top heading or text before its first. One line of about 1900 px at 44 px.
+#: rust/src/grimacsroamedit.rs
+msgid ""
+"Cannot promote: multiple root headings or there is extra file-level text"
+msgstr ""
+
+#. TRANSLATORS: Grimacs's echo area (org-roam's own words) for M-x org-roam-extract-subtree before the note's
+#. first heading (or on a heading at its very start). One line of about 800 px at 44 px.
+#: rust/src/grimacsroamedit.rs
+msgid "Already a top-level node"
+msgstr ""
+
+#. TRANSLATORS: Grimacs's prompt (org-roam's own words) for M-x org-roam-extract-subtree: the new note's path
+#. in Notes, its time and title's slug filled in. About 500 px at 44 px.
+#: rust/src/grimacsroamedit.rs
+msgid "Extract node to: "
+msgstr ""
+
+#. TRANSLATORS: Grimacs's echo area (org-roam's own words) when M-x org-roam-extract-subtree's path names a
+#. file that is there already: %s the path in Notes. One line of about 1500 px at 44 px.
+#: rust/src/grimacsroamedit.rs
+#, c-format
+msgid "%s exists. Aborting"
+msgstr ""
+
+#. TRANSLATORS: Grimacs's echo area (org-roam's own words) when M-x org-roam-refile's node is the one at
+#. point. One line of about 1100 px at 44 px.
+#: rust/src/grimacsroamedit.rs
+msgid "Target is the same as current node"
+msgstr ""
+
+#. TRANSLATORS: Grimacs's echo area when M-x org-roam-refile's node is in a Markdown note, which an Org
+#. subtree cannot go in: %s the note's path in Notes. One line of about 1500 px at 44 px.
+#: rust/src/grimacsroamedit.rs
+#, c-format
+msgid "Not an Org note: %s"
+msgstr ""
+
+#. TRANSLATORS: Grimacs's echo area (Org's own words, two spaces after the first sentence as Emacs
+#. writes it) when M-x org-roam-refile's region does not start with a heading or holds one above
+#. its first. C-y is a key (keep it). One line of about 1900 px at 44 px.
+#: rust/src/grimacsroamedit.rs
+msgid "The kill is not a (set of) tree(s).  Use ‘C-y’ to yank anyway"
 msgstr ""
 
 #. TRANSLATORS: Grimacs's echo area when the init file has errors (the forms with them were skipped): %s is the

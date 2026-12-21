@@ -793,9 +793,16 @@ pub fn roam_todo_cycle(text: &str, d: Dialect, at: usize) -> Vec<TextEdit> {
     roamfile::todo_cycle(text, d, at)
 }
 
-/// The *org-roam* buffer's text for node `id`: its title, then Backlinks:, Reflinks: and Pages:.
+/// The *org-roam* buffer's text for node `id` with org-roam's default sections, built whole: its title, then
+/// Backlinks (with Pages after them) and Reflinks (grimacsroambuf.rs).
 pub fn roam_backlinks_text(id: &str) -> Option<String> {
-    roamindex::ix_backlinks_text(id)
+    crate::grimacsroambuf::text_whole(id, &crate::grimacsinit::ROAM_SECTIONS_DEFAULT)
+}
+
+/// Every ref of every node, as org-roam-ref-find lists them (org-roam's refs table: `//example.org`, a
+/// citation's key), with the node.
+pub fn roam_refs() -> Vec<(String, RoamNode)> {
+    roamindex::ix_refs()
 }
 
 /// What the runner's `roam.*` checks read (docs/SIM.md).

@@ -150,6 +150,8 @@ pub mod grimacscapture; // Grimacs's org-roam capture templates and dailies: the
 pub mod grimacsexport; // Grimacs's export: C-c C-e to Markdown, HTML and plain text
 pub mod grimacsorg;
 pub mod grimacsrefile; // Grimacs's refile and archive: C-c C-w, C-c $, C-c C-x a, C-c C-x A
+pub mod grimacsroambuf; // Grimacs's *org-roam* buffer: magit-section's folds and keys, visits, unlinked references
+pub mod grimacsroamedit; // Grimacs's org-roam-extract-subtree, -refile, -ref-find, -promote and -demote-entire-buffer
 pub mod grimacstable; // Grimacs's Org tables: align, cells, rows and columns // Grimacs's Org structure: folding, subtree moves and levels, priorities, cookies, narrowing
 pub mod grimacsedit; // Grimacs's editing commands: query-replace, fill, transpose, case, occur, macros, registers, rectangles
 pub mod grimacsevil; // Grimacs's evil mode: vim's keys on a toggle (Rust only, Grimacs)

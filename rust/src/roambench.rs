@@ -369,6 +369,9 @@ fn code_of(c: char) -> (i32, i32) {
         'a'..='z' => (LETTERS[(c as u8 - b'a') as usize], 0),
         'A'..='Z' => (LETTERS[(c as u8 - b'A') as usize], KEYMOD_SHIFT),
         ' ' => (57, 0),
+        '-' => (12, 0),
+        '1'..='9' => (c as i32 - '1' as i32 + 2, 0),
+        '0' => (11, 0),
         _ => panic!("{c}"),
     }
 }
@@ -629,6 +632,74 @@ fn bench_size(n: usize) -> (Vec<(&'static str, Cell)>, Corpus) {
     }
     put("backlinks: its text alone (query, previews)", blt, String::new());
 
+    // the rest of the backlinks buffer built on idle steps (#612), its slowest step; TAB on Backlinks (a fold of
+    // all of it) and TAB again
+    let (mut rest, mut fold, mut unfold) = (Vec::new(), Vec::new(), Vec::new());
+    let (mut rf_fold, mut rf_unfold, mut rest_steps) = (String::new(), String::new(), 0);
+    for _ in 0..RUNS {
+        let mut a = app_on(&root);
+        visit(&mut a, &top_rel, 0);
+        key(&mut a, 46, C);
+        key(&mut a, 49, 0);
+        key(&mut a, 38, 0);
+        let mut worst = 0f64;
+        rest_steps = 0;
+        while !cur(&mut a).roam.as_ref().is_none_or(|r| r.built()) {
+            let t = Instant::now();
+            crate::grimacsroambuf::step(&mut a);
+            worst = worst.max(ms(t));
+            rest_steps += 1;
+        }
+        rest.push(worst);
+        let at = cur(&mut a).doc.buf.text().find("Backlinks (").unwrap();
+        cur(&mut a).doc.buf.set_caret(at, false);
+        let (t, rf) = timed(&mut a, 15, 0);
+        assert!(!cur(&mut a).doc.buf.hidden().is_empty());
+        fold.push(t);
+        rf_fold = rf;
+        let (t, rf) = timed(&mut a, 15, 0);
+        unfold.push(t);
+        rf_unfold = rf;
+    }
+    put("roam buffer: the rest, slowest step", rest, format!("{rest_steps} steps"));
+    put("roam buffer: a fold (TAB on Backlinks)", fold, rf_fold);
+    put("roam buffer: shown again (TAB)", unfold, rf_unfold);
+
+    // unlinked references (org-roam-unlinked-references-section listed): the search's idle steps, all and the
+    // slowest
+    let (mut ul, mut ul_worst) = (Vec::new(), Vec::new());
+    let mut ul_note = String::new();
+    for _ in 0..COLD_RUNS {
+        let mut a = app_on(&root);
+        {
+            use crate::grimacsinit::RoamSection::*;
+            std::rc::Rc::make_mut(&mut st(&mut a).config).vars.roam_sections = vec![Backlinks { unique: false }, Reflinks, Unlinked];
+        }
+        visit(&mut a, &top_rel, 0);
+        key(&mut a, 46, C);
+        key(&mut a, 49, 0);
+        key(&mut a, 38, 0);
+        crate::grimacsroambuf::finish(&mut a);
+        let (mut worst, mut k) = (0f64, 0);
+        let t0 = Instant::now();
+        loop {
+            let t = Instant::now();
+            let more = crate::grimacsroambuf::step(&mut a);
+            worst = worst.max(ms(t));
+            k += 1;
+            if !more {
+                break;
+            }
+        }
+        ul.push(ms(t0));
+        ul_worst.push(worst);
+        let text = cur(&mut a).doc.buf.text().to_string();
+        let head = text.rfind("Unlinked References").map_or("", |i| text[i..].lines().next().unwrap_or(""));
+        ul_note = format!("{k} steps, {head}");
+    }
+    put("unlinked references: total", ul, ul_note);
+    put("unlinked references: slowest step", ul_worst, String::new());
+
     // a save (C-x C-s) of a short note, and the index told of it; a long note's reindex; the next query after one
     let (mut save, mut reix, mut reix_long, mut next_q) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
     let mut rf_save = String::new();
@@ -703,6 +774,51 @@ fn bench_size(n: usize) -> (Vec<(&'static str, Cell)>, Corpus) {
     }
     put("long note: a character typed (middle)", ch, rf_ch);
     put("long note: a page down (C-v)", pg, rf_pg);
+
+    // org-roam-extract-subtree on a long note (a heading in its middle): the path's RET, the note written, the
+    // source cut and saved; org-roam-refile of that heading to another long note's node: the node's RET
+    let (mut ext, mut rfl) = (Vec::new(), Vec::new());
+    let (mut rf_ext, mut rf_rfl) = (String::new(), String::new());
+    {
+        let lrel = corpus.long[3].clone();
+        let lorig = std::fs::read_to_string(notes.join(&lrel)).unwrap();
+        let heads: Vec<usize> = lorig.match_indices("\n* ").map(|(k, _)| k + 1).collect();
+        let mid = heads[heads.len() / 2] + 2;
+        let mx = |a: &mut App, name: &str| {
+            key(a, 45, KEYMOD_ALT);
+            typ(a, name);
+            key(a, RET, 0);
+        };
+        for _ in 0..RUNS {
+            let mut a = app_on(&root);
+            visit(&mut a, &lrel, mid);
+            mx(&mut a, "org-roam-extract-subtree");
+            let path = probe(&mut a, "mini.input");
+            let (t, rf) = timed(&mut a, RET, 0);
+            assert!(notes.join(&path).exists(), "{path}");
+            ext.push(t);
+            rf_ext = rf;
+            let _ = std::fs::remove_file(notes.join(&path));
+            roam_note_gone(&path);
+            std::fs::write(notes.join(&lrel), &lorig).unwrap();
+            roam_note_saved(&lrel, &lorig);
+        }
+        for _ in 0..RUNS {
+            let mut a = app_on(&root);
+            visit(&mut a, &lrel, mid);
+            let n0 = cur(&mut a).doc.buf.len();
+            mx(&mut a, "org-roam-refile");
+            typ(&mut a, "Long note 5");
+            let (t, rf) = timed(&mut a, RET, 0);
+            assert!(cur(&mut a).doc.buf.len() < n0, "moved");
+            rfl.push(t);
+            rf_rfl = rf;
+            // (neither note saved: the next run reads them as they were)
+            st(&mut a).bufs.iter_mut().for_each(|b| b.dirty = false);
+        }
+    }
+    put("extract-subtree: a long note's heading (RET)", ext, rf_ext);
+    put("refile: a long note's heading (RET)", rfl, rf_rfl);
 
     // capture: C-c n f with a new title, RET (the [Create] row); then C-c C-c
     let (mut cap, mut fin) = (Vec::new(), Vec::new());
