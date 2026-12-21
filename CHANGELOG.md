@@ -142,6 +142,14 @@
   init file's `org-blank-before-new-entry` changes it as in Emacs: for example `(setq org-blank-before-new-entry
   '((heading . auto) (plain-list-item . nil)))` keeps items together, and `auto` follows the spacing a list already
   has.
+- **Grimacs: a guide and quickstart** (#592). C-h t, M-x grimacs-guide and a fifth start screen item, Guide and
+  quickstart, open `*Grimacs Guide*`: the first keys, notes and links, Org, evil's leader, every package Grimacs
+  has, recipes to copy into the init file, what is not in Grimacs yet, and what is new in each version. It is
+  read-only Org (TAB and S-TAB fold it, q goes back) and in English. Tests keep it current: its packages, keys,
+  command names and recipes are checked against Grimacs itself, and a planned feature that lands fails them until the
+  guide lists it as new.
+- New text: the start screen's "Guide and quickstart"; Spanish has it, Polish and Japanese show it in English until
+  their translator's text comes.
 
 - **App frames wait for the panel** (#567). A pass an app asks for (`request_redraw`) is no longer sent while the
   last fast refresh still shows; it is drawn at the first tick after it ends, as a key's or a touch's pass already
