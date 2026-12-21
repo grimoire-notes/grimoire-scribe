@@ -55,7 +55,7 @@ notes instead: see the recipes.
 - C-c n g :: grimacs-graph, the Graph of your notes and notebooks
 - C-c n d d :: org-roam-dailies-goto-today, today's daily note
 - C-c n d n :: org-roam-dailies-capture-today, add to today's daily note
-- C-c C-o :: org-open-at-point, follow the link at the caret (RET does too)
+- C-c C-o :: org-open-at-point, follow the link at the caret (RET does too); on a heading, its entry's links
 
 ** Handwriting beside text
 
@@ -279,6 +279,7 @@ Newest first. Each change to Grimacs adds its line here.
 
 Grimacs's first version.
 
+- 2026-12-19: org-roam made fast, measured up to 5,000 notes: C-c n f, the backlinks buffer and the index; C-c C-o on a heading follows its entry's links, as Org does.
 - 2026-12-19: evil mode is standard Evil: SPC moves right, and the leader is the one your init file sets (evil-set-leader); registers, marks and the jump list, macros, replace and Emacs state, digraphs (C-k), and folds (zo, zc, za).
 - 2026-12-17: this guide (C-h t, M-x grimacs-guide, the start screen's last item).
 - 2026-12-17: M-RET puts a blank line before a new list item, as org-blank-before-new-entry says.
