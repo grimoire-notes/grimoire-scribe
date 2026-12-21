@@ -512,6 +512,12 @@ pub fn roam_complete() -> bool {
     roamindex::ix_complete()
 }
 
+/// Whether the index has something from before to answer with while a pass runs: its cache was read, or a pass
+/// has ended in this run. Until then a question waits for it a little (node-find's 300 ms); after, it never does.
+pub fn roam_warm() -> bool {
+    roamindex::ix_warm()
+}
+
 /// Files checked, of how many.
 pub fn roam_progress() -> (usize, usize) {
     roamindex::ix_progress()
@@ -1348,6 +1354,61 @@ mod tests {
         }
         assert!(!r.join("x").exists());
         assert_eq!(roam_daily((2026, 12, 15), true).map(|c| c.rel), Ok("daily/2026-12-15.org".into()));
+        let _ = std::fs::remove_dir_all(&r);
+    }
+
+    /// A cache bigger than a step's part (#606): written a part a step and begun again when a note changes under
+    /// the write, the file then what memory holds; read back a part a step, each step's part at most 64 KiB, to the
+    /// same state a query's whole load gives.
+    #[test]
+    fn a_big_cache_is_written_and_read_a_part_a_step() {
+        let r = root("parts");
+        let notes = r.join("notes");
+        for k in 0..1200 {
+            let links: String = (0..4).map(|j| format!("[[id:P{}][to {}]] ", (k * 7 + j) % 1200, j)).collect();
+            std::fs::write(notes.join(format!("n{k:03}.org")), format!(":PROPERTIES:\n:ID: P{k}\n:END:\n#+title: Note number {k}\n\n{links}\n* A heading\n:PROPERTIES:\n:ID: P{k}-h\n:END:\n")).unwrap();
+        }
+        let cache = r.join("roam-index.ini");
+        // the pass, then the write's parts (the last one's step answers false); a note saved under the write begins
+        // it again
+        let mut kinds = Vec::new();
+        let mut saved = false;
+        while roam_step() {
+            let k = crate::roamindex::roamindex_step_kind();
+            if k == "write" && !saved {
+                roam_note_saved("n000.org", ":PROPERTIES:\n:ID: P0\n:END:\n#+title: Zero, saved under the write\n");
+                saved = true;
+            }
+            kinds.push(k);
+        }
+        assert!(saved, "{kinds:?}");
+        let writes = kinds.iter().filter(|k| **k == "write").count() + 1;
+        let (files, books) = crate::roamindex::roamindex_snapshot();
+        let text = crate::roamindex::roamindex_text(&files, &books);
+        assert!(text.len() > 3 * 64 * 1024, "{}", text.len());
+        assert!(writes > text.len() / (64 * 1024) + 1, "{writes} parts for {} bytes, one of them before the save", text.len());
+        assert_eq!(std::fs::read(&cache).unwrap(), text.as_bytes(), "the file is what memory holds, the save in it");
+        assert!(!r.join("roam-index.ini.tmp").exists());
+        // read again a part a step: each step's part at most 64 KiB, the same state at its end
+        crate::roamindex::roamindex_forget();
+        let before = crate::roamindex::roamindex_reads();
+        let mut loads = 0;
+        loop {
+            roam_step();
+            if crate::roamindex::roamindex_step_kind() != "load" {
+                break;
+            }
+            loads += 1;
+        }
+        assert_eq!(crate::roamindex::roamindex_reads() - before, 1, "the cache, and no note");
+        assert!(loads > text.len() / (64 * 1024), "{loads} parts for {} bytes", text.len());
+        assert_eq!(crate::roamindex::roamindex_snapshot(), (files.clone(), books.clone()));
+        assert!(roam_warm());
+        assert_eq!(roam_title_of("P0").as_deref(), Some("Zero, saved under the write"));
+        // a query's load reads it whole, the same
+        crate::roamindex::roamindex_forget();
+        assert_eq!(roam_title_of("P1199").as_deref(), Some("Note number 1199"));
+        assert_eq!(crate::roamindex::roamindex_snapshot(), (files, books));
         let _ = std::fs::remove_dir_all(&r);
     }
 

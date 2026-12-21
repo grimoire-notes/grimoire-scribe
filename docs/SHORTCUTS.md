@@ -439,7 +439,10 @@ and counted; unknown future lines are carried within the limits in FORMAT.md.
 
 Key names include letters, digits, Left/Right/Up/Down, PageUp/PageDown, Space, Enter, Tab,
 Escape, VolumeUp/VolumeDown, PlayPause, NextSong/PreviousSong, Home, End, Back and `codeNN` (Linux
-evdev number 1–767). Modifiers Ctrl, Shift, Alt, Meta match exactly. Gamepad buttons are named
+evdev number 1–767). Modifiers Ctrl, Shift, Alt, Meta match exactly. A modifier pressed on its own
+is no shortcut: Grimoire takes a modifier only as part of the key pressed with it (and of a pen or
+touch event, as Shift held while + is tapped), and a line binding one alone (`key.code42=...`) never
+acts for a paired keyboard. An open app gets it as a key of its own ([APPS.md](APPS.md#lifecycle-and-exports)). Gamepad buttons are named
 South, East, North, West, L1, R1, L2, R2, Select, Start, Up, Down, Left, Right, LT, RT (analog
 triggers, above), or numbered 256–767. Later duplicate bindings replace earlier ones. Up to 64 bindings and 64 KiB of
 configuration are accepted. An existing empty file deliberately disables mappings.
@@ -753,8 +756,9 @@ M-x has the rest by name: org-id-get-create; org-roam-alias-add and -remove, org
 org-roam-ref-add and -remove (in `.org` notes only); org-roam-node-random, org-roam-db-sync, org-roam-capture,
 grimacs-capture-markdown, grimacs-chord-chart, recentf, revert-buffer, recover-this-file and butterfly.
 
-`M-x evil-mode` turns on vim's keys as Doom Emacs has them (normal, insert and visual state, operators and text
-objects, `.`, `:` and the SPC leader; docs/GRIMACS.md section 2.9); C-x, C-c and M-x keep working in every state.
+`M-x evil-mode` turns on vim's keys as standard Evil has them (normal, insert, visual, replace and Emacs state,
+operators and text objects, registers, marks, macros, `.` and `:`; a leader only when the init file sets one with
+evil-set-leader; docs/GRIMACS.md section 2.9); C-x, C-c and M-x keep working in every state.
 
 In the minibuffer typing filters at once; C-n, C-p and the arrows move; Page Down and Up (C-v, M-v) page; Tab
 completes the common prefix; RET takes the selected row (or the input when nothing matches); M-RET takes the input

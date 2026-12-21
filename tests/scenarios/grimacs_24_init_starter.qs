@@ -4,7 +4,7 @@
 # Grimacs's init file (#548) on a reader: the start screen's fourth item, "Open private configuration", opens
 # /grimacs/init.el, not there yet, as the starter (unsaved, in Emacs-Lisp mode); the 2 s write puts it in the data
 # folder's grimacs folder; C-c C-e applies it ("Loaded"), and its C-c j opens today's daily note; C-c I goes back to
-# the init file.
+# the init file. (2551 bytes: the starter names evil-set-leader for a leader, #607.)
 wait 300
 action grimacs
 wait 300
@@ -21,7 +21,7 @@ expect grimacs.echo is A starter init file. C-c C-e applies it.
 expect grimacs.disk is -
 wait 2600
 expect grimacs.dirty is 0
-expect grimacs.disk.bytes is 2421
+expect grimacs.disk.bytes is 2551
 # C-c C-e: the starter applied
 key 46 1
 keyup 46 1

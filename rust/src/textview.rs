@@ -579,6 +579,8 @@ struct Row {
     indent: i32,
     caret: Option<i32>,
     sel: Option<(i32, i32)>,
+    /// what was drawn there is gone (an overlay covered it): drawn again whatever it holds
+    stale: bool,
 }
 
 /// What was drawn and where. `body` is set by the host before painting; the rest is private (lay, first, rows,
@@ -808,7 +810,7 @@ pub fn textview_paint(c: &mut Canvas, d: &mut TextDoc, full: bool, follow: bool)
                 links.push((Rect::new(body.x + x0, body.y + l.y - y0, x1 - x0, l.h), p.start + a));
             }
         }
-        let mut row = Row { y: l.y - y0, h: l.h, text: text[l.start..l.end].to_string(), spans, block: p.fmt.block, scale: p.fmt.scale, task: p.fmt.task, indent: l.indent, caret, sel };
+        let mut row = Row { y: l.y - y0, h: l.h, text: text[l.start..l.end].to_string(), spans, block: p.fmt.block, scale: p.fmt.scale, task: p.fmt.task, indent: l.indent, caret, sel, stale: false };
         // (a folded heading's last line: the dots after its text, gray)
         if p.fmt.dots && l.last {
             let n = row.text.len();
@@ -993,6 +995,29 @@ pub fn textview_settle_due(d: &mut TextDoc, now: u32) -> Option<Rect> {
 pub fn textview_forget(d: &mut TextDoc) {
     d.view.rows.clear();
     d.view.bar = None;
+}
+
+/// The next paint draws again the rows that reach into `r`, and the scroll bar when its strip does (an overlay
+/// covered them and is gone; the host cleared what it covered): the rest of the body as it is.
+pub fn textview_forget_in(d: &mut TextDoc, r: Rect) {
+    let body = d.view.body;
+    for row in d.view.rows.iter_mut() {
+        if !rect_is_empty(rect_intersect(Rect::new(body.x, body.y + row.y, body.w, row.h), r)) {
+            row.stale = true;
+        }
+    }
+    if !rect_is_empty(rect_intersect(bar_track(body), r)) {
+        d.view.bar = None;
+    }
+}
+
+/// textview_paint of the rows that changed (not `full`), the grayscale settle left as it was: for a host that
+/// refreshes what it returns in grays itself (Grimacs's overlays, #606).
+pub fn textview_paint_settled(c: &mut Canvas, d: &mut TextDoc, follow: bool) -> Vec<Rect> {
+    let (at, r) = (d.view.settle_at, d.view.settle_rect);
+    let rects = textview_paint(c, d, false, follow);
+    (d.view.settle_at, d.view.settle_rect) = (at, r);
+    rects
 }
 
 // ---- read-only accessors (what textnote's probe and control points read, and Grimacs's probes, taps and mode
@@ -1242,6 +1267,69 @@ pub(crate) fn textview_place(d: &mut TextDoc, x: f32, y: f32, extend: bool) -> b
         d.hist.seal();
     }
     moved
+}
+
+/// The visual line holding byte `off` (the caret's own when it is the caret's place).
+pub fn textview_line_of(d: &TextDoc, off: usize) -> usize {
+    d.view.lay.line_of(off.min(d.buf.len()), d.buf.at_end && off == d.buf.caret())
+}
+
+/// Grimacs's evil scrolls: the caret's visual line put at the top of the body (`at` 0, zt), its middle (1, zz) or
+/// its bottom (2, zb), as far as the text allows. The paint after it keeps the caret on the screen.
+pub fn textview_recenter(d: &mut TextDoc, at: u8) {
+    relayout(d);
+    let sh = shaper_of(d);
+    let TextDoc { buf, view: s, .. } = d;
+    let text = buf.text();
+    let g = s.lay.line_of(buf.caret(), buf.at_end);
+    let lg = s.lay.line(&sh, text, g);
+    let need = match at {
+        0 => lg.y,
+        1 => lg.y + lg.h / 2 - s.body.h / 2,
+        _ => lg.y + lg.h - s.body.h,
+    };
+    if need <= 0 {
+        s.first = 0;
+        return;
+    }
+    let mut f = s.lay.line_at_y(need);
+    if at != 0 && s.lay.line(&sh, text, f).y < need {
+        f += 1;
+    }
+    s.first = f.min(g);
+}
+
+/// Grimacs's evil C-e and C-y: the screen moved `n` visual lines down the text (n < 0: up), the caret moved onto
+/// the screen's first (last) line when it would leave it. False when nothing moved.
+pub fn textview_scroll_lines(d: &mut TextDoc, n: i32) -> bool {
+    relayout(d);
+    let sh = shaper_of(d);
+    let TextDoc { buf, view: s, .. } = d;
+    let lines = s.lay.lines.max(1);
+    let to = (s.first as i64 + n as i64).clamp(0, lines as i64 - 1) as usize;
+    if to == s.first {
+        return false;
+    }
+    s.first = to;
+    let text = buf.text();
+    let g = s.lay.line_of(buf.caret(), buf.at_end);
+    let top = s.lay.line(&sh, text, to).y;
+    let mut last = to;
+    while last + 1 < lines {
+        let l = s.lay.line(&sh, text, last + 1);
+        if l.y + l.h - top > s.body.h {
+            break;
+        }
+        last += 1;
+    }
+    let want = if g < to { Some(to) } else if g > last { Some(last) } else { None };
+    if let Some(w) = want {
+        let x = buf.goal_x.unwrap_or_else(|| s.lay.x_of(&sh, buf.text(), buf.caret(), buf.at_end));
+        let (off, at_end) = s.lay.offset_at(&sh, buf.text(), w, x);
+        buf.set_caret_at(off, at_end, false);
+        buf.goal_x = Some(x);
+    }
+    true
 }
 
 /// A screen on (`down`) or back, the caret along when `caret` (textnote's page). False when nothing moved.

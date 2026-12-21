@@ -233,8 +233,10 @@ pub fn dash_draw_item(c: &mut Canvas, r: Rect, i: usize, selected: bool) {
 /// `info` and the feather.
 pub fn dash_draw(c: &mut Canvas, area: Rect, sel: Option<usize>, info: &str) -> DashLayout {
     let l = dash_layout(area);
+    // (inside the caller's clip too: an overlay gone draws again only what it covered, #606)
+    let outer = c.clip;
     canvas_fill(c, area, 255);
-    canvas_set_clip(c, area);
+    canvas_set_clip(c, rect_intersect(area, outer));
     draw_banner(c, l.banner, l.cell);
     let px = dash_px();
     font_draw_centered(c, FontFace::Bold, px * 1.25, l.title, "G R I M A C S", 0);
@@ -243,7 +245,7 @@ pub fn dash_draw(c: &mut Canvas, area: Rect, sel: Option<usize>, info: &str) -> 
     }
     font_draw_centered(c, FontFace::Fixed, px * 0.8, l.info, info, 0x70);
     font_with_icon_side_max(l.footer.w, || font_draw_icon(c, FontFace::Regular, FEATHER, l.footer, 0));
-    canvas_reset_clip(c);
+    c.clip = outer;
     l
 }
 

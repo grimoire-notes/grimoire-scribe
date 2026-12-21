@@ -609,6 +609,7 @@ pub fn chord_of(code: i32, mods: u32) -> Option<String> {
         107 => "<end>",
         108 => "<down>",
         109 => "<next>",
+        110 => "<insert>",
         111 => "<deletechar>",
         59..=68 => return Some(format!("{pre}{}<f{}>", if shift { "S-" } else { "" }, code - 58)),
         _ => "",

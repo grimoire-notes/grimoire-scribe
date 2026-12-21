@@ -354,12 +354,27 @@ const MAPS: &[(&str, MapKey)] = &[
 /// Keys bound per mode by Grimacs itself (level 5): C-c C-e evaluates an Emacs-Lisp buffer and exports an Org one.
 pub const MODE_KEYS: &[(Mode, &str, Cmd)] = &[(Mode::ELisp, "C-c C-e", Cmd::EvalBuffer), (Mode::Org, "C-c C-e", Cmd::Export)];
 
-/// Where a key is looked up: the evil state (Emacs while evil mode is off) and the buffer's mode.
+/// Where a key is looked up: the evil state (Emacs while evil mode is off) and the buffer's mode; `lead`, evil's
+/// state as evil-set-leader names it (one of the LEAD_ bits; 0 with evil mode off), for the leader key.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Ctx {
     pub state: State,
     pub mode: Mode,
+    pub lead: u8,
 }
+
+/// The evil states a leader key works in (evil-set-leader's STATE), as bits: `motion` is normal and visual, as
+/// Evil's motion map is under both; `nil` is all of them.
+pub const LEAD_NORMAL: u8 = 1;
+pub const LEAD_VISUAL: u8 = 2;
+pub const LEAD_INSERT: u8 = 4;
+pub const LEAD_REPLACE: u8 = 8;
+pub const LEAD_EMACS: u8 = 16;
+pub const LEAD_ALL: u8 = 31;
+
+/// `<leader>` in a key sequence as the tables keep it (kbd's `<leader>`): a key no keyboard types. The leader key
+/// typed where evil-set-leader set it is looked up as it (leader_seq).
+pub const LEADER_KEY: &str = "<leader>";
 
 /// What a key runs.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -506,6 +521,20 @@ pub struct Vars {
     pub roam_dir: Option<String>,
     pub full_name: String,
     pub mail: String,
+    /// evil-set-leader's keys: the states (LEAD_ bits) and the key (one chord); none at first, as in Evil
+    pub leader: Vec<(u8, String)>,
+    /// Evil's evil-want-C-u-scroll (C-u scrolls up; nil: universal-argument), evil-want-Y-yank-to-eol (Y to the
+    /// line's end; nil: the line), evil-want-C-i-jump (C-i and TAB jump forward), evil-want-C-u-delete (C-u in
+    /// insert state deletes back to the indentation), evil-want-C-d-scroll (C-d scrolls down; nil: Emacs's C-d),
+    /// evil-want-C-w-delete (C-w in insert state deletes a word; nil: the window map) and evil-shift-width, at
+    /// Evil's defaults
+    pub evil_c_u_scroll: bool,
+    pub evil_y_eol: bool,
+    pub evil_c_i_jump: bool,
+    pub evil_c_u_delete: bool,
+    pub evil_c_d_scroll: bool,
+    pub evil_c_w_delete: bool,
+    pub evil_shift_width: usize,
 }
 
 impl Default for Vars {
@@ -535,6 +564,14 @@ impl Default for Vars {
             roam_dir: None,
             full_name: String::new(),
             mail: String::new(),
+            leader: Vec::new(),
+            evil_c_u_scroll: false,
+            evil_y_eol: false,
+            evil_c_i_jump: true,
+            evil_c_u_delete: false,
+            evil_c_d_scroll: true,
+            evil_c_w_delete: true,
+            evil_shift_width: 4,
         }
     }
 }
@@ -614,6 +651,7 @@ fn named_key(n: &str) -> Option<&'static str> {
         "escape" => "ESC",
         "backspace" => "DEL",
         "delete" | "deletechar" => "<deletechar>",
+        "insert" | "insertchar" => "<insert>",
         "up" => "<up>",
         "down" => "<down>",
         "left" => "<left>",
@@ -681,7 +719,8 @@ fn typeable(ch: &str) -> bool {
 
 /// A key sequence in kbd's syntax (key-valid-p's too): words separated by spaces, each modifiers (`C- M- S- s-`)
 /// and a key (a character, `RET TAB SPC DEL ESC`, or `<name>`); a word of several characters and no modifier is
-/// those characters; `<leader>` is SPC where `leader`. Err: the word that is no key.
+/// those characters; `<leader>` is the leader (LEADER_KEY: the key evil-set-leader names, as the keys are typed)
+/// where `leader`. Err: the word that is no key.
 pub fn kbd(text: &str, leader: bool) -> Result<Vec<String>, String> {
     let mut out = Vec::new();
     for word in text.split_whitespace() {
@@ -690,7 +729,7 @@ pub fn kbd(text: &str, leader: bool) -> Result<Vec<String>, String> {
             if !leader {
                 return Err(word.to_string());
             }
-            out.push("SPC".to_string());
+            out.push(LEADER_KEY.to_string());
             if rest.is_empty() {
                 continue;
             }
@@ -1267,17 +1306,7 @@ impl<'e> Ld<'e> {
                 self.note(line, t);
                 Ok(())
             }
-            "evil-set-leader" => {
-                // (Grimacs's leader is SPC, and it has no local leader: any other is a note)
-                let local = args.get(2).is_some_and(|x| !x.is_nil());
-                let spc = args.get(1).is_some_and(|k| matches!(self.keys_of(k, KeyStyle::Kbd, false, line), Ok(Ok(ref v)) if v.len() == 1 && v[0] == "SPC"));
-                if local {
-                    self.not_here(line, "<localleader>");
-                } else if !spc {
-                    self.not_here(line, "evil-set-leader (Grimacs's leader is SPC)");
-                }
-                Ok(())
-            }
+            "evil-set-leader" => self.set_leader(args, line),
             "require" => {
                 // (a package Grimacs has is there already; a file of the init folder loads with `load`)
                 let f = args.first().map(Sexp::unquoted).and_then(Sexp::sym).unwrap_or("");
@@ -1443,6 +1472,38 @@ impl<'e> Ld<'e> {
             }
             "use-short-answers" => {
                 self.vars.short_answers = boolean(self)?;
+                Ok(())
+            }
+            "evil-want-C-u-scroll" => {
+                self.vars.evil_c_u_scroll = boolean(self)?;
+                Ok(())
+            }
+            "evil-want-Y-yank-to-eol" => {
+                self.vars.evil_y_eol = boolean(self)?;
+                Ok(())
+            }
+            "evil-want-C-i-jump" => {
+                self.vars.evil_c_i_jump = boolean(self)?;
+                Ok(())
+            }
+            "evil-want-C-u-delete" => {
+                self.vars.evil_c_u_delete = boolean(self)?;
+                Ok(())
+            }
+            "evil-want-C-d-scroll" => {
+                self.vars.evil_c_d_scroll = boolean(self)?;
+                Ok(())
+            }
+            "evil-want-C-w-delete" => {
+                self.vars.evil_c_w_delete = boolean(self)?;
+                Ok(())
+            }
+            "evil-shift-width" => {
+                let n = num(self, 1.0, 16.0)?;
+                if n.fract() != 0.0 {
+                    return Err(warn(line, cformat!(tr("%s wants a number."), name)));
+                }
+                self.vars.evil_shift_width = n as usize;
                 Ok(())
             }
             "org-startup-indented" => {
@@ -1779,6 +1840,63 @@ impl<'e> Ld<'e> {
         Ok(())
     }
 
+    /// `(evil-set-leader STATE KEY [LOCALLEADER])`: KEY (one key) is `<leader>` in STATE (a state, a list of them,
+    /// or nil for all), as in Evil; a key set before for a state stays its leader too. No local leader: a note.
+    fn set_leader(&mut self, args: &[Sexp], line: u32) -> R {
+        if args.get(2).is_some_and(|x| !x.is_nil()) {
+            self.not_here(line, "<localleader>");
+            return Ok(());
+        }
+        let x = args.first().map(Sexp::unquoted).ok_or_else(|| self.wants_symbol(line, "evil-set-leader"))?;
+        let names: Vec<&str> = match x {
+            _ if x.is_nil() => vec!["nil"],
+            Sexp::Sym(_, s) => vec![s.as_str()],
+            Sexp::List(_, v) => v.iter().filter_map(Sexp::sym).collect(),
+            _ => return Err(self.wants_symbol(line, "evil-set-leader")),
+        };
+        let mut bits = 0u8;
+        for n in names {
+            bits |= match n {
+                "nil" => LEAD_ALL,
+                "normal" => LEAD_NORMAL,
+                "visual" => LEAD_VISUAL,
+                "insert" => LEAD_INSERT,
+                "replace" => LEAD_REPLACE,
+                "emacs" => LEAD_EMACS,
+                "motion" => LEAD_NORMAL | LEAD_VISUAL,
+                // (operator-pending: Grimacs's leader never comes after an operator)
+                "operator" => 0,
+                _ => {
+                    self.not_here(line, n);
+                    0
+                }
+            };
+        }
+        let key = args.get(1).ok_or_else(|| warn(line, cformat!(tr("Not a key: %s"), "nil")))?;
+        let keys = match self.keys_of(key, KeyStyle::Kbd, false, line)? {
+            Ok(k) => k,
+            Err(_) => return Err(warn(line, cformat!(tr("Not a key: %s"), &key.print(40)))),
+        };
+        if keys.len() != 1 {
+            // (a leader of several keys: the form and its keys named)
+            self.not_here(line, &format!("evil-set-leader {}", keys.join(" ")));
+            return Ok(());
+        }
+        let k = keys.into_iter().next().unwrap_or_default();
+        if RESERVED.contains(&k.as_str()) {
+            return Err(self.cant_bind(line, &k));
+        }
+        if bits == 0 {
+            return Ok(());
+        }
+        // (a key set before stays the leader too, as Evil's binding of it stays)
+        match self.vars.leader.iter_mut().find(|(_, x)| *x == k) {
+            Some((b, _)) => *b |= bits,
+            None => self.vars.leader.push((bits, k)),
+        }
+        Ok(())
+    }
+
     /// A key as a form gives it: `(kbd "...")`, a string, a vector; and whether it is a `[remap CMD]` (its command).
     fn keys_of(&self, x: &Sexp, style: KeyStyle, leader: bool, line: u32) -> R<Result<Vec<String>, Cmd>> {
         let not_key = |t: &str| {
@@ -1892,11 +2010,12 @@ impl<'e> Ld<'e> {
         if keys.iter().any(|k| RESERVED[..2].contains(&k.as_str())) || RESERVED.contains(&keys[0].as_str()) {
             return Err(self.cant_bind(line, &seq));
         }
-        // (a key with keys under it: the built-in tables' prefixes, the leader in normal state, the map's own)
-        let evil_leader = matches!(map.0, State::Normal | State::Visual | State::Motion);
+        // (a key with keys under it: the built-in tables' prefixes, the leader's, the map's own)
         let head = format!("{seq} ");
+        // (`<leader>` against Grimacs's own leader table, which writes it SPC)
+        let lead_head = leader_builtin(&seq).map(|s| format!("{s} "));
         let built_in_prefix = BINDINGS.iter().any(|(k, _)| k.starts_with(&head))
-            || (evil_leader && LEADER.iter().any(|(k, _)| k.starts_with(&head)))
+            || lead_head.as_ref().is_some_and(|h| LEADER.iter().any(|(k, _)| k.starts_with(h.as_str())))
             || MODE_KEYS.iter().any(|(_, k, _)| k.starts_with(&head));
         let own_prefix = self.d.binds.iter().any(|(m, k, d, _)| *m == Some(map) && k.starts_with(&head) && !matches!(d, Def::Nil));
         if built_in_prefix || own_prefix {
@@ -1907,7 +2026,8 @@ impl<'e> Ld<'e> {
         // (a key under one that runs a command: C-x C-f x would take C-x C-f away)
         for n in 1..keys.len() {
             let p = keys[..n].join(" ");
-            let built_in = BINDINGS.iter().any(|(k, _)| *k == p) || (evil_leader && LEADER.iter().any(|(k, _)| *k == p)) || MODE_KEYS.iter().any(|(_, k, _)| *k == p);
+            let lp = leader_builtin(&p);
+            let built_in = BINDINGS.iter().any(|(k, _)| *k == p) || lp.as_ref().is_some_and(|lp| LEADER.iter().any(|(k, _)| k == lp)) || MODE_KEYS.iter().any(|(_, k, _)| *k == p);
             let own = self.d.binds.iter().rev().find(|(m, k, _, _)| *m == Some(map) && *k == p).is_some_and(|(_, _, d, _)| !matches!(d, Def::Nil));
             if built_in || own {
                 return Err(self.cant_bind(line, &seq));
@@ -2663,7 +2783,7 @@ pub fn fill_column(cfg: &Config) -> usize {
 /// The variables of design 4.6.A (and the quiet ones): defvar leaves them, boundp is t for them.
 const VARS: &[&str] = &[
     "auto-mode-alist", "auto-save-default", "auto-save-timeout", "auto-save-visited-interval", "auto-save-visited-mode", "backup-directory-alist", "create-lockfiles",
-    "default-directory", "evil-mode", "fill-column", "grimacs-file-reach", "inhibit-splash-screen", "inhibit-startup-message", "inhibit-startup-screen", "initial-buffer-choice",
+    "default-directory", "evil-mode", "evil-shift-width", "evil-want-C-d-scroll", "evil-want-C-i-jump", "evil-want-C-u-delete", "evil-want-C-u-scroll", "evil-want-C-w-delete", "evil-want-Y-yank-to-eol", "fill-column", "grimacs-file-reach", "inhibit-splash-screen", "inhibit-startup-message", "inhibit-startup-screen", "initial-buffer-choice",
     "mac-command-modifier", "make-backup-files", "ns-command-modifier", "org-blank-before-new-entry", "org-pretty", "org-roam-dailies-directory", "org-roam-directory", "org-startup-indented", "recentf-max-saved-items",
     "system-type", "use-short-answers", "user-emacs-directory", "user-full-name", "user-init-file", "user-mail-address", "which-key-idle-delay", "which-key-mode",
 ];
@@ -2694,6 +2814,13 @@ fn var_in(v: &Vars, uvars: &[(String, Val)], env: &Env, name: &str) -> Option<Va
     let secs = |ms: u32| if ms % 1000 == 0 { Val::Int((ms / 1000) as i64) } else { Val::Float(ms as f64 / 1000.0) };
     Some(match name {
         "evil-mode" => b(v.evil.unwrap_or(false)),
+        "evil-want-C-u-scroll" => b(v.evil_c_u_scroll),
+        "evil-want-Y-yank-to-eol" => b(v.evil_y_eol),
+        "evil-want-C-i-jump" => b(v.evil_c_i_jump),
+        "evil-want-C-u-delete" => b(v.evil_c_u_delete),
+        "evil-want-C-d-scroll" => b(v.evil_c_d_scroll),
+        "evil-want-C-w-delete" => b(v.evil_c_w_delete),
+        "evil-shift-width" => Val::Int(v.evil_shift_width as i64),
         "which-key-mode" => b(v.which_key),
         "which-key-idle-delay" => Val::Float(v.wk_delay_ms as f64 / 1000.0),
         "org-pretty" => b(v.pretty.unwrap_or(true)),
@@ -3106,7 +3233,10 @@ pub const STARTER: &str = r#";;; init.el --- Grimacs's init file  -*- lexical-bi
 ;; A key in Org buffers only.
 ;; (keymap-set org-mode-map "C-c t" #'org-todo)
 
-;; With evil-mode on, SPC n t in normal state opens today's note too.
+;; With evil-mode on: a leader key, as Doom has SPC (standard Evil has
+;; none until you set one), and <leader> n t in normal state opens today's
+;; note too.
+;; (evil-set-leader 'normal (kbd "SPC"))
 (evil-define-key 'normal 'global (kbd "<leader>nt") #'org-roam-dailies-goto-today)
 
 ;; A name for a prefix, in the list of keys that can follow it.
@@ -3177,10 +3307,47 @@ fn found_of(b: &Binding) -> Found {
     }
 }
 
+/// Whether `key` is a leader key (evil-set-leader) in the context's evil state. A key set for normal state leads in
+/// visual state too where Evil's visual and motion maps leave it unbound, as Evil's visual state reads the normal map
+/// after them (C-SPC, not SPC).
+pub fn is_leader(cfg: &Config, lead: u8, key: &str) -> bool {
+    lead != 0
+        && cfg.vars.leader.iter().any(|(bits, k)| {
+            k == key && (bits & lead != 0 || (lead == LEAD_VISUAL && bits & LEAD_NORMAL != 0 && !crate::grimacsevil::evil_binds(key, true)))
+        })
+}
+
+/// A key sequence as the tables keep it: the leader key typed where it leads (is_leader) is `<leader>`.
+pub fn leader_seq(cfg: &Config, ctx: Ctx, seq: &str) -> String {
+    let (first, rest) = seq.split_once(' ').map_or((seq, ""), |(f, r)| (f, r));
+    if !cfg.vars.leader.is_empty() && is_leader(cfg, ctx.lead, first) {
+        return if rest.is_empty() { LEADER_KEY.to_string() } else { format!("{LEADER_KEY} {rest}") };
+    }
+    seq.to_string()
+}
+
+/// A sequence of the user's under `<leader>` as Grimacs's own leader table (LEADER) writes it, `SPC` first. None
+/// for any other.
+fn leader_builtin(seq: &str) -> Option<String> {
+    seq.strip_prefix(LEADER_KEY).filter(|r| r.is_empty() || r.starts_with(' ')).map(|r| format!("SPC{r}"))
+}
+
+/// Grimacs's own keys for a sequence: BINDINGS, and the leader's table only through `<leader>` (a SPC typed is no
+/// leader unless evil-set-leader made it one).
+fn builtin_lookup(seq: &str) -> crate::grimacskeys::Lookup {
+    match leader_builtin(seq) {
+        Some(s) => crate::grimacskeys::lookup(&s),
+        None if seq == "SPC" || seq.starts_with("SPC ") => crate::grimacskeys::Lookup::Undefined,
+        None => crate::grimacskeys::lookup(seq),
+    }
+}
+
 /// A key sequence through the six levels (design 4.6.B): the first level with the keys bound (nil: undefined) or
 /// with keys under them (a prefix) answers; then Grimacs's per-mode table, then BINDINGS and the leader's. A command
 /// a `[remap]` names runs its replacement. The Src is where the user's binding was made.
 pub fn lookup(cfg: &Config, ctx: Ctx, seq: &str) -> (Found, Option<Src>) {
+    let seq = leader_seq(cfg, ctx, seq);
+    let seq = seq.as_str();
     let head = format!("{seq} ");
     for level in user_levels(ctx) {
         for map in &level {
@@ -3201,7 +3368,7 @@ pub fn lookup(cfg: &Config, ctx: Ctx, seq: &str) -> (Found, Option<Src>) {
             prefix |= keys.starts_with(&head);
         }
     }
-    match crate::grimacskeys::lookup(seq) {
+    match builtin_lookup(seq) {
         crate::grimacskeys::Lookup::Cmd(c) => remapped(cfg, c),
         crate::grimacskeys::Lookup::Prefix => (Found::Prefix, None),
         crate::grimacskeys::Lookup::Undefined if prefix => (Found::Prefix, None),
@@ -3239,6 +3406,15 @@ fn wk_label<'c>(cfg: &'c Config, ctx: Ctx, keys: &str) -> Option<&'c str> {
 
 /// which-key's rows for a prefix through the six levels: every key that may follow it, the user's labels on them.
 pub fn which_key_rows(cfg: &Config, ctx: Ctx, prefix: &str) -> Vec<crate::grimacskeys::WkRow> {
+    let typed = prefix;
+    let prefix = leader_seq(cfg, ctx, prefix);
+    let prefix = prefix.as_str();
+    // (Grimacs's own rows: the leader's table only under `<leader>`)
+    let builtin_rows = || match leader_builtin(prefix) {
+        Some(p) => crate::grimacskeys::which_key_rows(&p),
+        None if prefix == "SPC" || prefix.starts_with("SPC ") => Vec::new(),
+        None => crate::grimacskeys::which_key_rows(prefix),
+    };
     let head = format!("{prefix} ");
     let mut keys: Vec<String> = Vec::new();
     let mut add = |rest: &str| {
@@ -3261,15 +3437,15 @@ pub fn which_key_rows(cfg: &Config, ctx: Ctx, prefix: &str) -> Vec<crate::grimac
             }
         }
     }
-    for row in crate::grimacskeys::which_key_rows(prefix) {
+    for row in builtin_rows() {
         add(&row.key);
     }
-    let built = crate::grimacskeys::which_key_rows(prefix);
+    let built = builtin_rows();
     let mut rows = Vec::new();
     for k in keys {
         let seq = format!("{prefix} {k}");
         let (f, _) = lookup(cfg, ctx, &seq);
-        let label = wk_label(cfg, ctx, &seq);
+        let label = wk_label(cfg, ctx, &seq).or_else(|| wk_label(cfg, ctx, &format!("{typed} {k}")));
         let (desc, group) = match &f {
             Found::Undefined => continue,
             Found::Prefix => {
@@ -3360,10 +3536,10 @@ mod tests {
         (cfg, w)
     }
 
-    const NORMAL: Ctx = Ctx { state: State::Normal, mode: Mode::Org };
-    const EMACS_ORG: Ctx = Ctx { state: State::Emacs, mode: Mode::Org };
-    const EMACS_MD: Ctx = Ctx { state: State::Emacs, mode: Mode::Markdown };
-    const EMACS_EL: Ctx = Ctx { state: State::Emacs, mode: Mode::ELisp };
+    const NORMAL: Ctx = Ctx { state: State::Normal, mode: Mode::Org, lead: LEAD_NORMAL };
+    const EMACS_ORG: Ctx = Ctx { state: State::Emacs, mode: Mode::Org, lead: 0 };
+    const EMACS_MD: Ctx = Ctx { state: State::Emacs, mode: Mode::Markdown, lead: 0 };
+    const EMACS_EL: Ctx = Ctx { state: State::Emacs, mode: Mode::ELisp, lead: 0 };
 
     #[test]
     fn settings_of_every_kind_and_their_ranges() {
@@ -3432,7 +3608,7 @@ mod tests {
 
     #[test]
     fn keys_in_every_map_and_the_lookup_order() {
-        let (c, w) = ld("(keymap-global-set \"C-c j\" #'org-roam-dailies-goto-today)\n(global-set-key (kbd \"<f5>\") 'revert-buffer)\n(define-key global-map (kbd \"C-c k\") #'kill-buffer)\n(keymap-set org-mode-map \"C-c t\" #'org-todo)\n(define-key org-mode-map \"\\C-cy\" 'org-todo)\n(keymap-global-unset \"C-z\")\n(global-unset-key (kbd \"C-l\"))\n(keymap-global-set \"C-x C-b\" #'switch-to-buffer)\n(keymap-global-set \"s-k\" #'kill-buffer)\n(evil-define-key 'normal 'global (kbd \"<leader>fz\") #'find-file)\n(evil-define-key '(normal visual) org-mode-map (kbd \"gh\") #'org-metaleft)\n(evil-global-set-key 'normal (kbd \"gb\") #'switch-to-buffer)\n(define-key evil-normal-state-map (kbd \"C-u\") #'scroll-down-command)\n(keymap-set markdown-mode-map \"C-c t\" nil)\n(keymap-set text-mode-map \"C-c v\" #'yank)");
+        let (c, w) = ld("(keymap-global-set \"C-c j\" #'org-roam-dailies-goto-today)\n(global-set-key (kbd \"<f5>\") 'revert-buffer)\n(define-key global-map (kbd \"C-c k\") #'kill-buffer)\n(keymap-set org-mode-map \"C-c t\" #'org-todo)\n(define-key org-mode-map \"\\C-cy\" 'org-todo)\n(keymap-global-unset \"C-z\")\n(global-unset-key (kbd \"C-l\"))\n(keymap-global-set \"C-x C-b\" #'switch-to-buffer)\n(keymap-global-set \"s-k\" #'kill-buffer)\n(evil-define-key 'normal 'global (kbd \"<leader>fz\") #'find-file)\n(evil-define-key '(normal visual) org-mode-map (kbd \"gh\") #'org-metaleft)\n(evil-global-set-key 'normal (kbd \"gb\") #'switch-to-buffer)\n(define-key evil-normal-state-map (kbd \"C-u\") #'scroll-down-command)\n(keymap-set markdown-mode-map \"C-c t\" nil)\n(keymap-set text-mode-map \"C-c v\" #'yank)\n(evil-set-leader 'normal (kbd \"SPC\"))");
         assert!(w.is_empty(), "{w:?}");
         let f = |ctx: Ctx, s: &str| lookup(&c, ctx, s).0;
         assert_eq!(f(EMACS_ORG, "C-c j"), Found::Cmd(Cmd::DailyToday));
@@ -3449,9 +3625,9 @@ mod tests {
         assert_eq!(f(NORMAL, "SPC f z"), Found::Cmd(Cmd::FindFile));
         assert_eq!(f(NORMAL, "SPC f"), Found::Prefix);
         assert_eq!(f(NORMAL, "g h"), Found::Cmd(Cmd::MetaLeft));
-        assert_eq!(f(Ctx { state: State::Visual, mode: Mode::Org }, "g h"), Found::Cmd(Cmd::MetaLeft));
-        assert_eq!(f(Ctx { state: State::Normal, mode: Mode::Markdown }, "g h"), Found::Undefined);
-        assert_eq!(f(Ctx { state: State::Normal, mode: Mode::Markdown }, "g b"), Found::Cmd(Cmd::SwitchBuffer));
+        assert_eq!(f(Ctx { state: State::Visual, mode: Mode::Org, lead: LEAD_VISUAL }, "g h"), Found::Cmd(Cmd::MetaLeft));
+        assert_eq!(f(Ctx { state: State::Normal, mode: Mode::Markdown, lead: LEAD_NORMAL }, "g h"), Found::Undefined);
+        assert_eq!(f(Ctx { state: State::Normal, mode: Mode::Markdown, lead: LEAD_NORMAL }, "g b"), Found::Cmd(Cmd::SwitchBuffer));
         assert_eq!(f(NORMAL, "C-u"), Found::Cmd(Cmd::ScrollDown));
         assert_eq!(f(EMACS_ORG, "C-u"), Found::Undefined);
         assert_eq!(f(NORMAL, "C-c j"), Found::Cmd(Cmd::DailyToday));
@@ -3470,6 +3646,41 @@ mod tests {
         assert!(!md.iter().any(|r| r.key == "t"));
     }
 
+    // Issue #607: no leader until evil-set-leader sets one, as in Evil; then the key (any one, in the states named:
+    // a list, `motion` for normal and visual, nil for all) is `<leader>`, Doom's keys under it, and the user's
+    // `<leader>` keys with them; a key set for normal state leads in visual state only where visual's keys leave it.
+    #[test]
+    fn evil_set_leader_as_evil_has_it() {
+        let visual = Ctx { state: State::Visual, mode: Mode::Org, lead: LEAD_VISUAL };
+        let insert = Ctx { state: State::Insert, mode: Mode::Org, lead: LEAD_INSERT };
+        let (c, w) = ld("(evil-define-key 'normal 'global (kbd \"<leader>fz\") #'find-file)");
+        assert!(w.is_empty(), "{w:?}");
+        assert_eq!(lookup(&c, NORMAL, "SPC f f").0, Found::Undefined);
+        assert_eq!(lookup(&c, NORMAL, "SPC").0, Found::Undefined);
+        assert!(which_key_rows(&c, NORMAL, "SPC").is_empty());
+        let (c, w) = ld("(evil-set-leader 'normal (kbd \"SPC\"))\n(evil-define-key 'normal 'global (kbd \"<leader>fz\") #'find-file)");
+        assert!(w.is_empty(), "{w:?}");
+        assert_eq!(lookup(&c, NORMAL, "SPC f f").0, Found::Cmd(Cmd::FindFile));
+        assert_eq!(lookup(&c, NORMAL, "SPC f z").0, Found::Cmd(Cmd::FindFile));
+        assert_eq!(lookup(&c, NORMAL, "SPC").0, Found::Prefix);
+        assert_eq!(lookup(&c, visual, "SPC f f").0, Found::Undefined, "visual's SPC is evil-forward-char");
+        assert_eq!(lookup(&c, EMACS_ORG, "SPC f f").0, Found::Undefined);
+        assert!(which_key_rows(&c, NORMAL, "SPC").iter().any(|r| r.key == "f" && r.desc == "+file"));
+        assert_eq!(describe_key_text(&c, NORMAL, "SPC f f"), "SPC f f runs the command find-file");
+        let (c, w) = ld("(evil-set-leader '(normal visual) (kbd \",\"))\n(evil-set-leader nil (kbd \"C-SPC\"))\n(evil-set-leader 'normal (kbd \"SPC m\") t)");
+        assert_eq!(w, vec!["3: Not in Grimacs: <localleader>"]);
+        assert_eq!(lookup(&c, NORMAL, ", f f").0, Found::Cmd(Cmd::FindFile));
+        assert_eq!(lookup(&c, visual, ", t e").0, Found::Cmd(Cmd::EvilMode));
+        assert_eq!(lookup(&c, insert, "C-SPC b b").0, Found::Cmd(Cmd::SwitchBuffer));
+        assert_eq!(lookup(&c, insert, ", f f").0, Found::Undefined);
+        assert!(is_leader(&c, LEAD_EMACS, "C-SPC") && !is_leader(&c, LEAD_INSERT, ","));
+        let (c, _) = ld("(evil-set-leader 'normal (kbd \"C-SPC\"))\n(evil-set-leader 'motion (kbd \"\\\\\"))");
+        assert!(is_leader(&c, LEAD_VISUAL, "C-SPC"), "unbound in visual state: the normal map's");
+        assert!(is_leader(&c, LEAD_VISUAL, "\\") && is_leader(&c, LEAD_NORMAL, "\\"));
+        let (_, w) = ld("(evil-set-leader 'normal (kbd \"SPC SPC\"))\n(evil-set-leader 'normal (kbd \"C-g\"))");
+        assert_eq!(w, vec!["1: Not in Grimacs: evil-set-leader SPC SPC", "E2: C-g can't be bound"]);
+    }
+
     #[test]
     fn reserved_keys_prefixes_and_the_insert_rule() {
         let (c, w) = ld("(keymap-global-set \"C-g\" #'undo)\n(global-unset-key (kbd \"ESC\"))\n(keymap-global-set \"M-x\" #'find-file)\n(keymap-global-set \"C-x\" #'find-file)\n(keymap-global-set \"C-c n\" #'find-file)\n(evil-define-key 'normal 'global (kbd \"SPC\") #'find-file)\n(keymap-global-set \"C-x C-f x\" #'undo)\n(keymap-global-set \"C-c C-g\" #'undo)\n(define-key evil-insert-state-map \"jk\" #'evil-normal-state)\n(define-key evil-insert-state-map (kbd \"C-c a\") #'undo)\n(keymap-global-set \"C-c z b\" #'undo)\n(keymap-global-set \"C-c z\" #'undo)\n(keymap-global-set \"C-c 1 2 3 4 5 6 7\" #'undo)\n(keymap-global-set \"C-c <mouse-1>\" #'undo)\n(keymap-global-set \"C-M-x\" #'undo)");
@@ -3481,7 +3692,8 @@ mod tests {
                 "E3: M-x can't be bound",
                 "E4: C-x has keys under it: bind a key under it instead",
                 "E5: C-c n has keys under it: bind a key under it instead",
-                "E6: SPC has keys under it: bind a key under it instead",
+                // (line 6: SPC in normal state is Evil's evil-forward-char, which the user may bind as in Evil; the
+                // leader's table is `<leader>`'s, no prefix of SPC's)
                 "E7: C-x C-f x can't be bound",
                 "E8: C-c C-g can't be bound",
                 "9: j k: keys in insert state start with C-, M- or a named key",
@@ -3491,7 +3703,7 @@ mod tests {
                 "15: Grimacs can't read C-M-x (no C-M- chords, F11 or F12): skipped",
             ]
         );
-        assert_eq!(lookup(&c, Ctx { state: State::Insert, mode: Mode::Org }, "C-c a").0, Found::Cmd(Cmd::Undo));
+        assert_eq!(lookup(&c, Ctx { state: State::Insert, mode: Mode::Org, lead: LEAD_INSERT }, "C-c a").0, Found::Cmd(Cmd::Undo));
         assert_eq!(lookup(&c, EMACS_ORG, "C-g").0, Found::Cmd(Cmd::Quit));
         assert_eq!(lookup(&c, EMACS_ORG, "C-c z b").0, Found::Cmd(Cmd::Undo));
     }
@@ -3510,7 +3722,8 @@ mod tests {
         assert_eq!(k("<return> <tab> <escape> <backspace> <delete>"), "RET TAB ESC DEL <deletechar>");
         assert_eq!(k("<f5> C-<f1> S-<f2>"), "<f5> C-<f1> S-<f2>");
         assert_eq!(k("M-<left>"), "M-<left>");
-        assert_eq!(k("<leader>nt"), "SPC n t");
+        // (`<leader>` is kept as itself: the key evil-set-leader names is looked up as it, SPC only once set so)
+        assert_eq!(k("<leader>nt"), "<leader> n t");
         assert_eq!(k("gh"), "g h");
         assert_eq!(k("S-TAB"), "<backtab>");
         assert_eq!(k("C-SPC"), "C-SPC");
@@ -3682,8 +3895,8 @@ mod tests {
 
     /// A command Grimacs does not have is a note, its binding or hook skipped, and the file has no errors; a near
     /// name is an error that says what was meant (emacs-F2). A user's setq'd variable is kept for the forms after it
-    /// (emacs-F9); a mode or value Grimacs lacks says what it takes (emacs-F7); require, a leader other than SPC and
-    /// the local leader are notes (emacs-F4, emacs-F5).
+    /// (emacs-F9); a mode or value Grimacs lacks says what it takes (emacs-F7); require and the local leader are
+    /// notes (emacs-F4, emacs-F5); evil-set-leader's key is any key, as in Evil.
     #[test]
     fn names_grimacs_lacks_are_notes_and_say_what_it_takes() {
         let (c, w) = ld("(use-package org-roam :bind ((\"C-c n g\" . org-roam-graph)))\n(add-hook 'before-save-hook #'delete-trailing-whitespace)\n(global-set-key (kbd \"C-c a\") 'org-clock-in)\n(keymap-global-set \"C-c f\" #'org-roam-node-fnd)\n(global-set-key (kbd \"C-c b\") 'org-clock-in)");
@@ -3712,7 +3925,6 @@ mod tests {
             w,
             vec![
                 "4: Not in Grimacs: (require 'init-evil); (load \"init-evil\") loads a file of the init folder",
-                "6: Not in Grimacs: evil-set-leader (Grimacs's leader is SPC)",
                 "7: Not in Grimacs: <localleader>",
             ]
         );
@@ -3745,7 +3957,10 @@ mod tests {
             let (c, w) = ld_in(&e, STARTER);
             assert!(w.is_empty(), "{w:?}");
             assert_eq!(lookup(&c, EMACS_ORG, "C-c j").0, Found::Cmd(Cmd::DailyToday));
-            assert_eq!(lookup(&c, NORMAL, "SPC n t").0, Found::Cmd(Cmd::DailyToday));
+            // (its evil-set-leader is commented out: SPC is no leader, as in standard Evil, until the user sets one)
+            assert_eq!(lookup(&c, NORMAL, "SPC n t").0, Found::Undefined);
+            let (c2, _) = ld_in(&e, &STARTER.replace(";; (evil-set-leader", "(evil-set-leader"));
+            assert_eq!(lookup(&c2, NORMAL, "SPC n t").0, Found::Cmd(Cmd::DailyToday));
             assert!(matches!(lookup(&c, EMACS_MD, "C-c i").0, Found::User(_)));
             assert!(c.cmd("my/kill-whole-line").is_some());
             assert_eq!(c.vars.wk_delay_ms, 1000);

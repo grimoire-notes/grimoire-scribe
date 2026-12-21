@@ -150,6 +150,33 @@
   guide lists it as new.
 - New text: the start screen's "Guide and quickstart"; Spanish has it, Polish and Japanese show it in English until
   their translator's text comes.
+- **Grimacs: Evil mode is standard Evil** (#607). Evil mode's keys are now a copy of standard Evil's (evil-maps.el,
+  at Evil's defaults) instead of Doom's. C-g quits as Emacs's keyboard-quit and no longer leaves insert state (Esc and
+  C-[ do), so the spaces typed after it are spaces. SPC is evil-forward-char: there is no leader until the init file
+  sets one, as in Emacs, with `(evil-set-leader 'normal (kbd "SPC"))` for Doom's SPC keys. Y yanks the line and C-u
+  is a count of 4; `(setq evil-want-Y-yank-to-eol t)` and `(setq evil-want-C-u-scroll t)` bring Doom's back. Also
+  new: registers (`"a`, `"0`, `"1` to `"9`...), marks and the jump list (m, \`, ', C-o, C-i, g;), macros (q, @),
+  replace state (R), Emacs state (C-z), Evil's insert keys (C-w, C-t, C-d, C-r, C-k digraphs, C-o, C-n, C-p...),
+  g~ gu gU g? gq gw, gJ gi gI gp gP gv, folds (zo zc za zr zm), more of `:` (ranges, s, d, y, m, t, j, sor, wa, qa,
+  bn, bp, bd), and the variables `evil-shift-width`, `evil-want-C-i-jump`, `evil-want-C-u-delete`,
+  `evil-want-C-d-scroll` and `evil-want-C-w-delete`. RET in a note goes to the next line as Evil's does (C-c C-o
+  opens a link). What Grimacs has no place for (windows, tabs, tags, outside programs, regular expressions) and what
+  is not there yet (block visual, sentences, spelling...) are listed in docs/GRIMACS.md section 2.9.
+- **Grimacs: org-roam made fast, minibuffers without the whole-screen gray** (#606). A benchmark over notes folders of
+  300, 1,000 and 5,000 nodes (docs/GRIMACS.md 4.9) set the Kindle's budgets, and what missed them was made to fit. A
+  character typed in node-find no longer folds every candidate again: the names are folded once, and a character
+  that adds to the input searches only the rows already found; the list is kept while the index has not changed.
+  The backlinks buffer reads each note it quotes once (a long note that links a node many times was read again for
+  every link). The index's quiet steps stay short however many notes there are: the cache is read, written and a
+  big folder listed a part at a time, and opening a notebook no longer reads the whole cache at once. The cache is
+  `v=2` with a checksum line and is written without an fsync (a torn one is built again; an older one is built
+  again once). A minibuffer with a paired keyboard and which-key's sheet now refresh only what they cover and
+  covered, with the mode line and the echo row, in grays, never the whole screen; a buffer switch and C-l are still
+  the whole screen. The status bar's clock in Grimacs now moves on each minute (the bar alone refreshed), as the
+  home screen's does. C-c C-o off a link does what Org does: on a heading it follows the entry's one link, or lists
+  several in the minibuffer ("Select link to open, RET to open all:"), and elsewhere says "No link found".
+- New texts: C-c C-o's "No link found", "No links", "Select link to open, RET to open all: ", "Abort" and "Invalid
+  link selection"; Spanish has them, Polish and Japanese show them in English until their translator's text comes.
 
 - **App frames wait for the panel** (#567). A pass an app asks for (`request_redraw`) is no longer sent while the
   last fast refresh still shows; it is drawn at the first tick after it ends, as a key's or a touch's pass already
@@ -158,6 +185,27 @@
 - **Apps: a key's own time** (#586). An app's KEY event now carries the key's own time in `c`, on `clock_ms`'s
   clock: the kernel's on the Kindle (keyboards and controllers are stamped as the pen is), the OS's on a computer; 0
   when not known. A key read a drawing pass late no longer looks held longer to a game that times its keys.
+- **Apps get Shift, Ctrl, Alt and Meta on their own** (#495). A modifier key pressed and let go alone reaches an
+  open app as a key with its own code (Ctrl 29 and 97, Shift 42 and 54, Alt 56 and 100, Meta 125 and 126), so an app
+  can bind an action to Shift alone. When a keyboard or controller goes away while keys or buttons of it are held, the
+  open app is told each of them was let go, so nothing stays held, also when it goes while the Kindle sleeps (at the
+  wake), and of two of the same model only the one that went. Grimoire's own shortcuts, keyboards and text are as
+  before: a modifier counts only with the key pressed with it.
+- **Keys drawn fast in an app that animates** (#515). While an app's frames are refreshed fast (a game in play), the
+  picture a key or a tap brings is refreshed fast too, with the frames, and cleaned with them, instead of a slower
+  full-depth refresh that also counted toward the whole-screen flash. A redraw an app asks for while it draws a key's
+  picture now waits its delay instead of coming at once. Apps can tell with the kit's metric KEYS_FAST (50).
+- **Apps can take the back key** (#516). An app whose manifest says `spec.back_key: app` gets the key bound to
+  Back (Esc) as a key of its own, so a game can use Esc for its own Back and Pause screens instead of leaving. The
+  Home key, the two-finger swipe and the quick settings panel's Settings still leave it, and the app leaves by itself.
+  Older Grimoire versions ignore the field. Apps can tell with the kit's metric BACK_KEY (51).
+- **Apps: a platform's shorter redraw floor, and far-apart changes refreshed apart** (#542). The shortest delay an
+  app's `request_redraw` is given comes from the platform: 100 ms on the Kindle, as before, down to 50 ms where the
+  panel takes an app's frames sooner, and down to 4 ms on a screen that shows each frame as it is presented, which
+  may give its own frame; there the main loop wakes when an app's asked-for pass is due (#591). The kit's metric REDRAW_MIN (52) says it in an app; a widget and an older
+  Grimoire answer -1. Where the panel's small fast refreshes are quicker than its large ones, an app's fast frame
+  whose changes lie far apart (two pieces moving at opposite ends of the screen) is refreshed in up to four parts,
+  each a refresh of its own, instead of one refresh of the box around them all. Nothing changes on the Kindle.
 - **A font for Gothic too** (#618). Settings > Display > Font is in Gothic as well as Classic, and each style keeps a
   font of its own. In Gothic the sheet's first row, Theme's own, is Gothic's pixel faces, as before; Terminess,
   Atkinson Hyperlegible Next, Noto Sans, Literata or one of your own fonts draw Gothic's text, bold and capitals,

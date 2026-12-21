@@ -130,6 +130,9 @@ pub const M_GRAY_PAPER: i32 = 41;
 pub const M_GRAY_MUTED: i32 = 42;
 pub const M_GRAY_DISABLED: i32 = 43;
 pub const M_GRAY_RULE: i32 = 44;
+/// 1: the pass input owes an app with no contact down (a key's, a tap's) is refreshed fast while the app animates
+/// (apphost.rs apphost_tick). A Grimoire before 2.5.0 answers -1.
+pub const M_KEYS_FAST: i32 = 50;
 
 /// The theme's standard size or value `id`, in screen pixels unless docs/KIT.md says otherwise, for a call drawing
 /// on a body of `body` under a status bar `status_bar_h` high; -1 for an id this level does not have. Each size a
@@ -187,6 +190,7 @@ pub fn kit_metric(id: i32, body: (i32, i32), status_bar_h: i32) -> i32 {
         M_GRAY_MUTED => GUI_GRAY_MUTED as i32,
         M_GRAY_DISABLED => GUI_GRAY_DISABLED as i32,
         M_GRAY_RULE => GUI_GRAY_RULE as i32,
+        M_KEYS_FAST => 1,
         _ => -1,
     }
 }
@@ -632,6 +636,11 @@ pub trait KitHost {
     fn kit_status_bar_h(&self) -> i32;
     /// The points of the DRAG_MOVE the module is being told of (`kit_event`), oldest first; none in another call.
     fn kit_points(&self) -> &[(i32, i32)];
+    /// A metric of the host's own (docs/KIT.md, Metrics), answered before the theme's (`kit_metric`); None for an id
+    /// it does not have.
+    fn kit_host_metric(&self, _id: i32) -> Option<i32> {
+        None
+    }
 }
 
 /// A call of the kit as its work sees it: the call's budget, the module's memory and the host.
@@ -1053,13 +1062,14 @@ impl KitInput {
     /// Whether the pass input owes is drawn now (`turn`: this tick took the pace's turn), and the refresh it takes:
     /// none while the panel's last fast refresh is still showing; while a contact is down, on the pace's turn alone,
     /// refreshed fast (none while it may still be a tap: one pass for a tap, at its lift); with no contact down, at
-    /// once, refreshed as the screen's UI is.
-    pub fn pass_now(&self, turn: bool, fast_busy: bool) -> Option<RefreshMode> {
+    /// once, refreshed as the screen's UI is, or fast when the body is `animating` (an app whose fast refreshes are
+    /// still going on, apphost.rs apphost_tick: a key's pass then shows as soon as the animation's frames do).
+    pub fn pass_now(&self, turn: bool, fast_busy: bool, animating: bool) -> Option<RefreshMode> {
         if !self.due || fast_busy {
             return None;
         }
         if !self.pointer.is_down() {
-            return Some(RefreshMode::Ui);
+            return Some(if animating { RefreshMode::Fast } else { RefreshMode::Ui });
         }
         turn.then_some(RefreshMode::Fast)
     }
@@ -1078,6 +1088,43 @@ pub fn kit_keep(screen: &Canvas, at: Rect) -> Option<(Canvas, Rect)> {
     }
     canvas_blit(&mut kept, screen, at, 0, 0);
     Some((kept, at))
+}
+
+/// A copy of the screen kept from one pass to the next (`kit_keep_into`): its canvas is made once for a size and
+/// used again, so a pass pays for the copy alone and not for new memory as well (on the Kindle Scribe a new copy of
+/// the whole screen took 9.8 ms an app's pass, a copy into the kept one 2.7, issue #598). Its Debug shows its size alone.
+#[derive(Default)]
+pub struct KitKept(Canvas);
+
+impl std::fmt::Debug for KitKept {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "KitKept({}x{})", self.0.w, self.0.h)
+    }
+}
+
+impl KitKept {
+    /// The copy the last `kit_keep_into` made.
+    pub fn canvas(&self) -> &Canvas {
+        &self.0
+    }
+}
+
+/// `kit_keep`, into `kept`: its canvas is made again only when the part's size is not the last one's. The part of
+/// the screen copied, or None as for kit_keep (and what `kept` holds then is no copy of this part).
+pub fn kit_keep_into(screen: &Canvas, at: Rect, kept: &mut KitKept) -> Option<Rect> {
+    let at = rect_intersect(at, Rect { x: 0, y: 0, w: screen.w, h: screen.h });
+    if rect_is_empty(at) {
+        return None;
+    }
+    let c = &mut kept.0;
+    if (c.w, c.h) != (at.w, at.h) || c.px.len() != at.w as usize * at.h as usize {
+        if canvas_init(c, at.w, at.h) != 0 {
+            canvas_free(c);
+            return None;
+        }
+    }
+    canvas_blit(c, screen, at, 0, 0);
+    Some(at)
 }
 
 // ---- the work of each call ----
@@ -1162,6 +1209,9 @@ fn version(cx: &mut dyn Call, [ptr, cap]: [i32; 2]) -> Res<i32> {
 fn metric(cx: &mut dyn Call, [id]: [i32; 1]) -> Res<i32> {
     cx.charge(KIT_CHARGE_CALL)?;
     let host = cx.host();
+    if let Some(v) = host.kit_host_metric(id) {
+        return Ok(v);
+    }
     Ok(kit_metric(id, host.kit_body(), host.kit_status_bar_h()))
 }
 
