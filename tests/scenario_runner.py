@@ -526,9 +526,10 @@ def shard_select(files, shards, index, times):
 
 # ---- the languages (make l10n-check) ----
 
-# The Classic fonts besides Terminess (rust/src/font.rs's FONT_FAMILIES, by settings.ini id), and the
-# languages every screen is checked in each of.
+# The Classic fonts besides Terminess (rust/src/font.rs's FONT_FAMILIES, by settings.ini id), the fonts Gothic can
+# have chosen instead of its own faces (#618: every family), and the languages every screen is checked in each of.
 CLASSIC_FONTS = ('atkinson', 'noto-sans', 'literata')
+GOTHIC_FONTS = ('terminess',) + CLASSIC_FONTS
 FONT_LANGS = ('en', 'es')
 
 def l10n(args, hooks):
@@ -551,16 +552,19 @@ def l10n(args, hooks):
         print('l10n: skipped the check that po/*.mo match po/*.po (msgfmt is not installed)')
     b = args.build
     langs = args.langs.split()
-    # The styles, and the settings.ini lines each runs with: Gothic and Classic (in Terminess, its default
-    # font), then Classic in each other font of Settings > Font (2.1, the Rust build's), in English and
-    # Spanish (Japanese takes its letters from DotGothic16 in every font).
+    # The styles, and the settings.ini lines each runs with: Gothic (in its own faces) and Classic (in Terminess,
+    # its default font), then Classic in each other font of Settings > Font (2.1, the Rust build's) and Gothic in
+    # each font chosen for it (#618), in English and Spanish (Japanese takes its letters from DotGothic16 in every
+    # font).
     inis = {'gothic': ['theme=gothic'], 'classic': ['theme=classic']}
     for font in CLASSIC_FONTS:
         inis[f'classic-{font}'] = ['theme=classic', f'font={font}']
+    for font in GOTHIC_FONTS:
+        inis[f'gothic-{font}'] = ['theme=gothic', f'font_gothic={font}']
 
     def styles_for(lang):
         return [st for st in inis
-                if not st.startswith('classic-') or (lang in FONT_LANGS and not args.skip_rust_only)]
+                if '-' not in st or (lang in FONT_LANGS and not args.skip_rust_only)]
     tasks = []
 
     def task(n, script, root, env, ini, weight):
@@ -618,6 +622,13 @@ def l10n(args, hooks):
                 t = task(n, 'tests/l10n/fonts.qs', f'{b}/scen/l10n/{n}',
                          [('GRIMOIRE_LANG', lang), ('GRIMOIRE_CHECK_FIT', '1')], inis[style], 4.0)
                 t.storage = True
+        # (and Gothic's, #618: in its own faces and with each font chosen for it, "Theme's own" first)
+        for lang in langs:
+            for style in ['gothic'] + [f'gothic-{f}' for f in GOTHIC_FONTS]:
+                n = f'fonts-{lang}-{style}'
+                t = task(n, 'tests/l10n/fonts-gothic.qs', f'{b}/scen/l10n/{n}',
+                         [('GRIMOIRE_LANG', lang), ('GRIMOIRE_CHECK_FIT', '1')], inis[style], 4.0)
+                t.storage = True
         # Your own fonts (2.1.0-beta.2): the Font sheet over a fonts folder of fixtures, in every language: every
         # note a row can carry, the headings and the notice; then every font taking too long.
         for script, ini, extra, weight in (
@@ -633,7 +644,8 @@ def l10n(args, hooks):
                 t.copies, t.generate = h['copies'], h['generate']
         # Add a font... (2.2, issue #161): Settings > Font with its row, the font pick it opens over a fixture
         # storage root with the Kindle's own fonts folder, a font's card there and in Files, in every language and
-        # in each Classic style (the sheet is Classic's): files_card=1 for the Files card, each job held back.
+        # in each style but Gothic's own (the sheet was Classic's before #618; Gothic's fonts run it):
+        # files_card=1 for the Files card, each job held back.
         h = header('tests/l10n/fonts-add.qs')
         for lang in langs:
             for style in [st for st in styles_for(lang) if st != 'gothic']:
@@ -642,7 +654,7 @@ def l10n(args, hooks):
                          [('GRIMOIRE_LANG', lang), ('GRIMOIRE_CHECK_FIT', '1'), ('GRIMOIRE_IMPORT_STABLE', 'fast'),
                           ('GRIMOIRE_BG_DELAY_MS', '800')], inis[style] + ['files_card=1'], 5.0)
                 t.copies, t.storage = h['copies'], True
-        # (and in Gothic, which has no Font sheet, the same font's card in Files)
+        # (and in Gothic's own faces, the same font's card in Files alone)
         h = header('tests/l10n/fonts-card.qs')
         for lang in langs:
             n = f'fonts-card-{lang}-gothic'
