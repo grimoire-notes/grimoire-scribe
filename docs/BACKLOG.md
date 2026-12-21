@@ -4,6 +4,117 @@ Work that was decided, deferred or found but not done yet. Keep this current: wh
 move it to "Done" with the version; when something is deferred, add it here with who decided and
 why. Newest decisions first within each section.
 
+## Grimacs (2.5, issue #492): what waits, and what is for the owner
+
+Built on branch 492-grimacs (Rust only; docs/GRIMACS.md): an Emacs-style screen over org-roam's `.org` and md-roam's
+`.md` notes in `grimoire/notes`, crossed with notebooks (a node links to a page, a page to a node, backlinks both
+ways, the Graph's Notes island). Not run on a Scribe yet: the device checks are docs/TESTING.md's "2.5, Grimacs
+(issue #492): device checks". Waiting:
+
+- **Later (not in this wave)**: a page as a real node on the computer (`notes/pages/<notebook slug>-p<N>.org` with an
+  id drawer, `:GRIMOIRE_PAGE: n:<nb>:p<pid>`, `#+title:` the page's Index name, `#+filetags: :notebook:`), so that
+  node-to-page links can be `[[id:..]]` and org-roam on a computer sees pages; handwriting recognition (#404)
+  feeding those pages' bodies and node-find's search; split windows (C-x 2 and 3) when sideways, Org folding (TAB
+  cycling), the agenda, a user capture templates file, M-y, keyboard macros, a QR card for web links, typing in
+  Live view, a mirror of the notes over the computer link, and a query language in the Graph.
+- **The Manta port**: Grimacs reaches it only through a core sync in that port's own repository after this merges
+  (its core snapshot has no text notes yet). A follow-up there, not here.
+- **Defaults the owner may overrule** (none blocks): (1) the org-roam directory is `grimoire/notes` itself, text
+  notes and nodes together, mirrored by hand with a computer for now; (2) Grimacs is the All apps page's last
+  launcher, after the packages, and the home row is unchanged (pinning it there is a one-line change); (3) `.md`
+  node links are written `[Title](id:X)`, as md-roam indexes them (`[[id:X]]` is read too); (4) Ctrl is Emacs, Alt
+  is Meta, Cmd keeps copy and paste, Esc quits what is pending, else is Back; (5) a notebook's links to notes stop
+  at 12 KiB of lines, so older versions keep them; (6) new nodes are `.org`, and the chord-chart template ships
+  (`C-c n c`); (7) completion shows prefix matches first and substring matches after them; (8) Grimacs shows on
+  main as soon as it is merged; (9) a file the editor could not save byte for byte opens read only in Grimacs and as
+  an `.org` text note, while `.md` and `.txt` text notes keep 2.4's behaviour; (10) a buffer whose file changed on
+  disk is never overwritten without a yes, and where nothing can be asked its text goes to `#name#`; (11) the chord
+  chart's Transcriber is asked (default: the last one given); (12) the wave is held to the zip's 8,000,000-byte
+  guard (docs/GRIMACS.md section 7.2 has the sizes).
+- **Questions from the build, for the owner**:
+  - The start screen's feather says Grimoire's version in the echo area; opening About with Back to Grimacs needs
+    an About entry point the Library does not offer yet.
+  - Link to...'s Note... chip shows once the notes have a node (or when a link to a note is changed); showing it
+    always would move the chips of the older Link to... scenarios.
+  - `C-c C-t` changes only the TODO keyword; Org also aligns the heading's tags again.
+  - An `.org` file node with no `#+title:` is titled by its path without the extension (org-roam's documented
+    intent); the org-roam on the owner's computer gives it an empty title.
+  - `C-c n g`, then a note opened from that Graph: Grimacs's Back then returns to the Graph, not to where Grimacs was
+    first opened.
+  - `C-l` cleans the screen but does not recenter; the I-search prompts are not translated; `C-x k` saves a buffer
+    with edits instead of asking (a buffer whose save fails is kept, with "Not saved").
+  - A finger tap on a link in a `.md` or `.txt` note opened from Files follows it (a web link opens the browser, or
+    on a Kindle says so), where 2.4 placed the caret; the pen still places the caret. Following only note and page
+    links in `.txt` notes, or only with the pen held a certain way, is a small change if wanted.
+- **Cut for the zip** (DESIGN 8's list, in its order, while the zip was over 7,950,000 bytes): the `*Help*` buffer
+  (C-h k says what the keys run in the echo area; C-h b and describe-bindings are gone); `*Buffer List*` (C-x C-b
+  opens C-x b's minibuffer; M-x list-buffers is gone); the dailies beyond today, yesterday, tomorrow and a capture
+  today (`C-c n d f`, `b`, `c`, `v` and `.`, and their M-x names); the agenda (M-x org-agenda and org-todo-list,
+  and the start screen's Open org-agenda; the notes' index still records their TODO headings for it); writing a
+  `.md` node's aliases, tags and refs (read as before; in an `.md` buffer those M-x commands say "%s is
+  undefined"). Each comes back as its own change once there is room.
+- **Size, for the owner**: after all five cuts and the review's fixes the zip is 7,973,784 bytes, 23,784 over the
+  7,950,000 the wave aimed for and 26,216 under the 8,000,000 guard (docs/GRIMACS.md section 7.2). DESIGN 8's list is used up: raising
+  the target or the guard, or another cut, is the owner's decision.
+- **Japanese and Polish**: the wave's 72 new texts (listed in the pull request) show in English until they are
+  translated.
+- **Grimacs on a computer (#544), what waits**: C-x C-w (write-file: a buffer saved under a path given anew; the
+  first thing cut from that branch); dread's writes outside the data folder (`+`, `R`, `C`, and `x` through the
+  system's trash: listing and visiting are built, writes say "dread writes inside Notes only."); a held key repeated
+  by Grimacs itself (the platform's own repeat still types); typing from the system's text input and other keyboard
+  layouts; dashboard settings; sharing one org-roam folder with Emacs on a reader (a computer has org-roam-directory, #565);
+  partial-completion; `$VAR` in a path; numbered backups; abbrevs and `jk`; describe-function; C-x C-v, C-x i,
+  delete-file and rename-visited-file; C-x k on a modified computer file asks nothing and keeps its auto-save copy.
+  Its 33 new texts show in English in Polish and Japanese until they are translated.
+- **Grimacs's init file (#548), what waits**: cut from that branch, in this order: snippets (org-tempo's `<s TAB`,
+  yasnippet's forms, `grimacs-snippets`), `vertico-map` (the minibuffer's keys from the init file), and capture
+  templates of one's own (`org-roam-capture-templates` and `org-roam-dailies-capture-templates`, with their fields
+  and the `Template:` menu): each is a note in `*Warnings*` today, and `org-roam-dailies-directory` is read. Also
+  waiting: before-save-hook and after-save-hook on C-x s and on leaving with a save (they run on C-x C-s, `s-s`, `:w`
+  and SPC f s); `jk`-style insert-state keys of plain letters; describe-function. Its 43 new texts show in English in
+  Polish and Japanese until they are translated.
+
+## Custom layouts and planners (2.5, issue #493): what waits, and what is for the owner
+
+Built on branch layout-int (Rust only; docs/DESIGN.md, Custom layouts and planners; docs/FORMAT.md, Page layouts):
+the Custom layout tile, the builder, nine blocks, 24 presets, My layouts, layouts carried in each notebook and in each
+page's `lout` chunk, and New planner. Waiting:
+
+- **The editor's floating panel covers a planner's tabs** at its default place (the right edge, where the Planner
+  presets put the 12 mm tab column): a finger tap there reaches the panel, not the tab. Moving the panel (or Mirror
+  for the left hand, which puts the tabs at the left) works today. For the owner: tabs at the left by default in the
+  Planner presets, the panel kept clear of a planner's tab column, or as it is.
+- **Not run on a Scribe** (docs/TESTING.md, Custom layouts and planners): building with the pen, planner tabs by
+  finger, the 1404 x 1872 fit, a planner PDF in a desktop reader, erasing on two planner day pages.
+- **The Kindle zip's room**: 7,972,073 bytes with this feature, 27,927 under the 8,000,000 guard (D23). Main and the
+  Grimacs work keep growing it: the next feature may need the guard raised, as for 2.4 (#421). The owner's call.
+- **Japanese and Polish** show the new texts, block names, presets and calendar names in English until their
+  translator's text comes.
+- **Blocks for later** (the registry and format leave room): table, a 2 x 2 matrix with axis labels, timeline, chord
+  boxes, a handwriting guide, storyboard frames, a key or legend, mandala, kanban cards, a coordinate plane, chess
+  and go boards.
+- **A crisp zoomed-out view** for layout pages (a `paper_render_view` for layouts): below 100% they are resampled
+  as image papers are.
+- **Planners**: extend by months, quarters, collections with generated index grids, longer spans with thinned tabs,
+  day pages made the first time their link is tapped, a Today action in the editor; relink on open when the device's
+  density differs from the one the planner was made at (link areas are page pixels at `store_dpi()`).
+- **Older versions and other devices**: bake layout pages into image papers; share a layout as a QR code or through
+  the Share page's upload.
+- **`layouts/pages.ini`** to bring back layout pages a 1.0.0-beta re-save made Blank (as `bg/pages.ini` does).
+- **Smart blocks** (a checklist that counts its ticks) need ink awareness: out of the static paper model on purpose.
+- **`root/layouts/` writable in Files** (OWN_WRITABLE and the pinned zone text in test_sec_invariants.rs): a
+  security change that needs the owner's sign-off; until then rename and delete live in the builder's My layouts.
+- **A page copied by an older version** into a notebook whose same layout id is another layout draws right (its
+  chunk), but pages added after it without a chunk take the notebook's file: re-claim such a page when it next
+  changes.
+- **Undo of Date this page** alone (a binding, not a paper value) is not an undo step.
+- **The builder's rework (#527)** is not run on a Scribe or a Manta (docs/TESTING.md, checks 7 to 9). Its Page tab
+  takes two pages on 1860 x 2480 for a centered page (four upright and five sideways on 1404 x 1872): for the owner,
+  whether the centered page's rows (size, margins, Keep centered, frame) want a sheet of their own.
+- **A keyboard focus for the builder's controls** (2.9 of the design): its keys today are the preview's alone (arrows,
+  Shift+arrows, Delete, Ctrl+Z, Escape); Tab through the inspector waits for an app-wide focus model.
+- **A repeat from the builder**: repeats come from presets and grafts; the builder has no verb that makes one.
+
 ## Share pairing and request checks (2.4, issue #422): what waits, and what is for the owner
 
 Built on branch 422-h2-network (Rust only; docs/DESIGN.md, Who Share answers): Share asks each browser for a
@@ -1500,10 +1611,10 @@ jumbled"):
 - **The KOReader library entry for Grimoire** as an option in the KOReader sheet (owner, 2026-10-31).
 - **Stroke eraser sweeps on dense pages**: batch a sweep's redraws (needs an input-peek API) and cache brush
   checkpoints (the eraser lane's notes, rc.12).
-- **Custom Paper builder.** A picker tile that builds custom versions of ruled, dot grid, graph
-  paper, cross grid, isometric, hexagon and Seyes paper (spacing, line weight, margins). Needs a
-  new paper namespace in the page format (docs/FORMAT.md); older versions show such pages as
-  blank "Newer paper".
+- **Custom Paper builder.** Done in 2.5 by the Custom layout builder (#493): a picker tile that composes a page of
+  regions, each any paper with its spacing, weight and margin, or a block; the 0x6 paper namespace (docs/FORMAT.md,
+  Page layouts); older versions show such pages as blank "Newer paper". Cross grid, isometric and hexagon spacing
+  stay the papers' own (Custom layouts and planners, below).
 - **Smart-shape snapping to geometry.** A snapped shape's corners, ends and edges stick to other
   shapes, lines and points already on the page.
 ## Exact-area lasso and the live preview (beta.2 lane B3): deferred

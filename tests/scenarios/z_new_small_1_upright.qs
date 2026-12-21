@@ -20,9 +20,11 @@ expect library.ui_at.1157.1722 is create
 expect library.ui_at.398.1722 is
 expect library.ui_at.701.1722 is
 expect library.ui_at.1005.1722 is
-# the paper tiles where they were, six to a row, the name rows under them
+# the paper tiles where they were, six to a row, the name rows under them; the last row whole since Custom layout...
+# (#493): it is the fifth tile there, Custom music... the sixth
 expect library.ui_at.196.460 is paper.0
-expect library.ui_at.1206.1120 is
+expect library.ui_at.1004.1120 is paper.layout
+expect library.ui_at.1206.1120 is paper.custom
 expect library.ui_at.1143.1418 is new.rename
 tap library create
 wait 400

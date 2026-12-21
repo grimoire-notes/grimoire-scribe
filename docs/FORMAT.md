@@ -38,6 +38,11 @@ root/notebooks/<id>/source.ini          the book a notebook annotates, page by p
 root/notebooks/<id>/nav.ini             its named sections (1.2.0; Named sections)
 root/notebooks/<id>/links.ini           links drawn on its pages (2.0; Links)
 root/notebooks/<id>/doclinks.ini        links a document brought: a planner PDF's tabs (2.1.0-beta.2; Document links)
+root/notebooks/<id>/layouts/<6 hex>.layout   a Custom layout the notebook's pages use (2.5; Page layouts)
+root/notebooks/<id>/layouts/index.ini   which content each layout file holds, a cache (Page layouts)
+root/notebooks/<id>/layouts/planner.ini a generated planner's span and page map (Page layouts)
+root/layouts/<Name>.layout              the owner's saved layouts, My layouts (Page layouts)
+root/layouts/.last.layout, .draft.layout   the last layout used; the builder's unsaved work (Page layouts)
 root/backlinks.ini                      links between notebooks, turned around (2.0.0-beta.2; a cache: Backlinks cache)
 root/graph-index.ini                    every notebook's pages, names and links, for the Graph (2.0.0-beta.2; a cache: Library index)
 root/graph-all.ini                      the Graph of all notebooks' layout (2.0.0-beta.2; a cache: Library index)
@@ -68,6 +73,10 @@ root/stickers/<Name>.qpg                selections Save sticker saved, placed ag
 root/.default-stickers                  the record that the stickers that come with Grimoire were written into stickers/ (2.4, issue #470; Stickers)
 root/pixel-draft.txt                    the pixel editor's piece, kept between its openings and across restarts (2.4; Pixel art draft)
 root/notes/                             text notes, plain .md files Files' New text note makes (2.4; Text notes)
+root/notes/**/*.org, root/notes/**/*.md Grimacs's notes: org-roam's .org and md-roam's .md files, a node each that has an id (2.5, issue #492; Grimacs)
+root/notes/**/#<name>#                  a Grimacs buffer's auto-save file: its edits, where the file itself could not be written over (2.5; Grimacs)
+root/roam-index.ini                     the notes' nodes and links, for Grimacs (2.5; a cache: Grimacs)
+root/grimacs.ini                        Grimacs's recent files, bookmarks and open buffers (2.5; Grimacs)
 root/.font-inuse                        the crash guard of a font of the owner's own (2.1.0-beta.2; Your own fonts)
 root/.opening                           the page or Library card being opened, while it is (2.4; Held pages)
 root/.held                              pages and cards a run stopped while opening, held back (2.4; Held pages)
@@ -450,6 +459,10 @@ zip, a `grimoire-pull` copy or an older version.
   that data may draw the page otherwise (a colour, a layer, a texture that covers less than the
   round tip), so how 1.1 draws the page cannot tell what may be left out of it. A version that
   adds such data can count on 1.1 never rewriting a page that carries it.
+- From 2.5 on, a tail of `lout` chunks this version reads (version 1, within its caps, the first one
+  readable: Page layouts) is no newer data, and a page on a Custom layout it knows is compacted like any
+  other: its paper value and its chunks are written back byte for byte, and it draws as it did. A tail
+  with any other chunk, or a `lout` chunk of a later version, is left as it is.
 - A page with floors (Scoped erase strokes, 2.0.0-beta.2) has ext[1] != 0, so every version, 2.0.0-beta.2
   included for now, leaves it as it is (teaching compaction floors is in docs/BACKLOG.md). A move or cut
   lists the source page when the original erase strokes stay behind there.
@@ -655,7 +668,7 @@ for cell (Stickers): a piece of 128 x 128 at the largest cells takes about a thi
 | 0 to 16 | fixed kinds (below), append-only: a later kind takes the next number |
 | `0x4.......` | a custom music layout (below) |
 | `0x5.......` | an image paper: a picture of the page's notebook (1.1; Image papers) |
-| `0x6.......` | reserved for a ruled-paper builder |
+| `0x6.......` | a Custom layout: a page composed of regions (2.5; Page layouts) |
 | anything else | unassigned |
 
 | kind | paper | | kind | paper |
@@ -690,6 +703,7 @@ the value and writes it back (version 2).
 |---|---|---|---|
 | `CLIP` | critical | the clipboard's source and its carried links; only in `root/clipboard.qpg`, never in a notebook's page | 2.0.0-beta.2 |
 | `layr` | safe | user layers' eyes, names and opacity, keyed by floor (User layers) | 2.4 |
+| `lout` | safe | the page's Custom layout and its bindings (its date, its planner unit) (Page layouts) | 2.5 |
 
 ### Frozen invariants
 
@@ -1067,6 +1081,60 @@ file that is not UTF-8, are read only. A note is written atomically (`<file>.tmp
 typing stops and whenever the screen is left; a file read with CR LF line breaks is written back with CR LF. No
 other file goes with a note: nothing else in `notes/` is Grimoire's, and an older version leaves the folder alone
 (Files lists its files as other files).
+
+### Grimacs: `root/notes/`, `roam-index.ini`, `grimacs.ini` (2.5, issue #492)
+
+Grimacs (docs/GRIMACS.md) keeps its notes in the same `notes/` folder, as org-roam's `.org` files and md-roam's
+`.md` files, at any depth up to 8 path parts. A note is a node when it holds an id: an `.org` file's property
+drawer before its first heading, or a heading's drawer, with `:ID:`; an `.md` file's front matter with `id:`. New
+nodes are made at the top of `notes/` as org-roam names them, `<YYYYMMDDHHMMSS>-<slug>.org` (`.md` for a Markdown
+note), never over anything (O_EXCL); dailies are `notes/daily/YYYY-MM-DD.org`. Their bytes are org-roam's own
+(docs/GRIMACS.md section 4), so the same files open unchanged in org-roam on a computer. An edit replaces only the
+bytes it changes; a file Grimacs could not write back byte for byte (not UTF-8, a control character other than tab
+and line breaks, mixed line endings) opens read only and is never written. Notes are read and written at most
+256 KiB, atomically, as text notes are. Since 2.5 Files lists `.org` files beside `.md` and `.txt` as text notes.
+
+Names starting with `.` or `#`, or holding `:`, `\` or a control character, are never read as notes, and nothing
+is followed through a link. `#<name>#` beside a note is its auto-save file (Emacs's name for it): the edits of a
+buffer whose file changed on disk while nothing could ask (sleep, power, leaving), never written over the file
+itself. A save of the note removes it.
+
+`root/roam-index.ini` is a cache in the pattern of `backlinks.ini`: deleting it loses nothing, and a file that does
+not read (a bad line, over 4 MiB, another `v=`) is built again from the notes.
+
+```
+# Grimoire: notes' nodes and links for Grimacs (a cache: deleting it loses nothing)
+v=1
+file=<stamp, 16 hex>,<mtime s>,<o|m>,<path relative to notes>
+node=<level>,<pos>,<id>\t<title>
+olp=<id>\t<ancestor>...
+alias=<id>\t<alias>
+tag=<id>\t<tag>
+ref=<id>\t<ref>
+link=<pos>,<n|p|t|f|w>,<source id, or ->\t<target>
+todo=<pos>,<level>,<0|1 done>,<line>\t<KEYWORD>\t<title>\t<file title>[\t<tag>...]
+book=<notebook id>,<links.ini stamp, 16 hex>
+page=<page id>\t<node id>
+```
+
+Lines after a `file=` line are that note's; after a `book=` line, that notebook's links to nodes (read from its
+`links.ini`). It holds at most 4000 files, 20000 nodes, 50000 links and 20000 notebook links to nodes. It is
+written atomically and only when it changed.
+
+`root/grimacs.ini` is Grimacs's own state, at most 64 KiB, written atomically when it changes:
+
+```
+# Grimoire: Grimacs's recent files, bookmarks and buffers (deleting it forgets them)
+recent=<path relative to notes, or n:<notebook id>:p<page id>>
+bookmark=<offset>,<path relative to notes>\t<name>
+buffer=<caret>,<path relative to notes>
+transcriber=<the last Transcriber given>
+```
+
+It is read strictly: a `recent=`, `bookmark=` or `buffer=` line whose path would leave `notes/` (absolute, `~`,
+`..`, a name starting with `.` or `#`, `\` or `:`), or whose offset is not a number, is dropped and left out of the
+next write; a key this version does not know is carried. A file there but unreadable is never written over.
+Grimacs writes nothing else outside `notes/`, and reads only the notebooks' `links.ini` there.
 
 ### Imports: `root/import/<Name>/`
 
@@ -1836,6 +1904,12 @@ never overwritten. A beta.5 build that deletes a link leaves its area line, whic
 an orphan at its next save; one that changes a link's target keeps it, and it still matches. links.ini
 has no version line: a later kind of area comes as a key of its own, which this version carries.
 
+From 2.5 (issue #492) a link may also go to one of Grimacs's notes: the target `id:<ID>`, the note's id, 13 to 60
+bytes from `!` to `~` after `id:` (`link.12=0a1b2c3d,id:F1E2D3C4-B5A6-4978-8695-A4B3C2D1E0F9`). It has an area and an
+outline as any link. Its outline line is simplified to at most 255 bytes, and a notebook's links to notes take at
+most 12 KiB of `link.`, `area.` and `outline.` lines (line ends counted): past that a new one is refused, so every
+older 2.x build can still carry them as unknown lines (below).
+
 Unknown lines are carried in order, up to 255 bytes each and 16 KiB together, as `nav.ini`'s are,
 and a file that does not read (the same rules) disables adding and changing links and is never
 overwritten; the section names go on working. The file is read and written up to 512 KiB (from
@@ -2582,6 +2656,14 @@ page.
   `n:` form and stays a broken link, Page gone, to repair); `index` is left out (the
   Index of which notebook?); other notebook targets and targets this version does not know are kept as
   they are. A copy holding erase strokes is listed in the destination's `erased.txt`.
+- A page on a Custom layout (2.5; Page layouts) takes its layout into the destination's `layouts/`. The
+  layout is found as the page draws it: its `lout` chunk when the chunk's id is the paper value's, else the
+  source's `layouts/<id>.layout`. It is claimed in the destination by its content (the destination's id for
+  the same layout when it has one, else a new file), and the copy's paper value and chunk point at that id,
+  with the page's bindings kept; a page already pointing there is the source file byte for byte. A layout
+  page that does not resolve (no chunk of its id and no file) becomes Blank with no chunk, so it never draws
+  another layout of the destination. A read-only page whose layout would need another id is refused, and a
+  failed claim refuses the copy; a refused copy removes the layout files it wrote with its pages.
 
 What older versions do with a copied page: it is an ordinary page of its notebook. 1.0.0-beta draws an
 image paper blank and `bg/pages.ini` brings it back in 1.1 on (Image papers); 1.0.0-beta and 1.0.0-rc.1
@@ -2590,6 +2672,153 @@ beta.4 show the page and its picture and never read `links.ini`; 2.0.0-beta.5 to
 as a target they do not know (it does nothing there). The released 2.0.0-beta.1 (2026-11-01) follows `n:`
 targets into the other notebook, as every build since 2.0.0-rc.2 does. Moving pages needs nothing of any
 version: each reads the `pages` order it finds.
+
+## Page layouts: `layouts/` and the `lout` chunk (2.5, issue #493)
+
+A Custom layout composes a page from regions: each region holds a paper (any fixed kind or a custom music layout) or
+a block (a date heading, a checklist, a schedule, a month, a tracker, tabs, an index), and regions split down or
+across, or repeat for the days of a week or the months of a year. Sizes are hundredths of a millimetre and shares,
+never pixels, so one layout draws on every page size. The builder (docs/DESIGN.md, Custom layouts) writes it; New
+planner generates notebooks of it.
+
+**The paper value.** `0x60000000 | role << 24 | id`: bits 24 and 25 the role (0 repeat: pages added after it get the
+same value; 1 fixed: pages added after it get the notebook's paper, as a planner's dated page does), bits 26 and 27
+kept (0), bits 0 to 23 the id of one of the notebook's layout files. A value with role 2 or 3, or bit 26 or 27 set, is
+a later version's ("Newer paper"). Pages on a layout are version 2. `paper_name` calls it "Custom layout" (the share
+page's list). New notebook carries a chosen layout apart from `paper`: the notebook is made on a fixed paper, then its
+first page and its `paper` move to the layout, as a template's notebook does.
+
+**The description, `grimoire-layout 1`.** UTF-8 text lines. Line 1 is exactly `grimoire-layout <major>`; another major
+draws white and is carried. Then `key=value` lines; `#` comments and blank lines are skipped, and one trailing CR is
+stripped. Keys are `[a-z0-9._-]`, at most 63 bytes; values at most 511 bytes (text at most 95 after its tokens are
+filled in). A key given twice refuses the file.
+
+| head key | meaning | default |
+|---|---|---|
+| `name` | the layout's name (shown, never logged) | "" |
+| `root` | the root node's id | required |
+| `lang` | the language its names were baked in | `en` |
+| `made` | the Grimoire version that wrote it | "" |
+| `top`, `side`, `bottom` | page margins, hundredths of a mm (top: the status bar's band) | 1200, 500, 500 |
+| `mirror` | 1: across splits and tabs mirrored (the left hand) | 0 |
+| `weekstart` | 0 Monday, 6 Sunday | 0 |
+| `need` | a comma list of features without which the drawing would mislead; with one this version lacks, the whole layout draws white and the builder offers only Start over | "" |
+| `names.month`, `names.mon` | 12 full and 12 short month names, comma-separated | English |
+| `names.weekday`, `names.wd`, `names.w1` | 7 weekday names full, short and narrow, Monday first | English |
+| `names.index`, `names.notes`, `names.year` | the words tabs and index rows print | English |
+| `fmt.day`, `fmt.week`, `fmt.month`, `fmt.weekname` | date formats with tokens | English |
+| `back` | the page's background (issue #527): a paper value (10 dot grid, 11 graph, 17 cross grid, 5, 6, 7 ruled without a margin, 20 Seyes, 18 isometric, 19 hexagon, 3 sheet music) or a motif (`quatrefoil`, `stonework`, `rosette`); 4 (Blank) and any other value: none | none |
+| `back.pitch` | the background's spacing, hundredths of a mm: dots, graph and cross grid 300 to 1500, ruled 500 to 1500, Seyes 600 to 1200, the motifs 600 to 2000; 0 or out of range: the pattern's own (isometric, hexagon and sheet music take none) | 0 |
+| `back.weight` | `light`, `normal` or `strong` (isometric, hexagon and sheet music: always normal) | `normal` |
+| `back.clear` | hundredths of a mm kept free of the background around every region that hides it, 0 to 1000 | 200 |
+
+Head keys this version does not know are carried. Month and weekday names and formats are baked in when a layout is
+made, so a page prints the same in every language and on every device.
+
+Nodes are `n.<id>=<word>` (id 1 to 512, decimal, no leading zero) and `n.<id>.<key>=<value>`. The words `down` and
+`across` are splits, `repeat` a repeat, and every other word a block (below). Split keys: `kids` (a comma list of ids,
+in order), `sizes` (one per kid: `1400` is 14.00 mm fixed, `*3` three shares, `=` the block's comfortable minimum),
+`lines` (0 or 1: lines between kids), `gap`. Repeat keys: `kids` (exactly one: the template), `count` (1 to 62), `each`
+(`none`, `day`, `week`, `month`), `from` (`week`, `month`, `year`), `cols` (1 to 12), `link` (0 or 1: each cell links
+to its date's page), `lines`, `gap`. Every node takes `frame` (`none`, `thin`, `heavy`, and since issue #527 `double`,
+`dashed`, `corners`, `ornate`; a style this version lacks draws none), `caption` (text), `pad` (hundredths of a mm),
+`else` (a block word drawn in its place by a version that does not know its word; two hops at most) and `role`
+(`center`: the center of a centered page, below).
+
+Tree rules (a file that breaks one is refused whole): `root` names a node; every `kids` id names a node; a node has
+one parent at most and the root none; no cycles; depth at most 12; a repeat has one kid; `sizes` has as many items as
+`kids`. Nodes no known key reaches are carried and never drawn.
+
+The blocks (append-only: a word never changes meaning, nor does a parameter; an absent key is its default; a key this
+version does not know is ignored by drawing and carried by editing):
+
+| word | parameters (key: values, default) | smallest region (mm) |
+|---|---|---|
+| `blank` | none (labelled Background since issue #527: the page's background shows in it, white where it has none) | 5 x 5 |
+| `paper` | `kind`: a paper value (10), `fit`: fill/page (fill), `pitch`: mm 3 to 15 (0: the paper's own), `margin`: 0/1, `weight`: normal/strong | 10 x 10 |
+| `heading` | `text`: text (`{date}`), `size`: s/m/l (m), `align`: left/center/right, `line`: 0/1 (a write-in line), `rule`: 0/1, `arrows`: 0/1 (links to the previous and next unit), `link`: none/week/month/year | 20 x 8 |
+| `checklist` | `rows`: 0 to 60 (0: as many as fit), `pitch`: mm 5 to 15 (7), `box`: square/round/none, `num`: 0/1, `cols`: 1 or 2 | 25 x 10 |
+| `schedule` | `from`: hour 0 to 23 (7), `to`: hour 1 to 24 (21), `step`: 60/30/15 (30), `clock`: 24/12, `labels`: left/right | 25 x 40 |
+| `month` | `title`: 0/1 (1), `weeknum`: 0/1 (1), `offset`: -1 to 1 (0), `link`: 0/1 (1) | 35 x 30 |
+| `tracker` | `rows`: 1 to 40 (8), `cols`: days/week/count, `count`: 1 to 31 (10), `names`: mm 15 to 60 (30), `mark`: square/circle | 40 x 20 |
+| `tabs` | `items`: months/path, `index`: 0/1 (1), `year`: 0/1 (1), `index.text`, `year.text`: text, the word the Index and Year tabs print (""; the head's `names.index`, `names.year`, and with a date the year's number; tokens are filled in from the page's date) | 8 x 40 (40 x 8 across) |
+| `index` | `rows`: 0 to 60 (0), `pages`: 0/1 (1) | 40 x 30 |
+
+A word this version does not know draws its `else` chain, else white; its frame and caption still draw. A value out of
+range draws as the default.
+
+**The page's background and centered pages (issue #527).** With `back`, the background is drawn first over the page
+inside its margins, in the phase a page of that paper has on its own (a paper at its own spacing and normal weight is
+drawn exactly as that paper's page; otherwise in whole cells, the rest split to both sides), then white over every
+region that hides it, `back.clear` around: every leaf that is not `blank` (a word this version does not know too),
+every split or repeat with a frame or a caption, and a `blank` region's caption strip. Plain splits stay transparent,
+so their gaps show the background. Its cost counts with the layout's. A version before 2.5 ignores the keys (a
+white page around the regions). A centered page is `down[top | across[left | center | right] | bottom]`: three kids
+each, the middle kid of the across marked `role=center`, the margins `blank` (or anything); usually head `side` and
+`bottom` 0, and shares (80%: `*1,*8,*1` both ways) or fixed margins. Any other shape is not centered and draws as it
+is. Writing is canonical: line 1, the head keys sorted bytewise, then each node in ascending
+id, its word line and its keys sorted bytewise, LF line ends, comments dropped. A layout's key is FNV-1a 64 of the
+canonical bytes with the offset basis xor `0x6c61796f75740001`: equal layouts get equal keys.
+
+Caps: a file 64 KiB (read as a plain file only, its size checked first); a line 512 bytes and 2,048 lines; 256 nodes,
+depth 12, 32 keys a node; a repeat 62 cells and a solve 1,024 boxes; a `lout` chunk 72 KiB; 1,024 layouts a notebook;
+500 files in `root/layouts/`. A file with a NUL, invalid UTF-8, a line too long, a key twice, a malformed node id or a
+cap passed is refused whole. Drawing cost is reckoned before drawing (20,000 line segments, 120,000 dots, 4,000
+glyphs); a layout over it draws white. There are no paths, URLs, includes or references by name in the format.
+
+**Bindings.** A page's own values, `key=value` lines of at most 4 KiB: `date` (YYYY-MM-DD), `unit` (index, year, month,
+week, day, notes), `start` (YYYY-MM), `months`, `title`, and in a planner's index `idx.<n>=<label>|<target>|<page>`.
+Keys this version does not know are carried. Since issue #527 every page made from a custom layout outside a generated
+planner has its own `date`, the day it was made: Use layout writes it (unless the owner chooses none), a page added to
+the notebook gets the day it was added, and a new notebook's first page the day it was made. Text tokens: `{date}`, `{weekday}`, `{wd}`, `{w1}`, `{d}`, `{dd}`,
+`{month}`, `{mon}`, `{m}`, `{year}`, `{week}`, `{title}`, `{i}` and `{fmt.<name>}`; `{{` is a brace; an unknown token,
+and a date token with no date bound, is nothing. Within a week's format `{year}` is the year the week belongs to.
+
+**The `lout` chunk** (safe): u8 version 1, u8 flags 0, u16 0, u32 the layout id, u64 the layout's key, u32 n and the
+description's canonical text, u32 n and the bindings; bytes after these are reserved and carried. A page has one; it
+is written beside other chunks in place of its first `lout`. A page finds its layout so:
+
+1. its paper is a well-formed layout value, else it has none;
+2. its `lout` chunk parses and its id is the value's: the chunk's description and bindings;
+3. else the notebook's `layouts/<id>.layout`, with the chunk's bindings when a chunk parses;
+4. else white paper; the page keeps everything.
+
+The chunk makes each page whole by itself (a copy of the file elsewhere draws the same); the file serves pages added
+after a layout page (which copy only the value) and `notebook.ini`'s `paper`. An undo of a layout change restores the
+value only; the chunk left with another id is passed over by rule 2. Parsed descriptions are cached by a hash of the
+chunk's bytes, never by the key a chunk claims.
+
+**`layouts/` in a notebook.** `<6 hex>.layout` files hold the canonical text, written once and never changed.
+`index.ini` lines are `<6 hex>=<16 hex key>`; an id comes from the key's low 24 bits (0 becomes 1), the next one on a
+collision. `index.ini` is a cache: the files are the truth, an id is used only for a file just checked byte for byte
+or just written, and a line whose file is missing is free again at the next write. `planner.ini` is a generated
+planner's: `grimoire-planner 1`, `start=YYYY-MM`, `months=N`, `weekstart=0|6`, `open=today` and
+`page.<page id>=<unit>:<date>` for every page it made (`-` for no date). With `open=today` 2.5 opens the planner on
+today's page (day, else week, else month) whenever it is opened without a page asked for. A planner's tabs and day cells are its
+`doclinks.ini` links (Document links). Outside a generated planner (issue #527), a layout's tabs are link slots: the
+Index tab opens the notebook's Index, and any tab given a target is a hand-drawn link (`links.ini`, its area the tab's),
+which a version that does not know slots follows as any link.
+
+**`root/layouts/`** holds My layouts: `<Name>.layout` (names FAT-safe, at most 95 bytes), written by the builder and
+replaced as a whole; pages never point at them. Files lists the folder read-only; a file copied in over USB or Share
+is checked before it is offered, and one that does not read is shown crossed with its reason. `.last.layout` is the
+last layout used and `.draft.layout` the builder's unsaved work, both written atomically.
+
+**Raw zips** carry `layouts/` under `raw/layouts/`. The notebook PDF and pictures draw layout pages as the editor
+does, and a planner's document links are the PDF's link annotations and its pages' names its outline.
+
+**What each version shows.**
+
+| reader | a layout page | a planner's tabs and names |
+|---|---|---|
+| 2.5 on | the layout, editable; compacted (it reads the `lout` chunk) | tabs, names, today's page, relink |
+| 2.1.0-beta.2 to 2.5.0-beta.0 | blank, "Newer paper"; ink, value and chunk kept through saves; compaction leaves it; Copy page and Copy to notebook copy value and chunk together | tabs work (areas over a blank page); names in the Index and Find |
+| 1.2.0 to 2.1.0-beta.1 | blank, "Newer paper"; value and chunk kept | names only |
+| 1.1.0-beta.1 to 1.1.0-beta.2 | blank, "Newer paper"; value and chunk kept | none |
+| 1.0.0-beta and 1.0.0-rc.1 | blank; a re-save writes a version 1 Blank page without the value or the chunk; a layout `paper` in `notebook.ini` is read and saved as Medium rule | none |
+
+The renderer's fingerprint includes every block's sample drawing, so page previews, Library cards and kept drawings
+made before 2.5 are drawn again once after the update.
 
 ## Folder icons and pictures: `root/folder-looks.ini`
 
@@ -2724,6 +2953,11 @@ other name as an entry it does not know (not restorable).
   `white`, `panel_tools`, `before_eraser` and `shortcuts_enabled` are such keys: what a version
   does without them is in their own sections.) Neither file may grow past 1 MiB (1,048,576 bytes)
   in any version: from 2.2.0 on a longer one is not read (their sections).
+- Grimacs's data (2.5): the notes themselves, in org-roam's and md-roam's own formats; files of its own in the data
+  root that no older version reads (`roam-index.ini`, a cache, and `grimacs.ini`); and a page's link to a note as a
+  `links.ini` target older 2.x builds carry byte for byte, within a budget that keeps them under those builds'
+  limit for lines they do not read. Nothing of the notes goes into `graph-index.ini`, `graph-all.ini`'s pages or
+  `backlinks.ini`.
 
 ## Moving between versions
 
@@ -2917,6 +3151,18 @@ What 2.3 and the versions before it do with stickers (2.4, issue #403):
 | `root/stickers/` and its `*.qpg` files | never read: no version before 2.4 looks for the folder. 2.2 and 2.3's Files list it as a folder of the storage, its stickers with All files, and offer no Rename or Delete there (it is not one of their folders for the user's files) |
 | `trash/files-.../` holding a sticker, its record's `from=` under `grimoire/stickers` | listed in 2.2 and 2.3's Trash, not restorable there (their Restore takes `import/`, `templates/`, `photos/` and `fonts/` alone); emptied by 2.3's Empty trash as any entry. Back in 2.4 it restores |
 | a page with a sticker placed on it | an ordinary page: a placed sticker is the paste of its strokes, ink and erase strokes as a paste writes them (Scoped erase strokes) |
+
+What 2.4 and the versions before it do with Grimacs's data (2.5, issue #492):
+
+| new data (2.5) | 2.4 and older 2.x builds (2.0.0-beta.0 on) |
+|---|---|
+| `id:` link lines in `links.ini` (a page's link to a note) | carried byte for byte with their area and outline lines: unseen, not tappable, written back after the links they read. Their Copy page, Cut, Paste and Clear page leave them out. A new link of theirs may take a carried link's seed on the same page (32-bit seeds; 2.5 keeps the last line). Inside the 12 KiB budget they never meet their 16 KiB refusal. |
+| `grimoire:` links in notes | plain text in a text note (2.4's text notes style no links) |
+| `.org` files in `notes/` | not text notes to them (their Files opens `.md` and `.txt`): never opened or changed |
+| `#<name>#` auto-save files in `notes/` | not text notes to them: never opened or changed |
+| `roam-index.ini`, `grimacs.ini` | never read or written |
+| the notes' positions in the Graph of all notebooks (`pos._roam.<page id>` in `graph-all.ini`) | dropped when their Graph saves: a cache, made again |
+| `graph-index.ini`, `backlinks.ini` | unchanged: nothing of the notes is written there |
 
 ## Highlighter rendering in 1.2.0
 
