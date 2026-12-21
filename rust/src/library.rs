@@ -224,8 +224,8 @@ const H_EXIT_NO: i32 = 83;
 const H_PAIR_MENU: i32 = 84;
 const H_SHORTCUT_DEVICE: i32 = 85;
 const H_SHORTCUT_OWN: i32 = 86;
-// 2.1: the Font row (Classic only; a chip on the Style row before #115), and the Font sheet's rows (arg: the
-// family), Done (the page's X since #115) and Cancel (its Back).
+// 2.1: the Font row (Classic only until #618; a chip on the Style row before #115), and the Font sheet's rows (arg:
+// the family; -1 the theme's own faces, #618), Done (the page's X since #115) and Cancel (its Back).
 const H_SET_FONT: i32 = 89;
 const H_FONT_PICK: i32 = 90;
 const H_FONT_DONE: i32 = 91;
@@ -391,8 +391,8 @@ enum UpdButton {
 pub struct LibraryState {
     /// Exit Grimoire?'s highlight is on No (Left and Right move it; Enter presses it)
     exit_no: bool,
-    /// The Font sheet (2.1): the family in use (FONT_FAMILIES), and where its sample card was drawn.
-    font_pick: usize,
+    /// The Font sheet (2.1): the family highlighted (FONT_FAMILIES; None: the theme's own faces, #618).
+    font_pick: Option<usize>,
     /// The Font sheet's own fonts (2.1.0-beta.2): the files of grimoire/fonts as the sheet found them
     /// (userfonts_scan), the one highlighted (its path under the folder; "" while a family is: font_pick), the
     /// first shown of the page on show and how many a page holds, the rows drawn (each font's index and where),
@@ -7395,12 +7395,14 @@ fn draw_settings(a: &mut App) {
             }),
             settingsmenu::Label::Font => {
                 label_buf.clear();
-                // (one of the owner's own fonts by its family's name, cut short as a name is)
+                // (one of the owner's own fonts by its family's name, cut short as a name is; the theme's own
+                // faces by the Font sheet's first row, #618)
                 let own_name = crate::userfonts::userfonts_in_use_name();
-                // TRANSLATORS: (Settings, Classic only) the row that opens the Font sheet, with the font in use
-                // by its short name, never translated ("Terminess", "Atkinson", "Noto Sans", "Literata"; one of
-                // your own fonts by its family's name, cut short if it is long).
-                csnprintf!(&mut label_buf, 96, tr("Font: %s"), own_name.as_deref().unwrap_or(FONT_FAMILIES[font_family()].short));
+                let chosen = font_theme_family(ui_theme()).map_or_else(font_theme_own_words, |f| FONT_FAMILIES[f].short);
+                // TRANSLATORS: (Settings) the row that opens the Font sheet, with the font in use by its short name,
+                // never translated ("Terminess", "Atkinson", "Noto Sans", "Literata"; one of your own fonts by its
+                // family's name, cut short if it is long), or in Gothic with no font chosen the sheet's "Theme's own".
+                csnprintf!(&mut label_buf, 96, tr("Font: %s"), own_name.as_deref().unwrap_or(chosen));
                 &label_buf
             }
             settingsmenu::Label::Language => {
@@ -7632,36 +7634,57 @@ fn draw_font_own_row(c: &mut Canvas, r: Rect, f: &mut crate::userfonts::UserFont
     }
 }
 
-/// Settings > Font (2.1, Classic only): on top a sample of the font highlighted (its name at the title size,
-/// a sentence at the text size, digits and accents at the small size, all in it), then Built in: every family
-/// by its name, each drawn in itself; then Your fonts (2.1.0-beta.2): the files of grimoire/fonts, a page of
-/// them at a time (or where to copy some), and after the last of them Add a font... (2.2, issue #161: the font
-/// pick, which copies a font file in; the file is listed while it is checked and can be tapped once it has
-/// passed, as one copied over USB); the one in use with a check; then Back and Done. A tap applies a
-/// font at once, so the sheet's own words are in the font in use, unless that font is one of the owner's own:
-/// then they are Terminess, so a font that went wrong can always be taken back.
+/// Settings > Font (2.1; in every theme, each its own choice, since #618): on top a sample of the font
+/// highlighted (its name at the title size, a sentence at the text size, digits and accents at the small size,
+/// all in it), then Built in: a theme with faces of its own that are no family (Gothic) has them first, "Theme's
+/// own", then every family by its name, each drawn in itself; then Your fonts (2.1.0-beta.2): the files of
+/// grimoire/fonts, a page of them at a time (or where to copy some), and after the last of them Add a font...
+/// (2.2, issue #161: the font pick, which copies a font file in; the file is listed while it is checked and can
+/// be tapped once it has passed, as one copied over USB); the one in use with a check; then Back and Done. A
+/// tap applies a font at once, so the sheet's own words are in the font in use, unless that font is one of the
+/// owner's own: then they are the theme's default (Terminess, Gothic's own faces), so a font that went wrong can
+/// always be taken back.
 fn draw_font_sheet(a: &mut App) {
+    let theme = ui_theme();
     if font_own() {
-        font_with_family(0, || draw_font_sheet_in(a, None));
+        font_with_choice(THEME_FONTS[theme as usize].default, || draw_font_sheet_in(a, None));
     } else {
-        let applied = font_family();
+        let applied = font_theme_family(theme);
         draw_font_sheet_in(a, Some(applied));
     }
 }
 
-fn draw_font_sheet_in(a: &mut App, applied: Option<usize>) {
+/// The Font sheet's first row in a theme whose own faces are no family (Gothic), and Settings' Font row while
+/// they draw (#618).
+fn font_theme_own_words() -> &'static str {
+    // TRANSLATORS: (Settings > Font, in Gothic) the first of the built-in fonts: the style's own pixel faces, no
+    // font chosen. Drawn in them at 44 px bold, in a row of about 700 px (sideways two abreast); also after
+    // "Font: " on Settings' Font row.
+    tr("Theme's own")
+}
+
+/// The Font sheet's built-in rows in the theme in use: its own faces first where they are no family (#618),
+/// then every family.
+fn font_builtin_rows() -> Vec<Option<usize>> {
+    let own = THEME_FONTS[ui_theme() as usize].default.is_none();
+    own.then_some(None).into_iter().chain((0..FONT_FAMILIES.len()).map(Some)).collect()
+}
+
+/// `applied`: the built-in row in use (Some(None) the theme's own faces), None while a font of the owner's own is.
+fn draw_font_sheet_in(a: &mut App, applied: Option<Option<usize>>) {
     let (aw, ah) = (a.w, a.h);
-    let own_applied = a.settings.font_file.as_str().to_string();
+    let own_applied = settings_theme_font(&a.settings).file.as_str().to_string();
     let App { screen: c, lib, .. } = a;
     let s = lib.as_deref_mut().unwrap();
-    let pick = s.font_pick.min(FONT_FAMILIES.len() - 1);
-    let n = FONT_FAMILIES.len();
+    let pick = s.font_pick.map(|p| p.min(FONT_FAMILIES.len() - 1));
+    let rows = font_builtin_rows();
+    let n = rows.len();
     // Sideways the rows stand two abreast.
     let cols: usize = if aw > ah { 2 } else { 1 };
     let (sample_h, rh, gap, pad) = (ui_px(300.0), ui_px(130.0), ui_px(16.0), ui_px(24.0));
     // (the two sections' labels: Built in's, and Your fonts' with its page count)
     let (lh, lh2) = (ui_px(60.0), ui_px(80.0));
-    // TRANSLATORS: the title of Settings > Font, the list of fonts Classic can be drawn in.
+    // TRANSLATORS: the title of Settings > Font, the list of fonts the style in use can be drawn in.
     let page = settings_page(c, aw, ah, tr("Font"), true, false);
     hits_add(&mut s.hits, page.back, H_FONT_CANCEL, 0);
     hits_add(&mut s.hits, page.close, H_FONT_DONE, 0);
@@ -7711,7 +7734,8 @@ fn draw_font_sheet_in(a: &mut App, applied: Option<usize>) {
         }
         None => {
             s.font_sample_how = "family";
-            font_with_family(pick, || draw_sample(c, FONT_FAMILIES[pick].name, false));
+            let name = pick.map_or_else(font_theme_own_words, |p| FONT_FAMILIES[p].name);
+            font_with_choice(pick, || draw_sample(c, name, false));
         }
     }
     s.font_own_rows.clear();
@@ -7738,19 +7762,20 @@ fn draw_font_sheet_in(a: &mut App, applied: Option<usize>) {
     // 800 px.
     font_draw_left(c, FontFace::Bold, ui_small_size(), Rect::new(in_.x, y, in_.w, lh), tr("Built in"), 0);
     y += lh;
-    for (i, f) in FONT_FAMILIES.iter().enumerate() {
+    for (i, &choice) in rows.iter().enumerate() {
         let r = cell(i, y);
-        let on = own_pick.is_none() && i == pick;
+        let on = own_pick.is_none() && choice == pick;
         let fg: u8 = if on { 255 } else { 0 };
         settings_card(c, r, if on { ButtonStyle::Selected } else { ButtonStyle::Plain });
         let mark = rh - ui_px(30.0);
-        font_with_family(i, || {
-            font_draw_left(c, FontFace::Bold, ui_text_size(), Rect::new(r.x + settings_pad(), r.y, r.w - 2 * settings_pad() - mark, rh), f.name, fg);
+        let name = choice.map_or_else(font_theme_own_words, |f| FONT_FAMILIES[f].name);
+        font_with_choice(choice, || {
+            font_draw_left(c, FontFace::Bold, ui_text_size(), Rect::new(r.x + settings_pad(), r.y, r.w - 2 * settings_pad() - mark, rh), name, fg);
         });
-        if applied == Some(i) {
+        if applied == Some(choice) {
             ui_icon(c, IconKind::Check, Rect::new(r.x + r.w - ui_px(25.0) - mark, r.y + ui_px(15.0), mark, mark), fg);
         }
-        hits_add(&mut s.hits, r, H_FONT_PICK, i as i32);
+        hits_add(&mut s.hits, r, H_FONT_PICK, choice.map_or(-1, |f| f as i32));
     }
     y += built_rows * (rh + gap);
     // The owner's own: the heading names the folder, with the pages' arrows at its right when the fonts
@@ -7824,13 +7849,16 @@ fn font_add_offered(s: &LibraryState) -> bool {
     !s.settings_return_editor
 }
 
-/// Applies what the Font sheet has highlighted now: a family (settings.ini's font=) or one of the owner's own
-/// fonts (font=file:<its path>), saved. The caller draws again in it with a Full refresh, as a style change
-/// does. A tap on a font calls this at once; X only closes the sheet. One of the owner's own fonts has its
-/// Bold file found again for it (font_bold= is for a hand). True when what draws the text changed.
+/// Applies what the Font sheet has highlighted now to the theme in use (#618: its own lines, THEME_FONTS; Classic's
+/// are font= and font_bold=): a family (its id), the theme's own faces (no line) or one of the owner's own fonts
+/// (file:<its path>), saved. The caller draws again in it with a Full refresh, as a style change does. A tap on a
+/// font calls this at once; X only closes the sheet. One of the owner's own fonts has its Bold file found again
+/// for it (the Bold line is for a hand). True when what draws the text changed.
 fn font_apply_pick(a: &mut App) -> bool {
     let (pick, own, picked) = (lib(a).font_pick, lib(a).font_file.clone(), lib(a).font_picked);
-    let was_own = a.settings.font_file.as_str().to_string();
+    let theme = UiTheme::from_index(a.settings.theme);
+    let default = THEME_FONTS[theme as usize].default;
+    let was_own = settings_theme_font(&a.settings).file.as_str().to_string();
     // What draws now changes nothing: also not a font= line whose font cannot be used (a file that is gone, a
     // newer version's font), which stays as it is until another font is picked.
     let drawn_own = if crate::userfonts::userfonts_in_use(&was_own) { was_own.clone() } else { String::new() };
@@ -7838,26 +7866,27 @@ fn font_apply_pick(a: &mut App) -> bool {
     // crash kept out, one still being checked or one that is gone, takes that font= line away: the next start
     // must not try it again)
     let drops_file = picked && own.is_empty() && !was_own.is_empty();
-    if !drops_file && own == drawn_own && (!own.is_empty() || pick == font_family()) {
+    if !drops_file && own == drawn_own && (!own.is_empty() || pick == font_theme_family(theme)) {
         return false;
     }
+    let tf = settings_theme_font_mut(&mut a.settings);
     if own.is_empty() {
-        a.settings.font = pick as i32;
-        a.settings.font_file.clear();
-        a.settings.font_bold.clear();
-        font_set_family(pick);
+        tf.family = pick;
+        tf.file.clear();
+        tf.bold.clear();
     } else {
-        a.settings.font = 0;
+        tf.family = default;
         if own != was_own {
-            a.settings.font_bold.clear();
+            tf.bold.clear();
         }
-        a.settings.font_file.set(&own);
+        tf.file.set(&own);
     }
+    // (the theme's family, and its font of the owner's own loaded or let go)
     crate::userfonts::userfonts_apply(a);
     if !own.is_empty() && !crate::userfonts::userfonts_in_use(&own) {
-        // The font did not load (too little memory, a file that changed): the setting stays, Terminess
-        // draws, and the owner is told.
-        font_set_family(0);
+        // The font did not load (too little memory, a file that changed): the setting stays, the theme's default
+        // draws (Terminess, Gothic's own faces), and the owner is told.
+        font_set_theme_family(theme, default);
         // TRANSLATORS: a toast (about 1700 px at 44 px in bold, or two lines): Done on a font of the
         // owner's own that could not be loaded just now (too little memory free, or its file changed).
         app_toast(a, tr("Couldn't use that font."), 3000);
@@ -7889,7 +7918,7 @@ fn font_notice(a: &mut App) {
 fn font_list_scan(a: &mut App) {
     let dpi = a.dpi;
     let mut list = crate::userfonts::userfonts_scan(dpi);
-    let chosen = a.settings.font_file.as_str().to_string();
+    let chosen = settings_theme_font(&a.settings).file.as_str().to_string();
     if !chosen.is_empty() && !list.iter().any(|f| f.rel == chosen) {
         list.push(crate::userfonts::userfont_missing(&chosen));
     }
@@ -10515,7 +10544,7 @@ fn act(a: &mut App, h: &Hit) {
             } else {
                 UiTheme::Gothic
             });
-            crate::userfonts::userfonts_apply(a); // (Classic's own font, if it has one; Gothic holds none)
+            crate::userfonts::userfonts_apply(a); // (the theme's own choice of font, #618)
             httpd_restyle(ui_theme() == UiTheme::Gothic);
             settings_save(&a.settings);
             redraw(a, RefreshMode::Full);
@@ -10685,14 +10714,14 @@ fn act(a: &mut App, h: &Hit) {
             redraw(a, RefreshMode::Ui);
         }
         H_SET_FONT => {
-            // The sheet opens on the font in use: one of the owner's own, or a family. It looks into
-            // grimoire/fonts as it opens (new files go to the background check).
-            let own = a.settings.font_file.as_str().to_string();
+            // The sheet opens on the theme's font in use: one of the owner's own, a family, or the theme's own
+            // faces. It looks into grimoire/fonts as it opens (new files go to the background check).
+            let own = settings_theme_font(&a.settings).file.as_str().to_string();
             let own_on = !own.is_empty() && crate::userfonts::userfonts_in_use(&own);
             font_list_scan(a);
             let s = lib(a);
             s.font_picked = false;
-            s.font_pick = font_family();
+            s.font_pick = font_theme_family(ui_theme());
             s.font_file = if own_on { own } else { String::new() };
             s.font_first = match s.fonts.iter().position(|f| f.rel == s.font_file) {
                 Some(i) if !s.font_file.is_empty() => i,
@@ -10707,14 +10736,18 @@ fn act(a: &mut App, h: &Hit) {
         }
         // Add a font... (issue #161): the font pick over the sheet, which stays under it
         H_FONT_ADD => files_open_font(a),
-        // A font tapped applies at once, saved: a family (and with it a font=file: that does not draw goes),
-        // or one of the owner's own fonts.
+        // A font tapped applies at once, saved: a family or the theme's own faces (and with it a file: line that
+        // does not draw goes), or one of the owner's own fonts.
         H_FONT_PICK => {
-            let pick = (h.arg.max(0) as usize).min(FONT_FAMILIES.len() - 1);
-            lib(a).font_picked = true; // (a family tapped, even the one that shows: the apply takes font=file: away)
+            let pick = if h.arg < 0 {
+                THEME_FONTS[ui_theme() as usize].default
+            } else {
+                Some((h.arg as usize).min(FONT_FAMILIES.len() - 1))
+            };
+            lib(a).font_picked = true; // (a family tapped, even the one that shows: the apply takes file: away)
             // (also the family that shows while settings.ini names a font of the owner's own that does not draw
             // now, one a crash kept out or whose file is gone: the tap takes that line away now, not the X later)
-            if pick != lib(a).font_pick || !lib(a).font_file.is_empty() || !a.settings.font_file.is_empty() {
+            if pick != lib(a).font_pick || !lib(a).font_file.is_empty() || !settings_theme_font(&a.settings).file.is_empty() {
                 lib(a).font_pick = pick;
                 lib(a).font_file.clear();
                 // (a font held beside the one in use for the sample goes)
@@ -13366,11 +13399,11 @@ pub fn library_probe(a: &mut App, key: &str, out: &mut String, cap: usize) -> i3
         csnprintf!(out, cap, "font");
     } else if key == "font.pick" {
         // The Font sheet's font highlighted, by its settings.ini value (a family's id, or file:<path> for one of
-        // the owner's own); "" while the sheet is not up.
+        // the owner's own), "theme" for the theme's own faces (#618); "" while the sheet is not up.
         if s.modal != Modal::Font {
             csnprintf!(out, cap, "%s", "");
         } else if s.font_file.is_empty() {
-            csnprintf!(out, cap, "%s", FONT_FAMILIES[s.font_pick.min(FONT_FAMILIES.len() - 1)].id);
+            csnprintf!(out, cap, "%s", s.font_pick.map_or("theme", |p| FONT_FAMILIES[p.min(FONT_FAMILIES.len() - 1)].id));
         } else {
             csnprintf!(out, cap, "file:%s", &s.font_file);
         }
@@ -13663,7 +13696,7 @@ pub fn library_probe(a: &mut App, key: &str, out: &mut String, cap: usize) -> i3
                 name.push_str(s.look_photos.get(hit.arg as usize).map_or("", photo_file_name));
             }
             if hit.id == H_FONT_PICK {
-                name.push_str(FONT_FAMILIES.get(hit.arg as usize).map_or("", |f| f.id));
+                name.push_str(if hit.arg < 0 { "theme" } else { FONT_FAMILIES.get(hit.arg as usize).map_or("", |f| f.id) });
             }
             if hit.id == H_FONT_OWN {
                 name.push_str(s.fonts.get(hit.arg as usize).map_or("", |f| f.rel.as_str()));

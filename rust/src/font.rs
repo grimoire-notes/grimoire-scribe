@@ -313,7 +313,8 @@ impl State {
             ready: false,
             map: [fm(0, 0.0, false); FontFace::COUNT],
             theme: UiTheme::Classic as usize,
-            family: [None; UiTheme::COUNT],
+            // (Classic's own faces are Terminess, its family 0, which it always names: store.rs THEME_FONTS)
+            family: std::array::from_fn(|t| (t == UiTheme::Classic as usize).then_some(0)),
             cache: (0..CACHE_SLOTS).map(|_| Glyph::default()).collect(),
             cache_used: 0,
             cache_bytes: 0,
