@@ -1880,7 +1880,12 @@ pub(crate) fn count_key(a: &mut App, ch: &str) -> bool {
             s.cap.count = None;
         }
     }
-    let free = |a: &mut App, k: &str| crate::grimacsrun::lookup(a, k) == crate::grimacsinit::Found::Undefined;
+    // (the *org-roam* buffer's magit-section-mode-map binds M-1 to M-4, magit-section-show-level-N-all: no prefix
+    // argument there, as in Emacs; M-0, M-5 to M-9, M-- and C-u stay one)
+    let free = |a: &mut App, k: &str| {
+        crate::grimacsrun::lookup(a, k) == crate::grimacsinit::Found::Undefined
+            && !(cur(a).kind == Kind::OrgRoam && matches!(k, "M-1" | "M-2" | "M-3" | "M-4"))
+    };
     let digit = |k: &str| k.len() == 1 && k.as_bytes()[0].is_ascii_digit();
     let meta = ch.strip_prefix("M-").filter(|k| digit(k) || *k == "-");
     let idle = st(a).prefix.is_empty();
