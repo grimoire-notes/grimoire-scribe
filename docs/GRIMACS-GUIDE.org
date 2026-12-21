@@ -51,10 +51,12 @@ notes instead: see the recipes.
 
 - C-c n f :: org-roam-node-find, find a note by its title, or make one
 - C-c n i :: org-roam-node-insert, link to a note at the caret; a new title makes the note
-- C-c n l :: org-roam-buffer-toggle, what links here: notes and notebook pages
+- M-TAB :: completion-at-point, after [[: complete a note's title, and link to it
+- C-c n l :: org-roam-buffer-toggle, what links here: notes and notebook pages; TAB folds a section, RET opens an entry
 - C-c n g :: grimacs-graph, the Graph of your notes and notebooks
 - C-c n d d :: org-roam-dailies-goto-today, today's daily note
 - C-c n d n :: org-roam-dailies-capture-today, add to today's daily note
+- C-c n d c :: org-roam-dailies-goto-date, the daily note of a day picked on a calendar
 - C-c C-o :: org-open-at-point, follow the link at the caret (RET does too); on a heading, its entry's links
 
 ** Handwriting beside text
@@ -119,7 +121,7 @@ line in *Warnings*.
 - md-roam :: .md notes are org-roam notes too, as md-roam reads them: the id: and title: of a front matter between --- lines.
 - markdown-mode :: .md files open in Markdown mode.
 - evil :: Vim's keys. Off at first: M-x evil-mode, or (evil-mode 1) in your init file.
-- evil-collection :: its block runs; Grimacs's own buffers already take evil's keys.
+- evil-collection :: (evil-collection-init) turns on its keys in the *org-roam* buffer (gj, gk, gh, gr); Grimacs's other buffers already take evil's keys.
 - which-key :: after C-x, C-c or another prefix, the keys that can follow. On at first; (which-key-mode -1) turns it off.
 - vertico :: M-x, C-x C-f and C-x b show what matches in a column as you type. Always on.
 - dashboard :: the start screen (C-c d). (setq initial-buffer-choice t) starts in *scratch* instead.
@@ -128,6 +130,7 @@ line in *Warnings*.
 - bookmark :: C-x r m sets a bookmark, C-x r b jumps to one, C-x r l lists them.
 - saveplace :: the buffers open when Grimacs closed are back in C-x b's list at the next start, each with its caret where it was.
 - savehist :: its block runs; Grimacs keeps its recent files, bookmarks and buffers by itself.
+- corfu :: the list of note titles M-TAB opens after [[. To have it open as you type, see the recipes.
 - crux :: C-c I opens your init file (crux-find-user-init-file).
 - emacs :: (use-package emacs ...) blocks run, for settings of Emacs itself.
 
@@ -181,6 +184,41 @@ Grimacs puts a blank line before M-RET's new item. To keep items together:
 
 #+begin_src emacs-lisp
 (setq org-blank-before-new-entry '((heading . auto) (plain-list-item . nil)))
+#+end_src
+
+** Note titles that show as you type a link
+
+After [[, once three characters are typed and typing pauses.
+
+#+begin_src emacs-lisp
+(setq corfu-auto t)
+(global-corfu-mode)
+#+end_src
+
+** A template of your own for new notes
+
+C-c n f and C-c n i make a new note with it. With several, a menu asks for a
+template's key.
+
+#+begin_src emacs-lisp
+(setq org-roam-capture-templates
+      '(("d" "default" plain "%?"
+         :target (file+head "%<%Y%m%d%H%M%S>-${slug}.org"
+                            "#+title: ${title}\n#+date: %<%Y-%m-%d>\n\n")
+         :unnarrowed t)))
+#+end_src
+
+** Tags beside the titles in C-c n f
+
+#+begin_src emacs-lisp
+(setq org-roam-node-display-template
+      (concat "${title:*} " (propertize "${tags:10}" 'face 'org-tag)))
+#+end_src
+
+** Lines that name a note without a link to it, under C-c n l
+
+#+begin_src emacs-lisp
+(add-to-list 'org-roam-mode-sections #'org-roam-unlinked-references-section t)
 #+end_src
 
 ** Your daily notes in another folder
@@ -263,8 +301,7 @@ Asked for, and planned. Each moves to New in Grimacs when it lands.
 - A centered text column: ~olivetti-mode~.
 - TODO keywords of your own: ~org-todo-keywords~.
 - A CLOSED: time on DONE: ~org-log-done~.
-- Link completion while typing [[: ~org-roam-completion-everywhere~.
-- Capture templates of your own: ~org-capture-templates~, ~org-roam-capture-templates~.
+- Org's own capture templates, beside org-roam's: ~org-capture-templates~.
 - RET continues a list: ~org-autolist~.
 - Brackets and quotes closed as you type them: ~electric-pair-mode~.
 - Jump to any word on the screen: ~avy~, ~avy-goto-char~.
@@ -279,6 +316,9 @@ Newest first. Each change to Grimacs adds its line here.
 
 Grimacs's first version.
 
+- 2026-12-19: the *org-roam* buffer (C-c n l) folds and moves as org-roam's, and can list the lines that name a note without a link; M-x org-roam-extract-subtree, org-roam-refile, org-roam-ref-find, org-roam-promote-entire-buffer and org-roam-demote-entire-buffer.
+- 2026-12-19: capture templates of your own from the init file (org-roam-capture-templates, org-roam-dailies-capture-templates), and the dailies by date with a calendar: C-c n d c, C-c n d v, and C-c n d f and C-c n d b for the next and the one before.
+- 2026-12-19: note titles complete after [[ with M-TAB, or as you type with corfu-auto and global-corfu-mode; org-roam-completion-everywhere; org-roam-node-display-template; part of each word is enough in the minibuffer (gar pl finds Garden plan).
 - 2026-12-19: org-roam made fast, measured up to 5,000 notes: C-c n f, the backlinks buffer and the index; C-c C-o on a heading follows its entry's links, as Org does.
 - 2026-12-19: evil mode is standard Evil: SPC moves right, and the leader is the one your init file sets (evil-set-leader); registers, marks and the jump list, macros, replace and Emacs state, digraphs (C-k), and folds (zo, zc, za).
 - 2026-12-17: this guide (C-h t, M-x grimacs-guide, the start screen's last item).
