@@ -1298,5 +1298,40 @@ module.exports = async function browserChecks(ok) {
         q = await make({open: () => null}, false);
         ok('pip (#617): Pop out refused, the same line', q.note.hidden === false && q.note.textContent === 'pipNone');
     }
+    // #616: a stream gone quiet. The Kindle pings after 15 s with nothing else to send, so 40 s of
+    // nothing ends a stream and the page connects again, the new stream's hello drawing the whole
+    // screen fresh; a ping keeps it; while the Kindle is asleep it may be quiet as long as it likes.
+    {
+        const q = page();
+        await turn();
+        let t = q.readers['/live/stream'];
+        t.push(hello(1)); t.push(frame(5, new Uint8Array([0, 0, 255]))); t.push(batch(0, 1)); await turn(); q.paint();
+        let pen = q.readers['/live/pen'];
+        const tick = async () => { q.intervals[0].fn(); for (let i = 0; i < 4; i++) await turn(); };
+        const ping = frame(4, new Uint8Array(0));
+        q.advance(30000); t.push(ping); pen.push(ping); await turn();
+        q.advance(30000); await tick();
+        ok('quiet (#616): a ping keeps a stream (30 s, a ping, 30 s more)', !t.cancelled && !pen.cancelled);
+        const timers = q.timers.length, asked = q.fetches.filter(u => u === '/live/stream').length;
+        q.advance(11000); await tick();
+        ok('quiet (#616): 40 s of nothing ends both streams', t.cancelled === true && pen.cancelled === true);
+        q.timers.slice(timers).filter(x => x.ms === 500).forEach(x => x.fn());
+        for (let i = 0; i < 4; i++) await turn();
+        ok('quiet (#616): and the page connects again', q.fetches.filter(u => u === '/live/stream').length === asked + 1);
+        t = q.readers['/live/stream'];
+        q.view.ctx.calls = [];
+        t.push(hello(1)); t.push(frame(5, new Uint8Array([1, 0, 255]))); await turn(); q.paint();
+        ok('quiet (#616): the new stream\'s hello draws the whole screen fresh', q.view.ctx.calls.some(whole));
+        for (let i = 0; i < 4; i++) await turn();
+        pen = q.readers['/live/pen'];
+        q.advance(120000); await tick();
+        ok('quiet (#616): the Kindle asleep, two minutes of nothing keep the streams', !t.cancelled && !pen.cancelled);
+        t.push(frame(5, new Uint8Array([0, 0, 255]))); await turn();
+        q.advance(39000); await tick();
+        ok('quiet (#616): awake again, the 40 s count from then', !t.cancelled && !pen.cancelled);
+        q.advance(2000); await tick();
+        ok('quiet (#616): and end them after', t.cancelled === true && pen.cancelled === true);
+    }
+
 };
 module.exports.memory = memory;

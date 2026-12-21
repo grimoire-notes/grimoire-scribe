@@ -1895,7 +1895,34 @@
         const want = live && !openSheet && !railHover && !railFocus && !popout.win && !vpip.on && note.hidden &&
             (monitor || narrow || size.mode !== 'fit') && performance.now() - lastActivity > 2500;
         if (want !== idle) setIdle(want);
+        hush();
     }, 500);
+    // A stream gone quiet (#616). The Kindle sends a ping after 15 s with nothing else to send
+    // (rust/src/live.rs), so a stream that has brought nothing for SILENT_MS is gone, though the
+    // browser may not know it for minutes (a Kindle dropped from Wi-Fi, or one that gave up on this
+    // browser while its tab was held back): it is ended here, and run() or runFast() connects again,
+    // the new stream's hello drawing the whole screen fresh. Not while the Kindle says it is asleep:
+    // asleep, it may send nothing until it wakes. listening: each stream being read ({heard, end}),
+    // the check riding the interval above.
+    const SILENT_MS = 40000;
+    const listening = new Set();
+    let asleep = false;
+    // A stream asked for (ctl: its fetch's AbortController, where the browser has one), from before
+    // its answer comes; reader: its body's, once it has come.
+    function listen(ctl) {
+        const l = {heard: performance.now(), reader: null, end() {
+            listening.delete(l);
+            if (ctl) try { ctl.abort(); } catch (e) { /* ended */ }
+            if (l.reader) try { const c = l.reader.cancel(); if (c && c.catch) c.catch(() => {}); } catch (e) { /* ended */ }
+        }};
+        listening.add(l);
+        return l;
+    }
+    function controller() { return typeof AbortController === 'function' ? new AbortController() : null; }
+    function hush() {
+        const now = performance.now();
+        for (const l of listening) if (!asleep && now - l.heard > SILENT_MS) l.end();
+    }
 
     addEventListener('resize', () => { layoutSoon(true); placeSheet(); });
     addEventListener('fullscreenchange', () => layoutSoon());
@@ -2760,12 +2787,14 @@
     look();
     setMonitor(monitor, false);
 
-    // Draws the stream until it ends: 'bye' when Live view was turned off on the Kindle.
-    async function read(reader) {
+    // Draws the stream until it ends: 'bye' when Live view was turned off on the Kindle. l: its
+    // listen(), told whenever anything comes.
+    async function read(reader, l) {
         const frames = new Frames();
         let pending = [], pendingLayers = [];
         for (;;) {
             const {value, done} = await reader.read();
+            l.heard = performance.now();
             if (done) return null;
             for (const {type, body} of frames.push(value)) {
                 const d = new DataView(body.buffer, body.byteOffset, body.length);
@@ -2851,6 +2880,8 @@
                         look();
                     }
                     if (s !== 0) { ink.reset(); paintSamples = []; movePen(null); dropToast(); }  // (any state but awake takes the pen and the toast away)
+                    if (asleep && s !== 1) for (const other of listening) other.heard = performance.now();  // (awake: from now)
+                    asleep = s === 1;
                     // (4: a password is being typed on the Kindle: the picture stays as it was, dimmed, until it is done)
                     bodies(b => b.classList.toggle('paused', s === 4));
                     if (s === 0) status(words.live, true);
@@ -2866,12 +2897,13 @@
         }
     }
     const sleep = ms => new Promise(r => setTimeout(r, ms));
-    // The pen stream until it ends: 'bye' when Live view was turned off on the Kindle.
-    async function readFast(reader) {
+    // The pen stream until it ends: 'bye' when Live view was turned off on the Kindle. l: as read()'s.
+    async function readFast(reader, l) {
         const frames = new Frames();
         let style = null, penState = -1;  // (penState: the last sample's, for penSoon's light)
         for (;;) {
             const {value, done} = await reader.read();
+            l.heard = performance.now();
             if (done) return null;
             for (const {type, body} of frames.push(value)) {
                 if (type === 1) {
@@ -2939,16 +2971,19 @@
         for (let delay = 500;;) {
             await tileHello(seen);
             let how = null;
+            const ctl = controller(), l = listen(ctl);
             try {
-                const r = await fetch('/live/pen', {cache: 'no-store', credentials: 'same-origin'});
-                if (r.status === 401 || r.status === 403) return;
+                const r = await fetch('/live/pen', {cache: 'no-store', credentials: 'same-origin', signal: ctl ? ctl.signal : undefined});
+                if (r.status === 401 || r.status === 403) { l.end(); return; }
                 if (r.status === 404) how = 'gone';
                 else if (r.ok && r.body) {
                     delay = 500;
                     fastConnected = true;
-                    how = await readFast(r.body.getReader());
+                    l.reader = r.body.getReader();
+                    how = await readFast(l.reader, l);
                 }
             } catch (e) { /* the next connection starts with a fresh stroke */ }
+            listening.delete(l);
             fastConnected = false;
             ink.reset();
             ink.line.reset();  // (a new stream: its samples' line and pace are learned anew)
@@ -2968,18 +3003,22 @@
         for (let delay = 500;;) {
             status(words.connecting);
             let how = null;
+            const ctl = controller(), l = listen(ctl);
             try {
-                const r = await fetch('/live/stream', {cache: 'no-store', credentials: 'same-origin'});
+                const r = await fetch('/live/stream', {cache: 'no-store', credentials: 'same-origin', signal: ctl ? ctl.signal : undefined});
                 if (r.status === 401 || r.status === 403) {
+                    l.end();
                     location.replace('/live');  // no longer paired: the code form
                     return;
                 }
                 if (r.ok && r.body) {
                     delay = 500;
                     fetchLook();  // (the newest look kept, at each connection: it comes long before the first tiles are drawn)
-                    how = await read(r.body.getReader());
+                    l.reader = r.body.getReader();
+                    how = await read(l.reader, l);
                 }
-            } catch (e) { /* the Kindle went to sleep, or out of reach: try again */ }
+            } catch (e) { /* the Kindle went to sleep, or out of reach, or the stream went quiet (hush): try again */ }
+            listening.delete(l);
             if (pen) movePen(null);  // (a new stream starts without one)
             if (how === 'bye') {
                 // Live view turned off on the Kindle: see now and then whether it is back.
