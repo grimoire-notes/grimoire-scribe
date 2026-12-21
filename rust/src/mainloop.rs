@@ -488,8 +488,11 @@ fn run() -> i32 {
         // A let-go an open app is owed for a keyboard or controller that went (apphost_let_go_next) is an input event
         // of its own, taken before the next one is read: the app gets them before anything read after the detach,
         // and the batch's bounds count them as any (docs/KIT.md, How a pass follows input).
+        // (An open app on a screen whose floor is under the 30 ms wait is woken when its asked-for pass is due:
+        // apphost_loop_wait_ms, #591.)
         let mut owed = crate::apphost::apphost_let_go_owed(&app);
-        if owed || poll(&mut ev, 30, &mut app) != 0 {
+        let wait = crate::apphost::apphost_loop_wait_ms(&app, now_ms(), 30) as i32;
+        if owed || poll(&mut ev, wait, &mut app) != 0 {
             phase!("reading input", &mut phase, 30);
             let batch_at = now_ms();
             let mut count = 0u32;

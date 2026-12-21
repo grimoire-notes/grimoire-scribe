@@ -144,7 +144,7 @@ which no screen draws yet, is the kit's own.
 | 43 | GRAY_DISABLED | 170 | a disabled control |
 | 44 | GRAY_RULE | 140 | a field's and a select's outline in Classic |
 | 50 | KEYS_FAST | 1: the pass input owes an app with no contact down is refreshed fast while the app animates ([How a pass follows input](#how-a-pass-follows-input)); -1 before Grimoire 2.5.0 | |
-| 52 | REDRAW_MIN | in an app, the shortest delay `request_redraw` is given, in ms: 100 on a Kindle, down to 50 on a platform whose panel takes an app's frames sooner; in a widget, and before Grimoire 2.5.0, -1 | the app host ([How a pass follows input](#how-a-pass-follows-input)) |
+| 52 | REDRAW_MIN | in an app, the shortest delay `request_redraw` is given, in ms: 100 on a Kindle, down to 50 on a platform whose panel takes an app's frames sooner, and down to 4 on a screen that shows each frame as it is presented (a computer's: its frame, 8 at 120 Hz); in a widget, and before Grimoire 2.5.0, -1 | the app host ([How a pass follows input](#how-a-pass-follows-input)) |
 
 The app host answers two metrics of its own: BACK_KEY (51) and REDRAW_MIN (52, in the table). BACK_KEY is 1 in an
 app whose manifest says `spec.back_key: app`, so that the keys bound to Grimoire's `back` (Esc) reach it as keys
@@ -319,9 +319,12 @@ types into it with this.
   full depth, and every pass on a Kindle, whose fast refresh takes its waveform's time whatever its size. What the
   parts covered is cleaned once, as the box would be.
 - An app's `request_redraw` is given 100 ms at the least on a Kindle. A platform whose panel takes an app's frames
-  sooner gives it a shorter floor, 50 ms at the least; a delay under the floor (0 and a negative one too) is taken as
-  the floor. The metric REDRAW_MIN (52) says the floor where the app runs ([Metrics](#metrics)); a widget's host
-  keeps its 100 ms on every platform, and a widget gets -1 for the metric.
+  sooner gives it a shorter floor, 50 ms at the least on a panel; a screen that shows each frame as it is presented
+  may give its frame, 4 ms at the least. A delay under the floor (0 and a negative one too) is taken as the floor.
+  The metric REDRAW_MIN (52) says the floor where the app runs ([Metrics](#metrics)): an app may take an answer
+  under 50 as a screen with no panel to pace, and draw every frame. On such a screen Grimoire wakes for an asked-for
+  pass when it falls due; on a panel the pass comes at Grimoire's next wake for input, up to 30 ms later. A widget's host keeps its 100 ms on every
+  platform, and a widget gets -1 for the metric.
 - A pass that draws the whole body, for whatever reason (a redraw request, Grimoire drawing the notebook again),
   answers what input owed, and a redraw request whose time has come. A widget's pass of part of its body (Grimoire
   drawing a region that holds part of the frame) answers neither: the pass input owes follows, whole. A redraw request
@@ -357,8 +360,8 @@ types into it with this.
   it. Its let-go comes only after a press the app was told of (not one held before it opened, pressed while the
   Kindle slept, or pressed while a keyboard of Grimoire's was over it). A module that acts on every KEY pressed,
   whatever its id, now also gets the modifier's own (Shift and A are two). Also from 2.5.0, when a keyboard or
-  controller goes away while keys or buttons of it are held, the app gets a let-go for each, a KEY with `a` 0 and
-  `b` 0 (and `app_key`), in the order they were pressed, each an input event of its own ([How a pass follows
+  controller goes away while keys or buttons of it are held, the app gets a let-go for each, a KEY with `a` 0, `b` 0
+  and `c` 0 (and `app_key`), in the order they were pressed, each an input event of its own ([How a pass follows
   input](#how-a-pass-follows-input)), before any input read after it went; a key is that connection's of the
   device (of two of one model, only the one that went lets go). Gone while the Kindle sleeps, it is let go at the
   wake, before anything else. At most 32 held keys of each device are kept for this, and 160 in all; one forgotten

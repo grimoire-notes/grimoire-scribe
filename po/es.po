@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Grimoire 1.0.0-beta\n"
 "Report-Msgid-Bugs-To: https://github.com/ganten1998/grimoire-scribe/issues\n"
-"POT-Creation-Date: 2026-12-21 02:24-0600\n"
+"POT-Creation-Date: 2026-12-21 17:36-0600\n"
 "PO-Revision-Date: 2026-10-20 08:02-0500\n"
 "Last-Translator: draft\n"
 "Language-Team: Spanish\n"
@@ -4409,6 +4409,12 @@ msgstr "Archivos abiertos recientemente"
 #: rust/src/grimacsdash.rs
 msgid "Open private configuration"
 msgstr "Abrir la configuración privada"
+
+#. TRANSLATORS: an item of Grimacs's start screen: opens Grimacs's guide, a quickstart (its keys, packages and
+#. init file recipes). Keep it under 30 characters.
+#: rust/src/grimacsdash.rs
+msgid "Guide and quickstart"
+msgstr "Guía y primeros pasos"
 
 #. TRANSLATORS: the line under Grimacs's start screen's items (a joke on Emacs's start line: the count is the
 #. real number of Package Store apps and widgets installed, the time the real one): %d the count, %s the seconds
@@ -12206,13 +12212,6 @@ msgstr "Copiado"
 #~ msgid "Too straight: give it two turns."
 #~ msgstr "Muy recta: dale dos giros."
 
-#~ msgid "Folding comes later."
-#~ msgstr "El plegado llegará más adelante."
-
-#, c-format
-#~ msgid "Did you mean %s?"
-#~ msgstr "¿Querías decir %s?"
-
 #~ msgid "Checking that a slip cannot draw it..."
 #~ msgstr "Comprobando que un roce no la trace..."
 
@@ -12222,41 +12221,16 @@ msgstr "Copiado"
 #~ msgid "One stroke, without lifting. Two turns or a loop."
 #~ msgstr "De un trazo, sin levantar el dedo. Dos giros o un bucle."
 
-#~ msgid "Split down"
-#~ msgstr "Partir en filas"
+#~ msgid "Folding comes later."
+#~ msgstr "El plegado llegará más adelante."
 
-#~ msgid "Merge"
-#~ msgstr "Unir"
+#, c-format
+#~ msgid "Did you mean %s?"
+#~ msgstr "¿Querías decir %s?"
 
-#~ msgid "Parent"
-#~ msgstr "Superior"
-
-#~ msgctxt "layout tab"
-#~ msgid "Block"
-#~ msgstr "Bloque"
-
-#~ msgctxt "layout tab"
-#~ msgid "Region"
-#~ msgstr "Zona"
-
-#~ msgid "Layout..."
-#~ msgstr "Diseño..."
-
-#~ msgctxt "layout size"
-#~ msgid "Share"
-#~ msgstr "Proporción"
-
-#~ msgid ""
-#~ "Draw a line across a region with the pen to split it there. Drag a line "
-#~ "between regions to resize them. Hold a region to select the one around it."
-#~ msgstr ""
-#~ "Traza con el lápiz una línea a través de una zona para partirla ahí. "
-#~ "Arrastra una línea entre zonas para cambiar su tamaño. Mantén pulsada una "
-#~ "zona para seleccionar la que la contiene."
-
-#~ msgctxt "layout block"
-#~ msgid "Blank"
-#~ msgstr "En blanco"
+#, c-format
+#~ msgid "%s is not a key here; kept for a machine that has it"
+#~ msgstr "%s no es una tecla de aquí; se guarda para una máquina que la tenga"
 
 #, c-format
 #~ msgid "Couldn't delete %s"
@@ -12268,10 +12242,6 @@ msgstr "Copiado"
 
 #~ msgid "Imported from packages/import"
 #~ msgstr "Importado de packages/import"
-
-#, c-format
-#~ msgid "%s is watching"
-#~ msgstr "%s está mirando"
 
 #, c-format
 #~ msgid "Too many wrong codes. Try again in %d seconds."
@@ -12713,9 +12683,6 @@ msgstr "Copiado"
 #~ msgid "Links on this page (%d)"
 #~ msgstr "Enlaces de esta página (%d)"
 
-#~ msgid "New link"
-#~ msgstr "Nuevo enlace"
-
 #~ msgid "Status display"
 #~ msgstr "Indicador de estado"
 
@@ -12819,9 +12786,41 @@ msgstr "Copiado"
 #~ msgid "Close"
 #~ msgstr "Cerrar"
 
-#, c-format
-#~ msgid "%s is not a key here; kept for a machine that has it"
-#~ msgstr "%s no es una tecla de aquí; se guarda para una máquina que la tenga"
+#~ msgid "Split down"
+#~ msgstr "Partir en filas"
+
+#~ msgid "Merge"
+#~ msgstr "Unir"
+
+#~ msgid "Parent"
+#~ msgstr "Superior"
+
+#~ msgctxt "layout tab"
+#~ msgid "Block"
+#~ msgstr "Bloque"
+
+#~ msgctxt "layout tab"
+#~ msgid "Region"
+#~ msgstr "Zona"
+
+#~ msgid "Layout..."
+#~ msgstr "Diseño..."
+
+#~ msgctxt "layout size"
+#~ msgid "Share"
+#~ msgstr "Proporción"
+
+#~ msgid ""
+#~ "Draw a line across a region with the pen to split it there. Drag a line "
+#~ "between regions to resize them. Hold a region to select the one around it."
+#~ msgstr ""
+#~ "Traza con el lápiz una línea a través de una zona para partirla ahí. "
+#~ "Arrastra una línea entre zonas para cambiar su tamaño. Mantén pulsada una "
+#~ "zona para seleccionar la que la contiene."
+
+#~ msgctxt "layout block"
+#~ msgid "Blank"
+#~ msgstr "En blanco"
 
 #~ msgid "Type this code in Napture on your computer:"
 #~ msgstr "Escribe este código en Napture, en tu computadora:"

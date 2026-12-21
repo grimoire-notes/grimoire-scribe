@@ -3232,7 +3232,7 @@ pub(crate) fn evil_key(a: &mut App, ch: &str, t: u32) -> bool {
     if idle {
         // (the *org-roam* buffer's q is quit-window on an entry, from the keymap there, and evil's elsewhere, as Emacs
         // with Evil has it: grimacsroambuf.rs)
-        let ro_special = matches!(kind, Kind::BufferList | Kind::Messages);
+        let ro_special = matches!(kind, Kind::BufferList | Kind::Messages | Kind::Guide);
         if (ro_special && ch == "q") || matches!(ch, "<prior>" | "<next>") || ch.starts_with("<f") {
             return false;
         }

@@ -80,9 +80,10 @@ The feather under the start screen's items says Grimoire's version.
 
 | Buffer | What it is | `q` |
 |---|---|---|
-| `*dashboard*` | the start screen: the banner, three items, the start line | the buffer shown last |
+| `*dashboard*` | the start screen: the banner, five items, the start line | the buffer shown last |
 | `*scratch*` | text that is never saved | |
 | `*Messages*` | every echo of this run, the notes the index skipped and why (C-h e) | the buffer it came from |
+| `*Grimacs Guide*` | the guide and quickstart, read-only Org (C-h t, section 2.13) | the buffer it came from |
 | a file's name | a note in Notes (`name<2>` for a second of the same name) | |
 | `*Bookmark List*` | C-x r l: one line each, the file a link | the buffer it came from |
 | `*org-roam*` | the node's backlinks, reflinks and (when the init file lists them) unlinked references as org-roam's sections (C-c n l, the header's Links; again goes back; section 2.3) | the buffer it came from |
@@ -94,8 +95,9 @@ that is not there yet opens as an empty buffer and is made at its first save; a 
 starts with the header a node made by C-c n f has (its id drawer or front matter, its title from the file's name,
 today's date), modified, typing after it (#550). A computer file outside Notes starts empty, as in Emacs.
 
-The start screen's items are Open project (a notebook, opened at its first page), Jump to bookmark and
-Recently opened files, each with its keys in gray. The arrows,
+The start screen's items are Open project (a notebook, opened at its first page), Jump to bookmark, Recently
+opened files, Open private configuration (the init file, section 2.12) and Guide and quickstart (section 2.13),
+each with its keys in gray. The arrows,
 C-n and C-p, `j` and `k`, and Tab move the selection (round past either end); RET or a tap does the item; `g` draws
 the screen again; `q` shows the buffer shown last.
 
@@ -152,6 +154,7 @@ command (C-c, then `n +roam`, then `f`). M-x reaches every command by name.
 | C-x p p | project-switch-project: a notebook | dashboard's Open project |
 | C-x 1, 2, 3, 0, o | "One window: this is paper." | |
 | C-h k, C-h e | describe-key (the echo area says what the keys run), view-echo-area-messages | |
+| C-h t | grimacs-guide (or help-with-tutorial): the guide, section 2.13 | dashboard's Guide and quickstart |
 | C-c d | the start screen | |
 | C-c n f, C-c n i | org-roam-node-find, org-roam-node-insert (where no link can go, as on the start screen, it opens the node asked for, as C-c n f does: #550). A new node is made through the init file's capture templates when it sets them (section 4.5, #611) | header's Search, Insert link |
 | M-TAB | completion-at-point: the note title in `[[...]]` at the caret, in corfu's popup (section 2.4). Emacs's other key for it, C-M-i, is Ctrl with Alt, which Grimacs never reads (#610) | a tap on the popup's row |
@@ -820,6 +823,21 @@ Completion's settings are read too (section 2.4, #610): `org-roam-node-display-t
 `corfu-auto-prefix` and `corfu-auto-delay`. The starter has corfu's two lines commented out.
 
 Not yet (docs/BACKLOG.md): snippets and org-tempo, `vertico-map`.
+
+### 2.13 The guide (#592)
+
+`C-h t`, `M-x grimacs-guide` (or `help-with-tutorial`) and the start screen's last item show `*Grimacs Guide*`:
+docs/GRIMACS-GUIDE.org, built into the app (grimacsguide.rs), as read-only Org. It opens unfolded at its start;
+TAB and S-TAB fold it as any Org text, and `q` goes back to the buffer it was opened from. It is a quickstart: the
+first keys, notes and links, Org, evil's leader, the packages Grimacs has, recipes for the init file, what is not
+in Grimacs yet, and what is new, by version. It is in English, as this page is.
+
+It is rolling: a change to Grimacs updates it, and grimacsguide.rs's tests hold it to the code. Its Packages are
+PACKAGES exactly; each line `- KEYS :: NAME, what` of its key sections is bound to NAME (BINDINGS, the leader's,
+Org's mode keys or Org's own keys), and NAME is an M-x command; each `M-x NAME` it writes is a command; each
+emacs-lisp block loads as the init page's do (grimacsrun.rs's `blocks_load`); no `~NAME~` of its Not yet in
+Grimacs section is a command, package or variable of Grimacs, so a feature that lands fails the test until its line
+moves to New in Grimacs; and New in Grimacs's versions are newest first, none after the app's, each line dated.
 
 ## 3. Org styling and links in text
 

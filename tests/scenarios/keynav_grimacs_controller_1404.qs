@@ -33,6 +33,9 @@ keyup 545 0 1
 wait 100
 key 545 0 1
 keyup 545 0 1
+wait 100
+key 545 0 1
+keyup 545 0 1
 wait 200
 expect focus.id is 8:3
 key 546 0 1

@@ -266,6 +266,11 @@ the controller's own bindings bind it to `back` or `home`, which none of the bin
 does; a finger can always leave, by the two-finger swipe. A keyboard of Grimoire's open over the app takes the keys that type.
 The kit's `key_char` gives the character a key types.
 
+A KEY event's `c` is the key's own time on `clock_ms`'s clock, when the platform knows it: on the Kindle the
+kernel's time of the key, on a computer the OS's (KIT.md, #586). It is 0 when not known, and it was always 0 before
+2.5.0. A call reaches the app when Grimoire next reads its input, which can be a drawing pass later than the key:
+an app that times keys, as a game times how long one is held, takes `c` over `clock_ms` when it is nonzero.
+
 From Grimoire 2.5.0, a modifier key pressed and let go on its own is a key of its own, with its own
 code: Ctrl 29 (left) and 97 (right), Shift 42 and 54, Alt 56 and 100, Meta 125 and 126. Its press
 carries its own bit, its release the modifiers still held, and a key pressed with it carries its bit
@@ -280,18 +285,14 @@ presses). An app that needs these keys sets `min_grimoire_version: 2.5.0`.
 
 Also from 2.5.0: when a keyboard or controller goes away (switched off, out of range, unplugged)
 while keys or buttons of it are held, the app gets a release for each of them, `app_key` with `down`
-0 and `mods` 0 and a KEY event, in the order they were pressed, each as an input event of its own,
+0 and `mods` 0 and a KEY event whose `c` is 0 (no key was let go, so it has no time of its own), in
+the order they were pressed, each as an input event of its own,
 before any input read after the device went: nothing stays held. A key is that device's when it came
 from the same connection of it: on a Kindle, of two keyboards or controllers of the same model, only
 the keys of the one that went are let go. If the device goes while the Kindle sleeps, when no key
 reaches an app, the releases come at the wake, before anything else. Grimoire keeps up to 32 held
 keys and buttons of each device for this, and 160 in all; past that it forgets the oldest of that
 device (or of all), which then gets no release when its device goes.
-
-A KEY event's `c` is the key's own time on `clock_ms`'s clock, when the platform knows it: on the Kindle the
-kernel's time of the key, on a computer the OS's (KIT.md, #586). It is 0 when not known, and it was always 0 before
-2.5.0. A call reaches the app when Grimoire next reads its input, which can be a drawing pass later than the key:
-an app that times keys, as a game times how long one is held, takes `c` over `clock_ms` when it is nonzero.
 
 `app_status_bar` is called once, before the first frame. Returning 0 starts with the bar hidden and
 1 with it shown; the manifest's `spec.status_bar` is the fallback. The app can change it at any time
@@ -380,9 +381,9 @@ status_bar_height() -> i32
 `storage:app-local` ([Capabilities](#capabilities)). `setting` returns the
 saved value for one manifest setting; a missing or invalid value reads as its default. `status`
 sets a line a test or a debug view can read. `request_redraw` asks to be drawn again after the
-delay (100 ms to 24 hours, or from a shorter floor, 50 ms at the least, on a platform whose panel
-takes an app's frames sooner: the kit's metric REDRAW_MIN, 52, says the floor; a value outside is
-taken as the nearer end); timers and polling belong behind it rather than a busy loop. `close`
+delay (100 ms to 24 hours, or from a shorter floor on a platform whose screen takes an app's frames
+sooner: 50 ms at the least on a panel, 4 ms on a screen that shows each frame as it is presented;
+the kit's metric REDRAW_MIN, 52, says the floor; a value outside is taken as the nearer end); timers and polling belong behind it rather than a busy loop. `close`
 asks the host to run `app_stop`, save and return Home. `toast` shows a short Grimoire message.
 
 One redraw request stands at a time: the soonest asked for, whichever call of the module asked (a
@@ -523,7 +524,7 @@ The host calls a module's `app_draw` (a drawing pass), `app_pointer`, `app_key`,
 | an icon's name | 64 bytes, longer than any icon's; a longer one is not read and names no icon, so the grid is drawn, as for any name Grimoire does not know |
 | a key passed to `setting` | 64 bytes, the longest a setting's key can be; a longer one is no setting's and returns `0` |
 | what `wifi_ssid` writes | 32 bytes at most, the longest a network's name is |
-| `request_redraw`'s delay | 100 ms to 86,400,000 ms (24 hours); a value outside is taken as the nearer end, so an app has itself drawn again, and the screen refreshed, at most ten times a second. A platform whose panel takes an app's frames sooner gives a shorter floor, 50 ms at the least (twenty times a second); the kit's metric REDRAW_MIN (52) says the floor where the app runs |
+| `request_redraw`'s delay | 100 ms to 86,400,000 ms (24 hours); a value outside is taken as the nearer end, so an app has itself drawn again, and the screen refreshed, at most ten times a second. A platform whose panel takes an app's frames sooner gives a shorter floor, 50 ms at the least (twenty times a second), and a screen that shows each frame as it is presented gives its frame, 4 ms at the least; the kit's metric REDRAW_MIN (52) says the floor where the app runs |
 | a text's height, `px_milli` | 1 to 768,000 (768 px); a value outside is taken as the nearer end, by `text`, `text_at`, `text_width` and `text_height` alike |
 | an icon | 1,024 px each way; in a larger rectangle it is drawn at that size, in the middle. The icons of `button`, `row`, `app_tile`, `fab` and `text_field` are held to it too |
 | a line's width | 0.1 to 4,096 px; a value outside is taken as the nearer end |

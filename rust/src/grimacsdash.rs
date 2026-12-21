@@ -14,7 +14,7 @@ use crate::appicon::IconImage;
 use crate::prelude::*;
 
 /// How many items the dashboard lists.
-pub const DASH_ITEMS: usize = 4;
+pub const DASH_ITEMS: usize = 5;
 /// The feather (md-feather), the footer's glyph.
 pub const FEATHER: u32 = 0xF06D3;
 /// The items' labels are padded to this many columns before their keys.
@@ -130,7 +130,10 @@ pub fn dash_item(i: usize) -> (&'static str, &'static str) {
         2 => (tr("Recently opened files"), "M-x recentf"),
         // TRANSLATORS: an item of Grimacs's start screen (Emacs starter kits' words): opens Grimacs's init file, its
         // configuration. Keep it under 30 characters.
-        _ => (tr("Open private configuration"), "C-c I"),
+        3 => (tr("Open private configuration"), "C-c I"),
+        // TRANSLATORS: an item of Grimacs's start screen: opens Grimacs's guide, a quickstart (its keys, packages and
+        // init file recipes). Keep it under 30 characters.
+        _ => (tr("Guide and quickstart"), "C-h t"),
     }
 }
 

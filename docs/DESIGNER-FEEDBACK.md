@@ -29,6 +29,15 @@ auto shift in Muertris (below); this document.
 
 ## Grimacs
 
+**2026-12-19, Evil mode, however it was turned on.** Told that Evil mode had been on in the Manta's grimacs.ini
+without the owner remembering turning it on:
+
+> Keep in mind, a user who uses Evil should get exactly what they expect when they do turn it on, regardless of
+> whether that 1 was accidentally input.
+
+Set: Evil mode gives exactly standard Evil's keys whenever it is on; an accidental toggle is never answered by
+making Evil mode less like Evil; new Grimacs keys never shadow Evil's bindings (#607).
+
 **2026-12-18, Evil mode is standard Evil.** Asked whether Evil mode should copy standard Evil's keys where Doom's
 differ (C-g, SPC, Y, C-u):
 

@@ -2490,6 +2490,7 @@ pub(crate) fn run(a: &mut App, c: Cmd) {
             st(a).echo = "C-h k-".into();
         }
         Cmd::Messages => messages(a),
+        Cmd::Guide => crate::grimacsguide::guide(a),
         Cmd::Dashboard => show(a, 0),
         Cmd::NodeFind | Cmd::Capture => node_find(a, false),
         Cmd::CaptureMarkdown => node_find(a, true),
@@ -3647,13 +3648,14 @@ fn recover(a: &mut App) {
 
 // ---- the dashboard's items and the entry points ----
 
-/// A dashboard item: projects, bookmarks, recent files.
+/// A dashboard item: projects, bookmarks, recent files, the init file, the guide.
 pub(crate) fn dash_item(a: &mut App, i: usize) {
     match i {
         0 => project(a),
         1 => run(a, Cmd::BookmarkJump),
         2 => recentf(a),
-        _ => run(a, Cmd::FindInit),
+        3 => run(a, Cmd::FindInit),
+        _ => run(a, Cmd::Guide),
     }
 }
 

@@ -44,6 +44,8 @@ pub mod fontcheck; // your own fonts: the safe face, the check's worker and the 
 pub mod userfonts; // your own fonts: grimoire/fonts, its cache, the FontCheck job, the load and the crash guard
 pub mod gesturemap; // which action each gesture does: the built-ins and gestures.ini
 pub mod hidkeys;
+pub mod hwr; // handwriting to text: feature spec 1 and the recognizer's network (issues #404, #595)
+pub mod hwrread; // the reading of its output: the language model and the beam search (issues #404, #595)
 pub mod i18n;
 pub mod json_min;
 pub mod koreader;
@@ -159,6 +161,7 @@ pub mod grimacsdigraph; // Evil's digraphs, C-k in insert state (Rust only, Grim
 pub mod grimacsread; // Grimacs's init file read as data: the reader, pure (Rust only, Grimacs)
 pub mod grimacsinit; // Grimacs's init file: where it is, its one read, its forms applied to a Config (Rust only, Grimacs)
 pub mod grimacsrun; // Grimacs's init file at run time: steps, macros, hooks, its commands (Rust only, Grimacs)
+pub mod grimacsguide; // Grimacs's guide and quickstart: docs/GRIMACS-GUIDE.org in a read-only buffer (Rust only, Grimacs)
 pub mod dread; // Grimacs's dread: a directory buffer on C-x d, as Emacs's dired (Rust only, Grimacs)
 pub mod gfile; // Grimacs's files beyond Notes on a computer: the reach, paths, opening and saving (Rust only, Grimacs)
 pub mod nodepick; // the editor's node picker: Link to... > Note... (Rust only, Grimacs)

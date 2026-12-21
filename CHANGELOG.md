@@ -51,18 +51,10 @@
   the screen until the keyboard closes (#422).
 - Live view shows the focus ring of the keys and a controller (#545): the browser draws it where the Kindle does and
   as it does, over the toolbar and the clock and under a toast, moving with it, and never over a password keyboard.
-- **Apps can take the back key** (#516). An app whose manifest says `spec.back_key: app` gets the key bound to
-  Back (Esc) as a key of its own, so a game can use Esc for its own Back and Pause screens instead of leaving. The
-  Home key, the two-finger swipe and the quick settings panel's Settings still leave it, and the app leaves by itself.
-  Older Grimoire versions ignore the field. Apps can tell with the kit's metric BACK_KEY (51).
 - The Package Store, widget installs, apps' web requests and the update check start the Kindle's own curl by its
   absolute path, with none of Grimoire's environment, and need TLS 1.2 or later. The Kindle's build reads no
   environment override for the Store's address or the device model, and the Store's picture and license cache keeps
   to 1024 files and 64 MB (#422).
-- **Keys drawn fast in an app that animates** (#515). While an app's frames are refreshed fast (a game in play), the
-  picture a key or a tap brings is refreshed fast too, with the frames, and cleaned with them, instead of a slower
-  full-depth refresh that also counted toward the whole-screen flash. A redraw an app asks for while it draws a key's
-  picture now waits its delay instead of coming at once. Apps can tell with the kit's metric KEYS_FAST (50).
 - New texts: the pairing form (Connect, Each browser needs the code once., the wait), the Live view pause, and the
   Share over Wi-Fi page (Trusted network: no pairing code, Any browser on this Wi-Fi can open Share., Paired
   browsers: %d, %s, last used %s, Forget paired browsers, Paired browsers forgotten.); Spanish, Polish and Japanese
@@ -89,12 +81,6 @@
   and the update's signature refusals; Downloading..., Downloading and verifying the update..., Couldn't download
   the update. and the mismatch; %d need your approval; Spanish, Polish and Japanese show them in English until their
   translator's text comes.
-- **Apps: a platform's shorter redraw floor, and far-apart changes refreshed apart** (#542). The shortest delay an
-  app's `request_redraw` is given comes from the platform: 100 ms on the Kindle, as before, and down to 50 ms where the
-  panel takes an app's frames sooner. The kit's metric REDRAW_MIN (52) says it in an app; a widget and an older
-  Grimoire answer -1. Where the panel's small fast refreshes are quicker than its large ones, an app's fast frame
-  whose changes lie far apart (two pieces moving at opposite ends of the screen) is refreshed in up to four parts,
-  each a refresh of its own, instead of one refresh of the box around them all. Nothing changes on the Kindle.
 
 - **Hardening: bounded cost for received content** (#423). A page's drawing cost is bounded before it is drawn: a
   page past what Grimoire can draw (a file over 16 MB, more than 20,000 strokes or about a million points, or more
@@ -159,6 +145,14 @@
   init file's `org-blank-before-new-entry` changes it as in Emacs: for example `(setq org-blank-before-new-entry
   '((heading . auto) (plain-list-item . nil)))` keeps items together, and `auto` follows the spacing a list already
   has.
+- **Grimacs: a guide and quickstart** (#592). C-h t, M-x grimacs-guide and a fifth start screen item, Guide and
+  quickstart, open `*Grimacs Guide*`: the first keys, notes and links, Org, evil's leader, every package Grimacs
+  has, recipes to copy into the init file, what is not in Grimacs yet, and what is new in each version. It is
+  read-only Org (TAB and S-TAB fold it, q goes back) and in English. Tests keep it current: its packages, keys,
+  command names and recipes are checked against Grimacs itself, and a planned feature that lands fails them until the
+  guide lists it as new.
+- New text: the start screen's "Guide and quickstart"; Spanish has it, Polish and Japanese show it in English until
+  their translator's text comes.
 - **Grimacs: Evil mode is standard Evil** (#607). Evil mode's keys are now a copy of standard Evil's (evil-maps.el,
   at Evil's defaults) instead of Doom's. C-g quits as Emacs's keyboard-quit and no longer leaves insert state (Esc and
   C-[ do), so the spaces typed after it are spaces. SPC is evil-forward-char: there is no leader until the init file
@@ -171,26 +165,6 @@
   `evil-want-C-d-scroll` and `evil-want-C-w-delete`. RET in a note goes to the next line as Evil's does (C-c C-o
   opens a link). What Grimacs has no place for (windows, tabs, tags, outside programs, regular expressions) and what
   is not there yet (block visual, sentences, spelling...) are listed in docs/GRIMACS.md section 2.9.
-
-- **Apps get Shift, Ctrl, Alt and Meta on their own** (#495). A modifier key pressed and let go alone reaches an
-  open app as a key with its own code (Ctrl 29 and 97, Shift 42 and 54, Alt 56 and 100, Meta 125 and 126), so an app
-  can bind an action to Shift alone. When a keyboard or controller goes away while keys or buttons of it are held, the
-  open app is told each of them was let go, so nothing stays held, also when it goes while the Kindle sleeps (at the
-  wake), and of two of the same model only the one that went. Grimoire's own shortcuts, keyboards and text are as
-  before: a modifier counts only with the key pressed with it.
-
-- **Fingers and pen** (#535). Fingers held still on the page change what the pen does until they lift. Two fingers
-  held still on the page with the pen away, then the pen: the pen's stroke is a lasso, and the selection stays for the bar after the
-  fingers lift. Two fingers held still at the left edge (the right edge for a left-handed writer): the pen erases what
-  its loop goes around. One finger held still, then the pen well away from it, gives one stroke; it is off as built
-  in. Dashed rings around the fingers show that the chord is armed. Settings > Gestures > Fingers and pen picks what
-  each place does (Off, Select (lasso), Select exact area, Erase an area while held, Erase while held, White ink, or
-  a pen) and the writing hand; gestures.ini keeps them as `pen.Chord2.page`, `pen.Chord2.edge`, `pen.Chord1.page`
-  and `pen.Chord.side`, lines that 2.0 to 2.4 carry unchanged. Erase an area while held is also a pen button's hold
-  or drag action. A two-finger tap, swipe, pinch or pan does what it did. New texts: Fingers and pen, its rows,
-  picks and hints, and Erase an area while held; Spanish has them, Polish and Japanese show them in English until
-  their translator's text comes.
-
 - **Grimacs: org-roam made fast, minibuffers without the whole-screen gray** (#606). A benchmark over notes folders of
   300, 1,000 and 5,000 nodes (docs/GRIMACS.md 4.9) set the Kindle's budgets, and what missed them was made to fit. A
   character typed in node-find no longer folds every candidate again: the names are folded once, and a character
@@ -267,6 +241,38 @@
 - **Apps: a key's own time** (#586). An app's KEY event now carries the key's own time in `c`, on `clock_ms`'s
   clock: the kernel's on the Kindle (keyboards and controllers are stamped as the pen is), the OS's on a computer; 0
   when not known. A key read a drawing pass late no longer looks held longer to a game that times its keys.
+- **Apps get Shift, Ctrl, Alt and Meta on their own** (#495). A modifier key pressed and let go alone reaches an
+  open app as a key with its own code (Ctrl 29 and 97, Shift 42 and 54, Alt 56 and 100, Meta 125 and 126), so an app
+  can bind an action to Shift alone. When a keyboard or controller goes away while keys or buttons of it are held, the
+  open app is told each of them was let go, so nothing stays held, also when it goes while the Kindle sleeps (at the
+  wake), and of two of the same model only the one that went. Grimoire's own shortcuts, keyboards and text are as
+  before: a modifier counts only with the key pressed with it.
+- **Keys drawn fast in an app that animates** (#515). While an app's frames are refreshed fast (a game in play), the
+  picture a key or a tap brings is refreshed fast too, with the frames, and cleaned with them, instead of a slower
+  full-depth refresh that also counted toward the whole-screen flash. A redraw an app asks for while it draws a key's
+  picture now waits its delay instead of coming at once. Apps can tell with the kit's metric KEYS_FAST (50).
+- **Apps can take the back key** (#516). An app whose manifest says `spec.back_key: app` gets the key bound to
+  Back (Esc) as a key of its own, so a game can use Esc for its own Back and Pause screens instead of leaving. The
+  Home key, the two-finger swipe and the quick settings panel's Settings still leave it, and the app leaves by itself.
+  Older Grimoire versions ignore the field. Apps can tell with the kit's metric BACK_KEY (51).
+- **Apps: a platform's shorter redraw floor, and far-apart changes refreshed apart** (#542). The shortest delay an
+  app's `request_redraw` is given comes from the platform: 100 ms on the Kindle, as before, down to 50 ms where the
+  panel takes an app's frames sooner, and down to 4 ms on a screen that shows each frame as it is presented, which
+  may give its own frame; there the main loop wakes when an app's asked-for pass is due (#591). The kit's metric REDRAW_MIN (52) says it in an app; a widget and an older
+  Grimoire answer -1. Where the panel's small fast refreshes are quicker than its large ones, an app's fast frame
+  whose changes lie far apart (two pieces moving at opposite ends of the screen) is refreshed in up to four parts,
+  each a refresh of its own, instead of one refresh of the box around them all. Nothing changes on the Kindle.
+- **Fingers and pen** (#535). Fingers held still on the page change what the pen does until they lift. Two fingers
+  held still on the page with the pen away, then the pen: the pen's stroke is a lasso, and the selection stays for the bar after the
+  fingers lift. Two fingers held still at the left edge (the right edge for a left-handed writer): the pen erases what
+  its loop goes around. One finger held still, then the pen well away from it, gives one stroke; it is off as built
+  in. Dashed rings around the fingers show that the chord is armed. Settings > Gestures > Fingers and pen picks what
+  each place does (Off, Select (lasso), Select exact area, Erase an area while held, Erase while held, White ink, or
+  a pen) and the writing hand; gestures.ini keeps them as `pen.Chord2.page`, `pen.Chord2.edge`, `pen.Chord1.page`
+  and `pen.Chord.side`, lines that 2.0 to 2.4 carry unchanged. Erase an area while held is also a pen button's hold
+  or drag action. A two-finger tap, swipe, pinch or pan does what it did. New texts: Fingers and pen, its rows,
+  picks and hints, and Erase an area while held; Spanish has them, Polish and Japanese show them in English until
+  their translator's text comes.
 - **Live view keeps its warmth and brightness on the device** (#604). The picture's Warmth and Brightness chosen in
   any paired browser (or the link's Live view pane) are saved in Grimoire's settings and given to every viewer each
   time it connects, so a new browser, profile or app starts from them instead of the defaults. "As on the Kindle" is

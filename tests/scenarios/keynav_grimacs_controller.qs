@@ -36,6 +36,11 @@ key 545 0 1
 keyup 545 0 1
 wait 200
 expect focus.id is 11:3
+# (the fifth item, Guide and quickstart, #592)
+key 545 0 1
+keyup 545 0 1
+wait 200
+expect focus.id is 11:4
 key 545 0 1
 keyup 545 0 1
 wait 200

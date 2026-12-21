@@ -4269,6 +4269,19 @@ question; only what the owner reports is a result.
 6. **Command**: on a Mac, with `(setq mac-command-modifier 'control)`, does Command+N move down a line, and C-h k on it
    name C-n?
 
+## 2.5, Grimacs's guide (issue #592): device checks
+
+Not run on a device. The Mac's tests: grimacsguide.rs's (the guide held to Grimacs's packages, keys, commands and
+init file), grimacs.rs's `the_guide_opens_from_c_h_t_m_x_and_the_start_screen`, and the scenario grimacs_1_dashboard.
+Each item is a question; only what the owner reports is a result.
+
+1. **The Kindle**: does C-h t open `*Grimacs Guide*`, and the start screen's fifth item, "Guide and quickstart", the
+   same? Does it read well at the default text size?
+2. **Folding**: does S-TAB show the guide's outline, and TAB on a heading open it, each in one refresh?
+3. **Back**: from a note, does C-h t and then q come back to the note, with the caret where it was?
+4. **The start screen on small screens**: with five items, does the start screen still fit sideways and on the
+   smallest display, with nothing cut off?
+
 ## 2.5, Custom layouts and planners (issue #493): device checks
 
 Not yet run on a device. The Mac's tests cover the model, drawing, storage, the builder's fit on 1404 x 1872, 1860 x
