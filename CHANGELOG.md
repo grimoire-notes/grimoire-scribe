@@ -206,6 +206,11 @@
   Grimoire answer -1. Where the panel's small fast refreshes are quicker than its large ones, an app's fast frame
   whose changes lie far apart (two pieces moving at opposite ends of the screen) is refreshed in up to four parts,
   each a refresh of its own, instead of one refresh of the box around them all. Nothing changes on the Kindle.
+- **Live view keeps its warmth and brightness on the device** (#604). The picture's Warmth and Brightness chosen in
+  any paired browser (or the link's Live view pane) are saved in Grimoire's settings and given to every viewer each
+  time it connects, so a new browser, profile or app starts from them instead of the defaults. "As on the Kindle" is
+  kept too, as following the device's light. With nothing kept, Brightness starts at 90% and Warmth halfway (12 of
+  24). A Warmth set to the device's own level stays that level; only "As on the Kindle" follows the light.
 
 <!-- RELEASE-PLACEHOLDER (2.5.0): what 2.5.0 brings after 2.4.0-beta.1 (nebuff's Polish and Japanese texts, fixes, new features), one entry each in plain words, then delete this line. -->
 

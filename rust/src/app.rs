@@ -1993,6 +1993,7 @@ fn live_stream_start(a: &mut App) -> bool {
         s.live_panel = RECT_EMPTY; // (the new frame has no layer yet)
     });
     httpd_live_keys_load(&format!("{}/live-keys.ini", store_root()));
+    httpd_live_look_set(a.settings.live_warmth, a.settings.live_brightness); // (what every viewer starts from: #604)
     live_set_invert(a.settings.invert);
     let (mut intensity, mut warmth) = (0, 0);
     light_get(&mut intensity, &mut warmth); // (once: then light_warmth has it, as the Display sheet sets it)
@@ -2647,7 +2648,18 @@ pub fn app_tick(a: &mut App, now: u32) {
     app_tick_screens(a, now);
     link_tick(a, now);
     live_keys_tick(a);
+    live_look_tick(a);
     live_cap_sync(a);
+}
+
+/// Live view's picture as a paired browser last chose it (POST /live/look), kept in settings.ini (#604): every viewer
+/// starts from it, after a reconnection or a restart too.
+fn live_look_tick(a: &mut App) {
+    if let Some((warmth, brightness)) = httpd_live_look_take() {
+        a.settings.live_warmth = warmth;
+        a.settings.live_brightness = brightness;
+        settings_save(&a.settings);
+    }
 }
 
 // The link to a paired computer (link.rs, grimoire-link/2). Its server owner is taken only while the row is on and
@@ -4488,6 +4500,36 @@ mod tests {
         assert_ne!(a.last_input, 1, "with no sheet up the key acts");
         crate::live::live_stop();
         crate::pair::pair_reset();
+    }
+
+    /// A look a browser chose for Live view's picture (POST /live/look, #604) goes into settings.ini at the next tick,
+    /// once, and a start reads it back: what Live view gives every viewer from then on. Nothing kept, the defaults.
+    #[test]
+    fn a_browsers_live_view_look_is_kept_in_settings() {
+        let root = std::env::temp_dir().join(format!("grimoire-live-look-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        assert_eq!(store_init(root.to_str().unwrap()), 0);
+        let mut a = App::default();
+        assert_ne!(settings_load(&mut a.settings), 0, "no settings.ini yet");
+        assert_eq!((a.settings.live_warmth, a.settings.live_brightness), (12, 90), "halfway and 90%");
+        let ini = || std::fs::read_to_string(root.join("settings.ini")).unwrap_or_default();
+        assert_eq!(crate::httpd::test_live_look_post("warmth=follow,brightness=40"), 200);
+        live_look_tick(&mut a);
+        assert_eq!((a.settings.live_warmth, a.settings.live_brightness), (LIVE_WARMTH_FOLLOW, 40));
+        let text = ini();
+        assert!(text.contains("\nlive_warmth=follow\n") && text.contains("\nlive_brightness=40\n"), "{text}");
+        std::fs::remove_file(root.join("settings.ini")).unwrap();
+        live_look_tick(&mut a);
+        assert!(ini().is_empty(), "taken once: nothing saved again");
+        assert_eq!(crate::httpd::test_live_look_post("warmth=7"), 200);
+        live_look_tick(&mut a);
+        let mut again = Settings::default();
+        assert_eq!(settings_load(&mut again), 0);
+        assert_eq!((again.live_warmth, again.live_brightness), (7, 40), "the warmth chosen, the brightness kept");
+        assert_eq!(crate::httpd::test_live_look_post("warmth=7,brightness=41"), 400);
+        live_look_tick(&mut a);
+        assert_eq!((a.settings.live_warmth, a.settings.live_brightness), (7, 40), "a look refused changes nothing");
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     // ---- the actions a device does not offer (actions.rs, action_offered) ----
