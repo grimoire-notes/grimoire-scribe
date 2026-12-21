@@ -818,7 +818,7 @@ pub fn apphost_key_event(a: &mut App, ev: &InEvent) {
         None if down => app_held_push(held, key),
         _ => {}
     }
-    apphost_key(a, ev.value, ev.key_mods as i32, down);
+    apphost_key(a, ev.value, ev.key_mods as i32, down, ev.k_ms);
 }
 
 /// Whether the open app holds ev's key: it was told the key was pressed on ev's device and not yet that it was let
@@ -849,28 +849,31 @@ pub fn apphost_let_go_owed(a: &App) -> bool {
 }
 
 /// The next let-go the open app is owed for a device that went, in the order the keys were pressed: `app_key` with
-/// `down` 0 and `mods` 0 (the device holds nothing any more) and a KEY event, as apphost_key. False when none is owed
-/// or the Kindle sleeps. The main loop calls it before it reads each input event, and counts each as one
-/// (mainloop.rs), so the let-gos come before anything read after the detach and the batch's bounds hold.
+/// `down` 0 and `mods` 0 (the device holds nothing any more) and a KEY event, as apphost_key, its time 0 (not known:
+/// no key was let go). False when none is owed or the Kindle sleeps. The main loop calls it before it reads each input
+/// event, and counts each as one (mainloop.rs), so the let-gos come before anything read after the detach and the
+/// batch's bounds hold.
 pub fn apphost_let_go_next(a: &mut App) -> bool {
     if !apphost_let_go_owed(a) {
         return false;
     }
     let Some(i) = a.app_view.held.iter().position(|h| h.gone) else { return false };
     let h = a.app_view.held.remove(i);
-    apphost_key(a, h.code, 0, false);
+    apphost_key(a, h.code, 0, false, 0);
     true
 }
 
 /// A key pressed (`down`) or let go, for the open app: `app_key`, and a KEY event for `kit_event` (the key's code,
-/// its modifiers, 1 down or 0 up). The drawing pass either owes is drawn by the tick.
-pub fn apphost_key(a: &mut App, code: i32, mods: i32, down: bool) {
+/// its modifiers, 1 down or 0 up, and `at`: the key's own time on `clock_ms`'s clock, now_ms(), from the kernel or the
+/// OS (InEvent.k_ms), 0 when not known, #586). The drawing pass either owes is drawn by the tick.
+pub fn apphost_key(a: &mut App, code: i32, mods: i32, down: bool, at: u32) {
     if !a.app_view.open {
         return;
     }
     let Some(mut r) = a.app_view.runtime.take() else { return };
     let mut owe = r.key(code, mods, down);
-    owe |= r.event(&KitEvent::new(EV_KEY, code, mods, i32::from(down), 0)) == Some(true);
+    // (a u32 in the i32: it wraps as clock_ms's value does)
+    owe |= r.event(&KitEvent::new(EV_KEY, code, mods, i32::from(down), at as i32)) == Some(true);
     a.app_view.runtime = Some(r);
     if owe {
         a.app_view.input.owe();
@@ -1020,8 +1023,18 @@ pub fn apphost_tick(a: &mut App, now: u32) {
     // does not move `quick_at`; back to back, it holds an owed clean back as a frame that changed would, so a frame
     // that does not change in the middle of an animation does not let the clean out. A pass that wants another asks
     // again, and gets it no sooner than APP_REDRAW_MIN_MS later; while no request is due nothing is drawn and nothing
-    // is refreshed.
-    if a.app_view.runtime.as_mut().is_some_and(|r| r.redraw_taken(now)) {
+    // is refreshed. A request that is due waits, as the pass input owes does, while the panel still shows the last
+    // fast refresh, and is taken at the first tick after it ends: a frame sent over one still showing has the pixels
+    // still moving held back by the driver and the rest shown at once, two frames on the panel for a moment (a game's
+    // ghost piece jumping rows showed as another shape, #567). Asked again then, not before: a fresh look, since a
+    // pass of this tick may already have refreshed fast. While it waits it holds an owed clean back, as a frame that
+    // changed nothing does: the animation has not stopped, and a clean at full depth would go out between its frames.
+    let panel_busy = display_fast_busy();
+    if panel_busy && a.app_view.runtime.as_ref().is_some_and(|r| r.redraw_due(now)) {
+        if let Some((w, _)) = a.app_view.worn {
+            a.app_view.worn = Some((w, now));
+        }
+    } else if !panel_busy && a.app_view.runtime.as_mut().is_some_and(|r| r.redraw_taken(now)) {
         let pause = apphost_pause(a);
         let v = &a.app_view;
         let back_to_back = v.quick_at.is_some_and(|at| now.wrapping_sub(at) < pause);

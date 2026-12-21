@@ -84,6 +84,11 @@ enum Modal {
     FolderLook = 310,
     /// The pictures a folder's card can show (2.3, issue #230): a grid of grimoire/photos/
     FolderPicture = 311,
+    /// Custom layout (#493): New notebook's Custom layout sheet (the builder), over New notebook
+    Layout = 327,
+    /// Custom layout (#493): the New planner sheet, over New notebook's builder (its Planner...) or the Library (the
+    /// home's + menu)
+    Planner = 328,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -291,6 +296,8 @@ const H_GRAY_PICK: i32 = 419;
 const H_GRAY_BACK: i32 = 420;
 // Settings > System's Developer mode switch (issue #426; numbered at the issue's number).
 const H_SET_DEVELOPER: i32 = 426;
+/// Settings > Controls > On-screen keyboard in Grimacs (#563)
+const H_SET_GRIMACS_KB: i32 = 563;
 /// New notebook's Landscape: the notebook's pages wider than tall (issue #357)
 const H_NEW_LANDSCAPE: i32 = 323;
 /// Settings' Link to Napture row (2.4): keeps the server up for a paired computer (link.rs).
@@ -315,6 +322,8 @@ const H_SORT_PICK: i32 = 272;
 const H_SEARCH: i32 = 273;
 const H_ADD: i32 = 275;
 const H_ADD_ACTION: i32 = 276;
+/// Custom layout (#493): New notebook's Custom layout... tile (the block 640-659 is Custom layout's)
+const H_PAPER_LAYOUT: i32 = 640;
 const H_APPS: i32 = 277;
 const H_APP: i32 = 278;
 const H_APPS_CLOSE: i32 = 279;
@@ -651,6 +660,9 @@ pub struct LibraryState {
     map_picker: NotebookPicker,
     map_keep: Option<MapKeep>,
     map_return: bool,
+    /// The Graph was opened by Grimacs (`C-c n g`, #492: library_graph_from_grimacs): however it closes (graph_close),
+    /// Grimacs comes back.
+    map_grimacs: bool,
     /// Back from a text note Files opened (#405): Files again at this folder as the Library enters (None: the root)
     text_return: Option<Option<StoragePath>>,
     /// Home (2.2, issue #160; home.rs). The main menu has not been used yet in this run: while that is so it
@@ -667,6 +679,18 @@ pub struct LibraryState {
     pictures_due: bool,
     /// What the home's last draw put where (#332): the library.home.* keys read it.
     home: HomeDrawn,
+    /// Custom layout (#493): New notebook's Custom layout sheet, and the New planner sheet (from that sheet's
+    /// Planner... or the home's + menu)
+    lyb: LayoutBuild,
+    pls: PlannerSheet,
+    /// the layout New notebook makes its notebook on (None: none), its tile's preview and that preview's key
+    new_layout: Option<LytDoc>,
+    /// Custom layout (#527): the date the Custom layout sheet chose for the new notebook's first page (None: none)
+    new_layout_day: Option<CivilDate>,
+    layout_prev: Canvas,
+    layout_prev_k: u64,
+    /// the New planner sheet was opened from New notebook's Custom layout sheet (its Cancel goes back there)
+    planner_from_new: bool,
 }
 
 /// What draw_base drew where, for the scenarios' library.home.* keys (docs/SIM.md, #332): the header's parts left
@@ -804,9 +828,9 @@ struct HomeApp {
     arg: i32,
 }
 
-/// The home app row's and the Apps page's launchers, in order (#319): Files, Package Store and Share
-/// first, always, whatever was used last; then the installed app packages, most recently used first
-/// by settings.ini recent_apps' `pkg:` tokens, then the installed packages not used yet, in name
+/// The home app row's and the Apps page's launchers, in order (#319): Files, Package Store, Share and
+/// Grimacs first, always, whatever was used last; then the installed app packages, most recently used
+/// first by settings.ini recent_apps' `pkg:` tokens, then the installed packages not used yet, in name
 /// order. recent_apps' built-in tokens are still written (store.rs settings_app_used) but order
 /// nothing; packages the index no longer has are dropped. Settings is the header's gear, Exit is in
 /// Settings' sidebar, and What's new and About are the Apps page's foot buttons.
@@ -815,12 +839,18 @@ fn home_apps(s: &Settings) -> Vec<HomeApp> {
 }
 
 /// `home_apps` over the installed packages given (app_package_list(): in name order, and the index a
-/// package launcher's arg names).
+/// package launcher's arg names). Grimacs (#492, arg 4) is the fourth built-in (#524): its icon is the
+/// Hungry Tome, drawn at the launcher's icon side.
 fn home_apps_of(s: &Settings, installed: &[crate::widgetpkg::WidgetInstall]) -> Vec<HomeApp> {
+    let px = crate::globalui::gui_app_icon_side().clamp(1, u16::MAX as i32) as u16;
+    let grimacs = AppIcon { glyph: IconKind::Keyboard, image: Some(crate::grimacsdash::grimacs_icon(px)) };
     let mut out = vec![
         HomeApp { icon: AppIcon::glyph(IconKind::Browser), label: tr("Files").to_string(), arg: 0 },
         HomeApp { icon: AppIcon::glyph(IconKind::Package), label: tr("Package Store").to_string(), arg: 3 },
         HomeApp { icon: AppIcon::glyph(IconKind::Share), label: tr("Share").to_string(), arg: 1 },
+        // TRANSLATORS: (the home row's and the All apps page's launcher, under its square, about 300 px at 36 px)
+        // Grimacs, the notes' editor. Grimacs is its name: keep it as it is.
+        HomeApp { icon: grimacs, label: tr("Grimacs").to_string(), arg: 4 },
     ];
     let mut seen_pkg: Vec<usize> = Vec::new();
     for id in settings_package_order(s) {
@@ -1130,7 +1160,8 @@ fn unique_name(
 fn paper_preview(s: &mut LibraryState, dpi: f32, mut k: PaperKind) -> Option<&Canvas> {
     // A newer version's paper (also as a card's fallback), and an image paper: that is one of a
     // notebook's own pictures (picture_card), here blank.
-    if !paper_is_known(k) || paper_is_image(k) {
+    // Custom layout (#493): lane E draws layouts
+    if !paper_is_known(k) || paper_is_image(k) || paper_is_layout(k) {
         k = PAPER_BLANK;
     }
     let c: &mut Canvas = if paper_is_custom(k) {
@@ -1238,7 +1269,25 @@ fn thumb_for(s: &mut LibraryState, dpi: f32, nb: usize) -> Option<&Canvas> {
         return Some(&s.thumbs[nb]);
     }
     let paper = s.books[nb].paper;
+    // Custom layout (#493): a notebook on a layout with no thumb yet: its layout's picture (unbound), drawn once
+    if paper_is_layout(paper) && layout_card(s, dpi, nb) {
+        return Some(&s.thumbs[nb]);
+    }
     paper_preview(s, dpi, paper)
+}
+
+/// Custom layout (#493): the card of a notebook whose paper is a layout and that has no thumb: the layout
+/// (lyt_of_paper) drawn by lyt_preview at a quarter of the notebook's page size, as a thumb is. False when the
+/// layout cannot be read or there is no memory for it (the card is its blank paper then).
+fn layout_card(s: &mut LibraryState, dpi: f32, nb: usize) -> bool {
+    let Some(doc) = lyt_of_paper(s.books[nb].id.as_str(), s.books[nb].paper) else { return false };
+    let (mut pw, mut ph) = (0, 0);
+    store_notebook_page_size(&s.books[nb], &mut pw, &mut ph);
+    if pw < 4 || ph < 4 || canvas_init(&mut s.thumbs[nb], pw / 4, ph / 4) != 0 {
+        return false;
+    }
+    lyt_preview(&doc, &LytVars::default(), pw, ph, dpi, &mut s.thumbs[nb]);
+    true
 }
 
 // ---- drawing ----
@@ -2811,8 +2860,8 @@ fn draw_base(a: &mut App) {
     drawn.marks.push(("title", title_rule_y(), gui_title_rule_h(), ex0, ex1));
 
     // The app row (#332): even squares, every one the same size with the same paper between every two
-    // (app_row_slots), the icon in the middle of each and its name under it: Files, Package Store and Share, then
-    // the apps, most recently used first (home_apps). Show All is the row's last square, at the right margin,
+    // (app_row_slots), the icon in the middle of each and its name under it: Files, Package Store, Share and
+    // Grimacs, then the apps, most recently used first (home_apps). Show All is the row's last square, at the right margin,
     // opening the Apps page; the row shows as many apps as fit before it. Each hit is the launcher as drawn, its
     // square and the box its name's lines take (gui_app_square), so a tap on any letter of the name lands on it and
     // a press covers the whole name.
@@ -3021,11 +3070,17 @@ fn draw_new(a: &mut App) {
     let gx = if side.is_some() { in_.x } else { in_.x + (in_.w - gridw) / 2 };
     let tpl = !s.new_tpl.is_empty() || s.new_tpl_page.is_some();
     let new_custom = !tpl && paper_is_custom(s.new_paper);
+    // Custom layout (#493): its tile is the one before Custom music's (the last row's fifth): the layout chosen, else
+    // the last one used, else "Daily", drawn at the new notebook's page size; selected while one is chosen (which
+    // nothing else then is)
+    let new_lyt = s.new_layout.is_some();
+    let (lpw, lph) = store_new_page_size(s.new_landscape);
     for i in 0..PAPER_SHEET_TILES {
         // The last tile, Custom music: the chosen layout, or the last one built. (More layouts...,
         // the Templates sheet, is a button beside Cancel: S->new_paper is then what the notebook is
         // made on if the template cannot be used.)
-        let custom = i == PICKER_PAPERS;
+        let custom = i == PICKER_PAPERS + 1; // Custom layout (#493): Custom layout's tile is PICKER_PAPERS
+        let layout = i == PICKER_PAPERS; // Custom layout (#493)
         let k = if custom {
             if new_custom {
                 s.new_paper
@@ -3035,6 +3090,7 @@ fn draw_new(a: &mut App) {
         } else {
             paper_at(i)
         };
+        let k = if layout { PAPER_BLANK } else { k }; // Custom layout (#493): no paper of its own
         let tr_ = Rect::new(
             gx + (i % g.cols) * (g.tw + gap),
             ty + (i / g.cols) * g.cell_h,
@@ -3042,10 +3098,19 @@ fn draw_new(a: &mut App) {
             g.th,
         );
         canvas_fill(c, tr_, 255);
-        if let Some(pv) = paper_preview(s, dpi, k) {
+        if layout {
+            // Custom layout (#493): the layout's picture (no paper preview: k is the blank it stands on)
+            let src = s.new_layout.clone().or_else(lyt_last_get).or_else(|| lyt_preset("daily"));
+            if let Some(doc) = src {
+                if crate::editor::layout_prev_draw(&mut s.layout_prev, &mut s.layout_prev_k, &doc, &LytVars::default(), lpw, lph, dpi, (tr_.w, tr_.h)) {
+                    canvas_blit_fit(c, &s.layout_prev, tr_);
+                }
+            }
+        } else if let Some(pv) = paper_preview(s, dpi, k) {
             canvas_blit_fit(c, pv, tr_);
         }
         let sel = if custom { new_custom } else { !tpl && s.new_paper == k };
+        let sel = if layout { new_lyt } else { sel && !new_lyt }; // Custom layout (#493)
         ui_frame(
             c,
             rect_inflate(tr_, if sel { ui_px(10.0) } else { 0 }),
@@ -3061,13 +3126,19 @@ fn draw_new(a: &mut App) {
             // line or two).
             label = tr("Custom music...");
         }
+        if layout {
+            // TRANSLATORS: the paper tile before Custom music..., here and in the editor's paper sheet (the same room:
+            // 192 px at 31 px in New notebook sideways, on one line or two): it opens the sheet that composes a page
+            // from regions (a paper, a heading, a checklist, a calendar...).
+            label = tr("Custom layout..."); // Custom layout (#493)
+        }
         // (A label wider than its tile goes on two lines under it, as most do sideways: labels side
         // by side never run into each other.)
         paper_tile_label(c, tr_, gap, label, sel);
         hits_add(
             &mut s.hits,
             Rect::new(tr_.x, tr_.y, tr_.w, g.th + ui_px(90.0)),
-            if custom { H_PAPER_CUSTOM } else { H_PAPER },
+            if custom { H_PAPER_CUSTOM } else if layout { H_PAPER_LAYOUT } else { H_PAPER }, // Custom layout (#493)
             k.0 as i32,
         );
     }
@@ -7177,6 +7248,7 @@ fn setting_hit(id: settingsmenu::SettingId) -> i32 {
         InkEdges => H_SET_INK,
         GrayInk => H_SET_GRAY,
         Developer => H_SET_DEVELOPER,
+        GrimacsKeyboard => H_SET_GRIMACS_KB,
         Link => H_SET_LINK,
         LinkPair => H_SET_LINK_PAIR,
         LinkPeers => H_SET_LINK_PEERS,
@@ -7958,6 +8030,12 @@ fn home_app(a: &mut App, app: i32) {
             share_open(a);
             lib(a).apps_return = from_apps;
         }
+        4 => {
+            // Grimacs (#492): a screen of its own, its Back returning to the All apps page when it was opened from it
+            lib(a).modal = Modal::None;
+            crate::grimacs::grimacs_open(a, crate::grimacs::GrimacsFrom::Apps);
+            lib(a).apps_return = from_apps;
+        }
         3 => {
             // The Package Store is a Library sheet of its own: it opens without the Settings stack.
             library_app_used(a, 3);
@@ -8009,7 +8087,7 @@ fn apps_page_square(aw: i32, ah: i32, local: i32) -> Rect {
 }
 
 /// The home's All apps page (2.3, issue #209): every launcher of the home's row, in its order
-/// (home_apps: Files, Package Store and Share, then the apps, most recently used first), over as
+/// (home_apps: Files, Package Store, Share and Grimacs, then the apps, most recently used first), over as
 /// many pages as it takes, then What's new and About as the two foot buttons. Exit is in Settings'
 /// sidebar.
 fn draw_apps(a: &mut App) {
@@ -8089,9 +8167,101 @@ fn draw_add(a: &mut App) {
         menu_row(IconKind::Plus, tr("New notebook"), H_ADD_ACTION, 0, ButtonStyle::Plain),
         menu_row(IconKind::FolderPlus, tr("New folder"), H_ADD_ACTION, 1, ButtonStyle::Plain),
         menu_row(IconKind::Share, tr("Import over Wi-Fi"), H_ADD_ACTION, 2, ButtonStyle::Plain),
+        // Custom layout (#493): a dated planner, whose tabs are links
+        menu_row(IconKind::Calendar, tr("New planner"), H_ADD_ACTION, 3, ButtonStyle::Plain),
         menu_row(IconKind::Close, tr("Cancel"), H_CANCEL, 0, ButtonStyle::Plain),
     ];
     draw_popup_menu(a, tr("Create"), fab_rect(aw, ah), &rows);
+}
+
+// ---- Custom layout (#493): New notebook's Custom layout sheet, and the New planner sheet ----
+
+/// Custom layout (#493): the New planner sheet, over New notebook's Custom layout sheet (`from_new`: its Planner...,
+/// with New notebook's Landscape; the builder stays as it is under it, and Cancel comes back to it) or over the
+/// Library (the home's + menu: upright), for the folder open now.
+fn planner_open(a: &mut App, from_new: bool) {
+    let s = lib(a);
+    let landscape = from_new && s.new_landscape;
+    let (pw, ph) = store_new_page_size(landscape);
+    let folder = s.cur_folder.as_str().to_string();
+    s.planner_from_new = from_new;
+    let mut p = std::mem::take(&mut s.pls);
+    plannersheet_open(&mut p, a, pw, ph, landscape, &folder);
+    lib(a).pls = p;
+    open_modal(a, Modal::Planner);
+    input_touch_context(library_touch_view(a));
+}
+
+/// Custom layout (#527): what New notebook's Custom layout sheet starts from: the layout chosen, else one region of the
+/// paper chosen (lyt_start_paper), else None (a template chosen: the builder's own start).
+fn new_layout_start(s: &LibraryState) -> Option<LytDoc> {
+    s.new_layout.clone().or_else(|| if s.new_tpl.is_empty() { lyt_start_paper(s.new_paper) } else { None })
+}
+
+/// Custom layout (#493): what the Custom layout sheet asked after a contact, Back or its tick (d: where it drew): Use
+/// layout chooses its layout for the new notebook (in a template's or a paper's place) and New notebook is in front
+/// again, as after Cancel; Planner... opens the New planner sheet in its place.
+fn layout_result(a: &mut App, r: LytBuildResult, d: Rect) {
+    match r {
+        LytBuildResult::Done | LytBuildResult::Cancel => {
+            let s = lib(a);
+            if r == LytBuildResult::Done {
+                if let Some((doc, vars)) = layoutbuild_result(&s.lyb) {
+                    lyt_last_set(&doc);
+                    s.new_layout_day = vars.and_then(|v| v.date());
+                    s.new_layout = Some(doc);
+                    s.new_tpl.clear(); // (a layout takes the place of a template picked before)
+                    s.new_tpl_page = None;
+                }
+            }
+            layoutbuild_close(&mut s.lyb);
+            s.modal = Modal::New;
+            redraw(a, RefreshMode::Ui);
+        }
+        // (the builder stays open under the planner sheet, its work as it was)
+        LytBuildResult::Planner => planner_open(a, true),
+        LytBuildResult::Fast if !rect_is_empty(d) => app_invalidate(a, d, RefreshMode::Fast),
+        LytBuildResult::Redraw | LytBuildResult::None if !rect_is_empty(d) => app_invalidate(a, d, RefreshMode::Ui),
+        _ => {}
+    }
+    input_touch_context(library_touch_view(a));
+}
+
+/// Custom layout (#493): what the New planner sheet asked: Create planner made a notebook (opened as a new notebook
+/// is: create_notebook); Cancel comes back to where it was opened from.
+fn planner_result(a: &mut App, r: PsResult, d: Rect) {
+    match r {
+        PsResult::Created(id) => {
+            let s = lib(a);
+            plannersheet_close(&mut s.pls);
+            layoutbuild_close(&mut s.lyb); // (its draft kept)
+            s.modal = Modal::None;
+            s.planner_from_new = false;
+            editor_open_notebook(a, &id);
+        }
+        PsResult::Cancel => {
+            let s = lib(a);
+            plannersheet_close(&mut s.pls);
+            if std::mem::take(&mut s.planner_from_new) {
+                // New notebook's Custom layout sheet again, as it was (opened again, from its draft, if it closed)
+                if !s.lyb.open {
+                    let start = new_layout_start(s);
+                    let (pw, ph) = store_new_page_size(s.new_landscape);
+                    let mut b = std::mem::take(&mut s.lyb);
+                    layoutbuild_open(&mut b, a, start, pw, ph, true, 0);
+                    lib(a).lyb = b;
+                }
+                open_modal(a, Modal::Layout);
+            } else {
+                close_modal(a);
+            }
+        }
+        PsResult::Redraw | PsResult::None if !rect_is_empty(d) => app_invalidate(a, d, RefreshMode::Ui),
+        _ => {}
+    }
+    if a.scr == ScreenId::Library {
+        input_touch_context(library_touch_view(a));
+    }
 }
 
 /// The Sort popup: the four orders, the current one filled.
@@ -8836,6 +9006,29 @@ fn draw_modal(a: &mut App) {
             musicbuild_draw(&mut mb, a);
             lib(a).mb = mb;
         }
+        // Custom layout (#493): the builder over New notebook, and the New planner sheet over the builder or the
+        // Library; each takes every contact (New notebook's controls under it are drawn, not tapped)
+        Modal::Layout => {
+            draw_new(a);
+            hits_clear(&mut lib(a).hits);
+            let mut b = std::mem::take(&mut lib(a).lyb);
+            layoutbuild_draw(&mut b, a);
+            lib(a).lyb = b;
+        }
+        Modal::Planner => {
+            if lib(a).planner_from_new {
+                draw_new(a);
+                hits_clear(&mut lib(a).hits);
+                let mut b = std::mem::take(&mut lib(a).lyb);
+                if b.open {
+                    layoutbuild_draw(&mut b, a);
+                }
+                lib(a).lyb = b;
+            }
+            let mut p = std::mem::take(&mut lib(a).pls);
+            plannersheet_draw(&mut p, a);
+            lib(a).pls = p;
+        }
         Modal::Templates => {
             draw_new(a);
             let mut ts = std::mem::take(&mut lib(a).ts);
@@ -8862,6 +9055,10 @@ fn toast_floor(a: &App) -> i32 {
     }
     if s.modal == Modal::Kb {
         return s.kb.area.y;
+    }
+    // Custom layout (#493): over the builder's keyboard, else clear of its controls and the planner sheet's
+    if matches!(s.modal, Modal::Layout | Modal::Planner) {
+        return layout_toast_floor(a);
     }
     // (The Custom music and Templates sheets lie over the New notebook sheet: only their own
     // controls count.)
@@ -8896,6 +9093,30 @@ fn toast_floor(a: &App) -> i32 {
                 below = r.y;
                 moved = true;
             }
+        }
+    }
+    below
+}
+
+/// Custom layout (#493): toast_floor over the Custom layout and New planner sheets, whose controls are their own
+/// (layoutbuild_point and plannersheet_point name them): the keyboard's top while the builder's is up, else the top of
+/// the buttons along the sheet's foot when a toast in its usual place would cover them (0: it would not).
+fn layout_toast_floor(a: &App) -> i32 {
+    let s = a.lib.as_deref().unwrap();
+    let layout = s.modal == Modal::Layout;
+    if let Some(k) = layoutbuild_keyboard_area(&s.lyb).filter(|_| layout) {
+        return k.y;
+    }
+    let names: &[&str] = if layout { &["layout.cancel", "layout.done"] } else { &["planner.cancel", "planner.create"] };
+    let (bw, bh) = (ui_px(380.0), ui_px(140.0));
+    let t = ui_toast_rect(Rect::new(0, 0, a.w, a.h), if a.toast_visible { a.toast.as_str() } else { "" });
+    let mut below = 0;
+    for &n in names {
+        let p = if layout { layoutbuild_point(&s.lyb, n) } else { plannersheet_point(&s.pls, n) };
+        let Some((x, y)) = p else { continue };
+        let r = Rect::new(x as i32 - bw / 2, y as i32 - bh / 2, bw, bh);
+        if r.x < t.x + t.w && r.x + r.w > t.x && r.y < t.y + t.h && r.y + r.h > t.y {
+            below = if below == 0 { r.y } else { below.min(r.y) };
         }
     }
     below
@@ -9387,6 +9608,13 @@ fn create_notebook(a: &mut App) {
         s.modal = Modal::None;
         let tpl_page = s.new_tpl_page.take();
         let tpl_ok = s.new_tpl.is_empty() || start_on_template(&mut nb, s.new_tpl.as_str());
+        // Custom layout (#493): a layout chosen starts the notebook on it (its first page and its notebook.ini paper:
+        // store_create_oriented refuses a layout value); a failure leaves it on the paper it was made with
+        let day = s.new_layout_day.take();
+        let lyt_ok = s.new_layout.take().is_none_or(|doc| lyt_start_notebook(&mut nb, &doc, day) == 0);
+        if !lyt_ok {
+            qlog!("library: %s: the new notebook could not start on its layout", nb.id.as_str());
+        }
         let id = nb.id.as_str().to_string();
         drop(nb);
         editor_open_notebook(a, &id);
@@ -9394,6 +9622,8 @@ fn create_notebook(a: &mut App) {
             // A page of a notebook was picked (the Templates sheet's From a notebook..., issue #195): the new
             // notebook's first page takes it as its template, as it takes a template picture.
             crate::editor::apply_page_template(a, &src, at);
+        } else if !lyt_ok {
+            app_toast(a, tr("Couldn't save page. Is the storage full?"), 4000); // Custom layout (#493)
         } else if !tpl_ok {
             let mut msg = String::new();
             csnprintf!(
@@ -9721,6 +9951,7 @@ fn act(a: &mut App, h: &Hit) {
             s.new_landscape = false;
             s.new_tpl.clear();
             s.new_tpl_page = None;
+            s.new_layout = None; // Custom layout (#493)
             canvas_free(&mut s.tpl_prev);
             open_modal(a, Modal::New);
         }
@@ -9768,6 +9999,7 @@ fn act(a: &mut App, h: &Hit) {
                 0 => act(a, &Hit { id: H_NEW, ..Default::default() }),
                 1 => act(a, &Hit { id: H_NEWFOLDER, ..Default::default() }),
                 2 => share_open(a),
+                3 => planner_open(a, false), // Custom layout (#493): New planner
                 _ => {}
             }
         }
@@ -9891,7 +10123,21 @@ fn act(a: &mut App, h: &Hit) {
             s.new_paper = PaperKind(h.arg as u32);
             s.new_tpl.clear();
             s.new_tpl_page = None;
+            s.new_layout = None; // Custom layout (#493): a paper takes the place of a layout chosen before
             redraw(a, RefreshMode::Ui);
+        }
+        // Custom layout (#493): the builder over New notebook, starting from the layout chosen, else one region of the
+        // paper chosen (#527; None, a template: its draft, else the last one used, else "Daily"), at the new
+        // notebook's page size
+        H_PAPER_LAYOUT => {
+            let s = lib(a);
+            let start = new_layout_start(s);
+            let (pw, ph) = store_new_page_size(s.new_landscape);
+            let mut b = std::mem::take(&mut s.lyb);
+            layoutbuild_open(&mut b, a, start, pw, ph, true, 0);
+            lib(a).lyb = b;
+            open_modal(a, Modal::Layout);
+            input_touch_context(library_touch_view(a));
         }
         H_PAPER_CUSTOM => {
             let start = lib(a).new_paper;
@@ -10251,6 +10497,11 @@ fn act(a: &mut App, h: &Hit) {
             a.settings.developer = !a.settings.developer;
             settings_save(&a.settings);
             a.store.developer = a.settings.developer;
+            redraw(a, RefreshMode::Ui);
+        }
+        H_SET_GRIMACS_KB => {
+            a.settings.grimacs_keyboard = !a.settings.grimacs_keyboard;
+            settings_save(&a.settings);
             redraw(a, RefreshMode::Ui);
         }
         H_SET_THEME => {
@@ -10810,11 +11061,19 @@ fn with_graph<R>(a: &mut App, f: impl FnOnce(&mut MapView, &mut App) -> R) -> R 
 // False when it could not be built: it has said why, and the Library stays.
 fn graph_open(a: &mut App, keep: Option<MapKeep>) -> bool {
     app_toast(a, "", 0);
+    if keep.is_none() {
+        // (opened afresh: not Grimacs's, whose library_graph_from_grimacs says so after; #492)
+        lib(a).map_grimacs = false;
+    }
     graph_show(a, keep)
 }
 
 // graph_open keeping the toast up (a node's notebook that did not open has said so).
 fn graph_show(a: &mut App, keep: Option<MapKeep>) -> bool {
+    if keep.as_ref().is_none_or(|k| k.pick.is_none()) {
+        // (the Graph of all notebooks: the notes' index checks its files again meanwhile, #492)
+        crate::roam::roam_revalidate();
+    }
     let s = lib(a);
     s.modal = Modal::None;
     s.pressed = None;
@@ -10845,12 +11104,17 @@ fn graph_show(a: &mut App, keep: Option<MapKeep>) -> bool {
     true
 }
 
-// Back (or two fingers down again): the Library, as it was.
+// Back (or two fingers down again): the Library, as it was; Grimacs again when it opened the Graph (#492), however
+// the Graph closes (its Back and Close, its gesture, the index-map key).
 fn graph_close(a: &mut App) {
     let s = lib(a);
     mapview_close(&mut s.map);
     s.map_picker.open = false;
     s.map_keep = None;
+    if std::mem::take(&mut s.map_grimacs) {
+        crate::grimacs::grimacs_resume(a);
+        return;
+    }
     redraw(a, RefreshMode::Full);
 }
 
@@ -10877,6 +11141,17 @@ fn graph_pick(a: &mut App, pick: &str) {
 fn graph_result(a: &mut App, r: MapResult) {
     match r {
         MapResult::Close => graph_close(a),
+        // A note's Open (#492): Grimacs at that node, the Graph kept for its Back, as for a notebook's page.
+        MapResult::Target(t) if t.as_str().starts_with("id:") => {
+            let keep = mapview_keep(&lib(a).map);
+            mapview_close(&mut lib(a).map);
+            lib(a).map_keep = Some(keep);
+            if !crate::grimacs::grimacs_open_target(a, t.as_str(), crate::grimacs::GrimacsFrom::Graph) && a.scr == ScreenId::Library {
+                // (it did not open, and has said so: the Graph again, its toast kept)
+                lib(a).map_keep = None;
+                graph_show(a, Some(keep));
+            }
+        }
         MapResult::Target(t) => {
             // A node's Open: that notebook at that page, the Graph kept for Back.
             let Some((id, pid)) = nav_external_target(t.as_str()) else { return };
@@ -11488,6 +11763,8 @@ pub fn library_shortcut(a: &mut App, action: i32) -> bool {
         SHORTCUT_HOME => library_home(a),
         // (2.4, no default key: Files' New text note, from the Library too)
         SHORTCUT_NEW_NOTE => return library_new_note(a),
+        // (Grimacs, #492, no default key)
+        SHORTCUT_GRIMACS => crate::grimacs::grimacs_open(a, crate::grimacs::GrimacsFrom::Library),
         // Left and Right: the list's previous and next screen, as its arrows (while there is one).
         SHORTCUT_PREV_PAGE | SHORTCUT_NEXT_PAGE => {
             let want = if action == SHORTCUT_NEXT_PAGE { H_NEXT } else { H_PREV };
@@ -11758,6 +12035,24 @@ pub fn library_back(a: &mut App) -> bool {
             lib(a).modal = Modal::New;
             redraw(a, RefreshMode::Ui);
         }
+        // Custom layout (#493): Back goes back one layer of the sheet (its keyboard, a list, the question whether to
+        // discard its changes); with nothing of its own to take back it closes, as its Cancel
+        Modal::Layout => {
+            let mut d = RECT_EMPTY;
+            let mut b = std::mem::take(&mut lib(a).lyb);
+            let r = layoutbuild_back(&mut b, a, &mut d);
+            let r = if r == LytBuildResult::None && b.open { LytBuildResult::Cancel } else { r };
+            lib(a).lyb = b;
+            layout_result(a, r, d);
+        }
+        Modal::Planner => {
+            let mut d = RECT_EMPTY;
+            let mut p = std::mem::take(&mut lib(a).pls);
+            let r = plannersheet_back(&mut p, a, &mut d);
+            let r = if r == PsResult::None && p.open { PsResult::Cancel } else { r };
+            lib(a).pls = p;
+            planner_result(a, r, d);
+        }
         Modal::Display => {
             lib(a).dm.open = false;
             lib(a).modal = Modal::Settings;
@@ -11794,6 +12089,24 @@ pub fn library_back(a: &mut App) -> bool {
 /// A keyboard's key while a Library dialog takes keys of its own (section 9), before any shortcut: Exit
 /// Grimoire?'s Enter (the highlighted answer), Left and Right (the highlight) and Esc (No), and New notebook's
 /// Enter (Create). True when it took the key; Exit Grimoire? takes every key (nothing behind it acts).
+/// Custom layout (#527): New notebook's Custom layout sheet takes its preview keys (layoutbuild_key: arrows,
+/// Shift+arrows, Delete, Ctrl+Z, Escape) while it is up and its own keyboard is not. False for any key it does
+/// nothing with.
+pub fn library_layout_key(a: &mut App, ev: &InEvent) -> bool {
+    if a.scr != ScreenId::Library || a.lib.as_deref().is_none_or(|s| s.modal != Modal::Layout || !s.lyb.open) {
+        return false;
+    }
+    let mut d = RECT_EMPTY;
+    let mut b = std::mem::take(&mut lib(a).lyb);
+    let r = layoutbuild_key(&mut b, a, ev.value as u32, ev.key_mods, &mut d);
+    lib(a).lyb = b;
+    if r == LytBuildResult::None {
+        return false;
+    }
+    layout_result(a, r, d);
+    true
+}
+
 pub fn library_modal_key(a: &mut App, code: i32) -> bool {
     if a.scr != ScreenId::Library || graph_shown(a) || files_in_front(a) || library_record_active(a) {
         return false;
@@ -11862,12 +12175,37 @@ fn graph_tick(a: &mut App, now: u32) {
     });
     // The caches the Graph reads, kept on quiet ticks as the editor keeps them (no notebook may have been
     // opened since Grimoire started: the index's first check runs here then).
-    if a.input_drained && now.wrapping_sub(a.last_input) > 250 && !backlinks_step() {
-        libindex_step();
+    // (and, when both have nothing to do, the notes' node index, #492)
+    if a.input_drained && now.wrapping_sub(a.last_input) > 250 && !backlinks_step() && !libindex_step() {
+        crate::roam::roam_step();
     }
     if lib(a).map.needs_redraw {
         redraw(a, RefreshMode::Ui);
     }
+}
+
+/// The Graph of all notebooks with node `id`'s dot picked (Grimacs's `C-c n g`, #492); however it closes, Grimacs
+/// comes back (graph_close). False when it did not open (it could not be built, or the library is past its caps,
+/// where only one notebook's Graph shows): Grimacs is in front again, the Library's toast said why.
+pub fn library_graph_from_grimacs(a: &mut App, id: &str) -> bool {
+    if a.lib.is_none() {
+        return false;
+    }
+    // (the main menu is in use: it does not go home as it comes in front)
+    lib(a).home_pending = false;
+    if a.scr != ScreenId::Library {
+        app_switch(a, ScreenId::Library);
+    }
+    if !graph_open(a, None) || !lib(a).map.open {
+        let s = lib(a);
+        mapview_close(&mut s.map);
+        s.map_picker.open = false;
+        crate::grimacs::grimacs_resume(a);
+        return false;
+    }
+    lib(a).map_grimacs = true;
+    with_graph(a, |m, a| mapview_select_note(m, a, &Nav::default(), id));
+    true
 }
 
 /// A notebook the Graph opened is closing back to it (editor.rs: Back with nothing before it, or the Library
@@ -11932,6 +12270,10 @@ pub fn library_free(a: &mut App) {
     musicbuild_free(&mut s.mb);
     tplsheet_close(&mut s.ts);
     canvas_free(&mut s.tpl_prev);
+    // Custom layout (#493)
+    layoutbuild_close(&mut s.lyb);
+    plannersheet_close(&mut s.pls);
+    canvas_free(&mut s.layout_prev);
     a.lib = None;
 }
 
@@ -12060,6 +12402,8 @@ pub fn library_leave(a: &mut App) {
 pub fn library_touch_view(a: &App) -> TgView {
     let record = library_record_active(a);
     let kb = a.lib.as_deref().filter(|s| s.modal == Modal::Kb).map(|s| s.kb.area);
+    // Custom layout (#493): the builder's keyboard
+    let kb = kb.or_else(|| a.lib.as_deref().filter(|s| s.modal == Modal::Layout).and_then(|s| layoutbuild_keyboard_area(&s.lyb)));
     let graph = graph_shown(a) && a.lib.as_deref().is_some_and(|s| !s.map_picker.open);
     TgView {
         gestures_on: record || a.settings.gestures,
@@ -12243,6 +12587,23 @@ fn library_event_in(a: &mut App, ev: &InEvent) {
                 app_invalidate(a, d, RefreshMode::Ui);
             }
         }
+        return;
+    }
+    // Custom layout (#493): the builder and the New planner sheet take every contact, pen and finger
+    if modal == Modal::Layout {
+        let mut d = RECT_EMPTY;
+        let mut b = std::mem::take(&mut lib(a).lyb);
+        let r = layoutbuild_pointer(&mut b, a, ph, ev, &mut d);
+        lib(a).lyb = b;
+        layout_result(a, r, d);
+        return;
+    }
+    if modal == Modal::Planner {
+        let mut d = RECT_EMPTY;
+        let mut p = std::mem::take(&mut lib(a).pls);
+        let r = plannersheet_pointer(&mut p, a, ph, ev, &mut d);
+        lib(a).pls = p;
+        planner_result(a, r, d);
         return;
     }
     if modal == Modal::Kb {
@@ -12555,6 +12916,26 @@ pub fn library_tick(a: &mut App, now: u32) {
             }
         }
     }
+    // Custom layout (#493): the builder's tick (a finger held, its draft kept, its keyboard's repeats and pauses) and
+    // the New planner sheet's (its making, page by page)
+    if lib(a).modal == Modal::Layout && a.scr == ScreenId::Library {
+        let mut d = RECT_EMPTY;
+        let mut b = std::mem::take(&mut lib(a).lyb);
+        let drawn = layoutbuild_tick(&mut b, a, now, &mut d);
+        lib(a).lyb = b;
+        if drawn && !rect_is_empty(d) {
+            app_invalidate(a, d, RefreshMode::Ui);
+        }
+    }
+    if lib(a).modal == Modal::Planner && a.scr == ScreenId::Library {
+        let mut d = RECT_EMPTY;
+        let mut p = std::mem::take(&mut lib(a).pls);
+        let drawn = plannersheet_tick(&mut p, a, now, &mut d);
+        lib(a).pls = p;
+        if drawn && !rect_is_empty(d) {
+            app_invalidate(a, d, RefreshMode::Ui);
+        }
+    }
     // A background job ended (bgimage.h): the cards it may have changed are read again. A
     // template's picture made for a notebook since may be on its first page, whose card the job drew
     // again (bgwork_template.c: its thumb.pgm is another file now), or a card drawn from a
@@ -12694,11 +13075,12 @@ fn card_probe(a: &mut App, key: &str, out: &mut String, cap: usize) -> i32 {
         );
     } else {
         // (as paper_preview draws it)
+        // Custom layout (#493): lane E draws layouts
         csnprintf!(
             out,
             cap,
             "paper %u",
-            if !paper_is_known(k) || paper_is_image(k) {
+            if !paper_is_known(k) || paper_is_image(k) || paper_is_layout(k) {
                 PAPER_BLANK.0
             } else {
                 k.0
@@ -13050,6 +13432,28 @@ pub fn library_probe(a: &mut App, key: &str, out: &mut String, cap: usize) -> i3
         csnprintf!(out, cap, "folder-look");
     } else if key == "sheet" && s.modal == Modal::FolderPicture {
         csnprintf!(out, cap, "folder-picture");
+    } else if key == "sheet" && matches!(s.modal, Modal::Layout | Modal::Planner) {
+        // Custom layout (#493): New notebook's Custom layout sheet, the New planner sheet
+        csnprintf!(out, cap, "%s", if s.modal == Modal::Layout { "layout" } else { "planner" });
+    } else if key == "layout" {
+        // Custom layout (#493): the builder's layout while it is up (its recipe, lyt_recipe), else the one New notebook
+        // makes its notebook on, empty for none.
+        let v = if s.modal == Modal::Layout && s.lyb.open {
+            layoutbuild_probe(&s.lyb, "recipe").unwrap_or_default()
+        } else {
+            s.new_layout.as_ref().map_or(String::new(), lyt_recipe)
+        };
+        csnprintf!(out, cap, "%s", &v);
+    } else if let Some(k) = key.strip_prefix("layout_") {
+        // Custom layout (#493): the builder's own keys (layoutbuild_probe), empty while it is not up
+        let v = if s.modal == Modal::Layout { layoutbuild_probe(&s.lyb, k).unwrap_or_default() } else { String::new() };
+        csnprintf!(out, cap, "%s", &v);
+    } else if key == "planner" || key.starts_with("planner_") {
+        // Custom layout (#493): the New planner sheet's summary (plannersheet_probe) and its other keys (planner_making,
+        // planner_error), empty while it is not up
+        let k = key.strip_prefix("planner_").unwrap_or("summary");
+        let v = if s.modal == Modal::Planner { plannersheet_probe(&s.pls, k).unwrap_or_default() } else { String::new() };
+        csnprintf!(out, cap, "%s", &v);
     } else if key == "look.folder" {
         csnprintf!(out, cap, "%s", s.look_folder.as_str());
     } else if key == "look.page" {
@@ -13242,7 +13646,9 @@ pub fn library_probe(a: &mut App, key: &str, out: &mut String, cap: usize) -> i3
                 H_SET_LINK_PEERS => "link.peers",
                 H_SET_KINDLE => "kindle-notebooks",
                 H_SET_PINCH => "pinch", H_SET_MIRROR => "mirror", H_SET_DEVELOPER => "developer",
+                H_SET_GRIMACS_KB => "grimacs-keyboard",
                 H_SET_DEVICE => "about-device", H_DEVICE_BACK => "about-device.back",
+                H_PAPER_LAYOUT => "paper.layout", // Custom layout (#493)
                 _ => "",
             });
             if hit.id == H_LANG_PICK {
@@ -13278,6 +13684,7 @@ pub fn library_probe(a: &mut App, key: &str, out: &mut String, cap: usize) -> i3
             if hit.id == H_FILTER { name.push_str(["all", "notebooks", "folders"].get(hit.arg as usize).copied().unwrap_or("")); }
             if hit.id == H_SORT_PICK { name.push_str(["name-az", "name-za", "newest", "oldest"].get(hit.arg as usize).copied().unwrap_or("")); }
             if hit.id == H_ADD_ACTION { name.push_str(["new-notebook", "new-folder", "share"].get(hit.arg as usize).copied().unwrap_or("")); }
+            if hit.id == H_ADD_ACTION && hit.arg == 3 { name.push_str("new-planner"); } // Custom layout (#493)
             if hit.id == H_APP {
                 if hit.arg >= H_APP_PKG_BASE {
                     if let Some(it) = crate::apppkg::app_package_list().get((hit.arg - H_APP_PKG_BASE) as usize) {
@@ -13286,7 +13693,7 @@ pub fn library_probe(a: &mut App, key: &str, out: &mut String, cap: usize) -> i3
                 } else {
                     // (arg 2, Settings, has no launcher since #319; it keeps its name, so a check that the row
                     // has no `app.settings` sees one that came back)
-                    name.push_str(["files", "share", "settings", "store", "", "", "whats-new", "about"].get(hit.arg as usize).copied().unwrap_or(""));
+                    name.push_str(["files", "share", "settings", "store", "grimacs", "", "whats-new", "about"].get(hit.arg as usize).copied().unwrap_or(""));
                 }
             }
             if matches!(hit.id, H_GESTURE_GROUP | H_BUTTON_GROUP) {
@@ -13436,7 +13843,9 @@ pub fn library_probe(a: &mut App, key: &str, out: &mut String, cap: usize) -> i3
         // New notebook's Landscape: 1 while on (the notebook will be made wider than tall, issue #357)
         csnprintf!(out, cap, "%d", if s.new_landscape { 1 } else { 0 });
     } else if key == "paper" {
-        if s.new_tpl_page.is_some() {
+        if s.new_layout.is_some() {
+            csnprintf!(out, cap, "layout"); // Custom layout (#493)
+        } else if s.new_tpl_page.is_some() {
             csnprintf!(out, cap, "notebook");
         } else if !s.new_tpl.is_empty() {
             csnprintf!(out, cap, "template");
@@ -13842,24 +14251,24 @@ mod tests {
             s.recent_apps.set(recent);
             home_apps_of(&s, &installed).iter().map(|h| h.arg).collect::<Vec<i32>>()
         };
-        assert_eq!(order("files,share,settings,store"), [0, 3, 1, p(0), p(1), p(2), p(3)], "nothing used: the apps by name");
+        assert_eq!(order("files,share,settings,store"), [0, 3, 1, 4, p(0), p(1), p(2), p(3)], "nothing used: the apps by name");
         for recent in ["settings,store,share,files", "share,files,store,settings", "store,settings,files,share"] {
-            assert_eq!(order(recent), [0, 3, 1, p(0), p(1), p(2), p(3)], "{recent}: the three stay first, in order");
+            assert_eq!(order(recent), [0, 3, 1, 4, p(0), p(1), p(2), p(3)], "{recent}: the four stay first, in order");
         }
         assert_eq!(
             order("pkg:com.example.gamma,settings,pkg:com.example.gone,share,pkg:com.example.beta,store,files"),
-            [0, 3, 1, p(3), p(1), p(0), p(2)],
+            [0, 3, 1, 4, p(3), p(1), p(0), p(2)],
             "the apps used, last used first (one no longer installed left out), then the rest by name"
         );
         let mut s = Settings::default();
         settings_default(&mut s);
         let apps = home_apps_of(&s, &[]);
-        assert_eq!(apps.iter().map(|h| h.label.as_str()).collect::<Vec<_>>(), ["Files", "Package Store", "Share"]);
+        assert_eq!(apps.iter().map(|h| h.label.as_str()).collect::<Vec<_>>(), ["Files", "Package Store", "Share", "Grimacs"]);
         assert!(!apps.iter().any(|h| h.arg == 2), "no Settings launcher");
     }
 
-    // The row as the home draws it and the Apps page as Show All draws it follow home_apps (#319): the pinned three,
-    // left to right, and no Settings tile, whatever recent_apps says.
+    // The row as the home draws it and the Apps page as Show All draws it follow home_apps (#319): the pinned four
+    // (Grimacs the fourth since #524), left to right, and no Settings tile, whatever recent_apps says.
     #[test]
     fn the_home_row_and_the_apps_page_draw_the_pinned_three_and_no_settings() {
         let root = std::env::temp_dir().join(format!("grimoire-home-row-{}", std::process::id()));
@@ -13880,18 +14289,46 @@ mod tests {
             lib(&mut a).modal = Modal::None;
             redraw(&mut a, RefreshMode::Ui);
             let row = launchers(&mut a);
-            assert_eq!(row.iter().map(|l| l.0).collect::<Vec<_>>(), [0, 3, 1], "{w}x{h}: Files, Package Store, Share");
+            assert_eq!(row.iter().map(|l| l.0).collect::<Vec<_>>(), [0, 3, 1, 4], "{w}x{h}: Files, Package Store, Share, Grimacs");
             assert!(row.windows(2).all(|p| p[0].1.x < p[1].1.x && p[0].1.y == p[1].1.y), "{w}x{h}: in a row, left to right");
             act(&mut a, &Hit { id: H_APPS, ..Default::default() });
             assert_eq!(lib(&mut a).modal, Modal::Apps);
             let page = launchers(&mut a);
-            assert_eq!(page.iter().map(|l| l.0).collect::<Vec<_>>(), [0, 3, 1, 6, 7], "{w}x{h}: the three, then What's new and About");
-            assert_eq!(page[..3].iter().map(|l| l.1.x).collect::<Vec<_>>(), row.iter().map(|l| l.1.x).collect::<Vec<_>>());
+            assert_eq!(page.iter().map(|l| l.0).collect::<Vec<_>>(), [0, 3, 1, 4, 6, 7], "{w}x{h}: the four, then What's new and About (Grimacs once)");
+            assert_eq!(page[..4].iter().map(|l| l.1.x).collect::<Vec<_>>(), row.iter().map(|l| l.1.x).collect::<Vec<_>>());
             close_modal(&mut a);
         }
         library_free(&mut a);
         canvas_free(&mut a.screen);
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    // Grimacs on the home row (#524): the fourth built-in, after Share, its icon the Hungry Tome at the launcher's icon
+    // side, and on the All apps page once (the page is the row's launchers). On the smallest display (1404x1872) and
+    // the 1920x2560 one the four fit before Show All, which stays in the last slot, upright and sideways.
+    #[test]
+    fn grimacs_is_on_the_home_row_and_once_on_the_apps_page() {
+        ui_init(300.0);
+        i18n_set("en");
+        let mut st = Settings::default();
+        settings_default(&mut st);
+        st.recent_apps.set("share,files");
+        let row = home_apps(&st);
+        let args: Vec<i32> = row.iter().map(|a| a.arg).collect();
+        assert_eq!(args[..4], [0, 3, 1, 4]);
+        assert_eq!(args.iter().filter(|&&a| a == 4).count(), 1, "Grimacs once");
+        let g = &row[3];
+        assert_eq!((g.label.as_str(), g.icon.glyph), ("Grimacs", IconKind::Keyboard));
+        let side = crate::globalui::gui_app_icon_side() as u16;
+        assert!(g.icon.image.as_ref().is_some_and(|i| i.w == side && i.h == side));
+        for (w, h) in [(1404, 1872), (1872, 1404), (1920, 2560), (2560, 1920)] {
+            let (slots, _, _) = app_row_slots(w);
+            let sq = home_row_squares(w, 4);
+            assert!(slots >= 5, "{w}x{h}: {slots} slots");
+            assert_eq!(sq.len(), 5, "{w}x{h}: the four and Show All");
+            assert!(sq.windows(2).all(|p| p[0].x < p[1].x), "{w}x{h}");
+            assert!(sq[4].x + sq[4].w <= w - margin(), "{w}x{h}: Show All inside the margin");
+        }
     }
 
     // The home's header (#332): no bat and nothing that opens What's new, at the top level as in a folder, in Gothic
@@ -14242,6 +14679,24 @@ mod tests {
                 assert!(strip(&a) == bare, "{at}: Custom music's sheet in the bar's rows");
                 let mb = &lib(&mut a).mb;
                 assert!(mb.rect.y >= bar + ui_px(8.0) && mb.rect.y + mb.rect.h <= h - ui_px(8.0), "{at}: Custom music at {:?}", mb.rect);
+                // Custom layout (#493): its sheet over New notebook, and the New planner sheet from the + menu
+                musicbuild_free(&mut lib(&mut a).mb);
+                lib(&mut a).modal = Modal::New;
+                act(&mut a, &Hit { id: H_PAPER_LAYOUT, ..Default::default() });
+                assert_eq!(lib(&mut a).modal, Modal::Layout);
+                redraw(&mut a, RefreshMode::Ui);
+                assert!(strip(&a) == bare, "{at}: Custom layout's sheet in the bar's rows");
+                let r = lib(&mut a).lyb.rect;
+                assert!(r.y >= bar + ui_px(8.0) && r.y + r.h <= h - ui_px(8.0), "{at}: Custom layout at {r:?}");
+                layoutbuild_close(&mut lib(&mut a).lyb);
+                lib(&mut a).modal = Modal::None;
+                act(&mut a, &Hit { id: H_ADD_ACTION, arg: 3, ..Default::default() });
+                assert_eq!(lib(&mut a).modal, Modal::Planner);
+                redraw(&mut a, RefreshMode::Ui);
+                assert!(strip(&a) == bare, "{at}: New planner's sheet in the bar's rows");
+                let r = lib(&mut a).pls.rect;
+                assert!(r.y >= bar + ui_px(8.0) && r.y + r.h <= h - ui_px(8.0), "{at}: New planner at {r:?}");
+                plannersheet_close(&mut lib(&mut a).pls);
                 lib(&mut a).modal = Modal::None;
             }
         }
@@ -15901,6 +16356,77 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
     }
 
+    // The Graph Grimacs opened (C-c n g, #492): the note's dot picked; however it closes (a Close result, go-back,
+    // the index-map key, its gesture) Grimacs comes back and the field is cleared. A note's Open that Grimacs does not
+    // take (its stub) shows the Graph again, still Grimacs's. A Graph opened afresh is the Library's again.
+    #[test]
+    fn the_graph_grimacs_opened_closes_back_to_grimacs() {
+        use crate::roamgraph::{roamgraph_inject, roamgraph_parse_spec};
+        let root = std::env::temp_dir().join(format!("grimoire-graph-grimacs-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        assert_eq!(store_init(root.to_str().unwrap()), 0);
+        mapview_forget_all_ini();
+        let mut x = NotebookInfo::default();
+        assert_eq!(store_create("X", "", PAPER_BLANK, &mut x), 0);
+        let mut n = 0;
+        while libindex_step() {
+            n += 1;
+            assert!(n < 10_000);
+        }
+        roamgraph_inject(Some(roamgraph_parse_spec(&format!("N1=Waves;N2=Tides;N1>N2;N2>{}:{}", x.id.as_str(), x.page_ids[0]))));
+        let mut a = pen_record_app();
+        crate::grimacs::grimacs_init(&mut a);
+        lib(&mut a).modal = Modal::None;
+        a.scr = ScreenId::Grimacs;
+        let note = |a: &mut App| {
+            let mut out = String::new();
+            mapview_probe(&lib(a).map, "selected.note", &mut out);
+            out
+        };
+        assert!(library_graph_from_grimacs(&mut a, "N1"));
+        assert_eq!(a.scr, ScreenId::Library);
+        assert!(graph_shown(&a) && lib(&mut a).map_grimacs);
+        assert_eq!(note(&mut a), "N1");
+        graph_result(&mut a, MapResult::Target(FixedStr::from_str("id:N1")));
+        assert_eq!(a.scr, ScreenId::Library);
+        assert!(graph_shown(&a) && lib(&mut a).map_grimacs, "the Graph again, still Grimacs's");
+        assert_eq!(note(&mut a), "N1", "the dot picked again");
+        type Close = fn(&mut App);
+        let ways: [(&str, Close); 4] = [
+            ("Close", |a| graph_result(a, MapResult::Close)),
+            ("go-back", |a| assert!(library_shortcut(a, SHORTCUT_GO_BACK))),
+            ("index-map", |a| assert!(library_shortcut(a, SHORTCUT_INDEX_MAP))),
+            ("gesture", |a| graph_event(a, &InEvent { type_: InType::Gesture, value: G_2_DOWN, ..Default::default() })),
+        ];
+        for (what, close) in ways {
+            if a.scr != ScreenId::Grimacs {
+                app_switch(&mut a, ScreenId::Grimacs);
+            }
+            assert!(library_graph_from_grimacs(&mut a, "N2"), "{what}");
+            assert_eq!(note(&mut a), "N2", "{what}");
+            close(&mut a);
+            assert_eq!(a.scr, ScreenId::Grimacs, "{what}");
+            assert!(!lib(&mut a).map_grimacs && !graph_shown(&a), "{what}");
+        }
+        // A Graph opened afresh (a flag left over from a way out that did not close it) closes to the Library.
+        app_switch(&mut a, ScreenId::Library);
+        lib(&mut a).map_grimacs = true;
+        assert!(graph_open(&mut a, None));
+        assert!(!lib(&mut a).map_grimacs);
+        graph_close(&mut a);
+        assert_eq!(a.scr, ScreenId::Library);
+        roamgraph_inject(None);
+        while bg_busy() {
+            let mut k = -1;
+            bg_poll_job(Some(&mut k), None);
+            sleep_ms(2);
+        }
+        mapview_forget_all_ini();
+        library_free(&mut a);
+        canvas_free(&mut a.screen);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
     // A library past the Graph of all notebooks' caps (here 10000 linked pages): the Graph from the Library says
     // so and opens the notebooks' browser, a notebook picked there is its Graph, and Back from the browser alone
     // is the Library (before, the Graph closed at once and showed nothing).
@@ -16372,14 +16898,18 @@ mod tests {
         assert_eq!(learn_row_at(GROUP_PAGES, 2).unwrap().act, [SHORTCUT_ZOOM_OUT, SHORTCUT_ZOOM_IN]);
         assert_eq!(learn_row_at(GROUP_PAGES, 7).unwrap().act, [SHORTCUT_LANDSCAPE_FIT, 0]);
         assert_eq!(learn_row_at(GROUP_PAGES, 8).unwrap().act, [SHORTCUT_GESTURE_NEW_PAGE, 0]);
-        assert_eq!(group_row_count(GROUP_INDEX), 7);
+        // (Index: Capture note's row last, 2.5, issue #492)
+        assert_eq!(group_row_count(GROUP_INDEX), 8);
         assert_eq!(ACTION_GROUPS[GROUP_INDEX].probe, "index");
         assert_eq!(learn_row_at(GROUP_INDEX, 6).unwrap().act, [SHORTCUT_LINK_AREAS, 0]);
-        // (Menus: Pixel art's row, issue #406, then Stickers', 2.4)
-        assert_eq!(group_row_count(GROUP_MENUS), 11);
+        assert_eq!(learn_row_at(GROUP_INDEX, 7).unwrap().act, [SHORTCUT_CAPTURE_NOTE, 0]);
+        // (Menus: Pixel art's row, issue #406, then Stickers', 2.4, then Grimacs', 2.5, issue #492: the twelfth,
+        // GROUP_ROWS_MAX)
+        assert_eq!(group_row_count(GROUP_MENUS), 12);
         assert_eq!(learn_row_at(GROUP_MENUS, 9).unwrap().act, [SHORTCUT_PIXEL, 0]);
         assert_eq!(learn_row_at(GROUP_MENUS, 10).unwrap().act, [SHORTCUT_STICKERS, 0]);
-        assert!(learn_row_at(GROUP_MENUS, 11).is_none());
+        assert_eq!(learn_row_at(GROUP_MENUS, 11).unwrap().act, [SHORTCUT_GRIMACS, 0]);
+        assert!(learn_row_at(GROUP_MENUS, 12).is_none());
         assert_eq!(group_row_count(GROUP_SCREEN), 10);
         assert_eq!(group_row_count(GROUP_SYSTEM), 6);
         assert_eq!(binding_row_count(BUTTONS, GROUP_SYSTEM), 4);
@@ -17910,6 +18440,10 @@ pub fn library_control_point(a:&mut App,name:&str)->Option<(f32,f32)> {
         return (a.pkg.open).then(||crate::widgetpkgui::packages_ui_control_point(&a.pkg,n)).flatten();
     }
     if name.starts_with("music.") {return musicbuild_control_point(&a.lib.as_deref()?.mb,name);}
+    // Custom layout (#493): the Custom layout sheet's controls (layout.done, layout.cancel, ...) and the New planner
+    // sheet's (planner.cancel, ...), while each is in front
+    if name.starts_with("layout.") {let s=a.lib.as_deref()?;return (s.modal==Modal::Layout).then(||layoutbuild_point(&s.lyb,name)).flatten();}
+    if name.starts_with("planner.") {let s=a.lib.as_deref()?;return (s.modal==Modal::Planner).then(||plannersheet_point(&s.pls,name)).flatten();}
     if name.starts_with("ui_has.") {return None;}
     // The file picker: files.back, files.row.N, files.more.N, files.item.NAME, files.prev, files.next, files.card.*
     if let Some(n)=name.strip_prefix("files.") {return a.lib.as_deref()?.files.point(n);}
@@ -18015,6 +18549,10 @@ pub fn library_keyboard_area(a: &App) -> Option<Rect> {
         // (Files' rename keyboard, 2.2: Files takes every contact while it is up)
         return s.files.keyboard_area();
     }
+    // Custom layout (#493): the builder's keyboard (a name, a caption, a heading's text)
+    if s.modal == Modal::Layout {
+        return layoutbuild_keyboard_area(&s.lyb).filter(|r| !rect_is_empty(*r));
+    }
     (s.modal == Modal::Kb && s.kb.open && !rect_is_empty(s.kb.area)).then_some(s.kb.area)
 }
 
@@ -18092,5 +18630,173 @@ pub(crate) fn library_app_minute(a: &mut App) -> bool {
     } else {
         s.status_min = min;
         true
+    }
+}
+
+// ---- Custom layout (#493): the host's tests (New notebook's tile and sheet, the New planner row) ----
+
+#[cfg(test)]
+mod layout_host_tests {
+    use super::*;
+
+    fn home_app(tag: &str, w: i32, h: i32) -> (std::path::PathBuf, App) {
+        assert_eq!(font_init(), 0);
+        ui_init(300.0);
+        i18n_set("en");
+        let root = std::env::temp_dir().join(format!("grimoire-lyt-lib-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        assert_eq!(store_init(root.to_str().unwrap()), 0);
+        let mut a = App { w, h, dpi: 300.0, input_drained: true, ..Default::default() };
+        assert_eq!(canvas_init(&mut a.screen, w, h), 0);
+        #[cfg(feature = "sim")]
+        {
+            let (mut sw, mut sh) = (w, h);
+            crate::sim_sdl::display_set_orientation(0, &mut sw, &mut sh);
+        }
+        library_init(&mut a);
+        settings_default(&mut a.settings);
+        a.scr = ScreenId::Library;
+        lib(&mut a).modal = Modal::None;
+        reload(&mut a);
+        (root, a)
+    }
+
+    #[cfg(feature = "sim")]
+    fn tap_named(a: &mut App, name: &str) {
+        let (x, y) = library_control_point(a, name).unwrap_or_else(|| panic!("no {name}"));
+        let t = now_ms();
+        // (a finger's tap: no TOUCH_F_BROAD, which the builder takes for a palm)
+        library_event(a, &InEvent { type_: InType::TouchDown, x, y, t_ms: t, ..Default::default() });
+        library_event(a, &InEvent { type_: InType::TouchUp, x, y, t_ms: t + 60, ..Default::default() });
+    }
+
+    #[cfg(feature = "sim")]
+    fn probe(a: &mut App, key: &str) -> String {
+        let mut out = String::new();
+        library_probe(a, key, &mut out, 256);
+        out
+    }
+
+    // New notebook's tiles: the fixed papers in their order, then Custom layout... (row 3, column 5) and Custom
+    // music... (row 3, column 6), six by three at 1404 x 1872 and 1860 x 2480, upright and sideways.
+    #[test]
+    fn new_notebooks_tiles_are_six_by_three_custom_layout_before_custom_music() {
+        for (w, h) in [(1404, 1872), (1872, 1404), (1860, 2480), (2480, 1860)] {
+            let (root, mut a) = home_app("tiles", w, h);
+            act(&mut a, &Hit { id: H_NEW, ..Default::default() });
+            assert_eq!(lib(&mut a).modal, Modal::New);
+            let t: Vec<(i32, i32, Rect)> =
+                lib(&mut a).hits.h.iter().filter(|h| matches!(h.id, H_PAPER | H_PAPER_LAYOUT | H_PAPER_CUSTOM)).map(|h| (h.id, h.arg, h.r)).collect();
+            assert_eq!(t.len(), 18, "{w}x{h}");
+            for (i, &(id, arg, _)) in t.iter().enumerate().take(PICKER_PAPERS as usize) {
+                assert_eq!((id, arg), (H_PAPER, paper_at(i as i32).0 as i32), "{w}x{h}: tile {i}");
+            }
+            assert_eq!((t[16].0, t[17].0), (H_PAPER_LAYOUT, H_PAPER_CUSTOM), "{w}x{h}");
+            let mut xs: Vec<i32> = t.iter().map(|e| e.2.x).collect();
+            let mut ys: Vec<i32> = t.iter().map(|e| e.2.y).collect();
+            xs.sort_unstable();
+            xs.dedup();
+            ys.sort_unstable();
+            ys.dedup();
+            assert_eq!((xs.len(), ys.len()), (6, 3), "{w}x{h}: six columns, three rows");
+            for (i, e) in t.iter().enumerate() {
+                assert_eq!((e.2.x, e.2.y), (xs[i % 6], ys[i / 6]), "{w}x{h}: tile {i} at its row and column");
+            }
+            let (x, y) = library_control_point(&mut a, "paper.layout").expect("paper.layout");
+            assert!(rect_contains(t[16].2, x as i32, y as i32), "{w}x{h}");
+            library_free(&mut a);
+            let _ = std::fs::remove_dir_all(root);
+        }
+    }
+
+    // The home's + menu: New notebook, New folder, Import over Wi-Fi, New planner, Cancel, five rows apart and whole
+    // on the screen at every status bar size, upright and sideways.
+    #[test]
+    fn the_add_menu_has_new_planner_and_fits() {
+        for size in 0..crate::status::STATUS_SIZES {
+            crate::globalui::gui_status_style(size, false);
+            for (w, h) in [(1404, 1872), (1872, 1404), (1860, 2480), (2480, 1860)] {
+                let (root, mut a) = home_app("add", w, h);
+                open_modal(&mut a, Modal::Add);
+                let rows: Vec<Hit> = lib(&mut a).hits.h.iter().filter(|h| matches!(h.id, H_ADD_ACTION | H_CANCEL)).copied().collect();
+                assert_eq!(rows.len(), 5, "size {size} {w}x{h}");
+                assert_eq!(rows.iter().map(|h| (h.id, h.arg)).collect::<Vec<_>>(), vec![(H_ADD_ACTION, 0), (H_ADD_ACTION, 1), (H_ADD_ACTION, 2), (H_ADD_ACTION, 3), (H_CANCEL, 0)]);
+                for (i, r) in rows.iter().enumerate() {
+                    assert!(rect_contains_rect(Rect::new(0, crate::globalui::gui_status_h(), w, h - crate::globalui::gui_status_h()), r.r), "size {size} {w}x{h}: row {i} at {:?}", r.r);
+                    assert!(r.r.h >= ui_px(72.0), "size {size} {w}x{h}: row {i}");
+                    for o in &rows[i + 1..] {
+                        assert!(!rect_overlaps(r.r, o.r), "size {size} {w}x{h}");
+                    }
+                }
+                let (x, y) = library_control_point(&mut a, "add.new-planner").expect("add.new-planner");
+                assert!(rect_contains(rows[3].r, x as i32, y as i32));
+                library_free(&mut a);
+                let _ = std::fs::remove_dir_all(root);
+            }
+        }
+        crate::globalui::gui_status_style(1, false);
+    }
+
+    // New notebook > Custom layout...: the builder over it; Cancel and Back leave New notebook as it was; Use layout
+    // chooses the layout (selected; a paper or a template picked after takes its place); Create makes the notebook
+    // started on it. The + menu's New planner opens the planner sheet over the Library, and its Cancel closes it.
+    #[cfg(feature = "sim")]
+    #[test]
+    fn new_notebook_on_a_custom_layout_and_the_new_planner_row() {
+        let (root, mut a) = home_app("new", 1860, 2480);
+        act(&mut a, &Hit { id: H_NEW, ..Default::default() });
+        tap_named(&mut a, "paper.layout");
+        assert_eq!(probe(&mut a, "sheet"), "layout");
+        assert!(lib(&mut a).lyb.open && lib(&mut a).lyb.new_notebook);
+        assert!(!probe(&mut a, "layout").is_empty(), "the builder's recipe");
+        // under the builder nothing of New notebook is a target
+        assert_eq!(probe(&mut a, "ui_at.930.600"), "");
+        tap_named(&mut a, "layout.cancel");
+        assert_eq!(probe(&mut a, "sheet"), "new");
+        assert!(lib(&mut a).new_layout.is_none());
+        // Back closes it as Cancel
+        tap_named(&mut a, "paper.layout");
+        assert!(library_back(&mut a));
+        assert_eq!(probe(&mut a, "sheet"), "new");
+        // Use layout
+        tap_named(&mut a, "paper.layout");
+        tap_named(&mut a, "layout.done");
+        assert_eq!(probe(&mut a, "sheet"), "new");
+        assert_eq!(probe(&mut a, "paper"), "layout");
+        assert!(!probe(&mut a, "layout").is_empty());
+        // a paper picked takes its place, and the layout again
+        tap_named(&mut a, "paper.1");
+        assert_ne!(probe(&mut a, "paper"), "layout");
+        tap_named(&mut a, "paper.layout");
+        tap_named(&mut a, "layout.done");
+        assert_eq!(probe(&mut a, "paper"), "layout");
+        // Create: the notebook starts on it
+        crate::editor::editor_init(&mut a);
+        act(&mut a, &Hit { id: H_NEW_CREATE, ..Default::default() });
+        assert_eq!(lib(&mut a).modal, Modal::None);
+        assert!(lib(&mut a).new_layout.is_none());
+        assert_eq!(a.scr, ScreenId::Editor);
+        let mut out = String::new();
+        crate::editor::editor_probe(&mut a, "paper", &mut out, 64);
+        assert_eq!(out, "layout", "its first page");
+        let mut all = Vec::new();
+        assert_eq!(store_list(&mut all), 0);
+        assert_eq!(all.len(), 1);
+        assert!(paper_is_layout(all[0].paper), "notebook.ini's paper too: {:?}", all[0].paper);
+        assert!(paper_is_layout(store_page_paper(&all[0], 0)), "its first page's file");
+        crate::editor::editor_free(&mut a);
+        // the + menu's New planner
+        a.scr = ScreenId::Library;
+        lib(&mut a).modal = Modal::None;
+        redraw(&mut a, RefreshMode::Ui);
+        tap_named(&mut a, "add");
+        tap_named(&mut a, "add.new-planner");
+        assert_eq!(probe(&mut a, "sheet"), "planner");
+        assert!(lib(&mut a).pls.open);
+        tap_named(&mut a, "planner.cancel");
+        assert_eq!(probe(&mut a, "sheet"), "none");
+        assert!(!lib(&mut a).pls.open);
+        library_free(&mut a);
+        let _ = std::fs::remove_dir_all(root);
     }
 }

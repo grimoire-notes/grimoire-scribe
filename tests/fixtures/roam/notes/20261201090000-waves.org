@@ -1,0 +1,26 @@
+:PROPERTIES:
+:ID:       0A1B2C3D-1111-4AAA-8AAA-00000000000A
+:END:
+#+title: Waves
+#+date: 2026-12-01
+#+filetags: :physics:waves:
+
+Waves carry energy. See [[id:0A1B2C3D-1111-4AAA-8AAA-00000000000B][Standing waves]].
+
+* Interference
+:PROPERTIES:
+:ID:       0A1B2C3D-1111-4AAA-8AAA-0000000000A1
+:ROAM_ALIASES: "Alias with spaces" alias2
+:ROAM_REFS: https://example.org @key
+:END:
+Two waves meet. On to [[id:0A1B2C3D-1111-4AAA-8AAA-00000000000C][Optics]].
+
+** Beats :sound:
+More on beats, and back to [[id:0A1B2C3D-1111-4AAA-8AAA-00000000000B]].
+
+* Draft notes
+:PROPERTIES:
+:ID:       0A1B2C3D-1111-4AAA-8AAA-0000000000A2
+:ROAM_EXCLUDE: t
+:END:
+An excluded heading linking [[id:0A1B2C3D-1111-4AAA-8AAA-00000000000C][Optics]].

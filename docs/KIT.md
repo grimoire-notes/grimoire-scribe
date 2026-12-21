@@ -233,7 +233,7 @@ nothing is to be drawn. A module ignores a kind it does not know, and returns 0.
 | 3 | DRAG_START | as TAP | where it came down | as TAP. The contact moved past the slop |
 | 4 | DRAG_MOVE | as TAP | the newest sample | how many samples it holds (1 to 256), which `event_points` copies |
 | 5 | DRAG_END | as TAP | where it lifted (a cancelled drag: its newest sample) | 1 when the contact was cancelled, else 0 |
-| 6 | KEY (apps) | the key's code, as `app_key`'s (from Grimoire 2.5.0 a modifier alone too: [In each host](#in-each-host)) | its modifiers; 1 pressed, 0 let go | 0 |
+| 6 | KEY (apps) | the key's code, as `app_key`'s (from Grimoire 2.5.0 a modifier alone too: [In each host](#in-each-host)) | its modifiers; 1 pressed, 0 let go | the key's own time on `clock_ms`'s clock (a u32 in the i32, wrapping as that clock does), when the platform knows it: the kernel's on the Kindle, the OS's on a computer; 0 when it does not (before 2.5.0, #586, always 0). An app that times keys (a game's held keys) takes it over when it was called |
 | 9 | SETTINGS | 0 | 0, 0 | 0: the reader changed the package's settings, and `setting` answers the new values |
 
 A contact on the body is one of these, by one recogniser for both hosts (`kithost.rs`, `KitPointer`):
@@ -283,7 +283,10 @@ types into it with this.
   Not back to back, with nothing owed a clean, it is refreshed as Grimoire's screens are, at full depth; otherwise it
   is refreshed fast, and what it covered is cleaned the same way, the pause after the last fast pass or the last pass
   back to back that changed nothing (an animation is cleaned once, after it stops). A widget's is refreshed as
-  Grimoire's screens are, its frame at full depth.
+  Grimoire's screens are, its frame at full depth. A pass an app asks for, its time come, also waits while the
+  panel's last fast refresh is still showing, and is drawn at the first tick after it ends: a frame sent over one
+  still showing would leave parts of both on the panel for a moment (on the Kindle a fast refresh shows for 188 ms
+  at room temperature, longer in the cold). While it waits, the clean its fast passes owe waits too.
 - A `kit_event` that returns 0 owes no pass. A call of a host's own export (`app_pointer`, `app_key`,
   `widget_tap`) says nothing of the picture, so it owes one.
 - Only the part of the screen the pass changed is refreshed, none when it changed nothing; a widget's pass refreshes
@@ -322,8 +325,8 @@ types into it with this.
   it. Its let-go comes only after a press the app was told of (not one held before it opened, pressed while the
   Kindle slept, or pressed while a keyboard of Grimoire's was over it). A module that acts on every KEY pressed,
   whatever its id, now also gets the modifier's own (Shift and A are two). Also from 2.5.0, when a keyboard or
-  controller goes away while keys or buttons of it are held, the app gets a let-go for each, a KEY with `a` 0 and
-  `b` 0 (and `app_key`), in the order they were pressed, each an input event of its own ([How a pass follows
+  controller goes away while keys or buttons of it are held, the app gets a let-go for each, a KEY with `a` 0, `b` 0
+  and `c` 0 (and `app_key`), in the order they were pressed, each an input event of its own ([How a pass follows
   input](#how-a-pass-follows-input)), before any input read after it went; a key is that connection's of the
   device (of two of one model, only the one that went lets go). Gone while the Kindle sleeps, it is let go at the
   wake, before anything else. At most 32 held keys of each device are kept for this, and 160 in all; one forgotten

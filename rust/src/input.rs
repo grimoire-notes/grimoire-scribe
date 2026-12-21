@@ -125,7 +125,9 @@ pub struct InEvent {
     /// Pen samples: when the kernel saw the frame, in now_ms()'s clock (pensync_ms), 0 where nobody
     /// says (the simulator). Only a stroke's samples take it (in_sample_ms): after a stall the read
     /// times bunch up, the kernel's keep the stroke's real spacing. Touch, pinch and gesture events
-    /// carry their SYN_REPORT's kernel time too (the runner's contact lines: their frame's time).
+    /// carry their SYN_REPORT's kernel time too (the runner's contact lines: their frame's time). Keys
+    /// (IN_KEY, IN_KEY_UP) from a keyboard or a controller carry the kernel's time of the key on the Kindle and the
+    /// OS's on a computer, which an app's KEY event passes on (#586); 0 where nobody says.
     pub k_ms: u32,
     /// Pen events: the kernel's time of the frame in microseconds (CLOCK_MONOTONIC, wrapping), the
     /// identity Live view knows a sample by (live.rs): for the scaled pen its own frame's, which

@@ -261,6 +261,11 @@ the controller's own bindings bind it to `back` or `home`, which none of the bin
 does; a finger can always leave, by the two-finger swipe. A keyboard of Grimoire's open over the app takes the keys that type.
 The kit's `key_char` gives the character a key types.
 
+A KEY event's `c` is the key's own time on `clock_ms`'s clock, when the platform knows it: on the Kindle the
+kernel's time of the key, on a computer the OS's (KIT.md, #586). It is 0 when not known, and it was always 0 before
+2.5.0. A call reaches the app when Grimoire next reads its input, which can be a drawing pass later than the key:
+an app that times keys, as a game times how long one is held, takes `c` over `clock_ms` when it is nonzero.
+
 From Grimoire 2.5.0, a modifier key pressed and let go on its own is a key of its own, with its own
 code: Ctrl 29 (left) and 97 (right), Shift 42 and 54, Alt 56 and 100, Meta 125 and 126. Its press
 carries its own bit, its release the modifiers still held, and a key pressed with it carries its bit
@@ -275,7 +280,8 @@ presses). An app that needs these keys sets `min_grimoire_version: 2.5.0`.
 
 Also from 2.5.0: when a keyboard or controller goes away (switched off, out of range, unplugged)
 while keys or buttons of it are held, the app gets a release for each of them, `app_key` with `down`
-0 and `mods` 0 and a KEY event, in the order they were pressed, each as an input event of its own,
+0 and `mods` 0 and a KEY event whose `c` is 0 (no key was let go, so it has no time of its own), in
+the order they were pressed, each as an input event of its own,
 before any input read after the device went: nothing stays held. A key is that device's when it came
 from the same connection of it: on a Kindle, of two keyboards or controllers of the same model, only
 the keys of the one that went are let go. If the device goes while the Kindle sleeps, when no key
@@ -377,7 +383,10 @@ asks the host to run `app_stop`, save and return Home. `toast` shows a short Gri
 One redraw request stands at a time: the soonest asked for, whichever call of the module asked (a
 drawing pass, a touch, a key, an event), so a later call does not put an earlier one off. When its time has
 come, the app is drawn once, and the request is gone (a pass drawn then for another reason answers it): a
-pass that wants another asks again. Only the part of the screen the pass changed is refreshed. A pass
+pass that wants another asks again. A request whose time has come while the screen's last fast refresh is still
+showing waits for it to end, as a pass that input owes does, so an animation goes no faster than the panel
+shows it (on the Kindle about five fast refreshes a second at room temperature) and no frame is sent over the
+one before. Only the part of the screen the pass changed is refreshed. A pass
 that changes nothing refreshes nothing and does not count for what follows. A pass is back to back when it
 comes within the pause a touch's cleaning waits (150 ms, 1.5 s with the pen near) of the app's last pass of
 its own asking that refreshed something, or of its last fast refresh. One that is not back to back, while no

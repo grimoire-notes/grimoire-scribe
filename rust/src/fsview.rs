@@ -312,6 +312,12 @@ fn eq_nocase(a: &[u8], b: &[u8]) -> bool {
     a.eq_ignore_ascii_case(b)
 }
 
+/// Whether `n`, a name in Grimoire's own folder, is one of the folders that are its own business (OWN_REFUSED), in
+/// any ASCII case: Grimacs's dread lists none of them.
+pub(crate) fn fsview_own_refused(n: &[u8]) -> bool {
+    OWN_REFUSED.iter().any(|s| eq_nocase(n, s))
+}
+
 /// Whether the zones refuse a path with the name n in it, whatever folder it is in: a dot-name, a name that ends in a
 /// dot or a space, and a KOReader sidecar (`.sdr`). The sticker library lists no such name either (stickers.rs).
 pub(crate) fn part_refused(n: &[u8]) -> bool {

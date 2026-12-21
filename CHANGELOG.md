@@ -2,6 +2,41 @@
 
 ## 2.5.0 (unreleased)
 
+- **Custom layout builder** (#493). A Custom layout... tile sits left of Custom music in the paper pickers (the editor's
+  Paper sheet and New notebook), which are now six by three. It opens a builder that composes a page from regions:
+  each region holds any paper (the 16 papers and the music papers, with their own spacing, weight and margin) or a
+  block (a date heading, a checklist, a schedule, a month calendar, a habit tracker, tabs, an index), or a whole
+  preset or saved layout grafted in. Draw a line across a region with the pen to split it there; tap to select, drag a
+  line between regions to resize, and Split, Merge, Remove, Parent, Undo and Redo. The inspector's Block, Region and
+  Page tabs come from the block registry. Start from 18 presets (Daily, Time-block day, Week, Week + notes, Month,
+  Year at a glance, Cornell+, Meeting, Habits, Project, Priorities, Kanban, Songwriting, Book notes, Monthly log, Future
+  log, Week spread, Dot grid) or My layouts, save your own, and Use layout on this page or on every page with the same
+  layout. Sizes are millimetres and shares, so one layout draws crisply on every screen and in landscape; regions too
+  small for their block are marked. Layouts live inside each notebook (`layouts/` and a `lout` page chunk), so pages
+  copy, export and compact with their layout (docs/FORMAT.md, Page layouts). Older versions show layout pages as
+  blank "Newer paper" and keep them.
+- **Planners** (#493). New planner (the Home's + menu, or Planner... in the builder from New notebook) makes a dated
+  notebook in seconds: Index, Year, Months, Weeks, Days and Notes pages, from any month for 1 to 12 months, weeks from
+  Monday or Sunday, each kind on or off with its own layout. Its tabs, day cells, week numbers and arrows are real
+  links a finger follows, listed in the Links bar as "From the planner (%d)", and a PDF export keeps them as links with
+  the pages' names as its outline. A full year from January is 433 pages. A planner opens on today's page. Changing
+  the day layout on every day page at once (Use layout, All pages) links the changed pages again.
+- **The Custom layout sheet, made clearer** (#527). It opens on the page's own paper, nothing changed; Start from...
+  offers the unsaved draft and the last layout used first. The verbs say what they do (Split into rows, Split into
+  columns, Join with next, Remove), and a crumb line over the tabs (Page > Center > ...) replaces Parent. The tabs are
+  Contents (what the region holds, from a panel of tiles, with Put a layout here...), Size (Flexible or Fixed, in
+  parts or mm) and Page. Page > Layout area > Centered puts the layout in a centered frame (90%, 80%, 70%, Square or
+  Landscape, margins 5 mm a tap, Keep centered) over a page background: any of ten papers or Quatrefoils, Stonework
+  or Rosettes, with its spacing, line weight and space around regions; Start from... on a centered page goes into
+  the center or replaces the whole page. Dividers show handles and a live mm readout while dragged; a pen line too
+  short to cut says why; a background too dense to draw is refused with a toast. Date this page offers None, Today or
+  Pick a date, and the sheet's text fields show the date words, never braces. On a paired keyboard the arrows select,
+  Shift+arrows move a divider, Delete removes, Ctrl+Z undoes and Escape goes back.
+- Page previews, Library cards and kept drawings are drawn again once after this update: the renderer's fingerprint
+  now includes the layout blocks.
+- New texts: the builder, its blocks and their settings, the presets and their captions, month and weekday names and
+  date formats, the New planner sheet, "Custom layout...", "Changed %d pages" and "From the planner (%d)"; Spanish
+  has them, Japanese and Polish show them in English until their translator's text comes.
 - **Share asks for a pairing code** (#422). The first time a browser connects, Share asks for the six-digit code the
   Share screen shows under the address; a phone that scans the QR code pairs at once. Each code works once and for
   five minutes, and a wrong one makes the next wait longer. A paired browser stays paired from the same network
@@ -58,6 +93,98 @@
   vulnerability privately. New texts: Too heavy to show, Not opened, Open anyway and three messages; they show in
   English until their translations come.
 
+- **Grimacs** (#492). A new screen, opened from the All apps page's last tile or the `grimacs` action: an
+  Emacs-style editor over the notes in `grimoire/notes`, written in org-roam's `.org` format (and md-roam's `.md`), so
+  the same files open unchanged in Emacs on a computer. A start screen, buffers, a mode line, an echo area, a
+  minibuffer with completion, which-key, and org-roam's keys: find a note (`C-c n f`), insert a link (`C-c n i`), its
+  backlinks (`C-c n l`), dailies and capture. Every key has a touch route through the echo row's chips. A note can
+  link to a notebook's page and a page to a note (Link to... > Note...), each shown in the other's backlinks; the
+  Graph of all notebooks shows the notes as an island named Notes; the `capture-note` action makes a note from a page
+  that links back to it. Files opens `.org` files as text notes, styled as Org, and a finger's tap follows a link in
+  a text note. A note changed on the storage while Grimacs has edits in it is never written over without a yes.
+- New texts: Grimacs's prompts, questions and messages, its start screen, Capture note, the Note... picker and its
+  toasts, and the Graph's note card (71 in all); Spanish has them, Polish and Japanese show them in English until
+  their translator's text comes.
+- **Grimacs on a computer** (#544). Where Grimoire runs on a computer, C-x C-f asks "Find file: " at the folder in
+  front and completes paths as Emacs with Vertico does (TAB enters a folder, M-DEL climbs, `~/` starts again at
+  home), and opens any text file the account may read; a path into Notes is a note. A file outside Notes is written
+  only when it is saved (C-x C-s, `s-s`, C-x s, C-x C-c): through a new file beside it that then takes its place, a
+  backup `name~` kept before the first save, and the edits kept in an auto-save copy until then. Grimoire's own files
+  and files that are hard-linked or another user's open read only, and each says why. dread (C-x d) lists the
+  computer's folders, Command is `s-` as in Emacs.app, and kills and yanks go through the system's clipboard. On
+  every device a note can go in folders not made yet: M-x make-directory, or a yes to the save's question, makes
+  them; and the Notes folder is made when it is missing.
+- New texts: Grimacs's file prompt (Find file:, Make directory:), the reasons a file opens read only or does not open,
+  the save's questions and failures, and the Notes refusals (33 in all); Spanish has them, Polish and Japanese show
+  them in English until their translator's text comes.
+- **Grimacs's init file** (#548). Grimacs reads an init file when it opens, as Emacs does: `~/.grimacs.d/init.el` on
+  a computer, `grimoire/grimacs/init.el` on the Kindle. It takes settings (which-key's delay, evil mode, auto-save,
+  backups, where C-x C-f starts, the first buffer), keys in every map and evil state, commands of your own (defun,
+  defalias, keyboard macros, lambdas), hooks (startup, find-file, mode and save hooks), use-package blocks,
+  conditions on the machine and `load` of files beside it. It is read as data, never run as Lisp: a form Grimacs does
+  not have is skipped and listed in `*Warnings*` with its line, and Grimacs always opens. C-c I, M-x
+  find-user-init-file, SPC f P and the start screen's new fourth item, "Open private configuration", open it (a
+  starter when there is none); C-c C-e applies it, C-x C-e one form, M-: a form typed. docs/GRIMACS-INIT.md lists
+  every form.
+- New texts: the start screen's "Open private configuration", the `*Warnings*` lines (Errors in %s, Not in Grimacs
+  (skipped), the errors and notes of a load), the echo's Loaded %s and %s has errors, Eval:, Describe variable:, the
+  starter's line, and the y-or-n forms of two questions (43 in all); Spanish has them, Polish and Japanese show them
+  in English until their translator's text comes.
+- **Grimacs: text size, DONE, S-TAB** (#569). Ctrl or Command with + and - make Grimacs's text larger or smaller at
+  once, as C-x C-+ and C-x C-- do, with no repeat keys after them. A DONE keyword is drawn on a light gray badge with
+  black letters (it was gray text), in Grimacs and in a text note's .org view. S-TAB with the caret deep inside a
+  subtree now folds the whole note: the subtree holding the caret no longer opens again, and the caret goes to the end
+  of its top heading, as in Emacs.
+- New text: the echo's "Text size %d%%" after Ctrl or Command with + or -; Spanish has it, Polish and Japanese show it
+  in English until their translator's text comes.
+- **Grimacs: a blank line before a new list item** (#570). M-RET on a list item puts a blank line before the new
+  item, so list entries are spaced apart by default. A new heading gets one when the heading it follows has one. The
+  init file's `org-blank-before-new-entry` changes it as in Emacs: for example `(setq org-blank-before-new-entry
+  '((heading . auto) (plain-list-item . nil)))` keeps items together, and `auto` follows the spacing a list already
+  has.
+- **Grimacs: a guide and quickstart** (#592). C-h t, M-x grimacs-guide and a fifth start screen item, Guide and
+  quickstart, open `*Grimacs Guide*`: the first keys, notes and links, Org, evil's leader, every package Grimacs
+  has, recipes to copy into the init file, what is not in Grimacs yet, and what is new in each version. It is
+  read-only Org (TAB and S-TAB fold it, q goes back) and in English. Tests keep it current: its packages, keys,
+  command names and recipes are checked against Grimacs itself, and a planned feature that lands fails them until the
+  guide lists it as new.
+- New text: the start screen's "Guide and quickstart"; Spanish has it, Polish and Japanese show it in English until
+  their translator's text comes.
+- **Grimacs: Evil mode is standard Evil** (#607). Evil mode's keys are now a copy of standard Evil's (evil-maps.el,
+  at Evil's defaults) instead of Doom's. C-g quits as Emacs's keyboard-quit and no longer leaves insert state (Esc and
+  C-[ do), so the spaces typed after it are spaces. SPC is evil-forward-char: there is no leader until the init file
+  sets one, as in Emacs, with `(evil-set-leader 'normal (kbd "SPC"))` for Doom's SPC keys. Y yanks the line and C-u
+  is a count of 4; `(setq evil-want-Y-yank-to-eol t)` and `(setq evil-want-C-u-scroll t)` bring Doom's back. Also
+  new: registers (`"a`, `"0`, `"1` to `"9`...), marks and the jump list (m, \`, ', C-o, C-i, g;), macros (q, @),
+  replace state (R), Emacs state (C-z), Evil's insert keys (C-w, C-t, C-d, C-r, C-k digraphs, C-o, C-n, C-p...),
+  g~ gu gU g? gq gw, gJ gi gI gp gP gv, folds (zo zc za zr zm), more of `:` (ranges, s, d, y, m, t, j, sor, wa, qa,
+  bn, bp, bd), and the variables `evil-shift-width`, `evil-want-C-i-jump`, `evil-want-C-u-delete`,
+  `evil-want-C-d-scroll` and `evil-want-C-w-delete`. RET in a note goes to the next line as Evil's does (C-c C-o
+  opens a link). What Grimacs has no place for (windows, tabs, tags, outside programs, regular expressions) and what
+  is not there yet (block visual, sentences, spelling...) are listed in docs/GRIMACS.md section 2.9.
+- **Grimacs: org-roam made fast, minibuffers without the whole-screen gray** (#606). A benchmark over notes folders of
+  300, 1,000 and 5,000 nodes (docs/GRIMACS.md 4.9) set the Kindle's budgets, and what missed them was made to fit. A
+  character typed in node-find no longer folds every candidate again: the names are folded once, and a character
+  that adds to the input searches only the rows already found; the list is kept while the index has not changed.
+  The backlinks buffer reads each note it quotes once (a long note that links a node many times was read again for
+  every link). The index's quiet steps stay short however many notes there are: the cache is read, written and a
+  big folder listed a part at a time, and opening a notebook no longer reads the whole cache at once. The cache is
+  `v=2` with a checksum line and is written without an fsync (a torn one is built again; an older one is built
+  again once). A minibuffer with a paired keyboard and which-key's sheet now refresh only what they cover and
+  covered, with the mode line and the echo row, in grays, never the whole screen; a buffer switch and C-l are still
+  the whole screen. The status bar's clock in Grimacs now moves on each minute (the bar alone refreshed), as the
+  home screen's does. C-c C-o off a link does what Org does: on a heading it follows the entry's one link, or lists
+  several in the minibuffer ("Select link to open, RET to open all:"), and elsewhere says "No link found".
+- New texts: C-c C-o's "No link found", "No links", "Select link to open, RET to open all: ", "Abort" and "Invalid
+  link selection"; Spanish has them, Polish and Japanese show them in English until their translator's text comes.
+
+- **App frames wait for the panel** (#567). A pass an app asks for (`request_redraw`) is no longer sent while the
+  last fast refresh still shows; it is drawn at the first tick after it ends, as a key's or a touch's pass already
+  was. A frame sent over one still showing left parts of both on the screen for a moment: in a game, a piece's ghost
+  jumping rows showed as another shape for a frame or two on the Kindle.
+- **Apps: a key's own time** (#586). An app's KEY event now carries the key's own time in `c`, on `clock_ms`'s
+  clock: the kernel's on the Kindle (keyboards and controllers are stamped as the pen is), the OS's on a computer; 0
+  when not known. A key read a drawing pass late no longer looks held longer to a game that times its keys.
 - **Apps get Shift, Ctrl, Alt and Meta on their own** (#495). A modifier key pressed and let go alone reaches an
   open app as a key with its own code (Ctrl 29 and 97, Shift 42 and 54, Alt 56 and 100, Meta 125 and 126), so an app
   can bind an action to Shift alone. When a keyboard or controller goes away while keys or buttons of it are held, the

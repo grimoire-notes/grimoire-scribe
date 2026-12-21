@@ -470,6 +470,8 @@ fn labels_keep_to_their_tiles() {
                         tr("From a file...")
                     } else if i < PICKER_PAPERS {
                         paper_label(paper_at(i))
+                    } else if i == PICKER_PAPERS {
+                        tr("Custom layout...") // Custom layout (#493): its tile before Custom music's
                     } else {
                         tr("Custom music...")
                     };
