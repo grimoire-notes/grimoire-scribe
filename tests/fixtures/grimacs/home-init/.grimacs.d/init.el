@@ -1,0 +1,6 @@
+;;; ~/.grimacs.d/init.el (grimacs_25_init_computer)
+(setq which-key-idle-delay 0.2)
+(evil-mode 1)
+(keymap-global-set "C-c j" #'org-roam-dailies-goto-today)
+(when (grimacs-computer-p)
+  (setq default-directory "~/Documents/"))

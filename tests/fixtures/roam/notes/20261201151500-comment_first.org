@@ -1,0 +1,8 @@
+# A comment line first
+:PROPERTIES:
+:ID:       0A1B2C3D-1111-4AAA-8AAA-0000000000E3
+:ROAM_REFS: [cite:@key2]
+:END:
+#+title: A comment line first
+
+A plain link id:0A1B2C3D-1111-4AAA-8AAA-00000000000A, and an angle one <id:0A1B2C3D-1111-4AAA-8AAA-00000000000A>.

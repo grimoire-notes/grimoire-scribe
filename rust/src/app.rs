@@ -12,10 +12,11 @@ pub enum ScreenId {
     Calib = 3,  // SCR_CALIB
     Share = 4,  // SCR_SHARE
     Text = 5,  // a text note (textnote.rs, Rust only, #405)
+    Grimacs = 6,  // Grimacs (grimacs.rs, Rust only, #492)
 }
 impl ScreenId {
     /// SCR_COUNT
-    pub const COUNT: usize = 6;
+    pub const COUNT: usize = 7;
 }
 
 /// Screen modules keep their own state; each allocates it in its *_init (library.rs, editor.rs,
@@ -26,6 +27,7 @@ pub use crate::library::LibraryState;
 pub use crate::pensettings::PenSetState;
 pub use crate::share::ShareState;
 pub use crate::textnote::TextNoteState;
+pub use crate::grimacs::GrimacsState;
 
 /// The one App of a process (mainloop.rs owns it, boxed). There is no global pointer to it: what the
 /// C reaches through one (app_probe's g_probe_app, live_hover's g_live_app) is passed or mirrored
@@ -163,6 +165,8 @@ pub struct App {
     pub share: Option<Box<ShareState>>,
     /// a text note (textnote.rs)
     pub tn: Option<Box<TextNoteState>>,
+    /// Grimacs (grimacs.rs)
+    pub gm: Option<Box<GrimacsState>>,
     /// The power button press being followed (its release decides which fallback it needs).
     /// 0 none
     pub power_down_at: u32,
@@ -225,6 +229,7 @@ pub use crate::pensettings::{
 };
 pub use crate::share::{share_enter, share_event, share_free, share_init, share_leave, share_tick};
 pub use crate::textnote::{textnote_enter, textnote_event, textnote_free, textnote_init, textnote_leave, textnote_tick};
+pub use crate::grimacs::{grimacs_enter, grimacs_event, grimacs_free, grimacs_init, grimacs_leave, grimacs_tick};
 
 // Cross-screen entry points: the screens' (documented at their definitions), and app.c's own.
 pub use crate::calibrate::calibrate_open;
@@ -389,6 +394,8 @@ static K_SCREENS: [ScreenOps; ScreenId::COUNT] = [
     },
     // a text note (Rust only)
     ScreenOps { init: textnote_init, free_: textnote_free, enter: textnote_enter, leave: textnote_leave, event: textnote_event, tick: textnote_tick },
+    // Grimacs (Rust only)
+    ScreenOps { init: grimacs_init, free_: grimacs_free, enter: grimacs_enter, leave: grimacs_leave, event: grimacs_event, tick: grimacs_tick },
 ];
 
 fn ops(s: ScreenId) -> &'static ScreenOps {
@@ -887,6 +894,9 @@ pub fn app_shutdown(a: &mut App) {
     if a.scr == ScreenId::Text {
         crate::textnote::textnote_save_now(a);
     }
+    if a.scr == ScreenId::Grimacs {
+        crate::grimacs::grimacs_save_all(a);
+    }
     (ops(a.scr).leave)(a);
     settings_save(&a.settings);
     // The viewers stop before anything else is freed, and before bg_detach_rest: a detached export
@@ -998,6 +1008,7 @@ pub fn app_keyboard_area(a: &App) -> Option<Rect> {
         ScreenId::Library => crate::library::library_keyboard_area(a),
         ScreenId::Editor => crate::editor::editor_keyboard_area(a),
         ScreenId::Text => crate::textnote::textnote_keyboard_area(a),
+        ScreenId::Grimacs => crate::grimacs::grimacs_keyboard_area(a),
         _ => None,
     }
 }
@@ -1087,6 +1098,14 @@ fn app_shortcut_action(a: &mut App, action: i32, src: ActionSrc) -> bool {
         }
         return false;
     }
+    if a.scr == ScreenId::Grimacs {
+        // (Grimacs: Back leaves it, as its Esc does; no other shortcut acts over it)
+        if action == SHORTCUT_BACK {
+            crate::grimacs::grimacs_back(a);
+            return true;
+        }
+        return false;
+    }
     if a.scr == ScreenId::Library {
         // (the Graph as a place of its own: index-map opens it from the Library, go-back closes it)
         if crate::library::library_shortcut(a, action) { return true; }
@@ -1124,6 +1143,12 @@ fn live_keys_tick(a: &mut App) {
     live_block(false);
 }
 
+/// A modifier key's own press or let-go (hidkeys_modifier; a keyboard's, never a controller's button): an open app's
+/// alone (app_event_screens).
+fn app_modifier_key(ev: &InEvent) -> bool {
+    !ev.gamepad && hidkeys_modifier(ev.value)
+}
+
 /// A key that, with the shortcuts on, is bound in the open app's place to one of the shortcuts that leave an app
 /// (APP_LEAVE_ACTIONS): it acts (app_shortcut_action closes the app). False for every other key, which is the app's.
 fn app_leave_key(a: &mut App, ev: &InEvent) -> bool {
@@ -1146,6 +1171,27 @@ fn app_event_screens(a: &mut App, ev: &InEvent) {
         a.running = false;
         return;
     }
+    // A modifier key alone (Ctrl, Shift, Alt or Meta, left or right: hidkeys_modifier), pressed or let go, is an open
+    // app's and nothing else's (#495): Grimoire's shortcuts, keyboards and text take a modifier only as the KEYMOD_*
+    // bits of what is pressed with it. Its press reaches the app when another key's would (no sheet of the link's and
+    // no PDF fill in the way), and not while a keyboard of Grimoire's is open over the app (it is part of the typing
+    // there); its let-go only when the app was told of its press (apphost_holds: not one held before the app opened,
+    // or pressed while a keyboard of Grimoire's was over it). No shortcut acts on it, `back` and `home` neither.
+    if (ev.type_ == InType::Key || ev.type_ == InType::KeyUp) && app_modifier_key(ev) {
+        if a.asleep || !crate::apphost::apphost_open(a) {
+            return;
+        }
+        if ev.type_ == InType::Key {
+            if crate::linkui::is_open(a) || crate::pdfimport::fill_busy().is_some() || app_keyboard_area(a).is_some() {
+                return;
+            }
+            note_input(a);
+        } else if !crate::apphost::apphost_holds(a, ev) {
+            return;
+        }
+        crate::apphost::apphost_key_event(a, ev);
+        return;
+    }
     if ev.type_ == InType::Key {
         // A sheet of Link to Napture's (linkui.rs) takes every key and button first: Esc and Back its Cancel or Not
         // now, the rest nothing (never Allow or Import), so no key reaches the screen under it.
@@ -1164,10 +1210,20 @@ fn app_event_screens(a: &mut App, ev: &InEvent) {
             note_input(a);
             return;
         }
+        // (New notebook's Custom layout sheet: its preview's keys, #527)
+        if !a.asleep && !ev.gamepad && crate::library::library_layout_key(a, ev) {
+            note_input(a);
+            return;
+        }
         // A text note in front types a paired keyboard's keys into the note (textnote.rs), its on-screen keyboard up
         // or not, before any keyboard or shortcut: the characters, Enter a line break, Tab, the arrows by character
         // and line, Page Up and Page Down, Delete, and its Ctrl keys. Any other key goes on to the shortcuts.
         if !a.asleep && !ev.gamepad && !a.quick.open && crate::textnote::textnote_key(a, ev) {
+            note_input(a);
+            return;
+        }
+        // Grimacs in front takes a paired keyboard's keys the same way (grimacs.rs), before any keyboard or shortcut.
+        if !a.asleep && !ev.gamepad && !a.quick.open && crate::grimacs::grimacs_key(a, ev) {
             note_input(a);
             return;
         }
@@ -1187,7 +1243,7 @@ fn app_event_screens(a: &mut App, ev: &InEvent) {
         if !a.asleep && crate::apphost::apphost_open(a) {
             note_input(a);
             if !app_leave_key(a, ev) {
-                crate::apphost::apphost_key(a, ev.value, ev.key_mods as i32, true);
+                crate::apphost::apphost_key_event(a, ev);
             }
             return;
         }
@@ -1239,9 +1295,12 @@ fn app_event_screens(a: &mut App, ev: &InEvent) {
         if a.scr == ScreenId::Text {
             crate::textnote::textnote_key_up(a, ev);
         }
+        if a.scr == ScreenId::Grimacs {
+            crate::grimacs::grimacs_key_up(a, ev);
+        }
         // (an open app is told a key was let go, as it is told one was pressed)
         if !a.asleep && crate::apphost::apphost_open(a) {
-            crate::apphost::apphost_key(a, ev.value, ev.key_mods as i32, false);
+            crate::apphost::apphost_key_event(a, ev);
         }
         return;
     }
@@ -1250,6 +1309,11 @@ fn app_event_screens(a: &mut App, ev: &InEvent) {
             // (whichever went, its release cannot come)
             a.hold_code = 0;
             editor_hold_eraser(a, !a.live_holds.is_empty());
+        }
+        // An open app is owed a let-go of each key and button the device held (#495): the main loop hands them over
+        // before the next input it reads, or at the wake when the Kindle sleeps (apphost_let_go_next).
+        if ev.type_ == InType::HidDetach {
+            crate::apphost::apphost_hid_gone(a, ev);
         }
         hid_changed(a, ev);
         return;
@@ -1270,6 +1334,9 @@ fn app_event_screens(a: &mut App, ev: &InEvent) {
         }
         if a.scr == ScreenId::Text {
             crate::textnote::textnote_suspend(a);
+        }
+        if a.scr == ScreenId::Grimacs {
+            crate::grimacs::grimacs_save_all(a);
         }
         // It replaces the press before it: a fallback that one left waiting must not go off while
         // this key is down (a sleep request in the middle of a hold: press, see nothing, then hold).
@@ -1334,6 +1401,9 @@ fn app_event_screens(a: &mut App, ev: &InEvent) {
             }
             if a.scr == ScreenId::Text && !crate::textnote::textnote_suspend(a) {
                 qlog!("wake: could not save the open text note; keeping it in memory");
+            }
+            if a.scr == ScreenId::Grimacs && !crate::grimacs::grimacs_save_all(a) {
+                qlog!("wake: could not save every Grimacs buffer; keeping them in memory");
             }
         }
         app_wake(a);
@@ -2014,6 +2084,9 @@ fn app_sleep(a: &mut App) {
     if a.scr == ScreenId::Text && !crate::textnote::textnote_suspend(a) {
         qlog!("sleep: could not save the open text note; keeping it in memory");
     }
+    if a.scr == ScreenId::Grimacs && !crate::grimacs::grimacs_save_all(a) {
+        qlog!("sleep: could not save every Grimacs buffer; keeping them in memory");
+    }
     if a.scr == ScreenId::Share {
         share_sleep(a);
     }
@@ -2135,6 +2208,7 @@ fn app_leave(a: &mut App) {
     let saved = match a.scr {
         ScreenId::Editor => editor_save_now(a),
         ScreenId::Text => crate::textnote::textnote_save_now(a),
+        ScreenId::Grimacs => crate::grimacs::grimacs_save_all(a),
         _ => true,
     };
     let now = now_ms();
@@ -2811,6 +2885,19 @@ pub fn app_invalidate_all(a: &mut App, m: RefreshMode) {
     );
 }
 
+#[cfg(test)]
+thread_local! {
+    /// The presents app_flush made while a test keeps the log (app_presents_log): each one's rect and mode.
+    static TEST_PRESENTS: RefCell<Option<Vec<(Rect, RefreshMode)>>> = const { RefCell::new(None) };
+}
+
+/// The presents made since the log was last started (`on` starts it again; off stops it), in order: what a unit
+/// test that has no simulated panel reads a screen's refreshes from.
+#[cfg(test)]
+pub(crate) fn app_presents_log(on: bool) -> Vec<(Rect, RefreshMode)> {
+    TEST_PRESENTS.with(|p| std::mem::replace(&mut *p.borrow_mut(), on.then(Vec::new)).unwrap_or_default())
+}
+
 /// presents dirty rect (if any)
 pub fn app_flush(a: &mut App) {
     app_flush_in(a);
@@ -2929,6 +3016,12 @@ fn app_flush_in(a: &mut App) {
     // (said only with its present: a flush that sends nothing, as after a settle with nothing to send, says nothing;
     // a Solid settle held back a pass for its stroke's frames, settle_waits_for_flush, says nothing until it is taken)
     display_unasked(unasked && m == RefreshMode::Ui);
+    #[cfg(test)]
+    TEST_PRESENTS.with(|p| {
+        if let Some(v) = p.borrow_mut().as_mut() {
+            v.push((a.dirty, m));
+        }
+    });
     display_present(&a.screen, a.dirty, m);
     du_wear_presented(&mut a.du_wear, a.dirty, m);
     if a.asked == Asked::Drawn {
@@ -3240,7 +3333,7 @@ fn append_cut(out: &mut String, cap: usize, piece: &str) {
 /// all. 0 and the value in out, -1 for an unknown key. (The C finds the App through g_probe_app; the
 /// runner passes it here: sim_sdl.rs's probe point is handed the App by mainloop.rs.)
 pub fn app_probe(a: &mut App, key: &str, out: &mut String, cap: usize) -> i32 {
-    const K_NAMES: [&str; ScreenId::COUNT] = ["library", "editor", "penset", "calib", "share", "text"];
+    const K_NAMES: [&str; ScreenId::COUNT] = ["library", "editor", "penset", "calib", "share", "text", "grimacs"];
     if cap == 0 {
         return -1;
     }
@@ -3255,6 +3348,12 @@ pub fn app_probe(a: &mut App, key: &str, out: &mut String, cap: usize) -> i32 {
     }
     if let Some(k) = key.strip_prefix("textnote.") {
         return crate::textnote::textnote_probe(a, k, out, cap);
+    }
+    if let Some(k) = key.strip_prefix("grimacs.") {
+        return crate::grimacs::grimacs_probe(a, k, out, cap);
+    }
+    if let Some(k) = key.strip_prefix("roam.") {
+        return crate::roam::roam_probe(k, out, cap);
     }
     if let Some(k) = key.strip_prefix("status.") {
         return status_probe(a, k, out, cap);

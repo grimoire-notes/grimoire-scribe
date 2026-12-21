@@ -178,10 +178,10 @@ fn a_drag_move_holds_the_newest_256_samples_however_many_came() {
 fn a_pass_input_owes_waits_while_a_tap_may_come_is_paced_while_a_contact_is_down_and_is_at_once_after() {
     assert_eq!(KIT_PASS_MS, 120);
     let mut k = KitInput::default();
-    assert_eq!(k.pass_now(false, false), None, "nothing owed");
+    assert_eq!(k.pass_now(false, false, false), None, "nothing owed");
     k.owe();
-    assert_eq!(k.pass_now(false, false), Some(RefreshMode::Ui), "no contact: at once, as the UI");
-    assert_eq!(k.pass_now(false, true), None, "never while the last fast refresh is showing");
+    assert_eq!(k.pass_now(false, false, false), Some(RefreshMode::Ui), "no contact: at once, as the UI");
+    assert_eq!(k.pass_now(false, true, false), None, "never while the last fast refresh is showing");
     k.answered();
     assert!(!k.owed());
     // a contact that may still be a tap: no turn, no pass
@@ -189,12 +189,12 @@ fn a_pass_input_owes_waits_while_a_tap_may_come_is_paced_while_a_contact_is_down
     k.owe();
     assert!(!k.turn(1000, false));
     assert!(!k.turn(1000 + HOLD_MS - 1, false));
-    assert_eq!(k.pass_now(false, false), None);
+    assert_eq!(k.pass_now(false, false, false), None);
     // a drag: a turn now, then none for KIT_PASS_MS; on each turn the pass is drawn, refreshed fast
     k.pointer.moved(200, 0, false);
     assert!(k.turn(2000, false));
-    assert_eq!(k.pass_now(true, false), Some(RefreshMode::Fast));
-    assert_eq!(k.pass_now(false, false), None, "not between turns");
+    assert_eq!(k.pass_now(true, false, false), Some(RefreshMode::Fast));
+    assert_eq!(k.pass_now(false, false, false), None, "not between turns");
     assert!(!k.turn(2000 + KIT_PASS_MS - 1, false));
     assert!(!k.turn(2000 + KIT_PASS_MS, true), "not while the last fast refresh is showing");
     assert!(k.turn(2000 + KIT_PASS_MS, false));
@@ -204,11 +204,45 @@ fn a_pass_input_owes_waits_while_a_tap_may_come_is_paced_while_a_contact_is_down
     k.owe();
     k.pointer.tick(HOLD_MS);
     assert!(k.turn(HOLD_MS, false));
-    assert_eq!(k.pass_now(true, false), Some(RefreshMode::Fast));
+    assert_eq!(k.pass_now(true, false, false), Some(RefreshMode::Fast));
     // the lift: at once
     k.pointer.up(0, 0, false);
-    assert_eq!(k.pass_now(false, false), Some(RefreshMode::Ui));
+    assert_eq!(k.pass_now(false, false, false), Some(RefreshMode::Ui));
     assert!(!k.turn(HOLD_MS + 1000, false), "no contact, no turn");
+}
+
+/// With no contact down, the pass input owes a body that is animating (an app whose fast refreshes go on: apphost.rs
+/// apphost_tick) is refreshed fast, and still waits while the panel's last fast refresh shows; with a contact down,
+/// `animating` changes nothing.
+#[test]
+fn a_pass_input_owes_with_no_contact_down_is_fast_while_the_body_animates() {
+    let mut k = KitInput::default();
+    k.owe();
+    assert_eq!(k.pass_now(false, false, true), Some(RefreshMode::Fast), "animating: fast");
+    assert_eq!(k.pass_now(false, true, true), None, "it waits while the last fast refresh shows");
+    assert_eq!(k.pass_now(false, false, false), Some(RefreshMode::Ui), "not animating: as the UI");
+    k.pointer.down(0, 0, 0, -1, 0, slop(), false);
+    assert_eq!(k.pass_now(false, false, true), None, "a contact that may be a tap: no pass, animating or not");
+    k.pointer.tick(HOLD_MS);
+    assert_eq!(k.pass_now(true, false, true), Some(RefreshMode::Fast));
+    assert_eq!(k.pass_now(false, false, true), None, "a contact down: on the pace's turn alone");
+}
+
+/// A redraw request asked after the `now` a host's tick read (in a pass that tick drew for input) is not due in that
+/// tick: its delay runs from when it was asked, at any uptime and across the clock's wrap. Asked farther ahead than
+/// REDRAW_AHEAD_MAX, it is a request asked about 2^32 ms before, long due.
+#[test]
+fn a_redraw_request_asked_after_the_ticks_now_waits_its_delay_from_when_it_was_asked() {
+    use grimoire::wasmhost::{Redraw, REDRAW_AHEAD_MAX};
+    for base in UPTIMES {
+        let t = |dt: u32| base.wrapping_add(dt);
+        let r = Redraw::asked(None, t(5), 300);
+        assert!(!r.due(t(0)), "{base:#x}: not due in the tick whose pass asked");
+        assert_eq!(r.left(t(0)), 305, "{base:#x}");
+        assert!(!r.due(t(304)) && r.due(t(305)), "{base:#x}: due its delay after it was asked");
+        assert!(!Redraw::asked(None, t(REDRAW_AHEAD_MAX), 100).due(t(0)), "{base:#x}");
+        assert!(Redraw::asked(None, t(REDRAW_AHEAD_MAX + 1), 100).due(t(0)), "{base:#x}");
+    }
 }
 
 /// Where the app's clock (`now_ms`, a u32 of milliseconds) may stand when a contact begins: soon after a start, 256 ms
@@ -712,12 +746,12 @@ fn an_input_pass_drawn_when_a_request_is_due_answers_it() {
     assert_eq!(a.app_view.status(), "000001");
     // a key 50 ms later: its pass, and the request (due at 10,100) stands
     sim_clock_set(Some(10_050));
-    grimoire::apphost::apphost_key(&mut a, 30, 0, true);
+    grimoire::apphost::apphost_key(&mut a, 30, 0, true, 0);
     grimoire::apphost::apphost_tick(&mut a, 10_050);
     assert_eq!(a.app_view.status(), "000002");
     // a key when the request is due: one pass answers both
     sim_clock_set(Some(10_150));
-    grimoire::apphost::apphost_key(&mut a, 30, 0, false);
+    grimoire::apphost::apphost_key(&mut a, 30, 0, false, 0);
     grimoire::apphost::apphost_tick(&mut a, 10_150);
     assert_eq!(a.app_view.status(), "000003", "one pass for the key and the request");
     // and the request that pass asked for comes 100 ms later, once
@@ -1010,6 +1044,8 @@ fn an_apps_drag_is_seen_whole_where_it_leaves_the_body_and_app_pointer_only_insi
 /// event makes at most three events for `kit_event` (a lift past the slop whose moves were not seen: DRAG_START,
 /// DRAG_MOVE and DRAG_END), whatever the contact was, and a tick at most one more (a PRESS or a DRAG_MOVE); the main
 /// loop's batch ends at INPUT_BATCH_MAX events. In an app, the review's case: a batch of downs and lifts past the slop.
+/// (A keyboard's going calls nothing itself, and each let-go it owes is an input event of its own:
+/// one_device_holding_many_keys_never_pushes_out_anothers_and_each_let_go_is_an_input_event.)
 #[test]
 fn an_input_event_makes_at_most_three_events_and_a_tick_one_more() {
     // the recogniser in each of its states, given each kind of sample
@@ -1153,6 +1189,34 @@ fn an_open_apps_keys_reach_it_pressed_and_let_go_with_their_code_and_modifiers_a
     let _ = std::fs::remove_dir_all(root);
 }
 
+/// #586: a key's own time (InEvent.k_ms: the kernel's on the Kindle, the OS's on a computer) reaches the app as its
+/// KEY event's `c`, pressed and let go; a key with none says 0.
+#[test]
+fn a_keys_own_time_reaches_the_app_in_its_key_event() {
+    let root = fresh_root("keytime");
+    let id = "test.ki.keytime";
+    let r = |n: i32| R_AT + 4 * n;
+    // (its pass says `k` the KEY events and `t` the last one's c)
+    let template = "k000 t00000";
+    let say = seq(&[load(r(0)), digits_of(SAID_AT + 1, 3), load(r(1)), digits_of(SAID_AT + 6, 5)]);
+    let mut k = Kit::new(Host::App, seq(&[say, host_status(SAID_AT, template.len() as i32)]));
+    k.data = vec![(SAID_AT as u32, template.as_bytes().to_vec())];
+    k.code.push(Vec::new()); // app_pointer
+    k.code.push(Vec::new()); // app_key
+    k.event = Some(seq(&[when(seq(&[arg(0), i(EV_KEY), vec![EQ]]), seq(&[bump(r(0), i(1)), store(r(1), arg(4))])), i(1)]));
+    let mut a = app_open_with(&root, id, &k.bytes(), "key.Escape=back\n");
+    for (down, k_ms) in [(true, 12_345u32), (false, 12_399)] {
+        let type_ = if down { InType::Key } else { InType::KeyUp };
+        grimoire::app::app_event(&mut a, &InEvent { type_, value: 30, t_ms: now_ms(), k_ms, ..Default::default() });
+        grimoire::apphost::apphost_tick(&mut a, now_ms());
+    }
+    assert_eq!(a.app_view.status(), "k002 t12399", "pressed at 12,345 and let go at 12,399");
+    press(&mut a, 30, 0, false, true);
+    assert_eq!(a.app_view.status(), "k003 t00000", "a key with no time of its own: 0");
+    app_done(a, id);
+    let _ = std::fs::remove_dir_all(root);
+}
+
 /// An App with an app of `module` open whose manifest gives it the keys bound to `back` (`spec.back_key: app`, #516),
 /// shortcuts on with `shortcuts` as shortcuts.ini.
 fn app_open_back_key(root: &std::path::Path, id: &str, module: &[u8], shortcuts: &str) -> App {
@@ -1239,6 +1303,283 @@ fn a_controllers_buttons_reach_an_open_app_and_one_bound_to_back_leaves_it() {
     assert_eq!(a.app_view.status(), "k002 i00304 m00000 d0 a002 c00304 o00000 w0", "a button bound to undo is the app's");
     press(&mut a, 305, 0, true, true);
     assert!(!a.app_view.open, "a button bound to back leaves the app");
+    app_done(a, id);
+    let _ = std::fs::remove_dir_all(root);
+}
+
+/// A modifier key alone, pressed and let go, reaches an open app as its own key (#495): KEY 42 for the left Shift
+/// (and `app_key`), its press with Shift's bit, its let-go with none; the right Ctrl as 97. No shortcut acts on one,
+/// not even one bound to `back` or `home`; and Shift with a letter is still the letter with Shift's bit.
+#[test]
+fn a_modifier_alone_reaches_an_open_app_as_its_key_pressed_and_let_go_and_leaves_it_never() {
+    let root = fresh_root("modkeys");
+    let id = "test.ki.modkeys";
+    let shift = KEYMOD_SHIFT as u32;
+    let ini = "key.Escape=back\nkey.Shift+code42=back\nkey.code42=home\nkey.Ctrl+code97=back\n";
+    let mut a = app_open_with(&root, id, &key_probe().bytes(), ini);
+    press(&mut a, 42, shift, false, true);
+    assert_eq!(a.app_view.status(), "k001 i00042 m00002 d1 a001 c00042 o00002 w1", "Shift pressed alone");
+    assert!(a.app_view.open, "bound to back or home, it is the app's all the same");
+    press(&mut a, 42, 0, false, false);
+    assert_eq!(a.app_view.status(), "k002 i00042 m00000 d0 a002 c00042 o00000 w0", "and let go");
+    press(&mut a, 97, KEYMOD_CTRL as u32, false, true);
+    assert_eq!(a.app_view.status(), "k003 i00097 m00001 d1 a003 c00097 o00001 w1", "the right Ctrl");
+    press(&mut a, 97, 0, false, false);
+    assert!(a.app_view.open);
+    // Shift+A: Shift's press, then A with Shift's bit (the letter as before), then their let-gos
+    press(&mut a, 42, shift, false, true);
+    press(&mut a, 30, shift, false, true);
+    assert_eq!(a.app_view.status(), "k006 i00030 m00002 d1 a006 c00030 o00002 w1", "A with Shift's bit");
+    press(&mut a, 30, shift, false, false);
+    press(&mut a, 42, 0, false, false);
+    assert_eq!(a.app_view.status(), "k008 i00042 m00000 d0 a008 c00042 o00000 w0");
+    // while the Kindle sleeps none reaches it, as no key does
+    a.asleep = true;
+    press(&mut a, 42, shift, false, true);
+    press(&mut a, 42, 0, false, false);
+    a.asleep = false;
+    grimoire::apphost::apphost_draw(&mut a);
+    assert_eq!(a.app_view.status(), "k008 i00042 m00000 d0 a008 c00042 o00000 w0", "nothing while asleep");
+    app_done(a, id);
+    let _ = std::fs::remove_dir_all(root);
+}
+
+/// With no app open a modifier alone is nothing to Grimoire's screens (#495): no shortcut is looked up for it, even
+/// one bound to it, and Shift with a letter is the letter with Shift's bit, one key, as before.
+#[test]
+fn grimoires_own_screens_take_no_event_for_a_modifier_alone() {
+    let root = fresh_root("modscreens");
+    let mut a = App { w: SCREEN.0, h: SCREEN.1, dpi: 300.0, ..Default::default() };
+    assert_eq!(canvas_init(&mut a.screen, a.w, a.h), 0);
+    grimoire::library::library_init(&mut a);
+    a.scr = ScreenId::Library;
+    a.settings.shortcuts_enabled = true;
+    let ini = root.join("shortcuts.ini");
+    std::fs::write(&ini, "key.Shift+code42=settings\nkey.code42=settings\nkey.Ctrl+code29=settings\n").unwrap();
+    shortcuts_load_all(&mut a.shortcuts, ini.to_str().unwrap(), "/nonexistent/controller.ini");
+    let shift = KEYMOD_SHIFT as u32;
+    for (code, mods) in [(42, shift), (54, shift), (29, KEYMOD_CTRL as u32), (56, KEYMOD_ALT as u32), (125, KEYMOD_META as u32)] {
+        press(&mut a, code, mods, false, true);
+        press(&mut a, code, 0, false, false);
+        assert_eq!(a.last_shortcut_code, 0, "no shortcut looked up for {code}");
+    }
+    press(&mut a, 42, shift, false, true);
+    press(&mut a, 30, shift, false, true);
+    assert_eq!((a.last_shortcut_code, a.last_shortcut_mods), (30, KEYMOD_SHIFT), "Shift+A is A with Shift's bit");
+    press(&mut a, 30, shift, false, false);
+    press(&mut a, 42, 0, false, false);
+    assert_eq!((a.last_shortcut_code, a.last_shortcut_mods), (30, KEYMOD_SHIFT), "and their let-gos are no keys");
+    grimoire::library::library_free(&mut a);
+    canvas_free(&mut a.screen);
+    let _ = std::fs::remove_dir_all(root);
+}
+
+/// A probe of let-gos: its `kit_event` counts the KEYs let go (`u`), adds up their codes (`s`) and keeps the last
+/// one's (`l`); its `app_key` counts and adds up its own let-gos (`v`, `t`). Presses count nothing.
+fn let_go_probe() -> Kit {
+    let r = |n: i32| R_AT + 4 * n;
+    let fields: [(&str, usize, i32); 5] = [("u", 3, r(0)), ("s", 5, r(1)), ("l", 5, r(2)), ("v", 3, r(3)), ("t", 5, r(4))];
+    let mut say = Vec::new();
+    let mut template = String::new();
+    for (letter, n, from) in fields {
+        if !template.is_empty() {
+            template.push(' ');
+        }
+        template.push_str(letter);
+        let at = SAID_AT + template.len() as i32;
+        template.push_str(&"0".repeat(n));
+        say.extend(seq(&[load(from), digits_of(at, n)]));
+    }
+    let mut k = Kit::new(Host::App, seq(&[say, host_status(SAID_AT, template.len() as i32)]));
+    k.data = vec![(SAID_AT as u32, template.into_bytes())];
+    k.code.push(Vec::new()); // app_pointer
+    k.code.push(when(seq(&[arg(2), i(0), vec![EQ]]), seq(&[bump(r(3), i(1)), bump(r(4), arg(0))]))); // app_key
+    let up = seq(&[bump(r(0), i(1)), bump(r(1), arg(1)), store(r(2), arg(1))]);
+    k.event = Some(seq(&[when(seq(&[arg(0), i(EV_KEY), vec![EQ]]), when(seq(&[arg(3), i(0), vec![EQ]]), up)), i(1)]));
+    k
+}
+
+/// A key or button of the device `name` (its numbers 0x05ac and the name's length, no connection number), pressed or
+/// let go, through the App's input, and the tick after.
+fn press_from(a: &mut App, name: &str, code: i32, pad: bool, down: bool) {
+    press_at(a, name, 0, code, pad, down);
+}
+
+/// The same, of the device's connection `attach` (InEvent::hid_attach).
+fn press_at(a: &mut App, name: &str, attach: u32, code: i32, pad: bool, down: bool) {
+    let type_ = if down { InType::Key } else { InType::KeyUp };
+    let mut ev = InEvent { type_, value: code, gamepad: pad, t_ms: now_ms(), hid_vendor: 0x05ac, hid_product: name.len() as u16, hid_attach: attach, ..Default::default() };
+    ev.hid_name.set(name);
+    grimoire::app::app_event(a, &ev);
+    grimoire::apphost::apphost_tick(a, now_ms());
+}
+
+/// The device `name` goes (as press_from names it): its IN_HID_DETACH through the App's input, then the let-gos the app
+/// is owed, as the main loop hands them over (apphost_let_go_next), and the tick after.
+fn gone(a: &mut App, name: &str, pad: bool) {
+    gone_at(a, name, 0, pad);
+}
+
+/// The same, of the device's connection `attach`; how many let-gos the main loop handed over.
+fn gone_at(a: &mut App, name: &str, attach: u32, pad: bool) -> usize {
+    let mut ev = InEvent { type_: InType::HidDetach, gamepad: pad, t_ms: now_ms(), hid_vendor: 0x05ac, hid_product: name.len() as u16, hid_attach: attach, ..Default::default() };
+    ev.hid_name.set(name);
+    grimoire::app::app_event(a, &ev);
+    let mut n = 0;
+    while grimoire::apphost::apphost_let_go_next(a) {
+        n += 1;
+    }
+    grimoire::apphost::apphost_tick(a, now_ms());
+    n
+}
+
+/// A keyboard or controller that goes while keys or buttons of it are held lets each of them go in the open app
+/// (#495): one let-go each, `app_key` and KEY, the one pressed last last; none for a key of another device, one let go
+/// already, or one of no device; and while the Kindle sleeps none, then each at the wake, before anything else.
+#[test]
+fn a_device_that_goes_lets_go_of_each_key_it_held_in_an_open_app() {
+    let root = fresh_root("modgone");
+    let id = "test.ki.modgone";
+    let mut a = app_open_with(&root, id, &let_go_probe().bytes(), "key.Escape=back\n");
+    assert_eq!(a.app_view.status(), "u000 s00000 l00000 v000 t00000");
+    // two keys held on the keyboard, a button on the controller, a key of the script's own keyboard (no device)
+    press_from(&mut a, "Keyboard", 30, false, true);
+    press_from(&mut a, "Keyboard", 31, false, true);
+    press_from(&mut a, "Pad", 304, true, true);
+    press(&mut a, 32, 0, false, true);
+    // and one pressed and let go on the keyboard: let go once
+    press_from(&mut a, "Keyboard", 44, false, true);
+    press_from(&mut a, "Keyboard", 44, false, false);
+    assert_eq!(a.app_view.status(), "u001 s00044 l00044 v001 t00044");
+    gone(&mut a, "Keyboard", false);
+    assert_eq!(a.app_view.status(), "u003 s00105 l00031 v003 t00105", "two let-gos, 30 and 31, in their order");
+    gone(&mut a, "Keyboard", false);
+    assert_eq!(a.app_view.status(), "u003 s00105 l00031 v003 t00105", "nothing more for it");
+    // a device of the same name with other numbers is another device: the controller's button stays held
+    let mut other = InEvent { type_: InType::HidDetach, gamepad: true, t_ms: now_ms(), hid_vendor: 0x2dc8, hid_product: 3, ..Default::default() };
+    other.hid_name.set("Pad");
+    grimoire::app::app_event(&mut a, &other);
+    assert_eq!(a.app_view.status(), "u003 s00105 l00031 v003 t00105");
+    gone(&mut a, "Pad", true);
+    assert_eq!(a.app_view.status(), "u004 s00409 l00304 v004 t00409", "the controller's button");
+    // a modifier held on a keyboard that goes is let go as any key
+    press_from(&mut a, "Keyboard", 42, false, true);
+    gone(&mut a, "Keyboard", false);
+    assert_eq!(a.app_view.status(), "u005 s00451 l00042 v005 t00451", "Shift");
+    // while the Kindle sleeps: nothing, the let-go waits for the wake; then it comes before anything the main loop
+    // reads, and once
+    press_from(&mut a, "Keyboard", 30, false, true);
+    a.asleep = true;
+    gone(&mut a, "Keyboard", false);
+    assert!(!grimoire::apphost::apphost_let_go_owed(&a), "none handed over while asleep");
+    assert_eq!(a.app_view.status(), "u005 s00451 l00042 v005 t00451", "none while asleep");
+    a.asleep = false;
+    assert!(grimoire::apphost::apphost_let_go_owed(&a), "owed at the wake");
+    assert!(grimoire::apphost::apphost_let_go_next(&mut a));
+    assert!(!grimoire::apphost::apphost_let_go_next(&mut a), "one let-go for it");
+    grimoire::apphost::apphost_tick(&mut a, now_ms());
+    assert_eq!(a.app_view.status(), "u006 s00481 l00030 v006 t00481", "A, at the wake");
+    gone(&mut a, "Keyboard", false);
+    assert_eq!(a.app_view.status(), "u006 s00481 l00030 v006 t00481", "nothing more");
+    // the script's own keyboard's key is still held: its let-go comes as any
+    press(&mut a, 32, 0, false, false);
+    assert_eq!(a.app_view.status(), "u007 s00513 l00032 v007 t00513");
+    app_done(a, id);
+    let _ = std::fs::remove_dir_all(root);
+}
+
+/// Two devices of one name and numbers are two devices when their connections are numbered (InEvent::hid_attach, as
+/// the Kindle's and the runner's are): when one goes only its own buttons are let go in the open app, and the other's
+/// real let-go later is the only one of its button (#495).
+#[test]
+fn of_two_devices_alike_only_the_one_that_goes_lets_go_of_its_own() {
+    let root = fresh_root("modtwins");
+    let id = "test.ki.modtwins";
+    let mut a = app_open_with(&root, id, &let_go_probe().bytes(), "key.Escape=back\n");
+    press_at(&mut a, "Pad", 1, 304, true, true);
+    press_at(&mut a, "Pad", 2, 305, true, true);
+    assert_eq!(gone_at(&mut a, "Pad", 1, true), 1);
+    assert_eq!(a.app_view.status(), "u001 s00304 l00304 v001 t00304", "the first one's button alone");
+    press_at(&mut a, "Pad", 2, 305, true, false);
+    assert_eq!(a.app_view.status(), "u002 s00609 l00305 v002 t00609", "the second one's, let go on it");
+    assert_eq!(gone_at(&mut a, "Pad", 2, true), 0);
+    assert_eq!(a.app_view.status(), "u002 s00609 l00305 v002 t00609", "and never again");
+    app_done(a, id);
+    let _ = std::fs::remove_dir_all(root);
+}
+
+/// The held keys an app is owed let-gos for are kept per device (#495): a keyboard holding more than
+/// APP_HELD_PER_DEVICE forgets its own oldest, never a controller's buttons, and each device's going lets go of what
+/// is kept of it. A detach calls the module for nothing itself: each let-go is an input event of its own
+/// (apphost_let_go_next), one KEY and one `app_key` each, as KIT.md's bound for an input event says.
+#[test]
+fn one_device_holding_many_keys_never_pushes_out_anothers_and_each_let_go_is_an_input_event() {
+    use grimoire::apphost::{apphost_let_go_next, APP_HELD_PER_DEVICE};
+    assert_eq!(APP_HELD_PER_DEVICE, 32);
+    let root = fresh_root("modmany");
+    let id = "test.ki.modmany";
+    let mut a = app_open_with(&root, id, &let_go_probe().bytes(), "key.Escape=back\n");
+    for code in 304..=319 {
+        press_at(&mut a, "Pad", 1, code, true, true);
+    }
+    for code in 2..=40 {
+        press_at(&mut a, "Keyboard", 2, code, false, true);
+    }
+    // the keyboard goes: its detach alone calls nothing
+    let mut ev = InEvent { type_: InType::HidDetach, t_ms: now_ms(), hid_vendor: 0x05ac, hid_product: 8, hid_attach: 2, ..Default::default() };
+    ev.hid_name.set("Keyboard");
+    grimoire::app::app_event(&mut a, &ev);
+    grimoire::apphost::apphost_tick(&mut a, now_ms());
+    assert_eq!(a.app_view.status(), "u000 s00000 l00000 v000 t00000", "the detach event itself calls no export");
+    // then one let-go at a time: one KEY and one app_key each, for its newest 32 keys (9 to 40) in their order
+    let mut n = 0;
+    while apphost_let_go_next(&mut a) {
+        n += 1;
+        grimoire::apphost::apphost_tick(&mut a, now_ms());
+        let s = a.app_view.status().to_string();
+        assert_eq!((said(&s, 'u'), said(&s, 'v'), said(&s, 'l')), (n, n, 8 + n), "let-go {n}: {s}");
+    }
+    assert_eq!(n, 32);
+    assert_eq!(a.app_view.status(), "u032 s00784 l00040 v032 t00784");
+    // the controller's sixteen buttons were kept: its going lets each go
+    assert_eq!(gone_at(&mut a, "Pad", 1, true), 16);
+    assert_eq!(a.app_view.status(), "u048 s05768 l00319 v048 t05768");
+    app_done(a, id);
+    let _ = std::fs::remove_dir_all(root);
+}
+
+/// A modifier's let-go reaches an open app only when the app was told of its press (#495): Shift held before the app
+/// opened, or pressed while the Kindle slept, is let go unseen; one pressed in the app is let go as before.
+#[test]
+fn a_modifier_let_go_whose_press_the_app_never_saw_reaches_it_never() {
+    let root = fresh_root("modunseen");
+    let id = "test.ki.modunseen";
+    let shift = KEYMOD_SHIFT as u32;
+    let mut a = App { w: SCREEN.0, h: SCREEN.1, dpi: 300.0, ..Default::default() };
+    assert_eq!(canvas_init(&mut a.screen, a.w, a.h), 0);
+    grimoire::library::library_init(&mut a);
+    a.scr = ScreenId::Library;
+    a.settings.shortcuts_enabled = true;
+    let module = key_probe().bytes();
+    app_package_install(&app_manifest(id, "Keys", &[], false, &module), &module, None, "", SCREEN.0, SCREEN.1).unwrap();
+    // Shift pressed in the Library, the app opened, A pressed and let go with Shift's bit, then Shift let go
+    press(&mut a, 42, shift, false, true);
+    assert!(grimoire::apphost::apphost_launch(&mut a, id));
+    press(&mut a, 30, shift, false, true);
+    press(&mut a, 30, shift, false, false);
+    assert_eq!(a.app_view.status(), "k002 i00030 m00002 d0 a002 c00030 o00002 w0");
+    press(&mut a, 42, 0, false, false);
+    assert_eq!(a.app_view.status(), "k002 i00030 m00002 d0 a002 c00030 o00002 w0", "Shift's let-go, its press unseen");
+    // pressed while asleep, let go awake: unseen too
+    a.asleep = true;
+    press(&mut a, 54, shift, false, true);
+    a.asleep = false;
+    press(&mut a, 54, 0, false, false);
+    assert_eq!(a.app_view.status(), "k002 i00030 m00002 d0 a002 c00030 o00002 w0", "the right Shift's");
+    // pressed in the app: both
+    press(&mut a, 42, shift, false, true);
+    press(&mut a, 42, 0, false, false);
+    assert_eq!(a.app_view.status(), "k004 i00042 m00000 d0 a004 c00042 o00000 w0");
     app_done(a, id);
     let _ = std::fs::remove_dir_all(root);
 }
@@ -1391,6 +1732,33 @@ fn a_pass_an_app_asks_for_is_refreshed_at_full_depth_after_a_rest_and_fast_back_
     let _ = std::fs::remove_dir_all(root);
 }
 
+/// A pass an app asks for waits, its time come, while the panel's last fast refresh still shows, and is drawn at the
+/// first tick after it ends (#567): a frame sent over one still showing left parts of both on the Kindle's panel.
+/// While it waits, the clean the fast passes owe waits too: the animation has not stopped.
+#[cfg(feature = "sim")]
+#[test]
+fn a_pass_an_app_asks_for_waits_while_the_last_fast_refresh_shows() {
+    let root = fresh_root("askedbusy");
+    let (ui, fast, clean) = (Some((ASKED_SQUARE, RefreshMode::Ui)), Some((ASKED_SQUARE, RefreshMode::Fast)), Some((ASKED_SQUARE, RefreshMode::Clean)));
+    let id = "test.ki.askedbusy";
+    let mut a = asked_open(id, &changing_square(Host::App, 200, 100, Some(4)).bytes(), 10_000);
+    assert_eq!(asked_tick(&mut a, 10_100), ui);
+    assert_eq!(asked_tick(&mut a, 10_200), fast);
+    sim_fast_busy_set(true);
+    assert_eq!(asked_tick(&mut a, 10_300), None, "due, and the last fast refresh still shows");
+    assert_eq!(asked_tick(&mut a, 10_390), None, "no clean either, though the pause has passed: a frame waits");
+    assert!(a.app_view.status().starts_with("p003 "), "{}", a.app_view.status());
+    sim_fast_busy_set(false);
+    assert_eq!(asked_tick(&mut a, 10_400), fast, "the first tick after it ended");
+    assert!(a.app_view.status().starts_with("p004 "), "{}", a.app_view.status());
+    assert_eq!(asked_tick(&mut a, 10_549), None);
+    assert_eq!(asked_tick(&mut a, 10_550), clean, "the clean the pause after that pass");
+    sim_fast_busy_set(false);
+    sim_clock_set(None);
+    app_done(a, id);
+    let _ = std::fs::remove_dir_all(root);
+}
+
 /// The rest before a pass an app asks for, and the pause before its clean, are durations on the u32 clock: the same
 /// across its wrap at 2^32 ms, a rest, a pass back to back and a clean each across it.
 #[cfg(feature = "sim")]
@@ -1447,7 +1815,7 @@ fn a_pass_an_app_asks_for_while_fast_refreshes_wait_for_their_clean_is_fast() {
     assert_eq!(asked_tick(&mut a, 11_100 + HOLD_MS), Some((Rect::new(100, 100, 900, 1200), RefreshMode::Fast)), "the press's pass: the square moved, fast");
     assert_eq!(asked_tick(&mut a, 12_000), Some((held, RefreshMode::Fast)), "the request with the press's fast refresh owed its clean: fast");
     touch(&mut a, InType::TouchUp, 12_100);
-    assert_eq!(asked_tick(&mut a, 12_100), Some((held, RefreshMode::Ui)), "the lift's pass, as the UI");
+    assert_eq!(asked_tick(&mut a, 12_100), Some((held, RefreshMode::Fast)), "the lift's pass, fast: the press's fast refreshes wait for their clean (#515)");
     assert_eq!(asked_tick(&mut a, 12_249), None);
     assert_eq!(asked_tick(&mut a, 12_250), Some((Rect::new(100, 100, 900, 1200), RefreshMode::Clean)), "the clean of both fast refreshes");
     assert_eq!(asked_tick(&mut a, 13_000), Some((held, RefreshMode::Ui)), "the next request after a rest: full depth");
@@ -1476,7 +1844,7 @@ fn a_pass_an_app_asks_for_within_the_pause_of_an_input_passs_fast_refresh_is_fas
     assert_eq!(asked_tick(&mut a, 13_000), None);
     assert_eq!(asked_tick(&mut a, 13_000 + HOLD_MS), Some((Rect::new(100, 100, 900, 1200), RefreshMode::Fast)), "the press's pass, fast");
     touch(&mut a, InType::TouchUp, 13_700);
-    assert_eq!(asked_tick(&mut a, 13_700), Some((held, RefreshMode::Ui)));
+    assert_eq!(asked_tick(&mut a, 13_700), Some((held, RefreshMode::Fast)), "the lift's pass, fast: the press's fast refresh waits for its clean (#515)");
     assert_eq!(asked_tick(&mut a, 13_850), Some((Rect::new(100, 100, 900, 1200), RefreshMode::Clean)), "its clean, the pen away");
     grimoire::status::status_pen(&InEvent { type_: InType::PenHover, x: 300.0, y: 300.0, ..Default::default() });
     assert_eq!(asked_tick(&mut a, 14_000), Some((held, RefreshMode::Fast)), "400 ms after the fast refresh, the pen near: fast");
@@ -1588,10 +1956,139 @@ fn a_pass_an_app_asks_for_between_a_lift_and_its_clean_is_fast() {
     let pressed = asked_run(&mut a, 10_000, 1_010, 1_890, 10, Rect::new(100, 100, 900, 1200));
     assert_eq!(pressed, vec![(1_010 + HOLD_MS, RefreshMode::Fast)], "the press's pass, fast");
     touch(&mut a, InType::TouchUp, 11_900);
-    assert_eq!(asked_tick(&mut a, 11_900), Some((held, RefreshMode::Ui)), "the lift's pass, as the UI");
+    assert_eq!(asked_tick(&mut a, 11_900), Some((held, RefreshMode::Fast)), "the lift's pass, fast: the press's fast refresh waits for its clean (#515)");
     assert_eq!(asked_tick(&mut a, 12_000), Some((held, RefreshMode::Fast)), "390 ms after the press's fast refresh, 100 ms into the lift's pause: fast");
     let after = asked_run(&mut a, 10_000, 2_010, 2_500, 10, Rect::new(100, 100, 900, 1200));
     assert_eq!(after, vec![(2_150, RefreshMode::Clean)], "one clean, the pause after the request's fast refresh");
+    sim_clock_set(None);
+    app_done(a, id);
+    let _ = std::fs::remove_dir_all(root);
+}
+
+/// A key pressed for an open app at `t` by the app's clock (`app_key` and KEY, which the modules here answer 1).
+#[cfg(feature = "sim")]
+fn key_at(a: &mut App, code: i32, t: u32) {
+    sim_clock_set(Some(t));
+    grimoire::apphost::apphost_key(a, code, 0, true, 0);
+}
+
+/// The pass a key owes an app that animates (its passes back to back, 100 ms apart) is refreshed fast, as its frames
+/// are, and cleaned once with them after the last; it moves the app's last fast refresh as a frame does. In an app
+/// that is not animating (a pass a second, each after a rest) it is refreshed at full depth, as before, and owes
+/// nothing (#515).
+#[cfg(feature = "sim")]
+#[test]
+fn a_keys_pass_is_fast_while_an_app_animates_and_at_full_depth_after_a_rest() {
+    let root = fresh_root("keyfast");
+    let (ui, fast, clean) = (RefreshMode::Ui, RefreshMode::Fast, RefreshMode::Clean);
+    // (passes 100 ms apart while it has drawn fewer than seven, each changing the square: the launch's, 10_100,
+    // 10_200, the key's, 10_300, 10_400 and 10_500, the last asking for none)
+    let id = "test.ki.keyfast";
+    let mut a = asked_open(id, &changing_square(Host::App, 200, 100, Some(7)).bytes(), 10_000);
+    assert_eq!(asked_tick(&mut a, 10_100), Some((ASKED_SQUARE, ui)));
+    assert_eq!(asked_tick(&mut a, 10_200), Some((ASKED_SQUARE, fast)));
+    key_at(&mut a, 30, 10_240);
+    assert_eq!(asked_tick(&mut a, 10_240), Some((ASKED_SQUARE, fast)), "the key's pass, 40 ms after a frame: fast");
+    let got = asked_run(&mut a, 10_000, 250, 1_000, 10, ASKED_SQUARE);
+    assert_eq!(got, vec![(300, fast), (400, fast), (500, fast), (650, clean)], "the frames go on; one clean after the last");
+    assert!(a.app_view.status().starts_with("p007 "), "{}", a.app_view.status());
+    // after a rest: the key's pass at full depth, and no clean
+    key_at(&mut a, 30, 11_000);
+    assert_eq!(asked_tick(&mut a, 11_000), Some((ASKED_SQUARE, ui)), "not animating: full depth");
+    assert_eq!(asked_run(&mut a, 10_000, 1_010, 2_000, 10, ASKED_SQUARE), vec![], "nothing owed a clean");
+    app_done(a, id);
+    // a key 140 ms after the last frame of an animation that stopped, before its clean: fast (a clean is owed), and
+    // the clean waits the pause after it
+    let id = "test.ki.keyfast.end";
+    let mut a = asked_open(id, &changing_square(Host::App, 200, 100, Some(3)).bytes(), 10_000);
+    assert_eq!(asked_run(&mut a, 10_000, 10, 200, 10, ASKED_SQUARE), vec![(100, ui), (200, fast)]);
+    key_at(&mut a, 30, 10_340);
+    assert_eq!(asked_tick(&mut a, 10_340), Some((ASKED_SQUARE, fast)));
+    assert_eq!(asked_run(&mut a, 10_000, 350, 1_000, 10, ASKED_SQUARE), vec![(490, clean)]);
+    sim_clock_set(None);
+    app_done(a, id);
+    let _ = std::fs::remove_dir_all(root);
+}
+
+/// The fast pass a key owes an app that animates waits while the panel's last fast refresh still shows, as every pass
+/// input owes does, and is drawn once it has ended (#515).
+#[cfg(feature = "sim")]
+#[test]
+fn a_keys_fast_pass_while_an_app_animates_waits_while_the_last_fast_refresh_shows() {
+    let root = fresh_root("keybusy");
+    let id = "test.ki.keybusy";
+    let mut a = asked_open(id, &changing_square(Host::App, 200, 100, None).bytes(), 10_000);
+    assert_eq!(asked_tick(&mut a, 10_100), Some((ASKED_SQUARE, RefreshMode::Ui)));
+    assert_eq!(asked_tick(&mut a, 10_200), Some((ASKED_SQUARE, RefreshMode::Fast)));
+    sim_fast_busy_set(true);
+    key_at(&mut a, 30, 10_220);
+    assert_eq!(asked_tick(&mut a, 10_220), None, "the last fast refresh still shows");
+    assert_eq!(asked_tick(&mut a, 10_260), None);
+    sim_fast_busy_set(false);
+    assert_eq!(asked_tick(&mut a, 10_270), Some((ASKED_SQUARE, RefreshMode::Fast)), "once it has ended: fast");
+    sim_clock_set(None);
+    app_done(a, id);
+    let _ = std::fs::remove_dir_all(root);
+}
+
+/// The fast passes keys owe an app that animates are not counted toward the whole-screen Full that every 30th
+/// full-depth refresh becomes (app.rs app_flush); a key's pass after a rest is, as before (#515).
+#[cfg(feature = "sim")]
+#[test]
+fn a_keys_fast_pass_while_an_app_animates_is_not_counted_toward_the_cleaning_full() {
+    let root = fresh_root("keyfull");
+    let (mut w, mut h) = SCREEN;
+    grimoire::sim_sdl::display_set_orientation(0, &mut w, &mut h);
+    let id = "test.ki.keyfull";
+    let mut a = asked_open(id, &changing_square(Host::App, 200, 100, Some(13)).bytes(), 10_000);
+    assert_eq!(asked_tick(&mut a, 10_100), Some((ASKED_SQUARE, RefreshMode::Ui)));
+    grimoire::app::app_flush(&mut a);
+    a.ui_refreshes_since_full = 29;
+    // (keys 50 ms after each frame; each frame and each key's pass refreshed fast and flushed)
+    for n in 1..=5u32 {
+        let t = 10_100 + n * 100;
+        assert_eq!(asked_tick(&mut a, t), Some((ASKED_SQUARE, RefreshMode::Fast)), "frame {n}");
+        grimoire::app::app_flush(&mut a);
+        key_at(&mut a, 30, t + 50);
+        assert_eq!(asked_tick(&mut a, t + 50), Some((ASKED_SQUARE, RefreshMode::Fast)), "key {n}");
+        grimoire::app::app_flush(&mut a);
+    }
+    assert_eq!(a.ui_refreshes_since_full, 29, "no fast pass counted");
+    app_done(a, id);
+    // after a rest a key's pass is a full-depth refresh, counted: the 30th is the Full
+    let id = "test.ki.keyfull.rest";
+    let mut a = asked_open(id, &changing_square(Host::App, 200, 1000, Some(2)).bytes(), 10_000);
+    assert_eq!(asked_tick(&mut a, 11_000), Some((ASKED_SQUARE, RefreshMode::Ui)));
+    grimoire::app::app_flush(&mut a);
+    a.ui_refreshes_since_full = 29;
+    key_at(&mut a, 30, 12_000);
+    assert_eq!(asked_tick(&mut a, 12_000), Some((ASKED_SQUARE, RefreshMode::Ui)));
+    grimoire::app::app_flush(&mut a);
+    assert_eq!(a.ui_refreshes_since_full, 0, "counted, and the 30th became the Full");
+    sim_clock_set(None);
+    app_done(a, id);
+    let _ = std::fs::remove_dir_all(root);
+}
+
+/// A request an app makes in the pass a key owes is due its delay after the call that asked, not in the tick that drew
+/// that pass: the tick reads the clock at its start, and the pass runs later (#515). Here the tick is given a time 5 ms
+/// before the clock the module reads.
+#[cfg(feature = "sim")]
+#[test]
+fn a_request_made_in_a_keys_pass_is_not_due_in_the_same_tick() {
+    let root = fresh_root("keyask");
+    let id = "test.ki.keyask";
+    // (a square that changes with each pass, asking for one 300 ms after each)
+    let mut a = asked_open(id, &changing_square(Host::App, 200, 300, None).bytes(), 10_000);
+    assert_eq!(asked_tick(&mut a, 10_300), Some((ASKED_SQUARE, RefreshMode::Ui)));
+    key_at(&mut a, 30, 11_000);
+    sim_clock_set(Some(11_005));
+    a.dirty = RECT_EMPTY;
+    grimoire::apphost::apphost_tick(&mut a, 11_000);
+    assert_eq!((a.dirty, a.dirty_mode), (ASKED_SQUARE, RefreshMode::Ui), "the key's pass, once");
+    assert!(a.app_view.status().starts_with("p003 "), "{}: one pass for the key, none more in its tick", a.app_view.status());
+    assert_eq!(asked_tick(&mut a, 11_304), None, "not before 300 ms after the call that asked");
+    assert_eq!(asked_tick(&mut a, 11_305), Some((ASKED_SQUARE, RefreshMode::Ui)));
     sim_clock_set(None);
     app_done(a, id);
     let _ = std::fs::remove_dir_all(root);
