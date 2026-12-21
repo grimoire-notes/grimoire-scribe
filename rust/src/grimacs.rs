@@ -13,7 +13,8 @@
 //!   refresh of what they cover and covered, the mode line, the echo row and the body's rows that changed (#606,
 //!   redraw_over: the old overlay's area cleared, the rows under it drawn again); an overlay that changes the frame
 //!   (the on-screen keyboard's minibuffer, the composer) and a buffer switch redraw the whole screen in grays; C-l and
-//!   the butterfly clean the whole screen. Only entering and leaving are full refreshes.
+//!   the butterfly clean the whole screen. The status bar is drawn again at a new minute, refreshed alone
+//!   (status_minute). Only entering and leaving are full refreshes.
 //! - Files: every buffer of a file is read through roam_abs_of and textdoc_open; a save writes textdoc_bytes
 //!   atomically. A file changed on disk behind a buffer is read again when the buffer is clean, and is never written
 //!   over a buffer's edits without a yes (grimacscmd.rs).
@@ -433,6 +434,8 @@ pub struct GrimacsState {
     drawn: Option<Drawn>,
     head_hits: Vec<(Rect, i32)>,
     over: Rect,
+    /// the minute the status bar shows (sys_wall_clock / 60), so a new one is drawn when it comes (#606)
+    status_min: i64,
     /// node-find's candidates as roam_candidates gave them, and the index's generation they are of
     pub(crate) cands: Vec<crate::roam::RoamCandidate>,
     pub(crate) roam_gen: u32,
@@ -644,6 +647,7 @@ pub(crate) fn draw_all(a: &mut App) {
     let s = st(a);
     s.frame = frame;
     s.drawn = Some(drawn);
+    s.status_min = crate::light::sys_wall_clock() / 60;
     hits_clear(&mut s.hits);
     s.head_hits.clear();
     if let Some((head, acts)) = header {
@@ -2157,8 +2161,29 @@ pub fn grimacs_tick(a: &mut App, now: u32) {
         }
     }
     crate::grimacscapf::tick(a, now);
+    status_minute(a);
     cmd::tick(a, now);
     sync_echo(a);
+}
+
+/// The status bar's clock kept: a new minute draws the bar again (the whole bar: its battery and connections are
+/// read again too) and refreshes it alone, in grays. Nothing else of the screen draws it but a whole drawing, which
+/// a buffer switch or C-l makes, and an overlay shown or hidden no longer does (#606).
+fn status_minute(a: &mut App) {
+    let now = crate::light::sys_wall_clock();
+    let s = st(a);
+    if s.status_min == now / 60 {
+        return;
+    }
+    s.status_min = now / 60;
+    // (with no header, put away sideways under a keyboard, there is no bar)
+    if !s.frame.head {
+        return;
+    }
+    let r = Rect::new(0, 0, a.w, crate::globalui::gui_status_h());
+    canvas_reset_clip(&mut a.screen);
+    crate::globalui::gui_status_bar(&mut a.screen, a.w, now);
+    app_invalidate(a, r, RefreshMode::Ui);
 }
 
 // ---- app.rs's hooks ----
@@ -3200,6 +3225,10 @@ mod tests {
     fn overlays_refresh_what_they_cover_not_the_whole_screen() {
         let long: String = (0..120).map(|k| format!("Line {k} of a note, with a few more words on it.\n")).collect();
         let node = ":PROPERTIES:\n:ID:       N1\n:END:\n#+title: A node\n";
+        // (the status bar's clock held still: a whole drawing compared with what the steps drew shows the same
+        // minute, however long the steps take; the minute moved on only where the test moves it)
+        let t0 = 1_781_000_000i64 / 60 * 60;
+        crate::light::test_wall_clock(Some(t0));
         let (mut a, _r) = front("overlays", &[("long.org", &long), ("b.org", "* B\n"), ("n.org", node)]);
         #[cfg(feature = "sim")]
         {
@@ -3218,6 +3247,10 @@ mod tests {
             let log = refreshed(&mut a, what, |a| key(a, k, m));
             assert!(!log.is_empty() && log.iter().all(|(r, m)| *m == RefreshMode::Ui && r.y >= body.y && r.h < body.h), "{what}: {log:?}");
         }
+        // a new minute: the status bar's clock drawn again, the bar alone refreshed
+        crate::light::test_wall_clock(Some(t0 + 60));
+        let log = refreshed(&mut a, "a minute on", |a| grimacs_tick(a, now_ms()));
+        assert_eq!(log, vec![(Rect::new(0, 0, a.w, crate::globalui::gui_status_h()), RefreshMode::Ui)], "a minute on");
         find_file(&mut a, "long.org");
         key(&mut a, 47, C);
         // (the page down's settle done first: what follows refreshes only what it changed)
@@ -3284,6 +3317,7 @@ mod tests {
         let log = refreshed(&mut a, "node-find quit", |a| key(a, 34, C));
         partial(&log, RefreshMode::Ui, "node-find quit");
         assert!(log.iter().any(|(r, _)| rect_contains_rect(*r, Rect::new(body.x, st(&mut a).frame.mode.y - 1, body.w, 1))), "the rows' place: {log:?}");
+        crate::light::test_wall_clock(None);
     }
 
     /// which-key's longest sheet (C-x) and the touch minibuffer with its on-screen keyboard stay on the screen at
