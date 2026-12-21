@@ -1002,6 +1002,16 @@ pub fn panel_packages() -> Vec<Package> {
     ]
 }
 
+/// The package of tests/fixtures/kitbackkey, for z_kit_keys_back.qs: the module of Input app (`input`, every event
+/// answered) in an app without the status bar whose manifest asks for the keys bound to `back` (`spec.back_key: app`,
+/// issue #516).
+pub fn back_key_packages() -> Vec<Package> {
+    let (id, name) = ("test.kit.backkey", "Back key app");
+    let module = input(Host::App, true, Some(true)).bytes();
+    let manifest = app_manifest(id, name, &[], false, &module).replace("  status_bar: false\n", "  status_bar: false\n  back_key: app\n");
+    vec![Package { id, name, app: true, manifest, module }]
+}
+
 /// A package of the scenarios' data root.
 pub struct Package {
     pub id: &'static str,

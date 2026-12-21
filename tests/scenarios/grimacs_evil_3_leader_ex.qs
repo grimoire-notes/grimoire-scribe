@@ -1,8 +1,9 @@
 # settings: status_mode=1
 # rust-only
 # copy: tests/fixtures/grimacs/notes notes
+# copy: tests/fixtures/grimacs/init-leader grimacs
 # Grimacs (#492) evil mode's leader and `:` line with a paired keyboard: on the start screen j and k move and SPC is
-# the leader (which-key after the pause; SPC f f); :e completes files as C-x C-f does, :b buffers; an unknown command;
+# the leader the init file's evil-set-leader set (#607; which-key after the pause; SPC f f); :e completes files as C-x C-f does, :b buffers; an unknown command;
 # a change in a read-only buffer refused; SPC t e turns evil mode off; :q leaves as Back does.
 wait 300
 action grimacs

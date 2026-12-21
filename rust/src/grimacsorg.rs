@@ -14,6 +14,7 @@ use std::collections::HashMap;
 
 use crate::grimacs::{self as g, cur, echo, st, Ask, Kind};
 use crate::grimacskeys::Cmd;
+use crate::notelink::{links_in_line, NoteLink};
 use crate::prelude::*;
 use crate::textedit::ranges_merged;
 use crate::textview::*;
@@ -220,6 +221,48 @@ pub(crate) fn heading_here(a: &mut App) -> bool {
     levels(&t[ls..le], &[(0, le - ls)], d)[0] > 0
 }
 
+/// The links of the entry whose heading's line holds byte `at` (C-c C-o off a link, org-offer-links-in-entry): from
+/// the heading's line to the next heading of any level, in order, each link's text once (org-uniquify), none in a
+/// code span or a block that is not a comment (a source, an example; a Markdown fence). None when `at` is not on a
+/// heading's line. Each with its text as written.
+pub(crate) fn entry_links(t: &str, d: Dialect, at: usize) -> Option<Vec<(NoteLink, String)>> {
+    let o = Outline::of(t, d);
+    let i = o.line_at(at);
+    if o.lev[i] == 0 {
+        return None;
+    }
+    let end = (i + 1..o.ls.len()).find(|&k| o.lev[k] > 0).unwrap_or(o.ls.len());
+    let mut out: Vec<(NoteLink, String)> = Vec::new();
+    let mut block = false;
+    for &(s, e) in &o.ls[i..end] {
+        let line = &t[s..e];
+        let lt = line.trim_start().to_ascii_lowercase();
+        if d == Dialect::Org && lt.starts_with("#+begin_") {
+            block = !lt.starts_with("#+begin_comment");
+            continue;
+        }
+        if d == Dialect::Org && lt.starts_with("#+end_") {
+            block = false;
+            continue;
+        }
+        if d == Dialect::Md && (lt.starts_with("```") || lt.starts_with("~~~")) {
+            block = !block;
+            continue;
+        }
+        if block {
+            continue;
+        }
+        for l in links_in_line(line, d) {
+            let text = line[l.start..l.end].to_string();
+            if !out.iter().any(|(_, x)| *x == text) {
+                let to = (s + l.start, s + l.end);
+                out.push((NoteLink { start: to.0, end: to.1, target: (l.target.0 + s, l.target.1 + s), desc: l.desc.map(|(a, b)| (a + s, b + s)), to: l.to }, text));
+            }
+        }
+    }
+    Some(out)
+}
+
 /// Whether a hidden range holds all of r.
 fn covered(h: &[(usize, usize)], r: (usize, usize)) -> bool {
     h.iter().any(|&(a, b)| a <= r.0 && r.1 <= b)
@@ -337,6 +380,54 @@ pub(crate) fn global_cycle(a: &mut App) -> bool {
 /// M-x outline-show-all: every fold opened.
 fn show_all(a: &mut App) {
     shown_again(a, Vec::new(), tr("SHOW ALL"));
+}
+
+/// Evil's fold keys on Org and Markdown (evil-fold-list's outline entry), on the heading the caret is under: zo its
+/// text and its children's headings shown (show-entry, show-children), zO all of it (show-subtree), zc folded
+/// (hide-subtree), za either (outline-toggle-children), zr every fold opened (show-all), zm the top headings only
+/// (hide-sublevels). Nothing said, as Evil says nothing. False when there is no heading to act on.
+pub(crate) fn evil_fold(a: &mut App, k: u8) -> bool {
+    let (t, d, at) = here(a);
+    let o = Outline::of(&t, d);
+    let h = cur(a).doc.buf.hidden().to_vec();
+    if k == b'r' {
+        shown_again(a, Vec::new(), "");
+        return true;
+    }
+    if k == b'm' {
+        let heads: Vec<usize> = (0..o.ls.len()).filter(|&i| o.lev[i] > 0).collect();
+        let Some(top) = heads.iter().map(|&i| o.lev[i]).min() else { return false };
+        let v = ranges_merged(heads.iter().filter(|&&i| o.lev[i] == top).filter_map(|&i| o.body(&t, i)).collect(), t.len());
+        shown_again(a, v, "");
+        return true;
+    }
+    let Some(i) = o.head_above(o.line_at(at)) else { return false };
+    let Some(body) = o.body(&t, i) else { return true };
+    let open = touched(&h, body);
+    let v = match k {
+        b'c' => {
+            let mut v = h;
+            v.push(body);
+            v
+        }
+        b'O' => without(&h, body),
+        b'a' if !open => {
+            let mut v = h;
+            v.push(body);
+            v
+        }
+        _ => {
+            let mut v = without(&h, body);
+            let j = o.end_of(i);
+            if let Some(top) = (i + 1..j).filter(|&x| o.lev[x] > 0).map(|x| o.lev[x]).min() {
+                v.extend((i + 1..j).filter(|&x| o.lev[x] == top).filter_map(|x| o.body(&t, x)));
+            }
+            v
+        }
+    };
+    let v = ranges_merged(v, t.len());
+    shown_again(a, v, "");
+    true
 }
 
 /// Before a paint: the caret moved out of a hidden line. Narrowed, it is kept inside the narrowing. In a fold, after a
