@@ -117,6 +117,7 @@ spec:
   icon_sha256: <64 hex digits> # required with a .ico icon
   icon_size: 12345             # required with a .ico icon
   status_bar: true             # apps only: start with the shared status bar
+  back_key: grimoire           # apps only, from 2.5.0: `app` gives the app the back key (Returning Home)
 ```
 
 An omitted `platforms` means every supported device. The artifact is at most 32 MiB. At most 64
@@ -616,6 +617,25 @@ with at most 22% horizontal drift.
 The app can also call `close()` at any time; both paths run `app_stop`, save state and return to
 the Library. Removing the package while it runs does the same before deleting its files.
 
+A key bound to Grimoire's `back` shortcut (Esc, in the keys Grimoire writes) or `home` leaves the app
+too. From Grimoire 2.5.0 an app with its own way back (a game with Pause and Back screens) can ask for
+the `back` key with `spec.back_key: app` in its manifest: a key or a controller's button bound to
+`back` then reaches it as an ordinary key, pressed and let go (`app_key` and a KEY event; Esc is code
+1, a button its own code), and does not leave. `grimoire`, or no `back_key`, keeps the default; any
+other value is refused when the manifest is read. The kit's metric BACK_KEY (51) is 1 when the app
+gets the key ([KIT.md](KIT.md#metrics)); a Grimoire before 2.5.0 does not read the field, installs
+and opens the app as before, and answers -1, and there Esc leaves the app. An app that sets the
+field should still give the player a way out of its own that calls `close()`.
+
+What still leaves an app that sets `back_key: app`, with the status bar shown or hidden: a key or
+button bound to `home` (none is, in the keys Grimoire writes); the two-finger swipe above, on every
+device with a touch screen; the quick settings panel, pulled down from the top strip of the screen
+(which stays the system's when the bar is hidden), whose Settings button closes the app, on a device
+with a front light (a Kindle); the keys of Live view, which never reach an app, so its Esc still
+leaves; and on a Kindle the power button held, which leaves Grimoire itself. On a Kindle a keyboard
+or controller is read only while Settings > Shortcuts is on; with it off no key reaches the app and
+none leaves it. A device with no keyboard has no Esc to give, and the field changes nothing there.
+
 ## Testing
 
 - `tests/fixtures/apppkg/` holds a small installed app, the fixture `tests/scenarios/z_apps.qs` opens
@@ -636,6 +656,9 @@ the Library. Removing the package while it runs does the same before deleting it
 - `tests/fixtures/kit/` holds an app (and widgets) drawn with the package kit, written by `rust/tests/kitfix`
   (`make kit-fixtures`); `tests/scenarios/z_kit_app.qs` opens it in both themes and taps its controls by name, and
   `rust/tests/test_kit.rs` holds the kit's rules ([KIT.md](KIT.md), Testing).
+- `tests/fixtures/kitbackkey/` holds an app that asks for the back key (`spec.back_key: app`), written by
+  `rust/tests/kitfix`; `tests/scenarios/z_kit_keys_back.qs` presses Esc in it (the app's) and leaves it by `home` and
+  by the swipe, and `rust/tests/test_kit_input.rs` holds the same, a controller's button and the metric BACK_KEY.
 
 A scenario can copy a fixture into a fresh data root:
 

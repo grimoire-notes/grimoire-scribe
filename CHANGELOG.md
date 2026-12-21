@@ -195,6 +195,10 @@
   picture a key or a tap brings is refreshed fast too, with the frames, and cleaned with them, instead of a slower
   full-depth refresh that also counted toward the whole-screen flash. A redraw an app asks for while it draws a key's
   picture now waits its delay instead of coming at once. Apps can tell with the kit's metric KEYS_FAST (50).
+- **Apps can take the back key** (#516). An app whose manifest says `spec.back_key: app` gets the key bound to
+  Back (Esc) as a key of its own, so a game can use Esc for its own Back and Pause screens instead of leaving. The
+  Home key, the two-finger swipe and the quick settings panel's Settings still leave it, and the app leaves by itself.
+  Older Grimoire versions ignore the field. Apps can tell with the kit's metric BACK_KEY (51).
 
 <!-- RELEASE-PLACEHOLDER (2.5.0): what 2.5.0 brings after 2.4.0-beta.1 (nebuff's Polish and Japanese texts, fixes, new features), one entry each in plain words, then delete this line. -->
 

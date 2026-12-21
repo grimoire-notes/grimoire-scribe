@@ -145,6 +145,10 @@ which no screen draws yet, is the kit's own.
 | 44 | GRAY_RULE | 140 | a field's and a select's outline in Classic |
 | 50 | KEYS_FAST | 1: the pass input owes an app with no contact down is refreshed fast while the app animates ([How a pass follows input](#how-a-pass-follows-input)); -1 before Grimoire 2.5.0 | |
 
+The app host answers one metric of its own: BACK_KEY (51) is 1 in an app whose manifest says `spec.back_key: app`,
+so that the keys bound to Grimoire's `back` (Esc) reach it as keys ([APPS.md](APPS.md#returning-home)), and 0 in one
+that does not. A widget, and a Grimoire before 2.5.0, answer -1: there Esc leaves the app.
+
 ## Text
 
 A text is given a role, never a pixel size or a face. The role picks the theme's face and size:
@@ -330,6 +334,7 @@ types into it with this.
   SETTINGS comes once a later level lets an app open its settings page); `app_pointer` is still called as before, for
   every phase inside the body and for the lift wherever it is, and `app_key` for every key, each before `kit_event`.
   While an app is open the keys are its own: no shortcut of Grimoire's acts but `back` and `home`, which leave it
+  unless its manifest asks for `back` as a key of its own, as [Returning Home](APPS.md#returning-home) says
   ([APPS.md](APPS.md#lifecycle-and-exports)). On a Kindle a keyboard and a controller are read only while Settings >
   Shortcuts is on: an app gets keys while it is on, and none with it off. From Grimoire 2.5.0 (an app that needs it
   sets `min_grimoire_version: 2.5.0`), a modifier key pressed and let go on its own is a KEY with its own code (the

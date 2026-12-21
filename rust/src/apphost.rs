@@ -113,6 +113,9 @@ pub const APP_SSID_MAX: usize = 32;
 /// is how often an app can have itself drawn again, and the screen refreshed, by asking.
 pub const APP_REDRAW_MIN_MS: i32 = 100;
 pub const APP_REDRAW_MAX_MS: i32 = 86_400_000;
+/// The kit's metric BACK_KEY (docs/KIT.md, Metrics), the app host's own: 1 when the keys bound to `back` are the app's
+/// (its manifest's `spec.back_key: app`), 0 when they leave it. A widget, and a Grimoire before 2.5.0, answer -1.
+pub const M_BACK_KEY: i32 = 51;
 /// A text is drawn and measured at most this many pixels high; a larger height is taken as this one. Five
 /// digits this high are as wide as the screen.
 pub const APP_TEXT_PX_MAX: i32 = 768;
@@ -239,6 +242,8 @@ struct HostState {
     settings: Vec<(String, String)>,
     close_requested: bool,
     status_bar: bool,
+    /// the manifest's `spec.back_key: app`: the keys bound to `back` are the app's (app.rs app_leave_key)
+    back_key: bool,
     status: String,
     texts: Vec<String>,
     toast: Option<(String, u32)>,
@@ -299,6 +304,9 @@ impl KitHost for HostState {
         } else {
             0
         }
+    }
+    fn kit_host_metric(&self, id: i32) -> Option<i32> {
+        (id == M_BACK_KEY).then_some(i32::from(self.back_key))
     }
 }
 
@@ -720,6 +728,13 @@ pub fn apphost_close(a: &mut App) {
 /// True when an app currently owns the screen.
 pub fn apphost_open(a: &App) -> bool {
     a.app_view.open
+}
+
+/// Whether the open app's manifest asks for the keys bound to `back` (`spec.back_key: app`): they reach it as keys of
+/// its own (app_key and KEY) in place of leaving it (app.rs app_leave_key). The `home` shortcut, the two-finger swipe
+/// and every other way out still leave; the app leaves by itself with `close`.
+pub fn apphost_back_key(a: &App) -> bool {
+    a.app_view.open && a.app_view.runtime.as_ref().is_some_and(|r| r.store.data().back_key)
 }
 
 /// Draw the app and, when it asks for it, the shared status bar over the top.
@@ -1157,6 +1172,7 @@ impl AppRuntime {
             settings,
             close_requested: false,
             status_bar: m.spec.status_bar,
+            back_key: m.spec.back_key_app(),
             status: String::new(),
             texts: Vec::new(),
             toast: None,
@@ -2677,6 +2693,7 @@ mod tests {
             settings: Vec::new(),
             close_requested: false,
             status_bar: false,
+            back_key: false,
             status: String::new(),
             texts: Vec::new(),
             toast: None,
