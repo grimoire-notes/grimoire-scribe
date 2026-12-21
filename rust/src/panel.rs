@@ -98,15 +98,15 @@ thread_local! {
 
 /// Whether the page chip of a notebook of `npages` pages shows the page and the count: true when "p / npages"
 /// fits the chip for every page p, measured as draw_panel draws it (FontFace::Bold at panel_chip_px, within
-/// panel_chip_w), false when any one would be cut short. Found once for each page count, look (Gothic, or
-/// Classic's font as font_look numbers it), text size and chip width, and again when one of them changes (pages
+/// panel_chip_w), false when any one would be cut short. Found once for each page count, look (the theme, and its
+/// font as font_look numbers it), text size and chip width, and again when one of them changes (pages
 /// added or deleted, the font switched, the screen turned): at most `npages` measures, from the last page down
 /// to the first label that does not fit. A count that fits measures every label: at most 999 in the built-in
 /// fonts, as no count of 1000 or more fits in any of them.
 pub fn panel_chip_whole(npages: i32, f: PanelFit) -> bool {
     let (px, w) = (panel_chip_px(f), panel_chip_w());
     let gothic = font_gothic();
-    let key = (npages, gothic, if gothic { 0 } else { font_look() }, px.to_bits(), w);
+    let key = (npages, gothic, font_look(), px.to_bits(), w);
     if let Some((k, whole)) = CHIP_WHOLE.get() {
         if k == key {
             return whole;
