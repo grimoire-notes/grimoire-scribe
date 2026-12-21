@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Grimoire 2.5.0-beta.0\n"
 "Report-Msgid-Bugs-To: https://github.com/ganten1998/grimoire-scribe/issues\n"
-"POT-Creation-Date: 2026-12-19 00:47-0600\n"
+"POT-Creation-Date: 2026-12-19 07:13-0600\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -3358,7 +3358,7 @@ msgstr ""
 
 #. TRANSLATORS: Grimacs's prompt for a date (org-read-date's words): %s the date taken when nothing is typed
 #. (YYYY-MM-DD). About 600 px at 44 px.
-#: rust/src/grimacsagenda.rs
+#: rust/src/grimacsagenda.rs rust/src/grimacscapture.rs
 #, c-format
 msgid "Date+time [%s]: "
 msgstr ""
@@ -3386,6 +3386,139 @@ msgstr ""
 #. them). About 900 px at 44 px.
 #: rust/src/grimacsagenda.rs
 msgid "Agenda: a for the week, t for the TODO list"
+msgstr ""
+
+#. TRANSLATORS: Grimacs's echo area when a capture template's ${field} names a node's field the node has
+#. no value for (a new node has a title only): %s the field. About 1000 px at 44 px.
+#: rust/src/grimacscapture.rs
+#, c-format
+msgid "No value for ${%s} in this node"
+msgstr ""
+
+#. TRANSLATORS: Grimacs's echo area when a capture template's outline path names a heading twice
+#. (org-roam's words): %d the level, %s the heading. One line of about 1500 px at 44 px.
+#: rust/src/grimacscapture.rs
+#, c-format
+msgid "Heading not unique on level %d: %s"
+msgstr ""
+
+#. TRANSLATORS: Grimacs's echo area when a capture template's target names no node (org-roam's words):
+#. %s the title or id. One line of about 1500 px at 44 px.
+#: rust/src/grimacscapture.rs
+#, c-format
+msgid "No node with title or id \"%s\""
+msgstr ""
+
+#. TRANSLATORS: Grimacs's echo area when an entry template does not start with a heading (Org's
+#. words). One line of about 1500 px at 44 px.
+#: rust/src/grimacscapture.rs
+msgid "Template is not a valid Org entry or tree"
+msgstr ""
+
+#. TRANSLATORS: Grimacs's capture template menu when the key typed names no template (Org's words). About
+#. 600 px at 44 px.
+#: rust/src/grimacscapture.rs
+msgid "No entry available"
+msgstr ""
+
+#. TRANSLATORS: (also) when a new note cannot be made.
+#. TRANSLATORS: a toast when Files' New text note could not make the file (a full storage). One line of about
+#. 1000 px at 44 px.
+#: rust/src/grimacscapture.rs rust/src/grimacscmd.rs rust/src/textnote.rs
+msgid "Couldn't make note."
+msgstr ""
+
+#. TRANSLATORS: Grimacs's echo area after C-c C-k in a new note: the note was deleted. About 500 px at 44 px.
+#: rust/src/grimacscapture.rs rust/src/grimacscmd.rs
+msgid "Capture aborted"
+msgstr ""
+
+#. TRANSLATORS: Grimacs's C-c n f and C-c n i prompt (org-roam's): a note's title. About 400 px at 44 px.
+#: rust/src/grimacscapture.rs rust/src/grimacscmd.rs
+msgid "Node: "
+msgstr ""
+
+#. TRANSLATORS: Grimacs's echo area for C-c n d f and C-c n d b outside a daily note (org-roam's words).
+#. About 600 px at 44 px.
+#: rust/src/grimacscapture.rs
+msgid "Not in a daily-note"
+msgstr ""
+
+#. TRANSLATORS: Grimacs's echo area for C-c n d f in a daily note the notes' index does not have yet
+#. (org-roam's words). One line of about 1500 px at 44 px.
+#: rust/src/grimacscapture.rs
+msgid "Can't find current note file - have you saved it yet?"
+msgstr ""
+
+#. TRANSLATORS: Grimacs's echo area for C-c n d f on the newest daily note (org-roam's words). About 600 px.
+#: rust/src/grimacscapture.rs
+msgid "Already at newest note"
+msgstr ""
+
+#. TRANSLATORS: Grimacs's echo area for C-c n d b on the oldest daily note (org-roam's words). About 600 px.
+#: rust/src/grimacscapture.rs
+msgid "Already at oldest note"
+msgstr ""
+
+#. TRANSLATORS: the last row of Grimacs's capture template menu, and the echo area after it closes with q or
+#. C-g (Org's word). One short word.
+#. TRANSLATORS: Grimacs's echo area after q at C-c C-o's choice of links (Org's own word). One short word.
+#: rust/src/grimacscapture.rs rust/src/grimacscmd.rs
+msgid "Abort"
+msgstr ""
+
+#. TRANSLATORS: Grimacs's prompt under the capture template menu (Org's words, org-mks): a key picks a
+#. template. About 500 px at 44 px.
+#: rust/src/grimacscapture.rs
+msgid "Template key: "
+msgstr ""
+
+#. TRANSLATORS: the title of Grimacs's capture template menu (Org's words, org-capture-select-template). About
+#. 700 px at 44 px.
+#: rust/src/grimacscapture.rs
+msgid "Select a capture template"
+msgstr ""
+
+#. TRANSLATORS: a row of Grimacs's capture template menu (Org's words): C opens the init file, where the
+#. templates are set. About 1100 px at 44 px.
+#: rust/src/grimacscapture.rs
+msgid "Customize org-capture-templates"
+msgstr ""
+
+#. TRANSLATORS: Grimacs's capture template menu scrolled past its last line (Emacs's words). About 500
+#. px at 44 px.
+#: rust/src/grimacscapture.rs
+msgid "End of buffer"
+msgstr ""
+
+#. TRANSLATORS: Grimacs's echo area (Emacs's words) for C-t at the buffer's start. About 600 px at 44 px.
+#: rust/src/grimacscapture.rs rust/src/grimacsedit.rs
+msgid "Beginning of buffer"
+msgstr ""
+
+#. TRANSLATORS: Grimacs's capture template menu when a key picks nothing (Org's words): %s the key. About
+#. 600 px at 44 px.
+#: rust/src/grimacscapture.rs
+#, c-format
+msgid "Invalid key: `%s'"
+msgstr ""
+
+#. TRANSLATORS: the first line of Grimacs's capture template menu when it is taller than the screen (Org's
+#. words): its keys scroll it. About 1000 px at 44 px.
+#: rust/src/grimacscapture.rs
+msgid "Use C-n, C-p, C-v, M-v to navigate."
+msgstr ""
+
+#. TRANSLATORS: Grimacs's prompt for a daily note's date (org-roam's words), before org-read-date's
+#. "Date+time [...]: ". About 500 px at 44 px.
+#: rust/src/grimacscapture.rs
+msgid "Find daily-note: "
+msgstr ""
+
+#. TRANSLATORS: Grimacs's prompt for the date a daily note's capture goes to (org-roam's words), before
+#. org-read-date's "Date+time [...]: ". About 600 px at 44 px.
+#: rust/src/grimacscapture.rs
+msgid "Capture to daily-note: "
 msgstr ""
 
 #. TRANSLATORS: Grimacs's echo area when a note with no edits was changed by another program and is
@@ -3417,13 +3550,6 @@ msgstr ""
 #: rust/src/grimacscmd.rs
 #, c-format
 msgid "Notes (%s) is not a folder Grimacs can use."
-msgstr ""
-
-#. TRANSLATORS: (also) when a new note cannot be made.
-#. TRANSLATORS: a toast when Files' New text note could not make the file (a full storage). One line of about
-#. 1000 px at 44 px.
-#: rust/src/grimacscmd.rs rust/src/textnote.rs
-msgid "Couldn't make note."
 msgstr ""
 
 #. TRANSLATORS: (also) a text note's toast for a file over its size limit.
@@ -3953,11 +4079,6 @@ msgstr ""
 msgid "Select link to open, RET to open all: "
 msgstr ""
 
-#. TRANSLATORS: Grimacs's echo area after q at C-c C-o's choice of links (Org's own word). One short word.
-#: rust/src/grimacscmd.rs
-msgid "Abort"
-msgstr ""
-
 #. TRANSLATORS: Grimacs's echo area after a key at C-c C-o's choice of links that names none of them (Org's
 #. own words). One line of about 700 px at 44 px.
 #: rust/src/grimacscmd.rs
@@ -4002,16 +4123,6 @@ msgstr ""
 #: rust/src/grimacscmd.rs
 #, c-format
 msgid "Indexing notes… %d/%d"
-msgstr ""
-
-#. TRANSLATORS: Grimacs's C-c n f and C-c n i prompt (org-roam's): a note's title. About 400 px at 44 px.
-#: rust/src/grimacscmd.rs
-msgid "Node: "
-msgstr ""
-
-#. TRANSLATORS: Grimacs's echo area after C-c C-k in a new note: the note was deleted. About 500 px at 44 px.
-#: rust/src/grimacscmd.rs
-msgid "Capture aborted"
 msgstr ""
 
 #. TRANSLATORS: Grimacs's echo area for C-c n c in a chord chart: charts are exported to a PDF by the
@@ -4163,11 +4274,6 @@ msgstr ""
 msgid ""
 "y or SPC: replace, n or DEL: skip, !: all the rest, .: this one and stop, q "
 "or RET: stop"
-msgstr ""
-
-#. TRANSLATORS: Grimacs's echo area (Emacs's words) for C-t at the buffer's start. About 600 px at 44 px.
-#: rust/src/grimacsedit.rs
-msgid "Beginning of buffer"
 msgstr ""
 
 #. TRANSLATORS: Grimacs's echo area (Emacs's words) for M-t with fewer than two words. About 800 px at 44 px.

@@ -123,7 +123,7 @@ command (C-c, then `n +roam`, then `f`). M-x reaches every command by name.
 | C-s, C-r | isearch (C-s and C-r again: the next; RET stays; C-g goes back) | |
 | C-l | the screen cleaned (a flash) | |
 | C-x C-+, C-x C-=, C-x C--, C-x C-0 | text-scale-increase, text-scale-decrease, text-scale-set: every buffer's text a step of 1.2 larger or smaller, or back to the default 85% of the body's size; right after one, `+`, `=`, `-` or `0` alone again (text-scale-adjust's repeat). grimacs.ini keeps it (#550) | |
-| C-+, C-=, C--; Command (s-) with +, =, - | grimacs-zoom-in, grimacs-zoom-out: the same step at once, with no repeat keys after it, so a `-` typed next is a dash. (In Emacs C-- is negative-argument; Grimacs has no prefix arguments.) (#569) | |
+| C-+, C-=, C--; Command (s-) with +, =, - | grimacs-zoom-in, grimacs-zoom-out: the same step at once, with no repeat keys after it, so a `-` typed next is a dash. (In Emacs C-- is negative-argument; Grimacs's prefix argument is C-u and M-0 to M-9, M--, for the dailies' commands: section 4.5.) (#569) | |
 | C-x r m, C-x r b, C-x r l | bookmark-set, bookmark-jump, bookmark-bmenu-list | `C-x` chip, `r` |
 | M-%, M-x replace-string | query-replace (`y`/SPC replace, `n`/DEL skip, `!` the rest, `.` this one and stop, `q`/RET/Esc stop, C-g quit, `?` the keys; another key stops and does its own), replace-string: the text as typed, not a regexp; a search with no capital matches any case and the replacement then follows the case it replaces (case-fold-search, case-replace); in the region, else from the caret to the end; nothing typed: the last pair again ("Replaced %d occurrences"). `!` and replace-string are one undo step (#551) | |
 | M-q | fill-paragraph: the paragraph at the caret to fill-column (70; the init file's `(setq fill-column N)`), a list item's hang kept; a heading, keyword, drawer, table or comment line is no paragraph (#551) | |
@@ -153,19 +153,22 @@ command (C-c, then `n +roam`, then `f`). M-x reaches every command by name.
 | C-x 1, 2, 3, 0, o | "One window: this is paper." | |
 | C-h k, C-h e | describe-key (the echo area says what the keys run), view-echo-area-messages | |
 | C-c d | the start screen | |
-| C-c n f, C-c n i | org-roam-node-find, org-roam-node-insert (where no link can go, as on the start screen, it opens the node asked for, as C-c n f does: #550) | header's Search, Insert link |
+| C-c n f, C-c n i | org-roam-node-find, org-roam-node-insert (where no link can go, as on the start screen, it opens the node asked for, as C-c n f does: #550). A new node is made through the init file's capture templates when it sets them (section 4.5, #611) | header's Search, Insert link |
 | C-c n l, C-c n g, C-c n c | the backlinks buffer, the Graph, a chord chart | header's Links |
-| C-c n d d y t n | the dailies: today, yesterday, tomorrow, a capture today | `C-c` chip, `n`, `d` |
+| C-c n d d y t n | the dailies: today, yesterday, tomorrow (each with a count: C-u 3 C-c n d y is three days ago), a capture today (C-u: today's note) | `C-c` chip, `n`, `d` |
+| C-c n d f b c v . | org-roam-dailies-goto-next-note, -goto-previous-note (with a count: that many notes on), -goto-date, -capture-date (the date asked with the calendar: section 4.5), -find-directory (dread on the dailies' folder) (#611) | `C-c` chip, `n`, `d` |
 | RET, C-c C-o | follow the link at the caret (a page, a node, a file in Notes, a web link's message). C-c C-o off a link, as Org 9.8's org-open-at-point: on a heading's line the links of its entry (up to the next heading, each once, none in a source block) are offered: one is followed at once, several are listed in the minibuffer as Org lists them, `[1]  description (link)`, under "Select link to open, RET to open all:" (a row's digit or a tap follows it, RET every one, `q` "Abort", any other key "Invalid link selection"); a heading with none says "No links"; anywhere else "No link found" | a tap on the link |
 | C-c C-l, C-c & | insert or edit a link; back along the mark ring | |
 | C-c C-t, C-c C-q | the TODO keyword cycled; tags | |
 | C-c C-c | a checkbox toggled; in a capture, finish it | header's Check |
-| C-c C-k | a capture aborted: its file deleted | header's Close |
+| C-c C-k | a capture aborted: its file deleted; a template's capture into a note that was there takes out what it put in and writes the note, as org-capture does (#611) | header's Close |
 | M-RET, M-Left, M-Right | a new item or heading; a heading's level. M-RET puts a blank line before the new entry as org-blank-before-new-entry says: by default before every new item, and before a new heading when the heading at the caret has one before it (`auto`) (#570) | |
 | C-x C-e, M-: | "Grimacs has no Lisp. Try the pen." | |
 
 A function key bound by Grimacs or the init file runs its command; one bound to nothing types nothing (#551).
-M-x has the rest by name: org-roam-capture, grimacs-capture-markdown, grimacs-chord-chart,
+M-x has the rest by name: org-roam-capture (with the init file's templates: a node asked for, new or there, and a
+template's text put in it), org-roam-dailies-capture-yesterday and -capture-tomorrow, grimacs-capture-markdown,
+grimacs-chord-chart,
 grimacs-on-screen-keyboard (section 2.1), the alias, ref and tag
 add and remove commands, org-id-get-create, org-roam-node-random, org-roam-db-sync,
 recentf, revert-buffer, recover-this-file, make-directory, butterfly, org-pretty (section 3.6), org-indent-mode (section
@@ -591,7 +594,7 @@ none; none of the three names `std::process` or `std::net`); write a file by its
 (`grimacs-file-reach` only narrows to `'notes`); take the way back (C-g, ESC, M-x, Back, `C-c I`; startup hooks
 cannot leave); answer a question; change anything outside Grimacs; stop Grimacs from opening.
 
-Not yet (docs/BACKLOG.md): capture templates of one's own, snippets and org-tempo, `vertico-map`.
+Not yet (docs/BACKLOG.md): snippets and org-tempo, `vertico-map`.
 
 ## 3. Org styling and links in text
 
@@ -833,6 +836,48 @@ character's end (the title stays whole in the note), so that a save's `<name>.tm
 `#<name>#.tmp` fit in a 255-byte file name. A note with a longer name, made elsewhere, opens read only ("its name is
 too long to save"). The `daily` folder is made when missing, never through a link.
 
+**Templates of one's own (#611).** The init file's `org-roam-capture-templates` (setq, use-package's `:custom`,
+`add-to-list`, which adds to org-roam's default) replaces the default template for C-c n f, C-c n i and M-x
+org-roam-capture; `org-roam-dailies-capture-templates` the dailies' (org-roam's own, `* %?` under `#+title:
+%<%Y-%m-%d>`, when it sets none). A template is read as org-roam reads it: `plain` or `entry`; `:target` `file`,
+`file+head`, `file+olp` or `file+head+olp` (the path relative to Notes, or to the dailies' folder; `.org` only);
+`${title}`, `${slug}`, `${id}`, a node's fields from a node that is there (`${file}`, `${olp}`...), any other
+`${key}` (or `${key=default}`) asked as `key: `; Org's `%?`, `%<FORMAT>`, `%t %T %u %U`, `%^{prompt}` (with
+`|default|choices` as rows), `%^t %^T %^u %^U` (the calendar), `%i` (the selection), `%a` (a link to the note and
+heading the capture started from), `%A`, `%l`, `%L`, `%c`, `%x`, `%n`, `%f`, `%F`, `%%`, `%\N`; `:unnarrowed`,
+`:immediate-finish` (no capture buffer: from C-c n i the link is put in at once), `:jump-to-captured`, `:prepend`,
+`:empty-lines`, `:empty-lines-before`, `:empty-lines-after`. The text goes where org-capture puts it, the ID drawer
+where org-roam does (none added to a node that is there), and the caret on `%?`. Anything else a template has
+(`file+datetree`, `item`, `%(sexp)`, `%^g`, `:clock-in`...) is named once in *Warnings* with the template's key
+(`Not in Grimacs: org-roam-capture-templates "d" file+datetree`); a template with a target or type Grimacs lacks is
+left out. One template is used without asking; with several Org's menu comes up over the body ("Select a capture
+template", `[d]     default` rows, `[g]...  Group...` for a group's key, `[C]     Customize org-capture-templates`
+opening the init file, `[q]     Abort`): its key, or a tap on its row, picks; a key it does not have says "Invalid
+key: `x'" in the menu (a control key as Emacs writes it, `^N`); C-g and q "Abort". A menu taller than the screen
+scrolls as org-mks scrolls it: its first line says "Use C-n, C-p, C-v, M-v to navigate.", C-n and C-p move it a
+line, C-v and M-v a screen less two lines, and past an end that line says "End of buffer" or "Beginning of buffer";
+a key picks whether its row is in sight or not. It opens as the minibuffer does; a group's key or a scroll redraws
+what it covers.
+
+**The dailies by date (#611).** C-c n d c and C-c n d v ask `Find daily-note:  Date+time [2026-12-19]: ` (or
+`Capture to daily-note: `) with a calendar over the body: three months, weeks from Sunday, today underlined, the days
+with a daily note in bold (from the index's notes: the first `YYYY-MM-DD` in a note's name below the dailies' folder),
+the day chosen inverted. Only org-read-date-minibuffer-local-map's keys move it: S-Left and S-Right a day, S-Up and
+S-Down a week, M-S-Left and M-S-Right a month, M-S-Up and M-S-Down a year, `<` and `>` scroll a month and C-v, M-v
+three (the day kept when still shown), C-. today, and `.` today when the caret is right after a prompt of one colon
+(`Date+time [2026-12-19]: `, a `%^t`'s), else typed (org-calendar-goto-today-or-insert-dot: org-roam's two-colon
+prompts here, a `%^T`'s with its time), where it still reads as today; `!` (the diary's entries) does nothing,
+Grimacs having no diary. Every other key is the minibuffer's,
+as in Emacs: C-f, C-b, the arrows, C-n and C-p move the caret or go through the history as in any other prompt, and
+q is typed. What is typed is read as C-c . reads it, the past taken (org-read-date-prefer-future is nil for the
+dailies: `12-01` is this year's), and the date it makes shows after the input as org-read-date shows it (`=>
+<2026-12-01 Tue>`), the calendar staying where it is; RET takes it, or the chosen day with nothing typed; a tap on a
+day takes that day. The calendar opens as the minibuffer does; a move redraws its two days alone, a scroll the calendar.
+C-c n d f and b go to the next and the previous daily note in org-roam's order ("Not in a daily-note", "Already at
+newest note", "Already at oldest note"). The prefix argument (C-u, C-u C-u, C-u 3, M-3, M--, typed before) counts
+for goto-yesterday, goto-tomorrow, the capture-yesterday and -tomorrow commands and next and previous note; with
+capture-today and capture-date, C-u goes to the note instead.
+
 ### 4.6 The index: `grimoire/roam-index.ini`
 
 A cache like backlinks.ini: deleting it loses nothing, and a file that does not read (a bad line, over 4 MiB,
@@ -934,7 +979,10 @@ cd rust && GRIMOIRE_TEST_TMP=<a folder> cargo test --release --lib roam_bench --
 `GRIMOIRE_BENCH_STEPS=<ms>` also prints each index step slower than that, with what it did. The budgets (the
 Kindle's): a character typed in node-find under 5 ms; node-find opened, a link followed and the backlinks buffer
 under 50 ms; any one index step under 10 ms; a save's reindex under 20 ms; a character typed in a long note under
-8 ms.
+8 ms. #611 adds the init file's capture templates (one: expanded and its capture buffer opened at RET; two: Org's
+menu shown) and the dailies, with a daily note more for every five nodes (1,000 at 5,000 nodes): the days with a
+note found from the index, the calendar opened (C-c n d c) and its day moved (S-Left). Their budgets: under 50 ms,
+and a day moved under 5 ms.
 
 ## 5. Notebooks and nodes
 

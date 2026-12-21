@@ -54,6 +54,8 @@ const H_WK: i32 = 9;
 const H_MINI: i32 = 10;
 const H_DASH: i32 = 11;
 const H_FOOTER: i32 = 12;
+/// the capture's card: the template menu's rows, the calendar's days (grimacscapture.rs; 14: #610's corfu popup has 13)
+const H_CAP: i32 = 14;
 
 /// The chips of the echo row.
 pub(crate) const CHIPS: [&str; 4] = ["C-x", "C-c", "M-x", "C-g"];
@@ -104,6 +106,8 @@ pub(crate) struct Capture {
     pub id: String,
     pub title: String,
     pub insert: Option<(String, usize, usize, String)>,
+    /// a capture template's (grimacscapture.rs): what C-c C-c and C-c C-k do then
+    pub tpl: Option<Box<crate::grimacscapture::CapDone>>,
 }
 
 /// Where a buffer's file is (docs/GRIMACS.md 2.11).
@@ -265,6 +269,8 @@ pub(crate) enum Ask {
     Edit(crate::grimacsedit::EditAsk),
     /// a date for a timestamp, SCHEDULED or DEADLINE (grimacsagenda.rs)
     Date(crate::grimacsagenda::DateAsk),
+    /// a capture's questions: its node, the template menu, a template's fields, prompts and dates (grimacscapture.rs)
+    Cap(crate::grimacscapture::CapAsk),
     /// C-c |'s table size (grimacstable.rs)
     Table,
     /// C-c C-w's target (grimacsrefile.rs): true for C-c M-w, a copy
@@ -407,7 +413,7 @@ pub struct GrimacsState {
     /// the butterfly's flash, when due
     pub(crate) butterfly_at: u32,
     /// the minibuffer's rows as drawn (a paired keyboard's), and their settle
-    mini_rect: Rect,
+    pub(crate) mini_rect: Rect,
     mini_settle: u32,
     /// how many times the screen was drawn again for a buffer, a frame or an overlay (redraw, redraw_over: a step
     /// that may redraw tells whether it did)
@@ -452,6 +458,8 @@ pub struct GrimacsState {
     pub(crate) edit: crate::grimacsedit::EditState,
     /// the agenda's view and lines, and C-c a's pending key (grimacsagenda.rs)
     pub(crate) agenda: crate::grimacsagenda::AgendaState,
+    /// a template capture under way, the template menu, the calendar, a prefix argument (grimacscapture.rs)
+    pub(crate) cap: crate::grimacscapture::CapState,
     /// the refile targets offered (grimacsrefile.rs)
     pub(crate) refile: crate::grimacsrefile::RefileState,
     /// C-c C-e's keys so far (grimacsexport.rs)
@@ -833,6 +841,7 @@ fn draw_overlays(a: &mut App) {
             over = rect_union(over, st(a).mini.kb.area);
         }
         over = rect_union(over, st(a).mini_rect);
+        over = rect_union(over, crate::grimacscapture::draw_card(a));
     }
     if st(a).kb.open {
         let App { screen, gm, .. } = a;
@@ -876,6 +885,15 @@ fn draw_mini_rows(a: &mut App) -> Rect {
     }
     s.mini_rect = rect_inflate(r, ui_px(8.0));
     s.mini_rect
+}
+
+/// The capture card's rows and days as drawn (grimacscapture.rs): their taps.
+pub(crate) fn cap_hits(a: &mut App, rows: &[(Rect, i32)]) {
+    let s = st(a);
+    hits_drop(s, H_CAP);
+    for &(r, k) in rows {
+        hits_add(&mut s.hits, r, H_CAP, k);
+    }
 }
 
 /// The hits of one kind let go (a part of the screen drawn again adds its own).
@@ -1325,7 +1343,7 @@ pub(crate) fn key_chord(a: &mut App, chord: Option<String>, code: i32, mods: u32
     }
     // (query-replace's answers, a register's name, `e` again after C-x e, the key after C-c a)
     if let Some(ch) = chord.as_deref() {
-        if crate::grimacsedit::edit_key(a, ch) || crate::grimacsagenda::pending_key(a, ch) || crate::grimacsexport::pending_key(a, ch) {
+        if crate::grimacsedit::edit_key(a, ch) || crate::grimacsagenda::pending_key(a, ch) || crate::grimacsexport::pending_key(a, ch) || crate::grimacscapture::count_key(a, ch) {
             sync_echo(a);
             return;
         }
@@ -1574,6 +1592,10 @@ fn mini_hw_key(a: &mut App, chord: Option<&str>, code: i32, mods: u32) {
             return;
         }
     }
+    // (the capture's template menu and calendar take their keys first)
+    if crate::grimacscapture::mini_key(a, chord.unwrap_or("")) {
+        return;
+    }
     let rows = mini_rows_max(a);
     let s = st(a);
     match mini_key(&mut s.mini, chord, code, mods, rows) {
@@ -1723,7 +1745,7 @@ pub fn grimacs_event(a: &mut App, ev: &InEvent) {
         } else if let Some(h) = hits_find(&s.hits, x, y).copied() {
             // (with an overlay up, only its own controls and the chips take a tap)
             let overlay = s.mini.open || s.wk.is_some();
-            if !overlay || matches!(h.id, H_MINI | H_WK | H_CHIP) {
+            if !overlay || matches!(h.id, H_MINI | H_WK | H_CHIP | H_CAP) {
                 s.drag = Drag::Hit(h.id, h.arg);
                 s.pressed = Some(h.r);
                 app_press_feedback(a, h.r);
@@ -1911,6 +1933,7 @@ fn tap(a: &mut App, id: i32, arg: i32) {
             st(a).dash_sel = Some(arg as usize);
             cmd::dash_item(a, arg as usize);
         }
+        H_CAP => crate::grimacscapture::tap(a, arg),
         H_FOOTER => {
             // (About is the Library's; here the version, as M-x emacs-version answers)
             // TRANSLATORS: (also) Grimoire's name and version.
@@ -2303,6 +2326,9 @@ pub fn grimacs_probe(a: &mut App, key: &str, out: &mut String, cap: usize) -> i3
                 } else {
                     String::new()
                 }
+            } else if let Some(k) = key.strip_prefix("cap.") {
+                let Some(v) = crate::grimacscapture::probe(s, k) else { return -1 };
+                v
             } else if let Some(k) = key.strip_prefix("dread.") {
                 let Some(v) = crate::dread::dread_probe(b, k) else { return -1 };
                 v
@@ -2360,6 +2386,9 @@ pub fn grimacs_control_point(a: &App, name: &str) -> Option<(f32, f32)> {
     }
     if let Some(k) = num("dash.") {
         return find(H_DASH, k);
+    }
+    if let Some(k) = name.strip_prefix("cap.").and_then(|n| n.parse::<i32>().ok()) {
+        return find(H_CAP, k);
     }
     let b = s.bufs.get(s.cur)?;
     if let Some(k) = num("link.") {

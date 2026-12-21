@@ -506,6 +506,10 @@ pub struct Vars {
     pub roam_dir: Option<String>,
     pub full_name: String,
     pub mail: String,
+    /// org-roam-capture-templates and org-roam-dailies-capture-templates (#611): None while the init file sets
+    /// none (or nil), Grimacs's own templates then standing (docs/GRIMACS.md 4.5)
+    pub capture_templates: Option<Vec<crate::grimacscapture::CapTemplate>>,
+    pub dailies_templates: Option<Vec<crate::grimacscapture::CapTemplate>>,
 }
 
 impl Default for Vars {
@@ -535,6 +539,8 @@ impl Default for Vars {
             roam_dir: None,
             full_name: String::new(),
             mail: String::new(),
+            capture_templates: None,
+            dailies_templates: None,
         }
     }
 }
@@ -1511,6 +1517,20 @@ impl<'e> Ld<'e> {
                 self.vars.dailies_dir = d.to_string();
                 Ok(())
             }
+            "org-roam-capture-templates" | "org-roam-dailies-capture-templates" => {
+                let x = self.data_of(v, line, name)?;
+                let (tpls, notes) = crate::grimacscapture::templates_of(name, &x);
+                for n in notes {
+                    self.not_here(line, &n);
+                }
+                let tpls = (!tpls.is_empty()).then_some(tpls);
+                if name == "org-roam-capture-templates" {
+                    self.vars.capture_templates = tpls;
+                } else {
+                    self.vars.dailies_templates = tpls;
+                }
+                Ok(())
+            }
             "user-full-name" => {
                 self.vars.full_name = string(self)?;
                 Ok(())
@@ -1590,6 +1610,40 @@ impl<'e> Ld<'e> {
         }
     }
 
+    /// A list's value as data: `'(...)`, or `` `(...) `` with its `,x` worked out (a string, a number, a symbol);
+    /// nil an empty list.
+    fn data_of(&self, v: &Sexp, line: u32, name: &str) -> R<Sexp> {
+        if let Sexp::Backquote(_, y) = v {
+            if quoted_has_unquote(y) {
+                return self.unquote_in(y);
+            }
+        }
+        match self.eval(v)? {
+            Val::Nil => Ok(Sexp::List(line, Vec::new())),
+            Val::Data(x) => Ok(x),
+            _ => Err(self.wants_list(line, name)),
+        }
+    }
+
+    /// A backquoted form with each `,x` replaced by its value.
+    fn unquote_in(&self, x: &Sexp) -> R<Sexp> {
+        Ok(match x {
+            Sexp::Unquote(l, y) => match self.eval(y)? {
+                Val::Str(s) => Sexp::Str(*l, s),
+                Val::Int(n) => Sexp::Int(*l, n),
+                Val::Float(f) => Sexp::Float(*l, f),
+                Val::Sym(s) => Sexp::Sym(*l, s),
+                Val::T => Sexp::Sym(*l, "t".into()),
+                Val::Nil => Sexp::Sym(*l, "nil".into()),
+                Val::Data(d) => d,
+            },
+            Sexp::List(l, v) => Sexp::List(*l, v.iter().map(|y| self.unquote_in(y)).collect::<R<Vec<_>>>()?),
+            Sexp::Vector(l, v) => Sexp::Vector(*l, v.iter().map(|y| self.unquote_in(y)).collect::<R<Vec<_>>>()?),
+            Sexp::Dotted(l, v, t) => Sexp::Dotted(*l, v.iter().map(|y| self.unquote_in(y)).collect::<R<Vec<_>>>()?, Box::new(self.unquote_in(t)?)),
+            y => y.clone(),
+        })
+    }
+
     /// A user variable's value: a string, a number, t or nil (quoted symbols too).
     fn uvar_value(&self, name: &str, val: Val, line: u32) -> R<Val> {
         match val {
@@ -1641,6 +1695,35 @@ impl<'e> Ld<'e> {
                 self.mode_add(&e, line)
             }
             "load-path" | "package-archives" | "custom-theme-load-path" => Ok(()),
+            "org-roam-capture-templates" | "org-roam-dailies-capture-templates" => {
+                // (one template added to the list there is, org-roam's default at first: in front, or at the end with
+                // APPEND; one already there not added again)
+                let x = args.get(1).ok_or_else(|| self.wants_list(line, &list))?;
+                let x = self.data_of(x, line, &list)?;
+                let (tpls, notes) = crate::grimacscapture::templates_of(&list, &Sexp::List(line, vec![x]));
+                for n in notes {
+                    self.not_here(line, &n);
+                }
+                let append = match args.get(2) {
+                    Some(a) => !matches!(self.eval(a)?, Val::Nil),
+                    None => false,
+                };
+                let cap = list == "org-roam-capture-templates";
+                let have = if cap { &mut self.vars.capture_templates } else { &mut self.vars.dailies_templates };
+                let mut all = have.take().unwrap_or_else(if cap { crate::grimacscapture::default_capture } else { crate::grimacscapture::default_dailies });
+                for t in tpls {
+                    if all.contains(&t) {
+                        continue;
+                    }
+                    if append {
+                        all.push(t);
+                    } else {
+                        all.insert(0, t);
+                    }
+                }
+                *have = Some(all);
+                Ok(())
+            }
             l => {
                 self.not_here(line, l);
                 Ok(())
