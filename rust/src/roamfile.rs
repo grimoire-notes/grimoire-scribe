@@ -71,7 +71,8 @@ fn split_lines(t: &str) -> Vec<Ln> {
     // (a byte order mark is no part of the first line, as Emacs reads it)
     let mut at = if t.starts_with('\u{feff}') { 3 } else { 0 };
     while at < b.len() {
-        let nl = b[at..].iter().position(|&c| c == b'\n').map(|i| at + i);
+        // (str's find of one byte: memchr)
+        let nl = t[at..].find('\n').map(|i| at + i);
         let (end, next) = match nl {
             Some(i) if i > at && b[i - 1] == b'\r' => (i - 1, i + 1),
             Some(i) => (i, i + 1),
@@ -330,14 +331,14 @@ pub fn fallback_title(rel: &str, d: Dialect) -> String {
     rel.rsplit_once('.').filter(|(stem, _)| !stem.ends_with('/') && !stem.is_empty()).map_or(rel, |(stem, _)| stem).to_string()
 }
 
-fn link_of(to: &LinkTo) -> (u8, String) {
+fn link_of(to: LinkTo) -> (u8, String) {
     match to {
-        LinkTo::Node(id) => (b'n', id.clone()),
+        LinkTo::Node(id) => (b'n', id),
         LinkTo::Page(nb, pid) => (b'p', format!("n:{nb}:p{pid}")),
-        LinkTo::Title(t) => (b't', t.clone()),
-        LinkTo::File(p, None) => (b'f', p.clone()),
+        LinkTo::Title(t) => (b't', t),
+        LinkTo::File(p, None) => (b'f', p),
         LinkTo::File(p, Some(s)) => (b'f', format!("{p}::{s}")),
-        LinkTo::Web(u) => (b'w', u.clone()),
+        LinkTo::Web(u) => (b'w', u),
     }
 }
 
@@ -766,6 +767,7 @@ fn parse_org(rel: &str, t: &str, mtime: i64) -> Parsed {
     }
     // links
     let mut links = Vec::new();
+    let mut src_of: Option<(Option<usize>, Option<String>)> = None;
     let in_drawer = |k: usize| {
         let inside = |d: &Option<Drawer>| d.as_ref().is_some_and(|d| d.begin < k && k < d.end);
         inside(&o.file_drawer) || o.owner[k].is_some_and(|h| inside(&o.heads[h].drawer))
@@ -785,9 +787,13 @@ fn parse_org(rel: &str, t: &str, mtime: i64) -> Parsed {
         if found.is_empty() {
             continue;
         }
-        let Some(src) = source_of(&o, k, &file_id) else { continue };
+        // (the source found once for the heading the line is under)
+        if src_of.as_ref().is_none_or(|(h, _)| *h != o.owner[k]) {
+            src_of = Some((o.owner[k], source_of(&o, k, &file_id)));
+        }
+        let Some((_, Some(src))) = &src_of else { continue };
         for l in found {
-            let (kind, target) = link_of(&l.to);
+            let (kind, target) = link_of(l.to);
             links.push(FileLink { pos: o.ln[k].at + l.start, kind, src: Some(src.clone()), target });
         }
     }
@@ -934,7 +940,7 @@ fn parse_md(rel: &str, t: &str, mtime: i64) -> Parsed {
                 continue;
             }
             for l in links_in_line(m.s(k), Dialect::Md) {
-                let (kind, target) = link_of(&l.to);
+                let (kind, target) = link_of(l.to);
                 links.push(FileLink { pos: m.ln[k].at + l.start, kind, src: Some(id.clone()), target });
             }
         }
@@ -957,54 +963,87 @@ pub fn parse(rel: &str, text: &str, d: Dialect, mtime: i64) -> Parsed {
 /// lines taken out), at most PREVIEW_LINES lines and ROAM_PREVIEW_MAX bytes; and the outline path of the heading
 /// it is in, that heading included (empty: Top). Markdown: the paragraph around it.
 pub fn link_context(text: &str, d: Dialect, pos: usize) -> (String, Vec<String>) {
-    let (body, olp) = match d {
+    link_contexts(text, d, &[pos]).pop().unwrap_or_default()
+}
+
+/// link_context for each of `positions` in one text: the text read once, and each section's preview made once
+/// however many links it holds (the backlinks buffer of a node a long note links many times reads it once, #606).
+pub fn link_contexts(text: &str, d: Dialect, positions: &[usize]) -> Vec<(String, Vec<String>)> {
+    match d {
         Dialect::Org => {
             let o = org_of(text);
-            let line = o.ln.iter().rposition(|l| l.at <= pos).unwrap_or(0);
-            let h = o.owner.get(line).copied().flatten();
             let n = o.ln.len();
-            let mut k = h.map_or(0, |h| o.heads[h].line + 1);
-            if let Some(h) = h {
-                if o.heads[h].planning {
-                    k += 1;
-                }
-            }
             let head: Vec<bool> = (0..n).map(|i| heading_level(o.s(i)).is_some()).collect();
-            if let Some(dr) = drawer_at(text, &o.ln, &head, k) {
-                k = dr.end + 1;
-            }
-            while k < n && !head[k] {
-                let s = o.s(k);
-                if blank(s) || lead(s).starts_with("CLOCK:") || keyword(s).is_some() {
-                    k += 1;
-                } else if drawer_name(s).is_some() {
-                    match (k + 1..n).take_while(|&j| !head[j]).find(|&j| is_end(o.s(j))) {
-                        Some(j) => k = j + 1,
-                        None => break,
+            // (a section's preview and outline path, by the heading that owns it: None, the text before the first)
+            let mut made: Vec<(Option<usize>, (String, Vec<String>))> = Vec::new();
+            positions
+                .iter()
+                .map(|&pos| {
+                    let line = o.ln.partition_point(|l| l.at <= pos).saturating_sub(1);
+                    let h = o.owner.get(line).copied().flatten();
+                    if let Some((_, v)) = made.iter().find(|(k, _)| *k == h) {
+                        return v.clone();
                     }
-                } else {
-                    break;
-                }
-            }
-            let end = (k..n).find(|&j| head[j]).unwrap_or(n);
-            let lines: Vec<&str> = (k..end).map(|j| o.s(j)).filter(|s| !is_comment(s)).collect();
-            (lines.join("\n"), h.map(|h| head_olp(&o, h, true)).unwrap_or_default())
+                    let v = org_section(text, &o, &head, h);
+                    made.push((h, v.clone()));
+                    v
+                })
+                .collect()
         }
         Dialect::Md | Dialect::Fixed => {
             let ln = split_lines(text);
             let s = |k: usize| &text[ln[k].at..ln[k].end];
-            let line = ln.iter().rposition(|l| l.at <= pos).unwrap_or(0);
-            let mut a = line;
-            while a > 0 && !blank(s(a - 1)) {
-                a -= 1;
-            }
-            let mut b = line;
-            while b < ln.len() && !blank(s(b)) {
-                b += 1;
-            }
-            ((a..b).map(s).collect::<Vec<_>>().join("\n"), Vec::new())
+            positions
+                .iter()
+                .map(|&pos| {
+                    let line = ln.partition_point(|l| l.at <= pos).saturating_sub(1);
+                    let mut a = line;
+                    while a > 0 && !blank(s(a - 1)) {
+                        a -= 1;
+                    }
+                    let mut b = line;
+                    while b < ln.len() && !blank(s(b)) {
+                        b += 1;
+                    }
+                    (preview_cut(&(a..b).map(s).collect::<Vec<_>>().join("\n")), Vec::new())
+                })
+                .collect()
         }
-    };
+    }
+}
+
+/// The preview and outline path of the section heading `h` owns (None: the text before the first heading).
+fn org_section(text: &str, o: &Org, head: &[bool], h: Option<usize>) -> (String, Vec<String>) {
+    let n = o.ln.len();
+    let mut k = h.map_or(0, |h| o.heads[h].line + 1);
+    if let Some(h) = h {
+        if o.heads[h].planning {
+            k += 1;
+        }
+    }
+    if let Some(dr) = drawer_at(text, &o.ln, head, k) {
+        k = dr.end + 1;
+    }
+    while k < n && !head[k] {
+        let s = o.s(k);
+        if blank(s) || lead(s).starts_with("CLOCK:") || keyword(s).is_some() {
+            k += 1;
+        } else if drawer_name(s).is_some() {
+            match (k + 1..n).take_while(|&j| !head[j]).find(|&j| is_end(o.s(j))) {
+                Some(j) => k = j + 1,
+                None => break,
+            }
+        } else {
+            break;
+        }
+    }
+    let end = (k..n).find(|&j| head[j]).unwrap_or(n);
+    let lines: Vec<&str> = (k..end).map(|j| o.s(j)).filter(|s| !is_comment(s)).collect();
+    (preview_cut(&lines.join("\n")), h.map(|h| head_olp(o, h, true)).unwrap_or_default())
+}
+
+/// A section's text as a preview: trimmed, at most PREVIEW_LINES lines and ROAM_PREVIEW_MAX bytes.
+fn preview_cut(body: &str) -> String {
     let lines: Vec<&str> = body.trim().split('\n').take(PREVIEW_LINES).collect();
     let mut out = lines.join("\n");
     if out.len() > ROAM_PREVIEW_MAX {
@@ -1014,7 +1053,7 @@ pub fn link_context(text: &str, d: Dialect, pos: usize) -> (String, Vec<String>)
         }
         out.truncate(cut);
     }
-    (out, olp)
+    out
 }
 
 // ---- edits ----

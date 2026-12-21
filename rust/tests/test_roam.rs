@@ -662,7 +662,9 @@ fn the_cache_reads_back_what_it_wrote_and_a_bad_one_is_built_again() {
     let (files, books) = roamindex_snapshot();
     let path = r.join("roam-index.ini");
     let text = std::fs::read(&path).unwrap();
-    assert!(text.starts_with(b"# Grimoire: notes' nodes and links for Grimacs (a cache: deleting it loses nothing)\nv=1\nfile="));
+    assert!(text.starts_with(b"# Grimoire: notes' nodes and links for Grimacs (a cache: deleting it loses nothing)\nv=2\nfile="));
+    let end = String::from_utf8_lossy(&text[text.len() - 21..]).into_owned();
+    assert!(end.starts_with("end=") && end.ends_with('\n') && end[4..20].bytes().all(|c| c.is_ascii_hexdigit()), "{end}");
     assert_eq!(roamindex_parse(&text), Some((files.clone(), books.clone())));
     assert_eq!(roamindex_text(&files, &books).as_bytes(), &text[..]);
     // a new thread's state: the cache read once, then no note read when nothing changed
@@ -677,8 +679,18 @@ fn the_cache_reads_back_what_it_wrote_and_a_bad_one_is_built_again() {
     .join()
     .unwrap();
     assert_eq!((reads, same.as_deref()), (0, Some("Waves")));
-    // a cache that does not read is built again: corrupt, another version, too big
-    for bad in [b"garbage\n".to_vec(), String::from_utf8(text.clone()).unwrap().replacen("v=1", "v=2", 1).into_bytes(), {
+    // a cache that does not read is built again: corrupt, torn (a byte changed, its end cut), another version (the
+    // older v=1 too), too big
+    let torn = {
+        let mut b = text.clone();
+        let at = b.len() / 2;
+        b[at] ^= 0x20;
+        b
+    };
+    let cut = text[..text.len() - 1].to_vec();
+    let v1 = roamindex_resealed(&String::from_utf8(text.clone()).unwrap().replacen("v=2", "v=1", 1)).into_bytes();
+    let v3 = roamindex_resealed(&String::from_utf8(text.clone()).unwrap().replacen("v=2", "v=3", 1)).into_bytes();
+    for bad in [b"garbage\n".to_vec(), torn, cut, v1, v3, {
         let mut b = text.clone();
         b.extend(std::iter::repeat_n(b'#', ROAM_INDEX_FILE_MAX));
         b
@@ -694,12 +706,13 @@ fn the_cache_reads_back_what_it_wrote_and_a_bad_one_is_built_again() {
         assert!(ok);
         assert_eq!(std::fs::read(&path).unwrap(), text, "built again, the same");
     }
-    // strictness
+    // strictness (each change sealed again: the line is what fails, not the checksum)
     let t = String::from_utf8(text).unwrap();
+    assert_eq!(roamindex_parse(roamindex_resealed(&t).as_bytes()), Some((files.clone(), books.clone())));
     for (from, to) in [("node=0,0,", "node=0,5,"), ("file=", "fil="), ("\nlink=", "\nlink=x"), ("\ntodo=", "\ntodo=1,"), ("\nalias=", "\nalias=NOPE")] {
-        assert_eq!(roamindex_parse(t.replacen(from, to, 1).as_bytes()), None, "{from} -> {to}");
+        assert_eq!(roamindex_parse(roamindex_resealed(&t.replacen(from, to, 1)).as_bytes()), None, "{from} -> {to}");
     }
-    assert_eq!(roamindex_parse(t.replace('\n', "\r\n").as_bytes()), None);
+    assert_eq!(roamindex_parse(roamindex_resealed(&t.replace('\n', "\r\n")).as_bytes()), None);
     let _ = std::fs::remove_dir_all(&r);
 }
 
