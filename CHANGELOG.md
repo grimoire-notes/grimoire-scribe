@@ -191,6 +191,10 @@
   open app is told each of them was let go, so nothing stays held, also when it goes while the Kindle sleeps (at the
   wake), and of two of the same model only the one that went. Grimoire's own shortcuts, keyboards and text are as
   before: a modifier counts only with the key pressed with it.
+- **Keys drawn fast in an app that animates** (#515). While an app's frames are refreshed fast (a game in play), the
+  picture a key or a tap brings is refreshed fast too, with the frames, and cleaned with them, instead of a slower
+  full-depth refresh that also counted toward the whole-screen flash. A redraw an app asks for while it draws a key's
+  picture now waits its delay instead of coming at once. Apps can tell with the kit's metric KEYS_FAST (50).
 
 <!-- RELEASE-PLACEHOLDER (2.5.0): what 2.5.0 brings after 2.4.0-beta.1 (nebuff's Polish and Japanese texts, fixes, new features), one entry each in plain words, then delete this line. -->
 
