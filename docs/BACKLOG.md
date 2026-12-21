@@ -1240,6 +1240,17 @@ Waits, from the 2.1 plan:
 
 (Your own fonts and the glyph cache's 4 MB byte cap are built: 2.1.0-beta.2, lane L10, below.)
 
+**A font for every theme (2.5, #618): built.** Settings > Font works in Gothic too, each theme keeps its own choice
+(settings.ini `font_gothic=` and `font_gothic_bold=` beside Classic's `font=` and `font_bold=`), Gothic's titles stay
+Jacquard 24, and a switch applies the theme's choice at once (docs/DESIGN.md, A font for every theme). Left:
+
+- **The share pages in Gothic with a font chosen** keep Gothic's pixel look (Jersey 10 and Jacquard 24): only
+  Classic's font is served to the browser. Serving Gothic's would need its pixel CSS to give way to the family's.
+- **The fonts folder's README.txt** (userfonts.rs) still says "In Settings, with the Classic style, tap Font": new
+  wording changes a translated text, so it waits for a round with the Polish and Japanese translators.
+- **"Theme's own"** is the first row's wording on the Gothic sheet and on Settings' row ("Font: Theme's own"),
+  for the owner to confirm (Spanish "Propia del estilo").
+
 ## Your own fonts (2.1.0-beta.2, lane L10): choices for the owner, and what waits
 
 Built to the 2.1 plan's D30 (Done, below). Its check runs in the real sandbox in the CI job `sandbox`
