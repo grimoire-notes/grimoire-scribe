@@ -89,6 +89,8 @@ pub(crate) enum Kind {
     Agenda,
     /// an export to a buffer (grimacsexport.rs)
     Export,
+    /// the guide and quickstart, read-only Org (grimacsguide.rs, #592)
+    Guide,
 }
 
 /// A file as read or last written: its size, modification time (ns) and inode; all zero for none.
@@ -498,6 +500,7 @@ pub(crate) fn mode_name(b: &Buffer) -> &'static str {
         Kind::Occur => "Occur",
         Kind::Agenda => "Org-Agenda",
         Kind::Export => "Export",
+        Kind::Guide => "Org",
     }
 }
 
@@ -1337,7 +1340,7 @@ fn plain_key(a: &mut App, chord: Option<&str>, code: i32, mods: u32, t: u32) {
         dash_key(a, chord.unwrap_or(""));
         return;
     }
-    let ro_special = matches!(kind, Kind::OrgRoam | Kind::BufferList | Kind::Messages | Kind::Dread | Kind::Warnings | Kind::Occur | Kind::Agenda | Kind::Export);
+    let ro_special = matches!(kind, Kind::OrgRoam | Kind::BufferList | Kind::Messages | Kind::Dread | Kind::Warnings | Kind::Occur | Kind::Agenda | Kind::Export | Kind::Guide);
     if ro_special && chord == Some("q") {
         cmd::quit_window(a);
         return;
@@ -2865,6 +2868,46 @@ mod tests {
         assert_eq!(probe(&mut a, "buffer"), "*Messages*", "nothing to run");
         key(&mut a, 34, C);
         assert_eq!(probe(&mut a, "mini"), "");
+    }
+
+    /// #592: C-h t, M-x grimacs-guide and the start screen's last item show the guide, read-only Org; S-TAB shows
+    /// its outline (every top heading of docs/GRIMACS-GUIDE.org, in order) and SHOW ALL again; q goes back to the
+    /// buffer it was opened from.
+    #[test]
+    fn the_guide_opens_from_c_h_t_m_x_and_the_start_screen() {
+        let (mut a, _r) = front("guide", &[("w.org", "* Waves\n")]);
+        find_file(&mut a, "w.org");
+        key(&mut a, 35, C);
+        key(&mut a, 20, 0);
+        assert_eq!((probe(&mut a, "buffer"), probe(&mut a, "mode")), ("*Grimacs Guide*".to_string(), "Org".to_string()));
+        assert_ne!(probe(&mut a, "readonly"), "0");
+        assert_eq!(probe(&mut a, "line.0"), "#+title: Grimacs guide");
+        let text = probe(&mut a, "text");
+        typ(&mut a, "x");
+        assert_eq!(probe(&mut a, "text"), text, "nothing typed into the guide");
+        key(&mut a, 15, S);
+        assert_eq!(probe(&mut a, "echo"), "OVERVIEW");
+        let tops: Vec<&str> = crate::grimacsguide::GUIDE.lines().filter(|l| l.starts_with("* ")).collect();
+        let shown: Vec<String> = (0..80).map(|n| probe(&mut a, &format!("line.{n}"))).filter(|l| l.starts_with("* ")).collect();
+        assert_eq!(shown, tops, "the outline");
+        key(&mut a, 15, S);
+        key(&mut a, 15, S);
+        assert_eq!(probe(&mut a, "echo"), "SHOW ALL");
+        key(&mut a, 16, 0);
+        assert_eq!(probe(&mut a, "buffer"), "w.org", "q goes back");
+        key(&mut a, 45, M);
+        typ(&mut a, "grimacs-guide");
+        key(&mut a, RET, 0);
+        assert_eq!(probe(&mut a, "buffer"), "*Grimacs Guide*");
+        key(&mut a, 16, 0);
+        key(&mut a, 46, C);
+        key(&mut a, 32, 0);
+        assert_eq!(probe(&mut a, "buffer"), "*dashboard*");
+        key(&mut a, 103, 0);
+        assert_eq!(probe(&mut a, "dash.sel"), crate::grimacsdash::DASH_ITEMS.to_string(), "up from none: the last item");
+        assert_eq!(probe(&mut a, "dash.row.5"), "Guide and quickstart");
+        key(&mut a, RET, 0);
+        assert_eq!(probe(&mut a, "buffer"), "*Grimacs Guide*");
     }
 
     /// Nine files: the ninth kills the saved one shown least recently, never the one in front, with an echo.
