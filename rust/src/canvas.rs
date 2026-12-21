@@ -865,6 +865,39 @@ pub fn canvas_downsample_keep_lines(dst: &mut Canvas, src: &Canvas, weight: f32)
     }
 }
 
+// Rows compared eight bytes at a time: a slice's == is memcmp, which goes a byte at a time in the Kindle's C library
+// (musl), and so did the search of a changed row's ends. On the Scribe an app's pass took 16.0 ms to compare the
+// whole screen so and 5.9 a word at a time (issue #598).
+
+/// Eight bytes of a row, from `chunks_exact(8)`, as one word.
+#[inline]
+fn row_word(b: &[u8]) -> u64 {
+    <[u8; 8]>::try_from(b).map_or(0, u64::from_ne_bytes)
+}
+
+/// Whether two rows of the same length hold the same bytes.
+fn bytes_same(a: &[u8], b: &[u8]) -> bool {
+    let (wa, wb) = (a.chunks_exact(8), b.chunks_exact(8));
+    wa.remainder() == wb.remainder() && wa.zip(wb).all(|(p, q)| row_word(p) == row_word(q))
+}
+
+/// The first place where two rows of the same length differ.
+fn first_unlike(a: &[u8], b: &[u8]) -> Option<usize> {
+    let n = a.len() - a.len() % 8;
+    let from = a[..n].chunks_exact(8).zip(b[..n].chunks_exact(8)).position(|(p, q)| row_word(p) != row_word(q));
+    (from.map_or(n, |k| 8 * k)..a.len()).find(|&x| a[x] != b[x])
+}
+
+/// The last place where two rows of the same length differ.
+fn last_unlike(a: &[u8], b: &[u8]) -> Option<usize> {
+    let n = a.len() - a.len() % 8;
+    if let Some(x) = (n..a.len()).rev().find(|&x| a[x] != b[x]) {
+        return Some(x);
+    }
+    let k = a[..n].chunks_exact(8).zip(b[..n].chunks_exact(8)).rposition(|(p, q)| row_word(p) != row_word(q))?;
+    (8 * k..8 * k + 8).rev().find(|&x| a[x] != b[x])
+}
+
 /// The smallest rect that holds every pixel of `at` in which `now` differs from `was`, in `now`'s pixels: `was` is what
 /// that part of `now` held before (a copy of the part, as kithost.rs kit_keep makes one, or of the whole canvas when
 /// `at` is all of it). Empty when nothing differs; the whole of `at` when `was` is not the part's size or the part is
@@ -879,17 +912,17 @@ pub fn canvas_changed_rect(was: &Canvas, now: &Canvas, at: Rect) -> Rect {
     let (ax, ay) = (at.x as usize, at.y as usize);
     let before = |y: usize| &was.px[y * ws..y * ws + w];
     let after = |y: usize| &now.px[(ay + y) * ns + ax..(ay + y) * ns + ax + w];
-    let differs = |y: &usize| before(*y) != after(*y);
+    let differs = |y: &usize| !bytes_same(before(*y), after(*y));
     let Some(y0) = (0..h).find(differs) else { return RECT_EMPTY };
     let y1 = (y0..h).rev().find(differs).unwrap_or(y0);
     let (mut x0, mut x1) = (w, 0);
     for y in y0..=y1 {
         let (ra, rb) = (before(y), after(y));
-        if let Some(x) = (0..x0).find(|&x| ra[x] != rb[x]) {
+        if let Some(x) = first_unlike(&ra[..x0], &rb[..x0]) {
             x0 = x;
         }
-        if let Some(x) = (x1..w).rev().find(|&x| ra[x] != rb[x]) {
-            x1 = x;
+        if let Some(x) = last_unlike(&ra[x1..], &rb[x1..]) {
+            x1 += x;
         }
     }
     Rect { x: at.x + x0 as i32, y: at.y + y0 as i32, w: (x1 + 1 - x0) as i32, h: (y1 + 1 - y0) as i32 }
@@ -1514,6 +1547,50 @@ mod tests {
         assert_eq!(canvas_changed_bands(&kept, &c, outside, within, 16, 1, 4), vec![within]);
         let past = Rect { x: 10, y: 30, w: 60, h: 10 };
         assert_eq!(canvas_changed_bands(&kept, &c, part, past, 16, 1, 4), vec![past]);
+    }
+
+    /// The changed rect, a pixel at a time: what the word-wise compare must answer (issue #598).
+    fn changed_by_pixels(was: &Canvas, now: &Canvas, at: Rect) -> Rect {
+        let mut r = RECT_EMPTY;
+        for y in 0..at.h {
+            for x in 0..at.w {
+                if was.px[(y * was.stride + x) as usize] != now.px[((at.y + y) * now.stride + at.x + x) as usize] {
+                    r = rect_union(r, Rect { x: at.x + x, y: at.y + y, w: 1, h: 1 });
+                }
+            }
+        }
+        r
+    }
+
+    #[test]
+    fn the_changed_rect_a_word_at_a_time_is_the_one_a_pixel_at_a_time() {
+        // widths on both sides of a word, parts at odd places, changes at a row's first and last bytes, in its last
+        // whole word and in the bytes after it
+        let mut seed = 0x2545_f491_u32;
+        let mut next = |n: i32| {
+            seed ^= seed << 13;
+            seed ^= seed >> 17;
+            seed ^= seed << 5;
+            (seed % n as u32) as i32
+        };
+        for (w, h) in [(1, 1), (7, 3), (8, 2), (9, 5), (15, 4), (16, 6), (17, 7), (31, 9), (40, 30), (67, 11)] {
+            let screen = canvas(w + 9, h + 4);
+            for _ in 0..60 {
+                let at = Rect { x: next(10), y: next(5), w, h };
+                let mut kept = canvas(w, h);
+                canvas_blit(&mut kept, &screen, at, 0, 0);
+                let mut now = screen.clone();
+                for _ in 0..next(4) {
+                    let x = [0, w - 1, (w / 8) * 8 - 1, (w / 8) * 8, next(w)][next(5) as usize].clamp(0, w - 1);
+                    let y = next(h);
+                    now.px[((at.y + y) * now.stride + at.x + x) as usize] = next(255) as u8;
+                }
+                // (and a change at the screen's corner, counted only when the part holds it)
+                now.px[0] = 3;
+                let want = changed_by_pixels(&kept, &now, at);
+                assert_eq!(canvas_changed_rect(&kept, &now, at), want, "{w}x{h} at {at:?}");
+            }
+        }
     }
 
     fn at(c: &Canvas, x: i32, y: i32) -> u8 {
