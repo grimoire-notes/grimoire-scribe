@@ -1269,6 +1269,69 @@ pub(crate) fn textview_place(d: &mut TextDoc, x: f32, y: f32, extend: bool) -> b
     moved
 }
 
+/// The visual line holding byte `off` (the caret's own when it is the caret's place).
+pub fn textview_line_of(d: &TextDoc, off: usize) -> usize {
+    d.view.lay.line_of(off.min(d.buf.len()), d.buf.at_end && off == d.buf.caret())
+}
+
+/// Grimacs's evil scrolls: the caret's visual line put at the top of the body (`at` 0, zt), its middle (1, zz) or
+/// its bottom (2, zb), as far as the text allows. The paint after it keeps the caret on the screen.
+pub fn textview_recenter(d: &mut TextDoc, at: u8) {
+    relayout(d);
+    let sh = shaper_of(d);
+    let TextDoc { buf, view: s, .. } = d;
+    let text = buf.text();
+    let g = s.lay.line_of(buf.caret(), buf.at_end);
+    let lg = s.lay.line(&sh, text, g);
+    let need = match at {
+        0 => lg.y,
+        1 => lg.y + lg.h / 2 - s.body.h / 2,
+        _ => lg.y + lg.h - s.body.h,
+    };
+    if need <= 0 {
+        s.first = 0;
+        return;
+    }
+    let mut f = s.lay.line_at_y(need);
+    if at != 0 && s.lay.line(&sh, text, f).y < need {
+        f += 1;
+    }
+    s.first = f.min(g);
+}
+
+/// Grimacs's evil C-e and C-y: the screen moved `n` visual lines down the text (n < 0: up), the caret moved onto
+/// the screen's first (last) line when it would leave it. False when nothing moved.
+pub fn textview_scroll_lines(d: &mut TextDoc, n: i32) -> bool {
+    relayout(d);
+    let sh = shaper_of(d);
+    let TextDoc { buf, view: s, .. } = d;
+    let lines = s.lay.lines.max(1);
+    let to = (s.first as i64 + n as i64).clamp(0, lines as i64 - 1) as usize;
+    if to == s.first {
+        return false;
+    }
+    s.first = to;
+    let text = buf.text();
+    let g = s.lay.line_of(buf.caret(), buf.at_end);
+    let top = s.lay.line(&sh, text, to).y;
+    let mut last = to;
+    while last + 1 < lines {
+        let l = s.lay.line(&sh, text, last + 1);
+        if l.y + l.h - top > s.body.h {
+            break;
+        }
+        last += 1;
+    }
+    let want = if g < to { Some(to) } else if g > last { Some(last) } else { None };
+    if let Some(w) = want {
+        let x = buf.goal_x.unwrap_or_else(|| s.lay.x_of(&sh, buf.text(), buf.caret(), buf.at_end));
+        let (off, at_end) = s.lay.offset_at(&sh, buf.text(), w, x);
+        buf.set_caret_at(off, at_end, false);
+        buf.goal_x = Some(x);
+    }
+    true
+}
+
 /// A screen on (`down`) or back, the caret along when `caret` (textnote's page). False when nothing moved.
 /// The line after the last shown comes to the top, or the screen above it, one line of the last kept; with `caret`
 /// the caret goes to the same x on the new top line (Page Up and Page Down); a swipe leaves it.

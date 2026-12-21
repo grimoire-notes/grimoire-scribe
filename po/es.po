@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Grimoire 1.0.0-beta\n"
 "Report-Msgid-Bugs-To: https://github.com/ganten1998/grimoire-scribe/issues\n"
-"POT-Creation-Date: 2026-12-19 00:47-0600\n"
+"POT-Creation-Date: 2026-12-21 13:56-0600\n"
 "PO-Revision-Date: 2026-10-20 08:02-0500\n"
 "Last-Translator: draft\n"
 "Language-Team: Spanish\n"
@@ -4095,7 +4095,8 @@ msgstr "Aún no hay Grafo."
 
 #. TRANSLATORS: Grimacs's echo area when a key bound to nothing is typed (Emacs's words): %s is the keys
 #. (C-q). One line of about 1500 px at 44 px.
-#: rust/src/grimacscmd.rs rust/src/grimacsinit.rs rust/src/grimacskeys.rs
+#: rust/src/grimacscmd.rs rust/src/grimacsevil.rs rust/src/grimacsinit.rs
+#: rust/src/grimacskeys.rs
 #, c-format
 msgid "%s is undefined"
 msgstr "%s no está definida"
@@ -4145,6 +4146,12 @@ msgstr "Archivos abiertos recientemente"
 #: rust/src/grimacsdash.rs
 msgid "Open private configuration"
 msgstr "Abrir la configuración privada"
+
+#. TRANSLATORS: an item of Grimacs's start screen: opens Grimacs's guide, a quickstart (its keys, packages and
+#. init file recipes). Keep it under 30 characters.
+#: rust/src/grimacsdash.rs
+msgid "Guide and quickstart"
+msgstr "Guía y primeros pasos"
 
 #. TRANSLATORS: the line under Grimacs's start screen's items (a joke on Emacs's start line: the count is the
 #. real number of Package Store apps and widgets installed, the time the real one): %d the count, %s the seconds

@@ -382,6 +382,54 @@ fn show_all(a: &mut App) {
     shown_again(a, Vec::new(), tr("SHOW ALL"));
 }
 
+/// Evil's fold keys on Org and Markdown (evil-fold-list's outline entry), on the heading the caret is under: zo its
+/// text and its children's headings shown (show-entry, show-children), zO all of it (show-subtree), zc folded
+/// (hide-subtree), za either (outline-toggle-children), zr every fold opened (show-all), zm the top headings only
+/// (hide-sublevels). Nothing said, as Evil says nothing. False when there is no heading to act on.
+pub(crate) fn evil_fold(a: &mut App, k: u8) -> bool {
+    let (t, d, at) = here(a);
+    let o = Outline::of(&t, d);
+    let h = cur(a).doc.buf.hidden().to_vec();
+    if k == b'r' {
+        shown_again(a, Vec::new(), "");
+        return true;
+    }
+    if k == b'm' {
+        let heads: Vec<usize> = (0..o.ls.len()).filter(|&i| o.lev[i] > 0).collect();
+        let Some(top) = heads.iter().map(|&i| o.lev[i]).min() else { return false };
+        let v = ranges_merged(heads.iter().filter(|&&i| o.lev[i] == top).filter_map(|&i| o.body(&t, i)).collect(), t.len());
+        shown_again(a, v, "");
+        return true;
+    }
+    let Some(i) = o.head_above(o.line_at(at)) else { return false };
+    let Some(body) = o.body(&t, i) else { return true };
+    let open = touched(&h, body);
+    let v = match k {
+        b'c' => {
+            let mut v = h;
+            v.push(body);
+            v
+        }
+        b'O' => without(&h, body),
+        b'a' if !open => {
+            let mut v = h;
+            v.push(body);
+            v
+        }
+        _ => {
+            let mut v = without(&h, body);
+            let j = o.end_of(i);
+            if let Some(top) = (i + 1..j).filter(|&x| o.lev[x] > 0).map(|x| o.lev[x]).min() {
+                v.extend((i + 1..j).filter(|&x| o.lev[x] == top).filter_map(|x| o.body(&t, x)));
+            }
+            v
+        }
+    };
+    let v = ranges_merged(v, t.len());
+    shown_again(a, v, "");
+    true
+}
+
 /// Before a paint: the caret moved out of a hidden line. Narrowed, it is kept inside the narrowing. In a fold, after a
 /// move from the line just before it (or just after it) it goes on past the fold, as Emacs's point does past invisible
 /// text; landing there any other way (a search, a jump) opens the fold. Then where the caret is drawn is kept, for

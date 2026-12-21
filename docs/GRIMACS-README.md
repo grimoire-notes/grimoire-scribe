@@ -29,6 +29,7 @@ backlinks use that folder.
 | C-x C-c | save and leave Grimacs (asks about unsaved files) |
 | C-c d | the start screen |
 | C-h k | say what a key runs |
+| C-h t | the guide and quickstart: keys, packages, init file recipes (also the start screen's last item) |
 | (pause 1 s after C-x or C-c) | which-key lists what can come next |
 
 ## Files and buffers

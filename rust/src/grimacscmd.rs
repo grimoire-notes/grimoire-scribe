@@ -2457,6 +2457,7 @@ pub(crate) fn run(a: &mut App, c: Cmd) {
             st(a).echo = "C-h k-".into();
         }
         Cmd::Messages => messages(a),
+        Cmd::Guide => crate::grimacsguide::guide(a),
         Cmd::Dashboard => show(a, 0),
         Cmd::NodeFind | Cmd::Capture => node_find(a, false),
         Cmd::CaptureMarkdown => node_find(a, true),
@@ -2796,7 +2797,7 @@ fn switch_default(a: &mut App) -> String {
 /// unsaved edits asked about first (Emacs's question; yes keeps its edits in its auto-save copy only); the
 /// dashboard, *scratch* and *Messages* stay. A buffer whose edits could be written nowhere (the storage full, its
 /// folder gone) is kept, with "Not saved": its text is in no file yet.
-fn kill_buffer(a: &mut App, i: usize) {
+pub(crate) fn kill_buffer(a: &mut App, i: usize) {
     if i < 3 {
         show(a, i);
         return;
@@ -3612,13 +3613,14 @@ fn daily_open(a: &mut App, ymd: (i32, i32, i32), capture: bool) {
 
 // ---- the dashboard's items and the entry points ----
 
-/// A dashboard item: projects, bookmarks, recent files.
+/// A dashboard item: projects, bookmarks, recent files, the init file, the guide.
 pub(crate) fn dash_item(a: &mut App, i: usize) {
     match i {
         0 => project(a),
         1 => run(a, Cmd::BookmarkJump),
         2 => recentf(a),
-        _ => run(a, Cmd::FindInit),
+        3 => run(a, Cmd::FindInit),
+        _ => run(a, Cmd::Guide),
     }
 }
 

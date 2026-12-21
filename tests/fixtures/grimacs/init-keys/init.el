@@ -7,3 +7,5 @@
 (keymap-global-set "C-c n" #'undo)
 (evil-define-key 'normal 'global (kbd "<leader>nt") #'org-roam-dailies-goto-today)
 (evil-define-key 'insert 'global (kbd "j") #'undo)
+;; Evil has no leader until one is set (#607): SPC as Doom has it, for <leader>nt.
+(evil-set-leader 'normal (kbd "SPC"))
