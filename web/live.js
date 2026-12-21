@@ -681,6 +681,43 @@
         const lit = (look.invert ? dark : v) / 255;
         return [r * lit, g * lit, b * lit, 1];
     }
+    // The look as a table (#616): the pixel each of the Kindle's levels shows as, by repaint()'s own
+    // arithmetic before 2.5 (tests/live_browser_check.js keeps that loop as the reference: the same
+    // pixels, to the bit), as one u32 a level in this machine's byte order, as a Uint32Array over
+    // ImageData's bytes reads them. Inverted, the paper is black and the ink the light; with
+    // transparent paper each pixel is the ink's color (black, or the light while inverted) as opaque
+    // as it is dark. out: a table to fill again (a look step makes none).
+    function lookTable(look, out) {
+        const table = out || new Uint32Array(256), p = new Uint8ClampedArray(table.buffer);
+        const [r, g, b] = look.light;
+        for (let v = 0, i = 0; v < 256; v++, i += 4) {
+            const dark = 255 - v, lit = (look.invert ? dark : v) / 255;
+            if (look.clear) {
+                if (look.invert) {
+                    p[i] = r;
+                    p[i + 1] = g;
+                    p[i + 2] = b;
+                } else p[i] = p[i + 1] = p[i + 2] = 0;
+                p[i + 3] = dark;
+            } else {
+                p[i] = r * lit;
+                p[i + 1] = g * lit;
+                p[i + 2] = b * lit;
+                p[i + 3] = 255;
+            }
+        }
+        return table;
+    }
+    // Whether a look leaves the Kindle's pixels as they are (white light, not inverted, paper not clear).
+    function plainLook(look) {
+        return !look.clear && !look.invert && look.light[0] === 255 && look.light[1] === 255 && look.light[2] === 255;
+    }
+    // A rect of levels (plane, pw a row) in the look (table, lookTable's) into px, the pixels of a
+    // canvas as big as plane (a Uint32Array over its ImageData's bytes).
+    function lookRect(plane, pw, table, px, x, y, w, h) {
+        for (let r = y; r < y + h; r++)
+            for (let i = r * pw + x, end = i + w; i < end; i++) px[i] = table[plane[i]];
+    }
     // A segment as far as the playout has reached (until, on the samples' timeline): whole, cut
     // short where until falls inside it, or null when it starts later.
     function played(s, until) {
@@ -845,6 +882,66 @@
             }
         }
         return {x: vx0, y: vy0, w: ow, h: oh, data: p};
+    }
+    // areaAverage of the Kindle's picture as the page has it before its look (raw: the tiles' gray
+    // PNGs over white, the layers' gray over them, so opaque and gray): one level a pixel, its red,
+    // into plane (dw x dh levels, kept by the caller), only the output pixels the source rect d
+    // reaches. The look is laid on after (lookRect): tint and inversion are the same sum on every
+    // pixel (a level times the light, or 255 less it), so they commute with the mean, and with
+    // transparent paper the alpha-weighted mean of the ink's one color is that color at the mean of
+    // its opacity, which is 255 less the mean level. Each source row's across pass is made once (two
+    // output rows share the row between them), and the source is read BAND rows at a time, so no read
+    // is larger than a band of the rect. Returns the output rect {x, y, w, h}, or null.
+    const BAND = 64;
+    let acrossBuf = new Float32Array(0), downBuf = new Float32Array(0);
+    function grayAverage(read, sw, sh, dw, dh, d, plane) {
+        const kx = sw / dw, ky = sh / dh;
+        const vx0 = Math.max(0, Math.floor(d.x / kx)), vy0 = Math.max(0, Math.floor(d.y / ky));
+        const vx1 = Math.min(dw, Math.ceil((d.x + d.w) / kx)), vy1 = Math.min(dh, Math.ceil((d.y + d.h) / ky));
+        if (vx1 <= vx0 || vy1 <= vy0) return null;
+        const xs = spanTable(sw, dw), ys = spanTable(sh, dh), lastX = xs[vx1 - 1], lastY = ys[vy1 - 1];
+        const sx0 = xs[vx0][0], sx1 = lastX[lastX.length - 2] + 1, sy1 = lastY[lastY.length - 2] + 1;
+        const rw = sx1 - sx0, ow = vx1 - vx0, oh = vy1 - vy0;
+        if (dw === sw && dh === sh) {  // (one source pixel each: its level)
+            for (let y = vy0; y < vy1; y += BAND) {
+                const n = Math.min(BAND, vy1 - y), src = read(vx0, y, ow, n);
+                for (let r = 0; r < n; r++)
+                    for (let c = 0, i = r * ow * 4, o = (y + r) * dw + vx0; c < ow; c++, i += 4) plane[o + c] = src[i];
+            }
+            return {x: vx0, y: vy0, w: ow, h: oh};
+        }
+        if (acrossBuf.length < ow) {
+            acrossBuf = new Float32Array(ow);
+            downBuf = new Float32Array(ow);
+        }
+        const across = acrossBuf, down = downBuf;
+        let src = null, bandY = 0, bandH = 0, made = -1;  // (made: the source row across holds)
+        for (let o = vy0; o < vy1; o++) {
+            const rows = ys[o];
+            down.fill(0, 0, ow);
+            for (let j = 0; j < rows.length; j += 2) {
+                const sy = rows[j], wy = rows[j + 1];
+                if (sy !== made) {
+                    if (!src || sy >= bandY + bandH) {
+                        bandY = sy;
+                        bandH = Math.min(BAND, sy1 - sy);
+                        src = read(sx0, bandY, rw, bandH);
+                    }
+                    const row = (sy - bandY) * rw;
+                    for (let c = 0; c < ow; c++) {
+                        const cols = xs[vx0 + c];
+                        let sum = 0;
+                        for (let k = 0; k < cols.length; k += 2) sum += src[(row + cols[k] - sx0) * 4] * cols[k + 1];
+                        across[c] = sum;
+                    }
+                    made = sy;
+                }
+                for (let c = 0; c < ow; c++) down[c] += across[c] * wy;
+            }
+            const at = o * dw + vx0;
+            for (let c = 0; c < ow; c++) plane[at + c] = down[c];
+        }
+        return {x: vx0, y: vy0, w: ow, h: oh};
     }
     function PaintAges() { this.reset(); }
     PaintAges.prototype.reset = function () { this.best = Infinity; this.samples = []; this.tiles = []; };
@@ -1075,6 +1172,7 @@
         module.exports = {Frames, lightColor, liveBrightness, liveWarmth, pictureLight, BRIGHT_MIN, LOOK_WARMTH, LOOK_BRIGHT, readPen, penMark, drawMark,
             filmFit, recordType, H264, filmConfig, filmChoices, annexbNals, annexbSample, avcCOf, mp4Boxes, MP4_SCALE,
             CodecRecorder, readStyle, readSamples, FastInk, Playout, Timeline, inkWidth, PaintAges, shade, INK_LEVEL, areaAverage, DOT_SIZES, DOT_COLORS,
+            lookTable, plainLook, lookRect, grayAverage, BAND,
             dotColor, dotSize, liveKeyCode, liveKeyMods, keyEditing, LiveKeyboard, LivePopout, ZOOMS, liveSize, sizeValue,
             viewSize, zoomStep, anchorScroll, pipTier, frameRequester};
         return;
@@ -1095,9 +1193,11 @@
     const pageCtx = page.getContext('2d', cpu);
     const raw = document.createElement('canvas');      // the screen as the Kindle has it, the layers switched on over the page
     const rawCtx = raw.getContext('2d', cpu);
-    const shown = document.createElement('canvas');    // how the page shows it, at its size (what Record takes)
+    // How the page shows it, at its size, in its look: what Record takes, so made only while it
+    // records (0 x 0 otherwise, #616: one canvas of the screen's size fewer in memory).
+    const shown = document.createElement('canvas');
     const shownCtx = shown.getContext('2d', cpu);
-    const view = document.createElement('canvas');     // shown at the size it takes on this screen
+    const view = document.createElement('canvas');     // the picture at the size it takes on this screen, in its look
     const viewCtx = view.getContext('2d');
     view.className = 'screen';
     const penLayer = document.createElement('canvas'); // the pen over view: never in its averaged pixels
@@ -1204,14 +1304,14 @@
     const failedFilms = new Set();                     // (choices an encoder refused once it began)
     // One frame's work, once an animation frame at most (frameSoon): the layout if it was asked
     // (layoutQueued; approx: while a resize lasts), the look a slider asked (lookQueued), the batches
-    // read since the last frame composed (stale, in raw's pixels) and shown, the changed rect (dirty,
-    // in shown's pixels) drawn where the picture is, the batches' quick ink retired, and the pen
+    // read since the last frame composed (stale, in raw's pixels), the changed rect (dirty, in raw's
+    // pixels too) drawn where the picture is, the batches' quick ink retired, and the pen
     // drawn (penQueued). A burst of batches after a Wi-Fi stall is one compose; a hidden tab has no
     // frames, so its work waits and runs once when it shows again (but a recording composes at once:
     // composeSoon).
     // vpip: video picture in picture's parts and state (vpipMake).
     const vpip = {made: false, on: false, firefox: false, video: null, track: null, out: null, outCtx: null,
-        base: null, baseCtx: null, unit: 1, win: null, away: null, refit: false, keep: 0, frame: null,
+        base: null, baseCtx: null, pic: null, unit: 1, win: null, away: null, refit: false, keep: 0, frame: null,
         over: null, changed: null, whole: true, scratch: null, scratchCtx: null};
     // (rafAsked, tickAsked: a frame asked of each clock and not come yet, so a hidden tab, whose
     // animation frames wait, piles up no requests. nowAsked, nowFraming, nowAt, nowHeavy: the same
@@ -1455,6 +1555,12 @@
     // without warm light.
     let clear = false, recorder = null, chunks = [], kindleInvert = false, invertChoice = null;
     let kindleWarmth = null, warmthChoice = LOOK_WARMTH, light = [255, 255, 255];
+    // table: the look as it stands (lookTable), which the view and video PiP's picture are drawn
+    // in, and tableKey, it in words (a picture's key: the look its pixels are in); shownLook,
+    // shownTable: the one shown (a recording's) is in, which catches up with it only once no slider
+    // is held (shownCatchUp).
+    const table = new Uint32Array(256), shownTable = new Uint32Array(256);
+    let tableKey = '', shownLook = null;
     try { warmthChoice = liveWarmth(localStorage.getItem('grimoire.live.warmth')); } catch (e) { /* private browsing: the default */ }
     const invertSwitch = switchRow(words.invert, pictureBox, false, () => {
         const want = !inverted();
@@ -1462,8 +1568,9 @@
         look();
     });
     // The sliders. A step only takes the value and asks for a frame, whose look() draws the picture
-    // once however many steps came (a look draws the whole screen again, too slow for every step of
-    // a drag). held: the slider a pointer is dragging, whose value nothing else sets until it is let
+    // once however many steps came, at the size it shows at and from the levels kept for it (#616:
+    // no read of the screen's pixels; a recording's catches up once it is let go). held: the slider
+    // a pointer is dragging, whose value nothing else sets until it is let
     // go (a state frame meanwhile changes what the Kindle has, never the thumb); let go, the value is
     // kept (keepLook), a warmth that is the front light's too as the level chosen: only "As on the
     // Kindle" follows the front light.
@@ -1550,7 +1657,7 @@
         clear = !clear;
         clearButton.setAttribute('aria-checked', String(clear));
         bodies(b => b.classList.toggle('clear', clear));
-        repaint(0, 0, raw.width, raw.height);
+        look();
     });
     const penBox = group(settingsSheet, words.penGroup);
     const penSwitch = switchRow(words.pen, penBox, true, () => {
@@ -1861,7 +1968,8 @@
     function warmth() { return warmthChoice === null ? (kindleWarmth || 0) : warmthChoice; }
     // The Invert switch and the Warmth and Brightness sliders as they stand, "As on the Kindle" only
     // while the picture does not follow the Kindle's Invert colors or front light, the page (black
-    // while inverted) and the picture.
+    // while inverted) and the picture: where it shows (the view, or video PiP's) at once, from the
+    // levels kept for it, and a recording's once no slider is held.
     function look() {
         lookQueued = false;
         const on = inverted();
@@ -1875,7 +1983,14 @@
             b.classList.toggle('inverted', on);
             b.style.setProperty('--light', 'rgb(' + light.join(',') + ')');
         });
-        repaint(0, 0, raw.width, raw.height);
+        lookTable({invert: on, clear, light}, table);
+        tableKey = [on, clear, light].join();
+        if (!vpip.on) picLook(viewPic);
+        else if (picLook(vpip.pic)) {
+            vpip.whole = true;
+            penSoon();
+        }
+        shownCatchUp();
     }
     // A slider at v, unless a pointer holds it (what it is dragged to stands) or it is there already.
     function showSlider(s, v) {
@@ -1896,8 +2011,9 @@
     // The picture's size in its room: the viewport's, less its padding (none in Monitor mode, the
     // rail's gutter beside a fitted page), or the whole of a pop-out's or PiP window's. The canvases
     // are made again only when their size changes (which clears them); while a resize lasts
-    // (approx) the browser scales the picture into them at once, and the exact one follows 150 ms
-    // after the last.
+    // (approx) they keep their pixels, which the browser scales to the new size at once, and the
+    // exact picture follows 150 ms after the last (before 2.5 the browser scaled shown into new
+    // canvases at each step, a read of the screen's every pixel).
     // (settle: the last resize's exact picture; a timer of another window's cannot be cleared from
     // this one, so a newer resize makes an older one's timer do nothing instead.)
     let settle = 0;
@@ -1926,7 +2042,10 @@
         view.classList.toggle('up', vs.up);
         inkLayer.classList.toggle('up', vs.up);
         const resized = view.width !== vs.w || view.height !== vs.h;
-        if (resized) {
+        // (kept while the resize lasts, scaled by the browser, where the picture is in the view and
+        // smaller than the screen; at the screen's own size the exact picture costs a copy at once)
+        const keep = resized && approx && !vpip.on && view.width > 0 && vs.w < raw.width;
+        if (resized && !keep) {
             view.width = penLayer.width = inkLayer.width = vs.w;  // (which clears them)
             view.height = penLayer.height = inkLayer.height = vs.h;
         }
@@ -1938,12 +2057,9 @@
         penShown = null;
         penSoon();
         if (!resized || vpip.on) return;  // (only the browser's enlargement changed; or the view is off, until vpipOff)
-        if (approx && vs.w < shown.width && !vpip.on) {
-            viewCtx.imageSmoothingEnabled = true;
-            viewCtx.imageSmoothingQuality = 'high';
-            viewCtx.drawImage(shown, 0, 0, vs.w, vs.h);
+        if (keep) {
             const mine = ++settle;
-            later(150, () => { if (mine === settle) presentSoon(0, 0, raw.width, raw.height); });
+            later(150, () => { if (mine === settle) layoutSoon(); });
         } else {
             settle++;
             presentSoon(0, 0, raw.width, raw.height);
@@ -2056,7 +2172,7 @@
         const x1 = Math.min(film.width, Math.ceil(x + w)), y1 = Math.min(film.height, Math.ceil(y + h));
         if (x1 <= x0 || y1 <= y0) return;
         let rx0 = x0, ry0 = y0, rx1 = x1, ry1 = y1;  // (what was drawn again: the mark goes back over all of it)
-        const paper = flat && clear ? (inverted() ? [0, 0, 0] : light) : null;
+        const paper = flat && shownLook && shownLook.clear ? (shownLook.invert ? [0, 0, 0] : shownLook.light) : null;  // (shown's look)
         if (fitIn.k < 1) {
             // Smaller than the screen (a recording at its
             // encoder takes only smaller): each film pixel the mean of what it covers, as on the page.
@@ -2172,37 +2288,69 @@
             recordLabel();
         })();
     }
-    // The changed rect of shown (dirty, its pixels) drawn where the picture is: in view, or in video
+    // The changed rect of raw (dirty, its pixels) drawn where the picture is: in view, or in video
     // PiP's picture while that floats (the page's view is off meanwhile, and catches up after).
     function present() {
         const d = dirty;
         dirty = null;
         if (!raw.width || !d) return;
         if (vpip.on) {
-            averageInto(vpip.baseCtx, vpip.base, d);
+            picUpdate(vpip.pic, d);
             const k = vpip.out.width / raw.width, x = Math.floor(d.x * k) - 1, y = Math.floor(d.y * k) - 1;
             const r = {x, y, w: Math.ceil((d.x + d.w) * k) + 1 - x, h: Math.ceil((d.y + d.h) * k) + 1 - y};
             vpip.changed = vpip.changed ? union(vpip.changed, r) : r;
-        } else averageInto(viewCtx, view, d);
+        } else picUpdate(viewPic, d);
     }
-    // A rect of shown into a canvas of its size or smaller: each pixel the mean of what it covers
-    // (areaAverage), only those the rect reaches; one of the Kindle's pixels each, a copy of the rect.
-    function averageInto(ctx, canvas, d) {
-        if (canvas.width === shown.width && canvas.height === shown.height) {
-            const x = Math.max(0, Math.floor(d.x)), y = Math.max(0, Math.floor(d.y));
-            const w = Math.min(shown.width, Math.ceil(d.x + d.w)) - x, h = Math.min(shown.height, Math.ceil(d.y + d.h)) - y;
-            if (w <= 0 || h <= 0) return;
-            ctx.clearRect(x, y, w, h);
-            ctx.drawImage(shown, x, y, w, h, x, y, w, h);
+    // A canvas the picture shows in, at its own size, at most the screen's (#616): the view, and video
+    // PiP's base. plain: its pixels' levels before the look (grayAverage of raw: each the mean of
+    // what it covers, so 1 px lines keep their weight; one of the Kindle's pixels each at its size);
+    // img: those in the look (lookRect, table), kept with a Uint32Array over its bytes (px), and key,
+    // the look they are in. A rect of raw that changed reads that rect, a band at a time, and puts
+    // the pixels it reaches; a look step reads nothing: it lays the new look on plain and puts img,
+    // at the canvas's size, and only when the look is another (letting a slider go changes none).
+    // A new size takes the whole picture at the next update (whole).
+    function picture(canvas, ctx) {
+        return {canvas, ctx, w: 0, h: 0, plain: null, img: null, px: null, key: '', whole: true};
+    }
+    function readRaw(x, y, w, h) { return rawCtx.getImageData(x, y, w, h).data; }
+    function picUpdate(p, d) {
+        const w = p.canvas.width, h = p.canvas.height;
+        if (!w || !h || !raw.width) return;
+        if (p.w !== w || p.h !== h || !p.img) {
+            p.w = w;
+            p.h = h;
+            p.plain = new Uint8ClampedArray(w * h);
+            p.img = p.ctx.createImageData(w, h);
+            p.px = new Uint32Array(p.img.data.buffer, p.img.data.byteOffset, w * h);
+            p.whole = true;
+        }
+        if (p.whole) d = {x: 0, y: 0, w: raw.width, h: raw.height};
+        p.whole = false;
+        const r = grayAverage(readRaw, raw.width, raw.height, w, h, d, p.plain);
+        if (!r) return;
+        if (p.key !== tableKey) {  // (in another look than the table's: all of it in this one)
+            p.key = tableKey;
+            lookRect(p.plain, w, table, p.px, 0, 0, w, h);
+            p.ctx.putImageData(p.img, 0, 0);
             return;
         }
-        const out = areaAverage((x, y, w, h) => shownCtx.getImageData(x, y, w, h).data, shown.width, shown.height,
-            canvas.width, canvas.height, d, null);
-        if (!out) return;
-        const img = ctx.createImageData(out.w, out.h);
-        img.data.set(out.data);
-        ctx.putImageData(img, out.x, out.y);
+        lookRect(p.plain, w, table, p.px, r.x, r.y, r.w, r.h);
+        p.ctx.putImageData(p.img, 0, 0, r.x, r.y, r.w, r.h);
     }
+    // The look changed: all of p in it, from its levels (or, at a new size, the whole picture).
+    // false: nothing to draw (no picture yet, or it is in that look already).
+    function picLook(p) {
+        if (!p || !p.img || !raw.width || p.key === tableKey) return false;
+        if (p.whole || p.w !== p.canvas.width || p.h !== p.canvas.height) {
+            picUpdate(p, {x: 0, y: 0, w: raw.width, h: raw.height});
+            return true;
+        }
+        p.key = tableKey;
+        lookRect(p.plain, p.w, table, p.px, 0, 0, p.w, p.h);
+        p.ctx.putImageData(p.img, 0, 0);
+        return true;
+    }
+    const viewPic = picture(view, viewCtx);
     function presentSoon(x, y, w, h) {
         const r = {x, y, w, h};
         dirty = dirty ? union(dirty, r) : r;
@@ -2278,18 +2426,19 @@
     // Video PiP (where there is no Document PiP: Safari, Chromium on plain http, and Firefox there,
     // whose own button floats a video): out, a canvas of its own as big as the PiP window's pixels,
     // is its video (captureStream(0): a frame only when requestFrame says it changed, none while
-    // nothing does). base has the picture averaged into it as on the page (present, dirty rects
-    // only); drawPen lays it, the quick ink and the dot in out and sends the frame. While it floats
-    // the page's view is off (a placeholder in its place), and frames come from the ticker as well
-    // as animation frames, since the tab is usually hidden then. Made at the first hello, so a click
-    // can float it at once (the video must have had a frame).
+    // nothing does). base has the picture in it as on the page (vpip.pic, present: dirty rects
+    // only, and only while it floats); drawPen lays it, the quick ink and the dot in out and sends
+    // the frame. While it floats the page's view is off (a placeholder in its place), and frames come
+    // from the ticker as well as animation frames, since the tab is usually hidden then. Made at the
+    // first hello, so a click can float it at once (the video must have had a frame).
     function vpipMake() {
         if (vpip.made || (tier !== 'video' && tier !== 'firefox') || !raw.width) return;
         vpip.made = true;
-        // (In memory, as shown is: the capture takes each frame from out, which on the GPU can mean
+        // (In memory, as raw is: the capture takes each frame from out, which on the GPU can mean
         // reading all its pixels back at every frame; base is written from memory, putImageData.)
         vpip.base = document.createElement('canvas');
         vpip.baseCtx = vpip.base.getContext('2d', cpu);
+        vpip.pic = picture(vpip.base, vpip.baseCtx);
         vpip.out = document.createElement('canvas');
         vpip.outCtx = vpip.out.getContext('2d', {alpha: false, willReadFrequently: true});
         vpip.scratch = document.createElement('canvas');
@@ -2322,7 +2471,8 @@
         if (played && played.catch) played.catch(() => {});
     }
     // out and base sized to a w x h window (CSS pixels; half the screen's height before one is
-    // known), the screen whole in it, in device pixels, at most the Kindle's own.
+    // known), the screen whole in it, in device pixels, at most the Kindle's own. base gets the
+    // picture at its new size while it floats (vpipOn gives it the whole picture when it starts).
     function vpipFit(w, h) {
         const ratio = window.devicePixelRatio || 1;
         if (!w || !h) h = w = ((typeof screen !== 'undefined' && screen.availHeight) || 1000) * 0.5 * ratio;
@@ -2333,7 +2483,7 @@
         if (vpip.out.width === ow && vpip.out.height === oh) return;
         vpip.out.width = vpip.base.width = ow;
         vpip.out.height = vpip.base.height = oh;
-        averageInto(vpip.baseCtx, vpip.base, {x: 0, y: 0, w: raw.width, h: raw.height});
+        if (vpip.on) picUpdate(vpip.pic, {x: 0, y: 0, w: raw.width, h: raw.height});
         vpip.whole = true;
     }
     function vpipOpen() {
@@ -2381,7 +2531,7 @@
             vpip.outCtx.drawImage(vpip.out, 0, 0);
             if (vpip.frame) vpip.frame();
         }, 1000);
-        averageInto(vpip.baseCtx, vpip.base, {x: 0, y: 0, w: raw.width, h: raw.height});
+        picUpdate(vpip.pic, {x: 0, y: 0, w: raw.width, h: raw.height});
         vpip.whole = true;
         if (vpip.video.paused && vpip.video.play) {  // (a browser may have paused it, unseen in the page)
             const played = vpip.video.play();
@@ -2429,10 +2579,11 @@
         if (!raw.width) return;
         recordLabel();
         const as = recordAs;
-        film.width = as.film ? as.film.width : shown.width;  // (what the encoder takes: shown fits in it, averaged)
-        film.height = as.film ? as.film.height : shown.height;
+        film.width = as.film ? as.film.width : raw.width;  // (what the encoder takes: shown fits in it, averaged)
+        film.height = as.film ? as.film.height : raw.height;
         flat = as.ext !== 'webm';
         chunks = [];
+        shownMake({invert: inverted(), clear, light});  // (the screen in its look: what a recording takes)
         try {
             if (as.via === 'codecs') {
                 recorder = new CodecRecorder(film, as.codec, blob => {
@@ -2456,6 +2607,7 @@
         } catch (e) {
             recorder = null;
             flat = false;
+            unfilm();
             return;
         }
         filmAll();  // (CodecRecorder's first frame)
@@ -2466,7 +2618,13 @@
         recorder = null;
         flat = false;
         recordLabel();
-        if (filming()) filmAll();  // recording uses the newly laid-out picture
+        unfilm();
+    }
+    // Recording over: shown and film, each of the screen's size or near it, given back (#616).
+    function unfilm() {
+        shown.width = shown.height = film.width = film.height = 0;
+        shownLook = null;
+        filmPen = null;
     }
     function save(blob, ext) {
         const a = document.createElement('a');
@@ -2476,44 +2634,44 @@
         a.click();
         setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1000);
     }
-    // The rect of raw drawn again on the page: as it is, inverted, or with the paper made clear
-    // (each pixel the ink's color, black or inverted white, as opaque as it is dark), for a video
-    // over another picture; in the front light's color (lightColor) where it is light. In the pixels
-    // themselves, so a recording has them as they show.
+    // The rect of raw drawn again in shown, in its look (shownLook): as it is, inverted, or with the
+    // paper made clear (each pixel the ink's color, black or inverted white, as opaque as it is
+    // dark), for a video over another picture; in the front light's color (lightColor) where it is
+    // light. In the pixels themselves, so a recording has them as they show. Only while recording.
     function repaint(x, y, w, h) {
-        if (!w || !h) return;
-        const inv = inverted(), [r, g, b] = light, white = r === 255 && g === 255 && b === 255;
-        if (!clear && !inv && white) {
+        if (!w || !h || !shownLook || shown.width !== raw.width || shown.height !== raw.height) return;
+        if (plainLook(shownLook)) {
             shownCtx.clearRect(x, y, w, h);
             shownCtx.drawImage(raw, x, y, w, h, x, y, w, h);
-            presentSoon(x, y, w, h);
-            filmShown(x, y, w, h);
             return;
         }
-        const img = rawCtx.getImageData(x, y, w, h), p = img.data;
-        for (let i = 0; i < p.length; i += 4) {
-            const dark = 255 - p[i], lit = (inv ? dark : p[i]) / 255;
-            if (clear) {
-                if (inv) {
-                    p[i] = r;
-                    p[i + 1] = g;
-                    p[i + 2] = b;
-                } else {
-                    p[i] = p[i + 1] = p[i + 2] = 0;
-                }
-                p[i + 3] = dark;
-            } else {
-                p[i] = r * lit;
-                p[i + 1] = g * lit;
-                p[i + 2] = b * lit;
-            }
-        }
+        const img = rawCtx.getImageData(x, y, w, h), p = img.data, px = new Uint32Array(p.buffer, p.byteOffset, w * h);
+        for (let i = 0; i < px.length; i++) px[i] = shownTable[p[i * 4]];
         shownCtx.putImageData(img, x, y);
-        presentSoon(x, y, w, h);
-        filmShown(x, y, w, h);
     }
-    // A rect of raw made again from the page and the layers that show over it, then shown as repaint
-    // shows it.
+    // shown made whole again in the look as it stands, and film with it: when a recording starts, and
+    // after a look changed once no slider is held (#616: a drag's steps leave it as it was, and it
+    // catches up once, when the pointer lets go). Only while recording, and only when its look is
+    // not the one shown is in already (force: whatever it is in, as at a new screen).
+    function shownCatchUp(force) {
+        if (!filming() || held || !raw.width) return;
+        const want = {invert: inverted(), clear, light};
+        if (!force && shownLook && shownLook.invert === want.invert && shownLook.clear === want.clear &&
+            shownLook.light.join() === want.light.join() && shown.width === raw.width && shown.height === raw.height) return;
+        shownMake(want);
+        filmAll();
+    }
+    function shownMake(want) {
+        if (shown.width !== raw.width || shown.height !== raw.height) {
+            shown.width = raw.width;
+            shown.height = raw.height;
+        }
+        shownLook = want;
+        lookTable(want, shownTable);
+        repaint(0, 0, raw.width, raw.height);
+    }
+    // A rect of raw made again from the page and the layers that show over it, then shown where the
+    // picture is (presentSoon) and in a recording (repaint, filmShown).
     function compose(x, y, w, h) {
         const x0 = Math.max(0, Math.floor(x)), y0 = Math.max(0, Math.floor(y));
         const x1 = Math.min(raw.width, Math.ceil(x + w)), y1 = Math.min(raw.height, Math.ceil(y + h));
@@ -2524,7 +2682,11 @@
             const ix0 = Math.max(x0, l.x), iy0 = Math.max(y0, l.y), ix1 = Math.min(x1, l.x + l.w), iy1 = Math.min(y1, l.y + l.h);
             if (ix1 > ix0 && iy1 > iy0) rawCtx.drawImage(l.bmp, ix0 - l.x, iy0 - l.y, ix1 - ix0, iy1 - iy0, ix0, iy0, ix1 - ix0, iy1 - iy0);
         });
-        repaint(x0, y0, x1 - x0, y1 - y0);
+        presentSoon(x0, y0, x1 - x0, y1 - y0);
+        if (filming()) {
+            repaint(x0, y0, x1 - x0, y1 - y0);
+            filmShown(x0, y0, x1 - x0, y1 - y0);
+        }
     }
     // The toast goes with any state but awake, as the pen does: the Kindle's sleep screen has none, and
     // one over the pairing card is never shown. (Awake again, the stream says whether one is up.)
@@ -2560,8 +2722,8 @@
                     // ink until a batch says which ink epoch it is in.
                     tileInk = batchAck = batchInk = paintedAck = paintedAckMs = paintedInk = 0;
                     const w = d.getUint16(2, true), h = d.getUint16(4, true);
-                    raw.width = shown.width = page.width = w;
-                    raw.height = shown.height = page.height = h;
+                    raw.width = page.width = w;
+                    raw.height = page.height = h;
                     pageCtx.fillStyle = rawCtx.fillStyle = '#fff';
                     pageCtx.fillRect(0, 0, w, h);
                     rawCtx.fillRect(0, 0, w, h);
@@ -2577,7 +2739,7 @@
                     presentSoon(0, 0, w, h);
                     if (vpip.made) vpipFit(vpip.win && vpip.win.width, vpip.win && vpip.win.height);
                     else vpipMake();
-                    if (filming()) filmAll();
+                    shownCatchUp(true);  // (recording: shown and film anew, of the new screen)
                     tileHellos++;
                     for (const wake of helloWaiters.splice(0)) wake();
                 } else if (type === 2 && body.length > 8) {

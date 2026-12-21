@@ -10,13 +10,27 @@
 const fs = require('fs'), path = require('path'), vm = require('vm');
 const SOURCE = fs.readFileSync(path.join(__dirname, '../web/live.js'), 'utf8');
 
+// Typed arrays that count the bytes the page asks for (#616): one made of a length or copied from
+// another, not a view of bytes there already (a buffer).
+function counted(Base, tally) {
+    return class extends Base {
+        constructor(a, ...rest) {
+            super(a, ...rest);
+            if (typeof a === 'number' || (a && typeof a === 'object' && !(a instanceof ArrayBuffer))) tally.arrays += this.byteLength;
+        }
+    };
+}
 // A page on stand-ins. respond(url) answers its fetches (a stream by default: page.readers[url]
 // gets what the test pushes); timers are kept for the test to run (page.timers), intervals too
 // (page.intervals). opts: storage (an object: localStorage works, kept there), window and
-// document (added to theirs), canvas (added to each canvas), video (added to each video).
+// document (added to theirs), globals (added to the page's), canvas (added to each canvas), video
+// (added to each video), pixels (each canvas keeps the pixels putImageData puts in it, ctx.px, as
+// big as the canvas was then), source (another live.js's text: the one before, for the memory
+// counts). page.tally: the bytes the page asked for by getImageData (read), createImageData
+// (made) and typed arrays (arrays), as they add up.
 function page(respond, opts = {}) {
     const canvases = [], raf = [], readers = {}, handlers = {}, timers = [], fetches = [], toggles = [], elements = [];
-    const intervals = [];
+    const intervals = [], tally = {read: 0, made: 0, arrays: 0};
     // The page's clock (performance.now): each paint is a frame 100 ms later, so a sample that came
     // before it has played out (the playout holds samples back by at most 20 ms).
     let clock = 1000;
@@ -34,10 +48,18 @@ function page(respond, opts = {}) {
             addEventListener(type, fn) { (this.listeners[type] = this.listeners[type] || []).push(fn); this[type] = fn; }, listeners: {}};
         elements.push(e);
         if (tag === 'canvas') {
-            const ctx = {calls: [], getImageData(x, y, w, h) { return {data: new Uint8ClampedArray(w * h * 4)}; },
-                createImageData(w, h) { return {data: new Uint8ClampedArray(w * h * 4)}; }};
+            const ctx = {calls: [], getImageData(x, y, w, h) { ctx.calls.push(['getImageData', x, y, w, h]); tally.read += w * h * 4;
+                    return {width: w, height: h, data: new Uint8ClampedArray(w * h * 4)}; },
+                createImageData(w, h) { tally.made += w * h * 4; return {width: w, height: h, data: new Uint8ClampedArray(w * h * 4)}; }};
             for (const op of ['save', 'restore', 'beginPath', 'arc', 'fill', 'stroke', 'moveTo', 'lineTo', 'rect', 'clip',
                 'scale', 'fillRect', 'clearRect', 'drawImage', 'putImageData']) ctx[op] = (...args) => ctx.calls.push([op, ...args]);
+            if (opts.pixels) ctx.putImageData = (img, dx, dy, sx = 0, sy = 0, sw = img.width, sh = img.height) => {
+                ctx.calls.push(['putImageData', img, dx, dy, sx, sy, sw, sh]);
+                if (!ctx.px || ctx.px.length !== e.width * e.height * 4) ctx.px = new Uint8ClampedArray(e.width * e.height * 4);
+                const iw = img.width || e.width;
+                for (let y = sy; y < sy + sh; y++)
+                    ctx.px.set(img.data.subarray((y * iw + sx) * 4, (y * iw + sx + sw) * 4), ((dy + y) * e.width + dx + sx) * 4);
+            };
             e.getContext = () => ctx; e.ctx = ctx; canvases.push(e);
             // (each new size of its pixels, which clears it, counted)
             let w = 0, h = 0;
@@ -60,7 +82,8 @@ function page(respond, opts = {}) {
             const pending = [], chunks = [];
             const reader = {read() { return chunks.length ? Promise.resolve(chunks.shift()) : new Promise(r => pending.push(r)); },
                 push(value) { const item = {value, done: false}; if (pending.length) pending.shift()(item); else chunks.push(item); },
-                end() { const item = {value: undefined, done: true}; if (pending.length) pending.shift()(item); else chunks.push(item); }};
+                end() { const item = {value: undefined, done: true}; if (pending.length) pending.shift()(item); else chunks.push(item); },
+                cancel() { reader.cancelled = true; reader.end(); return Promise.resolve(); }};
             readers[url] = reader; return reader;
         }}};
     }
@@ -75,8 +98,10 @@ function page(respond, opts = {}) {
     const document = Object.assign({getElementById: id => id === 'live' ? host : null, createElement: element, body, title: 'Live',
         documentElement: html, pictureInPictureEnabled: false, querySelectorAll: () => [],
         addEventListener(name, fn) { handlers['document.' + name] = fn; }}, opts.document);
-    const context = {console, Uint8Array, Uint8ClampedArray, DataView, Blob, performance: {now: () => clock}, Promise, Math, Number, Date,
-        JSON, Set, Map, Object, Array, String, document,
+    const context = {console, Uint8Array: counted(Uint8Array, tally), Uint8ClampedArray: counted(Uint8ClampedArray, tally),
+        Uint32Array: counted(Uint32Array, tally), Float32Array: counted(Float32Array, tally), Float64Array: counted(Float64Array, tally),
+        DataView, Blob, performance: {now: () => clock}, Promise, Math, Number, Date,
+        JSON, Set, Map, Object, Array, String, document, ...opts.globals,
         window: Object.assign({GRIMOIRE_LIVE_WORDS: words, fetch, ReadableStream: function () {}, createImageBitmap: () => imagePromise,
             devicePixelRatio: 1, document}, opts.window), fetch, createImageBitmap: () => imagePromise, innerHeight: 150, innerWidth: 800,
         localStorage: store ? {getItem: k => k in store ? store[k] : null, setItem(k, v) { store[k] = String(v); }}
@@ -85,8 +110,8 @@ function page(respond, opts = {}) {
         location: {replace() {}, reload() {}},
         requestAnimationFrame: fn => raf.push(fn), addEventListener: (name, fn) => { handlers[name] = fn; },
         setInterval: (fn, ms) => intervals.push({fn, ms}), setTimeout: (fn, ms) => timers.push({fn, ms}), clearTimeout() {}};
-    vm.runInNewContext(SOURCE, context);
-    return {canvases, raf, readers, handlers, timers, intervals, fetches, toggles, decode, elements, host, body, document,
+    vm.runInNewContext(opts.source || SOURCE, context);
+    return {canvases, raf, readers, handlers, timers, intervals, fetches, toggles, decode, elements, host, body, document, tally,
         get focused() { return focused; }, get now() { return clock; }, get fullscreen() { return fullscreen; },
         view: canvases[3], button: label => elements.find(e => e.tag === 'button' && e.textContent === label),
         overlay: canvases[5].ctx, raw: canvases[1].ctx,
@@ -102,6 +127,17 @@ function hello(epoch) {
     const p = new Uint8Array(12), d = new DataView(p.buffer);
     [3, 100, 100, 64].forEach((v, i) => d.setUint16(i * 2, v, true)); d.setUint32(8, epoch, true);
     return frame(1, p);
+}
+// A hello of a w x h screen, and a tile of a rect of it (its PNG is the stand-in's, decoded alike).
+function helloOf(w, h, epoch = 1) {
+    const p = new Uint8Array(12), d = new DataView(p.buffer);
+    [3, w, h, 64].forEach((v, i) => d.setUint16(i * 2, v, true)); d.setUint32(8, epoch, true);
+    return frame(1, p);
+}
+function tileOf(x, y, w, h) {
+    const b = new Uint8Array(9), d = new DataView(b.buffer);
+    [x, y, w, h].forEach((v, i) => d.setUint16(i * 2, v, true));
+    return frame(2, b);
 }
 function batch(ack, ink, ms = 100) {
     const p = new Uint8Array(20), d = new DataView(p.buffer);
@@ -121,11 +157,138 @@ function sample(id, x, flags, epoch = 1, ms = 100, reset = false) {
     d.setUint16(16, x, true); d.setUint16(18, 40, true); d.setUint16(20, 32768, true);
     p[24] = 2; p[25] = flags; return frame(7, p);
 }
+// A putImageData of a 100 x 100 screen's whole picture (into the view at the screen's size).
+const whole = c => c[0] === 'putImageData' && c.slice(2).join() === '0,0,0,0,100,100';
 // What the overlay shows once the frame is painted: what was drawn on it after its last clear (a
 // paint can draw it more than once).
 const shownCalls = o => o.calls.slice(o.calls.map(c => c[0]).lastIndexOf('clearRect') + 1);
 const has = (o, op) => shownCalls(o).some(c => c[0] === op);
 const inks = o => has(o, 'fill') || has(o, 'stroke');
+
+// #616's reference: the look as it was laid on before it (web/live.js 2.4's repaint(), here whole
+// and unchanged): raw's pixels (opaque gray, as the tiles are) drawn again in shown, as they are
+// where the look is plain, else in the light (look.light), inverted (look.invert), or with the paper
+// made clear (look.clear: each pixel the ink's color, black or the light while inverted, as opaque
+// as it is dark). Then shown in a dw x dh canvas as before (averageInto): a copy at the screen's
+// size, else each pixel the alpha-weighted mean of what it covers (areaAverage, unchanged).
+const {areaAverage, grayAverage, lookRect, lookTable, shade, INK_LEVEL, BAND} = require('../web/live.js');
+function oldRepaint(src, look) {
+    const p = Uint8ClampedArray.from(src), inv = look.invert, [r, g, b] = look.light;
+    if (!look.clear && !inv && r === 255 && g === 255 && b === 255) return p;  // (drawImage: a copy)
+    for (let i = 0; i < p.length; i += 4) {
+        const dark = 255 - p[i], lit = (inv ? dark : p[i]) / 255;
+        if (look.clear) {
+            if (inv) {
+                p[i] = r;
+                p[i + 1] = g;
+                p[i + 2] = b;
+            } else {
+                p[i] = p[i + 1] = p[i + 2] = 0;
+            }
+            p[i + 3] = dark;
+        } else {
+            p[i] = r * lit;
+            p[i + 1] = g * lit;
+            p[i + 2] = b * lit;
+        }
+    }
+    return p;
+}
+function oldShow(shown, sw, sh, dw, dh) {
+    if (dw === sw && dh === sh) return shown;
+    return areaAverage(rectOf(shown, sw), sw, sh, dw, dh, {x: 0, y: 0, w: sw, h: sh}, null).data;
+}
+// read(x, y, w, h) of a picture sw wide: its rect, as getImageData gives it.
+function rectOf(p, sw) {
+    return (x, y, w, h) => {
+        const o = new Uint8ClampedArray(w * h * 4);
+        for (let r = 0; r < h; r++) o.set(p.subarray(((y + r) * sw + x) * 4, ((y + r) * sw + x + w) * 4), r * w * 4);
+        return o;
+    };
+}
+// The page's path since #616, its pure parts: raw's levels averaged to dw x dh, the look laid on.
+function newShow(src, sw, sh, dw, dh, look) {
+    const plane = new Uint8ClampedArray(dw * dh), px = new Uint32Array(dw * dh);
+    grayAverage(rectOf(src, sw), sw, sh, dw, dh, {x: 0, y: 0, w: sw, h: sh}, plane);
+    lookRect(plane, dw, lookTable(look), px, 0, 0, dw, dh);
+    return new Uint8ClampedArray(px.buffer);
+}
+// The largest difference of a channel between two pictures; a pixel with no alpha in both has no
+// color (a canvas keeps its pixels premultiplied).
+function worst(a, b) {
+    let m = 0;
+    for (let i = 0; i < a.length; i += 4)
+        for (let c = a[i + 3] || b[i + 3] ? 0 : 3; c < 4; c++) m = Math.max(m, Math.abs(a[i + c] - b[i + c]));
+    return m;
+}
+// top ([r, g, b, alpha 0..1]: the quick ink) over each pixel of a and of b, as the browser lays one
+// canvas over another (source-over), and the largest difference that leaves; under: a and b over
+// it instead (video PiP's picture over its fill: a video has no transparency).
+function worstOver(a, b, top, under) {
+    let m = 0;
+    const lay = (t, p, i) => {
+        const ta = t[3], pa = p[i + 3] / 255, oa = ta + pa * (1 - ta);
+        return oa ? [0, 1, 2].map(c => Math.round((t[c] * ta + p[i + c] * pa * (1 - ta)) / oa)).concat(Math.round(oa * 255)) : [0, 0, 0, 0];
+    };
+    for (let i = 0; i < a.length; i += 4) {
+        const x = under ? lay([a[i], a[i + 1], a[i + 2], a[i + 3] / 255], under, 0) : lay(top, a, i);
+        const y = under ? lay([b[i], b[i + 1], b[i + 2], b[i + 3] / 255], under, 0) : lay(top, b, i);
+        for (let c = 0; c < 4; c++) m = Math.max(m, Math.abs(x[c] - y[c]));
+    }
+    return m;
+}
+// A W x H screen in the Kindle's grays (opaque, as raw is): paper, 1 px ruling every 23 rows and a
+// margin line, a checkerboard of ink and paper and an ordered dither of four grays, a ramp through
+// every level, and gray ink: a pen's 2 px line, a pencil's 1 px line, a highlighter's band.
+function screenOf(W, H) {
+    const p = new Uint8ClampedArray(W * H * 4);
+    for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+        let v = 255;
+        if (y % 23 === 7) v = 205;
+        if (x === 41) v = 150;
+        if (x >= 60 && x < 140 && y >= 50 && y < 130) v = (x + y) & 1 ? 0 : 255;
+        if (x >= 150 && x < 230 && y >= 50 && y < 130) v = [0, 170, 85, 255][(x & 1) + 2 * (y & 1)];
+        if (y >= 140 && y < 160) v = Math.min(255, Math.max(0, x - 70));
+        if (Math.abs(y - 200 - x / 2) < 1) v = 38;
+        if (Math.abs(y - 330 - Math.round(20 * Math.sin(x / 17))) < 0.5) v = 12;
+        if (y >= 400 && y < 418 && x >= 30 && x < 300) v = Math.min(v, 110);
+        const i = (y * W + x) * 4;
+        p[i] = p[i + 1] = p[i + 2] = v;
+        p[i + 3] = 255;
+    }
+    return p;
+}
+// What the page asks for (#616) on a 1920 x 2560 screen at Fit in a 1440 x 900 window at two
+// device pixels a CSS pixel (a 1302 x 1736 view): bytes by getImageData (read), createImageData
+// (made) and typed arrays (arrays), in one step of a Warmth drag and in one page turn (a tile over
+// the whole screen), each the second of two (the first makes what is kept), and all until the
+// first hello's picture is drawn (first). source: another live.js's text (the one before #616, for
+// the table its pull request has), else this one.
+async function memory(source) {
+    const q = page(null, {source, window: {devicePixelRatio: 2}});
+    const vp = q.elements.find(e => e.className === 'viewport');
+    vp.clientWidth = 1440;
+    vp.clientHeight = 900;
+    await turn();
+    const t = q.readers['/live/stream'];
+    t.push(helloOf(1920, 2560)); t.push(frame(5, new Uint8Array([0, 0, 255]))); await turn(); q.paint();
+    const first = Object.assign({}, q.tally);
+    q.decode({close() {}});
+    const measure = async act => {
+        const was = Object.assign({}, q.tally);
+        await act();
+        return {read: q.tally.read - was.read, made: q.tally.made - was.made, arrays: q.tally.arrays - was.arrays};
+    };
+    const pageTurn = async () => { t.push(tileOf(0, 0, 1920, 2560)); t.push(batch(0, 1)); for (let i = 0; i < 4; i++) await turn(); q.paint(); };
+    const warmth = q.elements.find(e => e.tag === 'input' && e.max === '24');
+    let level = 12;
+    const step = async () => { warmth.listeners.pointerdown[0]({}); warmth.value = String(--level); warmth.input(); q.paint(); };
+    await measure(pageTurn);
+    const turned = await measure(pageTurn);
+    await measure(step);
+    const stepped = await measure(step);
+    return {view: [q.view.width, q.view.height], first, turn: turned, step: stepped};
+}
 
 module.exports = async function browserChecks(ok) {
     // A real pop-out moves the same live DOM, rather than making a second client/video.
@@ -471,12 +634,13 @@ module.exports = async function browserChecks(ok) {
         const viewport = q.elements.find(e => e.className === 'viewport');
         viewport.clientWidth = 142;
         q.handlers.resize(); q.handlers.resize();
-        q.view.ctx.calls = []; q.paint();
-        ok('resize: a new size is one new canvas, scaled by the browser at once while the resize lasts', q.view.width === 50 &&
-            q.view.sized === sized + 2 && q.view.ctx.calls.some(c => c[0] === 'drawImage' && c[1] === q.canvases[2]) &&
-            !q.view.ctx.calls.some(c => c[0] === 'putImageData'));
+        q.view.ctx.calls = []; q.raw.calls = []; q.paint();
+        ok('resize: while it lasts the canvas keeps its pixels, which the browser scales to the new size: nothing drawn or read (#616)',
+            q.view.width === 100 && q.view.style.width === '50px' && q.view.sized === sized && q.view.ctx.calls.length === 0 &&
+            !q.raw.calls.some(c => c[0] === 'getImageData'));
         q.timers.filter(t => t.ms === 150).pop().fn(); q.paint();
-        ok('resize: and the exact picture 150 ms after the last', q.view.ctx.calls.some(c => c[0] === 'putImageData'));
+        ok('resize: and 150 ms after the last, one new canvas, the exact picture in it', q.view.width === 50 &&
+            q.view.sized === sized + 2 && q.view.ctx.calls.some(c => c[0] === 'putImageData'));
     }
     // The rail: its sheets, buttons that give focus back after a click, keys between its buttons,
     // and fading only when it could cover the page and nothing moves.
@@ -562,7 +726,7 @@ module.exports = async function browserChecks(ok) {
         pipWin.listeners.pagehide();
         q.paint();
         ok('pip: closed, the same picture comes back, drawn whole', pipWin.closed && pip['@aria-pressed'] === 'false' &&
-            q.view.ctx.calls.some(c => c[0] === 'drawImage' && c[1] === q.canvases[2] && c.slice(2, 6).join() === '0,0,100,100'));
+            q.view.ctx.calls.some(whole));
     }
     // Video picture in picture (no Document PiP): its own canvas's video, a frame only when the
     // picture changed, drawn by animation frames or (a hidden tab) the ticker; the page's view and
@@ -613,7 +777,7 @@ module.exports = async function browserChecks(ok) {
         video.leavepictureinpicture();
         q.paint();
         ok('pip (video): ended, the view is drawn whole again', pip['@aria-pressed'] === 'false' &&
-            q.view.ctx.calls.slice(viewCalls).some(c => c[0] === 'drawImage' && c[1] === q.canvases[2] && c.slice(2, 6).join() === '0,0,100,100'));
+            q.view.ctx.calls.slice(viewCalls).some(whole));
     }
     // Video PiP with this tab hidden (behind the floating window): no animation frames, and Firefox
     // Nightly 161 slows every timer of a hidden tab, a Worker's too, to once a second. A batch or a
@@ -734,10 +898,10 @@ module.exports = async function browserChecks(ok) {
             data[4] = data[5] = data[6] = 0;
             return {data};
         };
-        const shownCtx = q.canvases[2].ctx;
-        q.draws = () => shownCtx.calls.filter(c => c[0] === 'putImageData').length;
+        const viewCtx = q.view.ctx;  // (the view at the screen's size: one of its pixels each)
+        q.draws = () => viewCtx.calls.filter(c => c[0] === 'putImageData').length;
         q.px = i => {  // (pixel i of the picture as last drawn: r,g,b,a)
-            const c = shownCtx.calls.filter(c => c[0] === 'putImageData').pop();
+            const c = viewCtx.calls.filter(c => c[0] === 'putImageData').pop();
             return Array.from(c[1].data.slice(i * 4, i * 4 + 4)).join();
         };
         const range = max => q.elements.find(e => e.tag === 'input' && e.type === 'range' && e.max === max);
@@ -869,4 +1033,187 @@ module.exports = async function browserChecks(ok) {
             warmth.value === '3' && bright.value === '35' && px(0) === lit(3, 35) && posts[4] === 'brightness=35' &&
             posts.length === 5 && q.button('follow').hidden === false);
     }
+    // #616: the look laid on at the picture's own size, after the mean, gives the pixels the look
+    // laid on the screen's every pixel before it gave (oldRepaint, kept above), within 1 of 255 a
+    // channel: on a screen of thin ruling, dither, a ramp and gray ink, in every look the page has,
+    // at the sizes the view, video PiP and Actual size take; quick ink laid over either the same, and
+    // video PiP's picture over its fill. A recording's picture (the screen's own pixels, by the
+    // table) is the old loop's to the bit.
+    {
+        const W = 397, H = 531, src = screenOf(W, H);
+        const looks = {'plain': {invert: false, clear: false, light: [255, 255, 255]},
+            'inverted': {invert: true, clear: false, light: [255, 255, 255]},
+            'a warm light': {invert: false, clear: false, light: pictureLight(24, 100)},
+            'a dim light': {invert: false, clear: false, light: pictureLight(0, 10)},
+            'halfway warm at 90%': {invert: false, clear: false, light: pictureLight(12, 90)},
+            'inverted in a warm dim light': {invert: true, clear: false, light: pictureLight(20, 35)},
+            'transparent paper': {invert: false, clear: true, light: pictureLight(12, 90)},
+            'transparent paper, inverted': {invert: true, clear: true, light: pictureLight(24, 60)}};
+        for (const [name, look] of Object.entries(looks)) {
+            const shown = oldRepaint(src, look), fill = (look.invert ? [0, 0, 0] : look.light).concat(255);
+            let w = 0, wi = 0, wv = 0;
+            for (const [dw, dh] of [[131, 175], [224, 300], [112, 150], [W, H]]) {
+                const was = oldShow(shown, W, H, dw, dh), now = newShow(src, W, H, dw, dh, look);
+                w = Math.max(w, worst(was, now));
+                for (const tool of [0, 3, 4]) for (const opacity of [0.35, 1]) {  // (the pen, white ink, the highlighter)
+                    const [r, g, b, a] = shade(tool === 3 ? 255 : INK_LEVEL[tool], look);
+                    wi = Math.max(wi, worstOver(was, now, [r, g, b, opacity * a]));
+                }
+                wv = Math.max(wv, worstOver(was, now, null, fill));
+            }
+            ok('look (#616), ' + name + ': the pixels laid on after the mean are the old ones within 1 at every size (' + w +
+               '), with quick ink over them (' + wi + ') and in video PiP over its fill (' + wv + ')', w <= 1 && wi <= 1 && wv <= 1);
+        }
+        let differ = 0;
+        for (const look of Object.values(looks)) {
+            const table = lookTable(look), px = new Uint32Array(W * H), was = oldRepaint(src, look);
+            for (let i = 0; i < W * H; i++) px[i] = table[src[i * 4]];
+            const now = new Uint8ClampedArray(px.buffer);
+            for (let i = 0; i < now.length; i++) if (now[i] !== was[i]) differ++;
+        }
+        ok('look (#616): a recording\'s picture, the screen\'s own pixels by the table, is the old loop\'s to the bit, in every look', differ === 0);
+        // A changed rect's levels are the whole picture's, read a band at a time.
+        let seed = 5, mismatched = 0, largest = 0;
+        const rnd = () => (seed = (seed * 1103515245 + 12345) & 0x7fffffff) / 0x7fffffff;
+        for (const [dw, dh] of [[131, 175], [W, H], [200, 90]]) {
+            const all = new Uint8ClampedArray(dw * dh);
+            grayAverage(rectOf(src, W), W, H, dw, dh, {x: 0, y: 0, w: W, h: H}, all);
+            for (let k = 0; k < 40; k++) {
+                const x = Math.floor(rnd() * W), y = Math.floor(rnd() * H);
+                const d = {x, y, w: 1 + Math.floor(rnd() * (W - x)), h: 1 + Math.floor(rnd() * (H - y))};
+                const part = new Uint8ClampedArray(dw * dh), rows = [];
+                const r = grayAverage((rx, ry, rw, rh) => { rows.push(rh); return rectOf(src, W)(rx, ry, rw, rh); }, W, H, dw, dh, d, part);
+                largest = Math.max(largest, ...rows);
+                for (let yy = r.y; yy < r.y + r.h; yy++) for (let xx = r.x; xx < r.x + r.w; xx++)
+                    if (part[yy * dw + xx] !== all[yy * dw + xx]) mismatched++;
+            }
+        }
+        ok('look (#616): a changed rect\'s levels are the whole picture\'s, read ' + BAND + ' rows at most at a time',
+           mismatched === 0 && largest <= BAND);
+    }
+    // The page itself (#616): its view at Fit (224 x 300 of a 397 x 531 screen) and at Actual size,
+    // and a recording's picture, against the reference, in each look its controls give. A slider
+    // step reads none of the screen's pixels and draws the view once, at its size; a recording's
+    // picture waits while the slider is held and catches up once, when it is let go.
+    {
+        const W = 397, H = 531, src = screenOf(W, H), read = rectOf(src, W);
+        const store = {'grimoire.live.warmth': '0', 'grimoire.live.brightness': '100'};
+        let rec = null;
+        class Recorder {
+            static isTypeSupported(t) { return /^video\/mp4/.test(t); }
+            constructor() { rec = this; }
+            start() {}
+            stop() { try { this.onstop(); } catch (e) { /* (saving the file: no stand-in for it) */ } }
+        }
+        const q = page(null, {pixels: true, storage: store, globals: {MediaRecorder: Recorder}, window: {MediaRecorder: Recorder},
+            canvas: {captureStream: () => ({getVideoTracks: () => [{}]})}});
+        q.raw.getImageData = (x, y, w, h) => { q.raw.calls.push(['getImageData', x, y, w, h]); return {width: w, height: h, data: read(x, y, w, h)}; };
+        const vp = q.elements.find(e => e.className === 'viewport');
+        vp.clientWidth = 392;
+        vp.clientHeight = 332;
+        await turn();
+        const t = q.readers['/live/stream'];
+        t.push(helloOf(W, H)); t.push(frame(5, new Uint8Array([0, 0, 255]))); await turn(); q.paint();
+        const reads = () => q.raw.calls.filter(c => c[0] === 'getImageData').length;
+        const puts = () => q.view.ctx.calls.filter(c => c[0] === 'putImageData').length;
+        const range = max => q.elements.find(e => e.tag === 'input' && e.type === 'range' && e.max === max);
+        const warmth = range('24'), bright = range('100');
+        const lookNow = (invert, clear, warm, b) => ({invert, clear, light: pictureLight(warm, b)});
+        const same = (look, dw = 224, dh = 300) => worst(oldShow(oldRepaint(src, look), W, H, dw, dh), q.view.ctx.px);
+        ok('page (#616): the view at Fit is 224 x 300, in the plain look, the old pixels within 1 (' + same(lookNow(false, false, 0, 100)) + ')',
+           q.view.width === 224 && q.view.height === 300 && same(lookNow(false, false, 0, 100)) <= 1);
+        // A drag's steps, warmth then brightness: each frame one draw of the view, no read.
+        let r0 = reads(), p0 = puts(), steps = [];
+        warmth.listeners.pointerdown[0]({});
+        for (const v of ['8', '16', '24']) { warmth.value = v; warmth.input(); q.paint(); steps.push(same(lookNow(false, false, Number(v), 100))); }
+        q.handlers['document.pointerup']({});
+        q.paint();
+        bright.listeners.pointerdown[0]({});
+        for (const v of ['50', '10']) { bright.value = v; bright.input(); q.paint(); steps.push(same(lookNow(false, false, 24, Number(v)))); }
+        q.handlers['document.pointerup']({});
+        q.paint();
+        ok('page (#616): five slider steps, a warm light to a dim one: no read of the screen, one draw of the view each, the old pixels within 1 (' +
+           steps + ')', reads() === r0 && puts() === p0 + 5 && steps.every(x => x <= 1));
+        const invert = q.button('invert'), clear = q.button('clear');
+        const checks = [];
+        r0 = reads();
+        invert.click(); q.paint(); checks.push(same(lookNow(true, false, 24, 10)));
+        clear.click(); q.paint(); checks.push(same(lookNow(true, true, 24, 10)));
+        invert.click(); q.paint(); checks.push(same(lookNow(false, true, 24, 10)));
+        clear.click(); q.paint(); checks.push(same(lookNow(false, false, 24, 10)));
+        ok('page (#616): inverted, transparent paper (inverted and not) and back: no read, the old pixels within 1 (' + checks + ')',
+           reads() === r0 && checks.every(x => x <= 1));
+        // A page turn reads the screen once, a band at a time; a tile's change reads what it reaches.
+        q.decode({close() {}});
+        r0 = reads();
+        t.push(tileOf(0, 0, W, H)); t.push(batch(0, 1)); for (let i = 0; i < 4; i++) await turn(); q.paint();
+        const turned = q.raw.calls.filter(c => c[0] === 'getImageData').slice(r0);
+        ok('page (#616): a page turn reads the screen once, ' + BAND + ' rows at most a read (' + turned.length + ' reads)',
+           turned.reduce((n, c) => n + c[3] * c[4], 0) === W * H && turned.every(c => c[4] <= BAND) && same(lookNow(false, false, 24, 10)) <= 1);
+        // Actual size: the view at the screen's own pixels, a look step still no read.
+        q.elements.find(e => e.tag === 'button' && e.title === 'actual').click(); q.paint();
+        r0 = reads();
+        warmth.listeners.pointerdown[0]({}); warmth.value = '12'; warmth.input(); q.paint();
+        q.handlers['document.pointerup']({}); q.paint();
+        ok('page (#616): at Actual size a step reads nothing either, the old pixels within 1 (' + same(lookNow(false, false, 12, 10), W, H) + ')',
+           q.view.width === W && reads() === r0 && same(lookNow(false, false, 12, 10), W, H) <= 1);
+        // Recording: shown made (the screen's own size), in the look; held, it waits; let go, once.
+        const shown = q.canvases[2], record = q.elements.find(e => e.className === 'ic ic-rec');
+        ok('page (#616): no recording, no picture of the screen\'s size in the look (shown is 0 x 0)', shown.width === 0);
+        r0 = reads();
+        record.click();
+        const exact = look => { const a = oldRepaint(src, look), b = shown.ctx.px; let n = 0; for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) n++; return n; };
+        ok('page (#616): Record makes shown, once, the old loop\'s pixels to the bit', !!rec && shown.width === W && reads() === r0 + 1 &&
+           exact(lookNow(false, false, 12, 10)) === 0);
+        const shownPuts = () => shown.ctx.calls.filter(c => c[0] === 'putImageData').length, s0 = shownPuts();
+        r0 = reads();
+        bright.listeners.pointerdown[0]({});
+        for (const v of ['30', '60', '95']) { bright.value = v; bright.input(); q.paint(); }
+        ok('page (#616): recording, a drag\'s steps leave shown as it was: no read, no draw', reads() === r0 && shownPuts() === s0);
+        q.handlers['document.pointerup']({}); q.paint();
+        ok('page (#616): let go, shown catches up once, in the look reached, to the bit', reads() === r0 + 1 && shownPuts() === s0 + 1 &&
+           exact(lookNow(false, false, 12, 95)) === 0);
+        record.click();
+        ok('page (#616): the recording stopped, shown and film are given back (0 x 0)', shown.width === 0 && q.canvases[6].width === 0);
+    }
+    // Video PiP's picture (#616): averaged from the screen once when it floats, then, in a look step,
+    // laid in the new look with no read; the old pixels within 1 (112 x 150 in a 150 x 150 window).
+    {
+        const W = 397, H = 531, src = screenOf(W, H), read = rectOf(src, W);
+        const track = {frames: 0, requestFrame() { this.frames++; }};
+        const vwin = {width: 150, height: 150, addEventListener() {}};
+        const q = page(null, {pixels: true, storage: {'grimoire.live.warmth': '6', 'grimoire.live.brightness': '80'},
+            window: {HTMLCanvasElement: {prototype: {captureStream() {}}}, HTMLVideoElement: {prototype: {requestPictureInPicture() {}}}},
+            document: {pictureInPictureEnabled: true, pictureInPictureElement: null},
+            canvas: {captureStream() { return {getVideoTracks: () => [track]}; }},
+            video: {play: () => Promise.resolve(), requestPictureInPicture: () => Promise.resolve(vwin)}});
+        q.raw.getImageData = (x, y, w, h) => { q.raw.calls.push(['getImageData', x, y, w, h]); return {width: w, height: h, data: read(x, y, w, h)}; };
+        await turn();
+        const t = q.readers['/live/stream'];
+        const reads = () => q.raw.calls.filter(c => c[0] === 'getImageData').reduce((n, c) => n + c[3] * c[4], 0);
+        t.push(helloOf(W, H)); t.push(frame(5, new Uint8Array([0, 0, 255]))); await turn(); q.paint();
+        const atHello = reads();
+        q.button('pictureInPicture').click(); await turn(); q.paint();
+        const base = q.canvases.find(c => c.width === 112 && c.height === 150 && c.ctx.px);
+        const same = look => worst(oldShow(oldRepaint(src, look), W, H, 112, 150), base.ctx.px);
+        ok('pip (video, #616): made at the first hello without reading the screen; floating, its picture the old one within 1 (' +
+           same({invert: false, clear: false, light: pictureLight(6, 80)}) + ')', !!base && atHello === W * H &&
+           same({invert: false, clear: false, light: pictureLight(6, 80)}) <= 1);
+        const r0 = reads(), warmth = q.elements.find(e => e.tag === 'input' && e.max === '24');
+        warmth.listeners.pointerdown[0]({}); warmth.value = '20'; warmth.input(); q.paint();
+        q.button('invert').click(); q.paint();
+        ok('pip (video, #616): a look step while it floats reads nothing, its picture the old one within 1 (' +
+           same({invert: true, clear: false, light: pictureLight(20, 80)}) + ')', reads() === r0 &&
+           same({invert: true, clear: false, light: pictureLight(20, 80)}) <= 1);
+    }
+    // #616: what the page asks for at a 1920 x 2560 screen (the table in the pull request has the page
+    // before it too): a look step no read of the screen, nothing made; a page turn one read of it.
+    {
+        const m = await memory(), screen = 1920 * 2560 * 4, mb = n => (n / 1e6).toFixed(2) + ' MB';
+        ok('memory (#616): a Warmth step at Fit (' + m.view.join(' x ') + '): read ' + mb(m.step.read) + ', made ' + mb(m.step.made) +
+           ', typed arrays ' + mb(m.step.arrays), m.step.read === 0 && m.step.made === 0 && m.step.arrays < 1024);
+        ok('memory (#616): a page turn: read ' + mb(m.turn.read) + ' (the screen once), made ' + mb(m.turn.made) + ', typed arrays ' +
+           mb(m.turn.arrays), m.turn.read <= screen && m.turn.made === 0 && m.turn.arrays < 1024);
+    }
 };
+module.exports.memory = memory;
