@@ -7658,8 +7658,8 @@ fn draw_font_sheet(a: &mut App) {
 /// they draw (#618).
 fn font_theme_own_words() -> &'static str {
     // TRANSLATORS: (Settings > Font, in Gothic) the first of the built-in fonts: the style's own pixel faces, no
-    // font chosen. Drawn in them at 44 px bold, in a row of about 700 px (sideways two abreast); also after
-    // "Font: " on Settings' Font row.
+    // font chosen. Drawn in them at 44 px bold in its row (about 1000 px sideways, two abreast), and at the title
+    // size over the sample; also after "Font: " on Settings' Font row.
     tr("Theme's own")
 }
 

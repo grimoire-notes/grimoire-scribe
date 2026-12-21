@@ -16,7 +16,8 @@
 //!
 //! Adding a category is one `Category::new(...)` line in `CATEGORIES`: the sidebar, its title and
 //! the layout follow automatically, and so do the submenus built from `MenuRow`s (they are drawn with
-//! the same `ui_row`). `Show::ClassicOnly` hides a row in Gothic, as the Font row already is.
+//! the same `ui_row`). `Show::ClassicOnly` hides a row in Gothic (the Font row was one until #618, when every
+//! theme had a font of its own).
 
 use crate::i18n::{n_, nc_};
 use crate::light::Services;
@@ -331,7 +332,7 @@ pub static CATEGORIES: &[Category] = &[
         Item::value(IconKind::Castle, Label::Style, SettingId::Theme),
         // TRANSLATORS: the row that turns Grimoire's dark mode (white on black) on or off.
         Item::toggle(IconKind::Invert, n_("Dark mode"), SettingId::DarkMode, Check::DarkMode),
-        Item::value(IconKind::Font, Label::Font, SettingId::Font).classic_only(),
+        Item::value(IconKind::Font, Label::Font, SettingId::Font),
         Item::toggle(IconKind::Collapse, n_("Rotation (portrait and landscape)"), SettingId::Rotate, Check::FollowRotation),
         Item::toggle(IconKind::Search, n_("Pinch with two fingers to zoom"), SettingId::Pinch, Check::PinchZoom),
     ]),
@@ -484,7 +485,7 @@ mod tests {
         assert!(matches!(CATEGORIES[1].items[1].label, Label::Style));
         assert!(matches!(CATEGORIES[1].items[2].check, Check::DarkMode));
         assert!(matches!(CATEGORIES[1].items[3].label, Label::Font));
-        assert!(matches!(CATEGORIES[1].items[3].show, Show::ClassicOnly));
+        assert!(matches!(CATEGORIES[1].items[3].show, Show::Always)); // (in Gothic too since #618)
         assert!(matches!(CATEGORIES[1].items[4].check, Check::FollowRotation));
         assert!(matches!(CATEGORIES[1].items[5].check, Check::PinchZoom));
         assert!(matches!(CATEGORIES[3].items[1].label, Label::SideButton));
