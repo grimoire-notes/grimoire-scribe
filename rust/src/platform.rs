@@ -64,6 +64,10 @@ pub trait Platform: Sync {
     /// that one present. A platform that adds a cleaning flash of its own to large refreshes can leave it out
     /// for this one. Nothing where a platform adds no flash of its own.
     fn display_unasked(&self, _on: bool) {}
+    /// display_quick: whether the next display_present, a Fast one, shows only black and white pixels where the
+    /// panel showed only black and white before (display.rs). It holds for that one present. A platform with a
+    /// quicker two-level waveform than its Fast can send it with that. Nothing by default: the Fast goes out as any.
+    fn display_quick(&self, _on: bool) {}
     /// display_last_fast_waiting: false where no refresh waits on the driver.
     fn display_last_fast_waiting(&self) -> bool {
         false
@@ -403,6 +407,10 @@ in_tree_platform!(
             crate::display_fbink::display_fast_busy()
         }
         #[inline]
+        fn display_quick(&self, on: bool) {
+            crate::display_fbink::display_quick(on)
+        }
+        #[inline]
         fn display_last_fast_waiting(&self) -> bool {
             crate::display_fbink::display_last_fast_waiting()
         }
@@ -424,6 +432,10 @@ in_tree_platform!(
         #[inline]
         fn display_unasked(&self, on: bool) {
             crate::sim_sdl::display_unasked(on)
+        }
+        #[inline]
+        fn display_quick(&self, on: bool) {
+            crate::sim_sdl::display_quick(on)
         }
         #[inline]
         fn input_touch_trace_event(&self, line: &str) {

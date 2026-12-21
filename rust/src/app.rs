@@ -108,6 +108,9 @@ pub struct App {
     /// what waits to be flushed is only what nobody asked for (app_invalidate_filling, app_invalidate_unasked):
     /// its present goes out with display_unasked, as long as it is a Ui
     pub dirty_unasked: bool,
+    /// what waits to be flushed is only black and white where the panel shows black and white (app_invalidate_quick):
+    /// its present goes out with display_quick, as long as it is a Fast with nothing laid over it
+    pub dirty_quick: bool,
     /// what fast refreshes left on the panel that only a flash wipes (display.rs, issue #11): the
     /// editor adds to it and cleans it; every Full, and a Clean over it, wipes it here at the flush
     pub du_wear: DuWear,
@@ -2837,7 +2840,24 @@ pub fn app_invalidate(a: &mut App, r: Rect, m: RefreshMode) {
     }
     a.dirty_filling = false; // (whatever else is waiting, this refresh is one something asked for)
     a.dirty_unasked = false;
+    a.dirty_quick = false;
     invalidate_in(a, r, m);
+}
+
+/// A Fast refresh of `r` in which every pixel is black or white (0 or 255), on the screen and as the panel shows it
+/// now (an app's pass that asked for it, apphost.rs apphost_pass): its present tells the platform so (display_quick),
+/// which may send it with a quicker two-level waveform (the Kindle's A2, issue #599). Only while nothing else waits
+/// to be flushed with it, and nothing (the toast, the corner, a notice, the quick panel, the live chip) is laid over
+/// it at the flush.
+pub fn app_invalidate_quick(a: &mut App, r: Rect) {
+    let r = rect_intersect(r, Rect { x: 0, y: 0, w: a.w, h: a.h });
+    if rect_is_empty(r) {
+        return;
+    }
+    a.dirty_filling = false;
+    a.dirty_unasked = false;
+    a.dirty_quick = rect_is_empty(a.dirty) || a.dirty_quick;
+    invalidate_in(a, r, RefreshMode::Fast);
 }
 
 /// A part of the screen that fills in by itself, nobody having touched anything (Files' Covers tiles as their
@@ -2853,6 +2873,7 @@ pub fn app_invalidate_filling(a: &mut App, r: Rect) {
     }
     a.dirty_filling = rect_is_empty(a.dirty) || a.dirty_filling;
     a.dirty_unasked = rect_is_empty(a.dirty) || a.dirty_unasked;
+    a.dirty_quick = false;
     invalidate_in(a, r, RefreshMode::Ui);
 }
 
@@ -2867,6 +2888,7 @@ pub fn app_invalidate_unasked(a: &mut App, r: Rect) {
     }
     a.dirty_filling = false; // (counted and promoted as app_invalidate's: only the hint is its own)
     a.dirty_unasked = rect_is_empty(a.dirty) || a.dirty_unasked;
+    a.dirty_quick = false;
     invalidate_in(a, r, RefreshMode::Ui);
 }
 
@@ -2948,6 +2970,10 @@ fn app_flush_in(a: &mut App) {
     let filling = std::mem::take(&mut a.dirty_filling) && rect_is_empty(self_dirty);
     // (and of what nobody asked for, alone, filling or redrawn on its own time: display_unasked says so)
     let unasked = std::mem::take(&mut a.dirty_unasked) && rect_is_empty(self_dirty);
+    // (and of black and white alone, an app's pass that asked for it, still a Fast: display_quick says so, unless
+    // something is laid over it below)
+    let mut quick = std::mem::take(&mut a.dirty_quick) && rect_is_empty(self_dirty) && !quick_covered && m == RefreshMode::Fast;
+    let quick_dirty = a.dirty;
     if m == RefreshMode::Ui {
         a.ui_refreshes_since_full += 1;
         if a.ui_refreshes_since_full >= 30 && !filling {
@@ -3022,6 +3048,17 @@ fn app_flush_in(a: &mut App) {
             v.push((a.dirty, m));
         }
     });
+    // (the toast, the corner, a notice, the live chip and Napture's sheet have grays: a present that shows any of
+    // them, or repaints where one was (the rect grown past what was asked for), is no quick one)
+    quick = quick
+        && !overlay
+        && !chipped
+        && !link_covered
+        && corner.is_none()
+        && noticed.is_none()
+        && a.dirty == quick_dirty
+        && m == RefreshMode::Fast;
+    display_quick(quick);
     display_present(&a.screen, a.dirty, m);
     du_wear_presented(&mut a.du_wear, a.dirty, m);
     if a.asked == Asked::Drawn {
@@ -4168,6 +4205,87 @@ mod tests {
         // nothing of it off the screen
         app_invalidate_unasked(&mut a, Rect { x: -500, y: 0, w: 100, h: 100 });
         assert!(!a.dirty_unasked && rect_is_empty(a.dirty));
+        canvas_free(&mut a.screen);
+    }
+
+    /// The presents since the last call that went with display_quick, as the simulator counts them; None where no
+    /// platform hears of it (the host build's tests).
+    #[cfg(feature = "sim")]
+    fn quick_sent() -> Option<String> {
+        crate::sim_sdl::display_probe_read("display.quick")
+    }
+    #[cfg(not(feature = "sim"))]
+    fn quick_sent() -> Option<String> {
+        None
+    }
+
+    /// Black and white alone, flushed as a Fast (an app's pass that asked for it, app_invalidate_quick), goes out with
+    /// display_quick (#599). Anything else flushed with it, asked for before or after it, filling in or redrawn on its
+    /// own time, the app's own repaint, and the toast laid over it, take it away: their grays are no A2's.
+    #[test]
+    fn black_and_white_alone_goes_out_quick() {
+        let mut a = notice_app();
+        let r = Rect { x: 100, y: 500, w: 400, h: 300 };
+        let other = Rect { x: 900, y: 900, w: 50, h: 50 };
+        let sent = |want: &str| {
+            if let Some(got) = quick_sent() {
+                assert_eq!(got, want);
+            }
+        };
+        let _ = quick_sent();
+        app_invalidate_quick(&mut a, r);
+        assert!(a.dirty_quick && a.dirty_mode == RefreshMode::Fast && a.dirty == r);
+        app_flush(&mut a);
+        assert!(!a.dirty_quick && rect_is_empty(a.dirty));
+        sent("1");
+        // two of them in one flush: still quick
+        app_invalidate_quick(&mut a, r);
+        app_invalidate_quick(&mut a, other);
+        assert!(a.dirty_quick && a.dirty == rect_union(r, other));
+        app_flush(&mut a);
+        sent("1");
+        // with anything asked for, before or after it, fast or not: no hint
+        for (asked_first, m) in [(false, RefreshMode::Fast), (true, RefreshMode::Fast), (false, RefreshMode::Ui), (true, RefreshMode::Ui)] {
+            if asked_first {
+                app_invalidate(&mut a, other, m);
+            }
+            app_invalidate_quick(&mut a, r);
+            if !asked_first {
+                app_invalidate(&mut a, other, m);
+            }
+            assert!(!a.dirty_quick, "{asked_first} {m:?}");
+            app_flush(&mut a);
+            sent("0");
+        }
+        // with what fills in by itself, or a timed redraw: no hint
+        for filling in [true, false] {
+            app_invalidate_quick(&mut a, r);
+            if filling {
+                app_invalidate_filling(&mut a, other);
+            } else {
+                app_invalidate_unasked(&mut a, other);
+            }
+            assert!(!a.dirty_quick);
+            app_flush(&mut a);
+            sent("0");
+        }
+        // the app's own repaint (self_dirty) flushed with it: no hint
+        app_invalidate_quick(&mut a, r);
+        with(|s| s.self_dirty = other);
+        app_flush(&mut a);
+        sent("0");
+        // the toast laid over it: no hint
+        app_toast(&mut a, "Saved", 60_000);
+        app_flush(&mut a);
+        assert!(a.toast_visible && !rect_is_empty(a.toast_rect));
+        let _ = quick_sent();
+        let under = a.toast_rect;
+        app_invalidate_quick(&mut a, under);
+        app_flush(&mut a);
+        sent("0");
+        // nothing of it off the screen
+        app_invalidate_quick(&mut a, Rect { x: -500, y: 0, w: 100, h: 100 });
+        assert!(!a.dirty_quick && rect_is_empty(a.dirty));
         canvas_free(&mut a.screen);
     }
 

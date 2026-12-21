@@ -489,6 +489,8 @@ pub struct AppRun {
     pub name: String,
     pub icon: IconKind,
     pub status_bar: bool,
+    /// the manifest's `spec.quick_refresh`: a fast pass that is black and white goes out quick (apphost_pass)
+    pub quick_refresh: bool,
     pub error: String,
     pub body: Rect,
     runtime: Option<AppRuntime>,
@@ -682,6 +684,7 @@ pub fn apphost_launch(a: &mut App, id: &str) -> bool {
                 name: it.name.clone(),
                 icon,
                 status_bar: m.spec.status_bar,
+                quick_refresh: m.spec.quick_refresh,
                 error: String::new(),
                 body: RECT_EMPTY,
                 runtime: Some(r),
@@ -1040,7 +1043,22 @@ fn apphost_pass(a: &mut App, mode: RefreshMode) -> Rect {
     let at = kit_keep_into(&a.screen, screen, &mut kept);
     apphost_draw(a);
     let changed = at.map_or(screen, |at| canvas_changed_rect(kept.canvas(), &a.screen, at));
+    // (a fast pass of an app that asked for it, black and white where it changed, before and after: quick, issue #599)
+    let quick = mode == RefreshMode::Fast
+        && a.app_view.quick_refresh
+        && at == Some(screen)
+        && !rect_is_empty(changed)
+        && canvas_two_level(kept.canvas(), changed)
+        && canvas_two_level(&a.screen, changed);
     if !rect_is_empty(changed) {
+        // (a quick pass refreshed apart is quick in each part: each lies in the changed part, black and white too)
+        let refresh = |a: &mut App, r: Rect| {
+            if quick {
+                app_invalidate_quick(a, r);
+            } else {
+                app_invalidate(a, r, mode);
+            }
+        };
         let parts = at.map_or_else(Vec::new, |at| apphost_apart(a, kept.canvas(), at, changed, mode));
         match parts.split_last() {
             Some((&last, first)) => {
@@ -1048,12 +1066,12 @@ fn apphost_pass(a: &mut App, mode: RefreshMode) -> Rect {
                     app_flush(a);
                 }
                 for &part in first {
-                    app_invalidate(a, part, mode);
+                    refresh(a, part);
                     app_flush(a);
                 }
-                app_invalidate(a, last, mode);
+                refresh(a, last);
             }
-            None => app_invalidate(a, changed, mode),
+            None => refresh(a, changed),
         }
     }
     a.app_view.kept = kept;
