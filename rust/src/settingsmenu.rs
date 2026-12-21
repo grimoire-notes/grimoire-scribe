@@ -135,6 +135,8 @@ pub enum SettingId {
     LinkPair,
     /// Link to Napture's Paired computers: the list, with Forget and Forget all (linkui.rs)
     LinkPeers,
+    /// Settings > Controls > On-screen keyboard in Grimacs (#563)
+    GrimacsKeyboard,
 }
 
 /// The state a check row shows, or None for a row drawn as text.
@@ -147,6 +149,7 @@ pub enum Check {
     DarkMode,
     Developer,
     Link,
+    GrimacsKeyboard,
 }
 
 impl Check {
@@ -159,6 +162,7 @@ impl Check {
             Check::DarkMode => Some(s.invert),
             Check::Developer => Some(s.developer),
             Check::Link => Some(s.link_on),
+            Check::GrimacsKeyboard => Some(s.grimacs_keyboard),
         }
     }
 }
@@ -354,6 +358,10 @@ pub static CATEGORIES: &[Category] = &[
         Item::open(IconKind::Gamepad, n_("Shortcuts: keys and controller buttons"), SettingId::Shortcuts),
         Item::open(IconKind::Link, n_("Pair"), SettingId::Pair).when(Show::Pairing),
         Item::open(IconKind::Gestures, n_("Gestures"), SettingId::Gestures),
+        // TRANSLATORS: Settings' Controls category, an on/off row (about 1300 px at 44 px beside its switch): with it
+        // on, Grimacs (the Emacs-like notes editor; keep the name) shows a keyboard button and its questions open the
+        // on-screen keyboard, for when no keyboard is at hand. Off by default.
+        Item::toggle(IconKind::Keyboard, n_("On-screen keyboard in Grimacs"), SettingId::GrimacsKeyboard, Check::GrimacsKeyboard),
     ]),
     Category::new(n_("System"), IconKind::Grid, &[
         Item::open(IconKind::Notebook, n_("KOReader"), SettingId::KOReader).when(Show::KOReader),
@@ -435,9 +443,9 @@ mod tests {
         assert_eq!(ids(1), vec![SettingId::Display, SettingId::Theme, SettingId::DarkMode, SettingId::Font, SettingId::Rotate, SettingId::Pinch]);
         assert_eq!(ids(2), vec![SettingId::SleepSettings, SettingId::ClockSettings]);
         assert_eq!(ids(3), vec![SettingId::PenFeel, SettingId::SideButton, SettingId::EraserMode, SettingId::Calibration, SettingId::InkEdges, SettingId::GrayInk]);
-        assert_eq!(ids(4), vec![SettingId::Shortcuts, SettingId::Pair, SettingId::Gestures]);
+        assert_eq!(ids(4), vec![SettingId::Shortcuts, SettingId::Pair, SettingId::Gestures, SettingId::GrimacsKeyboard]);
         assert_eq!(ids(5), vec![SettingId::KOReader, SettingId::Mirror, SettingId::AboutDevice, SettingId::DarkerLines, SettingId::Developer]);
-        assert_eq!(CATEGORIES.iter().map(|c| c.items.len()).sum::<usize>(), 30);
+        assert_eq!(CATEGORIES.iter().map(|c| c.items.len()).sum::<usize>(), 31);
         // (Developer mode, last of System: an on/off row, off unless settings.ini says developer=1)
         assert_eq!(text(5, 4), "Developer mode: install from repositories");
         assert!(matches!(CATEGORIES[5].items[4].check, Check::Developer));

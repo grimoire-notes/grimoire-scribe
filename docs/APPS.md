@@ -117,6 +117,7 @@ spec:
   icon_sha256: <64 hex digits> # required with a .ico icon
   icon_size: 12345             # required with a .ico icon
   status_bar: true             # apps only: start with the shared status bar
+  back_key: grimoire           # apps only, from 2.5.0: `app` gives the app the back key (Returning Home)
 ```
 
 An omitted `platforms` means every supported device. The artifact is at most 32 MiB. At most 64
@@ -251,10 +252,11 @@ refreshed fast while a finger was down gets one full-depth refresh after the lif
 optional export, is also told what the contact was: a tap (with the kit's hit region under it), a
 long press or a drag with its samples ([KIT.md](KIT.md#events)).
 
-`app_key` receives hardware keys. `code` is the Grimoire key code, `mods` its modifier bits, and
-`down` is 1 for a press and 0 for a release. On the Kindle a paired keyboard and a controller are
-read only while Settings > Shortcuts is on: an open app gets keys while Shortcuts is on, and none are
-read with it off. While an app is open every key of a paired keyboard, and every button of a
+`app_key` receives hardware keys. `code` is the Grimoire key code (the key's Linux evdev number, as
+`codeNN` names it in shortcuts.ini, [SHORTCUTS.md](SHORTCUTS.md)), `mods` its modifier bits (1 Ctrl, 2
+Shift, 4 Alt, 8 Meta), and `down` is 1 for a press and 0 for a release. On the Kindle a paired
+keyboard and a controller are read only while Settings > Shortcuts is on: an open app gets keys while
+Shortcuts is on, and none are read with it off. While an app is open every key of a paired keyboard, and every button of a
 controller, is the app's, pressed and let go (`app_key`, and a KEY event for `kit_event`), before
 Grimoire's shortcuts; no shortcut acts but the two that leave the app: a key bound to `back` (Esc, in
 the keys Grimoire writes) or to `home` closes the app as the two-finger swipe does (`app_stop` runs),
@@ -262,6 +264,34 @@ and does nothing more. A controller's buttons reach the app as keys too, and one
 the controller's own bindings bind it to `back` or `home`, which none of the bindings Grimoire writes
 does; a finger can always leave, by the two-finger swipe. A keyboard of Grimoire's open over the app takes the keys that type.
 The kit's `key_char` gives the character a key types.
+
+A KEY event's `c` is the key's own time on `clock_ms`'s clock, when the platform knows it: on the Kindle the
+kernel's time of the key, on a computer the OS's (KIT.md, #586). It is 0 when not known, and it was always 0 before
+2.5.0. A call reaches the app when Grimoire next reads its input, which can be a drawing pass later than the key:
+an app that times keys, as a game times how long one is held, takes `c` over `clock_ms` when it is nonzero.
+
+From Grimoire 2.5.0, a modifier key pressed and let go on its own is a key of its own, with its own
+code: Ctrl 29 (left) and 97 (right), Shift 42 and 54, Alt 56 and 100, Meta 125 and 126. Its press
+carries its own bit, its release the modifiers still held, and a key pressed with it carries its bit
+as before (Shift and A: 42 pressed with 2, then 30 with 2, then their releases). Only an app gets
+these: Grimoire's own screens take a modifier only as the bits of what is pressed with it, no shortcut
+acts on one (`back` and `home` neither), and a keyboard of Grimoire's open over the app takes a
+modifier's press with the keys that type. A modifier's release reaches the app only when its press
+did: not one held before the app opened, pressed while the Kindle slept, or pressed while a keyboard
+of Grimoire's was over the app. An app that ignores codes it does not know is unaffected; an app that
+acts on every press, whatever its code, now also gets the modifier's own (Shift and A are two
+presses). An app that needs these keys sets `min_grimoire_version: 2.5.0`.
+
+Also from 2.5.0: when a keyboard or controller goes away (switched off, out of range, unplugged)
+while keys or buttons of it are held, the app gets a release for each of them, `app_key` with `down`
+0 and `mods` 0 and a KEY event whose `c` is 0 (no key was let go, so it has no time of its own), in
+the order they were pressed, each as an input event of its own,
+before any input read after the device went: nothing stays held. A key is that device's when it came
+from the same connection of it: on a Kindle, of two keyboards or controllers of the same model, only
+the keys of the one that went are let go. If the device goes while the Kindle sleeps, when no key
+reaches an app, the releases come at the wake, before anything else. Grimoire keeps up to 32 held
+keys and buttons of each device for this, and 160 in all; past that it forgets the oldest of that
+device (or of all), which then gets no release when its device goes.
 
 `app_status_bar` is called once, before the first frame. Returning 0 starts with the bar hidden and
 1 with it shown; the manifest's `spec.status_bar` is the fallback. The app can change it at any time
@@ -358,7 +388,10 @@ asks the host to run `app_stop`, save and return Home. `toast` shows a short Gri
 One redraw request stands at a time: the soonest asked for, whichever call of the module asked (a
 drawing pass, a touch, a key, an event), so a later call does not put an earlier one off. When its time has
 come, the app is drawn once, and the request is gone (a pass drawn then for another reason answers it): a
-pass that wants another asks again. Only the part of the screen the pass changed is refreshed. A pass
+pass that wants another asks again. A request whose time has come while the screen's last fast refresh is still
+showing waits for it to end, as a pass that input owes does, so an animation goes no faster than the panel
+shows it (on the Kindle about five fast refreshes a second at room temperature) and no frame is sent over the
+one before. Only the part of the screen the pass changed is refreshed. A pass
 that changes nothing refreshes nothing and does not count for what follows. A pass is back to back when it
 comes within the pause a touch's cleaning waits (150 ms, 1.5 s with the pen near) of the app's last pass of
 its own asking that refreshed something, or of its last fast refresh. One that is not back to back, while no
@@ -373,6 +406,15 @@ floor is 50 ms); an app that asks for nothing is drawn only when it is touched, 
 Grimoire itself redraws. A refresh of an
 e-ink panel takes a few hundred milliseconds and its share of the battery: ask for the next pass when there
 is something new to show (the next minute for a clock, the next poll for a request in flight).
+
+From Grimoire 2.5.0, while an app is animating (a pass now would be back to back, or a clean is
+still owed, as after a press or a drag), the pass a key or a lift owes is refreshed fast too, as its
+frames are, and cleaned with them: a game can return nonzero for a key during play and the key shows
+with the next frame, with no full-depth refresh in between and nothing counted toward Grimoire's
+whole-screen refresh. Not animating, that pass is refreshed at full depth as before. The kit's
+metric KEYS_FAST (50) is 1 on a Grimoire that does this and -1 on an older one
+([KIT.md](KIT.md#how-a-pass-follows-input)). Also from 2.5.0 a request asked in a pass drawn for
+input waits its delay like any other; before, it could come due in the same tick.
 
 `battery_percent` returns -1 when the device cannot tell. `wifi_connected` returns 1, 0 or -1.
 `wifi_ssid` returns the connected network's name, empty when there is none. `time_text` and
@@ -580,6 +622,25 @@ with at most 22% horizontal drift.
 The app can also call `close()` at any time; both paths run `app_stop`, save state and return to
 the Library. Removing the package while it runs does the same before deleting its files.
 
+A key bound to Grimoire's `back` shortcut (Esc, in the keys Grimoire writes) or `home` leaves the app
+too. From Grimoire 2.5.0 an app with its own way back (a game with Pause and Back screens) can ask for
+the `back` key with `spec.back_key: app` in its manifest: a key or a controller's button bound to
+`back` then reaches it as an ordinary key, pressed and let go (`app_key` and a KEY event; Esc is code
+1, a button its own code), and does not leave. `grimoire`, or no `back_key`, keeps the default; any
+other value is refused when the manifest is read. The kit's metric BACK_KEY (51) is 1 when the app
+gets the key ([KIT.md](KIT.md#metrics)); a Grimoire before 2.5.0 does not read the field, installs
+and opens the app as before, and answers -1, and there Esc leaves the app. An app that sets the
+field should still give the player a way out of its own that calls `close()`.
+
+What still leaves an app that sets `back_key: app`, with the status bar shown or hidden: a key or
+button bound to `home` (none is, in the keys Grimoire writes); the two-finger swipe above, on every
+device with a touch screen; the quick settings panel, pulled down from the top strip of the screen
+(which stays the system's when the bar is hidden), whose Settings button closes the app, on a device
+with a front light (a Kindle); the keys of Live view, which never reach an app, so its Esc still
+leaves; and on a Kindle the power button held, which leaves Grimoire itself. On a Kindle a keyboard
+or controller is read only while Settings > Shortcuts is on; with it off no key reaches the app and
+none leaves it. A device with no keyboard has no Esc to give, and the field changes nothing there.
+
 ## Testing
 
 - `tests/fixtures/apppkg/` holds a small installed app, the fixture `tests/scenarios/z_apps.qs` opens
@@ -600,6 +661,9 @@ the Library. Removing the package while it runs does the same before deleting it
 - `tests/fixtures/kit/` holds an app (and widgets) drawn with the package kit, written by `rust/tests/kitfix`
   (`make kit-fixtures`); `tests/scenarios/z_kit_app.qs` opens it in both themes and taps its controls by name, and
   `rust/tests/test_kit.rs` holds the kit's rules ([KIT.md](KIT.md), Testing).
+- `tests/fixtures/kitbackkey/` holds an app that asks for the back key (`spec.back_key: app`), written by
+  `rust/tests/kitfix`; `tests/scenarios/z_kit_keys_back.qs` presses Esc in it (the app's) and leaves it by `home` and
+  by the swipe, and `rust/tests/test_kit_input.rs` holds the same, a controller's button and the metric BACK_KEY.
 
 A scenario can copy a fixture into a fresh data root:
 

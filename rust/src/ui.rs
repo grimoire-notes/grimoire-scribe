@@ -364,8 +364,9 @@ const K_ICON_CP: [u32; IconKind::COUNT] = {
     k[IconKind::Calculator as usize] = 0xF00EC; // md-calculator
     k[IconKind::Package as usize] = 0xF03D7; // md-package_variant_closed
     // (the bundled Terminess subset carries these three by their nearest existing glyph: the icon
-    // font is built from the app's needs, not the whole Nerd Font set)
-    k[IconKind::Calendar as usize] = 0xF0150; // md-clock_outline
+    // font is built from the app's needs, not the whole Nerd Font set; Calendar is a month's grid of
+    // days, unlike the clock a schedule shows, #493)
+    k[IconKind::Calendar as usize] = 0xF0570; // md-view_grid
     k[IconKind::Agenda as usize] = 0xF125F; // md-bookshelf (an agenda's list, clearer at 60 px)
     k[IconKind::Browser as usize] = 0xF0AB6; // md-file_cabinet
     k[IconKind::Wifi as usize] = 0xF05A9; // md-wifi
@@ -1417,6 +1418,17 @@ mod tests {
         assert_eq!(ui_tool_icon(-1), IconKind::Pencil);
         assert_eq!(K_ICON_CP[IconKind::None as usize], 0);
         assert!(K_ICON_CP[1..].iter().all(|&cp| cp != 0));
+    }
+
+    // The Custom layout builder's block chooser (#493): every block's chip draws a glyph of its own (the Month chip
+    // once drew the Schedule chip's clock), and the planner rows' calendar is no clock.
+    #[test]
+    fn every_layout_block_chip_has_a_glyph_of_its_own() {
+        let cps: Vec<u32> = crate::layout::lyt_blocks().iter().filter(|b| b.icon != IconKind::None).map(|b| K_ICON_CP[b.icon as usize]).collect();
+        for (i, a) in cps.iter().enumerate() {
+            assert!(!cps[i + 1..].contains(a), "two blocks draw U+{a:X}");
+        }
+        assert_ne!(K_ICON_CP[IconKind::Calendar as usize], K_ICON_CP[IconKind::Clock as usize]);
     }
 
     #[test]
