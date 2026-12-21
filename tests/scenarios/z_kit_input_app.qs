@@ -11,7 +11,7 @@
 # kit_event, which answers every event; Pointer app app_pointer alone; Quiet app kit_event alone, which answers a TAP
 # alone. A touch still calls the module at once; the drawing pass it owes is drawn once for all the input since the
 # last, none while the contact may still be a tap, at most one every 120 ms while it is down (a fast refresh), and at
-# once after the lift (a UI refresh); and only the part of the screen the pass changed is refreshed. What the fast
+# once after the lift (as the UI, or fast after fast ones: #515); and only the part of the screen the pass changed is refreshed. What the fast
 # refreshes covered gets one clean refresh 150 ms after the lift (apphost.rs apphost_wear_tick). (On main every phase
 # was a pass and a refresh of the whole screen: a tap two of each, a drag of 20 moves 22.)
 # App time is the script's (GRIMOIRE_SIM_CLOCK=script); the status bar's clock is held still, in UTC.
@@ -51,7 +51,7 @@ wait 300
 expect library.app.status is p005 n006 t02 r01 s00 m00 e00 c00 q000 k00 a00 g00 h0
 expect display.presents is clean 150 228 800 1222
 # A drag of 20 moves 20 ms apart: DRAG_START, a pass on each of the pace's turns with the samples gathered since
-# (a fast refresh of the part changed), and at the lift the last DRAG_MOVE, DRAG_END and a UI refresh: 5 passes
+# (a fast refresh of the part changed), and at the lift the last DRAG_MOVE, DRAG_END and a fast refresh (#515): 5 passes
 # for the 22 phases; then the clean refresh of all the fast refreshes covered.
 
 touch down 300 600
@@ -99,7 +99,7 @@ wait 20
 touch up 1500 600
 wait 500
 expect library.app.status is p010 n028 t02 r01 s01 m05 e01 c00 q020 k00 a00 g00 h0
-expect display.presents is fast 310 550 640 900, fast 310 550 400 100, fast 610 550 460 100, fast 970 550 460 100, ui 1330 550 220 100, clean 310 550 1120 900
+expect display.presents is fast 310 550 640 900, fast 310 550 400 100, fast 610 550 460 100, fast 970 550 460 100, fast 1330 550 220 100, clean 310 550 1240 900
 # A flood: 2,000 moves in one batch. Every phase still calls app_pointer (n counts to 1,000 and again), but the
 # samples go to kit_event on the pace's turns alone (the main loop reads at most 64 events between two of its
 # ticks, and the script's clock does not move within a batch): one DRAG_MOVE on the first turn after the start, and
@@ -107,7 +107,7 @@ expect display.presents is fast 310 550 640 900, fast 310 550 400 100, fast 610 
 drag touch 300 1600 1500 1600 2000
 wait 500
 expect library.app.status is p012 n030 t02 r01 s02 m07 e02 c00 q304 k00 a00 g00 h0
-expect display.presents is fast 326 550 1224 1100, ui 326 1550 1224 100, clean 326 550 1224 1100
+expect display.presents is fast 326 550 1224 1100, fast 326 1550 1224 100, clean 326 550 1224 1100
 shot 01-input-app
 # A contact that leaves the body (into the status bar) and comes back to lift within the slop before 600 ms is a
 # drag, as in a widget (z_kit_input_widget.qs): the recogniser takes its samples outside the body too, in body
@@ -121,7 +121,7 @@ wait 50
 touch up 910 1400
 wait 500
 expect library.app.status is p014 n033 t02 r01 s03 m09 e03 c00 q306 k00 a00 g00 h0
-expect display.presents is fast 850 78 700 1572, ui 850 78 110 1372, clean 850 78 700 1572
+expect display.presents is fast 850 78 700 1572, fast 850 78 110 1372, clean 850 78 700 1572
 swipe 2 930 2200 0 -1000
 wait 300
 expect library.app.open is 0
@@ -190,7 +190,7 @@ wait 20
 touch up 1500 600
 wait 500
 expect library.app.status is p009 n026 t00 r00 s00 m00 e00 c00 q000 k00 a00 g00 h0
-expect display.presents is fast 310 550 640 900, fast 310 550 400 100, fast 610 550 460 100, fast 970 550 460 100, ui 1330 550 220 100, clean 310 550 1120 900
+expect display.presents is fast 310 550 640 900, fast 310 550 400 100, fast 610 550 460 100, fast 970 550 460 100, fast 1330 550 220 100, clean 310 550 1240 900
 swipe 2 930 2200 0 -1000
 wait 300
 expect library.app.open is 0

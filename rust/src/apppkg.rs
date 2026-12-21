@@ -191,6 +191,9 @@ pub fn app_package_validate(p: &WidgetPackage, _canvas_w: i32, _canvas_h: i32) -
     if p.spec.runtime != "wasm" {
         return Err("`spec.runtime` must be `wasm`; Grimoire does not run native app code".into());
     }
+    if !matches!(p.spec.back_key.as_str(), "" | "app" | "grimoire") {
+        return Err("`spec.back_key` must be `app` or `grimoire`".into());
+    }
     let icon = p.spec.icon.trim();
     if app_icon_is_file(icon) {
         if !path_ok(icon) || icon == "package.yaml" || in_state(icon) || icon == p.artifact.path {
@@ -672,6 +675,26 @@ settings:
         let widget = manifest().replace("type: app", "type: widget");
         let p = widget_package_parse(&widget).unwrap();
         assert!(app_package_validate(&p, 1000, 1000).is_err());
+    }
+
+    // `spec.back_key` (#516): `app` gives the app the keys bound to `back`; absent or `grimoire`, they leave it; any
+    // other value is refused. A field the spec does not know is not read, here as in every Grimoire before it.
+    #[test]
+    fn spec_back_key_is_app_or_grimoire_and_an_unknown_spec_field_is_not_read() {
+        let with = |v: &str| widget_package_parse(&manifest().replace("  status_bar: false\n", &format!("  status_bar: false\n  back_key: {v}\n"))).unwrap();
+        let p = widget_package_parse(&manifest()).unwrap();
+        assert!(!p.spec.back_key_app());
+        assert!(app_package_validate(&p, 1000, 1000).is_ok());
+        assert!(with("app").spec.back_key_app());
+        assert!(app_package_validate(&with("app"), 1000, 1000).is_ok());
+        assert!(!with("grimoire").spec.back_key_app());
+        assert!(app_package_validate(&with("grimoire"), 1000, 1000).is_ok());
+        for v in ["App", "true", "esc"] {
+            assert_eq!(app_package_validate(&with(v), 1000, 1000).unwrap_err(), "`spec.back_key` must be `app` or `grimoire`", "{v}");
+        }
+        let unknown = widget_package_parse(&manifest().replace("  status_bar: false\n", "  status_bar: false\n  some_later_field: yes\n")).unwrap();
+        assert_eq!(unknown.spec, widget_package_parse(&manifest()).unwrap().spec);
+        assert!(app_package_validate(&unknown, 1000, 1000).is_ok());
     }
 
     #[test]

@@ -928,6 +928,96 @@ pub fn canvas_changed_rect(was: &Canvas, now: &Canvas, at: Rect) -> Rect {
     Rect { x: at.x + x0 as i32, y: at.y + y0 as i32, w: (x1 + 1 - x0) as i32, h: (y1 + 1 - y0) as i32 }
 }
 
+/// What changed in `within`, taken apart where the changes lie far apart: the parts of it in which `now` differs from
+/// `was`, top to bottom, in `now`'s pixels. `was` is what the part `at` of `now` held before, as for
+/// canvas_changed_rect, and `within` a box inside `at` that holds every pixel that differs (canvas_changed_rect's
+/// answer for the two).
+///
+/// Its rows are taken in bands: a band ends where `gap` rows or more in a row are the same in both (a gap under 1 is
+/// 1), and each band is the box of what differs in its rows, with columns of its own. Then, top to bottom, a band is
+/// joined to the part before it while the box of the two stays under `under` pixels; and while more than `most` parts
+/// remain (at least 1), the two nearest neighbours (the fewest rows between them; the topmost two of those) are joined
+/// into their box. None when nothing differs; `within` whole, as one part, when `was` is not `at`'s size, `at` is not
+/// inside `now`, or `within` is not inside `at`.
+///
+/// Its work is that of `within` alone: each of its rows compared once, and a row that differs searched from its ends
+/// no further than its band's columns so far, as canvas_changed_rect searches.
+pub fn canvas_changed_bands(
+    was: &Canvas,
+    now: &Canvas,
+    at: Rect,
+    within: Rect,
+    gap: i32,
+    under: i64,
+    most: usize,
+) -> Vec<Rect> {
+    if rect_is_empty(within) {
+        return Vec::new();
+    }
+    let (ws, ns) = (was.stride.max(0) as usize, now.stride.max(0) as usize);
+    let (aw, ah) = (at.w.max(0) as usize, at.h.max(0) as usize);
+    let inside = at.x >= 0 && at.y >= 0;
+    let inside = inside && at.x as i64 + at.w as i64 <= now.w as i64 && at.y as i64 + at.h as i64 <= now.h as i64;
+    if (was.w, was.h) != (at.w, at.h)
+        || !inside
+        || !rect_contains_rect(at, within)
+        || ws < aw
+        || ns < at.x as usize + aw
+        || was.px.len() < ws * ah
+        || now.px.len() < ns * (at.y as usize + ah)
+    {
+        return vec![within];
+    }
+    let (w, h) = (within.w as usize, within.h as usize);
+    let (ox, oy) = ((within.x - at.x) as usize, (within.y - at.y) as usize);
+    let (nx, ny) = (within.x as usize, within.y as usize);
+    let before = |y: usize| &was.px[(oy + y) * ws + ox..][..w];
+    let after = |y: usize| &now.px[(ny + y) * ns + nx..][..w];
+    let gap = gap.max(1) as usize;
+    // each band: its first and last rows that differ and its first and last columns that differ, all within's
+    let mut bands: Vec<(usize, usize, usize, usize)> = Vec::new();
+    for y in 0..h {
+        let (ra, rb) = (before(y), after(y));
+        if ra == rb {
+            continue;
+        }
+        match bands.last_mut() {
+            // (fewer than `gap` rows the same since the band's last that differs)
+            Some(b) if y - b.1 <= gap => {
+                if let Some(x) = (0..b.2).find(|&x| ra[x] != rb[x]) {
+                    b.2 = x;
+                }
+                if let Some(x) = (b.3 + 1..w).rev().find(|&x| ra[x] != rb[x]) {
+                    b.3 = x;
+                }
+                b.1 = y;
+            }
+            _ => {
+                let x0 = (0..w).find(|&x| ra[x] != rb[x]).unwrap_or(0);
+                let x1 = (x0..w).rev().find(|&x| ra[x] != rb[x]).unwrap_or(x0);
+                bands.push((y, y, x0, x1));
+            }
+        }
+    }
+    let area = |r: Rect| r.w as i64 * r.h as i64;
+    let mut parts: Vec<Rect> = Vec::with_capacity(bands.len());
+    for (y0, y1, x0, x1) in bands {
+        let (x, y) = (within.x + x0 as i32, within.y + y0 as i32);
+        let band = Rect { x, y, w: (x1 + 1 - x0) as i32, h: (y1 + 1 - y0) as i32 };
+        match parts.last_mut() {
+            Some(last) if area(rect_union(*last, band)) < under => *last = rect_union(*last, band),
+            _ => parts.push(band),
+        }
+    }
+    while parts.len() > most.max(1) {
+        let apart = |k: usize| parts[k].y - (parts[k - 1].y + parts[k - 1].h);
+        let k = (1..parts.len()).min_by_key(|&k| apart(k)).unwrap_or(1);
+        parts[k - 1] = rect_union(parts[k - 1], parts[k]);
+        parts.remove(k);
+    }
+    parts
+}
+
 /// Scales src into box keeping its aspect (box filter down, nearest up), centered in box.
 pub fn canvas_blit_fit(dst: &mut Canvas, src: &Canvas, box_: Rect) {
     let sc = (box_.w as f32 / src.w as f32).min(box_.h as f32 / src.h as f32);
@@ -1337,6 +1427,126 @@ mod tests {
         assert_eq!(canvas_changed_rect(&kept, &c, part), Rect { x: 8, y: 5, w: 12, h: 7 });
         assert_eq!(canvas_changed_rect(&kept, &c, Rect { x: 30, y: 25, w: 12, h: 9 }), Rect { x: 30, y: 25, w: 12, h: 9 });
         assert_eq!(canvas_changed_rect(&canvas(12, 8), &c, part), part);
+    }
+
+    // The bands of a change, each with columns of its own, as the box canvas_changed_rect finds holds them (`within`),
+    // with no joining (`under` 1: any two together are 1 pixel or more) and room for all (`most`).
+    fn bands(was: &Canvas, now: &Canvas, gap: i32) -> Vec<Rect> {
+        let all = Rect { x: 0, y: 0, w: now.w, h: now.h };
+        canvas_changed_bands(was, now, all, canvas_changed_rect(was, now, all), gap, 1, usize::MAX)
+    }
+
+    // Nothing changed: no part. One change: one part, its box. Two far apart: two parts, each with its own columns,
+    // top to bottom, and the same the other way (what was is what is).
+    #[test]
+    fn the_bands_of_a_change_are_its_parts_far_apart_each_its_own_box() {
+        let a = canvas(60, 200);
+        let all = Rect { x: 0, y: 0, w: 60, h: 200 };
+        let mut b = a.clone();
+        assert_eq!(bands(&a, &b, 16), Vec::<Rect>::new());
+        assert_eq!(canvas_changed_bands(&a, &b, all, RECT_EMPTY, 16, 1, 4), Vec::<Rect>::new());
+        canvas_fill(&mut b, Rect { x: 4, y: 10, w: 8, h: 5 }, 0);
+        assert_eq!(bands(&a, &b, 16), vec![Rect { x: 4, y: 10, w: 8, h: 5 }]);
+        canvas_fill(&mut b, Rect { x: 40, y: 150, w: 12, h: 30 }, 90);
+        let two = vec![Rect { x: 4, y: 10, w: 8, h: 5 }, Rect { x: 40, y: 150, w: 12, h: 30 }];
+        assert_eq!(bands(&a, &b, 16), two);
+        assert_eq!(bands(&b, &a, 16), two);
+        // (rows that differ in one column and another, in one band: its box holds both)
+        canvas_fill(&mut b, Rect { x: 30, y: 16, w: 2, h: 2 }, 0);
+        let joined = Rect { x: 4, y: 10, w: 28, h: 8 };
+        assert_eq!(bands(&a, &b, 16), vec![joined, Rect { x: 40, y: 150, w: 12, h: 30 }]);
+        // (a band's columns grow from either side as its rows go down)
+        canvas_fill(&mut b, Rect { x: 1, y: 20, w: 1, h: 1 }, 0);
+        canvas_fill(&mut b, Rect { x: 58, y: 22, w: 1, h: 1 }, 0);
+        assert_eq!(bands(&a, &b, 16), vec![Rect { x: 1, y: 10, w: 58, h: 13 }, Rect { x: 40, y: 150, w: 12, h: 30 }]);
+    }
+
+    // `gap` rows the same part two bands; one fewer does not. A gap under 1 is 1: rows next to each other are one band.
+    #[test]
+    fn a_band_ends_at_gap_rows_the_same_and_no_sooner() {
+        let a = canvas(30, 100);
+        for gap in [1, 2, 16] {
+            let mut b = a.clone();
+            canvas_fill(&mut b, Rect { x: 2, y: 10, w: 4, h: 3 }, 0);
+            // (just under: gap - 1 rows the same between)
+            canvas_fill(&mut b, Rect { x: 20, y: 13 + gap - 1, w: 4, h: 2 }, 0);
+            assert_eq!(bands(&a, &b, gap), vec![Rect { x: 2, y: 10, w: 22, h: 3 + gap - 1 + 2 }], "gap {gap}");
+            let mut c = a.clone();
+            canvas_fill(&mut c, Rect { x: 2, y: 10, w: 4, h: 3 }, 0);
+            // (just over: gap rows the same between)
+            canvas_fill(&mut c, Rect { x: 20, y: 13 + gap, w: 4, h: 2 }, 0);
+            let apart = vec![Rect { x: 2, y: 10, w: 4, h: 3 }, Rect { x: 20, y: 13 + gap, w: 4, h: 2 }];
+            assert_eq!(bands(&a, &c, gap), apart, "gap {gap}");
+        }
+        let mut b = a.clone();
+        canvas_fill(&mut b, Rect { x: 2, y: 10, w: 4, h: 1 }, 0);
+        canvas_fill(&mut b, Rect { x: 9, y: 11, w: 4, h: 1 }, 0);
+        canvas_fill(&mut b, Rect { x: 9, y: 13, w: 4, h: 1 }, 0);
+        let one_row_apart = vec![Rect { x: 2, y: 10, w: 11, h: 2 }, Rect { x: 9, y: 13, w: 4, h: 1 }];
+        assert_eq!(bands(&a, &b, 0), one_row_apart);
+        assert_eq!(bands(&a, &b, -5), one_row_apart);
+    }
+
+    // Neighbours are joined, top to bottom, while the box of the two stays under `under`; past `most` parts the two
+    // with the fewest rows between are joined (the topmost two of a tie), until `most` remain.
+    #[test]
+    fn bands_are_joined_under_an_area_and_down_to_the_most() {
+        let a = canvas(100, 400);
+        let all = Rect { x: 0, y: 0, w: 100, h: 400 };
+        let mut b = a.clone();
+        // six 10 x 10 squares, the rows between them 40, 30, 40, 50 and 30
+        let ys = [0, 50, 90, 140, 200, 240];
+        for &y in &ys {
+            canvas_fill(&mut b, Rect { x: 10, y, w: 10, h: 10 }, 0);
+        }
+        let within = canvas_changed_rect(&a, &b, all);
+        let sq = |y: i32| Rect { x: 10, y, w: 10, h: 10 };
+        let squares: Vec<Rect> = ys.iter().map(|&y| sq(y)).collect();
+        let tall = |y: i32, h: i32| Rect { x: 10, y, w: 10, h };
+        assert_eq!(canvas_changed_bands(&a, &b, all, within, 16, 1, 6), squares);
+        // (two 30 rows apart make a box of 10 x 50 = 500: under 501 they are one, under 500 not)
+        assert_eq!(canvas_changed_bands(&a, &b, all, within, 16, 500, 6), squares);
+        let joined = vec![sq(0), tall(50, 50), sq(140), tall(200, 50)];
+        assert_eq!(canvas_changed_bands(&a, &b, all, within, 16, 501, 6), joined);
+        // (under 1001: the first three are one, 10 x 100; a fourth would make 1500. Then the next two, 700; a third
+        // would make 1100)
+        let runs = vec![tall(0, 100), tall(140, 70), sq(240)];
+        assert_eq!(canvas_changed_bands(&a, &b, all, within, 16, 1001, 6), runs);
+        // at most five: the two 30 rows apart nearest the top are joined; at most four: the other two as well
+        let five = vec![sq(0), tall(50, 50), sq(140), sq(200), sq(240)];
+        assert_eq!(canvas_changed_bands(&a, &b, all, within, 16, 1, 5), five);
+        assert_eq!(canvas_changed_bands(&a, &b, all, within, 16, 1, 4), joined);
+        // (then the two 40 apart nearest the top, and so on, down to one: the box of them all; none asked is one)
+        let three = vec![tall(0, 100), sq(140), tall(200, 50)];
+        assert_eq!(canvas_changed_bands(&a, &b, all, within, 16, 1, 3), three);
+        assert_eq!(canvas_changed_bands(&a, &b, all, within, 16, 1, 1), vec![tall(0, 250)]);
+        assert_eq!(canvas_changed_bands(&a, &b, all, within, 16, 1, 0), vec![tall(0, 250)]);
+    }
+
+    // A part of the canvas, at an offset, as kit_keep copies one: `was` the copy of the part, the parts in the canvas's
+    // pixels. A copy of another size, a part not inside the canvas, or a box not inside the part: the box, as one part.
+    #[test]
+    fn bands_of_a_part_are_in_the_canvas_pixels() {
+        let mut c = canvas(80, 120);
+        canvas_fill(&mut c, Rect { x: 70, y: 0, w: 10, h: 10 }, 0);
+        let part = Rect { x: 20, y: 30, w: 50, h: 80 };
+        let mut kept = canvas(50, 80);
+        canvas_blit(&mut kept, &c, part, 0, 0);
+        assert_eq!(canvas_changed_bands(&kept, &c, part, part, 16, 1, 4), Vec::<Rect>::new());
+        canvas_fill(&mut c, Rect { x: 0, y: 0, w: 80, h: 31 }, 5); // (outside but one row: not counted)
+        canvas_fill(&mut c, Rect { x: 60, y: 100, w: 15, h: 3 }, 5);
+        let within = canvas_changed_rect(&kept, &c, part);
+        assert_eq!(within, Rect { x: 20, y: 30, w: 50, h: 73 });
+        let parts = vec![Rect { x: 20, y: 30, w: 50, h: 1 }, Rect { x: 60, y: 100, w: 10, h: 3 }];
+        assert_eq!(canvas_changed_bands(&kept, &c, part, within, 16, 1, 4), parts);
+        // (a box inside the part, smaller than all that changed: only what is in it)
+        let inner = Rect { x: 50, y: 90, w: 20, h: 20 };
+        assert_eq!(canvas_changed_bands(&kept, &c, part, inner, 16, 1, 4), vec![Rect { x: 60, y: 100, w: 10, h: 3 }]);
+        assert_eq!(canvas_changed_bands(&canvas(50, 79), &c, part, within, 16, 1, 4), vec![within]);
+        let outside = Rect { x: 40, y: 50, w: 50, h: 80 };
+        assert_eq!(canvas_changed_bands(&kept, &c, outside, within, 16, 1, 4), vec![within]);
+        let past = Rect { x: 10, y: 30, w: 60, h: 10 };
+        assert_eq!(canvas_changed_bands(&kept, &c, part, past, 16, 1, 4), vec![past]);
     }
 
     /// The changed rect, a pixel at a time: what the word-wise compare must answer (issue #598).

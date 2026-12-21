@@ -8,6 +8,9 @@
 //! - Filtering: i18n_name_match (the beginning of a name, then of a word, then anywhere; accents and case ignored),
 //!   ties in the caller's order; an empty input (or only spaces) lists every candidate in the caller's order, so it
 //!   never finds nothing. A command that creates offers a last row "[Create] <input>" when no candidate is the input.
+//!   The candidates' texts are folded once (FoldKeys, made at the first filter or handed over with the candidates),
+//!   and an input that only grew searches only what the input before it found (#606): a typed character costs a
+//!   pass over the rows still found, never a fold of every candidate.
 //! - Keys: typing filters at once; C-n, C-p and the arrows move; C-v, M-v and the page keys page; Tab completes the
 //!   common prefix; RET takes the selected row (the input when there is none); M-RET takes the input as typed; C-g
 //!   and Esc quit. A y-or-n question answers only to y, n and C-g.
@@ -19,6 +22,7 @@
 
 use crate::prelude::*;
 use crate::textedit::TextBuf;
+use std::rc::Rc;
 
 /// The input's longest, in bytes.
 pub const MINI_INPUT_MAX: usize = 256;
@@ -38,6 +42,40 @@ pub struct Cand {
     pub arg: usize,
 }
 
+/// Candidates' texts folded as i18n_name_match folds them (accents and capitals), in one buffer: what typing is
+/// matched against, made once for a list of candidates.
+#[derive(Debug, Default)]
+pub struct FoldKeys {
+    bytes: Vec<u8>,
+    /// text i is bytes[at[i]..at[i + 1]]
+    at: Vec<u32>,
+}
+
+impl FoldKeys {
+    /// The texts folded, in their order.
+    pub fn of<'a>(texts: impl Iterator<Item = &'a str>) -> FoldKeys {
+        let mut k = FoldKeys { bytes: Vec::new(), at: vec![0] };
+        for t in texts {
+            i18n_fold_into(t.as_bytes(), &mut k.bytes);
+            k.at.push(k.bytes.len() as u32);
+        }
+        k
+    }
+
+    /// How many texts it holds.
+    pub fn len(&self) -> usize {
+        self.at.len().saturating_sub(1)
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+
+    fn get(&self, i: usize) -> &[u8] {
+        &self.bytes[self.at[i] as usize..self.at[i + 1] as usize]
+    }
+}
+
 /// The minibuffer: its prompt, input and candidates, and the rows found.
 #[derive(Default)]
 pub struct Mini {
@@ -45,6 +83,12 @@ pub struct Mini {
     pub prompt: String,
     pub input: TextBuf,
     pub cands: Vec<Cand>,
+    /// the candidates' texts folded (mini_set_cands hands them over; else made at the first filter)
+    pub keys: Option<Rc<FoldKeys>>,
+    /// the input last filtered, folded, and the candidates it found in the caller's order: an input that only grew
+    /// searches these
+    last: Vec<u8>,
+    pool: Vec<usize>,
     /// the candidates found for the input, best first (indices into cands)
     pub shown: Vec<usize>,
     /// the selected row (the [Create] row is the one after the last shown), and the first row drawn
@@ -60,6 +104,9 @@ pub struct Mini {
     pub yes_no: bool,
     /// a yes-or-no asked as a y-or-n (the init file's use-short-answers): its y is read as yes, its n as no
     pub short: bool,
+    /// one key picks, as Org's read-char asks (org-offer-links-in-entry): RET is every row (Pick of usize::MAX), any
+    /// other key typed the answer as itself (Input), C-g quits; a tap picks its row
+    pub pick: bool,
     /// opened by touch: the on-screen keyboard holds the input
     pub touch: bool,
     pub kb: Keyboard,
@@ -314,17 +361,63 @@ pub fn mini_filter(m: &mut Mini) {
         return;
     }
     let q = m.input.text().trim();
+    m.shown.clear();
     if q.is_empty() {
-        m.shown = (0..m.cands.len()).collect();
+        m.shown.extend(0..m.cands.len());
+        m.last.clear();
+        m.pool.clear();
     } else {
-        let mut ranked: Vec<(i32, usize)> = m.cands.iter().enumerate().map(|(i, c)| (i18n_name_match(&c.text, q), i)).filter(|&(r, _)| r > 0).collect();
-        // (stable: ties keep the caller's order)
-        ranked.sort_by_key(|&(r, _)| -r);
-        m.shown = ranked.into_iter().map(|(_, i)| i).collect();
+        if m.keys.as_ref().is_none_or(|k| k.len() != m.cands.len()) {
+            m.keys = Some(Rc::new(FoldKeys::of(m.cands.iter().map(|c| c.text.as_str()))));
+            m.last.clear();
+            m.pool.clear();
+        }
+        let keys = m.keys.clone().unwrap_or_default();
+        let mut fq = Vec::with_capacity(q.len() + 4);
+        i18n_fold_into(q.as_bytes(), &mut fq);
+        // (an input that only grew finds nothing the one before it did not: only those are searched)
+        let narrow = !m.last.is_empty() && fq.starts_with(&m.last);
+        let pool = std::mem::take(&mut m.pool);
+        let mut found = Vec::with_capacity(if narrow { pool.len() } else { 64 });
+        // (best first, ties in the caller's order: the word starts and the insides after the beginnings)
+        let (mut words, mut inside) = (Vec::new(), Vec::new());
+        let mut take = |i: usize| match i18n_match_folded(keys.get(i), &fq) {
+            3 => {
+                found.push(i);
+                m.shown.push(i);
+            }
+            2 => {
+                found.push(i);
+                words.push(i);
+            }
+            1 => {
+                found.push(i);
+                inside.push(i);
+            }
+            _ => {}
+        };
+        if narrow {
+            pool.iter().for_each(|&i| take(i));
+        } else {
+            (0..keys.len()).for_each(&mut take);
+        }
+        m.shown.extend(words);
+        m.shown.extend(inside);
+        m.pool = found;
+        m.last = fq;
     }
     m.create_row = m.create && !q.is_empty() && !m.cands.iter().any(|c| c.text == q);
     m.sel = 0;
     m.top = 0;
+}
+
+/// The candidates put in place (with their folded texts when the caller keeps them), the rows found again.
+pub fn mini_set_cands(m: &mut Mini, cands: Vec<Cand>, keys: Option<Rc<FoldKeys>>) {
+    m.cands = cands;
+    m.keys = keys;
+    m.last.clear();
+    m.pool.clear();
+    mini_filter(m);
 }
 
 /// The input set to `text` (the on-screen keyboard's line), the rows found again.
@@ -387,6 +480,9 @@ pub fn mini_complete(m: &mut Mini) -> bool {
 /// RET: the selected row, or the [Create] row, or (nothing found) the input: as Create for a command that creates.
 /// A yes-or-no question with something typed: the input, as typed.
 pub fn mini_ret(m: &Mini) -> MiniEnd {
+    if m.pick {
+        return MiniEnd::Pick(usize::MAX, String::new());
+    }
     if let Some(p) = &m.path {
         // (a row: its path; the prompt line, or no row: the input as typed)
         return match (p.prompt_sel, path_of_row(m, m.sel)) {
@@ -431,6 +527,14 @@ pub fn mini_row_text(m: &Mini, i: usize) -> Option<String> {
 /// A paired keyboard's key on the minibuffer (its chord as Emacs names it, and the key itself for typing).
 pub fn mini_key(m: &mut Mini, chord: Option<&str>, code: i32, mods: u32, rows: usize) -> MiniDid {
     let did = |b: bool| if b { MiniDid::Moved } else { MiniDid::Nothing };
+    if m.pick {
+        return match chord {
+            Some("C-g") | Some("ESC") => MiniDid::End(MiniEnd::Quit),
+            Some("RET") => MiniDid::End(mini_ret(m)),
+            Some(c) => MiniDid::End(MiniEnd::Input(c.to_string())),
+            None => MiniDid::Nothing,
+        };
+    }
     if m.yn {
         return match chord {
             Some("y") | Some("Y") => MiniDid::End(MiniEnd::Pick(1, "y".into())),

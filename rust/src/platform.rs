@@ -47,6 +47,18 @@ pub trait Platform: Sync {
     fn display_fast_busy(&self) -> bool {
         false
     }
+    /// app_redraw_min_ms: the shortest delay an app's `request_redraw` is given, in ms (the app host holds it to
+    /// 4..=100). 100 (the default) where a fast refresh is no sooner done than the Kindle's; a panel's 50 or more; a
+    /// screen that shows each frame as it is presented, its frame.
+    fn app_redraw_min_ms(&self) -> i32 {
+        100
+    }
+    /// display_fast_apart_area: the panel's pixels under which a fast refresh is the platform's quick kind, so that
+    /// changes far apart are worth refreshing apart. 0 (the default) where a fast refresh costs the same whatever its
+    /// size: no pass is split.
+    fn display_fast_apart_area(&self) -> i64 {
+        0
+    }
     /// display_unasked: whether the next display_present is a refresh nobody asked for (a part of the screen
     /// that fills in by itself, or redraws when its time comes, nobody having touched anything). It holds for
     /// that one present. A platform that adds a cleaning flash of its own to large refreshes can leave it out
