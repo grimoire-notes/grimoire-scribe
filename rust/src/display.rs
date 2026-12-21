@@ -120,6 +120,16 @@ pub fn display_present(screen: &Canvas, r: Rect, mode: RefreshMode) {
 pub fn display_unasked(on: bool) {
     active().display_unasked(on)
 }
+/// Whether the next display_present, a Fast one, is quick: every pixel of its rect is black or white (0 or 255),
+/// on the screen and in what the panel showed there before, so a platform may send it with its quickest two-level
+/// waveform (the Kindle's A2, about half DU's time, issue #599). It holds for that one present: app_flush says it
+/// before each of its presents, on or off. Only an app that asked for it in its manifest (`spec.quick_refresh`)
+/// has its passes sent so (apphost.rs apphost_pass). Nothing where a platform has no such waveform: the Fast goes
+/// out as any other.
+#[inline]
+pub fn display_quick(on: bool) {
+    active().display_quick(on)
+}
 /// Device rotation (quarter turns clockwise): the logical screen the app draws is mapped onto
 /// the panel accordingly. Fills the logical width/height (swapped for 1 and 3).
 #[inline]
@@ -250,9 +260,36 @@ pub fn display_fast_busy() -> bool {
     active().display_fast_busy()
 }
 
+/// The shortest delay an app's `request_redraw` is given here, in ms: how soon the platform's screen takes an app's
+/// next frame. The app host holds it to 4..=100 ms (apphost.rs app_redraw_floor_ms). 100 on the Kindle, whose fast
+/// refresh takes its waveform's time (about 190 ms) whatever its size, and in the simulator unless a test says
+/// otherwise (`sim_redraw_min_set`); a screen that shows each frame as it is presented may answer its frame (#591).
+pub fn app_redraw_min_ms() -> i32 {
+    #[cfg(feature = "sim")]
+    if let Some(ms) = SIM_REDRAW_MIN.with(|m| m.get()) {
+        return ms;
+    }
+    active().app_redraw_min_ms()
+}
+
+/// The panel's pixels under which a fast refresh is the platform's quick kind: one that does not keep the panel busy
+/// as a large frame does. A fast pass of an app whose changes lie far apart, in a box of at least this many pixels, is
+/// then refreshed in parts apart (apphost.rs apphost_pass). 0 where a fast refresh costs the same whatever its size,
+/// and no pass is split: the Kindle's takes its waveform's time, and the simulator's answer is 0 unless a test says
+/// otherwise (`sim_fast_apart_set`).
+pub fn display_fast_apart_area() -> i64 {
+    #[cfg(feature = "sim")]
+    if let Some(px) = SIM_FAST_APART.with(|a| a.get()) {
+        return px;
+    }
+    active().display_fast_apart_area()
+}
+
 #[cfg(feature = "sim")]
 thread_local! {
     static SIM_FAST_BUSY: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    static SIM_REDRAW_MIN: std::cell::Cell<Option<i32>> = const { std::cell::Cell::new(None) };
+    static SIM_FAST_APART: std::cell::Cell<Option<i64>> = const { std::cell::Cell::new(None) };
 }
 
 /// Tests, in the simulator's build: the last fast refresh taken as still on the panel (`busy`), as a Kindle's is for a
@@ -262,6 +299,22 @@ thread_local! {
 pub fn sim_fast_busy_set(busy: bool) {
     SIM_FAST_BUSY.with(|b| b.set(busy));
 }
+
+/// Tests, in the simulator's build: `app_redraw_min_ms` answers `ms`, as a platform whose fast refreshes are done
+/// sooner than the Kindle's does; None for the simulator's own answer (100). The main thread's alone.
+#[cfg(feature = "sim")]
+pub fn sim_redraw_min_set(ms: Option<i32>) {
+    SIM_REDRAW_MIN.with(|m| m.set(ms));
+}
+
+/// Tests, in the simulator's build: `display_fast_apart_area` answers `px`, as a platform whose small fast refreshes
+/// are quicker than its large ones does; None for the simulator's own answer (0: no pass is split). The main thread's
+/// alone.
+#[cfg(feature = "sim")]
+pub fn sim_fast_apart_set(px: Option<i64>) {
+    SIM_FAST_APART.with(|a| a.set(px));
+}
+
 /// Cached indication for pacing non-ink trails on a colour panel. No display operation is issued.
 pub fn display_last_fast_waiting() -> bool {
     active().display_last_fast_waiting()
