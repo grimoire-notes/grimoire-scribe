@@ -14766,6 +14766,8 @@ mod tests {
     // to an action the Library has not, it does nothing.
     #[test]
     fn a_finger_swiped_across_the_cards_turns_their_page() {
+        // (the bar shows the minute: held, or a minute turning between two pictures below tells them apart, #622)
+        crate::light::test_wall_clock(Some(1_700_000_000));
         let root = std::env::temp_dir().join(format!("grimoire-home-swipe-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         assert_eq!(store_init(root.to_str().unwrap()), 0);
@@ -14876,6 +14878,7 @@ mod tests {
         let r = card_rect(w, h, at % per_page(&a));
         stroke(&mut a, finger, (r.x + r.w / 2, r.y + r.h / 3), (r.x + r.w / 2 + 6, r.y + r.h / 3 + 4), 80, 0);
         assert_eq!(probe(&mut a, "folder"), "Shelf", "tapped open");
+        crate::light::test_wall_clock(None);
         library_free(&mut a);
         canvas_free(&mut a.screen);
         let _ = std::fs::remove_dir_all(&root);

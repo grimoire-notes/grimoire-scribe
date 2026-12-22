@@ -141,7 +141,7 @@ st, hd, body = get('/live')
 csp = hd.get('Content-Security-Policy', '')
 check('the form posts the code', b"action='/live/pair' method=post" in body)
 check('answers carry the security headers', "frame-ancestors 'self'" in csp and "object-src 'none'" in csp and
-      hd.get('X-Content-Type-Options') == 'nosniff' and hd.get('Referrer-Policy') == 'no-referrer' and
+      hd.get('X-Content-Type-Options') == 'nosniff' and hd.get('Referrer-Policy') == 'same-origin' and
       hd.get('X-Frame-Options') == 'SAMEORIGIN')
 st, hd, body = post('/live/pair', 'code=' + wrong)
 check('a wrong code goes back to the form', st == 303 and hd.get('Location') == '/live?e=wrong' and 'Set-Cookie' not in hd)

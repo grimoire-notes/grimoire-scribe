@@ -215,6 +215,9 @@
   (docs/FORMAT.md).
 - New texts: Find's "No page names or handwriting match.", the Store's tag "Recognizer" and the question before one is
   uninstalled; Spanish has them, Polish and Japanese show them in English until their translator's text comes.
+- **Link to Napture: the first session after pairing** (#621). A computer's first session right after pairing could be
+  dropped before it was confirmed, so its first try failed. The log also names the code of each pairing or session step
+  the device refuses, never a key or a number.
 
 <!-- RELEASE-PLACEHOLDER (2.5.0): what 2.5.0 brings after 2.4.0-beta.1 (nebuff's Polish and Japanese texts, fixes, new features), one entry each in plain words, then delete this line. -->
 

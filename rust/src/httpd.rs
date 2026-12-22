@@ -45,7 +45,7 @@
 //! What a browser needs to show the pairing page (/pair, the fonts and the icons) answers before pairing; Live view
 //! pairs on its own. No GET changes what the Kindle keeps: pairing is a POST, from the page's own form. Every
 //! answer carries the security headers (response_head: a content security policy whose scripts are this page's
-//! own, by a nonce made for it; no framing, no sniffing, no referrer).
+//! own, by a nonce made for it; no framing, no sniffing, no referrer to another site).
 //! Non-blocking sockets, up to 16 connections at once, each with its own buffer; responses are
 //! built into a Buf then written in chunks from httpd_poll so the UI stays responsive. Renders
 //! run in forked children, two at a time; more wait in a queue (oldest first) and are dropped if
@@ -1033,7 +1033,8 @@ fn header_text(s: &str) -> String {
 
 /// The headers every answer carries (issue #422): its scripts are the page's own (each carries the nonce made for
 /// this answer, script_open; the policy names it), its styles, pictures, fonts and connections this server's; it is
-/// never framed by another site, never sniffed as another type, and sends no referrer on. Styles may be inline (the
+/// never framed by another site, never sniffed as another type, and sends no referrer to another site (same-origin:
+/// with no-referrer a browser sends `Origin: null` on the server's own POSTs, which site_check refuses). Styles may be inline (the
 /// pages carry style attributes, and Live view's pop-out copies its style elements into the window it opens).
 fn security_headers(o: &mut Buf) {
     let nonce = with(|s| s.nonce.clone());
@@ -1044,7 +1045,7 @@ fn security_headers(o: &mut Buf) {
          img-src 'self' data: blob:; media-src 'self' blob:; worker-src blob:; child-src 'self' blob:; \
          connect-src 'self'; font-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; \
          frame-ancestors 'self'\r\n\
-         X-Content-Type-Options: nosniff\r\nX-Frame-Options: SAMEORIGIN\r\nReferrer-Policy: no-referrer\r\n\
+         X-Content-Type-Options: nosniff\r\nX-Frame-Options: SAMEORIGIN\r\nReferrer-Policy: same-origin\r\n\
          Cross-Origin-Resource-Policy: same-origin\r\n",
         &scripts
     );
@@ -5531,7 +5532,7 @@ mod tests {
         let (_, _, out) = handled("GET /nope HTTP/1.0");
         let head = head_of(&out);
         assert!(head.contains("\r\nContent-Security-Policy: default-src 'self'; script-src 'none'; "), "{head}");
-        for h in ["frame-ancestors 'self'\r\n", "object-src 'none'", "base-uri 'none'", "form-action 'self'", "\r\nX-Content-Type-Options: nosniff\r\n", "\r\nX-Frame-Options: SAMEORIGIN\r\n", "\r\nReferrer-Policy: no-referrer\r\n", "\r\nCross-Origin-Resource-Policy: same-origin\r\n"] {
+        for h in ["frame-ancestors 'self'\r\n", "object-src 'none'", "base-uri 'none'", "form-action 'self'", "\r\nX-Content-Type-Options: nosniff\r\n", "\r\nX-Frame-Options: SAMEORIGIN\r\n", "\r\nReferrer-Policy: same-origin\r\n", "\r\nCross-Origin-Resource-Policy: same-origin\r\n"] {
             assert!(head.contains(h), "{h}: {head}");
         }
         // a page with a script: the policy names the nonce its scripts carry, a new one each answer
