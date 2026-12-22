@@ -1783,11 +1783,66 @@ fn label_px(f: FontFace, px: f32, t: &[u8], maxw: i32) -> f32 {
     step_down(f, px).filter(|&s| measure(f, s, t) <= maxw).unwrap_or(px)
 }
 
+/// The size font_draw_wrapped (or, for one line, font_draw_left and font_draw_centered) draws a label at in a room w
+/// wide, on max_lines lines at most: px, or in a pixel font of #628 the whole step under it, when at px the label
+/// would be cut short or a word of it broken, and at that step neither. For whoever measures a label, or draws
+/// several at one size, before it is drawn.
+pub fn font_label_px(f: FontFace, px: f32, utf8: &str, w: i32, max_lines: i32) -> f32 {
+    let t = cstr(utf8).as_bytes();
+    if max_lines <= 1 {
+        return label_px(f, px, t, w);
+    }
+    if measure(f, px, t) <= w {
+        return px;
+    }
+    let whole = |px: f32| {
+        let (mut ln, mut broken) = ([Span::default(); WRAP_MAX], 0);
+        wrap(f, px, t, w, &mut ln, WRAP_MAX, &mut broken) <= (max_lines as usize).min(WRAP_MAX) && broken == 0
+    };
+    match step_down(f, px) {
+        Some(s) if !whole(px) && whole(s) => s,
+        _ => px,
+    }
+}
+
+/// Whether a face is a pixel font of #628 (Cozette, creep2, one of the owner's own with a grid): its sizes are whole
+/// steps, its bold is a whole design pixel a letter wider than its regular, and a label too long takes the step under.
+pub fn font_steps(f: FontFace) -> bool {
+    with(|st| {
+        let ttf = face_of(st, f).ttf;
+        st.ready && ttf >= TTF_COZETTE && pixel_rows(st, ttf) != 0.0
+    })
+}
+
+/// The size a text asked for at px is really drawn at: px, but in a pixel font of #628 the one its whole blocks come
+/// to, which may be a good deal smaller or larger.
+pub fn font_drawn_px(f: FontFace, px: f32) -> f32 {
+    with(|st| {
+        let m = face_of(st, f);
+        let k = if st.ready && m.ttf >= TTF_COZETTE { pixel_k(st, m.ttf, px * m.scale) } else { 0 };
+        if k != 0 {
+            k as f32 * pixel_rows(st, m.ttf) / m.scale
+        } else {
+            px
+        }
+    })
+}
+
 /// Centered in r both ways; text longer than r is truncated with an ellipsis.
 pub fn font_draw_centered(c: &mut Canvas, f: FontFace, px: f32, r: Rect, utf8: &str, gray: u8) {
+    draw_centered(c, f, px, r, utf8, gray, true);
+}
+
+/// The same for a text that is not Grimoire's own label (a name, a package's text), which "..." shortens by design: at
+/// px whatever the font, as font_draw_left_name, and the overflow hook does not hear of it.
+pub fn font_draw_centered_name(c: &mut Canvas, f: FontFace, px: f32, r: Rect, utf8: &str, gray: u8) {
+    draw_centered(c, f, px, r, utf8, gray, false);
+}
+
+fn draw_centered(c: &mut Canvas, f: FontFace, px: f32, r: Rect, utf8: &str, gray: u8, report: bool) {
     let t = cstr(utf8);
-    let px = label_px(f, px, t.as_bytes(), r.w);
-    let fitted = fit(f, px, t.as_bytes(), r.w, Some(t));
+    let px = if report { label_px(f, px, t.as_bytes(), r.w) } else { px };
+    let fitted = fit(f, px, t.as_bytes(), r.w, if report { Some(t) } else { None });
     let s: &[u8] = fitted.as_deref().unwrap_or(t.as_bytes());
     let w = measure(f, px, s);
     let asc = font_ascent(f, px);
@@ -2132,11 +2187,9 @@ fn draw_wrapped(c: &mut Canvas, f: FontFace, px: f32, r: Rect, utf8: &str, max_l
     let n = wrap(f, px, t, r.w, &mut ln, WRAP_MAX, &mut broken) as i32;
     // (a pixel font of #628 that would cut the text or break a word: a whole step smaller, if that does neither)
     if report && (n > max_lines || broken != 0) {
-        if let Some(s) = step_down(f, px) {
-            let (mut small, mut cut) = ([Span::default(); WRAP_MAX], 0);
-            if wrap(f, s, t, r.w, &mut small, WRAP_MAX, &mut cut) as i32 <= max_lines && cut == 0 {
-                return draw_wrapped(c, f, s, r, utf8, max_lines, line_h, center, gray, report);
-            }
+        let s = font_label_px(f, px, utf8, r.w, max_lines);
+        if s != px {
+            return draw_wrapped(c, f, s, r, utf8, max_lines, line_h, center, gray, report);
         }
     }
     let shown = if n < max_lines { n } else { max_lines };

@@ -640,6 +640,80 @@ fn a_label_too_long_takes_the_step_under() {
     font_set_family(0);
 }
 
+/// The rows of a canvas with ink in them: the first and the last, and the columns'.
+fn ink(c: &Canvas) -> (i32, i32, i32, i32) {
+    let dark = |x: i32, y: i32| c.px[(y * c.stride + x) as usize] < 128;
+    let ys: Vec<i32> = (0..c.h).filter(|&y| (0..c.w).any(|x| dark(x, y))).collect();
+    let xs: Vec<i32> = (0..c.w).filter(|&x| (0..c.h).any(|y| dark(x, y))).collect();
+    (*ys.first().unwrap_or(&0), *ys.last().unwrap_or(&-1), *xs.first().unwrap_or(&0), *xs.last().unwrap_or(&-1))
+}
+
+// Whoever measures a label before it is drawn, or draws several at one size, asks for the size it will be drawn at
+// (font_label_px): a row of buttons is all of one size, an app's name keeps to its size on two lines rather than
+// taking a step that is far smaller, and its box is the name's; a paper's caption takes two lines when its bold is
+// too wide for one.
+fn a_label_is_measured_at_the_size_it_is_drawn_at() {
+    use grimoire::appicon::AppIcon;
+    use grimoire::globalui::{gui_app_label_fit, gui_app_square, gui_app_square_side};
+    ui_set_theme(UiTheme::Classic);
+    font_set_family(font_family_find(b"creep2").unwrap());
+    let canvas = || {
+        let mut c = Canvas::default();
+        assert_eq!(canvas_init(&mut c, 600, 400), 0);
+        c
+    };
+    let two = 22.0 / FONT_FAMILIES[font_family()].scale;
+    // the size asked where the label fits there, on one line or two; the step under where only that holds it; the size
+    // asked again where nothing does
+    for (text, w, lines, want) in [("Paper", 200, 1, 34.0), ("Narrow, no margin", 291, 1, two), ("Narrow, no margin", 200, 2, 34.0), ("No margins", 110, 2, two), ("No margins", 60, 2, 34.0), ("Narrow, no margin", 100, 1, 34.0)] {
+        check!(font_label_px(FontFace::Bold, 34.0, text, w, lines) == want);
+        let (mut a, mut b) = (canvas(), canvas());
+        font_draw_wrapped(&mut a, FontFace::Bold, 34.0, Rect::new(10, 10, w, 200), text, lines, 0, true, 0);
+        font_draw_wrapped(&mut b, FontFace::Bold, want, Rect::new(10, 10, w, 200), text, lines, 0, true, 0);
+        check!(a.px == b.px);
+    }
+    check!(font_drawn_px(FontFace::Bold, 34.0) == 33.0 / FONT_FAMILIES[font_family()].scale && font_drawn_px(FontFace::Fixed, 34.0) == 34.0);
+    // buttons in a row (the staff layouts of Custom music, in Polish): the long word needs the step under, and all take it
+    let r = Rect::new(20, 20, 210, 100);
+    let labels = ["Wielka pi\u{119}ciolinia", "Bas 4-strunowy"];
+    let px = labels.iter().map(|l| ui_button_text_px(r, l, ButtonStyle::Plain)).fold(f32::MAX, f32::min);
+    check!(px == two && ui_button_text_px(r, labels[1], ButtonStyle::Plain) == 34.0);
+    for l in labels {
+        let (mut a, mut b) = (canvas(), canvas());
+        ui_button_text_at(&mut a, r, l, ButtonStyle::Plain, px);
+        ui_button_text_at(&mut b, r, "", ButtonStyle::Plain, px);
+        font_draw_wrapped(&mut b, FontFace::Caps, two, Rect::new(r.x + ui_px(8.0), r.y + ui_px(8.0), r.w - 2 * ui_px(8.0), r.h - 2 * ui_px(8.0)), l, 2, 0, true, 0);
+        check!(a.px == b.px);
+    }
+    // an app's name on the home: two lines at the small size, not one at two thirds of it
+    check!(gui_app_label_fit("Package Store", 224) == (ui_small_size(), 2));
+    check!(gui_app_label_fit("Files", 224) == (ui_small_size(), 1));
+    // a word that only the step under holds: the name's box is what is drawn
+    for name in ["Package Store", "Administrador de archivos", "Administradores"] {
+        let mut c = canvas();
+        let side = gui_app_square_side();
+        let sq = Rect::new(300 - side / 2, 10, side, side);
+        let (hit, _) = gui_app_square(&mut c, sq, 224, &AppIcon::glyph(IconKind::None), name, false);
+        canvas_fill(&mut c, Rect::new(0, 0, 600, sq.y + sq.h + 1), 255);
+        let (top, bottom, left, right) = ink(&c);
+        check!(top > sq.y + sq.h && bottom < hit.y + hit.h && left >= hit.x && right < hit.x + hit.w);
+        check!(hit.w == side || (left - hit.x <= 6 && hit.x + hit.w - right <= 12));
+    }
+    // a paper's caption, selected: its regular fits the tile, its bold not the tile and its gap
+    let (tile, gap) = (Rect::new(150, 20, 256, 200), 30);
+    let caption = "Fino, sin margen";
+    let ls = ui_small_size() * 0.9;
+    check!(font_measure(FontFace::Regular, ls, caption) <= tile.w && font_measure(FontFace::Bold, ls, caption) > tile.w + gap);
+    for selected in [false, true] {
+        let mut c = canvas();
+        paper_tile_label(&mut c, tile, gap, caption, selected);
+        let (top, bottom, left, right) = ink(&c);
+        // (two lines of 33 px, 40 apart, for the bold; the regular has the one it fits on)
+        check!((bottom - top > 50) == selected && left >= tile.x && right < tile.x + tile.w);
+    }
+    font_set_family(0);
+}
+
 // The largest sizes: a pixel family makes no glyph past the caps, and its layout stays.
 fn the_largest_sizes_are_capped() {
     ui_set_theme(UiTheme::Classic);
@@ -666,6 +740,7 @@ fn test_pixel_fonts() {
     run!(bold_keeps_a_letters_gaps);
     run!(the_sizes_of_the_screens);
     run!(a_label_too_long_takes_the_step_under);
+    run!(a_label_is_measured_at_the_size_it_is_drawn_at);
     run!(the_kits_font_numbers);
     run!(the_check_finds_a_grid);
     run!(the_blocks_of_a_size);
