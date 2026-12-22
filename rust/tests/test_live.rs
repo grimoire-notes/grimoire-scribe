@@ -1383,6 +1383,62 @@ fn each_pen_viewer_reads_its_own_pipe() {
     write_events(wa, &whole_frame(t0 + 500_000, true, false, true, 280, 900));
     let got = next_samples(a, 1, &mut frames);
     check!(got.len() == 1 && u32_(&got[0].1) == t0 as u32 + 500_000 && got[0].1[17] == LIVE_DOWN | LIVE_DRAW);
+    // The pairing card, and a password being typed: the same.
+    for (i, private) in [false, true].into_iter().enumerate() {
+        let t = t0 + 600_000 + i as u64 * 100_000;
+        let hold = |on: bool| if private { live_set_private(on) } else { live_set_state(if on { LIVE_PAIRING } else { LIVE_AWAKE }) };
+        hold(true);
+        let told = if private { LIVE_PRIVATE } else { LIVE_PAIRING } as u8;
+        check!(next_state(a, &mut st) && st[0] == told && next_state(b, &mut st) && st[0] == told);
+        sleep_ms(50);
+        let held = whole_frame(t, true, false, true, 281, 900).iter().flat_map(ev_bytes).collect::<Vec<u8>>();
+        // SAFETY: as above.
+        check!(unsafe { libc::write(wa, held.as_ptr() as *const libc::c_void, held.len()) } < 0);
+        check!(quiet(a, 100) && quiet(b, 100));
+        hold(false);
+        for fd in [a, b] {
+            check!(next_kind(fd, LIVE_HELLO).is_some() && next_kind(fd, LIVE_SAMPLES).is_some());
+        }
+        sleep_ms(50);
+        write_events(wa, &whole_frame(t + 50_000, true, false, true, 282, 900));
+        let got = next_samples(a, 1, &mut frames);
+        check!(got.len() == 1 && u32_(&got[0].1) == t as u32 + 50_000 && got[0].1[17] == LIVE_DOWN | LIVE_DRAW);
+    }
+    // The input another's (LiveCapture.ok): the pipe is read empty and nothing of it sent, and a contact
+    // held through that draws nothing after.
+    let cap = |ok, editor, handled| live_set_capture(&LiveCapture { ok, editor, handled, styles: [[style; 4]; 2] });
+    let t = t0 + 800_000;
+    let id = |du: u64| (t + du) as u32;
+    cap(false, true, 0);
+    write_events(wa, &whole_frame(t, true, false, true, 283, 900));
+    check!(quiet(a, 100) && live_pen_pipes()[0] == Some(id(0)));
+    cap(true, true, 0);
+    write_events(wa, &whole_frame(t + 2000, true, false, true, 284, 900));
+    let got = next_samples(a, 1, &mut frames);
+    check!(got.len() == 1 && u32_(&got[0].1) == id(2000) && got[0].1[17] == 0);
+    write_events(wa, &whole_frame(t + 4000, true, false, false, 284, 0));
+    check!(next_samples(a, 1, &mut frames).len() == 1);
+    // A pen-down on a menu: held while the main loop is in UI work, then sent undrawn.
+    live_set_blocked(true);
+    write_events(wa, &whole_frame(t + 6000, true, false, true, 285, 900));
+    check!(quiet(a, 100));
+    cap(true, false, 0);
+    live_set_blocked(false);
+    write_events(wa, &whole_frame(t + 8000, true, false, true, 286, 900));
+    let got = next_samples(a, 2, &mut frames);
+    check!(got.len() == 2 && u32_(&got[0].1) == id(6000) && got[0].1[17] == LIVE_DOWN && u32_(&got[1].1) == id(8000) && got[1].1[17] == 0);
+    // Handled, the next stroke draws; and a new ink epoch ends it, with no pen-down in the new one.
+    cap(true, true, id(6000));
+    write_events(wa, &whole_frame(t + 10_000, true, false, false, 286, 0));
+    write_events(wa, &whole_frame(t + 12_000, true, false, true, 287, 900));
+    let got = next_samples(a, 2, &mut frames);
+    check!(got.len() == 2 && got[1].1[17] == LIVE_DOWN | LIVE_DRAW);
+    let before = got.last().map_or(0, |g| g.0);
+    live_reset();
+    check!(next_kind(a, LIVE_HELLO).is_some() && next_kind(a, LIVE_SAMPLES).is_some());
+    write_events(wa, &whole_frame(t + 14_000, true, false, true, 288, 900));
+    let got = next_samples(a, 1, &mut frames);
+    check!(got.len() == 1 && got[0].0 == before + 1 && u32_(&got[0].1) == id(14_000) && got[0].1[17] == 0);
     live_stop();
     check!(live_pen_pipes() == [None, None]);
     for fd in [a, b, wa, wb] {
