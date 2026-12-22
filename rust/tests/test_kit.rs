@@ -1084,6 +1084,20 @@ fn wrapped_text_centres_its_block_and_cuts_its_last_line_short_and_a_right_text_
             let (right, _) = one("right", &[K::Text(20, 100, 120, 0, "A text far wider than its room", 0, 2)]);
             let (left, _) = one("left", &[K::Text(20, 100, 120, 0, "A text far wider than its room", 0, 0)]);
             assert!(right.px == left.px, "{host:?} {theme:?}");
+            // In a pixel font of #628 it keeps the role's size at every alignment: "..." after as much as fits, not
+            // the whole text a step smaller, which is the way of Grimoire's own labels.
+            font_set_theme_family(theme, font_family_find(b"creep2"));
+            let mut sizes = Vec::new();
+            for align in 0..3 {
+                let (c, body) = one(&format!("small{align}"), &[K::Text(20, 100, 200, line_of(1), "Reading list today", 1, align)]);
+                let ink: Vec<i32> = (0..200 * line_of(1))
+                    .filter(|i| c.px[((body.y + 100 + i / 200) * c.stride + body.x + 20 + i % 200) as usize] < 128)
+                    .collect();
+                let rows = (ink[0] / 200, ink[ink.len() - 1] / 200);
+                sizes.push((ink.len(), rows));
+            }
+            assert!(sizes[0] == sizes[1] && sizes[0] == sizes[2], "{host:?} {theme:?}: {sizes:?}");
+            font_set_theme_family(theme, None);
         }
     }
     ui_set_theme(UiTheme::Gothic);
