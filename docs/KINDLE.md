@@ -1603,8 +1603,8 @@ acceptance check.
 
 Since 2.5 (issue #644) a computer on the Kindle's USB port can watch Live view through the cable. The cable does not
 share the air with other networks and devices, so it is quicker and steadier than Wi-Fi: on one Scribe and one Mac,
-measured at the same time, a ping took 0.9 ms (1.7 ms at worst) over the cable and 4.1 ms (113 ms at worst) over
-5 GHz Wi-Fi. It needs nothing installed on a Mac. Windows and Linux have not been tried.
+measured at the same time, half of the pings came back within 0.9 ms (the slowest in 1.7 ms) over the cable and within
+4.1 ms (the slowest in 113 ms) over 5 GHz Wi-Fi. It needs nothing installed on a Mac. Windows and Linux have not been tried.
 
 **To use it:** open Grimoire (from the Library or from KOReader), turn on Library > Share > Live view, and plug the
 Kindle into the computer with a cable that carries data. After some 5 to 15 seconds the card's first line reads "By
@@ -1651,7 +1651,8 @@ leaves a watcher running. The watcher gives the interface with a computer on it 
 `udhcpd` for one lease of 5 minutes, and opens the firewall there; it takes them back when the computer goes. It undoes
 everything when volumd wakes or when Grimoire is no longer there. `down` undoes it in the other order, at any moment, and
 removes only the modules `up` loaded. The launcher runs `stop-owned` as it leaves, from the Library and from KOReader
-alike, before volumd goes on: a crash or a kill gives the port back too.
+alike, before volumd goes on: a crash or a kill gives the port back too. `down` waits for a tool that hangs for 10 seconds
+at most, and takes the port back first of all.
 
 The state is in `/tmp/grimoire-usbnet`, in memory. Nothing is written to the system partition, and there is no service,
 no boot setting and no module setting: a restart of the Kindle leaves nothing of it. The adapter's two hardware
