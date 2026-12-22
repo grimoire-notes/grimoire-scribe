@@ -2305,9 +2305,12 @@ fn route_live_page(query: &[u8]) {
         live_word(&mut b, &mut n, "webmBrowser", tr("This browser cannot record MP4, so the video is WebM."));
         live_word(&mut b, &mut n, "stop", tr("Stop recording"));
         live_word(&mut b, &mut n, "full", tr("Full screen"));
-        // TRANSLATORS: Live view's button in the browser where it has no picture in picture: the
-        // screen in a separate window of its own.
+        // TRANSLATORS: Live view's button in the browser where it has no picture in picture, and beside
+        // picture in picture in Safari: the screen in a separate window of its own.
         live_word(&mut b, &mut n, "pip", tr("Pop out"));
+        // TRANSLATORS: Live view in the browser, beside its buttons for a few seconds, when Pop out could
+        // do nothing.
+        live_word(&mut b, &mut n, "popNone", tr("This browser would not open another window."));
         live_word(&mut b, &mut n, "popoutActive", tr("Live view is open in another window. Keep this tab open."));
         live_word(&mut b, &mut n, "popoutReturn", tr("Bring Live view back"));
         live_word(&mut b, &mut n, "keys", tr("Keys"));
@@ -2353,6 +2356,9 @@ fn route_live_page(query: &[u8]) {
         live_word(&mut b, &mut n, "pipFirefoxHelp", tr("Firefox: open about:config, add %s to dom.securecontext.allowlist (separate several with commas), then reload this page."));
         live_word(&mut b, &mut n, "pipChromeHelp", tr("Chrome, Edge, Brave or Arc: open chrome://flags (edge://flags, brave://flags), find \"Insecure origins treated as secure\", add %s, enable it and relaunch the browser."));
         live_word(&mut b, &mut n, "pipSafariHelp", tr("Safari floats a video of the page instead, which works on this address as it is."));
+        // TRANSLATORS: Live view's help in Safari, after the line above. Drag: with the mouse, on the
+        // computer. Pop out is the button's name, as translated above.
+        live_word(&mut b, &mut n, "pipSafariPop", tr("Drag a corner of the floating picture to make it larger, up to half of the screen's height. Pop out opens the page in a window of any size."));
         live_word(&mut b, &mut n, "old", tr("This browser cannot show Live view."));
         buf_printf!(&mut b, "};</script><template id=live-bat>");
         bat_svg(&mut b);
