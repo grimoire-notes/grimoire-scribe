@@ -493,13 +493,33 @@ class UsbNet(unittest.TestCase):
             os.unlink(os.path.join(self.run_dir, 'grimoire-usbnet.why'))
             self.as_it_was()
 
+    def test_grimoire_gone_before_it_starts(self):
+        gone = subprocess.Popen(['/usr/bin/true'])
+        gone.wait()
+        self.assertEqual(self.run_it('up', '8090', str(gone.pid)), {'state': 'refused', 'reason': 'gone'})
+        self.assertNotIn('modprobe', read(self.calls))
+        self.as_it_was()
+
+    def test_a_watcher_another_took_over_from_ends_and_undoes_nothing(self):
+        self.plugged('usb1')
+        watch = os.path.join(self.run_dir, 'grimoire-usbnet/watch')
+        first = read(watch)
+        second = subprocess.Popen([self.shell, os.path.join(self.run_dir, 'grimoire-usbnet/usbnet.sh'), 'watch'],
+                                  env=self.env, stdout=subprocess.DEVNULL)
+        self.until('the second has it', lambda: read(watch) not in ('', first))
+        self.until('the first ends', lambda: len(self.watchers()) == 1)
+        self.assertTrue(os.path.exists(self.gadget('UDC')))
+        self.run_it('down')
+        second.wait(timeout=5)
+        self.as_it_was()
+
     def test_the_watcher_holds_nothing_of_the_storage(self):
         self.run_it('up', '8090')
         self.assertEqual(len(self.watchers()), 1)
         self.assertIn(os.path.join(self.run_dir, 'grimoire-usbnet/usbnet.sh'), self.watchers()[0])
 
     def test_usage(self):
-        for args in ((), ('nonsense',), ('up',), ('up', 'x'), ('up', '80901234')):
+        for args in ((), ('nonsense',), ('up',), ('up', 'x'), ('up', '80901234'), ('up', '8090', '1x')):
             p = subprocess.run([self.shell, self.script, *args], env=self.env, stdout=subprocess.PIPE,
                                stderr=subprocess.PIPE, text=True)
             self.assertEqual((p.returncode, p.stdout), (2, ''), args)

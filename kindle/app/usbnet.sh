@@ -1,9 +1,9 @@
 #!/bin/sh
 # usbnet.sh: Live view over the USB cable (docs/KINDLE.md, Live view over the USB cable) as Grimoire runs it.
-#   up PORT     make the Kindle a network adapter for the computer on its USB port, for Grimoire's port PORT.
-#               It says at once that the port is ready; a watcher it leaves running gives the computer an
-#               address when one is plugged in, takes it back when it is unplugged, and undoes everything
-#               when the Kindle's own USB service (volumd) wakes or the program that ran "up" is gone
+#   up PORT [PID]  make the Kindle a network adapter for the computer on its USB port, for Grimoire's port
+#               PORT. It says at once that the port is ready; a watcher it leaves running gives the computer
+#               an address when one is plugged in, takes it back when it is unplugged, and undoes everything
+#               when the Kindle's own USB service (volumd) wakes or Grimoire (PID, else the caller) is gone
 #   down        undo it: safe at any time, twice, in the middle of "up" and with nothing up
 #   stop-owned  the same, for the launcher's restore: before volumd goes on
 #   status      what is up, and whether a computer is on the cable
@@ -265,6 +265,9 @@ watch() {
     rndis=${LINE% *}
     ecm=${LINE#* }
     while :; do
+        # (one that another has taken over from, or that has been undone already, ends as it is)
+        first_line "$STATE/watch"
+        [ "$LINE" = "$$" ] || return 0
         why=""
         volumd_awake && why=busy
         kill -0 "$owner" 2>/dev/null || why=gone
@@ -411,7 +414,10 @@ asked_down() {
     done
     return 1
 }
-step() { asked_down && give_up stopped "it was turned off while it started"; return 0; }
+step() {
+    asked_down && give_up stopped "it was turned off while it started"
+    kill -0 "$OWNER" 2>/dev/null || give_up gone "Grimoire is gone"
+}
 put() { { echo "$2" >"$G/$1"; } 2>/dev/null; }
 
 # The gadget: RNDIS first, with the descriptors that give Windows its driver, then ECM for macOS and Linux, each a
@@ -438,7 +444,9 @@ build() {
 
 up() {
     PORT=$1
-    case "$PORT" in '' | *[!0-9]* | ??????*) echo "usage: usbnet.sh up PORT" >&2; exit 2 ;; esac
+    OWNER=${2:-$PPID}
+    case "$PORT" in '' | *[!0-9]* | ??????*) usage ;; esac
+    case "$OWNER" in *[!0-9]*) usage ;; esac
     macs=${GRIMOIRE_USB_MAC:-}
     unset GRIMOIRE_USB_MAC
     mac='[0-9a-f][26ae]:[0-9a-f][0-9a-f]:[0-9a-f][0-9a-f]:[0-9a-f][0-9a-f]:[0-9a-f][0-9a-f]:[0-9a-f][0-9a-f]'
@@ -450,7 +458,7 @@ up() {
     take_lock 200 || refuse failed "another run of this script holds it"
     if is_up; then
         first_line "$STATE/for"
-        if [ "$LINE" = "$PPID $PORT" ]; then
+        if [ "$LINE" = "$OWNER $PORT" ]; then
             status
             return 0
         fi
@@ -461,7 +469,7 @@ up() {
         undo_all
     fi
     rm -f "$WHY"
-    asked_down && refuse stopped "it was turned off while it started"
+    step
     [ -d "$GADGETS" ] || refuse unsupported "this Kindle's kernel has no USB gadgets to configure"
     udc=""
     for u in "$SYS"/sys/class/udc/*; do
@@ -473,7 +481,7 @@ up() {
     other_usbnet && refuse usbnet "another USB network is there already; its address is used as it is"
     rm -rf "$STATE"
     mkdir "$STATE" 2>/dev/null || refuse failed "$STATE cannot be made"
-    echo "$PPID $PORT" >"$STATE/for"
+    echo "$OWNER $PORT" >"$STATE/for"
     # The modules that are not loaded yet, in the order they go again (the two adapters, then what both stand on).
     for m in usb_f_rndis usb_f_ecm u_ether; do
         [ -d "$SYS/sys/module/$m" ] || echo "$m"
@@ -514,14 +522,15 @@ up() {
     give_lock
 }
 
+usage() { echo "usage: usbnet.sh up PORT [PID]|down|status|stop-owned" >&2; exit 2; }
 main() {
     case "${1:-}" in
-    up) up "${2:-}" ;;
+    up) up "${2:-}" "${3:-}" ;;
     down | stop-owned) down ;;
     status) status ;;
     watch) watch ;;
     undo) undo "${2:-0}" ;;
-    *) echo "usage: usbnet.sh up PORT|down|status|stop-owned" >&2; return 2 ;;
+    *) usage ;;
     esac
 }
 main "$@"; exit
