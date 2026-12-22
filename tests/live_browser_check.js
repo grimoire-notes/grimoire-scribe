@@ -34,7 +34,7 @@ function counted(Base, tally) {
 // timer's own work, and so on past ten, no sooner than 4 ms, as WebKit has it, unless a MessageChannel's
 // message came between; page.channels: how many of those were made; opts.chain: there are none). page.press(fn) is fn
 // in a press of the mouse, page.gesture() whether what runs now is in one: the press itself, or a timer set in it, or in such
-// a timer, for a second, as WebKit has it. page.tally: the bytes the page asked for by getImageData (read), createImageData
+// a timer, for a second, and what their promises do at once, as WebKit has it. page.tally: the bytes the page asked for by getImageData (read), createImageData
 // (made) and typed arrays (arrays), as they add up.
 function page(respond, opts = {}) {
     const canvases = [], raf = [], readers = {}, handlers = {}, timers = [], fetches = [], toggles = [], elements = [];
@@ -44,6 +44,14 @@ function page(respond, opts = {}) {
     let clock = 1000, nest = 0, channels = 0;
     let fullscreen = 0, focused = null, press = null;
     const pressed = () => press !== null && clock - press < 1000 ? press : null;
+    // (fn in the press at `at`, null for none, and the microtasks that follow it at once)
+    const during = (at, fn) => {
+        press = at;
+        fn();
+        let left = 8;
+        const over = () => { if (left--) Promise.resolve().then(over); else press = null; };
+        over();
+    };
     function element(tag) {
         const names = new Set();
         const e = {tag, style: {}, clientWidth: 192, clientHeight: 132, scrollLeft: 0, scrollTop: 0,
@@ -132,7 +140,7 @@ function page(respond, opts = {}) {
         window: context.window, get channels() { return channels; }, get focused() { return focused; }, get now() { return clock; }, get fullscreen() { return fullscreen; },
         view: canvases[3], button: label => elements.find(e => e.tag === 'button' && e.textContent === label),
         overlay: canvases[5].ctx, raw: canvases[1].ctx,
-        press(fn) { press = clock; fn(); press = null; }, gesture: () => pressed() !== null,
+        press(fn) { during(clock, fn); }, gesture: () => pressed() !== null,
         advance(ms) { clock += ms; },
         frame() { for (const fn of raf.splice(0)) fn(clock); },
         async run(ms, each) {
@@ -142,9 +150,7 @@ function page(respond, opts = {}) {
                 for (const t of timers.filter(t => t.at <= clock && !t.ran)) {
                     t.ran = true;
                     nest = t.nest;
-                    press = t.press === undefined ? null : t.press;
-                    t.fn();
-                    press = null;
+                    during(t.press === undefined ? null : t.press, t.fn);
                     await turn();
                     nest = 0;
                 }
@@ -494,10 +500,11 @@ function mediaPage(ua, o = {}) {
 // that reaches it, playing or not. A frame reaches it where the canvas was drawn since the last one was asked for, 1 ms after
 // it was, and none before o.listens ms (10) after the video was given its stream (o.listens Infinity: none ever).
 // requestPictureInPicture() is refused before that (InvalidStateError) and outside a press (NotAllowedError; o.refuses: that
-// often in any case, o.refusal: with this name), the older webkitSetPresentationMode without a word before it, or later than 5 s
-// after a press where play() was never called in one (o.silent: always). The window is one object for all openings, and only where the page has used something of
-// picture in picture is the page told of it. As it opens it is given the size of the video's own box, and 430 ms later its
-// own (o.sizes: [w, h] for each opening, null for one that is never told). The answer: {win, tell(w, h): the window
+// often in any case, o.refusal: with this name; o.hangs: its first one is taken up and never settled, and refused from then on), the
+// older webkitSetPresentationMode without a word before it, or later than 5 s after a press where play() was never called in one
+// (o.silent: that often in any case, true: always). The window is one object for all openings, and only where the page has used
+// something of picture in picture is the page told of it. As it opens it is given the size of the video's own box, in points (the
+// page's pixels times o.zoom), and 400 ms later its own (o.sizes: [w, h] for each opening, null for one that is never told). The answer: {win, tell(w, h): the window
 // dragged to that size, count: how often it opened, open(), close(): as Safari's own controls do}.
 function webkitVideo(q, asked, o) {
     const later = (ms, fn) => q.timers.push({fn, ms, nest: 1, at: q.now + ms});
@@ -527,11 +534,11 @@ function webkitVideo(q, asked, o) {
             tell(e, 'webkitpresentationmodechanged');
             if (observed) {
                 q.document.pictureInPictureElement = e;
-                win.width = box.width; win.height = box.height;
+                win.width = Math.floor(box.width * (o.zoom || 1)); win.height = Math.floor(box.height * (o.zoom || 1));
                 tell(e, 'enterpictureinpicture', {pictureInPictureWindow: win});
                 later(1, () => { for (const fn of win.listeners) fn({}); });
             }
-            if (real) later(430, () => { if (mode !== 'inline' && observed) size(...real); });
+            if (real) later(400, () => { if (mode !== 'inline' && observed) size(...real); });
         };
         Object.assign(e, {readyState: 0, videoWidth: 0, videoHeight: 0, paused: true, play() { this.paused = false; free = free || q.gesture(); return Promise.resolve(); },
             requestVideoFrameCallback(fn) { (this.asks = this.asks || []).push(fn); },
@@ -544,13 +551,14 @@ function webkitVideo(q, asked, o) {
                 asked.push(q.now);
                 const no = name => Promise.reject(Object.assign(new Error(name), {name}));
                 if (e.readyState < 1) return no('InvalidStateError');
+                if (o.hangs) return asked.length > 1 ? no('NotAllowedError') : new Promise(() => {});
                 if (!q.gesture() || floats.refused < (o.refuses || 0)) { floats.refused++; return no(o.refusal || 'NotAllowedError'); }
                 return new Promise(done => later(o.opens || 1, () => { open(); done(win); }));
             },
             webkitSetPresentationMode(to) {
                 if (to === 'inline') { close(); return; }
                 floats.old++;
-                if (e.readyState >= 1 && !o.silent && (free || q.gesture() || q.now - activated < 5000)) later(o.opens || 1, open);
+                if (e.readyState >= 1 && o.silent !== true && floats.old > (o.silent || 0) && (free || q.gesture() || q.now - activated < 5000)) later(o.opens || 1, open);
             }});
         Object.defineProperty(e, 'webkitPresentationMode', {get: () => mode});
         Object.defineProperty(e, 'disablePictureInPicture', {get: () => { observed = true; return false; }, set: () => { observed = true; }});
@@ -618,29 +626,38 @@ async function writing(ua, o = {}) {
     return q;
 }
 // A window the page opens, w x h: q.window.open gives it (q.opens: what each was asked, and whether in a press). Its clock starts as
-// it opens, its timers and frames are its own and end with it. resizeTo() gives it the size asked, within o.least and
-// o.most ([w, h], its frame included), and tells of it 20 ms later; o.heeds false: nothing. drag(w, h): resized by hand.
+// it opens, its timers and frames are its own and end with it. Its size is in points, room() its page's part; o.zoom: Safari's zoom of
+// its page, whose pixels are whole. resizeTo() gives it the size asked, within o.least and o.most ([w, h], its frame included), and
+// tells of it 20 ms later (o.slow: that many); o.heeds false: nothing; o.back: that long after, a window manager puts it back to what it was.
+// drag(w, h): resized by hand.
 function popWindow(q, o = {}) {
-    const bar = 28, on = {}, docOn = {}, body = {className: '', style: {setProperty() {}}, classList: {toggle() {}}, append() {}};
-    const from = q.now, win = {closed: false, innerWidth: 0, innerHeight: 0, devicePixelRatio: 2, asked: [], toolbar: {visible: !!o.tab},
+    const bar = 28, zoom = o.zoom || 1, on = {}, docOn = {}, body = {className: '', style: {setProperty() {}}, classList: {toggle() {}}, append() {}};
+    let wide = 0, high = 0;
+    const from = q.now, win = {closed: false, devicePixelRatio: 2 * zoom, matchMedia: display, asked: [], toolbar: {visible: !!o.tab},
         screen: {availWidth: 1512, availHeight: 944}, performance: {now: () => q.now - from},
         document: {head: {append() {}}, body, hidden: false, fullscreenElement: null, addEventListener(type, fn) { docOn[type] = fn; }},
-        get outerWidth() { return this.innerWidth; }, get outerHeight() { return this.innerHeight + bar; },
+        get innerWidth() { return Math.floor(wide / zoom); }, get innerHeight() { return Math.floor(high / zoom); },
+        get outerWidth() { return wide; }, get outerHeight() { return high + bar; }, room: () => [wide, high],
         focus() {}, addEventListener(type, fn) { (on[type] = on[type] || []).push(fn); },
         requestAnimationFrame(fn) { q.raf.push(t => { if (!win.closed) fn(t); }); },
         setTimeout(fn, ms) { q.timers.push({fn: () => { if (!win.closed) fn(); }, ms, nest: 1, at: q.now + ms}); },
         tell(type) { for (const fn of on[type] || []) fn({}); },
-        drag(w, h) { this.innerWidth = w; this.innerHeight = h; this.tell('resize'); },
+        size(w, h) { wide = w; high = h; },
+        drag(w, h) { this.size(w, h); this.tell('resize'); },
         resizeTo(w, h) {
+            const was = [wide, high];
             this.asked.push([w, h]);
             if (o.heeds === false) return;
             const [w0, h0] = o.least || [0, 0], [w1, h1] = o.most || [1512, 944];
-            this.setTimeout(() => this.drag(Math.min(w1, Math.max(w0, w)), Math.min(h1, Math.max(h0, h)) - bar), 20);
+            this.setTimeout(() => this.drag(Math.min(w1, Math.max(w0, w)), Math.min(h1, Math.max(h0, h)) - bar), o.slow || 20);
+            if (o.back) this.setTimeout(() => this.drag(...was), (o.slow || 20) + o.back);
         },
         close() { this.closed = true; q.now0 = 0; }, docOn};
     q.now0 = from;
     return win;
 }
+// matchMedia on a display of two pixels a point, as WebKit has it: its own ratio, without the page's zoom.
+function display(query) { return {matches: query === '(resolution: 2dppx)'}; }
 // Something of everything the page draws, from a script: strokes and hovering at a sample every 4 ms
 // in uneven packets, a highlighter, white ink, tiles that retire the ink, a look step, a zoom and back,
 // the dot's size, the toolbar's switch, video PiP floated (the tab hidden for a while) and brought back, a pen that goes. after:
@@ -1128,8 +1145,9 @@ async function safariChecks(ok) {
     {
         const q = await writing(SAFARI);
         await q.up();
+        const ack = q.now + q.t;  // (a batch vouches for a sample that was sent: these)
         q.fast.push(packet([q.at(80, 80, {down: true}), q.at(100, 80), q.at(120, 90)])); await turn(); await q.go(30);
-        const out = q.pen.srcObject.canvas, ack = q.now + q.t;
+        const out = q.pen.srcObject.canvas;
         const inked = out.ctx.calls.slice(-20).some(c => c[0] === 'lineTo');
         await q.run(5);
         out.ctx.calls.length = 0;
@@ -1365,14 +1383,15 @@ const pipButton = q => q.button('pictureInPicture'), noteOf = q => q.elements.fi
 const floating = q => pipButton(q)['@aria-pressed'] === 'true';
 const pipPress = q => q.press(() => pipButton(q).click());
 const SCREEN = {width: 1512, height: 982, availWidth: 1512, availHeight: 944};
+// (more.zoom: Safari's zoom of the page; more.popup: windows open, as popWindow has them)
 async function floatPage(webkit, more = {}) {
-    let opened = null;
-    const q = await writing(SAFARI, Object.assign({pip: true, webkit, globals: {screen: SCREEN}}, more, {window: Object.assign({open(url, name, features) {
+    const zoom = more.zoom || 1;
+    const q = await writing(SAFARI, Object.assign({pip: true, webkit: Object.assign({zoom}, webkit), globals: {screen: SCREEN}, ratio: 2 * zoom}, more, {window: Object.assign({open(url, name, features) {
         const win = more.popup ? popWindow(q, more.popup) : null;
         q.opens.push({features, pressed: q.gesture(), win});
-        if (win) [win.innerWidth, win.innerHeight] = more.popup.tab ? [1500, 860] : features.match(/\d+/g).map(Number);
+        if (win) win.size(...(more.popup.tab ? [1500, 860] : features.match(/\d+/g).map(Number)));
         return win;
-    }}, more.window)}));
+    }, matchMedia: display}, more.window)}));
     q.opens = [];
     q.video = q.elements.find(e => e.className === 'pipvideo');
     q.out = q.video && q.video.srcObject.canvas;
@@ -1385,13 +1404,13 @@ async function floatChecks(ok) {
         const q = await floatPage({listens: 40});
         await q.go(300);
         const known = ready(q), n = q.sent.length, over = q.timers.every(t => t.ran);
-        q.advance(93000); await q.go(100);
+        q.advance(120000); await q.go(100);
         ok('pip first press: the one frame sent as the video was made is lost, and it is sent again until the video knows its shape, before any press', known && n > 1);
         ok('pip first press: and then no frame and no timer', over && q.sent.length === n && q.timers.every(t => t.ran));
     }
     // (each: what is before the press; true: the video knows its shape by then)
     const cases = {
-        'after a minute and a half, the first frame lost': [{listens: 40}, async q => { await q.go(200); q.advance(93000);  return true; }],
+        'after two minutes, the first frame lost': [{listens: 40}, async q => { await q.go(200); q.advance(120000); return true; }],
         'as the page comes up, the video not listening yet for 300 ms': [{listens: 340}, async () => {}],
         'after five minutes in a hidden tab': [{listens: 40}, async q => { await q.go(200); q.hide(true); q.advance(300000); await q.run(5); q.hide(false);  return true; }],
         'loaded in a tab behind, then shown': [{listens: 40}, async q => { await q.run(2000); q.hide(false); await q.go(20); return true; }, {document: {hidden: true}}],
@@ -1421,7 +1440,7 @@ async function floatChecks(ok) {
     // Refusals.
     {
         const q = await floatPage({listens: 3000});
-        pipPress(q); await q.go(990);
+        pipPress(q); await q.go(890);
         const early = noteOf(q).hidden !== false;
         await q.go(60);
         const said = noteOf(q).textContent, none = !q.opens.length && !floating(q);
@@ -1430,24 +1449,69 @@ async function floatChecks(ok) {
         ok('pip refused: a video not ready within a second of the press: "press again" (' + said + '), no window, and the next press floats it', early && said === 'pipAgain' && none &&
             floating(q) && noteOf(q).hidden === true && !q.opens.length);
     }
+    // The press after "press again" asks Safari first. Only where nothing comes of that too is there a window, still in the press.
     for (const [name, webkit] of [['a video that never is ready', {listens: Infinity}], ['Safari refusing both of its calls', {refuses: 9, silent: true}]]) {
         const q = await floatPage(webkit, {popup: {}}), none = await floatPage(webkit);
         for (const p of [q, none]) { await p.go(200); pipPress(p); await p.go(1100); }
-        const said = [q, none].map(p => noteOf(p).textContent), first = !q.opens.length && !none.opens.length;
+        const said = [q, none].map(p => noteOf(p).textContent), first = !q.opens.length && !none.opens.length, frames = q.sent.length;
         for (const p of [q, none]) pipPress(p);
-        ok('pip refused: ' + name + ': "press again" first (' + said + '), then the next press opens a window for it, in the press', first && said.join() === 'pipAgain,pipAgain' &&
+        await q.go(850);
+        const waits = !q.opens.length && noteOf(q).hidden !== false && (q.floated.length === 2 || q.sent.length > frames + 20);
+        await q.go(100);
+        ok('pip refused: ' + name + ': "press again" first (' + said + '), then the next press asks again, and opens a window for it within a second, in the press', first && said.join() === 'pipAgain,pipAgain' && waits &&
             q.opens.length === 1 && q.opens[0].pressed && noteOf(q).textContent === '');
-        await none.go(20);
+        await none.go(3000);
         ok('pip refused: ' + name + ', and the window refused too: only then that nothing would', none.opens.length === 1 && noteOf(none).textContent === 'pipNone');
+    }
+    for (const [name, webkit, wait] of [['Safari refusing both of its calls once', {refuses: 1, silent: 1}, 1100], ['a video not ready until just after', {listens: 1300}, 1100]]) {
+        const q = await floatPage(webkit, {popup: {}});
+        await q.go(webkit.refuses ? 200 : 20); pipPress(q); await q.go(wait);
+        const said = noteOf(q).textContent, n = q.opens.length;
+        pipPress(q); await q.go(1000);
+        ok('pip refused: ' + name + ': the press after "press again" (' + said + ') floats it, and no window opens', said === 'pipAgain' && n === 0 && floating(q) && !q.opens.length && noteOf(q).hidden === true);
+    }
+    {
+        const q = await floatPage({refuses: 2, silent: 2}, {popup: {}});
+        await q.go(200); pipPress(q); await q.go(1100);
+        const said = noteOf(q).textContent;
+        q.advance(3600000); pipPress(q); await q.go(1100);
+        const later = noteOf(q).textContent, none = !q.opens.length;
+        pipPress(q); await q.go(100);
+        ok('pip refused: a refusal is forgotten with its line: an hour later "press again" comes first again (' + later + '), and the press after it floats it', said === 'pipAgain' && later === 'pipAgain' && none && floating(q) && !q.opens.length);
+    }
+    {
+        const q = await floatPage({refuses: 9, silent: true}, {popup: {}});
+        await q.go(200); pipPress(q); await q.go(1100);
+        pipPress(q); q.advance(1200); await q.go(20);  // (the page busy: its timers come when the press is over)
+        const said = noteOf(q).textContent, none = !q.opens.length;
+        pipPress(q);
+        await turn();
+        const third = q.opens.length === 1 && q.opens[0].pressed, asked = q.floated.length;
+        q.press(() => q.button('pip').click()); await q.go(50);
+        pipPress(q); await turn();
+        ok('pip refused: where the second press is over before Safari\'s answer is known, "press again" (' + said + ') and no window asked for in vain; the third opens it at once; closed, the next asks Safari again', said === 'pipAgain' && none &&
+            third && q.opens.length === 1 && q.floated.length === asked + 1);
+    }
+    {
+        const q = await floatPage({hangs: true}, {popup: {}});
+        await q.go(200); pipPress(q); await q.go(880);
+        const early = noteOf(q).hidden !== false;
+        await q.go(60);
+        const said = noteOf(q).textContent;
+        pipPress(q); await q.go(100);
+        ok('pip refused: a request that Safari never answers: "press again" within a second (' + said + '), and the next press floats it', early && said === 'pipAgain' && floating(q) && !q.opens.length);
     }
     {
         const q = await floatPage({refuses: 9, refusal: 'NotSupportedError'}, {popup: {}});
-        await q.go(200); pipPress(q); await q.go(20);
-        ok('pip refused: where Safari has none at all, the first press opens the window', q.opens.length === 1 && noteOf(q).hidden !== false);
+        await q.go(200); pipPress(q); await q.go(2000);
+        const none = await floatPage({refuses: 9, refusal: 'NotSupportedError'});
+        await none.go(200); pipPress(none); await none.go(2000);
+        ok('pip refused: where Safari has none at all, the first press opens the window; that refused too, nothing would, and that stays said', q.opens.length === 1 && q.opens[0].pressed && noteOf(q).hidden !== false &&
+            none.opens.length === 1 && noteOf(none).textContent === 'pipNone');
     }
     // The window's size. A screen of 1200 x 1600, two device pixels each, on a display 1512 x 982.
-    const big = async sizes => {
-        const q = await floatPage({sizes});
+    const big = async (sizes, zoom) => {
+        const q = await floatPage({sizes}, {zoom});
         q.tiles.push(helloOf(1200, 1600)); await turn(); await q.go(100);
         q.sizes = [];
         q.look = () => { const v = q.out.width + ' x ' + q.out.height; if (floating(q) && q.sizes[q.sizes.length - 1] !== v) q.sizes.push(v); };
@@ -1455,16 +1519,16 @@ async function floatChecks(ok) {
         return q;
     };
     {
-        const q = await big([[264, 352], null]);
+        const q = await big([[270, 360], null]);
         await q.open(900);
         ok('pip size: drawn for the most its window can be as it opens (half the display), then once for the window, told of 0.4 s later; never for the video\'s own box in the page (' + q.sizes.join(', ') + ')',
-            q.sizes.join() === '735 x 980,528 x 704');
+            q.sizes.join() === '735 x 980,540 x 720');
         q.sizes = [];
         const n = q.out.sized;
-        for (let i = 1; i <= 30; i++) { q.floats.tell(264 + 3 * i, 352 + 4 * i); await q.go(16, async () => q.look()); }
+        for (let i = 1; i <= 30; i++) { q.floats.tell(270 + 3 * i, 360 + 4 * i); await q.go(16, async () => q.look()); }
         const during = q.out.sized - n;
         await q.go(400, async () => q.look());
-        ok('pip size: a drag of half a second makes the picture again once, as it ends (' + q.sizes.join(', ') + ')', during === 0 && q.out.sized === n + 2 && q.sizes.join() === '528 x 704,708 x 944');
+        ok('pip size: a drag of half a second makes the picture again once, as it ends (' + q.sizes.join(', ') + ')', during === 0 && q.out.sized === n + 2 && q.sizes.join() === '540 x 720,720 x 960');
         q.floats.close(); await q.go(50);
         await q.open(900);
         ok('pip size: closed and opened again, told of no size: the most it can be, not what it was (' + q.sizes.join(', ') + ')', floating(q) && q.sizes.join() === '735 x 980');
@@ -1478,13 +1542,25 @@ async function floatChecks(ok) {
         q.tiles.push(helloOf(1600, 1200)); await turn(); await q.go(20);
         ok('pip size: the same screen again (the streams came back) changes nothing', q.out.sized === calls);
     }
+    // Safari's zoom of the page: the video's box is told times that, and the display's pixels are what they were.
+    for (const zoom of [0.85, 1.1, 1.5]) {
+        const q = await big([null, [270, 360]], zoom);
+        await q.open(900);
+        const untold = q.sizes.join();
+        q.floats.close(); await q.go(50);
+        await q.open(900);
+        const told = q.sizes.join(), box = [Math.floor(120 * zoom), Math.floor(160 * zoom)];
+        q.floats.tell(...box); await q.go(300);
+        ok('pip size: the page at ' + Math.round(zoom * 100) + '%: not drawn for the video\'s box (' + box.join(' x ') + ') as it opens (' + untold + '), the window\'s own pixels once it is told (' + told + '), and that size too where it is dragged to it (' +
+            q.out.width + ' x ' + q.out.height + ')', untold === '735 x 980' && told === '735 x 980,540 x 720' && Math.abs(q.out.width - 2 * box[0]) <= 2 && Math.abs(q.out.height - 2 * box[1]) <= 4);
+    }
     // Floated by Safari's own controls, with no press of the page's.
     {
-        const q = await big([[264, 352]]);
+        const q = await big([[270, 360]]);
         q.floats.open(); await q.go(900);
         const up = floating(q), w = q.out.width;
         q.floats.close(); await q.go(20);
-        ok('pip: floated and brought back by Safari\'s own controls, the page follows, and knows its window\'s size (' + w + ')', up && w === 528 && !floating(q));
+        ok('pip: floated and brought back by Safari\'s own controls, the page follows, and knows its window\'s size (' + w + ')', up && w === 540 && !floating(q));
     }
     // Brought back, whichever call floated it.
     for (const refuses of [0, 1]) {
@@ -1546,6 +1622,22 @@ async function coveredChecks(ok) {
         const drawn = q.sent.length - n;
         ok('pip covered: where a frame takes 12 ms, twelve reads that wait are drawn in ' + drawn + ', the last with all of them, with no timer', drawn >= 1 && drawn <= 4 && Math.abs(q.dotAt() - x) < 0.01);
     }
+    // Its window dragged while the page is covered: the picture is made for it with what the pen brings, its timers waiting.
+    {
+        const q = await covered({}, {sizes: [[90, 120]]});
+        q.hide(true); await read();
+        let x = 30;
+        const at = async ms => { q.advance(ms); q.fast.push(packet([q.at(x += 1, 60, {state: 1})])); await read(); return q.out.width + ' x ' + q.out.height; };
+        const before = await at(4), n = q.out.sized;
+        for (let i = 1; i <= 10; i++) { q.floats.tell(90 - 3 * i, 120 - 4 * i); await at(16); }
+        const during = q.out.sized - n, soon = await at(150);
+        let after = '', asked = 0;
+        for (let i = 0; i < 10; i++) after = await at(10);
+        q.window.matchMedia = query => { asked++; return display(query); };
+        await at(10); await at(10);
+        ok('pip covered: its window dragged, the picture is made for its size with the first sample 200 ms after, once, with no timer (' + [before, soon, after].join(', ') + ')', before === '180 x 240' && during === 0 && soon === before &&
+            after === '120 x 160' && q.out.sized === n + 2 && asked === 0 && Math.abs(q.dotAt() - x) < 0.01);
+    }
     // Safari stops a covered page after minutes but for one that has changed its title.
     {
         const q = await covered(), title = () => q.document.title;
@@ -1574,6 +1666,7 @@ async function coveredChecks(ok) {
     }
     // In view, floating or on the page: after a stall the samples and the tiles that hold their ink come at once, and the tiles wait for the line.
     // shown: how long after they came they show; behind: how far the dot is then from the end of the ink they hold.
+    // (o.first: the tiles come that long before the samples, the two being connections of their own)
     // (pic: the canvas the picture is drawn in: the floating one's own, or the page's)
     const stall = async (q, o = {}) => {
         const base = q.pic || q.canvases[q.canvases.indexOf(q.out) - 1], from = q.now, list = [];
@@ -1586,11 +1679,15 @@ async function coveredChecks(ok) {
         if (o.hidden) { q.hide(true); await read(); }
         const drawn = () => base.ctx.calls.filter(c => c[0] === 'putImageData').length, n = drawn();
         q.tiles.push(tileOf(20, 50, 200, 20)); q.tiles.push(batch((ack + q.t) * 1000, 1, ack + q.t));
-        q.fast.push(packet(list));
+        if (!o.first) q.fast.push(packet(list));
         await read();
         if (drawn() > n) return {shown: 0, behind: end - q.dotAt()};
         let shown = -1, behind = 0;
-        await q.go(600, async () => { await turn(); if (shown < 0 && drawn() > n) { shown = q.now - came; behind = end - q.dotAt(); } });
+        await q.go(600, async now => {
+            if (o.first && now - came === o.first) q.fast.push(packet(list));
+            await turn();
+            if (shown < 0 && drawn() > n) { shown = q.now - came; behind = end - q.dotAt(); }
+        });
         return {shown, behind};
     };
     {
@@ -1598,21 +1695,49 @@ async function coveredChecks(ok) {
         ok('pip after a stall of 160 ms, in view: the ink in the tiles shows as the line gets there (' + r.shown + ' ms later, the dot ' + r.behind.toFixed(1) + ' px from its end), not ahead of it',
             r.shown > 16 && r.shown < 200 && r.behind < 6);
         // The same on the page, where the pen's video or the canvases show it, and in another browser.
-        const page = async ua => {
+        const page = async (ua, o) => {
             const q = await writing(ua[0], {vendor: ua[1]});
             q.pic = q.view;
             q.dotAt = () => { const c = q.on ? q.pen.srcObject.canvas : q.canvases[4], a = c.ctx.calls.filter(c => c[0] === 'arc').pop(); return a ? a[1] * SW / c.width - 0.5 : -1; };
             await q.up();
-            return stall(q);
+            return stall(q, o);
         };
         const mac = await page([SAFARI]), chrome = await page(OTHERS.Chrome);
         ok('page after a stall of 160 ms: so do they on the page in Safari (' + mac.shown + ' ms later, the dot ' + mac.behind.toFixed(1) + ' px from its end); in Chrome they show at once, as before (' +
             chrome.shown + ' ms, ' + chrome.behind.toFixed(1) + ' px)', mac.shown > 16 && mac.shown < 200 && mac.behind < 8 && chrome.shown >= 0 && chrome.shown <= 32 && chrome.behind > 20);
         const never = await stall(await covered({source: SOURCE.replace('playout = new Playout();', 'playout = new Playout(); playout.clock = function () { return this.shown = this.newest - 90; };')}));
         ok('pip after a stall, in view: a line that did not get there would hold them a quarter of a second (' + never.shown + ' ms)', never.shown >= 240 && never.shown <= 270);
-        const beyond = await stall(await covered(), {beyond: 40}), hidden = await stall(await covered(), {hidden: true});
-        ok('pip after a stall: ink the samples have not brought shows at once, and all of it in a covered page (the dot ' + hidden.behind.toFixed(1) + ' px from its end)',
-            beyond.shown >= 0 && beyond.shown <= 16 && hidden.shown === 0 && Math.abs(hidden.behind) < 0.01);
+        const hidden = await stall(await covered(), {hidden: true});
+        ok('pip after a stall: all of it at once in a covered page (the dot ' + hidden.behind.toFixed(1) + ' px from its end)', hidden.shown === 0 && Math.abs(hidden.behind) < 0.01);
+        for (const first of [8, 40]) {
+            const pip = await stall(await covered(), {first}), here = await page([SAFARI], {first}), other = await page(OTHERS.Chrome, {first});
+            ok('after a stall of 160 ms, the tiles ' + first + ' ms before the samples: they wait for them and for the line, floating (' + pip.shown + ' ms, the dot ' + pip.behind.toFixed(1) + ' px from their end) and on the page (' +
+                here.shown + ' ms, ' + here.behind.toFixed(1) + ' px); not in Chrome (' + other.shown + ' ms)', [pip, here].every(r => r.shown > first + 16 && r.shown < 200 && r.behind < 8) && other.shown >= 0 && other.shown <= 32);
+        }
+        const late = await stall(await covered(), {first: 120}), beyond = await stall(await covered(), {beyond: 40});
+        ok('after a stall, tiles whose samples do not come wait 50 ms for them (' + late.shown + ' ms), as they do where the first samples after it have come and theirs have not (' + beyond.shown + ' ms)', [late, beyond].every(r => r.shown >= 48 && r.shown <= 66));
+    }
+    // A pen's connection that stays silent holds one batch back, not each; and where samples come none waits for those to come.
+    {
+        const q = await covered(), base = q.canvases[q.canvases.indexOf(q.out) - 1], waits = [];
+        const show = async () => {
+            const from = q.now, n = base.ctx.calls.length;
+            q.tiles.push(tileOf(20, 50, 200, 20)); q.tiles.push(batch((from + 5 + q.t) * 1000, 1, from + 5 + q.t));
+            let at = -1;
+            const look = async () => { await turn(); if (at < 0 && base.ctx.calls.slice(n).some(c => c[0] === 'putImageData')) at = q.now - from; };
+            await read(); await look(); await q.go(60, look);
+            waits.push(at);
+        };
+        q.fast.push(packet([q.at(60, 60, {state: 1})])); await q.go(100);
+        await show(); await show(); await show();
+        for (let i = 0; i < 20; i++) { q.fast.push(packet([q.at(61, 60, {state: 1})])); await turn(); await q.go(4); }
+        await show();
+        q.fast.push(packet([q.at(62, 60, {state: 1})])); await q.go(100);
+        await show();
+        q.fast.push(packet([q.at(62, 60, {state: 0})])); await q.go(100);
+        await show();
+        ok('tiles ahead of the samples: the first waits, the next do not while none come, nor where they come steadily; one after the next silence does, and none with the pen away (' + waits.join(', ') + ' ms)',
+            waits[0] >= 48 && waits[1] <= 16 && waits[2] <= 16 && waits[3] <= 16 && waits[4] >= 48 && waits[5] >= 0 && waits[5] <= 16);
     }
     // The same stall over the end of a stroke, the pen's way on and the start of the next: none of it in one frame.
     {
@@ -1682,10 +1807,10 @@ async function popChecks(ok) {
     {
         const q = await popped(), w = q.win;
         const drag = async (width, height) => { const [w0, h0] = [w.innerWidth, w.innerHeight]; for (let i = 1; i <= 20; i++) { w.drag(Math.round(w0 + (width - w0) * i / 20), Math.round(h0 + (height - h0) * i / 20)); await q.go(16); } };
-        await drag(400, 802);
+        await drag(500, 802); await q.go(150); await drag(450, 802); await q.go(300); await drag(400, 802);
         const during = w.asked.length;
         await q.go(600);
-        ok('pop out: dragged narrower, nothing during the drag, and then once the height that goes with it (' + w.innerWidth + ' x ' + w.innerHeight + ')', during === 0 && w.asked.length === 1 &&
+        ok('pop out: dragged narrower by a hand that rests on the way (150 and 300 ms), nothing during the drag, and then once the height that goes with it (' + w.innerWidth + ' x ' + w.innerHeight + ')', during === 0 && w.asked.length === 1 &&
             w.innerWidth === 400 && inShape(w));
         await drag(400, 700); await q.go(600);
         ok('pop out: dragged taller, the width that goes with it (' + w.innerWidth + ' x ' + w.innerHeight + ')', w.asked.length === 2 && w.innerHeight === 700 && inShape(w));
@@ -1708,6 +1833,44 @@ async function popChecks(ok) {
         ok('pop out: ' + name + ' is asked ' + first + ' times, then not until its size changes again', first >= 1 && first <= most && later === first && w.asked.length > first && w.asked.length <= first + most &&
             q.timers.every(t => t.ran || t.at > q.now));
     }
+    // The exact picture, a read of every pixel, is made once for a drag: after the window has the shape, not before it too.
+    for (const [name, height] of [['narrower', 802], ['in its shape', 533]]) {
+        const q = await popped(), w = q.win;
+        q.tiles.push(helloOf(1200, 1600)); await turn(); await q.go(1500);
+        const made = q.view.sized, wide = q.view.width;
+        for (let i = 1; i <= 20; i++) { w.drag(602 - Math.round(202 * i / 20), 802 - Math.round((802 - height) * i / 20)); await q.go(16); }
+        await q.go(1500);
+        ok('pop out: dragged ' + name + ', the exact picture is made ' + (q.view.sized - made) / 2 + ' time (' + wide + ' to ' + q.view.width + ' wide)', q.view.sized === made + 2 && Math.abs(q.view.width - 800) <= 4 && inShape(w));
+    }
+    // A window manager that puts it back to its tile, soon or late: asked twice at most, and never again until it has a new
+    // size; then the same; and a hand has its way once the manager lets go.
+    for (const back of [40, 130, 300, 600, 2500]) {
+        const popup = {back}, q = await popped(popup), w = q.win;
+        w.drag(900, 700); await q.go(30000);
+        const first = w.asked.length, quiet = q.timers.every(t => t.ran || t.at > q.now), tile = w.room().join(' x ');
+        w.drag(700, 700); await q.go(15000);
+        const second = w.asked.length - first;
+        popup.back = 0;
+        w.drag(500, 700); await q.go(3000);
+        ok('pop out: put back ' + back + ' ms after each resize: resized ' + first + ' times in 30 s, then left (' + tile + '); ' + second + ' for another tile; let go of, it takes the shape again (' + w.room().join(' x ') + ')', first >= 1 && first <= 2 && quiet &&
+            tile === '900 x 700' && second >= 1 && second <= 2 && inShape(w));
+    }
+    {
+        const popup = {back: 600, slow: 400}, q = await popped(popup), w = q.win;
+        w.drag(900, 700); await q.go(30000);
+        const slow = w.asked.length;
+        ok('pop out: nor where the browser itself takes 400 ms to resize it (' + slow + ')', slow >= 1 && slow <= 2);
+        popup.back = popup.slow = 0;
+        q.tiles.push(helloOf(SH, SW)); await turn(); await q.go(2000);
+        ok('pop out: left alone, it still turns with the screen (' + w.room().join(' x ') + ')', w.asked.length === slow + 1 && inShape(w, SH / SW));
+    }
+    // Its page zoomed: its shape is by points, not by the page's pixels, whichever side is dragged.
+    for (const zoom of [0.8, 1.25, 1.5, 3]) {
+        const q = await popped({zoom}), w = q.win, got = [];
+        for (const [width, height] of [[400, 802], [400, 700], [900, 700]]) { w.drag(width, height); await q.go(2000); got.push(w.room()); }
+        const right = got.every((r, i) => r.every((v, j) => Math.abs(v - [[400, 533], [525, 700], [687, 916]][i][j]) <= Math.max(2, zoom)));
+        ok('pop out: its page at ' + zoom * 100 + '%, dragged to 400 x 802, 400 x 700 and 900 x 700 (more than the display has room for): the picture\'s shape each time, at the first resize (' + got.map(r => r.join(' x ')).join(', ') + ')', right && w.asked.length === 3);
+    }
     {
         const q = await popped({tab: true}), w = q.win;
         await q.go(1000); w.drag(1400, 860); await q.go(1000);
@@ -1716,7 +1879,7 @@ async function popChecks(ok) {
     // The pen's video in it, by the window's own pixels and clock; and again on the page after it.
     {
         const q = await popped(), w = q.win;
-        w.drag(90, 120); await q.go(400);
+        w.drag(90, 120); await q.go(700);
         const page = q.pen;
         await q.up();
         const v = q.pen, on = q.on, c = v && v.srcObject.canvas;
