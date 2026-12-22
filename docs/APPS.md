@@ -428,6 +428,12 @@ cost nothing: only the pixels that change count. Text has gray edges, so a pass 
 one that goes out as before; keep such changes out of the passes that must be quick. Elsewhere the key changes nothing. It is false when absent, and a
 Grimoire that does not know it ignores it, so an app may set it whatever version it asks for.
 
+An app draws all of its picture in every pass. From Grimoire 2.5.0 the host draws again only the parts of the screen in
+which something changed since the last pass, when the picture is made of fills, outlines, clips and text alone and the
+status bar is off; with any other element in it (a button, an icon, a line) the whole screen is drawn, which on a
+Scribe costs some 10 ms more. A game does well to keep its buttons and icons to its menus and its pause
+([KIT.md](KIT.md#how-a-pass-follows-input)).
+
 `battery_percent` returns -1 when the device cannot tell. `wifi_connected` returns 1, 0 or -1.
 `wifi_ssid` returns the connected network's name, empty when there is none. `time_text` and
 `date_text` write human-readable local time and date into the caller's buffer, returning the number

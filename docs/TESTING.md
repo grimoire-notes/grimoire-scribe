@@ -4344,3 +4344,13 @@ test with is one whose manifest has `spec.quick_refresh: true` and that asks to 
    move past them, do the captions keep their picture: no letter lighter, darker or broken up after a minute? When a
    number changes, is a faint rim of the old digit left, and does the clean after the app pauses take it away
    (docs/INK-PERFORMANCE.md, A2 over grays, says why one may be)?
+3. **Passes drawn in parts**: play for two minutes, then
+
+       grep "app: .* passes" /mnt/us/grimoire/grimoire.log | tail -n 5
+
+   Are nearly all the passes of play "in parts", and is the host's part of the mean one well under the 13 ms
+   that the copy, the white and the comparison of a whole pass took alone (measured for #598)? Then, in play each time, look for anything of an older picture left on the screen, a piece, a digit, an edge, in
+   the board and in the captions: under and beside a toast as it comes and goes; the quick panel opened over the app
+   (swipe down from the top) and closed; asleep by the power button and woken; the Kindle turned upside down and back
+   with Follow rotation on; Live view on in a browser beside it, where the same picture must show; a menu of the app's
+   opened and left. The first pass after each is drawn whole, the ones after it in parts.

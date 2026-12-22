@@ -5169,7 +5169,31 @@ keys and a change of a package's settings are events too. Input calls the module
 `app_pointer`, `app_key` and `widget_tap` as before); the drawing pass it owes (`KitInput`) is drawn by the host's
 tick once for all the input since the last: none while a contact may still be a tap, one every 120 ms while it is
 down, and only the part of the screen the pass changed (`kit_keep`, `canvas_changed_rect`) is refreshed, what fast
-refreshes covered while it was down cleaned once after the lift. While an app is
+refreshes covered while it was down cleaned once after the lift.
+
+An app's pass (`apphost_pass`, issue #651) calls the module before it touches the screen, so that a key pressed since
+the last pass reaches the module's own clock as soon as it can. The module's commands are then given each its room on
+the screen (`Picture`), and counted into the 64 px tiles of the screen their rooms touch (`apptiles.rs`). A tile whose
+count is the last pass's holds the same commands in the same order, so the same pixels; the others, at most six parts
+of the screen or the box of them all, are made white, drawn and compared with the copy the host keeps of the screen,
+and that copy is brought up to date by what the last pass changed alone. A fill and an outline are counted by their box
+and gray, a text by its room (`text_room`: its line, with a margin for a glyph's overhang; the host draws a text within
+it and nowhere else), its words, its role or face and size, its tone, and what the look of all text hangs on (the
+theme, the family, a custom font). Any other element, a button or a frame, makes the pass a whole one, as do the status
+bar and a screen that is not as the last pass left it: every refresh something asks for is counted
+(`App::changes`), and a refresh asked for by anything but the app's own passes and their clean, or another canvas in
+the screen's place, means that. So a pass after the toast's text changed is still in parts (the toast, a notice, the
+corner's clock, the quick panel, a sheet of Link to Napture's and the live chip are laid over the screen for a present
+and put back before it ends), while the first pass after the quick panel opened or closed, a wake, a turn of the screen
+or Live view's start is whole. A pass drawn whole makes the page white once. Debug and test builds, the scenario runner
+among them, draw one in eight of the passes in parts again whole beside the screen, and end the program at a pixel that
+differs. grimoire.log has a line every 30 s of an app's passes: how many, how many in parts, and what the module and
+the host took of the mean one. Tests: `apptiles.rs`, `apphost.rs` (every kind of text in every family leaves no ink
+outside its room; random pictures drawn by their parts are the whole ones), `test_kit_input.rs`
+(`passes_drawn_in_parts_leave_no_stale_pixel_whatever_is_drawn_over_the_app`,
+`a_pass_calls_the_module_first_and_touches_only_what_it_changes`, `a_stale_pixel_on_the_screen_ends_a_debug_build`).
+
+While an app is
 open the keys are its own, before the shortcuts; only `back` and `home` act, and leave it (`app.rs`,
 `APP_LEAVE_ACTIONS`). On the Kindle keys are read only while Settings > Shortcuts is on.
 

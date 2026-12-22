@@ -1866,6 +1866,288 @@ fn a_gray_beside_what_a_fast_pass_changed_does_not_keep_it_from_being_quick() {
     let _ = std::fs::remove_dir_all(root);
 }
 
+// ---- a pass drawn in parts (#651) ----
+
+/// Where the module below keeps its caption: the words, and the place of its three digits.
+#[cfg(feature = "sim")]
+const CAPTION: (i32, &str, i32) = (2100, "Lines 000", 2106);
+
+/// An app like a small game: a gray board, a black square that goes round eight places in it as the passes are counted,
+/// a caption that says every fourth pass's number (the kit's text, of a role), and one that never changes; and, on each
+/// pass whose number divides by `button_every` (0: none), a button, which no tile can be told by. A pass asked for
+/// 100 ms after each.
+#[cfg(feature = "sim")]
+fn small_game(button_every: i32) -> Kit {
+    let mut k = Kit::new(Host::App, Vec::new());
+    k.imports.push(("grimoire", "request_redraw", "i", 'v'));
+    k.data = vec![(CAPTION.0 as u32, CAPTION.1.as_bytes().to_vec()), (2300, b"Next".to_vec())];
+    let mut draw = bump(R_AT, i(1));
+    draw.extend(call("fill", &[400, 300, 700, 1400, 200]));
+    let eighth = seq(&[load(R_AT), i(7), vec![AND]]);
+    draw.extend(seq(&[i(420), eighth, i(150), vec![MUL], i(320), vec![ADD], i(130), i(130), i(0), invoke("fill")]));
+    draw.extend(seq(&[load(R_AT), i(4), vec![DIV_U], digits_of(CAPTION.2, 3)]));
+    draw.extend(call("text", &[1200, 400, 500, 90, CAPTION.0, CAPTION.1.len() as i32, ROLE_TITLE, 0]));
+    draw.extend(call("text", &[1200, 300, 500, 90, 2300, 4, ROLE_BODY, 1]));
+    if button_every > 0 {
+        let rest = seq(&[load(R_AT), load(R_AT), i(button_every), vec![DIV_U], i(button_every), vec![MUL], vec![SUB], i(0), vec![EQ]]);
+        draw.extend(when(rest, call("button", &[1200, 1200, 400, 120, 2300, 4, 0, 0, 0, 7])));
+    }
+    draw.extend(extra(&k, 0, &[100]));
+    k.code[0] = draw;
+    k
+}
+
+/// The main loop's rounds as mainloop makes them (its tick, then its flush), 30 ms of the app's clock apart, and what
+/// the panel was sent: after every round the pixels sent are the screen's, so nothing an app drew waits unsent.
+#[cfg(feature = "sim")]
+struct Rounds {
+    a: App,
+    t: u32,
+    panel: Canvas,
+    /// the refreshes of the last round
+    sent: Vec<(RefreshMode, Rect)>,
+}
+
+#[cfg(feature = "sim")]
+impl Rounds {
+    fn new(a: App, t: u32) -> Rounds {
+        let panel = a.screen.clone();
+        Rounds { a, t, panel, sent: Vec::new() }
+    }
+
+    fn round(&mut self) {
+        self.t += 30;
+        sim_clock_set(Some(self.t));
+        let _ = grimoire::sim_sdl::sim_present_log(true);
+        grimoire::app::app_tick(&mut self.a, self.t);
+        app_flush(&mut self.a);
+        let a = &self.a;
+        self.sent = grimoire::sim_sdl::sim_present_log(false).into_iter().map(|(_, mode, r)| (mode, r)).collect();
+        if a.asleep {
+            return;
+        }
+        if (self.panel.w, self.panel.h) != (a.w, a.h) {
+            assert_eq!(canvas_init(&mut self.panel, a.w, a.h), 0);
+        }
+        // (what is laid over the screen for a present is put back before it ends: the app's own pixels are there)
+        for &(_, r) in &self.sent {
+            canvas_blit(&mut self.panel, &a.screen, r, r.x, r.y);
+        }
+        let all = Rect { x: 0, y: 0, w: a.w, h: a.h };
+        assert_eq!(canvas_changed_rect(&self.panel, &a.screen, all), RECT_EMPTY, "drawn on the screen and not sent");
+        if let Some(n) = grimoire::live::live_frame_differs(&a.screen, RECT_EMPTY) {
+            assert_eq!(n, 0, "pixels Live view does not show");
+        }
+    }
+
+    /// Rounds until the app has drawn `n` more passes; the parts each was drawn in (PassWork::parts).
+    fn go(&mut self, n: usize) -> Vec<Option<usize>> {
+        let mut out = Vec::new();
+        for _ in 0..n * 12 {
+            let before = self.a.app_view.last_draw_at();
+            self.round();
+            if self.a.app_view.last_draw_at() != before {
+                out.push(self.a.app_view.pass_work().parts);
+                if out.len() == n {
+                    return out;
+                }
+            }
+        }
+        panic!("the app stopped asking: {out:?}");
+    }
+}
+
+/// Whether a pass was drawn in parts, for each of `passes`.
+#[cfg(feature = "sim")]
+fn in_parts(passes: &[Option<usize>]) -> Vec<bool> {
+    passes.iter().map(|p| p.is_some()).collect()
+}
+
+/// An app's passes are drawn in the parts they change, and every other thing that draws on the screen, or is laid over
+/// it, leaves no stale pixel: the toast, the quick panel, a sheet of Link's, sleep and wake, a turn of the screen, the
+/// theme and the font, Live view. Every pass drawn in parts is compared with the whole picture here
+/// (apphost_check_every), and after every round what the panel was sent is the screen. The pass after a redraw is a
+/// whole one, and those after it are in parts again.
+#[cfg(feature = "sim")]
+#[test]
+fn passes_drawn_in_parts_leave_no_stale_pixel_whatever_is_drawn_over_the_app() {
+    let root = fresh_root("parts");
+    apart_panel();
+    grimoire::apphost::apphost_check_every(1);
+    ui_set_theme(UiTheme::Classic);
+    let id = "test.ki.parts";
+    let a = asked_open(id, &small_game(0).bytes(), 100_000);
+    let mut r = Rounds::new(a, 100_000);
+    r.a.scr = ScreenId::Library;
+    r.a.settings.follow_rotation = true;
+    let told = |r: &mut Rounds, what: &str| {
+        let passes = r.go(12);
+        assert!(passes.iter().all(|p| p.is_some()), "{what}: {passes:?}");
+        passes
+    };
+    assert_eq!(in_parts(&r.go(3)), [false, true, true], "the first pass after the launch has nothing to go by");
+    told(&mut r, "a run of passes");
+    // a toast comes, and goes by its time
+    app_toast(&mut r.a, "A toast over the board", 700);
+    told(&mut r, "under a toast");
+    assert!(!r.a.toast_visible, "it went while the app drew");
+    // the quick panel, opened and closed over the app
+    grimoire::quick::quick_open(&mut r.a);
+    assert_eq!(in_parts(&r.go(2)), [false, true], "the panel asked for a refresh");
+    told(&mut r, "under the quick panel");
+    grimoire::quick::quick_close(&mut r.a);
+    assert_eq!(in_parts(&r.go(2)), [false, true]);
+    // a sheet of Link's, and its Esc
+    grimoire::linkui::peers_open(&mut r.a);
+    assert_eq!(in_parts(&r.go(2)), [false, true], "and so did the sheet");
+    told(&mut r, "under a sheet");
+    assert!(!rect_is_empty(grimoire::linkui::linkui_rect(&r.a)), "the sheet is up");
+    let esc = InEvent { type_: InType::Key, value: 1, t_ms: r.t, ..Default::default() };
+    assert!(grimoire::linkui::linkui_key(&mut r.a, &esc));
+    assert!(rect_is_empty(grimoire::linkui::linkui_rect(&r.a)), "and gone");
+    r.go(1);
+    told(&mut r, "after the sheet");
+    // asleep the sleep screen is drawn over the app's, and at the wake all of it is drawn again
+    grimoire::app::app_event(&mut r.a, &InEvent { type_: InType::Sleep, t_ms: r.t, ..Default::default() });
+    assert!(r.a.asleep);
+    for _ in 0..10 {
+        r.round();
+    }
+    grimoire::app::app_event(&mut r.a, &InEvent { type_: InType::Wake, t_ms: r.t, ..Default::default() });
+    assert!(!r.a.asleep && r.a.app_view.open);
+    r.round();
+    assert_eq!(in_parts(&r.go(2)), [false, true], "after the wake");
+    // (which draws the whole screen a second time 1.5 s later: app_wake)
+    assert_eq!(r.go(18).iter().filter(|p| p.is_none()).count(), 1, "and its second redraw");
+    told(&mut r, "after the wake");
+    // a turn of the screen, both ways: another canvas
+    for quarter in [1, 0, 2] {
+        grimoire::app::app_event(&mut r.a, &InEvent { type_: InType::Orientation, value: quarter, t_ms: r.t, ..Default::default() });
+        r.round();
+        assert_eq!(r.a.rotation, quarter);
+        assert_eq!((r.a.w, r.a.h), if quarter & 1 != 0 { (SCREEN.1, SCREEN.0) } else { SCREEN });
+        assert_eq!(in_parts(&r.go(2)), [false, true], "after a turn");
+        told(&mut r, "after a turn");
+    }
+    // the theme and the font change what the captions look like, with no word of theirs changed and no refresh asked for:
+    // they are drawn again where they are
+    let shown = |r: &Rounds| r.a.screen.px.clone();
+    for change in [|| ui_set_theme(UiTheme::Gothic), || ui_set_theme(UiTheme::Classic), || font_set_family(2), || font_set_family(0)] {
+        let before = shown(&r);
+        change();
+        let passes = r.go(1);
+        assert!(passes[0].is_some(), "{passes:?}");
+        let words = Rect { x: 1200, y: 280, w: 500, h: 100 };
+        let row = |px: &[u8], y: i32| px[(y * r.a.screen.stride + words.x) as usize..][..words.w as usize].to_vec();
+        assert!((words.y..words.y + words.h).any(|y| row(&before, y) != row(&r.a.screen.px, y)), "the caption in its new look");
+        told(&mut r, "in another look");
+    }
+    // Live view, with its chip on the screen
+    assert_eq!(grimoire::live::live_start(r.a.w, r.a.h), 0);
+    app_invalidate_all(&mut r.a, RefreshMode::Ui);
+    r.go(1);
+    told(&mut r, "in Live view");
+    assert_eq!(grimoire::live::live_frame_differs(&r.a.screen, RECT_EMPTY), Some(0));
+    grimoire::live::live_stop();
+    r.go(1);
+    told(&mut r, "after Live view");
+    grimoire::apphost::apphost_check_every(8);
+    sim_clock_set(None);
+    app_done(r.a, id);
+    let _ = std::fs::remove_dir_all(root);
+}
+
+/// What a pass costs beside the module (#651): the module is called before anything of the screen is touched; a pass
+/// that is drawn whole makes the page white once (the app's body was made white twice); a pass drawn in
+/// parts copies what the last one changed, and makes white and compares the tiles that changed alone. A pass with an
+/// element that is not told by its room is a whole one, and so is the pass after it.
+#[cfg(feature = "sim")]
+#[test]
+fn a_pass_calls_the_module_first_and_touches_only_what_it_changes() {
+    let root = fresh_root("passwork");
+    grimoire::apphost::apphost_check_every(1);
+    let id = "test.ki.passwork";
+    let screen = SCREEN.0 as i64 * SCREEN.1 as i64;
+    let mut a = asked_open(id, &small_game(8).bytes(), 10_000);
+    let (mut t, mut whole, mut parts) = (10_000, 0, 0);
+    let mut last: Option<(i32, i64)> = None;
+    for pass in 2..=40 {
+        t += 100;
+        let (changed, _) = asked_tick(&mut a, t).expect("the square moved");
+        let w = a.app_view.pass_work();
+        assert_eq!(w.before_call, 0, "pass {pass}: the module waited for {w:?}");
+        // (its button is on passes 8, 16...: that pass and the one after it are whole, as is the launch's next)
+        if pass == 2 || pass % 8 <= 1 {
+            assert_eq!((w.parts, w.white, w.compared), (None, screen, screen), "pass {pass}");
+            whole += 1;
+        } else {
+            assert!(w.parts.is_some(), "pass {pass}");
+            // (two places of the square, 130 px, and the caption's box, each to its 64 px tiles)
+            assert!(w.white == w.compared && w.white < screen / 6, "pass {pass}: {w:?}");
+            parts += 1;
+        }
+        // (after the first, only what the pass before it changed is copied, at most the box of it)
+        match last {
+            None => assert_eq!(w.copied, screen),
+            Some((_, area)) => assert!(w.copied <= area, "pass {pass}: {} copied, the last one changed {area}", w.copied),
+        }
+        last = Some((pass, changed.w as i64 * changed.h as i64));
+    }
+    assert_eq!((whole, parts), (10, 29));
+    app_done(a, id);
+    // (with the status bar on every pass is whole, and draws the app's picture under it)
+    let id = "test.ki.passwork.bar";
+    let module = small_game(0).bytes();
+    let mut a = asked_open_as(id, &app_manifest(id, "Bar", &[], true, &module), &module, 10_000);
+    for pass in 2..=9 {
+        asked_tick(&mut a, 10_000 + 100 * (pass - 1)).expect("the square moved");
+        let w = a.app_view.pass_work();
+        assert_eq!((w.parts, w.white, w.before_call), (None, screen, 0), "pass {pass}");
+        let black = (0..a.h).filter(|y| a.screen.px[(y * a.screen.stride + 480) as usize] == 0).count();
+        assert_eq!(black, 130, "pass {pass}: its square is there");
+    }
+    grimoire::apphost::apphost_check_every(8);
+    sim_clock_set(None);
+    app_done(a, id);
+    let _ = std::fs::remove_dir_all(root);
+}
+
+/// A pixel changed on the screen behind the host's back, with no refresh asked for, ends a debug or test build at the
+/// next pass that is looked at, whether it lies where the pass draws or not; asked for with a refresh, the next pass is
+/// a whole one and draws over it.
+#[cfg(feature = "sim")]
+#[test]
+fn a_stale_pixel_on_the_screen_ends_a_debug_build() {
+    let root = fresh_root("stale");
+    let id = "test.ki.stale";
+    let module = small_game(0).bytes();
+    let spoiled = |at: (i32, i32), asked: bool| {
+        grimoire::apphost::apphost_check_every(1);
+        let mut a = asked_open(id, &module, 10_000);
+        asked_tick(&mut a, 10_100);
+        asked_tick(&mut a, 10_200);
+        assert!(a.app_view.pass_work().parts.is_some());
+        let k = (at.1 * a.screen.stride + at.0) as usize;
+        a.screen.px[k] ^= 0x55;
+        if asked {
+            app_invalidate(&mut a, Rect { x: at.0, y: at.1, w: 1, h: 1 }, RefreshMode::Ui);
+        }
+        let ends = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| asked_tick(&mut a, 10_300))).is_err();
+        if !ends {
+            assert_eq!(a.app_view.pass_work().parts, None);
+            assert_eq!(a.screen.px[k], 255, "drawn over");
+        }
+        sim_clock_set(None);
+        app_done(a, id);
+        ends
+    };
+    assert!(spoiled((1700, 2400), false), "far from all the pass draws");
+    assert!(spoiled((1500, 420), false), "in the caption's box");
+    assert!(!spoiled((1700, 2400), true), "with a refresh asked for");
+    grimoire::apphost::apphost_check_every(8);
+    let _ = std::fs::remove_dir_all(root);
+}
+
 /// A pass an app asks for waits, its time come, while the panel's last fast refresh still shows, and is drawn at the
 /// first tick after it ends (#567): a frame sent over one still showing left parts of both on the Kindle's panel.
 /// While it waits, the clean the fast passes owe waits too: the animation has not stopped.

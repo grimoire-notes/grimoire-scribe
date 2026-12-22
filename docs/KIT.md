@@ -310,6 +310,12 @@ types into it with this.
   `widget_tap`) says nothing of the picture, so it owes one.
 - Only the part of the screen the pass changed is refreshed, none when it changed nothing; a widget's pass refreshes
   its body at most. Every pass of an app's is refreshed so, one it asks for and the status bar's minute too.
+- An app's pass costs the host by what it changes, from Grimoire 2.5.0. The module is called first; then, when all it
+  drew is fills, outlines, clips and text (`fill`, `clip`, `clip_clear`, `text`, `text_lines`, and the app host's own
+  `fill`, `outline`, `text`, `text_at`), only the 64 px squares of the screen in which a command came, went, moved or
+  changed are drawn again and compared; a caption with the same words in the same place costs nothing. Any other
+  element in the pass (a button, a row, a chip, an icon, a frame, a line), or the status bar on, has the whole screen
+  drawn. A module still draws its whole picture in every pass; nothing is asked of it.
 - On a platform whose small fast refreshes are quicker than its large ones (the platform names the panel's pixels
   under which a fast refresh is of the quick kind), a fast pass of an app whose changes lie far apart, in a box at
   least that large, is refreshed in parts instead of the one box. The rows that changed are taken in bands, 16 rows

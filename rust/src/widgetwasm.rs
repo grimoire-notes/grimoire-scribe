@@ -49,7 +49,7 @@
 //! links too: its drawing calls and hit regions are recorded with this host's own commands, in the order the
 //! module called them, held to this host's limits, and need `editor:overlay` as its own do.
 
-use crate::kithost::{kit_link, kit_missing_import, kit_render, KitCmd, KitEvent, KitHost, KIT_EVENT};
+use crate::kithost::{kit_link, kit_missing_import, kit_render, kit_said, KitCmd, KitEvent, KitHost, KIT_EVENT};
 use crate::prelude::*;
 use crate::wasmhost::{charge, in_body as hit_in_body, on_screen, Redraw, TextCharge};
 use crate::widgetpkg::{WIDGET_CAP_OVERLAY, WIDGET_CAP_STORAGE};
@@ -452,7 +452,10 @@ impl WidgetRuntime {
                     ui_button(c, r, IconKind::None, &text, style);
                     self.texts.push(text);
                 }
-                DrawCmd::Kit(k) => kit_render(c, body, in_body, k, &mut self.texts),
+                DrawCmd::Kit(k) => {
+                    kit_render(c, body, in_body, &k);
+                    kit_said(k, &mut self.texts);
+                }
             }
         }
         c.clip = clip;

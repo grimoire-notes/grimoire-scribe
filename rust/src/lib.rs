@@ -202,6 +202,7 @@ pub mod widgetpkgui; // the Packages page: installed widgets and apps, install f
 pub mod apppkg; // app packages: manifests, installs, the apps index and app settings (2.3)
 pub mod appicon; // built-in and bundled .ico icons for app launchers (2.3)
 pub mod apphost; // the full-screen web app host and its safe close (2.3)
+pub mod apptiles; // which parts of the screen an app's pass can have changed, by its commands (#651)
 pub mod packagestore; // the Package Store: a GitHub catalog of apps and widgets, with screenshots (Rust only)
 pub mod pkgtrust; // package consent: sources, capability changes, kept data and revocations (issue #426)
 

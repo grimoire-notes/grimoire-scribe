@@ -979,6 +979,30 @@ pub fn canvas_changed_rect(was: &Canvas, now: &Canvas, at: Rect) -> Rect {
     Rect { x: at.x + x0 as i32, y: at.y + y0 as i32, w: (x1 + 1 - x0) as i32, h: (y1 + 1 - y0) as i32 }
 }
 
+/// `canvas_changed_rect` for a part of the canvas: the smallest rect that holds every pixel of `at` in which `now`
+/// differs from `was`, two canvases of one size. The whole of `at` when they are not, or `at` is not inside them.
+pub fn canvas_changed_in(was: &Canvas, now: &Canvas, at: Rect) -> Rect {
+    let whole = Rect { x: 0, y: 0, w: now.w, h: now.h };
+    let short = |c: &Canvas| c.stride < c.w || (c.px.len() as i64) < c.stride as i64 * c.h as i64;
+    if (was.w, was.h) != (now.w, now.h) || short(was) || short(now) || !rect_contains_rect(whole, at) {
+        return at;
+    }
+    if rect_is_empty(at) {
+        return RECT_EMPTY;
+    }
+    fn row(c: &Canvas, y: i32, at: Rect) -> &[u8] {
+        &c.px[y as usize * c.stride as usize + at.x as usize..][..at.w as usize]
+    }
+    let mut r = RECT_EMPTY;
+    for y in at.y..at.y + at.h {
+        let (a, b) = (row(was, y, at), row(now, y, at));
+        if let (false, Some(x0), Some(x1)) = (bytes_same(a, b), first_unlike(a, b), last_unlike(a, b)) {
+            r = rect_union(r, Rect { x: at.x + x0 as i32, y, w: (x1 + 1 - x0) as i32, h: 1 });
+        }
+    }
+    r
+}
+
 /// What changed in `within`, taken apart where the changes lie far apart: the parts of it in which `now` differs from
 /// `was`, top to bottom, in `now`'s pixels. `was` is what the part `at` of `now` held before, as for
 /// canvas_changed_rect, and `within` a box inside `at` that holds every pixel that differs (canvas_changed_rect's
@@ -1478,6 +1502,44 @@ mod tests {
         assert_eq!(canvas_changed_rect(&kept, &c, part), Rect { x: 8, y: 5, w: 12, h: 7 });
         assert_eq!(canvas_changed_rect(&kept, &c, Rect { x: 30, y: 25, w: 12, h: 9 }), Rect { x: 30, y: 25, w: 12, h: 9 });
         assert_eq!(canvas_changed_rect(&canvas(12, 8), &c, part), part);
+    }
+
+    /// The changed rect of a part of two canvases of one size: what canvas_changed_rect finds with a copy of that part.
+    #[test]
+    fn what_changed_in_a_part_is_the_box_of_what_differs_there() {
+        let mut was = canvas(60, 40);
+        for (k, p) in was.px.iter_mut().enumerate() {
+            *p = (k * 31 % 251) as u8;
+        }
+        let mut seed = 77u32;
+        let mut next = move |n: i32| {
+            seed ^= seed << 13;
+            seed ^= seed >> 17;
+            seed ^= seed << 5;
+            (seed % n as u32) as i32
+        };
+        let (mut some, mut none) = (0, 0);
+        for _ in 0..600 {
+            let mut now = was.clone();
+            for _ in 0..next(12) {
+                let at = next(60 * 40) as usize;
+                now.px[at] ^= 1 + next(255) as u8;
+            }
+            let (x, y) = (next(60), next(40));
+            let at = Rect { x, y, w: 1 + next(60 - x), h: 1 + next(40 - y) };
+            let mut part = canvas(at.w, at.h);
+            canvas_blit(&mut part, &was, at, 0, 0);
+            let r = canvas_changed_in(&was, &now, at);
+            assert_eq!(r, canvas_changed_rect(&part, &now, at), "{at:?}");
+            some += !rect_is_empty(r) as i32;
+            none += rect_is_empty(r) as i32;
+        }
+        assert!(some > 100 && none > 100, "{some} {none}");
+        let all = Rect { x: 0, y: 0, w: 60, h: 40 };
+        assert_eq!(canvas_changed_in(&was, &was, RECT_EMPTY), RECT_EMPTY);
+        assert_eq!(canvas_changed_in(&canvas(60, 39), &was, all), all, "two sizes: the whole of it");
+        let past = Rect { x: 30, y: 30, w: 31, h: 5 };
+        assert_eq!(canvas_changed_in(&was, &was, past), past, "not inside them");
     }
 
     // The bands of a change, each with columns of its own, as the box canvas_changed_rect finds holds them (`within`),

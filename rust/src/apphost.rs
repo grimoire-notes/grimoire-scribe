@@ -51,9 +51,10 @@
 //! pass's hit regions are the runner's names for the app's controls (`apphost_control_point`).
 
 use crate::globalui::{gui_app_tile, gui_chip, gui_fab, gui_select, gui_status_bar, gui_status_h, gui_surface, gui_text_field};
+use crate::apptiles::{mix, mix_rect, mix_text, Tiles};
 use crate::kithost::{
-    drawn_text_charge, icon_charge, kit_keep_into, kit_link, kit_missing_import, kit_render, label_charge, KitCmd, KitEvent, KitHost,
-    KitInput, KitKept, EV_KEY, EV_SETTINGS, KIT_EVENT,
+    drawn_text_charge, icon_charge, kit_keep_into, kit_link, kit_missing_import, kit_render, kit_said, label_charge, role_face, text_room,
+    KitCmd, KitEvent, KitHost, KitInput, KitKept, EV_KEY, EV_SETTINGS, KIT_EVENT,
 };
 use crate::prelude::*;
 use crate::wasmhost::{charge, in_body, line_in_reach, on_screen, Redraw};
@@ -509,13 +510,66 @@ pub struct AppRun {
     /// when a pass the app asked for last refreshed something, or the app last sent a fast refresh, by the app's clock:
     /// a pass it asks for within the pause of this is back to back (apphost_tick)
     quick_at: Option<u32>,
-    /// the screen as it was before the last pass, in a copy made once and used again by every pass (apphost_pass,
-    /// issue #598); let go when the app closes
-    kept: KitKept,
+    /// what the host knows of the screen from pass to pass: its copy, and what the last pass drew where
+    /// (apphost_pass, issues #598, #651); let go when the app closes
+    seen: AppSeen,
     /// the keys and buttons the app was told are pressed and has not been told were let go, each with the device it
     /// came from, oldest first: a device that goes owes the app a let-go of each of its own (apphost_hid_gone,
     /// apphost_let_go_next)
     held: Vec<AppHeldKey>,
+}
+
+/// What the host knows of the screen from one of an app's passes to the next, so that a pass pays only for the part of
+/// the screen it changes: a copy of the screen, and which commands were drawn in which part of it (apptiles.rs). Both
+/// hold only while nothing but the app's passes draws on the screen. Everything of Grimoire's that draws there asks for
+/// its refresh (App::changes counts those), so a refresh asked for by anything else since the last pass, or another
+/// canvas in the screen's place, makes the next pass a whole one: all of the screen copied, drawn and compared. What is
+/// laid over the screen for a present alone (the toast, a notice, the corner, the quick panel, a sheet of Link's, the
+/// live chip) is put back before the present ends, and counts for nothing.
+#[derive(Default, Debug)]
+struct AppSeen {
+    /// the screen as it was before the last pass, in a copy made once and used again by every pass
+    kept: KitKept,
+    /// the parts of the screen the last pass changed: with them copied, `kept` is the screen as it is. None when the
+    /// copy is not known to be that.
+    behind: Option<Vec<Rect>>,
+    /// what the last pass drew, by the screen's tiles
+    tiles: Tiles,
+    /// App::changes and the screen's canvas (its place in memory and its size) as the last pass left them
+    left: (u32, usize, i32, i32),
+    work: PassWork,
+    times: PassTimes,
+}
+
+/// What one of an app's passes did beside the module's own work, in pixels of the screen, for the tests: what #651
+/// is about. The Kindle's log has what passes took (PassTimes).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct PassWork {
+    /// the parts of the screen the pass was drawn and compared in; None for all of it at once
+    pub parts: Option<usize>,
+    /// copied from the screen before the pass drew on it
+    pub copied: i64,
+    /// made white
+    pub white: i64,
+    /// compared with the copy
+    pub compared: i64,
+    /// copied and made white when the module was called: nothing, as the module is called first
+    pub before_call: i64,
+}
+
+/// How long an app's passes took since the log last said so.
+#[derive(Clone, Copy, Debug, Default)]
+struct PassTimes {
+    since: Option<Instant>,
+    passes: u32,
+    by_parts: u32,
+    module_us: u64,
+    host_us: u64,
+    longest_us: u64,
+}
+
+fn px_of(r: Rect) -> i64 {
+    r.w.max(0) as i64 * r.h.max(0) as i64
 }
 
 /// A key or button an open app holds (AppRun::held): its code and its device as IN_KEY carries it (its name, numbers
@@ -618,15 +672,32 @@ impl AppRun {
         }
     }
 
-    /// A drawing pass. Its `elapsed_ms` is the time since the last one by the app's clock (`now_ms`, which a
-    /// scenario's clock holds still), and it answers the pass input owed.
-    fn draw(&mut self, c: &mut Canvas, body: Rect) {
+    /// The module's part of a drawing pass: the commands it draws with, None when it has stopped. Its `elapsed_ms` is
+    /// the time since the last one by the app's clock (`now_ms`, which a scenario's clock holds still), and it answers
+    /// the pass input owed.
+    fn call(&mut self, body: Rect) -> Option<Vec<DrawCmd>> {
         let now = now_ms();
         let elapsed = self.last_draw.map_or(0, |at| now.wrapping_sub(at).min(i32::MAX as u32) as i32);
         self.last_draw = Some(now);
         self.input.answered();
-        let Some(r) = self.runtime.as_mut() else { return };
-        r.draw(c, body, elapsed);
+        self.runtime.as_mut()?.call(body, elapsed)
+    }
+
+    /// The texts the pass drew with, for the probes.
+    fn said(&mut self, picture: Picture) {
+        if let Some(r) = self.runtime.as_mut() {
+            picture.said(&mut r.texts);
+        }
+    }
+
+    /// What the last pass that was refreshed did (apphost_pass), for the tests.
+    pub fn pass_work(&self) -> PassWork {
+        self.seen.work
+    }
+
+    /// When the module last drew, by the app's clock, for the tests.
+    pub fn last_draw_at(&self) -> Option<u32> {
+        self.last_draw
     }
 
     fn tick(&mut self) {
@@ -695,7 +766,7 @@ pub fn apphost_launch(a: &mut App, id: &str) -> bool {
                 input: KitInput::default(),
                 worn: None,
                 quick_at: None,
-                kept: KitKept::default(),
+                seen: AppSeen::default(),
                 held: Vec::new(),
             };
             // An app may override the manifest preference once, before its first frame.
@@ -710,7 +781,14 @@ pub fn apphost_launch(a: &mut App, id: &str) -> bool {
             crate::library::library_app_launched(a);
             a.app_view.last_draw = Some(now_ms());
             let App { screen: c, app_view, .. } = a;
-            app_view.draw(c, app_view.body);
+            let body = app_view.body;
+            let commands = app_view.call(body);
+            canvas_fill(c, body, 255);
+            if let Some(commands) = commands {
+                let (picture, _) = Picture::of(body, commands, None);
+                picture.draw(c, body, body);
+                app_view.said(picture);
+            }
             // (a first drawing pass that stopped the module: the app is not left open with nothing drawn)
             if apphost_failed(a) {
                 return false;
@@ -741,7 +819,7 @@ pub fn apphost_close(a: &mut App) {
     a.app_view.body = RECT_EMPTY;
     a.app_view.last_body = RECT_EMPTY;
     a.app_view.launched_at = None;
-    a.app_view.kept = KitKept::default();
+    a.app_view.seen = AppSeen::default();
     a.app_view.held.clear();
     // The app owned the whole surface; put the Library back now.
     crate::library::library_app_closed(a);
@@ -759,11 +837,33 @@ pub fn apphost_back_key(a: &App) -> bool {
     a.app_view.open && a.app_view.runtime.as_ref().is_some_and(|r| r.store.data().back_key)
 }
 
-/// Draw the app and, when it asks for it, the shared status bar over the top.
+/// Draw the app and, when it asks for it, the shared status bar over the top: all of the screen, whatever the last pass
+/// drew. The app's next pass is a whole one too: this one was not counted (AppSeen).
 pub fn apphost_draw(a: &mut App) {
     if !a.app_view.open {
         return;
     }
+    let body = app_body(a);
+    let picture = apphost_call(a).map(|commands| Picture::of(body, commands, None).0);
+    a.app_view.seen.behind = None;
+    apphost_show(a, picture.as_ref());
+    apphost_shown(a, picture);
+}
+
+/// The module's part of a pass: called before the screen is touched, so that the time between the loop's reading of the
+/// input and the module's own clock is as short as it can be. (The screen's copy and its white came before it, some 7 ms
+/// on the Kindle, and a key that came in them reached the module a pass later.)
+fn apphost_call(a: &mut App) -> Option<Vec<DrawCmd>> {
+    let body = app_body(a);
+    if rect_is_empty(body) {
+        return None;
+    }
+    a.app_view.body = body;
+    a.app_view.call(body)
+}
+
+/// All of a pass's picture: the page white, once, the status bar, and what the module drew.
+fn apphost_show(a: &mut App, picture: Option<&Picture>) {
     let (aw, ah) = (a.w, a.h);
     let body = app_body(a);
     let App { screen: c, app_view, .. } = a;
@@ -771,9 +871,17 @@ pub fn apphost_draw(a: &mut App) {
     if app_view.status_bar {
         gui_status_bar(c, aw, sys_wall_clock());
     }
-    if !rect_is_empty(body) {
-        app_view.body = body;
-        app_view.draw(c, body);
+    if let Some(p) = picture {
+        p.draw(c, body, body);
+    }
+}
+
+/// After a pass is drawn, whole or in parts: its texts for the probes, the reason a module stopped, and the toast's
+/// place.
+fn apphost_shown(a: &mut App, picture: Option<Picture>) {
+    let app_view = &mut a.app_view;
+    if let Some(p) = picture {
+        app_view.said(p);
     }
     if let Some(err) = app_view.runtime.as_ref().and_then(|r| r.error.as_deref()) {
         app_view.error = err.to_string();
@@ -1033,24 +1141,61 @@ fn apphost_waits_alone(a: &App, part: Rect) -> bool {
 /// nothing). Returns that part. Every pass drawn into the screen is refreshed so: a change drawn and not refreshed would
 /// leave the screen ahead of the panel, and the next pass, compared with the screen, would not send it.
 ///
+/// The module is called first. Its commands then tell which 64 px tiles of the screen can differ from the last pass's
+/// (Picture::of, apptiles.rs), and only those are made white, drawn and compared; none, for the same picture. What
+/// cannot be told makes the pass a whole one: a command whose pixels are not told by its room (`told`), the status bar,
+/// and a screen that something else drew on or asked to be refreshed since the last pass (AppSeen). The copy of the
+/// screen that a pass is compared with is kept up by what the last pass changed, whole pass or not.
+///
 /// A fast pass whose changes lie far apart, on a platform whose small fast refreshes are quicker (apphost_apart), is
 /// refreshed in parts: each but the last presented at once, in its own refresh, and the last left to the flush that
 /// follows the tick, as a pass refreshed whole is. What waited to be refreshed from before goes out with the first
 /// part, or alone before it where the two together would be a large refresh (apphost_waits_alone).
 fn apphost_pass(a: &mut App, mode: RefreshMode) -> Rect {
     let screen = Rect::new(0, 0, a.w, a.h);
+    let began = Instant::now();
+    let mut seen = std::mem::take(&mut a.app_view.seen);
+    seen.work = PassWork::default();
+    let commands = apphost_call(a);
+    let called = Instant::now();
+    seen.work.before_call = seen.work.copied + seen.work.white;
+    let alone = seen.left == apphost_left(a);
+    let (picture, parts) = apphost_parts(a, &mut seen, commands, alone);
     // (the screen before the pass, in the copy kept from pass to pass)
-    let mut kept = std::mem::take(&mut a.app_view.kept);
-    let at = kit_keep_into(&a.screen, screen, &mut kept);
-    apphost_draw(a);
-    let changed = at.map_or(screen, |at| canvas_changed_rect(kept.canvas(), &a.screen, at));
+    let at = seen.keep(&a.screen, alone);
+    // (without a copy nothing tells what the pass changed: all of it is drawn and refreshed)
+    let parts = parts.filter(|_| at.is_some());
+    let changes = match &parts {
+        Some(parts) => {
+            let body = app_body(a);
+            for &part in parts {
+                canvas_fill(&mut a.screen, part, 255);
+                if let Some(p) = &picture {
+                    p.draw(&mut a.screen, body, part);
+                }
+            }
+            #[cfg(any(debug_assertions, test))]
+            apphost_check_parts(a, picture.as_ref(), parts);
+            parts.iter().map(|&part| canvas_changed_in(seen.kept.canvas(), &a.screen, part)).filter(|&r| !rect_is_empty(r)).collect()
+        }
+        None => {
+            apphost_show(a, picture.as_ref());
+            vec![at.map_or(screen, |at| canvas_changed_rect(seen.kept.canvas(), &a.screen, at))]
+        }
+    };
+    let drawn: i64 = parts.as_ref().map_or(px_of(screen), |parts| parts.iter().map(|&p| px_of(p)).sum());
+    seen.work.parts = parts.as_ref().map(Vec::len);
+    seen.work.white += drawn;
+    seen.work.compared += if at.is_some() { drawn } else { 0 };
+    apphost_shown(a, picture);
+    let changed = changes.iter().fold(RECT_EMPTY, |all, &r| rect_union(all, r));
     // (a fast pass of an app that asked for it, each pixel it changed black or white before and after: quick, #599. A
     // gray beside them that it did not change, a caption's, is in the refresh's box and stays as it is, #651)
     let quick = mode == RefreshMode::Fast
         && a.app_view.quick_refresh
         && at == Some(screen)
         && !rect_is_empty(changed)
-        && canvas_changed_two_level(kept.canvas(), &a.screen, changed);
+        && changes.iter().all(|&r| canvas_changed_two_level(seen.kept.canvas(), &a.screen, r));
     if !rect_is_empty(changed) {
         // (a quick pass refreshed apart is quick in each part: what changed in it is some of what changed)
         let refresh = |a: &mut App, r: Rect| {
@@ -1060,7 +1205,7 @@ fn apphost_pass(a: &mut App, mode: RefreshMode) -> Rect {
                 app_invalidate(a, r, mode);
             }
         };
-        let parts = at.map_or_else(Vec::new, |at| apphost_apart(a, kept.canvas(), at, changed, mode));
+        let parts = at.map_or_else(Vec::new, |at| apphost_apart(a, seen.kept.canvas(), at, changed, mode));
         match parts.split_last() {
             Some((&last, first)) => {
                 if apphost_waits_alone(a, parts[0]) {
@@ -1075,8 +1220,125 @@ fn apphost_pass(a: &mut App, mode: RefreshMode) -> Rect {
             None => refresh(a, changed),
         }
     }
-    a.app_view.kept = kept;
+    seen.behind = at.map(|_| changes);
+    seen.left = apphost_left(a);
+    seen.times.add(called - began, called.elapsed(), seen.work.parts.is_some());
+    a.app_view.seen = seen;
     changed
+}
+
+/// What tells that something drew on the screen since an app's pass (AppSeen::left).
+fn apphost_left(a: &App) -> (u32, usize, i32, i32) {
+    (a.changes, a.screen.px.as_ptr() as usize, a.screen.w, a.screen.h)
+}
+
+impl AppSeen {
+    /// The copy of the screen made the screen as it is now: by what the last pass changed when nothing else drew on it
+    /// since (`alone`), else all of it. None when there is no memory for it.
+    fn keep(&mut self, screen: &Canvas, alone: bool) -> Option<Rect> {
+        let all = Rect::new(0, 0, screen.w, screen.h);
+        if let Some(behind) = self.behind.take().filter(|_| alone) {
+            if self.kept.follow(screen, &behind) {
+                self.work.copied += behind.iter().map(|&r| px_of(r)).sum::<i64>();
+                #[cfg(any(debug_assertions, test))]
+                assert!(rect_is_empty(canvas_changed_rect(self.kept.canvas(), screen, all)), "an app's pass: the copy of the screen is not the screen");
+                return Some(all);
+            }
+        }
+        self.work.copied += px_of(all);
+        kit_keep_into(screen, all, &mut self.kept)
+    }
+}
+
+impl PassTimes {
+    /// Counts a pass in; every 30 s of an app that goes on drawing, one line in the log: how many passes there were, how
+    /// many of them were drawn in parts, and what the module and the host took of the mean one.
+    fn add(&mut self, module: std::time::Duration, host: std::time::Duration, by_parts: bool) {
+        let since = *self.since.get_or_insert_with(Instant::now);
+        self.passes += 1;
+        self.by_parts += by_parts as u32;
+        self.module_us += module.as_micros() as u64;
+        self.host_us += host.as_micros() as u64;
+        self.longest_us = self.longest_us.max((module + host).as_micros() as u64);
+        if since.elapsed().as_secs() >= 30 {
+            let n = self.passes as u64;
+            qlog!(
+                "app: %u passes, %u of them in parts; the mean one %u us of the module's and %u us of the host's, the longest %u us",
+                self.passes,
+                self.by_parts,
+                (self.module_us / n) as u32,
+                (self.host_us / n) as u32,
+                self.longest_us as u32
+            );
+            *self = PassTimes::default();
+        }
+    }
+}
+
+/// A pass's commands with the room each is drawn in, counted into the screen's tiles, and the parts of the screen the
+/// pass can have changed: none at all for the same picture as the last pass's; None when that cannot be told, and all of
+/// the screen is drawn and compared. `alone`: the screen is as the last pass left it.
+fn apphost_parts(a: &App, seen: &mut AppSeen, commands: Option<Vec<DrawCmd>>, alone: bool) -> (Option<Picture>, Option<Vec<Rect>>) {
+    let body = app_body(a);
+    let tiles = &mut seen.tiles;
+    if !alone || seen.behind.is_none() {
+        tiles.forget();
+    }
+    // (a module that stopped left no commands)
+    let Some(commands) = commands else {
+        tiles.forget();
+        return (None, None);
+    };
+    // (the status bar is drawn beside the commands: with it a pass is always whole)
+    if a.app_view.status_bar {
+        tiles.forget();
+        return (Some(Picture::of(body, commands, None).0), None);
+    }
+    tiles.begin(a.w, a.h);
+    let (picture, told) = Picture::of(body, commands, Some(tiles));
+    let parts = tiles.end();
+    if !told {
+        tiles.forget();
+    }
+    (Some(picture), parts.filter(|_| told))
+}
+
+// Debug and test builds look at one in so many of the passes drawn in parts (the first of them among those), whether the
+// screen is what the pass draws whole.
+#[cfg(any(debug_assertions, test))]
+thread_local! {
+    static CHECK_EVERY: std::cell::Cell<u32> = const { std::cell::Cell::new(8) };
+    static CHECK_IN: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+}
+
+/// Tests: every `n`th pass drawn in parts is checked from now on (1: every one).
+#[cfg(any(debug_assertions, test))]
+pub fn apphost_check_every(n: u32) {
+    CHECK_EVERY.with(|c| c.set(n.max(1)));
+    CHECK_IN.with(|c| c.set(0));
+}
+
+/// Now and then a pass drawn in parts is drawn again beside the screen, whole, and the two are compared: a pixel of an
+/// older pass, or of something else that drew on the screen and did not say so, ends the program with where it is. Debug
+/// and test builds alone.
+#[cfg(any(debug_assertions, test))]
+fn apphost_check_parts(a: &App, picture: Option<&Picture>, parts: &[Rect]) {
+    let left = CHECK_IN.with(|c| c.get());
+    CHECK_IN.with(|c| c.set(if left == 0 { CHECK_EVERY.with(|e| e.get()) - 1 } else { left - 1 }));
+    if left != 0 {
+        return;
+    }
+    let mut whole = Canvas::default();
+    if canvas_init(&mut whole, a.w, a.h) != 0 {
+        return;
+    }
+    let all = Rect::new(0, 0, a.w, a.h);
+    canvas_fill(&mut whole, all, 255);
+    if let Some(p) = picture {
+        p.draw(&mut whole, app_body(a), all);
+    }
+    let stale = canvas_changed_rect(&whole, &a.screen, all);
+    assert!(rect_is_empty(stale), "an app's pass drawn in the parts {parts:?} left a stale pixel in {stale:?}");
 }
 
 /// The editor's pause (SETTLE_LEFT_MS with the pen away, SETTLE_NEAR_MS with it near): what the clean of an app's fast
@@ -1105,7 +1367,12 @@ fn apphost_wear_tick(a: &mut App, now: u32) {
     a.app_view.worn = None;
     let r = rect_intersect(worn, Rect::new(0, 0, a.w, a.h));
     if !rect_is_empty(r) {
+        // (the clean refreshes what the screen holds and draws nothing: the next pass can still be drawn in parts)
+        let alone = a.app_view.seen.left == apphost_left(a);
         app_invalidate(a, r, RefreshMode::Clean);
+        if alone {
+            a.app_view.seen.left = apphost_left(a);
+        }
     }
 }
 
@@ -1255,6 +1522,181 @@ pub fn apphost_control_point(a: &App, name: &str) -> Option<(f32, f32)> {
     (name == "body").then(|| ((b.x + b.w / 2) as f32, (b.y + b.h / 2) as f32))
 }
 
+// ---- a pass's picture ----
+
+/// What a drawing pass draws: the module's commands, each with the room on the screen it is drawn in and nowhere else.
+/// So a part of the picture drawn by itself has the pixels it has in the whole of it: every pixel is that of the
+/// commands whose rooms hold it, in their order.
+struct Picture {
+    commands: Vec<DrawCmd>,
+    rooms: Vec<Rect>,
+}
+
+impl Picture {
+    /// The picture of `commands` on `body`; and whether each of them could be told by its room and what it is drawn by
+    /// (`told`), with those counted into `tiles`, given them.
+    fn of(body: Rect, commands: Vec<DrawCmd>, mut tiles: Option<&mut Tiles>) -> (Picture, bool) {
+        let look = text_look();
+        let (mut clip, mut all) = (body, true);
+        let mut rooms = Vec::with_capacity(commands.len());
+        for cmd in &commands {
+            let room = match cmd {
+                // (a clip is the rooms of the commands after it; it draws nothing itself)
+                DrawCmd::Clip(r) | DrawCmd::Kit(KitCmd::Clip(r)) => {
+                    clip = rect_intersect(on_screen(body, r.x, r.y, r.w, r.h), body);
+                    RECT_EMPTY
+                }
+                DrawCmd::ClipClear | DrawCmd::Kit(KitCmd::ClipClear) => {
+                    clip = body;
+                    RECT_EMPTY
+                }
+                _ => match told(body, cmd, look) {
+                    Some((room, what)) => {
+                        let room = rect_intersect(room, clip);
+                        if let Some(tiles) = tiles.as_deref_mut() {
+                            tiles.add(room, mix_rect(what, room));
+                        }
+                        room
+                    }
+                    None => {
+                        all = false;
+                        clip
+                    }
+                },
+            };
+            rooms.push(room);
+        }
+        (Picture { commands, rooms }, all)
+    }
+
+    /// Draws the part of the picture that lies in `within`, over white. A module passes any numbers. Each rectangle's
+    /// edges are held within a reach of the body (`on_screen`), a place and a line's ends likewise, a thickness within
+    /// THICK_REACH, a text's height and a line's width within their limits (when they were recorded), and no icon is
+    /// made larger than APP_ICON_PX_MAX: no sum the drawing makes overflows, and nothing is drawn at a size without
+    /// bound. Nothing is drawn outside the body, nor outside what the canvas was clipped to already.
+    fn draw(&self, c: &mut Canvas, body: Rect, within: Rect) {
+        let saved_clip = c.clip;
+        let within = rect_intersect(saved_clip, within);
+        font_with_icon_side_max(icon_px_max(), || {
+            for (cmd, &room) in self.commands.iter().zip(&self.rooms) {
+                let clip = rect_intersect(room, within);
+                if !rect_is_empty(clip) {
+                    canvas_set_clip(c, clip);
+                    cmd.draw(c, body);
+                }
+            }
+        });
+        c.clip = saved_clip;
+    }
+
+    /// The texts of its commands, in their order, for the probes: whatever part of it was drawn.
+    fn said(self, texts: &mut Vec<String>) {
+        for cmd in self.commands {
+            match cmd {
+                DrawCmd::Text(_, text, ..) | DrawCmd::TextAt(_, _, text, ..) => texts.push(text),
+                DrawCmd::Button(_, label, ..) | DrawCmd::Chip(_, label, _) | DrawCmd::Row(_, _, label, ..) | DrawCmd::AppTile(_, _, label, _) => texts.push(label),
+                DrawCmd::Select(_, _, value) => texts.push(value),
+                DrawCmd::TextField(_, _, text, hint) => {
+                    texts.push(text);
+                    texts.push(hint);
+                }
+                DrawCmd::Kit(k) => kit_said(k, texts),
+                _ => {}
+            }
+        }
+    }
+}
+
+/// What the pixels of every text hang on beside its own face, size and words: the font in use (one of the owner's own
+/// too), the theme, and the sizes the kit's roles have.
+fn text_look() -> u64 {
+    let look = mix(mix(font_look() as u64, font_gothic() as u64), ui_small_size().to_bits() as u64);
+    (0..8).map(role_face).fold(look, |h, (f, px)| mix(mix(h, f as u64), px.to_bits() as u64))
+}
+
+/// The room of a command on the screen, which holds every pixel it draws, and a number for all that decides them: two
+/// commands with one room (cut by the clip in force) and one number draw the same. None for a command that is not told
+/// so, and makes its pass a whole one. A fill and an outline are told by their box, a text by the room its line has
+/// (kithost.rs text_room), its words, its face and size and the look of text (`look`, text_look). An element with a
+/// shape of the theme's (a button, a frame) is not: a page of them is drawn after a tap, not ten times a second.
+fn told(body: Rect, cmd: &DrawCmd, look: u64) -> Option<(Rect, u64)> {
+    let at = |r: &Rect| on_screen(body, r.x, r.y, r.w, r.h);
+    Some(match cmd {
+        // (a gray all over its room, wherever the rest of its box is)
+        DrawCmd::Fill(r, gray) | DrawCmd::Kit(KitCmd::Fill(r, gray)) => (at(r), mix(1, *gray as u64)),
+        DrawCmd::Outline(r, t, gray) => (at(r), mix(mix_rect(mix(2, *gray as u64), at(r)), thick(*t) as u32 as u64)),
+        DrawCmd::Text(r, text, px, face, center, gray) => {
+            let what = mix(mix(3, look), (*face as u64) << 16 | (*center as u64) << 8 | *gray as u64);
+            (text_room(at(r), *face, *px), mix_text(mix_rect(mix(what, px.to_bits() as u64), at(r)), text))
+        }
+        DrawCmd::TextAt(x, y, text, px, face, gray) => {
+            let p = at(&Rect::new(*x, *y, 0, 0));
+            let up = font_ascent(*face, *px);
+            let line = Rect::new(p.x, p.y - up, font_measure(*face, *px, text), up + font_descent(*face, *px));
+            let what = mix(mix(4, look), (*face as u64) << 8 | *gray as u64);
+            (text_room(line, *face, *px), mix_text(mix_rect(mix(what, px.to_bits() as u64), p), text))
+        }
+        DrawCmd::Kit(KitCmd::Text(r, text, role, flags)) => {
+            let (face, px) = role_face(*role);
+            let what = mix(mix(5, look), (*role as u32 as u64) << 32 | *flags as u32 as u64);
+            (text_room(at(r), face, px), mix_text(mix_rect(what, at(r)), text))
+        }
+        DrawCmd::Kit(KitCmd::Lines(r, lines, role, flags, wrapped)) => {
+            let (face, px) = role_face(*role);
+            let what = mix(mix(6 + *wrapped as u64, look), (*role as u32 as u64) << 32 | *flags as u32 as u64);
+            (text_room(at(r), face, px), lines.iter().fold(mix_rect(what, at(r)), |h, line| mix_text(h, line)))
+        }
+        _ => return None,
+    })
+}
+
+impl DrawCmd {
+    /// Draws the command on `body`, where the canvas is clipped to its room.
+    fn draw(&self, c: &mut Canvas, body: Rect) {
+        let at = |r: &Rect| on_screen(body, r.x, r.y, r.w, r.h);
+        let icon_named = |name: &str| if name.is_empty() { IconKind::None } else { widget_icon(name) };
+        match self {
+            DrawCmd::Fill(r, gray) => canvas_fill(c, at(r), *gray),
+            DrawCmd::Outline(r, t, gray) => canvas_rect_outline(c, at(r), thick(*t), *gray),
+            DrawCmd::Round(r, radius, gray, filled, t) => canvas_round_rect(c, at(r), *radius, *gray, *filled, thick(*t)),
+            DrawCmd::Line(x0, y0, x1, y1, width, gray) => {
+                if let Some((x0, y0, x1, y1)) = line_in_reach(body, *x0, *y0, *x1, *y1) {
+                    canvas_line_aa(c, body.x as f32 + x0, body.y as f32 + y0, body.x as f32 + x1, body.y as f32 + y1, *width, *gray)
+                }
+            }
+            DrawCmd::Text(r, text, px, face, center, gray) => ui_text(c, *face, *px, *px, at(r), text, 1, *center, *gray),
+            DrawCmd::TextAt(x, y, text, px, face, gray) => {
+                let p = at(&Rect::new(*x, *y, 0, 0));
+                font_draw(c, *face, *px, p.x, p.y, text, *gray);
+            }
+            DrawCmd::Icon(name, r, gray) => ui_icon(c, widget_icon(name), at(r), *gray),
+            DrawCmd::Button(r, label, icon, style) => ui_button(c, at(r), icon_named(icon), label, button_style(*style)),
+            DrawCmd::Chip(r, label, selected) => gui_chip(c, at(r), label, *selected),
+            DrawCmd::Row(r, icon, label, style, switch) => {
+                let mut row = Row::new(icon_named(icon), label);
+                row.style = button_style(*style);
+                if *switch >= 0 {
+                    row.switch = Some(*switch != 0);
+                }
+                ui_row(c, at(r), &row);
+            }
+            DrawCmd::Surface(r, filled, t) => gui_surface(c, at(r), *filled, thick(*t)),
+            DrawCmd::Select(r, caption, value) => gui_select(c, at(r), caption, value),
+            DrawCmd::AppTile(r, icon, label, selected) => gui_app_tile(c, at(r), &AppIcon::glyph(widget_icon(icon)), label, *selected),
+            DrawCmd::Fab(r, icon) => {
+                gui_fab(c, at(r), widget_icon(icon));
+            }
+            DrawCmd::Card(r, style) => ui_card(c, at(r), button_style(*style)),
+            DrawCmd::TextField(r, icon, text, hint) => {
+                gui_text_field(c, at(r), icon_named(icon), text, hint);
+            }
+            // (a clip is the rooms of the commands after it: Picture::of)
+            DrawCmd::Clip(_) | DrawCmd::ClipClear => {}
+            DrawCmd::Kit(k) => kit_render(c, body, body, k),
+        }
+    }
+}
+
 // ---- the runtime ----
 
 impl AppRuntime {
@@ -1339,16 +1781,28 @@ impl AppRuntime {
         })
     }
 
-    /// Calls `app_draw` and renders its commands into `body`, and nowhere else on the canvas.
+    /// Calls `app_draw` and draws its commands into `body`, made white first, and nowhere else on the canvas: a whole
+    /// pass without the screen (the host's tests).
     pub fn draw(&mut self, c: &mut Canvas, body: Rect, elapsed_ms: i32) {
+        if let Some(commands) = self.call(body, elapsed_ms) {
+            canvas_fill(c, body, 255);
+            let (picture, _) = Picture::of(body, commands, None);
+            picture.draw(c, body, body);
+            picture.said(&mut self.texts);
+        }
+    }
+
+    /// Calls `app_draw`: the commands it draws a body of this size with. None once the module has stopped, now or
+    /// before.
+    fn call(&mut self, body: Rect, elapsed_ms: i32) -> Option<Vec<DrawCmd>> {
         if self.error.is_some() {
-            return;
+            return None;
         }
         let draw = match self.instance.get_typed_func::<(i32, i32, i32, i32), ()>(&self.store, "app_draw") {
             Ok(f) => f,
             Err(e) => {
                 self.error = Some(format!("The app has no app_draw export: {e}"));
-                return;
+                return None;
             }
         };
         self.store.data_mut().status.clear();
@@ -1364,7 +1818,7 @@ impl AppRuntime {
         self.end_call();
         if let Err(e) = called {
             self.error = Some(format!("The app stopped: {e}"));
-            return;
+            return None;
         }
         self.save();
         let commands = std::mem::take(&mut self.store.data_mut().commands);
@@ -1373,82 +1827,7 @@ impl AppRuntime {
         self.hits = hits.into_iter().filter_map(|(id, r)| in_body(body, r).map(|r| (id, r))).collect();
         self.status = std::mem::take(&mut self.store.data_mut().status);
         self.texts = std::mem::take(&mut self.store.data_mut().texts);
-        // Nothing below draws outside the body: the canvas is clipped to it (and to what the caller already
-        // clipped to) until the commands are drawn, and a `clip` of the module's is a part of that.
-        let saved_clip = c.clip;
-        let in_body = rect_intersect(saved_clip, body);
-        canvas_set_clip(c, in_body);
-        canvas_fill(c, body, 255);
-        // A module passes any numbers. Each rectangle's edges are held within a reach of the body
-        // (`on_screen`), a place and a line's ends likewise, a thickness within THICK_REACH, a text's height
-        // and a line's width within their limits (when they were recorded), and no icon is made larger than
-        // APP_ICON_PX_MAX: no sum the drawing makes overflows, and nothing is drawn at a size without bound.
-        let at = |r: Rect| on_screen(body, r.x, r.y, r.w, r.h);
-        let texts = &mut self.texts;
-        font_with_icon_side_max(icon_px_max(), || {
-            for cmd in commands {
-                match cmd {
-                    DrawCmd::Fill(r, gray) => canvas_fill(c, at(r), gray),
-                    DrawCmd::Outline(r, t, gray) => canvas_rect_outline(c, at(r), thick(t), gray),
-                    DrawCmd::Round(r, radius, gray, filled, t) => canvas_round_rect(c, at(r), radius, gray, filled, thick(t)),
-                    DrawCmd::Line(x0, y0, x1, y1, width, gray) => {
-                        if let Some((x0, y0, x1, y1)) = line_in_reach(body, x0, y0, x1, y1) {
-                            canvas_line_aa(c, body.x as f32 + x0, body.y as f32 + y0, body.x as f32 + x1, body.y as f32 + y1, width, gray)
-                        }
-                    }
-                    DrawCmd::Text(r, text, px, face, center, gray) => {
-                        ui_text(c, face, px, px, at(r), &text, 1, center, gray);
-                        texts.push(text);
-                    }
-                    DrawCmd::TextAt(x, y, text, px, face, gray) => {
-                        let p = at(Rect::new(x, y, 0, 0));
-                        font_draw(c, face, px, p.x, p.y, &text, gray);
-                        texts.push(text);
-                    }
-                    DrawCmd::Icon(name, r, gray) => ui_icon(c, widget_icon(&name), at(r), gray),
-                    DrawCmd::Button(r, label, icon, style) => {
-                        ui_button(c, at(r), if icon.is_empty() { IconKind::None } else { widget_icon(&icon) }, &label, button_style(style));
-                        texts.push(label);
-                    }
-                    DrawCmd::Chip(r, label, selected) => {
-                        gui_chip(c, at(r), &label, selected);
-                        texts.push(label);
-                    }
-                    DrawCmd::Row(r, icon, label, style, switch) => {
-                        let mut row = Row::new(if icon.is_empty() { IconKind::None } else { widget_icon(&icon) }, &label);
-                        row.style = button_style(style);
-                        if switch >= 0 {
-                            row.switch = Some(switch != 0);
-                        }
-                        ui_row(c, at(r), &row);
-                        texts.push(label);
-                    }
-                    DrawCmd::Surface(r, filled, t) => gui_surface(c, at(r), filled, thick(t)),
-                    DrawCmd::Select(r, caption, value) => {
-                        gui_select(c, at(r), &caption, &value);
-                        texts.push(value);
-                    }
-                    DrawCmd::AppTile(r, icon, label, selected) => {
-                        let icon = AppIcon::glyph(widget_icon(&icon));
-                        gui_app_tile(c, at(r), &icon, &label, selected);
-                        texts.push(label);
-                    }
-                    DrawCmd::Fab(r, icon) => {
-                        gui_fab(c, at(r), widget_icon(&icon));
-                    }
-                    DrawCmd::Card(r, style) => ui_card(c, at(r), button_style(style)),
-                    DrawCmd::TextField(r, icon, text, hint) => {
-                        gui_text_field(c, at(r), if icon.is_empty() { IconKind::None } else { widget_icon(&icon) }, &text, &hint);
-                        texts.push(text);
-                        texts.push(hint);
-                    }
-                    DrawCmd::Clip(r) => canvas_set_clip(c, rect_intersect(at(r), in_body)),
-                    DrawCmd::ClipClear => canvas_set_clip(c, in_body),
-                    DrawCmd::Kit(k) => kit_render(c, body, in_body, k, texts),
-                }
-            }
-        });
-        c.clip = saved_clip;
+        Some(commands)
     }
 
     /// Calls `app_pointer`, when the module has one: a pointer phase at a place of the body. Whether it was called
@@ -2676,6 +3055,167 @@ mod tests {
             }
         }
         ui_set_theme(UiTheme::Classic);
+    }
+
+    // ---- a pass drawn in parts ----
+
+    /// Numbers for the tests' pictures, the same in every run.
+    struct Dice(u32);
+
+    impl Dice {
+        fn n(&mut self, n: i32) -> i32 {
+            self.0 ^= self.0 << 13;
+            self.0 ^= self.0 >> 17;
+            self.0 ^= self.0 << 5;
+            (self.0 % n as u32) as i32
+        }
+        fn rect(&mut self, w: i32, h: i32) -> Rect {
+            Rect::new(self.n(w + 80) - 40, self.n(h + 80) - 40, self.n(w / 2) - 4, self.n(h / 5) - 4)
+        }
+        fn words(&mut self) -> String {
+            let all = ["", "W", "j", "120", "121", "Level 7", "\u{c5}ngstr\u{f6}m", "\u{cd}ndice \u{d1}and\u{fa}", "fjord gypsy", "quick, jumping (foxes)", "\u{65e5}\u{672c}\u{8a9e}"];
+            all[self.n(all.len() as i32) as usize].to_string()
+        }
+        /// A text of any kind the host draws, anywhere about a body of `w` by `h`.
+        fn text(&mut self, w: i32, h: i32) -> DrawCmd {
+            const FACES: [FontFace; 6] = [FontFace::Regular, FontFace::Bold, FontFace::Title, FontFace::Caps, FontFace::Fixed, FontFace::FixedBold];
+            let (r, text, gray) = (self.rect(w, h), self.words(), [0, 90, 144][self.n(3) as usize]);
+            let (px, face) = (6.0 + self.n(900) as f32 / 10.0, FACES[self.n(6) as usize]);
+            let (role, flags) = (self.n(8), self.n(3) | self.n(4) << 4);
+            match self.n(5) {
+                0 => DrawCmd::Text(r, text, px, face, self.n(2) == 0, gray),
+                1 => DrawCmd::TextAt(r.x, r.y, text, px, face, gray),
+                2 => DrawCmd::Kit(KitCmd::Text(r, text, role, flags | self.n(2) * crate::kithost::FLAG_FIT)),
+                _ => {
+                    let lines = (0..self.n(5)).map(|_| self.words()).collect();
+                    DrawCmd::Kit(KitCmd::Lines(r, lines, role, flags, self.n(2) == 0))
+                }
+            }
+        }
+        /// A command a pass is told by: what a game's page is made of.
+        fn command(&mut self, w: i32, h: i32) -> DrawCmd {
+            let (r, gray) = (self.rect(w, h), [0, 0, 255, 255, 144, 200][self.n(6) as usize]);
+            match self.n(12) {
+                0..=3 => DrawCmd::Fill(r, gray),
+                4 => DrawCmd::Kit(KitCmd::Fill(r, gray)),
+                5 => DrawCmd::Outline(r, self.n(9) - 1, gray),
+                6 => DrawCmd::Clip(Rect::new(r.x, r.y, r.w * 2, r.h * 4)),
+                7 => DrawCmd::Kit(KitCmd::Clip(Rect::new(r.x, r.y, r.w * 2, r.h * 4))),
+                8 => [DrawCmd::ClipClear, DrawCmd::Kit(KitCmd::ClipClear)][self.n(2) as usize].clone(),
+                _ => self.text(w, h),
+            }
+        }
+    }
+
+    fn page(w: i32, h: i32) -> Canvas {
+        let mut c = Canvas::default();
+        assert_eq!(canvas_init(&mut c, w, h), 0);
+        c
+    }
+
+    /// The themes, and in Classic every family: what the looks of text are.
+    fn looks() -> Vec<(UiTheme, usize)> {
+        let families = (0..crate::font::FONT_FAMILIES.len()).map(|f| (UiTheme::Classic, f));
+        std::iter::once((UiTheme::Gothic, 0)).chain(families).collect()
+    }
+
+    /// A text drawn within its room (text_room) alone is the text: none of its ink lies outside, in any look, at any
+    /// size, in a box of any size.
+    #[test]
+    fn a_text_leaves_no_ink_outside_its_room() {
+        ui_init(300.0);
+        assert_eq!(font_init(), 0);
+        let body = Rect::new(0, 0, 900, 700);
+        let mut dice = Dice(41);
+        for (theme, family) in looks() {
+            ui_set_theme(theme);
+            crate::font::font_set_family(family);
+            let mut inked = 0;
+            for _ in 0..500 {
+                let cmd = dice.text(body.w, body.h);
+                let (mut free, mut held) = (page(body.w, body.h), page(body.w, body.h));
+                cmd.draw(&mut free, body);
+                let (picture, all) = Picture::of(body, vec![cmd], None);
+                assert!(all, "a text is told");
+                picture.draw(&mut held, body, body);
+                assert!(free.px == held.px, "{theme:?} {family}: {:?} drew outside {:?}", picture.commands, picture.rooms);
+                inked += free.px.iter().any(|&p| p != 255) as i32;
+            }
+            assert!(inked > 200, "{theme:?} {family}: {inked}");
+        }
+        crate::font::font_set_family(0);
+        ui_set_theme(UiTheme::Classic);
+    }
+
+    /// Pictures that change a little from pass to pass (a command more or fewer, another in a command's place, two in
+    /// another order, another look of text), each drawn whole and by the parts its tiles tell: the same pixels, and what
+    /// changed lies in the parts. An element that is not told makes its pass a whole one.
+    #[test]
+    fn the_parts_a_passs_commands_tell_hold_all_it_changed() {
+        ui_init(300.0);
+        assert_eq!(font_init(), 0);
+        let screen = Rect::new(0, 0, 900, 700);
+        let (mut dice, mut tiles) = (Dice(7), Tiles::default());
+        let mut held = page(screen.w, screen.h);
+        let mut commands: Vec<DrawCmd> = Vec::new();
+        let (mut in_parts, mut small, mut same) = (0, 0, 0);
+        for (theme, family) in looks() {
+            ui_set_theme(theme);
+            crate::font::font_set_family(family);
+            for _ in 0..300 {
+                for _ in 0..dice.n(4) {
+                    let at = dice.n(commands.len().max(1) as i32) as usize;
+                    match dice.n(5) {
+                        0 if commands.len() > 25 => drop(commands.remove(at)),
+                        1 if commands.len() > 1 => commands.swap(at, 0),
+                        2 | 3 if !commands.is_empty() => commands[at] = dice.command(screen.w, screen.h),
+                        _ => commands.insert(at.min(commands.len()), dice.command(screen.w, screen.h)),
+                    }
+                }
+                tiles.begin(screen.w, screen.h);
+                let (picture, all) = Picture::of(screen, commands.clone(), Some(&mut tiles));
+                assert!(all);
+                let parts = tiles.end();
+                let mut whole = page(screen.w, screen.h);
+                picture.draw(&mut whole, screen, screen);
+                for &part in parts.as_deref().unwrap_or(&[screen]) {
+                    canvas_fill(&mut held, part, 255);
+                    picture.draw(&mut held, screen, part);
+                }
+                assert!(held.px == whole.px, "{theme:?} {family}: the parts {parts:?} are not the picture: {:?}", canvas_changed_rect(&whole, &held, screen));
+                in_parts += parts.is_some() as i32;
+                small += parts.as_ref().is_some_and(|p| !p.is_empty() && p.iter().map(|&r| px_of(r)).sum::<i64>() * 3 < px_of(screen)) as i32;
+                same += parts.is_some_and(|p| p.is_empty()) as i32;
+            }
+        }
+        assert!(in_parts > 1400 && small > 200 && same > 100, "{in_parts} {small} {same}");
+        for untold in [
+            DrawCmd::Button(Rect::new(9, 9, 90, 90), "A".into(), String::new(), 0),
+            DrawCmd::Line(0.0, 0.0, 9.0, 9.0, 2.0, 0),
+            DrawCmd::Kit(KitCmd::Chip(Rect::new(9, 9, 90, 90), "A".into(), false)),
+            DrawCmd::Kit(KitCmd::Frame(Rect::new(9, 9, 90, 90), 0, false, 2)),
+        ] {
+            assert!(!Picture::of(screen, vec![untold.clone()], None).1, "{untold:?}");
+        }
+        crate::font::font_set_family(0);
+        ui_set_theme(UiTheme::Classic);
+    }
+
+    /// The texts of a pass are what its commands say, in their order, whatever was drawn of it: what the probes read.
+    #[test]
+    fn a_passs_texts_are_its_commands_words_in_their_order() {
+        let at = Rect::new(0, 0, 90, 90);
+        let commands = vec![
+            DrawCmd::Text(at, "a".into(), 20.0, FontFace::Regular, false, 0),
+            DrawCmd::Kit(KitCmd::Text(at, "b".into(), 0, 0)),
+            DrawCmd::Fill(at, 0),
+            DrawCmd::Kit(KitCmd::Lines(at, vec!["c".into(), "d".into()], 0, 0, true)),
+            DrawCmd::Kit(KitCmd::Field(at, String::new(), "\u{e9}t\u{e9}".into(), "e".into(), true)),
+            DrawCmd::TextAt(-900, -900, "f".into(), 20.0, FontFace::Regular, 0),
+        ];
+        let mut texts = Vec::new();
+        Picture::of(Rect::new(0, 0, 100, 100), commands, None).0.said(&mut texts);
+        assert_eq!(texts, ["a", "b", "c d", "***", "e", "f"]);
     }
 
     // ---- HTTP ----

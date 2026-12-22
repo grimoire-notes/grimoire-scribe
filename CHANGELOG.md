@@ -221,7 +221,8 @@
 - **A quicker open app on the Kindle** (#651). grimoire.log says how long the fast refreshes took on the panel, DU and A2
   apart, with the refresh counts it already writes. For an app that asks for quick refreshes (`spec.quick_refresh`),
   a pass goes out as A2 when the pixels it changes are black and white; a gray caption beside them no longer keeps the
-  whole pass at the slower refresh.
+  whole pass at the slower refresh. The app is asked for its picture before anything else of the pass is done, and only
+  the parts of the screen that changed are drawn again, not all of it.
 
 <!-- RELEASE-PLACEHOLDER (2.5.0): what 2.5.0 brings after 2.4.0-beta.1 (nebuff's Polish and Japanese texts, fixes, new features), one entry each in plain words, then delete this line. -->
 
