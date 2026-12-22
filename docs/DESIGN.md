@@ -1582,33 +1582,42 @@ announcements: goingToScreenSaver draws the sleep screen, outOfScreenSaver is th
 
    In Safari the pen is shown by a video (issue #632). Safari gives a page 60 animation frames a
    second on any display, but shows a video of a canvas as its frames are sent. So while the pen is
-   near, a `<video>` lies over the view and the pen's canvases: a capture (`captureStream(0)`) of one
-   canvas of the view's size, drawn by the code that draws video PiP (videoDraw, whose target is
+   near, a `<video>` lies over the view and the pen's canvases: a capture (`captureStream(0)`) of
+   one canvas of the view's size, drawn by the code that draws video PiP (videoDraw, whose target is
    either). One switch, penVideo, is decided once, as the page loads (penVideoIn): WebKit's own
    engine on an Apple system, which every browser on an iPad is, with a capture that sends a frame
    when asked and `requestVideoFrameCallback`. In any other browser nothing differs, which
-   tests/live_browser_check.js checks call for call. A frame is drawn in the microtask after the read
-   that brought a sample or a batch, at most once in 4 ms, as far as the playout's clock has got;
-   what is left to play out waits for a timer, and an animation frame asks too, in case the timer is
-   held back (quickRun). A frame that took long leaves the page as long again for the rest, 16 ms at
-   most. A pen held still sends no frames.
+   tests/live_browser_check.js checks call for call. A frame is drawn in the microtask after the
+   read that brought a sample or a batch, at most once in 4 ms, as far as the playout's clock has
+   got; what is left to play out waits for a timer, and an animation frame asks too, in case the
+   timer is held back (quickRun). The timer is asked for from a MessageChannel's message
+   (quickLater): each frame's timer is asked for by the one before, and in such a chain WebKit makes
+   every timer after the tenth 4 ms at least, so frames of 1 to 2 ms came 6.4 to 7.8 ms apart on
+   average; from a message, 4.9 (measured in WebKit 27.2 without a window). A frame that took long
+   leaves the page as long again for the rest, 16 ms at most. A pen that hovers still sends no
+   frames; one pressed down does, as each sample adds to the line.
 
    The canvases under the video are drawn in animation frames as before, so it can go at any moment.
-   It shows only once a frame drawn since it was last hidden, of the view's size and no older than
-   the canvases, has been presented. It hides at once (opacity 0: Safari pauses a muted video that
-   is not visible) in Monitor mode, with Transparent paper, above 100% (the browser enlarges a canvas
-   pixelated, a video smoothed), during a zoom, when the size changes, when the Kindle is dimmed or
-   asleep, when the pen stream drops, in a hidden tab, and when the picture goes to another window or
-   PiP; also when frames are sent and none presented for 250 ms, and after 2 s of that it is let go
-   until the pen comes next. Half a second after the pen has left and the last of its ink is in the
-   picture it hides and nothing of it runs. It is made when the pen first comes and let go when Live
-   view stops. It costs one canvas of the view's size, and a second only once a see-through tool
-   draws. It needs no copy of the picture to draw over, as video PiP does, since the view's own
-   pixels are kept in memory. Both canvases are in memory (willReadFrequently), as each frame sent is
-   read back whole: 0.75 ms a frame at 1326 x 1768, 4 to 5 ms from a GPU canvas, measured in WebKit
-   27.2 without a window. There the captured frame equals its canvas to the bit, but the edges of the
-   quick ink differ from the ink canvas's by up to 91 of 255, since that canvas is drawn on the GPU,
-   which smooths edges differently; the picture itself differs by 9 at most, in a few pixels.
+   It shows only once a frame drawn since it was last hidden, of the view's size, has been
+   presented, and only if that takes neither the pen nor the picture back (pvidSeen): the canvases
+   have had no animation frame since that frame was drawn, and it was drawn in the last 25 ms, or it
+   is the last there is and nothing waits to be drawn. It hides at once (opacity 0: Safari pauses a
+   muted video that is not visible) in Monitor mode, with Transparent paper, above 100% (the browser
+   enlarges a canvas pixelated, a video smoothed), during a zoom, when the size changes, when the
+   Kindle is dimmed or asleep, when the pen stream drops, in a hidden tab, and when the picture goes
+   to another window or PiP; also when frames are sent and none presented for 250 ms, and after 2 s
+   of that it is let go until the pen comes next. So it is when 60 frames in a row are presented (a
+   second of the pen moving) and none may show, as a browser that shows them more than an update of
+   the page late would have it: the video would cost all it costs and show nothing. Half a second
+   after the pen has left and the last of its ink is in the picture it hides and nothing of it runs.
+   It is made when the pen first comes and let go when Live view stops. It costs one canvas of the
+   view's size, and a second only once a see-through tool draws. It needs no copy of the picture to
+   draw over, as video PiP does, since the view's own pixels are kept in memory. Both canvases are
+   in memory (willReadFrequently), as each frame sent is read back whole: 0.75 ms a frame at 1326 x
+   1768, 4 to 5 ms from a GPU canvas, measured in WebKit 27.2 without a window. There the captured
+   frame equals its canvas to the bit, but the edges of the quick ink differ from the ink canvas's
+   by up to 95 of 255, since that canvas is drawn on the GPU, which smooths edges differently; the
+   picture itself differs by 19 at most, in a few pixels beside the ink.
 
    The look (inverted, warmth, brightness, transparent paper) is laid on after the average, at the
    size the picture shows at (issue #616). Before 2.5 each Warmth or Brightness step drew the whole
@@ -1685,16 +1694,21 @@ announcements: goingToScreenSaver draws the sleep screen, outOfScreenSaver is th
    and at most once in 4 ms; with the tab hidden it is drawn as above. Safari shapes the floating
    window by the video element, so the element has the screen's ratio (its width and height
    attributes and `aspect-ratio`), follows a turn, and is floated only once the video knows its size
-   (`loadedmetadata`; after a second without it, the press says to press again). The canvas is the
-   largest whole size in the exact ratio that fits the window (ratioFit): rounding each side put it
-   up to 1 px off the ratio (tests/live_check.js), which is 1.7% in the smallest windows.
+   (`loadedmetadata`; after a second without it, the press says to press again). Before the window is
+   known the canvas is the largest whole size in the exact ratio (ratioFit): rounding each side put it
+   up to 1 px off the ratio (tests/live_check.js), which is 1.7% in the smallest windows. Once it is,
+   the canvas has the window's own width in pixels and the height that goes with it, half a pixel off
+   the ratio at most (windowFit), since a canvas in the exact ratio is a few pixels narrower than most
+   windows, and the browser's scaling makes 1 px lines uneven. With the tab shown a pen that hovers
+   still sends no frames there either.
 
    Monitor mode (M, or its button) fits the page, fades the controls rail until the pointer moves
    or keyboard focus reaches it, and asks for full screen when chosen; the browser remembers it (storage that
    fails is ignored). Latency (its switch in View settings) shows two ages at the animation frame that draws them,
    p50, p90 and the largest of the latest 1000 (in Safari a sample counts once, at the video's frame while
-   that covers the page and at the animation frame otherwise): the pen's quick line, from its sample's Kindle
-   time, and the page image, from the time of the newest sample its painted batch vouches for (the
+   that covers the page, when a play sign follows the pen's figures, and at the animation frame
+   otherwise): the pen's quick line, from its sample's Kindle time, and the page image, from the time
+   of the newest sample its painted batch vouches for (the
    Kindle's own handling, rendering, PNGs and the network all in it); with the clocks'
    uncertainty: of eight paired `GET /live/time` requests the one with the smallest round trip is
    taken, half of it the uncertainty, again every 30 s. These are software estimates, not when a

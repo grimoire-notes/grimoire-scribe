@@ -4323,31 +4323,39 @@ Kindle showing a page of ruled lines and some writing:
 
 ## 2.5, Live view in Safari: the pen in a video, and picture in picture's shape (issue #632): browser checks
 
-Not yet run in Safari. Automated, in `make check` through tests/live_check.sh, on stand-in canvases that are drawn
-in software: the switch by the names browsers give themselves (on in Safari on a Mac and an iPad, off in Chrome,
-Edge, Electron, Firefox and WebKit on Linux); the video's pixels equal to the view, the quick ink and the dot
-composited; at most one frame in 4 ms, each with the dot where the playout is; not shown before a frame of its own is
-presented, and hidden for each reason in docs/DESIGN.md; nothing running after the pen has left; each sample's age
-counted once; the ink and dot canvases and a recording as without it; video PiP's pace and shape. For Chrome,
-Electron, Firefox and a browser with no name, a scripted session makes the same calls, timers and frames with the
-video's switch off in the source; to compare with another version's page too, save that version's web/live.js and run
-`LIVE_BASE=<that file>` before the `node tests/live_check.js ...` command that tests/live_check.sh runs.
+Not yet run in Safari. Automated, in `make check` through tests/live_check.sh, on stand-in canvases that are drawn in
+software: the switch by the names browsers give themselves (on in Safari on a Mac and an iPad, off in Chrome, Edge,
+Electron, Firefox, also under Safari's name, and WebKit on Linux); the video's pixels equal to the view, the quick ink
+and the dot composited, also at a view whose sides are rounded; one frame in 4 ms, with timers that run no sooner than
+WebKit's do, each with the dot where the playout is; not shown before a frame of its own is presented, never with a
+frame that takes the pen or the picture back (slow first frames, and frames presented up to 12 ms late), and hidden for
+each reason in docs/DESIGN.md; nothing running after the pen has left, and no dot left behind; each sample's age
+counted once; the ink and dot canvases and a recording as without it; video PiP's pace and shape. For Chrome, Electron,
+Firefox (also under Safari's name) and a browser with no name, a scripted session makes the same calls, timers and
+frames with the video's switch off in the source; to compare with another version's page too, save that version's
+web/live.js and run `LIVE_BASE=<that file>` before the `node tests/live_check.js ...` command that tests/live_check.sh
+runs.
 
 A WebKit without a window presents no video frames, so what follows can only be seen in Safari. On a Mac, over the
-Kindle's plain http address, with Latency on (Live view Settings, Diagnostics):
+Kindle's plain http address, with Latency on (Live view Settings, Diagnostics). A play sign after the pen's three
+figures says that the video covers the page and is what they count:
 
 1. **The first touch**: open Live view fresh, and write a line. Do the readout's three figures start near where they
-   settle, or in the hundreds of ms? After a minute of writing, what are they? (Before: 17.5, 24.5 and 38.5 ms.)
-2. **The video coming and going**: bring the pen near, hold it still, take it away, ten times. Does the paper keep the
-   same shade as the video comes and goes, white, gray and with Warmth at 24? Does anything flash, jump or double? Do
-   the edges of a line just written change?
+   settle, or in the hundreds of ms? After a minute of writing, what are they? (Before: 17.5, 24.5 and 38.5 ms.) Is
+   the play sign there while the pen moves? If it never is, or is for under a second and then not until the pen has
+   left and come back, Safari presents the video's frames too late for it to show: note that with the figures.
+2. **The video coming and going**: bring the pen near, hold it still, take it away, ten times. At 50%, do it again
+   after dragging the window to a display of another pixel ratio: is there one dot, and none once the pen has gone?
+   Does the paper keep the same shade as the video comes and goes, white, gray and with Warmth at 24? Does anything
+   flash, jump or double? Do the edges of a line just written change?
 3. **What hides it**: with the pen near, zoom the page, change Fit to 150% and back, clear the page, turn the Kindle,
    turn Monitor mode, Invert and Transparent paper on and off. Is the picture right at once each time, with no old
    picture showing?
 4. **The highlighter and a page turn**: highlight across writing, and turn pages with the pen near. Does the ink stay
    smooth and the page's own?
-5. **Picture in picture**: float it. Is the window the Kindle's shape, with no line or bar at any side, at the
-   smallest size, the largest, and after the Kindle is turned? With the tab still shown, does the pen in it keep up
+5. **Picture in picture**: float it. Is the window the Kindle's shape, with no line or bar at any side, at the smallest
+   size, the largest, and after the Kindle is turned? On a ruled page, are the lines even and sharp at each size, also
+   on a Kindle whose screen is not 3:4 (1264 x 1680, 1072 x 1448)? With the tab still shown, does the pen in it keep up
    with the page's?
 6. **An iPad**: 1 to 3 again in Safari there.
 
