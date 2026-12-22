@@ -4310,8 +4310,8 @@ Kindle showing a page of ruled lines and some writing:
    back. Within a few seconds, does the picture match the Kindle's screen whole (if not at once, within 40 s, when a
    quiet stream is ended and the page connects again)? Turn the Kindle's Wi-Fi off for a minute and on: does the page
    connect again and draw the whole screen, with no tiles left from before?
-4. **Picture in picture**: press the rail's Picture in picture. Does the picture float at the first press? If the line
-   "Picture in picture needed a moment to start. Press it again." shows, does the second press float it? Write on the
+4. **Picture in picture**: press the rail's Picture in picture. Does the picture float at the first press (more in the
+   checks of #640 below)? Write on the
    Kindle: does the floating picture follow the pen? Change Warmth while it floats: does it follow?
 5. **Record** while dragging Warmth: does the recording show the look at the moment the slider was let go, with no
    stall in the page during the drag?
@@ -4359,6 +4359,44 @@ figures says that the video covers the page and is what they count:
    on a Kindle whose screen is not 3:4 (1264 x 1680, 1072 x 1448)? With the tab still shown, does the pen in it keep up
    with the page's?
 6. **An iPad**: 1 to 3 again in Safari there.
+
+## 2.5, Live view in Safari: picture in picture at the first press, covered, and in a window of its own (issue #640): browser checks
+
+Not yet seen in Safari. Automated, in `make check` through tests/live_check.sh, on a stand-in for WebKit's video and its
+picture in picture as read in WebKit's source (webkitVideo: when it knows its size, what it refuses and when, which
+timers count as part of a press, the sizes its window tells and when): the first press after the first frame was lost, after
+minutes, hidden and shown again, opened in a tab behind, turned; each refusal's words; the picture's size for the window's; each
+read drawn while covered with no timer running; what waited as the page is covered; the title; the tiles and a new stroke
+after a stall; the pop-out's shape, also where the browser does not heed the page, and the pen's video in it. The
+other browsers' calls are the ones before it, call for call (`LIVE_BASE`, above).
+
+A WebKit without a window loads no video at all (a page's media waits until it has been in view), so there only that the page
+runs without errors was seen. The rest takes Safari on a Mac, with Latency on (Live view Settings, Diagnostics):
+
+1. **The first press**: load the page and press Picture in picture at once; load it again and press after two
+   minutes; again after five minutes in another tab; again a second after turning the Kindle. Does the picture float at the first
+   press each time, with no line beside the rail? If a line shows, note which, and what a second press does.
+2. **Sharp at once**: as it opens, are 1 px ruled lines sharp within half a second? Close it, open it again at the size it had: still
+   sharp? Drag its corner from the smallest to the largest: does it hold still for a moment at the end, once, and come
+   sharp?
+3. **Covered**: put another app's window over all of Safari's, and write for five minutes, watching the floating picture. Is the
+   line as near to the pen as with Safari in view? Does it jump, how often, and by how much? Does the picture still move
+   after five minutes, and after ten? Then on another desktop, and with another tab in front. Does Safari's
+   tab show a sound mark, or the computer stay awake longer than it is set to? (Neither may be.)
+4. **In view**: write with the floating picture over Safari, on a good link and on a poor one. Does the end of the line ever
+   leap ahead of the dot? After a stall, does it run up quickly rather than jump?
+5. **Pop out**: press Pop out (beside Picture in picture). A window with the picture alone, most of the display's
+   height? Drag each side and corner: does it take the picture's shape a moment after letting go, without a fight
+   while dragging? At the smallest it goes? In full screen, is it left alone? Does it turn with the Kindle?
+6. **The pen in it**: write with the pop-out in front, Safari's window behind it, then with Safari's window covered whole
+   by it. Is the play sign there after the pen's figures (in the tab), and are the figures those of the page?
+7. **From one to the other**: with the picture floating press Pop out; in the pop-out's place press Picture in picture; close the
+   window by its red button; press Bring Live view back. Is the picture always in one place, and never lost?
+8. **A window refused**: in Safari's settings, Websites, Pop-up Windows, set the Kindle's address to Block, and press Pop
+   out. Does it open all the same (it is opened in a press), or does a line say "This browser would not open another window."?
+9. **Safari set to open windows as tabs** (Settings, Tabs): press Pop out. Is the picture whole in the tab, and is
+   Safari's window left at its size?
+10. **An iPad**: is there no Pop out button beside Picture in picture, and does the first press float the picture there too?
 
 ## 2.5, Live view: the pen's line held back less, and its end drawn ahead (issue #635): device and browser checks
 
