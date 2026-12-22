@@ -311,13 +311,24 @@ def _rule_pages(rng, u, H):
             "dashes between rules": dashes, "short straight letters": letters, "either side of the rule": limits}
 
 
+def _drawing(rng, n):
+    """Short bent strokes all over a page, as a drawing is hatched or stippled: hundreds of parts on bands that run
+    into each other, joined pair after pair, where the order of the joining decides what the lines are."""
+    out = []
+    for _ in range(n):
+        x, y = rng.uniform(100, 1300), rng.uniform(150, 1000)
+        a, w = rng.uniform(0, 2 * np.pi), rng.uniform(15, 45)
+        out.append(_stroke(rng, x, y, x + w * np.cos(a), y + w * np.sin(a), 5, 0.45))
+    return out
+
+
 def fixture(folder):
     """Synthetic pages (no font, no one's ink) and the lines `segment` finds on each: the runtime's test. Each page
     is a case the reader is built for: lines a gap apart, tight lines one letter height apart (only the return to
     the margin tells them apart), indents and a date over a paragraph, marks written after the line, a word added
     to a line later, two columns, a page of marks only, one stroke, no ink; then, since 2026-12-21, words struck
     through and crossed out, underlines, rules and nothing else, dashes between rules, straight letters too short to
-    be rules, and strokes either side of RULE and STRAIGHT."""
+    be rules, strokes either side of RULE and STRAIGHT, and a drawing."""
     rng = np.random.default_rng(595)
     # x-height 30 px. A word's stroke is about 0.9 x-heights tall, 2 with an ascender or a descender and 3 with
     # both, so the page's H (scale_of) comes to about 2 x-heights: the line pitches below are in that H, as the
@@ -341,6 +352,7 @@ def fixture(folder):
         "one stroke": [_word(rng, 300, 400, u, 5)[0]],
         "no ink": [],
         **_rule_pages(rng, u, H),       # (last, so the pages before keep the draws they had)
+        "a drawing": _drawing(rng, 240),
     }
     os.makedirs(folder, exist_ok=True)
     out = []

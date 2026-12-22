@@ -79,6 +79,11 @@ pub fn writing_ink(p: &Page, dropped: Option<&[bool]>) -> Vec<Vec<Pt>> {
 fn median(v: &[f64]) -> f64 {
     let mut a = v.to_vec();
     a.sort_by(|x, y| x.total_cmp(y));
+    middle(&a)
+}
+
+/// The median of a sorted list.
+fn middle(a: &[f64]) -> f64 {
     let n = a.len();
     if n % 2 == 1 {
         a[n / 2]
@@ -193,6 +198,67 @@ fn words_in_order(strokes_of_line: &[usize], boxes: &[Box4], h: f64) -> Vec<usiz
     out
 }
 
+/// Strokes of words on one line (a part, or parts joined): where they stand on the page, kept as the line grows
+/// rather than worked out again for every pair looked at.
+struct Line {
+    strokes: Vec<usize>,
+    x0: f64,
+    x1: f64,
+    /// The strokes' heights on the page, sorted, and their median.
+    ys: Vec<f64>,
+    y: f64,
+}
+
+impl Line {
+    fn new(strokes: Vec<usize>, boxes: &[Box4], center: &[f64]) -> Line {
+        let x0 = strokes.iter().map(|&j| boxes[j][0]).fold(f64::INFINITY, f64::min);
+        let x1 = strokes.iter().map(|&j| boxes[j][2]).fold(f64::NEG_INFINITY, f64::max);
+        let mut ys: Vec<f64> = strokes.iter().map(|&j| center[j]).collect();
+        ys.sort_by(|a, b| a.total_cmp(b));
+        let y = middle(&ys);
+        Line { strokes, x0, x1, ys, y }
+    }
+
+    /// Whether the two are one line: on one band, side by side, less than a column's gap apart.
+    fn joins(&self, o: &Line, h: f64) -> bool {
+        let overlap = self.x1.min(o.x1) - self.x0.max(o.x0);
+        (self.y - o.y).abs() < MERGE * h && overlap < 0.2 * (self.x1 - self.x0).min(o.x1 - o.x0) && -overlap < COLUMN_GAP * h
+    }
+
+    fn take(&mut self, o: Line) {
+        self.strokes.extend(o.strokes);
+        self.x0 = self.x0.min(o.x0);
+        self.x1 = self.x1.max(o.x1);
+        self.ys.extend(o.ys);
+        self.ys.sort_by(|a, b| a.total_cmp(b));
+        self.y = middle(&self.ys);
+    }
+}
+
+/// Joins the parts that are one line, a pair at a time: always the first pair, in the lines' order, that joins, into
+/// the first of the two. The reference looks at every pair again after each; here only at the pairs a line that has
+/// changed is in, as no other can have changed its answer (a drawing of some thousand strokes otherwise took longer
+/// than the reading's job may run, childcaps.rs).
+fn join_parts(lines: &mut Vec<Line>, h: f64) {
+    let mut at = 0; // (no two of the lines before it join)
+    while at < lines.len() {
+        let mut k = at;
+        while let Some((a, b)) = (0..k)
+            .find(|&j| lines[j].joins(&lines[k], h))
+            .map(|j| (j, k))
+            .or_else(|| (k + 1..lines.len()).find(|&j| lines[k].joins(&lines[j], h)).map(|j| (k, j)))
+        {
+            let moved = lines.remove(b);
+            lines[a].take(moved);
+            if b <= at {
+                at -= 1;
+            }
+            k = a;
+        }
+        at += 1;
+    }
+}
+
 /// A page's lines, top to bottom, each the indices of its strokes in reading order. `strokes` are in writing
 /// order (writing_ink). A stroke at least RULE H from end to end and at least STRAIGHT straight is not writing and
 /// is in no line; a page of nothing else has none. Each stroke of a word (taller or wider than SMALL_SHARE H, and
@@ -250,35 +316,12 @@ pub fn segment(strokes: &[Vec<Pt>]) -> Vec<Vec<usize>> {
         prev = Some(i);
     }
 
-    let extent = |p: &[usize]| -> (f64, f64, f64) {
-        let x0 = p.iter().map(|&j| boxes[j][0]).fold(f64::INFINITY, f64::min);
-        let x1 = p.iter().map(|&j| boxes[j][2]).fold(f64::NEG_INFINITY, f64::max);
-        (x0, x1, median(&p.iter().map(|&j| center[j]).collect::<Vec<_>>()))
-    };
-
     // Parts on one band, side by side: one line.
-    let mut groups: Vec<Vec<usize>> = (0..parts.len()).map(|k| vec![k]).collect();
-    let strokes_of = |g: &[usize], parts: &[Vec<usize>]| -> Vec<usize> { g.iter().flat_map(|&k| parts[k].iter().copied()).collect() };
-    'again: loop {
-        for g1 in 0..groups.len() {
-            for g2 in g1 + 1..groups.len() {
-                let (a0, a1, ay) = extent(&strokes_of(&groups[g1], &parts));
-                let (b0, b1, by) = extent(&strokes_of(&groups[g2], &parts));
-                let overlap = a1.min(b1) - a0.max(b0);
-                let gap = -overlap;
-                if (ay - by).abs() < MERGE * h && overlap < 0.2 * (a1 - a0).min(b1 - b0) && gap < COLUMN_GAP * h {
-                    let moved = groups.remove(g2);
-                    groups[g1].extend(moved);
-                    continue 'again;
-                }
-            }
-        }
-        break;
-    }
-    let lines: Vec<Vec<usize>> = groups.iter().map(|g| strokes_of(g, &parts)).collect();
+    let mut lines: Vec<Line> = parts.into_iter().map(|p| Line::new(p, &boxes, &center)).collect();
+    join_parts(&mut lines, h);
     let mut which = vec![usize::MAX; n];
     for (k, l) in lines.iter().enumerate() {
-        for &j in l {
+        for &j in &l.strokes {
             which[j] = k;
         }
     }
@@ -298,7 +341,7 @@ pub fn segment(strokes: &[Vec<Pt>]) -> Vec<Vec<usize>> {
         let mut target: Option<usize> = None;
         if let Some(lb) = last_big {
             let k = which[lb];
-            let (x0, x1, y) = extent(&lines[k]);
+            let Line { x0, x1, y, .. } = lines[k];
             if x0 - h <= b[0] && b[0] <= x1 + h && -1.5 * h <= c - y && c - y <= 1.0 * h {
                 target = Some(k);
             }
@@ -306,7 +349,7 @@ pub fn segment(strokes: &[Vec<Pt>]) -> Vec<Vec<usize>> {
         if target.is_none() {
             let mut best: Option<f64> = None;
             for (k, l) in lines.iter().enumerate() {
-                let (x0, x1, y) = extent(l);
+                let Line { x0, x1, y, .. } = *l;
                 if !(x0 - h <= b[0] && b[0] <= x1 + h) {
                     continue;
                 }
@@ -328,11 +371,10 @@ pub fn segment(strokes: &[Vec<Pt>]) -> Vec<Vec<usize>> {
     let out: Vec<Vec<usize>> = lines
         .iter()
         .zip(&extra)
-        .map(|(l, e)| words_in_order(&l.iter().chain(e).copied().collect::<Vec<_>>(), &boxes, h))
+        .map(|(l, e)| words_in_order(&l.strokes.iter().chain(e).copied().collect::<Vec<_>>(), &boxes, h))
         .collect();
     let mut order: Vec<usize> = (0..out.len()).collect();
-    let mids: Vec<f64> = lines.iter().map(|l| extent(l).2).collect();
-    order.sort_by(|&a, &b| mids[a].total_cmp(&mids[b]));
+    order.sort_by(|&a, &b| lines[a].y.total_cmp(&lines[b].y));
     order.into_iter().map(|k| out[k].clone()).collect()
 }
 
@@ -417,7 +459,7 @@ mod tests {
     #[test]
     fn synthetic_pages_split_into_the_references_lines() {
         let all = cases();
-        assert_eq!(all.len(), 17, "the fixture's pages");
+        assert_eq!(all.len(), 18, "the fixture's pages");
         for (name, strokes, lines, scale) in &all {
             assert_eq!(&segment(strokes), lines, "{name}: the lines, stroke for stroke");
             if let Some(s) = scale {
@@ -442,6 +484,33 @@ mod tests {
         assert_eq!(rules("dashes between rules"), (1, 3), "marks are the writing where the rest is rules");
         assert_eq!(rules("short straight letters"), (5, 0), "a straight letter stays");
         assert_eq!(rules("either side of the rule"), (7, 2), "a stroke just short of RULE and one just less than STRAIGHT stay");
+        assert_eq!(rules("a drawing"), (124, 0), "240 parts joined in the reference's order");
+    }
+
+    // A page may have PAGE_STROKES_MAX strokes, and one hatched or stippled has thousands. Every pair looked at again
+    // after each join took 4,000 of them most of a minute here, and on a Kindle more than the whole job may take.
+    #[test]
+    fn a_dense_drawing_splits_in_a_moment() {
+        let mut seed = 595u32;
+        let mut upto = |n: f64| {
+            seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            (seed >> 8) as f64 / (1 << 24) as f64 * n
+        };
+        // (patches of a hundred short arcs, as a hand shades)
+        let mut at = (0.0, 0.0);
+        let ink: Vec<Vec<Pt>> = (0..4000)
+            .map(|k| {
+                if k % 100 == 0 {
+                    at = (upto(1500.0), upto(2200.0));
+                }
+                let (x, y, turn) = (at.0 + upto(200.0), at.1 + upto(200.0), upto(6.0));
+                (0..8).map(|i| turn + i as f64 * 0.3).map(|a| [x + 20.0 * a.cos(), y + 20.0 * a.sin()]).collect()
+            })
+            .collect();
+        let t = std::time::Instant::now();
+        let lines = segment(&ink);
+        assert!(t.elapsed().as_secs() < 10, "{:?}", t.elapsed());
+        assert!(lines.len() > 100 && lines.iter().map(Vec::len).sum::<usize>() > 3900);
     }
 
     #[test]

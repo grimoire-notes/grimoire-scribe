@@ -643,7 +643,8 @@ class TestPageFixture(unittest.TestCase):
         out = {c["name"]: len(c["strokes"]) - sum(map(len, c["lines"])) for c in cases}
         self.assertEqual({n: (lines[n], out[n]) for n in list(lines)[10:]}, {
             "words struck through": (6, 2), "words crossed out": (6, 4), "underlines": (6, 4), "rules only": (0, 10),
-            "dashes between rules": (1, 3), "short straight letters": (5, 0), "either side of the rule": (7, 2)})
+            "dashes between rules": (1, 3), "short straight letters": (5, 0), "either side of the rule": (7, 2),
+            "a drawing": (124, 0)})
 
 
 if __name__ == "__main__":
