@@ -69,7 +69,9 @@ function page(respond, opts = {}) {
                 for (let y = sy; y < sy + sh; y++)
                     ctx.px.set(img.data.subarray((y * iw + sx) * 4, (y * iw + sx + sw) * 4), ((dy + y) * e.width + dx + sx) * 4);
             };
-            e.getContext = (kind, o) => { if (opts.pixels === 'drawn' && !ctx.raster) raster(e, ctx, Object.assign({sharp: opts.sharp, watch: opts.watch}, o)); return ctx; };
+            // (opts.drawnAs: raster()'s. Without it a picture is scaled as elsewhere, and the page's loops draw it:
+            // byBrowser)
+            e.getContext = (kind, o) => { if (opts.pixels === 'drawn' && !ctx.raster) raster(e, ctx, Object.assign({}, opts.drawnAs || {sharp: true}, o)); return ctx; };
             e.ctx = ctx; canvases.push(e);
             // (each new size of its pixels, which clears it, counted)
             let w = 0, h = 0;
@@ -152,9 +154,11 @@ function page(respond, opts = {}) {
 // The 2D calls live.js makes, drawn (in floats, so what is laid on in one canvas or in three comes out
 // the same): rects, circles and round-ended lines with an antialiased edge, clips, a scale,
 // source-over and destination-out, canvases and tiles (bitmaps with px) one pixel to one. And what lays a
-// look on a picture (#641): copy, source-in, difference and multiply, and a picture drawn to another size
-// at 'medium' as WebKit does it into a canvas in memory, each pixel the mean of what it covers (o.sharp: the
-// nearest pixel, as elsewhere).
+// look on a picture (#641): copy, source-in, source-out, difference and multiply, and a picture drawn to another size
+// at 'medium' as WebKit does it into a canvas in memory, each pixel the mean of what it covers, but for a side of
+// more than 0.995 of the picture's, whose pixels come from the nearest one (o.sharp: both sides', as elsewhere;
+// o.rough: a mean too dark by that; o.most: the pixels of the largest canvas there is, a larger one taking nothing;
+// o.watch: what getImageData's bytes are given as).
 function raster(e, ctx, o) {
     const calls = ctx.calls, opaque = !!(o && o.alpha === false);
     let buf = null, bw = 0, bh = 0, scale = 1, clips = [], path = [], stack = [], color = {};
@@ -166,8 +170,8 @@ function raster(e, ctx, o) {
         }
         return buf;
     };
-    ctx.globalAlpha = 1; ctx.globalCompositeOperation = 'source-over'; ctx.lineWidth = 1; ctx.fillStyle = ctx.strokeStyle = '#000'; ctx.imageSmoothingQuality = 'low';
-    const props = ['imageSmoothingQuality', 'globalAlpha', 'globalCompositeOperation', 'lineWidth', 'fillStyle', 'strokeStyle', 'lineCap', 'lineJoin'];
+    ctx.globalAlpha = 1; ctx.globalCompositeOperation = 'source-over'; ctx.lineWidth = 1; ctx.fillStyle = ctx.strokeStyle = '#000'; ctx.imageSmoothingQuality = 'low'; ctx.imageSmoothingEnabled = true;
+    const props = ['imageSmoothingEnabled', 'imageSmoothingQuality', 'globalAlpha', 'globalCompositeOperation', 'lineWidth', 'fillStyle', 'strokeStyle', 'lineCap', 'lineJoin'];
     const rgba = v => color[v] || (color[v] = v[0] === '#' ? [1, 3, 5].map(i => parseInt(v.length === 4 ? v[(i + 1) / 2].repeat(2) : v.slice(i, i + 2), 16)).concat(1)
         : (n => n.length < 4 ? n.concat(1) : n)(v.match(/[\d.]+/g).map(Number)));
     const seen = (x, y) => clips.every(c => {
@@ -175,6 +179,7 @@ function raster(e, ctx, o) {
         return c.odd ? n & 1 : n > 0;
     });
     const lay = (i, r, g, b, a) => {  // (r, g, b, a: premultiplied, of 255)
+        if (o && e.width * e.height > o.most) return;
         const p = ctx.raster(), left = 1 - a / 255, how = ctx.globalCompositeOperation;
         if (how === 'destination-out') { for (let k = 0; k < 4; k++) p[i + k] *= left; return; }
         if (how !== 'source-over') {
@@ -182,6 +187,7 @@ function raster(e, ctx, o) {
             [r, g, b, a].forEach((v, k) => {
                 if (how === 'copy') p[i + k] = v;
                 else if (how === 'source-in') p[i + k] = v * under;
+                else if (how === 'source-out') p[i + k] = v * (1 - under);
                 else p[i + k] = v * (1 - under) + p[i + k] * left + (k === 3 ? v * under : a && under ? blend(v * 255 / a, p[i + k] / under) * a / 255 * under : 0);
             });
             return;
@@ -232,8 +238,8 @@ function raster(e, ctx, o) {
         const [sx, sy, w, h, dx, dy, dw = w, dh = h] = a.length > 4 ? a : [0, 0, iw, img.height, a[0], a[1]];
         ctx.raster();
         if (dw !== w || dh !== h) {
-            const mean = ctx.imageSmoothingQuality === 'medium' && !(o && o.sharp);
-            const reach = (n, m, i) => mean ? [i * n / m, (i + 1) * n / m] : [Math.floor((i + 0.5) * n / m), Math.floor((i + 0.5) * n / m) + 1];
+            const mean = ctx.imageSmoothingEnabled && ctx.imageSmoothingQuality === 'medium' && !(o && o.sharp);
+            const reach = (n, m, i) => mean && (m >= n || m / n <= 0.995) ? [i * n / m, (i + 1) * n / m] : [Math.floor((i + 0.5) * n / m), Math.floor((i + 0.5) * n / m) + 1];
             for (let y = 0; y < dh; y++) for (let x = 0; x < dw; x++) {
                 if (!seen(dx + x + 0.5, dy + y + 0.5)) continue;
                 const [x0, x1] = reach(w, dw, x), [y0, y1] = reach(h, dh, y), sum = [0, 0, 0, 0];
@@ -241,7 +247,7 @@ function raster(e, ctx, o) {
                     const part = (Math.min(x1, c + 1) - Math.max(x0, c)) * (Math.min(y1, r + 1) - Math.max(y0, r)) / ((x1 - x0) * (y1 - y0));
                     for (let k = 0; k < 4; k++) sum[k] += from[((sy + r) * iw + sx + c) * 4 + k] * part;
                 }
-                lay(((dy + y) * bw + dx + x) * 4, ...sum);
+                lay(((dy + y) * bw + dx + x) * 4, ...sum.map((v, k) => k < 3 ? Math.max(0, v - (mean && o.rough || 0)) : v));
             }
             return;
         }
@@ -251,11 +257,11 @@ function raster(e, ctx, o) {
         }
     });
     op('putImageData', (img, dx, dy, sx = 0, sy = 0, sw = img.width, sh = img.height) => {
-        const p = ctx.raster();
+        const p = ctx.raster(), data = img.data.whole || img.data;
         for (let y = sy; y < sy + sh; y++) for (let x = sx; x < sx + sw; x++) {
-            const i = (y * img.width + x) * 4, j = ((dy + y) * bw + dx + x) * 4, a = img.data[i + 3] / 255;
-            for (let k = 0; k < 3; k++) p[j + k] = img.data[i + k] * a;
-            p[j + 3] = img.data[i + 3];
+            const i = (y * img.width + x) * 4, j = ((dy + y) * bw + dx + x) * 4, a = data[i + 3] / 255;
+            for (let k = 0; k < 3; k++) p[j + k] = data[i + k] * a;
+            p[j + 3] = data[i + 3];
         }
     });
     ctx.getImageData = (x, y, w, h) => {
@@ -471,7 +477,7 @@ const OTHERS = {
     'no name': ['', '']};
 function mediaPage(ua, o = {}) {
     const sent = [], videos = [];
-    const q = page(o.respond || null, {source: o.source, chain: o.chain, pixels: o.pixels, storage: o.storage, globals: o.globals, bitmap: o.bitmap, sharp: o.sharp, watch: o.watch,
+    const q = page(o.respond || null, {source: o.source, chain: o.chain, pixels: o.pixels, storage: o.storage, globals: o.globals, bitmap: o.bitmap, drawnAs: o.drawnAs,
         window: Object.assign({navigator: {userAgent: ua, vendor: o.vendor === undefined ? 'Apple Computer, Inc.' : o.vendor}, devicePixelRatio: o.ratio || 1,
             HTMLCanvasElement: {prototype: {captureStream() {}}},
             HTMLVideoElement: {prototype: Object.assign({requestVideoFrameCallback() {}}, o.pip ? {requestPictureInPicture() {}} : {})}}, o.window),
@@ -530,13 +536,13 @@ function styleOf(tool, opacity, w, h, exclude = [0, 0, 20, h]) {
 }
 // The page at a 240 x 320 screen in a room where Fit shows it at 90 x 120 CSS pixels of two device
 // pixels each (a 180 x 240 view; o.tall 149, the room's height: 87 x 117, whose sides are rounded and so
-// 0.725 and 0.731 of the screen's), its picture screenOf's, both streams up; q.t: the Kindle's clock
-// less the page's (a sample's t is q.now + q.t when it is sent at once).
+// 0.725 and 0.731 of the screen's; o.wide 182, its width), its picture screenOf's, both streams up; q.t: the Kindle's
+// clock less the page's (a sample's t is q.now + q.t when it is sent at once).
 const SW = 240, SH = 320;
 async function writing(ua, o = {}) {
     const q = mediaPage(ua, Object.assign({ratio: 2}, o));
     const vp = q.elements.find(e => e.className === 'viewport');
-    vp.clientWidth = 182;
+    vp.clientWidth = o.wide || 182;
     vp.clientHeight = o.tall || 152;
     await turn();
     q.tiles = q.readers['/live/stream'];
@@ -1322,10 +1328,12 @@ async function safariChecks(ok) {
 // green and blue a little off. The Worker runs the page's own text for it. o.worker: 'works', or 'none' (there is
 // none), 'throws' (making one), 'fails' (an error of its own), 'deaf' (no answer), 'refuses' (each picture).
 // parts.seen: the pictures decoded by the page and by the Worker, those by a palette, those let go of; the reads of a
-// pixel out of getImageData's bytes (a copy of them all is none).
+// pixel out of getImageData's bytes (a move of them all is none). seen.hold: the Worker's answers wait unread, in
+// seen.late, as while the page is held up. o.noise: pixels are read with noise, as with Safari's protection against
+// fingerprinting (3 levels of color at most, 3 of opacity; what is drawn has none). o.sharp, o.rough, o.most:
+// raster()'s; o.globals: added to the page's.
 function drawnParts(o = {}) {
-    const seen = {page: 0, worker: 0, palette: 0, made: 0, closed: 0, pixels: 0, workers: 0, stopped: 0};
-    const Bytes = class extends Uint8ClampedArray { set(a, at) { super.set(a && a.whole || a, at); } };
+    const seen = {page: 0, worker: 0, palette: 0, made: 0, closed: 0, pixels: 0, workers: 0, stopped: 0, hold: false, late: []};
     const bitmap = where => async blob => {
         const b = blob.bytes, d = new DataView(b.buffer);
         seen[where]++;
@@ -1348,22 +1356,22 @@ function drawnParts(o = {}) {
             seen.workers++;
             if (o.worker === 'throws') throw new Error('refused');
             this.scope = {Blob, OffscreenCanvas, createImageBitmap: o.worker === 'refuses' ? async () => { throw new Error('no'); } : bitmap('worker'),
-                postMessage: data => setImmediate(() => { if (!this.over) this.onmessage({data}); })};
+                postMessage: data => { const say = () => { if (seen.hold) seen.late.push(say); else if (!this.over) this.onmessage({data}); }; setImmediate(say); }};
             vm.runInNewContext(Buffer.from(url.bytes).toString(), this.scope);
         }
         postMessage(data) { setImmediate(() => { if (o.worker === 'fails') this.onerror({}); else if (o.worker !== 'deaf' && !this.over) this.scope.onmessage({data}); }); }
         terminate() { this.over = true; seen.stopped++; }
     };
-    const ImageData = class { constructor(data, w, h) { Object.assign(this, {data, width: w, height: h}); } };
-    const watch = data => new Proxy(data, {get(t, k) {
+    const noisy = data => data.map((v, i) => v + (i % 4 < 3 ? (i >> 2) * 5 % 7 - 3 : -((i >> 2) % 4)));
+    const watch = o.noise ? noisy : data => new Proxy(data, {get(t, k) {
         if (k === 'whole') return t;
         if (typeof k === 'string' && /^\d+$/.test(k)) seen.pixels++;
         const v = t[k];
         return typeof v === 'function' ? v.bind(t) : v;
     }});
-    const globals = {Blob, ImageData, URL: {createObjectURL: b => b}, Uint8ClampedArray: Bytes};
+    const globals = Object.assign({Blob, URL: {createObjectURL: b => b}}, o.globals);
     if (o.worker !== 'none') globals.Worker = Worker;
-    return {seen, opts: {pixels: 'drawn', bitmap: bitmap('page'), globals, watch}};
+    return {seen, opts: {pixels: 'drawn', bitmap: bitmap('page'), globals, drawnAs: {watch, sharp: o.sharp, rough: o.rough, most: o.most}}};
 }
 const CRC = Int32Array.from({length: 256}, (_, n) => { for (let k = 0; k < 8; k++) n = n & 1 ? 0xedb88320 ^ (n >>> 1) : n >>> 1; return n; });
 const crcOf = b => { let c = -1; for (const v of b) c = CRC[(c ^ v) & 255] ^ (c >>> 8); return ~c >>> 0; };
@@ -1380,7 +1388,7 @@ function pngOf(w, h, levels) {
 const DRAWN = SOURCE.replace("let byBrowser = penVideo && drawsAlike();", 'let byBrowser = penVideo && drawsAlike(); window.now = () => ({byBrowser, look: tableLook}); window.loops = () => { byBrowser = false; };');
 if (DRAWN === SOURCE) throw new Error('live_browser_check: byBrowser not found');
 async function drawnPage(o = {}, more = {}) {
-    const parts = drawnParts(o), q = await writing(SAFARI, Object.assign({source: DRAWN, tall: o.tall}, parts.opts, more));
+    const parts = drawnParts(o), q = await writing(SAFARI, Object.assign({source: DRAWN, tall: o.tall, wide: o.wide}, parts.opts, more));
     q.seen = parts.seen;
     q.screen = screenOf(SW, SH);
     q.settle = async (ms = 24) => { for (let i = 0; i < 12; i++) await turn(); await q.go(ms); };
@@ -1416,13 +1424,30 @@ function passed(q) {
     return calls.filter(c => c[0] === 'getImageData' || c[0] === 'putImageData').length;
 }
 const DITHER = (x, y) => [0, 170, 85, 255][(x & 1) + 2 * (y & 1)], LINES = (x, y) => x % 7 === 3 || y % 11 === 4 ? 0 : 255;
+// A window of the page's own, of 70 x 100 CSS pixels of two device pixels each: its animation frames go to frames, its
+// document's listeners to on, its own to own.
+function popup(frames, on = {}, own = {}) {
+    const body = {className: '', style: {}, classList: {toggle() {}}, append() {}};
+    return {document: {hidden: false, head: {append() {}}, body, addEventListener(name, fn) { on[name] = fn; }}, closed: false, innerWidth: 70, innerHeight: 100, devicePixelRatio: 2,
+        focus() {}, addEventListener(name, fn) { own[name] = fn; }, requestAnimationFrame(fn) { frames.push(fn); return 1; }, close() { this.closed = true; }};
+}
+// One that can record.
+function filmedPage() {
+    class MediaRecorder {
+        static isTypeSupported() { return true; }
+        constructor(stream) { this.stream = stream; }
+        start() {} stop() { if (this.onstop) this.onstop(); } requestData() {}
+    }
+    return drawnPage({globals: {MediaRecorder}}, {window: {MediaRecorder}});
+}
 async function drawnChecks(ok) {
     // Each look and size against the loops, whole and by tiles; no pixel passes through the page, nor is one asked for.
     const looks = {plain: () => {}, warm: q => warm(q, 3), 'inverted, warm': q => q.button('invert').click(), 'transparent, inverted': q => q.button('clear').click(),
         transparent: q => q.button('invert').click(), 'plain again': q => { q.button('clear').click(); warm(q, 0); }};
     const warm = (q, v) => { const s = q.elements.find(e => e.tag === 'input' && e.max === '24'); s.listeners.pointerdown[0]({}); s.value = String(v); s.input(); q.handlers['document.pointerup']({}); };
-    for (const [tall, ratio] of [[152, 2], [149, 2], [90, 2], [152, 4]]) {
-        const q = await drawnPage({tall}, {ratio});
+    // (the last two just under the screen's own size, the second at its full width)
+    for (const [tall, ratio, wide, k] of [[152, 2], [149, 2], [90, 2], [152, 4], [351, 1, 400], [400, 1, 400, 0.998]]) {
+        const q = await drawnPage({tall, wide}, {ratio, storage: k ? {'grimoire.live.size': String(k)} : undefined});
         let by = q.window.now().byBrowser;
         const first = q.off(), size = q.view.width + ' x ' + q.view.height;
         ok('drawn by the browser: ' + SW + ' x ' + SH + ' shown at ' + size + ', the first picture: ' + figure(first) + ' from the loops\'', by && near(first));
@@ -1473,10 +1498,19 @@ async function drawnChecks(ok) {
         alpha[25] = 4; one[24] = 1;
         ok('drawn by the browser: a PNG with opacity, of fewer bits or cut short stays as it is', [alpha, one, b.subarray(0, 20)].every(v => { const r = grayPng(v); return r.length === 1 && r[0] === v; }));
     }
-    // A browser that cannot: the loops from the start, or from the moment a canvas fails.
-    {
-        const sharp = drawnParts(), q = await writing(SAFARI, Object.assign({source: DRAWN, sharp: true}, sharp.opts));
-        ok('drawn by the browser: not where a canvas takes the nearest pixel', !q.window.now().byBrowser && sharp.seen.workers === 0);
+    // A browser that cannot: the loops from the start, or from the moment a canvas fails. One whose pixels are read
+    // with noise can, and draws the same picture.
+    for (const [what, o, can] of [['a canvas takes the nearest pixel', {sharp: true}, false], ['it does, and pixels are read with noise', {sharp: true, noise: true}, false],
+        ['levels come out 2.5 too dark', {rough: 2.5}, false], ['levels come out right, and are read with noise', {noise: true}, true]]) {
+        const q = await drawnPage(o);
+        await q.draw(33, 57, 101, 64, LINES);
+        ok('drawn by the browser: ' + (can ? '' : 'not ') + 'where ' + what + ' (' + figure(q.off()) + ')', q.window.now().byBrowser === can && (q.seen.workers > 0) === can && (!can || near(q.off())));
+    }
+    // A screen whose double is a larger canvas than the browser makes: right all the same, just under its size too.
+    for (const [tall, wide, can] of [[351, 400, false], [152, 182, true]]) {
+        const q = await drawnPage({tall, wide, most: SW * SH * 2}, {ratio: 1});
+        await q.draw(33, 57, 101, 64, LINES);
+        ok('drawn by the browser: canvases of twice the screen at most, shown at ' + q.view.width + ' x ' + q.view.height + ': ' + (can ? 'by the browser' : 'by the loops') + ' (' + figure(q.off()) + ')', q.window.now().byBrowser === can && near(q.off()));
     }
     for (const op of ['drawImage', 'fillRect', 'clip']) {
         const q = await drawnPage();
@@ -1508,6 +1542,156 @@ async function drawnChecks(ok) {
         ok('drawn by the browser: a Worker that ' + worker + ': the tiles all the same' + (worker === 'deaf' ? ', 2 s late once' : '') + ' (' + figure(q.off()) + ', ' + q.seen.page + ' decoded by the page)',
             near(q.off()) && early === (worker !== 'deaf') && q.seen.page >= 3 && q.window.now().byBrowser && (worker === 'refuses' || q.seen.workers <= 1));
     }
+    // The page held up or suspended with tiles at the Worker, twice: its timers run before the answers that came
+    // meanwhile are read. The Worker stays. One that did answer and then no more: 2 s later its tiles all the same,
+    // and a new one.
+    {
+        const q = await drawnPage(), check = () => q.intervals.find(t => t.ms === 500).fn(), first = q.seen.page;
+        await q.draw(33, 57, 101, 64, DITHER);
+        for (let i = 0; i < 2; i++) {
+            check();
+            q.seen.hold = true;
+            for (let k = 0; k < 5; k++) await q.send(40 * k, 57 + i, 40, 64, LINES);
+            for (let k = 0; k < 12; k++) await turn();
+            check();
+            q.advance(2600);
+            check();
+            q.seen.hold = false;
+            for (const say of q.seen.late.splice(0)) say();
+            await q.settle();
+        }
+        ok('drawn by the browser: the page held up for 2.6 s with 5 tiles at the Worker, twice: it stays, and none is decoded by the page (' + q.seen.workers + ' made, ' + (q.seen.page - first) + ' by the page)',
+            q.seen.workers === 1 && q.seen.page === first && q.seen.stopped === 0 && near(q.off()));
+        q.seen.hold = true;
+        await q.send(130, 21, 64, 13, DITHER);
+        await q.settle();
+        const early = near(q.off());
+        for (let i = 0; i < 5; i++) { q.advance(500); check(); await q.settle(); }
+        const late = near(q.off()), here = q.seen.page - first;
+        q.seen.hold = false;
+        await q.draw(0, 200, 240, 64, DITHER);
+        ok('drawn by the browser: a Worker that answers no more: its tile by the page 2 s later, the next by a new one (' + q.seen.workers + ' made, ' + (q.seen.page - first) + ' by the page)',
+            !early && late && here === 1 && q.seen.page === first + 1 && q.seen.workers === 2 && q.seen.stopped === 1 && near(q.off()));
+    }
+    // Tiles for a page that nobody sees, by a tab in the back, a covered window of its own, a recording in the
+    // back, and one that has no frames and is not told why: none is kept (but the last batch's, there).
+    for (const how of ['the tab hidden', 'its own window covered', 'the tab hidden, recording', 'no frames come']) {
+        const films = /recording/.test(how), on = {}, win = popup([], on);
+        const q = await (films ? filmedPage() : drawnPage({}, {window: {open: () => null}}));
+        if (films) { q.elements.find(e => e.className === 'ic ic-rec').click(); await q.settle(); }
+        if (/window/.test(how)) {
+            q.window.open = () => win;
+            q.button('pip').click();
+            win.document.hidden = true;
+            on.visibilitychange();
+        } else if (how !== 'no frames come') { q.document.hidden = true; q.handlers['document.visibilitychange'](); }
+        const made = q.seen.made, most = [];
+        for (let i = 0; i < 200; i++) {
+            await q.send(40 * (i % 5), 40 * (i % 7), 40, 40, i & 1 ? LINES : DITHER);
+            for (let k = 0; k < 10; k++) await turn();
+            most.push(q.seen.made - q.seen.closed);
+        }
+        ok('drawn by the browser: 200 tiles while ' + how + ': ' + Math.max(...most) + ' kept at most, ' + (q.seen.made - q.seen.closed) + ' at the end',
+            q.seen.made - made >= 400 && (how === 'no frames come' ? Math.max(...most) <= 1 : Math.max(...most) === 0));
+        // (and shown again, the picture is right)
+        if (/tab/.test(how)) { q.document.hidden = false; q.handlers['document.visibilitychange'](); }
+        if (!/window/.test(how)) { await q.settle(); ok('drawn by the browser: and the picture after it, ' + how + ': ' + figure(q.off()), near(q.off())); }
+    }
+    // Transparent paper reads the picture back, and a read waits for what was drawn: never one of a canvas drawn on
+    // less than 4 ms before, 16 for a whole page. What the tiles hold of the pen's ink stays till they show. A step
+    // of the light reads nothing.
+    for (const pip of [false, true]) {
+        const q = await drawnPage({}, pip ? {pip: PIP, video: {readyState: 1}} : {}), v = pip && q.elements.find(e => e.className === 'pipvideo'), film = pip ? v.srcObject.canvas : q.view;
+        if (pip) {
+            Object.assign(v, {videoWidth: film.width, videoHeight: film.height});
+            q.button('pictureInPicture').click();
+            await q.settle(60);
+        }
+        q.button('clear').click();
+        await q.settle(40);
+        const waits = [];
+        for (const c of q.canvases) {
+            const draw = c.ctx.drawImage, read = c.ctx.getImageData;
+            let at = -Infinity;
+            c.ctx.drawImage = (...a) => { at = q.now; return draw(...a); };
+            c.ctx.getImageData = (x, y, w, h) => { if (w * h > 1) waits.push(q.now - at); return read(x, y, w, h); };
+        }
+        await q.draw(0, 0, SW, SH, DITHER);
+        await q.settle(40);
+        const whole = waits.splice(0), first = pip ? 0 : q.off();
+        const path = [], had = new Set();
+        let n = 0, lost = 0, looked = 0, tiles = 0;
+        await q.go(480, async t => {
+            if (t % 4 === 0) {
+                q.fast.push(packet([q.at(30 + n, 100, {down: n === 0})]));
+                path.push([30 + n++, t]);
+                await turn();
+            }
+            if (t % 48 === 20 && path.length > 24) {
+                const upto = path[path.length - 16], ack = upto[1] + q.t;
+                await q.send(30, 90, 128, 20, (x, y) => Math.abs(y - 100) <= 1 && x >= 30 && x <= upto[0] ? 0 : 255, (ack * 1000) >>> 0, 1, ack);
+                for (let i = 0; i < 12; i++) await turn();
+                tiles++;
+            }
+        }, () => {
+            const p = pip ? film.ctx.raster() : stacked([q.view, q.canvases[5]]), w = film.width, k = w / SW;
+            path.forEach(([x], i) => {
+                const at = (Math.round(100 * film.height / SH) * w + Math.round(x * k)) * 4, dark = pip ? 255 - p[at] : p[at + 3];
+                if (dark > 100) had.add(i);
+                else if (had.has(i)) lost++;
+                looked++;
+            });
+        });
+        await q.settle(40);
+        const where = pip ? ' in the floating video' : ' on the page';
+        ok('drawn by the browser: transparent paper' + where + ', a whole page read back ' + whole.join() + ' ms after it was scaled, tiles ' + Math.min(...waits) + ' at least (' + waits.length + ' of ' + tiles + ')',
+            whole.length === 1 && whole[0] >= 16 && waits.length >= tiles && waits.length <= tiles + 1 && Math.min(...waits) >= 4 && (pip || (near(first) && near(q.off()))) && q.window.now().byBrowser);
+        ok('drawn by the browser: and of a line written on it meanwhile no part goes again (' + lost + ' of ' + looked + ' places looked at)', lost === 0 && had.size > 60 && tiles > 5);
+        const reads = waits.length;
+        warm(q, 9);
+        await q.settle();
+        q.button('invert').click();
+        await q.settle();
+        warm(q, 20);
+        await q.settle();
+        ok('drawn by the browser: a step of the light or the colors there reads none of it' + (pip ? '' : ' (' + figure(q.off()) + ')'), waits.length === reads && (pip || near(q.off())));
+    }
+    // The browser's drawing process ended: every canvas empty, nothing said. The tile stream is opened anew, once,
+    // whether the tab shows or comes back, and the picture is whole; with nothing lost, or a browser that gives no
+    // pixel back, never.
+    for (const hidden of [false, true]) {
+        const q = await drawnPage(), streams = () => q.fetches.filter(u => u === '/live/stream').length, check = () => { q.advance(500); q.intervals.find(t => t.ms === 500).fn(); };
+        const see = on => { q.document.hidden = !on; q.handlers['document.visibilitychange'](); };
+        await q.draw(33, 57, 101, 64, LINES);
+        for (let i = 0; i < 5; i++) check();
+        await q.run(600);
+        const calm = streams();
+        if (hidden) see(false);
+        for (const c of q.canvases) if (c.ctx.raster) c.ctx.raster().fill(0);
+        await q.draw(130, 21, 64, 13, DITHER);
+        if (hidden) for (let i = 0; i < 3; i++) check();
+        await q.run(600);
+        const away = streams(), broken = q.off();
+        if (hidden) see(true);
+        else check();
+        await q.run(600);
+        const again = streams();
+        q.tiles = q.readers['/live/stream'];
+        q.tiles.push(helloOf(SW, SH));
+        q.tiles.push(frame(5, new Uint8Array([0, 0, 255])));
+        const p = q.screen.slice();
+        await q.draw(0, 0, SW, SH, (x, y) => p[(y * SW + x) * 4]);
+        for (let i = 0; i < 5; i++) check();
+        await q.run(600);
+        ok('drawn by the browser: its drawing process ended' + (hidden ? ' while the tab was hidden' : '') + ': the tile stream opened anew ' + (hidden ? 'as it shows' : 'at the next check') + ', once (' + [calm, away, again, streams()].join() + '), and the picture whole (' +
+            figure(broken) + ' before; ' + figure(q.off()) + ')', calm === 1 && away === 1 && again === 2 && streams() === 2 && !near(broken) && near(q.off()) && q.window.now().byBrowser);
+    }
+    {
+        const q = await drawnPage({most: 0});
+        for (let i = 0; i < 10; i++) { q.advance(500); q.intervals.find(t => t.ms === 500).fn(); await q.run(60); }
+        await q.run(600);
+        ok('drawn by the browser: one that gives no pixel back has its stream left alone', q.fetches.filter(u => u === '/live/stream').length === 1);
+    }
     // In video picture in picture, the tab in front and hidden (no animation frames then): the picture comes in the
     // floating video, by no pixel through the page.
     {
@@ -1536,9 +1720,7 @@ async function drawnChecks(ok) {
     // In a window of its own, with that window's animation frames.
     {
         const q = await drawnPage({}, {window: {open: () => null}}), frames = [], at = q.view.width;
-        const body = {className: '', style: {}, classList: {toggle() {}}, append() {}};
-        q.window.open = () => ({document: {head: {append() {}}, body, addEventListener() {}}, closed: false, innerWidth: 70, innerHeight: 100, devicePixelRatio: 2,
-            focus() {}, addEventListener() {}, requestAnimationFrame(fn) { frames.push(fn); return 1; }, close() { this.closed = true; }});
+        q.window.open = () => popup(frames);
         q.button('pip').click();
         const paint = async () => { for (let i = 0; i < 12; i++) await turn(); await q.run(2); for (const fn of frames.splice(0)) fn(q.now); await turn(); };
         await paint();
@@ -1554,13 +1736,7 @@ async function drawnChecks(ok) {
     }
     // A recording's picture, at the screen's own size: the look laid on the same way.
     {
-        class Recorder {
-            static isTypeSupported() { return true; }
-            constructor(stream) { this.stream = stream; }
-            start() {} stop() { if (this.onstop) this.onstop(); } requestData() {}
-        }
-        const parts = drawnParts();
-        const q = await drawnPage({}, {globals: Object.assign({MediaRecorder: Recorder}, parts.opts.globals), window: {MediaRecorder: Recorder}});
+        const q = await filmedPage();
         q.elements.find(e => e.className === 'ic ic-rec').click();
         await q.settle();
         const off = [], shown = q.canvases[2];
@@ -1619,6 +1795,26 @@ async function drawnChecks(ok) {
         const end = worstDrawn(out.ctx.raster(), stacked([q.canvases[3], q.canvases[5], q.canvases[4]]));
         ok('drawn by the browser: and at its end the video has the canvases\' pixels (at most ' + end.toFixed(2) + ' off)', end < 0.01);
     }
+    // After a page turn the pen's next frame leaves the browser its drawing: longer for a view near the screen's own
+    // size, longer still for one that takes a copy twice as large, and for both halves where it comes in two batches.
+    for (const [wide, tall, k, halves, least] of [[182, 152, 0, 1, 12], [400, 400, 0.98, 1, 30], [400, 400, 0.98, 2, 30], [400, 400, 0.998, 1, 84]]) {
+        const q = await drawnPage({tall, wide}, {ratio: k ? 1 : 2, storage: k ? {'grimoire.live.size': String(k)} : undefined});
+        await q.up();
+        let x = 40, gap = 0;
+        const write = ms => q.go(ms, async t => { if (t % 4 === 0) { q.fast.push(packet([q.at(x++, 100, {down: x === 41})])); await turn(); } });
+        await write(120);
+        const calm = Math.max(...q.sent.slice(-10).map((f, i, all) => i ? f.at - all[i - 1].at : 0));
+        for (let i = 0; i < halves; i++) {
+            await q.send(0, i * SH / halves, SW, SH / halves, DITHER);
+            for (let j = 0; j < 12; j++) await turn();
+            if (i < halves - 1) await write(8);
+        }
+        const from = q.sent.length;
+        await write(130);
+        for (let i = from; i < q.sent.length; i++) gap = Math.max(gap, q.sent[i].at - q.sent[i - 1].at);
+        ok('drawn by the browser: a page turned in ' + halves + ' while the pen writes, shown at ' + q.view.width + ' x ' + q.view.height + ': its next frame after ' + gap + ' ms (' + calm + ' before)',
+            calm <= 8 && gap >= least && gap <= least + 12 && near(q.off()));
+    }
 }
 
 // The readout's ages (#641): what a pause is not, whatever hides the page meanwhile, and what still is late.
@@ -1665,6 +1861,63 @@ async function agesChecks(ok) {
         await q.write(90, 1, true);
         await q.go(40);
         ok('ages: and samples up to 90 ms late then still count (' + meterOf(q)[0][2] + ' ms)', meterOf(q)[0][2] >= 80 && meterOf(q)[0][2] < 130);
+    }
+    // In a window of its own that another covers: shown again, brought back by this tab's button, or closed. And one
+    // never covered: what waited while it was closed still counts.
+    for (const [how, covered] of [['shown again', true], ['brought back', true], ['closed', true], ['brought back', false]]) {
+        const frames = [], on = {}, own = {}, q = await start({window: {open: () => null}}), win = popup(frames, on, own);
+        // (its frames, while it is not covered)
+        const write = async (ms, stall) => {
+            const held = [];
+            await q.go(ms, async now => {
+                if (now % 16 === 0 && !win.document.hidden) for (const fn of frames.splice(0)) fn(q.now);
+                if (now % 4 === 0) held.push(q.at(60 + now % 80, 60, {state: 1}));
+                if (held.length && !stall) { q.fast.push(packet(held.splice(0))); await turn(); }
+            });
+            if (held.length) { q.fast.push(packet(held)); await turn(); }
+        };
+        q.window.open = () => win;
+        q.button('pip').click();
+        await turn();
+        await write(300);
+        const before = meterOf(q)[0][2];
+        win.document.hidden = covered;
+        if (covered) on.visibilitychange();
+        await write(covered ? 200 : 90, !covered);
+        if (covered) { await q.off(); await q.go(100); q.advance(15000); }
+        if (how === 'shown again') { win.document.hidden = false; on.visibilitychange(); }
+        else if (how === 'brought back') q.button('pip').click();
+        else own.pagehide();
+        await turn();
+        await write(200);
+        await q.go(60);
+        const after = meterOf(q)[0][2];
+        ok('ages: a window of its own ' + (covered ? 'covered for 15 s and then ' : 'never covered, the last samples 90 ms late, ') + how + ': the oldest is ' + after + ' ms (' + before + ' before)', before < 40 && (covered ? after < 40 : after >= 80 && after < 130));
+    }
+    // The Kindle asleep, or a password typed on it, before a batch has vouched for the last stroke: the one that does
+    // once it is back waited for that.
+    for (const state of [1, 4]) for (const by of ['tiles', 'fast']) {
+        const q = await start(), tile = async t => { q.tiles.push(tileOf(10, 10, 40, 40)); q.tiles.push(batch((t * 1000) >>> 0, 1, t)); for (let i = 0; i < 6; i++) await turn(); await q.go(40); };
+        await q.write(200, 2);
+        const last = q.now + q.t;
+        await q.go(60);
+        await tile(last);
+        const first = meterOf(q)[1].join();
+        await q.write(100, 2);
+        const touch = q.now + q.t;
+        q[by].push(frame(5, new Uint8Array([state, 0, 255])));
+        await turn();
+        await q.go(200);
+        q.advance(15000);
+        q[by].push(frame(5, new Uint8Array([0, 0, 255])));
+        await turn();
+        await tile(touch);
+        ok('ages: a stroke vouched for only after 15 s of the Kindle\'s state ' + state + ' (told on the ' + (by === 'fast' ? 'pen\'s' : 'tiles\'') + ' stream): the pictures\' ages stay (' + meterOf(q)[1].join() + ')', meterOf(q)[1].join() === first);
+        await q.write(100, 2);
+        const again = q.now + q.t;
+        await q.go(200);
+        await tile(again);
+        ok('ages: and a stroke after it 200 ms on its way counts (' + meterOf(q)[1].join() + ')', meterOf(q)[1][2] >= 200 && meterOf(q)[1][2] < 260);
     }
     // A picture's: a batch counts when the pen's touch is in it, not for the pen as it went.
     {

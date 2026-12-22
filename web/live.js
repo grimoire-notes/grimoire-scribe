@@ -1470,11 +1470,15 @@
         keyboard.release();
         pvidDrop();
         rafAsked = false;  // (a frame asked of a window now closed never comes)
+        inSight();
         layout();
         presentSoon(0, 0, raw.width, raw.height);
     });
     function activeWindow() { return popout.win || window; }
     function activeDocument() { return popout.win ? popout.win.document : document; }
+    let unseen = document.hidden;  // (the page the picture is in was out of sight when last heard of: inSight)
+    // Nobody sees the picture, and no frame draws it: its page is out of sight and no video floats.
+    function unwatched() { return activeDocument().hidden && !vpip.on; }
     // The pages' bodies: this tab's and a pop-out's (or PiP window's), which wear the same look.
     function bodies(fn) {
         fn(document.body);
@@ -1607,7 +1611,7 @@
     // first, as in other browsers.
     let afterAsked = false;
     function pictureWaits() {
-        return byBrowser && !afterAsked && (vpip.on || pvid.shown) && !layoutQueued && !lookQueued && !!(stale || dirty || batchInk);
+        return byBrowser && !afterAsked && (vpip.on || pvid.shown) && !layoutQueued && !lookQueued && !!(stale || dirty || (batchInk && !begun));
     }
     function pictureAfter() {
         afterAsked = true;
@@ -1621,8 +1625,7 @@
         framing = true;
         try {
             composeStale();
-            present();
-            painted();
+            if (present()) painted();
         } finally { framing = false; }
     }
     // light: only the pen moved on (the same state, no new stroke), which may wait for the next.
@@ -1684,8 +1687,7 @@
             if (layoutQueued) layout(layoutApprox);
             if (lookQueued) look();
             composeStale();
-            present();
-            painted();
+            if (present()) painted();
         } finally { framing = false; }
         if (penQueued) drawPen();
     }
@@ -2121,11 +2123,16 @@
             later(30000, () => { syncing = false; if (debug) syncClock(); });
         }
     }
-    // The page doc shows again (it was behind another window or tab, where nothing is drawn): what the pen did meanwhile
-    // waited for that and not on its way, so it counts in no age (PaintAges.add). A floating video goes on
-    // meanwhile, and its ages with it.
-    function inSight(doc) {
-        if (doc === activeDocument() && !doc.hidden && !vpip.on) ages.seen = performance.now();
+    // The picture shows again: its page (doc: one that says so) was behind another window or tab, where nothing is
+    // drawn, or it came from one that was (a covered pop-out closed: the page it comes back to says nothing). What the
+    // pen did meanwhile waited for that and not on its way, so it counts in no age (PaintAges.add). A floating video
+    // goes on meanwhile, and its ages with it.
+    function inSight(doc = activeDocument()) {
+        if (doc !== activeDocument()) return;
+        const was = unseen;
+        unseen = doc.hidden;
+        if (was && !unseen && !vpip.on) ages.seen = performance.now();
+        canvasCheck();
     }
     function showAges() {
         if (!debug) return;
@@ -2243,6 +2250,7 @@
         if (want !== idle) setIdle(want);
         hush();
         decoderCheck();
+        canvasCheck();
     }, 500);
     // A stream gone quiet (#616). The Kindle sends a ping after 15 s with nothing else to send
     // (rust/src/live.rs), so a stream that has brought nothing for SILENT_MS is gone, though the
@@ -2968,23 +2976,61 @@
     // PiP's picture while that floats (the page's view is off meanwhile, and catches up after).
     // spent: the tiles in it where the browser draws the picture, let go of behind it: WebKit keeps
     // what it is asked to draw until a hundred such have gathered, and a picture let go of is what
-    // sends them on, so the drawing begins now and not as the next frame is read back.
+    // sends them on, so the drawing begins now and not as the next frame is read back. Those that nothing draws go
+    // with the next batch, and at once while nobody sees the picture (read): a covered page's streams go on for hours.
     const spent = [];
+    function freeSpent() { for (const b of spent.splice(0)) b.close(); }
+    // begun: what of the picture is scaled and not in its look yet ({p, d: the rect of raw, at: when it goes on}).
+    // With transparent paper the page copies the picture's pixels (layLook), and such a read waits for all that the
+    // browser was asked to draw: 11 ms for a whole page, 2 for a tile. So the scaling is asked for first (picBegin),
+    // and the look laid on once that should be there, which takes 1 ms and 0.3. What the batches in it vouch for
+    // waits with it (false: they are not painted yet).
+    let begun = null;
     function present() {
-        const d = dirty;
+        const p = vpip.on ? vpip.pic : viewPic, now = performance.now();
+        let d = raw.width ? dirty : null, scaled = false;
         dirty = null;
-        if (raw.width && d) {
-            const pip = vpip.on;
-            picUpdate(pip ? vpip.pic : viewPic, d);
-            if (pip) videoChanged(vpip, d);
-            else if (pvid.out) videoChanged(pvid, d);
-            const share = d.w * d.h / (raw.width * raw.height);
-            if (byBrowser && share > 0.25) {  // (12 ms for all of it: the pen's next frame, read back sooner, would hold the page for them)
-                quickAt = performance.now();
-                quickGap = Math.max(QUICK_GAP, 12 * share);
+        if (begun && (begun.p !== p || !raw.width)) begun = null;  // (it is elsewhere now, drawn whole there)
+        if (d && picBegin(p, d)) {
+            const ms = QUICK_GAP + drawing(p, d);
+            if (begun) begun.d = union(begun.d, d);
+            else {
+                begun = {p, d, at: now + ms};
+                ticker.after(ms, () => penSoon());
             }
+            d = null;
         }
-        for (const b of spent.splice(0)) b.close();
+        if (begun && !d && now < begun.at) {
+            freeSpent();
+            return false;
+        }
+        if (begun) {
+            scaled = !d;
+            d = d ? union(begun.d, d) : begun.d;
+            begun = null;
+        }
+        if (d) {
+            picUpdate(p, d, scaled);
+            if (vpip.on) videoChanged(vpip, d);
+            else if (pvid.out) videoChanged(pvid, d);
+            if (byBrowser && !scaled) drawing(p, d);
+        }
+        freeSpent();
+        return true;
+    }
+    // The ms from now till the browser has scaled the rect d of raw for the picture p, about, its tiles with it: for
+    // all of it 12, up to 32 in a view near the screen's size, 85 from a copy twice as large (scaleArea), after what
+    // it was at (busy). For more than a quarter of the screen the pen's next frame leaves it that long: read back
+    // sooner, it would hold the page for the rest.
+    let busy = 0;
+    function drawing(p, d) {
+        const now = performance.now(), all = raw.width * raw.height, share = d.w * d.h / all;
+        busy = Math.max(busy, now) + share * (twice && twice.canvas.width > raw.width ? 85 : Math.max(12, 32 * p.canvas.width * p.canvas.height / all));
+        if (share > 0.25) {
+            quickAt = now;
+            quickGap = Math.max(QUICK_GAP, busy - now);
+        }
+        return busy - now;
     }
     // A canvas the picture shows in, at its own size, at most the screen's (#616): the view, and video
     // PiP's base. plain: its pixels' levels before the look (grayAverage of raw: each the mean of
@@ -2994,18 +3040,19 @@
     // the pixels it reaches; a look step reads nothing: it lays the new look on plain and puts img,
     // at the canvas's size, and only when the look is another (letting a slider go changes none).
     // A new size takes the whole picture at the next update (whole).
-    // Where the browser draws it (byBrowser) it has scaled and done, canvases in memory, for plain and img.
+    // Where the browser draws it (byBrowser) it has scaled and done, canvases in memory, for plain and img
+    // (clear: done has transparent paper).
     function picture(canvas, ctx) {
-        return {canvas, ctx, w: 0, h: 0, plain: null, img: null, px: null, scaled: null, done: null, key: '', whole: true};
+        return {canvas, ctx, w: 0, h: 0, plain: null, img: null, px: null, scaled: null, done: null, clear: false, key: '', whole: true};
     }
     // The same picture with no loop of this page's over its pixels (#641). Safari never compiles the JavaScript of a
     // plain http page on another machine, as Live view's always is: it is interpreted, and there grayAverage and
     // lookRect hold the page for 20 ms and more at each tile while the pen writes, and for half a second at a page
     // turn. The browser's own drawing is compiled, and done outside the page's thread: drawImage at 'medium' into a
     // canvas in memory gives in WebKit the mean of the area each pixel covers, and the look is laid on by blending
-    // (layLook). Both are within 2 levels of 255 of the loops, 3 with paper that is transparent and inverted
-    // (docs/TESTING.md). The loops stay for every other browser, and take over here should this one not draw so
-    // (drawsAlike) or a canvas fail (picDrawn).
+    // (layLook). Both are within 2 levels of 255 of the loops, up to 4 with paper that is transparent and inverted,
+    // as a canvas rounds a color that is nearly clear (docs/TESTING.md). The loops stay for every other browser, and
+    // take over here should this one not draw so (drawsAlike) or a canvas fail (picDrawn).
     function memory(w, h) {
         const canvas = document.createElement('canvas'), ctx = canvas.getContext('2d', cpu);
         canvas.width = w;
@@ -3028,7 +3075,25 @@
     // The rect r of c, a dw x dh canvas in memory, from all of the canvas from: always the whole of it, in a clip, or
     // the pixels would fall elsewhere than in a picture drawn whole. (Here and in layLook all that a drawing needs is
     // set with it: a browser whose drawing process ended goes on with a new one, which knows nothing set before.)
+    // Just under from's own size (a side over 0.995 of it, each side by itself) WebKit takes no mean at any quality,
+    // and pixels come up to 75 levels off. There it is given a copy twice as large each way, whose pixels are from's,
+    // four of each: as much of twice as r needs, made for each r.
+    let twice = null;
     function scaleArea(c, from, dw, dh, r) {
+        const sw = from.width, sh = from.height;
+        if (Math.max(dw / sw, dh / sh) > 0.99 && (dw !== sw || dh !== sh)) {
+            twice = twice || memory(1, 1);
+            const grown = twice.canvas.width !== sw * 2 || twice.canvas.height !== sh * 2, t = resize(twice, sw * 2, sh * 2).ctx;
+            if (grown) {  // (one larger than this browser makes takes nothing and says nothing)
+                t.fillRect(sw * 2 - 1, sh * 2 - 1, 1, 1);
+                if (t.getImageData(sw * 2 - 1, sh * 2 - 1, 1, 1).data[3] < 128) throw new Error('too large a canvas');
+            }
+            const x = Math.max(0, Math.floor(r.x * sw / dw) - 1), y = Math.max(0, Math.floor(r.y * sh / dh) - 1);
+            const w = Math.min(sw, Math.ceil((r.x + r.w) * sw / dw) + 1) - x, h = Math.min(sh, Math.ceil((r.y + r.h) * sh / dh) + 1) - y;
+            t.imageSmoothingEnabled = false;
+            t.drawImage(from, x, y, w, h, x * 2, y * 2, w * 2, h * 2);
+            from = twice.canvas;
+        }
         c.save();
         c.beginPath();
         c.rect(r.x, r.y, r.w, r.h);
@@ -3042,17 +3107,24 @@
     // The rect r of from (opaque grays) in the look, at the same place of c: the light multiplied by the grays, which
     // are inverted by their difference from white. (The picture is blended onto the color: the color laid over the
     // picture takes WebKit four times as long.) With transparent paper each pixel is as opaque as it is dark, which no
-    // blending makes of a gray: the inverted grays' bytes are taken out and put back one byte on, where a pixel's blue is
-    // read as its opacity (two copies of memory, no loop), and all of it is given the ink's one color.
+    // blending makes of a gray: the grays' bytes are put back one byte on, where a pixel's blue is read as its opacity
+    // (moved in one piece, no loop), and the ink's one color is laid where they are not (inkIn).
     let lent = null;  // (a canvas in memory for a rect at a time)
-    function layLook(c, from, look, {x, y, w, h}) {
-        const light = 'rgb(' + look.light.join(',') + ')', dark = look.invert || look.clear;
+    function layLook(c, from, look, r) {
+        const {x, y, w, h} = r;
+        if (look.clear) {
+            const img = from.getContext('2d').getImageData(x, y, w, h);
+            img.data.copyWithin(1, 0);
+            c.putImageData(img, x, y);
+            inkIn(c, look, 'source-out', r);
+            return;
+        }
         const under = (to, color, blend, x, y) => {
             to.fillStyle = color;
             to.fillRect(x, y, w, h);
             to.globalCompositeOperation = blend;
         };
-        if (dark) {
+        if (look.invert) {
             const t = resize(lent, w, h).ctx;
             t.save();
             t.globalCompositeOperation = 'source-over';
@@ -3060,68 +3132,86 @@
             t.drawImage(from, x, y, w, h, 0, 0, w, h);
             t.restore();
         }
-        if (look.clear) {
-            const data = lent.ctx.getImageData(0, 0, w, h).data, moved = new Uint8ClampedArray(data.length + 1);
-            moved.set(data, 1);
-            c.putImageData(new ImageData(moved.subarray(0, data.length), w, h), x, y);
-        }
         c.save();
         c.beginPath();
         c.rect(x, y, w, h);
         c.clip();
-        c.globalCompositeOperation = look.clear ? 'source-in' : 'source-over';
-        if (look.clear) {
-            c.fillStyle = look.invert ? light : '#000';
-            c.fillRect(x, y, w, h);
-        } else {
-            if (look.light.some(v => v !== 255)) under(c, light, 'multiply', x, y);
-            if (dark) c.drawImage(lent.canvas, 0, 0, w, h, x, y, w, h);
-            else c.drawImage(from, x, y, w, h, x, y, w, h);
-        }
+        c.globalCompositeOperation = 'source-over';
+        if (look.light.some(v => v !== 255)) under(c, 'rgb(' + look.light.join(',') + ')', 'multiply', x, y);
+        if (look.invert) c.drawImage(lent.canvas, 0, 0, w, h, x, y, w, h);
+        else c.drawImage(from, x, y, w, h, x, y, w, h);
         c.restore();
     }
-    // Whether this browser draws so, asked once: lines 1 px wide scaled by three ratios, whole and by pieces, against
-    // the sum of what they cover, and every fourth level in each kind of look against lookTable's.
+    // The ink's color in the rect of c, which has transparent paper: as opaque as c's pixels ('source-in'), or as they
+    // are not ('source-out').
+    function inkIn(c, look, how, {x, y, w, h}) {
+        c.save();
+        c.beginPath();
+        c.rect(x, y, w, h);
+        c.clip();
+        c.globalCompositeOperation = how;
+        c.fillStyle = look.invert ? 'rgb(' + look.light.join(',') + ')' : '#000';
+        c.fillRect(x, y, w, h);
+        c.restore();
+    }
+    // Whether this browser draws so, asked once: lines 1 px wide scaled by three ratios and, each way, to one pixel
+    // less, by pieces, against the sum of what they cover, and every fourth level in each kind of look against
+    // lookTable's.
+    // 2 levels at most, as it is to be. But Safari's protection against fingerprinting adds noise to the pixels a page
+    // reads, its opacity too (4 levels at most, up to 1.5 on average), of which the picture itself has none: so where
+    // what is opaque reads as a little less, 6 are let pass and 3 on average. Another scaler is tens off, and 4 on
+    // average.
     function drawsAlike() {
         try {
+            let worst = 0, noisy = false;
             lent = memory(1, 1);
-            const sw = 96, sh = 48, cols = [3, 10, 19, 26, 37, 44, 55, 61, 72, 80, 91], rows = [5, 14, 22, 33, 41];
-            const from = memory(sw, sh), near = (a, b) => Math.abs(a - b) <= 2;
             const paint = (c, v, x, y, w, h) => { c.fillStyle = 'rgb(' + v + ',' + v + ',' + v + ')'; c.fillRect(x, y, w, h); };
-            paint(from.ctx, 255, 0, 0, sw, sh);
-            for (const x of cols) paint(from.ctx, 0, x, 0, 1, sh);
-            for (const y of rows) paint(from.ctx, 0, 0, y, sw, 1);
+            const lines = (n, of, at) => Array.from({length: n}, (_, i) => i).filter(i => at.includes(i % of));
             const covered = (n, m, at) => Array.from({length: m}, (_, i) =>
                 at.reduce((s, x) => s + Math.max(0, Math.min((i + 1) * n / m, x + 1) - Math.max(i * n / m, x)), 0) * m / n);
-            for (const [w, h] of [[53, 27], [80, 41], [29, 13]]) {
-                const to = memory(w, h), across = covered(sw, w, cols), down = covered(sh, h, rows);
-                for (const r of [{x: 0, y: 0, w: 17, h}, {x: 17, y: 0, w: w - 17, h: 7}, {x: 17, y: 7, w: w - 17, h: h - 7}])
-                    scaleArea(to.ctx, from.canvas, w, h, r);
-                const p = to.ctx.getImageData(0, 0, w, h).data;
+            for (const [sw, sh, w, h] of [[96, 48, 53, 27], [96, 48, 80, 41], [96, 48, 29, 13], [208, 12, 207, 12], [12, 208, 12, 207]]) {
+                const from = memory(sw, sh), to = memory(w, h);
+                const cols = lines(sw, 96, [3, 10, 19, 26, 37, 44, 55, 61, 72, 80, 91]), rows = lines(sh, 48, [5, 14, 22, 33, 41]);
+                paint(from.ctx, 255, 0, 0, sw, sh);
+                for (const x of cols) paint(from.ctx, 0, x, 0, 1, sh);
+                for (const y of rows) paint(from.ctx, 0, 0, y, sw, 1);
+                const x = Math.min(17, w >> 1), y = Math.min(7, h >> 1);
+                for (const r of [{x: 0, y: 0, w: x, h}, {x, y: 0, w: w - x, h: y}, {x, y, w: w - x, h: h - y}]) scaleArea(to.ctx, from.canvas, w, h, r);
+                const p = to.ctx.getImageData(0, 0, w, h).data, across = covered(sw, w, cols), down = covered(sh, h, rows);
+                let sum = 0;
                 for (let i = 0; i < w * h; i++) {
-                    const x = across[i % w], y = down[Math.floor(i / w)];
-                    if (!near(p[i * 4], 255 * (1 - x) * (1 - y)) || p[i * 4 + 3] !== 255) return false;
+                    const off = Math.abs(p[i * 4] - 255 * (1 - across[i % w]) * (1 - down[Math.floor(i / w)]));
+                    if (off > 6 || p[i * 4 + 3] < 249) return false;
+                    worst = Math.max(worst, off);
+                    noisy = noisy || p[i * 4 + 3] < 255;
+                    sum += off;
                 }
+                if (sum > 3 * w * h) return false;
             }
             const levels = memory(64, 1), laid = memory(64, 1);
             for (let i = 0; i < 64; i++) paint(levels.ctx, i * 4, i, 0, 1, 1);
             for (const look of [[false, false], [true, false], [false, true], [true, true]].map(([invert, clear]) => ({invert, clear, light: [255, 200, 120]}))) {
                 layLook(laid.ctx, levels.canvas, look, {x: 0, y: 0, w: 64, h: 1});
                 const p = laid.ctx.getImageData(0, 0, 64, 1).data, want = new Uint8ClampedArray(lookTable(look).buffer);
+                let sum = 0;
                 for (let i = 0; i < 64; i++) for (let k = 0; k < 4; k++) {  // (a color as far as it shows)
-                    const shows = k < 3 ? want[i * 16 + 3] / 255 : 1;
-                    if (!near(p[i * 4 + k] * shows, want[i * 16 + k] * shows)) return false;
+                    const off = Math.abs(p[i * 4 + k] - want[i * 16 + k]) * (k < 3 ? want[i * 16 + 3] / 255 : 1);
+                    if (off > 6) return false;
+                    worst = Math.max(worst, off);
+                    sum += off;
                 }
+                if (sum > 3 * 256) return false;
             }
-            return true;
+            return worst <= 2 || noisy;
         } catch (e) { return false; }  // (no such canvas)
     }
     let byBrowser = penVideo && drawsAlike();
     // p drawn by the browser: what the rect d of raw reaches, or (no d) all of it in a new look. It is made in memory
     // (done), where a video's frame is laid from it, and shown from there by way of a canvas as big as the rect: the
     // view, on the GPU, keeps what is drawn on it until it is next shown, and would keep a copy of all of done for each
-    // tile. (Video PiP's own canvas is in memory: it is done itself.) false: it cannot be, and the loops do it from now on.
-    function picDrawn(p, d) {
+    // tile. (Video PiP's own canvas is in memory: it is done itself.) scaled: what d reaches is, already (picBegin).
+    // false: it cannot be, and the loops do it from now on.
+    function picDrawn(p, d, scaled) {
         try {
             const w = p.canvas.width, h = p.canvas.height, all = {x: 0, y: 0, w, h};
             if (!p.done || p.w !== w || p.h !== h) {
@@ -3130,14 +3220,18 @@
                 p.w = w;
                 p.h = h;
                 p.whole = true;
+                if (twice) resize(twice, 1, 1);  // (four times the screen's memory, wanted at few sizes)
             }
             let r = p.whole ? all : d ? reached(raw.width, raw.height, w, h, d) : null;
-            if (r) scaleArea(p.scaled.ctx, raw, w, h, r);
+            if (r && !(scaled && !p.whole)) scaleArea(p.scaled.ctx, raw, w, h, r);
+            const recolored = !r && p.clear && tableLook.clear;  // (as opaque as it was, in another color)
             if (p.key !== tableKey) r = all;
             p.whole = false;
             if (!r) return true;
-            layLook(p.done.ctx, p.scaled.canvas, tableLook, r);
+            if (recolored) inkIn(p.done.ctx, tableLook, 'source-in', r);
+            else layLook(p.done.ctx, p.scaled.canvas, tableLook, r);
             p.key = tableKey;
+            p.clear = tableLook.clear;
             if (p.done === p) return true;
             const c = p.ctx, t = resize(lent, r.w, r.h).ctx;
             t.save();
@@ -3158,11 +3252,47 @@
             return false;
         }
     }
+    // What the rect d of raw reaches of p scaled, its look to come (present): where it has transparent paper, and
+    // that rect is all it lacks.
+    function picBegin(p, d) {
+        const w = p.canvas.width, h = p.canvas.height;
+        if (!byBrowser || !tableLook.clear || !p.done || p.whole || p.key !== tableKey || p.w !== w || p.h !== h) return false;
+        const r = reached(raw.width, raw.height, w, h, d);
+        try {
+            if (r) scaleArea(p.scaled.ctx, raw, w, h, r);
+            return true;
+        } catch (e) {
+            byBrowser = false;
+            p.scaled = p.done = null;
+            return false;
+        }
+    }
+    // WebKit draws every canvas in a process of its own. When that ends (a crash, or the system wants its memory)
+    // another takes over and all canvases are empty, with no event and no error, and each batch would draw its tiles
+    // on a blank page until the next page turn. witness, one pixel painted once, tells: read back it is opaque, or
+    // gone with the rest. Then the tile stream is opened anew, and all that its hello brings draws the page again.
+    // (Nothing is drawn on it, so the read waits for nothing: 0.02 ms.) false: this browser does not give the pixel
+    // back at all.
+    let witness = null, tileStream = null;
+    function canvasCheck() {
+        if (!penVideo || witness === false || unwatched()) return;
+        const kept = () => witness.getImageData(0, 0, 1, 1).data[3] > 127;
+        try {
+            if (witness && kept()) return;
+            const lost = !!witness;
+            witness = witness || memory(1, 1).ctx;
+            witness.fillStyle = '#000';
+            witness.fillRect(0, 0, 1, 1);
+            if (!kept()) witness = false;
+            else if (lost && tileStream) tileStream.end();
+        } catch (e) { witness = false; }
+    }
     function readRaw(x, y, w, h) { return rawCtx.getImageData(x, y, w, h).data; }
-    function picUpdate(p, d) {
+    // (scaled: picDrawn's)
+    function picUpdate(p, d, scaled) {
         const w = p.canvas.width, h = p.canvas.height;
         if (!w || !h || !raw.width) return;
-        if (byBrowser && picDrawn(p, d)) return;
+        if (byBrowser && picDrawn(p, d, scaled)) return;
         if (p.w !== w || p.h !== h || !p.img) {
             p.w = w;
             p.h = h;
@@ -3203,10 +3333,13 @@
     // A tile's or a layer's picture from its PNG. The browser decodes one on the thread that asks: 0.6 ms for a run of
     // 640 x 64, 25 for the 40 of a whole page, all in one go. So where the browser draws the picture (byBrowser) a
     // Worker asks (made from a Blob, so nothing is fetched), and puts it in memory, where the page draws it from in a
-    // tenth of the time. A PNG it does not decode, and all it has had for DECODE_WAIT ms, or when it fails, the page
-    // decodes itself, as every other browser's.
+    // tenth of the time. A PNG it does not decode, and all it has had when it fails or lets one wait for DECODE_WAIT
+    // ms, the page decodes itself, as every other browser's. The next tile has a new Worker where that one had ever
+    // answered (answered), else none has. The wait of the first in line (oldest, waited) is counted from check to
+    // check (checked), a second at most for each: a page held up or suspended has had no answer read, and runs its
+    // timers first.
     const DECODE_WAIT = 2000;
-    const decoder = {worker: null, next: 1, waiting: new Map()};
+    const decoder = {worker: null, next: 1, waiting: new Map(), answered: false, oldest: 0, waited: 0, checked: 0};
     function decodeHere(...parts) { return createImageBitmap(new Blob(parts, {type: 'image/png'})); }
     function decode(png) {
         if (!byBrowser) return decodeHere(png);
@@ -3218,7 +3351,7 @@
                     'var c=new OffscreenCanvas(b.width,b.height);c.getContext("2d",{willReadFrequently:true}).drawImage(b,0,0);b.close();' +
                     'var m=c.transferToImageBitmap();postMessage([n,m],[m])}).catch(function(){postMessage([n])})}';
                 const url = URL.createObjectURL(new Blob([src], {type: 'text/javascript'})), w = new Worker(url);
-                w.onmessage = e => decoded(e.data[0], e.data[1]);
+                w.onmessage = e => { decoder.answered = true; decoded(e.data[0], e.data[1]); };
                 w.onerror = w.onmessageerror = decoderGone;
                 decoder.worker = w;
             } catch (e) { /* none: here */ }
@@ -3226,7 +3359,7 @@
         if (!decoder.worker) return decodeHere(...parts);
         return new Promise(done => {
             const n = decoder.next++;
-            decoder.waiting.set(n, {parts, done, at: performance.now()});
+            decoder.waiting.set(n, {parts, done});
             decoder.worker.postMessage([n, parts]);
         });
     }
@@ -3239,14 +3372,16 @@
     function decoderGone() {
         if (!decoder.worker) return;
         decoder.worker.terminate();
-        decoder.worker = false;
+        decoder.worker = decoder.answered ? null : false;
+        decoder.answered = false;
         for (const n of [...decoder.waiting.keys()]) decoded(n);
     }
     function decoderCheck() {
-        for (const w of decoder.waiting.values()) {  // (the oldest)
-            if (performance.now() - w.at > DECODE_WAIT) decoderGone();
-            return;
-        }
+        const now = performance.now(), first = decoder.waiting.size ? decoder.waiting.keys().next().value : 0;
+        decoder.waited = first && first === decoder.oldest ? decoder.waited + Math.min(1000, now - decoder.checked) : 0;
+        decoder.oldest = first;
+        decoder.checked = now;
+        if (decoder.waited >= DECODE_WAIT) decoderGone();
     }
     // WebKit takes a gray PNG's levels through a profile of its own, and they come up to 2 off, red, green and blue not
     // alike; the loops read the red alone, but a canvas laid on another keeps all three. Named as places in a palette
@@ -3796,6 +3931,7 @@
                     pending = [];
                     pendingLayers = [];
                     let dirty = null;
+                    freeSpent();  // (a batch before this that nothing has shown)
                     for (const t of tiles) {
                         pageCtx.drawImage(t.bmp, t.x, t.y);
                         if (byBrowser) spent.push(t.bmp);
@@ -3822,6 +3958,7 @@
                     }
                     if (dirty) composeSoon(dirty.x, dirty.y, dirty.w, dirty.h);
                     else presentSoon(0, 0, 1, 1);
+                    if (unwatched()) freeSpent();
                     status(words.live, true);
                 } else if (type === 6 && body.length >= 5) {
                     if (!fastConnected) movePen(readPen(body));
@@ -3834,7 +3971,7 @@
                         kindleWarmth = warm;
                         look();
                     }
-                    if (s !== 0) { ink.reset(); paintSamples = []; movePen(null); dropToast(); }  // (any state but awake takes the pen and the toast away)
+                    if (s !== 0) { ink.reset(); paintSamples = []; touched.length = 0; movePen(null); dropToast(); }  // (any state but awake takes the pen and the toast away)
                     if (asleep && s !== 1) for (const other of listening) other.heard = performance.now();  // (awake: from now)
                     asleep = s === 1;
                     kindleState = s;
@@ -3913,6 +4050,7 @@
                 } else if (type === 5 && body[0] !== 0) {
                     ink.reset();
                     paintSamples = [];
+                    touched.length = 0;
                     movePen(null);
                     if (body[0] === 3) return 'bye';
                 }
@@ -3966,7 +4104,7 @@
         for (let delay = 500;;) {
             status(words.connecting);
             let how = null;
-            const ctl = controller(), l = listen(ctl);
+            const ctl = controller(), l = tileStream = listen(ctl);
             try {
                 const r = await fetch('/live/stream', {cache: 'no-store', credentials: 'same-origin', signal: ctl ? ctl.signal : undefined});
                 if (r.status === 401 || r.status === 403) {
