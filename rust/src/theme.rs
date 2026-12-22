@@ -563,8 +563,14 @@ mod tests {
         }
     }
 
+    /// The kit's FONT (docs/KIT.md), by which a package sizes and lays out its text.
+    fn kit_font() -> i32 {
+        crate::kithost::kit_metric(33, (0, 0), 0)
+    }
+
     // A drawing in a given theme is the one that theme makes set in the usual way with no font chosen, whatever is in
-    // use; and what was in use is in use after it, one inside another, and after a panic in it.
+    // use, and FONT answers for the faces it is drawn in; and what was in use is in use after it, one inside another,
+    // and after a panic in it.
     #[test]
     fn a_drawing_in_a_given_theme_leaves_the_one_in_use_alone() {
         ui_init(300.0);
@@ -575,12 +581,17 @@ mod tests {
             drawing()
         });
         assert!(usual[0] != usual[1], "the drawing shows which theme it is in");
+        let fonts = UiTheme::ALL.map(|t| {
+            ui_set_theme(t);
+            kit_font()
+        });
 
         let all = |at: &str| {
             let before = in_use();
             for t in UiTheme::ALL {
                 assert!(ui_in_theme(t, drawing) == usual[t as usize], "{at}: {t:?} as it is set the usual way");
                 assert!(in_use() == before, "{at}: in use after {t:?}");
+                assert_eq!(ui_in_theme(t, kit_font), fonts[t as usize], "{at}: FONT in {t:?}");
                 // one inside another, and the outer one goes on in its own
                 let (a, b, c) = ui_in_theme(t, || (drawing(), ui_in_theme(t.next(), || (drawing(), ui_theme(), font_look())), drawing()));
                 assert!(a == usual[t as usize] && c == a, "{at}: around another");
@@ -617,7 +628,7 @@ mod tests {
             }
             // a font of the owner's own in use, over the family chosen before it
             font_set_own(Some(owners_font()));
-            assert!(font_look() > FONT_FAMILIES.len());
+            assert!(font_look() > FONT_FAMILIES.len() && kit_font() == 4);
             all("an owner's font");
             // with the Font sheet's sample beside it, also from within a run in the sample or in a family
             font_set_sample(Some(owners_font()));
@@ -626,7 +637,7 @@ mod tests {
             font_with_choice(None, || all("the owner's font set aside"));
             // the other theme in use while the font stays this one's
             ui_set_theme(t.next());
-            assert!(font_own());
+            assert!(font_own() && kit_font() == fonts[t.next() as usize]);
             all("another theme's owner's font");
             ui_set_theme(t);
             nothing_chosen();

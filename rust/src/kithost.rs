@@ -175,7 +175,7 @@ pub fn kit_metric(id: i32, body: (i32, i32), status_bar_h: i32) -> i32 {
         // (the theme's font of Settings > Font: its family, 4 for the reader's own font, and 5 for Gothic's own
         // faces; #618: Gothic too can have a font chosen)
         M_FONT => {
-            if font_own() {
+            if font_look() > FONT_FAMILIES.len() {
                 4
             } else {
                 font_theme_family(ui_theme()).map_or(5, |f| f as i32)
