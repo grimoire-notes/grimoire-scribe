@@ -4413,15 +4413,21 @@ and B, both paired:
 4. **The color picker**: open Other color and drag about in it for ten seconds. Does the dot follow, and does
    `grimoire.log` have one line, `live: a browser chose how the picture shows (mark_color=...)`, for each rest, not a
    stream of them? In Safari, whose picker is a window of its own, leave it open and turn the Kindle's Wi-Fi off and on:
-   does the color stay as picked?
-5. **Asleep**: with the Kindle asleep, change the dot's size in A. Wake it: does B have the size once it is loaded again?
-   The same, with A's tab closed before the Kindle wakes and opened again after.
+   does the color stay as picked? Then close the picker with Esc, choosing nothing, click the page, and change the color
+   in B: has A the color from B after the Wi-Fi was off and on once more?
+5. **Asleep**: with the Kindle asleep, change the dot's size in A. Wake it, A's page left as it is: does B have the size
+   once it is loaded again, a few seconds after? The same, with A's tab closed before the Kindle wakes and opened again
+   after.
 6. **After the update**: a browser that had a dot of another color, a size or a switch changed before this version: is it
    all as it was at the first connection, and does B then start with it?
 7. **As on the Kindle**: Invert on and Warmth moved, press it, load the page again: do both follow the Kindle?
 8. **Monitor mode with Show pen off**: does the pen stay hidden as Monitor mode goes on and off?
 9. **Napture's Live view**, which keeps nothing of its own: does it open in the newest settings, and does a choice made in
    it show in A after a reload?
+10. **Closed at once**: in A, press another color and close the tab in the same moment. Load B: has it the color? Choose
+    another in B, then open A again: has A the color from B? (In Safari, Chrome and Firefox.)
+11. **Two tabs of A**: with the Kindle's Wi-Fi off, press blue in one tab and close it. Wi-Fi on: does the other tab turn
+    blue as it connects again, and has B blue after a reload?
 
 ## 2.5, Custom layouts and planners (issue #493): device checks
 

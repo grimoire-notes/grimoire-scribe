@@ -216,8 +216,9 @@
   browser has the newest each time it connects. The picture's size, Monitor mode, Transparent paper and Latency are
   each browser's own: it keeps what was chosen in it, and a new one starts from the last choice made anywhere. What a
   browser remembered by itself before goes to the device the first time it connects. A choice made while the device is
-  asleep or out of reach is sent at the next connection, and the page opens in the settings it had, not in the
-  defaults. Monitor mode no longer turns Show pen on again.
+  asleep or out of reach is sent when it wakes or answers again, and the page opens in the settings it had, not in
+  the defaults. "As on the Kindle" shows while either Invert or Warmth is chosen, and puts both back. Monitor mode no
+  longer turns Show pen on again.
 - **Live view keeps up in Safari** (#616). A Warmth or Brightness step no longer draws the whole screen again at
   the Kindle's size: the look is laid on the picture at the size it shows at, from levels the page keeps, so a step
   reads none of the screen's pixels and makes nothing (at 1920 x 2560 in a 1440 x 900 window, 0 bytes a step where it

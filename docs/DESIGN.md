@@ -1347,8 +1347,9 @@ announcements: goingToScreenSaver draws the sleep screen, outOfScreenSaver is th
    only inverted ink has light to dim. Every choice of View settings is kept on the Kindle, with the
    picture's size and Monitor mode (issues #604, #642): one table there (rust/src/live_look.rs,
    settings.ini's `live_` lines) and one in the page (web/live.js, KEPT), by the same names. Every
-   viewer asks for them at each connection (`GET /live/look`, answered from what the app gave the
-   server at Live view's start, `httpd_live_look_set`), so a browser, a profile or an app's
+   viewer asks for them at each connection and as the Kindle wakes, for a stream may outlast a sleep
+   (`GET /live/look`, answered from what the app gave the server at Live view's start,
+   `httpd_live_look_set`), so a browser, a profile or an app's
    in-memory pane that keeps nothing starts from the newest any viewer chose; where nothing is kept
    warmth is halfway (12) and brightness 90%, the owner's defaults. All viewers share the look
    (Invert, Warmth, Brightness), the dot's color and size and whether it shows, the toolbar and the
@@ -1358,7 +1359,8 @@ announcements: goingToScreenSaver draws the sleep screen, outOfScreenSaver is th
    none the page starts from the last one made anywhere (once: another viewer's later choice does not
    move a page that is open). A choice goes back once it has rested 400 ms (a slider's drag sends
    nothing until it is let go; a color dragged in the picker and a run of key presses send one
-   value), Warmth and Invert put back by "As on the Kindle" as follow: `POST /live/look` with no body
+   value), Warmth and Invert put back by "As on the Kindle" (there while either is chosen) as follow,
+   always both, for another viewer may have chosen one since: `POST /live/look` with no body
    and the choice in an `X-Grimoire-Look` header (`warmth=8`, or several, `mark_color=2f6fe4,pen=0`),
    as `/live/key` takes a key, from any paired viewer, Share's or the link's (they are how the
    browsers show the picture, not an action on the Kindle), and only what that page changed, so a
@@ -1366,17 +1368,29 @@ announcements: goingToScreenSaver draws the sleep screen, outOfScreenSaver is th
    header with one bad word is refused whole. One POST is under way at a time, so that over a poor
    link an older choice never comes after a newer one. The app takes it at its next tick
    (`live_look_tick`) and saves settings.ini, a line only for what is away from its default. A choice
-   the Kindle did not take (asleep, out of reach) is sent at the next connection, and the browser
-   remembers that it was not (localStorage), so a later visit sends it too. The browser keeps every
+   the Kindle did not take (asleep, out of reach) stays in a list of the browser's
+   (`grimoire.live.unsent` in localStorage) and goes as the Kindle wakes, at the next connection, a
+   later visit's too, or, while the stream stands, at a try made again after 2 s and then twice as
+   long each time, up to a minute; a request with no answer in 8 s has failed. A page that closes
+   sends what has not gone yet in a request that outlives it (`keepalive`). Nobody hears its answer,
+   so with the Kindle in reach (the stream standing, awake, no request failed or under way) it counts
+   as taken, or the next page would send it again over what was chosen elsewhere since. The pages of
+   one browser share the list and the choices: each reads both anew before it sends, sends only what
+   is still the browser's newest, and where another of them has a choice unsent that all viewers share
+   takes that instead of the Kindle's. The browser keeps every
    choice in localStorage besides, and the page starts in those before the Kindle has answered: the
    first picture has the kept look, and the answer changes only what differs. That is also all a
    Grimoire without `/live/look`, or one that answers only some of the names, has for the rest. The
    answer has every name, null where no browser has chosen, which a browser that kept choices before
    the Kindle did (2.4 and earlier) fills once, at its first connection, with what it has away from
    the defaults (those pages wrote the first color, the small size and Monitor mode off at every
-   start, chosen or not); from then on a null is the default, chosen elsewhere. What a pointer, an
-   open list or the open color picker holds is not changed by the answer. A slider's step only asks
-   for a frame, which
+   start, chosen or not); from then on a null is the default, chosen elsewhere. As a default is not
+   written, one chosen on purpose is null again once Grimoire has restarted, and a browser that kept
+   another from before the Kindle did and connects for the first time only then gives its own, for
+   everyone: once for each such browser at most. What a pointer, an open list or the open color picker
+   holds is not changed by the answer; as no browser tells of a list or a picker closed without a
+   choice, it is let go when the page has a press or a key, or the focus goes to another control. A
+   slider's step only asks for a frame, which
    draws the picture once however many steps came, at the size it shows at (below: no read of the
    screen's pixels), and nothing sets a slider a pointer holds:
    a state frame meanwhile changes what the Kindle has, not the thumb, and a warmth let go on the
@@ -1877,7 +1891,8 @@ announcements: goingToScreenSaver draws the sleep screen, outOfScreenSaver is th
    control of View settings, the size and Monitor mode kept: one POST of it once it rests, there
    again in the browser's next page before the Kindle answers and in another browser, the Kindle's
    newest or the browser's own as each is, what an earlier page kept given once, a choice not taken
-   sent at the next connection, and an older Grimoire), and checks that no viewer outlives the app. test_live (rust/tests/test_live.rs) checks the ring, the frames
+   sent at the next connection, as the Kindle wakes or at a later try, a page that closes at once, two
+   pages of one browser, and an older Grimoire), and checks that no viewer outlives the app. test_live (rust/tests/test_live.rs) checks the ring, the frames
    and the watermark against the viewer children over socket pairs.
 2. **SSH / rsync** - `tools/grimoire-pull` (Mac) rsyncs `root/notebooks` from the Kindle
    (USBNetwork or any sshd on the device, host from `$GRIMOIRE_HOST`, default `kindle`), then runs
