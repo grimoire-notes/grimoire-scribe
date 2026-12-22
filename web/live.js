@@ -1128,7 +1128,7 @@
     function penVideoIn(win, asks) {
         const nav = win.navigator || {}, ua = String(nav.userAgent || '');
         if (!/AppleWebKit\//.test(ua) || !/Mac OS X/.test(ua) || /(Chrome|Chromium|Edg|OPR|Electron|Firefox)\//.test(ua)) return false;
-        if (nav.vendor && !/^Apple/.test(nav.vendor)) return false;  // (another engine under Safari's name)
+        if (!/^Apple/.test(nav.vendor || '')) return false;  // (another engine under Safari's name: Google's, or Firefox's, which is empty)
         const canvas = win.HTMLCanvasElement && win.HTMLCanvasElement.prototype;
         const video = win.HTMLVideoElement && win.HTMLVideoElement.prototype;
         return !!(canvas && canvas.captureStream && video && video.requestVideoFrameCallback && asks());

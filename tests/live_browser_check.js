@@ -423,6 +423,7 @@ const OTHERS = {
     Chrome: ['Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/156.0.0.0 Safari/537.36', 'Google Inc.'],
     Electron: ['Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) app/3.3.8 Chrome/152.0.7977.4 Electron/45.1.0 Safari/537.36', 'Google Inc.'],
     Firefox: ['Mozilla/5.0 (Macintosh; Intel Mac OS X 10.15; rv:161.0) Gecko/20100101 Firefox/161.0', ''],
+    'Firefox under Safari\'s name': [SAFARI, ''],
     'no name': ['', '']};
 function mediaPage(ua, o = {}) {
     const sent = [], videos = [];
