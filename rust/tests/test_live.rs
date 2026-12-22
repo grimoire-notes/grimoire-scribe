@@ -1471,6 +1471,155 @@ fn each_pen_viewer_reads_its_own_pipe() {
     }
 }
 
+// A browser that takes nothing for a moment (its Wi-Fi) holds its viewer in a send, and the pen's frames
+// gather in the pipe meanwhile. The viewer says so (waiting), for the platform not to take its pipe for one
+// that does not work. A page turned in that time: what was written on the page before is not sent as the new
+// ink epoch's, a stroke that went on across the turn draws nothing on the new page, and the first one begun
+// there has all its samples.
+fn a_page_turned_while_the_browser_takes_nothing_gets_no_ink_from_before() {
+    let (stem, paths) = make_pipes("penstall");
+    check!(live_start(300, 400) == 0);
+    let style = LiveStyle { enabled: 1, tool: 2, clip: Rect { x: 0, y: 0, w: 300, h: 400 }, ..Default::default() };
+    live_set_capture(&LiveCapture { ok: true, editor: true, handled: 0, styles: [[style; 4]; 2] });
+    live_set_raw_map(Some(&LiveRawMap { pipe: true, ..raw_map(&stem) }));
+    let sv = socket_pair();
+    check!(live_take_pen_viewer(sv[0], None));
+    close(sv[0]);
+    check!(skip_head(sv[1]));
+    check!(next_kind(sv[1], LIVE_HELLO).is_some() && next_kind(sv[1], LIVE_SAMPLES).is_some());
+    let w = pipe_writer(&paths[1]);
+    check!(w >= 0);
+    let pipe = || live_pen_pipes()[1].unwrap_or_default();
+    // The pen hovers and the browser reads nothing: until the viewer stands in its send.
+    let mut stands = false;
+    for _ in 0..4000 {
+        let t = stamp();
+        write_events(w, &whole_frame(t, true, false, false, 50, 0));
+        let mut took = false;
+        for _ in 0..60 {
+            took = pipe().seen == t as u32;
+            if took {
+                break;
+            }
+            sleep_ms(1);
+        }
+        if !took {
+            stands = true;
+            break;
+        }
+    }
+    check!(stands && !pipe().waiting);
+    // A stroke on the page before, its last contact still down as the page turns, and one on the page after.
+    let mut old = Vec::new();
+    let mut new = Vec::new();
+    for i in 0..6 {
+        old.push(stamp());
+        write_events(w, &whole_frame(old[i], true, false, true, 100 + 2 * i as i32, 900));
+        sleep_ms(2);
+    }
+    live_reset();
+    live_presented(0, 0);
+    sleep_ms(2);
+    let on = stamp(); // (the contact goes on)
+    write_events(w, &whole_frame(on, true, false, true, 120, 900));
+    write_events(w, &whole_frame(on + 1, true, false, false, 120, 0));
+    for i in 0..4 {
+        sleep_ms(2);
+        new.push(stamp());
+        write_events(w, &whole_frame(new[i], true, false, true, 200 + 2 * i as i32, 900));
+    }
+    check!(!pipe().waiting && pipe().viewer > 0); // (all that in the one send)
+    // The browser reads on.
+    let mut got: Vec<(u32, u32, u8)> = Vec::new();
+    let mut frames = Vec::new();
+    while !quiet(sv[1], 300) {
+        let some = next_samples(sv[1], 1, &mut frames);
+        if some.is_empty() {
+            break;
+        }
+        got.extend(some.iter().map(|(epoch, s)| (*epoch, u32_(s), s[17])));
+    }
+    let (first, last) = (got.first().map_or(0, |g| g.0), got.last().map_or(0, |g| g.0));
+    check!(last == first + 1);
+    let after: Vec<(u32, u8)> = got.iter().filter(|g| g.0 == last).map(|g| (g.1, g.2)).collect();
+    let mut expected = vec![(on as u32, 0), (on as u32 + 1, 0), (new[0] as u32, LIVE_DOWN | LIVE_DRAW)];
+    expected.extend(new[1..].iter().map(|&t| (t as u32, LIVE_DRAW)));
+    check!(after == expected);
+    check!(pipe().waiting && pipe().seen == new[3] as u32);
+    live_stop();
+    close(sv[1]);
+    close(w);
+    for p in &paths {
+        let _ = std::fs::remove_file(p);
+    }
+}
+
+// A viewer kept off the CPU from before a pause (the pairing card, a password being typed) until after it, and
+// so with its pipe open all the while: what the pen wrote meanwhile is never sent. (Stopped anywhere in its
+// round, many times over: where it has read that it is awake and not yet the ink epoch, in some of them.)
+fn a_viewer_off_the_cpu_through_a_pause_sends_nothing_of_it() {
+    let (stem, paths) = make_pipes("penpause");
+    check!(live_start(300, 400) == 0);
+    let style = LiveStyle { enabled: 1, tool: 2, clip: Rect { x: 0, y: 0, w: 300, h: 400 }, ..Default::default() };
+    live_set_capture(&LiveCapture { ok: true, editor: true, handled: 0, styles: [[style; 4]; 2] });
+    live_set_raw_map(Some(&LiveRawMap { pipe: true, ..raw_map(&stem) }));
+    let sv = socket_pair();
+    check!(live_take_pen_viewer(sv[0], None));
+    close(sv[0]);
+    check!(skip_head(sv[1]));
+    check!(next_kind(sv[1], LIVE_HELLO).is_some() && next_kind(sv[1], LIVE_SAMPLES).is_some());
+    // (this end is open for reading too: what is written stays in the pipe whoever else has it open)
+    let c = std::ffi::CString::new(paths[1].as_str()).unwrap();
+    // SAFETY: open reads the NUL-terminated path; the result is checked.
+    let w = unsafe { libc::open(c.as_ptr(), libc::O_RDWR | libc::O_NONBLOCK) };
+    let pid = live_pen_pipes()[1].map_or(0, |p| p.viewer);
+    check!(w >= 0 && pid > 0);
+    let (mut held, mut sent) = (Vec::new(), Vec::new());
+    let mut seed = 629u32;
+    for i in 0..600 {
+        // (woken again and again, it goes its round)
+        seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+        let until = stamp() + (seed >> 16) as u64 % 200;
+        while stamp() < until {
+            live_sample(&InEvent { type_: InType::PenHover, x: 1.0, k_us: stamp() as u32, ..Default::default() }, &style);
+            live_wake_samples();
+        }
+        // SAFETY: signals to this process's own child.
+        unsafe { libc::kill(pid, libc::SIGSTOP) };
+        // (the password now and then: each says a line in the log)
+        let hold = |on: bool| if i % 50 == 0 { live_set_private(on) } else { live_set_state(if on { LIVE_PAIRING } else { LIVE_AWAKE }) };
+        hold(true);
+        for x in 0..4 {
+            held.push(stamp());
+            write_events(w, &whole_frame(held[held.len() - 1], true, false, true, 100 + x, 900));
+        }
+        while stamp() <= held[held.len() - 1] {}
+        hold(false);
+        // SAFETY: as above.
+        unsafe { libc::kill(pid, libc::SIGCONT) };
+        while !quiet(sv[1], 1) {
+            let Some((type_, body)) = read_frame(sv[1]) else { break };
+            if type_ == LIVE_SAMPLES as u8 {
+                sent.extend(body[8..].chunks(LIVE_SAMPLE_BYTES).map(u32_));
+            }
+        }
+    }
+    let leaked = sent.iter().filter(|&&id| held.iter().any(|&t| t as u32 == id)).count();
+    check!(leaked == 0);
+    // (and it is there still, with its pipe open again)
+    let t = stamp();
+    write_events(w, &whole_frame(t, true, false, false, 150, 0));
+    let mut frames = Vec::new();
+    let got = next_samples(sv[1], 1, &mut frames);
+    check!(got.len() == 1 && u32_(&got[0].1) == t as u32);
+    live_stop();
+    close(sv[1]);
+    close(w);
+    for p in &paths {
+        let _ = std::fs::remove_file(p);
+    }
+}
+
 // The editor's panel and the clock's corner as layers (frame 9): sent with the batch they changed in,
 // whole, as PNGs of their rect; gone as w = 0; sent again after a hello.
 fn a_layer_comes_with_the_tiles_and_goes() {
@@ -2001,6 +2150,8 @@ fn test_live() {
     run!(raw_gate_follows_the_capture_state);
     run!(a_pen_viewer_reads_the_raw_node_itself);
     run!(each_pen_viewer_reads_its_own_pipe);
+    run!(a_page_turned_while_the_browser_takes_nothing_gets_no_ink_from_before);
+    run!(a_viewer_off_the_cpu_through_a_pause_sends_nothing_of_it);
     run!(a_layer_comes_with_the_tiles_and_goes);
     run!(a_matte_tells_the_drawing_from_what_is_under_it);
     run!(the_toast_layer_comes_moves_and_goes_only_while_awake);

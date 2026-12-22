@@ -251,7 +251,8 @@ const _: () = assert!(cfg!(target_has_atomic = "32"), "the tile marks must work 
 // is live_set_blocked's. ring_only: GRIMOIRE_LIVE_PEN_SOURCE=ring (tests and measurements: the pen
 // viewers take the samples from the ring even where a raw digitizer is). piped: the newest frame
 // (its identity) each pen viewer has taken from its pipe, 0 before the first, and piped_idle whether
-// it stands waiting for more: the viewer writes both.
+// it stands waiting for more: the viewer writes both. ink_since: when the ink epoch began
+// (mono_us, two words, low first; 0 for the first one), written before ink_epoch moves on.
 #[repr(C)]
 struct Shared {
     epoch: AtomicU32,
@@ -273,6 +274,7 @@ struct Shared {
     ring_only: AtomicU32,
     piped: [AtomicU32; LIVE_VIEWERS],
     piped_idle: [AtomicU32; LIVE_VIEWERS],
+    ink_since: Seq<2>,
     capture: Seq<CAPTURE_WORDS>,
     raw_map: Seq<MAP_WORDS>,
     raw_epoch: AtomicU32,
@@ -657,8 +659,10 @@ fn set_ack(sh: &Shared, sample: u32, ms: u32, ink: u32) {
     sh.ack_version.fetch_add(1, SeqCst);
 }
 
-// The ink epoch moves on, never to 0: a batch's 0 says it vouches for nothing.
+// The ink epoch moves on, never to 0: a batch's 0 says it vouches for nothing. When, first: a viewer
+// that has the new epoch then finds when it began (raw_pump).
 fn next_ink_epoch(sh: &Shared) {
+    sh.ink_since.write(&mono_us().to_le_bytes());
     let mut e = sh.ink_epoch.load(SeqCst).wrapping_add(1);
     if e == 0 {
         e = 1;
@@ -2184,14 +2188,20 @@ impl PenOut {
 // Everything the raw node has queued, read and sent: each frame placed by the map, its ink decided by
 // the gate (live_raw_gate) from the main loop's capture state and the ink epoch it is in. Nothing is
 // sent but while sending is on (the stream awake, in this epoch, quick ink's capture allowed): the
-// node is read empty either way, so what comes later is never stale. cap is the capture state as last
-// read whole: the main loop rewrites it at every pen event, and a read that meets a write keeps the
-// one before (an undrawn sample in a stroke would end its quick ink in the browser).
+// node is read empty either way, so what comes later is never stale. A pipe can hold a second of the
+// pen all the same, written while this viewer stood in a send to a browser that took nothing: a frame
+// older than the ink epoch is not the epoch's (a page may have been turned since, or a password
+// typed), as the ring's records say of themselves. cap is the capture state as last read whole: the
+// main loop rewrites it at every pen event, and a read that meets a write keeps the one before (an
+// undrawn sample in a stroke would end its quick ink in the browser).
 fn raw_pump(sh: &Shared, r: &mut RawSource, o: &mut PenOut, fd: i32, epoch: u32, sending: bool, gate: &mut LiveRawGate, cap: &mut LiveCapture, reset: &mut bool) -> bool {
     let mut evs = [LiveInputEvent::default(); 64];
     let mut cap_b = [0u8; CAPTURE_BYTES];
     let mut have_cap = false;
     let mut piped = 0;
+    // (read after the epoch was: never when an older one began. None while it moves on: all of this is older)
+    let mut since_b = [0u8; 8];
+    let since = if r.map.pipe { sh.ink_since.read(&mut since_b).map(|_| u64::from_le_bytes(since_b)) } else { Some(0) };
     loop {
         // SAFETY: read into the local array of input_event records, at most its size in bytes.
         let got = unsafe { libc::read(r.fd, evs.as_mut_ptr() as *mut libc::c_void, std::mem::size_of_val(&evs)) };
@@ -2224,7 +2234,9 @@ fn raw_pump(sh: &Shared, r: &mut RawSource, o: &mut PenOut, fd: i32, epoch: u32,
                 continue;
             }
             piped = fr.us;
-            if !sending || o.dead || sh.state.load(SeqCst) != LIVE_AWAKE as u32 || sh.ink_epoch.load(SeqCst) != epoch {
+            let at = (ev.sec as u64).wrapping_mul(1_000_000).wrapping_add(ev.usec as u64);
+            let before = since.is_none_or(|t| at < t);
+            if !sending || before || o.dead || sh.state.load(SeqCst) != LIVE_AWAKE as u32 || sh.ink_epoch.load(SeqCst) != epoch {
                 gate.forget(); // (told at the top of pen_main with a hello; this frame is the epoch's before)
                 continue;
             }
