@@ -218,7 +218,7 @@ pub struct Model {
     pub n_out: usize,
     pub alphabet: Vec<char>,
     /// The word list, most frequent first.
-    pub lexicon: Vec<String>,
+    pub lexicon: String,
     /// The language model file the model carries after its word list (hwrread::Lm::parse reads it), empty for none.
     pub lm: Vec<u8>,
     /// [conv][kernel][N_FEATURES]
@@ -366,15 +366,18 @@ impl Model {
         let out_b = w.take(n_out);
         // (the word list: UTF-8 lines, each ended by a newline; what follows the last newline is not a word)
         let lexicon = if lex == 0 {
-            Vec::new()
+            String::new()
         } else {
-            let t = std::str::from_utf8(&blob[weights_end..lex_end]).map_err(|_| "the word list is not UTF-8")?;
-            let mut words: Vec<String> = t.split('\n').map(str::to_string).collect();
-            words.pop();
-            words
+            // (kept as the file has it: a list of short words would take many times its size word by word)
+            std::str::from_utf8(&blob[weights_end..lex_end]).map_err(|_| "the word list is not UTF-8")?.to_string()
         };
         let lm = blob[lex_end..].to_vec();
         Ok(Model { conv, kernel, stride, hidden, layers, n_out, alphabet, lexicon, lm, conv_w, conv_b, lstm, out_w, out_b })
+    }
+
+    /// The words of its list, most frequent first.
+    pub fn words(&self) -> impl Iterator<Item = &str> {
+        self.lexicon.split_inclusive('\n').filter_map(|l| l.strip_suffix('\n'))
     }
 
     /// How many frames `run` gives for this many feature rows.
@@ -660,7 +663,7 @@ mod tests {
         assert_eq!(m.alphabet.len(), 95);
         assert_eq!(m.alphabet[0], ' ');
         assert_eq!(m.alphabet[94], '~');
-        assert_eq!(m.lexicon, ["the", "and", "of"]);
+        assert_eq!(m.words().collect::<Vec<_>>(), ["the", "and", "of"]);
     }
 
     #[test]
@@ -725,7 +728,7 @@ mod tests {
         let blob = carrying(TINY_MODEL, LM);
         let m = Model::parse(&blob).expect("a model with its language model reads");
         assert_eq!(m.lm, LM);
-        assert_eq!(m.lexicon, ["the", "and", "of"], "the word list ends where the language model starts");
+        assert_eq!(m.words().collect::<Vec<_>>(), ["the", "and", "of"], "the word list ends where the language model starts");
         assert!(crate::hwrread::Lm::parse(&m.lm).is_ok(), "and the language model reads");
         assert!(Model::parse(&blob[..blob.len() - 1]).is_err(), "a byte short");
         let mut other = blob.clone();

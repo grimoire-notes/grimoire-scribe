@@ -56,6 +56,12 @@ fn page_stamp(path: &str) -> Option<String> {
     Some(format!("{}:{}:{}:{}", st.ino(), st.size(), st.mtime(), st.mtime_nsec()))
 }
 
+/// Whether a page file can be read at all: false for one that is there and gives nothing (a storage error, or no
+/// memory for it under the child's cap). One too heavy to show counts as read, being blank whenever it is opened.
+fn page_reads(path: &str) -> bool {
+    read_file_max(path, PAGE_FILE_MAX).is_some() || crate::store::page_file_oversize(path)
+}
+
 /// The text of a page as its file has it: (page stamp, reader stamp, lines), None when there is none or it does not
 /// read.
 pub fn page_text_parse(data: &[u8]) -> Option<(String, String, Vec<TextLine>)> {
@@ -285,6 +291,12 @@ fn read_ink(id: &str, slice: u32) -> i32 {
             continue;
         }
         let Some(p) = p else { continue };
+        // (a page whose file cannot be read now comes back blank, store_read_page: it is left as it is for another
+        // run, not kept as a page with nothing on it)
+        if p.strokes.is_empty() && !page_reads(&book.page(pid)) {
+            qlog!("hwr: %s: a page does not read now, left for another run", book.nb.id.as_str());
+            continue;
+        }
         // (that its reading began is written first, with the lines it had, which Find goes on finding: a page that
         // ends this child has said so, and an index that takes no file says so before the page is read for nothing)
         let had = book.text(pid).map_or(Vec::new(), |t| t.2);
@@ -578,6 +590,27 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
     }
 
+    // A page whose file gives nothing now is not kept as a page with no writing: it is read once it reads.
+    #[test]
+    fn a_page_that_does_not_read_now_is_read_later() {
+        use std::os::unix::fs::PermissionsExt;
+        // SAFETY: geteuid has no preconditions. (root reads any file: nothing to see there)
+        if unsafe { libc::geteuid() } == 0 {
+            return;
+        }
+        let root = store("later");
+        install_tiny();
+        let (nb, index) = book("Later", 3);
+        let page = index.replace(INK_INDEX_DIR, &format!("p{}.qpg", nb.page_ids[1]));
+        std::fs::set_permissions(&page, std::fs::Permissions::from_mode(0)).unwrap();
+        assert_eq!(read_ink("", 600_000), 0);
+        assert_eq!(read_pages_of(&nb, &index), [0, 2]);
+        std::fs::set_permissions(&page, std::fs::Permissions::from_mode(0o644)).unwrap();
+        assert_eq!(read_ink("", 600_000), 0);
+        assert_eq!(read_pages_of(&nb, &index), [0, 1, 2]);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
     // An index that is a link to another folder is none of Grimoire's: nothing behind it is written or taken away.
     #[test]
     fn a_linked_index_is_left_alone() {
@@ -683,6 +716,33 @@ mod tests {
             left += found.len() - lines.len();
         }
         assert!(kept > 0 && left > 0, "either side of the floor: {kept} lines kept, {left} left out");
+    }
+
+    // Ink that was erased stays in the page's file until compaction: it is not read.
+    #[test]
+    fn an_erased_line_is_not_read() {
+        let r = sure_of_a(20.0);
+        let reader = Reader::new(None, &r.model.alphabet).unwrap();
+        let made = |tool: ToolKind, seed: u32, pts: &[PenSample]| {
+            let mut prm = ToolParams::default();
+            tool_params_default(tool, &mut prm);
+            let mut s = stroke_new(tool, &prm, seed);
+            pts.iter().for_each(|q| stroke_append(&mut s, q, 300.0));
+            s
+        };
+        let mut p = page_new(1404, 1872, PaperKind::default());
+        for (k, s) in two_lines().strokes.iter().enumerate() {
+            page_add(&mut p, made(TOOL_BALLPOINT, k as u32 + 1, &s.pts));
+        }
+        let both = read_page_text(&r, &reader, &p, 300.0);
+        assert_eq!(both.len(), 2);
+        // (the first line's writing goes from y 270 to 330)
+        for k in 0..10 {
+            let y = 255.0 + k as f32 * 10.0;
+            let across: Vec<PenSample> = (0..90).map(|i| PenSample { x: 80.0 + i as f32 * 10.0, y, pressure: 1.0, t_ms: 9000 + i, ..Default::default() }).collect();
+            page_add(&mut p, made(TOOL_ERASER, erase_seed(TOOL_ERASER, 100 + k), &across));
+        }
+        assert_eq!(read_page_text(&r, &reader, &p, 300.0), both[1..], "the other line, as it was");
     }
 
     #[test]

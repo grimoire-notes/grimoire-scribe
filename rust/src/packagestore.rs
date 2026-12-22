@@ -3687,12 +3687,17 @@ fn draw_remove(c: &mut Canvas, ui: &mut PackageStoreUi, aw: i32, ah: i32) {
     let cancel = Rect::new(area.x, area.y + area.h - bh, area.w, bh);
     let keep = Rect::new(area.x, cancel.y - gap - bh, area.w, bh);
     let yes = Rect::new(area.x, keep.y - gap - bh, area.w, bh);
-    // TRANSLATORS: the uninstall page's buttons (each about 1400 px at 40 px, an icon beside it): delete
-    // everything of the package, its saved data included (the default) ...
-    gui_button_row(c, yes, IconKind::Close, if recognizer { tr("Uninstall") } else { tr("Uninstall and delete its data") }, ButtonStyle::Primary);
+    let delete = if recognizer {
+        tr("Uninstall")
+    } else {
+        // TRANSLATORS: the uninstall page's buttons (each about 1400 px at 40 px, an icon beside it): delete
+        // everything of the package, its saved data included (the default) ...
+        tr("Uninstall and delete its data")
+    };
+    gui_button_row(c, yes, IconKind::Close, delete, ButtonStyle::Primary);
     hits_add(&mut ui.hits, yes, H_UNINSTALL_YES, 0);
-    // TRANSLATORS: ... or remove the package but keep its saved data for a later install from the same source.
     if !recognizer {
+        // TRANSLATORS: ... or remove the package but keep its saved data for a later install from the same source.
         gui_button_row(c, keep, IconKind::Close, tr("Uninstall, keep its data"), ButtonStyle::Plain);
         hits_add(&mut ui.hits, keep, H_UNINSTALL_KEEP, 0);
     }

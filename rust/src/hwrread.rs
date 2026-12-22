@@ -71,6 +71,12 @@ pub struct Lm {
 const DECODE_KEYS: [&str; 10] =
     ["beam", "alpha", "beta", "oov", "prune", "chars_frames", "chars_spaced", "chars_alpha", "chars_beta", "chars_spaced_beta"];
 
+/// The most words a language model's list may hold: each costs 8 bytes beside its letters, and the lists made so far
+/// hold tens of thousands.
+const WORDS_MAX: usize = 1 << 20;
+/// The widest beam a language model file may ask for (64 is the usual one).
+const BEAM_MAX: f64 = 1024.0;
+
 impl Lm {
     /// Reads a language model file whole, refusing one that is not exactly what its header says (`LM.__init__`).
     pub fn parse(blob: &[u8]) -> Result<Lm, String> {
@@ -119,6 +125,10 @@ impl Lm {
         let mut levels = Vec::with_capacity(order);
         for (lv, &count) in counts.iter().enumerate() {
             let sym = take(1, count)?.to_vec();
+            // (a symbol is a place in the arrays of V a context's row is made in)
+            if sym.iter().any(|&s| s as usize >= V) {
+                return Err("a level holds a symbol past the alphabet".into());
+            }
             let logp = i16s(take(2, count)?);
             let (mut bow, mut child) = (Vec::new(), Vec::new());
             if lv + 1 < order {
@@ -143,6 +153,9 @@ impl Lm {
         let mut sorted = Vec::new();
         let mut at = 0usize;
         for line in text.split_inclusive('\n').filter(|l| l.ends_with('\n')) {
+            if sorted.len() == WORDS_MAX {
+                return Err("more words than this reader takes".into());
+            }
             sorted.push((at as u32, (line.len() - 1) as u32));
             at += line.len();
         }
@@ -151,7 +164,11 @@ impl Lm {
         let mut decode = HashMap::new();
         for k in DECODE_KEYS {
             if let Ok(v) = get(k) {
-                decode.insert(k.to_string(), v.trim().parse::<f64>().map_err(|_| format!("{k} is not a number"))?);
+                let v = v.trim().parse::<f64>().ok().filter(|v| v.is_finite()).ok_or_else(|| format!("{k} is not a number"))?;
+                if k == "beam" && !(1.0..=BEAM_MAX).contains(&v) {
+                    return Err("beam is out of range".into());
+                }
+                decode.insert(k.to_string(), v);
             }
         }
         Ok(Lm { order, levels, text, sorted, decode, cache: RefCell::new(HashMap::new()) })
@@ -641,6 +658,16 @@ mod tests {
         assert_eq!(rd.search(&logp, 0).0, "a");
     }
 
+    /// The fixture's language model with a constant of its header set to `v`.
+    fn with_constant(key: &str, v: &str) -> Vec<u8> {
+        let end = 12 + u32::from_le_bytes([LM_BIN[8], LM_BIN[9], LM_BIN[10], LM_BIN[11]]) as usize;
+        let head = std::str::from_utf8(&LM_BIN[12..end]).unwrap();
+        let mut lines: Vec<String> = head.split('\n').filter(|l| !l.is_empty() && !l.starts_with(&format!("{key}="))).map(str::to_string).collect();
+        lines.push(format!("{key}={v}"));
+        let head = lines.join("\n") + "\n";
+        [&LM_BIN[..8], &(head.len() as u32).to_le_bytes(), head.as_bytes(), &LM_BIN[end..]].concat()
+    }
+
     #[test]
     fn a_broken_language_model_is_refused() {
         assert!(Lm::parse(b"").is_err());
@@ -651,6 +678,21 @@ mod tests {
         let mut bad = LM_BIN.to_vec();
         bad[3] = b'X';
         assert!(Lm::parse(&bad).is_err(), "another magic");
+        // A symbol past the alphabet: read, it would end the run at every page. (Level 1's symbols come first after
+        // the header.)
+        let head = 12 + u32::from_le_bytes([LM_BIN[8], LM_BIN[9], LM_BIN[10], LM_BIN[11]]) as usize;
+        for (sym, reads) in [(LM_BIN[head], true), (V as u8 - 1, true), (V as u8, false), (200, false)] {
+            let mut bad = LM_BIN.to_vec();
+            bad[head] = sym;
+            assert_eq!(Lm::parse(&bad).is_ok(), reads, "symbol {sym}");
+        }
+        // Constants no search can run with.
+        for (key, values) in [("beam", ["0", "1e18", "nan"]), ("alpha", ["inf", "nan", "x"])] {
+            for v in values {
+                assert!(Lm::parse(&with_constant(key, v)).is_err(), "{key}={v}");
+            }
+        }
+        assert_eq!(Lm::parse(&with_constant("beam", "32")).unwrap().decode["beam"], 32.0);
         let lm = Lm::parse(LM_BIN).unwrap();
         let other: Vec<char> = ('a'..='z').collect();
         assert!(Reader::new(Some(&lm), &other).is_err(), "a network of another alphabet");

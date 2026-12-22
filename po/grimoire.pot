@@ -9554,8 +9554,6 @@ msgstr ""
 msgid "Update to"
 msgstr ""
 
-#. TRANSLATORS: the uninstall page's buttons (each about 1400 px at 40 px, an icon beside it): delete
-#. everything of the package, its saved data included (the default) ...
 #: rust/src/packagestore.rs
 msgid "Uninstall"
 msgstr ""
@@ -9675,10 +9673,13 @@ msgid ""
 "it. Your layout is kept."
 msgstr ""
 
+#. TRANSLATORS: the uninstall page's buttons (each about 1400 px at 40 px, an icon beside it): delete
+#. everything of the package, its saved data included (the default) ...
 #: rust/src/packagestore.rs
 msgid "Uninstall and delete its data"
 msgstr ""
 
+#. TRANSLATORS: ... or remove the package but keep its saved data for a later install from the same source.
 #: rust/src/packagestore.rs
 msgid "Uninstall, keep its data"
 msgstr ""
