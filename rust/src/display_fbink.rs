@@ -420,6 +420,12 @@ struct Quiet {
     du_done: u32,
     /// the newest marker it took on
     handed: u32,
+    /// the DU one to wait for: when it was sent, whether as A2, and with nothing of Grimoire's on the panel
+    du_at: u32,
+    du_quick: bool,
+    du_alone: bool,
+    /// how long those waited for took, since the log last said it
+    took: FastTimes,
 }
 static Q: Mutex<Quiet> = Mutex::new(Quiet {
     on: false,
@@ -433,6 +439,10 @@ static Q: Mutex<Quiet> = Mutex::new(Quiet {
     du_wait: 0,
     du_done: 0,
     handed: 0,
+    du_at: 0,
+    du_quick: false,
+    du_alone: false,
+    took: FastTimes::new(),
 });
 /// work for the thread
 static Q_CV: Condvar = Condvar::new();
@@ -456,6 +466,8 @@ fn quiet_main() {
         if !gray {
             q.du_wait = 0;
         }
+        // (this one's: a newer one may be sent while it waits)
+        let (at, quick, alone) = (q.du_at, q.du_quick, q.du_alone);
         let fd = q.fd;
         drop(q);
         let rc = wait_done(fd, m);
@@ -474,17 +486,23 @@ fn quiet_main() {
             q.gray_n -= 1;
         } else {
             q.du_done = m;
+            if rc >= 0 {
+                fast_took(&mut q.took, quick, alone, now_ms().wrapping_sub(at));
+            }
         }
         Q_IDLE.notify_all();
     }
 }
 
-fn quiet_sent(marker: u32, gray: bool) {
+// (`at`: just before it was handed to the driver; `quick`: a fast one that went as A2)
+fn quiet_sent(marker: u32, gray: bool, quick: bool, at: u32) {
     let mut q = qlock();
     if q.fd < 0 {
         return;
     }
     if !gray {
+        let alone = q.gray_n == 0 && q.du_done == q.du_sent;
+        (q.du_at, q.du_quick, q.du_alone) = (at, quick, alone);
         q.du_sent = marker;
         q.du_wait = marker;
         q.handed = marker;
@@ -1123,6 +1141,13 @@ fn send_refresh(s: &mut State, r: Rect, mode: RefreshMode, wfm: i32, flashing: b
             s.g_count[3],
             s.g_fail
         );
+        // (and how long the fast ones took on the panel, as the thread that waits for them saw it)
+        let took = std::mem::take(&mut qlock().took);
+        for quick in [false, true] {
+            if let Some(line) = fast_times_line(&took, quick) {
+                qlog!("%s", &line);
+            }
+        }
         // (and what the settles with Ink edges at Solid answered, when one did since the last line. With Smooth no count
         // rises: at most one line follows a switch from Solid, for the counts that rose before it.)
         if let Some(line) = settle_counts_line(&mut s.g_settles) {
@@ -1215,6 +1240,7 @@ pub fn display_present(screen: &Canvas, r: Rect, mode: RefreshMode) {
         if mode == RefreshMode::Fast && s.g_pen_mode && padded && (s.g_st.current_rota & 1) != 0 {
             r = fbpack_pen_region(r, s.PW, s.PH);
         }
+        let at = now_ms();
         let ret = send_refresh(s, r, mode, wfm, flashing);
         let marker = fbink_get_last_marker();
         if ret >= 0 && (mode == RefreshMode::Clean || mode == RefreshMode::Full) {
@@ -1225,7 +1251,7 @@ pub fn display_present(screen: &Canvas, r: Rect, mode: RefreshMode) {
                 s.g_pen_marker = marker;
                 s.g_pen_last_ms = now_ms();
             } else {
-                quiet_sent(marker, mode != RefreshMode::Fast);
+                quiet_sent(marker, mode != RefreshMode::Fast, quick, at);
             }
         }
         let ink = live_ink_frame(&mut s.g_ink, mode, now_ms());

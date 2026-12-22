@@ -218,6 +218,8 @@
 - **Link to Napture: the first session after pairing** (#621). A computer's first session right after pairing could be
   dropped before it was confirmed, so its first try failed. The log also names the code of each pairing or session step
   the device refuses, never a key or a number.
+- **A quicker open app on the Kindle** (#651). grimoire.log says how long the fast refreshes took on the panel, DU and A2
+  apart, with the refresh counts it already writes.
 
 <!-- RELEASE-PLACEHOLDER (2.5.0): what 2.5.0 brings after 2.4.0-beta.1 (nebuff's Polish and Japanese texts, fixes, new features), one entry each in plain words, then delete this line. -->
 

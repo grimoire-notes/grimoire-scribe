@@ -4326,3 +4326,16 @@ screen where noted):
     follows. A box drawn by hand over part of a tab before this version: does a tap anywhere on that tab follow it,
     never offering a second link? A planner's Index page, Custom layout..., Use layout: is its heading unchanged (no
     date added)?
+
+## 2.5, an open app's passes on the Kindle (issue #651): device checks
+
+Not run on a device. The changes are separate commits, so that a fault here can be told to one of them. The app to
+test with is one whose manifest has `spec.quick_refresh: true` and that asks to be drawn again while it plays.
+
+1. **How long a fast refresh takes**: play for two minutes with a paired keyboard, then
+
+       grep -E "display: (refreshes so far|DU on|A2 on)" /mnt/us/grimoire/grimoire.log | tail -n 20
+
+   Is there a line for DU, and one for A2 when "as A2" rose? Is DU's mean of those sent alone near 190 ms, and A2's near
+   95 ms, at room temperature (docs/INK-PERFORMANCE.md, The panel's own timing)? The kernel's log has no new lines from
+   hwtcon after a run (`dmesg | grep -i hwtcon | tail`).

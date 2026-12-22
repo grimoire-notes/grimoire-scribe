@@ -461,6 +461,64 @@ pub const SETTLE_WHOLE_KINDS: usize = 6;
 pub static K_SETTLE_WHOLE: [&str; SETTLE_WHOLE_KINDS] =
     ["no frame known", "a refresh failed", "colour panel", "no record of the panel", "row out of range", "state changed during the scan"];
 
+/// How long the fast refreshes of one waveform took, from the moment they were handed to the driver to its word that
+/// they ended: a platform's own count, kept by whatever waits for them anyway, for its log (fast_times_line). One sent
+/// while another was still on the panel may have waited its turn there, so its time is not the waveform's own: those
+/// are told apart from the ones sent `alone`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct FastTime {
+    pub alone: u32,
+    alone_ms: u32,
+    least: u32,
+    most: u32,
+    pub behind: u32,
+    behind_ms: u32,
+}
+
+/// A two-level waveform's times, and the quick one's (display_quick).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct FastTimes([FastTime; 2]);
+
+impl FastTimes {
+    pub const fn new() -> FastTimes {
+        const NONE: FastTime = FastTime { alone: 0, alone_ms: 0, least: 0, most: 0, behind: 0, behind_ms: 0 };
+        FastTimes([NONE; 2])
+    }
+}
+
+/// A fast refresh (`quick`, or not) ended `ms` after it was sent, `alone` or behind another. No allocation: whoever
+/// waits for the panel may call it.
+pub fn fast_took(t: &mut FastTimes, quick: bool, alone: bool, ms: u32) {
+    let k = &mut t.0[quick as usize];
+    if alone {
+        k.least = if k.alone == 0 { ms } else { k.least.min(ms) };
+        k.most = k.most.max(ms);
+        k.alone += 1;
+        k.alone_ms = k.alone_ms.saturating_add(ms);
+    } else {
+        k.behind += 1;
+        k.behind_ms = k.behind_ms.saturating_add(ms);
+    }
+}
+
+/// The times of one waveform as a line for the log, None when nothing of it was waited for: "display: DU on the panel,
+/// sent to ended: 12 alone, mean 190 ms, 186 to 201; 30 sent behind another, mean 262 ms". Kindle names, as its is
+/// the one platform that counts them.
+pub fn fast_times_line(t: &FastTimes, quick: bool) -> Option<String> {
+    let k = &t.0[quick as usize];
+    let mut parts = Vec::new();
+    if k.alone > 0 {
+        parts.push(format!("{} alone, mean {} ms, {} to {}", k.alone, k.alone_ms / k.alone, k.least, k.most));
+    }
+    if k.behind > 0 {
+        parts.push(format!("{} sent behind another, mean {} ms", k.behind, k.behind_ms / k.behind));
+    }
+    if parts.is_empty() {
+        return None;
+    }
+    Some(format!("display: {} on the panel, sent to ended: {}", if quick { "A2" } else { "DU" }, parts.join("; ")))
+}
+
 /// What a display_settle_area that keeps a record has answered since the app started, for its log: plain counts,
 /// bumped as it answers and written out later, with the platform's refresh counts (settle_counts_line), so the
 /// settle itself writes no line for them. None rises with Ink edges at Smooth, whose settle never asks.
@@ -860,6 +918,38 @@ mod tests {
         settle_count_quiet(&mut top);
         assert!(!settle_count_whole(&mut top, SettleWhole::Changed));
         assert_eq!((top.quiet, top.whole[5]), (u32::MAX, u32::MAX));
+    }
+
+    // How long the fast refreshes took (FastTimes): DU and A2 apart, and those that had the panel to themselves apart
+    // from those sent behind another, whose wait for their turn is no waveform's length.
+    #[test]
+    fn fast_times_tell_the_waveforms_and_the_queued_ones_apart() {
+        let mut t = FastTimes::new();
+        assert_eq!(t, FastTimes::default());
+        assert_eq!((fast_times_line(&t, false), fast_times_line(&t, true)), (None, None));
+        for ms in [190, 186, 200] {
+            fast_took(&mut t, false, true, ms);
+        }
+        assert_eq!(fast_times_line(&t, false).as_deref(), Some("display: DU on the panel, sent to ended: 3 alone, mean 192 ms, 186 to 200"));
+        assert_eq!(fast_times_line(&t, true), None, "none went as A2");
+        fast_took(&mut t, false, false, 300);
+        fast_took(&mut t, false, false, 260);
+        fast_took(&mut t, true, true, 96);
+        assert_eq!(
+            fast_times_line(&t, false).as_deref(),
+            Some("display: DU on the panel, sent to ended: 3 alone, mean 192 ms, 186 to 200; 2 sent behind another, mean 280 ms")
+        );
+        assert_eq!(fast_times_line(&t, true).as_deref(), Some("display: A2 on the panel, sent to ended: 1 alone, mean 96 ms, 96 to 96"));
+        // one that had to wait only
+        let mut t = FastTimes::new();
+        fast_took(&mut t, true, false, 150);
+        assert_eq!(fast_times_line(&t, true).as_deref(), Some("display: A2 on the panel, sent to ended: 1 sent behind another, mean 150 ms"));
+        // sums at their top stay there
+        for alone in [true, false] {
+            fast_took(&mut t, true, alone, u32::MAX);
+            fast_took(&mut t, true, alone, u32::MAX);
+        }
+        assert!(fast_times_line(&t, true).is_some());
     }
 
     #[test]

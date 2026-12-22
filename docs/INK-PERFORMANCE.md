@@ -112,6 +112,17 @@ zone 8, `/proc/hwtcon/temp`):
 
 The lengths grow as it gets colder: at 15 to 18 °C DU takes 25 frames (294 ms), below 3 °C 53.
 
+Those are the table's lengths. grimoire.log says what the panel took (#651): with the refresh
+counts' line (`display: refreshes so far: ...`) goes one for each of DU and A2 that was waited for
+since the last, `display: A2 on the panel, sent to ended: 41 alone, mean 97 ms, 93 to 118; 6 sent
+behind another, mean 160 ms` (an invented example). The time runs from just before the refresh is
+handed to the driver to the driver's word that it ended, so it holds the driver's own work too.
+*Alone* are the ones sent with nothing else of Grimoire's on the panel; one sent *behind another*
+may have waited its turn, so its time says how late it was, not how long the waveform is. It is
+read off the waits that the quiet thread (Pen mode, below) makes in any case: nothing more is asked
+of the driver, and only the newest fast refresh is waited for, so in a run of overlapping ones
+some are in no count. Frames sent in pen mode are in none.
+
 DU starts a white pixel toward black on its first frame. From a gray it first drives the pixel
 toward white, then to black:
 
