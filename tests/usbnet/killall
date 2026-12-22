@@ -1,0 +1,5 @@
+#!/bin/sh
+# killall for the launcher's test of the USB cable: records the call, and whether a gadget still holds the port then.
+. "${0%/*}/fake.lib"
+if [ -d "$GRIMOIRE_SYSROOT/sys/kernel/config/usb_gadget/grimoire" ]; then port=held; else port=free; fi
+fake killall "$@" "(USB port $port)"

@@ -6,6 +6,8 @@
 #   slow              the first frame after 3 s, then a beat every 2 s; exits after about 7 s
 #   hang              never beats (no first frame)
 #   stale             beats once, then never again
+#   cable             draws and beats, turns Live view over the USB cable on as Grimoire does (app/usbnet.sh up), and
+#                     dies without a word (SIGKILL)
 #   update            draws and beats as normal, then does what Settings > Updates' Update now does
 #                     once the download is verified: writes the package and its one-package feed to
 #                     grimoire/.cache/update/ (unless FAKE_NO_PACKAGE=1), asks for the update (the
@@ -59,6 +61,10 @@ if [ "${FAKE_MODE:-}" = update ]; then
         echo '{"packages":{}}' >"$GRIMOIRE_ROOT/.cache/update/manifest.json"
     fi
     echo preview >"${GRIMOIRE_UPDATE_REQUEST:?}"
+fi
+if [ "${FAKE_MODE:-}" = cable ]; then
+    GRIMOIRE_USB_MAC="02:11:22:33:44:55 06:66:77:88:99:aa" sh "${GRIMOIRE_USB_SCRIPT:?}" up 8765 | sed 's/^/grimoire cable /' >>"$SHIM_LOG"
+    kill -KILL $$
 fi
 sleep 0.3
 echo "grimoire exits" >>"$SHIM_LOG"

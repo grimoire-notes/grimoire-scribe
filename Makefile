@@ -170,7 +170,7 @@ $(CBUILD)/host/grimoire-headless: $(CORE_SRC) $(UI_SRC) $(APP_SRC) $(SIM_PLAT) $
 # 8765, plus the job's slot), the longest first by tests/scenario-times.txt; a dependant starts once
 # its root has finished. Each run's output is in build/scen-logs/NAME.log; one line per run is
 # printed as it ends, the failed runs' logs whole at the end, then "SCENARIOS FAILED: ..." as before.
-SIM_HOOKS := GRIMOIRE_WIFI_SCRIPT GRIMOIRE_HOST GRIMOIRE_PASSCODE GRIMOIRE_SIM_ADDRS GRIMOIRE_HTTPD_DELAY_MS GRIMOIRE_BG_DELAY_MS GRIMOIRE_SIM_PRESSURE \
+SIM_HOOKS := GRIMOIRE_WIFI_SCRIPT GRIMOIRE_USB_SCRIPT GRIMOIRE_HOST GRIMOIRE_PASSCODE GRIMOIRE_SIM_ADDRS GRIMOIRE_HTTPD_DELAY_MS GRIMOIRE_BG_DELAY_MS GRIMOIRE_SIM_PRESSURE \
              GRIMOIRE_SIM_PEN_BUTTON2 GRIMOIRE_SIM_TOUCH_SLOTS GRIMOIRE_SIM_NO_SERVICES GRIMOIRE_SIM_NO_LIGHT GRIMOIRE_SIM_LIGHT_SENSOR GRIMOIRE_SIM_SYSTEM_STATUS GRIMOIRE_SIM_DEVICE_NAME GRIMOIRE_SIM_RELEASE_FEED GRIMOIRE_SIM_RELEASE_PAGES GRIMOIRE_SIM_OPENS_LINKS GRIMOIRE_SIM_COMPUTER GRIMOIRE_SIM_ONLINE_ONLY GRIMOIRE_SIM_SYSTEM_TYPE GRIMOIRE_SIM_CLIPBOARD GRIMOIRE_SIM_KEYBOARD_FIRST GRIMOIRE_TOUCH_TUNE SIM_TOUCH_SLOTS TOUCH_TUNE \
              GRIMOIRE_BT_API GRIMOIRE_UPDATE_SCRIPT GRIMOIRE_UPDATE_REQUEST FAKE_UPDATE_PREVIEW FAKE_UPDATE_STABLE FAKE_UPDATE_FAIL \
              GRIMOIRE_SIM_STATS GRIMOIRE_SIM_SIZE GRIMOIRE_CHECK_FIT GRIMOIRE_LANG GRIMOIRE_L10N_DIR GRIMOIRE_ANNOTATE \
@@ -555,11 +555,11 @@ KOPLUGIN_ZIP := KOReader plugin (optional)
 # beside the fonts' OFL texts, in app/licenses and in the KOReader patches' fonts/Grimoire.
 ICON_LICENSES := assets/MaterialDesignIcons-LICENSE.txt assets/MaterialDesignIcons-Apache-2.0.txt
 package: $(BUILD)/dist/Grimoire.zip
-$(BUILD)/dist/Grimoire.zip: $(BUILD)/kindle/grimoire kindle/Grimoire.sh kindle/app/grimoire.sh kindle/app/bluetooth.sh kindle/app/wifi.sh kindle/app/update.sh $(RESET_SH) \
+$(BUILD)/dist/Grimoire.zip: $(BUILD)/kindle/grimoire kindle/Grimoire.sh kindle/app/grimoire.sh kindle/app/bluetooth.sh kindle/app/wifi.sh kindle/app/usbnet.sh kindle/app/update.sh $(RESET_SH) \
                            assets/icon.png kindle/README.txt LICENSE VERSION Makefile tools/archive.py tools/crate_licenses.py rust/Cargo.lock $(BUILD)/dist/source-date $(wildcard assets/*-OFL-1.1.txt) $(ICON_LICENSES) \
                            $(wildcard third_party/stb_*.h) $(VENDOR_LICENSES) $(FBINK_SRC) $(KOPLUGIN_SRC) $(KOPATCH_SRC) $(KOLEGACY_SRC) kindle/koreader/PATCHES.txt
 	rm -rf $(PKG) && mkdir -p $(PKG)/documents $(PKG)/app/licenses
-	cp $(BUILD)/kindle/grimoire kindle/app/grimoire.sh kindle/app/bluetooth.sh kindle/app/wifi.sh kindle/app/update.sh $(PKG)/app/
+	cp $(BUILD)/kindle/grimoire kindle/app/grimoire.sh kindle/app/bluetooth.sh kindle/app/wifi.sh kindle/app/usbnet.sh kindle/app/update.sh $(PKG)/app/
 	mkdir -p $(PKG)/app/koreader/grimoire.koplugin "$(PKG)/$(KOPLUGIN_ZIP)/grimoire.koplugin"
 	cp $(KOPLUGIN_SRC) $(PKG)/app/koreader/grimoire.koplugin/
 	mkdir -p $(PKG)/app/koreader/patches "$(PKG)/KOReader patches (optional)"
@@ -627,7 +627,7 @@ $(BUILD)/dist/Grimoire.zip: $(BUILD)/kindle/grimoire kindle/Grimoire.sh kindle/a
 	    echo; echo "FBInk's CREDITS:"; echo; cat $(PKG)/dfa.credits; } > $$out/dfa-LICENSE.txt; \
 	  rm -f $(PKG)/utf8.head $(PKG)/dfa.head $(PKG)/utf8.credits $(PKG)/dfa.credits
 	chmod +x $(PKG)/app/grimoire $(PKG)/app/grimoire.sh
-	python3 tools/archive.py tar $(BUILD)/dist/app.tar -C $(PKG)/app grimoire grimoire.sh bluetooth.sh wifi.sh update.sh CAPABILITIES licenses koreader
+	python3 tools/archive.py tar $(BUILD)/dist/app.tar -C $(PKG)/app grimoire grimoire.sh bluetooth.sh wifi.sh usbnet.sh update.sh CAPABILITIES licenses koreader
 	base64 -i assets/icon.png | tr -d '\n' > $(BUILD)/dist/icon.b64
 	id=$$(shasum $(BUILD)/dist/app.tar 2>/dev/null | cut -c1-12); \
 	[ -n "$$id" ] || id=$$(sha1sum $(BUILD)/dist/app.tar 2>/dev/null | cut -c1-12); \
@@ -747,6 +747,7 @@ host-checks:
 	BUILD=$(BUILD) $(SCEN_LANG) tests/share_check.sh $(BUILD)/scen/b_library
 	BUILD=$(BUILD) tests/live_check.sh
 	BUILD=$(BUILD) tests/bt_check.sh
+	$(MAKE) usbnet-check
 	$(BUILD)/host/grimoire-export --force $(BUILD)/scen/b_library $(BUILD)/export-check
 rust-headless: headless
 rust-tools: tools
@@ -780,3 +781,7 @@ c-package: c-kindle
 .PHONY: wifi-check
 wifi-check:
 	python3 -I tests/test_wifi_sh.py
+# app/usbnet.sh (Live view over the USB cable) against a kernel made of files (tests/usbnet). Part of rust-check.
+.PHONY: usbnet-check
+usbnet-check:
+	python3 -I tests/test_usbnet_sh.py

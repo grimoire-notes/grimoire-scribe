@@ -1,0 +1,17 @@
+#!/bin/sh
+# ifconfig for kindle/app/usbnet.sh's tests: the addresses are files in $SHIM_STATE/addr, named by interface.
+. "${0%/*}/fake.lib"
+fake ifconfig "$@"
+/bin/mkdir -p "${SHIM_STATE:?}/addr"
+if [ $# = 0 ]; then
+    for f in "$SHIM_STATE"/addr/*; do
+        [ -e "$f" ] && printf '%s\n          inet addr:%s  Mask:255.255.255.0\n' "${f##*/}" "$(cat "$f")"
+    done
+    exit 0
+fi
+[ -d "$NET/$1" ] || exit 1
+case "${2:-}" in
+0.0.0.0 | down) rm -f "$SHIM_STATE/addr/$1" ;;
+up) ;;
+*) echo "$2" >"$SHIM_STATE/addr/$1" ;;
+esac

@@ -1,0 +1,3 @@
+#!/bin/sh
+# usleep for kindle/app/usbnet.sh's tests: a real wait (its limits are counted in these), not recorded.
+exec sleep "$(awk -v us="$1" 'BEGIN { print us / 1000000 }')"

@@ -1,0 +1,17 @@
+#!/bin/sh
+# iptables for kindle/app/usbnet.sh's tests: the INPUT chain is a file, a rule a line ($SHIM_STATE/iptables).
+. "${0%/*}/fake.lib"
+fake iptables "$@"
+f=${SHIM_STATE:?}/iptables
+[ -e "$f" ] || : >"$f"
+verb=$1
+shift 2
+case "$verb" in
+-I) { echo "$*"; cat "$f"; } >"$f.new" ;;
+-A) { cat "$f"; echo "$*"; } >"$f.new" ;;
+-D)
+    grep -qxF -- "$*" "$f" || exit 1
+    awk -v r="$*" '$0 == r && !done { done = 1; next } { print }' "$f" >"$f.new"
+    ;;
+esac
+mv "$f.new" "$f"

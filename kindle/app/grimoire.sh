@@ -285,6 +285,11 @@ restore() {
     if [ "$IPTABLES_UDP_ADDED" = yes ]; then
         iptables -D INPUT -i wlan0 -p udp --dport "$LINK_PORT" -j ACCEPT 2>/dev/null
     fi
+    # Live view over the USB cable, should Grimoire have left it up: the port is free again before the
+    # Kindle's USB service (or KOReader, which has it paused) goes on. With nothing up it does nothing.
+    if [ -f "$DIR/usbnet.sh" ]; then
+        GRIMOIRE_ROOT="$ROOT" sh "$DIR/usbnet.sh" stop-owned >/dev/null 2>>"$LOG"
+    fi
     if [ "$VOLUMD_STOPPED" = yes ]; then
         killall -CONT volumd 2>/dev/null
     fi
@@ -520,7 +525,7 @@ fi
 UPDATE_SCRIPT=$DIR/update.sh
 if [ "${GRIMOIRE_DEV:-}" = 1 ]; then UPDATE_SCRIPT=""; fi
 GRIMOIRE_AWESOME_STOPPED="$APP_AWESOME" GRIMOIRE_PILLOW_DISABLED="$APP_PILLOW" GRIMOIRE_PASSCODE="$PASSCODE_NOTE" GRIMOIRE_HOST="$HOSTED" \
-    GRIMOIRE_ANNOTATE="$ANNOTATE" GRIMOIRE_BOOK="$BOOK" GRIMOIRE_ROOT="$ROOT" GRIMOIRE_WIFI_SCRIPT="$DIR/wifi.sh" GRIMOIRE_BT_SCRIPT="$DIR/bluetooth.sh" \
+    GRIMOIRE_ANNOTATE="$ANNOTATE" GRIMOIRE_BOOK="$BOOK" GRIMOIRE_ROOT="$ROOT" GRIMOIRE_WIFI_SCRIPT="$DIR/wifi.sh" GRIMOIRE_BT_SCRIPT="$DIR/bluetooth.sh" GRIMOIRE_USB_SCRIPT="$DIR/usbnet.sh" \
     GRIMOIRE_UPDATE_SCRIPT="$UPDATE_SCRIPT" GRIMOIRE_UPDATE_REQUEST="$TMP/grimoire-update" \
     "$DIR/grimoire" >>"$LOG" 2>&1 &
 QPID=$!

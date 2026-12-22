@@ -1,0 +1,10 @@
+#!/bin/sh
+# pidof for kindle/app/usbnet.sh's tests: volumd as $SHIM_STATE/pidof/volumd says; the DHCP servers of this test alone,
+# by its own scratch folder in their command line.
+. "${0%/*}/fake.lib"
+fake pidof "$@"
+if [ "$1" = udhcpd ]; then
+    ps -axo pid=,command= | grep -F "udhcpd -f ${GRIMOIRE_TMP:?}/" | grep -v grep | awk '{ print $1 }'
+else
+    cat "${SHIM_STATE:?}/pidof/$1" 2>/dev/null
+fi

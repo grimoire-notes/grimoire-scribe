@@ -1,0 +1,23 @@
+# What the stand-ins of kindle/app/usbnet.sh's tests share (tests/test_usbnet_sh.py, tests/launcher_check.sh): each
+# records its call in $SHIM_LOG. FAKE_KILL_AT=N: the Nth call of a script kills it (SIGKILL) before anything is done;
+# FAKE_SLOW=TOOL: that tool takes a second first; FAKE_HANG=TOOL: that one never comes back.
+# shellcheck shell=sh disable=SC2034,SC2046
+NET=${GRIMOIRE_SYSROOT:?}/sys/class/net
+MODULES=$GRIMOIRE_SYSROOT/sys/module
+script_above() {
+    ps -axo pid=,ppid=,command= | awk -v p="$1" '{ up[$1] = $2; ours[$1] = /usbnet\.sh / }
+        END { while (ours[p]) { print p; p = up[p] } }'
+}
+fake() {
+    echo "$*" >>"${SHIM_LOG:?}"
+    if [ -n "${FAKE_KILL_AT:-}" ]; then
+        echo . >>"${SHIM_STATE:?}/count"
+        if [ "$(($(wc -l <"$SHIM_STATE/count")))" = "$FAKE_KILL_AT" ]; then
+            # (with the subshell that made the call, when it was made in one)
+            kill -KILL $(script_above "$PPID")
+            exit 1
+        fi
+    fi
+    if [ "${FAKE_SLOW:-}" = "$1" ]; then sleep 1; fi
+    if [ "${FAKE_HANG:-}" = "$1" ]; then exec sleep 30; fi
+}
