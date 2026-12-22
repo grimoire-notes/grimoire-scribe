@@ -9,9 +9,12 @@
 #   before: GRIMOIRE_LIVE_PEN_SOURCE=ring, the samples the main loop's input path stores in the ring,
 #           which leave only when it reads the pens: in bursts, up to a stall late.
 #   after:  the pen viewer's own reader of the node, whatever the main loop does.
-# Prints both, and fails unless the viewer's own reader delivers nearly every frame, its 90th
-# percentile is under 25 ms, and it beats the ring's median. A raw run that misses is measured once
-# more, and the second run decides: a busy machine (CI's macOS runner, issue #56) can keep the
+#   pipe:   the same where there is no node to open: pipes, one for each viewer slot
+#           (GRIMOIRE_SIM_RAWPEN_PIPE, issue #629), a whole frame at a time, written only while the
+#           viewer has its own open (tests/live_pen_pipe.py has what becomes of them otherwise).
+# Prints them, and fails unless the viewer's own reader delivers nearly every frame, its 90th
+# percentile is under 25 ms, and it beats the ring's median, from the node and from its pipe. A run
+# that misses is measured once more, and the second run decides: a busy machine (CI's macOS runner, issue #56) can keep the
 # feeder, the pen viewer or the reader here off the CPU for longer than the main loop is held, once,
 # while samples that wait for the main loop wait in every run. Standard library only.
 # usage: live_pen_stall.py <port> <grimoire-headless> <out dir>
@@ -84,11 +87,14 @@ def run(mode, name=None):
         f.write(script + 'hold %s/never\n' % d)
     fifo_main, fifo_viewer = os.path.join(d, 'raw-main'), os.path.join(d, 'raw-viewer')
     os.mkfifo(fifo_main)
-    os.mkfifo(fifo_viewer)
+    slots = [fifo_viewer + '.0', fifo_viewer + '.1'] if mode == 'pipe' else [fifo_viewer]
+    for p in slots:
+        os.mkfifo(p)
     env = {k: v for k, v in os.environ.items() if not k.startswith('GRIMOIRE_')}
     env.update(GRIMOIRE_ROOT=os.path.join(d, 'root'), GRIMOIRE_SCRIPT=os.path.join(d, 'card.qs'),
                GRIMOIRE_SHOTS=os.path.join(d, 'shots'), GRIMOIRE_LANG='en', GRIMOIRE_SIM_ADDRS='en0=127.0.0.1',
-               GRIMOIRE_SIM_RAWPEN_MAIN=fifo_main, GRIMOIRE_SIM_RAWPEN=fifo_viewer, GRIMOIRE_SIM_STALL_MS=str(STALL_MS))
+               GRIMOIRE_SIM_RAWPEN_MAIN=fifo_main, GRIMOIRE_SIM_STALL_MS=str(STALL_MS))
+    env['GRIMOIRE_SIM_RAWPEN_PIPE' if mode == 'pipe' else 'GRIMOIRE_SIM_RAWPEN'] = fifo_viewer
     if mode == 'ring':
         env['GRIMOIRE_LIVE_PEN_SOURCE'] = 'ring'
     log = os.path.join(d, 'app.log')
@@ -133,7 +139,12 @@ def run(mode, name=None):
         t = threading.Thread(target=reader, daemon=True)
         t.start()
         time.sleep(0.3)  # (the viewer has opened its node)
-        fds = [os.open(p, os.O_RDWR | os.O_NONBLOCK) for p in (fifo_main, fifo_viewer)]
+        fds = [os.open(fifo_main, os.O_RDWR | os.O_NONBLOCK)]
+        for p in slots:
+            try:
+                fds.append(os.open(p, (os.O_WRONLY if mode == 'pipe' else os.O_RDWR) | os.O_NONBLOCK))
+            except OSError:
+                pass  # (the pipe of the slot with no viewer: nobody reads it)
         sent = set()
         lag = 0.0  # how far the feeder itself fell behind its frames' times (ms): the machine's share
         start = time.monotonic()
@@ -150,6 +161,10 @@ def run(mode, name=None):
                 ev += [(1, 0x14a, 1), (3, 0x18, 2000)]
             if i == FRAMES - 50:
                 ev += [(1, 0x14a, 0), (3, 0x18, 0)]
+            if mode == 'pipe':  # (the whole state, every time)
+                touch = 50 <= i < FRAMES - 50
+                ev = [(1, 0x140, 1), (1, 0x141, 0), (1, 0x14a, int(touch)), (1, 0x14b, 0), (1, 0x14c, 0),
+                      (3, 0, x), (3, 1, y), (3, 0x18, 2000 if touch else 0), (3, 0x1a, 0), (3, 0x1b, 0)]
             data = frame(sec, usec, *ev)
             for fd in fds:
                 try:
@@ -188,17 +203,18 @@ def raw_ok(res, ring):
     return delivered >= 0.95 * n and bool(raw) and raw[1] < 25 and bool(ring) and raw[1] < ring[0]
 
 
-results = {mode: measure(mode) for mode in ('ring', 'raw')}
+results = {mode: measure(mode) for mode in ('ring', 'raw', 'pipe')}
 ring = stats(results['ring'][2])
-if not raw_ok(results['raw'], ring):
-    print('     (the raw run missed, the feeder itself up to %.1f ms behind its frames: measured once more)'
-          % results['raw'][3])
-    results['raw'] = measure('raw', 'raw-again')
-raw = stats(results['raw'][2])
-check('the pen viewer reads the raw node itself: nearly every frame comes (%d of %d)' % results['raw'][1::-1],
-      results['raw'][1] >= 0.95 * results['raw'][0])
-check('with the main loop busy, its samples still come at once (p90 %.1f ms, under 25)' % (raw[1] if raw else -1),
-      bool(raw) and raw[1] < 25)
-check('and sooner than the ring\'s, which waits for the main loop (p90 %.1f ms against its median %.1f)'
-      % (raw[1] if raw else -1, ring[0] if ring else -1), bool(raw) and bool(ring) and raw[1] < ring[0])
+for mode, what in (('raw', 'the raw node'), ('pipe', 'a pipe of its own')):
+    if not raw_ok(results[mode], ring):
+        print('     (the %s run missed, the feeder itself up to %.1f ms behind its frames: measured once more)'
+              % (mode, results[mode][3]))
+        results[mode] = measure(mode, mode + '-again')
+    n, delivered, delays, _ = results[mode]
+    own = stats(delays)
+    check('the pen viewer reads %s itself: nearly every frame comes (%d of %d)' % (what, delivered, n), delivered >= 0.95 * n)
+    check('with the main loop busy, its samples still come at once (p90 %.1f ms, under 25)' % (own[1] if own else -1),
+          bool(own) and own[1] < 25)
+    check('and sooner than the ring\'s, which waits for the main loop (p90 %.1f ms against its median %.1f)'
+          % (own[1] if own else -1, ring[0] if ring else -1), bool(own) and bool(ring) and own[1] < ring[0])
 sys.exit(fail)

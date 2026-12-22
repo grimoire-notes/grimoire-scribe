@@ -1233,6 +1233,166 @@ fn a_pen_viewer_reads_the_raw_node_itself() {
     canvas_free(&mut c2);
 }
 
+// ---- a pipe for each pen viewer (LiveRawMap.pipe) ----
+
+/// One whole frame as a platform's writer puts it into a pipe: every value the pen has, whatever changed.
+fn whole_frame(us: u64, near: bool, eraser: bool, touch: bool, x: i32, p: i32) -> Vec<LiveInputEvent> {
+    let ev = |type_, code, value| raw_ev(us / 1_000_000, us % 1_000_000, type_, code, value);
+    vec![
+        ev(KEY, 0x140, (near && !eraser) as i32),
+        ev(KEY, 0x141, (near && eraser) as i32),
+        ev(KEY, 0x14a, touch as i32),
+        ev(KEY, 0x14b, 0),
+        ev(KEY, 0x14c, 0),
+        ev(ABS, 0, x),
+        ev(ABS, 1, 800),
+        ev(ABS, 0x18, p),
+        ev(ABS, 0x1a, 0),
+        ev(ABS, 0x1b, 0),
+        ev(SYN, 0, 0),
+    ]
+}
+
+/// A pipe's write end as a writer gets it: never waiting, and only while there is a reader (within 2 s).
+fn pipe_writer(path: &str) -> i32 {
+    let c = std::ffi::CString::new(path).unwrap();
+    for _ in 0..200 {
+        // SAFETY: open reads the NUL-terminated path; the result is checked.
+        let fd = unsafe { libc::open(c.as_ptr(), libc::O_WRONLY | libc::O_NONBLOCK) };
+        if fd >= 0 {
+            return fd;
+        }
+        sleep_ms(10);
+    }
+    -1
+}
+
+// Each pen viewer reads its own pipe, while the main loop does nothing at all: whole frames as they come;
+// a drop breaks the stroke and the pen still down starts one of its own there; a writer that goes and
+// comes back is read on; what an ended viewer left in its pipe is never read by the next; asleep nothing
+// has the pipe open, and the wake opens it again.
+fn each_pen_viewer_reads_its_own_pipe() {
+    let mut dir = tl_tmp();
+    if dir.len() + "/penpipe-4294967295.1".len() > 127 {
+        dir = "/tmp".into(); // (as a_pen_viewer_reads_the_raw_node_itself)
+    }
+    let _ = std::fs::create_dir_all(&dir);
+    // SAFETY: getpid takes no arguments.
+    let stem = cformat!("%s/penpipe-%d", &dir, unsafe { libc::getpid() });
+    let paths = [live_pipe_path(&stem, 0), live_pipe_path(&stem, 1)];
+    check!(paths[1] == format!("{stem}.1"));
+    for p in &paths {
+        let c = std::ffi::CString::new(p.as_str()).unwrap();
+        // SAFETY: unlink and mkfifo read the NUL-terminated path.
+        unsafe { libc::unlink(c.as_ptr()) };
+        check!(unsafe { libc::mkfifo(c.as_ptr(), 0o600) } == 0);
+    }
+    check!(live_start(300, 400) == 0);
+    check!(live_pen_pipes() == [None, None]);
+    let style = LiveStyle { enabled: 1, tool: 2, clip: Rect { x: 0, y: 0, w: 300, h: 400 }, ..Default::default() };
+    live_set_capture(&LiveCapture { ok: true, editor: true, handled: 0, styles: [[style; 4]; 2] });
+    // (a device number of some other node: a pipe has none, and it is not looked at)
+    live_set_raw_map(Some(&LiveRawMap { pipe: true, dev: 7, ..raw_map(&stem) }));
+    let mut frames = Vec::new();
+    let join = || {
+        let sv = socket_pair();
+        check!(live_take_pen_viewer(sv[0], None));
+        close(sv[0]);
+        check!(skip_head(sv[1]));
+        check!(next_kind(sv[1], LIVE_HELLO).is_some() && next_kind(sv[1], LIVE_SAMPLES).is_some());
+        sv[1]
+    };
+    // (the last free slot is taken first)
+    let b = join();
+    check!(live_pen_pipes() == [None, Some(0)]);
+    let a = join();
+    check!(live_pen_pipes() == [Some(0), Some(0)]);
+    let (wa, wb) = (pipe_writer(&paths[0]), pipe_writer(&paths[1]));
+    check!(wa >= 0 && wb >= 0);
+    let (sec, usec) = mono_now();
+    let t0 = sec * 1_000_000 + usec;
+    // The same frames down both: both viewers have all of them (one pipe read by two would share them out).
+    for fd in [wa, wb] {
+        write_events(fd, &whole_frame(t0, true, false, false, 100, 0));
+        write_events(fd, &whole_frame(t0 + 2000, true, false, true, 110, 2048));
+        write_events(fd, &whole_frame(t0 + 4000, true, false, true, 120, 2048));
+    }
+    for fd in [a, b] {
+        let got = next_samples(fd, 3, &mut frames);
+        let flags: Vec<(u32, u8, u8)> = got.iter().map(|(_, s)| (u32_(s), s[16], s[17])).collect();
+        check!(flags == vec![(t0 as u32, LIVE_PEN_HOVER as u8, 0), (t0 as u32 + 2000, LIVE_PEN_TOUCH as u8, LIVE_DOWN | LIVE_DRAW), (t0 as u32 + 4000, LIVE_PEN_TOUCH as u8, LIVE_DRAW)]);
+    }
+    sleep_ms(50); // (said once they are on their way)
+    check!(live_pen_pipes() == [Some(t0 as u32 + 4000); 2]);
+    // The writer found the pipe full and dropped frames, a lift and another pen-down among them: the
+    // frame after says it all, and is a stroke's first with the line broken before it.
+    let mut evs = vec![raw_ev(sec, usec, SYN, 3, 0), raw_ev(sec, usec, SYN, 0, 0)];
+    evs.extend(whole_frame(t0 + 90_000, true, true, true, 200, 4095));
+    evs.extend(whole_frame(t0 + 92_000, true, true, true, 202, 4095));
+    write_events(wa, &evs);
+    let got = next_samples(a, 2, &mut frames);
+    check!(got.len() == 2 && got[0].1[17] == LIVE_GAP | LIVE_DOWN | LIVE_ERASER | LIVE_DRAW && u16(&got[0].1[8..]) == 110 && u16(&got[0].1[12..]) == 65535);
+    check!(got.len() == 2 && got[1].1[17] == LIVE_ERASER | LIVE_DRAW && u16(&got[1].1[8..]) == 111);
+    // The writer goes and comes back: no end of the pipe is read, and the stroke goes on.
+    close(wa);
+    check!(quiet(a, 100));
+    let wa = pipe_writer(&paths[0]);
+    write_events(wa, &whole_frame(t0 + 200_000, true, true, true, 210, 4095));
+    let got = next_samples(a, 1, &mut frames);
+    check!(got.len() == 1 && got[0].1[17] == LIVE_ERASER | LIVE_DRAW);
+    // A viewer that ends leaves its pipe with no reader, and one that comes takes the same one: what was
+    // written between, half a frame of it at the front, is not for it.
+    close(b);
+    let mut idle = false;
+    for _ in 0..200 {
+        live_poll(now_ms(), &mut idle);
+        if live_pen_pipes()[1].is_none() {
+            break;
+        }
+        sleep_ms(10);
+    }
+    check!(live_pen_pipes() == [Some(t0 as u32 + 200_000), None]);
+    let half = whole_frame(t0 + 210_000, true, false, true, 250, 100)[6..].iter().flat_map(ev_bytes).collect::<Vec<u8>>();
+    // SAFETY: write reads the bytes we own. (Rust's test program ignores SIGPIPE: an EPIPE here.)
+    check!(unsafe { libc::write(wb, half.as_ptr() as *const libc::c_void, half.len()) } < 0);
+    // (with an end of the test's own open for reading, the same bytes stay in the pipe)
+    let c = std::ffi::CString::new(paths[1].as_str()).unwrap();
+    // SAFETY: open reads the NUL-terminated path.
+    let keep = unsafe { libc::open(c.as_ptr(), libc::O_RDWR | libc::O_NONBLOCK) };
+    check!(unsafe { libc::write(wb, half.as_ptr() as *const libc::c_void, half.len()) } == half.len() as isize);
+    let b = join();
+    sleep_ms(100);
+    close(keep);
+    check!(live_pen_pipes()[1] == Some(0));
+    write_events(wb, &whole_frame(t0 + 300_000, true, false, false, 260, 0));
+    let got = next_samples(b, 1, &mut frames);
+    check!(got.len() == 1 && u32_(&got[0].1) == t0 as u32 + 300_000 && got[0].1[17] == 0);
+    // Asleep nobody has the pipes open, and the wake opens them again, with nothing held over.
+    live_set_state(LIVE_ASLEEP);
+    let mut st = [0u8; 3];
+    check!(next_state(a, &mut st) && next_state(b, &mut st));
+    sleep_ms(50);
+    let asleep = whole_frame(t0 + 400_000, true, false, true, 270, 900).iter().flat_map(ev_bytes).collect::<Vec<u8>>();
+    // SAFETY: as above.
+    check!(unsafe { libc::write(wa, asleep.as_ptr() as *const libc::c_void, asleep.len()) } < 0);
+    live_set_state(LIVE_AWAKE);
+    for fd in [a, b] {
+        check!(next_kind(fd, LIVE_HELLO).is_some() && next_kind(fd, LIVE_SAMPLES).is_some());
+    }
+    sleep_ms(50);
+    write_events(wa, &whole_frame(t0 + 500_000, true, false, true, 280, 900));
+    let got = next_samples(a, 1, &mut frames);
+    check!(got.len() == 1 && u32_(&got[0].1) == t0 as u32 + 500_000 && got[0].1[17] == LIVE_DOWN | LIVE_DRAW);
+    live_stop();
+    check!(live_pen_pipes() == [None, None]);
+    for fd in [a, b, wa, wb] {
+        close(fd);
+    }
+    for p in &paths {
+        let _ = std::fs::remove_file(p);
+    }
+}
+
 // The editor's panel and the clock's corner as layers (frame 9): sent with the batch they changed in,
 // whole, as PNGs of their rect; gone as w = 0; sent again after a hello.
 fn a_layer_comes_with_the_tiles_and_goes() {
@@ -1762,6 +1922,7 @@ fn test_live() {
     run!(a_raw_frame_is_placed_and_weighed_by_the_map);
     run!(raw_gate_follows_the_capture_state);
     run!(a_pen_viewer_reads_the_raw_node_itself);
+    run!(each_pen_viewer_reads_its_own_pipe);
     run!(a_layer_comes_with_the_tiles_and_goes);
     run!(a_matte_tells_the_drawing_from_what_is_under_it);
     run!(the_toast_layer_comes_moves_and_goes_only_while_awake);

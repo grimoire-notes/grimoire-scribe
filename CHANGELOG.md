@@ -215,6 +215,10 @@
   (docs/FORMAT.md).
 - New texts: Find's "No page names or handwriting match.", the Store's tag "Recognizer" and the question before one is
   uninstalled; Spanish has them, Polish and Japanese show them in English until their translator's text comes.
+- **Live view: the pen from a pipe** (#629). A platform whose system lets no app open the pen's digitizer can hand
+  Live view the pen's samples through named pipes, one for each browser that watches, as it hands them to Grimoire:
+  the quick ink then no longer waits while the page is being drawn (`LiveRawMap.pipe`, rust/PORTING.md). The Kindle
+  reads its digitizer itself, as before; nothing changes there.
 - **Link to Napture: the first session after pairing** (#621). A computer's first session right after pairing could be
   dropped before it was confirmed, so its first try failed. The log also names the code of each pairing or session step
   the device refuses, never a key or a number.
