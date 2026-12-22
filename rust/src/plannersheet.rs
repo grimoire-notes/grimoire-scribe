@@ -471,7 +471,8 @@ fn draw_main(s: &mut PlannerSheet, c: &mut Canvas, g: &Geo) {
         }
         let usable = live && s.on[k];
         ui_card(c, chip, if usable { ButtonStyle::Plain } else { ButtonStyle::Disabled });
-        let fg = if usable { 0 } else { crate::globalui::GUI_GRAY_DISABLED };
+        let fg = if usable { 0 } else { ui_ink(ButtonStyle::Disabled) };
+        let (face, chip) = (chip, ui_room(chip));
         let arrow_w = ui_px(56.0);
         let name_r = Rect { x: chip.x + ui_row_pad(), y: chip.y, w: (chip.w - 2 * ui_row_pad() - arrow_w).max(0), h: chip.h };
         let (label, named) = src_label(&s.src[k]);
@@ -482,8 +483,11 @@ fn draw_main(s: &mut PlannerSheet, c: &mut Canvas, g: &Geo) {
         }
         let arrow = Rect { x: chip.x + chip.w - ui_row_pad() / 2 - arrow_w, y: chip.y, w: arrow_w, h: chip.h };
         font_draw_centered(c, FontFace::Bold, ui_text_size(), arrow, "\u{203a}", fg);
+        if !usable {
+            ui_cut_face(c, face, ButtonStyle::Disabled);
+        }
         if usable {
-            hits_add(&mut s.hits, chip, B_LAYOUT, k as i32);
+            hits_add(&mut s.hits, face, B_LAYOUT, k as i32);
         }
     }
     // Notes pages: [-] 1 [+]

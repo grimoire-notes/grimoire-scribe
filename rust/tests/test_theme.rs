@@ -1,11 +1,15 @@
-// test_theme: the themes (theme.rs, #627). Two things are held here: every element whose drawing or measures a theme decides (ui.rs, globalui.rs), drawn in both themes at
-// three densities, against CRC-32s recorded on 65ab28c9, before the themes became rows of a table (theme.rs, #627).
+// test_theme: the themes (theme.rs, #627). Three things are held here: every element whose drawing or measures a theme
+// decides (ui.rs, globalui.rs), drawn at three densities, against CRC-32s recorded on 65ab28c9, before the themes became
+// rows of a table (Retro's, #638, which came after, stand in theme_values/retro.rs, which says how to fill it); that
+// Retro is black and white, in lines of whole units;
 // A density away from 300 dpi is here for the rounding: a measure that is split or added up in another order lands on
 // another pixel there. Record again (only for a change that means to look different) with
 //   GRIMOIRE_GOLDEN_PRINT=1 cargo test --test test_theme -- --nocapture
 // and no source but theme.rs asks which theme it is (nobody_else_asks_which_theme_it_is), with what no compiler can
 // name for a theme more: the tests, the scenarios, the share pages' styles and the packages' document (at the end).
 mod testlib;
+#[path = "theme_values/retro.rs"]
+mod values;
 use grimoire::globalui::*;
 use grimoire::prelude::*;
 use grimoire::theme::ShareType;
@@ -181,6 +185,7 @@ fn kit_tiles(s: &mut Sheet) {
             GuiFabShape::None => 0,
             GuiFabShape::Cut(k) => 1000 + k,
             GuiFabShape::Round(k) => 2000 + k,
+            GuiFabShape::Square => 3000,
         });
     }
     let sq = Rect::new(960, 420, gui_app_square_side(), gui_app_square_side());
@@ -253,8 +258,9 @@ fn crc_of(scene: fn(&mut Sheet)) -> u32 {
     crc
 }
 
-/// Recorded on 65ab28c9 (macOS, arm64): by density, then theme, then scene.
-const K_CRC: [[[u32; SCENES.len()]; UiTheme::COUNT]; DENSITIES.len()] = [
+/// Recorded on 65ab28c9 (macOS, arm64): by density, then theme, then scene; the two themes of that time. Retro's are in
+/// theme_values/retro.rs.
+const K_CRC: [[[u32; SCENES.len()]; 2]; DENSITIES.len()] = [
     [
         // 300 dpi: Gothic, Classic
         [
@@ -292,19 +298,27 @@ const K_CRC: [[[u32; SCENES.len()]; UiTheme::COUNT]; DENSITIES.len()] = [
 
 fn every_element_draws_what_it_drew() {
     let print = std::env::var_os("GRIMOIRE_GOLDEN_PRINT").is_some();
+    let mut retro = [[0; DENSITIES.len()]; SCENES.len()];
     for (d, dpi) in DENSITIES.into_iter().enumerate() {
         ui_init(dpi);
         for (t, theme) in UiTheme::ALL.into_iter().enumerate() {
             let name = theme.spec().id;
             ui_set_theme(theme);
             let got = SCENES.map(|(_, scene)| crc_of(scene));
+            let Some(recorded) = K_CRC[d].get(t) else {
+                assert_eq!(theme, UiTheme::Retro, "a theme more has values of its own: a file beside theme_values/retro.rs");
+                for (k, v) in got.into_iter().enumerate() {
+                    retro[k][d] = v;
+                }
+                continue;
+            };
             if print {
                 println!("    // {dpi} dpi, {name}\n    {got:#010x?}");
                 continue;
             }
             for (k, (scene, _)) in SCENES.iter().enumerate() {
-                if GOLDEN_HOST && got[k] != K_CRC[d][t][k] {
-                    eprintln!("  {scene}, {name}, {dpi} dpi: {:#010x}, recorded {:#010x}", got[k], K_CRC[d][t][k]);
+                if GOLDEN_HOST && got[k] != recorded[k] {
+                    eprintln!("  {scene}, {name}, {dpi} dpi: {:#010x}, recorded {:#010x}", got[k], recorded[k]);
                     check!(false);
                 }
             }
@@ -312,6 +326,11 @@ fn every_element_draws_what_it_drew() {
     }
     ui_init(300.0);
     ui_set_theme(UiTheme::Gothic);
+    if GOLDEN_HOST {
+        for (k, (scene, _)) in SCENES.iter().enumerate() {
+            values::retro_holds(scene, retro[k]);
+        }
+    }
 }
 
 #[test]
@@ -322,16 +341,192 @@ fn test_theme() {
     done();
 }
 
+// ---- black and white, in whole units (#638) ----
+
+/// Icons are Terminess's glyphs in every theme, smooth at their edges, until every IconKind has a picture in design
+/// pixels. Till then a scene here is drawn with its icons a pixel large, and what is left of one alone may be gray. With
+/// the pictures in, this is false, and the icons are held as everything else is.
+const ICONS_ARE_SMOOTH: bool = true;
+
+/// `draw` on white in Retro at `dpi`, the canvas W by H.
+fn in_retro(dpi: f32, draw: impl FnOnce(&mut Sheet)) -> Canvas {
+    let mut s = Sheet { c: Canvas::default(), told: Vec::new() };
+    assert_eq!(font_init(), 0);
+    ui_init(dpi);
+    ui_set_theme(UiTheme::Retro);
+    assert_eq!(canvas_init(&mut s.c, W, H), 0);
+    canvas_fill(&mut s.c, Rect::new(0, 0, W, H), 255);
+    if ICONS_ARE_SMOOTH {
+        font_with_icon_side_max(1, || draw(&mut s));
+    } else {
+        draw(&mut s);
+    }
+    ui_init(300.0);
+    ui_set_theme(UiTheme::Gothic);
+    s.c
+}
+
+/// The pixels of c that are neither black nor white, by what they are; those in a patch of three units each way
+/// at the most, are an icon's (one drawn hollow is drawn a few pixels round) while ICONS_ARE_SMOOTH.
+fn grays(c: &Canvas) -> Vec<(i32, i32, u8)> {
+    let at = |x: i32, y: i32| c.px[(y * c.stride + x) as usize];
+    let gray = |x: i32, y: i32| !matches!(at(x, y), 0 | 255);
+    let mut left: std::collections::BTreeSet<(i32, i32)> = (0..c.h).flat_map(|y| (0..c.w).map(move |x| (y, x))).filter(|&(y, x)| gray(x, y)).collect();
+    let mut out = Vec::new();
+    while let Some(first) = left.pop_first() {
+        // (one patch of gray: what touches it, at a corner too)
+        let mut patch = vec![first];
+        let mut k = 0;
+        while let Some(&(y, x)) = patch.get(k) {
+            patch.extend((-1..=1).flat_map(|dy| (-1..=1).map(move |dx| (y + dy, x + dx))).filter(|p| left.remove(p)));
+            k += 1;
+        }
+        let side = |of: fn(&(i32, i32)) -> i32| patch.iter().map(of).max().unwrap() - patch.iter().map(of).min().unwrap() + 1;
+        if !(ICONS_ARE_SMOOTH && side(|p| p.0) <= 12 && side(|p| p.1) <= 12) {
+            out.extend(patch.iter().map(|&(y, x)| (x, y, at(x, y))));
+        }
+    }
+    out
+}
+
+/// What in the scenes is not of Retro's drawing: the gray the frames' third column stands on, a picture's, and the
+/// ornament and the emblem, which no element draws in a theme that does not ask for them.
+const NOT_RETROS: [(&str, Rect); 2] = [("frames", Rect { x: 880, y: 20, w: 400, h: 1510 }), ("rules", Rect { x: 20, y: 200, w: 1380, h: 370 })];
+
+// Every element, with its text, in every state the scenes have: no pixel of it is gray.
+#[test]
+fn retro_is_black_and_white() {
+    for dpi in DENSITIES {
+        for (name, scene) in SCENES {
+            let c = in_retro(dpi, scene);
+            let other = |x: i32, y: i32| NOT_RETROS.iter().any(|(scene, r)| *scene == name && (r.x..r.x + r.w).contains(&x) && (r.y..r.y + r.h).contains(&y));
+            let found: Vec<_> = grays(&c).into_iter().filter(|&(x, y, _)| !other(x, y)).collect();
+            assert!(found.is_empty(), "{name}, {dpi} dpi: {} gray pixels, {:?}", found.len(), &found[..found.len().min(12)]);
+        }
+    }
+}
+
+type Shape = (&'static str, fn(&mut Canvas, Rect));
+/// How many of the first of SHAPES may be as small as an icon.
+const SMALL: usize = 11;
+/// Every element that has a line, an edge, a dot or a pattern, with no text and no icon in it, drawn in a rect.
+const SHAPES: [Shape; 39] = [
+    ("a box", |c, r| ui_box(c, r, 16, 0, 3)),
+    ("a primary box", |c, r| ui_box(c, r, 16, 0, 6)),
+    ("a picked box", |c, r| ui_box(c, r, 16, 0, 9)),
+    ("a disabled box", |c, r| ui_box(c, r, 16, 170, 3)),
+    ("a panel", |c, r| ui_panel(c, r, 16, 4)),
+    ("a well", |c, r| ui_well(c, r, 16, 140, 3)),
+    ("a ticked box", |c, r| ui_tick_box(c, r, 6, true, 3)),
+    ("a box not ticked", |c, r| ui_tick_box(c, r, 6, false, 3)),
+    ("a picture's frame", |c, r| ui_picture_frame(c, r, 16, 0, 4)),
+    ("a picked picture's frame", |c, r| ui_picture_frame(c, r, 16, 0, 9)),
+    ("the focus", |c, r| ui_focus_frame(c, r, 16, 6)),
+    ("a line", |c, r| ui_hline(c, r.x, r.x + r.w, r.y, 3, 120)),
+    ("a line down", |c, r| ui_vline(c, r.x, r.y, r.y + r.h, 2, 0)),
+    ("a divider", |c, r| ui_divider(c, r.x, r.x + r.w, r.y, 2, 190)),
+    ("a divider down", |c, r| ui_divider_v(c, r.x, r.y, r.y + r.h, 2, 190)),
+    ("a heading's band", |c, r| ui_heading_band(c, r, 225)),
+    ("a grip", |c, r| ui_grip(c, r)),
+    ("a dot", |c, r| ui_dot(c, r.x as f32 + 30.0, r.y as f32 + 30.0, 9.0, 0)),
+    ("a scroll's track", |c, r| ui_scroll_track(c, r, 200)),
+    ("a box in dashes", |c, r| ui_dash_rect(c, r, 3, 12, 9, 2)),
+    ("a rule", |c, r| ui_rule(c, r.x, r.x + r.w, r.y, 3, 0)),
+    ("a title's rule", |c, r| gui_title_rule(c, r.x, r.x + r.w, r.y)),
+    ("a foot's rule", |c, r| gui_foot_rule(c, r.x, r.x + r.w, r.y + 30)),
+    ("a section's break", |c, r| gui_section_break(c, r.x, r.x + r.w, r.y + 40)),
+    ("a hair rule", |c, r| gui_hair_rule(c, r.x, r.x + r.w, r.y)),
+    ("a button", |c, r| ui_button(c, r, IconKind::None, "", ButtonStyle::Plain)),
+    ("a primary button", |c, r| ui_button(c, r, IconKind::None, "", ButtonStyle::Primary)),
+    ("a disabled button", |c, r| ui_button(c, r, IconKind::None, "", ButtonStyle::Disabled)),
+    ("a card", |c, r| ui_card(c, r, ButtonStyle::Plain)),
+    ("a switch that is on", |c, r| ui_switch(c, r, true)),
+    ("a switch that is off", |c, r| ui_switch(c, r, false)),
+    ("a sheet", |c, r| _ = ui_sheet(c, r, "")),
+    ("a kit's button", |c, r| gui_button(c, r, IconKind::None, "", ButtonStyle::Plain)),
+    ("a round button", |c, r| gui_icon_button(c, r, IconKind::None, ButtonStyle::Plain)),
+    ("a chip", |c, r| gui_chip(c, r, "", false)),
+    ("a field", |c, r| _ = gui_text_field(c, r, IconKind::None, "", "")),
+    ("a select", |c, r| gui_select(c, r, "", "")),
+    ("the + button", |c, r| _ = gui_fab(c, r, IconKind::None)),
+    ("a battery", |c, r| gui_battery(c, r, 100)),
+];
+
+// A line, an edge or a dot is as thick as a whole number of units, at every density and wherever it stands: over what a
+// shape draws, no run of black pixels is thinner than that, or a unit and a part. (A box's own width is any number: a
+// run of more than a few units is its length.)
+#[test]
+fn retros_lines_are_whole_units() {
+    for (dpi, u) in DENSITIES.into_iter().zip([4, 3, 4]) {
+        for (k, (name, draw)) in SHAPES.into_iter().enumerate() {
+            for r in [Rect::new(41, 59, 403, 131), Rect::new(38, 57, 122, 121), Rect::new(33, 34, 37, 38)] {
+                if r.w < 100 && k >= SMALL {
+                    continue;
+                }
+                let c = in_retro(dpi, |s| draw(&mut s.c, r));
+                assert_eq!(grays(&c), [], "{name}, {dpi} dpi");
+                let black = |x: i32, y: i32| (0..c.w).contains(&x) && (0..c.h).contains(&y) && c.px[(y * c.stride + x) as usize] == 0;
+                let run = |x: i32, y: i32, dx: i32, dy: i32| {
+                    let far = |s: i32| (1..).take_while(|k| black(x + s * k * dx, y + s * k * dy)).count() as i32;
+                    1 + far(1) + far(-1)
+                };
+                let mut ink = 0;
+                for y in 0..260 {
+                    for x in 0..520 {
+                        if black(x, y) {
+                            let thick = run(x, y, 1, 0).min(run(x, y, 0, 1));
+                            assert!(thick % u == 0 || thick > 4 * u, "{name} in {r:?}, {dpi} dpi: {thick} px of black at {x}, {y}");
+                            ink += 1;
+                        }
+                    }
+                }
+                assert!(ink > 0, "{name} in {r:?}, {dpi} dpi: nothing drawn");
+            }
+        }
+    }
+}
+
+// The desk is on a grid fixed to the screen, so that a part drawn again joins what stands round it: one dot of a unit
+// in every eight square units.
+#[test]
+fn the_desk_is_the_same_whatever_part_of_it_is_drawn() {
+    for (dpi, u) in DENSITIES.into_iter().zip([4, 3, 4]) {
+        let whole = in_retro(dpi, |s| ui_ground(&mut s.c, Rect::new(0, 0, W, H)));
+        let parts = in_retro(dpi, |s| {
+            for y in (0..H).step_by(97) {
+                for x in (0..W).step_by(131) {
+                    ui_ground(&mut s.c, Rect::new(x, y, 131, 97));
+                }
+            }
+        });
+        assert!(whole.px == parts.px, "{dpi} dpi");
+        let square = 24 * u;
+        let dark = (0..square).flat_map(|y| (0..square).map(move |x| (x, y))).filter(|&(x, y)| whole.px[(y * whole.stride + x) as usize] == 0).count() as i32;
+        assert_eq!(dark * 8, square * square, "{dpi} dpi");
+        assert_eq!(grays(&whole), []);
+    }
+    // (plain paper in the others)
+    for theme in UiTheme::ALL.into_iter().filter(|&t| t != UiTheme::Retro) {
+        ui_set_theme(theme);
+        let mut c = Canvas::default();
+        assert_eq!(canvas_init(&mut c, 300, 300), 0);
+        ui_ground(&mut c, Rect::new(0, 0, 300, 300));
+        assert!(c.px.iter().all(|&p| p == 255), "{theme:?}");
+    }
+    ui_set_theme(UiTheme::Gothic);
+}
+
 // ---- nobody else asks which theme it is ----
 
-/// What may still name a theme: the file under src, the word, and why. A word is an identifier with gothic or classic
-/// in it, or a string that is one of the two. A line here that no source needs any more fails the test too.
-const NAMES_A_THEME: [(&str, &str, &str); 11] = [
+/// What may still name a theme: the file under src, the word, and why. A word is an identifier with a theme's id in it
+/// (gothic, classic, retro), or a string that is one of them. A line here that no source needs any more fails the test too.
+const NAMES_A_THEME: [(&str, &str, &str); 12] = [
     ("font.rs", "Classic", "the fonts before a theme is set, and font_set_family and font_family: Classic's own choice since 2.1"),
     ("store.rs", "Classic", "settings.ini: where the lines of Classic's font stand among the others (2.1)"),
     ("store.rs", "classic", "the same line's local"),
     ("settingsmenu.rs", "STYLE_GOTHIC", "the Style row's words for it, which its row in theme.rs names"),
     ("settingsmenu.rs", "STYLE_CLASSIC", "the same"),
+    ("settingsmenu.rs", "STYLE_RETRO", "the same"),
     ("bin/mkicon.rs", "Gothic", "the Library cover is drawn in Gothic, by hand, once"),
     ("bin/mklogo.rs", "Gothic", "the logo is drawn in Gothic's title face, by hand, once"),
     ("assets.rs", "FONT_DOTGOTHIC16", "the name of a font"),
@@ -577,8 +772,8 @@ fn nobody_else_asks_which_theme_it_is() {
         for (line, w) in &t {
             let low = w.to_ascii_lowercase();
             let names = match low.strip_prefix('"') {
-                Some(text) => text == "gothic" || text == "classic",
-                None => low.contains("gothic") || low.contains("classic"),
+                Some(text) => UiTheme::ALL.iter().any(|t| text == t.spec().id),
+                None => UiTheme::ALL.iter().any(|t| low.contains(t.spec().id)),
             };
             let w = w.trim_start_matches('"');
             if !names {

@@ -11,11 +11,11 @@ use std::cell::RefCell;
 use testlib::*;
 
 const THEMES: [UiTheme; UiTheme::COUNT] = UiTheme::ALL;
-/// The styles text must fit in: Gothic, and Classic in each font of Settings > Font (2.1; FONT_FAMILIES,
-/// Terminess first). The fit checks below run in each.
-const STYLES: [(UiTheme, usize); 7] =
+/// The styles text must fit in: Gothic, Classic in each font of Settings > Font (2.1; FONT_FAMILIES,
+/// Terminess first), and Retro in its own, Cozette (the others are no wider in it than in Classic). The fit checks below run in each.
+const STYLES: [(UiTheme, usize); 8] =
     [(UiTheme::Gothic, 0), (UiTheme::Classic, 0), (UiTheme::Classic, 1), (UiTheme::Classic, 2), (UiTheme::Classic, 3),
-     (UiTheme::Classic, 4), (UiTheme::Classic, 5)];
+     (UiTheme::Classic, 4), (UiTheme::Classic, 5), (UiTheme::Retro, 4)];
 
 // ---- printf formats ----
 
@@ -1424,12 +1424,17 @@ fn button_labels_clear_the_carved_line() {
         ui_set_theme(th);
         for primary in [false, true] {
             let st = if primary { ButtonStyle::Primary } else { ButtonStyle::Plain };
-            let inset = if th == UiTheme::Gothic { (if primary { 13 } else { 10 }) + 2 + 4 } else { 8 }; // the label's inset
+            // the label's inset, and what a heavy edge takes at the right besides
+            let (inset, heavy) = match th {
+                UiTheme::Gothic => ((if primary { 13 } else { 10 }) + 2 + 4, 0),
+                UiTheme::Classic => (8, 0),
+                UiTheme::Retro => (12, 8),
+            };
             for icon in [false, true] {
                 let ik = if icon { IconKind::Share } else { IconKind::None };
                 let px: f32 = if icon { 34.0 } else { 44.0 };
                 let need = ui_button_need_w(150, ik, word, st);
-                check!(need == font_measure(FontFace::Caps, px, word) + 2 * inset);
+                check!(need == font_measure(FontFace::Caps, px, word) + 2 * inset + heavy);
                 // As wide as it needs: whole, inside the line (or Classic's edge) with room to spare.
                 let r = Rect { x: 0, y: 0, w: need, h: 150 };
                 canvas_fill(&mut a, whole, 255);
@@ -1443,7 +1448,7 @@ fn button_labels_clear_the_carved_line() {
                 if x0 < inset || x1 >= need - inset {
                     eprintln!("  ink {}..{} in {} px (inset {})", x0, x1, need, inset);
                 }
-                check!(x0 >= inset && x1 < need - inset && x1 > x0);
+                check!(x0 >= inset && x1 < need - inset - heavy && x1 > x0);
                 if icon {
                     // A pixel narrower: cut short, and the fit check hears of it.
                     ui_button(&mut a, Rect { x: 0, y: 0, w: need - 1, h: 150 }, ik, word, st);
@@ -1537,7 +1542,7 @@ fn button_grid_sizes() {
 
 // The zoom chip: 380 px for the English at every zoom, in both styles. A longer text keeps as far
 // from Gothic's pointed ends (each 50 px deep) as the widest English does from them, 43 px;
-// Classic's round ends leave it room closer in.
+// Classic's round ends and Retro's square ones leave it room closer in.
 fn chips() {
     for th in THEMES {
         ui_set_theme(th);
@@ -1551,7 +1556,7 @@ fn chips() {
         let pad = if th == UiTheme::Gothic { 43 } else { 24 };
         check!(tw + 2 * pad > 380);
         check!(ui_chip_w(FontFace::Bold, ui_small_size(), longer, 100, 380, 2400) == tw + 2 * pad);
-        check!(ui_chip_w(FontFace::Bold, ui_small_size(), longer, 100, 380, 500) == 500);
+        check!(ui_chip_w(FontFace::Bold, ui_small_size(), longer, 100, 380, 500) == (tw + 2 * pad).min(500));
     }
     font_set_family(0);
     ui_set_theme(UiTheme::Gothic);

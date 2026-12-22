@@ -1,6 +1,8 @@
 // test_pixel_fonts.rs: fonts drawn in whole blocks (#628; DESIGN.md, Pixel fonts).
 mod fontfix;
 mod testlib;
+#[path = "theme_values/retro.rs"]
+mod values;
 
 use fontfix::*;
 use grimoire::fontcheck::*;
@@ -75,6 +77,10 @@ fn an_ordinary_font_draws_as_before() {
             }
             if print {
                 println!("    (0x{c:08X}, {w}), // {what}, {theme:?}");
+            } else if theme == UiTheme::Retro {
+                // (its values are with the rest of Retro's: theme_values/retro.rs)
+                values::retro_holds(&format!("an ordinary font, {what}"), [c, w as u32, 0]);
+                continue;
             } else {
                 check!(w == ORDINARY[i].1);
                 check!(!cfg!(all(target_arch = "aarch64", target_vendor = "apple")) || c == ORDINARY[i].0);
@@ -179,7 +185,7 @@ fn a_letter_is_its_bitmap_in_blocks() {
 const LINE: &str = "Quick {brown} fox, 0123456789: \u{bf}Se\u{f1}or \u{dc}ber? \u{e9}\u{e0}\u{f4}\u{e7} \u{a9} \u{2014} WAVE (To Yo) \"%&@#\"";
 
 // A whole line in either is pure black and pure white, at every size of the screens and in every face they draw, in
-// Classic and in Gothic; its glyphs start on whole blocks, regular and bold.
+// every theme; its glyphs start on whole blocks, regular and bold.
 fn a_line_is_black_and_white() {
     for id in ["cozette", "creep2"] {
         let fam = font_family_find(id.as_bytes()).unwrap();
@@ -192,7 +198,9 @@ fn a_line_is_black_and_white() {
                     let (c, w) = drawn(f, px, LINE);
                     check!(pure(&c));
                     let k = font_ascent(f, px) / if id == "cozette" { 10 } else { 9 };
-                    let cell = if id == "cozette" { 6 } else { 5 } + if f == FontFace::Regular { 0 } else { 1 };
+                    // (Retro draws a font that has no Bold in one weight)
+                    let bold = f != FontFace::Regular && theme != UiTheme::Retro;
+                    let cell = if id == "cozette" { 6 } else { 5 } + bold as i32;
                     check!(k >= 1 && w == LINE.chars().count() as i32 * cell * k);
                 }
             }
@@ -449,6 +457,8 @@ fn a_pixel_font_of_the_owners_own_is_drawn_in_blocks() {
     let text = "The quick brown fox 0123456789 {x} [y] WAVE";
     for theme in UiTheme::ALL {
         ui_set_theme(theme);
+        // (how much wider a bold letter is: not at all in Retro, which draws a font that has no Bold in one weight)
+        let wider = (theme != UiTheme::Retro) as i32;
         font_set_own(Some(OwnFont { regular: face(ttf(&test_font_pixel("Regular", 400)), false), bold: None }));
         for px in [12.0, 27.0, 34.0, 44.0, 64.0, 70.4, 120.0] {
             let k = (font_ascent(FontFace::Regular, px) + font_descent(FontFace::Regular, px)) / PIXEL_ROWS;
@@ -457,7 +467,7 @@ fn a_pixel_font_of_the_owners_own_is_drawn_in_blocks() {
             let (c, w) = drawn(FontFace::Regular, px, text);
             check!(pure(&c) && w == text.len() as i32 * PIXEL_ADVANCE * k);
             let (c, w) = drawn(FontFace::Bold, px, text);
-            check!(pure(&c) && w == text.len() as i32 * (PIXEL_ADVANCE + 1) * k);
+            check!(pure(&c) && w == text.len() as i32 * (PIXEL_ADVANCE + wider) * k);
             // a letter's blocks: E, three pixels wide and five high, one pixel from the pen
             let (c, _) = drawn(FontFace::Regular, px, "E");
             for (y, row) in ["###", "#..", "###", "#..", "###"].iter().enumerate() {
@@ -483,7 +493,8 @@ fn a_pixel_font_of_the_owners_own_is_drawn_in_blocks() {
             // its bold is the icon printed again a design pixel on, and no more
             let (r, _) = drawn(FontFace::Regular, px, &PIXEL_ICON.to_string());
             let (b, w) = drawn(FontFace::Bold, px, &PIXEL_ICON.to_string());
-            check!(w == (PIXEL_ICON_ADVANCE + 1) * k && b.px.iter().filter(|&&v| v < 128).count() > r.px.iter().filter(|&&v| v < 128).count());
+            let dark = |c: &Canvas| c.px.iter().filter(|&&v| v < 128).count() as i32;
+            check!(w == (PIXEL_ICON_ADVANCE + wider) * k && (dark(&b) - dark(&r)).signum() == wider);
         }
         // past the sizes the check drew it is Terminess, as every font of the owner's own
         check!(drawn(FontFace::Regular, 200.0, "E").0.px == font_with_family(0, || drawn(FontFace::Regular, 200.0, "E").0.px) || theme == UiTheme::Gothic);

@@ -114,7 +114,7 @@ pub fn savedpens_draw_scroll(c: &mut Canvas, rows: Rect, x: i32, w: i32, top: i3
     if shown >= total || total <= 0 || rect_is_empty(rows) {
         return;
     }
-    canvas_fill(c, Rect { x, y: rows.y, w, h: rows.h }, 204);
+    ui_scroll_track(c, Rect { x, y: rows.y, w, h: rows.h }, 204);
     let (y0, y1) = (rows.y + rows.h * top / total, rows.y + rows.h * (top + shown) / total);
     canvas_fill(c, Rect { x, y: y0, w, h: y1 - y0 }, 0);
 }
@@ -147,18 +147,14 @@ pub fn savedpens_default_name(s: &Settings, t: ToolKind) -> String {
 /// A button of the picker's title row's look, at r: its icon at the left and its label in capitals beside it.
 pub fn savedpens_draw_button(c: &mut Canvas, r: Rect, icon: IconKind, label: &str, st: ButtonStyle) {
     ui_button(c, r, IconKind::None, "", st);
-    let fg = if st == ButtonStyle::Selected {
-        255
-    } else if st == ButtonStyle::Disabled {
-        170
-    } else {
-        0
-    };
+    let (fg, face) = (ui_ink(st), r);
+    let r = ui_room(r);
     let hs = ui_small_size();
     let hi = r.h - u(24.0);
     let lx = u(14.0) + hi + u(10.0);
     ui_icon(c, icon, Rect { x: r.x + u(14.0), y: r.y + (r.h - hi) / 2, w: hi, h: hi }, fg);
     ui_text(c, FontFace::Caps, hs, hs, Rect { x: r.x + lx, y: r.y, w: r.w - lx - u(16.0), h: r.h }, label, 1, true, fg);
+    ui_cut_face(c, face, st);
 }
 
 /// The width such a button needs for `label`, within [min_w, max_w] (the picker's Pin and Select are measured so).
@@ -177,11 +173,7 @@ fn pen_icon(c: &mut Canvas, p: &SavedPen, r: Rect, fg: u8, bg: u8) {
 }
 
 fn colors(st: ButtonStyle) -> (u8, u8) {
-    match st {
-        ButtonStyle::Selected => (255, 0),
-        ButtonStyle::Disabled => (170, 255),
-        _ => (0, 255),
-    }
+    (ui_ink(st), if st == ButtonStyle::Selected { 0 } else { 255 })
 }
 
 /// A saved pen's cell in the picker, at r: its tool's icon at the left, its name beside it on up to two lines
@@ -190,6 +182,7 @@ fn colors(st: ButtonStyle) -> (u8, u8) {
 pub fn savedpens_draw_cell(c: &mut Canvas, r: Rect, p: &SavedPen, st: ButtonStyle) {
     ui_button(c, r, IconKind::None, "", st);
     let (fg, bg) = colors(st);
+    let (face, r) = (r, ui_room(r));
     let side = r.h - u(28.0);
     let ir = Rect { x: r.x + u(14.0), y: r.y + u(14.0), w: side, h: side };
     pen_icon(c, p, ir, fg, bg);
@@ -197,6 +190,7 @@ pub fn savedpens_draw_cell(c: &mut Canvas, r: Rect, p: &SavedPen, st: ButtonStyl
     let nr = Rect { x: nx, y: r.y + u(10.0), w: r.x + r.w - u(14.0) - nx, h: r.h - u(20.0) };
     let px = ui_small_size();
     ui_text_name(c, FontFace::Regular, px, px * 0.8, nr, &savedpens_label(p), 2, fg);
+    ui_cut_face(c, face, st);
 }
 
 /// A pinned saved pen's button on the panel, at r: its tool's icon over its name, on one line under it, so that two
@@ -205,7 +199,7 @@ pub fn savedpens_draw_cell(c: &mut Canvas, r: Rect, p: &SavedPen, st: ButtonStyl
 pub fn savedpens_draw_pin(c: &mut Canvas, r: Rect, p: &SavedPen, st: ButtonStyle) {
     ui_button(c, r, IconKind::None, "", st);
     let (fg, bg) = colors(st);
-    let inner = rect_inflate(r, -u(12.0));
+    let inner = rect_inflate(ui_room(r), -u(12.0));
     let lh = (inner.h as f32 * 0.34) as i32;
     let side = inner.h - lh;
     pen_icon(c, p, Rect { x: inner.x + (inner.w - side) / 2, y: inner.y, w: side, h: side }, fg, bg);

@@ -497,7 +497,7 @@ fn tile_from_file(c: &mut Canvas, tr: Rect, copying: bool) {
 // The From a file... tile at r with its label, and its hit unless a copy runs.
 fn draw_from_file(s: &mut TplSheet, c: &mut Canvas, r: Rect, gap: i32) {
     tile_from_file(c, r, s.copying);
-    ui_frame(c, r, ui_px(12.0), 0, false, ui_px(3.0));
+    ui_picture_frame(c, r, ui_px(12.0), 0, ui_px(3.0));
     // TRANSLATORS: (also) the last tile of the Templates and Photos sheets, under its picture (a tile of about 250
     // px, on two lines if need be): it opens the file picker to copy a picture from anywhere on the Kindle into
     // grimoire/templates or grimoire/photos.
@@ -517,7 +517,7 @@ fn tile_from_notebook(c: &mut Canvas, tr: Rect) {
 
 fn draw_from_notebook(s: &mut TplSheet, c: &mut Canvas, r: Rect, gap: i32) {
     tile_from_notebook(c, r);
-    ui_frame(c, r, ui_px(12.0), 0, false, ui_px(3.0));
+    ui_picture_frame(c, r, ui_px(12.0), 0, ui_px(3.0));
     // TRANSLATORS: (also) the tile after From a file... on the Templates sheet, under its picture (a tile of about
     // 250 px, on two lines if need be): it opens a pick of a notebook and one of its pages, to use that page as the
     // open page's template.
@@ -536,14 +536,14 @@ fn offers_from_notebook(s: &TplSheet) -> bool {
 // A tile whose preview is not made yet: the sign for more, in gray, until it is.
 fn tile_waiting(c: &mut Canvas, tr: Rect) {
     let s = tr.w / 4;
-    ui_icon(c, IconKind::More, Rect { x: tr.x + (tr.w - s) / 2, y: tr.y + (tr.h - s) / 2, w: s, h: s }, 170);
+    ui_icon(c, IconKind::More, Rect { x: tr.x + (tr.w - s) / 2, y: tr.y + (tr.h - s) / 2, w: s, h: s }, ui_gray(170));
 }
 
 // A tile whose template the previews job found it cannot use since the sheet opened: a cross, in
 // gray. It cannot be picked, and is gone when the sheet opens again.
 fn tile_unusable(c: &mut Canvas, tr: Rect) {
     let s = tr.w / 4;
-    ui_icon(c, IconKind::Close, Rect { x: tr.x + (tr.w - s) / 2, y: tr.y + (tr.h - s) / 2, w: s, h: s }, 170);
+    ui_icon(c, IconKind::Close, Rect { x: tr.x + (tr.w - s) / 2, y: tr.y + (tr.h - s) / 2, w: s, h: s }, ui_gray(170));
 }
 
 // A paragraph of the empty state at y, centred, on the lines it takes (at most max, line px
@@ -684,7 +684,7 @@ pub fn tplsheet_draw(s: &mut TplSheet, a: &mut App) -> Rect {
             s.pending = true; // (also a preview gone since the scan: made again, then shown)
         }
         let sel = i == s.selected;
-        ui_frame(c, rect_inflate(tr, if sel { ui_px(10.0) } else { 0 }), ui_px(12.0), 0, false, if sel { ui_px(9.0) } else { ui_px(3.0) });
+        ui_picture_frame(c, rect_inflate(tr, if sel { ui_px(10.0) } else { 0 }), ui_px(12.0), 0, if sel { ui_px(9.0) } else { ui_px(3.0) });
         tile_name(c, tr, t.name.as_str(), t.page, sel);
         if have {
             hits_add(&mut s.hits, Rect { x: tr.x, y: tr.y, w: tr.w, h: tr.h + ui_px(90.0) }, TS_HIT_TILE, i); // (none waiting, unusable)
@@ -939,7 +939,7 @@ mod tests {
     #[cfg(all(target_arch = "aarch64", target_os = "macos"))] // (the machine the values were recorded on)
     #[test]
     fn a_tiles_name_is_in_the_cards_names_face() {
-        let crcs = crate::theme::theme_crcs(900, 700, |c| {
+        let crcs = crate::theme::theme_crcs("a tile's name", 900, 700, |c| {
             for (k, chosen) in [false, true].into_iter().enumerate() {
                 let x = 20 + 440 * k as i32;
                 tile_name(c, Rect::new(x, 20, 400, 60), "Planner", 0, chosen);

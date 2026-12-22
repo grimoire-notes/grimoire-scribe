@@ -285,8 +285,8 @@ fn every_label_fits(m: i32, px: f32) -> (bool, i32) {
 }
 
 // The page chip's text (#119) keeps one form in a notebook: the page and the count on every page when every
-// page's label fits the chip, else the page alone on every page, and it is never cut short. In Gothic and in
-// Classic with each font of Settings > Font, at each size the panel draws the chip at (both Scribes' screens,
+// page's label fits the chip, else the page alone on every page, and it is never cut short. In Gothic, in
+// Classic with each font of Settings > Font and in Retro, at each size the panel draws the chip at (both Scribes' screens,
 // upright and sideways, with 0 to 3 pens pinned: 34, 33.66 and 31.62 px), for every page count from 1 to 9999.
 // Whether a count's labels all fit is found here by measuring them (every_label_fits). The chip is read on every
 // page so measured (every page of a count whose labels all fit; the last pages down to the first cut short of
@@ -295,8 +295,8 @@ fn every_label_fits(m: i32, px: f32) -> (bool, i32) {
 fn the_page_chip_keeps_one_form_in_a_notebook() {
     check!(font_init() == 0);
     let styles = [("Gothic", UiTheme::Gothic, 0), ("Terminess", UiTheme::Classic, 0), ("Atkinson", UiTheme::Classic, 1), ("Noto Sans", UiTheme::Classic, 2), ("Literata", UiTheme::Classic, 3),
-                  ("Cozette", UiTheme::Classic, 4), ("creep2", UiTheme::Classic, 5)];
-    check!(styles.len() == 1 + FONT_FAMILIES.len());
+                  ("Cozette", UiTheme::Classic, 4), ("creep2", UiTheme::Classic, 5), ("Retro", UiTheme::Retro, 4)];
+    check!(styles.len() == 1 + FONT_FAMILIES.len() + 1);
     // the sizes, with a panel_fit for each
     let mut fits: Vec<PanelFit> = Vec::new();
     for h in [2480, 1860, 2648, 1986] {

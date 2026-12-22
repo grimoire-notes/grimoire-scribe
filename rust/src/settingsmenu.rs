@@ -279,10 +279,11 @@ pub static GRAY_INK_LABELS: [&str; 2] = [
     n_("Dots: pencils in black dots, no second redraw"),
 ];
 
-/// The style row's two labels: the current theme in parentheses, as Rotation names its two
+/// The style row's labels, one for each theme: the current one in parentheses, as Rotation names its two
 /// orientations.
 pub const STYLE_GOTHIC: &str = n_("Style (Gothic)");
 pub const STYLE_CLASSIC: &str = n_("Style (Classic)");
+pub const STYLE_RETRO: &str = n_("Style (Retro)");
 
 /// The Display row's label where there is a front light to name, and where there is none (the sheet's own
 /// title then: no brightness or warmth).
@@ -475,6 +476,7 @@ mod tests {
 
         assert_eq!(STYLE_GOTHIC, "Style (Gothic)");
         assert_eq!(STYLE_CLASSIC, "Style (Classic)");
+        assert_eq!(STYLE_RETRO, "Style (Retro)");
         assert!(matches!(CATEGORIES[1].items[1].label, Label::Style));
         assert!(matches!(CATEGORIES[1].items[2].check, Check::DarkMode));
         assert!(matches!(CATEGORIES[1].items[3].label, Label::Font));

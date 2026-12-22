@@ -1899,7 +1899,7 @@ fn render(v: &mut MapView, c: &mut Canvas, nav: &Nav) {
         }
     }
     let panel=Rect::new(u(20.0),v.h-u(150.0),v.w-u(40.0),u(130.0));
-    ui_frame(c,panel,u(12.0),255,true,0);ui_frame(c,panel,u(12.0),0,false,u(2.0));
+    ui_panel(c,panel,u(12.0),u(2.0));
     // The view shown now, "View: All" or "View: Adjacent": a tap switches to the other, fitted, after a pan or
     // pinch too.
     let text=cformat!(tr("View: %s"),view_word(v.mode));
@@ -2222,8 +2222,7 @@ fn place_label(v: &mut MapView, c: &mut Canvas, nav: &Nav, grid: &DotGrid, edges
 // A notebook's name in its tag (tag_h): the theme's button frame, white inside, the name in black from its left.
 fn name_tag(c: &mut Canvas, r: Rect, name: &str) {
     let rad = u(spec().name_tag_corner);
-    ui_frame(c, r, rad, 255, true, 0);
-    ui_frame(c, r, rad, 0, false, u(3.0));
+    ui_box(c, r, rad, 0, u(3.0));
     match spec().button_edge {
         Edge::Carved => {
             // (the carved inner line of Gothic's buttons, scaled to the tag)
@@ -2233,6 +2232,7 @@ fn name_tag(c: &mut Canvas, r: Rect, name: &str) {
         Edge::Plain => {}
     }
     let pad = tag_pad();
+    let r = ui_room(r);
     font_draw_left_name(c, FontFace::Bold, u(34.0) as f32, Rect::new(r.x + pad, r.y, r.w - 2 * pad, r.h), name, 0);
 }
 // The spots a name is tried at, as the caption.K probe names them.
@@ -5273,7 +5273,8 @@ mod names_tests {
     }
 
     // A notebook's name is in the theme's button frame: solid black lines on all four sides with white inside, the
-    // corners cut (Gothic, with its carved inner line 5 px in) or rounded (Classic, with no inner line).
+    // corners cut (Gothic, with its carved inner line 5 px in), rounded (Classic, with no inner line) or square (Retro,
+    // with its heavy edge).
     #[test]
     fn a_names_tag_is_the_themes_button_frame() {
         ui_init(300.0);
@@ -5295,13 +5296,18 @@ mod names_tests {
                 assert_eq!(px(x, y), 255, "{theme:?}: white at ({x}, {y}); the top's column {column:?}");
             }
             for (x, y) in [(r.x + 1, r.y + 1), (r.x + r.w - 2, r.y + 1), (r.x + 1, r.y + r.h - 2), (r.x + r.w - 2, r.y + r.h - 2)] {
-                assert_eq!(px(x, y), 255, "{theme:?}: the corner ({x}, {y}) is outside");
+                let out = if theme == UiTheme::Retro { 0 } else { 255 }; // (square corners)
+                assert_eq!(px(x, y), out, "{theme:?}: the corner ({x}, {y})");
             }
             if theme == UiTheme::Gothic {
                 assert_eq!((px(mx, r.y + 5), px(mx, r.y + 6)), (0, 0), "Gothic: the inner line 5 px in; {column:?}");
                 assert_eq!(px(r.x + 3, r.y + 3), 255, "Gothic: the corner cut");
-            } else {
+            } else if theme == UiTheme::Classic {
                 assert!((r.y + 3..r.y + 12).all(|y| px(mx, y) == 255), "Classic: no inner line; {column:?}");
+            } else {
+                // (lifted off the page: its bottom and right edges are three times its line)
+                let u = ui_unit();
+                assert!((r.y + r.h - 3 * u..r.y + r.h).all(|y| px(mx, y) == 0) && px(mx, r.y + r.h - 3 * u - 1) == 255, "Retro: the heavy edge");
             }
             canvas_free(&mut c);
         }
@@ -5312,7 +5318,7 @@ mod names_tests {
     #[cfg(all(target_arch = "aarch64", target_os = "macos"))] // (the machine the values were recorded on)
     #[test]
     fn a_names_tag_draws_what_it_drew() {
-        let crcs = crate::theme::theme_crcs(700, 200, |c| {
+        let crcs = crate::theme::theme_crcs("a name's tag on the map", 700, 200, |c| {
             name_tag(c, Rect::new(20, 20, 320, tag_h()), "Notes");
             name_tag(c, Rect::new(360, 20, 300, tag_h()), "A notebook with a long name");
         });
@@ -5378,7 +5384,7 @@ pub fn index_navigation(c:&mut Canvas,w:i32,selected:usize)->[Rect;4] {
         tabs[i+1]=Rect::new(first+i as i32*(width+gap),top+u(20.0),width,u(150.0));
         ui_button(c,tabs[i+1],IconKind::None,text,if i==selected{ButtonStyle::Selected}else{ButtonStyle::Plain});
     }
-    canvas_hline(c,0,w,top+u(190.0),u(3.0),0);tabs
+    ui_hline(c,0,w,top+u(190.0),u(3.0),0);tabs
 }
 /// The Graph's bar when it was opened from the Library (no notebook open): Back, and the Graph tab alone, as
 /// wide as index_navigation's (there is no List or Pages to go to).
@@ -5388,7 +5394,7 @@ pub fn graph_navigation(c:&mut Canvas,w:i32)->[Rect;2] {
     ui_button(c,back,IconKind::Back,"",ButtonStyle::Plain);
     let tab=Rect::new(first,top+u(20.0),width,u(150.0));
     ui_button(c,tab,IconKind::None,tr("Graph"),ButtonStyle::Selected);
-    canvas_hline(c,0,w,top+u(190.0),u(3.0),0);[back,tab]
+    ui_hline(c,0,w,top+u(190.0),u(3.0),0);[back,tab]
 }
 fn render_list(v:&mut MapView,c:&mut Canvas,nav:&Nav) {
     let tabs=index_navigation(c,v.w,1);
@@ -5400,12 +5406,12 @@ fn render_list(v:&mut MapView,c:&mut Canvas,nav:&Nav) {
     for i in v.list_offset..v.list_rows.len(){
         let l=v.list_rows[i];let key=nav_external_target(l.target.as_str()).map_or(String::new(),|(id,_)|id.to_string());
         let title=if key.is_empty(){v.list_name.clone()}else{let mut nb=NotebookInfo::default();if store_load_info(&key,&mut nb)==0{nb.name.as_str().to_string()}else{tr("Notebook unavailable").to_string()}};
-        if i==v.list_offset||key!=group {if y+u(210.0)>v.h{break;}canvas_fill(c,Rect::new(u(30.0),y,v.w-u(60.0),u(70.0)),225);font_draw_left_name(c,FontFace::Bold,ui_text_size(),Rect::new(u(50.0),y,v.w-u(100.0),u(70.0)),&title,0);y+=u(85.0);group=key;}
+        if i==v.list_offset||key!=group {if y+u(210.0)>v.h{break;}ui_heading_band(c,Rect::new(u(30.0),y,v.w-u(60.0),u(70.0)),225);font_draw_left_name(c,FontFace::Bold,ui_text_size(),Rect::new(u(50.0),y,v.w-u(100.0),u(70.0)),&title,0);y+=u(85.0);group=key;}
         if y+u(120.0)>v.h{break;}
         let from=v.list_pages.iter().position(|&p|p==l.pid).map_or(0,|n|n+1);
         let destination=v.foreign.iter().find(|f|f.target==l.target).map(|f|if f.label.is_empty(){f.notebook.clone()}else{f.label.clone()}).or_else(||nav_target_label(l.target.as_str())).unwrap_or_else(||if l.target=="index"{tr("The Index").to_string()}else{let pid=l.target.as_str().strip_prefix('p').and_then(|p|p.parse().ok()).unwrap_or(0);let name=nav_name(nav,pid);if name.is_empty(){cformat!(tr("Page %d"),v.list_pages.iter().position(|&p|p==pid).map_or(0,|n|n+1)as i32)}else{name.to_string()}});
         let text=format!("{}  →  {}",cformat!(tr("Page %d"),from as i32),destination);
-        let r=Rect::new(u(45.0),y,v.w-u(90.0),u(115.0));font_draw_left_name(c,FontFace::Regular,ui_text_size(),r,&text,0);canvas_hline(c,r.x,r.w,r.y+r.h,u(2.0),180);
+        let r=Rect::new(u(45.0),y,v.w-u(90.0),u(115.0));font_draw_left_name(c,FontFace::Regular,ui_text_size(),r,&text,0);ui_divider(c,r.x,r.w,r.y+r.h,u(2.0),180);
         v.hits.push(MapHit{rect:r,kind:MapHitKind::Link(i),centre:(0.0,0.0),radius:0.0});y+=u(130.0);
     }
 }
@@ -5428,7 +5434,7 @@ fn render_foreign(v:&mut MapView,c:&mut Canvas) {
         if group!=Some(key) {
             if y+u(210.0)>pr.y+pr.h {break;}
             group=Some(key);
-            let header=Rect::new(x,y,width,u(90.0));canvas_fill(c,header,225);ui_frame(c,header,u(8.0),0,false,u(3.0));
+            let header=Rect::new(x,y,width,u(90.0));canvas_fill(c,header,ui_gray(225));ui_frame(c,header,u(8.0),0,false,u(3.0));
             font_draw_left_name(c,FontFace::Bold,u(34.0)as f32,Rect::new(x+u(12.0),y,width-u(24.0),header.h),&v.foreign[i].notebook,0);y+=u(100.0);
         }
         if y+u(95.0)>pr.y+pr.h {
@@ -5447,10 +5453,10 @@ fn render_foreign(v:&mut MapView,c:&mut Canvas) {
                 label=format!("{label}  →  {}",cformat!(c_("bar","p. %d"),n as i32+1));
             }
         }
-        if f.broken {canvas_dash_rect(c,r,u(3.0),u(14.0),u(10.0),0);} else {ui_frame(c,r,u(8.0),0,false,u(2.0));}
+        if f.broken {ui_dash_rect(c,r,u(3.0),u(14.0),u(10.0),0);} else {ui_frame(c,r,u(8.0),0,false,u(2.0));}
         let text_r=Rect::new(x+u(10.0),y,width-u(20.0),r.h);
         font_draw_left_name(c,FontFace::Regular,u(32.0)as f32,text_r,&format!("{arrow}{label}"),0);
-        if f.broken {dim_rect(c,text_r);}
+        if f.broken {ui_dim(c,text_r);}
         // Separate notebook boxes retain their own page identities; equal page IDs never merge. Incoming lines
         // are dashed, as the map draws a selected page's incoming edges: each page's line by its own links (a
         // box linked both ways has a solid line to a page that links out to it, a dashed one to a page it only
@@ -5459,7 +5465,7 @@ fn render_foreign(v:&mut MapView,c:&mut Canvas) {
             if let Some(at)=v.g.nodes.iter().position(|n|n.pid==pid){if let Some(p)=location(v,at){
                 let (sx,sy)=screen_point(v,p);let end=(x as f32,(y+r.h/2)as f32);
                 canvas_set_clip(c,pr);
-                if f.here_out.get(k).copied().unwrap_or(f.out) && !f.broken {canvas_line_aa(c,sx,sy,end.0,end.1,2.0,110);}
+                if f.here_out.get(k).copied().unwrap_or(f.out) && !f.broken {canvas_line_aa(c,sx,sy,end.0,end.1,2.0,ui_gray(110));}
                 else {canvas_dash_poly(c,&[(sx,sy),end],u(3.0),u(14.0),u(10.0),0,0);}
                 canvas_reset_clip(c);
             }}
@@ -5475,13 +5481,6 @@ fn anchor_arrow(out:bool,inc:bool)->&'static str {
 }
 
 // Every other dark pixel of r cleared: drawn as off (the Links bar dims a gone page's chip the same way).
-fn dim_rect(c:&mut Canvas,r:Rect) {
-    let r=rect_intersect(r,c.clip);
-    for y in r.y..r.y+r.h {for x in r.x..r.x+r.w {
-        let p=&mut c.px[(y*c.stride+x) as usize];if *p<128 && ((x^y)&1)==1 {*p=255;}
-    }}
-}
-
 #[cfg(test)]
 mod notes_tests {
     use super::*;

@@ -2920,7 +2920,7 @@ fn draw_pager(c: &mut Canvas, ui: &mut PackageStoreUi, area: Rect, page: i32, pa
     }
     font_draw_centered(
         c,
-        FontFace::Fixed,
+        spec().count_face,
         ui_small_size(),
         Rect::new(prev.x + prev.w, y, (next.x - prev.x - prev.w).max(0), bh),
         &format!("{}/{}", page + 1, pages),
@@ -2940,18 +2940,17 @@ fn kind_word(p: &StorePackage) -> &'static str {
 
 fn draw_tag(c: &mut Canvas, r: Rect, text: &str, selected: bool) {
     let rad = gui_ends(spec().tag_ends, r.h);
+    // (an outline alone, not a raised box: a tag is not tapped)
     ui_frame(c, r, rad, if selected { 0 } else { 255 }, true, 0);
-    ui_frame(c, r, rad, if selected { 0 } else { 150 }, false, ui_px(2.0));
-    font_draw_centered(c, FontFace::Fixed, ui_small_size() * 0.82, r, text, if selected { 255 } else { 80 });
+    ui_frame(c, r, rad, if selected { 0 } else { ui_gray(150) }, false, ui_px(2.0));
+    font_draw_centered(c, spec().count_face, ui_small_size() * 0.82, r, text, if selected { 255 } else { ui_gray(80) });
 }
 
 fn draw_package_card(c: &mut Canvas, r: Rect, p: &StorePackage, featured: bool, icon_image: Option<&Canvas>) {
-    ui_frame(c, r, gui_radius(), 255, true, 0);
-    ui_frame(c, r, gui_radius(), 0, false, ui_px(3.0));
+    ui_box(c, r, gui_radius(), 0, ui_px(3.0));
     let pad = ui_px(24.0);
     let icon_box = Rect::new(r.x + pad, r.y + pad, ui_px(120.0), ui_px(120.0));
-    ui_frame(c, icon_box, gui_radius(), 255, true, 0);
-    ui_frame(c, icon_box, gui_radius(), 0, false, ui_px(2.0));
+    ui_box(c, icon_box, gui_radius(), 0, ui_px(2.0));
     if let Some(image) = icon_image {
         canvas_blit_fit(c, image, rect_inflate(icon_box, -ui_px(12.0)));
     } else {
@@ -2975,7 +2974,7 @@ fn draw_package_card(c: &mut Canvas, r: Rect, p: &StorePackage, featured: bool, 
         // which the package page says)
         sub = format!("{} · {}", kind_word(p), p.version);
     }
-    font_draw_left(c, FontFace::Regular, ui_small_size(), Rect::new(tx, r.y + pad + title_h, tw, ui_px(34.0)), &sub, 90);
+    font_draw_left(c, FontFace::Regular, ui_small_size(), Rect::new(tx, r.y + pad + title_h, tw, ui_px(34.0)), &sub, ui_gray(90));
     let body_y = icon_box.y + icon_box.h + ui_px(18.0);
     let body_h = (r.y + r.h - pad - body_y).max(ui_px(40.0));
     let summary = if p.summary.is_empty() { p.description.as_str() } else { p.summary.as_str() };
@@ -2985,7 +2984,7 @@ fn draw_package_card(c: &mut Canvas, r: Rect, p: &StorePackage, featured: bool, 
     let mut tag_x = r.x + pad;
     let tag_y = r.y + r.h - pad - ui_px(38.0);
     for tag in p.tags.iter().take(2) {
-        let w = (font_measure(FontFace::Fixed, ui_small_size() * 0.82, tag) + ui_px(28.0)).min(ui_px(280.0));
+        let w = (font_measure(spec().count_face, ui_small_size() * 0.82, tag) + ui_px(28.0)).min(ui_px(280.0));
         if tag_x + w > r.x + r.w - pad {
             break;
         }
@@ -2994,7 +2993,7 @@ fn draw_package_card(c: &mut Canvas, r: Rect, p: &StorePackage, featured: bool, 
     }
     if featured {
         let label = tr("Featured");
-        let w = font_measure(FontFace::Fixed, ui_small_size() * 0.82, label) + ui_px(28.0);
+        let w = font_measure(spec().count_face, ui_small_size() * 0.82, label) + ui_px(28.0);
         draw_tag(c, Rect::new(r.x + r.w - pad - w, tag_y, w, ui_px(38.0)), label, true);
     }
 }
@@ -3008,7 +3007,7 @@ fn draw_list(c: &mut Canvas, ui: &mut PackageStoreUi, aw: i32, ah: i32) {
     if !ui.query.is_empty() {
         let qh = ui_px(54.0);
         let text = format!("{} {}", tr("Search:"), ui.query);
-        font_draw_left(c, FontFace::Regular, ui_small_size(), Rect::new(area.x, top, (area.w - ui_px(80.0)).max(0), qh), &text, 80);
+        font_draw_left(c, FontFace::Regular, ui_small_size(), Rect::new(area.x, top, (area.w - ui_px(80.0)).max(0), qh), &text, ui_gray(80));
         let xr = Rect::new(area.x + area.w - ui_px(64.0), top, ui_px(64.0), qh);
         gui_icon_button(c, xr, IconKind::Close, ButtonStyle::Plain);
         hits_add(&mut ui.hits, xr, H_QUERY_CLEAR, 0);
@@ -3066,7 +3065,7 @@ fn draw_list(c: &mut Canvas, ui: &mut PackageStoreUi, aw: i32, ah: i32) {
         };
         font_draw_centered(c, FontFace::Bold, ui_title_size(), Rect::new(area.x, grid_top + ui_px(120.0), area.w, ui_px(90.0)), &msg, 0);
         let hint = if ui.error.is_empty() { tr("Tap Refresh to check again.") } else { message_shown(&ui.error) };
-        ui_text(c, FontFace::Regular, ui_text_size(), ui_small_size(), Rect::new(area.x, grid_top + ui_px(230.0), area.w, ui_px(180.0)), hint, 2, true, 70);
+        ui_text(c, FontFace::Regular, ui_text_size(), ui_small_size(), Rect::new(area.x, grid_top + ui_px(230.0), area.w, ui_px(180.0)), hint, 2, true, ui_gray(70));
         if !ui.error.is_empty() {
             let r = Rect::new(area.x + area.w / 2 - ui_px(170.0), grid_top + ui_px(430.0), ui_px(340.0), ui_px(100.0));
             gui_button(c, r, IconKind::Update, tr("Refresh"), ButtonStyle::Plain);
@@ -3093,10 +3092,10 @@ fn draw_list(c: &mut Canvas, ui: &mut PackageStoreUi, aw: i32, ah: i32) {
         draw_pager(c, ui, Rect::new(area.x, bottom - PAGER_H, area.w, PAGER_H), ui.page, pages);
     }
     if !ui.dev_note.is_empty() {
-        font_draw_centered(c, FontFace::Regular, ui_small_size(), Rect::new(area.x, bottom - PAGER_H - ui_px(76.0), area.w, ui_px(34.0)), &ui.dev_note, 110);
+        font_draw_centered(c, FontFace::Regular, ui_small_size(), Rect::new(area.x, bottom - PAGER_H - ui_px(76.0), area.w, ui_px(34.0)), &ui.dev_note, ui_gray(110));
     }
     if !ui.status.is_empty() {
-        font_draw_centered(c, FontFace::Regular, ui_small_size(), Rect::new(area.x, bottom - PAGER_H - ui_px(38.0), area.w, ui_px(34.0)), message_shown(&ui.status), 100);
+        font_draw_centered(c, FontFace::Regular, ui_small_size(), Rect::new(area.x, bottom - PAGER_H - ui_px(38.0), area.w, ui_px(34.0)), message_shown(&ui.status), ui_gray(100));
     }
 }
 
@@ -3109,13 +3108,12 @@ fn shot_coming(ui: &PackageStoreUi) -> bool {
 }
 
 fn draw_shot(c: &mut Canvas, ui: &mut PackageStoreUi, r: Rect, p: &StorePackage) {
-    ui_frame(c, r, gui_radius(), 255, true, 0);
-    ui_frame(c, r, gui_radius(), 0, false, ui_px(3.0));
+    ui_box(c, r, gui_radius(), 0, ui_px(3.0));
     let inner = rect_inflate(r, -ui_px(16.0));
     let n = p.screenshots.len() as i32;
     if n == 0 {
-        ui_icon(c, IconKind::Image, rect_inflate(inner, -ui_px(120.0)), 150);
-        font_draw_centered(c, FontFace::Regular, ui_text_size(), inner, tr("No screenshots yet."), 100);
+        ui_icon(c, IconKind::Image, rect_inflate(inner, -ui_px(120.0)), ui_gray(150));
+        font_draw_centered(c, FontFace::Regular, ui_text_size(), inner, tr("No screenshots yet."), ui_gray(100));
         return;
     }
     let bar = ui_px(64.0);
@@ -3125,14 +3123,14 @@ fn draw_shot(c: &mut Canvas, ui: &mut PackageStoreUi, r: Rect, p: &StorePackage)
     } else {
         // (the frame with its glyph; it says a screenshot is loading only while one is still to come: not once
         // its download failed, the worker refused it, or no worker could be had)
-        ui_icon(c, IconKind::Image, rect_inflate(image_r, -ui_px(100.0)), 155);
+        ui_icon(c, IconKind::Image, rect_inflate(image_r, -ui_px(100.0)), ui_gray(155));
         if shot_coming(ui) {
-            font_draw_centered(c, FontFace::Regular, ui_text_size(), image_r, tr("Loading screenshot..."), 100);
+            font_draw_centered(c, FontFace::Regular, ui_text_size(), image_r, tr("Loading screenshot..."), ui_gray(100));
         }
     }
     let y = image_r.y + image_r.h + ui_px(10.0);
     let label = format!("{} {}/{}", tr("Screenshot"), ui.shot_index + 1, n);
-    font_draw_left(c, FontFace::Regular, ui_small_size(), Rect::new(inner.x, y, (inner.w - ui_px(230.0)).max(0), bar), &label, 90);
+    font_draw_left(c, FontFace::Regular, ui_small_size(), Rect::new(inner.x, y, (inner.w - ui_px(230.0)).max(0), bar), &label, ui_gray(90));
     let bw = ui_px(100.0);
     let prev = Rect::new(inner.x + inner.w - 2 * bw - ui_px(12.0), y, bw, bar);
     let next = Rect::new(inner.x + inner.w - bw, y, bw, bar);
@@ -3311,8 +3309,7 @@ fn draw_detail(c: &mut Canvas, ui: &mut PackageStoreUi, aw: i32, ah: i32) {
         (info, shot)
     };
     let icon_r = Rect::new(info.x, info.y, icon_sz, icon_sz);
-    ui_frame(c, icon_r, gui_radius(), 255, true, 0);
-    ui_frame(c, icon_r, gui_radius(), 0, false, ui_px(3.0));
+    ui_box(c, icon_r, gui_radius(), 0, ui_px(3.0));
     if ui.icon_for == p.id {
         ui.icon.draw(c, rect_inflate(icon_r, -ui_px(20.0)), 0);
     } else {
@@ -3326,7 +3323,7 @@ fn draw_detail(c: &mut Canvas, ui: &mut PackageStoreUi, aw: i32, ah: i32) {
     let tw = (info.x + info.w - tx).max(0);
     ui_text(c, FontFace::Bold, ui_title_size() * 0.82, ui_text_size(), Rect::new(tx, info.y, tw, ui_px(76.0)), &p.name, 2, false, 0);
     let sub = format!("{} · {} · {}", kind_word(&p), p.version, p.category);
-    font_draw_left(c, FontFace::Regular, ui_small_size(), Rect::new(tx, info.y + ui_px(76.0), tw, ui_px(36.0)), &sub, 90);
+    font_draw_left(c, FontFace::Regular, ui_small_size(), Rect::new(tx, info.y + ui_px(76.0), tw, ui_px(36.0)), &sub, ui_gray(90));
     let y = info.y + header_h + ui_px(18.0);
     // The description stops short of the spec rows and of the line above the actions, so a long one
     // pushes neither off the page: past DESC_WORDS words, or past the lines its room holds (a narrow
@@ -3365,15 +3362,14 @@ fn draw_detail(c: &mut Canvas, ui: &mut PackageStoreUi, aw: i32, ah: i32) {
         let label = if ui.desc_more { tr("Show less") } else { tr("Read more") };
         let w = (font_measure(FontFace::Bold, ui_small_size(), label) + ui_px(56.0)).max(ui_px(170.0)).min(info.w);
         let b = Rect::new(info.x, y + desc_h - btn_h, w, btn_h);
-        ui_frame(c, b, btn_h / 2, 255, true, 0);
-        ui_frame(c, b, btn_h / 2, 0, false, ui_px(3.0));
+        ui_box(c, b, btn_h / 2, 0, ui_px(3.0));
         ui_text(c, FontFace::Bold, ui_small_size(), ui_small_size(), b, label, 1, true, 0);
         hits_add(&mut ui.hits, b, H_DESC_MORE, 0);
     }
     let meta_y = y + desc_h + ui_px(8.0);
     draw_meta(c, Rect::new(info.x, meta_y, info.w, (below - meta_y).clamp(0, meta_h)), &p);
     if !ui.status.is_empty() {
-        font_draw_left(c, FontFace::Regular, ui_small_size(), Rect::new(info.x, ay - status_h, info.w, ui_px(44.0)), message_shown(&ui.status), 90);
+        font_draw_left(c, FontFace::Regular, ui_small_size(), Rect::new(info.x, ay - status_h, info.w, ui_px(44.0)), message_shown(&ui.status), ui_gray(90));
     }
     let mut row_y = ay;
     for row in &action_rows {
@@ -3423,7 +3419,7 @@ fn draw_description_page(c: &mut Canvas, ui: &mut PackageStoreUi, area: Rect, p:
         }
         font_draw_centered(
             c,
-            FontFace::Fixed,
+            spec().count_face,
             ui_small_size(),
             Rect::new(prev.x + prev.w, row1.y, (next.x - prev.x - prev.w).max(0), row1.h),
             &format!("{}/{}", page + 1, pages),
@@ -3442,8 +3438,7 @@ fn draw_trust(c: &mut Canvas, ui: &mut PackageStoreUi, aw: i32, ah: i32) {
     let m = ui.manifest.clone().unwrap_or_default();
     let icon_sz = ui_px(160.0);
     let icon = Rect::new(area.x, area.y, icon_sz, icon_sz);
-    ui_frame(c, icon, gui_radius(), 255, true, 0);
-    ui_frame(c, icon, gui_radius(), 0, false, ui_px(3.0));
+    ui_box(c, icon, gui_radius(), 0, ui_px(3.0));
     let glyph = match &p.icon {
         StoreIconRef::Glyph(g) => *g,
         StoreIconRef::Image(_) => IconKind::Package,
@@ -3455,7 +3450,7 @@ fn draw_trust(c: &mut Canvas, ui: &mut PackageStoreUi, aw: i32, ah: i32) {
     let who = if m.author.is_empty() { p.author.as_str() } else { m.author.as_str() };
     let ver = if m.version.is_empty() { p.version.as_str() } else { m.version.as_str() };
     let sub = format!("{} {} · {}", tr("by"), who, ver);
-    font_draw_left(c, FontFace::Regular, ui_small_size(), Rect::new(tx, area.y + ui_px(78.0), tw, ui_px(38.0)), &sub, 90);
+    font_draw_left(c, FontFace::Regular, ui_small_size(), Rect::new(tx, area.y + ui_px(78.0), tw, ui_px(38.0)), &sub, ui_gray(90));
     let mut warn = String::new();
     csnprintf!(
         &mut warn,
@@ -3500,7 +3495,7 @@ fn draw_trust(c: &mut Canvas, ui: &mut PackageStoreUi, aw: i32, ah: i32) {
     // TRANSLATORS: the trust page's link for a package a developer left in packages/import: pass it over until
     // the Store opens again (about 1500 px at 30 px).
     let back_label = if ui.dev_dir.is_empty() { tr("Back to the package") } else { tr("Not now") };
-    ui_text(c, FontFace::Regular, ui_small_size(), ui_small_size(), cancel, back_label, 1, true, 120);
+    ui_text(c, FontFace::Regular, ui_small_size(), ui_small_size(), cancel, back_label, 1, true, ui_gray(120));
     hits_add(&mut ui.hits, cancel, H_BACK, 0);
 }
 
@@ -3536,7 +3531,7 @@ fn draw_agree(c: &mut Canvas, ui: &mut PackageStoreUi, aw: i32, ah: i32) {
         csnprintf!(&mut note, 400, tr("Read the license and accept it to install %s."), &p.name);
     }
     let note_r = Rect::new(area.x, area.y + ui_px(80.0), area.w, ui_px(80.0));
-    ui_text(c, FontFace::Regular, ui_small_size(), ui_small_size(), note_r, &note, 2, true, 80);
+    ui_text(c, FontFace::Regular, ui_small_size(), ui_small_size(), note_r, &note, 2, true, ui_gray(80));
     let px = ui_text_size();
     let line_h = (font_ascent(FontFace::Regular, px) + font_descent(FontFace::Regular, px)).max(1) + ui_px(2.0);
     let accept = Rect::new(area.x, area.y + area.h - ui_px(110.0), area.w, ui_px(100.0));
@@ -3552,7 +3547,7 @@ fn draw_agree(c: &mut Canvas, ui: &mut PackageStoreUi, aw: i32, ah: i32) {
     ui.license_page = pg;
     let from = pg as usize * per as usize;
     let to = (from + per as usize).min(lines.len());
-    let gray = if ui.license_text.is_empty() { 80 } else { 0 };
+    let gray = if ui.license_text.is_empty() { ui_gray(80) } else { 0 };
     for (i, line) in lines[from..to].iter().enumerate() {
         font_draw_left(c, FontFace::Regular, px, Rect::new(area.x, top + i as i32 * line_h, area.w, line_h), line, gray);
     }
@@ -3570,7 +3565,7 @@ fn draw_agree(c: &mut Canvas, ui: &mut PackageStoreUi, aw: i32, ah: i32) {
         }
         font_draw_centered(
             c,
-            FontFace::Fixed,
+            spec().count_face,
             ui_small_size(),
             Rect::new(prev.x + prev.w, prev.y, (next.x - prev.x - prev.w).max(0), prev.h),
             &format!("{}/{}", pg + 1, pages),
@@ -3579,7 +3574,7 @@ fn draw_agree(c: &mut Canvas, ui: &mut PackageStoreUi, aw: i32, ah: i32) {
     }
     gui_button_row(c, accept, IconKind::Check, tr("I accept the license"), ButtonStyle::Primary);
     hits_add(&mut ui.hits, accept, H_AGREE, 0);
-    ui_text(c, FontFace::Regular, ui_small_size(), ui_small_size(), cancel, tr("Don't install"), 1, true, 120);
+    ui_text(c, FontFace::Regular, ui_small_size(), ui_small_size(), cancel, tr("Don't install"), 1, true, ui_gray(120));
     hits_add(&mut ui.hits, cancel, H_BACK, 0);
 }
 
@@ -3612,7 +3607,7 @@ fn draw_license(c: &mut Canvas, ui: &mut PackageStoreUi, aw: i32, ah: i32) {
         csnprintf!(&mut note, 500, tr("The license %s is published under."), &p.name);
     }
     let note_r = Rect::new(area.x, area.y + ui_px(80.0), area.w, ui_px(80.0));
-    ui_text(c, FontFace::Regular, ui_small_size(), ui_small_size(), note_r, &note, 2, true, 80);
+    ui_text(c, FontFace::Regular, ui_small_size(), ui_small_size(), note_r, &note, 2, true, ui_gray(80));
     let px = ui_text_size();
     let line_h = (font_ascent(FontFace::Regular, px) + font_descent(FontFace::Regular, px)).max(1) + ui_px(2.0);
     let top = note_r.y + note_r.h + ui_px(12.0);
@@ -3626,7 +3621,7 @@ fn draw_license(c: &mut Canvas, ui: &mut PackageStoreUi, aw: i32, ah: i32) {
     ui.license_page = pg;
     let from = pg as usize * per as usize;
     let to = (from + per as usize).min(lines.len());
-    let gray = if ui.license_text.is_empty() { 80 } else { 0 };
+    let gray = if ui.license_text.is_empty() { ui_gray(80) } else { 0 };
     for (i, line) in lines[from..to].iter().enumerate() {
         font_draw_left(c, FontFace::Regular, px, Rect::new(area.x, top + i as i32 * line_h, area.w, line_h), line, gray);
     }
@@ -3645,7 +3640,7 @@ fn draw_license(c: &mut Canvas, ui: &mut PackageStoreUi, aw: i32, ah: i32) {
         }
         font_draw_centered(
             c,
-            FontFace::Fixed,
+            spec().count_face,
             ui_small_size(),
             Rect::new(prev.x + prev.w, y, (next.x - prev.x - prev.w).max(0), PAGER_H),
             &format!("{}/{}", pg + 1, pages),
@@ -3729,7 +3724,7 @@ fn draw_install_repo(c: &mut Canvas, ui: &mut PackageStoreUi, aw: i32, ah: i32) 
         tr("Tap Done to download it. Nothing is written until you trust the author."),
         3,
         true,
-        90,
+        ui_gray(90),
     );
 }
 
@@ -3743,7 +3738,7 @@ fn draw_qr(c: &mut Canvas, ui: &mut PackageStoreUi, aw: i32, ah: i32) {
     let qr = Rect::new(x, area.y + ui_px(50.0), side, side);
     let sym = crate::qr::ui_qr(c, qr, &p.repository, false);
     let ty = if rect_is_empty(sym) { qr.y } else { sym.y + sym.h + ui_px(24.0) };
-    font_draw_centered(c, FontFace::Regular, ui_small_size(), Rect::new(area.x, ty, area.w, ui_px(36.0)), tr("Scan with a phone's camera"), 90);
+    font_draw_centered(c, FontFace::Regular, ui_small_size(), Rect::new(area.x, ty, area.w, ui_px(36.0)), tr("Scan with a phone's camera"), ui_gray(90));
     ui_text(c, FontFace::Regular, ui_text_size(), ui_small_size(), Rect::new(x, ty + ui_px(52.0), side, ui_px(100.0)), &p.repository, 2, true, 0);
 }
 
@@ -3753,7 +3748,7 @@ fn draw_error(c: &mut Canvas, ui: &mut PackageStoreUi, aw: i32, ah: i32) {
     let area = page.content;
     let title = if ui.index.packages.is_empty() { tr("Couldn't open the Store") } else { tr("Something went wrong") };
     font_draw_centered(c, FontFace::Bold, ui_title_size(), Rect::new(area.x, area.y + ui_px(80.0), area.w, ui_px(90.0)), title, 0);
-    ui_text(c, FontFace::Regular, ui_text_size(), ui_small_size(), Rect::new(area.x, area.y + ui_px(200.0), area.w, ui_px(220.0)), message_shown(&ui.error), 4, true, 80);
+    ui_text(c, FontFace::Regular, ui_text_size(), ui_small_size(), Rect::new(area.x, area.y + ui_px(200.0), area.w, ui_px(220.0)), message_shown(&ui.error), 4, true, ui_gray(80));
     let r = Rect::new(area.x + area.w / 2 - ui_px(180.0), area.y + ui_px(480.0), ui_px(360.0), ui_px(100.0));
     gui_button(c, r, IconKind::Update, if ui.index.packages.is_empty() { tr("Try again") } else { tr("Back to the Store") }, ButtonStyle::Primary);
     hits_add(&mut ui.hits, r, H_RETRY, 0);
@@ -3763,7 +3758,7 @@ fn draw_busy(c: &mut Canvas, ui: &mut PackageStoreUi, aw: i32, ah: i32) {
     let page = store_page(c, aw, ah, tr("Package Store"), false, false);
     draw_header_hits(ui, &page);
     let area = page.content;
-    ui_icon(c, IconKind::Hourglass, Rect::new(area.x + (area.w - ui_px(180.0)) / 2, area.y + ui_px(160.0), ui_px(180.0), ui_px(180.0)), 80);
+    ui_icon(c, IconKind::Hourglass, Rect::new(area.x + (area.w - ui_px(180.0)) / 2, area.y + ui_px(160.0), ui_px(180.0), ui_px(180.0)), ui_gray(80));
     ui_text(c, FontFace::Bold, ui_title_size(), ui_text_size(), Rect::new(area.x, area.y + ui_px(400.0), area.w, ui_px(90.0)), message_shown(&ui.status), 2, true, 0);
 }
 
@@ -3921,7 +3916,7 @@ mod tests {
     #[cfg(all(target_arch = "aarch64", target_os = "macos"))] // (the machine the values were recorded on)
     #[test]
     fn a_tag_has_the_themes_ends() {
-        let crcs = crate::theme::theme_crcs(700, 300, |c| {
+        let crcs = crate::theme::theme_crcs("the Store's tags", 700, 300, |c| {
             for (k, chosen) in [false, true].into_iter().enumerate() {
                 draw_tag(c, Rect::new(20, 20 + 130 * k as i32, 300, ui_px(52.0)), "Widget", chosen);
                 draw_tag(c, Rect::new(360, 20 + 130 * k as i32, 300, ui_px(80.0)), "App", chosen);

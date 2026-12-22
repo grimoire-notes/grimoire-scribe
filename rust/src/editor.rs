@@ -1534,9 +1534,9 @@ fn draw_panel(a: &mut App) {
     s.white_mark = false;
     s.tool_button_shows = TB_NONE;
     if s.collapsed {
-        ui_frame(c, p, ui_px(22.0), 255, true, 0);
         // (the floating clock's outline: the toolbar and the clock match, issue #194)
-        ui_frame(c, p, ui_px(22.0), 0, false, ui_px(2.0));
+        ui_panel(c, p, ui_px(22.0), ui_px(2.0));
+        let p = ui_room(p);
         let mut ir = rect_inflate(p, -ui_px(20.0));
         ir.h -= ui_px(12.0);
         if sel_mode_shown(s) {
@@ -1555,12 +1555,11 @@ fn draw_panel(a: &mut App) {
             },
             0,
         );
-        hits_add(&mut s.hits, p, P_EXPAND, 0);
+        hits_add(&mut s.hits, s.panel, P_EXPAND, 0);
         return;
     }
-    ui_frame(c, p, ui_px(22.0), 255, true, 0);
     // (the floating clock's outline: the toolbar and the clock match, issue #194)
-    ui_frame(c, p, ui_px(22.0), 0, false, ui_px(2.0));
+    ui_tray(c, p, ui_px(22.0), ui_px(2.0), head_h() - ui_px(4.0));
     let mut x = p.x + ui_px(14.0);
     // (a column's width: the one column's panel less 14 px each side; two columns stand 14 px apart)
     let w = panel_w() - ui_px(28.0);
@@ -1577,8 +1576,7 @@ fn draw_panel(a: &mut App) {
     hits_add(&mut s.hits, rect_inflate(col, ui_px(10.0)), P_COLLAPSE, 0);
     s.panel_cells.extend([grip, rect_inflate(col, ui_px(10.0))]);
     let mut y = p.y + head_h();
-    canvas_hline(c, p.x + ui_px(6.0), p.x + p.w - ui_px(6.0), y - ui_px(4.0), ui_px(3.0), 0,
-    );
+    ui_hline(c, p.x + ui_px(6.0), p.x + p.w - ui_px(6.0), y - ui_px(4.0), ui_px(3.0), 0);
     y += gap();
     let top = y; // (the second column's, with two)
     // The drawing tool (tap: the picker), the pens pinned under it, and the eraser. When the
@@ -1604,13 +1602,13 @@ fn draw_panel(a: &mut App) {
     }
     // A small corner mark says "more tools here" (the grid says it by itself).
     if !dt_pinned || selecting {
-        canvas_disc_aa(
+        let room = ui_room(rt);
+        ui_dot(
             c,
-            (rt.x + rt.w - ui_px(16.0)) as f32,
-            (rt.y + rt.h - ui_px(16.0)) as f32,
+            (room.x + room.w - ui_px(16.0)) as f32,
+            (room.y + room.h - ui_px(16.0)) as f32,
             ui_px(7.0) as f32,
             if dt_sel || selecting { 255 } else { 0 },
-            1.0,
         );
     }
     hits_add(&mut s.hits, rt, P_TOOLPICK, 0);
@@ -1658,7 +1656,7 @@ fn draw_panel(a: &mut App) {
     hits_add(&mut s.hits, pen, P_PENSET, 0);
     s.panel_cells.push(pen);
     y += btn_h() + gap();
-    canvas_hline(c, x, x + w, y + div_h() / 2 - ui_px(6.0), ui_px(3.0), 160);
+    ui_divider(c, x, x + w, y + div_h() / 2 - ui_px(6.0), ui_px(3.0), 160);
     y += div_h();
     let h = if s.open { s.cur_hist() } else { None };
     let cu = h.is_some_and(|i| history_can_undo(&s.hist[i].h));
@@ -1697,7 +1695,7 @@ fn draw_panel(a: &mut App) {
         x = p.x + panel_col2_dx();
         y = top;
     } else {
-        canvas_hline(c, x, x + w, y + div_h() / 2 - ui_px(6.0), ui_px(3.0), 160);
+        ui_divider(c, x, x + w, y + div_h() / 2 - ui_px(6.0), ui_px(3.0), 160);
         y += div_h();
     }
     let rp = Rect { x, y, w, h: btn_h() ,
@@ -1713,7 +1711,7 @@ fn draw_panel(a: &mut App) {
     let lab = panel_page_label(if s.peek.active { s.peek.index } else { s.index } + 1, s.nb.npages(), g_fit());
     let lr = Rect { x: x - ui_px(6.0), y, w: panel_chip_w(), h: label_h() ,
     };
-    ui_frame(c, lr, ui_px(10.0), 0, false, ui_px(2.0)); // a tappable chip: opens Pages
+    ui_well(c, lr, ui_px(10.0), 0, ui_px(2.0)); // a tappable chip: opens Pages
     font_draw_centered(c, FontFace::Bold, panel_chip_px(g_fit()), lr, &lab, 0,
     );
     hits_add(&mut s.hits, lr, P_PAGES, 0);
@@ -1733,7 +1731,7 @@ fn draw_panel(a: &mut App) {
     hits_add(&mut s.hits, rl, P_LINKS, 0);
     s.panel_cells.push(rl);
     y += btn_h() + gap();
-    canvas_hline(c, x, x + w, y + div_h() / 2 - ui_px(6.0), ui_px(3.0), 160);
+    ui_divider(c, x, x + w, y + div_h() / 2 - ui_px(6.0), ui_px(3.0), 160);
     y += div_h();
     // Widgets, Paper, Settings and Library (icons only, like the rest of the panel).
     let rest: [(IconKind, i32); 4] = [
@@ -2133,12 +2131,11 @@ fn draw_paper_sheet(a: &mut App) {
             canvas_blit_fit(c, pv, tr_);
         }
         let sel = if layout { page_layout } else if custom { page_custom } else { page_k == Some(k) };
-        ui_frame(
+        ui_picture_frame(
             c,
             rect_inflate(tr_, if sel { ui_px(10.0) } else { 0 }),
             ui_px(12.0),
             0,
-            false,
             if sel { ui_px(9.0) } else { ui_px(3.0) },
         );
         // (Custom music... and Custom layout... as in New notebook, which says their room.)
@@ -3926,8 +3923,7 @@ fn draw_tools(a: &mut App) {
     x = clampi(x, ui_px(10.0), aw - w - ui_px(10.0));
     let y = clampi(s.tools_y, ui_px(10.0), ah - h - ui_px(10.0));
     s.tools_rect = Rect { x, y, w, h };
-    ui_frame(c, s.tools_rect, ui_px(22.0), 255, true, 0);
-    ui_frame(c, s.tools_rect, ui_px(22.0), 0, false, ui_px(6.0));
+    ui_panel(c, s.tools_rect, ui_px(22.0), ui_px(6.0));
     // The title row: at its right Pin, which turns the grid into the choice of the pens pinned to
     // the panel, and there Done, which turns it back. Its width holds either word.
     // TRANSLATORS: the tool picker's button at the top right that starts choosing the pens pinned
@@ -3949,10 +3945,11 @@ fn draw_tools(a: &mut App) {
     };
     ui_button(c, hb, IconKind::None, "", if s.pin_mode { ButtonStyle::Primary } else { ButtonStyle::Plain },
     );
+    let hh_in = ui_room(hb).h;
     ui_icon(
         c,
         if s.pin_mode { IconKind::Check } else { IconKind::Pin },
-        Rect { x: hb.x + ui_px(14.0), y: hb.y + (hh - hi) / 2, w: hi, h: hi ,
+        Rect { x: hb.x + ui_px(14.0), y: hb.y + (hh_in - hi) / 2, w: hi, h: hi ,
         },
         0,
     );
@@ -3961,7 +3958,7 @@ fn draw_tools(a: &mut App) {
         FontFace::Caps,
         hs,
         hs,
-        Rect { x: hb.x + lx, y: hb.y, w: hb.w - lx - pad, h: hh ,
+        Rect { x: hb.x + lx, y: hb.y, w: hb.w - lx - pad, h: hh_in ,
         },
         if s.pin_mode { done } else { pin },
         1,
@@ -3978,8 +3975,8 @@ fn draw_tools(a: &mut App) {
         let sw = clampi(lx + font_measure(FontFace::Caps, hs, sel) + pad, ui_px(210.0), w / 3);
         let sb = Rect { x: hb.x - ui_px(16.0) - sw, y: hb.y, w: sw, h: hh };
         ui_button(c, sb, IconKind::None, "", ButtonStyle::Plain);
-        ui_icon(c, IconKind::Lasso, Rect { x: sb.x + ui_px(14.0), y: sb.y + (hh - hi) / 2, w: hi, h: hi }, 0);
-        ui_text(c, FontFace::Caps, hs, hs, Rect { x: sb.x + lx, y: sb.y, w: sb.w - lx - pad, h: hh }, sel, 1, true, 0);
+        ui_icon(c, IconKind::Lasso, Rect { x: sb.x + ui_px(14.0), y: sb.y + (hh_in - hi) / 2, w: hi, h: hi }, 0);
+        ui_text(c, FontFace::Caps, hs, hs, Rect { x: sb.x + lx, y: sb.y, w: sb.w - lx - pad, h: hh_in }, sel, 1, true, 0);
         hits_add(&mut s.tools_hits, sb, P_PICK_SELECT, 0);
         // Stickers (issue #403), left of Select: the Stickers sheet, the saved selections to place on the page.
         // TRANSLATORS: the tool picker's button left of Select that opens the Stickers sheet (selections saved with
@@ -3989,8 +3986,8 @@ fn draw_tools(a: &mut App) {
         let kw = clampi(lx + font_measure(FontFace::Caps, hs, stk) + pad, ui_px(210.0), w / 4);
         let kb = Rect { x: sb.x - ui_px(16.0) - kw, y: hb.y, w: kw, h: hh };
         ui_button(c, kb, IconKind::None, "", ButtonStyle::Plain);
-        ui_icon(c, IconKind::Image, Rect { x: kb.x + ui_px(14.0), y: kb.y + (hh - hi) / 2, w: hi, h: hi }, 0);
-        ui_text(c, FontFace::Caps, hs, hs, Rect { x: kb.x + lx, y: kb.y, w: kb.w - lx - pad, h: hh }, stk, 1, true, 0);
+        ui_icon(c, IconKind::Image, Rect { x: kb.x + ui_px(14.0), y: kb.y + (hh_in - hi) / 2, w: hi, h: hi }, 0);
+        ui_text(c, FontFace::Caps, hs, hs, Rect { x: kb.x + lx, y: kb.y, w: kb.w - lx - pad, h: hh_in }, stk, 1, true, 0);
         hits_add(&mut s.tools_hits, kb, P_PICK_STICKERS, 0);
         title_end = kb.x;
     }
@@ -4153,8 +4150,7 @@ fn draw_widgets_popup(a: &mut App) {
     x = clampi(x, ui_px(10.0), (a.w - w - ui_px(10.0)).max(ui_px(10.0)));
     let y = clampi(s.widgets_y, ui_px(10.0), (a.h - h - ui_px(10.0)).max(ui_px(10.0)));
     s.widgets_rect = Rect { x, y, w, h };
-    ui_frame(c, s.widgets_rect, ui_px(22.0), 255, true, 0);
-    ui_frame(c, s.widgets_rect, ui_px(22.0), 0, false, ui_px(6.0));
+    ui_panel(c, s.widgets_rect, ui_px(22.0), ui_px(6.0));
     // TRANSLATORS: the widget popup's title, beside the toolbar's Widgets button.
     ui_text(c, FontFace::Bold, ui_text_size(), ui_small_size(), Rect { x: x + pad, y, w: w - 2 * pad, h: header }, tr("Widgets"), 2, false, 0);
     let mut ry = y + header;
@@ -4198,15 +4194,14 @@ fn draw_widget_frame(a: &mut App, i: usize) {
     let Some(f) = s.widgets.frames.get_mut(i) else { return };
     let r = f.rect();
     let title = f.title_rect();
-    ui_frame(c, r, ui_px(18.0), 255, true, 0);
-    ui_frame(c, r, ui_px(18.0), 0, false, ui_px(3.0));
+    ui_box(c, r, ui_px(18.0), 0, ui_px(3.0));
     if f.layout.minimized {
         let icon = Rect { x: r.x + (r.w - ui_px(48.0)) / 2, y: r.y + (r.h - ui_px(48.0)) / 2, w: ui_px(48.0), h: ui_px(48.0) };
         ui_icon(c, f.def.icon, icon, 0);
         return;
     }
     // The title bar: icon, title, minimize, close.
-    canvas_hline(c, r.x + ui_px(8.0), r.x + r.w - ui_px(8.0), title.y + title.h - ui_px(2.0), ui_px(2.0), 0);
+    ui_hline(c, r.x + ui_px(8.0), r.x + r.w - ui_px(8.0), title.y + title.h - ui_px(2.0), ui_px(2.0), 0);
     let icon = Rect { x: r.x + ui_px(12.0), y: r.y + ui_px(10.0), w: ui_px(44.0), h: ui_px(44.0) };
     ui_icon(c, f.def.icon, icon, 0);
     let cr = f.close_rect();
@@ -4247,7 +4242,7 @@ fn draw_widget_frame(a: &mut App, i: usize) {
     }
     if f.def.resizable {
         let gr = f.resize_rect();
-        ui_icon(c, IconKind::Expand, Rect::new(gr.x + ui_px(18.0), gr.y + ui_px(18.0), gr.w - ui_px(36.0), gr.h - ui_px(36.0)), 150);
+        ui_icon(c, IconKind::Expand, Rect::new(gr.x + ui_px(18.0), gr.y + ui_px(18.0), gr.w - ui_px(36.0), gr.h - ui_px(36.0)), ui_gray(150));
     }
 }
 
@@ -4291,8 +4286,7 @@ fn draw_shape_menu(a: &mut App) {
     x=clampi(x,ui_px(10.0),aw-w-ui_px(10.0));
     let y=clampi(s.tools_y,ui_px(10.0),ah-h-ui_px(10.0));
     s.tools_rect=Rect{x,y,w,h};
-    ui_frame(c,s.tools_rect,ui_px(22.0),255,true,0);
-    ui_frame(c,s.tools_rect,ui_px(22.0),0,false,ui_px(6.0));
+    ui_panel(c,s.tools_rect,ui_px(22.0),ui_px(6.0));
     font_draw_left(c,spec().sheet_title_face,ui_title_size(),Rect{x:x+ui_px(30.0),y:y+ui_px(15.0),w:w-ui_px(60.0),h:ui_px(85.0)},tr("Smart shapes"),0);
     for (i,(id,label)) in rows.into_iter().enumerate() {
         let r=Rect{x:x+ui_px(30.0),y:y+ui_px(110.0)+i as i32*(rh+g),w:w-ui_px(60.0),h:rh};
@@ -8925,8 +8919,7 @@ fn draw_strip(a: &mut App, r: Rect) {
         let clip = a.screen.clip;
         canvas_set_clip(&mut a.screen, r);
         let c = &mut a.screen;
-        ui_frame(c, strip, ui_px(24.0), 255, true, 0);
-        ui_frame(c, strip, ui_px(24.0), 0, false, ui_px(6.0));
+        ui_panel(c, strip, ui_px(24.0), ui_px(6.0));
         let cancel = strip_cancel(strip);
         let tx = strip.x + ui_px(32.0);
         let text = Rect { x: tx, y: strip.y, w: cancel.x - ui_px(32.0) - tx, h: strip.h ,
@@ -9194,8 +9187,7 @@ fn draw_heavy_note(a: &mut App, r: Rect) {
     }
     let clip = a.screen.clip;
     canvas_set_clip(&mut a.screen, r);
-    canvas_fill(&mut a.screen, card, 255);
-    canvas_rect_outline(&mut a.screen, card, ui_px(3.0), 0);
+    ui_box(&mut a.screen, card, 0, 0, ui_px(3.0));
     let pad = ui_px(24.0);
     let title = Rect { x: card.x + pad, y: card.y + pad, w: card.w - 2 * pad, h: ui_px(56.0) };
     font_draw_wrapped(&mut a.screen, FontFace::Bold, ui_px(44.0) as f32, title, tr(if held { K_HELD_TITLE } else { K_HEAVY_TITLE }), 1, 0, true, 0);
@@ -26298,7 +26290,7 @@ mod layout_host_tests {
         let screen = Rect::new(0, 0, 1860, 2480);
         for l in 0..i18n_language_count() {
             i18n_set(i18n_language_code(l).unwrap());
-            for (th, fam) in [(UiTheme::Gothic, 0), (UiTheme::Classic, 0), (UiTheme::Classic, 1), (UiTheme::Classic, 2), (UiTheme::Classic, 3)] {
+            for (th, fam) in [(UiTheme::Gothic, 0), (UiTheme::Classic, 0), (UiTheme::Classic, 1), (UiTheme::Classic, 2), (UiTheme::Classic, 3), (UiTheme::Retro, 4)] {
                 ui_set_theme(th);
                 font_set_family(fam);
                 for n in [1, 2, 2000] {

@@ -385,7 +385,7 @@ fn draw_items(c: &mut Canvas, items: &[Item], at: Rect) {
                 let (cx, cy) = (r.x as f32 + r.w as f32 * 0.4, r.y as f32 + r.h as f32 / 2.0);
                 match spec().bullet {
                     Bullet::Lozenge => canvas_lozenge(c, cx, cy, ui_px(10.0 * k) as f32, 0),
-                    Bullet::Disc => canvas_disc_aa(c, cx, cy, ui_px(8.0 * k) as f32, 0, 1.0),
+                    Bullet::Disc | Bullet::Block => ui_dot(c, cx, cy, ui_px(8.0 * k) as f32, 0),
                 }
             }
             Ink::Sign => draw_signature(c, r),
@@ -424,11 +424,11 @@ fn pgm(d: &[u8]) -> Option<(i32, i32, &[u8])> {
 fn draw_signature(c: &mut Canvas, r: Rect) {
     let Some((sw, sh, px)) = pgm(SIGNATURE) else {
         let base = r.y + r.h - ui_px(20.0);
-        canvas_hline(c, r.x, r.x + r.w, base, ui_px(3.0), 0);
+        ui_hline(c, r.x, r.x + r.w, base, ui_px(3.0), 0);
         let (x, y, s) = (r.x as f32 + ui_px(14.0) as f32, base as f32 - ui_px(28.0) as f32, ui_px(12.0) as f32);
         canvas_line_aa(c, x - s, y - s, x + s, y + s, ui_px(3.0) as f32, 0);
         canvas_line_aa(c, x - s, y + s, x + s, y - s, ui_px(3.0) as f32, 0);
-        font_draw_centered(c, FontFace::Regular, ui_small_size(), Rect::new(r.x, base - ui_px(80.0), r.w, ui_px(70.0)), "signature", 150);
+        font_draw_centered(c, FontFace::Regular, ui_small_size(), Rect::new(r.x, base - ui_px(80.0), r.w, ui_px(70.0)), "signature", ui_gray(150));
         return;
     };
     let k = (r.w as f32 / sw as f32).min(r.h as f32 / sh as f32).min(1.0);
@@ -547,12 +547,12 @@ fn draw_browser(c: &mut Canvas, aw: i32, ah: i32, all: &[Entry], note: usize, pa
             ui_small_size(),
             Rect::new(reader_x + reader_w - date_w, content.y, date_w, head_h),
             date,
-            90,
+            ui_gray(90),
         );
     }
     let label_w = reader_w - if date_w > 0 { date_w + ui_px(36.0) } else { 0 };
     font_draw_left_name(c, FontFace::Bold, ui_text_size(), Rect::new(reader_x, content.y, label_w, head_h), &label, 0);
-    canvas_hline(c, reader_x, reader_x + reader_w, content.y + head_h, ui_px(2.0), 0);
+    ui_hline(c, reader_x, reader_x + reader_w, content.y + head_h, ui_px(2.0), 0);
 
     let body_top = content.y + head_h + ui_px(24.0);
     let mut body = Rect::new(reader_x, body_top, reader_w, (content.y + content.h - body_top).max(0));
@@ -721,7 +721,7 @@ mod tests {
     #[cfg(all(target_arch = "aarch64", target_os = "macos"))] // (the machine the values were recorded on)
     #[test]
     fn a_lists_dots_are_the_themes() {
-        let crcs = crate::theme::theme_crcs(300, 200, |c| {
+        let crcs = crate::theme::theme_crcs("a list's dots", 300, 200, |c| {
             let items = [Item { r: Rect::new(0, 0, 60, 60), ink: Ink::Dot(1.0) }, Item { r: Rect::new(100, 20, 90, 90), ink: Ink::Dot(1.5) }];
             draw_items(c, &items, Rect::new(20, 20, 260, 160));
         });

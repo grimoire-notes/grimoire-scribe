@@ -510,14 +510,15 @@ fn fit_page(b: &LayoutBuild, w: i32, h: i32) -> (i32, i32) {
 // The name's chip at the title's right, where the title leaves room for one (empty where it does not).
 fn name_chip(card: Rect) -> Rect {
     let title = tr("Custom layout");
-    let tw = font_measure(spec().sheet_title_face, ui_title_size(), title);
+    let after = ui_sheet_title_span(card, title).1 + px(30.0);
     let th = px(spec().sheet_title_h);
     let (y, h, left, right) = match spec().sheet_title {
-        SheetTitle::Centred => {
-            let cx = card.x + card.w / 2;
-            (card.y + px(20.0), th - px(36.0), cx + tw / 2 + px(30.0), card.x + card.w - px(64.0))
+        SheetTitle::Centred => (card.y + px(20.0), th - px(36.0), after, card.x + card.w - px(64.0)),
+        SheetTitle::Left => (card.y + px(14.0), th - px(28.0), after, card.x + card.w - px(40.0)),
+        SheetTitle::CentredEtched => {
+            let top = px(spec().sheet_button_top);
+            (card.y + top, th - 2 * top, after, card.x + card.w - px(spec().sheet_button_side))
         }
-        SheetTitle::Left => (card.y + px(14.0), th - px(28.0), card.x + px(40.0) + tw + px(30.0), card.x + card.w - px(40.0)),
     };
     let w = (right - left).min(px(560.0));
     if w < px(240.0) || h < px(72.0) {
@@ -624,17 +625,17 @@ fn draw_label(c: &mut Canvas, r: Rect, text: &str) {
 }
 
 fn draw_chip(c: &mut Canvas, r: Rect, icon: IconKind, text: &str, on: bool, off: bool) {
-    let bg: u8 = if on { 0 } else { 255 };
-    let fg: u8 = if on {
-        255
-    } else if off {
-        crate::globalui::GUI_GRAY_DISABLED
+    let fg = ui_ink(if on { ButtonStyle::Selected } else if off { ButtonStyle::Disabled } else { ButtonStyle::Plain });
+    if on {
+        // (one that is on and does nothing now keeps its black face and a gray edge)
+        ui_frame(c, r, ui_card_radius(), 0, true, 0);
+        ui_frame(c, r, ui_card_radius(), if off { crate::globalui::GUI_GRAY_DISABLED } else { 0 }, false, px(3.0));
     } else {
-        0
-    };
-    ui_frame(c, r, ui_card_radius(), bg, true, 0);
-    ui_frame(c, r, ui_card_radius(), if off { crate::globalui::GUI_GRAY_DISABLED } else { 0 }, false, px(3.0));
-    let pad = px(18.0);
+        ui_box(c, r, ui_card_radius(), if off { crate::globalui::GUI_GRAY_DISABLED } else { 0 }, px(3.0));
+    }
+    let (chip, r) = (r, ui_room(r));
+    // (what a heavy edge takes is out of the label's insets, not of its room)
+    let pad = px(18.0) - (chip.w - r.w) / 2;
     let mut tr_ = Rect::new(r.x + pad, r.y + px(4.0), r.w - 2 * pad, r.h - px(8.0));
     if icon != IconKind::None {
         let s = (r.h - px(28.0)).max(1);
@@ -644,6 +645,9 @@ fn draw_chip(c: &mut Canvas, r: Rect, icon: IconKind, text: &str, on: bool, off:
         tr_.w = r.x + r.w - pad - tr_.x;
     }
     ui_text(c, FontFace::Bold, ui_small_size(), ui_small_size() * 0.82, tr_, text, 2, true, fg);
+    if off && !on {
+        ui_cut(c, rect_inflate(chip, -px(8.0)));
+    }
 }
 
 // A dashed outline of r in gray (an overlay guide, not part of the paper), t px thick, clipped to clip.
@@ -1827,8 +1831,7 @@ fn overlay_note(c: &mut Canvas, r: Rect, text: &str, lines: i32) {
         return;
     }
     let cr = Rect::new(r.x + (r.w - w) / 2, r.y, w, h);
-    ui_frame(c, cr, ui_card_radius(), 255, true, 0);
-    ui_frame(c, cr, ui_card_radius(), 0, false, px(3.0));
+    ui_box(c, cr, ui_card_radius(), 0, px(3.0));
     ui_text(c, FontFace::Bold, size, size, rect_inflate(cr, -pad.min(px(10.0))), text, n, true, 0);
 }
 
@@ -1854,15 +1857,15 @@ fn draw_preview(b: &mut LayoutBuild, a: &mut App) {
     let g = dragging.as_ref().unwrap_or(&b.geom);
     let t = px(2.0).max(1);
     for bx in &g.boxes {
-        dash_outline(c, to_screen(b, bx.rect), t, 136);
+        dash_outline(c, to_screen(b, bx.rect), t, ui_gray(136));
     }
     // (the dividers, what a finger drags, solid: they read apart from the regions' own edges)
     let dt = px(3.0).max(1);
     for dv in &g.dividers {
         if dv.axis == LytAxis::Down {
-            canvas_fill(c, Rect::new(sx(b, dv.from), sy(b, dv.at) - dt / 2, sx(b, dv.to) - sx(b, dv.from), dt), 119);
+            canvas_fill(c, Rect::new(sx(b, dv.from), sy(b, dv.at) - dt / 2, sx(b, dv.to) - sx(b, dv.from), dt), ui_gray(119));
         } else {
-            canvas_fill(c, Rect::new(sx(b, dv.at) - dt / 2, sy(b, dv.from), dt, sy(b, dv.to) - sy(b, dv.from)), 119);
+            canvas_fill(c, Rect::new(sx(b, dv.at) - dt / 2, sy(b, dv.from), dt, sy(b, dv.to) - sy(b, dv.from)), ui_gray(119));
         }
     }
     for bx in &g.boxes {
@@ -1971,8 +1974,8 @@ fn draw_name(b: &mut LayoutBuild, a: &mut App, g: &Geo) {
         return;
     }
     let c = &mut a.screen;
-    ui_frame(c, r, ui_card_radius(), 255, true, 0);
-    ui_frame(c, r, ui_card_radius(), 0, false, px(3.0));
+    ui_well(c, r, ui_card_radius(), 0, px(3.0));
+    let r = ui_well_room(r);
     let s = r.h - px(36.0);
     ui_icon(c, IconKind::Rename, Rect::new(r.x + px(14.0), r.y + (r.h - s) / 2, s, s), 0);
     let tr_ = Rect::new(r.x + px(24.0) + s, r.y, r.w - s - px(40.0), r.h);
@@ -1982,7 +1985,7 @@ fn draw_name(b: &mut LayoutBuild, a: &mut App, g: &Geo) {
     } else {
         font_draw_left_name(c, FontFace::Bold, ui_small_size(), tr_, name, 0);
     }
-    spot(b, r, "layout.name", Act::Name);
+    spot(b, g.name, "layout.name", Act::Name);
 }
 
 // The selection is a centered page's skeleton root or middle row (Split, Join and Remove would break it), or one of
@@ -2116,7 +2119,7 @@ fn draw_crumb(b: &mut LayoutBuild, a: &mut App, r: Rect) {
     for (j, &k) in list.iter().enumerate() {
         if j > 0 {
             let s = px(36.0);
-            ui_icon(&mut a.screen, IconKind::Next, Rect::new(x + (sep - s) / 2, r.y + (r.h - s) / 2, s, s), 85);
+            ui_icon(&mut a.screen, IconKind::Next, Rect::new(x + (sep - s) / 2, r.y + (r.h - s) / 2, s, s), ui_gray(85));
             x += sep;
         }
         let w = if lone { r.w } else { need(k) };
@@ -2158,11 +2161,11 @@ fn draw_look(c: &mut Canvas, r: Rect, look: &Look) {
             ui_switch(c, r, *on);
         }
         Look::Field { text, placeholder } => {
-            ui_frame(c, r, ui_card_radius(), 255, true, 0);
-            ui_frame(c, r, ui_card_radius(), 0, false, px(3.0));
+            ui_well(c, r, ui_card_radius(), 0, px(3.0));
+            let r = ui_well_room(r);
             let tr_ = Rect::new(r.x + px(20.0), r.y, r.w - px(40.0), r.h);
             if *placeholder {
-                font_draw_left(c, FontFace::Regular, ui_small_size(), tr_, text, crate::globalui::GUI_GRAY_DISABLED);
+                font_draw_left(c, FontFace::Regular, ui_small_size(), tr_, text, ui_gray(crate::globalui::GUI_GRAY_DISABLED));
             } else {
                 font_draw_left_name(c, FontFace::Regular, ui_small_size(), tr_, text, 0);
             }
@@ -2170,6 +2173,7 @@ fn draw_look(c: &mut Canvas, r: Rect, look: &Look) {
         Look::Picker(icon, text) => {
             // (a chip's frame, the value in bold after its icon, a chevron at its right: it opens a list)
             draw_chip(c, r, IconKind::None, "", false, false);
+            let r = ui_room(r);
             let ch = (r.h - px(28.0)).max(1);
             ui_icon(c, IconKind::Next, Rect::new(r.x + r.w - ch - px(16.0), r.y + (r.h - ch) / 2, ch, ch), 0);
             let mut x = r.x + px(24.0);
@@ -2196,7 +2200,7 @@ fn draw_pager(b: &mut LayoutBuild, a: &mut App, area: Rect, page: i32, pages: i3
     ui_button(c, prev, IconKind::Prev, "", if page > 0 { ButtonStyle::Plain } else { ButtonStyle::Disabled });
     ui_button(c, next, IconKind::Next, "", if page + 1 < pages { ButtonStyle::Plain } else { ButtonStyle::Disabled });
     let count = format!("{}/{}", page + 1, pages);
-    font_draw_centered(c, FontFace::Fixed, ui_small_size(), Rect::new(prev.x + w, y, next.x - prev.x - w, h), &count, 0);
+    font_draw_centered(c, spec().count_face, ui_small_size(), Rect::new(prev.x + w, y, next.x - prev.x - w, h), &count, 0);
     if page > 0 {
         spot(b, prev, format!("{name}.prev"), act(-1));
     }
@@ -2348,7 +2352,7 @@ fn draw_papers(b: &mut LayoutBuild, a: &mut App, g: &Geo) {
             canvas_blit(c, cv, Rect::new(0, 0, t.w, t.h), t.x, t.y);
         }
         let selected = kind == cur;
-        ui_frame(c, t, 0, 0, false, if selected { px(7.0) } else { px(2.0) });
+        ui_picture_frame(c, t, 0, 0, if selected { px(7.0) } else { px(2.0) });
         let label = if paper_is_custom(kind) { your_music().to_string() } else { paper_label(kind).to_string() };
         paper_tile_label(c, t, tg.gap, &label, selected);
         let hit = Rect::new(t.x, t.y, t.w, t.h + px(TILE_LABEL));
@@ -2459,7 +2463,7 @@ fn draw_backs(b: &mut LayoutBuild, a: &mut App, g: &Geo) {
             canvas_blit(c, cv, Rect::new(0, 0, t.w, t.h), t.x, t.y);
         }
         let selected = p == cur;
-        ui_frame(c, t, 0, 0, false, if selected { px(7.0) } else { px(2.0) });
+        ui_picture_frame(c, t, 0, 0, if selected { px(7.0) } else { px(2.0) });
         paper_tile_label(c, t, tg.gap, &back_label(p), selected);
         spot(b, Rect::new(t.x, t.y, t.w, t.h + px(TILE_LABEL)), format!("layout.back.{}", back_value(p)), Act::PickBack(back_value(p)));
     }
@@ -2644,7 +2648,7 @@ fn draw_chooser(b: &mut LayoutBuild, a: &mut App, g: &Geo) {
             }
             let chosen = b.sub_edit && b.sub_chosen == Some(i);
             let c = &mut a.screen;
-            ui_frame(c, t, 0, 0, false, if chosen { px(7.0) } else { px(2.0) });
+            ui_picture_frame(c, t, 0, 0, if chosen { px(7.0) } else { px(2.0) });
             if let Some(e) = bad {
                 canvas_slash(c, rect_inflate(t, -px(10.0)), px(4.0));
                 let r = rect_inflate(t, -px(16.0));
@@ -2676,7 +2680,7 @@ fn ask_card(g: &Geo, lines: i32, buttons: i32, stacked: bool) -> (Rect, Rect) {
     let bts = if stacked { buttons * bh + (buttons - 1) * gap } else { bh };
     let h = 2 * inset + lines * line + px(30.0) + bts;
     let q = Rect::new(card.x + (card.w - w) / 2, card.y + (card.h - h) / 2, w, h);
-    (q, rect_inflate(q, -inset))
+    (q, ui_sheet_inner(q, false))
 }
 
 fn draw_ask(b: &mut LayoutBuild, a: &mut App, g: &Geo) {
@@ -4642,7 +4646,7 @@ mod tests {
     #[test]
     fn the_names_chip_and_the_question_card_keep_their_places() {
         i18n_set("en");
-        let crcs = crate::theme::theme_crcs(1500, 1900, |c| {
+        let crcs = crate::theme::theme_crcs("Custom layout's name and question", 1500, 1900, |c| {
             for (k, w) in [1460, 1100, 700].into_iter().enumerate() {
                 canvas_fill(c, name_chip(Rect::new(10, 20 + 200 * k as i32, w, 1200)), 60 * k as u8);
             }

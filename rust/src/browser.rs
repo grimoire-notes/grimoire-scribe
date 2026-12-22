@@ -3820,13 +3820,13 @@ impl Browser {
             let iw = u(70.0);
             let w = (u(30.0) + iw + u(14.0) + font_measure(FontFace::Bold, small, label) + u(30.0)).clamp(u(220.0), band.w / 3);
             let r = Rect::new(x_right - w, band.y + u(10.0), w, band.h - u(20.0));
-            ui_frame(c, r, u(16.0), 255, true, 0);
-            ui_frame(c, r, u(16.0), 0, false, u(3.0));
-            ui_icon(c, icon, Rect::new(r.x + u(24.0), r.y + (r.h - iw) / 2, iw, iw), 0);
-            let tx = r.x + u(24.0) + iw + u(14.0);
+            ui_box(c, r, u(16.0), 0, u(3.0));
+            let b = ui_room(r);
+            ui_icon(c, icon, Rect::new(b.x + u(24.0), b.y + (b.h - iw) / 2, iw, iw), 0);
+            let tx = b.x + u(24.0) + iw + u(14.0);
             // (a word, not a name: the fit check hears of one cut short; one too long for a third of a narrow
             // screen's bar, #365, takes two lines)
-            ui_text(c, FontFace::Bold, small, small, Rect::new(tx, r.y, r.x + r.w - tx - u(20.0), r.h), label, 2, false, 0);
+            ui_text(c, FontFace::Bold, small, small, Rect::new(tx, b.y, b.x + b.w - tx - u(20.0), b.h), label, 2, false, 0);
             r
         };
         // (none in the trash: it keeps its own order, by the time in each name, and lists all it holds. Its one chip
@@ -3975,15 +3975,18 @@ impl Browser {
         let mut drawn: Vec<(String, bool)> = Vec::new();
         for (k, &(id, icon, label, on)) in chips.iter().enumerate().rev() {
             let r = Rect::new(x - ws[k], band.y + u(10.0), ws[k], band.h - u(20.0));
-            let ink = if on { 0 } else { 160 };
-            ui_frame(c, r, u(16.0), 255, true, 0);
-            ui_frame(c, r, u(16.0), ink, false, u(3.0));
+            let gray = if on { 0 } else { 160 };
+            ui_box(c, r, u(16.0), gray, u(3.0));
+            let (b, ink) = (ui_room(r), ui_gray(gray));
             if icon == IconKind::None {
-                ui_text(c, FontFace::Bold, small, small, Rect::new(r.x + u(20.0), r.y, r.w - u(40.0), r.h), label, 2, true, ink);
+                ui_text(c, FontFace::Bold, small, small, Rect::new(b.x + u(20.0), b.y, b.w - u(40.0), b.h), label, 2, true, ink);
             } else {
-                ui_icon(c, icon, Rect::new(r.x + u(24.0), r.y + (r.h - iw) / 2, iw, iw), ink);
-                let tx = r.x + u(24.0) + iw + u(14.0);
-                ui_text(c, FontFace::Bold, small, small, Rect::new(tx, r.y, r.x + r.w - tx - u(20.0), r.h), label, 2, false, ink);
+                ui_icon(c, icon, Rect::new(b.x + u(24.0), b.y + (b.h - iw) / 2, iw, iw), ink);
+                let tx = b.x + u(24.0) + iw + u(14.0);
+                ui_text(c, FontFace::Bold, small, small, Rect::new(tx, b.y, b.x + b.w - tx - u(20.0), b.h), label, 2, false, ink);
+            }
+            if !on {
+                ui_cut(c, rect_inflate(r, -u(8.0)));
             }
             if on {
                 hits_add(&mut self.hits, r, id, 0);
@@ -4001,8 +4004,7 @@ impl Browser {
     fn draw_check_box(c: &mut Canvas, place: Rect, on: bool) {
         let s = u(76.0).min(place.w).min(place.h);
         let b = Rect::new(place.x + (place.w - s) / 2, place.y + (place.h - s) / 2, s, s);
-        ui_frame(c, b, u(10.0), if on { 0 } else { 255 }, true, 0);
-        ui_frame(c, b, u(10.0), 0, false, u(4.0));
+        ui_tick_box(c, b, u(10.0), on, u(4.0));
         if on {
             ui_icon(c, IconKind::Check, rect_inflate(b, -u(12.0)), 255);
         }
@@ -4091,9 +4093,10 @@ impl Browser {
         let picked = boxed && self.is_selected(row);
         let more = !selecting && self.has_card(i);
         canvas_fill(c, Rect::new(r.x - u(4.0), r.y - u(4.0), r.w + u(8.0), r.h + u(8.0)), 255);
-        ui_frame(c, r, u(12.0), 0, false, if picked { u(9.0) } else { u(3.0) });
+        ui_box(c, r, u(12.0), 0, if picked { u(9.0) } else { u(3.0) });
+        let r = ui_room(r);
         // (a file Grimoire cannot use, and a link, greyed: Show all lists them so the folder is seen whole)
-        let ink = if matches!(row.kind, RowKind::Other | RowKind::Link) { 110 } else { 0 };
+        let ink = if matches!(row.kind, RowKind::Other | RowKind::Link) { ui_gray(110) } else { 0 };
         ui_icon(c, Self::row_icon(row), Rect::new(r.x + u(20.0), r.y + u(20.0), u(90.0), r.h - u(40.0)), ink);
         let right = if more || boxed { u(150.0) } else { u(30.0) };
         let tx = r.x + u(140.0);
@@ -4176,7 +4179,7 @@ impl Browser {
         let show = self.tile_show(i);
         let says = self.tile_says(i);
         let row = &self.rows[i];
-        let ink = if matches!(row.kind, RowKind::Other | RowKind::Link) { 110 } else { 0 };
+        let ink = if matches!(row.kind, RowKind::Other | RowKind::Link) { ui_gray(110) } else { 0 };
         match show {
             TileShow::Preview => {
                 if let Some(p) = row.stat.and_then(|st| self.covers.preview(&row.path, &st)) {
@@ -4189,7 +4192,7 @@ impl Browser {
                 ui_icon(c, Self::row_icon(row), Rect::new(bx.x + (bx.w - s) / 2, bx.y + (bx.h - s) / 2, s, s), ink);
             }
         }
-        ui_frame(c, bx, u(8.0), 0, false, u(3.0));
+        ui_picture_frame(c, bx, u(8.0), 0, u(3.0));
         // (while selecting, 2.4, issue #481: a tile that can be selected has a round box in its corner, filled with a
         // check and its frame heavier when it is selected)
         if self.sel.is_some() && self.selectable(row) {
@@ -4199,8 +4202,7 @@ impl Browser {
             }
             let m = u(64.0).min(bx.w / 3).max(1);
             let cr = Rect::new(bx.x + bx.w - m - u(10.0), bx.y + u(10.0), m, m);
-            ui_frame(c, cr, m / 2, if picked { 0 } else { 255 }, true, 0);
-            ui_frame(c, cr, m / 2, 0, false, u(4.0));
+            ui_tick_box(c, cr, m / 2, picked, u(4.0));
             if picked {
                 ui_icon(c, IconKind::Check, rect_inflate(cr, -u(10.0)), 255);
             }
@@ -4283,10 +4285,11 @@ impl Browser {
             let mut hits = HitList::default();
             for (i, (id, arg, icon, label)) in lines.iter().enumerate() {
                 let r = Rect::new(inner.x, inner.y + i as i32 * (rh + gap), inner.w, rh);
-                ui_frame(c, r, u(16.0), 255, true, 0);
-                ui_frame(c, r, u(16.0), 0, false, if matches!(*id, B_DELETE_YES | B_EMPTY_YES | B_SEL_YES | B_PURGE_YES) { u(6.0) } else { u(3.0) });
-                ui_icon(c, *icon, Rect::new(r.x + u(20.0), r.y + u(15.0), rh - u(30.0), rh - u(30.0)), 0);
-                font_draw_left(c, FontFace::Bold, ui_text_size(), Rect::new(r.x + rh + u(10.0), r.y, r.w - rh - u(30.0), r.h), label, 0);
+                ui_box(c, r, u(16.0), 0, if matches!(*id, B_DELETE_YES | B_EMPTY_YES | B_SEL_YES | B_PURGE_YES) { u(6.0) } else { u(3.0) });
+                let b = ui_room(r);
+                let isz = b.h - u(30.0);
+                ui_icon(c, *icon, Rect::new(b.x + u(20.0), b.y + u(15.0), isz, isz), 0);
+                font_draw_left(c, FontFace::Bold, ui_text_size(), Rect::new(b.x + rh + u(10.0), b.y, b.w - rh - u(30.0), b.h), label, 0);
                 hits_add(&mut hits, r, *id, *arg);
             }
             self.card = Some(Card { rect, hits, asked: rect, ..card });
@@ -4315,8 +4318,7 @@ impl Browser {
         };
         let rect = popout_place(cw, ch, anchor, Rect::new(0, 0, aw, ah), &[]);
         let c = &mut a.screen;
-        ui_frame(c, rect, u(24.0), 255, true, 0);
-        ui_frame(c, rect, u(24.0), 0, false, u(6.0));
+        ui_panel(c, rect, u(24.0), u(6.0));
         let inner = rect_inflate(rect, -u(24.0));
         let mut hits = HitList::default();
         font_draw_left_name(c, FontFace::Regular, ui_small_size(), Rect::new(inner.x + u(8.0), inner.y, inner.w - u(16.0), u(80.0)), &details, 0);
@@ -4330,10 +4332,11 @@ impl Browser {
             // (a picture's copy is the task's action in the picture pick, a font's in the font pick; in Files neither
             // of a picture's two is first, and a font's one is a row as the others)
             let primary = matches!(*id, B_CARD_IMPORT | B_CARD_PICTURES | B_CARD_NOTEBOOK | B_CARD_RESTORE) || (self.pick() && matches!(*id, B_CARD_TEMPLATE | B_CARD_PHOTO | B_CARD_FONT));
-            ui_frame(c, r, u(16.0), 255, true, 0);
-            ui_frame(c, r, u(16.0), 0, false, if primary { u(6.0) } else { u(3.0) });
-            ui_icon(c, *icon, Rect::new(r.x + u(20.0), r.y + u(15.0), rh - u(30.0), rh - u(30.0)), 0);
-            let text = Rect::new(r.x + rh + u(10.0), r.y, r.w - rh - u(30.0), r.h);
+            ui_box(c, r, u(16.0), 0, if primary { u(6.0) } else { u(3.0) });
+            let b = ui_room(r);
+            let isz = b.h - u(30.0);
+            ui_icon(c, *icon, Rect::new(b.x + u(20.0), b.y + u(15.0), isz, isz), 0);
+            let text = Rect::new(b.x + rh + u(10.0), b.y, b.w - rh - u(30.0), b.h);
             if *id == B_HOME_GO {
                 // (it ends in a folder's name, which is cut short as names are)
                 ui_text_name(c, FontFace::Bold, ui_text_size(), ui_small_size(), text, label, 2, 0);

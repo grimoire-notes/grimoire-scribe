@@ -145,13 +145,12 @@ fn draw_rows(np: &NodePick, f: &FindSheet, a: &mut App) {
         return;
     }
     let c = &mut a.screen;
-    ui_frame(c, f.rect, u(24.0), 255, true, 0);
-    ui_frame(c, f.rect, u(24.0), 0, false, u(6.0));
+    ui_panel(c, f.rect, u(24.0), u(6.0));
     let ts = ui_text_size();
     for (i, row) in np.rows.iter().enumerate().take(f.n) {
         let r = row_rect(f, i);
-        ui_frame(c, r, u(16.0), 255, true, 0);
-        ui_frame(c, r, u(16.0), 0, false, u(3.0));
+        ui_box(c, r, u(16.0), 0, u(3.0));
+        let r = ui_room(r);
         let text = Rect { x: r.x + u(30.0), y: r.y, w: r.w - u(60.0), h: r.h };
         match row {
             NpRow::Node { title, .. } => font_draw_left_name(c, FontFace::Bold, ts, text, title, 0),

@@ -943,10 +943,11 @@ fn draw_ask(a: &mut App) {
     let mut hits = HitList::default();
     for (i, (id, icon, label)) in rows.iter().enumerate() {
         let r = Rect::new(inner.x, inner.y + ch + i as i32 * (rh + gap), inner.w, rh);
-        ui_frame(c, r, ui_px(16.0), 255, true, 0);
-        ui_frame(c, r, ui_px(16.0), 0, false, if *id == H_ASK_IMPORT { ui_px(6.0) } else { ui_px(3.0) });
-        ui_icon(c, *icon, Rect::new(r.x + ui_px(20.0), r.y + ui_px(15.0), rh - ui_px(30.0), rh - ui_px(30.0)), 0);
-        font_draw_left(c, FontFace::Bold, ui_text_size(), Rect::new(r.x + rh + ui_px(10.0), r.y, r.w - rh - ui_px(30.0), r.h), label, 0);
+        ui_box(c, r, ui_px(16.0), 0, if *id == H_ASK_IMPORT { ui_px(6.0) } else { ui_px(3.0) });
+        let b = ui_room(r);
+        let side = b.h - ui_px(30.0);
+        ui_icon(c, *icon, Rect::new(b.x + ui_px(20.0), b.y + ui_px(15.0), side, side), 0);
+        font_draw_left(c, FontFace::Bold, ui_text_size(), Rect::new(b.x + rh + ui_px(10.0), b.y, b.w - rh - ui_px(30.0), b.h), label, 0);
         hits_add(&mut hits, r, *id, 0);
     }
     if let Some(k) = s(a).ask.as_mut() {

@@ -140,19 +140,19 @@ fn draw_graph(a: &mut App) {
     let p = &settings.tools[s.tab.0 as usize];
     // Clear enough margin for the live dot (it can sit on the graph's edge).
     canvas_fill(c, rect_inflate(g, ui_px(26.0)), 255);
-    canvas_rect_outline(c, g, ui_px(3.0), 0);
+    canvas_rect_outline(c, g, ui_stroke(ui_px(3.0)), 0);
     // Quarter grid.
     for i in 1..4 {
-        canvas_hline(c, g.x, g.x + g.w, g.y + g.h * i / 4, 1, 200);
-        canvas_vline(c, g.x + g.w * i / 4, g.y, g.y + g.h, 1, 200);
+        ui_divider(c, g.x, g.x + g.w, g.y + g.h * i / 4, 1, 200);
+        ui_divider_v(c, g.x + g.w * i / 4, g.y, g.y + g.h, 1, 200);
     }
     // Deadzone + "full at" markers.
     let fx = g.x + (p.pressure_floor * g.w as f32) as i32;
     let cx = g.x + (p.pressure_ceiling * g.w as f32) as i32;
     let mut y = g.y;
     while y < g.y + g.h {
-        canvas_vline(c, fx, y, y + ui_px(12.0), ui_px(3.0), 120);
-        canvas_vline(c, cx, y, y + ui_px(12.0), ui_px(3.0), 120);
+        canvas_vline(c, fx, y, y + ui_px(12.0), ui_px(3.0), ui_gray(120));
+        canvas_vline(c, cx, y, y + ui_px(12.0), ui_px(3.0), ui_gray(120));
         y += ui_px(24.0);
     }
     let (mut px, mut py) = (0.0f32, 0.0f32);
@@ -176,9 +176,9 @@ fn draw_graph(a: &mut App) {
     let ss = ui_small_size();
     // TRANSLATORS: the axes of Pen feel's pressure graph: under it, how hard the pen presses; over
     // it, how much ink that puts down. Up to 570 px at 34 px (the test pad starts there).
-    font_draw(c, FontFace::Regular, ss, g.x, g.y + g.h + ui_px(44.0), tr("pen pressure"), 60);
+    font_draw(c, FontFace::Regular, ss, g.x, g.y + g.h + ui_px(44.0), tr("pen pressure"), ui_gray(60));
     // TRANSLATORS: over Pen feel's pressure graph (see pen pressure): how much ink.
-    font_draw(c, FontFace::Regular, ss, g.x, g.y - ui_px(14.0), tr("ink"), 60);
+    font_draw(c, FontFace::Regular, ss, g.x, g.y - ui_px(14.0), tr("ink"), ui_gray(60));
 }
 
 fn draw_readout(a: &mut App) {
@@ -635,12 +635,12 @@ fn draw_all(a: &mut App) {
         let r = Rect { x: pad.x, y: pad.y - ui_px(14.0) - font_ascent(FontFace::Regular, ui_small_size()) - lh, w: pad.w, h: 2 * lh };
         let one = font_measure(FontFace::Regular, ui_small_size(), pad_label) <= pad.w;
         if one {
-            font_draw(&mut a.screen, FontFace::Regular, ui_small_size(), pad.x, pad.y - ui_px(14.0), pad_label, 60);
+            font_draw(&mut a.screen, FontFace::Regular, ui_small_size(), pad.x, pad.y - ui_px(14.0), pad_label, ui_gray(60));
         } else {
-            ui_text(&mut a.screen, FontFace::Regular, ui_small_size(), ui_small_size(), r, pad_label, 2, false, 60);
+            ui_text(&mut a.screen, FontFace::Regular, ui_small_size(), ui_small_size(), r, pad_label, 2, false, ui_gray(60));
         }
     } else {
-        font_draw(&mut a.screen, FontFace::Regular, ui_small_size(), pad.x, pad.y - ui_px(14.0), pad_label, 60);
+        font_draw(&mut a.screen, FontFace::Regular, ui_small_size(), pad.x, pad.y - ui_px(14.0), pad_label, ui_gray(60));
     }
     draw_readout(a);
     // Sliders.
@@ -649,7 +649,7 @@ fn draw_all(a: &mut App) {
     let mut y;
     if lay.fit == PenFit::Roomy {
         y = st(a).readout.y + st(a).readout.h + ui_px(30.0);
-        canvas_hline(&mut a.screen, m, aw - m, y, ui_px(3.0), 0);
+        ui_hline(&mut a.screen, m, aw - m, y, ui_px(3.0), 0);
         y += ui_px(16.0);
         let avail = ah - y - ui_px(190.0); // (the foot: Reset tool, as Settings' pages leave it)
         let mut count = 0;
@@ -802,10 +802,10 @@ fn draw_all(a: &mut App) {
         let lh = font_ascent(FontFace::Regular, ui_small_size()) + font_descent(FontFace::Regular, ui_small_size());
         let one = font_fit_px(FontFace::Regular, ui_text_size(), ui_small_size(), note, row.w) > 0.0;
         let r = Rect { x: row.x, y: y + ui_px(30.0), w: row.w, h: if one { ui_px(80.0) } else { 3 * lh } };
-        ui_text(c, FontFace::Regular, ui_text_size(), ui_small_size(), r, note, 3, false, 60);
+        ui_text(c, FontFace::Regular, ui_text_size(), ui_small_size(), r, note, 3, false, ui_gray(60));
         s.eraser_note = r;
     } else {
-        font_draw_left(c, FontFace::Regular, ui_text_size(), Rect { x: m, y: y + ui_px(30.0), w: aw - 2 * m, h: ui_px(80.0) }, note, 60);
+        font_draw_left(c, FontFace::Regular, ui_text_size(), Rect { x: m, y: y + ui_px(30.0), w: aw - 2 * m, h: ui_px(80.0) }, note, ui_gray(60));
         s.eraser_note = Rect { x: m, y: y + ui_px(30.0), w: aw - 2 * m, h: ui_px(80.0) };
     }
 }
@@ -1515,7 +1515,8 @@ mod tests {
         ui_init(300.0);
         assert_eq!(font_init(), 0);
         font_set_overflow_hook(Some(hear));
-        const STYLES: [(UiTheme, usize); 5] = [(UiTheme::Gothic, 0), (UiTheme::Classic, 0), (UiTheme::Classic, 1), (UiTheme::Classic, 2), (UiTheme::Classic, 3)];
+        const STYLES: [(UiTheme, usize); 6] =
+            [(UiTheme::Gothic, 0), (UiTheme::Classic, 0), (UiTheme::Classic, 1), (UiTheme::Classic, 2), (UiTheme::Classic, 3), (UiTheme::Retro, 4)];
         let langs: Vec<&str> = (0..crate::i18n::i18n_language_count()).filter_map(crate::i18n::i18n_language_code).collect();
         for (w, h) in [(1860, 2480), (1986, 2648), (1404, 1872)] {
             for (w, h) in [(w, h), (h, w)] {

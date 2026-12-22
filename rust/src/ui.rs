@@ -1,18 +1,20 @@
 //! ui.h: e-ink widgets. Stateless draw functions + hit tests; screens own the state.
-//! Style: white surfaces, 3 px black outlines, themed corners (ui_frame), bold labels, no grays
-//! below 128 except ink, so everything stays crisp under GL16/DU refresh.
+//! Style: white surfaces, 3 px black outlines, themed corners (ui_frame) or relief (ui_box), bold labels, no grays
+//! below 128 except ink, so everything stays crisp under GL16/DU refresh. A gray of the chrome is ui_gray's to give:
+//! a theme may have none.
 //! Sizes scale with dpi via ui_px(); at 300 dpi a standard touch target is ~ 10 mm.
 //! Icons come from Terminess Nerd Font (its Material Design glyphs); type follows the theme.
 //! Text goes through i18n.h's _() and friends (included here for every screen).
 
 use crate::prelude::*;
-use crate::theme::{Checkbox, Corners, Edge, Rule, SheetTitle, SliderShape};
+use crate::relief::*;
+use crate::theme::{Checkbox, Corners, Edge, Grays, Ground, HairRule, LightEdge, Relief, Rule, Shade, SheetTitle, SliderShape};
 use std::cell::Cell;
 
 // ui.c: widgets, in the theme in use: each asks its row (theme.rs, spec) for the shape and the measures it
 // decides, and every shape is drawn here. Classic: Terminess, rounded corners. Gothic: book and
-// blackletter type, cut-stone corners, double rules, lozenges and pointed arches. Icons are
-// Terminess Nerd Font in every theme.
+// blackletter type, cut-stone corners, double rules, lozenges and pointed arches. Retro: pixel type, square
+// panels in whole units (relief.rs). Icons are Terminess Nerd Font in every theme.
 
 thread_local! {
     static G_SCALE: Cell<f32> = const { Cell::new(1.0) };
@@ -134,7 +136,8 @@ pub struct UiMetrics {
     pub scale: f32,
 }
 
-/// A box in the theme's shape (rounded, or cut corners), same arguments as canvas_round_rect.
+/// A box in the theme's shape (rounded, cut corners or square), same arguments as canvas_round_rect. A white box with
+/// a line round it is `ui_box`, which a theme may lift off the page; this is its flat shape.
 pub fn ui_frame(c: &mut Canvas, r: Rect, radius: i32, gray: u8, filled: bool, t: i32) {
     ui_frame_exact(c, r, ui_frame_corner(radius), gray, filled, t);
 }
@@ -144,25 +147,337 @@ pub fn ui_frame_corner(radius: i32) -> i32 {
     match spec().corners {
         Corners::Cut => radius + radius / 4,
         Corners::Round => radius,
+        Corners::Square => 0,
     }
 }
 
 /// ui_frame with its corners `corner` deep, cut or round: a sheet, a toast, the line inside a carved panel.
 pub fn ui_frame_exact(c: &mut Canvas, r: Rect, corner: i32, gray: u8, filled: bool, t: i32) {
+    frame(c, r, corner, ui_gray(gray), filled, t);
+}
+
+/// ui_frame in a gray that is not the chrome's: a package's own, drawn as it asks for it in every theme.
+pub fn ui_frame_own_gray(c: &mut Canvas, r: Rect, radius: i32, gray: u8, filled: bool, t: i32) {
+    frame(c, r, ui_frame_corner(radius), gray, filled, t);
+}
+
+fn frame(c: &mut Canvas, r: Rect, corner: i32, gray: u8, filled: bool, t: i32) {
     match spec().corners {
         Corners::Cut => canvas_chamfer_rect(c, r, corner, gray, filled, t),
         Corners::Round => canvas_round_rect(c, r, corner, gray, filled, t),
+        Corners::Square if filled => canvas_fill(c, r, gray),
+        Corners::Square => canvas_rect_outline(c, r, ui_units(t), gray),
     }
 }
 
 /// ui_frame's shape turned inside out: `gray` over the part of r outside the shape ui_frame fills there (Gothic's
-/// cut corners, Classic's round ones). A Library card paints its paper back over its picture's corners with it, so
-/// nothing of the picture shows past its frame (#332).
+/// cut corners, Classic's round ones; a square box has none). A Library card paints its paper back over its picture's
+/// corners with it, so nothing of the picture shows past its frame (#332).
 pub fn ui_frame_outside(c: &mut Canvas, r: Rect, radius: i32, gray: u8) {
     let corner = ui_frame_corner(radius);
     match spec().corners {
         Corners::Cut => canvas_chamfer_rect_outside(c, r, corner, gray),
         Corners::Round => canvas_round_rect_outside(c, r, corner, gray),
+        Corners::Square => {}
+    }
+}
+
+// ---- boxes: what a theme with relief (theme.rs, Relief) lifts off the page or sets into it ----
+
+/// A white box with a line t wide round it, in the theme's shape: a card, a row, a button. A theme with relief lifts it
+/// off the page inside r: a line of 5 px and more is two units there, one of 7 and more (the picked one of a set) a
+/// plain frame of three, and a gray one is a control that does nothing now, whose outline is dots.
+pub fn ui_box(c: &mut Canvas, r: Rect, radius: i32, gray: u8, t: i32) {
+    match spec().relief {
+        Relief::Flat => flat_box(c, r, radius, gray, t),
+        Relief::Bevel if gray != 0 => relief_dotted(c, r),
+        Relief::Bevel if t >= ui_px(7.0) => relief_knob(c, r, 3, 0),
+        Relief::Bevel => relief_raised(c, r, if t >= ui_px(5.0) { 2 } else { 1 }, 2, spec().light_edge),
+    }
+}
+
+/// A box that stands over a screen: a popup, a held thing's card, the editor's toolbar. As `ui_box`, with one line
+/// round it in a theme with relief however thick `t` is.
+pub fn ui_panel(c: &mut Canvas, r: Rect, radius: i32, t: i32) {
+    match spec().relief {
+        Relief::Flat => flat_box(c, r, radius, 0, t),
+        Relief::Bevel => relief_raised(c, r, 1, 2, spec().light_edge),
+    }
+}
+
+/// A white box that holds something: a field, a value, a list inside a sheet. As `ui_box`, but a theme with relief sets
+/// it into the page.
+pub fn ui_well(c: &mut Canvas, r: Rect, radius: i32, gray: u8, t: i32) {
+    match spec().relief {
+        Relief::Flat => flat_box(c, r, radius, gray, t),
+        Relief::Bevel => relief_well(c, r, 2, spec().light_edge, 255),
+    }
+}
+
+/// A box to tick, empty or filled black (its check is the caller's, white): white in a line t wide, or in a theme with
+/// relief set into the page.
+pub fn ui_tick_box(c: &mut Canvas, r: Rect, radius: i32, on: bool, t: i32) {
+    let face = if on { 0 } else { 255 };
+    match spec().relief {
+        Relief::Flat => {
+            ui_frame(c, r, radius, face, true, 0);
+            ui_frame(c, r, radius, 0, false, t);
+        }
+        Relief::Bevel => relief_well(c, r, 2, spec().light_edge, face),
+    }
+}
+
+/// The line round a picture that is drawn already (a cover, a preview, a tile): over its edge, inside r. One of 5 px and
+/// more, the picked one of a set, is the plain frame in every theme.
+pub fn ui_picture_frame(c: &mut Canvas, r: Rect, radius: i32, gray: u8, t: i32) {
+    ui_frame(c, r, radius, gray, false, t);
+    match spec().relief {
+        Relief::Bevel if t < ui_px(5.0) => {
+            // (a well's edges: the heavy one a unit, so that the picture keeps its room, and the dots inside the others
+            // on two units of white, so that they read on a dark picture too)
+            let (u, ink) = (ui_unit(), ui_gray(gray));
+            canvas_fill(c, Rect::new(r.x + u, r.y + u, r.w - 2 * u, u), ink);
+            canvas_fill(c, Rect::new(r.x + u, r.y + u, u, r.h - 2 * u), ink);
+            if spec().light_edge == LightEdge::Dotted && relief_fits(r) {
+                canvas_fill(c, Rect::new(r.x + 2 * u, r.y + r.h - 3 * u, r.w - 3 * u, 2 * u), 255);
+                canvas_fill(c, Rect::new(r.x + r.w - 3 * u, r.y + 2 * u, 2 * u, r.h - 3 * u), 255);
+                let (x1, y1) = (r.x + r.w - 2 * u, r.y + r.h - 2 * u);
+                dots_across(c, dots_back(r.x + 3 * u, x1), x1, y1 - u, ink);
+                dots_down(c, x1 - u, dots_back(r.y + 3 * u, y1), y1, ink);
+            }
+        }
+        Relief::Flat | Relief::Bevel => {}
+    }
+}
+
+/// The tray a screen's floating controls lie in, the editor's toolbar: a white box in a line t wide, or in a theme with
+/// a desk a piece of the desk in its line, with the controls raised on it. Its first `head` px are white in every
+/// theme: what stands there has no box of its own.
+pub fn ui_tray(c: &mut Canvas, r: Rect, radius: i32, t: i32, head: i32) {
+    match spec().relief {
+        Relief::Flat => flat_box(c, r, radius, 0, t),
+        Relief::Bevel => {
+            let inside = rect_inflate(r, -ui_unit());
+            canvas_fill(c, r, 0);
+            ui_ground(c, inside);
+            canvas_fill(c, Rect { h: (head - ui_unit()).clamp(0, inside.h), ..inside }, 255);
+        }
+    }
+}
+
+fn flat_box(c: &mut Canvas, r: Rect, radius: i32, gray: u8, t: i32) {
+    ui_frame(c, r, radius, 255, true, 0);
+    ui_frame(c, r, radius, gray, false, t);
+}
+
+/// The part of a raised box (`ui_box`, `ui_button`) that what it holds is centred in: r less its heavy edge, or r in a
+/// theme with none.
+pub fn ui_room(r: Rect) -> Rect {
+    match spec().relief {
+        Relief::Bevel if relief_fits(r) => Rect::new(r.x, r.y, r.w - 2 * ui_unit(), r.h - 2 * ui_unit()),
+        Relief::Flat | Relief::Bevel => r,
+    }
+}
+/// The same for text at a raised box's left, pad px in from its sides and past the dots where it has them.
+pub fn ui_text_room(r: Rect, pad: i32) -> Rect {
+    let lead = match spec().light_edge {
+        LightEdge::Dotted if relief_fits(r) => 3 * ui_unit(),
+        LightEdge::Bare | LightEdge::Dotted => 0,
+    };
+    let room = rect_inflate(ui_room(r), -pad);
+    Rect::new(room.x + lead, room.y, room.w - 2 * lead, room.h)
+}
+/// The same as `ui_room` of a well (`ui_well`).
+pub fn ui_well_room(r: Rect) -> Rect {
+    match spec().relief {
+        Relief::Bevel if relief_fits(r) => {
+            Rect::new(r.x + 2 * ui_unit(), r.y + 2 * ui_unit(), r.w - 2 * ui_unit(), r.h - 2 * ui_unit())
+        }
+        Relief::Flat | Relief::Bevel => r,
+    }
+}
+
+/// The frame round what a keyboard or a controller has its place on: r is the thing itself, and the frame stands
+/// round it, three units wide past a white gap of two in a theme with relief, t px wide at its edge otherwise.
+pub fn ui_focus_frame(c: &mut Canvas, r: Rect, radius: i32, t: i32) {
+    match spec().relief {
+        Relief::Flat => ui_frame(c, r, radius, 0, false, t),
+        Relief::Bevel => {
+            let u = ui_unit();
+            canvas_rect_outline(c, rect_inflate(r, 2 * u), 2 * u, 255);
+            canvas_rect_outline(c, rect_inflate(r, 5 * u), 3 * u, 0);
+        }
+    }
+}
+
+// ---- lines and marks ----
+
+/// The width of a line of the chrome t px wide: itself, or whole units where a box is square.
+pub fn ui_stroke(t: i32) -> i32 {
+    match spec().corners {
+        Corners::Cut | Corners::Round => t,
+        Corners::Square => ui_units(t),
+    }
+}
+
+/// A straight line of the chrome, as canvas_hline: under a header, across a panel. A light one between two groups is
+/// `ui_divider`.
+pub fn ui_hline(c: &mut Canvas, x0: i32, x1: i32, y: i32, t: i32, gray: u8) {
+    canvas_hline(c, x0, x1, y, ui_stroke(t), ui_gray(gray));
+}
+/// The same down, as canvas_vline.
+pub fn ui_vline(c: &mut Canvas, x: i32, y0: i32, y1: i32, t: i32, gray: u8) {
+    canvas_vline(c, x, y0, y1, ui_stroke(t), ui_gray(gray));
+}
+
+/// The light line between two groups of controls or two rows, t px of `gray`; a line of dots in a theme that has no
+/// grays, on a band of white of its own so that it reads on a desk too.
+pub fn ui_divider(c: &mut Canvas, x0: i32, x1: i32, y: i32, t: i32, gray: u8) {
+    match spec().hair_rule {
+        HairRule::Gray => canvas_hline(c, x0, x1, y, t, gray),
+        HairRule::Dotted => {
+            let u = ui_unit();
+            canvas_fill(c, Rect::new(x0, y - u, x1 - x0, 3 * u), 255);
+            dots_across(c, x0, x1, y, 0);
+        }
+    }
+}
+
+/// The same from y0 down to y1 at x.
+pub fn ui_divider_v(c: &mut Canvas, x: i32, y0: i32, y1: i32, t: i32, gray: u8) {
+    match spec().hair_rule {
+        HairRule::Gray => canvas_vline(c, x, y0, y1, t, gray),
+        HairRule::Dotted => dots_down(c, x, y0, y1, 0),
+    }
+}
+
+/// The band under a heading in a list, a tint of `gray`; white over a line of dots in a theme without grays.
+pub fn ui_heading_band(c: &mut Canvas, r: Rect, gray: u8) {
+    match spec().grays {
+        Grays::Shown => canvas_fill(c, r, gray),
+        Grays::Cut => {
+            canvas_fill(c, r, 255);
+            dots_across(c, r.x, r.x + r.w, r.y + r.h - ui_unit(), 0);
+        }
+    }
+}
+
+/// A small round mark of the chrome of radius r at (cx, cy): "more here" in a button's corner, a step of a row. Square
+/// where a box is, as wide in whole units.
+pub fn ui_dot(c: &mut Canvas, cx: f32, cy: f32, r: f32, gray: u8) {
+    match spec().corners {
+        Corners::Cut | Corners::Round => canvas_disc_aa(c, cx, cy, r, gray, 1.0),
+        Corners::Square => {
+            let s = ((2.0 * r / ui_unit() as f32).round() as i32).max(1) * ui_unit();
+            let at = |v: f32| (v - s as f32 / 2.0).round() as i32;
+            canvas_fill(c, Rect::new(at(cx), at(cy), s, s), ui_gray(gray));
+        }
+    }
+}
+
+/// The grip at the top of a card that a drag closes, r its bar: a gray bar, or a short groove in a theme with relief.
+pub fn ui_grip(c: &mut Canvas, r: Rect) {
+    match spec().relief {
+        Relief::Flat => canvas_fill(c, r, 160),
+        Relief::Bevel => relief_groove(c, r.x, r.x + r.w, r.y),
+    }
+}
+
+/// The track of a scroll bar whose thumb is solid black, r whole: a tint of `gray`, or white between two lines in a theme
+/// without grays.
+pub fn ui_scroll_track(c: &mut Canvas, r: Rect, gray: u8) {
+    match spec().grays {
+        Grays::Shown => canvas_fill(c, r, gray),
+        Grays::Cut => {
+            canvas_fill(c, r, 255);
+            canvas_rect_outline(c, r, ui_unit(), 0);
+        }
+    }
+}
+
+/// The light line round a sample on a control's white face, t px of `gray`: none in a theme without grays, where it
+/// would stand beside the control's own edge.
+pub fn ui_sample_edge(c: &mut Canvas, r: Rect, t: i32, gray: u8) {
+    match spec().grays {
+        Grays::Shown => canvas_rect_outline(c, r, t, gray),
+        Grays::Cut => {}
+    }
+}
+
+/// A box in dashes, as canvas_dash_rect: a link whose page is gone, a place that takes nothing.
+pub fn ui_dash_rect(c: &mut Canvas, r: Rect, t: i32, on: i32, off: i32, halo: i32) {
+    canvas_dash_rect(c, r, ui_stroke(t), ui_stroke(on), ui_stroke(off), halo);
+}
+
+// ---- the chrome's grays ----
+
+/// The lightest gray of the chrome that a theme without grays draws black: what is lighter is a tint under something.
+const TINT: u8 = 204;
+
+/// A gray of the chrome as the theme in use draws it: itself, or in a theme without grays (theme.rs, Grays::Cut) black
+/// for text, a line or an icon and white for a tint. Every gray a screen draws its own parts in goes through here; a
+/// picture's (a cover, a preview, a page) does not.
+pub fn ui_gray(gray: u8) -> u8 {
+    match spec().grays {
+        Grays::Shown => gray,
+        Grays::Cut if gray < TINT => 0,
+        Grays::Cut => 255,
+    }
+}
+
+/// Over the text and the icon of a control that does nothing now, r the room they are in: a theme without grays draws
+/// them black, and cuts them by a checker here to show it. The others drew them gray.
+pub fn ui_cut(c: &mut Canvas, r: Rect) {
+    match spec().grays {
+        Grays::Shown => {}
+        Grays::Cut => relief_cut(c, r),
+    }
+}
+
+/// The same for a control that drew its own text and icon on its box r, in the state st.
+pub fn ui_cut_face(c: &mut Canvas, r: Rect, st: ButtonStyle) {
+    match st {
+        ButtonStyle::Disabled => ui_cut(c, rect_inflate(ui_room(r), -ui_px(8.0))),
+        ButtonStyle::Plain | ButtonStyle::Selected | ButtonStyle::Primary => {}
+    }
+}
+
+/// Every other pixel of the dark ones in r cleared, so that what is there reads as gone (a link whose page was deleted)
+/// and not as the gray of a disabled button; in a theme without grays cut as `ui_cut` does.
+pub fn ui_dim(c: &mut Canvas, r: Rect) {
+    match spec().grays {
+        Grays::Shown => {}
+        Grays::Cut => return relief_cut(c, r),
+    }
+    let r = rect_intersect(r, c.clip);
+    for y in r.y..r.y + r.h {
+        for x in r.x..r.x + r.w {
+            let p = &mut c.px[(y * c.stride + x) as usize];
+            if *p < 128 && ((x ^ y) & 1) == 1 {
+                *p = 255;
+            }
+        }
+    }
+}
+
+/// The ink of a control's text and icon in the state `st` (a disabled one's ends with `ui_cut`).
+pub fn ui_ink(st: ButtonStyle) -> u8 {
+    match st {
+        ButtonStyle::Selected => 255,
+        ButtonStyle::Disabled => ui_gray(crate::globalui::GUI_GRAY_DISABLED),
+        ButtonStyle::Plain | ButtonStyle::Primary => 0,
+    }
+}
+
+// ---- the ground ----
+
+/// What the chrome lies on, over r: white, or a desk of dots in a theme that has one. A screen's own clear is
+/// globalui.rs's `gui_ground`, which lays the page on it; this is the ground alone: the status bar's strip, the
+/// editor's toolbar.
+pub fn ui_ground(c: &mut Canvas, r: Rect) {
+    match spec().ground {
+        Ground::Paper => canvas_fill(c, r, 255),
+        Ground::Dots => relief_desk(c, r),
     }
 }
 
@@ -217,7 +532,7 @@ pub fn ui_frieze(c: &mut Canvas, x0: i32, x1: i32, y: i32, h: i32, gray: u8) {
     }
 }
 
-/// A horizontal rule (gothic: thick over thin).
+/// A horizontal rule (gothic: thick over thin; retro: a groove, which has one weight).
 pub fn ui_rule(c: &mut Canvas, x0: i32, x1: i32, y: i32, t: i32, gray: u8) {
     match spec().rule {
         Rule::Single => canvas_hline(c, x0, x1, y, t, gray),
@@ -226,6 +541,7 @@ pub fn ui_rule(c: &mut Canvas, x0: i32, x1: i32, y: i32, t: i32, gray: u8) {
             canvas_hline(c, x0, x1, y, t, gray);
             canvas_hline(c, x0, x1, y + t + ui_px(5.0), ui_px(2.0), gray);
         }
+        Rule::Etched => relief_groove(c, x0, x1, y),
     }
 }
 
@@ -268,6 +584,16 @@ pub fn ui_init(dpi: f32) {
 /// scales a 300-dpi pixel size to the current dpi
 pub fn ui_px(px_at_300dpi: f32) -> i32 {
     (px_at_300dpi * G_SCALE.get()).round_ties_even() as i32
+}
+/// The side of one unit in screen pixels, for a theme drawn in whole units (relief.rs): 4 at 300 dpi, the nearest whole
+/// number at another density, 2 at the least.
+pub fn ui_unit() -> i32 {
+    ui_px(4.0).max(2)
+}
+/// `px` screen pixels as whole units, up: a line asked for in pixels is a line of whole units.
+pub fn ui_units(px: i32) -> i32 {
+    let u = ui_unit();
+    (px.max(0) + u - 1) / u * u
 }
 /// body text px (~ 3.4 mm)
 pub fn ui_text_size() -> f32 {
@@ -459,12 +785,28 @@ fn carve_in(st: ButtonStyle) -> i32 {
 }
 // How far a label stays from each side of its button: inside the edge, and inside the carved line
 // where there is one, clear of it by 4 px (a word up to the edge's inset would run into it).
-fn label_inset(carve: bool, st: ButtonStyle) -> i32 {
+// (In a theme with relief: inside the line and the dots, of the room its heavy edge leaves.)
+fn label_inset(carve: bool, relief: bool, st: ButtonStyle) -> i32 {
     if carve {
         carve_in(st) + ui_px(2.0) + ui_px(4.0)
+    } else if relief {
+        3 * ui_unit()
     } else {
         ui_px(8.0)
     }
+}
+// Whether a button w by h has a heavy edge: ui_room gives less than all of it.
+fn heavy_edge(w: i32, h: i32) -> bool {
+    ui_room(Rect::new(0, 0, w, h)).w < w
+}
+// What a button w by h, h high or as good as (a width that is not known yet: 90 px), keeps from its label's columns:
+// the insets at both sides, and its heavy edge.
+fn label_edges(w: i32, h: i32, st: ButtonStyle) -> i32 {
+    2 * label_inset(carved(w, h), heavy_edge(w, h), st) + w - ui_room(Rect::new(0, 0, w, h)).w
+}
+// The height inside a button h high (and at least 90 px wide): the room less 8 px at the top and the bottom.
+fn button_in_h(w: i32, h: i32) -> i32 {
+    ui_room(Rect::new(0, 0, w, h)).h - 2 * ui_px(8.0)
 }
 // A label's size under an icon, and a label's alone (before a long one shrinks), for a button
 // whose inside (its rect less 8 px all round) is in_h tall.
@@ -478,18 +820,9 @@ fn text_label_px(in_h: i32) -> f32 {
 // ui_button, with a label alone drawn at text_px when that is not 0 (one line at that size, else
 // two), not at the size of its own that fits.
 fn button(c: &mut Canvas, r: Rect, icon: IconKind, label: &str, st: ButtonStyle, text_px: f32) {
-    let bg: u8 = if st == ButtonStyle::Selected { 0 } else { 255 };
-    let fg: u8 = if st == ButtonStyle::Selected {
-        255
-    } else if st == ButtonStyle::Disabled {
-        170
-    } else {
-        0
-    };
+    let fg = ui_ink(st);
     let edge: u8 = if st == ButtonStyle::Disabled { 170 } else { 0 };
-    ui_frame(c, r, radius(), bg, true, 0);
-    ui_frame(c, r, radius(), edge, false, if st == ButtonStyle::Primary { ui_px(6.0) } else { ui_px(3.0) },
-    );
+    ui_state_box(c, r, radius(), st, if st == ButtonStyle::Primary { ui_px(6.0) } else { ui_px(3.0) });
     let carve = carved(r.w, r.h);
     if carve {
         // The inner line of a carved panel.
@@ -504,10 +837,11 @@ fn button(c: &mut Canvas, r: Rect, icon: IconKind, label: &str, st: ButtonStyle,
         );
     }
     let has_label = !label.is_empty();
-    let inner = rect_inflate(r, -ui_px(8.0));
-    let li = label_inset(carve, st);
-    let lx = r.x + li;
-    let lw = r.w - 2 * li; // the label's columns
+    let room = ui_room(r);
+    let inner = rect_inflate(room, -ui_px(8.0));
+    let li = label_inset(carve, heavy_edge(r.w, r.h), st);
+    let lx = room.x + li;
+    let lw = room.w - 2 * li; // the label's columns
     if icon != IconKind::None && has_label {
         let ts = icon_label_px(inner.h);
         let lh = (ts * 1.15) as i32;
@@ -535,6 +869,23 @@ fn button(c: &mut Canvas, r: Rect, icon: IconKind, label: &str, st: ButtonStyle,
             fg,
         );
     }
+    ui_cut_face(c, r, st);
+}
+
+/// The box of a control in the state `st`, its line t wide: black for the chosen one, its outline gray or dotted for
+/// one that does nothing now.
+pub fn ui_state_box(c: &mut Canvas, r: Rect, radius: i32, st: ButtonStyle, t: i32) {
+    match st {
+        ButtonStyle::Selected => ui_black_box(c, r, radius, t),
+        ButtonStyle::Disabled => ui_box(c, r, radius, crate::globalui::GUI_GRAY_DISABLED, t),
+        ButtonStyle::Plain | ButtonStyle::Primary => ui_box(c, r, radius, 0, t),
+    }
+}
+
+/// A black box in the theme's shape: the chosen one of a set, with white text and icon.
+fn ui_black_box(c: &mut Canvas, r: Rect, radius: i32, t: i32) {
+    ui_frame(c, r, radius, 0, true, 0);
+    ui_frame(c, r, radius, 0, false, t);
 }
 
 /// Icon above label if both given; selected = inverted (black fill, white glyph). The label keeps
@@ -549,14 +900,7 @@ pub fn ui_button(c: &mut Canvas, r: Rect, icon: IconKind, label: &str, st: Butto
 pub fn ui_button_hollow(c: &mut Canvas, r: Rect, icon: IconKind, st: ButtonStyle) {
     button(c, r, IconKind::None, "", st, 0.0);
     let bg: u8 = if st == ButtonStyle::Selected { 0 } else { 255 };
-    let fg: u8 = if st == ButtonStyle::Selected {
-        255
-    } else if st == ButtonStyle::Disabled {
-        170
-    } else {
-        0
-    };
-    ui_icon_hollow(c, icon, rect_inflate(rect_inflate(r, -ui_px(8.0)), -ui_px(6.0)), fg, bg,
+    ui_icon_hollow(c, icon, rect_inflate(rect_inflate(ui_room(r), -ui_px(8.0)), -ui_px(6.0)), ui_ink(st), bg,
     ); // where button() puts it
 }
 /// The size ui_button draws a label alone at in r (the small size where it takes two lines), and
@@ -567,10 +911,10 @@ pub fn ui_button_text_px(r: Rect, label: &str, st: ButtonStyle) -> f32 {
     if label.is_empty() {
         return 0.0;
     }
-    let in_h = r.h - 2 * ui_px(8.0);
+    let in_h = button_in_h(r.w, r.h);
     let ts = text_label_px(in_h);
     let min = ts.min(ui_small_size());
-    let w = r.w - 2 * label_inset(carved(r.w, r.h), st);
+    let w = r.w - label_edges(r.w, r.h, st);
     let s = font_fit_px(FontFace::Caps, ts, min, label, w);
     if s > 0.0 {
         s
@@ -588,9 +932,9 @@ pub fn ui_button_need_w(h: i32, icon: IconKind, label: &str, st: ButtonStyle) ->
     if label.is_empty() {
         return 0;
     }
-    let in_h = h - 2 * ui_px(8.0);
+    let in_h = button_in_h(ui_px(90.0), h);
     let ts = if icon != IconKind::None { icon_label_px(in_h) } else { text_label_px(in_h) };
-    font_measure(FontFace::Caps, ts, label) + 2 * label_inset(carved(ui_px(90.0), h), st)
+    font_measure(FontFace::Caps, ts, label) + label_edges(ui_px(90.0), h, st)
 }
 /// The width a button h px tall (and at least 90 px wide) needs to show its label alone whole at the small size, on
 /// the two lines a label too long for its button takes (ui_text): the label on one line, or broken at the space that
@@ -600,10 +944,10 @@ pub fn ui_button_two_line_w(h: i32, label: &str, st: ButtonStyle) -> i32 {
     if label.is_empty() {
         return 0;
     }
-    let px = text_label_px(h - 2 * ui_px(8.0)).min(ui_small_size());
+    let px = text_label_px(button_in_h(ui_px(90.0), h)).min(ui_small_size());
     let m = |t: &str| font_measure(FontFace::Caps, px, t.trim());
     let best = label.match_indices(' ').map(|(i, _)| m(&label[..i]).max(m(&label[i + 1..]))).fold(m(label), i32::min);
-    best + 2 * label_inset(carved(ui_px(90.0), h), st)
+    best + label_edges(ui_px(90.0), h, st)
 }
 
 // ---- rows and lists: the one Settings row design ----
@@ -630,16 +974,19 @@ pub fn ui_card_radius() -> i32 {
 }
 /// The width of a card's outline.
 pub fn ui_line() -> i32 {
-    ui_px(3.0)
+    ui_stroke(ui_px(3.0))
 }
 
 /// A Settings card: the one shape a row, a choice or a control sits in, from the main page to About.
-/// The chosen one is filled; the rest are outlined (a disabled one in gray), all at one radius.
+/// The chosen one is filled; the rest are outlined (a disabled one in gray) or raised, all at one radius. What a card
+/// holds is centred in its `ui_room`.
 pub fn ui_card(c: &mut Canvas, r: Rect, st: ButtonStyle) {
-    match st {
-        ButtonStyle::Selected => ui_frame(c, r, ui_card_radius(), 0, true, 0),
-        ButtonStyle::Disabled => ui_frame(c, r, ui_card_radius(), crate::globalui::GUI_GRAY_DISABLED, false, ui_line()),
-        _ => ui_frame(c, r, ui_card_radius(), 0, false, ui_line()),
+    match (spec().relief, st) {
+        (Relief::Bevel, _) => ui_state_box(c, r, ui_card_radius(), st, ui_line()),
+        (Relief::Flat, ButtonStyle::Selected) => ui_frame(c, r, ui_card_radius(), 0, true, 0),
+        // (the outline alone: the page under a card is white)
+        (Relief::Flat, ButtonStyle::Disabled) => ui_frame(c, r, ui_card_radius(), crate::globalui::GUI_GRAY_DISABLED, false, ui_line()),
+        (Relief::Flat, ButtonStyle::Plain | ButtonStyle::Primary) => ui_frame(c, r, ui_card_radius(), 0, false, ui_line()),
     }
 }
 
@@ -650,6 +997,20 @@ pub fn ui_switch(c: &mut Canvas, r: Rect, on: bool) {
     let sw_h = ui_px(62.0).min(r.h - ui_px(12.0)).max(ui_px(24.0));
     let sw_w = sw_h * 120 / 62;
     let track = Rect::new(r.x + r.w - ui_px(30.0) - sw_w, r.y + (r.h - sw_h) / 2, sw_w, sw_h);
+    match spec().relief {
+        Relief::Bevel => {
+            // A well, black when on, with a raised knob in it a unit clear of its edges.
+            let u = ui_unit();
+            let track = Rect::new(track.x, track.y, track.w / u * u, track.h / u * u);
+            let heavy = if relief_fits(track) { 2 } else { 1 };
+            relief_well(c, track, heavy, LightEdge::Bare, if on { 0 } else { 255 });
+            let kw = track.h - (heavy + 4) * u;
+            let y = track.y + (heavy + 2) * u;
+            relief_knob(c, Rect::new(if on { track.x + track.w - 2 * u - kw } else { track.x + (heavy + 2) * u }, y, kw, kw), 1, 1);
+            return;
+        }
+        Relief::Flat => {}
+    }
     ui_frame(c, track, sw_h / 2, 0, on, ui_px(3.0));
     let kw = sw_h * 46 / 62;
     let inset = sw_h * 8 / 62;
@@ -716,13 +1077,8 @@ fn ui_row_with(c: &mut Canvas, r: Rect, row: &Row, app_icon: Option<&AppIcon>) {
         return;
     }
     ui_card(c, r, row.style);
-    let fg: u8 = if row.style == ButtonStyle::Selected {
-        255
-    } else if row.style == ButtonStyle::Disabled {
-        crate::globalui::GUI_GRAY_DISABLED
-    } else {
-        0
-    };
+    let (card, r) = (r, ui_room(r));
+    let fg = ui_ink(row.style);
     let isz = ui_row_icon();
     let mut lx = r.x + ui_row_pad();
     if let Some(icon) = app_icon {
@@ -743,6 +1099,9 @@ fn ui_row_with(c: &mut Canvas, r: Rect, row: &Row, app_icon: Option<&AppIcon>) {
         ui_text_name(c, row.font, ui_text_size(), ui_small_size(), lr, row.label, 2, fg);
     } else {
         ui_text(c, row.font, ui_text_size(), ui_small_size(), lr, row.label, 2, false, fg);
+    }
+    if row.style == ButtonStyle::Disabled {
+        ui_cut(c, rect_inflate(card, -2 * ui_unit()));
     }
 }
 
@@ -843,7 +1202,7 @@ pub fn ui_row_pager(c: &mut Canvas, p: &RowPage) {
     let count = format!("{}/{}", p.page + 1, p.pages);
     font_draw_centered(
         c,
-        FontFace::Fixed,
+        spec().count_face,
         ui_small_size(),
         Rect::new(p.prev.x + p.prev.w, p.prev.y, (p.next.x - p.prev.x - p.prev.w).max(0), p.prev.h),
         &count,
@@ -889,14 +1248,23 @@ fn slider_t(s: &Slider) -> f32 {
 
 /// The knob's radius (the Gothic lozenge is wider than the gap ui_slider_layout leaves it).
 pub fn ui_slider_knob_radius() -> i32 {
-    ui_px(match spec().slider {
-        SliderShape::Groove => 32.0,
-        SliderShape::Track => 26.0,
-    })
+    match spec().slider {
+        SliderShape::Groove => ui_px(32.0),
+        SliderShape::Track => ui_px(26.0),
+        SliderShape::Bar => 7 * ui_unit(),
+    }
 }
 
 pub fn ui_slider_draw(c: &mut Canvas, s: &Slider, value_text: Option<&str>) {
-    canvas_fill(c, s.r, 255);
+    let clear = match spec().slider {
+        SliderShape::Groove | SliderShape::Track => s.r,
+        SliderShape::Bar => {
+            // (the line its text and its knob stand in, clear of the edges of a card that is no higher than the row)
+            let h = (2 * ui_slider_knob_radius()).max(ui_text_size() as i32 + 2 * ui_unit()).min(s.r.h);
+            Rect::new(s.r.x, s.r.y + (s.r.h - h) / 2, s.r.w, h)
+        }
+    };
+    canvas_fill(c, clear, 255);
     let label_w = slider_text_w(s, s.r.w);
     let mut vbuf = String::new();
     let value_text: &str = match value_text {
@@ -938,6 +1306,15 @@ pub fn ui_slider_draw(c: &mut Canvas, s: &Slider, value_text: Option<&str>) {
             );
             canvas_disc_aa(c, fx as f32, cy, ui_slider_knob_radius() as f32, 0, 1.0);
             canvas_disc_aa(c, fx as f32, cy, ui_px(12.0) as f32, 255, 1.0);
+        }
+        SliderShape::Bar => {
+            // A bar three units high, black up to a raised knob that stands across it.
+            let (u, k) = (ui_unit(), ui_slider_knob_radius());
+            let mid = tr.y + tr.h / 2;
+            let bar = Rect::new(tr.x, mid - u - u / 2, tr.w, 3 * u);
+            relief_knob(c, bar, 1, 0);
+            canvas_fill(c, Rect::new(bar.x, bar.y, fx - bar.x, bar.h), 0);
+            relief_knob(c, Rect::new(fx - 5 * u, mid - k, 10 * u, 2 * k), 1, 2);
         }
     }
 }
@@ -1002,19 +1379,81 @@ pub fn ui_slider_drag_to(s: &mut Slider, drag: &mut SliderDrag, x: f32, y: f32, 
 /// what a sheet's edges and title take, for a sheet sized to what it holds (about.rs).
 pub fn ui_sheet_inner(card: Rect, titled: bool) -> Rect {
     let t = spec();
-    if titled {
+    // (the shade at a sheet's right and bottom and the heavy edge beside it take more than the edge across from them)
+    let shift = match t.sheet_shade {
+        Shade::Bare => 0,
+        Shade::Checker => 2 * ui_unit(),
+    };
+    let r = if titled {
         let th = ui_px(t.sheet_title_h);
-        return rect_inflate(Rect { y: card.y + th, h: card.h - th, ..card }, -ui_px(t.sheet_inset));
+        rect_inflate(Rect { y: card.y + th, h: card.h - th, ..card }, -ui_px(t.sheet_inset))
+    } else {
+        rect_inflate(card, -ui_px(t.sheet_bare_inset))
+    };
+    Rect { x: r.x - shift, y: r.y - shift, ..r }
+}
+
+/// How deep a sheet's shade is, in units.
+const SHADE_DEEP: i32 = 4;
+
+/// A sheet's panel in card, all of it inside the rect: the theme's shape in a thick border, or raised by a heavier edge
+/// than a button's, with the shade it casts beside it.
+fn ui_sheet_box(c: &mut Canvas, card: Rect) {
+    let t = spec();
+    match t.relief {
+        Relief::Flat => {
+            ui_frame_exact(c, card, ui_px(t.sheet_corner), 255, true, 0);
+            ui_frame_exact(c, card, ui_px(t.sheet_corner), 0, false, ui_px(6.0));
+        }
+        Relief::Bevel => relief_raised(c, ui_sheet_room(card), 1, 3, t.light_edge),
     }
-    rect_inflate(card, -ui_px(t.sheet_bare_inset))
+    match t.sheet_shade {
+        Shade::Bare => {}
+        Shade::Checker => relief_shade(c, ui_sheet_room(card), SHADE_DEEP),
+    }
+}
+
+/// The panel itself in a sheet's rect: all of it, or what its shade leaves.
+pub fn ui_sheet_room(card: Rect) -> Rect {
+    match spec().sheet_shade {
+        Shade::Bare => card,
+        Shade::Checker => Rect::new(card.x, card.y, card.w - SHADE_DEEP * ui_unit(), card.h - SHADE_DEEP * ui_unit()),
+    }
+}
+
+/// The size of a sheet's title that `ui_sheet` centres over a groove, and the rect it is centred in: larger than the
+/// other sheets' where the title has the room.
+fn etched_title(card: Rect, title: &str) -> (f32, Rect) {
+    let t = spec();
+    let room = ui_sheet_room(card);
+    let r = Rect::new(room.x + ui_px(60.0), room.y + 2 * ui_unit(), room.w - ui_px(120.0), ui_px(t.sheet_title_h) - 3 * ui_unit());
+    let px = font_fit_px(t.sheet_title_face, ui_title_size() * t.sheet_title_size, ui_title_size(), title, r.w);
+    (if px > 0.0 { px } else { ui_title_size() }, r)
+}
+
+/// Where a sheet's title drawn by `ui_sheet` in card starts and ends: what a screen puts beside it is clear of the two.
+pub fn ui_sheet_title_span(card: Rect, title: &str) -> (i32, i32) {
+    let t = spec();
+    let w = |px: f32| font_measure(t.sheet_title_face, px, title);
+    match t.sheet_title {
+        SheetTitle::Centred => {
+            let tw = w(ui_title_size());
+            (card.x + ui_px(80.0) + (card.w - ui_px(160.0) - tw) / 2, card.x + card.w / 2 + tw / 2)
+        }
+        SheetTitle::Left => (card.x + ui_px(40.0), card.x + ui_px(40.0) + w(ui_title_size())),
+        SheetTitle::CentredEtched => {
+            let (px, r) = etched_title(card, title);
+            let x = r.x + (r.w - w(px)) / 2;
+            (x, x + w(px))
+        }
+    }
 }
 
 /// Modal sheet: dims nothing (e-ink), draws a white card with a thick border + title bar.
 /// Returns the content rect inside the card (ui_sheet_inner's).
 pub fn ui_sheet(c: &mut Canvas, card: Rect, title: &str) -> Rect {
     let t = spec();
-    ui_frame_exact(c, card, ui_px(t.sheet_corner), 255, true, 0);
-    ui_frame_exact(c, card, ui_px(t.sheet_corner), 0, false, ui_px(6.0));
+    ui_sheet_box(c, card);
     match t.sheet_edge {
         Edge::Carved => ui_frame_exact(c, rect_inflate(card, -ui_px(16.0)), ui_px(26.0), 0, false, ui_px(2.0)),
         Edge::Plain => {}
@@ -1046,6 +1485,13 @@ pub fn ui_sheet(c: &mut Canvas, card: Rect, title: &str) -> Rect {
             title,
             0,
         ),
+        SheetTitle::CentredEtched => {
+            let (px, r) = etched_title(card, title);
+            font_draw_centered(c, t.sheet_title_face, px, r, title, 0);
+            // (as wide as what the sheet holds)
+            let inner = ui_sheet_inner(card, true);
+            relief_groove(c, inner.x, inner.x + inner.w, card.y + th - ui_unit());
+        }
     }
     ui_sheet_inner(card, true)
 }
@@ -1094,17 +1540,25 @@ pub fn ui_toast(c: &mut Canvas, screen: Rect, msg: &str) {
 pub fn ui_toast_at(c: &mut Canvas, r: Rect, msg: &str) {
     let ts = ui_text_size();
     let ends = toast_one_h() / 2; // the ends' depth (or radius): half a one-line box
-    let tr = rect_inflate(r, -toast_inset());
-    // (Gothic: a black banner with pointed ends and a white inner line)
-    ui_frame_exact(c, r, ends, 0, true, 0);
+    let (mut tr, mut ink) = (rect_inflate(r, -toast_inset()), 255);
+    match spec().relief {
+        // (Gothic: a black banner with pointed ends and a white inner line)
+        Relief::Flat => ui_frame_exact(c, r, ends, 0, true, 0),
+        // (raised and white, its text black, in the room its heavy edge leaves)
+        Relief::Bevel => {
+            relief_raised(c, r, 1, 2, spec().light_edge);
+            tr = Rect { x: tr.x - ui_unit(), y: tr.y - ui_unit(), ..tr };
+            ink = 0;
+        }
+    }
     match spec().toast_edge {
         Edge::Carved => ui_frame_exact(c, rect_inflate(r, -ui_px(9.0)), ends - ui_px(9.0), 255, false, ui_px(2.0)),
         Edge::Plain => {}
     }
     if r.h > toast_one_h() {
-        font_draw_wrapped(c, FontFace::Bold, ts, tr, msg, 2, 0, true, 255);
+        font_draw_wrapped(c, FontFace::Bold, ts, tr, msg, 2, 0, true, ink);
     } else {
-        font_draw_centered(c, FontFace::Bold, ts, tr, msg, 255);
+        font_draw_centered(c, FontFace::Bold, ts, tr, msg, ink);
     }
 }
 /// the widest a toast's line can be on that screen (px)
@@ -1129,8 +1583,7 @@ pub fn ui_checkbox(c: &mut Canvas, r: Rect, label: &str, checked: bool) {
             }
         }
         Checkbox::Square => {
-            canvas_round_rect(c, b, ui_px(10.0), if checked { 0 } else { 255 }, true, 0);
-            canvas_round_rect(c, b, ui_px(10.0), 0, false, ui_px(4.0));
+            ui_tick_box(c, b, ui_px(10.0), checked, ui_px(4.0));
             if checked {
                 ui_icon(c, IconKind::Check, b, 255);
             }
@@ -1204,7 +1657,7 @@ pub fn ui_chip_w(f: FontFace, px: f32, text: &str, h: i32, min_w: i32, max_w: i3
     // all but 7 px of that from each tip. Classic's round ends leave the text room closer in.
     let pad = match spec().corners {
         Corners::Cut => h / 2 - ui_px(7.0),
-        Corners::Round => ui_px(24.0),
+        Corners::Round | Corners::Square => ui_px(24.0),
     };
     ui_text_box_w(f, px, text, pad, min_w, max_w)
 }

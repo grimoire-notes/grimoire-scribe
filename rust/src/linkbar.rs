@@ -603,31 +603,17 @@ pub fn linkbar_entry_broken(lb: &mut LinkBar, i: i32) -> bool {
     foreign_state(&mut lb.foreign, e.target).is_some_and(|t| nav_target_broken(&t))
 }
 
-// The icon above a button's label, drawn dimmer: every other pixel of its dark ones cleared (a 50% ordered
-// dither, so it reads as off and not as the gray of a disabled button). `r` is the button.
-
-fn dim(c: &mut Canvas, r: Rect) {
-    let r = rect_intersect(r, c.clip);
-    for y in r.y..r.y + r.h {
-        for x in r.x..r.x + r.w {
-            let p = &mut c.px[(y * c.stride + x) as usize];
-            if *p < 128 && ((x ^ y) & 1) == 1 {
-                *p = 255;
-            }
-        }
-    }
-}
-
 // A chip: the entry's name, and at the right where it goes and how many links (no number: the page's link
 // areas have none to match).
 fn draw_chip(c: &mut Canvas, r: Rect, e: &LbEntry, label: &str, named: bool, selected: bool, broken: bool) {
-    ui_frame(c, r, u(16.0), 255, true, 0);
     if broken {
         // A link to a page or notebook that was deleted: a dashed frame, and its label says so.
-        canvas_dash_rect(c, rect_inflate(r, -u(2.0)), if selected { u(8.0) } else { u(4.0) }, u(18.0), u(12.0), 0);
+        ui_frame(c, r, u(16.0), 255, true, 0);
+        ui_dash_rect(c, rect_inflate(r, -u(2.0)), if selected { u(8.0) } else { u(4.0) }, u(18.0), u(12.0), 0);
     } else {
-        ui_frame(c, r, u(16.0), 0, false, if selected { u(8.0) } else { u(3.0) });
+        ui_box(c, r, u(16.0), 0, if selected { u(8.0) } else { u(3.0) });
     }
+    let r = ui_room(r);
     let col_w = u(150.0);
     let name = Rect { x: r.x + u(18.0), y: r.y, w: r.w - u(18.0) - col_w - u(14.0), h: r.h };
     let ts = ui_text_size();
@@ -639,13 +625,13 @@ fn draw_chip(c: &mut Canvas, r: Rect, e: &LbEntry, label: &str, named: bool, sel
     } else if nav_external_target(e.target.as_str()).is_some() || linkbar_is_node(e.target.as_str()) {
         font_draw_left_name(c,FontFace::Bold,ts,name,label,0);
         if broken {
-            dim(c, name);
+            ui_dim(c, name);
         }
     } else if e.page < 0 {
         // A page that is not here: 50% dithered.
         // TRANSLATORS: a chip of the Links bar whose link goes to a page that is gone (about 700 px at 44 px).
         font_draw_left(c, FontFace::Regular, ts, name, tr("Page not here"), 0);
-        dim(c, name);
+        ui_dim(c, name);
     } else if !named {
         font_draw_left(c, FontFace::Regular, ts, name, label, 0); // (not named: its number, regular)
     } else {
@@ -680,8 +666,8 @@ fn chip_column(c: &mut Canvas, r: Rect, page: i32, count: i32) {
 // The "From the PDF (%d)" chip: the page's document links, which a tap opens as chips of their own.
 // Custom layout (#493): "From the planner (%d)" in a planner.
 fn draw_docs_chip(c: &mut Canvas, r: Rect, n: i32, planner: bool) {
-    ui_frame(c, r, u(16.0), 255, true, 0);
-    ui_frame(c, r, u(16.0), 0, false, u(3.0));
+    ui_box(c, r, u(16.0), 0, u(3.0));
+    let r = ui_room(r);
     let col_w = u(60.0);
     let name = Rect { x: r.x + u(18.0), y: r.y, w: r.w - u(18.0) - col_w - u(14.0), h: r.h };
     // TRANSLATORS: the last row of the Links bar when the page has document links (a planner PDF's tabs):
@@ -698,8 +684,8 @@ fn draw_docs_chip(c: &mut Canvas, r: Rect, n: i32, planner: bool) {
 // A Linked from chip: "Linked from" small over the page's name, its number here at the right (none for another
 // notebook's page), and "x2" when two of its links come here.
 fn draw_from_chip(c: &mut Canvas, r: Rect, f: &LbFrom, selected: bool) {
-    ui_frame(c, r, u(16.0), 255, true, 0);
-    ui_frame(c, r, u(16.0), 0, false, if selected { u(8.0) } else { u(3.0) });
+    ui_box(c, r, u(16.0), 0, if selected { u(8.0) } else { u(3.0) });
+    let r = ui_room(r);
     let col_w = u(150.0);
     let x = r.x + u(18.0);
     let w = r.w - u(18.0) - col_w - u(14.0);
@@ -722,11 +708,10 @@ pub fn linkbar_draw(lb: &mut LinkBar, a: &mut App, nb: &NotebookInfo, nav: &Nav,
     let card = lb.rect;
     let inn = inner(lb);
     let c = &mut a.screen;
-    ui_frame(c, card, u(24.0), 255, true, 0);
-    ui_frame(c, card, u(24.0), 0, false, u(6.0));
+    ui_panel(c, card, u(24.0), u(6.0));
     // The grip strip and the header: a press that drags down from them closes the bar.
     let gy = card.y + u(16.0);
-    canvas_fill(c, Rect { x: card.x + (card.w - u(160.0)) / 2, y: gy + u(14.0), w: u(160.0), h: u(8.0) }, 160);
+    ui_grip(c, Rect { x: card.x + (card.w - u(160.0)) / 2, y: gy + u(14.0), w: u(160.0), h: u(8.0) });
     let hy = gy + u(36.0);
     let head = Rect { x: inn.x, y: hy, w: inn.w, h: u(100.0) };
     hits_add(&mut lb.hits, Rect { x: card.x, y: card.y, w: card.w, h: hy + u(100.0) - card.y }, LB_GRIP, 0);
@@ -1197,8 +1182,8 @@ fn pick_label(foreign: &mut Vec<(FixedStr<NAV_TARGET_LEN>, NavTarget)>, nb: &Not
 // A chip of Link to...: an icon in its left slot (the Check on the current target), its label, and the page's
 // number at the right.
 fn draw_pick_chip(c: &mut Canvas, r: Rect, p: &LbPick, label: &str, named: bool, current: bool) {
-    ui_frame(c, r, u(16.0), 255, true, 0);
-    ui_frame(c, r, u(16.0), 0, false, if current { u(8.0) } else { u(3.0) });
+    ui_box(c, r, u(16.0), 0, if current { u(8.0) } else { u(3.0) });
+    let r = ui_room(r);
     let d = u(64.0);
     let slot = Rect { x: r.x + u(18.0), y: r.y + (r.h - d) / 2, w: d, h: d };
     let icon = if current {
@@ -1245,10 +1230,9 @@ fn draw_pick(lb: &mut LinkBar, a: &mut App, nb: &NotebookInfo, nav: &Nav) -> Rec
     let card = lb.rect;
     let inn = inner(lb);
     let c = &mut a.screen;
-    ui_frame(c, card, u(24.0), 255, true, 0);
-    ui_frame(c, card, u(24.0), 0, false, u(6.0));
+    ui_panel(c, card, u(24.0), u(6.0));
     let gy = card.y + u(16.0);
-    canvas_fill(c, Rect { x: card.x + (card.w - u(160.0)) / 2, y: gy + u(14.0), w: u(160.0), h: u(8.0) }, 160);
+    ui_grip(c, Rect { x: card.x + (card.w - u(160.0)) / 2, y: gy + u(14.0), w: u(160.0), h: u(8.0) });
     let hy = gy + u(36.0);
     let (bw, bh) = (u(118.0), u(100.0));
     let mut right = inn.x + inn.w;
