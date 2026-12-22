@@ -195,13 +195,13 @@ fn words_in_order(strokes_of_line: &[usize], boxes: &[Box4], h: f64) -> Vec<usiz
 
 /// A page's lines, top to bottom, each the indices of its strokes in reading order. `strokes` are in writing
 /// order (writing_ink). A stroke at least RULE H from end to end and at least STRAIGHT straight is not writing and
-/// is in no line; a page of nothing else has none. Each stroke of a word (taller or wider than SMALL_SHARE H, and not flat: under 0.2 H tall
-/// and 2 H wide) starts a line when it is more than FAR H above or below the stroke of a word written before it,
-/// or more than BAND H when the pen came down more than BACK H left of where it left that stroke or more than
-/// COLUMN_GAP H right of it; else it continues that stroke's line. Parts written apart on one band (a word added
-/// to a line later) are joined when they do not overlap and stand less than COLUMN_GAP H apart. A mark joins the
-/// line of the stroke of a word written before it when it lies over that line's ink, else the line whose band is
-/// nearest, else none. `pagereader.segment`.
+/// is in no line; a page of nothing else has none. Each stroke of a word (taller or wider than SMALL_SHARE H, and
+/// not flat: under 0.2 H tall and 2 H wide) starts a line when it is more than FAR H above or below the stroke of a
+/// word written before it, or more than BAND H when the pen came down more than BACK H left of where it left that
+/// stroke or more than COLUMN_GAP H right of it; else it continues that stroke's line. Parts written apart on one
+/// band (a word added to a line later) are joined when they do not overlap and stand less than COLUMN_GAP H apart. A
+/// mark joins the line of the stroke of a word written before it when it lies over that line's ink, else the line
+/// whose band is nearest, else none. `pagereader.segment`.
 pub fn segment(strokes: &[Vec<Pt>]) -> Vec<Vec<usize>> {
     let n = strokes.len();
     if n == 0 || strokes.iter().any(|s| s.is_empty()) {

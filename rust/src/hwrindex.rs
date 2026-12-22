@@ -14,8 +14,8 @@
 //! one line of text per line of writing the page reader found (hwrpage.rs), top to bottom, with its box in page
 //! pixels. A line the network names with little confidence is a drawing and has none (hwrread::DRAWING_FLOOR): its
 //! letters are guesses, and Find would offer them. A page whose file, recognizer or READING is no longer the one its
-//! text says is read again; a page that has no text file has not been read. The job (BgKind::ReadInk) reads in the background child, a slice at a time, the
-//! pages of one notebook or of all of them, and stops with Grimoire.
+//! text says is read again; a page that has no text file has not been read. The job (BgKind::ReadInk) reads in the
+//! background child, a slice at a time, the pages of one notebook or of all of them, and stops with Grimoire.
 
 use crate::hwr::{features, Pt};
 use crate::hwrpage::{segment, writing_ink};
