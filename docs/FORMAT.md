@@ -1016,6 +1016,7 @@ checked again.
   upem=<units per em, 16 to 16384>
   ascent=<units above the baseline>     descent=<units below it, as a magnitude>
   pitch=<a pixel font's grid: the units one of its design pixels takes, in thousandths; 0: it has none>
+  most=<the tallest line of its whole steps, in thousandths of the size asked: 850 to 1250; 0: any>
   scale=<how much bigger than asked its text is drawn, in thousandths: 850 to 1250>
   weight=<its weight class, 1 to 1000>  italic=<0|1>
   mapped=<glyphs its cmap maps, 1 to 65535>
@@ -1035,11 +1036,14 @@ checked again.
   of horizontal and vertical lines alone, with every point on one grid and some side of a letter one step of it long;
   its line (`ascent` and `descent`) is 6 to 64 steps high, and it has no weight axis. Such a font is drawn at a whole
   number of screen pixels a step (docs/DESIGN.md, Your own fonts). A `pitch` outside that range, or beside a
-  `wght` line, makes the file no verdict.
+  `wght` line, makes the file no verdict. `most` (as new) is there for such a font whose words, at a whole number of
+  screen pixels a step, are wider than the screens have room for at one of the text sizes: no line of it is drawn
+  taller than that, but with a screen pixel a step fewer, or, where that is too small to read, off the grid. Outside
+  its range, or beside a `pitch` of 0, it makes the file no verdict.
   Grimoire draws a font only when the bytes it reads hash to `hash`; other bytes under the same name, size
   and time are checked again. The first line's
   number stands for the text and for the check's rules together: 2.1.0 wrote `grimoire-font 1` with a
-  16-digit FNV-1a 64 `hash`, and the versions before 2.5 `grimoire-font 2` with no `pitch` line; neither is a
+  16-digit FNV-1a 64 `hash`, and the versions before 2.5 `grimoire-font 2` with no `pitch` and no `most` line; neither is a
   verdict now, so each font is checked once more after the update.
   On the Kindle a `<key>.font` in `fonts/.cache/` is 2.1.0's: it is not read and not written, and goes when
   its font file does.

@@ -1258,6 +1258,14 @@ blocks (docs/DESIGN.md, Text and the keyboard, and Your own fonts). Left:
   each at the chip's size, so "10 / 10" is 126 px where the chip has 112. In every other font the count shows up to 99.
 - **Polish in creep2**: ą ć ę ł ń ś ź ż and most of Latin Extended-A are Terminess's, as its project has not drawn them. A
   newer source is a line in tools/fonts_pixel.py.
+- **A pixel font of one's own can come out up to a third smaller than asked.** The whole number of screen pixels a design
+  pixel is the nearest one, and only a line more than a third too high is refused (drawn smooth). The other way round
+  the nearest number is never less than two thirds of the size (1.5 taken as 1), so a limit of a third there would
+  refuse nothing: a font of 24 rows in small text is 24 px high where 34 are asked, and sharp. A stricter limit (0.8,
+  say) would draw such a size smooth instead. The owner's choice.
+- **Pixel fonts of a wide cell** (8 x 16, 9 x 18, 11 x 22, 12 x 24) are smooth at one text size of three at 300 dpi, as
+  whole blocks there are too wide for the screens or too small to read (docs/DESIGN.md, Your own fonts). Letting them
+  be wide would cut labels short; drawing that size narrower than its cell is not possible in whole blocks.
 - **A pixel font whose strokes are all two pixels wide, some of them off the even grid,** has no side one pixel long: the
   check finds it no grid and it is drawn smooth, as before. None is known.
 

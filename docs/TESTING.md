@@ -4308,8 +4308,9 @@ Classic's screens without a font chosen unchanged (test_font.rs, test_golden.rs)
 ## 2.5, pixel fonts (issue #628): device checks
 
 Not yet run on a device. `test_pixel_fonts.rs` (each family's letters are its source's bitmaps in blocks, a line is
-pure black and white in every face, the bold, the kit's numbers, the grid found and not found, a pixel font of the
-owner's own with an icon off its grid, its Bold file, a label too long), the unchanged tables of test_font.rs and
+pure black and white in every face, the bold and the gaps it keeps, the kit's numbers, the grid found and not found, a
+pixel font of the owner's own with an icon off its grid, its Bold file, one too wide in whole blocks, a label too long and
+the size it is measured at), the unchanged tables of test_font.rs and
 test_golden.rs, fontcheck.rs's verdict tests and `make l10n-check`'s `*-cozette` and `*-creep2` runs (every screen in
 Gothic and in Classic, English and Spanish, upright and sideways) cover the logic on the Mac. On a Kindle Scribe:
 
@@ -4317,7 +4318,8 @@ Gothic and in Classic, English and Spanish, upright and sideways) cover the logi
    the text sharp, with no gray at a letter's edge and every stroke of a letter as wide as the next? Is small text
    (the clock's date, the captions under the papers, the sample's third line) readable at arm's length, in Cozette
    above all, whose small text is the smaller? Is anything cut or crowded in the Library's cards, the toolbar's
-   sheets, the keyboard?
+   sheets, the keyboard? In the bold (a button's words, a notebook's name) are m, w, M, N and & letters and no black
+   blocks?
 2. **The same in Gothic**: seven rows, with Theme's own first and the page arrows, if you have fonts of your own, under
    them. Titles stay blackletter. Is each font at ease beside Jacquard's titles?
 3. **A pixel font of your own**: copy one into `grimoire/fonts` (any .ttf drawn in squares; one of a line about 8 to 16

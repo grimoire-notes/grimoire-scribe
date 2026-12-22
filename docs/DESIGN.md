@@ -630,7 +630,13 @@ draws them. White ink and the precise eraser make them.
   whole k x k blocks (`K_UNIT`, `pixel_k`, `blow_up`). Their text is pure black and white (`blit_solid`: `blit`, which
   mixes edges, leaves black text at 1 of 255, and the faces that drew before keep that). Neither has a Bold file:
   their bold is the regular overprinted one design pixel to the right with the care for accents Gothic's has
-  (`pixel_bold`), and the share pages declare no bold face, so the browser makes one. A glyph borrowed from
+  (`pixel_bold`), and the share pages declare no bold face, so the browser makes one. Their letters are so narrow that
+  the gaps inside them are one design pixel wide, and the overprint would close them (Cozette's m a black block): in
+  these two and in a pixel font of the owner's own, ASCII too (`bold_is_made`), a gap of one design pixel between two
+  strokes that stands at the same place in two rows or more stays, moved one design pixel right, as every such gap does
+  in the few letters of `bold_keeps_gaps` (sharp s, o slash) in every pixel face. A gap a single row high, as beside a
+  step of a diagonal, closes. That changes 31 characters of Cozette (among them M N V W m v w 0 & @ #) and 21 of
+  creep2 (B K N 4 & @). A glyph borrowed from
   Terminess Bold is not overprinted again (`FaceMap.fallback_too`: in Gothic's own faces it always has been).
   Each scale makes the small letters as tall as Terminess's (0.42 of the line), and k is the whole number nearest
   that; at 300 dpi:
@@ -649,7 +655,12 @@ draws them. White ink and the precise eraser make them.
   go a step down. So a label that a pixel font of #628 would cut short, or break a word of, is drawn one whole step
   smaller when that shows it whole and is at least 0.6 of the size asked (font.rs, `step_down`, `label_px`): in
   `font_draw_left`, `font_draw_centered` and `font_draw_wrapped`, never for a name, which "..." shortens by design,
-  and never in a face that is no pixel font of #628. The app kit's FONT number is the family's own (`FontFamily.kit`:
+  and never in a face that is no pixel font of #628. Whoever measures a label before it is drawn, or draws several at
+  one size, asks for that size (`font_label_px`): a row of buttons (`ui_button_text_px`: all take the step one of them
+  needs), an app's name on the home (`gui_app_label_fit`, which goes on two lines rather than to a size that is drawn
+  far smaller: `font_drawn_px`), the share screen's own check of its lines. A paper's caption takes two lines where its
+  bold is too wide for one (`paper_tile_label`). The app kit's text keeps the role's size at every alignment
+  (docs/KIT.md), but for FIT, which is the label rule. The app kit's FONT number is the family's own (`FontFamily.kit`:
   6 and 7), not its place in the list, as 4 and 5 were taken.
 - A font for every theme (#618, Rust only). Each theme keeps a choice of its own: a family, a font of the
   owner's own, or (a theme whose own faces are no family: Gothic) its own faces. font.rs holds the family
@@ -1281,7 +1292,8 @@ announcements: goingToScreenSaver draws the sleep screen, outOfScreenSaver is th
    Kindle's style (served from the binary, cached a year) and the language in use (Languages
    above): in Classic the font in use (Settings > Font; its Regular and Bold
    as 'Grimoire Text', the browser's serif, sans-serif or monospace after it, and Terminess as 'Grimoire
-   Mono' for the studio's command line). The server takes the style and the font as it starts, and again
+   Mono' for the studio's command line, and before the browser's own for the letters Cozette or creep2 lacks).
+   The server takes the style and the font as it starts, and again
    when either changes while it runs (Live view keeps it up across screens: the style row, the theme
    shortcut and a tap on a font in the Font sheet call `httpd_restyle`), so the next page a browser loads is in them;
    a page already open keeps its own until it loads again. The fonts' licenses go with them (Rust only): `/font/licenses.txt`
@@ -3559,7 +3571,10 @@ its bytes.** Four parts keep it (`fontcheck.rs`, `userfonts.rs`, `font.rs`):
   of the outlines of A to Z, a to z and 0 to 9, which it reads anyway (`GridMarks`), and looks for the pitch: the font units
   a design pixel takes, which need not be whole. There is one only if every side of those letters is horizontal or
   vertical, every point is a whole number of pitches from the origin (give or take a unit, or 2% of the pitch, for a
-  font tool's rounding), the line is 6 to 64 pitches high, and the font has no weight axis; of several, the largest.
+  font tool's rounding), the line is 6 to 64 pitches high, and the font has no weight axis; of several, the largest. (The
+  room for a pitch that all the points sit on may be a fraction of a step of the search, when a tool rounded every
+  coordinate down: it is worked out from the points at each step. And where a unit is about a design pixel, a side
+  that goes a unit across is a slanted one: no grid.)
   One rule more: some side of a letter is one pitch long. Without it any font whose coordinates share a divisor has
   a grid finer than its letters (a font of bars 100 and 140 units wide sits on 20, and a pixel font with one letter
   half a pixel off on half its own), and would be drawn in blocks that are no pixels of its design. The pitch goes into the
@@ -3567,13 +3582,22 @@ its bytes.** Four parts keep it (`fontcheck.rs`, `userfonts.rs`, `font.rs`):
   Text is then drawn at `grid_blocks`' whole number of screen pixels a design pixel, the nearest to the size asked
   that keeps the line within the check's 8 to 160 px, so every advance and the line are whole blocks. Where even one
   screen pixel a design pixel would make the line more than a third too high (a font of 48 rows in small text) it is
-  drawn smooth, as before. A glyph is looked at once, when it is made: on the grid, it is drawn at one pixel a design pixel
+  drawn smooth, as before. So it is where whole blocks are too wide: a cell of 8 x 16, 9 x 18, 11 x 22 or 12 x 24 has
+  letters a tenth wider than Terminess's for their line, and at one of the text sizes the nearest whole number makes the
+  labels of the screens too long whatever the scale, and the one under it a text too small to read. The check then
+  settles the tallest line its strings fit at (`most_pm`, `most=` in the verdict: a line taller than that takes one
+  block fewer, and under 0.6 of the size asked the text is smooth, `Grid::blocks`), and the scale that leaves the fewest
+  of the three sizes smooth. At 300 dpi 8 x 16 and 9 x 18 are smooth in small text and in blocks of 2 and 3 in body
+  text and titles; 11 x 22 and 12 x 24 are in blocks of 1 in small text, smooth in body text and in blocks of 2 in
+  titles. A font whose strings fit has no such bound (`most=0`).
+  A glyph is looked at once, when it is made: on the grid, it is drawn at one pixel a design pixel
   and blown up by the code of the embedded pixel faces; off it, as an icon patched into the font is, it is drawn smooth at
   the size of the blocks (`rasterize_blocks`). Kana and kanji keep the size and the drawing they have in any font
   of the owner's own. A Bold file counts only if its line has as many design pixels as the regular's
   (`FaceFacts::takes_bold`); else, as with none, bold is the overprint by one design pixel. The strings that settle
   the scale are measured at the whole sizes small text, body text and titles will be drawn at (`TEXT_SIZES`).
-  The caps are the same: the outline's, the 160 px, the greatest glyph and the cache's bytes.
+  The caps are the same: the outline's, the 160 px, the greatest glyph and the cache's bytes, in which a bold bitmap
+  counts as its regular does. The Font sheet's preview is as tall as the blocks need (`preview_line`).
 - **The crash guard** (`grimoire/.font-inuse`): a font's mark is armed before its first use in a session and
   taken away by the first present after a custom face drew a glyph (`userfonts_screen_drawn`, called at the end
   of `app_flush`). An armed mark found at a start is a strike: one, and that start does not load the font; the
