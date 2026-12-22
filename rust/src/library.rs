@@ -10,6 +10,7 @@ use crate::browser::{BrowseMode, Browser, BrowserResult, FilesPrefs, PickSpec};
 use crate::fsview::{FsErr, StoragePath};
 use crate::home::{home_folder_there, Home};
 use crate::templates::Template;
+use crate::theme::Corners;
 
 #[repr(i32)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -5027,7 +5028,11 @@ pub(crate) fn settings_strip(c: &mut Canvas, r: Rect, n: i32, on: i32) -> Vec<Re
     };
     if (0..n).contains(&on) {
         let s = seg(on);
-        let rad = ui_px(16.0);
+        // (its corners at the strip's ends reach under the card's outline, so that no white is left between the two:
+        // round ones of 16 px do, under cut corners of 20 and under round ones of 22)
+        let rad = match spec().corners {
+            Corners::Cut | Corners::Round => ui_px(16.0),
+        };
         if n == 1 {
             canvas_round_rect(c, s, rad, 0, true, 0);
         } else if on == 0 {
@@ -14581,6 +14586,50 @@ mod tests {
         library_free(&mut a);
         canvas_free(&mut a.screen);
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    // The dark segment of a strip (Pen feel's tools, its eraser's choices) reaches the strip's outline at its ends, in
+    // every theme: from the outline's first black pixel on, a row of it has no white.
+    #[test]
+    fn a_strips_picked_end_leaves_no_white_inside_its_outline() {
+        assert_eq!(font_init(), 0);
+        let was = ui_theme();
+        for dpi in [300.0, 212.0, 331.0] {
+            ui_init(dpi);
+            for theme in UiTheme::ALL {
+                ui_set_theme(theme);
+                for (n, on) in [(8, 0), (8, 7), (3, 0), (3, 2), (1, 0)] {
+                    let mut c = Canvas::default();
+                    assert_eq!(canvas_init(&mut c, 1000, 200), 0);
+                    canvas_fill(&mut c, Rect::new(0, 0, 1000, 200), 255);
+                    let r = Rect::new(20, 30, 960, ui_px(118.0));
+                    let s = settings_strip(&mut c, r, n, on)[on as usize];
+                    for y in r.y..r.y + r.h {
+                        let row: Vec<u8> = (s.x..s.x + s.w).map(|x| c.px[(y * c.stride + x) as usize]).collect();
+                        // (from the end that is the strip's; both, where the segment is the whole strip)
+                        let ends = [on == 0, on == n - 1];
+                        let from = if ends[0] { row.iter().position(|&p| p == 0).unwrap() } else { 0 };
+                        let to = if ends[1] { row.iter().rposition(|&p| p == 0).unwrap() } else { row.len() - 1 };
+                        assert!(row[from..=to].iter().all(|&p| p == 0), "{theme:?}, {dpi} dpi, segment {on} of {n}: white in row {}", y - r.y);
+                    }
+                    canvas_free(&mut c);
+                }
+            }
+        }
+        ui_init(300.0);
+        ui_set_theme(was);
+    }
+
+    // The same strip at three densities, in both themes (recorded on 65ab28c9).
+    #[cfg(all(target_arch = "aarch64", target_os = "macos"))] // (the machine the values were recorded on)
+    #[test]
+    fn a_strip_draws_what_it_drew() {
+        let crcs = crate::theme::theme_crcs(1000, 700, |c| {
+            for (k, (n, on)) in [(8, 0), (8, 3), (8, 7), (3, -1)].into_iter().enumerate() {
+                settings_strip(c, Rect::new(20, 20 + 170 * k as i32, 960, ui_px(118.0)), n, on);
+            }
+        });
+        assert_eq!(crcs, [[0x098e79ff, 0xdceb0566], [0x5eba1391, 0xb0b714e7], [0x3d6c8fca, 0x140ee426]], "{crcs:#010x?}");
     }
 
     // The home's bands at every status bar size, upright and sideways, in both themes, in English and in Polish (whose
