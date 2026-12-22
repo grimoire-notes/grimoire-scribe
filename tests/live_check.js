@@ -540,8 +540,10 @@ fastInk.reconcile(0xfffffe00);
 ok('fast: reconciliation survives the identities\' wrap', fastInk.segments.length === 1 && fastInk.segments[0].to.id === 0x100);
 ok('fast: the timeline runs on across the wrap, in milliseconds', Math.abs(fastInk.segments[0].to.t - 1.28) < 1e-9);
 // The playout: samples that came in a burst show at their own pace, a few milliseconds behind.
+// (reach 0: the clock with nothing guessed past the newest sample; the guess is checked after it)
+const plainClock = () => Object.assign(new Playout(), {reach: 0});
 {
-    const ink2 = new FastInk(), po = new Playout();
+    const ink2 = new FastInk(), po = plainClock();
     const now = 5000, came = [], shown = [];
     // 20 samples 4 ms apart on the Kindle; the first five on time, then a burst of the rest 30 ms late,
     // drawn 240 times a second until just after it.
@@ -579,12 +581,12 @@ ok('fast: the timeline runs on across the wrap, in milliseconds', Math.abs(fastI
         i4.accept(makeSample(2000, 100, 0, 0), inkStyle);
         return i4.penAt(0).state === 1 && i4.penAt(1) === null;
     })());
-    const p2 = new Playout();
+    const p2 = plainClock();
     ok('playout: before any sample everything shows', p2.clock(123) === Infinity);
     // The dot's motion at 60 frames a second, from a pen moving 1 px every 4 ms whose samples reach
     // the page in bursts every 20 ms (Wi-Fi's way), with and without the playout: the step from
     // one frame to the next should be the pen's own 4.2 px.
-    const ink3 = new FastInk(), po3 = new Playout(), arrivals = [];
+    const ink3 = new FastInk(), po3 = plainClock(), arrivals = [];
     for (let i = 0; i < 1000; i++) arrivals.push({i, at: Math.ceil((i * 4 + 3) / 20) * 20});
     let next = 0, newest = null;
     const plain = [], played = [], delays = [];
@@ -615,7 +617,7 @@ ok('fast: the timeline runs on across the wrap, in milliseconds', Math.abs(fastI
     // A Wi-Fi stall: the pen moves on (1 px every 4 ms) but nothing reaches the page for 250 ms, then
     // it all comes at once. Drawn as it comes the dot jumps 60 px; played out the clock never goes back
     // and the dot moves on a little quicker for a moment (2.0.0-rc.10).
-    const ink5 = new FastInk(), po5 = new Playout();
+    const ink5 = new FastInk(), po5 = plainClock();
     const arr5 = [];
     for (let i = 0; i < 1500; i++) {
         const sent = i * 4 + 3;
@@ -651,7 +653,7 @@ ok('fast: the timeline runs on across the wrap, in milliseconds', Math.abs(fastI
     // One that comes back every 250 ms is not waited for (#635): a hold that hides it would be as long as
     // the freeze, all the time. It shows, and the line is back where it was before the next.
     const stroke = freezes => {
-        const po = new Playout(), arr = [];
+        const po = plainClock(), arr = [];
         for (let t = 0; t < 1000; t += 2) arr.push([t, t + 3 + t % 3]);
         let last = 0;
         for (let t = 1800; t < 5800; t += 2) {
@@ -683,7 +685,7 @@ ok('fast: the timeline runs on across the wrap, in milliseconds', Math.abs(fastI
     ok('playout: a freeze that keeps coming back is not waited for: the hold stays short, and the line is back from 100 ms after each', often.delay < 15 && settled < 25);
     // The pen away for a second (no samples), then a new stroke: it shows within its delay, not after a
     // glide across the empty second.
-    const po6 = new Playout();
+    const po6 = plainClock();
     for (let i = 0; i < 100; i++) po6.arrive(1000 + i * 4, 5000 + i * 4);
     for (let now = 5000; now < 5400; now += 16) po6.clock(now);
     po6.arrive(1000 + 99 * 4 + 1000, 5000 + 99 * 4 + 1000);
@@ -693,7 +695,7 @@ ok('fast: the timeline runs on across the wrap, in milliseconds', Math.abs(fastI
     // hold are those it has with the other never drawing, whichever it is, and what either is told never goes back.
     const uneven = i => 3 + [0, 9, 2, 14, 5][Math.floor(i / 6) % 5];  // (six samples a packet, some later than others)
     const two = (seen, unseen, both, naive) => {
-        const po = new Playout(), told = [], shown = [];
+        const po = plainClock(), told = [], shown = [];
         let i = 0, last = -Infinity, back = false, a = 120, b = 121;
         for (let now = 100; now < 4100; now++) {
             for (; i < 2000 && 100 + Math.floor(i / 6) * 12 + uneven(i) <= now; i++) po.arrive(i * 2, now, false, true);
@@ -711,7 +713,7 @@ ok('fast: the timeline runs on across the wrap, in milliseconds', Math.abs(fastI
     }
     // The place seen changes (the video comes and goes): never back, the hold carried over and then the new one's own.
     {
-        const po = new Playout();
+        const po = plainClock();
         let i = 0, last = -Infinity, back = false, most = 0;
         for (let now = 120; now < 4100; now++) {
             for (; i < 2000 && 100 + Math.floor(i / 6) * 12 + uneven(i) <= now; i++) po.arrive(i * 2, now, false, true);
@@ -725,7 +727,7 @@ ok('fast: the timeline runs on across the wrap, in milliseconds', Math.abs(fastI
     }
     // A hidden tab's video PiP draws all that has come: the clock goes on from there when the tab shows.
     {
-        const po = new Playout();
+        const po = plainClock();
         for (let t = 0; t < 1000; t += 4) { po.arrive(t, 5000 + t); if (t % 8 === 0) po.clock(5000 + t, 'pip'); }
         for (let t = 1000; t < 1200; t += 4) { po.arrive(t, 5000 + t + 20); po.all(); }
         const then = [1, 5, 9, 13].map(t => po.clock(6216 + t, 'pip'));

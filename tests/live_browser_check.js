@@ -583,7 +583,7 @@ if (SWITCHED_OFF === SOURCE) throw new Error('live_browser_check: penVideo not f
 // awaited. For comparisons of all the rest: where the draws come at other times (with the pen's video and
 // without), and with a live.js from before it chose its hold by cost (#635).
 function plainPlayout(source) {
-    const plain = source.replace('playout = new Playout();', `playout = {delay: 0, newest: Infinity, reset() { this.newest = Infinity; }, arrive(t) { this.newest = t; },
+    const plain = source.replace('playout = new Playout();', `playout = {delay: 0, reach: 0, newest: Infinity, reset() { this.newest = Infinity; }, arrive(t) { this.newest = t; },
         clock() { return this.newest; }, all() {}, waiting() { return false; }};`);
     if (plain === source) throw new Error('live_browser_check: the playout not found');
     return plain;
@@ -733,7 +733,7 @@ async function safariChecks(ok) {
         const gaps = q.sent.slice(1).map((f, i) => f.at - q.sent[i].at);
         ok('pen video: at most once in 4 ms, however often samples come (' + q.sent.length + ' frames in 100 ms, ' + Math.min(...gaps) + ' to ' + Math.max(...gaps) + ' ms apart)',
             Math.min(...gaps) === 4 && Math.max(...gaps) === 4);
-        await q.run(40);
+        await q.run(140);
         const out = q.pen.srcObject.canvas, last = out.ctx.calls.filter(c => c[0] === 'arc').pop();
         ok('pen video: what is still to play is drawn by the timer alone, to the last sample, and then nothing', Math.abs(last[1] - 140.5 * 0.75) < 1e-6 &&
             q.sent[q.sent.length - 1].at < q.now - 20);
@@ -755,7 +755,7 @@ async function safariChecks(ok) {
     // would be a frame every 5 ms or more.
     {
         const gaps = async chain => {
-            const q = await writing(SAFARI, {chain});
+            const q = await writing(SAFARI, {chain, storage: {'grimoire.live.ahead': '0'}});
             await q.up();  // (the playout goes on by the draws that are seen: the video's, no canvas' in between)
             const c = q.pen.srcObject.canvas.ctx, put = c.putImageData;
             c.putImageData = (...a) => { q.advance(1); return put(...a); };
@@ -807,7 +807,7 @@ async function safariChecks(ok) {
         const seen = [];
         const q = await writing(SAFARI, {source: SOURCE.replace('playout = new Playout();', 'playout = window.playout = new Playout();'), window: {seen}});
         const ink = new FastInk(), style = readStyle(styleOf(0, 1, SW, SH).subarray(5)), po = q.window.playout;
-        const take = b => { for (const s of readSamples(b.subarray(5)).samples) ink.accept(s, style); q.fast.push(b); };
+        const take = b => { for (const s of readSamples(b.subarray(5)).samples) { ink.heard(q.now, s.ms); ink.accept(s, style); } q.fast.push(b); };
         let x = 20, burst = [], done = 0, off = 0, last = null, from = 0;
         const steps = [], calls = () => q.pen.srcObject.canvas.ctx.calls.filter(c => c[0] === 'arc').filter((c, i) => i % 3 === 2);  // (the dot's fill)
         await q.go(600, async now => {
@@ -815,7 +815,7 @@ async function safariChecks(ok) {
             const arcs = q.on ? calls() : [];
             for (; q.on && done < q.sent.length; done++) {
                 const at = arcs[done][1] / 0.75 - 0.5;
-                if (done === q.sent.length - 1 && q.sent[done].at === po.shownAt) off = Math.max(off, Math.abs(at - ink.penAt(po.shown).x));
+                if (done === q.sent.length - 1 && q.sent[done].at === po.shownAt) off = Math.max(off, Math.abs(at - (ink.guess(po.shown, q.sent[done].at) || ink.penAt(po.shown)).x));
                 if (now - from > 200) steps.push((at - last.x) / (q.sent[done].at - last.at));
                 last = {x: at, at: q.sent[done].at};
             }
@@ -1265,8 +1265,9 @@ async function safariChecks(ok) {
         ok('other browsers, ' + name + ': the page is the one without the pen\'s video, call for call (' + now.length + ' calls, timers, frames and sizes)' + firstOff(now, none),
             now.length > 3000 && firstOff(now, none) === '');
         if (process.env.LIVE_BASE) {
+            const drawn = lines => lines.filter(l => !/^elements /.test(l));  // (a control more on the page is no draw)
             const base = await transcript(plainPlayout(fs.readFileSync(process.env.LIVE_BASE, 'utf8')), ua, vendor), plain = await transcript(plainPlayout(SOURCE), ua, vendor);
-            ok('other browsers, ' + name + ': and ' + process.env.LIVE_BASE + '\'s, the playout of both set aside (' + base.length + ')' + firstOff(plain, base), firstOff(plain, base) === '');
+            ok('other browsers, ' + name + ': and ' + process.env.LIVE_BASE + '\'s, the playout of both set aside (' + base.length + ')' + firstOff(drawn(plain), drawn(base)), firstOff(drawn(plain), drawn(base)) === '');
         }
     }
     const safari = await transcript(undefined, SAFARI), none = await transcript(SWITCHED_OFF, SAFARI);

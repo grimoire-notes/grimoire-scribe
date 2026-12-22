@@ -512,6 +512,9 @@
     FastInk.prototype.reset = function () {
         this.segments = []; this.prev = null; this.active = false; this.id = 0; this.ack = 0; this.ackMs = undefined; this.pen = null;
         this.trail = [];
+        // (guess: since: from when the samples are of one stroke, or one hover; guessed: the ink guessed for the
+        // draw at guessedFor; miss: by how much it was off of late, px, at missAt)
+        this.since = 0; this.guessed = null; this.guessedFor = 0; this.miss = 0; this.missAt = -Infinity;
     };
     // A sample in (false for one older than the last: a stream never goes back). t: its time on the
     // timeline. A gap (LIVE_GAP) breaks the stroke; only a pen-down (LIVE_DOWN) starts one.
@@ -521,6 +524,8 @@
         if (sample.flags & 8) { this.prev = null; this.active = false; }
         this.id = sample.id;
         this.pen = sample.state ? sample : null;
+        const last = this.trail[this.trail.length - 1];
+        if (!last || last.state !== sample.state || (sample.flags & 12)) this.since = sample.t;
         this.trail.push(sample);
         if (this.trail.length > 512) this.trail.splice(0, this.trail.length - 512);
         if (sample.flags & 4) {
@@ -581,7 +586,7 @@
     // screen's ({x, y, w, h}, whole pixels, a pixel more each side for the antialiasing), or null.
     FastInk.prototype.box = function (k, until) {
         let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
-        for (const seg of this.segments) {
+        for (const seg of this.shown(until)) {
             const s = played(seg, until);
             if (!s) continue;
             const r = Math.max(s.from.width, s.to.width) / 2;
@@ -596,6 +601,90 @@
     FastInk.prototype.pending = function (t) {
         return this.trail.length > 0 && this.trail[this.trail.length - 1].t > t;
     };
+    // The guess (#635). Where a draw's time is past the newest sample's (the playout's clock runs up to its reach
+    // ahead) the pen's way on from there is guessed, for that draw alone: ink joined to the line's end, laid as
+    // the stroke's own, and the dot at its end. The next draw guesses again from what has come since, and no
+    // draw of another time has it (shown), so no part of it is ever kept, by the page or in a recording. Ink is
+    // guessed only on from quick ink that shows, which ends at the pen: none with the pen up, over lost samples,
+    // in white (the eraser's too), or where the tiles have the line's end already (a see-through pen's would be
+    // darker where the two join).
+    // Place, speed and acceleration come from the stroke's samples of the last GUESS_KEEP ms by least squares.
+    // An older one counts less, by how far a hand's change of acceleration can have taken it, and the
+    // acceleration is held towards nothing, both by the pace of this very stretch: slow writing gets a calm
+    // fit, quick writing a lively one. It is cut short before a turn or a stop (GUESS_TURN), before a lift the
+    // falling pressure tells of (GUESS_FALL), and while its own guesses of just now fell wide (GUESS_MISS).
+    const GUESS_KEEP = 30;     // (ms: how long a hand keeps an acceleration, 5 strokes up and 5 down a second)
+    const GUESS_LIVELY = 1.5;  // (a hand's top speed over its mean speed)
+    const GUESS_NOISE = 0.8;   // (px: a sample's error, its rounding to whole pixels in it)
+    const GUESS_TURN = 0.3;    // (rad, or share of the speed: no further than the pen turns or slows by that)
+    const GUESS_FALL = 0.5;    // (of the time the falling pressure has left)
+    const GUESS_MISS = 2, GUESS_LOOK = 8, GUESS_MEMORY = 150;  // (px off, LOOK ms ahead: from there on shorter; remembered ms)
+    const GUESS_SILENT = 100;  // (ms without a sample: no guess)
+    const swing = h => GUESS_KEEP * GUESS_KEEP * (Math.exp(-h / GUESS_KEEP) - 1 + h / GUESS_KEEP);  // (h^2/2, dying away)
+    // From the sample tr[n], want ms on: {h: as far as it goes, at(ms): [x, y]}, or null. free: without the cuts.
+    function guessFrom(tr, n, since, want, free) {
+        const s = tr[n];
+        let i = n, far = GUESS_NOISE;
+        while (i > 0 && tr[i - 1].t >= since && s.t - tr[i - 1].t <= GUESS_KEEP) i--;
+        if (n - i < 2) return null;
+        for (let k = i; k < n; k++) far = Math.max(far, Math.hypot(tr[k].x - s.x, tr[k].y - s.y));
+        const pull = GUESS_LIVELY * far / Math.max(8, s.t - tr[i].t) / GUESS_KEEP, drift = pull / GUESS_KEEP / 6 / GUESS_NOISE;
+        let a = 0, b = 0, c = 0, d = 0, e = 0, f = (GUESS_NOISE / pull) ** 2, x0 = 0, x1 = 0, x2 = 0, y0 = 0, y1 = 0, y2 = 0;
+        for (let k = n; k >= i; k--) {
+            const u = tr[k].t - s.t, g = drift * u * u * u, w = 1 / (1 + g * g), h = u * u / 2;
+            const x = (tr[k].x - s.x) * w, y = (tr[k].y - s.y) * w;
+            a += w; b += w * u; c += w * h; d += w * u * u; e += w * u * h; f += w * h * h;
+            x0 += x; x1 += x * u; x2 += x * h; y0 += y; y1 += y * u; y2 += y * h;
+        }
+        const A = d * f - e * e, B = c * e - b * f, D = b * e - c * d, E = a * f - c * c, F = b * c - a * e, G = a * d - b * b;
+        const det = a * A + b * B + c * D;
+        const of = (p, q, r) => [(A * p + B * q + D * r) / det, (B * p + E * q + F * r) / det, (D * p + F * q + G * r) / det];
+        const X = of(x0, x1, x2), Y = of(y0, y1, y2);
+        let h = Math.min(want, s.t - since);
+        if (!free) {
+            const speed = Math.hypot(X[1], Y[1]), pulled = Math.hypot(X[2], Y[2]);
+            if (pulled > 0) h = Math.min(h, GUESS_TURN * speed / pulled);
+            let k = n;
+            while (k > i && s.t - tr[k].t < 8) k--;
+            const fall = (tr[k].pressure - s.pressure) / (s.t - tr[k].t);
+            if (fall > 0) h = Math.min(h, GUESS_FALL * s.pressure / fall);
+        }
+        if (!(h > 0) || !Number.isFinite(X[0] + X[1] + X[2] + Y[0] + Y[1] + Y[2])) return null;
+        return {h, at: u => { const g = swing(u); return [s.x + X[0] + X[1] * u + X[2] * g, s.y + Y[0] + Y[1] * u + Y[2] * g]; }};
+    }
+    // The guess for the draw at time until (undefined: a draw with none): {x, y, state} of its end, or null; its
+    // ink is kept in guessed for box and draw at that same time.
+    FastInk.prototype.guess = function (until, now) {
+        this.guessed = null;
+        const tr = this.trail, n = tr.length - 1, s = tr[n];
+        if (until === undefined || !s || !s.state || !(until > s.t) || until === Infinity || now - this.heardAt >= GUESS_SILENT) return null;
+        const g = guessFrom(tr, n, this.since, until - s.t, false);
+        if (!g) return null;
+        if (s.t > this.missAt) {  // (what it would have said LOOK ms ago of where the pen is now)
+            let k = n;
+            while (k > 0 && s.t - tr[k].t < GUESS_LOOK - 0.5) k--;
+            const old = tr[k].t - this.since >= GUESS_LOOK - 1 ? guessFrom(tr, k, this.since, s.t - tr[k].t, true) : null;
+            const p = old && old.at(old.h);
+            this.miss = Math.max(p ? Math.hypot(p[0] - s.x, p[1] - s.y) : 0, this.miss * Math.exp((this.missAt - s.t) / GUESS_MEMORY));
+            this.missAt = s.t;
+        }
+        if (this.miss > 0) g.h = Math.min(g.h, GUESS_LOOK * Math.sqrt(GUESS_MISS / this.miss));
+        const end = g.at(g.h), last = this.segments[this.segments.length - 1];
+        if (this.active && last && last.to === this.prev && !last.style.white) {
+            let from = last.to;
+            this.guessedFor = until;
+            this.guessed = [g.at(g.h / 3), g.at(g.h * 2 / 3), end].map(p => {
+                const to = Object.assign({}, last.to, {x: p[0], y: p[1], t: undefined}), seg = {from, to, style: last.style};
+                from = to;
+                return seg;
+            });
+        }
+        return {x: end[0], y: end[1], state: s.state};
+    };
+    // The segments of the draw at time until: the line's, and after them the guess made for that very time.
+    FastInk.prototype.shown = function (until) {
+        return this.guessed && until === this.guessedFor ? this.segments.concat(this.guessed) : this.segments;
+    };
     // The playout: when each sample shows, on this computer's clock. The Kindle reads the pen at an
     // even pace, but the samples reach the page unevenly (Wi-Fi, and the Kindle's own work); drawn as
     // they come, the line grows in jerks and the dot skips; held back until none can be late, it lags.
@@ -606,7 +695,8 @@
     // PLAYOUT_EVEN times the square of how much the lag changed from each draw to the next. So the small
     // jitter of a good link is let through, bursts that keep coming are held for, and one freeze never
     // is (#630); a page drawn 60 times a second gets its own answer, not that of one drawn at 240.
-    // The clock never runs backwards and stops PLAYOUT_REACH past the newest sample (#635).
+    // The clock never runs backwards and stops `reach` ms past the newest sample (#635): from the sample on the
+    // pen's way is guessed (FastInk.guess); with 0 nothing is.
     const PLAYOUT_EVEN = 12;   // (a step d ms too long or short costs what 1 ms of lag does over 12 d^2 ms)
     const PLAYOUT_CATCH = 15;  // (ms: what a stall left behind shrinks to a third in this,)
     const PLAYOUT_QUICK = 3;   // (at no more than this many times the pen's own pace)
@@ -614,8 +704,11 @@
     const PLAYOUT_MAX = 30;    // (ms: the longest hold; a longer stall shows as one, and is glided out of)
     const PLAYOUT_EASE = 100;  // (ms: a new hold comes in over about this)
     const PLAYOUT_GAP = 60, PLAYOUT_WAIT = 250;
-    const PLAYOUT_REACH = 0;   // (ms: how far the clock runs past the newest sample, while the pen is in reach)
-    function Playout() { this.reset(); }
+    // (ms: how far the clock runs past the newest sample while the pen is in reach, one of REACHES, the page's
+    // choice beside the latency readout, kept by this browser)
+    const REACH = 8, REACHES = [0, 6, 8, 10];
+    function liveReach(v) { return REACHES.find(ms => String(ms) === v) ?? REACH; }
+    function Playout() { this.reach = REACH; this.reset(); }
     // newest: the newest sample's time; came: when it came; near: the pen was in reach. shown: the time the last
     // draw that was seen had, at shownAt; by: the place that drew it; given: the latest time any draw had.
     Playout.prototype.reset = function () {
@@ -651,7 +744,7 @@
         if (by === null) return this.given = Object.assign(new Playout(), this, {draws: this.draws.slice()}).clock(now, this.by);
         const age = now - this.newest, dt = Math.max(0, now - this.shownAt);
         // (a start, or a jump of either clock too long to glide over)
-        const first = this.shown === null || Math.abs(now - this.base - this.delay + PLAYOUT_REACH - this.shown) > 2000;
+        const first = this.shown === null || Math.abs(now - this.base - this.delay + this.reach - this.shown) > 2000;
         const fresh = first || (this.resume !== null && this.shown >= this.before);
         this.base = first ? age : Math.min(this.base, age);
         if (first || by !== this.by) {
@@ -663,8 +756,8 @@
         while (this.draws.length && now - this.draws[0].at > PLAYOUT_SPAN) this.draws.shift();
         if (now - this.wantAt >= PLAYOUT_WEIGH) { this.wantAt = now; this.weigh(); }
         this.delay += (this.want - this.delay) * (1 - Math.exp(-dt / PLAYOUT_EASE));
-        const reach = this.near ? PLAYOUT_REACH : 0;
-        const ideal = now - this.base - this.delay + PLAYOUT_REACH, behind = ideal - this.shown - dt;
+        const reach = this.near ? this.reach : 0;
+        const ideal = now - this.base - this.delay + this.reach, behind = ideal - this.shown - dt;
         let to;
         if (fresh) to = Math.max(ideal, this.resume === null ? this.newest : this.resume);
         // A stroke's first ink waits for nothing: none of it shows yet, so nothing jumps.
@@ -795,7 +888,7 @@
     // until: the playout's time (Playout.clock): only what it has reached is drawn (all without it).
     // look.exclude false: the toolbar is switched off here, so the quick ink shows where it was.
     FastInk.prototype.draw = function (ctx, k, look, layer, until) {
-        const segs = this.segments, exclude = look.exclude !== false;
+        const segs = this.shown(until), exclude = look.exclude !== false;
         for (let i = 0, j; i < segs.length; i = j) {
             for (j = i + 1; j < segs.length && segs[j].style === segs[i].style && segs[j].from === segs[j - 1].to; j++) {}
             if (!played(segs[i], until)) continue;
@@ -1258,7 +1351,7 @@
     if (typeof module !== 'undefined' && module.exports) {
         module.exports = {Frames, lightColor, liveBrightness, liveWarmth, pictureLight, BRIGHT_MIN, LOOK_WARMTH, LOOK_BRIGHT, readPen, penMark, drawMark,
             filmFit, recordType, H264, filmConfig, filmChoices, annexbNals, annexbSample, avcCOf, mp4Boxes, MP4_SCALE,
-            CodecRecorder, readStyle, readSamples, FastInk, Playout, Timeline, inkWidth, PaintAges, requestTimes, shade, INK_LEVEL, areaAverage, DOT_SIZES, DOT_COLORS,
+            CodecRecorder, readStyle, readSamples, FastInk, Playout, liveReach, Timeline, inkWidth, PaintAges, requestTimes, shade, INK_LEVEL, areaAverage, DOT_SIZES, DOT_COLORS,
             lookTable, plainLook, lookRect, grayAverage, BAND,
             dotColor, dotSize, liveKeyCode, liveKeyMods, keyEditing, LiveKeyboard, LivePopout, ZOOMS, liveSize, sizeValue,
             viewSize, zoomStep, anchorScroll, pipTier, pipTiers, frameRequester, penVideoIn, ratioFit, windowFit};
@@ -1327,20 +1420,24 @@
         DOT.size = dotSize(localStorage.getItem('grimoire.dot.size'));
         size = liveSize(localStorage.getItem('grimoire.live.size'));
         bright = liveBrightness(localStorage.getItem('grimoire.live.brightness'));
+        playout.reach = liveReach(localStorage.getItem('grimoire.live.ahead'));
     } catch (e) { /* private browsing: the defaults */ }
+    const latency = document.createElement('div');  // the latency readout, and beside it how far ahead the line is drawn
+    latency.className = 'latency';
+    latency.hidden = true;
     const meter = document.createElement('output');
-    meter.className = 'latency';
-    meter.hidden = true;
+    latency.append(meter);
     try { monitor = localStorage.getItem('grimoire.monitor') === '1'; } catch (e) { /* private browsing */ }
     const film = document.createElement('canvas');     // shown with the pen on it: recording only
     const filmCtx = film.getContext('2d');
-    // pen: where the Kindle's pen is (readPen), null while away; penShown, filmPen: its marks drawn on
+    // pen: where the Kindle's pen is drawn (its guess's end: drawPen), null while away; penReal: where it is by its
+    // samples, which a recording takes; penShown, filmPen: its marks drawn on
     // the page and in film now, to take away; fitIn: shown's place in film (filmFit); flat: a
     // recording that is no WebM (an MP4), which has no transparency, so film has the paper drawn in
     // while Transparent paper is on; h264: the codec VideoEncoder takes at the screen's size
     // (probeH264: its first choice VideoEncoder takes), null for none, undefined while not known yet.
     // A pop-out moves the same live picture to another window; film is for recording only.
-    let pen = null, showPen = true, penShown = null, penQueued = false, filmPen = null;
+    let pen = null, penReal = null, showPen = true, penShown = null, penQueued = false, filmPen = null;
     let fitIn = {k: 1, x: 0, y: 0}, flat = false, recordAs = null, h264, probing = '';
     const popout = new LivePopout(window, document, stage, words, () => {
         pipButton.setAttribute('aria-pressed', String(!!popout.win || vpip.on));
@@ -1827,7 +1924,7 @@
     const penSwitch = switchRow(words.pen, penBox, true, () => {
         showPen = !showPen;
         penSwitch.setAttribute('aria-checked', showPen ? 'true' : 'false');
-        movePen(pen);
+        movePen(pen, penReal);
     });
     // The dot's color (a few presets and any other) and size, remembered in this browser.
     const dotBox = el('div', 'dot', penBox);
@@ -1864,7 +1961,7 @@
         swatches.forEach((b, i) => b.setAttribute('aria-pressed', String(DOT_COLORS[i] === DOT.color)));
         dotPicker.value = DOT.color;
         dotSizes.value = DOT.size;
-        movePen(pen);
+        movePen(pen, penReal);
     }
     // The toolbar and the clock and battery corner, each shown over the page or not.
     const overBox = group(settingsSheet, words.overPage);
@@ -1879,9 +1976,24 @@
     const debugBox = group(settingsSheet, words.diagnostics);
     const debugButton = switchRow(words.latency, debugBox, false, () => {
         debug = !debug;
-        meter.hidden = !debug;
+        latency.hidden = !debug;
         debugButton.setAttribute('aria-checked', String(debug));
         if (debug) syncClock();
+    });
+    // How far past its newest sample the pen's line is drawn (Playout.reach), kept in this browser.
+    const aheadRow = el('label', '', latency);
+    aheadRow.append(words.ahead);
+    const aheadChoice = el('select', '', aheadRow);
+    for (const ms of REACHES) {
+        const o = el('option', '', aheadChoice);
+        o.value = String(ms);
+        o.textContent = ms + ' ms';
+    }
+    aheadChoice.value = String(playout.reach);
+    aheadChoice.addEventListener('change', () => {
+        playout.reach = liveReach(aheadChoice.value);
+        try { localStorage.setItem('grimoire.live.ahead', String(playout.reach)); } catch (e) { /* this visit only */ }
+        penSoon();
     });
     // How to make this page secure for Document Picture-in-Picture (which browsers give a secure
     // page only: https, or one the browser is told to trust): only where it is missing.
@@ -2287,6 +2399,12 @@
         penQueued = true;
         frameSoon(light);
     }
+    // The pen's way on from its newest sample, for the draw at time until (FastInk.guess): asked by each place
+    // that draws the quick ink, just before it does. None where the choice is 0, while the Kindle shows no
+    // page (kindleState), or in a hidden tab.
+    function guessAt(until, now) {
+        return ink.guess(playout.reach > 0 && kindleState === 0 && !activeDocument().hidden ? until : undefined, now);
+    }
     // The quick ink and the dot as far as the playout has reached (until), and again at the next frame
     // while samples are still to play or, for a moment, awaited (Playout.waiting). A sample's age counts as it shows. On the page, on inkLayer
     // and penLayer over view; in video PiP, on its film over its picture, sent as one video frame.
@@ -2302,10 +2420,12 @@
         const until = fastConnected && !hidden ? playout.clock(now, vpip.on ? 'pip' : pvid.shown ? null : 'page') : undefined;
         if (!pvid.shown) sampleAges(until, now);
         showAges();
+        const guess = guessAt(until, now);
         if (fastConnected) {
-            const at = !dotShown() ? null : until === undefined ? ink.pen : ink.penAt(until);
-            if (!samePen(at, pen)) placePen(at);
-            if (ink.pending(until) || (!hidden && playout.waiting(now))) penSoon();
+            const at = !dotShown() ? null : until === undefined ? ink.pen : ink.penAt(until), next = at && guess || at;
+            if (samePen(at, penReal)) pen = next;
+            else placePen(next, at);
+            if (ink.pending(until) || guess || (!hidden && playout.waiting(now))) penSoon();
         }
         if (!raw.width) return;
         if (vpip.on) {
@@ -2334,9 +2454,10 @@
     // Video PiP's frame: its picture, the quick ink and the dot laid in out, sent as one frame.
     // On the quick clock none is sent twice (videoStill); a hidden tab's are as in any other browser.
     function vpipDraw(until) {
-        const c = vpip.outCtx, still = penVideo && videoStill(vpip, until, pen);
+        const at = until === undefined ? penReal : pen;  // (the first: a frame of its own, or a hidden tab's: no guess)
+        const c = vpip.outCtx, still = penVideo && videoStill(vpip, until, at);
         if (still && !activeDocument().hidden) return;
-        if (videoDraw(vpip, c, until, pen)) {
+        if (videoDraw(vpip, c, until, at)) {
             if (vpip.frame) vpip.frame();
         }
     }
@@ -2382,14 +2503,16 @@
     // nothing): each frame sent is read back whole, so it is not sent twice. Keeps what this one shows.
     function videoStill(t, until, at) {
         const segs = ink.segments, end = segs[segs.length - 1], last = t.last;
+        const ahead = ink.shown(until).slice(segs.length).map(s => s.to.x + ' ' + s.to.y).join();  // (the guess)
         if (last.key !== t.pic.key) t.whole = true;  // (another look)
-        const still = !t.whole && !t.changed && samePen(at, last.at) && last.segs === segs && last.count === segs.length &&
+        const still = !t.whole && !t.changed && samePen(at, last.at) && last.segs === segs && last.count === segs.length && last.ahead === ahead &&
             !(end && end.to.t > last.until) && last.dot === DOT.color && last.size === DOT.size && last.unit === t.unit &&
             last.on === showPen && last.exclude === layerOn[0];
         last.at = at;
         last.until = until === undefined ? Infinity : until;  // (all there is was drawn)
         last.segs = segs;
         last.count = segs.length;
+        last.ahead = ahead;
         last.key = t.pic.key;
         last.dot = DOT.color;
         last.size = DOT.size;
@@ -2557,12 +2680,13 @@
             pvid.out.height = h;
             pvid.whole = true;
         }
-        const until = playout.clock(now, pvid.shown ? 'video' : null), at = dotShown() ? ink.penAt(until) : null;
+        const until = playout.clock(now, pvid.shown ? 'video' : null), guess = guessAt(until, now), at = dotShown() ? guess || ink.penAt(until) : null;
         if (pvid.shown) sampleAges(until, now);
         pvid.unit = w / shownSize.cssW;
-        if (!videoStill(pvid, until, at) && videoDraw(pvid, pvid.outCtx, until, at)) pvidSend(now);
-        if (ink.pending(until)) quickSoon();
-        else if (playout.waiting(now) && !quickWant) {
+        const still = videoStill(pvid, until, at);
+        if (!still && videoDraw(pvid, pvid.outCtx, until, at)) pvidSend(now);
+        if (ink.pending(until) || (guess && !still)) quickSoon();
+        else if ((guess || playout.waiting(now)) && !quickWant) {
             quickSoon();
             quickIdle = true;
         }
@@ -2632,13 +2756,15 @@
     function samePen(a, b) { return a === b || (!!a && !!b && a.x === b.x && a.y === b.y && a.state === b.state); }
     // The pen moved, came, went, or was switched off: on the page at the next frame, in film now (it
     // is drawn as frames come, so a recording goes on while the tab is hidden).
-    function movePen(next) {
-        placePen(next);
+    function movePen(next, at) {
+        placePen(next, at);
         penSoon();
     }
-    // The pen's place in film, now (pen: where the page draws it at its next frame).
-    function placePen(next) {
+    // The pen's place in film, now (pen: where the page draws it at its next frame; penReal: where its
+    // samples have it, which alone is recorded).
+    function placePen(next, at = next) {
         pen = next;
+        penReal = at;
         const was = filmPen;
         filmPen = filmMark();
         if (was) filmDraw(was.box.x, was.box.y, was.box.w, was.box.h);
@@ -2650,7 +2776,7 @@
     function filmMark() {
         if (!filming() || !showPen) return null;
         const unit = Math.max(1, Math.round(Math.min(film.width, film.height) / 620));
-        return penMark(pen, fitIn.k, unit, fitIn.x, fitIn.y, DOT);
+        return penMark(penReal, fitIn.k, unit, fitIn.x, fitIn.y, DOT);
     }
     // A rect of film (its own pixels) drawn again: shown there (the paper first while it is clear in
     // a recording with no transparency), then the pen's mark where it falls. Only while filming,
@@ -3284,7 +3410,7 @@
         return {x, y, w: Math.max(a.x + a.w, b.x + b.w) - x, h: Math.max(a.y + a.h, b.y + b.h) - y};
     }
 
-    host.replaceChildren(rail, sizeSheet, settingsSheet, keysPanel, meter, viewport);
+    host.replaceChildren(rail, sizeSheet, settingsSheet, keysPanel, latency, viewport);
     setDot(DOT.color, DOT.size);
     look();
     setMonitor(monitor, false);

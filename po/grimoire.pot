@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Grimoire 2.5.0-beta.0\n"
 "Report-Msgid-Bugs-To: https://github.com/ganten1998/grimoire-scribe/issues\n"
-"POT-Creation-Date: 2026-12-22 08:32-0600\n"
+"POT-Creation-Date: 2026-12-22 08:55-0600\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -5150,6 +5150,12 @@ msgstr ""
 #. a burst of them draws as a smooth line instead of a jump.
 #: rust/src/httpd.rs
 msgid "Playout delay"
+msgstr ""
+
+#. TRANSLATORS: beside the latency readout, a choice of 0, 6, 8 or 10 ms: how far past the pen's
+#. newest place the browser draws the line, where it expects the pen to go.
+#: rust/src/httpd.rs
+msgid "Drawn ahead"
 msgstr ""
 
 #: rust/src/httpd.rs

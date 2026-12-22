@@ -84,8 +84,9 @@ body.chrome-idle #live .rail{opacity:0}
 #live .keys dl{display:grid;grid-template-columns:max-content 1fr;gap:4px 20px}
 #live .keys dt{font-family:monospace}
 #live .keys dd{margin:0}
-#live .latency{position:fixed;z-index:4;left:76px;bottom:8px;padding:2px 6px;font:12px monospace;color:var(--quiet);background:var(--paper)}
+#live .latency{position:fixed;z-index:4;left:76px;bottom:8px;display:flex;flex-wrap:wrap;align-items:center;gap:2px 16px;padding:2px 6px;font:12px monospace;color:var(--quiet);background:var(--paper)}
 #live .latency[hidden]{display:none}
+#live .latency select{margin-left:6px;font:inherit;color:var(--ink);background:var(--paper);border:1px solid var(--ink);border-radius:4px}
 @media (prefers-reduced-motion:reduce){#live .rail{transition:none}}
 @media (max-width:560px){
 #live .rail{top:auto;right:0;bottom:12px;left:0;width:max-content;height:auto;margin:0 auto;flex-direction:row;padding:4px 8px}
