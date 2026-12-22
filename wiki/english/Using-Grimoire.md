@@ -179,8 +179,10 @@ while a password is typed on the Kindle" and gets nothing of the screen until it
 data. After some 5 to 15 seconds the card's first line gives the address to open on that computer, "By cable, on
 this computer: ..."; the code is the same. The cable is quicker and steadier than Wi-Fi, needs no Wi-Fi at all,
 and leaves the computer's internet as it was. Meanwhile the Kindle does not show as a drive; that comes back when
-you leave Grimoire (and KOReader, if you came from there). The **USB cable** switch on the card turns it off, and the line beside it says why when the
-cable cannot be used. A Mac needs nothing installed; Windows and Linux have not been tried yet.
+you leave Grimoire (and KOReader, if you came from there). The **USB cable** switch on the card turns it off, and the
+line beside it says why when the cable cannot be used. It is on at first: turn it off before you plug the Kindle into a
+computer you do not trust. The way it works was tried by hand with a Mac, which needed nothing installed; this build has
+not been tried on a Kindle yet, and nothing with Windows or Linux.
 
 A slim rail beside the page holds the controls: **Size** (Fit, Fit width, 25% to 200%; Ctrl or Cmd
 with the scroll wheel, a trackpad pinch, or the - + 0 keys), **Picture in picture**, Monitor mode,

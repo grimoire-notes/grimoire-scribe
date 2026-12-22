@@ -4290,7 +4290,7 @@ part, the card and the switch have not been run on a device yet, and nothing has
 another Kindle. The Mac's tests: tests/test_usbnet_sh.py (`make usbnet-check`: the helper against a kernel made of
 files, under sh and dash, killed at every step of `up` and `down`), the launcher check's "cable" cases,
 rust/tests/test_live_usb.rs, usbnet.rs's unit tests, the scenarios live_3_usb_cable and live_4_usb_only, and the card in
-every language and style on 1404 x 1872 (tests/l10n/live-usb.qs). Each item is a question; only what the owner reports is
+every language and style on 1404 x 1872 (tests/l10n/live-usb.qs, and live-usb-only.qs without Wi-Fi). Each item is a question; only what the owner reports is
 a result. grimoire.log has the `usbnet.sh:` lines docs/KINDLE.md lists.
 
 1. **From KOReader, the cable in already**: Grimoire opened from KOReader's menu, Library > Share > Live view. Does the
@@ -4321,6 +4321,14 @@ a result. grimoire.log has the `usbnet.sh:` lines docs/KINDLE.md lists.
     computer get 192.168.15.200, does its internet stay as it was, and does the address open?
 14. **Another Kindle or an older firmware**: does the row say "This Kindle cannot do it." where the kernel has not the
     parts, with nothing else changed?
+15. **The firewall afterwards**: with a computer on the cable, `iptables -S INPUT` over SSH before Live view, while it is
+    on and after Grimoire is closed the normal way, five times. Does the last list equal the first each time (no line
+    with `usb0`, `usb1`, 8765 or 47823 more), and has grimoire.log no "did not go" line?
+16. **What else the cable reaches**: with KOReader's SSH server on, does its port answer at 192.168.15.244 too, with
+    Grimoire opened from KOReader and from the Library? (docs/KINDLE.md says that it may.)
+17. **Longer than the lease**: does the computer keep its address, and the page go on, for more than 10 minutes?
+18. **The first time**: the adapter's addresses are written down some 2 seconds after the last touch. After a restart of
+    Grimoire, does the computer take the Kindle for the same adapter (on a Mac, one entry in the network settings)?
 
 ## 2.5, Custom layouts and planners (issue #493): device checks
 

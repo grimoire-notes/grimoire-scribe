@@ -9,7 +9,7 @@ Grimoire is a handwriting notebook app for jailbroken Kindle Scribe. It is free 
 - **Device-local only**: All notebooks, notes, and data remain on the Kindle. No data is transmitted to external servers unless the user explicitly initiates Share or Live view, or turns on Link to Napture and pairs a computer.
 - **Jailbreak context**: The app runs on a jailbroken Kindle Scribe. Security relies on the Kindle's own passcode and the sandboxed execution model.
 - **No accounts**: Grimoire has no user accounts or passwords. The Kindle's device passcode guards the device; Share and Live view pair each browser with a code the Kindle shows (since 2.4).
-- **Network exposure**: Share and Live view serve the Kindle's notebooks and screen on the local network via plain HTTP, to paired browsers. Link to Napture, while it is on, keeps the share server up for paired computers, and encrypts everything after pairing.
+- **Network exposure**: Share and Live view serve the Kindle's notebooks and screen on the local network via plain HTTP, to paired browsers. Link to Napture, while it is on, keeps the share server up for paired computers, and encrypts everything after pairing. Since 2.5 a computer on the Kindle's USB cable reaches the same server while Live view is on, unless the USB cable switch is off.
  
 ## Core Security Properties
  
@@ -32,7 +32,8 @@ Grimoire is a handwriting notebook app for jailbroken Kindle Scribe. It is free 
 - Wi-Fi passwords never reach Grimoire — only network names are kept.
  
 ### Live View
-- Live view and Share are plain HTTP, only while their screen is open, and only on your local network.
+- Live view and Share are plain HTTP, only while their screen is open, and only on your local network and, while Live view is on, on the Kindle's USB cable.
+- Over the USB cable (since 2.5): while Live view and the USB cable switch on its card are on (the switch is on at first), a computer on the cable gets an address and can open the same pages, with the same pairing code. Grimoire opens only its own port and the request for an address there, but closes nothing: the Kindle's own firewall may let that computer reach other services too, such as KOReader's SSH server. Turn the switch off before plugging the Kindle into a computer you do not trust.
 - Live view pairs each browser with its own code or QR code; a session lasts until Live view stops, and counts only from the address it paired from.
 - While a password is typed on the Kindle (the Wi-Fi password keyboard), Live view sends nothing of the screen. The browser shows "Paused" until the keyboard closes.
 - Use them on a network you trust.

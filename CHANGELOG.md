@@ -221,7 +221,9 @@
   meanwhile: the port goes back when Live view stops, the Kindle sleeps or Grimoire ends in any way, and a port that
   something else uses is left alone, with the reason on the card. The computer's own way to the internet stays as it
   was. The USB cable switch on the card turns it off (on at first). Share now offers Live view without Wi-Fi as well.
-  Tried with a Mac; not yet with Windows or Linux (docs/KINDLE.md, Live view over the USB cable).
+  The way it works was tried by hand on a Kindle Scribe with a Mac; this build has not been tried on a Kindle yet, and
+  nothing with Windows or Linux (docs/KINDLE.md, Live view over the USB cable, which also says what else a computer on
+  the cable may reach).
 - New texts: Live view's USB cable row, what it says, the cable's address line and "Same Wi-Fi network, or this cable.
   The code works once."; Spanish has them, Polish and Japanese show them in English until their translator's text comes.
 - **Link to Napture: the first session after pairing** (#621). A computer's first session right after pairing could be

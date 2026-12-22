@@ -1322,12 +1322,18 @@ announcements: goingToScreenSaver draws the sleep screen, outOfScreenSaver is th
    covered by the one comparison and no caller of `live_view_stop` has to know of the cable. `usbnet.rs` then runs the
    launcher's helper (`GRIMOIRE_USB_SCRIPT`) in a process group of its own, one run at a time, with a limit on each
    (`up` 25 s, `down` 15 s, `status` 5 s): the UI thread only reads what has come, without waiting. Turning it off
-   while `up` runs ends that run and starts `down`, which takes apart whatever was made. The helper leaves a watcher
-   that goes by itself when Grimoire's pid is gone, and `app_shutdown` starts a last `down` it does not wait for; the
+   while `up` runs ends that run and starts `down`, which takes apart whatever was made; a run that is ended is not
+   waited for (one inside the kernel goes when the kernel lets it), only taken off the process table later. From the
+   first `up` until the helper says that nothing is left, `usbnet.rs` keeps that there is something to undo: a `down`
+   that could not start or gave up is tried again, three times 10 s apart, and once more at the end. The helper leaves a
+   watcher that goes by itself when Grimoire's pid is gone, and `app_shutdown` starts a last `down` it does not wait for; the
    launcher's `stop-owned` comes after both. So three hands can give the port back, and each does nothing when another
    already has: they take turns by a lock that names its holder's pid, and one left by a killed run is taken over. A
    refusal stands until Live view or the switch has been off, so a port in use is asked about once, not every tick.
-   The card asks for the status every 2 s, and only while it is up. With a computer on the cable (carrier and a lease)
+   The card asks for the status every 2 s, and only while it is up: each asking starts a program from the thread that
+   reads the pen. With the card closed one system call (`kill`, signal 0) looks whether the watcher is there, and only
+   when it is not is the status asked. The adapter's addresses, made at the first `up`, are written down at the first
+   quiet moment after it, for the same reason (the write waits for the storage twice). With a computer on the cable (carrier and a lease)
    its address is the card's first line and Wi-Fi's stays under it in big type, with the QR code; without Wi-Fi the
    cable's takes the big type, and the pairing code is there as always. The cable's own address is left out of the
    "Also:" line. The server needs nothing of it: it listens on every interface, its Host check takes the Kindle's
@@ -5020,7 +5026,7 @@ What reaches the share server from the network, and who:
 |---|---|---|---|
 | Pairing (`/pair`, `POST /pair`, `POST /live/pair`) | Share or Live view runs | anyone on the network | the code or the QR token only in a POST of at most 1024 bytes, from the server's own page; a wrong one costs its address 2 s, doubling to 60 s, before the next is looked at; five wrong codes lock the code 30 s, not the QR token; one invitation at a time, single use, 300 s |
 | Share's pages and downloads (every GET but `/live`) | the Share screen is open | a browser paired with the Kindle's code or QR token (pair.rs), from the address it paired from; anyone on the network with Trusted network on | Host must name the Kindle by address; an Origin must be the server's own, and a request another site's page makes is refused; 16 connections, a 4096-byte request whose head is in within 10 s, 30 s idle, a reader at 4 KB/s once 60 s have gone; renders forked, 2 at a time, others queued 2 minutes at most; a path is decoded once, and that one path decides whether a child renders it, what the log shows and what is answered, in the child too; a route's own words spelled with %-escapes are refused (400), only the names it carries may be; an export is made outside a child only when the fork fails |
-| Live view (`/live` and its streams, `POST /live/key`) | Live view is on; over the USB cable too while its switch is (2.5), where the firewall takes this port and the address request (UDP 67) on the cable's interface alone | a browser paired with the Kindle's one-use code or QR token (pair.c) | sessions in an HttpOnly SameSite=Strict cookie, counted only from the address that paired; the key POST is bodyless, its event in a custom header, its preflight refused |
+| Live view (`/live` and its streams, `POST /live/key`) | Live view is on; over the USB cable too while its switch is (2.5): Grimoire opens this port and the address request (UDP 67) in the firewall on the cable's interface, and closes nothing there, so the Kindle's own rules may let a computer on the cable reach its other services too (docs/KINDLE.md) | a browser paired with the Kindle's one-use code or QR token (pair.c) | sessions in an HttpOnly SameSite=Strict cookie, counted only from the address that paired; the key POST is bodyless, its event in a custom header, its preflight refused |
 | Send a PDF (`POST /upload`) | the Share screen is open | a paired browser (or any, with Trusted network on) that loaded the Share page (its token) | one send at a time, 64 MB at most, one Content-Length and each header the rules read once; the body only into one temporary file; the Kindle asks with the send's code, which only the sending page has; nothing kept without Import on the Kindle; 5 s before the next send after one ends |
 
 **The rules, in short.** While Share is open, a browser that loaded its page may send one PDF at a time; with Share
