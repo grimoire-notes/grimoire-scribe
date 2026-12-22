@@ -1777,44 +1777,56 @@ announcements: goingToScreenSaver draws the sleep screen, outOfScreenSaver is th
 
    A press in Safari floats the picture at once (issue #640; what WebKit does was read in its source, branch
    safari-7625.2.8.11). A video of a canvas listens to it only some ms after it is made, and a page's media loads only
-   once the page has been in view, so the one frame sent as the video was made was lost: the video knew no
-   size when it was pressed a minute and a half later, and Safari refuses such a video. So its frame is sent again,
-   after 50 ms and then twice as long each time, about 12 s in all, until the video knows its size, and again after a turn, as the
-   tab shows, as a pop-out closes, and as the pointer or the keyboard comes to the button (vpipReady); once it does nothing is sent
-   and no timer runs. A press that still comes too soon sends frames and looks at the video every 25 ms for a
-   second (vpipFloat): WebKit takes a timer set in a press as part of it for a second, and no event of the video's, so
-   asking from `loadedmetadata` was refused. Where `requestPictureInPicture` is refused the older
-   `webkitSetPresentationMode` is asked, which needs only a press in the last 5 s. A press that floats nothing says to
-   press again, never that the browser would not; only where the next press meets the same does it open the
-   pop-out, and the line that nothing would comes only where that is refused too.
+   once the page has been in view; a frame sent before that is lost, and Safari refuses a video that has had none, as it
+   knows no size. So its frame is sent until the video knows its size: after 50 ms and then twice as long each time,
+   about 12 s in all, and again after a turn, as the tab shows, as a pop-out closes, and as the pointer or the keyboard
+   comes to the button (vpipReady); once it does nothing is sent and no timer runs. A press that still comes too soon
+   sends frames and looks at the video every 25 ms (vpipFloat): WebKit takes a timer set in a press as part of it for a
+   second, and no event of the video's. Where `requestPictureInPicture` is refused the older `webkitSetPresentationMode`
+   is asked, which needs only a press in the last 5 s. Neither need answer, so 0.9 s after the press (0.6 s after the
+   asking, where that is later) nothing came of it, and the page says to press again, never that the browser would not.
+   The press after that, while the line stands (10 s), asks Safari again; where nothing comes of that either the pop-out
+   opens, at 0.9 s, still in the press. On a busy page, where the press is over by then, the line comes once more and the
+   third press opens it at once. The line that nothing would comes only where the pop-out is refused too.
 
-   The window tells its size late there. As it opens it tells the size of the video's own box in the page (120 x 160 by
-   live.css), and its own some 400 ms after, or, opened at the size it had last, not at all; so for a while, or for
-   good, the picture was drawn at a quarter of its window's size and stretched. Now it is drawn for the most that
-   window can be, half the display's height, until a size other than that box's is told (vpipResized), and is made again once a
-   size has rested for 200 ms: a drag costs one picture, not one a frame.
+   The window tells its size late there. As it opens it tells the size of the video's own box in the page, in points (120
+   x 160 by live.css, times the page's zoom), and its own some 400 ms after, or, opened at the size it had last, not at
+   all. So the picture is drawn for the most that window can be, half the display's height, until it tells another size
+   than it entered with (vpipResized), and is made again once a size has rested for 200 ms: a drag costs one picture, not
+   one a frame. The first frame drawn after that makes it, so a covered page, whose timers wait, has it with the pen's
+   next sample. The pixels are the display's: Safari's page zoom is a part of devicePixelRatio and none of the floating
+   window's, and is taken out by the media query `resolution`, which has the display's own ratio (pageZoom).
 
    Covered, Safari holds the page's timers back, a Worker's and one-shot ones too, by a second and more, but not what its streams
-   bring, nor messages. So each read is drawn at once, with all that came (the pause of 8 ms above left the last samples
-   before a stall undrawn in 55 of 71 simulated ones), and where a frame took over 4 ms the next is asked for by a
-   message; what the playout held is drawn as the page is covered. The guess stays off, and a stall that ends shows all it held in one
-   frame there, since gliding out of it needs a clock. A covered page is stopped whole after about four minutes, unless
-   it has changed its title by itself more than 5 s after it was last clicked, which WebKit takes for news; so 6 s
-   after it is covered the title says that the picture floats, until it is back (vpipKeep). It makes no sound, asks for nothing and does
-   not keep the computer awake.
+   bring, nor messages. So each read is drawn at once, with all that came, without the pause of 8 ms above, in which the last
+   samples before a stall would wait; and where a frame took over 4 ms the next is asked for by a
+   message, after what already waits has been read. What the playout held is drawn as the page is covered. The guess stays off, and a
+   stall that ends shows all it held in one frame there, since gliding out of it needs a clock. A covered page is stopped whole after
+   about four minutes, unless it has changed its title by itself more than 5 s after it was last clicked, which WebKit takes for news;
+   so 6 s after it is covered the title says that the picture floats, until it is back (vpipKeep). It makes no sound, asks for nothing
+   and does not keep the computer awake.
 
    After a stall in view, floating or on the page, the samples and the tiles that hold their ink come at once. The line is played
-   out over the next frames, but the tiles showed its end at once, up to 55 points ahead of its dot in a picture 540 x 720 (simulated). So in Safari a
-   batch that vouches for samples the playout has not reached waits for it, a quarter of a second at most, but in a
-   hidden tab and while recording (tilesAhead). Over 33 simulated stalls of 80 to 250 ms the largest step of the line in one frame went from 48% of
-   the pen's way in the stall to 14% at the median, 106 points to 18 at most. And a new stroke in such a stall no longer takes the playout to its start in one frame: where that is
-   more than 30 ms on, the clock glides there (Playout.leap, set in Safari only).
+   out over the next frames, and tiles shown at once would have its end ahead of its dot. So in Safari a batch that vouches for samples
+   the playout has not reached waits for it, a quarter of a second at most, but in a hidden tab and while recording
+   (tilesAhead). The two come by connections of their own, and the tiles' can recover first: a batch that vouches for samples not here
+   yet waits for them, 50 ms at most, where the pen is in reach and its samples have stopped for over 30 ms, or did until 50 ms ago;
+   and once only until a sample comes, so a pen stream that stays silent does not hold back each batch. Tiles more than 50 ms
+   ahead of their samples do show the line's end before it gets there. Simulated, 33 stalls of 80 to 250 ms, the tiles and the samples
+   coming together: the largest step of the line in one frame is 14% of the pen's way in the stall at the median and 3% of the picture's
+   width at most; 48% and 20% where the tiles do not wait. For tiles that come first there is only the check on stand-ins (8 and 40 ms ahead).
+   A new stroke in such a stall does not take the playout to its start in one frame: where that is more than 30 ms on, the clock
+   glides there (Playout.leap, set in Safari only).
 
    Beside picture in picture, whose window macOS keeps to half the display's height, Safari on a Mac has a
-   button for the pop-out (popButton), 85% of the display's height at first. It keeps the picture's shape: a page is
-   told that its window was resized, never asked, so when the size has rested for 120 ms the side that was dragged less
-   follows the other with `resizeTo`; twice at most, then the window is left as it is, the picture whole in it, until it is
-   resized again. A tab opened instead of a window is left alone, and so is full screen. On an iPad there is no such
+   button for the pop-out (popButton), 85% of the display's height at first. It keeps the picture's shape, as far as a page can: it is
+   told that its window was resized, never asked, nor that the hand has let go. So when the size has rested for 450 ms, longer than a
+   hand rests as it aims, the side that was dragged less follows the other with `resizeTo` (popShape); a hand that holds a corner still for
+   longer has the window move under it. A browser may not heed that, and a window manager may put the window back, at once or
+   seconds later; so the page knows the sizes that come of its own doing (the one before, the one asked for, the one it got), asks twice at
+   most, and then leaves the window as it is, the picture whole in it, until it has another size. All of it is in points, whatever the
+   page's zoom. The exact picture (150 ms after a resize elsewhere) waits there until the shape is done, so a drag
+   costs one. A tab opened instead of a window is left alone, and so is full screen. On an iPad there is no such
    button: another window there is a tab in front of this one.
 
    Monitor mode (M, or its button) fits the page, fades the controls rail until the pointer moves

@@ -4365,9 +4365,11 @@ figures says that the video covers the page and is what they count:
 Not yet seen in Safari. Automated, in `make check` through tests/live_check.sh, on a stand-in for WebKit's video and its
 picture in picture as read in WebKit's source (webkitVideo: when it knows its size, what it refuses and when, which
 timers count as part of a press, the sizes its window tells and when): the first press after the first frame was lost, after
-minutes, hidden and shown again, opened in a tab behind, turned; each refusal's words; the picture's size for the window's; each
-read drawn while covered with no timer running; what waited as the page is covered; the title; the tiles and a new stroke
-after a stall; the pop-out's shape, also where the browser does not heed the page, and the pen's video in it. The
+minutes, hidden and shown again, opened in a tab behind, turned; each refusal's words, one that is never answered too, and what the
+press after it does; the picture's size for the window's, the page zoomed too; each
+read drawn while covered with no timer running, and the picture made for a window dragged meanwhile; what waited as the page is
+covered; the title; the tiles and a new stroke after a stall, the tiles with their samples and before them; the pop-out's shape, the page
+zoomed, where the browser does not heed it and where a window manager puts the window back, and the pen's video in it. The
 other browsers' calls are the ones before it, call for call (`LIVE_BASE`, above).
 
 A WebKit without a window loads no video at all (a page's media waits until it has been in view), so there only that the page
@@ -4375,10 +4377,11 @@ runs without errors was seen. The rest takes Safari on a Mac, with Latency on (L
 
 1. **The first press**: load the page and press Picture in picture at once; load it again and press after two
    minutes; again after five minutes in another tab; again a second after turning the Kindle. Does the picture float at the first
-   press each time, with no line beside the rail? If a line shows, note which, and what a second press does.
+   press each time, with no line beside the rail? If a line shows, note which, and what a second press does: does it float the
+   picture, or open a window about a second later?
 2. **Sharp at once**: as it opens, are 1 px ruled lines sharp within half a second? Close it, open it again at the size it had: still
    sharp? Drag its corner from the smallest to the largest: does it hold still for a moment at the end, once, and come
-   sharp?
+   sharp? The same with the page zoomed (Command and +) to 125 and 150%.
 3. **Covered**: put another app's window over all of Safari's, and write for five minutes, watching the floating picture. Is the
    line as near to the pen as with Safari in view? Does it jump, how often, and by how much? Does the picture still move
    after five minutes, and after ten? Then on another desktop, and with another tab in front. Does Safari's
@@ -4386,8 +4389,10 @@ runs without errors was seen. The rest takes Safari on a Mac, with Latency on (L
 4. **In view**: write with the floating picture over Safari, on a good link and on a poor one. Does the end of the line ever
    leap ahead of the dot? After a stall, does it run up quickly rather than jump?
 5. **Pop out**: press Pop out (beside Picture in picture). A window with the picture alone, most of the display's
-   height? Drag each side and corner: does it take the picture's shape a moment after letting go, without a fight
-   while dragging? At the smallest it goes? In full screen, is it left alone? Does it turn with the Kindle?
+   height? Drag each side and corner, resting for a moment on the way: does it take the picture's shape about half a second after
+   letting go, and never while it is dragged (a corner held still for longer than that does move: a page cannot see that it is
+   held)? At the smallest it goes? With its page zoomed? In full screen, is it left alone? Does it turn with the Kindle? With a
+   tiling window manager running: does the window come to rest in its tile, with no more than two tries?
 6. **The pen in it**: write with the pop-out in front, Safari's window behind it, then with Safari's window covered whole
    by it. Is the play sign there after the pen's figures (in the tab), and are the figures those of the page?
 7. **From one to the other**: with the picture floating press Pop out; in the pop-out's place press Picture in picture; close the
