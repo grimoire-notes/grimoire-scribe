@@ -105,10 +105,17 @@ struct State {
     // shortcuts are on, but watched, listed and announced only while they are, as on the Kindle.
     hids: [InputHid; 4],
     nhids: usize,
+    /// each of hids' connection number (InEvent::hid_attach: a new one at each attach, as input_evdev.rs
+    /// gives them) and the modifier keys held on it, kept in step with hids
+    hid_attach: [u32; 4],
+    hid_mods: [HidKeys; 4],
+    /// the last connection number given (hid_attach)
+    attach_next: u32,
     /// "hid keys NAME": the attached device the script's key, keyup and axis lines come from from then on
     /// (its name and numbers on each event, so its shortcuts profile applies), until "hid keys" alone or
-    /// its detach; None: the script's own keyboard, no device (the default shortcuts)
-    key_dev: Option<InputHid>,
+    /// its detach; None: the script's own keyboard, no device (the default shortcuts). With its connection
+    /// number (hid_attach).
+    key_dev: Option<(InputHid, u32)>,
 
     // input_sample_hook's (Live view's): called for each pen event as it is queued, and before
     // each event is taken. They run under this module's borrow: by input.h's rule they only store
@@ -160,6 +167,10 @@ struct State {
     unasked_next: bool,
     /// the refreshes sent that way since the script last checked "display.unasked"
     unasked_presents: i32,
+    /// display_quick: the next refresh, a fast one, is black and white (the Kindle's A2, issue #599)
+    quick_next: bool,
+    /// the fast refreshes sent that way since the script last checked "display.quick"
+    quick_presents: i32,
 
     // Simulated front light (the simulator has no light to drive).
     light_i: i32,
@@ -199,8 +210,10 @@ struct State {
     /// `mods N`: the KEYMOD_* bits every pen and touch event carries from then on (a paired keyboard's
     /// Shift held while tapping, say), 0 for none
     ptr_mods: u32,
-    /// The modifier keys a script's `key` holds (29, 42, 54, 56, 97, 100, 125, 126) until its `keyup`:
-    /// as input_evdev.rs, a modifier alone is no event, and every pen and touch event and key carries them
+    /// The modifier keys a script's `key` holds (29, 42, 54, 56, 97, 100, 125, 126) until its `keyup`, on
+    /// the script's own keyboard (no device; a device's are its hid_mods): as input_evdev.rs, every pen and
+    /// touch event carries those of every keyboard, a key those of its own, and a modifier's own press and
+    /// let-go are events only an open app takes (app.rs)
     mod_keys: HidKeys,
     /// Where the script's own clock is in a held legacy `touch` contact: its `touch down`'s time,
     /// then on by each `wait`'s MS. A `touch move` or `touch up` is stamped with it (never later
@@ -275,6 +288,9 @@ impl Default for State {
             shortcuts_enabled: false,
             hids: [InputHid::default(); 4],
             nhids: 0,
+            hid_attach: [0; 4],
+            hid_mods: [HidKeys::default(); 4],
+            attach_next: 0,
             key_dev: None,
             sample_fn: None,
             sample_batch: None,
@@ -299,6 +315,8 @@ impl Default for State {
             npresents: 0,
             unasked_next: false,
             unasked_presents: 0,
+            quick_next: false,
+            quick_presents: 0,
             light_i: 12,
             light_w: 8,
             light_auto: 0,
@@ -382,13 +400,35 @@ fn with<R>(f: impl FnOnce(&mut State) -> R) -> R {
 }
 
 impl State {
-    /// A key's device: the one "hid keys" named (its name and numbers), else none.
+    /// A key's device: the one "hid keys" named (its name, numbers and connection), else none.
     fn key_from(&self, e: &mut InEvent) {
-        if let Some(h) = self.key_dev {
+        if let Some((h, attach)) = self.key_dev {
             e.hid_name = h.name;
             e.hid_vendor = h.vendor;
             e.hid_product = h.product;
+            e.hid_attach = attach;
         }
+    }
+    /// The modifier keys held on the keyboard a script's key line comes from: the device "hid keys" named
+    /// (its hid_mods), else the script's own keyboard (mod_keys). Each device's are its own, as
+    /// input_evdev.rs keeps them, so one that goes takes its own with it.
+    fn key_mods_of(&mut self) -> &mut HidKeys {
+        let at = self.key_dev.and_then(|(_, attach)| (0..self.nhids).find(|&i| self.hid_attach[i] == attach));
+        match at {
+            Some(i) => &mut self.hid_mods[i],
+            None => &mut self.mod_keys,
+        }
+    }
+    /// The keyboards' modifier keys: the script's own keyboard's and each attached keyboard's (not a
+    /// controller's, as input_evdev.rs reads them for a pen or touch event).
+    fn keyboards(&self) -> impl Iterator<Item = &HidKeys> {
+        std::iter::once(&self.mod_keys).chain((0..self.nhids).filter(|&i| !self.hids[i].gamepad).map(|i| &self.hid_mods[i]))
+    }
+    /// What the keyboards hold now (hidkeys_mods_held), as input_evdev.rs sets it after each key event and
+    /// detach: every attached device's together, with `mods N`'s.
+    fn mods_sync(&self) {
+        let m = std::iter::once(&self.mod_keys).chain(self.hid_mods[..self.nhids].iter()).fold(0, |m, k| m | hidkeys_mods(k));
+        hidkeys_set_mods_held(m | (self.ptr_mods as i32));
     }
     fn q_push(&mut self, mut e: InEvent) {
         let n = (self.qt + 1) % QN;
@@ -397,7 +437,7 @@ impl State {
         }
         let t = e.type_ as i32;
         if t >= InType::PenDown as i32 && t <= InType::TouchUp as i32 {
-            e.key_mods = self.ptr_mods | hidkeys_pointer_mods(e.type_, [&self.mod_keys]);
+            e.key_mods = self.ptr_mods | hidkeys_pointer_mods(e.type_, self.keyboards());
         }
         if let Some(f) = self.sample_fn {
             if t >= InType::PenDown as i32 && t <= InType::PenLeave as i32 {
@@ -1010,6 +1050,7 @@ pub fn display_present(screen: &Canvas, r: Rect, mode: RefreshMode) {
     with(|st| {
         st.presented = true;
         let unasked = std::mem::take(&mut st.unasked_next); // (it holds for this one present)
+        let quick = std::mem::take(&mut st.quick_next) && mode == RefreshMode::Fast; // (and so does this)
         let r = rect_intersect(r, Rect { x: 0, y: 0, w: st.w, h: st.h });
         // (the C also leaves for a mode outside 0..2, which a RefreshMode cannot be)
         if rect_is_empty(r) {
@@ -1027,6 +1068,9 @@ pub fn display_present(screen: &Canvas, r: Rect, mode: RefreshMode) {
         st.npresents += 1;
         if unasked {
             st.unasked_presents += 1;
+        }
+        if quick {
+            st.quick_presents += 1;
         }
         st.stats[mode as usize] += 1;
         if mode == RefreshMode::Fast && st.ink.on {
@@ -1079,7 +1123,6 @@ pub fn display_present(screen: &Canvas, r: Rect, mode: RefreshMode) {
             }
         }
     });
-    #[cfg(test)]
     PRESENT_LOG.with(|l| {
         if let Some(v) = l.borrow_mut().as_mut() {
             v.push((std::time::Instant::now(), mode, r));
@@ -1089,21 +1132,26 @@ pub fn display_present(screen: &Canvas, r: Rect, mode: RefreshMode) {
 
 // Tests, in the simulator's build: each present as it went out (when it was done, its mode and rect), the
 // main thread's, for the unit tests that time the pen's frames against what follows them (editor.rs,
-// symmetry_live_latency).
-#[cfg(test)]
+// symmetry_live_latency) and those that count an app's refreshes (tests/test_kit_input.rs). Off, and empty, unless a
+// test turns it on.
 thread_local! {
     static PRESENT_LOG: RefCell<Option<Vec<(std::time::Instant, RefreshMode, Rect)>>> = const { RefCell::new(None) };
 }
 
 /// Tests: the presents logged since the last call (none while off), and the log on or off from now.
-#[cfg(test)]
-pub(crate) fn sim_present_log(on: bool) -> Vec<(std::time::Instant, RefreshMode, Rect)> {
+pub fn sim_present_log(on: bool) -> Vec<(std::time::Instant, RefreshMode, Rect)> {
     PRESENT_LOG.with(|l| {
         let mut l = l.borrow_mut();
         let was = l.take().unwrap_or_default();
         *l = on.then(Vec::new);
         was
     })
+}
+
+/// The next present, a fast one, is black and white (display.rs): counted in "display.quick" when it goes out.
+/// Shown as any fast refresh (which the simulator already shows in black and white).
+pub fn display_quick(on: bool) {
+    with(|st| st.quick_next = on);
 }
 
 /// The next present is a refresh nobody asked for (display.rs): counted in "display.unasked" when it goes out.
@@ -1378,6 +1426,107 @@ pub fn sys_open_link(url: &str) -> bool {
     G_LINK_OPENED.with(|l| *l.borrow_mut() = url.to_string());
     true
 }
+/// The simulated computer's files reach (GRIMOIRE_SIM_COMPUTER=1, docs/SIM.md): home is the run's storage root
+/// (GRIMOIRE_STORAGE, made canonical), so Grimoire's data folder is inside it as on a computer; the names
+/// GRIMOIRE_SIM_ONLINE_ONLY lists are online only; the trash moves an entry into `<home>/.Trash/` under a name not
+/// taken there. A replace or a trash outside home is refused, so a run never writes beyond its own root.
+struct SimReach {
+    home: String,
+    online: Vec<String>,
+}
+impl SimReach {
+    fn inside(&self, p: &str) -> bool {
+        p.strip_prefix(self.home.as_str()).is_some_and(|rest| rest.starts_with('/'))
+    }
+}
+impl crate::gfile::FileReach for SimReach {
+    fn home(&self) -> &str {
+        &self.home
+    }
+    fn online_only(&self, real: &str) -> bool {
+        let name = real.rsplit('/').next().unwrap_or(real);
+        self.online.iter().any(|n| n == name)
+    }
+    fn replace(&self, tmp: &str, real: &str) -> std::io::Result<()> {
+        if !self.inside(tmp) || !self.inside(real) {
+            return Err(std::io::ErrorKind::PermissionDenied.into());
+        }
+        std::fs::rename(tmp, real)
+    }
+    fn trash(&self, real: &str) -> std::io::Result<()> {
+        if !self.inside(real) {
+            return Err(std::io::ErrorKind::Unsupported.into());
+        }
+        let dir = format!("{}/.Trash", self.home);
+        match std::fs::symlink_metadata(&dir) {
+            Ok(m) if m.file_type().is_dir() => {}
+            Ok(_) => return Err(std::io::ErrorKind::Unsupported.into()),
+            Err(_) => std::fs::create_dir(&dir)?,
+        }
+        let name = real.rsplit('/').next().unwrap_or(real);
+        for n in 0..1000 {
+            let to = if n == 0 { format!("{dir}/{name}") } else { format!("{dir}/{name} {n}") };
+            if std::fs::symlink_metadata(&to).is_err() {
+                return std::fs::rename(real, &to);
+            }
+        }
+        Err(std::io::ErrorKind::AlreadyExists.into())
+    }
+}
+/// GRIMOIRE_SIM_COMPUTER=1 (docs/SIM.md): a files reach whose home is the run's storage root; unset, or no storage
+/// root that is a folder: None, Notes only, as on the Kindle.
+pub fn files_reach() -> Option<&'static dyn crate::gfile::FileReach> {
+    static REACH: std::sync::OnceLock<Option<SimReach>> = std::sync::OnceLock::new();
+    let r = REACH.get_or_init(|| {
+        if std::env::var("GRIMOIRE_SIM_COMPUTER").ok().as_deref() != Some("1") {
+            return None;
+        }
+        let root = std::env::var("GRIMOIRE_STORAGE").ok().filter(|s| !s.is_empty())?;
+        let home = std::fs::canonicalize(&root).ok()?.into_os_string().into_string().ok()?;
+        if home == "/" || !std::fs::metadata(&home).is_ok_and(|m| m.is_dir()) {
+            return None;
+        }
+        let online = std::env::var("GRIMOIRE_SIM_ONLINE_ONLY").unwrap_or_default().split(',').map(str::trim).filter(|n| !n.is_empty()).map(String::from).collect();
+        Some(SimReach { home, online })
+    });
+    r.as_ref().map(|r| r as &'static dyn crate::gfile::FileReach)
+}
+/// GRIMOIRE_SIM_SYSTEM_TYPE (docs/SIM.md): Emacs's system-type; unset: "gnu/linux", the default.
+pub fn sys_system_type() -> &'static str {
+    static TYPE: std::sync::OnceLock<&'static str> = std::sync::OnceLock::new();
+    TYPE.get_or_init(|| match std::env::var("GRIMOIRE_SIM_SYSTEM_TYPE") {
+        Ok(t) if !t.is_empty() => Box::leak(t.into_boxed_str()),
+        _ => "gnu/linux",
+    })
+}
+thread_local! {
+    /// The simulated system clipboard (GRIMOIRE_SIM_CLIPBOARD; "clipboard.system"): None when the variable is unset.
+    static G_SYS_CLIPBOARD: RefCell<Option<Option<String>>> = const { RefCell::new(None) };
+}
+fn sys_clipboard_with<T>(f: impl FnOnce(&mut Option<String>) -> T) -> T {
+    G_SYS_CLIPBOARD.with(|c| {
+        let mut c = c.borrow_mut();
+        let clip = c.get_or_insert_with(|| std::env::var("GRIMOIRE_SIM_CLIPBOARD").ok());
+        f(clip)
+    })
+}
+/// GRIMOIRE_SIM_CLIPBOARD (docs/SIM.md): a system clipboard that starts with the variable's text (empty allowed);
+/// unset: none, Grimoire's own clipboard only.
+pub fn sys_clipboard_text() -> Option<String> {
+    sys_clipboard_with(|c| c.clone())
+}
+pub fn sys_clipboard_set(text: &str) {
+    sys_clipboard_with(|c| {
+        if let Some(c) = c {
+            *c = text.to_string();
+        }
+    })
+}
+/// GRIMOIRE_SIM_KEYBOARD_FIRST=1 (docs/SIM.md): a click or a tap leaves Grimacs's prompts to the keyboard.
+pub fn input_keyboard_first() -> bool {
+    static FIRST: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *FIRST.get_or_init(|| std::env::var("GRIMOIRE_SIM_KEYBOARD_FIRST").ok().as_deref() == Some("1"))
+}
 pub fn display_broken() -> bool {
     false
 }
@@ -1498,7 +1647,8 @@ impl State {
     // joined by ", " ("fast 50 1510 1760 120, fast 138 1970 167 150"), with ", and N more" past the
     // eighth, empty for none; the check starts the count again, so a first one only clears it.
     // "display.unasked" how many of the refreshes sent since this key was last checked went with
-    // display_unasked (a refresh nobody asked for), the count started again the same way.
+    // display_unasked (a refresh nobody asked for), the count started again the same way. "display.quick" the same
+    // of the fast refreshes that went with display_quick (black and white, the Kindle's A2).
     fn display_probe(&mut self, key: &[u8], out: &mut String, cap: usize) -> bool {
         if key == b"display.presents" {
             const NAMES: [&str; 4] = ["fast", "ui", "full", "clean"];
@@ -1530,6 +1680,9 @@ impl State {
         } else if key == b"display.unasked" {
             csnprintf!(out, cap, "%d", self.unasked_presents);
             self.unasked_presents = 0;
+        } else if key == b"display.quick" {
+            csnprintf!(out, cap, "%d", self.quick_presents);
+            self.quick_presents = 0;
         } else if key == b"display.last_fast_rect" {
             let r = self.last_fast_rect;
             if self.last_fast < 0 {
@@ -1578,6 +1731,7 @@ impl State {
 // (keyboard_draw, keyboard.h) since this key was last checked, the same way. "keyboard.clipboard": what the
 // keyboard's Cut or Copy took last (keyboard_clipboard), empty before the first. "link.opened": the last
 // address the app handed the simulated system to open (sys_open_link), empty before the first.
+// "clipboard.system": the simulated system clipboard's text (GRIMOIRE_SIM_CLIPBOARD), empty when there is none.
 fn power_probe(key: &[u8], out: &mut String, cap: usize) -> bool {
     if key.starts_with(b"touch.") {
         // touchgest's: what the contact lines' fingers are doing (touchgest_probe)
@@ -1614,6 +1768,10 @@ fn power_probe(key: &[u8], out: &mut String, cap: usize) -> bool {
     }
     if key == b"link.opened" {
         csnprintf!(out, cap, "%s", &G_LINK_OPENED.with(|l| l.borrow().clone()));
+        return true;
+    }
+    if key == b"clipboard.system" {
+        csnprintf!(out, cap, "%s", &sys_clipboard_text().unwrap_or_default());
         return true;
     }
     if key != b"power.pokes" {
@@ -1914,12 +2072,13 @@ fn probe_app(a: Option<&mut App>, key: &[u8], out: &mut String, cap: usize) -> i
 }
 
 /// The keys whose check starts their count again (docs/SIM.md says so of each): display.presents,
-/// display.unasked, main.longest_unpumped_ms, pump.calls and keyboard.draws (here) and fshape.fired
+/// display.unasked, display.quick, main.longest_unpumped_ms, pump.calls and keyboard.draws (here) and fshape.fired
 /// (editor_probe, under both its names). waitfor refuses them: it tries its check again and again, and each
 /// try would clear what it waits for. (sim_reset_on_read_keys_are_the_docs checks the list against docs/SIM.md.)
-const RESET_ON_READ: [&[u8]; 7] = [
+const RESET_ON_READ: [&[u8]; 8] = [
     b"display.presents",
     b"display.unasked",
+    b"display.quick",
     b"main.longest_unpumped_ms",
     b"pump.calls",
     b"keyboard.draws",
@@ -2098,6 +2257,8 @@ enum Step {
     Share(FixedStr<96>,bool),
     /// `tap text NAME` / `pentap text NAME`: a text note's control (textnote_control_point, #405)
     Text(FixedStr<96>, bool),
+    /// `tap grimacs NAME` / `pentap grimacs NAME`: a control of Grimacs's (grimacs_control_point, #492)
+    Grimacs(FixedStr<96>, bool),
     LibraryContact(FixedStr<96>,InType),
     Strokes(FixedStr<512>,usize,u32,usize),
     /// `upload MODE FILE`: a browser's send from the Share page (sim_upload), started where the App says the port
@@ -2418,17 +2579,31 @@ fn script_step_in(st: &mut State) -> Step {
             let mut iv = [0i32; 3]; // code, mods, pad
             scan_ints(s, 1, &mut iv);
             if iv[2] == 0 && hidkeys_modifier(iv[0]) {
-                // A modifier is held (key) or let go (keyup), no event of its own (input_evdev.rs).
-                let mut none = [HidPress::default(); 2];
-                hidkeys_event(&mut st.mod_keys, HidKind::Keyboard, 1, iv[0], (a.len() == 3) as i32, &mut none);
+                // A modifier is held (key) or let go (keyup) on the keyboard the line comes from (key_mods_of): every
+                // later pen and touch event carries it, and that keyboard's keys, and its press and let-go are events of
+                // their own (an open app's alone, app.rs), as input_evdev.rs reads a keyboard: hidkeys_event decides
+                // them (a second press while held, or a let-go of one not held, is none).
+                let mut out = [HidPress::default(); 2];
+                let n = hidkeys_event(st.key_mods_of(), HidKind::Keyboard, 1, iv[0], (a.len() == 3) as i32, &mut out);
                 // (and what the keyboards hold, as input_evdev.rs sets it after each key event)
-                hidkeys_set_mods_held(hidkeys_mods(&st.mod_keys) | (st.ptr_mods as i32));
+                st.mods_sync();
+                for p in &out[..n as usize] {
+                    let mut e = InEvent {
+                        type_: if p.up { InType::KeyUp } else { InType::Key },
+                        value: p.code,
+                        key_mods: iv[1] as u32 | p.mods as u32,
+                        t_ms: now_ms(),
+                        ..Default::default()
+                    };
+                    st.key_from(&mut e);
+                    st.q_push(e);
+                }
                 continue;
             }
             let mut e = InEvent {
                 type_: if a.len() > 3 { InType::KeyUp } else { InType::Key },
                 value: iv[0],
-                key_mods: iv[1] as u32 | hidkeys_mods(&st.mod_keys) as u32,
+                key_mods: iv[1] as u32 | hidkeys_mods(st.key_mods_of()) as u32,
                 gamepad: iv[2] != 0,
                 t_ms: now_ms(),
                 ..Default::default()
@@ -2486,8 +2661,8 @@ fn script_step_in(st: &mut State) -> Step {
             }
             let mut name = String::new();
             hidkeys_name(&mut name, FixedStr::<41>::CAP, raw);
-            match st.hids[..st.nhids].iter().find(|h| h.name.as_str() == name) {
-                Some(h) => st.key_dev = Some(*h),
+            match (0..st.nhids).find(|&i| st.hids[i].name.as_str() == name) {
+                Some(i) => st.key_dev = Some((st.hids[i], st.hid_attach[i])),
                 None => {
                     err(&bformat("script: hid keys names no device attached: %s", &[B::S(s)]));
                     st.expect_unknown_line();
@@ -2526,6 +2701,10 @@ fn script_step_in(st: &mut State) -> Step {
                 }
                 h.switch_layout = h.gamepad && hidkeys_switch(h.name.as_str(), &buttons);
                 st.hids[st.nhids] = h;
+                st.attach_next = st.attach_next.wrapping_add(1).max(1);
+                st.hid_attach[st.nhids] = st.attach_next;
+                st.hid_mods[st.nhids] = HidKeys::default();
+                e.hid_attach = st.attach_next;
                 st.nhids += 1;
                 e.gamepad = h.gamepad;
                 e.value = h.held as i32;
@@ -2533,11 +2712,16 @@ fn script_step_in(st: &mut State) -> Step {
                 e.gamepad = st.hids[i].gamepad;
                 e.hid_vendor = st.hids[i].vendor;
                 e.hid_product = st.hids[i].product;
-                if st.key_dev.is_some_and(|k| k.name == st.hids[i].name) {
+                e.hid_attach = st.hid_attach[i];
+                if st.key_dev.is_some_and(|(_, attach)| attach == st.hid_attach[i]) {
                     st.key_dev = None; // (its keys cannot come any more)
                 }
+                // (its modifiers go with it, as input_evdev.rs's key_detach: what the keyboards hold is the rest's)
                 st.nhids -= 1;
                 st.hids[i] = st.hids[st.nhids];
+                st.hid_attach[i] = st.hid_attach[st.nhids];
+                st.hid_mods[i] = st.hid_mods[st.nhids];
+                st.mods_sync();
             } else {
                 err(&bformat("script: bad hid line: %s", &[B::S(s)]));
                 st.expect_unknown_line();
@@ -2618,6 +2802,16 @@ fn script_step_in(st: &mut State) -> Step {
                 let mut name = FixedStr::new();
                 name.set_bytes(sc.word(95).unwrap_or(b""));
                 return Step::Text(name, a == b"pentap");
+            }
+            if b == b"grimacs" {
+                if st.qh != st.qt {
+                    st.unread = Some(line.clone());
+                    st.line_no -= 1;
+                    return Step::Batch;
+                }
+                let mut name = FixedStr::new();
+                name.set_bytes(sc.word(95).unwrap_or(b""));
+                return Step::Grimacs(name, a == b"pentap");
             }
             if b==b"library" {
                 if st.qh!=st.qt {st.unread=Some(line.clone());st.line_no-=1;return Step::Batch;}
@@ -2986,7 +3180,9 @@ fn script_step(mut a: Option<&mut App>) {
                 // The App fires it as a key press would; a name that is no action fails the run like a failed check.
                 let ok = a.as_deref_mut().and_then(|a| {
                     let action = shortcut_action(name.as_str());
-                    (action >= 0 && crate::editor::editor_shortcut(a, action)).then_some(())
+                    // (in the Library, where no notebook takes it, as a key press there: library_shortcut, #492)
+                    let library = |a: &mut App| a.scr == ScreenId::Library && crate::library::library_shortcut(a, action);
+                    (action >= 0 && (crate::editor::editor_shortcut(a, action) || library(a))).then_some(())
                 });
                 with(|st| if ok.is_none() {
                     err(&bformat("expect failed (line %d): no action %s\n", &[B::D(st.line_no), B::S(name.as_bytes())]));
@@ -3057,6 +3253,18 @@ fn script_step(mut a: Option<&mut App>) {
                     Some((x, y)) => st.tap_events(x, y, pen),
                     None => {
                         err(format!("expect failed (line {}): no text note control {}\n", st.line_no, name.as_str()).as_bytes());
+                        st.expect_total += 1;
+                        st.expect_failed += 1;
+                    }
+                });
+                break;
+            }
+            Step::Grimacs(name, pen) => {
+                let at = a.as_deref().and_then(|a| crate::grimacs::grimacs_control_point(a, name.as_str()));
+                with(|st| match at {
+                    Some((x, y)) => st.tap_events(x, y, pen),
+                    None => {
+                        err(format!("expect failed (line {}): no grimacs control {}\n", st.line_no, name.as_str()).as_bytes());
                         st.expect_total += 1;
                         st.expect_failed += 1;
                     }
@@ -4474,11 +4682,12 @@ mod tests {
                 assert!(!with(|st| st.expect.pending), "{}", String::from_utf8_lossy(key));
             }
         }
-        assert_eq!(with(|st| (st.expect_total, st.expect_failed)), (16, 15));
+        let refused = 2 * RESET_ON_READ.len() as i32; // (two checks of each key, each refused)
+        assert_eq!(with(|st| (st.expect_total, st.expect_failed)), (2 + refused, 1 + refused));
         // An expect still reads them (the count starts again).
         with(|st| st.expect_read(b"expect display.presents is "));
         expect_check(None);
-        assert_eq!(with(|st| (st.expect_total, st.expect_failed)), (17, 15));
+        assert_eq!(with(|st| (st.expect_total, st.expect_failed)), (3 + refused, 1 + refused));
     }
 
     #[test]
@@ -4628,6 +4837,31 @@ mod tests {
         assert_eq!(with(|st| (st.stats[3], st.area[3])), (1, 56));
     }
 
+    /// A fast present that display_quick was said for is counted in display.quick; the word holds for that one present
+    /// alone (sent or not), a present other than a fast one is not counted, and the check starts the count again.
+    #[test]
+    fn display_quick_counts_the_fast_present_it_was_said_for() {
+        fresh();
+        with(|st| st.eink = white_panel(st.w, st.h).unwrap());
+        let mut c = Canvas::default();
+        assert_eq!(canvas_init(&mut c, 1860, 2480), 0);
+        let r = Rect { x: 10, y: 20, w: 300, h: 200 };
+        display_quick(true);
+        display_present(&c, r, RefreshMode::Fast);
+        display_present(&c, r, RefreshMode::Fast); // (nothing said for this one)
+        display_quick(true);
+        display_present(&c, r, RefreshMode::Ui); // (no fast one)
+        display_quick(false);
+        display_present(&c, r, RefreshMode::Fast);
+        assert_eq!(display_probe_read("display.quick").as_deref(), Some("1"));
+        assert_eq!(display_probe_read("display.quick").as_deref(), Some("0"));
+        // said for a present that shows nothing (off the panel): taken by it all the same
+        display_quick(true);
+        display_present(&c, Rect { x: -500, y: 0, w: 100, h: 100 }, RefreshMode::Fast);
+        display_present(&c, r, RefreshMode::Fast);
+        assert_eq!(display_probe_read("display.quick").as_deref(), Some("0"));
+    }
+
     /// A present that display_unasked was said for is counted in display.unasked; the word holds for that one
     /// present alone, and the check starts the count again.
     #[test]
@@ -4761,6 +4995,45 @@ mod tests {
         let mut hids = [InputHid::default(); 4];
         assert_eq!(input_hids(&mut hids), 0);
         assert_eq!(with(|st| (st.expect_total, st.expect_failed)), (1, 1));
+    }
+
+    // A modifier held on a device ("hid keys NAME", key 42) is that device's, as input_evdev.rs keeps each
+    // device's: its detach takes it along (hidkeys_mods_held, the pen and the script's own keys no longer carry
+    // it), and the script keyboard's later keyup 42 is no let-go, as it never held it (#495). Each attach is a
+    // connection of its own (hid_attach), so of two devices of one name the first's detach is its own.
+    #[test]
+    fn a_devices_modifiers_go_with_it_and_each_attach_is_a_connection_of_its_own() {
+        fresh();
+        hidkeys_set_mods_held(0);
+        script(
+            "hid-mods",
+            "hid attach key Keyboard\nhid attach key Keyboard\nhid keys Keyboard\nkey 42 0\nkey 30 0\n\
+             hid detach Keyboard\nkeyup 42 0\nkey 31 0\nhid keys Keyboard\nkey 32 0\nwait 0\n",
+        );
+        input_shortcuts_enable(true);
+        let sh = KEYMOD_SHIFT as u32;
+        let got: Vec<_> = batch()
+            .iter()
+            .map(|ev| (ev.type_, ev.value, ev.key_mods, ev.hid_name.as_str().to_string(), ev.hid_attach))
+            .collect();
+        let kb = |t, v, m, at| (t, v, m, "Keyboard".to_string(), at);
+        let none = |t, v, m| (t, v, m, String::new(), 0);
+        assert_eq!(
+            got,
+            vec![
+                kb(InType::HidAttach, 0, 0, 1),
+                kb(InType::HidAttach, 0, 0, 2),
+                kb(InType::Key, 42, sh, 1),
+                kb(InType::Key, 30, sh, 1),
+                kb(InType::HidDetach, 0, 0, 1),
+                none(InType::Key, 31, 0),
+                kb(InType::Key, 32, 0, 2),
+            ]
+        );
+        // what the keyboards hold: nothing, since the device that held Shift went
+        assert_eq!(hidkeys_mods_held(), 0);
+        assert_eq!(with(|st| (st.expect_total, st.expect_failed)), (0, 0));
+        hidkeys_set_mods_held(0);
     }
 
     // tests/fixtures/sim_probe.c's twin: tests/fixtures/sim_probe.qs through this runner, the same

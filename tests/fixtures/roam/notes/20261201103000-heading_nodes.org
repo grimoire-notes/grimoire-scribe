@@ -1,0 +1,19 @@
+:PROPERTIES:
+:ID:       0A1B2C3D-1111-4AAA-8AAA-00000000000F
+:ROAM_ALIASES: Headings
+:END:
+#+title: Heading nodes
+#+filetags: :outline:
+
+* Projects [1/2] :work:
+** DONE [#A] Ship the parser :code:
+CLOSED: [2026-12-01 Tue 10:00]
+:PROPERTIES:
+:ID:       0A1B2C3D-1111-4AAA-8AAA-0000000000F1
+:END:
+Parser notes linking [[id:0A1B2C3D-1111-4AAA-8AAA-00000000000B][Standing waves]].
+** TODO Write tests
+SCHEDULED: <2026-12-02 Wed>
+:PROPERTIES:
+:ID:       0A1B2C3D-1111-4AAA-8AAA-0000000000F2
+:END:

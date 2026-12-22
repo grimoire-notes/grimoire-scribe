@@ -143,6 +143,13 @@ which no screen draws yet, is the kit's own.
 | 42 | GRAY_MUTED | 100 | a field's hint |
 | 43 | GRAY_DISABLED | 170 | a disabled control |
 | 44 | GRAY_RULE | 140 | a field's and a select's outline in Classic |
+| 50 | KEYS_FAST | 1: the pass input owes an app with no contact down is refreshed fast while the app animates ([How a pass follows input](#how-a-pass-follows-input)); -1 before Grimoire 2.5.0 | |
+| 52 | REDRAW_MIN | in an app, the shortest delay `request_redraw` is given, in ms: 100 on a Kindle, down to 50 on a platform whose panel takes an app's frames sooner, and down to 4 on a screen that shows each frame as it is presented (a computer's: its frame, 8 at 120 Hz); in a widget, and before Grimoire 2.5.0, -1 | the app host ([How a pass follows input](#how-a-pass-follows-input)) |
+
+The app host answers two metrics of its own: BACK_KEY (51) and REDRAW_MIN (52, in the table). BACK_KEY is 1 in an
+app whose manifest says `spec.back_key: app`, so that the keys bound to Grimoire's `back` (Esc) reach it as keys
+([APPS.md](APPS.md#returning-home)), and 0 in one that does not. A widget, and a Grimoire before 2.5.0, answer -1 to
+both: there Esc leaves the app.
 
 ## Text
 
@@ -233,7 +240,7 @@ nothing is to be drawn. A module ignores a kind it does not know, and returns 0.
 | 3 | DRAG_START | as TAP | where it came down | as TAP. The contact moved past the slop |
 | 4 | DRAG_MOVE | as TAP | the newest sample | how many samples it holds (1 to 256), which `event_points` copies |
 | 5 | DRAG_END | as TAP | where it lifted (a cancelled drag: its newest sample) | 1 when the contact was cancelled, else 0 |
-| 6 | KEY (apps) | the key's code, as `app_key`'s | its modifiers; 1 pressed, 0 let go | 0 |
+| 6 | KEY (apps) | the key's code, as `app_key`'s (from Grimoire 2.5.0 a modifier alone too: [In each host](#in-each-host)) | its modifiers; 1 pressed, 0 let go | the key's own time on `clock_ms`'s clock (a u32 in the i32, wrapping as that clock does), when the platform knows it: the kernel's on the Kindle, the OS's on a computer; 0 when it does not (before 2.5.0, #586, always 0). An app that times keys (a game's held keys) takes it over when it was called |
 | 9 | SETTINGS | 0 | 0, 0 | 0: the reader changed the package's settings, and `setting` answers the new values |
 
 A contact on the body is one of these, by one recogniser for both hosts (`kithost.rs`, `KitPointer`):
@@ -272,7 +279,7 @@ types into it with this.
 - The drawing pass that input owes is not drawn at once: the host's tick draws it, once for all the input since the
   last pass. While a contact is down, none is drawn while it may still be a tap, so that a tap is one pass, at its
   lift; once it is a press or a drag, at most one every 120 ms (`KIT_PASS_MS`, a selection's drag's pace), refreshed
-  fast; after the lift, at once, refreshed as Grimoire's screens are. None is drawn while the panel's last fast
+  fast; after the lift, at once, refreshed as Grimoire's screens are (in an app that is animating, fast: below). None is drawn while the panel's last fast
   refresh is still showing. The waits are counted on the app's clock, the same however long the Kindle has been on.
 - A fast refresh shows grays as black and white, and a refresh drives only the pixels that change: so once the
   contact has lifted, all that its fast refreshes covered gets one full-depth refresh (a clean of that part alone),
@@ -283,11 +290,41 @@ types into it with this.
   Not back to back, with nothing owed a clean, it is refreshed as Grimoire's screens are, at full depth; otherwise it
   is refreshed fast, and what it covered is cleaned the same way, the pause after the last fast pass or the last pass
   back to back that changed nothing (an animation is cleaned once, after it stops). A widget's is refreshed as
-  Grimoire's screens are, its frame at full depth.
+  Grimoire's screens are, its frame at full depth. A pass an app asks for, its time come, also waits while the
+  panel's last fast refresh is still showing, and is drawn at the first tick after it ends: a frame sent over one
+  still showing would leave parts of both on the panel for a moment (on the Kindle a fast refresh shows for 188 ms
+  at room temperature, longer in the cold). While it waits, the clean its fast passes owe waits too.
+- From Grimoire 2.5.0, in an app that is animating (a pass now would be back to back, or what fast refreshes covered
+  still waits for its clean), the pass input owes with no contact down (a key's, and the one at a lift: so a press's
+  or a drag's lift, whose own fast refreshes wait for their clean, is fast too) is refreshed fast, as a pass the app
+  asks for back to back is: it still waits while the panel's last fast refresh shows, what it covered joins what the
+  clean owes, and it is not counted toward the whole-screen refresh Grimoire sends after every 30 full-depth ones. So
+  a game whose frames run fast can return nonzero for a key and have the key's picture on the panel with its next
+  frame. An app that is not animating gets the full-depth refresh, as before. The metric KEYS_FAST (50) is 1 on a
+  Grimoire that does this ([Metrics](#metrics)); an older one answers -1, and there a key's pass is refreshed at full
+  depth, so a game that wants fast key passes on it returns 0 for keys and draws them in the pass it asks for.
+- A redraw request's time runs from the call that asked, also when it asked in a pass the tick drew for input: from
+  Grimoire 2.5.0 such a request is no longer due in that same tick (before, a request asked in a pass input owed
+  could come due at once, whatever its delay).
 - A `kit_event` that returns 0 owes no pass. A call of a host's own export (`app_pointer`, `app_key`,
   `widget_tap`) says nothing of the picture, so it owes one.
 - Only the part of the screen the pass changed is refreshed, none when it changed nothing; a widget's pass refreshes
   its body at most. Every pass of an app's is refreshed so, one it asks for and the status bar's minute too.
+- On a platform whose small fast refreshes are quicker than its large ones (the platform names the panel's pixels
+  under which a fast refresh is of the quick kind), a fast pass of an app whose changes lie far apart, in a box at
+  least that large, is refreshed in parts instead of the one box. The rows that changed are taken in bands, 16 rows
+  the same in a row parting two, each band with the columns of its own changes; neighbours are joined while their box
+  stays under that size, and then the closest are joined until at most four remain. Each part is a refresh of its
+  own, top to bottom. One part, or two or more each at least that size, are refreshed as the one box, as is a pass at
+  full depth, and every pass on a Kindle, whose fast refresh takes its waveform's time whatever its size. What the
+  parts covered is cleaned once, as the box would be.
+- An app's `request_redraw` is given 100 ms at the least on a Kindle. A platform whose panel takes an app's frames
+  sooner gives it a shorter floor, 50 ms at the least on a panel; a screen that shows each frame as it is presented
+  may give its frame, 4 ms at the least. A delay under the floor (0 and a negative one too) is taken as the floor.
+  The metric REDRAW_MIN (52) says the floor where the app runs ([Metrics](#metrics)): an app may take an answer
+  under 50 as a screen with no panel to pace, and draw every frame. On such a screen Grimoire wakes for an asked-for
+  pass when it falls due; on a panel the pass comes at Grimoire's next wake for input, up to 30 ms later. A widget's host keeps its 100 ms on every
+  platform, and a widget gets -1 for the metric.
 - A pass that draws the whole body, for whatever reason (a redraw request, Grimoire drawing the notebook again),
   answers what input owed, and a redraw request whose time has come. A widget's pass of part of its body (Grimoire
   drawing a region that holds part of the frame) answers neither: the pass input owes follows, whole. A redraw request
@@ -297,7 +334,9 @@ types into it with this.
   after each event; on a Kindle, where a package's calls take longer, this is the bound that holds). An input event
   calls `kit_event` at most three times (a lift past the slop whose moves were not seen: DRAG_START, DRAG_MOVE and
   DRAG_END) and the host's own export at most once, and the tick calls `kit_event` once more (a PRESS or a
-  DRAG_MOVE); the module is drawn once at most. A drag's samples reach it only on the pace's turn and at the lift,
+  DRAG_MOVE); the module is drawn once at most. A keyboard or controller that goes calls nothing itself: each let-go
+  it owes an app (one for each key of it held, [In each host](#in-each-host)) is an input event of its own in that
+  count, one KEY and one `app_key`, taken before the next event is read. A drag's samples reach it only on the pace's turn and at the lift,
   at most 256 to a DRAG_MOVE, and what the host does for each sample is constant: the recogniser keeps the newest
   256.
 
@@ -312,8 +351,21 @@ types into it with this.
   SETTINGS comes once a later level lets an app open its settings page); `app_pointer` is still called as before, for
   every phase inside the body and for the lift wherever it is, and `app_key` for every key, each before `kit_event`.
   While an app is open the keys are its own: no shortcut of Grimoire's acts but `back` and `home`, which leave it
+  unless its manifest asks for `back` as a key of its own, as [Returning Home](APPS.md#returning-home) says
   ([APPS.md](APPS.md#lifecycle-and-exports)). On a Kindle a keyboard and a controller are read only while Settings >
-  Shortcuts is on: an app gets keys while it is on, and none with it off.
+  Shortcuts is on: an app gets keys while it is on, and none with it off. From Grimoire 2.5.0 (an app that needs it
+  sets `min_grimoire_version: 2.5.0`), a modifier key pressed and let go on its own is a KEY with its own code (the
+  left and the right: Ctrl 29 and 97, Shift 42 and 54, Alt 56 and 100, Meta 125 and 126), its press with its own bit
+  in `a`, its let-go with the modifiers still held; only an app gets it, and none of Grimoire's shortcuts acts on
+  it. Its let-go comes only after a press the app was told of (not one held before it opened, pressed while the
+  Kindle slept, or pressed while a keyboard of Grimoire's was over it). A module that acts on every KEY pressed,
+  whatever its id, now also gets the modifier's own (Shift and A are two). Also from 2.5.0, when a keyboard or
+  controller goes away while keys or buttons of it are held, the app gets a let-go for each, a KEY with `a` 0, `b` 0
+  and `c` 0 (and `app_key`), in the order they were pressed, each an input event of its own ([How a pass follows
+  input](#how-a-pass-follows-input)), before any input read after it went; a key is that connection's of the
+  device (of two of one model, only the one that went lets go). Gone while the Kindle sleeps, it is let go at the
+  wake, before anything else. At most 32 held keys of each device are kept for this, and 160 in all; one forgotten
+  past that gets no let-go ([APPS.md](APPS.md#lifecycle-and-exports)).
 
 ## Capabilities
 
@@ -350,7 +402,7 @@ and to the kit's own:
 | the slop of a tap or a press | 5 mm each way (`TAP_SLOP_MM`) |
 | a press | a contact held 600 ms (`HOLD_MS`) |
 | the passes input owes while a contact is down | one every 120 ms at most (`KIT_PASS_MS`) |
-| the input events between two ticks of the main loop | 64 (`INPUT_BATCH_MAX`), or as many as 8 ms of handling reach (`INPUT_BATCH_MS`); what they call: [How a pass follows input](#how-a-pass-follows-input) |
+| the input events between two ticks of the main loop | 64 (`INPUT_BATCH_MAX`), or as many as 8 ms of handling reach (`INPUT_BATCH_MS`), each let-go owed for a device that went one of them; what they call: [How a pass follows input](#how-a-pass-follows-input) |
 
 A length is compared with its limit before the module's memory is read. A call past the command, hit region or
 text limit is stopped the way a call that runs past its instruction budget is, and Grimoire's log names the
@@ -403,13 +455,16 @@ Settings > Font, and holds each call to its charge and each limit. `tests/scenar
 `tests/scenarios/z_kit_app.qs` open the fixtures' widget and app in both themes, tap their hit regions by name,
 and compare the app's row, given no height, with the row Settings > System draws at the same place.
 `rust/tests/test_kit_input.rs` holds the recogniser (a tap, a press, the slop, a drag, a cancel, a flood of
-samples), the pace of the passes, the part of the screen a pass changed, and `kit_event`, `event_points` and
+samples), the pace of the passes, the part of the screen a pass changed, the parts a fast pass is refreshed in
+apart, the floor of a redraw request and the metric that says it, and `kit_event`, `event_points` and
 `key_char` in both hosts. `tests/scenarios/z_kit_input_app.qs` and `z_kit_input_widget.qs` count the passes and
 refreshes of a tap, a long press, a drag, a flood and a drag that leaves the body in an app and in a frame, and their
 `_half` and `_wrap` copies the same with the app's clock past 2^31 ms and across its wrap at 2^32;
 `z_kit_input_overlap.qs`, `z_kit_input_minute.qs`, `z_kit_input_clean_app.qs` and `z_kit_input_clean_widget.qs`
 hold that the panel shows what the screen does after a frame's pass drawn in part, a status bar's minute and the
 fast refreshes of a press or a drag, and `z_kit_redraw_app.qs`, `z_kit_redraw_run.qs` and `z_kit_redraw_widget.qs`
-after the passes an app asks for a second apart and back to back, and those a widget asks for;
+after the passes an app asks for a second apart and back to back, and those a widget asks for, and
+`z_kit_keys_fast.qs` after a key's passes in an app that animates and in one at rest;
 `z_kit_input_cancel.qs` a frame's cancelled contact; `z_kit_keys.qs` and `z_kit_keys_off.qs` the keys of an open
-app; `z_kit_settings.qs` a widget's SETTINGS.
+app, and `z_kit_keys_modifiers.qs` a modifier alone in an app and in a keyboard of Grimoire's, and a keyboard that
+goes with keys held, Shift among them, awake and asleep; `z_kit_settings.qs` a widget's SETTINGS.

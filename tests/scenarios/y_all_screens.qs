@@ -711,6 +711,58 @@ shot 20-music
 tap library music.cancel
 wait 50
 expect library.sheet is new
+# Custom layout (2.5, #493): the builder over New notebook, its Contents, Size and Page tabs, the Holds panel, Page >
+# Centered with the background chooser (#527), Start from... with its presets (and its Into the center chips), then
+# Planner... (the New planner sheet), whose Cancel goes back to the builder, and the builder's Cancel (Discard).
+tap library paper.layout
+wait 200
+expect library.sheet is layout
+shot 20-layout-block
+tap library layout.holds
+wait 200
+expect library.layout_sub is holds
+shot 20-layout-holds
+tap library layout.holds.back
+wait 100
+tap library layout.tab.region
+wait 100
+expect library.layout_tab is region
+shot 20-layout-region
+tap library layout.tab.page
+wait 100
+expect library.layout_tab is page
+shot 20-layout-page
+tap library layout.param.area.centered
+wait 200
+expect library.layout_frame is 80%
+shot 20-layout-centered
+tap library layout.param.back
+wait 200
+expect library.layout_sub is back
+shot 20-layout-backgrounds
+tap library layout.back.back
+wait 100
+tap library layout.start
+wait 200
+expect library.layout_sub is start
+shot 20-layout-start
+tap library layout.sub.back
+wait 100
+tap library layout.planner
+wait 300
+expect library.sheet is planner
+shot 20-planner
+tap library planner.cancel
+wait 200
+expect library.sheet is layout
+# (Centered was a change: Cancel asks first, and Discard closes the sheet)
+tap library layout.cancel
+wait 600
+expect library.layout_asking is discard
+shot 20-layout-discard
+tap library layout.ask.yes
+wait 200
+expect library.sheet is new
 tap library paper.more
 wait 100
 expect library.sheet is templates
@@ -1693,6 +1745,19 @@ expect library.sheet is music
 shot 65-music-landscape
 tap library music.cancel
 wait 50
+expect library.sheet is new
+tap library paper.layout
+wait 200
+expect library.sheet is layout
+shot 65-layout-landscape
+tap library layout.planner
+wait 300
+expect library.sheet is planner
+shot 65-planner-landscape
+tap library planner.cancel
+wait 200
+tap library layout.cancel
+wait 200
 expect library.sheet is new
 tap 570 1700
 wait 50

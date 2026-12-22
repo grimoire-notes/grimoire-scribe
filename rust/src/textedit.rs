@@ -44,6 +44,18 @@ pub struct TextBuf {
     pub edits: u64,
     /// With undo on (set_journal), each change replace_selection made since History::record last took them.
     journal: Option<Vec<Change>>,
+    /// Paragraphs a view leaves out (Grimacs's folded subtrees): each from a paragraph's start to a paragraph's end
+    /// (its line break, or the text's end), in order. A change before one moves it; a change that cuts into one
+    /// drops it.
+    hidden: Vec<(usize, usize)>,
+    /// The part a view shows (Grimacs's narrowing), from a paragraph's start to a paragraph's end: the paragraphs
+    /// wholly outside it are left out. What is typed at its end is inside it.
+    narrow: Option<(usize, usize)>,
+    /// Counted up when hidden or narrow is set (an edit moving them leaves it): a view lays its text out again.
+    pub shown_gen: u64,
+    /// Places kept by name as the text changes (Grimacs's evil marks and jumps, as Emacs's markers): each moves with
+    /// the text before it; one inside a part taken out goes to its start; what is typed at one goes after it.
+    pub marks: Vec<(u32, usize)>,
 }
 
 /// A caret and its selection as undo gives them back: the caret, the selection's other end, and at_end.
@@ -137,6 +149,22 @@ pub fn word_right(s: &str, pos: usize) -> usize {
         p = next_char(s, p);
     }
     p
+}
+
+/// Ranges of a text `n` bytes long put in order, cut to it, those that touch or overlap made one (as
+/// TextBuf::set_hidden keeps them).
+pub fn ranges_merged(mut v: Vec<(usize, usize)>, n: usize) -> Vec<(usize, usize)> {
+    v.retain(|r| r.0 <= r.1 && r.0 < n);
+    v.iter_mut().for_each(|r| r.1 = r.1.min(n));
+    v.sort_unstable();
+    let mut out: Vec<(usize, usize)> = Vec::with_capacity(v.len());
+    for r in v {
+        match out.last_mut() {
+            Some(l) if r.0 <= l.1 + 1 => l.1 = l.1.max(r.1),
+            _ => out.push(r),
+        }
+    }
+    out
 }
 
 impl TextBuf {
@@ -236,11 +264,42 @@ impl TextBuf {
         self.journal.as_mut().map(std::mem::take).unwrap_or_default()
     }
 
-    /// text[s..e] replaced by `ins` as it is (nothing left out, nothing cut, nothing noted), the damage merged. The
-    /// caller keeps the caret, the cap and the character boundaries.
+    /// text[s..e] replaced by `ins` as it is (nothing left out, nothing cut, nothing noted), the damage merged, the
+    /// hidden ranges and the narrowing moved with the text. The caller keeps the caret, the cap and the character
+    /// boundaries.
     fn splice(&mut self, s: usize, e: usize, ins: &str) {
         let old_len = self.text.len();
         self.text.replace_range(s..e, ins);
+        if !self.hidden.is_empty() || self.narrow.is_some() {
+            let delta = ins.len() as i64 - (e - s) as i64;
+            let moved = |x: usize| (x as i64 + delta) as usize;
+            // (a hidden range: moved when the change is before it, kept when after; dropped when the change cuts
+            // into it or takes it whole)
+            self.hidden.retain_mut(|r| {
+                let cut = |x: usize| s < x && x < e;
+                if cut(r.0) || cut(r.1) || (s <= r.0 && r.1 < e && s < e) {
+                    return false;
+                }
+                *r = (if r.0 >= e && r.0 > s { moved(r.0) } else { r.0 }, if r.1 >= e { moved(r.1) } else { r.1 });
+                true
+            });
+            // (the narrowing: its start kept by what is typed at it, its end moved on by it)
+            if let Some((a, b)) = self.narrow {
+                let a = if a <= s { a } else if a >= e { moved(a) } else { s };
+                let b = if b >= e { moved(b) } else if b <= s { b } else { s + ins.len() };
+                self.narrow = Some((a, b.max(a)));
+            }
+        }
+        if !self.marks.is_empty() {
+            let delta = ins.len() as i64 - (e - s) as i64;
+            for m in &mut self.marks {
+                if m.1 >= e && m.1 > s {
+                    m.1 = (m.1 as i64 + delta) as usize;
+                } else if m.1 > s {
+                    m.1 = s;
+                }
+            }
+        }
         // (what stayed: the bytes before s, and after e; merged with what changed before the layout read it)
         let tail = old_len - e;
         self.damage = Some(match self.damage {
@@ -339,6 +398,36 @@ impl TextBuf {
         before != (self.caret, self.anchor, self.at_end)
     }
 
+    /// The paragraphs a view leaves out (set_hidden), in order.
+    pub fn hidden(&self) -> &[(usize, usize)] {
+        &self.hidden
+    }
+
+    /// Paragraphs to leave out: each range from a paragraph's start to a paragraph's end (cut to the text), put in
+    /// order with those that touch or overlap made one. A view lays its text out again.
+    pub fn set_hidden(&mut self, v: Vec<(usize, usize)>) {
+        let out = ranges_merged(v, self.text.len());
+        if out != self.hidden {
+            self.hidden = out;
+            self.shown_gen += 1;
+        }
+    }
+
+    /// The part a view shows (set_narrow), if narrowed.
+    pub fn narrow(&self) -> Option<(usize, usize)> {
+        self.narrow
+    }
+
+    /// Narrowed to from..to (cut to the text), or widened (None). A view lays its text out again.
+    pub fn set_narrow(&mut self, r: Option<(usize, usize)>) {
+        let n = self.text.len();
+        let r = r.map(|(a, b)| (a.min(n), b.min(n).max(a.min(n))));
+        if r != self.narrow {
+            self.narrow = r;
+            self.shown_gen += 1;
+        }
+    }
+
     /// What changed since this was last asked: the bytes at the start and at the end that are as they were. None
     /// when nothing changed.
     pub fn take_damage(&mut self) -> Option<(usize, usize)> {
@@ -348,6 +437,18 @@ impl TextBuf {
     /// The whole text to be laid out again (a buffer the layout has not seen).
     pub fn damage_all(&mut self) {
         self.damage = Some((0, 0));
+    }
+
+    /// The bytes from..to to be laid out again though the text did not change (a paragraph whose look follows the
+    /// caret: a link's target shown whole while the caret is in its paragraph), merged with what changed.
+    pub fn damage_range(&mut self, from: usize, to: usize) {
+        let to = to.min(self.text.len());
+        let from = from.min(to);
+        let tail = self.text.len() - to;
+        self.damage = Some(match self.damage {
+            Some((p, t)) => (p.min(from), t.min(tail)),
+            None => (from, tail),
+        });
     }
 }
 
@@ -360,6 +461,12 @@ pub trait Shaper {
     /// The format of a paragraph (no line break in it), `prev` the format of the paragraph before it (None for the
     /// first).
     fn format(&self, para: &str, prev: Option<&Self::Fmt>) -> Self::Fmt;
+    /// The format of the paragraph that starts at byte `start` of the text: `format`, unless the shaper's look
+    /// depends on where a paragraph is (the caret's paragraph shows what others hide). The layout calls this one.
+    fn format_at(&self, para: &str, start: usize, prev: Option<&Self::Fmt>) -> Self::Fmt {
+        let _ = start;
+        self.format(para, prev)
+    }
     /// Whether a paragraph of format `a` leaves the paragraph after it as one of format `b` does (what `format` reads
     /// of `prev`): when an edit leaves it so, the paragraphs after the edit are as they were. Every format the same
     /// unless a shaper reads `prev`.
@@ -372,6 +479,11 @@ pub trait Shaper {
     fn indent(&self, para: &str, fmt: &Self::Fmt, first: bool) -> i32;
     /// The width of para[from..to] (character boundaries) in this format.
     fn width(&self, para: &str, fmt: &Self::Fmt, from: usize, to: usize) -> i32;
+    /// Whether a paragraph of this format is left out: no visual line, no height (Grimacs's folding). None is,
+    /// unless a shaper says so.
+    fn hidden(&self, _fmt: &Self::Fmt) -> bool {
+        false
+    }
 }
 
 /// A paragraph laid out: where it is in the text (its line break, if any, is at `end`), its format, where each
@@ -385,12 +497,18 @@ pub struct Para<F> {
     pub first_line: usize,
     pub y: i32,
     pub line_h: i32,
+    /// left out (Shaper::hidden): no visual line
+    pub hidden: bool,
 }
 
 impl<F> Para<F> {
-    /// How many visual lines it has (at least one: an empty paragraph has one, empty).
+    /// How many visual lines it has: at least one (an empty paragraph has one, empty), none when it is left out.
     pub fn lines(&self) -> usize {
-        self.breaks.len() + 1
+        if self.hidden {
+            0
+        } else {
+            self.breaks.len() + 1
+        }
     }
 
     /// Visual line i's span, relative to start.
@@ -547,10 +665,11 @@ fn build<S: Shaper>(sh: &S, width: i32, text: &str, from: usize, to: usize, prev
     loop {
         let e = text[s..to].find('\n').map_or(to, |i| s + i);
         let p = &text[s..e];
-        let fmt = sh.format(p, out.last().map(|q| &q.fmt).or(prev));
-        let breaks = wrap(sh, p, &fmt, width);
+        let fmt = sh.format_at(p, s, out.last().map(|q| &q.fmt).or(prev));
+        let hidden = sh.hidden(&fmt);
+        let breaks = if hidden { Vec::new() } else { wrap(sh, p, &fmt, width) };
         let line_h = sh.line_h(&fmt).max(1);
-        out.push(Para { start: s, end: e, fmt, breaks, first_line: 0, y: 0, line_h });
+        out.push(Para { start: s, end: e, fmt, breaks, first_line: 0, y: 0, line_h, hidden });
         if e >= to {
             break;
         }
@@ -601,10 +720,11 @@ impl<F: Clone + PartialEq + std::fmt::Debug> TextLayout<F> {
             let (done, rest) = self.paras.split_at_mut(k);
             let p = &mut rest[0];
             let pt = &text[p.start..p.end];
-            let fmt = sh.format(pt, Some(&done[k - 1].fmt));
+            let fmt = sh.format_at(pt, p.start, Some(&done[k - 1].fmt));
             follows = !sh.same_after(&fmt, &p.fmt);
             if fmt != p.fmt {
-                p.breaks = wrap(sh, pt, &fmt, width);
+                p.hidden = sh.hidden(&fmt);
+                p.breaks = if p.hidden { Vec::new() } else { wrap(sh, pt, &fmt, width) };
                 p.line_h = sh.line_h(&fmt).max(1);
                 p.fmt = fmt;
                 self.laid_out += 1;
@@ -660,6 +780,10 @@ impl<F: Clone + PartialEq + std::fmt::Debug> TextLayout<F> {
             return 0;
         }
         let p = &self.paras[self.para_of(off)];
+        // (in a paragraph left out: the line after it, or the last)
+        if p.hidden {
+            return p.first_line.min(self.lines.saturating_sub(1));
+        }
         let rel = (off.max(p.start) - p.start) as u32;
         let mut i = p.breaks.partition_point(|&b| b <= rel);
         if at_end && i > 0 && p.breaks[i - 1] == rel {
@@ -675,6 +799,10 @@ impl<F: Clone + PartialEq + std::fmt::Debug> TextLayout<F> {
         }
         let pi = self.paras.partition_point(|p| p.y + p.lines() as i32 * p.line_h <= y).min(self.paras.len() - 1);
         let p = &self.paras[pi];
+        // (above the first line shown, or below the last, with the paragraphs there left out)
+        if p.hidden {
+            return p.first_line.min(self.lines.saturating_sub(1));
+        }
         let i = if y < p.y { 0 } else { ((y - p.y) / p.line_h) as usize };
         p.first_line + i.min(p.lines() - 1)
     }
@@ -888,6 +1016,34 @@ impl History {
         self.open = false;
     }
 
+    /// Where the history is now, for join_since.
+    pub fn stamp(&self) -> u64 {
+        self.last_id
+    }
+
+    /// The steps made since `stamp` joined into one (Grimacs's evil mode: a change and what was typed after it are
+    /// one undo step), its changes in the order made, the caret before the first and after the last.
+    pub fn join_since(&mut self, stamp: u64) {
+        let n = self.undo.iter().rev().take_while(|s| s.id > stamp).count();
+        if n < 2 {
+            return;
+        }
+        let k = self.undo.len() - n;
+        let mut rest: Vec<Step> = self.undo.drain(k..).collect();
+        let mut top = rest.remove(0);
+        for s in rest {
+            top.changes.extend(s.changes);
+            top.after = s.after;
+            top.t = s.t;
+            top.id = s.id;
+            top.cost += s.cost - STEP_COST;
+            self.bytes -= STEP_COST;
+        }
+        top.kind = EditKind::Other;
+        self.undo.push_back(top);
+        self.open = false;
+    }
+
     /// The newest step undone: its changes taken back, the newest first, and the caret and selection as they were
     /// before it. False when there is none.
     pub fn undo(&mut self, buf: &mut TextBuf) -> bool {
@@ -1028,6 +1184,78 @@ mod tests {
             let r = l.line(&Mono, b.text(), g);
             b.text()[r.start..r.end].to_string()
         }).collect()
+    }
+
+    /// Mono's widths; a paragraph that starts with '.' is left out (a fold's).
+    struct Hides;
+    impl Shaper for Hides {
+        type Fmt = bool;
+        fn format(&self, para: &str, _prev: Option<&bool>) -> bool {
+            para.starts_with('.')
+        }
+        fn line_h(&self, _: &bool) -> i32 {
+            20
+        }
+        fn indent(&self, _: &str, _: &bool, _: bool) -> i32 {
+            0
+        }
+        fn width(&self, p: &str, _: &bool, from: usize, to: usize) -> i32 {
+            p[from..to].chars().count() as i32 * 10
+        }
+        fn hidden(&self, f: &bool) -> bool {
+            *f
+        }
+    }
+
+    /// #552: a paragraph left out has no visual line and no height; the line of an offset in it is the next one
+    /// shown (the last when none is), a height past the last line or above the first gives a line shown, and Down
+    /// goes past it.
+    #[test]
+    fn hidden_paragraphs_take_no_line() {
+        let mut b = TextBuf::new(".top\none\n.gone\n.too\ntwo\n.end");
+        let mut l: TextLayout<bool> = TextLayout::default();
+        l.sync(&mut b, &Hides, 1000, 1);
+        let shown: Vec<String> = (0..l.lines).map(|g| {
+            let r = l.line(&Hides, b.text(), g);
+            b.text()[r.start..r.end].to_string()
+        }).collect();
+        assert_eq!(shown, ["one", "two"]);
+        assert_eq!((l.lines, l.height), (2, 40));
+        assert_eq!(l.line_of(0, false), 0, "in the first, left out: the line shown after it");
+        assert_eq!(l.line_of(12, false), 1);
+        assert_eq!(l.line_of(b.len(), false), 1, "in the last, left out: the last line shown");
+        assert_eq!((l.line_at_y(-5), l.line_at_y(10), l.line_at_y(25), l.line_at_y(500)), (0, 0, 1, 1));
+        b.set_caret(6, false);
+        assert!(move_line(&mut b, &l, &Hides, true, false));
+        assert_eq!((l.line_of(b.caret(), false), &b.text()[b.caret() - 1..b.caret() + 2]), (1, "two"), "the column kept");
+    }
+
+    /// #552: the hidden ranges and the narrowing move with the text: a change before a range moves it, one that cuts
+    /// into it drops it; what is typed at the narrowing's end is inside it. Setting them counts shown_gen; an edit
+    /// moving them does not.
+    #[test]
+    fn hidden_ranges_and_the_narrowing_move_with_edits() {
+        let mut b = TextBuf::new("* A\nbody\n* B\nmore\nend");
+        b.set_hidden(vec![(14, 18), (4, 8)]);
+        assert_eq!(b.hidden(), [(4, 8), (14, 18)]);
+        b.set_narrow(Some((9, 18)));
+        let g = b.shown_gen;
+        b.set_caret(0, false);
+        b.replace_selection("x");
+        assert_eq!(b.hidden(), [(5, 9), (15, 19)], "moved by a change before them");
+        assert_eq!(b.narrow(), Some((10, 19)));
+        b.set_caret(19, false);
+        b.replace_selection("!!");
+        assert_eq!(b.narrow(), Some((10, 21)), "typed at its end: inside");
+        assert_eq!(b.hidden(), [(5, 9), (15, 21)]);
+        b.set_caret(6, false);
+        b.set_caret(11, true);
+        b.replace_selection("");
+        assert_eq!(b.hidden(), [(10, 16)], "a change cutting into one drops it");
+        assert_eq!(b.shown_gen, g);
+        b.set_hidden(vec![(0, 3), (4, 6)]);
+        assert_eq!(b.hidden(), [(0, 6)], "ranges that touch are one");
+        assert!(b.shown_gen > g);
     }
 
     #[test]
@@ -1706,5 +1934,62 @@ mod tests {
         assert_eq!(b.text(), "dabQ");
         assert!(!h.undo(&mut b));
         assert_eq!((b.text(), h.steps()), ("dabQ", (0, 0)));
+    }
+
+    /// A shaper whose look follows where a paragraph is: the one holding byte `at` is 40 pixels a line high.
+    struct Placed {
+        at: usize,
+    }
+    impl Shaper for Placed {
+        type Fmt = bool;
+        fn format(&self, _para: &str, _prev: Option<&bool>) -> bool {
+            false
+        }
+        fn format_at(&self, para: &str, start: usize, _prev: Option<&bool>) -> bool {
+            start <= self.at && self.at <= start + para.len()
+        }
+        fn line_h(&self, f: &bool) -> i32 {
+            if *f {
+                40
+            } else {
+                20
+            }
+        }
+        fn indent(&self, _: &str, _: &bool, _: bool) -> i32 {
+            0
+        }
+        fn width(&self, p: &str, _: &bool, from: usize, to: usize) -> i32 {
+            10 * p[from..to].chars().count() as i32
+        }
+    }
+
+    // A range damaged with no edit lays out its paragraph alone again (the layout reads where each paragraph starts
+    // through format_at), what it gives is what a fresh layout gives, and the text and its edit count are as they were.
+    #[test]
+    fn a_range_damaged_without_an_edit_lays_out_its_paragraph_again() {
+        let text = "one\ntwo two\nthree\nfour";
+        let mut b = TextBuf::new(text);
+        let mut l = TextLayout::default();
+        l.sync(&mut b, &Placed { at: 0 }, 200, 1);
+        assert_eq!(l.paras.iter().map(|p| p.fmt).collect::<Vec<_>>(), [true, false, false, false]);
+        assert_eq!(l.height, 40 + 3 * 20);
+        let edits = b.edits;
+        // the caret's paragraph moves from the first to the third: each laid out again on its own
+        let sh = Placed { at: 14 };
+        let before = l.laid_out;
+        b.damage_range(0, 3);
+        l.sync(&mut b, &sh, 200, 1);
+        b.damage_range(12, 17);
+        l.sync(&mut b, &sh, 200, 1);
+        assert_eq!(l.laid_out - before, 2);
+        assert_eq!(l.paras.iter().map(|p| p.fmt).collect::<Vec<_>>(), [false, false, true, false]);
+        let mut f = TextLayout::default();
+        f.sync(&mut TextBuf::new(text), &sh, 200, 1);
+        assert_eq!((l.paras.clone(), l.lines, l.height), (f.paras, f.lines, f.height));
+        assert_eq!((b.text(), b.edits), (text, edits));
+        // out of range: clamped to the text
+        b.damage_range(20, 99);
+        l.sync(&mut b, &sh, 200, 1);
+        assert_eq!(l.height, 40 + 3 * 20);
     }
 }

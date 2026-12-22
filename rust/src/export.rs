@@ -1161,6 +1161,11 @@ fn add_raw_files(nb: &NotebookInfo, z: &mut ZipWriter, dirprefix: &str) -> i32 {
         csnprintf!(&mut name, 600, "%sraw/%s", dirprefix, k);
         zip_add(z, &name, &d, true);
     }
+    // Custom layout (#493): the notebook's layout files (layouts/index.ini and the .layout files), as they are
+    for (rel, bytes) in lyt_raw_files(&dir) {
+        csnprintf!(&mut name, 600, "%sraw/layouts/%s", dirprefix, &rel);
+        zip_add(z, &name, &bytes, true);
+    }
     for i in 0..nb.page_ids.len() {
         csnprintf!(&mut path, 900, "%s/p%u.qpg", &dir, nb.page_ids[i]);
         let Some(d) = read_file(&path) else { continue };

@@ -1,6 +1,7 @@
 // test_kit_fixtures.rs: the installed packages the package kit's scenarios copy (tests/fixtures/kit/,
-// tests/fixtures/kitinput/ and tests/fixtures/kitpanel/) are what tests/kitfix makes now (as test_widget_fixtures.rs
-// and test_app_fixtures.rs check the hosts'). `make kit-fixtures` writes them (GRIMOIRE_WRITE_KIT_FIXTURES=<tests/fixtures>).
+// tests/fixtures/kitinput/, tests/fixtures/kitpanel/ and tests/fixtures/kitbackkey/) are what tests/kitfix makes now
+// (as test_widget_fixtures.rs and test_app_fixtures.rs check the hosts'). `make kit-fixtures` writes them
+// (GRIMOIRE_WRITE_KIT_FIXTURES=<tests/fixtures>).
 mod kitfix;
 
 fn dir(root: &str) -> std::path::PathBuf {
@@ -57,6 +58,11 @@ fn committed_kit_input_fixtures_are_what_the_generator_makes() {
 #[test]
 fn committed_kit_panel_fixtures_are_what_the_generator_makes() {
     committed("kitpanel", &kitfix::panel_packages());
+}
+
+#[test]
+fn committed_kit_back_key_fixtures_are_what_the_generator_makes() {
+    committed("kitbackkey", &kitfix::back_key_packages());
 }
 
 #[test]
