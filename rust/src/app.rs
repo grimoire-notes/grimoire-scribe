@@ -3377,7 +3377,8 @@ fn screen_fresh(a: &mut App) -> String {
     if rect_is_empty(at) { "yes".to_string() } else { format!("{} {} {} {}", at.x, at.y, at.w, at.h) }
 }
 // The same asked of a copy of the process, so that the scenario goes on from the screen as it was: a relayout starts Pen
-// feel and the calibration again. A copy that a lock of another thread's holds up is ended, and the answer is "".
+// feel and the calibration again. The copy holds none of the link's secrets, as any child of this process, so a screen
+// of the link's is not to be asked. A copy that a lock of another thread's holds up is ended, and the answer is "".
 #[cfg(all(feature = "sim", unix))]
 fn screen_fresh_aside(a: &mut App) -> String {
     use std::io::Read;
@@ -3388,6 +3389,7 @@ fn screen_fresh_aside(a: &mut App) -> String {
     }
     let pid = unsafe { libc::fork() };
     if pid == 0 {
+        crate::link::wipe_in_child(crate::link::Keep::Nothing);
         unsafe { libc::alarm(10) };
         let said = screen_fresh(a);
         unsafe {
