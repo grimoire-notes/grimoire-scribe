@@ -814,6 +814,23 @@ The helper keeps its paired devices and their keys in its own folder, visible ov
 releases change often; this was written against 3.18. Tested setup: none yet on firmware
 5.20.1.0.2 (an 8BitDo Arcade Stick in Switch mode paired and reported its buttons on 5.19.6).
 
+### Late keys
+
+The helper's releases 3.17.0 to 3.21.1 (the newest in December 2026) read the chip ten times a second
+while a device is connected, on Kindles whose chip is `/dev/stpbt` (every Scribe). A key or a button then
+comes 50 ms late on average and up to 100, and its hold is only known in tenths of a second: a tap of 60 ms
+reads as 0 or 100 ms. Typing feels a little slow, and an app that tells a tap from a hold gets some wrong.
+
+- **The setting.** Each time Grimoire starts the copy in `grimoire/bluetooth`, it writes
+  `batch_reads = false` under `[transport]` in that copy's `config.ini`. A helper that knows the setting
+  reads each report as it arrives. No release does yet; the others pass over the line.
+- **Until one does**, release 3.16.0 has no timer. Turn Bluetooth controller off, put that release's `dist`,
+  `kindle-hid-passthrough` and `libsyscall_wrapper.so` in place of the ones in `grimoire/bluetooth`, and turn
+  it on again; pair a device anew if it does not come back. 3.16.0 lacks later mends: some BLE remotes
+  that never finish pairing (3.17.1), a slow first press after a pause on some Kindles (3.17.4).
+
+Both were checked with a simulated keyboard on a computer, not on a Kindle (#652).
+
 ## Select mode (2.0.0-beta.2)
 
 `select` (2.0.0-beta.2) turns Select mode on or off, as the tool picker's Select does: the pen then draws

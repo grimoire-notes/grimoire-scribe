@@ -218,6 +218,11 @@
 - **Link to Napture: the first session after pairing** (#621). A computer's first session right after pairing could be
   dropped before it was confirmed, so its first try failed. The log also names the code of each pairing or session step
   the device refuses, never a key or a number.
+- **Bluetooth keys come late with some versions of the helper** (#652). kindle-hid-passthrough 3.17.0 to 3.21.1 reads the
+  chip on a timer of 100 ms while a device is connected. Grimoire now asks the copy in `grimoire/bluetooth` to read
+  each report as it arrives (`batch_reads = false`), for a version that has the setting; none released has it yet.
+  Which versions, and what to do until then: docs/SHORTCUTS.md, Bluetooth. A `config.ini` saved with Windows line ends
+  no longer stops the helper from starting.
 
 <!-- RELEASE-PLACEHOLDER (2.5.0): what 2.5.0 brings after 2.4.0-beta.1 (nebuff's Polish and Japanese texts, fixes, new features), one entry each in plain words, then delete this line. -->
 
