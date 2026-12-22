@@ -464,7 +464,7 @@ fn metric_answers_the_sizes_grimoires_screens_use_and_minus_one_for_an_id_it_doe
     let root = fresh_root("metric");
     let ids: Vec<i32> = vec![1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 30, 31, 32, 33, 34, 35, 36, 37, 40, 41, 42, 43, 44, 0, -1, 26, 29, 38, 45, 99, MAX, MIN];
     for host in HOSTS {
-        for (theme, family) in [(UiTheme::Gothic, 0), (UiTheme::Classic, 0), (UiTheme::Classic, 3)] {
+        for (theme, family) in [(UiTheme::Gothic, 0), (UiTheme::Classic, 0), (UiTheme::Classic, 3), (UiTheme::Classic, 4), (UiTheme::Classic, 5)] {
             ui_set_theme(theme);
             font_set_family(family);
             let got = results(host, &format!("test.kit.metric.{}.{}.{family}", tag(host), look(theme)), ids.iter().map(|&id| kept("metric", &[id])).collect(), &Texts::default());
@@ -502,7 +502,8 @@ fn metric_answers_the_sizes_grimoires_screens_use_and_minus_one_for_an_id_it_doe
                 1000,
                 300,
                 if gothic { 0 } else { 1 },
-                if gothic { 5 } else { family as i64 },
+                // (Cozette is 6 and creep2 7: 4 is the reader's own font, 5 Gothic's own faces)
+                if gothic { 5 } else { [0, 1, 2, 3, 6, 7][family] },
                 // (a widget's: the notebook's status bar; an app's that shows it: its own)
                 gui_status_h() as i64,
                 -1,

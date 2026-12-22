@@ -85,8 +85,8 @@ pub struct SavedPen {
 /// A theme's font (#618): settings.ini's pair of lines for it (THEME_FONTS).
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct ThemeFont {
-    /// The family, an index of font.rs's FONT_FAMILIES (the line's value: terminess, atkinson, noto-sans or
-    /// literata; Classic's since 2.1), None for the theme's own faces (Gothic's with no line; Classic always
+    /// The family, an index of font.rs's FONT_FAMILIES (the line's value: terminess, atkinson, noto-sans,
+    /// literata, cozette or creep2; Classic's since 2.1), None for the theme's own faces (Gothic's with no line; Classic always
     /// names one, Terminess by default). Also what draws while the font of the owner's own below does not: the
     /// theme's default (THEME_FONTS).
     pub family: Option<usize>,

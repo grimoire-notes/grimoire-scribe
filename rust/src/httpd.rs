@@ -1495,14 +1495,24 @@ fn page_head(b: &mut Buf, title: &[u8]) {
         buf_printf!(
             b,
             "@font-face{font-family:'Grimoire Text';src:url(/font/%s?v=%s) \
-             format('truetype');font-weight:400;font-display:swap}@font-face{font-family:'Grimoire Text';\
-             src:url(/font/%s?v=%s) format('truetype');font-weight:700;font-display:swap}\
-             @font-face{font-family:'Grimoire Mono';src:url(/font/terminess.ttf?v=%s) format('truetype');\
+             format('truetype');font-weight:400;font-display:swap}",
+            f.web,
+            GRIMOIRE_VERSION
+        );
+        // (a family without a Bold, #628: none is declared, so that the browser makes one of the regular)
+        if let Some(bold) = f.web_bold {
+            buf_printf!(
+                b,
+                "@font-face{font-family:'Grimoire Text';\
+                 src:url(/font/%s?v=%s) format('truetype');font-weight:700;font-display:swap}",
+                bold,
+                GRIMOIRE_VERSION
+            );
+        }
+        buf_printf!(
+            b,
+            "@font-face{font-family:'Grimoire Mono';src:url(/font/terminess.ttf?v=%s) format('truetype');\
              font-display:swap}",
-            f.web[0],
-            GRIMOIRE_VERSION,
-            f.web[1],
-            GRIMOIRE_VERSION,
             GRIMOIRE_VERSION
         );
         // (Terminess goes on as the font installed under its Nerd Fonts name, then the system's)
@@ -1516,14 +1526,18 @@ fn page_head(b: &mut Buf, title: &[u8]) {
 
 // The fonts the pages use: the binary's own copies, cached by the browser for a year (the
 // version in the URL changes when they could): Gothic's two, and each Classic font's Regular and
-// Bold (Terminess's among them). Each goes with its license: licenses.txt beside
-// them holds the texts (Terminess's icons are under the Apache License 2.0, whose text must go
-// with every copy), and each font's answer names it as its license (a Link header, rel=license).
+// Bold (Terminess's among them; the two pixel fonts have no Bold). Each goes with its license:
+// licenses.txt beside them holds the texts (Terminess's icons are under the Apache License 2.0, the
+// pixel fonts under the MIT License, and either's text must go with every copy), and each font's
+// answer names it as its license (a Link header, rel=license).
 fn route_font(name: &[u8]) {
     let mut fonts: Vec<(&[u8], &[u8])> = vec![(b"jacquard24.ttf", FONT_JACQUARD24), (b"jersey10.ttf", FONT_JERSEY10)];
     for (i, f) in FONT_FAMILIES.iter().enumerate() {
-        fonts.push((f.web[0].as_bytes(), font_family_file(i, false)));
-        fonts.push((f.web[1].as_bytes(), font_family_file(i, true)));
+        for (name, bold) in [(Some(f.web), false), (f.web_bold, true)] {
+            if let (Some(name), Some(data)) = (name, font_family_file(i, bold)) {
+                fonts.push((name.as_bytes(), data));
+            }
+        }
     }
     let name = cbytes(name);
     if name == b"licenses.txt" {

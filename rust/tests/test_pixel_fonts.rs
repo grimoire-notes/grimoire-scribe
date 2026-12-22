@@ -1,0 +1,505 @@
+// test_pixel_fonts.rs: fonts drawn in whole blocks (#628; DESIGN.md, Pixel fonts).
+mod fontfix;
+mod testlib;
+
+use fontfix::*;
+use grimoire::fontcheck::*;
+use grimoire::prelude::*;
+use std::rc::Rc;
+use testlib::*;
+
+fn crc(data: &[u8], crc: u32) -> u32 {
+    let mut c = !crc;
+    for &b in data {
+        c ^= b as u32;
+        for _ in 0..8 {
+            c = if c & 1 != 0 { 0xEDB88320 ^ (c >> 1) } else { c >> 1 };
+        }
+    }
+    !c
+}
+
+/// A checked font's face, as userfonts.rs makes one of a file that passed.
+fn face(data: Vec<u8>, bold: bool) -> SafeFace {
+    let facts = facts_in_process(&data).expect("the font passes");
+    SafeFace::new(Rc::new(data), Rc::new(facts), bold).expect("the face is made")
+}
+
+// ---- a font without a grid ----
+
+/// The owner's fonts without a grid, as tests/fixtures/fonts has them: overprinted, with a Bold file, with a weight
+/// axis, as CFF.
+fn ordinary() -> Vec<(&'static str, OwnFont)> {
+    let latin = || ttf(&test_font_latin1("Regular", 400));
+    vec![
+        ("overprint", OwnFont { regular: face(latin(), false), bold: None }),
+        ("a Bold file", OwnFont { regular: face(latin(), false), bold: Some(face(ttf(&test_font("Bold", 700)), false)) }),
+        ("a weight axis", OwnFont { regular: face(ttf(&test_font_variable()), false), bold: Some(face(ttf(&test_font_variable()), true)) }),
+        ("CFF", OwnFont { regular: face(otf(&test_font("Regular", 400), 0, false), false), bold: None }),
+        ("Literata", OwnFont { regular: face(std::fs::read(format!("{}/../assets/Literata-Regular.ttf", env!("CARGO_MANIFEST_DIR"))).unwrap(), false), bold: None }),
+    ]
+}
+
+// The text of a font without a grid is byte for byte what it was before a font could have one (recorded at
+// 65ab28c9 with clang on arm64, as test_font.rs's tables: elsewhere the edges round differently, and only the
+// widths below are compared). GRIMOIRE_FONT_CRC=print prints fresh numbers.
+fn an_ordinary_font_draws_as_before() {
+    let print = std::env::var("GRIMOIRE_FONT_CRC").is_ok_and(|v| v == "print");
+    let mut i = 0;
+    for (what, font) in ordinary() {
+        font_set_theme(UiTheme::Classic);
+        font_set_own(Some(font));
+        for theme in [UiTheme::Classic, UiTheme::Gothic] {
+            font_set_theme(theme);
+            font_own_follow_theme();
+            let (mut c, mut w) = (0u32, 0i64);
+            for f in [FontFace::Regular, FontFace::Bold, FontFace::Title, FontFace::Caps, FontFace::Fixed] {
+                for px in [9.0, 27.0, 34.0, 44.0, 64.0, 101.5, 150.0] {
+                    for s in ["The quick brown fox 0123456789 {x} [y]", "\u{e9}\u{d1}\u{fc}\u{142} \u{3b1} \u{65e5}\u{672c}", "WAVE, To Yo"] {
+                        let mut cv = Canvas::default();
+                        assert_eq!(canvas_init(&mut cv, 1200, 260), 0);
+                        w += font_draw(&mut cv, f, px, 12, 180, s, 0) as i64;
+                        w += (font_measure(f, px, s) + 3 * font_ascent(f, px) + 5 * font_descent(f, px)) as i64;
+                        w += (font_fit_px(f, px, px / 3.0, s, 300) * 4.0) as i64;
+                        c = crc(&cv.px, c);
+                    }
+                }
+            }
+            if print {
+                println!("    (0x{c:08X}, {w}), // {what}, {theme:?}");
+            } else {
+                check!(w == ORDINARY[i].1);
+                check!(!cfg!(all(target_arch = "aarch64", target_vendor = "apple")) || c == ORDINARY[i].0);
+            }
+            i += 1;
+        }
+        font_set_theme(UiTheme::Classic);
+        font_set_own(None);
+    }
+    check!(print || i == ORDINARY.len());
+}
+
+const ORDINARY: [(u32, i64); 10] = [
+    (0xC4D79342, 158795), // overprint, Classic
+    (0x132BE7EC, 158222), // overprint, Gothic
+    (0xA6EE35B4, 154466), // a Bold file, Classic
+    (0x7E2F98D9, 155336), // a Bold file, Gothic
+    (0x37301220, 154388), // a weight axis, Classic
+    (0xEFF1BF4D, 155258), // a weight axis, Gothic
+    (0xD7F16079, 158468), // CFF, Classic
+    (0x496FCDA9, 157978), // CFF, Gothic
+    (0x4B59B635, 148364), // Literata, Classic
+    (0xEEDD7BF8, 150387), // Literata, Gothic
+];
+
+// ---- the two pixel families ----
+
+/// A character's bitmap as its font's source (BDF) has it: the row its first line is on (0 stands on the baseline),
+/// and its rows from the pen on, a # for each pixel of ink.
+type Bits = (char, i32, &'static [&'static str]);
+
+const COZETTE: [Bits; 4] = [
+    ('A', 7, &["..###.", ".#...#", ".#...#", ".#...#", ".#####", ".#...#", ".#...#", ".#...#"]),
+    ('g', 5, &["..####", ".#...#", ".#...#", ".#...#", ".#...#", "..####", ".....#", ".....#", "..###."]),
+    ('i', 7, &["...#..", "......", "..##..", "...#..", "...#..", "...#..", "...#..", "....##"]),
+    ('8', 7, &["..###.", ".#...#", ".#...#", "..###.", ".#...#", ".#...#", ".#...#", "..###."]),
+];
+const CREEP2: [Bits; 4] = [
+    ('A', 6, &[".##..", "#..#.", "#..#.", "####.", "#..#.", "#..#.", "#..#."]),
+    ('g', 4, &[".###.", "#..#.", "#..#.", "#..#.", ".###.", "...#.", ".##.."]),
+    ('i', 6, &[".#...", ".....", "##...", ".#...", ".#...", ".#...", ".##.."]),
+    ('8', 6, &[".##..", "#..#.", "#..#.", ".##..", "#..#.", "#..#.", ".##.."]),
+];
+
+const PEN: i32 = 60;
+const BASE: i32 = 200;
+
+fn drawn(f: FontFace, px: f32, text: &str) -> (Canvas, i32) {
+    let mut c = Canvas::default();
+    assert_eq!(canvas_init(&mut c, 2400, 320), 0);
+    let w = font_draw(&mut c, f, px, PEN, BASE, text, 0);
+    assert_eq!(w, font_measure(f, px, text), "{text:?} is as wide drawn as measured");
+    (c, w)
+}
+
+/// The size to ask for that a family is drawn at with k screen pixels a design pixel.
+fn px_of(family: &FontFamily, rows: i32, k: i32) -> f32 {
+    (k * rows) as f32 / family.scale
+}
+
+/// Black and white alone, and some of both.
+fn pure(c: &Canvas) -> bool {
+    c.px.iter().all(|&v| v == 0 || v == 255) && c.px.contains(&0)
+}
+
+// A letter is its source's bitmap, each pixel a square of k screen pixels, on the pen and the baseline.
+fn a_letter_is_its_bitmap_in_blocks() {
+    ui_set_theme(UiTheme::Classic);
+    for (id, cell, table) in [("cozette", (6, 13), COZETTE), ("creep2", (5, 11), CREEP2)] {
+        let fam = font_family_find(id.as_bytes()).unwrap();
+        font_set_family(fam);
+        for k in [1, 3, 4] {
+            let px = px_of(&FONT_FAMILIES[fam], cell.1, k);
+            for (letter, top, rows) in table {
+                let (c, w) = drawn(FontFace::Regular, px, &letter.to_string());
+                check!(w == cell.0 * k);
+                let mut want = vec![255u8; c.px.len()];
+                for (r, row) in rows.iter().enumerate() {
+                    for (x, _) in row.char_indices().filter(|p| p.1 == '#') {
+                        for dy in 0..k {
+                            for dx in 0..k {
+                                let (px, py) = (PEN + x as i32 * k + dx, BASE - (top + 1 - r as i32) * k + dy);
+                                want[(py * c.stride + px) as usize] = 0;
+                            }
+                        }
+                    }
+                }
+                if c.px != want {
+                    eprintln!("  {id}: {letter} at {k} blocks is not its bitmap");
+                }
+                check!(c.px == want);
+            }
+            // its line is its cell
+            let below = if id == "cozette" { 3 } else { 2 };
+            check!(font_ascent(FontFace::Regular, px) == (cell.1 - below) * k && font_descent(FontFace::Regular, px) == below * k);
+        }
+    }
+    font_set_family(0);
+}
+
+/// A line with letters, marks and signs that both families have.
+const LINE: &str = "Quick {brown} fox, 0123456789: \u{bf}Se\u{f1}or \u{dc}ber? \u{e9}\u{e0}\u{f4}\u{e7} \u{a9} \u{2014} WAVE (To Yo) \"%&@#\"";
+
+// A whole line in either is pure black and pure white, at every size of the screens and in every face they draw, in
+// Classic and in Gothic; its glyphs start on whole blocks, regular and bold.
+fn a_line_is_black_and_white() {
+    for id in ["cozette", "creep2"] {
+        let fam = font_family_find(id.as_bytes()).unwrap();
+        for theme in [UiTheme::Classic, UiTheme::Gothic] {
+            ui_set_theme(theme);
+            font_set_theme_family(theme, Some(fam));
+            for f in [FontFace::Regular, FontFace::Bold, FontFace::Caps] {
+                check!(LINE.chars().all(|c| font_face_has_glyph(f, c as u32)));
+                for px in [9.0, 20.0, 27.0, 34.0, 44.0, 55.5, 64.0, 70.4] {
+                    let (c, w) = drawn(f, px, LINE);
+                    check!(pure(&c));
+                    let k = font_ascent(f, px) / if id == "cozette" { 10 } else { 9 };
+                    let cell = if id == "cozette" { 6 } else { 5 } + if f == FontFace::Regular { 0 } else { 1 };
+                    check!(k >= 1 && w == LINE.chars().count() as i32 * cell * k);
+                }
+            }
+            font_set_theme_family(theme, if theme == UiTheme::Classic { Some(0) } else { None });
+        }
+    }
+    ui_set_theme(UiTheme::Classic);
+}
+
+// Neither has a Bold file: bold is the regular printed again one design pixel to the right, and the two dots of a
+// letter stay two, as Jersey 10's do. A letter of Polish that creep2's bitmaps lack is Terminess Bold's as it is,
+// not printed twice.
+fn bold_is_the_regular_overprinted_by_a_design_pixel() {
+    ui_set_theme(UiTheme::Classic);
+    for (id, rows) in [("cozette", 13), ("creep2", 11)] {
+        let fam = font_family_find(id.as_bytes()).unwrap();
+        font_set_family(fam);
+        for k in [2, 3, 5] {
+            let px = px_of(&FONT_FAMILIES[fam], rows, k);
+            for ch in 'A'..='z' {
+                let (r, _) = drawn(FontFace::Regular, px, &ch.to_string());
+                let (b, _) = drawn(FontFace::Bold, px, &ch.to_string());
+                let both = (0..r.px.len()).all(|i| b.px[i] == r.px[i].min(if i >= k as usize { r.px[i - k as usize] } else { 255 }));
+                check!(both);
+            }
+            for ch in ['\u{fc}', '\u{eb}', '\u{d6}'] {
+                let dots = |f: FontFace| {
+                    let (c, _) = drawn(f, px, &ch.to_string());
+                    let y = (0..c.h).find(|&y| c.px[(y * c.stride) as usize..][..c.w as usize].contains(&0)).unwrap();
+                    let row = &c.px[(y * c.stride) as usize..][..c.w as usize];
+                    (1..row.len()).filter(|&x| row[x] == 0 && row[x - 1] == 255).count()
+                };
+                check!(dots(FontFace::Regular) == 2 && dots(FontFace::Bold) == 2);
+            }
+        }
+        // (Cozette has them all)
+        for ch in ['\u{119}', '\u{142}', '\u{17c}'] {
+            let own = font_face_has_glyph(FontFace::Bold, ch as u32);
+            check!(own == (id == "cozette"));
+            if !own {
+                check!(drawn(FontFace::Regular, 44.0, &ch.to_string()).0.px == drawn(FontFace::Fixed, 44.0, &ch.to_string()).0.px);
+                check!(drawn(FontFace::Bold, 44.0, &ch.to_string()).0.px == drawn(FontFace::FixedBold, 44.0, &ch.to_string()).0.px);
+            }
+        }
+    }
+    font_set_family(0);
+}
+
+// A family's number in the app kit is its own for good: an app built for another Grimoire knows it.
+fn the_kits_font_numbers() {
+    use grimoire::kithost::{kit_metric, M_FONT};
+    let of = || kit_metric(M_FONT, (1000, 1000), 0);
+    let want = [("terminess", 0), ("atkinson", 1), ("noto-sans", 2), ("literata", 3), ("cozette", 6), ("creep2", 7)];
+    check!(want.len() == FONT_FAMILIES.len());
+    for theme in [UiTheme::Classic, UiTheme::Gothic] {
+        ui_set_theme(theme);
+        for (id, n) in want {
+            font_set_theme_family(theme, font_family_find(id.as_bytes()));
+            check!(of() == n);
+        }
+        font_set_own(Some(OwnFont { regular: face(ttf(&test_font_pixel("Regular", 400)), false), bold: None }));
+        check!(of() == 4);
+        font_set_own(None);
+        font_set_theme_family(theme, if theme == UiTheme::Classic { Some(0) } else { None });
+    }
+    check!(of() == 5);
+    ui_set_theme(UiTheme::Classic);
+    check!(of() == 0);
+}
+
+// ---- a pixel font of the owner's own ----
+
+fn pitch_of(f: &Font) -> i32 {
+    facts_in_process(&ttf(f)).expect("the font passes").pitch_milli
+}
+
+// The check finds the grid of a font whose letters are on one, whatever its units, and none in any other.
+fn the_check_finds_a_grid() {
+    let pixel = facts_in_process(&ttf(&test_font_pixel("Regular", 400))).unwrap();
+    // (an em over nine, as near as its rounded edges tell it)
+    check!((pixel.pitch_milli - 111_111).abs() < 200 && (pixel.rows() - PIXEL_ROWS as f32).abs() < 0.05);
+    for (file, pitch, rows) in [("Cozette-Regular.ttf", 100_000, 13.0), ("creep2-Regular.ttf", 100_000, 11.0)] {
+        let f = facts_in_process(&std::fs::read(format!("{}/../assets/{file}", env!("CARGO_MANIFEST_DIR"))).unwrap()).unwrap();
+        check!(f.pitch_milli == pitch && f.rows() == rows);
+    }
+    // One letter with a curve, or half a pixel off: none (its half pixels are a grid the letters are not drawn in).
+    check!(pitch_of(&pixel_curved()) == 0);
+    check!(pitch_of(&pixel_half_off()) == 0);
+    // The other fixtures' letters are bars of 100 and 140 units, on no pitch of theirs; a weight axis has none.
+    check!(pitch_of(&test_font("Regular", 400)) == 0 && pitch_of(&test_font("Bold", 700)) == 0);
+    let mut axis = test_font_pixel("Regular", 400);
+    axis.wght = Some((400, 400, 700));
+    check!(facts_in_process(&ttf(&axis)).unwrap().wght.is_some() && pitch_of(&axis) == 0);
+    for file in ["TerminessNerdFontMono-Regular.ttf", "NotoSans-Regular.ttf", "AtkinsonHyperlegibleNext-Regular.ttf", "Literata-Regular.ttf"] {
+        let f = facts_in_process(&std::fs::read(format!("{}/../assets/{file}", env!("CARGO_MANIFEST_DIR"))).unwrap()).unwrap();
+        check!(f.pitch_milli == 0);
+    }
+}
+
+// Whole blocks: the nearest number, one at the least, the line within the sizes the check drew; smooth where even
+// one block a design pixel is far too large.
+fn the_blocks_of_a_size() {
+    check!(grid_blocks(13.0, 34.0) == Some(3) && grid_blocks(13.0, 32.0) == Some(2) && grid_blocks(13.0, 64.0) == Some(5));
+    check!(grid_blocks(13.0, 160.0) == Some(12) && grid_blocks(13.0, 160.5).is_none() && grid_blocks(13.0, 7.0).is_none());
+    check!(grid_blocks(64.0, 160.0) == Some(2) && grid_blocks(64.0, 64.0) == Some(1));
+    check!(grid_blocks(48.0, 36.0) == Some(1) && grid_blocks(48.0, 34.0).is_none());
+    check!(grid_blocks(0.0, 44.0).is_none() && grid_blocks(f32::NAN, 44.0).is_none() && grid_blocks(13.0, f32::NAN).is_none());
+    // the line is never outside the sizes the check draws, nor more than a third taller than asked
+    for rows in 6..=64 {
+        for px4 in (FONT_PX_MIN * 4.0) as i32..=(FONT_PX_MAX * 4.0) as i32 {
+            let px = px4 as f32 / 4.0;
+            if let Some(k) = grid_blocks(rows as f32, px) {
+                let line = (k * rows) as f32;
+                check!((FONT_PX_MIN..=FONT_PX_MAX).contains(&line) && line <= px * 4.0 / 3.0 + 0.01);
+            }
+        }
+    }
+}
+
+// A pixel font of the owner's own is drawn in whole blocks, whatever its units: its text pure black and pure white,
+// every advance whole blocks, its line too; the icon that is on no grid is smooth, at the size of those blocks.
+fn a_pixel_font_of_the_owners_own_is_drawn_in_blocks() {
+    let text = "The quick brown fox 0123456789 {x} [y] WAVE";
+    for theme in [UiTheme::Classic, UiTheme::Gothic] {
+        ui_set_theme(theme);
+        font_set_own(Some(OwnFont { regular: face(ttf(&test_font_pixel("Regular", 400)), false), bold: None }));
+        for px in [12.0, 27.0, 34.0, 44.0, 64.0, 70.4, 120.0] {
+            let k = (font_ascent(FontFace::Regular, px) + font_descent(FontFace::Regular, px)) / PIXEL_ROWS;
+            check!(k >= 1 && font_ascent(FontFace::Regular, px) == (PIXEL_ROWS - PIXEL_BELOW) * k);
+            check!(font_descent(FontFace::Regular, px) == PIXEL_BELOW * k);
+            let (c, w) = drawn(FontFace::Regular, px, text);
+            check!(pure(&c) && w == text.len() as i32 * PIXEL_ADVANCE * k);
+            let (c, w) = drawn(FontFace::Bold, px, text);
+            check!(pure(&c) && w == text.len() as i32 * (PIXEL_ADVANCE + 1) * k);
+            // a letter's blocks: E, three pixels wide and five high, one pixel from the pen
+            let (c, _) = drawn(FontFace::Regular, px, "E");
+            for (y, row) in ["###", "#..", "###", "#..", "###"].iter().enumerate() {
+                for (x, ch) in row.char_indices() {
+                    for d in [0, k - 1] {
+                        let at = c.px[((BASE - (5 - y as i32) * k + d) * c.stride + PEN + (1 + x as i32) * k + d) as usize];
+                        check!(at == if ch == '#' { 0 } else { 255 });
+                    }
+                }
+            }
+            // the icon: smooth, as high as it is at the size of the blocks, on whole blocks of advance
+            let (c, w) = drawn(FontFace::Regular, px, &PIXEL_ICON.to_string());
+            check!(c.px.iter().any(|&v| v != 0 && v != 255) && w == PIXEL_ICON_ADVANCE * k);
+            let ink: Vec<i32> = (0..c.h).filter(|y| c.px[(y * c.stride) as usize..][..c.w as usize].iter().any(|&v| v < 255)).collect();
+            check!((ink.len() as f32 - (PIXEL_ICON_HIGH * PIXEL_ROWS * k) as f32 / UPEM as f32).abs() <= 2.0);
+            // between letters it leaves them where they are
+            let (c, w) = drawn(FontFace::Regular, px, &format!("E{PIXEL_ICON}E"));
+            let (e, _) = drawn(FontFace::Regular, px, "E");
+            check!(w == (2 * PIXEL_ADVANCE + PIXEL_ICON_ADVANCE) * k);
+            let shift = ((PIXEL_ADVANCE + PIXEL_ICON_ADVANCE) * k) as usize;
+            let row = |c: &Canvas, x: usize| c.px[((BASE - k) * c.stride) as usize + x];
+            check!((0..(PIXEL_ADVANCE * k) as usize).all(|x| row(&c, PEN as usize + shift + x) == row(&e, PEN as usize + x)));
+            // its bold is the icon printed again a design pixel on, and no more
+            let (r, _) = drawn(FontFace::Regular, px, &PIXEL_ICON.to_string());
+            let (b, w) = drawn(FontFace::Bold, px, &PIXEL_ICON.to_string());
+            check!(w == (PIXEL_ICON_ADVANCE + 1) * k && b.px.iter().filter(|&&v| v < 128).count() > r.px.iter().filter(|&&v| v < 128).count());
+        }
+        // past the sizes the check drew it is Terminess, as every font of the owner's own
+        check!(drawn(FontFace::Regular, 200.0, "E").0.px == font_with_family(0, || drawn(FontFace::Regular, 200.0, "E").0.px) || theme == UiTheme::Gothic);
+        font_set_own(None);
+    }
+    // the same font with one curved letter is drawn as any outline font is: smooth
+    ui_set_theme(UiTheme::Classic);
+    font_set_own(Some(OwnFont { regular: face(ttf(&pixel_curved()), false), bold: None }));
+    check!(!pure(&drawn(FontFace::Regular, 44.0, text).0));
+    font_set_own(None);
+}
+
+// The check settles a pixel font's scale by the whole sizes it will be drawn at: Cozette's own file, as a font of the
+// owner's own, comes out at the sizes the family was given by trying every screen (small text at 3 screen pixels a
+// design pixel, the nearest to its capitals' height, is too wide), and draws what the family draws.
+fn the_check_measures_the_sizes_it_will_be_drawn_at() {
+    ui_set_theme(UiTheme::Classic);
+    let text = "Hamburg {x} 0123 \u{f1}\u{fc}\u{df}\u{e9} \u{2014} \u{2192} \u{3b1}";
+    for (file, id) in [("Cozette-Regular.ttf", "cozette"), ("creep2-Regular.ttf", "creep2")] {
+        let data = std::fs::read(format!("{}/../assets/{file}", env!("CARGO_MANIFEST_DIR"))).unwrap();
+        font_set_own(Some(OwnFont { regular: face(data, false), bold: None }));
+        let family = font_family_find(id.as_bytes()).unwrap();
+        for px in [34.0, 44.0, 64.0] {
+            let own = drawn(FontFace::Regular, px, text);
+            let built_in = font_with_family(family, || drawn(FontFace::Regular, px, text));
+            check!(own.1 == built_in.1 && own.0.px == built_in.0.px);
+            let bold = || drawn(FontFace::Bold, px, "Hamburg 0123 \u{fc}").0.px;
+            check!(bold() == font_with_family(family, bold));
+        }
+        font_set_own(None);
+    }
+}
+
+// A Bold file beside a pixel font counts only on the same grid; the bold is the regular overprinted otherwise.
+fn a_bold_file_counts_on_the_same_grid() {
+    ui_set_theme(UiTheme::Classic);
+    let regular = || ttf(&test_font_pixel("Regular", 400));
+    let facts = |f: &Font| facts_in_process(&ttf(f)).unwrap();
+    let mut other = test_font_pixel("Bold", 700);
+    (other.ascent, other.descent) = (pixel_units(6), pixel_units(-PIXEL_BELOW)); // (eight rows a line)
+    let reg = facts(&test_font_pixel("Regular", 400));
+    check!(reg.takes_bold(&facts(&test_font_pixel("Bold", 700))));
+    check!(facts(&other).pitch_milli != 0 && !reg.takes_bold(&facts(&other)) && !reg.takes_bold(&facts(&test_font("Bold", 700))));
+    // (a font without a grid takes any, as before)
+    check!(facts(&test_font("Regular", 400)).takes_bold(&facts(&test_font_pixel("Bold", 700))));
+    let shot = |bold: Option<Vec<u8>>| {
+        font_set_own(Some(OwnFont { regular: face(regular(), false), bold: bold.map(|b| face(b, false)) }));
+        let (c, w) = drawn(FontFace::Bold, 44.0, "Bold 8");
+        check!(pure(&c));
+        font_set_own(None);
+        (c.px, w)
+    };
+    let overprint = shot(None);
+    // (the fixture's Bold is as wide as the overprint and its strokes too: the same blocks by another road)
+    check!(shot(Some(ttf(&test_font_pixel("Bold", 700)))) == overprint);
+    check!(shot(Some(ttf(&other))) == overprint && shot(Some(ttf(&test_font("Bold", 700)))) == overprint);
+}
+
+// The sizes at 300 dpi: the whole number of screen pixels a design pixel nearest the size that makes a family's small
+// letters as tall as Terminess's, for small text, body text, a sheet's title and Classic's page title.
+fn the_sizes_of_the_screens() {
+    ui_set_theme(UiTheme::Classic);
+    for (id, rows, below, want) in [("cozette", 13, 3, [2, 3, 4, 5]), ("creep2", 11, 2, [3, 4, 5, 6])] {
+        font_set_family(font_family_find(id.as_bytes()).unwrap());
+        for (px, k) in [34.0, 44.0, 64.0, 70.4].into_iter().zip(want) {
+            check!(font_ascent(FontFace::Regular, px) == (rows - below) * k && font_descent(FontFace::Regular, px) == below * k);
+        }
+    }
+    font_set_family(0);
+}
+
+static CUTS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+
+// A label a pixel font would cut short is drawn one whole step smaller when that shows it whole, on one line or
+// more; not at one screen pixel a design pixel, and never a name (which "..." shortens by design) or a label in a
+// face without a grid: those are cut as they were.
+fn a_label_too_long_takes_the_step_under() {
+    ui_set_theme(UiTheme::Classic);
+    font_set_overflow_hook(Some(|_, _, _| {
+        CUTS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    }));
+    let label = "Narrow, no margin";
+    let cuts = |f: &mut dyn FnMut(&mut Canvas)| {
+        let was = CUTS.load(std::sync::atomic::Ordering::Relaxed);
+        let mut c = Canvas::default();
+        assert_eq!(canvas_init(&mut c, 600, 120), 0);
+        f(&mut c);
+        (c, CUTS.load(std::sync::atomic::Ordering::Relaxed) - was)
+    };
+    let r = Rect::new(10, 10, 291, 100);
+    font_set_family(font_family_find(b"creep2").unwrap());
+    check!(font_measure(FontFace::Bold, 34.0, label) == 306); // (18 px a letter: three blocks, and one more in bold)
+    let at_two = 22.0 / FONT_FAMILIES[font_family()].scale;
+    let (left, n) = cuts(&mut |c| font_draw_left(c, FontFace::Bold, 34.0, r, label, 0));
+    check!(n == 0 && left.px == cuts(&mut |c| font_draw_left(c, FontFace::Bold, at_two, r, label, 0)).0.px);
+    let (mid, n) = cuts(&mut |c| font_draw_centered(c, FontFace::Bold, 34.0, r, label, 0));
+    check!(n == 0 && mid.px == cuts(&mut |c| font_draw_centered(c, FontFace::Bold, at_two, r, label, 0)).0.px);
+    // on two lines: "margins" is too wide for one of them until the step under
+    let narrow = Rect::new(10, 10, 110, 100);
+    let (_, n) = cuts(&mut |c| {
+        check!(font_draw_wrapped(c, FontFace::Bold, 34.0, narrow, "No margins", 2, 0, true, 0) == 2);
+    });
+    check!(n == 0 && font_measure(FontFace::Bold, 34.0, "margins") > 110 && font_measure(FontFace::Bold, at_two, "margins") <= 110);
+    // still too long at the step under: cut, at the size asked
+    let long = "Narrow, no margin at all on this page";
+    let (cut, n) = cuts(&mut |c| font_draw_left(c, FontFace::Bold, 34.0, r, long, 0));
+    check!(n == 1 && cut.px == cuts(&mut |c| font_draw_left(c, FontFace::Bold, 34.0, r, "Narrow, no ma...", 0)).0.px);
+    // a name is cut
+    let (name, n) = cuts(&mut |c| font_draw_left_name(c, FontFace::Bold, 34.0, r, label, 0));
+    check!(n == 0 && name.px == cuts(&mut |c| font_draw_left(c, FontFace::Bold, 34.0, r, "Narrow, no ma...", 0)).0.px);
+    // Cozette's small text is at two already: the step under is not for reading
+    font_set_family(font_family_find(b"cozette").unwrap());
+    let w = font_measure(FontFace::Bold, 34.0, label);
+    check!(cuts(&mut |c| font_draw_left(c, FontFace::Bold, 34.0, Rect::new(10, 10, w - 1, 100), label, 0)).1 == 1);
+    // and an outline face is cut, as it always was
+    for f in 0..4 {
+        font_set_family(f);
+        let w = font_measure(FontFace::Bold, 34.0, label);
+        check!(cuts(&mut |c| font_draw_left(c, FontFace::Bold, 34.0, Rect::new(10, 10, w - 1, 100), label, 0)).1 == 1);
+    }
+    font_set_overflow_hook(None);
+    font_set_family(0);
+}
+
+// The largest sizes: a pixel family makes no glyph past the caps, and its layout stays.
+fn the_largest_sizes_are_capped() {
+    ui_set_theme(UiTheme::Classic);
+    for id in ["cozette", "creep2"] {
+        font_set_family(font_family_find(id.as_bytes()).unwrap());
+        for px in [2000.0, 8192.0, 150_000.0, 2_147_483.0] {
+            let mut c = Canvas::default();
+            assert_eq!(canvas_init(&mut c, 400, 300), 0);
+            let w = font_draw(&mut c, FontFace::Bold, px, 0, 280, "Wide", 0);
+            check!(w == font_measure(FontFace::Bold, px, "Wide") && w as f32 > px);
+        }
+    }
+    font_set_family(0);
+}
+
+#[test]
+fn test_pixel_fonts() {
+    ui_init(300.0);
+    assert_eq!(font_init(), 0, "font_init");
+    run!(an_ordinary_font_draws_as_before);
+    run!(a_letter_is_its_bitmap_in_blocks);
+    run!(a_line_is_black_and_white);
+    run!(bold_is_the_regular_overprinted_by_a_design_pixel);
+    run!(the_sizes_of_the_screens);
+    run!(a_label_too_long_takes_the_step_under);
+    run!(the_kits_font_numbers);
+    run!(the_check_finds_a_grid);
+    run!(the_blocks_of_a_size);
+    run!(a_pixel_font_of_the_owners_own_is_drawn_in_blocks);
+    run!(the_check_measures_the_sizes_it_will_be_drawn_at);
+    run!(a_bold_file_counts_on_the_same_grid);
+    run!(the_largest_sizes_are_capped);
+    done();
+}

@@ -7406,7 +7406,7 @@ fn draw_settings(a: &mut App) {
                 let own_name = crate::userfonts::userfonts_in_use_name();
                 let chosen = font_theme_family(ui_theme()).map_or_else(font_theme_own_words, |f| FONT_FAMILIES[f].short);
                 // TRANSLATORS: (Settings) the row that opens the Font sheet, with the font in use by its short name,
-                // never translated ("Terminess", "Atkinson", "Noto Sans", "Literata"; one of your own fonts by its
+                // never translated ("Terminess", "Atkinson", "Noto Sans", "Literata", "Cozette", "creep2"; one of your own fonts by its
                 // family's name, cut short if it is long), or in Gothic with no font chosen the sheet's "Theme's own".
                 csnprintf!(&mut label_buf, 96, tr("Font: %s"), own_name.as_deref().unwrap_or(chosen));
                 &label_buf

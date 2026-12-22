@@ -5,14 +5,16 @@
 //! font=file:...): a file of grimoire/fonts that passed the check, which stb never opens: skrifa reads
 //! it and stb's rasterizer draws the outlines (fontcheck.rs's SafeFace), glyph by glyph, with Terminess
 //! for whatever it lacks. Since #618 every theme has a choice of its own (THEME_FACES; Gothic's is
-//! settings.ini font_gothic=), its own faces until one is chosen.
+//! settings.ini font_gothic=), its own faces until one is chosen. Since #628 two families are pixel fonts
+//! (Cozette, creep2), and a font of the owner's own that is one is drawn in whole blocks too (Pick.k).
 
 use crate::assets::{
-    FONT_ATKINSON_BOLD, FONT_ATKINSON_REGULAR, FONT_DOTGOTHIC16, FONT_JACQUARD24, FONT_JERSEY10, FONT_LITERATA_BOLD,
-    FONT_LITERATA_REGULAR, FONT_NOTO_SANS_BOLD, FONT_NOTO_SANS_REGULAR, FONT_TERMINESS_BOLD, FONT_TERMINESS_REGULAR,
+    FONT_ATKINSON_BOLD, FONT_ATKINSON_REGULAR, FONT_COZETTE, FONT_CREEP2, FONT_DOTGOTHIC16, FONT_JACQUARD24, FONT_JERSEY10,
+    FONT_LITERATA_BOLD, FONT_LITERATA_REGULAR, FONT_NOTO_SANS_BOLD, FONT_NOTO_SANS_REGULAR, FONT_TERMINESS_BOLD,
+    FONT_TERMINESS_REGULAR,
 };
 use crate::ffi_stb::*;
-use crate::fontcheck::{Outliner, SafeFace, FONT_CJK_EM, FONT_PX_MAX, FONT_PX_MIN};
+use crate::fontcheck::{grid_blocks, Outliner, SafeFace, FONT_CJK_EM, FONT_PX_MAX, FONT_PX_MIN};
 use crate::prelude::*;
 use std::cell::RefCell;
 
@@ -41,13 +43,15 @@ impl FontFace {
 
 // font.c: TrueType text through stb_truetype with a small glyph cache. Pixel fonts (drawn on
 // a grid of `unit` font units) are rendered one bitmap pixel per design pixel, without
-// smoothing, then blown up to whole k x k blocks, so they stay razor sharp at any size.
+// smoothing, then blown up to whole k x k blocks, so they stay razor sharp at any size. The
+// embedded ones' units are K_UNIT; a font of the owner's own has the pitch its check found (#628).
 
 // The embedded TrueType files. Terminess (with the Nerd Font icons) is always there; the
 // pixel faces belong to the gothic theme: Jacquard 24 (pixel blackletter) for titles, Jersey
 // 10 for text and labels. DotGothic16 is the Japanese fallback, in the same pixel style. Then
 // the Classic families the Font sheet offers (2.1), each a Regular and a Bold (assets/README.md
-// says how they were made: static, Latin only; what they lack comes from Terminess).
+// says how they were made: static, Latin only; what they lack comes from Terminess). Then the two
+// pixel families (#628), a Regular each: their bold is the regular overprinted, as Jersey 10's.
 const TTF_TERM: usize = 0;
 const TTF_TERM_BOLD: usize = 1;
 const TTF_JACQUARD: usize = 2;
@@ -59,7 +63,9 @@ const TTF_NOTO: usize = 7;
 const TTF_NOTO_BOLD: usize = 8;
 const TTF_LITERATA: usize = 9;
 const TTF_LITERATA_BOLD: usize = 10;
-const TTF_COUNT: usize = 11;
+const TTF_COZETTE: usize = 11;
+const TTF_CREEP2: usize = 12;
+const TTF_COUNT: usize = 13;
 // After the embedded files, the faces of the owner's own fonts (2.1.0-beta.2), which are no file of the
 // binary and never stb's to open: the font in use (its regular, and its bold when it has one), then the
 // one the Font sheet shows a sample of. A glyph's cache slot names its face by these numbers too.
@@ -80,7 +86,9 @@ fn ttf_data(ttf: usize) -> &'static [u8] {
         TTF_NOTO => FONT_NOTO_SANS_REGULAR,
         TTF_NOTO_BOLD => FONT_NOTO_SANS_BOLD,
         TTF_LITERATA => FONT_LITERATA_REGULAR,
-        _ => FONT_LITERATA_BOLD,
+        TTF_LITERATA_BOLD => FONT_LITERATA_BOLD,
+        TTF_COZETTE => FONT_COZETTE,
+        _ => FONT_CREEP2,
     }
 }
 
@@ -94,33 +102,41 @@ pub struct FontFamily {
     pub name: &'static str,
     /// the short name Settings' Font chip shows ("Font: Atkinson")
     pub short: &'static str,
-    /// its Regular and Bold (TTF_*)
+    /// its Regular and Bold (TTF_*); None: it has no Bold, and its bold is the Regular overprinted
     regular: usize,
-    bold: usize,
+    bold: Option<usize>,
     /// How much bigger than asked its text is drawn (FaceMap.scale; a size is a line height, ascent
     /// to descent, and each family puts a different share of its line in its letters): Terminess's
     /// sizes stay the sizes every layout was made for, and each family's letters come out about
     /// Terminess's size while every screen still fits in English and Spanish, upright and sideways
-    /// (make l10n-check runs every screen in each family).
+    /// (make l10n-check runs every screen in each family). A pixel family's sizes are whole numbers of
+    /// screen pixels a design pixel, so its scale says where one gives way to the next (pixel_k).
     pub scale: f32,
-    /// the share pages' names for its Regular and Bold, under /font/ (httpd.rs serves the files)
-    pub web: [&'static str; 2],
+    /// the share pages' names for its Regular and Bold, under /font/ (httpd.rs serves the files); with no
+    /// Bold none is declared there, and the browser makes one
+    pub web: &'static str,
+    pub web_bold: Option<&'static str>,
     /// the CSS generic family the share pages name after it
     pub css_generic: &'static str,
+    /// the app kit's FONT number for it (docs/KIT.md; kithost.rs M_FONT). An app built for an older Grimoire
+    /// knows them: a family keeps its number, and 4 and 5 are taken (the reader's own font, Gothic's own faces).
+    pub kit: i32,
 }
 
 /// The families, Terminess first (the default; settings.ini font=terminess). The share pages serve the
 /// one in use (httpd.rs), and only in Classic: Gothic's look is its pixel faces.
-pub const FONT_FAMILIES: [FontFamily; 4] = [
+pub const FONT_FAMILIES: [FontFamily; 6] = [
     FontFamily {
         id: "terminess",
         name: "Terminess",
         short: "Terminess",
         regular: TTF_TERM,
-        bold: TTF_TERM_BOLD,
+        bold: Some(TTF_TERM_BOLD),
         scale: 1.0,
-        web: ["terminess.ttf", "terminess-bold.ttf"],
+        web: "terminess.ttf",
+        web_bold: Some("terminess-bold.ttf"),
         css_generic: "monospace",
+        kit: 0,
     },
     // Atkinson Hyperlegible Next (Braille Institute): made for readers with low vision; I, l and 1,
     // O and 0 cannot be mistaken.
@@ -129,10 +145,12 @@ pub const FONT_FAMILIES: [FontFamily; 4] = [
         name: "Atkinson Hyperlegible Next",
         short: "Atkinson",
         regular: TTF_ATKINSON,
-        bold: TTF_ATKINSON_BOLD,
+        bold: Some(TTF_ATKINSON_BOLD),
         scale: 1.10,
-        web: ["atkinson.ttf", "atkinson-bold.ttf"],
+        web: "atkinson.ttf",
+        web_bold: Some("atkinson-bold.ttf"),
         css_generic: "sans-serif",
+        kit: 1,
     },
     // Noto Sans: neutral, its digits all one width (a number that changes keeps its place).
     FontFamily {
@@ -140,10 +158,12 @@ pub const FONT_FAMILIES: [FontFamily; 4] = [
         name: "Noto Sans",
         short: "Noto Sans",
         regular: TTF_NOTO,
-        bold: TTF_NOTO_BOLD,
+        bold: Some(TTF_NOTO_BOLD),
         scale: 1.065,
-        web: ["noto-sans.ttf", "noto-sans-bold.ttf"],
+        web: "noto-sans.ttf",
+        web_bold: Some("noto-sans-bold.ttf"),
         css_generic: "sans-serif",
+        kit: 2,
     },
     // Literata: a serif made for reading on screens (Google Play Books' typeface), at its 12 pt
     // optical size, the sturdy one.
@@ -152,10 +172,43 @@ pub const FONT_FAMILIES: [FontFamily; 4] = [
         name: "Literata",
         short: "Literata",
         regular: TTF_LITERATA,
-        bold: TTF_LITERATA_BOLD,
+        bold: Some(TTF_LITERATA_BOLD),
         scale: 1.15,
-        web: ["literata.ttf", "literata-bold.ttf"],
+        web: "literata.ttf",
+        web_bold: Some("literata-bold.ttf"),
         css_generic: "serif",
+        kit: 3,
+    },
+    // Cozette: a pixel font of 6 x 13, made for code and terminals. Its scale makes its small letters as tall as
+    // Terminess's, and pixel_k takes the whole number nearest that: at 300 dpi 2, 3 and 4 screen pixels a design
+    // pixel for small text, body text and a sheet's title (34, 44 and 64 px), lines of 26, 39 and 52. Small text at
+    // 3 (a scale from 0.956 on) is too wide for 17 of the screens' labels in English and Spanish.
+    FontFamily {
+        id: "cozette",
+        name: "Cozette",
+        short: "Cozette",
+        regular: TTF_COZETTE,
+        bold: None,
+        scale: 0.91,
+        web: "cozette.ttf",
+        web_bold: None,
+        css_generic: "monospace",
+        kit: 6,
+    },
+    // creep2: a pixel font of 5 x 11, narrower still. The same: 3, 4 and 5 screen pixels, lines of 33, 44 and 55.
+    // (Four labels are a little too long even so, and take the step under: STEP_DOWN_MIN. Body text at 5, a scale from
+    // 1.125 on, cuts 12.)
+    FontFamily {
+        id: "creep2",
+        name: "creep2",
+        short: "creep2",
+        regular: TTF_CREEP2,
+        bold: None,
+        scale: 0.925,
+        web: "creep2.ttf",
+        web_bold: None,
+        css_generic: "monospace",
+        kit: 7,
     },
 ];
 
@@ -164,10 +217,10 @@ pub fn font_family_find(id: &[u8]) -> Option<usize> {
     FONT_FAMILIES.iter().position(|f| f.id.as_bytes() == id)
 }
 
-/// A family's Regular (bold false) or Bold file, as embedded: what the share pages serve.
-pub fn font_family_file(family: usize, bold: bool) -> &'static [u8] {
+/// A family's Regular (bold false) or Bold file, as embedded: what the share pages serve. None: it has no Bold.
+pub fn font_family_file(family: usize, bold: bool) -> Option<&'static [u8]> {
     let f = &FONT_FAMILIES[family.min(FONT_FAMILIES.len() - 1)];
-    ttf_data(if bold { f.bold } else { f.regular })
+    Some(ttf_data(if bold { f.bold? } else { f.regular }))
 }
 
 /// Font units per design pixel (0 = an outline font, drawn smooth). Measured: every outline
@@ -176,15 +229,17 @@ const K_UNIT: [i32; TTF_COUNT] = {
     let mut k = [0; TTF_COUNT];
     k[TTF_JACQUARD] = 30;
     k[TTF_JERSEY] = 75;
+    k[TTF_COZETTE] = 100;
+    k[TTF_CREEP2] = 100;
     k
 };
 
-/// K_UNIT for any face: a custom font is an outline font.
-fn k_unit(ttf: usize) -> i32 {
-    if ttf < TTF_COUNT {
-        K_UNIT[ttf]
-    } else {
-        0
+/// Font units per design pixel for any face: K_UNIT, or the pitch the check found in a font of the owner's
+/// own (#628), which need not be whole. 0: an outline font.
+fn pitch(st: &State, ttf: usize) -> f32 {
+    match st.own.get(ttf.wrapping_sub(TTF_COUNT)) {
+        Some(f) => f.as_ref().map_or(0.0, |f| f.facts().pitch()),
+        None => K_UNIT[ttf] as f32,
     }
 }
 
@@ -197,15 +252,18 @@ struct FaceMap {
     scale: f32,
     embolden: bool,
     fallback: usize,
+    /// a glyph from the fallback takes the overprint too. Gothic's own faces have done so since they came, and
+    /// stay as they are; in a family it is Terminess Bold's as it is, whether or not the family has a Bold
+    fallback_too: bool,
 }
 
 const fn fm(ttf: usize, scale: f32, embolden: bool) -> FaceMap {
-    FaceMap { ttf, scale, embolden, fallback: if embolden { TTF_TERM_BOLD } else { TTF_TERM } }
+    FaceMap { ttf, scale, embolden, fallback: if embolden { TTF_TERM_BOLD } else { TTF_TERM }, fallback_too: true }
 }
 
 /// The same for a face of a family's own Bold (it needs no overprint, and its fallback is bold).
 const fn fm_bold(ttf: usize, scale: f32) -> FaceMap {
-    FaceMap { ttf, scale, embolden: false, fallback: TTF_TERM_BOLD }
+    FaceMap { ttf, scale, embolden: false, fallback: TTF_TERM_BOLD, fallback_too: true }
 }
 
 // The glyph cache: one slot per (face, size, code point), probed from a hash.
@@ -223,6 +281,9 @@ struct Glyph {
     yoff: i32,
     /// unscaled advance (font units)
     advance: i32,
+    /// drawn in whole blocks, -size4 screen pixels a design pixel (a pixel face's glyph; not one of the owner's
+    /// own font that is off its grid, which is smooth at the size of those blocks)
+    blocks: bool,
     /// empty where the C has NULL (a glyph with no ink, a space)
     bmp: Vec<u8>,
     /// pixel glyphs above U+007F: the bold weight, w + k wide (see pixel_bold); empty until made
@@ -259,6 +320,9 @@ fn glyph_size_ok(w: i64, h: i64) -> bool {
 struct OwnMap {
     scale: f32,
     bold_face: bool,
+    /// the design pixels of its line when its regular is a pixel font (#628), 0 when it is not: then no face of it
+    /// is drawn in blocks. Its Bold takes its blocks from here too, so the two are always the same size.
+    rows: f32,
 }
 
 /// A font of the owner's own, ready to draw: its regular face, and its bold when it has one (None: bold is
@@ -505,7 +569,7 @@ fn face_scale(st: &State, ttf: usize, px: f32) -> f32 {
 /// The line height a custom face's glyph for cp is drawn at when its text is drawn at fpx (px asked, times
 /// the font's scale): fpx, but kana and kanji at the size whose em is DotGothic16's, so Japanese takes the
 /// room it takes in every other face. None when that is a size the check did not draw: the glyph then
-/// comes from Terminess.
+/// comes from Terminess. (A pixel font's glyphs are then snapped to whole blocks near that size: `blocks`.)
 fn own_px(st: &State, ttf: usize, px: f32, fpx: f32, cp: u32) -> Option<f32> {
     let f = st.own.get(ttf.wrapping_sub(TTF_COUNT))?.as_ref()?.facts();
     let g = if cjk(cp) { px * FONT_CJK_EM * f.line() as f32 / f.upem.max(1) as f32 } else { fpx };
@@ -530,9 +594,11 @@ fn own_draw_hook() {
     }
 }
 
-/// A custom face's glyph for the cache: (advance, bitmap, w, h, xoff, yoff). A glyph that does not draw
-/// (it cannot after the check, but the caps are applied again) leaves its room empty.
-fn own_glyph(st: &mut State, ttf: usize, px: f32, cp: u32) -> (i32, Vec<u8>, i32, i32, i32, i32) {
+/// A custom face's glyph for the cache: (advance, bitmap, w, h, xoff, yoff), and whether it is in whole blocks.
+/// k 0: drawn smooth at a line height of px. Else at k screen pixels a design pixel (#628): in blocks when its
+/// outline is on the font's grid, smooth at that size when it is not. A glyph that does not draw (it cannot after
+/// the check, but the caps are applied again) leaves its room empty.
+fn own_glyph(st: &mut State, ttf: usize, px: f32, k: i32, cp: u32) -> (i32, Vec<u8>, i32, i32, i32, i32, bool) {
     #[cfg(feature = "sim")]
     own_draw_hook();
     if st.own_out.is_none() {
@@ -540,14 +606,14 @@ fn own_glyph(st: &mut State, ttf: usize, px: f32, cp: u32) -> (i32, Vec<u8>, i32
     }
     let State { own, own_out, .. } = st;
     let (Some(f), Some(out)) = (own.get_mut(ttf.wrapping_sub(TTF_COUNT)).and_then(|f| f.as_mut()), own_out.as_mut()) else {
-        return (0, Vec::new(), 0, 0, 0, 0);
+        return (0, Vec::new(), 0, 0, 0, 0, false);
     };
-    let Some((gid, adv)) = f.glyph(cp) else { return (0, Vec::new(), 0, 0, 0, 0) };
-    let bm = f.bitmap(out, gid, px);
+    let Some((gid, adv)) = f.glyph(cp) else { return (0, Vec::new(), 0, 0, 0, 0, false) };
+    let bm = if k != 0 { f.bitmap_at_blocks(out, gid, k) } else { f.bitmap(out, gid, px).map(|b| (b, false)) };
     st.own_drawn = st.own_drawn.wrapping_add(1);
     match bm {
-        Some(b) => (adv, b.px, b.w, b.h, b.xoff, b.yoff),
-        None => (adv, Vec::new(), 0, 0, 0, 0),
+        Some((b, blocks)) => (adv, b.px, b.w, b.h, b.xoff, b.yoff, blocks),
+        None => (adv, Vec::new(), 0, 0, 0, 0, false),
     }
 }
 
@@ -594,10 +660,15 @@ const THEME_FACES: [ThemeFaces; UiTheme::COUNT] = [
 fn map_faces(st: &mut State) {
     let t = &THEME_FACES[st.theme];
     let mut map = t.own;
-    // The family chosen for the theme: its Regular for text, its Bold for the bold faces it takes.
+    // The family chosen for the theme: its Regular for text, its Bold for the bold faces it takes (or its Regular
+    // overprinted, in a family without one).
     let mut chosen = st.family[st.theme].map(|i| {
         let f = &FONT_FAMILIES[i];
-        (fm(f.regular, f.scale, false), fm_bold(f.bold, f.scale))
+        let bold = match f.bold {
+            Some(b) => fm_bold(b, f.scale),
+            None => FaceMap { fallback_too: false, ..fm(f.regular, f.scale, true) },
+        };
+        (fm(f.regular, f.scale, false), bold)
     });
     // A font of the owner's own takes the family's place: its bold face where it has one, else its regular
     // overprinted. What it lacks comes from Terminess, glyph by glyph. The font in use draws the theme it was
@@ -619,10 +690,28 @@ fn map_faces(st: &mut State) {
     st.map = map;
 }
 
-/// Pixel faces: how many screen pixels one design pixel becomes at a requested line height.
+/// The design pixels of a pixel face's line (ascent to descent); 0 for a face drawn smooth.
+fn pixel_rows(st: &State, ttf: usize) -> f32 {
+    if ttf < TTF_COUNT {
+        let unit = K_UNIT[ttf];
+        let (a, d, _l) = vmetrics(&st.font[ttf]);
+        return if unit != 0 { (a - d) as f32 / unit as f32 } else { 0.0 };
+    }
+    st.own_map[(ttf - TTF_COUNT) / 2].map_or(0.0, |m| m.rows)
+}
+
+/// How many screen pixels one design pixel of a face becomes at a requested line height; 0: the face is drawn
+/// smooth. An embedded pixel face takes the nearest whole number, one at the least. So does a font of the
+/// owner's own that is a pixel font, within the sizes the check drew, and only while that is not far larger than
+/// asked (fontcheck.rs, `grid_blocks`): else it is drawn smooth, as it was before #628.
 fn pixel_k(st: &State, ttf: usize, px: f32) -> i32 {
-    let (a, d, _l) = vmetrics(&st.font[ttf]);
-    let line = (a - d) as f32 / k_unit(ttf) as f32;
+    let line = pixel_rows(st, ttf);
+    if line == 0.0 {
+        return 0;
+    }
+    if ttf >= TTF_COUNT {
+        return grid_blocks(line, px).unwrap_or(0);
+    }
     let k = (px / line).round_ties_even() as i32;
     if k < 1 {
         1
@@ -729,8 +818,12 @@ pub fn font_with_family<R>(family: usize, f: impl FnOnce() -> R) -> R {
 
 fn set_own_slot(st: &mut State, which: usize, f: Option<OwnFont>) {
     let (reg, bold, map) = match f {
-        Some(o) => {
-            let map = OwnMap { scale: o.regular.facts().scale_pm as f32 / 1000.0, bold_face: o.bold.is_some() };
+        Some(mut o) => {
+            // (userfonts.rs pairs none that does not count: a pixel font's Bold is one on the same grid)
+            if o.bold.as_ref().is_some_and(|b| !o.regular.facts().takes_bold(b.facts())) {
+                o.bold = None;
+            }
+            let map = OwnMap { scale: o.regular.facts().scale_pm as f32 / 1000.0, bold_face: o.bold.is_some(), rows: o.regular.facts().rows() };
             (Some(o.regular), o.bold, Some(map))
         }
         None => (None, None, None),
@@ -847,16 +940,15 @@ fn pixel_drop(ttf: usize, cp: u32) -> i32 {
     }
 }
 
-/// A pixel face's glyph at k screen pixels per design pixel: hard-edged k x k blocks. Returns the
-/// bitmap (empty for none) and the glyph's w, h, xoff, yoff. A glyph with no ink, and one whose blocks
-/// would make a bitmap past the greatest size (GLYPH_SIDE_MAX: its sides are worked out in 64 bits, k being
-/// as large as the size asked for makes it), has no bitmap and no size.
-fn make_pixel_glyph(st: &State, ttf: usize, k: i32, cp: u32) -> (Vec<u8>, i32, i32, i32, i32) {
-    let s = 1.0 / K_UNIT[ttf] as f32;
-    let (small, w, h, xo, yo) = codepoint_bitmap(&st.font[ttf], s, s, cp);
+/// A bitmap of one pixel a design pixel (w x h, its coverage) as hard-edged k x k blocks, ink where at least half
+/// is covered: the blocks and their sides, none for a bitmap with no ink or no size, and for one whose blocks would
+/// make a bitmap past the greatest size (GLYPH_SIDE_MAX: its sides are worked out in 64 bits, k being as large as
+/// the size asked for makes it). Every pixel face's glyphs come from here, the embedded ones' and those of a font
+/// of the owner's own (fontcheck.rs).
+pub(crate) fn blow_up(small: &[u8], w: i32, h: i32, k: i32) -> Option<(Vec<u8>, i32, i32)> {
     let (wide, high) = (w as i64 * k as i64, h as i64 * k as i64);
-    if small.is_empty() || w <= 0 || h <= 0 || k <= 0 || !glyph_size_ok(wide, high) {
-        return (Vec::new(), 0, 0, 0, 0);
+    if w <= 0 || h <= 0 || k <= 0 || small.len() != w as usize * h as usize || !glyph_size_ok(wide, high) {
+        return None;
     }
     let (gw, gh) = (wide as i32, high as i32);
     let mut bmp = vec![0u8; gw as usize * gh as usize];
@@ -865,14 +957,26 @@ fn make_pixel_glyph(st: &State, ttf: usize, k: i32, cp: u32) -> (Vec<u8>, i32, i
             bmp[(y * gw + x) as usize] = if small[((y / k) * w + x / k) as usize] >= 128 { 255 } else { 0 };
         }
     }
-    (bmp, gw, gh, xo * k, (yo + pixel_drop(ttf, cp)) * k)
+    Some((bmp, gw, gh))
 }
 
-/// The cache slot of the glyph, made on first use.
-fn glyph_get(st: &mut State, ttf: usize, px: f32, cp: u32) -> usize {
+/// A pixel face's glyph at k screen pixels per design pixel (`blow_up`). Returns the bitmap (empty for none) and
+/// the glyph's w, h, xoff, yoff. A glyph `blow_up` makes nothing of has no bitmap and no size.
+fn make_pixel_glyph(st: &State, ttf: usize, k: i32, cp: u32) -> (Vec<u8>, i32, i32, i32, i32) {
+    let s = 1.0 / K_UNIT[ttf] as f32;
+    let (small, w, h, xo, yo) = codepoint_bitmap(&st.font[ttf], s, s, cp);
+    match blow_up(&small, w, h, k) {
+        Some((bmp, gw, gh)) => (bmp, gw, gh, xo * k, (yo + pixel_drop(ttf, cp)) * k),
+        None => (Vec::new(), 0, 0, 0, 0),
+    }
+}
+
+/// The cache slot of the glyph, made on first use: at k screen pixels a design pixel, or (k 0) at a line height
+/// of px.
+fn glyph_get(st: &mut State, ttf: usize, px: f32, k: i32, cp: u32) -> usize {
     // (an outline face's size in quarter pixels, never under nothing: a negative number here is a pixel face's,
     // below, and a text drawn at a size under nothing has no glyphs to show)
-    let size4 = if k_unit(ttf) != 0 { -pixel_k(st, ttf, px) } else { (px.max(0.0) * 4.0).round_ties_even() as i32 };
+    let size4 = if k != 0 { -k } else { (px.max(0.0) * 4.0).round_ties_even() as i32 };
     let hsh = cp.wrapping_mul(2654435761) ^ (size4 as u32).wrapping_mul(40503) ^ (ttf as u32).wrapping_mul(977);
     for probe in 0..16u32 {
         let slot = (hsh.wrapping_add(probe) % CACHE_SLOTS as u32) as usize;
@@ -883,11 +987,12 @@ fn glyph_get(st: &mut State, ttf: usize, px: f32, cp: u32) -> usize {
         if !g.used {
             if st.cache_used > (CACHE_SLOTS * 3 / 4) as i32 || st.cache_bytes > CACHE_BYTES_MAX {
                 cache_flush(st);
-                return glyph_get(st, ttf, px, cp);
+                return glyph_get(st, ttf, px, k, cp);
             }
             let (adv, bmp, w, h, xoff, yoff);
+            let mut blocks = size4 < 0;
             if ttf >= TTF_COUNT {
-                (adv, bmp, w, h, xoff, yoff) = own_glyph(st, ttf, size4 as f32 / 4.0, cp);
+                (adv, bmp, w, h, xoff, yoff, blocks) = own_glyph(st, ttf, size4 as f32 / 4.0, k, cp);
             } else if size4 < 0 {
                 adv = hmetrics(&st.font[ttf], cp).0;
                 (bmp, w, h, xoff, yoff) = make_pixel_glyph(st, ttf, -size4, cp);
@@ -898,13 +1003,13 @@ fn glyph_get(st: &mut State, ttf: usize, px: f32, cp: u32) -> usize {
             }
             st.cache_bytes += bmp.len();
             st.cache[slot] =
-                Glyph { used: true, face: ttf as u8, size4, cp, w, h, xoff, yoff, advance: adv, bmp, bold: Vec::new() };
+                Glyph { used: true, face: ttf as u8, size4, cp, w, h, xoff, yoff, advance: adv, blocks, bmp, bold: Vec::new() };
             st.cache_used += 1;
             return slot;
         }
     }
     cache_flush(st);
-    glyph_get(st, ttf, px, cp)
+    glyph_get(st, ttf, px, k, cp)
 }
 
 fn face_of(st: &State, f: FontFace) -> FaceMap {
@@ -975,8 +1080,19 @@ fn blit(c: &mut Canvas, bmp: &[u8], w: i32, h: i32, gx: i32, gy: i32, gray: u8) 
     }
 }
 
-fn blit_glyph(c: &mut Canvas, g: &Glyph, gx: i32, gy: i32, gray: u8) {
-    blit(c, &g.bmp, g.w, g.h, gx, gy, gray);
+/// The same for a bitmap of whole blocks, which has no edges to mix: ink is the gray itself. (`blit` rounds, so
+/// that black text on white comes out as 1 of 255. The faces that drew before #628 keep that, Gothic's too.)
+fn blit_solid(c: &mut Canvas, bmp: &[u8], w: i32, h: i32, gx: i32, gy: i32, gray: u8) {
+    let gr = rect_intersect(Rect { x: gx, y: gy, w, h }, c.clip);
+    for yy in gr.y..gr.y + gr.h {
+        let src = ((yy - gy) * w + gr.x - gx) as usize;
+        let dst = (yy * c.stride + gr.x) as usize;
+        for (d, &a) in c.px[dst..dst + gr.w as usize].iter_mut().zip(&bmp[src..src + gr.w as usize]) {
+            if a != 0 {
+                *d = gray;
+            }
+        }
+    }
 }
 
 /// Letters the overprint would turn into others: sharp s (U+00DF) closes into a B, the notch
@@ -995,9 +1111,10 @@ fn bold_keeps_gaps(cp: u32) -> bool {
 /// inverted exclamation mark) keep the overprint. In the letters of bold_keeps_gaps a one-pixel
 /// gap moves one design pixel right instead of closing: the stroke on its left takes the
 /// overprint, the one on its right keeps its width. ASCII never comes here: it draws exactly as
-/// it always has. Returns whether g.bold holds the bold weight (false: plain overprint).
+/// it always has. Returns whether g.bold holds the bold weight (false: plain overprint, as for a glyph
+/// that is not in whole blocks: its width is no whole number of them).
 fn pixel_bold(g: &mut Glyph) -> bool {
-    if !g.bold.is_empty() || g.bmp.is_empty() || g.size4 >= 0 {
+    if !g.bold.is_empty() || g.bmp.is_empty() || !g.blocks {
         return !g.bold.is_empty();
     }
     let k = -g.size4;
@@ -1111,13 +1228,26 @@ fn pixel_bold(g: &mut Glyph) -> bool {
     true
 }
 
-/// Horizontal font units -> screen pixels for a face at a size (pixel faces: whole design
-/// pixels, so every glyph starts on the grid).
-fn units_to_px(st: &State, ttf: usize, gpx: f32, units: i32) -> f32 {
-    if k_unit(ttf) != 0 {
-        return (((units as f32) / (k_unit(ttf) as f32)).round_ties_even() as i64 * pixel_k(st, ttf, gpx) as i64) as f32;
+/// Horizontal font units -> screen pixels for a face at a size (at k screen pixels a design pixel: whole
+/// design pixels, so every glyph starts on the grid).
+fn units_to_px(st: &State, ttf: usize, gpx: f32, k: i32, units: i32) -> f32 {
+    if k != 0 {
+        return ((units as f32 / pitch(st, ttf)).round_ties_even() as i64 * k as i64) as f32;
     }
     face_scale(st, ttf, gpx) * units as f32
+}
+
+/// What draws a character (`pick_face`).
+#[derive(Clone, Copy)]
+struct Pick {
+    /// the face (TTF_*)
+    ttf: usize,
+    /// its line height there
+    px: f32,
+    /// the screen pixels one of its design pixels takes, whole blocks; 0: it is drawn smooth, at px
+    k: i32,
+    /// whether that face has the character
+    has: bool,
 }
 
 /// The face and size cp is drawn in under m (px asked, fpx px times m's scale), and whether that face has
@@ -1125,8 +1255,10 @@ fn units_to_px(st: &State, ttf: usize, gpx: f32, units: i32) -> f32 {
 /// asked size (a bold face's from its Bold), or, when Terminess lacks them too, from DotGothic16. A custom
 /// font draws the glyphs it has and that passed its check, at the sizes the check drew; every other one is
 /// borrowed the same way, ASCII too. False: no face has it (the face returned is Terminess, which lacks
-/// it). Printable ASCII is taken as there in every embedded face.
-fn pick_face(st: &mut State, m: FaceMap, px: f32, fpx: f32, cp: u32) -> (usize, f32, bool) {
+/// it). Printable ASCII is taken as there in every embedded face. A pixel face's size is a whole number of
+/// blocks a design pixel (`pixel_k`), but for kana and kanji of the owner's own font, which keep the size
+/// `own_px` gives them, smooth.
+fn pick_face(st: &mut State, m: FaceMap, px: f32, fpx: f32, cp: u32) -> Pick {
     let mut ttf = m.ttf;
     let mut gpx = fpx;
     let lacks = if ttf >= TTF_COUNT {
@@ -1141,19 +1273,21 @@ fn pick_face(st: &mut State, m: FaceMap, px: f32, fpx: f32, cp: u32) -> (usize, 
         !(0x20..0x7F).contains(&cp) && find_glyph_index(&st.font[ttf], cp) == 0
     };
     if !lacks {
-        return (ttf, gpx, true);
+        let k = if ttf >= TTF_COUNT && cjk(cp) { 0 } else { pixel_k(st, ttf, gpx) };
+        return Pick { ttf, px: gpx, k, has: true };
     }
     if ttf != TTF_TERM && ttf != TTF_TERM_BOLD {
         ttf = m.fallback;
         gpx = px;
     }
+    // (Terminess and DotGothic16 are drawn smooth)
     if find_glyph_index(&st.font[ttf], cp) != 0 {
-        return (ttf, gpx, true);
+        return Pick { ttf, px: gpx, k: 0, has: true };
     }
     if find_glyph_index(&st.font[TTF_JP], cp) != 0 {
-        return (TTF_JP, px, true);
+        return Pick { ttf: TTF_JP, px, k: 0, has: true };
     }
-    (ttf, gpx, false)
+    Pick { ttf, px: gpx, k: 0, has: false }
 }
 
 /// What a character no face has shows as (2.1.0-beta.2).
@@ -1313,24 +1447,20 @@ fn layout(
     let fpx = px * m.scale;
     // Overprinting a second copy to the right reads as bold on e-ink: by one design pixel for a
     // pixel face, by a size-relative amount for an outline face.
-    let bold = if !m.embolden {
-        0
-    } else if k_unit(m.ttf) != 0 {
-        pixel_k(st, m.ttf, fpx)
-    } else {
-        (1.0f32).max((fpx / 34.0).round_ties_even() as i64 as f32) as i32
-    };
+    let smooth_bold = (1.0f32).max((fpx / 34.0).round_ties_even() as i64 as f32) as i32;
+    let block_bold = pixel_k(st, m.ttf, fpx);
+    let face_bold = if block_bold != 0 { block_bold } else { smooth_bold };
     let mut pen = x as f32;
     let mut prev = 0u32;
     let mut prev_ttf: i32 = -1;
     let mut i = from;
     while at(s, i) != 0 && end.is_none_or(|e| i < e) {
         let mut cp = utf8_next(s, &mut i);
-        let (mut ttf, mut gpx, has) = pick_face(st, m, px, fpx, cp);
+        let mut pick = pick_face(st, m, px, fpx, cp);
         // What no face has: whitespace takes a space's room, what is meant to be unseen (a control,
         // format or default-ignorable character, a combining mark) none, anything else the box, measured
         // as it is drawn.
-        if !has {
+        if !pick.has {
             match missing_as(cp) {
                 Missing::Nothing => {
                     if let Some(v) = steps.as_deref_mut() {
@@ -1340,7 +1470,7 @@ fn layout(
                 }
                 Missing::Space => {
                     cp = 0x20;
-                    (ttf, gpx, _) = pick_face(st, m, px, fpx, cp);
+                    pick = pick_face(st, m, px, fpx, cp);
                 }
                 Missing::Box => {
                     let (adv, r, t) = missing_box(st, px);
@@ -1358,16 +1488,31 @@ fn layout(
                 }
             }
         }
+        let Pick { ttf, px: gpx, k, .. } = pick;
+        // The overprint of this glyph: the face's own. A glyph the face lacks takes Gothic's own faces' too, none
+        // in a family without a Bold (it is Terminess Bold's already), and in a font of the owner's own, as the
+        // font's kana and kanji do, an outline face's.
+        let bold = if !m.embolden {
+            0
+        } else if ttf == m.ttf && (k != 0 || block_bold == 0) {
+            face_bold
+        } else if m.ttf >= TTF_COUNT {
+            smooth_bold
+        } else if m.fallback_too {
+            face_bold
+        } else {
+            0
+        };
         // (kerning is stb's, inside one embedded face; a custom font has none)
         let mut kern = None;
         if prev != 0 && prev_ttf == ttf as i32 && ttf < TTF_COUNT {
-            let k = units_to_px(st, ttf, gpx, kern_advance(&st.font[ttf], prev, cp));
-            pen += k;
-            kern = Some(k);
+            let by = units_to_px(st, ttf, gpx, k, kern_advance(&st.font[ttf], prev, cp));
+            pen += by;
+            kern = Some(by);
         }
         let advance;
         if let Some(cv) = c.as_deref_mut() {
-            let gi = glyph_get(st, ttf, gpx, cp);
+            let gi = glyph_get(st, ttf, gpx, k, cp);
             let g = &mut st.cache[gi];
             advance = g.advance;
             if !g.bmp.is_empty() {
@@ -1375,20 +1520,21 @@ fn layout(
                 let gy = baseline + g.yoff;
                 // Accented letters in a pixel face's bold spare their marks (pixel_bold); that
                 // bitmap already holds the overprint of one design pixel (bold == k px).
-                let bb = bold != 0 && cp > 0x7F && k_unit(ttf) != 0 && bold == -g.size4 && pixel_bold(g);
+                let bb = bold != 0 && cp > 0x7F && bold == -g.size4 && pixel_bold(g);
+                // (the pixel fonts of #628: pure black and white)
+                let put = if g.blocks && ttf >= TTF_COZETTE { blit_solid } else { blit };
                 if bb {
-                    blit(cv, &g.bold, g.w + bold, g.h, gx, gy, gray);
+                    put(cv, &g.bold, g.w + bold, g.h, gx, gy, gray);
                 } else {
-                    blit_glyph(cv, g, gx, gy, gray);
-                    for b in 1..=bold {
-                        blit_glyph(cv, g, gx + b, gy, gray);
+                    for b in 0..=bold {
+                        put(cv, &g.bmp, g.w, g.h, gx + b, gy, gray);
                     }
                 }
             }
         } else {
             advance = face_advance(st, ttf, cp);
         }
-        let step = units_to_px(st, ttf, gpx, advance) + bold as f32;
+        let step = units_to_px(st, ttf, gpx, k, advance) + bold as f32;
         pen += step;
         if let Some(v) = steps.as_deref_mut() {
             v.push((i, Step::Glyph(kern, step)));
@@ -1495,8 +1641,9 @@ pub fn font_ascent(f: FontFace, px: f32) -> i32 {
         }
         let m = face_of(st, f);
         let (a, _d) = face_vmetrics(st, m.ttf);
-        if k_unit(m.ttf) != 0 {
-            return ((a as f32 / k_unit(m.ttf) as f32).round_ties_even() as i32) * pixel_k(st, m.ttf, px * m.scale);
+        let k = pixel_k(st, m.ttf, px * m.scale);
+        if k != 0 {
+            return ((a as f32 / pitch(st, m.ttf)).round_ties_even() as i32) * k;
         }
         (a as f32 * face_scale(st, m.ttf, px * m.scale)).round_ties_even() as i32
     })
@@ -1510,8 +1657,9 @@ pub fn font_descent(f: FontFace, px: f32) -> i32 {
         }
         let m = face_of(st, f);
         let (_a, d) = face_vmetrics(st, m.ttf);
-        if k_unit(m.ttf) != 0 {
-            return (((-d) as f32 / k_unit(m.ttf) as f32).round_ties_even() as i32) * pixel_k(st, m.ttf, px * m.scale);
+        let k = pixel_k(st, m.ttf, px * m.scale);
+        if k != 0 {
+            return (((-d) as f32 / pitch(st, m.ttf)).round_ties_even() as i32) * k;
         }
         ((-d) as f32 * face_scale(st, m.ttf, px * m.scale)).round_ties_even() as i32
     })
@@ -1573,9 +1721,35 @@ fn fit(f: FontFace, px: f32, s: &[u8], maxw: i32, report: Option<&str>) -> Optio
     Some(Vec::new())
 }
 
+/// A label that a pixel font of #628 would cut short is drawn one whole step smaller instead, where that is no less
+/// than this share of the size asked and shows it whole. (An outline font's screens leave room for the words of
+/// every language with a little to spare, or shrink them a little; a pixel font has no size that is a little
+/// smaller. creep2's 3 screen pixels a design pixel in small text become 2, Cozette's 2 stay: 1 is not for reading.)
+const STEP_DOWN_MIN: f32 = 0.6;
+
+/// The size for one whole step under the one `f` is drawn at for px; None: it is no pixel font of #628, or that
+/// step is too small (STEP_DOWN_MIN).
+fn step_down(f: FontFace, px: f32) -> Option<f32> {
+    with(|st| {
+        let m = face_of(st, f);
+        let (line, k) = (pixel_rows(st, m.ttf), pixel_k(st, m.ttf, px * m.scale) - 1);
+        let size = k as f32 * line / m.scale;
+        (st.ready && m.ttf >= TTF_COZETTE && k >= 1 && k as f32 * line >= px * STEP_DOWN_MIN && pixel_k(st, m.ttf, size * m.scale) == k).then_some(size)
+    })
+}
+
+/// The size a label of one line maxw wide is drawn at: px, or the step under it when only that holds the label.
+fn label_px(f: FontFace, px: f32, t: &[u8], maxw: i32) -> f32 {
+    if measure(f, px, t) <= maxw {
+        return px;
+    }
+    step_down(f, px).filter(|&s| measure(f, s, t) <= maxw).unwrap_or(px)
+}
+
 /// Centered in r both ways; text longer than r is truncated with an ellipsis.
 pub fn font_draw_centered(c: &mut Canvas, f: FontFace, px: f32, r: Rect, utf8: &str, gray: u8) {
     let t = cstr(utf8);
+    let px = label_px(f, px, t.as_bytes(), r.w);
     let fitted = fit(f, px, t.as_bytes(), r.w, Some(t));
     let s: &[u8] = fitted.as_deref().unwrap_or(t.as_bytes());
     let w = measure(f, px, s);
@@ -1587,6 +1761,7 @@ pub fn font_draw_centered(c: &mut Canvas, f: FontFace, px: f32, r: Rect, utf8: &
 
 fn draw_left(c: &mut Canvas, f: FontFace, px: f32, r: Rect, utf8: &str, gray: u8, report: bool) {
     let t = cstr(utf8);
+    let px = if report { label_px(f, px, t.as_bytes(), r.w) } else { px };
     let fitted = fit(f, px, t.as_bytes(), r.w, if report { Some(t) } else { None });
     let s: &[u8] = fitted.as_deref().unwrap_or(t.as_bytes());
     let asc = font_ascent(f, px);
@@ -1918,6 +2093,15 @@ fn draw_wrapped(c: &mut Canvas, f: FontFace, px: f32, r: Rect, utf8: &str, max_l
     let mut ln = [Span::default(); WRAP_MAX];
     let mut broken = 0;
     let n = wrap(f, px, t, r.w, &mut ln, WRAP_MAX, &mut broken) as i32;
+    // (a pixel font of #628 that would cut the text or break a word: a whole step smaller, if that does neither)
+    if report && (n > max_lines || broken != 0) {
+        if let Some(s) = step_down(f, px) {
+            let (mut small, mut cut) = ([Span::default(); WRAP_MAX], 0);
+            if wrap(f, s, t, r.w, &mut small, WRAP_MAX, &mut cut) as i32 <= max_lines && cut == 0 {
+                return draw_wrapped(c, f, s, r, utf8, max_lines, line_h, center, gray, report);
+            }
+        }
+    }
     let shown = if n < max_lines { n } else { max_lines };
     // A word wider than the line, split between two of its letters with no hyphen: the hook hears
     // of it as of a cut (a translation should take a shorter word, or two).
@@ -1962,11 +2146,10 @@ pub fn font_fit_px(f: FontFace, px: f32, min_px: f32, utf8: &str, maxw: i32) -> 
         return 0.0;
     }
     let m = with(|st| face_of(st, f));
-    if k_unit(m.ttf) != 0 {
+    let (line, k) = with(|st| (pixel_rows(st, m.ttf), pixel_k(st, m.ttf, px * m.scale)));
+    if k != 0 {
         // Each smaller whole step, at the size it is drawn for, or at min_px inside it.
-        let (a, d, _l) = with(|st| vmetrics(&st.font[m.ttf]));
-        let line = (a - d) as f32 / k_unit(m.ttf) as f32;
-        let mut k = with(|st| pixel_k(st, m.ttf, px * m.scale)) - 1;
+        let mut k = k - 1;
         while k >= 1 {
             let size = (k as f32 * line / m.scale).max(min_px);
             if with(|st| pixel_k(st, m.ttf, size * m.scale)) != k {
@@ -1977,7 +2160,10 @@ pub fn font_fit_px(f: FontFace, px: f32, min_px: f32, utf8: &str, maxw: i32) -> 
             }
             k -= 1;
         }
-        return 0.0;
+        // (a font of the owner's own is smooth again at the sizes under its smallest step: the search below)
+        if m.ttf < TTF_COUNT {
+            return 0.0;
+        }
     }
     // An outline face: the largest quarter pixel that fits.
     let mut lo = (min_px * 4.0).ceil() / 4.0;
@@ -2037,12 +2223,12 @@ pub fn font_draw_icon(c: &mut Canvas, f: FontFace, cp: u32, r: Rect, gray: u8) {
         let sx = r.w as f32 / ((x1 - x0) as f32 * unit);
         let sy = r.h as f32 / ((y1 - y0) as f32 * unit);
         let px = (sx.min(sy) * 4.0).floor() / 4.0;
-        let gi = glyph_get(st, ttf, px, cp);
+        let gi = glyph_get(st, ttf, px, 0, cp);
         let g = &st.cache[gi];
         if g.bmp.is_empty() {
             return;
         }
-        blit_glyph(c, g, r.x + (r.w - g.w) / 2, r.y + (r.h - g.h) / 2, gray);
+        blit(c, &g.bmp, g.w, g.h, r.x + (r.w - g.w) / 2, r.y + (r.h - g.h) / 2, gray);
     });
 }
 
@@ -2349,7 +2535,7 @@ mod tests {
     fn px_of(f: FontFace, k: i32) -> f32 {
         let (ttf, scale) = with(|st| (face_of(st, f).ttf, face_of(st, f).scale));
         let (a, d, _) = with(|st| vmetrics(&st.font[ttf]));
-        let px = k as f32 * ((a - d) as f32 / k_unit(ttf) as f32) / scale;
+        let px = k as f32 * ((a - d) as f32 / K_UNIT[ttf] as f32) / scale;
         assert_eq!(with(|st| pixel_k(st, ttf, px * scale)), k, "{f:?} at {px} px");
         px
     }
@@ -2390,7 +2576,7 @@ mod tests {
         // An outline face. (Terminess, at its own scale, draws a W about half as wide as the text is high.)
         font_set_family(0);
         for f in [FontFace::Regular, FontFace::Bold, FontFace::Fixed, FontFace::FixedBold] {
-            assert_eq!(with(|st| (k_unit(face_of(st, f).ttf), face_of(st, f).scale)), (0, 1.0), "{f:?} is an outline face");
+            assert_eq!(with(|st| (K_UNIT[face_of(st, f).ttf], face_of(st, f).scale)), (0, 1.0), "{f:?} is an outline face");
             for px in [12.0, 44.0, 512.0, 768.0, 2000.0] {
                 assert_ne!(drawn(f, px, "W"), (0, 0), "{f:?} at {px} px");
                 assert!(drawn(f, px, "Wide").0 > 0, "{f:?} at {px} px");
@@ -2437,7 +2623,7 @@ mod tests {
         ui_set_theme(UiTheme::Gothic);
         for (f, letter) in [(FontFace::Regular, 'W'), (FontFace::Bold, 'W'), (FontFace::Caps, 'l'), (FontFace::Title, 'G')] {
             let ttf = with(|st| face_of(st, f).ttf);
-            assert_ne!(k_unit(ttf), 0, "{f:?} is a pixel face in Gothic");
+            assert_ne!(K_UNIT[ttf], 0, "{f:?} is a pixel face in Gothic");
             let text = letter.to_string();
             let cp = letter as u32;
             // (the letter's design pixels: its glyph at one screen pixel each)
@@ -2775,17 +2961,21 @@ mod tests {
         up();
         // Terminess first, the default, at the sizes every layout was made for
         let t = &FONT_FAMILIES[0];
-        assert_eq!((t.id, t.regular, t.bold, t.scale), ("terminess", TTF_TERM, TTF_TERM_BOLD, 1.0));
+        assert_eq!((t.id, t.regular, t.bold, t.scale), ("terminess", TTF_TERM, Some(TTF_TERM_BOLD), 1.0));
         let mut files = vec![TTF_TERM, TTF_TERM_BOLD];
         for (i, f) in FONT_FAMILIES.iter().enumerate() {
             assert_eq!(font_family_find(f.id.as_bytes()), Some(i));
             assert!(FONT_FAMILIES[..i].iter().all(|g| g.id != f.id && g.web != f.web));
             assert!(f.short.len() <= f.name.len() && f.name.starts_with(f.short.split(' ').next().unwrap()));
-            assert!((1.0..=1.25).contains(&f.scale), "{}", f.id);
-            assert_eq!(font_family_file(i, false), ttf_data(f.regular));
-            assert_eq!(font_family_file(i, true), ttf_data(f.bold));
+            // (a pixel family's scale only says where one whole size gives way to the next)
+            let pixel = K_UNIT[f.regular] != 0;
+            assert!(if pixel { 0.75..=1.25 } else { 1.0..=1.25 }.contains(&f.scale), "{}", f.id);
+            assert_eq!(font_family_file(i, false), Some(ttf_data(f.regular)));
+            assert_eq!(font_family_file(i, true), f.bold.map(ttf_data));
+            assert_eq!((f.bold.is_none(), f.web_bold.is_none()), (pixel, pixel), "{}", f.id);
             if i > 0 {
-                files.extend([f.regular, f.bold]);
+                files.push(f.regular);
+                files.extend(f.bold);
             }
         }
         // every embedded file is a family's, Gothic's or the Japanese one, once
@@ -2871,7 +3061,7 @@ mod tests {
         up();
         let noto = font_family_find(b"noto-sans").unwrap();
         let own = |bold: bool| {
-            let data = Rc::new(font_family_file(noto, bold).to_vec());
+            let data = Rc::new(font_family_file(noto, bold).unwrap().to_vec());
             let mut facts = facts_in_process(&data).unwrap();
             // (the bundled family's scale, and stb's line for the file)
             facts.scale_pm = (FONT_FAMILIES[noto].scale * 1000.0).round() as i32;
@@ -2928,7 +3118,7 @@ mod tests {
         use std::rc::Rc;
         up();
         let face = |family: &[u8]| {
-            let data = Rc::new(font_family_file(font_family_find(family).unwrap(), false).to_vec());
+            let data = Rc::new(font_family_file(font_family_find(family).unwrap(), false).unwrap().to_vec());
             let facts = facts_in_process(&data).unwrap();
             SafeFace::new(data, Rc::new(facts), false).unwrap()
         };
@@ -2995,9 +3185,10 @@ mod tests {
                 }
             }
             // the theme switch: each theme draws its own choice
-            font_set_family(3 - i);
+            let other = FONT_FAMILIES.len() - 1 - i;
+            font_set_family(other);
             ui_set_theme(UiTheme::Classic);
-            assert!(face_shot(FontFace::Regular, 44.0, "Ag") == font_with_family(3 - i, || face_shot(FontFace::Regular, 44.0, "Ag")));
+            assert!(face_shot(FontFace::Regular, 44.0, "Ag") == font_with_family(other, || face_shot(FontFace::Regular, 44.0, "Ag")));
             ui_set_theme(UiTheme::Gothic);
             assert!(face_shot(FontFace::Regular, 44.0, "Hamburg Ag") == classic[0], "{}: Gothic's again after the switch", fam.id);
             font_set_family(0);
@@ -3029,7 +3220,7 @@ mod tests {
         up();
         let noto = font_family_find(b"noto-sans").unwrap();
         let own = |bold: bool| {
-            let data = Rc::new(font_family_file(noto, bold).to_vec());
+            let data = Rc::new(font_family_file(noto, bold).unwrap().to_vec());
             let mut facts = facts_in_process(&data).unwrap();
             facts.scale_pm = (FONT_FAMILIES[noto].scale * 1000.0).round() as i32;
             SafeFace::new(data, Rc::new(facts), false).unwrap()
@@ -3122,7 +3313,7 @@ mod tests {
             let (adv, _, _) = with(|st| missing_box(st, px));
             let hui = with(|st| {
                 let a = face_advance(st, TTF_JP, 0x4f1a);
-                units_to_px(st, TTF_JP, px, a)
+                units_to_px(st, TTF_JP, px, 0, a)
             });
             let w = font_measure(FontFace::Regular, px, name);
             assert!(w > font_measure(FontFace::Regular, px, "\u{4f1a}"), "{px}");
@@ -3166,7 +3357,7 @@ mod tests {
         use std::rc::Rc;
         up();
         let own = || {
-            let data = Rc::new(font_family_file(font_family_find(b"literata").unwrap(), false).to_vec());
+            let data = Rc::new(font_family_file(font_family_find(b"literata").unwrap(), false).unwrap().to_vec());
             let facts = facts_in_process(&data).unwrap();
             SafeFace::new(data, Rc::new(facts), false).unwrap()
         };

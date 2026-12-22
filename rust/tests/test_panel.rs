@@ -294,7 +294,8 @@ fn every_label_fits(m: i32, px: f32) -> (bool, i32) {
 // to 2000 and 9990 to 9999. Every page alone, 1 to 9999, fits. Digits only: no language changes it.
 fn the_page_chip_keeps_one_form_in_a_notebook() {
     check!(font_init() == 0);
-    let styles = [("Gothic", UiTheme::Gothic, 0), ("Terminess", UiTheme::Classic, 0), ("Atkinson", UiTheme::Classic, 1), ("Noto Sans", UiTheme::Classic, 2), ("Literata", UiTheme::Classic, 3)];
+    let styles = [("Gothic", UiTheme::Gothic, 0), ("Terminess", UiTheme::Classic, 0), ("Atkinson", UiTheme::Classic, 1), ("Noto Sans", UiTheme::Classic, 2), ("Literata", UiTheme::Classic, 3),
+                  ("Cozette", UiTheme::Classic, 4), ("creep2", UiTheme::Classic, 5)];
     check!(styles.len() == 1 + FONT_FAMILIES.len());
     // the sizes, with a panel_fit for each
     let mut fits: Vec<PanelFit> = Vec::new();
@@ -338,9 +339,12 @@ fn the_page_chip_keeps_one_form_in_a_notebook() {
             eprintln!("  {name} at {px} px: {whole} counts show the page and the count, {read} pages read, {wrong} wrong");
             check!(wrong == 0);
             check!(alone_cut == 0);
-            // every count under 100 shows the page and the count, as before #119; none of 1000 or more does
-            check!(small == 99 && (big == 0 || px < 31.62));
-            check!(panel_page_label(1, 1, f) == "1 / 1" && panel_page_label(99, 99, f) == "99 / 99");
+            // every count under 100 shows the page and the count, as before #119; none of 1000 or more does. (creep2's
+            // bold digits are wider than any other's at this size: "10 / 10" is 126 px, so from ten pages on its chip
+            // shows the page alone, #628)
+            let creep2 = theme == UiTheme::Classic && FONT_FAMILIES[family].id == "creep2";
+            check!(small == if creep2 { 9 } else { 99 } && (big == 0 || px < 31.62));
+            check!(panel_page_label(1, 1, f) == "1 / 1" && panel_page_label(99, 99, f) == if creep2 { "99" } else { "99 / 99" });
             check!(panel_page_label(1, 1000, f) == "1" && panel_page_label(1995, 2000, f) == "1995");
             check!(panel_page_label(1, 2000, f) == "1" && panel_page_label(9999, 9999, f) == "9999");
         }

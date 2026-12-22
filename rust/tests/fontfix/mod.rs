@@ -21,11 +21,13 @@ const LOW_H: i16 = 100;
 const LSB: i16 = 60;
 pub const ADVANCE: u16 = 580;
 
-/// One glyph: its contours (points, all on the curve), or the glyphs it is made of (index, dx, dy); how far
-/// each point moves right at the heaviest weight (a variable font's deltas; empty: none); its advance.
+/// One glyph: its contours (points, all on the curve but `off`'s), or the glyphs it is made of (index, dx, dy);
+/// how far each point moves right at the heaviest weight (a variable font's deltas; empty: none); its advance.
 #[derive(Clone, Default)]
 pub struct Glyph {
     pub contours: Vec<Vec<(i16, i16)>>,
+    /// the points off the curve, counted over all contours (TrueType only; empty: none)
+    pub off: Vec<usize>,
     pub components: Vec<(u16, i16, i16)>,
     pub bolder: Vec<i16>,
     pub advance: u16,
@@ -157,6 +159,67 @@ pub fn test_font_variable() -> Font {
         f.glyphs[(cp - 0x20 + 1) as usize] = glyph_of(cp as u8 as char, 0, 50);
     }
     f.wght = Some((400, 400, 700));
+    f
+}
+
+/// A pixel font's line in its own pixels, and how many of those are under the baseline.
+pub const PIXEL_ROWS: i32 = 9;
+pub const PIXEL_BELOW: i32 = 2;
+/// How many of its pixels a letter of it advances.
+pub const PIXEL_ADVANCE: i32 = 5;
+
+/// `n` pixels of the pixel font in font units: its line is an em, so a pixel is 111.11 units, and every edge is
+/// rounded to a whole one, as a font tool leaves them.
+pub fn pixel_units(n: i32) -> i16 {
+    (n as f64 * UPEM as f64 / PIXEL_ROWS as f64).round() as i16
+}
+
+/// "Grimoire Test Pixel" (#628): the same letters as a pixel font, nine of its pixels a line, each pixel of a
+/// letter one of them, from one pixel right of the pen on. With one icon that is on no grid, as a tool that patches
+/// icons into a font leaves them: the heart (U+2665), a diamond.
+pub fn test_font_pixel(style: &str, weight: u16) -> Font {
+    let mut f = test_font(style, weight);
+    f.family = "Grimoire Test Pixel".into();
+    (f.ascent, f.descent) = (pixel_units(PIXEL_ROWS - PIXEL_BELOW), pixel_units(-PIXEL_BELOW));
+    let wide = if weight >= 600 { 1 } else { 0 };
+    for cp in 0x20u16..0x7F {
+        let mut g = Glyph { advance: pixel_units(PIXEL_ADVANCE + wide) as u16, ..Default::default() };
+        for (row, line) in rows(cp as u8 as char).unwrap_or(["..."; 5]).iter().enumerate() {
+            for (x, _) in line.char_indices().filter(|c| c.1 == '#') {
+                let (x0, x1) = (pixel_units(x as i32 + 1), pixel_units(x as i32 + 2 + wide));
+                let (y0, y1) = (pixel_units(4 - row as i32), pixel_units(5 - row as i32));
+                g.contours.push(vec![(x0, y0), (x0, y1), (x1, y1), (x1, y0)]);
+            }
+        }
+        f.glyphs[(cp - 0x20 + 1) as usize] = g;
+    }
+    f.map.push((PIXEL_ICON as u16, f.glyphs.len() as u16));
+    f.glyphs.push(Glyph { contours: vec![vec![(40, 210), (305, 590), (570, 210), (305, -170)]], advance: 620, ..Default::default() });
+    f
+}
+
+/// The pixel font's icon, off its grid: 530 units wide and 760 high, its advance six pixels to the nearest.
+pub const PIXEL_ICON: char = '\u{2665}';
+pub const PIXEL_ICON_HIGH: i32 = 760;
+pub const PIXEL_ICON_ADVANCE: i32 = 6;
+
+/// The pixel font with one letter that is not: a corner of its S cut by a curve.
+pub fn pixel_curved() -> Font {
+    let mut f = test_font_pixel("Regular", 400);
+    f.family = "Grimoire Test Curved".into();
+    let g = gid(&f, 'S');
+    f.glyphs[g].off = vec![1];
+    f
+}
+
+/// The pixel font with one letter half a pixel to the right.
+pub fn pixel_half_off() -> Font {
+    let mut f = test_font_pixel("Regular", 400);
+    f.family = "Grimoire Test Half".into();
+    let g = gid(&f, 'S');
+    for p in f.glyphs[g].contours.iter_mut().flatten() {
+        p.0 += pixel_units(1) / 2;
+    }
     f
 }
 
@@ -384,7 +447,7 @@ fn glyf_of(g: &Glyph) -> Vec<u8> {
     }
     w16(&mut v, 0); // no instructions
     let pts: Vec<(i16, i16)> = g.contours.iter().flatten().copied().collect();
-    v.extend(std::iter::repeat_n(1u8, pts.len())); // every point on the curve, coordinates as words
+    v.extend((0..pts.len()).map(|i| !g.off.contains(&i) as u8)); // on the curve or off it, coordinates as words
     let mut last = 0i16;
     for p in &pts {
         wi16(&mut v, p.0.wrapping_sub(last));

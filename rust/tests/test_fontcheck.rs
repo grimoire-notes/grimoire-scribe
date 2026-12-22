@@ -153,6 +153,12 @@ fn good_fonts_pass() {
 
     let (c, ..) = passed(check_font(&otf(&test_font("Regular", 400), 0, false), 44));
     check!(c.mapped == 95 && c.skip.is_empty() && (c.ascent, c.descent) == (800, -200));
+    // a pixel font's grid (#628) crosses the worker's pipe with the rest; its preview is in whole blocks: black and
+    // white alone, where the others' edges are gray
+    let (g, blocks, ..) = passed(check_font(&ttf(&test_font_pixel("Regular", 400)), 44));
+    check!(g.pitch_milli == facts_in_process(&ttf(&test_font_pixel("Regular", 400))).unwrap().pitch_milli && (g.rows() - PIXEL_ROWS as f32).abs() < 0.05);
+    check!(blocks.iter().all(|&v| v == 0 || v == 255) && blocks.contains(&0) && pv.iter().any(|&v| v != 0 && v != 255));
+    check!(f.pitch_milli == 0 && v.pitch_milli == 0 && c.pitch_milli == 0);
     let (c2, ..) = passed(check_font(&otf(&test_font("Regular", 400), 2, false), 44));
     check!(c2.skip.is_empty());
 
@@ -994,7 +1000,7 @@ fn a_first_trys_mark_counts_only_for_its_own_check() {
     let digest = hex32(&sha256(&bytes));
     let mark_says = |r: &str, kinds: &str| {
         let m = with_ext(r, "slow");
-        m.len() == 1 && std::fs::read(&m[0]).is_ok_and(|b| b == format!("grimoire-font 2 slow {kinds} {digest}\n").as_bytes())
+        m.len() == 1 && std::fs::read(&m[0]).is_ok_and(|b| b == format!("grimoire-font 3 slow {kinds} {digest}\n").as_bytes())
     };
     let verdict = |r: &str| with_ext(r, "font").first().and_then(|p| std::fs::read_to_string(p).ok()).unwrap_or_default();
     let hang = |on: bool| {
@@ -1021,7 +1027,7 @@ fn a_first_trys_mark_counts_only_for_its_own_check() {
     set_back(&mark);
     let (rc, text) = with_log(&format!("{r}/second.log"), job);
     check!(rc == 0 && text.contains("glyphs take too long to draw again"));
-    check!(verdict(&r).starts_with("grimoire-font 2\n") && verdict(&r).contains("\nwhy=slow\n") && with_ext(&r, "slow").is_empty());
+    check!(verdict(&r).starts_with("grimoire-font 3\n") && verdict(&r).contains("\nwhy=slow\n") && with_ext(&r, "slow").is_empty());
     std::env::remove_var("GRIMOIRE_FONT_TEST_SLOW");
 
     // The leftovers, then one check that runs out of time: a first try too. (Under the test watchdog the wait
@@ -1075,7 +1081,7 @@ fn a_first_trys_mark_counts_only_for_its_own_check() {
     // A mark of other bytes (another file had this name, size and time), a mark of another verdict number, and
     // a mark with a word this version does not write: each is no first try, and goes.
     let other = hex32(&sha256(b"another file"));
-    for (i, text) in [format!("grimoire-font 2 slow glyphs {other}\n"), format!("grimoire-font 3 slow glyphs {digest}\n"), format!("grimoire-font 2 slow often {digest}\n"), format!("grimoire-font 2 slow glyphs {digest}")].iter().enumerate() {
+    for (i, text) in [format!("grimoire-font 3 slow glyphs {other}\n"), format!("grimoire-font 4 slow glyphs {digest}\n"), format!("grimoire-font 3 slow often {digest}\n"), format!("grimoire-font 3 slow glyphs {digest}")].iter().enumerate() {
         let r = root(&format!("not-its-mark-{i}"));
         put(&r, "Other.ttf", &bytes);
         let key = only_key();

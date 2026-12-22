@@ -1009,12 +1009,13 @@ checked again.
   only with its companion in `fonts/.cache/`: a pass with `<key>.pgm`, a refusal with `<key>.no`.
 
   ```text
-  grimoire-font 2
+  grimoire-font 3
   hash=<SHA-256 of the whole file, 64 lower-case hex digits: what sha256sum prints>
   size=<the file's size in bytes>
   ok=1                            or  why=unreadable | nolatin | format | slow
   upem=<units per em, 16 to 16384>
   ascent=<units above the baseline>     descent=<units below it, as a magnitude>
+  pitch=<a pixel font's grid: the units one of its design pixels takes, in thousandths; 0: it has none>
   scale=<how much bigger than asked its text is drawn, in thousandths: 850 to 1250>
   weight=<its weight class, 1 to 1000>  italic=<0|1>
   mapped=<glyphs its cmap maps, 1 to 65535>
@@ -1030,10 +1031,16 @@ checked again.
   A refusal ends with its `why=` line. The lines from `upem` on are there only with `ok=1`, and then all
   of them are, each on a line of its own (`wght` and `bold` only for a font with a weight axis). `ascent`
   and `descent` are the font's own unless they are far from what its letters reach (then what they reach).
+  `pitch` (from the verdicts numbered 3 on, issue #628) is there for a font whose ASCII letters and digits are made
+  of horizontal and vertical lines alone, with every point on one grid and some side of a letter one step of it long;
+  its line (`ascent` and `descent`) is 6 to 64 steps high, and it has no weight axis. Such a font is drawn at a whole
+  number of screen pixels a step (docs/DESIGN.md, Your own fonts). A `pitch` outside that range, or beside a
+  `wght` line, makes the file no verdict.
   Grimoire draws a font only when the bytes it reads hash to `hash`; other bytes under the same name, size
   and time are checked again. The first line's
   number stands for the text and for the check's rules together: 2.1.0 wrote `grimoire-font 1` with a
-  16-digit FNV-1a 64 `hash`, which is no verdict now, so each font is checked once more after the update.
+  16-digit FNV-1a 64 `hash`, and the versions before 2.5 `grimoire-font 2` with no `pitch` line; neither is a
+  verdict now, so each font is checked once more after the update.
   On the Kindle a `<key>.font` in `fonts/.cache/` is 2.1.0's: it is not read and not written, and goes when
   its font file does.
 - `<key>.pgm`, the preview (P5 PGM): the family's name (and its style, unless Regular) drawn in the font,
@@ -1047,7 +1054,7 @@ checked again.
   agree: the font is left for one more try. The line is
 
   ```text
-  grimoire-font 2 slow <time | glyphs | time,glyphs> <SHA-256 of the whole font file, 64 hex digits>
+  grimoire-font 3 slow <time | glyphs | time,glyphs> <SHA-256 of the whole font file, 64 hex digits>
   ```
 
   the verdict's number, how the earlier checks ended, and the bytes they were of. A mark that does not read
@@ -2323,7 +2330,7 @@ owner's to copy back or delete. Older versions ignore it.
 | `whatsnew_seen` | the version whose What's new notes were last shown or due (`2.0.0-rc.11`): the first start after an update opens them once over the Library, when the file was saved by a Grimoire before (it has `settings_version`) and this names another version, every update (since 2.0.0 whatever `whatsnew_hide` says). A file without `settings_version` (a fresh start, or one written by hand) records the running version as seen. Written after `shape_min_mm`. Since 2.0.0-rc.11, as `gestures` |
 | `whatsnew_hide` | 0 or 1: What's new's Don't show this again of 2.0.0-rc.11 to 2.0.0-beta.2, off by default; there, on, an update opened no notes by themselves (the bat in the Library's top bar still opened them). Since 2.0.0 the box is gone (the owner's rule of 2026-11-05: every update opens What's new once): the key is read and written back as it was, so those versions keep its meaning, but it is never set and not used. Written after `whatsnew_seen`. Since 2.0.0-rc.11, as `gestures` |
 | `shape_corner` | 0 to 100: Smart shapes' Corner roundness, the corners of a snapped rectangle, square, quad or triangle rounded by this percentage of the largest radius the shape holds (one radius for every corner; at 100 the arcs at the ends of its tightest edge meet in its middle, so a square is a circle), 0 (Sharp) by default, clamped to 0..100. The arcs are part of the stroke's points (the stroke is ink); link areas keep sharp corners. Written after `whatsnew_hide`. Since 2.0.0-rc.12, as `gestures` |
-| `font` | Classic's font, Settings > Font: `terminess` (the default, also when the key is missing), `atkinson` (Atkinson Hyperlegible Next), `noto-sans` (Noto Sans) or `literata` (Literata). Every screen's text in Classic, the share pages' too; never a page, a paper label, the clock, a PDF or a picture, and never the icons. Gothic keeps its own faces whatever it says (the line stays; since 2.5, issue #618, Gothic has a font of its own in `font_gothic`). A value this version does not have (a later one's font) draws as Terminess and is written back as it was (below) until a font is picked and applied with Done. Written after `shape_corner`. Since 2.1.0; older versions keep the line as one they do not know. Since 2.1.0-beta.2 also `file:<path>`, a font of the owner's own by its path under `fonts/` (`file:Inter.ttf`, `file:Inter/Inter-Regular.ttf`; Your own fonts): used when the file is there, passed its check and the crash guard lets it in, else Terminess draws and the line stays as it is (the file put back brings the font back); the share pages get Terminess. 2.1.0-beta.1 reads it as a font it does not have |
+| `font` | Classic's font, Settings > Font: `terminess` (the default, also when the key is missing), `atkinson` (Atkinson Hyperlegible Next), `noto-sans` (Noto Sans), `literata` (Literata) or, since 2.5 (issue #628), `cozette` (Cozette) or `creep2` (creep2), pixel fonts. Every screen's text in Classic, the share pages' too; never a page, a paper label, the clock, a PDF or a picture, and never the icons. Gothic keeps its own faces whatever it says (the line stays; since 2.5, issue #618, Gothic has a font of its own in `font_gothic`). A value this version does not have (a later one's font) draws as Terminess and is written back as it was (below) until a font is picked and applied with Done. Written after `shape_corner`. Since 2.1.0; older versions keep the line as one they do not know. Since 2.1.0-beta.2 also `file:<path>`, a font of the owner's own by its path under `fonts/` (`file:Inter.ttf`, `file:Inter/Inter-Regular.ttf`; Your own fonts): used when the file is there, passed its check and the crash guard lets it in, else Terminess draws and the line stays as it is (the file put back brings the font back); the share pages get Terminess. 2.1.0-beta.1 reads it as a font it does not have |
 | `font_bold` | `file:<path>`: the Bold file to draw a custom `font`'s bold with, for a hand to set. The line is not there unless it was set: without it bold comes from the font's weight axis, else from the Bold file of its family in the same folder (weight 600 or more, upright), else the regular is overprinted. Any other value is not used and is written back as it was. Picking another font in Settings > Font removes it. Written after `font`. Since 2.1.0-beta.2; older versions keep the line as one they do not know |
 | `files_card` | `1`: the Files card is the Library's last card (2.2). The line is not there unless the card is shown: "Show Files in Library" in the file picker's root writes it, the card's Hide from Library takes it away. `0` reads as absent. Any other value is not used (the card is hidden) and is written back as it was. Written after `font_bold`. Since 2.2; older versions keep the line as one they do not know |
 | `files_sort` | Files' order: `newest` (the newest first) or `size` (the largest first); absent, or `name`, by name (the default, not written). Folders come first in each. Read exactly as written: any other value (another case, a later version's) sorts by name and is written back as it was until the order is changed. Written after `files_card`. Since 2.2, as `files_card` |
@@ -2342,7 +2349,7 @@ owner's to copy back or delete. Older versions ignore it.
 | `status_mode` | Retired status-strip preference. New saves write 1 (corner). Legacy 0 becomes the small enabled top-left corner, 2 becomes an off corner (`status_on` 0, which in a file with a `settings_version` of 1 to 4 then reads as 1 once, as `settings_version` says). There is no reserved strip or mode selector. `status-mode` is a compatibility alias for the corner toggle. |
 | `shortcuts_enabled` | 0 or 1: keyboard and controller shortcuts, off by default (`shortcuts.ini`, below). Since 2.0.0-beta.1; 1.1.0-beta.1 and 1.1.0-beta.2 keep the line and have no shortcuts, 1.0.0-beta drops it on its next save |
 | `link_on` | 0 or 1: Link to Napture (2.4; Settings > General's Link to Napture row), off by default and written only when on: while it is on and the Kindle is awake, the share server stays up for computers paired through Napture, without the Share screen. Pairing and the paired computers are not here but in `root/.link/state`, which holds the link's keys: no file to share. Turning the link off keeps the computers paired; Settings > Paired computers forgets them (with the link on or off). Earlier versions carry the unknown key |
-| `font_gothic` | Gothic's font (2.5, issue #618; Settings > Font in Gothic): the values of `font` (`terminess`, `atkinson`, `noto-sans`, `literata`, or `file:<path>` for a font of the owner's own, under the same rules), drawing Gothic's text, bold and caps; its titles stay Jacquard 24, paper labels and icons Terminess. Absent (the default, not written), Gothic draws its own faces, as before 2.5, and Settings shows "Theme's own"; an empty value reads the same and is not written. A value this version does not have draws Gothic's own faces and is written back as it was until a font is picked. Picking Theme's own removes the line. The share pages keep Gothic's own faces whatever it says. Written after `link_on`. Earlier versions keep the line as one they do not know (so Gothic on them is its own faces) |
+| `font_gothic` | Gothic's font (2.5, issue #618; Settings > Font in Gothic): the values of `font` (`terminess`, `atkinson`, `noto-sans`, `literata`, `cozette`, `creep2`, or `file:<path>` for a font of the owner's own, under the same rules), drawing Gothic's text, bold and caps; its titles stay Jacquard 24, paper labels and icons Terminess. Absent (the default, not written), Gothic draws its own faces, as before 2.5, and Settings shows "Theme's own"; an empty value reads the same and is not written. A value this version does not have draws Gothic's own faces and is written back as it was until a font is picked. Picking Theme's own removes the line. The share pages keep Gothic's own faces whatever it says. Written after `link_on`. Earlier versions keep the line as one they do not know (so Gothic on them is its own faces) |
 | `font_gothic_bold` | `file:<path>`: as `font_bold`, for a custom `font_gothic`. Not there unless it was set; picking another font for Gothic removes it. Written after `font_gothic`. Since 2.5, as `font_gothic` |
 | `controller` | 0 or 1: start the Bluetooth helper with Grimoire (Settings > Pair > Bluetooth controller, Settings > Controller before 2.0.0-beta.2; docs/SHORTCUTS.md), off by default; it only starts while shortcuts are on too. Since 2.0.0-beta.5; versions before keep the line (from 1.0.0-beta.2 on) or drop it (1.0.0-beta), and start nothing |
 | `updates` | `stable` (releases only) or `preview` (betas too): which of Grimoire's feeds Settings > Updates checks (docs/KPM.md, Updating). Absent: by the running version (a beta or RC: preview). Since 2.0.0-beta.5; versions before keep or drop it as above |
@@ -3108,7 +3115,7 @@ What 2.1.0 does with what a version that numbers its font verdicts 2 writes (rea
 
 | new data (font verdicts numbered 2) | 2.1.0 |
 |---|---|
-| a font's verdict (`grimoire-font 2`; on the Kindle in `/var/local/grimoire`), `fonts/.cache/<key>.no` | 2.1.0 never looks outside the storage: on the Kindle it keeps and reads its own `fonts/.cache/<key>.font`, which the later version never reads there and leaves alone, so a font 2.1.0 had checked is ready at once. Where the later version keeps its verdicts in `fonts/.cache/`, 2.1.0 takes `grimoire-font 2` as no verdict and checks the font once. `<key>.no` is a name it does not read; it goes with its font file |
+| a font's verdict (`grimoire-font 2`, since 2.5 `grimoire-font 3`; on the Kindle in `/var/local/grimoire`), `fonts/.cache/<key>.no` | 2.1.0 never looks outside the storage: on the Kindle it keeps and reads its own `fonts/.cache/<key>.font`, which the later version never reads there and leaves alone, so a font 2.1.0 had checked is ready at once. Where the later version keeps its verdicts in `fonts/.cache/`, 2.1.0 takes `grimoire-font 2` as no verdict and checks the font once. `<key>.no` is a name it does not read; it goes with its font file |
 | `fonts/.cache/<key>.slow` with its line of text | 2.1.0 knows the mark by its name and time and never reads what it holds: it takes it as the mark of a first check of its own that ran out of time |
 
 What 2.1.0 and the versions before it do with KOReader's hand-over by path (2.2):
