@@ -7889,7 +7889,7 @@ fn font_apply_pick(a: &mut App) -> bool {
         // owner's own that could not be loaded just now (too little memory free, or its file changed).
         app_toast(a, tr("Couldn't use that font."), 3000);
     }
-    httpd_restyle(ui_theme() == UiTheme::Gothic); // (the share pages, if Live view is on)
+    httpd_restyle(ui_theme()); // (the share pages, if Live view is on)
     settings_save(&a.settings);
     true
 }
@@ -7995,7 +7995,7 @@ pub fn library_fonts_checked(a: &mut App, changed: bool) {
         font_notice(a);
     }
     if changed {
-        httpd_restyle(ui_theme() == UiTheme::Gothic);
+        httpd_restyle(ui_theme());
         redraw(a, RefreshMode::Full);
     } else if lib(a).modal == Modal::Font && !lib(a).files.open {
         // (not while the font pick is over the sheet: its rows are drawn when the pick closes)
@@ -10542,18 +10542,7 @@ fn act(a: &mut App, h: &Hit) {
             redraw(a, RefreshMode::Ui);
         }
         H_SET_THEME => {
-            a.settings.theme = if a.settings.theme == UiTheme::Classic as i32 {
-                UiTheme::Gothic as i32
-            } else {
-                UiTheme::Classic as i32
-            };
-            ui_set_theme(if a.settings.theme == UiTheme::Classic as i32 {
-                UiTheme::Classic
-            } else {
-                UiTheme::Gothic
-            });
-            crate::userfonts::userfonts_apply(a); // (the theme's own choice of font, #618)
-            httpd_restyle(ui_theme() == UiTheme::Gothic);
+            crate::app::app_next_theme(a);
             settings_save(&a.settings);
             redraw(a, RefreshMode::Full);
         }
@@ -12329,7 +12318,7 @@ pub fn library_enter(a: &mut App) {
         // The font settings.ini asks for, if its check ended while a notebook was open: from now on (never in
         // the middle of a page).
         if crate::userfonts::userfonts_waiting() && crate::userfonts::userfonts_apply(a) {
-            httpd_restyle(ui_theme() == UiTheme::Gothic);
+            httpd_restyle(ui_theme());
         }
     }
     let s = lib(a);

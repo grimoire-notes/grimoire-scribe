@@ -66,6 +66,7 @@
 use crate::assets::*;
 use crate::live_keys::{LiveKey, LiveKeys, live_key_name};
 use crate::prelude::*;
+use crate::theme::{ShareType, ThemeSpec};
 use std::cell::RefCell;
 use std::ffi::CStr;
 use std::net::Ipv4Addr;
@@ -428,8 +429,9 @@ struct State {
     export_here: bool,
     listen: i32,
     dpi: f32,
-    gothic: bool,
-    /// Classic's font when the server started (FONT_FAMILIES), as gothic is the style then
+    /// the theme the pages are in, as httpd_acquire or httpd_restyle was last given it
+    theme: UiTheme,
+    /// the family chosen for that theme then (FONT_FAMILIES), for a theme whose pages use it (ShareType::Family)
     font: usize,
     served: i32,
     /// HTTPD_SHARE, HTTPD_LIVE: who keeps the server up
@@ -487,7 +489,7 @@ impl Default for State {
             export_here: false,
             listen: -1,
             dpi: 300.0,
-            gothic: true,
+            theme: UiTheme::default(),
             font: 0,
             served: 0,
             owners: 0,
@@ -527,8 +529,12 @@ fn with<R>(f: impl FnOnce(&mut State) -> R) -> R {
 fn dpi() -> f32 {
     with(|s| s.dpi)
 }
-fn gothic() -> bool {
-    with(|s| s.gothic)
+/// The row of the theme the pages are in, which need not be the one in use.
+fn theme_spec() -> &'static ThemeSpec {
+    with(|s| s.theme).spec()
+}
+fn set_theme(theme: UiTheme) {
+    with(|s| (s.theme, s.font) = (theme, font_theme_family(theme).unwrap_or(0)));
 }
 fn family() -> &'static FontFamily {
     &FONT_FAMILIES[with(|s| s.font).min(FONT_FAMILIES.len() - 1)]
@@ -581,17 +587,14 @@ fn set_nonblock(fd: i32) {
     }
 }
 
-fn httpd_start(port: i32, dpi: f32, gothic: bool) -> i32 {
+fn httpd_start(port: i32, dpi: f32, theme: UiTheme) -> i32 {
     httpd_stop();
     // SAFETY: signal(2) with SIG_IGN installs no handler code; the disposition is the process's, as in the C.
     unsafe {
         libc::signal(libc::SIGPIPE, libc::SIG_IGN);
     }
-    with(|s| {
-        s.dpi = dpi;
-        s.gothic = gothic;
-        s.font = font_family();
-    });
+    with(|s| s.dpi = dpi);
+    set_theme(theme);
     // SAFETY: socket takes no pointers.
     let fd = unsafe { libc::socket(libc::AF_INET, libc::SOCK_STREAM, 0) };
     if fd < 0 {
@@ -635,10 +638,10 @@ fn httpd_start(port: i32, dpi: f32, gothic: bool) -> i32 {
 }
 
 /// Keeps the server up for owner (HTTPD_SHARE, HTTPD_LIVE or HTTPD_LINK), starting it on 0.0.0.0:port if no
-/// owner had it: 0, or -1 when it could not start. gothic: the pages use the Gothic style's fonts (else
-/// Classic's: the font in use as it starts, font_family).
-pub fn httpd_acquire(owner: u32, port: i32, dpi: f32, gothic: bool) -> i32 {
-    if with(|s| s.listen) < 0 && httpd_start(port, dpi, gothic) != 0 {
+/// owner had it: 0, or -1 when it could not start. theme: the one the pages are in if this starts it, in the
+/// font chosen for it now where its pages use that one.
+pub fn httpd_acquire(owner: u32, port: i32, dpi: f32, theme: UiTheme) -> i32 {
+    if with(|s| s.listen) < 0 && httpd_start(port, dpi, theme) != 0 {
         return -1;
     }
     // (Share coming: a token of its own for its page to send a PDF with, issue #175)
@@ -666,14 +669,11 @@ pub fn httpd_live_for_link(on: bool) {
 }
 
 /// The style changed while the server may be up (Live view keeps it up across screens): the pages
-/// take gothic (as httpd_acquire's) and Classic's font in use now (font_family). The pages are made
+/// take this theme, and the font chosen for it now, as httpd_acquire's do. The pages are made
 /// for each request, so the next one is in the new style; a page already open keeps its own until
 /// it loads again.
-pub fn httpd_restyle(gothic: bool) {
-    with(|s| {
-        s.gothic = gothic;
-        s.font = font_family();
-    });
+pub fn httpd_restyle(theme: UiTheme) {
+    set_theme(theme);
 }
 
 /// owner is done with it: the server stops once no owner is left (its downloads and connections
@@ -861,8 +861,9 @@ fn accented_letter(s: &[u8]) -> bool {
 // ASCII go without it, in spans of class na (studio.js does the same): legible, a little lighter
 // than the rest.
 fn html_esc_bold(b: &mut Buf, s: &[u8]) {
-    if !gothic() {
-        return html_esc(b, s);
+    match theme_spec().share_type {
+        ShareType::Family => return html_esc(b, s),
+        ShareType::Pixel => {}
     }
     let mut s = cbytes(s);
     while !s.is_empty() {
@@ -1436,9 +1437,9 @@ const K_CSS_COMMON: &str = concat!(
     ".bat{width:calc(var(--bp,2px)*43);height:calc(var(--bp,2px)*14);fill:currentColor;shape-rendering:crispEdges;",
     "flex:none}h1.brand{display:flex;align-items:center;gap:.35em}"
 );
-const K_CSS_CLASSIC: &str =
+const K_CSS_FAMILY: &str =
     "h1{font-size:28px}h2{font-size:20px}h1,h2,.name,.big,b,strong{font-weight:bold}.meta{font-size:13px}";
-const K_CSS_GOTHIC: &str = concat!(
+const K_CSS_PIXEL: &str = concat!(
     ":root{--px:1.5px;--pxs:1px;--tp:1px;--tp1:1.5px;--bp:var(--tp1)}",
     "body{font-family:'Grimoire Text',ui-monospace,monospace;font-size:calc(var(--px)*18.6667);",
     "line-height:calc(var(--px)*20);font-synthesis:none}",
@@ -1472,46 +1473,58 @@ fn page_head(b: &mut Buf, title: &[u8]) {
         GRIMOIRE_VERSION,
         GRIMOIRE_VERSION
     );
-    let gothic = gothic();
-    if gothic {
-        script_open(b);
-        buf_puts(b, K_JS_PIXELS);
-        buf_puts(b, "</script>");
+    let t = theme_spec();
+    match t.share_type {
+        ShareType::Pixel => {
+            script_open(b);
+            buf_puts(b, K_JS_PIXELS);
+            buf_puts(b, "</script>");
+        }
+        ShareType::Family => {}
     }
     // The fonts go out with their licenses (route_font): the style that loads them says where.
     buf_puts(b, "<style>/* The fonts' licenses: /font/licenses.txt */");
-    if gothic {
-        buf_printf!(
-            b,
-            "@font-face{font-family:'Grimoire Title';src:url(/font/jacquard24.ttf?v=%s) \
-             format('truetype');font-display:swap}@font-face{font-family:'Grimoire Text';\
-             src:url(/font/jersey10.ttf?v=%s) format('truetype');font-display:swap}",
-            GRIMOIRE_VERSION,
-            GRIMOIRE_VERSION
-        );
-        buf_puts(b, K_CSS_GOTHIC);
-    } else {
-        let f = family();
-        buf_printf!(
-            b,
-            "@font-face{font-family:'Grimoire Text';src:url(/font/%s?v=%s) \
-             format('truetype');font-weight:400;font-display:swap}@font-face{font-family:'Grimoire Text';\
-             src:url(/font/%s?v=%s) format('truetype');font-weight:700;font-display:swap}\
-             @font-face{font-family:'Grimoire Mono';src:url(/font/terminess.ttf?v=%s) format('truetype');\
-             font-display:swap}",
-            f.web[0],
-            GRIMOIRE_VERSION,
-            f.web[1],
-            GRIMOIRE_VERSION,
-            GRIMOIRE_VERSION
-        );
-        // (Terminess goes on as the font installed under its Nerd Fonts name, then the system's)
-        let fallback = if f.css_generic == "monospace" { "'Terminess Nerd Font',ui-monospace,Menlo,monospace" } else { f.css_generic };
-        buf_printf!(b, "body{font-family:'Grimoire Text',%s;font-size:16px}", fallback);
-        buf_puts(b, K_CSS_CLASSIC);
+    match t.share_type {
+        ShareType::Pixel => css_pixel(b),
+        ShareType::Family => css_family(b),
     }
     buf_puts(b, K_CSS_COMMON);
-    buf_printf!(b, "</style></head><body class=%s>", if gothic { "gothic" } else { "classic" });
+    buf_printf!(b, "</style></head><body class=%s>", t.share_class);
+}
+
+// The pixel faces' style.
+fn css_pixel(b: &mut Buf) {
+    buf_printf!(
+        b,
+        "@font-face{font-family:'Grimoire Title';src:url(/font/jacquard24.ttf?v=%s) \
+         format('truetype');font-display:swap}@font-face{font-family:'Grimoire Text';\
+         src:url(/font/jersey10.ttf?v=%s) format('truetype');font-display:swap}",
+        GRIMOIRE_VERSION,
+        GRIMOIRE_VERSION
+    );
+    buf_puts(b, K_CSS_PIXEL);
+}
+
+// The style of the family chosen for the theme.
+fn css_family(b: &mut Buf) {
+    let f = family();
+    buf_printf!(
+        b,
+        "@font-face{font-family:'Grimoire Text';src:url(/font/%s?v=%s) \
+         format('truetype');font-weight:400;font-display:swap}@font-face{font-family:'Grimoire Text';\
+         src:url(/font/%s?v=%s) format('truetype');font-weight:700;font-display:swap}\
+         @font-face{font-family:'Grimoire Mono';src:url(/font/terminess.ttf?v=%s) format('truetype');\
+         font-display:swap}",
+        f.web[0],
+        GRIMOIRE_VERSION,
+        f.web[1],
+        GRIMOIRE_VERSION,
+        GRIMOIRE_VERSION
+    );
+    // (Terminess goes on as the font installed under its Nerd Fonts name, then the system's)
+    let fallback = if f.css_generic == "monospace" { "'Terminess Nerd Font',ui-monospace,Menlo,monospace" } else { f.css_generic };
+    buf_printf!(b, "body{font-family:'Grimoire Text',%s;font-size:16px}", fallback);
+    buf_puts(b, K_CSS_FAMILY);
 }
 
 // The fonts the pages use: the binary's own copies, cached by the browser for a year (the
@@ -4818,9 +4831,9 @@ mod tests {
         // a cut character at the end reads as the C reads it: its continuation byte is 0
         assert!(accented_letter(b"\xc3") && !accented_letter(b""));
         // the Classic style has no shadow to spare
-        with(|s| s.gothic = false);
+        with(|s| s.theme = UiTheme::Classic);
         assert_eq!(bold("\u{dc}ber".as_bytes()), "\u{dc}ber");
-        with(|s| s.gothic = true);
+        with(|s| s.theme = UiTheme::Gothic);
     }
 
     // The top of a page in each style, Classic in each of its fonts: its CRC-32 with the version taken out (recorded
@@ -4829,8 +4842,9 @@ mod tests {
     fn a_pages_head_is_the_themes() {
         let was = i18n_current();
         i18n_set("en");
-        let heads = [(true, 0), (false, 0), (false, 1), (false, 2), (false, 3)].map(|(gothic, font)| {
-            with(|s| (s.gothic, s.font) = (gothic, font));
+        const STYLES: [(UiTheme, usize); 5] = [(UiTheme::Gothic, 0), (UiTheme::Classic, 0), (UiTheme::Classic, 1), (UiTheme::Classic, 2), (UiTheme::Classic, 3)];
+        let heads = STYLES.map(|(theme, font)| {
+            with(|s| (s.theme, s.font) = (theme, font));
             let mut b = Buf::default();
             page_head(&mut b, b"Notes & ink");
             let text = String::from_utf8(b.data).unwrap().replace(GRIMOIRE_VERSION, "V");
@@ -4838,7 +4852,7 @@ mod tests {
             let text = if nonce.is_empty() { text } else { text.replace(&nonce, "N") };
             text.bytes().fold(!0u32, |crc, b| (0..8).fold(crc ^ b as u32, |c, _| if c & 1 != 0 { 0xEDB88320 ^ (c >> 1) } else { c >> 1 })) ^ !0
         });
-        with(|s| (s.gothic, s.font) = (true, 0));
+        with(|s| (s.theme, s.font) = (UiTheme::Gothic, 0));
         i18n_set(was);
         assert_eq!(heads, [0x40675e20, 0x23613ccd, 0x4dc9ca76, 0x974a3091, 0xfc60cc3d], "{heads:#010x?}");
     }

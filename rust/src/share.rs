@@ -1036,13 +1036,13 @@ fn back_screen(a: &mut App) -> ScreenId {
 }
 
 fn start(a: &mut App) {
-    let gothic = ui_theme() == UiTheme::Gothic;
+    let theme = ui_theme();
     let (port, dpi) = (a.settings.http_port, a.dpi);
     httpd_share_pairing(!a.settings.share_trusted); // (issue #422: asked of every browser unless the network is trusted)
     let started = if s(a).live {
-        httpd_acquire(HTTPD_LIVE, port, dpi, gothic) == 0
+        httpd_acquire(HTTPD_LIVE, port, dpi, theme) == 0
     } else {
-        httpd_acquire(HTTPD_SHARE, port, dpi, gothic) == 0
+        httpd_acquire(HTTPD_SHARE, port, dpi, theme) == 0
     };
     s(a).started = started;
     app_watch_server(a);
