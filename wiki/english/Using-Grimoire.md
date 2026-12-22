@@ -180,7 +180,8 @@ with the scroll wheel, a trackpad pinch, or the - + 0 keys), **Picture in pictur
 full screen, recording, **View settings** (transparent paper, colors, warmth and brightness, the
 pen dot, the toolbar and clock layers, latency) and **Keys**. Picture in picture floats the page
 over your other windows; keep the original tab open meanwhile, and close the small window to bring
-the view back. Grimoire's toasts show in the browser too.
+the view back. In Safari on a Mac the floating picture can be half the display's height at most, so **Pop out**
+beside it opens the page in a window of any size. Grimoire's toasts show in the browser too.
 
 A small icon in the top right corner says it is on; **Stop** on its card turns it off, and it
 turns itself off after 10 minutes with nobody watching. Plain HTTP: use it on a network you trust.

@@ -243,6 +243,17 @@
   expected to go; that part is drawn anew each time and is never in the page, a recording or anything saved. With
   Latency on, a choice beside its figures, Drawn ahead, sets it to 0 (off), 6, 8 or 10 ms, and the browser keeps it.
   The Latency figures were read too high before; a part of their fall is that alone. Not yet seen on a real screen.
+- **Picture in picture in Safari** (#640). The first press floats the picture; before, a press could say that the browser
+  would not, and the second did it. Where Safari does refuse, the line says to press again, and that press asks it again
+  before a window opens instead. The floating picture is drawn sharp for its window as it opens, at any zoom of the page.
+  With Safari covered, what the pen does is drawn as it comes, with no timer to wait for, and the page is not stopped after some
+  minutes. After a stall of the Wi-Fi, on the page too, the line runs up to the pen, where parts of it leapt ahead; where the
+  picture comes more than 50 ms before the pen's own stream they still do. macOS keeps a
+  floating picture to half the display's height, so on a Mac a second button, Pop out, opens the picture in a window of
+  its own, of any size, which takes the picture's shape half a second after a resize, unless a window manager keeps
+  it in another. Not yet seen in Safari.
+- New texts: Pop out's line and its help in Live view's View settings; Spanish has them, Japanese and Polish show them in
+  English until their translator's text comes.
 - New text: Drawn ahead, beside Live view's latency figures; Spanish has it, Japanese and Polish show it in English
   until their translator's text comes.
 - **Link to Napture: the first session after pairing** (#621). A computer's first session right after pairing could be

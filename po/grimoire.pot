@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Grimoire 2.5.0-beta.0\n"
 "Report-Msgid-Bugs-To: https://github.com/ganten1998/grimoire-scribe/issues\n"
-"POT-Creation-Date: 2026-12-22 08:55-0600\n"
+"POT-Creation-Date: 2026-12-22 12:31-0600\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -5185,10 +5185,16 @@ msgstr ""
 msgid "Full screen"
 msgstr ""
 
-#. TRANSLATORS: Live view's button in the browser where it has no picture in picture: the
-#. screen in a separate window of its own.
+#. TRANSLATORS: Live view's button in the browser where it has no picture in picture, and beside
+#. picture in picture in Safari: the screen in a separate window of its own.
 #: rust/src/httpd.rs
 msgid "Pop out"
+msgstr ""
+
+#. TRANSLATORS: Live view in the browser, beside its buttons for a few seconds, when Pop out could
+#. do nothing.
+#: rust/src/httpd.rs
+msgid "This browser would not open another window."
 msgstr ""
 
 #: rust/src/httpd.rs
@@ -5310,6 +5316,14 @@ msgstr ""
 msgid ""
 "Safari floats a video of the page instead, which works on this address as it "
 "is."
+msgstr ""
+
+#. TRANSLATORS: Live view's help in Safari, after the line above. Drag: with the mouse, on the
+#. computer. Pop out is the button's name, as translated above.
+#: rust/src/httpd.rs
+msgid ""
+"Drag a corner of the floating picture to make it larger, up to half of the "
+"screen's height. Pop out opens the page in a window of any size."
 msgstr ""
 
 #: rust/src/httpd.rs

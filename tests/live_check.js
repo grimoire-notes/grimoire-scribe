@@ -683,6 +683,23 @@ const plainClock = () => Object.assign(new Playout(), {reach: 0});
         ' ms late at most from 100 ms after each, uneven frames ' + (often.uneven * 100).toFixed(0) + '%');
     ok('playout: one freeze at the first touch holds the line back only while it is made up', once.every(x => x < 20));
     ok('playout: a freeze that keeps coming back is not waited for: the hold stays short, and the line is back from 100 ms after each', often.delay < 15 && settled < 25);
+    // A stroke's start is gone to at once, but in Safari (leap: #640) only where little is still to show before it: of a
+    // stall that holds the end of one stroke, the pen's way on and the next one's start all came in one frame.
+    {
+        const over = (leap, down) => {
+            const po = Object.assign(plainClock(), {leap}), told = [];
+            for (let now = 0, i = 0; now <= 800; now += 4) {
+                for (; i * 4 <= now && (i * 4 < 200 || now >= 400); i++) po.arrive(i * 4, now, i * 4 === down);
+                told.push(po.clock(now));
+            }
+            const step = Math.max(...told.slice(1).map((t, k) => t - told[k]));
+            return {step, at: told[100], end: told[told.length - 1], back: told.some((t, k) => k && t < told[k - 1])};
+        };
+        const was = over(Infinity, 380), now = over(30, 380), near = over(30, 204);
+        ok('playout: a stall of 200 ms over the end of a stroke and the start of the next: ' + now.step + ' ms of it at most in a draw 4 ms after the last where the clock may leap 30, ' +
+            was.step + ' where it may go anywhere, and both caught up', was.step >= 180 && now.step <= 34 && !now.back && now.end >= 799 && was.end >= 799);
+        ok('playout: a stroke\'s start that is near is gone to at once with either', near.at >= 204);
+    }
     // The pen away for a second (no samples), then a new stroke: it shows within its delay, not after a
     // glide across the empty second.
     const po6 = plainClock();

@@ -717,11 +717,13 @@
     // choice beside the latency readout, kept by this browser)
     const REACH = 8, REACHES = [0, 6, 8, 10];
     function liveReach(v) { return REACHES.find(ms => String(ms) === v) ?? REACH; }
-    function Playout() { this.reach = REACH; this.reset(); }
-    // newest: the newest sample's time; came: when it came; near: the pen was in reach. shown: the time the last
+    // leap: how far on (ms) the clock may go at once to a stroke's start; the page sets it (clock).
+    function Playout() { this.reach = REACH; this.leap = Infinity; this.reset(); }
+    // newest: the newest sample's time; came: when it came; near: the pen was in reach; back: when samples last came after
+    // more than PLAYOUT_MAX ms without one. shown: the time the last
     // draw that was seen had, at shownAt; by: the place that drew it; given: the latest time any draw had.
     Playout.prototype.reset = function () {
-        this.newest = null; this.near = false; this.came = 0;
+        this.newest = null; this.near = false; this.came = 0; this.back = -Infinity;
         this.shown = null; this.shownAt = 0; this.by = ''; this.given = -Infinity;
         this.draws = []; this.base = 0; this.want = 0; this.wantAt = -Infinity; this.delay = 0;
         this.resume = null; this.before = null; this.down = null; this.plain = false;
@@ -742,6 +744,7 @@
         if (this.newest === null || t > this.newest) this.newest = t;
         this.near = near;
         this.plain = plain;
+        if (now - this.came > PLAYOUT_MAX) this.back = now;
         this.came = now;
     };
     // The timeline's time showing now (Infinity before any sample: draw what there is). Called once a draw.
@@ -774,12 +777,16 @@
         const ideal = now - this.base - this.delay + ahead, behind = ideal - this.shown - dt;
         let to;
         if (fresh) to = Math.max(ideal, this.resume === null ? this.newest : this.resume);
-        // A stroke's first ink waits for nothing: none of it shows yet, so nothing jumps.
-        else if (this.down !== null && this.down > this.shown - reach) to = Math.max(ideal, this.down);
+        // A stroke's first ink waits for nothing: none of it shows yet, so nothing jumps. But after a stall there may be
+        // the end of the stroke before and the way between them still to show, which would all come in one frame (#640):
+        // where the start is more than `leap` on, the clock glides, the start kept in mind until it is near, and goes
+        // no faster past it than it glides.
+        else if (this.down !== null && this.down > this.shown - reach && this.down - this.shown - dt <= this.leap)
+            to = Math.max(this.leap === Infinity ? ideal : Math.min(ideal, this.shown + dt * PLAYOUT_QUICK), this.down);
         // Else on by the time since: a part of the way more while behind, at half the pace at least while ahead.
         else to = this.shown + dt + (behind > 0 ? Math.min(behind * (1 - Math.exp(-dt / PLAYOUT_CATCH)), dt * (PLAYOUT_QUICK - 1)) : Math.max(behind, -dt / 2));
         if (fresh) this.resume = null;
-        this.down = null;
+        if (this.leap === Infinity || to >= this.down) this.down = null;
         this.shownAt = now;
         return this.shown = this.given = Math.max(this.given, Math.min(to, this.newest + reach));
     };
@@ -1318,11 +1325,13 @@
         constructor(opener, doc, root, words, changed) {
             Object.assign(this, {opener, doc, root, words, changed, win: null, placeholder: null, mode: ''});
         }
-        open(width = 600, height = 800) {
+        // opened: called once there is a window, before the picture goes to it.
+        open(width = 600, height = 800, opened) {
             if (this.win && !this.win.closed) { this.win.focus(); return true; }
             let win = null;
             try { win = this.opener.open('', '', 'popup,width=' + width + ',height=' + height); } catch (e) { /* refused */ }
             if (!win) return false;
+            if (opened) opened();
             return this.adopt(win, 'popout');
         }
         adopt(win, mode) {
@@ -1456,19 +1465,34 @@
     let pen = null, penReal = null, showPen = true, penShown = null, penQueued = false, filmPen = null;
     let fitIn = {k: 1, x: 0, y: 0}, flat = false, recordAs = null, h264, probing = '';
     const popout = new LivePopout(window, document, stage, words, () => {
-        pipButton.setAttribute('aria-pressed', String(!!popout.win || vpip.on));
+        pressed();
         keyboard.release();
         pvidDrop();
         rafAsked = false;  // (a frame asked of a window now closed never comes)
+        if (!popout.win) quickTimer = pvid.watched = pvid.resting = false;  // (nor do its timers)
         layout();
         presentSoon(0, 0, raw.width, raw.height);
+        if (!popout.win) vpipReady();
     });
+    // Picture in picture and Pop out, each pressed while it has the picture (without a button of its own, as in
+    // every browser but Safari, the pop-out is picture in picture's: popButton).
+    function pressed() {
+        pipButton.setAttribute('aria-pressed', String(vpip.on || (!!popout.win && !popButton)));
+        if (popButton) popButton.setAttribute('aria-pressed', String(!!popout.win));
+    }
     function activeWindow() { return popout.win || window; }
     function activeDocument() { return popout.win ? popout.win.document : document; }
     // The pages' bodies: this tab's and a pop-out's (or PiP window's), which wear the same look.
     function bodies(fn) {
         fn(document.body);
         if (popout.win) fn(popout.win.document.body);
+    }
+    // How much Safari's own zoom enlarges a window's page, 1 at 100%. innerWidth and a box are in the page's pixels, this
+    // many points each; outerWidth, resizeTo, the screen and the floating window's size are in points. devicePixelRatio
+    // is the display's own ratio times this; a media query sees the display's alone.
+    function pageZoom(win) {
+        const own = [1, 2, 3].find(d => win.matchMedia && win.matchMedia('(resolution: ' + d + 'dppx)').matches);
+        return own && win.devicePixelRatio ? win.devicePixelRatio / own : 1;
     }
     function animationFrame(fn) {
         const win = activeWindow();
@@ -1513,7 +1537,8 @@
     // vpip: video picture in picture's parts and state (vpipMake).
     const vpip = {made: false, on: false, firefox: false, video: null, track: null, out: null, outCtx: null,
         base: null, baseCtx: null, pic: null, unit: 1, win: null, away: null, refit: false, keep: 0, frame: null,
-        over: null, changed: null, whole: true, last: {}, scratch: null, scratchCtx: null, onRequest: undefined, waited: false};
+        over: null, changed: null, whole: true, last: {}, scratch: null, scratchCtx: null, onRequest: undefined,
+        size: null, sizes: 0, sizedAt: 0, entered: null, heard: null, readies: 0, presses: 0, missed: 0, missedAt: 0, keeps: 0, title: null};
     // penVideo: penVideoIn's answer for this browser, asked once. pvid: the pen's video's parts and
     // state (pvidFrame). live: the pen is near, or was a moment ago; shown: the video covers the
     // canvases; off: it failed, and is not tried again until the pen comes back; sent: its frames that are
@@ -1522,6 +1547,7 @@
     // since it was hidden; waits: since when a frame sent has not been presented (0: none is out);
     // last: what its last frame shows (videoStill; vpip's too).
     const penVideo = penVideoIn(window, framesOnRequest);
+    if (penVideo) playout.leap = PLAYOUT_MAX;  // (#640; in the other browsers a stroke's start is gone to from anywhere, as it was)
     const pvid = {live: false, shown: false, off: false, video: null, track: null, out: null, outCtx: null, pic: null, layer: null, unit: 1,
         frame: null, seen: null, over: null, changed: null, whole: true, last: {}, sent: [], presented: 0, waits: 0, asked: false,
         watched: false, restAt: 0, resting: false};
@@ -1530,7 +1556,11 @@
     // for a hidden tab's video PiP, below.)
     let frameQueued = false, framing = false, layoutQueued = false, layoutApprox = false, stale = null, dirty = null;
     let frameAt = -Infinity, rafAsked = false, tickAsked = false, nowAsked = false, nowFraming = false, nowAt = -Infinity, nowHeavy = false;
-    const NOW_GAP = 8;  // (ms: a hidden PiP's frames for the pen moving on, at most one this often)
+    // (NOW_GAP: ms, a hidden PiP's frames for the pen moving on, at most one this often; in Safari nowRest: for how
+    // long from the start of a slow one the next is asked for by a message; nowPort, nowPosted: the message channel's
+    // end that it is posted to (null: not asked for yet), and one posted)
+    const NOW_GAP = 8;
+    let nowRest = 0, nowPort = null, nowPosted = false;
     let frameCount = 0;  // (how many frames there have been, the last at frameAt)
     // The quick clock (#632, penVideo only): the pen's video, and video PiP while this tab shows, are
     // drawn in a microtask once the read that brought something is done with (quickSoon), at most
@@ -1597,17 +1627,18 @@
         // for it is done: one per network read at most, never one asked by a frame itself. The pen
         // only moving on draws once NOW_GAP at most (a sample can come every 4 ms); it is never the
         // last word, as the pen keeps sending while it is near, and leaving is a change of state.
+        // In Safari (#640) each read is drawn: the last samples before a stall often come within NOW_GAP of the
+        // frame before, and would wait for the ticker, which is late there.
         if (!light) nowHeavy = true;
         if (vpip.on && !nowAsked && !nowFraming && activeDocument().hidden) {
             nowAsked = true;
             Promise.resolve().then(() => {
                 nowAsked = false;
                 const now = performance.now();
-                if (!nowHeavy && now - nowAt < NOW_GAP) return;  // (still queued: the next read draws it)
-                nowAt = now;
-                nowHeavy = false;
-                nowFraming = true;
-                try { frame(); } finally { nowFraming = false; }
+                if (!nowHeavy && now - nowAt < (penVideo ? nowRest : NOW_GAP)) {  // (still queued: the next read draws it)
+                    if (!penVideo || nowNext()) return;
+                }
+                nowFrame(now);
             });
         }
         if (quickOn()) quickSoon();
@@ -1627,6 +1658,33 @@
             ticker.after(activeDocument().hidden ? 16 : 34, tick);
         }
     }
+    function nowFrame(now) {
+        nowAt = now;
+        nowHeavy = false;
+        nowFraming = true;
+        try { frame(); } finally { nowFraming = false; }
+        // (after a quick one the next read draws by itself; after a slow one the next frame waits for a message, so what
+        // had come by then is read first and drawn in one: nowNext. No pause is kept beyond that.)
+        const took = performance.now() - now;
+        nowRest = took > QUICK_GAP ? took + Math.min(QUICK_REST, took) : 0;
+    }
+    // A hidden tab's frame in Safari soon after a slow one is drawn once what already waits has been read: at a
+    // message, which is not held back there as a timer is. false: this browser has none.
+    function nowNext() {
+        if (nowPort === null) {
+            const c = typeof MessageChannel === 'function' ? new MessageChannel() : null;
+            if (c) c.port1.onmessage = () => {
+                nowPosted = false;
+                if (frameQueued && vpip.on && activeDocument().hidden) nowFrame(performance.now());
+            };
+            nowPort = c ? c.port2 : false;
+        }
+        if (nowPort && !nowPosted) {
+            nowPosted = true;
+            nowPort.postMessage(0);
+        }
+        return !!nowPort;
+    }
     function tick() {
         tickAsked = false;
         if (activeDocument().hidden || performance.now() - frameAt >= 30) { frame(); return; }
@@ -1644,11 +1702,46 @@
         try {
             if (layoutQueued) layout(layoutApprox);
             if (lookQueued) look();
-            composeStale();
-            present();
-            painted();
+            if (tilesAhead()) {
+                present();
+                penQueued = true;  // (the line goes on, and the next frame asks again)
+            } else {
+                composeStale();
+                present();
+                painted();
+            }
         } finally { framing = false; }
         if (penQueued) drawPen();
+        if (stale) frameSoon(true);
+    }
+    // Whether the batches read since the last frame are to wait for the pen's line, in Safari (#640), on the page and in the
+    // floating picture. What a stall held back comes at once: the line is played out over the next frames, and tiles
+    // shown meanwhile would have its end ahead of its dot. So a batch waits while the sample it vouches for is here and
+    // the playout is not there yet, TILES_WAIT ms at most. The tiles have a connection of their own, which can recover
+    // first: a batch that vouches for a sample not here yet waits for it, SAMPLES_WAIT ms at most, where the pen is in
+    // reach and its samples have stopped for longer than any hold (PLAYOUT_MAX), or did until a moment ago, as they
+    // may come in parts. Once waited for in vain they are not again until one comes, so a pen stream that stays silent
+    // holds one batch back and not each. Else a batch shows at once, as does every one in a hidden tab and while
+    // recording, which takes the tiles' ink alone.
+    // (tilesSince, samplesSince: since when a batch waits, and since when for samples; samplesFor: the newest sample as
+    // that wait ended in vain)
+    const TILES_WAIT = 250, SAMPLES_WAIT = 50;
+    let tilesSince = 0, samplesSince = 0, samplesFor = null;
+    function tilesAhead() {
+        const last = ink.trail[ink.trail.length - 1], now = performance.now();
+        let wait = penVideo && !activeDocument().hidden && !filming() && !!stale && batchAck !== 0 && batchInk === penEpoch && tileInk === batchInk &&
+            fastConnected && playout.shown !== null && !!last;
+        if (wait && after(batchAck, last.id)) {
+            wait = playout.near && samplesFor !== last.id && (now - playout.came > PLAYOUT_MAX || now - playout.back < SAMPLES_WAIT);
+            if (wait && !samplesSince) samplesSince = now;
+            if (wait && now - samplesSince >= SAMPLES_WAIT) {
+                wait = false;
+                samplesFor = last.id;
+            }
+        } else if (wait) wait = last.t - ((last.id - batchAck) | 0) / 1000 > playout.shown + 1;
+        if (!wait) tilesSince = samplesSince = 0;
+        else if (!tilesSince) tilesSince = now;
+        return wait && now - tilesSince < TILES_WAIT;
     }
     function layoutSoon(approx) {
         layoutQueued = true;
@@ -1767,6 +1860,16 @@
     pipButton.setAttribute('aria-pressed', 'false');
     pipButton.title = pipButton.textContent;
     if (!tier) pipButton.hidden = true;
+    if (penVideo) for (const type of ['pointerenter', 'pointerdown', 'focus']) pipButton.addEventListener(type, () => vpipReady());
+    // In Safari what floats is a video, which macOS keeps to half the screen's height, so the picture in a window of
+    // its own, of any size, has a button too (#640). Not on an iPad or a phone (a screen that is touched), where another
+    // window is a tab in front of this one, which stops this one.
+    const popButton = penVideo && tier === 'video' && tiers.includes('popout') && !(window.navigator.maxTouchPoints > 0) ?
+        button(words.pip, popOut, rail, 'ic ic-pop') : null;
+    if (popButton) {
+        popButton.setAttribute('aria-pressed', 'false');
+        popButton.title = popButton.textContent;
+    }
     const monitorButton = button(words.monitor, () => setMonitor(!monitor, true), rail, 'ic ic-mon');
     monitorButton.title = words.monitor;
     const fullButton = button(words.full, full, rail, 'ic ic-full');
@@ -1779,7 +1882,7 @@
     settingsButton.title = words.settings;
     const keysButton = sheetButton(words.keys, keysPanel, 'ic ic-keys');
     keysButton.title = words.keys;
-    const railButtons = [sizeButton, pipButton, monitorButton, fullButton, recordButton, settingsButton, keysButton];
+    const railButtons = [sizeButton, pipButton, popButton, monitorButton, fullButton, recordButton, settingsButton, keysButton].filter(Boolean);
 
     // Size: Fit, Fit width, the presets from 25% to 200% of the Kindle's pixels, and smaller and
     // larger by a preset; Ctrl or Cmd with the wheel, or a trackpad's pinch, in between too.
@@ -2018,7 +2121,7 @@
         help.classList.add('help');
         const loc = typeof location !== 'undefined' ? location : {};
         for (const text of [words.pipHelp, words.pipFirefoxHelp.replace('%s', String(loc.hostname || '')),
-            words.pipChromeHelp.replace('%s', String(loc.origin || '')), words.pipSafariHelp])
+            words.pipChromeHelp.replace('%s', String(loc.origin || '')), words.pipSafariHelp].concat(popButton ? words.pipSafariPop : []))
             el('p', '', help).textContent = text;
     }
     // The quick ink is drawn only over the picture of the ink epoch it is in (penEpoch, tileInk).
@@ -2079,7 +2182,9 @@
         }
         if (debug && mine === syncs && !syncing) {
             syncing = true;
-            later(30000, () => { syncing = false; if (debug) syncClock(); });
+            const again = () => { syncing = false; if (debug) syncClock(); };
+            if (penVideo) setTimeout(again, 30000);  // (this window's: a pop-out's timers end with it)
+            else later(30000, again);
         }
     }
     function showAges() {
@@ -2137,6 +2242,11 @@
         if (activeDocument().hidden) keyboard.release();
         if (document.hidden && filming()) composeStale();  // (a recording goes on: what waited for a frame)
         pvidCheck();
+        if (!penVideo) return;
+        if (vpip.on) {  // (covered: what the playout still held is drawn now, as no clock can be relied on to do it; uncovered: it goes on)
+            penSoon();
+            vpipKeep();
+        } else vpipReady();
     });
     function handleKeyDown(e) {
         if (e.key === 'Escape' && openSheet && !e.defaultPrevented) {  // (focus anywhere: a click gave it back)
@@ -2354,7 +2464,8 @@
     // are made again only when their size changes (which clears them); while a resize lasts
     // (approx) they keep their pixels, which the browser scales to the new size at once, and the
     // exact picture follows 150 ms after the last (before 2.5 the browser scaled shown into new
-    // canvases at each step, a read of the screen's every pixel).
+    // canvases at each step, a read of the screen's every pixel). In Safari's pop-out it follows once the
+    // window has been put in the picture's shape too (popShape), or a drag would make it twice.
     // (settle: the last resize's exact picture; a timer of another window's cannot be cleared from
     // this one, so a newer resize makes an older one's timer do nothing instead.)
     let settle = 0, laidRatio = 1;  // (laidRatio: the pixel ratio of the last layout)
@@ -2405,7 +2516,7 @@
         if (!resized || vpip.on) return;  // (only the browser's enlargement changed; or the view is off, until vpipOff)
         if (keep) {
             const mine = ++settle;
-            later(150, () => { if (mine === settle) layoutSoon(); });
+            later(away && popButton ? POP_SETTLE + 100 : 150, () => { if (mine === settle) layoutSoon(); });
         } else {
             settle++;
             presentSoon(0, 0, raw.width, raw.height);
@@ -2445,7 +2556,9 @@
         }
         if (!raw.width) return;
         if (vpip.on) {
-            if (vpip.refit && vpip.win) vpipFit(vpip.win.width, vpip.win.height);
+            const rested = vpip.sizedAt && now - vpip.sizedAt >= VPIP_SETTLE;  // (Safari: vpipResized)
+            if ((vpip.refit || rested) && vpip.win) vpipFit(...vpipSize());
+            if (rested) vpip.sizedAt = 0;
             vpip.refit = false;
             vpipDraw(until);
             return;
@@ -2468,12 +2581,11 @@
         paintSamples.splice(0, i);
     }
     // Video PiP's frame: its picture, the quick ink and the dot laid in out, sent as one frame.
-    // On the quick clock none is sent twice (videoStill); a hidden tab's are as in any other browser.
+    // In Safari none is sent twice (videoStill).
     function vpipDraw(until) {
         const at = until === undefined ? penReal : pen;  // (the first: a frame of its own, or a hidden tab's: no guess)
-        const c = vpip.outCtx, still = penVideo && videoStill(vpip, until, at);
-        if (still && !activeDocument().hidden) return;
-        if (videoDraw(vpip, c, until, at)) {
+        if (penVideo && videoStill(vpip, until, at)) return;
+        if (videoDraw(vpip, vpip.outCtx, until, at)) {
             if (vpip.frame) vpip.frame();
         }
     }
@@ -2565,12 +2677,12 @@
     const PVID_STALL = 250, PVID_GONE = 2000, PVID_REST = 500, PVID_LATE = 25, PVID_TRIES = 60;
     // Whether the pen's video may cover the canvases now: the view shows the picture, whole, at its size
     // and in its look, and nothing else is done to it (Transparent paper, which a video has not;
-    // Monitor mode; another window or PiP; a hidden tab; dimmed or asleep; a zoom under way; enlarged,
+    // Monitor mode in the page; PiP; a hidden tab or pop-out; dimmed or asleep; a zoom under way; enlarged,
     // which the browser does pixelated to a canvas only).
     function pvidMay() {
         const s = shownSize;
-        return fastConnected && kindleState === 0 && !clear && !monitor && !popout.win && !vpip.on && !document.hidden && !gesture &&
-            !!s && !s.up && !layoutQueued && laidRatio === (window.devicePixelRatio || 1) && view.width === s.w && view.height === s.h &&
+        return fastConnected && kindleState === 0 && !clear && (!monitor || !!popout.win) && !vpip.on && !activeDocument().hidden && !gesture &&
+            !!s && !s.up && !layoutQueued && laidRatio === (activeWindow().devicePixelRatio || 1) && view.width === s.w && view.height === s.h &&
             !!viewPic.img && !viewPic.whole && viewPic.w === view.width && viewPic.h === view.height && viewPic.key === tableKey;
     }
     function pvidCheck() { if (pvid.live && !pvidMay()) pvidHide(); }
@@ -2580,13 +2692,13 @@
         if (pvidMay()) return true;
         pvidHide();
         if (!ink.pen) pvid.live = false;
-        if (laidRatio !== (window.devicePixelRatio || 1) && !layoutQueued) layoutSoon();
+        if (laidRatio !== (activeWindow().devicePixelRatio || 1) && !layoutQueued) layoutSoon();
         return false;
     }
     // The pen came (or is here still): its video goes on from the next quick frame.
     function pvidWake() {
         if (!ink.pen) { pvid.off = false; return; }
-        if (pvid.off || pvid.live || vpip.on || popout.win) return;
+        if (pvid.off || pvid.live || vpip.on) return;
         pvid.live = true;
         pvid.restAt = 0;
         if (pvid.video && pvid.video.paused) pvidPlay();
@@ -2684,9 +2796,10 @@
         if (pvid.shown) {
             framing = true;  // (the animation frame asked with it draws the canvases)
             try {
-                composeStale();
+                const wait = tilesAhead();
+                if (!wait) composeStale();
                 present();
-                painted();
+                if (!wait) painted();
             } finally { framing = false; }
             now = performance.now();  // (the pen as far as it is after that, and its ages)
         }
@@ -2737,7 +2850,9 @@
     // the second one since it was hidden, with no new picture waiting.
     function pvidSeen(meta) {
         pvid.asked = false;
-        const now = performance.now(), at = meta.captureTime, sent = pvid.sent;
+        const now = performance.now(), win = popout.win, sent = pvid.sent;
+        // (in a pop-out the time is by that window's own clock, which began when it opened)
+        const at = win && win.performance ? meta.captureTime + now - win.performance.now() : meta.captureTime;
         const timed = typeof at === 'number' && Math.abs(now - at) < PVID_GONE;
         let f = null;
         if (timed) while (sent.length && sent[0].at <= at + 1) f = sent.shift();
@@ -2758,7 +2873,7 @@
     // then let go until the pen comes next.
     function pvidWatch() {
         pvid.watched = false;
-        if (document.hidden) pvid.waits = 0;  // (a hidden tab is shown none)
+        if (activeDocument().hidden) pvid.waits = 0;  // (a hidden tab is shown none)
         if (!pvid.video || !pvid.waits) return;
         const late = performance.now() - pvid.waits;
         if (late >= PVID_GONE) { pvidDrop(true); return; }
@@ -3035,7 +3150,10 @@
     // video of the picture instead (vpip). Each call that opens a window comes first in the click,
     // which it needs.
     function pip() {
-        if (popout.win) { popout.close(); return; }
+        if (popout.win) {
+            popout.close();
+            if (!popButton) return;  // (with a button of its own, this one floats the picture out of it)
+        }
         if (vpip.on) { vpipClose(); return; }
         say('');
         pipFrom(0);
@@ -3054,25 +3172,116 @@
             asked.then(win => { if (!popout.win && popout.adopt(win, 'pip')) wire(win); }, next);
         } else if (t === 'video') vpipOpen(next);
         else if (t === 'firefox') { if (!vpipFirefox()) next(); }
+        else if (popButton) { if (!popOpen()) next(); }
         else if (popout.open(Math.round(tall * 1.2 * aspect), Math.round(tall * 1.2))) wire(popout.win);
         else next();
+    }
+    // Pop out (Safari's rail): the picture in a window of its own, POP_TALL of the screen's height at first, out of
+    // picture in picture where it floats. Pressed again, it comes back.
+    const POP_TALL = 0.85;
+    function popOut() {
+        say('');
+        if (popout.win) popout.close();
+        else if (!popOpen()) say(words.popNone);
+    }
+    function popOpen() {
+        const s = typeof screen !== 'undefined' ? screen : {}, wide = (s.availWidth || 1000) * 0.9, tall = (s.availHeight || 1000) * POP_TALL;
+        const k = raw.width && raw.height ? Math.min(wide / raw.width, tall / raw.height) : 0;
+        const w = k ? Math.round(raw.width * k) : Math.round(tall * 0.75), h = k ? Math.round(raw.height * k) : Math.round(tall);
+        const opened = () => {
+            vpip.presses++;  // (a press of picture in picture that still waits is over)
+            if (vpip.on) { vpipClose(); vpipOff(); }
+        };
+        if (!popout.open(w, h, opened)) return false;
+        wire(popout.win);
+        Object.assign(pop, {asked: {w, h}, was: null, tries: 0, known: [], triedAt: -Infinity, turned: false, tab: false});
+        popShapeSoon();
+        return true;
     }
     function wire(win) {
         win.addEventListener('keydown', handleKeyDown);
         win.addEventListener('keyup', e => keyboard.up(e));
         win.addEventListener('blur', () => keyboard.release());
-        win.addEventListener('resize', () => layoutSoon(true));
+        win.addEventListener('resize', () => { layoutSoon(true); popResized(win); });
         win.addEventListener('fullscreenchange', () => layoutSoon());
-        win.document.addEventListener('visibilitychange', () => { if (win.document.hidden) keyboard.release(); });
+        win.document.addEventListener('visibilitychange', () => {
+            if (win.document.hidden) keyboard.release();
+            pvidCheck();
+        });
     }
-    // A line beside the rail for what a press of picture in picture could not do, for 10 s (the
+    // The pop-out keeps the picture's shape in Safari (#640). A page is told that its window was resized, never asked, nor
+    // that the hand has let go of its side; so once the size has rested for POP_SETTLE ms, longer than a hand rests as it
+    // aims, the side that was dragged less follows the other. A browser may not heed that (Safari says nothing of it), or
+    // not go that small, and a window manager may put the window back, at once or much later. So the sizes that come of
+    // the page's own doing are known: the one before, the one asked for, and any told within POP_OWN ms of the asking.
+    // While the window has one of those the page asks once more at most, the other side leading, and then leaves it as
+    // it is, the picture whole in it, until it has a size that is none of them. All in points, whatever the page's zoom.
+    // asked: the size it was opened with; was: its last size in shape; tries: how often it was resized since it had a
+    // size not of the page's doing; known: the sizes that are; triedAt: when it was last resized; settles: the resizes,
+    // of which the last one counts; turned: the screen turned, and the window is to turn with it, as large; tab: it is a tab.
+    const POP_SETTLE = 450, POP_OWN = 300, POP_OFF = 2;
+    const pop = {asked: null, was: null, tries: 0, known: [], triedAt: -Infinity, settles: 0, turned: false, tab: false};
+    // The room in a window for its page, in points, and how far off a size still is the same (the page's pixels are whole).
+    function popSize(win) {
+        const zoom = pageZoom(win);
+        return {w: win.innerWidth * zoom, h: win.innerHeight * zoom, off: POP_OFF * Math.max(1, zoom)};
+    }
+    function popShaped(s) {
+        return Math.abs(s.w * raw.height / raw.width - s.h) <= s.off || Math.abs(s.h * raw.width / raw.height - s.w) <= s.off;
+    }
+    function popKnows(s) {
+        return pop.known.some(k => Math.abs(k.w - s.w) <= s.off && Math.abs(k.h - s.h) <= s.off);
+    }
+    function popResized(win) {
+        if (popButton && performance.now() - pop.triedAt < POP_OWN) {
+            const size = popSize(win);
+            pop.known.push(size);
+            if (popShaped(size)) pop.was = size;
+        }
+        popShapeSoon();
+    }
+    function popShapeSoon() {
+        const win = popout.win;
+        if (!popButton || !win || pop.tab) return;
+        const mine = ++pop.settles;
+        later(POP_SETTLE, () => { if (mine === pop.settles && popout.win === win) popShape(win); });
+    }
+    function popShape(win) {
+        const size = popSize(win), {w, h} = size, far = (a, b) => Math.abs(a - b);
+        if (!w || !h || !raw.width || !win.resizeTo || win.document.fullscreenElement) return;
+        if (pop.asked) {  // (opened in a tab, as Safari may be set to: that window is not this page's to size)
+            const tools = win.toolbar && win.toolbar.visible, other = far(w, pop.asked.w) > 60 || far(h, pop.asked.h) > 120;
+            pop.asked = null;
+            pop.tab = !!tools && other;
+            if (pop.tab) return;
+        }
+        const turned = pop.turned;
+        pop.turned = false;
+        if (turned || !popKnows(size)) Object.assign(pop, {tries: 0, known: []});
+        if (popShaped(size)) pop.was = size;
+        else if (pop.tries < 2) popTry(win, size, turned);
+    }
+    function popTry(win, size, turned) {
+        const {w, h} = size, rw = raw.width, rh = raw.height, far = (a, b) => Math.abs(a - b) / b;
+        const was = pop.was || size, byWidth = (far(w, was.w) >= far(h, was.h)) === (pop.tries === 0);
+        let k = turned ? Math.max(w, h) / Math.max(rw, rh) : byWidth ? w / rw : h / rh;
+        const bar = Math.max(0, win.outerHeight - h || 0), s = win.screen || {};  // (its title bar; at the sides it has no frame)
+        if (s.availWidth && s.availHeight) k = Math.min(k, s.availWidth / rw, (s.availHeight - bar) / rh);
+        pop.known.push(size, {w: rw * k, h: rh * k});
+        pop.tries++;
+        pop.triedAt = performance.now();
+        try { win.resizeTo(Math.round(rw * k), Math.round(rh * k + bar)); } catch (e) { /* not allowed */ }
+        popShapeSoon();  // (looked at again, whether it was resized or not)
+    }
+    // A line beside the rail for what a press of picture in picture could not do, for NOTE_MS (the
     // rail does not fade meanwhile); '' takes it away.
+    const NOTE_MS = 10000;
     let noteTimer = 0;
     function say(text) {
         clearTimeout(noteTimer);
         note.textContent = text;
         note.hidden = !text;
-        if (text) noteTimer = setTimeout(() => say(''), 10000);
+        if (text) noteTimer = setTimeout(() => say(''), NOTE_MS);
     }
     // Video PiP (where there is no Document PiP: Safari, Chromium on plain http, and Firefox there,
     // whose own button floats a video): out, a canvas of its own as big as the PiP window's pixels,
@@ -3119,10 +3328,23 @@
             v.srcObject = stream;
             v.addEventListener('enterpictureinpicture', e => vpipOn(e.pictureInPictureWindow));
             v.addEventListener('leavepictureinpicture', () => { if (!vpip.firefox) vpipOff(); });
+            if (penVideo) {
+                // (WebKit tells the page of the window only once something of its picture in picture was used: this, for one
+                // opened by Safari's own controls, with no press of the page's)
+                v.disablePictureInPicture = false;
+                v.addEventListener('webkitpresentationmodechanged', () => {
+                    if (v.webkitPresentationMode === 'picture-in-picture') vpipOn(null);
+                    else if (!vpip.firefox) vpipOff();
+                });
+            }
             host.append(v);
         } catch (e) { vpip.video = null; return; }
         vpipFit();
         vpipDraw();  // (its first frame, at once)
+        vpipPlay();
+        if (penVideo) later(READY_FIRST, () => vpipReady());
+    }
+    function vpipPlay() {
         const played = vpip.video.play();
         if (played && played.catch) played.catch(() => {});
     }
@@ -3143,12 +3365,15 @@
         return vpip.onRequest;
     }
     // out and base sized to a w x h window (CSS pixels; half the screen's height before one is
-    // known), the screen whole in it, in device pixels, at most the Kindle's own. base gets the
-    // picture at its new size while it floats (vpipOn gives it the whole picture when it starts).
+    // known, in Safari half the screen, the most its window can be), the screen whole in it, in device
+    // pixels, at most the Kindle's own. base gets the picture at its new size while it floats
+    // (vpipOn gives it the whole picture when it starts). (In Safari the page's zoom is no part of it: the window is
+    // the browser's own, in points.)
     function vpipFit(w, h) {
-        const ratio = window.devicePixelRatio || 1, known = w && h;
-        if (!known) h = w = ((typeof screen !== 'undefined' && screen.availHeight) || 1000) * 0.5 * ratio;
-        else { w *= ratio; h *= ratio; }
+        const ratio = (window.devicePixelRatio || 1) / (penVideo ? pageZoom(window) : 1), known = w && h, s = typeof screen !== 'undefined' ? screen : {};
+        if (known) { w *= ratio; h *= ratio; }
+        else if (penVideo) { w = (s.width || 1000) * 0.5 * ratio; h = (s.height || 1000) * 0.5 * ratio; }
+        else h = w = (s.availHeight || 1000) * 0.5 * ratio;
         const k = Math.min(1, w / raw.width, h / raw.height);
         const exact = !penVideo ? null : known ? windowFit(raw.width, raw.height, w, h, ratio) : ratioFit(raw.width, raw.height, w, h);
         const ow = exact ? exact.w : Math.max(1, Math.round(raw.width * k)), oh = exact ? exact.h : Math.max(1, Math.round(raw.height * k));
@@ -3163,7 +3388,7 @@
     // Safari gives the PiP window the video's own shape (#632): the element has the picture's from the
     // start (its attributes, its CSS ratio; live.css's .shaped gives it a size worth measuring), and
     // out is in its exact ratio until the window is known (ratioFit), then the window's own pixels
-    // (windowFit). After the screen turns both follow (a hello's vpipFit).
+    // (windowFit, vpipResized). After the screen turns both follow (a hello's vpipFit).
     function vpipShape(w, h) {
         const v = vpip.video;
         v.classList.add('shaped');
@@ -3176,49 +3401,89 @@
         const v = vpip.video, o = vpip.out;
         return v.readyState >= 1 && v.videoWidth > 0 && Math.abs(v.videoWidth * o.height / o.width - v.videoHeight) < 1;
     }
-    // A press before that (Safari would float it in another shape, or refuse): a frame is sent, and it is
-    // floated when its shape has come, while the press still counts (a second); else the page says to
-    // press again, and a second press that finds it so goes to the next tier.
-    function vpipWait(ask, next) {
-        const v = vpip.video;
-        if (vpip.waited) { vpip.waited = false; next(); return; }
-        vpip.waited = true;
-        let over = false;
-        const done = late => {
-            if (over || (!late && !vpipShaped())) return;
-            over = true;
-            v.removeEventListener('loadedmetadata', shaped);
-            v.removeEventListener('resize', shaped);
-            if (!late) { vpip.waited = false; ask(); }
-            else if (!vpip.on) say(words.pipAgain);
-        };
-        const shaped = () => done(false);
-        v.addEventListener('loadedmetadata', shaped);
-        v.addEventListener('resize', shaped);
-        later(1000, () => done(true));
-        if (v.paused) { const played = v.play(); if (played && played.catch) played.catch(() => {}); }
+    // (Safari) The video kept able to float, so the first press does it (#640). Its player listens to the canvas only some
+    // ms after it is made, and a frame sent before that is lost. So a frame is drawn and sent again, each time after
+    // twice the wait, until the video knows its shape, and again after a turn, when the tab shows, when a pop-out
+    // closes, and as the pointer or the keyboard comes to the button. Nothing is sent and no timer runs once it
+    // knows it, nor in a hidden tab.
+    const READY_FIRST = 50, READY_LAST = 6400;
+    function vpipReady(wait = READY_FIRST) {
+        const mine = ++vpip.readies;
+        if (!penVideo || !vpip.video || vpip.on || document.hidden || vpipShaped()) return;
+        if (vpip.video.paused) vpipPlay();
         vpip.whole = true;
         vpipDraw();
+        if (wait <= READY_LAST) later(wait, () => { if (mine === vpip.readies) vpipReady(2 * wait); });
+    }
+    // The size the floating window is known to have, or none ([w, h] for vpipFit).
+    function vpipSize() {
+        const s = penVideo ? vpip.size : vpip.win && {w: vpip.win.width, h: vpip.win.height};
+        return s ? [s.w, s.h] : [];
+    }
+    // A press in Safari. It floats a video that knows its shape, asked in the press itself or in a timer set in it, for
+    // VPIP_PRESS ms (WebKit hands the press on to those, and to no event of the video's). So where the shape is not
+    // known yet, frames are sent and the video is looked at every VPIP_LOOK ms until it is, and then asked. Where that
+    // is refused, WebKit's older call is made, which needs no more than a press in the last 5 seconds and says nothing
+    // when it refuses; and the newer one may say nothing either. So VPIP_LAST ms after the press, or VPIP_FLOAT after the
+    // asking where that is later, the picture floats or nothing came of it. What a second press may do is never given up
+    // on at the first: the page says to press again. That press, while the line stands (vpip.missed: how many have said
+    // so in a row, the last at missedAt), asks Safari again, and where nothing comes of that either goes to the next tier,
+    // still in the press; where the press is over by then (a busy page), the page says it once more, and the third goes
+    // there at once.
+    const VPIP_PRESS = 1000, VPIP_LAST = 900, VPIP_LOOK = 25, VPIP_FLOAT = 600;
+    function vpipFloat(next) {
+        const v = vpip.video, mine = ++vpip.presses, from = performance.now(), past = () => performance.now() - from;
+        const missed = from - vpip.missedAt < NOTE_MS ? vpip.missed : 0;
+        const over = () => vpip.on || mine !== vpip.presses;
+        const on = () => { vpip.presses++; next(); };  // (this press's looks are over)
+        const lost = () => {
+            if (over()) return;
+            if (missed && past() < VPIP_PRESS) { on(); return; }
+            vpip.missed = missed + 1;
+            vpip.missedAt = performance.now();
+            say(words.pipAgain);
+        };
+        const refused = e => {
+            if (over()) return;
+            if (e && e.name === 'NotSupportedError') on();
+            else if (v.webkitSetPresentationMode) v.webkitSetPresentationMode('picture-in-picture');
+        };
+        const ask = () => {
+            later(Math.max(VPIP_FLOAT, VPIP_LAST - past()), lost);
+            let asked = null;
+            try { asked = v.requestPictureInPicture(); } catch (e) { refused(e); return; }
+            if (asked && asked.then) asked.then(w => vpipOn(w), refused);
+        };
+        const look = () => {
+            if (over()) return;
+            if (vpipShaped()) { ask(); return; }
+            if (past() >= VPIP_LAST) { lost(); return; }
+            vpip.whole = true;
+            vpipDraw();
+            later(VPIP_LOOK, look);
+        };
+        vpip.missed = 0;
+        if (missed > 1) { on(); return; }
+        vpipPlay();  // (in the press: WebKit then lets the older call float it with no press at all)
+        look();
     }
     // A video made at this press has had no frame, and is floated by no browser before its first:
     // this press cannot float it, and the page says to press again (#616). One made before that the
-    // browser would not float falls to the next tier (next).
+    // browser would not float falls to the next tier (next). (In Safari: vpipFloat.)
     function vpipOpen(next) {
         const fresh = !vpip.made;
+        if (penVideo && !tileHellos) { say(words.pipAgain); return; }  // (there is no picture yet)
         vpipMake(true);
         if (!vpip.video) { next(); return; }
+        if (penVideo) { vpipFloat(next); return; }
         const failed = () => {
             if (vpip.on) return;
             if (fresh) say(words.pipAgain);
             else next();
         };
-        const ask = () => {
-            let asked = null;
-            try { asked = vpip.video.requestPictureInPicture(); } catch (e) { failed(); return; }
-            if (asked && asked.then) asked.then(w => vpipOn(w), failed);
-        };
-        if (penVideo && !vpipShaped()) vpipWait(ask, next);
-        else { vpip.waited = false; ask(); }
+        let asked = null;
+        try { asked = vpip.video.requestPictureInPicture(); } catch (e) { failed(); return; }
+        if (asked && asked.then) asked.then(w => vpipOn(w), failed);
     }
     // Firefox: the video in the page in the picture's place, for its own picture-in-picture button
     // (shown while the pointer is on it, or in its context menu); Bring back ends it. Also where
@@ -3231,13 +3496,24 @@
         return true;
     }
     function vpipOn(w) {
+        if (penVideo && popout.win) { vpipClose(); return; }  // (Pop out was pressed since it was asked for)
         if (w && !vpip.win) {
             vpip.win = w;
+            vpip.entered = {w: w.width, h: w.height};
             // (refit at the next frame: a drag sends many, and each refit averages the whole picture)
-            w.addEventListener('resize', () => { if (vpip.win === w) { vpip.refit = true; penSoon(); } });
+            if (!penVideo) w.addEventListener('resize', () => { if (vpip.win === w) { vpip.refit = true; penSoon(); } });
+            else if (vpip.heard !== w) {  // (Safari has one window object a video, opened and closed)
+                vpip.heard = w;
+                w.addEventListener('resize', () => vpipResized(w));
+            }
         }
-        if (w) vpipFit(w.width, w.height);
+        if (w && !penVideo) vpipFit(w.width, w.height);
         if (vpip.on) return;
+        if (penVideo) {
+            vpip.missed = 0;
+            say('');
+            vpipFit();  // (whatever the window had when it was open last: vpipResized)
+        }
         pvidDrop();
         vpip.on = true;
         vpip.away = vpip.away || awayNote(vpip.firefox ? words.pipFirefoxHint : words.popoutActive, vpipClose);
@@ -3246,7 +3522,7 @@
             vpip.away.insertBefore(vpip.video, vpip.away.lastChild);
         }
         stage.replaceWith(vpip.away);
-        pipButton.setAttribute('aria-pressed', 'true');
+        pressed();
         // A still page gives the video no new frames, and a browser may then show its window black or
         // (Firefox) offer no button for it: one frame a second keeps it playing (a copy, no averaging).
         if (vpip.keep && typeof clearInterval === 'function') clearInterval(vpip.keep);
@@ -3257,16 +3533,51 @@
         }, 1000);
         picUpdate(vpip.pic, {x: 0, y: 0, w: raw.width, h: raw.height});
         vpip.whole = true;
-        if (vpip.video.paused && vpip.video.play) {  // (a browser may have paused it, unseen in the page)
-            const played = vpip.video.play();
-            if (played && played.catch) played.catch(() => {});
-        }
+        if (vpip.video.paused && vpip.video.play) vpipPlay();  // (a browser may have paused it, unseen in the page)
         penSoon();
+        vpipKeep();
+    }
+    // Safari's floating window told its size. The size that comes with entering is the video's own box in the page, in
+    // points, and no window's; the window's own is told some 400 ms later, or, opened at the size it had last, not at all.
+    // So the picture is drawn for the most the window can be until it tells another than it entered with, and is made
+    // again, whole, once a size has rested for VPIP_SETTLE ms: a drag tells many. The first frame drawn after that does it
+    // (drawPen), as a covered page draws what it reads while its timers wait; the timer is for a picture that rests.
+    const VPIP_SETTLE = 200;
+    function vpipResized(w) {
+        if (vpip.win !== w) return;
+        const {width, height} = w, entered = vpip.entered;
+        if (!width || !height || (entered && entered.w === width && entered.h === height)) return;
+        vpip.entered = null;
+        vpip.size = {w: width, h: height};
+        vpip.sizedAt = performance.now();
+        const mine = ++vpip.sizes;
+        later(VPIP_SETTLE, () => {
+            if (mine !== vpip.sizes || !vpip.on) return;
+            vpip.refit = true;
+            penSoon();
+        });
+    }
+    // Safari stops a covered page whole after about four minutes, its streams with it, floating picture or not, but for
+    // one that has changed its title by itself, more than 5 s after it was last clicked (WebKit takes it for one
+    // that has news to show). So where the picture floats and the page is covered, its title says so after 6 s, until the
+    // picture is back. No sound, no permission, and the computer sleeps as it would.
+    const KEEP_AFTER = 6000;
+    function vpipKeep() {
+        if (!penVideo || !document.hidden || vpip.title !== null) return;
+        const mine = ++vpip.keeps;
+        later(KEEP_AFTER, () => {
+            if (mine !== vpip.keeps || !vpip.on || !document.hidden || vpip.title !== null) return;
+            vpip.title = document.title;
+            document.title = vpip.title + ': ' + words.pictureInPicture;
+        });
     }
     function vpipOff() {
         if (!vpip.on) return;
         vpip.on = false;
-        vpip.win = null;
+        vpip.win = vpip.size = null;
+        vpip.sizes++;
+        if (vpip.title !== null) document.title = vpip.title;
+        vpip.title = null;
         if (vpip.keep && typeof clearInterval === 'function') clearInterval(vpip.keep);
         vpip.keep = 0;
         if (vpip.firefox) {
@@ -3276,7 +3587,7 @@
         }
         vpip.away.replaceWith(stage);
         vpip.away = null;
-        pipButton.setAttribute('aria-pressed', String(!!popout.win));
+        pressed();
         layoutSoon();
         presentSoon(0, 0, raw.width, raw.height);  // (the page's view, off meanwhile, catches up)
     }
@@ -3447,7 +3758,7 @@
                     // The picture starts again from white (a start, a turn, a new stream): no quick
                     // ink until a batch says which ink epoch it is in.
                     tileInk = batchAck = batchInk = paintedAck = paintedAckMs = paintedInk = 0;
-                    const w = d.getUint16(2, true), h = d.getUint16(4, true);
+                    const w = d.getUint16(2, true), h = d.getUint16(4, true), turned = raw.width !== w || raw.height !== h;
                     raw.width = page.width = w;
                     raw.height = page.height = h;
                     pageCtx.fillStyle = rawCtx.fillStyle = '#fff';
@@ -3464,9 +3775,14 @@
                     layout();
                     presentSoon(0, 0, w, h);
                     if (vpip.made) {
-                        vpipFit(vpip.win && vpip.win.width, vpip.win && vpip.win.height);
-                        if (penVideo && vpip.video && !vpip.on && !vpipShaped()) vpipDraw();  // (a turn: a frame of the new shape, so a press can float it)
+                        if (turned) vpip.size = null;  // (its window follows the video's new shape, and tells its size then)
+                        vpipFit(...vpipSize());
+                        vpipReady();  // (a turn: a frame of the new shape, so a press can float it)
                     } else vpipMake();
+                    if (turned && popout.win) {
+                        pop.turned = true;
+                        popShapeSoon();
+                    }
                     shownCatchUp(true);  // (recording: shown and film anew, of the new screen)
                     tileHellos++;
                     for (const wake of helloWaiters.splice(0)) wake();
