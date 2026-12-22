@@ -21,7 +21,7 @@ gate never runs it.
      the same subset as the Classic fonts': Basic Latin, Latin-1, Latin Extended-A, General
      Punctuation, the euro, the minus sign, the arrows and the replacement character. A letter the source
      has at the wrong code point is left out (`skip` below). No kerning, no hinting, no glyph names; the
-     dates in it are the source's, so the same bytes come out every time.
+     dates in it are fixed (STAMP), so the same bytes come out every time.
   5. Checks the result: every character every family must have is there, but for the ones named in `lacks`
      (Terminess draws them); each glyph's outlines, filled again on the grid, are its bitmap, no side of
      a pixel is in them twice, and no point is in the middle of a straight run.
@@ -40,8 +40,9 @@ import tempfile
 import urllib.request
 
 # Each font: the files' stem here, the bitmap file and the license with their SHA-256, the cell (its width,
-# the rows above and below the baseline, in design pixels), the version the source names, its date (the
-# font's timestamps, in seconds since 1904), the license's copyright line and the project's address.
+# the rows above and below the baseline, in design pixels), its small letters' and capitals' heights
+# (`x_cap`), the version the source names, the license's copyright line and the project's address; the
+# characters every family must have that it lacks, and those of its own that are left out.
 FONTS = [
     {
         "stem": "Cozette",
