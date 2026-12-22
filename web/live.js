@@ -717,7 +717,8 @@
     // choice beside the latency readout, kept by this browser)
     const REACH = 8, REACHES = [0, 6, 8, 10];
     function liveReach(v) { return REACHES.find(ms => String(ms) === v) ?? REACH; }
-    function Playout() { this.reach = REACH; this.reset(); }
+    // leap: how far on (ms) the clock may go at once to a stroke's start; the page sets it (clock).
+    function Playout() { this.reach = REACH; this.leap = Infinity; this.reset(); }
     // newest: the newest sample's time; came: when it came; near: the pen was in reach. shown: the time the last
     // draw that was seen had, at shownAt; by: the place that drew it; given: the latest time any draw had.
     Playout.prototype.reset = function () {
@@ -774,12 +775,16 @@
         const ideal = now - this.base - this.delay + ahead, behind = ideal - this.shown - dt;
         let to;
         if (fresh) to = Math.max(ideal, this.resume === null ? this.newest : this.resume);
-        // A stroke's first ink waits for nothing: none of it shows yet, so nothing jumps.
-        else if (this.down !== null && this.down > this.shown - reach) to = Math.max(ideal, this.down);
+        // A stroke's first ink waits for nothing: none of it shows yet, so nothing jumps. But after a stall there may be
+        // the end of the stroke before and the way between them still to show (#640: all of it came in one frame, up to
+        // 106 points of line and 257 of the dot's way): where the start is more than `leap` on, the clock glides, the
+        // start kept in mind until it is near, and goes no faster past it than it glides.
+        else if (this.down !== null && this.down > this.shown - reach && this.down - this.shown - dt <= this.leap)
+            to = Math.max(this.leap === Infinity ? ideal : Math.min(ideal, this.shown + dt * PLAYOUT_QUICK), this.down);
         // Else on by the time since: a part of the way more while behind, at half the pace at least while ahead.
         else to = this.shown + dt + (behind > 0 ? Math.min(behind * (1 - Math.exp(-dt / PLAYOUT_CATCH)), dt * (PLAYOUT_QUICK - 1)) : Math.max(behind, -dt / 2));
         if (fresh) this.resume = null;
-        this.down = null;
+        if (this.leap === Infinity || to >= this.down) this.down = null;
         this.shownAt = now;
         return this.shown = this.given = Math.max(this.given, Math.min(to, this.newest + reach));
     };
@@ -1522,6 +1527,7 @@
     // since it was hidden; waits: since when a frame sent has not been presented (0: none is out);
     // last: what its last frame shows (videoStill; vpip's too).
     const penVideo = penVideoIn(window, framesOnRequest);
+    if (penVideo) playout.leap = PLAYOUT_MAX;  // (#640; in the other browsers a stroke's start is gone to from anywhere, as it was)
     const pvid = {live: false, shown: false, off: false, video: null, track: null, out: null, outCtx: null, pic: null, layer: null, unit: 1,
         frame: null, seen: null, over: null, changed: null, whole: true, last: {}, sent: [], presented: 0, waits: 0, asked: false,
         watched: false, restAt: 0, resting: false};
@@ -1644,11 +1650,34 @@
         try {
             if (layoutQueued) layout(layoutApprox);
             if (lookQueued) look();
-            composeStale();
-            present();
-            painted();
+            if (tilesAhead()) {
+                present();
+                penQueued = true;  // (the line goes on, and the next frame asks again)
+            } else {
+                composeStale();
+                present();
+                painted();
+            }
         } finally { framing = false; }
         if (penQueued) drawPen();
+        if (stale) frameSoon(true);
+    }
+    // Whether the batches read since the last frame are to wait for the pen's line, in Safari (#640), on the page and in the
+    // floating picture. After a stall the samples and the tiles come at once: the line is played out over the next
+    // frames, but the tiles held its ink whole, so the line leapt (by half the pen's way in the stall at the median) and
+    // its end stood up to 55 points ahead of its dot (simulated). So a batch waits while the sample it vouches for is
+    // here and the playout is not there yet, TILES_WAIT ms at most. One that vouches for ink the samples have not brought
+    // shows at once, as does each in a hidden tab and while recording, which takes the tiles' ink alone.
+    const TILES_WAIT = 250;
+    let tilesSince = 0;
+    function tilesAhead() {
+        const last = ink.trail[ink.trail.length - 1], now = performance.now();
+        const wait = penVideo && !activeDocument().hidden && !filming() && !!stale && batchAck !== 0 && batchInk === penEpoch && tileInk === batchInk &&
+            fastConnected && playout.shown !== null && !!last && !after(batchAck, last.id) &&
+            last.t - ((last.id - batchAck) | 0) / 1000 > playout.shown + 1;
+        if (!wait) tilesSince = 0;
+        else if (!tilesSince) tilesSince = now;
+        return wait && now - tilesSince < TILES_WAIT;
     }
     function layoutSoon(approx) {
         layoutQueued = true;
@@ -2684,9 +2713,10 @@
         if (pvid.shown) {
             framing = true;  // (the animation frame asked with it draws the canvases)
             try {
-                composeStale();
+                const wait = tilesAhead();
+                if (!wait) composeStale();
                 present();
-                painted();
+                if (!wait) painted();
             } finally { framing = false; }
             now = performance.now();  // (the pen as far as it is after that, and its ages)
         }
