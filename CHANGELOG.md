@@ -206,6 +206,9 @@
   Grimoire answer -1. Where the panel's small fast refreshes are quicker than its large ones, an app's fast frame
   whose changes lie far apart (two pieces moving at opposite ends of the screen) is refreshed in up to four parts,
   each a refresh of its own, instead of one refresh of the box around them all. Nothing changes on the Kindle.
+- **Link to Napture: the first session after pairing** (#621). A computer's first session right after pairing could be
+  dropped before it was confirmed, so its first try failed. The log also names the code of each pairing or session step
+  the device refuses, never a key or a number.
 
 <!-- RELEASE-PLACEHOLDER (2.5.0): what 2.5.0 brings after 2.4.0-beta.1 (nebuff's Polish and Japanese texts, fixes, new features), one entry each in plain words, then delete this line. -->
 
