@@ -98,21 +98,32 @@ job_running() { status "$1" 2>/dev/null | grep -q 'start/running'; }
 
 # The helper in Grimoire's folder keeps its paired devices and keys there too (its config.ini as
 # shipped names /mnt/us/kindle_hid_passthrough), and plays no media remote (a phone could pair with
-# the Kindle as a speaker). Its other settings stay as they are.
+# the Kindle as a speaker). It reads every report as it arrives: read on its timer of 100 ms, a key
+# comes late and a hold is measured in tenths of a second (#652; batch_reads, which a helper that does
+# not know it passes over). Its other settings stay as they are, and no section or setting is ever there
+# twice: the helper refuses such a file. (A section's name ends at its bracket, so a file saved with
+# Windows line ends is read the same.)
 fix_config() {
     cfg=$1/config.ini
     if [ ! -f "$cfg" ]; then
-        printf '[paths]\ncache_dir = %s/cache\ndevices_config = %s/devices.conf\n\n[media_remote]\nenabled = false\n' \
-            "$1" "$1" > "$cfg"
+        {
+            printf '[paths]\ncache_dir = %s/cache\ndevices_config = %s/devices.conf\n' "$1" "$1"
+            printf '\n[transport]\nbatch_reads = false\n\n[media_remote]\nenabled = false\n'
+        } > "$cfg"
         return
     fi
     awk -v d="$1" '
-        /^[ \t]*\[/ { sec = $0; sub(/^[ \t]*/, "", sec); sub(/[ \t]*$/, "", sec) }
-        sec == "[paths]" && /^[ \t]*cache_dir[ \t]*=/ { print "cache_dir = " d "/cache"; next }
-        sec == "[paths]" && /^[ \t]*devices_config[ \t]*=/ { print "devices_config = " d "/devices.conf"; next }
-        sec == "[media_remote]" && /^[ \t]*enabled[ \t]*=/ { print "enabled = false"; off = 1; next }
+        /^[ \t]*\[/ { sec = $0; sub(/^[ \t]*/, "", sec); sub(/\][^]]*$/, "]", sec) }
+        sec == "[paths]" && /^[ \t]*cache_dir[ \t]*[=:]/ { print "cache_dir = " d "/cache"; next }
+        sec == "[paths]" && /^[ \t]*devices_config[ \t]*[=:]/ { print "devices_config = " d "/devices.conf"; next }
+        sec == "[media_remote]" && /^[ \t]*enabled[ \t]*[=:]/ { print "enabled = false"; off = 1; next }
+        sec == "[transport]" && /^[ \t]*batch_reads[ \t]*[=:]/ { next }
         { print }
-        END { if (!off) printf "\n[media_remote]\nenabled = false\n" }' "$cfg" > "$cfg.tmp" && mv "$cfg.tmp" "$cfg"
+        sec == "[transport]" && /^[ \t]*\[/ { print "batch_reads = false"; each = 1 }
+        END {
+            if (!each) printf "\n[transport]\nbatch_reads = false\n"
+            if (!off) printf "\n[media_remote]\nenabled = false\n"
+        }' "$cfg" > "$cfg.tmp" && mv "$cfg.tmp" "$cfg"
 }
 
 bt_start() {

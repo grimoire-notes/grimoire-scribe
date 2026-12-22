@@ -3,9 +3,11 @@
 (status/start/initctl), the helper (a script that answers /health while it runs) and curl. Checks
 that it starts only a helper of its own, never one someone else runs, records and restores the stock
 jobs, stops what it started and whatever runs from Grimoire's own folder (recorded or not) but never a
-helper someone else runs elsewhere, and keeps the media remote off in Grimoire's own folder. The fake
+helper someone else runs elsewhere, and in Grimoire's own folder keeps the media remote off and the
+helper reading each report as it arrives. The fake
 helper runs as the real one does: its program execs a loader in dist/, so its command line names its
 folder and never kindle-hid-passthrough."""
+import configparser
 import os
 import signal
 import stat
@@ -177,6 +179,7 @@ class BluetoothScript(unittest.TestCase):
         cfg = read(os.path.join(d, 'config.ini'))
         self.assertIn('[media_remote]\n# Phone volume keys turn pages\nenabled = false\n', cfg)
         self.assertIn('cache_dir = %s/cache\ndevices_config = %s/devices.conf\n' % (d, d), cfg)
+        self.assertIn('[transport]\nbatch_reads = false\n', cfg)  # keys as they arrive (#652)
         self.assertIn('[connection]\nreconnect_delay = 5\n', cfg)  # the rest as it was
         self.assertNotIn('enabled = true', cfg)
         self.assertEqual(self.run_script('start')[1], 'owned')  # once is enough
@@ -189,6 +192,38 @@ class BluetoothScript(unittest.TestCase):
         self.assertEqual(read(os.path.join(self.tmp, 'started')).split(), ['btmanagerd'])
         self.assertEqual(self.run_script('stop-owned')[1], 'stopped')  # idempotent, starts nothing again
         self.assertEqual(read(os.path.join(self.tmp, 'started')).split(), ['btmanagerd'])
+
+    def settings(self, d):
+        # config.ini as the helper reads it: Python's own reader, which refuses a section or a setting given twice.
+        cfg = configparser.ConfigParser()
+        cfg.read_string(read(os.path.join(d, 'config.ini')))
+        return {s: dict(cfg[s]) for s in cfg.sections()}
+
+    def test_the_helper_is_told_to_read_each_report_as_it_arrives(self):
+        shipped = ('[paths]\ncache_dir = /x/cache\ndevices_config = /x/devices.conf\n\n[transport]\n'
+                   '# hci_transport = file:/dev/stpbt\n%s\n[media_remote]\nenabled = true\n')
+        cases = {'no file': None,
+                 'a section without the setting': shipped % '',
+                 'the setting on': shipped % 'batch_reads = true\n',
+                 'the setting with a colon': shipped % 'batch_reads: true\n',
+                 'Windows line ends': (shipped % 'batch_reads = true\n').replace('\n', '\r\n'),
+                 'no such section': '[paths]\ncache_dir = /x\ndevices_config = /x\n'}
+        for name, text in cases.items():
+            with self.subTest(name):
+                d = self.helper()
+                cfg = os.path.join(d, 'config.ini')
+                os.remove(cfg)
+                if text is not None:
+                    with open(cfg, 'w', newline='') as f:
+                        f.write(text)
+                self.assertEqual(self.run_script('start')[1], 'owned')
+                self.assertEqual(self.settings(d), {
+                    'paths': {'cache_dir': d + '/cache', 'devices_config': d + '/devices.conf'},
+                    'transport': {'batch_reads': 'false'}, 'media_remote': {'enabled': 'false'}})
+                self.assertEqual(self.run_script('stop-owned')[1], 'stopped')
+        once = read(cfg)
+        self.assertEqual(self.run_script('start')[1], 'owned')
+        self.assertEqual(read(cfg), once)  # (and never twice)
 
     def test_someone_elses_helper_is_left_alone(self):
         self.helper()
