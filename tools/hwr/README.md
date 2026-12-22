@@ -89,12 +89,16 @@ and one artifact, `model.bin`. Little-endian throughout:
 | 12 | n | header: UTF-8 lines `key=value`, padded with newlines so the weights start at a multiple of 4 |
 | 12 + n | ... | the weights, in the order below, with no headers between them |
 | ... | `lexicon` | the word list: UTF-8, one word per line, most frequent first |
+| ... | `lm` | the language model file (`lm.py`'s, "Reading" below), when the header names one |
 
 Header keys: `format` (1), `features` (the feature spec's version, 1), `step`, `n_features`, `conv`,
 `kernel`, `stride`, `hidden`, `layers`, `n_out`, `dtype` (`f32` or `f16`), `alphabet` (the
 characters of outputs 1 and up as hexadecimal code points, separated by spaces), `lexicon` (its
-length in bytes, 0 for none). A reader refuses a file whose size is not exactly what the header
-implies, and a `format` or `features` it does not know.
+length in bytes, 0 for none), and `lm` (the language model's length in bytes) when the model carries
+one (`export.py --lm FILE`): the package's one artifact then holds all the device reads, and a model
+without one is the file it always was. A reader refuses a file whose size is not exactly what the
+header implies, a carried language model that is not one, and a `format` or `features` it does not
+know.
 
 Weights, row-major:
 
@@ -115,7 +119,7 @@ runs record and warns, and the others are added by hand.
 
 `fixtures/tiny/` is the runtime's test: a model of random weights (9.8 KB), three units of ink and
 what `run` gives for them (the frame, every feature row, the best output per frame, the first and
-last frame's log-probabilities). It needs no trained weights and no font.
+last frame's log-probabilities, `decode.confidence`). It needs no trained weights and no font.
 
 ## Training data
 
@@ -680,8 +684,9 @@ the `chars_` constants above but `chars_frames` 3, as its units have 2 frames a 
 `expected.json` with the model's 96 values after six contexts (`\n` is the edge) and eight units
 of network output made by hand (each frame: every output at `rest` but those listed), each with
 its best path, how it is read (0 as words, 1 a character alone, 2 characters apart), its beam
-reading and that reading's score. In three of them the model and the list
-mend a letter (`roin`, `nap`, `thc`); a doubled letter, a word no list holds (`zork`) and letters
+reading and that reading's score, and its confidence, beside the floor under which a line is a
+drawing ("Everyday notes"; the lone capital, at a half, is under it). In three of them the model and
+the list mend a letter (`roin`, `nap`, `thc`); a doubled letter, a word no list holds (`zork`) and letters
 after a digit (`3pm`) are read as written; a lone capital (`A`) and a capital among letters apart
 (`t B a`), which the model would read small, are read as characters.
 
@@ -1439,30 +1444,28 @@ goes (`notescore.py --floor F`, 0 for none). On d01 it took the reading from 12.
 perfect filter: 10.67%; at 0.75 real lines go, 11.81%); n01 from 6.81% to 6.73%. A page reader in
 the runtime has both: the finder's rule and the floor.
 
-## Left for the runtime (stage B)
+## The runtime (stage B, issue #595)
 
-- **Erased ink.** An erase stroke hides ink without removing it from the page file, so a reader
-  of strokes sees words that are no longer on the page. Compaction drops strokes erasing hid
-  entirely; the index job has to leave out the rest (the same rule, without its cost on a heavy
-  page), and a word erased in part is an open case.
-- **The reading**: `decode.py` and `lm.py`'s `LM` as Rust, tested against `fixtures/decode/`, and
-  the language model in the package ("Reading" above). Per-character alternates with a confidence,
-  for the index, are still open.
-- **The reading's constants**: `en.lm`'s header holds alpha 0.3, beta 1 and oov 6, tuned on
-  UNIPEN's validation writers with r3c ("Tuning on real writing"); the file shipped beside the
-  0.4.0 package holds r3-2ab's alpha 0.3, beta 0.5 and oov 5 ("Constants"). `lm.py` writes its
-  `DECODE`, or `--constants` over it, into every file it makes, and the runtime takes them from
-  the file. A network trained otherwise may read better at other values: tune them again with
-  `evaluate.py --unipen val --grid`.
-- **A character alone**: `decode.py` reads a unit of one character, or of characters written
-  apart, as characters (`Reader.as_chars`, "Reading as characters"), with the `chars_` constants
-  of the language model's header, and `fixtures/decode/` holds two such units. Whether the
-  runtime does the same is open; a runtime that does not reads a lone character otherwise than
-  `evaluate.py` does.
-- **The scale of a part of a line**: the caller passes the line's `s` when it reads one word.
-- **Speed**: the recommended model costs 8.4 million multiply-adds per written character, 3.7
-  times the first runs' 2.3 million (an average of two networks of one size costs what one does). 16-bit or 8-bit weights and the device's timing decide the
-  last sizes.
+What the device does with a model, in `rust/src/`: `hwr.rs` (feature spec 1, the model file,
+the network), `hwrread.rs` (the language model and the beam search: `decode.py` and `lm.py`'s
+`LM`, tested against `fixtures/decode/`, reading lone characters as `Reader.as_chars` does),
+`hwrpage.rs` (the page reader: `pagereader.py`, tested against `fixtures/pages/`), `hwrpkg.rs`
+(recognizer packages) and `hwrindex.rs` (the background reading into `.ink-index/`, which leaves
+drawings out by `decode.py`'s floor, and the search). docs/FORMAT.md has the package and the index
+files. A change to what the page reader or the floor decides raises `hwrindex.rs`'s `READING`, so the
+pages a device has read are read again.
+
+- **Erased ink.** The index job leaves out what erasing hid (`page_droppable`, in the
+  background child, at the dpi compaction checks it at). A word erased in part is an open case.
+- **Per-character alternates** with a confidence, for the index, are still open: a line's
+  best reading and its box are kept.
+- **The reading's constants** come from the language model the model file carries: `lm.py`
+  writes its `DECODE`, or `--constants` over it, into every file it makes. A network trained
+  otherwise may read better at other values: tune them again with `evaluate.py --unipen val
+  --grid`.
+- **Speed**: the recommended model costs 8.4 million multiply-adds per written character. On a
+  Kindle (one core of a Cortex-A53 in 32-bit mode) a line of writing takes about 0.8 s through
+  the network and 0.14 s to read; 16-bit weights halve the file, not the time.
 
 ## Files
 

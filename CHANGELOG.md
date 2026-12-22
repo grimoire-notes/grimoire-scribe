@@ -214,6 +214,18 @@
   and a rename carries the setting along. The choice is `font_gothic=` (and `font_gothic_bold=`) in settings.ini,
   written only once Gothic has a font, so nothing changes until one is picked; older versions keep the lines and draw
   Gothic's own faces. The share pages keep Gothic's pixel look for now.
+- **Find searches handwriting** (#595). With a recognizer installed (a new kind of package, beside widgets and apps),
+  Grimoire reads the ink of every notebook's pages into text, on the device and in the background, and reads a page
+  again when it changes. Find then offers the lines of handwriting that have what is typed, each with its page, after
+  the page names, and the Library's search shows a notebook when its handwriting has it. Drawings, and the strokes
+  that strike words out or underline them, are not read as writing. A recognizer is data, never code: it asks for no
+  permission, and with none installed nothing is read. The text is kept in each notebook's folder, `.ink-index`
+  (docs/FORMAT.md).
+- New texts: Find's "No page names or handwriting match.", the Store's tag "Recognizer" and the question before one is
+  uninstalled; Spanish has them, Polish and Japanese show them in English until their translator's text comes.
+- **Link to Napture: the first session after pairing** (#621). A computer's first session right after pairing could be
+  dropped before it was confirmed, so its first try failed. The log also names the code of each pairing or session step
+  the device refuses, never a key or a number.
 
 <!-- RELEASE-PLACEHOLDER (2.5.0): what 2.5.0 brings after 2.4.0-beta.1 (nebuff's Polish and Japanese texts, fixes, new features), one entry each in plain words, then delete this line. -->
 

@@ -265,8 +265,8 @@ def fixture(folder):
     list FIXTURE_WORDS and the constants FIXTURE_DECODE and CHARS, chars_frames
     FIXTURE_CHARS_FRAMES), and expected.json: the model's 96 values after a few contexts, and for
     each unit its frames (every output at `rest` but those listed), its best path, how it is read
-    (as_chars: 0 as words, 1 a character alone, 2 characters apart), and its beam reading and
-    score."""
+    (as_chars: 0 as words, 1 a character alone, 2 characters apart), its beam reading and score, and
+    its confidence (`confidence`); and DRAWING_FLOOR, under which a unit is no writing."""
     import os
     import json
     import numpy as np
@@ -288,10 +288,12 @@ def fixture(folder):
         chars = rd.as_chars(logp)
         got, score = rd.search(logp, chars)
         units.append({"frames": [[rest, [[k, v] for k, v in top]] for rest, top in rows],
-                      "best_path": best_path(logp), "chars": chars, "beam": got, "score": round(score, 4)})
+                      "best_path": best_path(logp), "chars": chars, "beam": got, "score": round(score, 4),
+                      "confidence": round(confidence(logp), 6)})
     contexts = [{"context": c, "logp": [round(float(v), 4) for v in model.vector(c)]} for c in FIXTURE_CONTEXTS]
     with open(os.path.join(folder, "expected.json"), "w") as f:
-        json.dump({"constants": model.decode, "contexts": contexts, "units": units}, f, separators=(",", ":"))
+        json.dump({"constants": model.decode, "floor": DRAWING_FLOOR, "contexts": contexts, "units": units}, f,
+                  separators=(",", ":"))
         f.write("\n")
     for u in units:
         print("best path %r, beam %r (%.3f)%s" % (u["best_path"], u["beam"], u["score"],

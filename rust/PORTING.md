@@ -281,6 +281,10 @@ notebook.ini write in store.rs, `libindex_note_gone` in `store_delete`, `libinde
 `map-node <notebook id>:<page id>` form. The C tree's Graph stays one notebook's; a notebook it changes is
 read again at the next check by its three stamps.
 
+The ink ledger (2.5, issue #625, docs/FORMAT.md Ink ledger) is Rust only too: `inkledger.rs` (root/ink-ledger.ini:
+what each page's ink adds up to), `BgKind::InkLedger` in bgjob.rs and `compact_listed_pages` in bgwork_compact.rs. No
+screen shows it yet: a screen that does calls `inkledger_refresh` as it opens and draws `inkledger_totals`.
+
 Text notes (2.4, issue #405) are Rust only too: `textedit.rs`, `notemd.rs` and `textnote.rs`, `ScreenId::Text`
 (SCR_COUNT is 6 here), Files' text rows, its Notes place and New text note button (browser.rs), `notes` in
 fsview's write allow-list, `keyboard_clipboard_set`, the runner's `tap text NAME` and `textnote.*` probes. The C
