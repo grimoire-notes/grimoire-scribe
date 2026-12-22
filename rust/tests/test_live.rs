@@ -69,8 +69,18 @@ fn read_n(fd: i32, buf: &mut [u8]) -> bool {
     true
 }
 
-// Reads one frame from fd: its type and its payload. None at the end.
+// Reads one frame from fd: its type and its payload. None at the end. Pings are skipped: one can come
+// wherever a stream was quiet for a moment (LIVE_TAIL_MS; read_any for the tests of the pings).
 fn read_frame(fd: i32) -> Option<(u8, Vec<u8>)> {
+    loop {
+        let f = read_any(fd)?;
+        if f.0 != LIVE_PING as u8 {
+            return Some(f);
+        }
+    }
+}
+
+fn read_any(fd: i32) -> Option<(u8, Vec<u8>)> {
     let mut h = [0u8; 5];
     if !read_n(fd, &mut h) {
         return None;
@@ -165,7 +175,7 @@ fn socket_pair() -> [i32; 2] {
     check!(unsafe { libc::socketpair(libc::AF_UNIX, libc::SOCK_STREAM, 0, sv.as_mut_ptr()) } == 0);
     // The test reads sv[1] (sv[0] goes to the viewer). A read there gives up after 10 s, so a viewer
     // that never sends what a test waits for fails that test instead of hanging make check. (Under the
-    // 15 s after which a viewer sends a ping: a ping every 15 s would keep next_kind reading forever.)
+    // 15 s between an idle viewer's pings: they would keep next_kind reading forever.)
     let tv = libc::timeval { tv_sec: 10, tv_usec: 0 };
     // SAFETY: setsockopt reads the one timeval of the local tv, whose size it is given.
     unsafe {
@@ -410,10 +420,28 @@ fn the_pen_word_packs_cuts_and_reads_back() {
 }
 
 // Nothing to read on fd for ms.
-fn quiet(fd: i32, ms: i32) -> bool {
+fn silent(fd: i32, ms: i32) -> bool {
     let mut p = libc::pollfd { fd, events: libc::POLLIN, revents: 0 };
     // SAFETY: poll reads and writes the one pollfd of the local p.
     unsafe { libc::poll(&mut p, 1, ms) == 0 }
+}
+
+// Nothing but pings to read on fd for ms (they are read; what else came is left).
+fn quiet(fd: i32, ms: i32) -> bool {
+    let t0 = now_ms();
+    loop {
+        let left = ms - now_ms().wrapping_sub(t0) as i32;
+        if left <= 0 || silent(fd, left) {
+            return true;
+        }
+        let mut b = [0u8; 5];
+        // SAFETY: recv of at most 5 bytes into the local b, which leaves them in the socket.
+        let n = unsafe { libc::recv(fd, b.as_mut_ptr() as *mut libc::c_void, b.len(), libc::MSG_PEEK | libc::MSG_WAITALL) };
+        if n != 5 || b != [1, 0, 0, 0, LIVE_PING as u8] {
+            return false;
+        }
+        check!(read_n(fd, &mut b));
+    }
 }
 
 // The next pen frame (x, y, state into out), the frames before it skipped: the tiles and batch ends
@@ -580,6 +608,112 @@ fn the_pen_is_never_sent_asleep_and_a_turn_takes_it_away() {
     close(sv[1]);
     canvas_free(&mut t);
     canvas_free(&mut c);
+}
+
+// A stream that falls quiet is sent a ping, then one more, then nothing (issue #645: Safari can keep
+// the last bytes of a stream from its page until more come). from: before what it last told was sent.
+fn two_pings_then_silence(fd: i32, from: u32) {
+    for ms in LIVE_TAIL_MS {
+        check!(matches!(read_any(fd), Some((t, b)) if t == LIVE_PING as u8 && b.is_empty()));
+        check!(now_ms().wrapping_sub(from) >= ms);
+    }
+    check!(silent(fd, 1200)); // (over the viewer's wait of a second: it looks again, and has nothing to say)
+}
+
+fn a_quiet_stream_is_pinged_twice_and_a_busy_one_is_not() {
+    // When a ping is due, by the clock alone, over its wrap too.
+    for t0 in [5000u32, u32::MAX - 100, u32::MAX - 8000] {
+        let at = |ms: u32| t0.wrapping_add(ms);
+        let mut q = LiveQuiet::new(t0);
+        check!(q.ping_in(at(0)) == LIVE_TAIL_MS[0] && q.ping_in(at(LIVE_TAIL_MS[0] - 1)) == 1 && q.ping_in(at(LIVE_TAIL_MS[0])) == 0);
+        q.pinged(at(41));
+        check!(q.ping_in(at(41)) == LIVE_TAIL_MS[1] - 41 && q.ping_in(at(LIVE_TAIL_MS[1])) == 0 && q.ping_in(at(900)) == 0);
+        q.pinged(at(210));
+        check!(q.ping_in(at(210)) == LIVE_PING_MS && q.ping_in(at(210 + LIVE_PING_MS - 1)) == 1 && q.ping_in(at(210 + LIVE_PING_MS)) == 0);
+        q.pinged(at(15300));
+        check!(q.ping_in(at(15300)) == LIVE_PING_MS); // (idle: one every 15 s, no tail again)
+        q.sent(at(20000));
+        check!(q.ping_in(at(20000)) == LIVE_TAIL_MS[0]); // (news: from the start)
+        q.pinged(at(20500));
+        check!(q.ping_in(at(20500)) == LIVE_PING_MS); // (so late that both were due: one ping does)
+    }
+    // The tiles: after the first screen, after a change, and after a state.
+    let (w, h) = (300, 200);
+    let mut c = Canvas::default();
+    check!(canvas_init(&mut c, w, h) == 0);
+    canvas_fill(&mut c, Rect { x: 0, y: 0, w, h }, 90);
+    check!(live_start(w, h) == 0);
+    live_push(&c, Rect { x: 0, y: 0, w, h });
+    let sv = socket_pair();
+    let t0 = now_ms();
+    check!(live_take_viewer(sv[0], None));
+    close(sv[0]);
+    check!(skip_head(sv[1]));
+    let (mut seen, mut hellos) = (vec![0u8; (w * h) as usize], 0);
+    check!(read_batch(sv[1], &mut seen, w, h, &mut hellos) > 0);
+    two_pings_then_silence(sv[1], t0);
+    let t0 = now_ms();
+    canvas_fill(&mut c, Rect { x: 70, y: 70, w: 20, h: 20 }, 0);
+    live_push(&c, Rect { x: 70, y: 70, w: 20, h: 20 });
+    check!(read_batch(sv[1], &mut seen, w, h, &mut hellos) == 1);
+    two_pings_then_silence(sv[1], t0);
+    // A change every 15 ms for a second: batches, and a ping only where this test itself was held up.
+    let (mut last, mut late) = (now_ms(), 0);
+    for i in 0..66 {
+        canvas_fill(&mut c, Rect { x: 0, y: 0, w: 20, h: 20 }, 10 + 2 * i); // (each color new: what a batch skips is no change undone)
+        live_push(&c, Rect { x: 0, y: 0, w: 20, h: 20 });
+        late += (now_ms().wrapping_sub(last) > 25) as i32;
+        last = now_ms();
+        sleep_ms(15);
+    }
+    canvas_fill(&mut c, Rect { x: 0, y: 0, w: 20, h: 20 }, 77); // (the last one, known by its color)
+    live_push(&c, Rect { x: 0, y: 0, w: 20, h: 20 });
+    late += (now_ms().wrapping_sub(last) > 25) as i32;
+    let (mut pings, mut batches) = (0, 0);
+    while seen[0] != 77 || batches == 0 {
+        match read_any(sv[1]) {
+            Some((t, _)) if t == LIVE_PING as u8 => pings += 1,
+            Some((t, _)) if t == LIVE_BATCH as u8 => batches += 1,
+            Some((t, body)) if t == LIVE_TILE_FRAME as u8 => {
+                if let Some((px, _, _)) = decode_png(&body[8..]) {
+                    seen[0] = px[0];
+                }
+            }
+            Some(_) => {}
+            None => break,
+        }
+    }
+    check!(seen[0] == 77 && batches >= 10 && pings <= 2 * late);
+    check!(matches!(read_any(sv[1]), Some((t, _)) if t == LIVE_BATCH as u8));
+    let t0 = now_ms();
+    live_set_state(LIVE_ASLEEP);
+    let mut st = [0u8; 3];
+    check!(next_state(sv[1], &mut st) && st[0] == LIVE_ASLEEP as u8);
+    two_pings_then_silence(sv[1], t0);
+    live_stop();
+    close(sv[1]);
+    canvas_free(&mut c);
+    // The pen's stream: after its first word, after samples, and after a state.
+    check!(live_start(w, h) == 0);
+    let sv = socket_pair();
+    let t0 = now_ms();
+    check!(live_take_pen_viewer(sv[0], None));
+    close(sv[0]);
+    check!(skip_head(sv[1]));
+    check!(next_kind(sv[1], LIVE_SAMPLES).is_some());
+    two_pings_then_silence(sv[1], t0);
+    let t0 = now_ms();
+    let e = InEvent { type_: InType::PenDown, x: 9.0, y: 50.0, pressure: 0.5, t_ms: 500, k_ms: 200, k_us: 200_000, ..Default::default() };
+    check!(live_sample(&e, &LiveStyle::default()) != 0);
+    live_wake_samples();
+    check!(next_samples(sv[1], 1, &mut Vec::new()).len() == 1);
+    two_pings_then_silence(sv[1], t0);
+    let t0 = now_ms();
+    live_set_state(LIVE_ASLEEP);
+    check!(next_state(sv[1], &mut st) && st[0] == LIVE_ASLEEP as u8);
+    two_pings_then_silence(sv[1], t0);
+    live_stop();
+    close(sv[1]);
 }
 
 fn no_viewer_for_ten_minutes_turns_it_off() {
@@ -1751,6 +1885,7 @@ fn test_live() {
     run!(the_pen_word_packs_cuts_and_reads_back);
     run!(a_viewer_sends_the_pen_after_the_tiles_and_only_its_newest_place);
     run!(the_pen_is_never_sent_asleep_and_a_turn_takes_it_away);
+    run!(a_quiet_stream_is_pinged_twice_and_a_busy_one_is_not);
     run!(no_viewer_for_ten_minutes_turns_it_off);
     run!(fast_samples_arrive_in_order_without_a_present);
     run!(a_ring_overrun_is_explicit_and_keeps_the_newest_samples);
