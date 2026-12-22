@@ -3423,7 +3423,7 @@ not read first, then those written on since they were read, the last written las
 the page's text with ` begun` after the third line's last number and the lines the text had: a page whose text
 still says so ended the job, or was being read when the job was stopped, and is read again after all others. A
 notebook whose folder does not take the file is left for another run, and a run that read no page is not followed by
-another. Find (the editor's Find sheet)
+another. An `.ink-index` that is a link, or no folder, is neither written nor emptied. Find (the editor's Find sheet)
 offers the lines that have what is typed, capitals and marks ignored, after the page names that have it. The
 folder is disposable: removed, the pages are read again.
 

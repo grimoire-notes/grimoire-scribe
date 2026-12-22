@@ -920,10 +920,11 @@ real folders and plain files. Temporary files named after the process (`<name>.<
 `<name>.pdf.<pid>.tmp`, the PDF cache's `p<id>.z.<pid>.tmp`, the share spool) are made afresh
 (`util::create_fresh_nofollow`): what stands at the name is removed, never opened. `mkdir_p` takes an existing
 entry as the folder, a link to one included; code that prunes or empties a folder of Grimoire's checks that
-folder first (`util::no_link_below`, `pdfcache::real_dirs`, the previews' sweep). The mirror's sweep of stale
-temporaries works in the mirror folder the user chose. Your own fonts' files are read the same way: the crash
-guard (`grimoire/.font-inuse`, at most 1 KiB) and the check's `.slow` marks and previews by
-`util::read_file_max`, and its verdicts from a descriptor of the folder that keeps them (`userfonts::read_at`,
+folder first (`util::no_link_below`, `pdfcache::real_dirs`, the previews' sweep, the handwriting index's job).
+The mirror's sweep of stale temporaries works in the mirror folder the user chose. Your own fonts' files are
+read the same way: the crash guard (`grimoire/.font-inuse`, at most 1 KiB) and the check's `.slow` marks and
+previews by `util::read_file_max`, and its verdicts from a descriptor of the folder that keeps them
+(`userfonts::read_at`,
 never through a link and never waiting).
 
 The page size: a new notebook gets the device's (`store_set_device`), and

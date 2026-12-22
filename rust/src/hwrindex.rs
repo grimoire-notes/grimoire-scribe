@@ -147,13 +147,19 @@ struct Book {
 }
 
 impl Book {
-    /// None for a notebook with no folder.
+    /// None for a notebook with no folder, or whose index is a link: what is behind one is not Grimoire's to write
+    /// or to take away (as the previews' sweep has it, store_cleanup_preview_work).
     fn new(nb: NotebookInfo) -> Option<Book> {
         let mut dir = String::new();
         if store_notebook_dir(nb.id.as_str(), &mut dir, 600) != 0 {
             return None;
         }
-        Some(Book { nb, dir, shut: false })
+        let b = Book { nb, dir, shut: false };
+        if std::fs::symlink_metadata(b.index()).is_ok_and(|m| !m.is_dir()) {
+            qlog!("hwr: %s: its %s is no folder of its own, and is left alone", b.nb.id.as_str(), INK_INDEX_DIR);
+            return None;
+        }
+        Some(b)
     }
 
     fn index(&self) -> String {
@@ -175,8 +181,10 @@ impl Book {
     /// Writes a page's text; false when it was not kept. (In the notebook's own folder only: one gone to the trash
     /// meanwhile is not made again.)
     fn keep(&self, pid: u32, page: &str, reader: &str, lines: &[TextLine]) -> bool {
-        let _ = std::fs::create_dir(self.index());
-        write_file_atomic(&self.text_path(pid), &page_text_serialize(page, reader, lines)) == 0
+        let index = self.index();
+        let _ = std::fs::create_dir(&index);
+        std::fs::symlink_metadata(&index).is_ok_and(|m| m.is_dir())
+            && write_file_atomic(&self.text_path(pid), &page_text_serialize(page, reader, lines)) == 0
     }
 
     /// The texts of pages no longer in the notebook go.
@@ -567,6 +575,26 @@ mod tests {
         assert_eq!(read_pages_of(&nb, &index), [1]);
         slice();
         assert_eq!(read_pages_of(&nb, &index), [0, 1]);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    // An index that is a link to another folder is none of Grimoire's: nothing behind it is written or taken away.
+    #[test]
+    fn a_linked_index_is_left_alone() {
+        let root = store("link");
+        install_tiny();
+        let (nb, index) = book("Link", 1);
+        let outside = root.join("outside");
+        std::fs::create_dir(&outside).unwrap();
+        let (own, other) = (outside.join(format!("p{}.txt", nb.page_ids[0])), outside.join("p777.txt"));
+        std::fs::write(&own, b"mine").unwrap();
+        std::fs::write(&other, b"mine").unwrap();
+        std::os::unix::fs::symlink(&outside, &index).unwrap();
+        assert_ne!(slice(), CODE_MORE);
+        assert_eq!(std::fs::read(&own).unwrap(), b"mine", "not written over");
+        assert_eq!(std::fs::read(&other).unwrap(), b"mine", "not swept");
+        assert_eq!(std::fs::read_dir(&outside).unwrap().count(), 2, "and nothing put beside them");
+        assert!(std::fs::symlink_metadata(&index).unwrap().is_symlink());
         let _ = std::fs::remove_dir_all(&root);
     }
 
