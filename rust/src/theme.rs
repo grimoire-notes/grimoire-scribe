@@ -445,8 +445,8 @@ pub fn spec() -> &'static ThemeSpec {
 }
 
 /// `f` run in `theme`, whatever theme and font are in use: that theme's row, and its text in its own faces, never in a
-/// font chosen for it. What was in use is in use again after it, also when `f` panics, and one may be run inside
-/// another. Nothing is loaded for it, and nothing leaves the glyph cache but what a full cache drops.
+/// font chosen for it. What was in use is in use again after it, also when `f` panics (a release build ends there), and
+/// one may be run inside another. Nothing is loaded for it, and nothing leaves the glyph cache but what a full cache drops.
 ///
 /// It is for a page drawn as its owner has it, over screens in the theme of whoever looks at it (no screen does so
 /// yet). `f` draws: a family set in it is taken back with the rest, but a font file set or let go in it
@@ -498,4 +498,211 @@ pub(crate) fn theme_crcs(w: i32, h: i32, draw: impl Fn(&mut Canvas)) -> [[u32; U
     ui_init(300.0);
     ui_set_theme(was);
     crcs
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::globalui::*;
+    use std::panic::{catch_unwind, resume_unwind, AssertUnwindSafe};
+
+    /// A drawing that has every face and most of the shapes a row decides, as its pixels.
+    fn drawing() -> Vec<u8> {
+        let mut c = Canvas::default();
+        assert_eq!(canvas_init(&mut c, 1240, 1000), 0);
+        canvas_fill(&mut c, Rect::new(0, 0, 1240, 1000), 255);
+        ui_sheet(&mut c, Rect::new(10, 10, 600, 500), "Notebook");
+        for (k, f) in [FontFace::Regular, FontFace::Bold, FontFace::Title, FontFace::Caps, FontFace::Fixed, FontFace::FixedBold].into_iter().enumerate() {
+            font_draw_left(&mut c, f, 44.0, Rect::new(60, 160 + 55 * k as i32, 500, 50), "Hamburg 12", 0);
+        }
+        gui_page_title(&mut c, Rect::new(640, 20, 580, 110), "Library");
+        gui_title_rule(&mut c, 640, 1220, 140);
+        ui_button(&mut c, Rect::new(640, 170, 280, 140), IconKind::Gear, "Settings", ButtonStyle::Plain);
+        gui_button(&mut c, Rect::new(940, 170, 280, 100), IconKind::Check, "Done", ButtonStyle::Primary);
+        gui_chip(&mut c, Rect::new(640, 340, 200, 88), "All", true);
+        gui_text_field(&mut c, Rect::new(860, 340, 360, 100), IconKind::Search, "ink", "Find");
+        ui_checkbox(&mut c, Rect::new(640, 450, 560, 90), "Pinch zoom", true);
+        ui_toast(&mut c, Rect::new(0, 520, 1240, 480), "Saved.");
+        let px = (0..1000).flat_map(|y| c.px[y * c.stride as usize..][..1240].to_vec()).collect();
+        canvas_free(&mut c);
+        px
+    }
+
+    /// What is in use: the theme, the font as `font_look` numbers it, each theme's family, whether there is a font of the
+    /// owner's own, and a line of text as it is drawn now.
+    fn in_use() -> (UiTheme, usize, Vec<Option<usize>>, bool, Vec<u8>) {
+        let mut c = Canvas::default();
+        assert_eq!(canvas_init(&mut c, 700, 80), 0);
+        canvas_fill(&mut c, Rect::new(0, 0, 700, 80), 255);
+        font_draw_left(&mut c, FontFace::Regular, 44.0, Rect::new(0, 0, 700, 80), "Hamburg 12 aeiou", 0);
+        let line = c.px.to_vec();
+        canvas_free(&mut c);
+        (ui_theme(), font_look(), UiTheme::ALL.map(font_theme_family).to_vec(), font_own(), line)
+    }
+
+    /// Atkinson's bytes as a font of the owner's own.
+    fn owners_font() -> OwnFont {
+        use crate::fontcheck::*;
+        use std::rc::Rc;
+        let atk = font_family_find(b"atkinson").unwrap();
+        let file = |bold: bool| {
+            let data = Rc::new(font_family_file(atk, bold).to_vec());
+            let mut facts = facts_in_process(&data).unwrap();
+            facts.scale_pm = 1000;
+            SafeFace::new(data, Rc::new(facts), false).unwrap()
+        };
+        OwnFont { regular: file(false), bold: Some(file(true)) }
+    }
+
+    /// No theme has a font chosen, and none of the owner's own is there.
+    fn nothing_chosen() {
+        font_set_own(None);
+        font_set_sample(None);
+        for t in UiTheme::ALL {
+            font_set_theme_family(t, THEME_FONTS[t as usize].default);
+        }
+    }
+
+    // A drawing in a given theme is the one that theme makes set in the usual way with no font chosen, whatever is in
+    // use; and what was in use is in use after it, one inside another, and after a panic in it.
+    #[test]
+    fn a_drawing_in_a_given_theme_leaves_the_one_in_use_alone() {
+        ui_init(300.0);
+        assert_eq!(font_init(), 0);
+        nothing_chosen();
+        let usual = UiTheme::ALL.map(|t| {
+            ui_set_theme(t);
+            drawing()
+        });
+        assert!(usual[0] != usual[1], "the drawing shows which theme it is in");
+
+        let all = |at: &str| {
+            let before = in_use();
+            for t in UiTheme::ALL {
+                assert!(ui_in_theme(t, drawing) == usual[t as usize], "{at}: {t:?} as it is set the usual way");
+                assert!(in_use() == before, "{at}: in use after {t:?}");
+                // one inside another, and the outer one goes on in its own
+                let (a, b, c) = ui_in_theme(t, || (drawing(), ui_in_theme(t.next(), || (drawing(), ui_theme(), font_look())), drawing()));
+                assert!(a == usual[t as usize] && c == a, "{at}: around another");
+                assert!(b.0 == usual[t.next() as usize] && b.1 == t.next(), "{at}: inside another");
+                assert!(in_use() == before, "{at}: in use after two");
+                // a family set in it goes with it
+                ui_in_theme(t, || font_set_theme_family(t.next(), Some(1)));
+                assert!(in_use() == before, "{at}: a family set in it");
+                // a panic in the inner one, seen first by the outer one's drawing
+                // (resume_unwind: a panic with no message printed)
+                let r = catch_unwind(AssertUnwindSafe(|| {
+                    ui_in_theme(t, || {
+                        let r = catch_unwind(AssertUnwindSafe(|| {
+                            ui_in_theme(t.next(), || {
+                                drawing();
+                                resume_unwind(Box::new(1))
+                            })
+                        }));
+                        assert!(r.is_err() && drawing() == usual[t as usize], "{at}: after a panic inside another");
+                        font_with_family(2, || resume_unwind(Box::new(2)))
+                    })
+                }));
+                assert_eq!(r.unwrap_err().downcast_ref::<i32>(), Some(&2), "{at}: the panic goes on");
+                assert!(in_use() == before, "{at}: in use after a panic");
+            }
+        };
+
+        for t in UiTheme::ALL {
+            ui_set_theme(t);
+            all("no font chosen");
+            for family in 0..FONT_FAMILIES.len() {
+                font_set_theme_family(t, Some(family));
+                all(FONT_FAMILIES[family].id);
+            }
+            // a font of the owner's own in use, over the family chosen before it
+            font_set_own(Some(owners_font()));
+            assert!(font_look() > FONT_FAMILIES.len());
+            all("an owner's font");
+            // with the Font sheet's sample beside it, also from within a run in the sample or in a family
+            font_set_sample(Some(owners_font()));
+            all("a sample beside it");
+            font_with_own(true, || all("in the sample"));
+            font_with_choice(None, || all("the owner's font set aside"));
+            // the other theme in use while the font stays this one's
+            ui_set_theme(t.next());
+            assert!(font_own());
+            all("another theme's owner's font");
+            ui_set_theme(t);
+            nothing_chosen();
+        }
+        ui_set_theme(UiTheme::Gothic);
+    }
+
+    // The themes' numbers, names and order: settings.ini has the names, packages the kit's numbers.
+    #[test]
+    fn each_theme_has_a_number_and_names_of_its_own() {
+        assert_eq!((UiTheme::Gothic as i32, UiTheme::Classic as i32), (0, 1));
+        assert_eq!(UiTheme::ALL.map(|t| t.spec().id), ["gothic", "classic"]);
+        assert_eq!(UiTheme::ALL.map(|t| t.spec().kit_number), [0, 1]);
+        assert_eq!(UiTheme::ALL.map(|t| t.spec().share_class), ["gothic", "classic"]);
+        for (i, t) in UiTheme::ALL.into_iter().enumerate() {
+            assert_eq!(UiTheme::from_index(i as i32), t);
+            assert_eq!(UiTheme::from_id(t.spec().id.as_bytes()), Some(t));
+            for o in UiTheme::ALL {
+                let (a, b) = (t.spec(), o.spec());
+                assert!(t == o || a.id != b.id && a.kit_number != b.kit_number && a.style_row != b.style_row);
+            }
+        }
+        for i in [-1, UiTheme::COUNT as i32, i32::MAX, i32::MIN] {
+            assert_eq!(UiTheme::from_index(i), UiTheme::Gothic, "{i}");
+        }
+        assert_eq!((UiTheme::from_id(b""), UiTheme::from_id(b"Gothic"), UiTheme::from_id(b"neon")), (None, None, None));
+        // the next one, and round again: every theme once
+        assert_eq!((UiTheme::Gothic.next(), UiTheme::Classic.next()), (UiTheme::Classic, UiTheme::Gothic));
+        let mut seen = vec![UiTheme::default()];
+        while seen.last().unwrap().next() != seen[0] {
+            seen.push(seen.last().unwrap().next());
+        }
+        assert_eq!(seen, UiTheme::ALL);
+    }
+
+    // A row's measures: a corner is no deeper than half of the smallest thing it is a corner of, and what stands in a
+    // sheet is clear of its corners.
+    #[test]
+    fn a_rows_measures_are_in_range() {
+        ui_init(300.0);
+        let was = ui_theme();
+        for theme in UiTheme::ALL {
+            ui_set_theme(theme);
+            let t = spec();
+            // (cut corners go a quarter deeper, ui_frame_corner)
+            let fits = |what: &str, corner: i32, side: i32| assert!(corner >= 0 && ui_frame_corner(corner) <= side / 2, "{theme:?}: {what} {corner} of {side} px");
+            let px = |v: f32| v as i32;
+            fits("a button's", px(t.button_corner), gui_row_min_h());
+            fits("a card's", px(t.card_corner), gui_row_min_h());
+            fits("a surface's", px(t.surface_corner), gui_top_button_h());
+            fits("a map tag's", px(t.name_tag_corner), 56);
+            fits("the battery's", t.battery_corner, 34);
+            fits("a chip's", gui_ends(t.chip_ends, gui_chip_h()), gui_chip_h() * 5 / 4);
+            fits("a field's", gui_ends(t.field_ends, gui_field_h()), gui_field_h() * 5 / 4);
+            fits("a select's", gui_ends(t.select_ends, gui_select_h()), gui_select_h() * 5 / 4);
+            fits("a tag's", gui_ends(t.tag_ends, 52), 52 * 5 / 4);
+            fits("the + button's", px(t.fab_corner), gui_button_h());
+            fits("a popup row's", px(t.popup_row_corner), 84);
+            fits("a slide-up row's", px(t.slide_row_corner), gui_row_min_h());
+            fits("a tooltip's", px(t.tooltip_corner), 70);
+
+            // a sheet: its title band is higher than the title, and what it holds stands clear of its corners
+            assert!(t.sheet_title_h > ui_title_size() && t.sheet_corner <= t.sheet_title_h / 2.0, "{theme:?}");
+            assert!(t.sheet_corner <= t.sheet_inset && t.sheet_corner <= t.sheet_bare_inset, "{theme:?}");
+            let button = t.sheet_title_h - 2.0 * t.sheet_button_top;
+            assert!((80.0..=t.sheet_title_h).contains(&button) && t.sheet_button_side >= t.sheet_button_top, "{theme:?}: a button {button} px high in it");
+
+            // the label under an icon, a toast's text, a page's rules
+            assert!((0.0..=12.0).contains(&t.button_label_lift) && (20.0..=80.0).contains(&t.toast_inset), "{theme:?}");
+            assert!((2.0..=8.0).contains(&t.page_rule), "{theme:?}: a rule the panel shows");
+            assert!(t.field_outline <= 160, "{theme:?}: an outline that shows on white");
+            // a page's title is at least a sheet's, a slide-up sheet's no larger than one
+            assert!((1.0..=2.0).contains(&t.page_title) && (0.5..=1.0).contains(&t.slide_title), "{theme:?}");
+            // a body's class is one word of CSS
+            assert!(!t.share_class.is_empty() && t.share_class.bytes().all(|b| b.is_ascii_lowercase()), "{theme:?}");
+        }
+        ui_set_theme(was);
+    }
 }

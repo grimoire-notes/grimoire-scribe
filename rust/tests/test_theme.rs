@@ -1,8 +1,9 @@
-// test_theme: every element whose drawing or measures a theme decides (ui.rs, globalui.rs), drawn in both themes at
+// test_theme: the themes (theme.rs, #627). Two things are held here: every element whose drawing or measures a theme decides (ui.rs, globalui.rs), drawn in both themes at
 // three densities, against CRC-32s recorded on 65ab28c9, before the themes became rows of a table (theme.rs, #627).
 // A density away from 300 dpi is here for the rounding: a measure that is split or added up in another order lands on
 // another pixel there. Record again (only for a change that means to look different) with
 //   GRIMOIRE_GOLDEN_PRINT=1 cargo test --test test_theme -- --nocapture
+// and no source but theme.rs asks which theme it is (nobody_else_asks_which_theme_it_is, at the end).
 mod testlib;
 use grimoire::globalui::*;
 use grimoire::prelude::*;
@@ -12,7 +13,6 @@ use testlib::*;
 const GOLDEN_HOST: bool = cfg!(all(target_arch = "aarch64", target_os = "macos"));
 
 const DENSITIES: [f32; 3] = [300.0, 212.0, 331.0];
-const THEMES: [(UiTheme, &str); 2] = [(UiTheme::Gothic, "gothic"), (UiTheme::Classic, "classic")];
 const STYLES: [ButtonStyle; 4] = [ButtonStyle::Plain, ButtonStyle::Selected, ButtonStyle::Disabled, ButtonStyle::Primary];
 const W: i32 = 1500;
 const H: i32 = 1900;
@@ -252,7 +252,7 @@ fn crc_of(scene: fn(&mut Sheet)) -> u32 {
 }
 
 /// Recorded on 65ab28c9 (macOS, arm64): by density, then theme, then scene.
-const K_CRC: [[[u32; SCENES.len()]; THEMES.len()]; DENSITIES.len()] = [
+const K_CRC: [[[u32; SCENES.len()]; UiTheme::COUNT]; DENSITIES.len()] = [
     [
         // 300 dpi: Gothic, Classic
         [
@@ -292,7 +292,8 @@ fn every_element_draws_what_it_drew() {
     let print = std::env::var_os("GRIMOIRE_GOLDEN_PRINT").is_some();
     for (d, dpi) in DENSITIES.into_iter().enumerate() {
         ui_init(dpi);
-        for (t, (theme, name)) in THEMES.into_iter().enumerate() {
+        for (t, theme) in UiTheme::ALL.into_iter().enumerate() {
+            let name = theme.spec().id;
             ui_set_theme(theme);
             let got = SCENES.map(|(_, scene)| crc_of(scene));
             if print {
@@ -317,4 +318,293 @@ fn test_theme() {
     assert_eq!(font_init(), 0);
     run!(every_element_draws_what_it_drew);
     done();
+}
+
+// ---- nobody else asks which theme it is ----
+
+/// What may still name a theme: the file under src, the word, and why. A word is an identifier with gothic or classic
+/// in it, or a string that is one of the two. A line here that no source needs any more fails the test too.
+const NAMES_A_THEME: [(&str, &str, &str); 11] = [
+    ("font.rs", "Classic", "the fonts before a theme is set, and font_set_family and font_family: Classic's own choice since 2.1"),
+    ("store.rs", "Classic", "settings.ini: where the lines of Classic's font stand among the others (2.1)"),
+    ("store.rs", "classic", "the same line's local"),
+    ("settingsmenu.rs", "STYLE_GOTHIC", "the Style row's words for it, which its row in theme.rs names"),
+    ("settingsmenu.rs", "STYLE_CLASSIC", "the same"),
+    ("bin/mkicon.rs", "Gothic", "the Library cover is drawn in Gothic, by hand, once"),
+    ("bin/mklogo.rs", "Gothic", "the logo is drawn in Gothic's title face, by hand, once"),
+    ("assets.rs", "FONT_DOTGOTHIC16", "the name of a font"),
+    ("font.rs", "FONT_DOTGOTHIC16", "the name of a font"),
+    ("btapi.rs", "classic", "Bluetooth Classic"),
+    ("library.rs", "classic", "Bluetooth Classic"),
+];
+
+/// What may still tell a theme's number apart: the file, and why.
+const TELLS_THEMES_APART: [(&str, &str); 1] = [("font.rs", "whether the owner's font in memory is the one of the theme in use")];
+
+/// What is kept by theme outside theme.rs: the fonts' tables, and what the owner chose for each theme.
+const KEPT_BY_THEME: [&str; 4] = ["THEME_FACES", "THEME_FONTS", "fonts", "family"];
+
+/// A source as its words and signs: comments left out, a string as `"` and what it holds, `==`, `!=`, `::` and `=>`
+/// each one sign.
+fn tokens(src: &str) -> Vec<(usize, String)> {
+    let b = src.as_bytes();
+    let at = |i: usize| b.get(i).copied().unwrap_or(0);
+    let word = |c: u8| c.is_ascii_alphanumeric() || c == b'_' || c >= 0x80;
+    let (mut out, mut i, mut line) = (Vec::new(), 0, 1);
+    while i < b.len() {
+        let (from, from_line) = (i, line);
+        let c = b[i];
+        // a raw string: r"...", r#"..."#, br#"..."#
+        let raw = {
+            let mut j = i + (at(i) == b'b') as usize;
+            if at(j) == b'r' && (i == 0 || !word(at(i - 1))) {
+                j += 1;
+                let hashes = (j..).take_while(|&k| at(k) == b'#').count();
+                (at(j + hashes) == b'"').then_some((j + hashes + 1, hashes))
+            } else {
+                None
+            }
+        };
+        if let Some((start, hashes)) = raw {
+            let close = format!("\"{}", "#".repeat(hashes));
+            let end = src[start..].find(&close).map_or(b.len(), |n| start + n);
+            out.push((from_line, format!("\"{}", &src[start..end])));
+            i = (end + close.len()).min(b.len());
+        } else if c == b'/' && at(i + 1) == b'/' {
+            while i < b.len() && b[i] != b'\n' {
+                i += 1;
+            }
+        } else if c == b'/' && at(i + 1) == b'*' {
+            let mut deep = 0;
+            loop {
+                if at(i) == b'/' && at(i + 1) == b'*' {
+                    (deep, i) = (deep + 1, i + 2);
+                } else if at(i) == b'*' && at(i + 1) == b'/' {
+                    (deep, i) = (deep - 1, i + 2);
+                } else {
+                    i += 1;
+                }
+                if deep == 0 || i >= b.len() {
+                    break;
+                }
+            }
+        } else if c == b'"' {
+            i += 1;
+            while i < b.len() && b[i] != b'"' {
+                i += 1 + (b[i] == b'\\') as usize;
+            }
+            i = (i + 1).min(b.len());
+            out.push((from_line, format!("\"{}", String::from_utf8_lossy(&b[from + 1..i.max(from + 2) - 1]))));
+        } else if c == b'\'' {
+            // a character, or a lifetime
+            let end = if at(i + 1) == b'\\' { src[i + 3..].find('\'').map(|n| i + 3 + n) } else { src[i + 1..].char_indices().nth(1).filter(|(_, c)| *c == '\'').map(|(n, _)| i + 1 + n) };
+            i = end.map_or(i, |e| e) + 1;
+        } else if word(c) {
+            while i < b.len() && word(b[i]) {
+                i += 1;
+            }
+            out.push((from_line, src[from..i].to_string()));
+        } else if c.is_ascii_whitespace() {
+            i += 1;
+        } else {
+            let two = matches!((c, at(i + 1)), (b'=', b'=') | (b'!', b'=') | (b':', b':') | (b'=', b'>'));
+            i += 1 + two as usize;
+            out.push((from_line, src[from..i].to_string()));
+        }
+        line += b[from..i].iter().filter(|&&c| c == b'\n').count();
+    }
+    out
+}
+
+/// The tokens without what only a test build has: each item, statement or field after a `#[cfg(test)]`.
+fn without_tests(t: Vec<(usize, String)>) -> Vec<(usize, String)> {
+    let is = |i: usize, s: &str| t.get(i).is_some_and(|x| x.1 == s);
+    // (past the bracket that closes the one at i)
+    let past = |mut i: usize| {
+        let mut deep = 0;
+        while let Some((_, s)) = t.get(i) {
+            deep += matches!(s.as_str(), "(" | "[" | "{") as i32 - matches!(s.as_str(), ")" | "]" | "}") as i32;
+            i += 1;
+            if deep == 0 {
+                break;
+            }
+        }
+        i
+    };
+    let (mut out, mut i) = (Vec::new(), 0);
+    while i < t.len() {
+        let tests = is(i, "#") && is(i + 1, "[") && is(i + 2, "cfg") && is(i + 3, "(") && (is(i + 4, "test") || is(i + 4, "all") && is(i + 6, "test"));
+        if !tests {
+            out.push(t[i].clone());
+            i += 1;
+            continue;
+        }
+        while is(i, "#") {
+            i = past(i + 1);
+        }
+        const ITEMS: [&str; 13] = ["fn", "mod", "impl", "struct", "enum", "static", "const", "use", "trait", "thread_local", "type", "unsafe", "let"];
+        let mut head = i;
+        if is(head, "pub") {
+            head = if is(head + 1, "(") { past(head + 1) } else { head + 1 };
+        }
+        let item = t.get(head).is_some_and(|x| ITEMS.contains(&x.1.as_str()));
+        let open = is(head, "use") || is(head, "let") || is(head, "static") || is(head, "const") && !is(head + 1, "fn");
+        while let Some((_, s)) = t.get(i) {
+            match s.as_str() {
+                ";" => {
+                    i += 1;
+                    break;
+                }
+                "," if !item => {
+                    i += 1;
+                    break;
+                }
+                "{" if !open => {
+                    i = past(i);
+                    break;
+                }
+                "(" | "[" | "{" => i = past(i),
+                "}" | ")" | "]" => break, // (the last field or statement of its block)
+                _ => i += 1,
+            }
+        }
+    }
+    out
+}
+
+/// Where a source tells the themes apart by what is not a name: a theme, or a row's names, compared; a `match` on a
+/// theme; a table of its own by theme; a theme by its number.
+fn tells_apart(t: &[(usize, String)]) -> Vec<(usize, String)> {
+    let s = |i: usize| t.get(i).map_or("", |x| x.1.as_str());
+    let theme = |i: usize| {
+        let w = s(i);
+        w == "theme" || w.ends_with("_theme") && !w.starts_with("set_") && !w.contains("_set_") || matches!(w, "kit_number" | "share_class" | "style_row")
+    };
+    let mut out = Vec::new();
+    for i in 0..t.len() {
+        if s(i) == "from_index" && s(i.wrapping_sub(2)) == "UiTheme" && s(i + 2).starts_with(|c: char| c.is_ascii_digit()) {
+            out.push((t[i].0, format!("UiTheme::from_index({})", s(i + 2))));
+        }
+        if !theme(i) {
+            continue;
+        }
+        // the end of the value: past its (), and an `as` and its type
+        let mut end = i + 1;
+        if s(end) == "(" && s(end + 1) == ")" {
+            end += 2;
+        }
+        let number = s(end) == "as";
+        if number {
+            end += 2;
+        }
+        // its start: the words before it in the same path
+        let mut from = i;
+        while from >= 2 && matches!(s(from - 1), "." | "::") {
+            from -= 2;
+        }
+        let before = if from > 0 { s(from - 1) } else { "" };
+        // (`x.theme = theme` and a call's `theme,` are no question)
+        if matches!(s(end), "==" | "!=") || matches!(before, "==" | "!=") {
+            out.push((t[i].0, format!("{} compared", s(i))));
+        }
+        if before == "match" || before == "(" && from >= 3 && s(from - 3) == "matches" {
+            out.push((t[i].0, format!("a match on {}", s(i))));
+        }
+        if number && s(end) == "]" {
+            // (from the `[` this ends)
+            let (mut k, mut deep) = (end, 0);
+            loop {
+                deep += (s(k) == "]") as i32 - (s(k) == "[") as i32;
+                if deep == 0 || k == 0 {
+                    break;
+                }
+                k -= 1;
+            }
+            let table = s(k.wrapping_sub(1));
+            if !KEPT_BY_THEME.contains(&table) {
+                out.push((t[i].0, format!("{table} by {}", s(i))));
+            }
+        }
+    }
+    out
+}
+
+fn sources(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
+    for e in std::fs::read_dir(dir).unwrap() {
+        let p = e.unwrap().path();
+        if p.is_dir() {
+            sources(&p, out);
+        } else if p.extension().is_some_and(|x| x == "rs") {
+            out.push(p);
+        }
+    }
+}
+
+// Outside theme.rs nothing asks which theme it is to decide how a thing looks: a place that draws reads the field of
+// the theme's row that decides it. So that a theme more is one row and the shapes it brings, and the compiler names
+// the places that have to answer.
+#[test]
+fn nobody_else_asks_which_theme_it_is() {
+    let src = std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/src"));
+    let mut files = Vec::new();
+    sources(src, &mut files);
+    files.sort();
+    assert!(files.len() > 100, "{} sources under {}", files.len(), src.display());
+    let (mut found, mut used, mut told) = (Vec::new(), std::collections::BTreeSet::new(), std::collections::BTreeSet::new());
+    for f in &files {
+        let name = f.strip_prefix(src).unwrap().to_string_lossy().replace('\\', "/");
+        if name == "theme.rs" {
+            continue;
+        }
+        let t = without_tests(tokens(&std::fs::read_to_string(f).unwrap()));
+        for (line, w) in &t {
+            let low = w.to_ascii_lowercase();
+            let names = match low.strip_prefix('"') {
+                Some(text) => text == "gothic" || text == "classic",
+                None => low.contains("gothic") || low.contains("classic"),
+            };
+            let w = w.trim_start_matches('"');
+            if !names {
+                continue;
+            }
+            match NAMES_A_THEME.iter().position(|(file, word, _)| *file == name && *word == w) {
+                Some(k) => _ = used.insert(k),
+                None => found.push(format!("{name}:{line}: {w}")),
+            }
+        }
+        for (line, what) in tells_apart(&t) {
+            match TELLS_THEMES_APART.iter().position(|(file, _)| *file == name) {
+                Some(k) => _ = told.insert(k),
+                None => found.push(format!("{name}:{line}: {what}")),
+            }
+        }
+    }
+    assert!(found.is_empty(), "these ask which theme it is: read a field of its row instead (theme.rs, spec):\n  {}", found.join("\n  "));
+    let stale: Vec<_> = (0..NAMES_A_THEME.len()).filter(|k| !used.contains(k)).map(|k| NAMES_A_THEME[k]).collect();
+    assert!(stale.is_empty(), "no source needs these any more: {stale:?}");
+    assert_eq!(told.len(), TELLS_THEMES_APART.len(), "a line of TELLS_THEMES_APART no source needs any more");
+}
+
+// The reader of sources itself: what it must find, and what it must not take for a question.
+#[test]
+fn the_reader_of_sources_finds_a_question() {
+    let asks = |src: &str| {
+        let t = without_tests(tokens(src));
+        let named = t.iter().filter(|(_, w)| w.to_ascii_lowercase().contains("gothic")).count();
+        (named, tells_apart(&t).into_iter().map(|(line, what)| format!("{line}: {what}")).collect::<Vec<_>>())
+    };
+    assert_eq!(asks("fn f() { if ui_theme() == UiTheme::Gothic {} }"), (1, vec!["1: ui_theme compared".into()]));
+    assert_eq!(asks("fn f() {\n  if 1 != a.settings.theme {}\n}"), (0, vec!["2: theme compared".into()]));
+    assert_eq!(asks("let a = ui_theme() as i32 == 0;"), (0, vec!["1: ui_theme compared".into()]));
+    assert_eq!(asks("match ui_theme() { t => {} }"), (0, vec!["1: a match on ui_theme".into()]));
+    assert_eq!(asks("let a = [16, 22][ui_theme() as usize]; let b = MINE[theme as usize];"), (0, vec!["1: ] by ui_theme".into(), "1: MINE by theme".into()]));
+    assert_eq!(asks("let a = spec().kit_number == 1; UiTheme::from_index(0);"), (0, vec!["1: kit_number compared".into(), "1: UiTheme::from_index(0)".into()]));
+    // comments, strings and characters ask nothing, and neither does a test
+    assert_eq!(asks("// Gothic\n/* Gothic /* == theme */ Gothic */ let a = 'G'; let b: &'static str = r#\"theme == \"Gothic\"#;").1, Vec::<String>::new());
+    assert_eq!(asks("/* Gothic */ // Gothic"), (0, vec![]));
+    let gated = "#[cfg(test)]\n#[rustfmt::skip]\npub(crate) fn f<A, B>(a: A) { if theme == UiTheme::Gothic {} }\n#[cfg(test)]\nuse a::{Gothic, b};\nstruct S { #[cfg(test)] gothic: bool, a: i32 }\n#[cfg(test)]\nmod tests { fn g() { gothic } }\n";
+    assert_eq!(asks(gated), (0, vec![]));
+    assert_eq!(asks(&format!("{gated}fn g() {{ gothic }}")).0, 1, "what stands after a test is read");
+    // a theme passed on, set, kept or used for its fonts is no question
+    assert_eq!(asks("ui_set_theme(theme); a.settings.theme = theme as i32; let k = (ui_theme(), 1); THEME_FONTS[ui_theme() as usize].default"), (0, vec![]));
 }
