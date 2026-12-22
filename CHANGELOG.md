@@ -206,6 +206,15 @@
   Grimoire answer -1. Where the panel's small fast refreshes are quicker than its large ones, an app's fast frame
   whose changes lie far apart (two pieces moving at opposite ends of the screen) is refreshed in up to four parts,
   each a refresh of its own, instead of one refresh of the box around them all. Nothing changes on the Kindle.
+- **Find searches handwriting** (#595). With a recognizer installed (a new kind of package, beside widgets and apps),
+  Grimoire reads the ink of every notebook's pages into text, on the device and in the background, and reads a page
+  again when it changes. Find then offers the lines of handwriting that have what is typed, each with its page, after
+  the page names, and the Library's search shows a notebook when its handwriting has it. Drawings, and the strokes
+  that strike words out or underline them, are not read as writing. A recognizer is data, never code: it asks for no
+  permission, and with none installed nothing is read. The text is kept in each notebook's folder, `.ink-index`
+  (docs/FORMAT.md).
+- New texts: Find's "No page names or handwriting match.", the Store's tag "Recognizer" and the question before one is
+  uninstalled; Spanish has them, Polish and Japanese show them in English until their translator's text comes.
 
 <!-- RELEASE-PLACEHOLDER (2.5.0): what 2.5.0 brings after 2.4.0-beta.1 (nebuff's Polish and Japanese texts, fixes, new features), one entry each in plain words, then delete this line. -->
 
