@@ -1701,8 +1701,14 @@ fn asked_open(id: &str, module: &[u8], t: u32) -> App {
 /// asked_open with the manifest given.
 #[cfg(feature = "sim")]
 fn asked_open_as(id: &str, manifest: &str, module: &[u8], t: u32) -> App {
-    app_package_install(manifest, module, None, "", SCREEN.0, SCREEN.1).unwrap();
-    let mut a = App { w: SCREEN.0, h: SCREEN.1, dpi: 300.0, input_drained: true, ..Default::default() };
+    asked_open_on(SCREEN, id, manifest, module, t)
+}
+
+/// asked_open_as, on a screen of `size`.
+#[cfg(feature = "sim")]
+fn asked_open_on(size: (i32, i32), id: &str, manifest: &str, module: &[u8], t: u32) -> App {
+    app_package_install(manifest, module, None, "", size.0, size.1).unwrap();
+    let mut a = App { w: size.0, h: size.1, dpi: 300.0, input_drained: true, ..Default::default() };
     assert_eq!(canvas_init(&mut a.screen, a.w, a.h), 0);
     grimoire::library::library_init(&mut a);
     sim_clock_set(Some(t));
@@ -1870,9 +1876,15 @@ fn a_gray_beside_what_a_fast_pass_changed_does_not_keep_it_from_being_quick() {
 /// asked for 100 ms after each while it has drawn fewer than `until`; its manifest sets `spec.quick_refresh` or not.
 #[cfg(feature = "sim")]
 fn quick_open_as(id: &str, count: Vec<u8>, until: Option<i32>, quick: bool, t: u32) -> App {
+    quick_open_on(SCREEN, id, count, until, quick, t)
+}
+
+/// quick_open_as, on a screen of `size`.
+#[cfg(feature = "sim")]
+fn quick_open_on(size: (i32, i32), id: &str, count: Vec<u8>, until: Option<i32>, quick: bool, t: u32) -> App {
     let module = square(Host::App, 200, black_or_white(count), Some((100, until))).bytes();
     let manifest = app_manifest(id, "Quick", &[], false, &module) + if quick { "  quick_refresh: true\n" } else { "" };
-    asked_open_as(id, &manifest, &module, t)
+    asked_open_on(size, id, &manifest, &module, t)
 }
 
 /// The code that leaves the passes drawn, no more than three of them, and one more for each `every` drawn (0: no more).
@@ -1951,32 +1963,49 @@ fn a_long_tick_does_not_let_the_clean_out_in_play() {
     let _ = std::fs::remove_dir_all(root);
 }
 
-/// An app that asks for ever does not hold the clean for ever: it goes once nothing has changed for ten seconds; and in
-/// an app that changes something now and then, five minutes after the first of what it covers, at the first pause in what
-/// changes. The app goes on after it: a change is refreshed fast as before, and what it covers is held, and bounded, anew.
-/// The same across the clock's wrap.
+/// An app that asks for ever and changes nothing does not hold the clean for ever: it goes once nothing has changed for
+/// ten seconds, and none comes after it while nothing does. The app goes on after it: a change is refreshed fast as
+/// before, and what it covers is held, and bounded, anew. The same across the clock's wrap.
 #[cfg(feature = "sim")]
 #[test]
-fn an_app_that_asks_for_ever_is_still_cleaned() {
+fn an_app_that_asks_for_ever_and_changes_nothing_is_still_cleaned() {
     use RefreshMode::{Clean, Fast, Ui};
     let root = fresh_root("quickbound");
-    // three pictures, then the same one, another only at each 130th pass (the first at 12.9 s)
+    // three pictures, then the same one, another only at each 390th pass (the first at 38.9 s)
     let id = "test.ki.quickbound";
     for base in [10_000, u32::MAX - 6_000] {
-        let mut a = quick_open_as(id, three_and_every(130), None, true, base);
-        let got = asked_run(&mut a, base, 10, 24_000, 10, ASKED_SQUARE);
-        assert_eq!(got, [(100, Ui), (200, Fast), (10_250, Clean), (12_900, Fast), (22_950, Clean)], "from {base}");
+        let mut a = quick_open_as(id, three_and_every(390), None, true, base);
+        let got = asked_run(&mut a, base, 10, 60_000, 10, ASKED_SQUARE);
+        assert_eq!(got, [(100, Ui), (200, Fast), (10_250, Clean), (38_900, Fast), (48_950, Clean)], "from {base}");
         app_done(a, id);
     }
-    // another picture every second, for ever: never still for ten seconds
-    let mut a = quick_open_as(id, three_and_every(10), None, true, 10_000);
-    let got = asked_run(&mut a, 10_000, 50, 620_000, 50, ASKED_SQUARE);
-    let cleans: Vec<u32> = got.iter().filter(|g| g.1 == Clean).map(|g| g.0).collect();
-    // (owed since 200 ms and held five minutes: the change at 299,900 holds it to 300,100, and after that no pass does)
-    assert_eq!(cleans.len(), 2, "{cleans:?}");
-    assert!((300_200..=300_400).contains(&cleans[0]) && (600_800..=602_000).contains(&cleans[1]), "{cleans:?}");
-    let slow = got.iter().filter(|g| g.1 == Ui).count();
-    assert_eq!(slow, 1, "each change but the first is fast, the ones after a clean too");
+    sim_clock_set(None);
+    let _ = std::fs::remove_dir_all(root);
+}
+
+/// However long an app that asks for quick refreshes plays, no clean comes in the middle: here thirty minutes with 0.3,
+/// 0.7 and 1 s between one change and the next, each change after the first fast. Its one clean comes the pause after its
+/// last pass.
+#[cfg(feature = "sim")]
+#[test]
+fn thirty_minutes_of_play_have_no_clean_in_them() {
+    use RefreshMode::{Clean, Fast, Ui};
+    let root = fresh_root("quickplay");
+    let id = "test.ki.quickplay";
+    let passes = 18_000;
+    // (three pictures to begin with, then another at the 10th, 13th, 20th, 30th, 33rd pass, and so on)
+    let and_between = seq(&[three_and_every(10), load(value(V_PASSES)), i(7), vec![ADD], i(20), vec![DIV_U], vec![ADD]]);
+    // (a small screen: a debug build compares all of it in every pass)
+    let mut a = quick_open_on((400, 400), id, and_between, Some(passes), true, 10_000);
+    let last = 100 * (passes as u32 - 1);
+    let got = asked_run(&mut a, 10_000, 50, last + 5_000, 50, ASKED_SQUARE);
+    let changes: Vec<u32> = got.iter().filter(|g| g.1 != Clean).map(|g| g.0).collect();
+    let gaps: std::collections::BTreeSet<u32> = changes[2..].windows(2).map(|w| w[1] - w[0]).collect();
+    assert_eq!(gaps.into_iter().collect::<Vec<_>>(), [300, 700, 1_000]);
+    assert_eq!((changes.len(), changes.last()), (2 + 1_800 + 900, Some(&last)));
+    assert_eq!(got[..2], [(100, Ui), (200, Fast)]);
+    let slow: Vec<_> = got[2..].iter().filter(|g| g.1 != Fast).collect();
+    assert_eq!(slow, [&(last + 150, Clean)], "in thirty minutes of play");
     sim_clock_set(None);
     app_done(a, id);
     let _ = std::fs::remove_dir_all(root);

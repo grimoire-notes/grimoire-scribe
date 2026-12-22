@@ -300,9 +300,10 @@ types into it with this.
   next within the pause: from Grimoire 2.5.0 its clean waits while it goes on, whether its passes change anything or
   not, and comes the pause after its last pass. So it need not change a pixel in every pass to keep a clean from
   coming between two moves; to have the clean, it stops asking, or asks for a later pass (at a game's pause, in its
-  menus). A change after a still moment is refreshed fast, as the frames before it. The clean is not held for ever:
-  it comes once nothing has changed for 10 seconds, and in any case at the first 150 ms without a change once 5
-  minutes have passed since the first fast refresh it is owed for; the app goes on after it as before. The metric
+  menus). A change after a still moment is refreshed fast, as the frames before it. An app that goes on and
+  changes nothing is cleaned all the same, once nothing has changed for 10 seconds; it goes on after that as before,
+  its next change fast. One that goes on changing is cleaned when it rests and not before, however long that is, so an
+  app that asks so for ever and changes a little now and then has fast refreshes alone. The metric
   HOLDS_CLEAN (53) is 1 where a Grimoire does this for the app ([Metrics](#metrics)).
 - From Grimoire 2.5.0, in an app that is animating (a pass now would be back to back, or what fast refreshes covered
   still waits for its clean), the pass input owes with no contact down (a key's, and the one at a lift: so a press's

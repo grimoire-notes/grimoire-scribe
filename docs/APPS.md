@@ -417,7 +417,7 @@ metric KEYS_FAST (50) is 1 on a Grimoire that does this and -1 on an older one
 ([KIT.md](KIT.md#how-a-pass-follows-input)). Also from 2.5.0 a request asked in a pass drawn for
 input waits its delay like any other; before, it could come due in the same tick.
 
-An app whose manifest sets `spec.quick_refresh: true` (a game, a timer) may have its fast refreshes sent
+An app whose manifest sets `spec.quick_refresh: true` (a game) may have its fast refreshes sent
 quicker. A pass refreshed fast of which every pixel it changed is black or white (0 or 255), before the pass and
 after it, is sent with the platform's quickest two-level refresh: on the Kindle A2, which shows in about half the
 time of the fast refresh (about 94 ms against 188 on a Scribe), so the next pass waits half as long. A2 shows no
@@ -429,10 +429,15 @@ one that goes out as before; keep such changes out of the passes that must be qu
 
 Everywhere, such an app also holds the clean of its fast refreshes back while it asks, in each pass, for the next one
 within 150 ms, whether its passes change anything or not (the kit's metric HOLDS_CLEAN, 53, is 1): the clean comes once
-it stops asking or asks for a later pass, once nothing has changed for 10 seconds, or at the first pause in its changes
-after 5 minutes. Ask for no pass, or a later one, wherever a full-depth picture is wanted: a pause, a menu
-([KIT.md](KIT.md#how-a-pass-follows-input)). `spec.quick_refresh` is false when absent, and a
-Grimoire that does not know it ignores it, so an app may set it whatever version it asks for.
+it stops asking or asks for a later pass, or once nothing has changed for 10 seconds, and never in the middle of a run
+that goes on changing, however long it is. Ask for no pass, or a later one, wherever a full-depth picture is wanted: a
+pause, a menu ([KIT.md](KIT.md#how-a-pass-follows-input)).
+
+So the key is for a picture that moves. Once two changes have come within 150 ms, every change is refreshed fast for as
+long as the app asks so, after the 10 seconds' clean too, and a fast refresh shows grays as black and white. An app that
+asks every 100 ms and changes something once a second, a timer, would show rough digits for as long as it runs: it
+leaves the key out, or asks for its next pass when its picture next changes. `spec.quick_refresh` is false when absent,
+and a Grimoire that does not know it ignores it, so an app may set it whatever version it asks for.
 
 An app draws all of its picture in every pass. From Grimoire 2.5.0 the host draws again only the parts of the screen in
 which something changed since the last pass, when the picture is made of fills, outlines, clips and text alone and the

@@ -124,11 +124,9 @@ pub const M_REDRAW_MIN: i32 = 52;
 /// and a Grimoire before it, answer -1.
 pub const M_HOLDS_CLEAN: i32 = 53;
 /// How long an app holds its clean so while its picture stands still: past it the clean goes, though the app goes on
-/// asking. A game's picture stands still so long when its player does.
+/// asking. A game's picture stands still so long when its player does. There is no bound beside it: a clean flashes, and
+/// one that came after so many minutes would come in the middle of a long game.
 const HOLDS_CLEAN_STILL_MS: u32 = 10_000;
-/// And how long it holds one clean so in all: past it the clean goes at the first pause in what changes, as any other
-/// app's does, so one that asks for ever and changes a little now and then is cleaned too.
-const HOLDS_CLEAN_MOST_MS: u32 = 5 * 60_000;
 /// The delay `request_redraw` may name, in milliseconds; one outside is taken as the nearer end. The shortest is how
 /// often an app can have itself drawn again, and the screen refreshed, by asking: this one, or the platform's shorter
 /// floor (app_redraw_floor_ms).
@@ -543,8 +541,6 @@ struct Worn {
     r: Rect,
     /// when the last of them was, or what held the clean back since, by the app's clock: the pause runs from here
     at: u32,
-    /// when the first of them was
-    since: u32,
 }
 
 /// What the host knows of the screen from one of an app's passes to the next, so that a pass pays only for the part of
@@ -1389,7 +1385,7 @@ fn apphost_pause(a: &App) -> u32 {
 /// asks for quick refreshes holds it back by asking for its next pass (apphost_holds_clean).
 fn apphost_wear_tick(a: &mut App, now: u32) {
     a.app_view.going &= apphost_goes_on(a);
-    let Some(Worn { r: worn, at, .. }) = a.app_view.worn else { return };
+    let Some(Worn { r: worn, at }) = a.app_view.worn else { return };
     if a.app_view.input.pointer.is_down() || a.app_view.input.owed() || a.pen_action_down || !a.input_drained {
         return;
     }
@@ -1454,10 +1450,9 @@ fn apphost_goes_on(a: &App) -> bool {
 /// Whether an app that goes on (AppRun::going) holds the clean of what it refreshed fast so. It is told that it does
 /// (M_HOLDS_CLEAN), so it need not change a pixel in every pass to say that its picture still moves; the clean comes the
 /// pause after its last pass, once it stops asking or asks for a later one. It holds it no longer than
-/// HOLDS_CLEAN_STILL_MS since a pass of its changed something, nor than HOLDS_CLEAN_MOST_MS in all.
+/// HOLDS_CLEAN_STILL_MS since a pass of its changed something, and as long as its picture goes on changing.
 fn apphost_holds_clean(a: &App, now: u32) -> bool {
-    let within = |at: Option<u32>, ms: u32| at.is_some_and(|at| now.wrapping_sub(at) < ms);
-    within(a.app_view.quick_at, HOLDS_CLEAN_STILL_MS) && within(a.app_view.worn.map(|w| w.since), HOLDS_CLEAN_MOST_MS)
+    a.app_view.quick_at.is_some_and(|at| now.wrapping_sub(at) < HOLDS_CLEAN_STILL_MS)
 }
 
 /// Ticks an app's timers and its requested redraws. Called from the Library tick.
@@ -1543,8 +1538,8 @@ pub fn apphost_tick(a: &mut App, now: u32) {
     // (once no contact is down, what the fast refreshes covered is owed one Clean refresh, the pause after the last
     // fast refresh or the last back-to-back pass that held it back: an animation is cleaned once, after it stops)
     if let Some(r) = a.app_view.input.take_worn() {
-        let was = a.app_view.worn.unwrap_or(Worn { r: RECT_EMPTY, at: now, since: now });
-        a.app_view.worn = Some(Worn { r: rect_union(was.r, r), at: now, ..was });
+        let was = a.app_view.worn.map_or(RECT_EMPTY, |w| w.r);
+        a.app_view.worn = Some(Worn { r: rect_union(was, r), at: now });
     }
     apphost_wear_tick(a, now);
     // The status bar's clock is the app's too when it is shown. Its pass refreshes all it changed, the bar's new
