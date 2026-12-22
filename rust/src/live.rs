@@ -24,7 +24,18 @@
 //! cannot read itself: how the raw frames map onto the screen (input_raw_pen, live_set_raw_map), the
 //! ink style of each eraser and side button state with whether quick ink is allowed at all and the
 //! newest pen event it has handled (live_set_capture), whether it is in the middle of UI work
-//! (live_set_blocked), and the ink epoch. Without a raw digitizer, or while its place is not
+//! (live_set_blocked), and the ink epoch.
+//!
+//! Where a system lets no app open the digitizer, the platform may name a pipe as the source instead
+//! (LiveRawMap.pipe, issue #629): named pipes, one for each pen viewer slot, into which whatever hands
+//! the platform its input writes the same input_event records before the main loop has read them. The
+//! viewer opens its own (raw_open) and reads it as it reads the node. A writer that found the pipe
+//! full drops whole frames and says SYN_DROPPED (and its SYN_REPORT) before the next one; there is
+//! nobody to ask what was missed, so every frame in a pipe carries the whole state, and a pen on the
+//! glass after a drop starts a stroke of its own (raw_pump). How far each viewer has read its pipe is
+//! in the shared frame (live_pen_pipes), so the platform can tell what the main loop was late for.
+//!
+//! Without a raw digitizer or a pipe, or while its place is not
 //! trusted, the samples come the old way: the input hook (input_sample_hook) hands each pen event
 //! to live_sample as it is read, work_pump's reads too: one record in a ring of LIVE_RING in the
 //! shared frame (the sample, the ink style it draws with, its ink epoch), which is all the pen path
@@ -99,8 +110,11 @@
 //!                pressure (0..65535), i8 tilt x, y (degrees, the screen's frame), u8 LIVE_PEN_AWAY,
 //!                LIVE_PEN_HOVER or LIVE_PEN_TOUCH, u8 flags (LIVE_ERASER, LIVE_SIDE, LIVE_SIDE2, LIVE_DOWN,
 //!                LIVE_GAP, LIVE_DRAW), u16 0. LIVE_GAP breaks the stroke, and only LIVE_DOWN starts
-//!                one. A stream starts at the newest sample, without LIVE_DOWN, so it never draws a
-//!                stroke it saw only the end of.
+//!                one. A stream from the ring starts at the newest sample, without LIVE_DOWN, so it
+//!                never draws a stroke it saw only the end of. A pipe (LiveRawMap.pipe) does not say
+//!                whether a contact is new: the first frame read of one that goes on as the viewer
+//!                comes, wakes or reads on after a drop has LIVE_DOWN, and it is judged as one that
+//!                came down there (live_raw_gate).
 //!   8 style      LIVE_STYLE_BYTES (live_style_payload): what the samples after it draw, before the
 //!                first and whenever it changes. u8 enabled (0: no quick ink, as on a menu), u8 the
 //!                tool (0..9), u8 white (white ink or the precise eraser), u8 whole (the stroke eraser,
@@ -238,7 +252,10 @@ const _: () = assert!(cfg!(target_has_atomic = "32"), "the tile marks must work 
 // it has drained its pipe and before it looks at the frame again, so a wake while it is set needs
 // no byte of its own. capture, raw_map and each layer are written the same way (Seq), and blocked
 // is live_set_blocked's. ring_only: GRIMOIRE_LIVE_PEN_SOURCE=ring (tests and measurements: the pen
-// viewers take the samples from the ring even where a raw digitizer is).
+// viewers take the samples from the ring even where a raw digitizer is). piped: the newest frame
+// (its identity) each pen viewer has taken from its pipe, 0 before the first, and piped_idle whether
+// it stands waiting for more: the viewer writes both. ink_since: when the ink epoch began
+// (mono_us, two words, low first; 0 for the first one), written before ink_epoch moves on.
 #[repr(C)]
 struct Shared {
     epoch: AtomicU32,
@@ -258,6 +275,9 @@ struct Shared {
     woken: [AtomicU32; LIVE_VIEWERS * 2],
     blocked: AtomicU32,
     ring_only: AtomicU32,
+    piped: [AtomicU32; LIVE_VIEWERS],
+    piped_idle: [AtomicU32; LIVE_VIEWERS],
+    ink_since: Seq<2>,
     capture: Seq<CAPTURE_WORDS>,
     raw_map: Seq<MAP_WORDS>,
     raw_epoch: AtomicU32,
@@ -571,6 +591,32 @@ pub fn live_viewers() -> i32 {
     })
 }
 
+/// A pen viewer, as a platform that fills its pipe sees it (live_pen_pipes).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct LivePenPipe {
+    /// its process: another one in the same slot is another viewer
+    pub viewer: i32,
+    /// the newest frame (its identity) it has taken from its pipe (LiveRawMap.pipe), whether or not
+    /// it was one to send; 0 before the first and where the source is no pipe
+    pub seen: u32,
+    /// it stands waiting for what comes next. Not while it sends: a browser that takes nothing holds
+    /// it there for up to a second, and its pipe is read again after that.
+    pub waiting: bool,
+}
+
+/// Each pen viewer slot: None while no viewer has it. The slots are the pipes' numbers, so the
+/// platform's writer knows which have a reader.
+pub fn live_pen_pipes() -> [Option<LivePenPipe>; LIVE_VIEWERS] {
+    let mut out = [None; LIVE_VIEWERS];
+    let Some(f) = frame() else { return out };
+    let v = with(|s| s.v);
+    for (i, o) in out.iter_mut().enumerate() {
+        let viewer = v[LIVE_VIEWERS + i].pid;
+        *o = (viewer > 0).then(|| LivePenPipe { viewer, seen: f.sh().piped[i].load(SeqCst), waiting: f.sh().piped_idle[i].load(SeqCst) != 0 });
+    }
+    out
+}
+
 // A byte down the wake pipe of each viewer in slots that has none on its way yet (Shared.woken):
 // two calls in one flush (live_push, then live_presented) cost one write.
 fn wake(slots: std::ops::Range<usize>) {
@@ -616,8 +662,10 @@ fn set_ack(sh: &Shared, sample: u32, ms: u32, ink: u32) {
     sh.ack_version.fetch_add(1, SeqCst);
 }
 
-// The ink epoch moves on, never to 0: a batch's 0 says it vouches for nothing.
+// The ink epoch moves on, never to 0: a batch's 0 says it vouches for nothing. When, first: a viewer
+// that has the new epoch then finds when it began (raw_pump).
 fn next_ink_epoch(sh: &Shared) {
+    sh.ink_since.write(&mono_us().to_le_bytes());
     let mut e = sh.ink_epoch.load(SeqCst).wrapping_add(1);
     if e == 0 {
         e = 1;
@@ -1039,12 +1087,16 @@ pub fn live_set_blocked(on: bool) {
 /// Where the raw digitizer is and how its frames map onto the screen (input_raw_pen fills it): its
 /// node (st_rdev, 0 for any; the path to open), screen x = m[0] rx plus m[1] ry plus m[2] and y =
 /// m[3] rx plus m[4] ry plus m[5] for a raw place cut to rmin..rmax (the result cut to the screen),
-/// pressure pmin..pmax as 0..1, each tilt axis's range and resolution (tilt_deg), and the tilt into
-/// the screen's frame: x' = tm[0] x plus tm[1] y, y' = tm[2] x plus tm[3] y.
+/// pressure pmin..pmax as 0..1 (then as input_raw_pressure has it), each tilt axis's range and
+/// resolution (tilt_deg), and the tilt into the screen's frame: x' = tm[0] x plus tm[1] y, y' =
+/// tm[2] x plus tm[3] y. pipe: the source is no node but named pipes, one for each pen viewer slot,
+/// since a pipe's bytes go to one reader alone: slot i's is path, a dot and i (live_pipe_path). dev
+/// is not looked at then.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct LiveRawMap {
     pub dev: u64,
     pub path: FixedStr<128>,
+    pub pipe: bool,
     pub m: [f32; 6],
     pub rmin: [i32; 2],
     pub rmax: [i32; 2],
@@ -1060,6 +1112,7 @@ fn raw_map_bytes(m: Option<&LiveRawMap>) -> [u8; MAP_BYTES] {
     let mut b = [0u8; MAP_BYTES];
     let Some(m) = m else { return b };
     b[0] = 1;
+    b[1] = m.pipe as u8;
     put32(&mut b[4..], m.dev as u32);
     put32(&mut b[8..], (m.dev >> 32) as u32);
     let path = m.path.as_bytes();
@@ -1083,7 +1136,7 @@ fn raw_map_read(b: &[u8; MAP_BYTES]) -> Option<LiveRawMap> {
     if b[0] == 0 {
         return None;
     }
-    let mut m = LiveRawMap { dev: get32(&b[4..]) as u64 | (get32(&b[8..]) as u64) << 32, ..Default::default() };
+    let mut m = LiveRawMap { dev: get32(&b[4..]) as u64 | (get32(&b[8..]) as u64) << 32, pipe: b[1] != 0, ..Default::default() };
     let end = b[12..140].iter().position(|&c| c == 0).unwrap_or(128);
     m.path.set_bytes(&b[12..12 + end]);
     for i in 0..6 {
@@ -1546,7 +1599,11 @@ pub fn live_raw_sample(m: &LiveRawMap, w: i32, h: i32, f: &LiveRawFrame, out: &m
     let sx = m.m[0] * rx + m.m[1] * ry + m.m[2];
     let sy = m.m[3] * rx + m.m[4] * ry + m.m[5];
     let span = m.pmax.wrapping_sub(m.pmin);
-    let p = if f.state != LIVE_PEN_TOUCH || span <= 0 { 0.0 } else { clampf(f.p.wrapping_sub(m.pmin) as f32 / span as f32, 0.0, 1.0) };
+    let p = if f.state != LIVE_PEN_TOUCH || span <= 0 {
+        0.0
+    } else {
+        input_raw_pressure(clampf(f.p.wrapping_sub(m.pmin) as f32 / span as f32, 0.0, 1.0), f.eraser)
+    };
     let tx = raw_tilt_deg(f.tx, m.tilt_min[0], m.tilt_max[0], m.tilt_res[0]);
     let ty = raw_tilt_deg(f.ty, m.tilt_min[1], m.tilt_max[1], m.tilt_res[1]);
     put32(out, f.us);
@@ -1968,26 +2025,40 @@ struct RawSource {
     fd: i32,
     map: LiveRawMap,
     pen: LiveRawPen,
+    /// the pen viewer's slot (0..LIVE_VIEWERS), which is its pipe's number
+    slot: usize,
+}
+
+/// The path of pen viewer slot `slot`'s pipe, of the pipes `path` names (LiveRawMap.pipe).
+pub fn live_pipe_path(path: &str, slot: usize) -> String {
+    format!("{path}.{slot}")
 }
 
 /// Opens the node m names, never grabbed (the main loop's reader of it, and the pen service's, see
 /// every event as before: each reader of an evdev node has a queue of its own), non-blocking, its
 /// times in CLOCK_MONOTONIC as the main loop's are; -1 when it cannot, or it is not that node (dev).
 /// The simulator's stand-in is a FIFO, opened for writing too so that it never reads as ended while
-/// no writer has it open.
-fn raw_open(m: &LiveRawMap) -> i32 {
-    let Ok(path) = std::ffi::CString::new(m.path.as_bytes()) else { return -1 };
+/// no writer has it open. So is a pipe (m.pipe), slot's own: it has no device number and no clock of
+/// its own to set (its writer stamps the frames), and what a reader before this one left in it is
+/// thrown away, so the first frame read is a whole one.
+fn raw_open(m: &LiveRawMap, slot: usize) -> i32 {
+    let name = if m.pipe { live_pipe_path(m.path.as_str(), slot).into_bytes() } else { m.path.as_bytes().to_vec() };
+    let Ok(path) = std::ffi::CString::new(name) else { return -1 };
     if m.path.is_empty() {
         return -1;
     }
-    #[cfg(feature = "sim")]
-    let flags = libc::O_RDWR | libc::O_NONBLOCK | libc::O_CLOEXEC;
-    #[cfg(not(feature = "sim"))]
-    let flags = libc::O_RDONLY | libc::O_NONBLOCK | libc::O_CLOEXEC;
+    let access = if m.pipe || cfg!(feature = "sim") { libc::O_RDWR } else { libc::O_RDONLY };
+    let flags = access | libc::O_NONBLOCK | libc::O_CLOEXEC;
     // SAFETY: open reads the NUL-terminated path; the result is checked.
     let fd = unsafe { libc::open(path.as_ptr(), flags) };
     if fd < 0 {
         return -1;
+    }
+    if m.pipe {
+        let mut left = [0u8; 4096];
+        // SAFETY: read into the local array, at most its length; the pipe never waits.
+        while unsafe { libc::read(fd, left.as_mut_ptr() as *mut libc::c_void, left.len()) } > 0 {}
+        return fd;
     }
     if m.dev != 0 {
         // SAFETY: fstat writes one stat into the zeroed local.
@@ -2120,13 +2191,20 @@ impl PenOut {
 // Everything the raw node has queued, read and sent: each frame placed by the map, its ink decided by
 // the gate (live_raw_gate) from the main loop's capture state and the ink epoch it is in. Nothing is
 // sent but while sending is on (the stream awake, in this epoch, quick ink's capture allowed): the
-// node is read empty either way, so what comes later is never stale. cap is the capture state as last
-// read whole: the main loop rewrites it at every pen event, and a read that meets a write keeps the
-// one before (an undrawn sample in a stroke would end its quick ink in the browser).
+// node is read empty either way, so what comes later is never stale. A pipe can hold a second of the
+// pen all the same, written while this viewer stood in a send to a browser that took nothing: a frame
+// older than the ink epoch is not the epoch's (a page may have been turned since, or a password
+// typed), as the ring's records say of themselves. cap is the capture state as last read whole: the
+// main loop rewrites it at every pen event, and a read that meets a write keeps the one before (an
+// undrawn sample in a stroke would end its quick ink in the browser).
 fn raw_pump(sh: &Shared, r: &mut RawSource, o: &mut PenOut, fd: i32, epoch: u32, sending: bool, gate: &mut LiveRawGate, cap: &mut LiveCapture, reset: &mut bool) -> bool {
     let mut evs = [LiveInputEvent::default(); 64];
     let mut cap_b = [0u8; CAPTURE_BYTES];
     let mut have_cap = false;
+    let mut piped = 0;
+    // (read after the epoch was: never when an older one began. None while it moves on: all of this is older)
+    let mut since_b = [0u8; 8];
+    let since = if r.map.pipe { sh.ink_since.read(&mut since_b).map(|_| u64::from_le_bytes(since_b)) } else { Some(0) };
     loop {
         // SAFETY: read into the local array of input_event records, at most its size in bytes.
         let got = unsafe { libc::read(r.fd, evs.as_mut_ptr() as *mut libc::c_void, std::mem::size_of_val(&evs)) };
@@ -2148,11 +2226,20 @@ fn raw_pump(sh: &Shared, r: &mut RawSource, o: &mut PenOut, fd: i32, epoch: u32,
             let dropping = r.pen.dropping;
             if !live_raw_event(&mut r.pen, r.map.pmin, ev, &mut fr) {
                 if dropping && !r.pen.dropping {
-                    raw_resync(r); // (the half frame is over: what the node holds now)
+                    if r.map.pipe {
+                        // (nobody to ask: the next frame says it all but whether the pen was lifted
+                        // meanwhile, so a pen on the glass is judged as one that comes down there)
+                        r.pen.was_touch = false;
+                    } else {
+                        raw_resync(r); // (the half frame is over: what the node holds now)
+                    }
                 }
                 continue;
             }
-            if !sending || o.dead || sh.state.load(SeqCst) != LIVE_AWAKE as u32 || sh.ink_epoch.load(SeqCst) != epoch {
+            piped = fr.us;
+            let at = (ev.sec as u64).wrapping_mul(1_000_000).wrapping_add(ev.usec as u64);
+            let before = since.is_none_or(|t| at < t);
+            if !sending || before || o.dead || sh.state.load(SeqCst) != LIVE_AWAKE as u32 || sh.ink_epoch.load(SeqCst) != epoch {
                 gate.forget(); // (told at the top of pen_main with a hello; this frame is the epoch's before)
                 continue;
             }
@@ -2182,6 +2269,9 @@ fn raw_pump(sh: &Shared, r: &mut RawSource, o: &mut PenOut, fd: i32, epoch: u32,
         }
     }
     o.flush(fd, epoch);
+    if r.map.pipe && piped != 0 {
+        sh.piped[r.slot].store(piped, SeqCst); // (once what goes is on its way: live_pen_pipes)
+    }
     true
 }
 
@@ -2219,9 +2309,9 @@ pub fn live_style_read(b: &[u8]) -> LiveStyle {
 
 // A pen viewer (GET /live/pen): the state as it changes, a hello for each ink epoch, and the samples,
 // every one that came since the last wake in as few frames as they fit, each with the style before it
-// when that changed: from the raw digitizer's node while the main loop publishes a map for it (raw:
-// read the moment the node has a frame, whatever the main loop is doing), else from the ring. It
-// makes no PNG and never waits for anything but its wake pipe and the node.
+// when that changed: from the raw digitizer's node, or its own pipe, while the main loop publishes a
+// map for it (raw: read the moment there is a frame, whatever the main loop is doing), else from the
+// ring. It makes no PNG and never waits for anything but its wake pipe and that source.
 fn pen_main(f: Frame, slot: usize, fd: i32, wake: i32, parent: libc::pid_t) -> ! {
     let sh = f.sh();
     let mut epoch: u32 = 0;
@@ -2257,14 +2347,15 @@ fn pen_main(f: Frame, slot: usize, fd: i32, wake: i32, parent: libc::pid_t) -> !
                 map_seen = v;
                 let m = if sh.ring_only.load(SeqCst) != 0 { None } else { raw_map_read(&mb) };
                 match (m, raw.as_mut()) {
-                    (Some(m), Some(r)) if r.map.path == m.path && r.map.dev == m.dev => r.map = m,
+                    (Some(m), Some(r)) if r.map.path == m.path && r.map.dev == m.dev && r.map.pipe == m.pipe => r.map = m,
                     (m, _) => {
                         let had = raw.is_some();
                         raw_close(raw.take());
                         if let Some(m) = m {
-                            let rfd = raw_open(&m);
+                            let own = slot - LIVE_VIEWERS; // (a pen viewer's slots come after the tile viewers')
+                            let rfd = raw_open(&m, own);
                             if rfd >= 0 {
-                                raw = Some(RawSource { fd: rfd, map: m, pen: LiveRawPen::default() });
+                                raw = Some(RawSource { fd: rfd, map: m, pen: LiveRawPen::default(), slot: own });
                             }
                         }
                         if had != raw.is_some() {
@@ -2371,8 +2462,11 @@ fn pen_main(f: Frame, slot: usize, fd: i32, wake: i32, parent: libc::pid_t) -> !
             libc::pollfd { fd, events: libc::POLLIN, revents: 0 },
             libc::pollfd { fd: rfd, events: libc::POLLIN, revents: 0 },
         ];
+        let idle = &sh.piped_idle[slot - LIVE_VIEWERS]; // (live_pen_pipes)
+        idle.store(1, SeqCst);
         // SAFETY: poll reads and writes the pollfds of the local array (a negative fd is skipped).
         let got = unsafe { libc::poll(pf.as_mut_ptr(), if rfd >= 0 { 3 } else { 2 }, 1000) };
+        idle.store(0, SeqCst);
         if got < 0 && errno() != libc::EINTR {
             break;
         }
@@ -2811,6 +2905,10 @@ fn take_viewer(fd: i32, fast: bool, link: Option<&str>) -> bool {
         libc::fcntl(p[1], libc::F_SETFL, libc::fcntl(p[1], libc::F_GETFL, 0) | libc::O_NONBLOCK);
     }
     f.sh().woken[slot as usize].store(0, SeqCst); // (a new child reads the frame first thing)
+    if fast {
+        f.sh().piped[slot as usize - LIVE_VIEWERS].store(0, SeqCst); // (it has read nothing yet)
+        f.sh().piped_idle[slot as usize - LIVE_VIEWERS].store(0, SeqCst);
+    }
     // SAFETY: getpid takes no arguments. (The child compares its parent with it: see viewer_main.)
     let parent = unsafe { libc::getpid() };
     // SAFETY: fork; the child (pid 0) never returns here: it ends in viewer_main with _exit. It
