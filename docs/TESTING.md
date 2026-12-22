@@ -4337,9 +4337,11 @@ Gothic and in Classic, English and Spanish, upright and sideways) cover the logi
 ## 2.5, the Retro style (issue #638): its tests and device checks
 
 What holds it: test_theme.rs draws every element in it at 300, 212 and 331 dpi. `retro_is_black_and_white` fails on a gray
-pixel (`ICONS_ARE_SMOOTH`, beside it, leaves out the icons' own edges while they are the smooth ones; false holds them
-too), `retros_lines_are_whole_units` on a run of black or white that is no whole number of units, and
-`the_desk_is_the_same_whatever_part_of_it_is_drawn` on a dot out of the screen's grid.
+pixel, `retros_lines_are_whole_units` on a run of black or white that is no whole number of units, and
+`the_desk_is_the_same_whatever_part_of_it_is_drawn` on a dot out of the screen's grid, on one cut by a panel's edge and on a
+panel's part that differs from the whole. pixelicons.rs's tests hold a picture to every icon. The scenarios z_retro_1_home,
+z_retro_2_notebook and z_retro_3_files go round the screens in it and compare what each shows, after every part it draws
+again, with the same screen drawn whole (`screen.fresh`): a screen's new menu, list or toast belongs in one of them.
 
 **Its recorded values are one file, rust/tests/theme_values/retro.rs.** `RETRO` there is empty until the look is approved:
 the tests that hold a theme to CRC-32s then print Retro's as lines of that table and hold nothing. To record them, on
@@ -4359,7 +4361,7 @@ in English and Spanish in each other font. tests/share_check.sh lays the share p
 Not yet run on a device. On a Kindle Scribe:
 
 1. **The style**: Settings > Display > Style, two taps from Gothic: "Style (Retro)". Is every line sharp and black, the dots of
-   the desk round the page, under the clock and beside a sheet even, with no gray anywhere but in covers, previews and icons?
+   the desk round the page, under the clock and beside a sheet even, with no gray anywhere but in covers and previews?
    Do they shimmer or leave a ghost after a sheet closes over them?
 2. **Small text**: is Cozette readable at arm's length in the captions, and is a disabled label (cut by a checker) still a
    word you can read?

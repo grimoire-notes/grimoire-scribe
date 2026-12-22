@@ -50,6 +50,7 @@ A desktop simulator (SDL3) and an SDL-free headless script runner exist for deve
 | fbcheck.h/.c | framebuffer readback at 8 and 32 bpp, refresh health, the dpi choice (pure) | - |
 | theme.rs | (the Rust build only) the themes, each one row of a table: `UiTheme`, `ThemeSpec`, the theme in use, drawing in a given one (The themes, below) | font |
 | relief.rs | (the Rust build only) the shapes of a theme that draws in relief, all in whole units of black and white: raised, well, knob, dotted outline, groove, shade, the cut of a disabled thing, the desk (The themes, below) | ui, theme |
+| pixelicons.rs | (the Rust build only) the icons as pictures of 13 by 13 pixels, one for each `IconKind`, drawn at whole pixels of the screen (`Icons::Picture`, The themes, below) | relief, ui |
 | ui.h/.c | widgets (button, slider, sheet, toast, hit lists) in the theme in use; `ui_frame` draws any box in the theme's shape (rounded, or cut corners via `canvas_chamfer_rect`), plus gothic ornaments (rules, arch frieze, quatrefoil); icons are Terminess Nerd Font glyphs | canvas, font |
 | keyboard.h/.c | on-screen keyboard modal (rename / name a notebook): UTF-8, a letters page, a symbols page and an accents page | ui |
 | qr.h/.c | QR codes as whole-pixel modules (the Share screen's address), with third_party/qrcodegen | canvas |
@@ -5502,22 +5503,51 @@ edge, dot and pattern of relief.rs is on that measure and black or white; nothin
 - Chosen is a black face with white on it, in `ui_state_box` with every other state of an element. `ui_focus_frame` is the
   frame of a focus past a white gap.
 - `light_edge`, `sheet_shade` and `ground` are a field each, so the dots, the shade or the desk goes with one value.
+- What a box holds keeps a unit clear of its dots: an icon by `ui_icon_within`, a control by `ui_within`, a label as wide
+  as its button by moving to what is free at the button's right.
+
+**Icons and slopes.** `icons` says what an icon is: a glyph of the icon font, smooth at its edges, or a picture of 13 by 13
+pixels (`Icons::Picture`, pixelicons.rs). The pictures are data, `#` for ink and `.` for none, one for each `IconKind`;
+`ui_icon` draws one at the largest whole number of the screen's pixels per pixel of it that fits the rect, in its middle,
+and `ui_icon_hollow` the same with its outline alone. An icon more needs its picture there: a test fails without one. An
+app's own icon and the logo are pictures of their own and stay what they are. `strokes` says the same of what the chrome
+draws at a slope or round: `ui_poly`, `ui_dash_poly`, `ui_disc`, `ui_ring`, `ui_graph_dot`, `ui_lozenge` and, for a
+folder's picture given as outlines, `ui_whole` draw it smooth or in squares of one unit. A page's ink, its paper and its
+layout blocks are no chrome and never go through them.
 
 **The ground.** What a screen's chrome lies on is the theme's too (`ground`): white paper, or a desk, dots on a grid fixed
 to the screen with the screen's page on it as a panel. `gui_ground(c, aw, ah, r)` (globalui.rs) draws the part `r` of it,
 on a screen `aw` by `ah`. A screen uses it so:
 
-1. where it cleared its whole canvas to white, it calls `gui_ground` with the whole rect, before its header;
+1. where it would clear its whole canvas to white, it calls `gui_ground` with the whole rect, before its header;
 2. where it clears a part to draw that again (a list scrolled, a row changed), it calls it with that part. The dots
-   join what stands round the part, as their grid is the screen's and not the part's;
-3. it lays out as before: the panel's edge and the strip of desk outside it (`gui_page_panel`) are within `gui_margin`
-   and under the status bar. A thing that runs from edge to edge of the screen ends at the panel's inside instead;
-4. it does not call it for a notebook's page, a reader over the whole screen or an app's own surface: those are white
-   in every theme.
+   join what stands round the part, as their grid is the screen's and not the part's. A part cleared to white with
+   `canvas_fill` is right only inside the panel's edge;
+3. it lays out as in the other themes: the panel's edge and the strip of desk outside it (`gui_page_panel`) are within
+   `gui_margin` and under the status bar. A rule that runs from edge to edge of the screen ends inside the panel
+   (`gui_page_span`), and what a screen draws out to its own edges is clipped to it (`gui_page_inside`);
+4. a screen whose panel is another says so with `gui_ground_on(c, panel, r)`: `gui_page_panel_over` for one whose page
+   ends elsewhere than over the margin (Files' pager stands on the desk under it, its count in a well,
+   `gui_ground_text`; Pen feel's and Grimacs' last row is lower than a page's), `gui_page_panel_wide` for one whose content goes past the margins (the Graph, the List, the Pages
+   and the lists a link is chosen from);
+5. it does not call it for a notebook's page, a reader over the whole screen or an app's own surface: those are white
+   in every theme. An app's surface has the desk above it alone, behind the status bar, down to `gui_status_foot`.
 
-`gui_header` and the status bar draw their own strip by it, so a screen that has not been turned over yet has the desk
-round its header and white under it. A bar over a page (the editor's toolbar) is on the desk alone, with no panel:
-`ui_ground`, through `ui_tray`.
+The status bar draws its own strip and puts the time and the battery each in a well there. A notebook's bar lies on the
+page, with no well; where the page is not under it (a page held sideways, or a small one, with the desk beside it) each
+group has its well too, and one that lies across the page's edge has white in place of the dots. The desk beside a page
+is the screens' own (`desk_px`, by `ground`): the dots of the theme's desk, or the fine dither of a theme with none.
+
+The editor's toolbar is a piece of the desk with the controls raised on it (`ui_tray`). Where it stands at an edge of the
+screen it has no line there and a line two units wide on the side of the page; where it floats, a line all round, the
+right and the bottom two units wide. Its handle is on white over a line. Each control is drawn, then given its place by
+`ui_seat`, which puts white round it, and two groups are parted by the desk alone (`ui_tray_break`). The quick settings
+come down as `ui_drawer`.
+
+What holds the ground is a drawing compared with another: `screen.fresh` (docs/SIM.md) draws the screen whole in a copy of
+the app and says where the screen, as its parts were drawn again, differs. tests/scenarios/z_retro_1_home, z_retro_2_notebook
+and z_retro_3_files ask it after a toast that goes, a menu that closes, a page turned, the bar's minute and the keyboard's
+coming and going, on each screen.
 
 `ui_in_theme(theme, f)` runs `f`, which draws, with that theme's row and its own faces, whatever theme and font are in
 use, for a page that is drawn as its owner has it; no screen does so yet. After it the theme, every theme's family and
