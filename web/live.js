@@ -2321,7 +2321,7 @@
     // The pen came (or is here still): its video goes on from the next quick frame.
     function pvidWake() {
         if (!ink.pen) { pvid.off = false; return; }
-        if (pvid.off || pvid.live) return;
+        if (pvid.off || pvid.live || vpip.on || popout.win) return;
         pvid.live = true;
         pvid.restAt = 0;
         if (pvid.video && pvid.video.paused) pvidPlay();
@@ -2394,7 +2394,10 @@
     // A quick frame of it: what a batch brought first (while it shows; else the animation frame
     // does that, as before), then the ink and the dot as far as the playout has got.
     function pvidFrame(now) {
-        if (!pvid.video && !pvidMake()) return;
+        if (!pvid.video) {
+            if (!ink.pen) pvid.live = false;  // (it went while the tab was hidden)
+            if (!pvid.live || !pvidMake()) return;
+        }
         if (pvid.shown) {
             framing = true;  // (the animation frame asked with it draws the canvases)
             try {
