@@ -385,7 +385,8 @@ fn families_unchanged() {
     let ascii: String = (0..95u8).map(|i| (32 + i) as char).collect();
     let table = crc_table();
     let print = std::env::var("GRIMOIRE_FONT_CRC").is_ok_and(|v| v == "print");
-    check!(FONT_FAMILIES.len() == NFAM + 1 && FONT_FAMILIES[0].id == "terminess");
+    // (the table's families; the two pixel ones that follow them are test_pixel_fonts.rs's)
+    check!(FONT_FAMILIES.len() == NFAM + 3 && FONT_FAMILIES[0].id == "terminess" && FONT_FAMILIES[NFAM].id == "literata");
     ui_set_theme(UiTheme::Classic);
     let fixed: Vec<u32> = [FontFace::Fixed, FontFace::FixedBold].iter().map(|&f| render_crc(&table, &ascii, f, 44.0, STR_WORDS)).collect();
     let (mut i, mut compared, mut bad) = (0usize, 0usize, 0usize);
@@ -444,7 +445,7 @@ fn families_unchanged() {
 // so Greek in a family's text (a name) is Terminess's own, and the family's letters beside it its.
 fn families_fall_back_to_terminess() {
     ui_set_theme(UiTheme::Classic);
-    for fam in 1..=NFAM {
+    for fam in 1..FONT_FAMILIES.len() {
         font_set_family(fam);
         for (face, fixed) in [(FontFace::Regular, FontFace::Fixed), (FontFace::Bold, FontFace::FixedBold)] {
             check!(!font_face_has_glyph(face, 0x3B1) && font_has_glyph(face, 0x3B1));

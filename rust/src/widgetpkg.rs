@@ -766,7 +766,7 @@ pub fn widget_id_ok(id: &str) -> bool {
         && !id.ends_with(WIDGET_ID_PREVIOUS)
 }
 
-fn semver_ok(v: &str) -> bool {
+pub(crate) fn semver_ok(v: &str) -> bool {
     let core = v.split_once('-').map_or(v, |(c, _)| c);
     let parts: Vec<&str> = core.split('.').collect();
     if parts.len() != 3 {

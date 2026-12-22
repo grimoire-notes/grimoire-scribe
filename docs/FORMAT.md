@@ -46,6 +46,7 @@ root/layouts/.last.layout, .draft.layout   the last layout used; the builder's u
 root/backlinks.ini                      links between notebooks, turned around (2.0.0-beta.2; a cache: Backlinks cache)
 root/graph-index.ini                    every notebook's pages, names and links, for the Graph (2.0.0-beta.2; a cache: Library index)
 root/graph-all.ini                      the Graph of all notebooks' layout (2.0.0-beta.2; a cache: Library index)
+root/ink-ledger.ini                     what the ink adds up to, page by page (2.5, issue #625; a cache: Ink ledger)
 root/graph-omit.ini                     folders left out of the Graph of all notebooks (2.0.0-beta.2; Library index)
 root/widgets.ini                        the open widget windows' places and sizes (2.2, issue #200; Widgets)
 root/packages/index.json                the installed widget packages (2.2, issue #200; Widget packages)
@@ -55,6 +56,7 @@ root/packages/widgets/<id>.previous/    the version an update replaced, for a ro
 root/packages/apps-index.json           the installed full-screen app packages (2.3; App packages)
 root/packages/apps/<id>/package.yaml    an app package's manifest and WebAssembly (2.3; App packages)
 root/packages/apps/<id>/state/          an app's state and its declared settings (2.3; App packages)
+root/packages/recognizers/<id>/         a recognizer package: its manifest, model.bin, source.txt (issue #595; Recognizer packages)
 root/clipboard.qpg                      the lasso's clipboard: what Copy or Cut took (2.0.0-beta.2; The clipboard)
 root/shortcuts.ini                      keyboard and controller mappings the owner edits (2.0; settings.ini)
 root/controller.ini                     controller buttons learned in Settings (2.0; settings.ini)
@@ -1007,12 +1009,14 @@ checked again.
   only with its companion in `fonts/.cache/`: a pass with `<key>.pgm`, a refusal with `<key>.no`.
 
   ```text
-  grimoire-font 2
+  grimoire-font 3
   hash=<SHA-256 of the whole file, 64 lower-case hex digits: what sha256sum prints>
   size=<the file's size in bytes>
   ok=1                            or  why=unreadable | nolatin | format | slow
   upem=<units per em, 16 to 16384>
   ascent=<units above the baseline>     descent=<units below it, as a magnitude>
+  pitch=<a pixel font's grid: the units one of its design pixels takes, in thousandths; 0: it has none>
+  most=<the tallest line of its whole steps, in thousandths of the size asked: 850 to 1250; 0: any>
   scale=<how much bigger than asked its text is drawn, in thousandths: 850 to 1250>
   weight=<its weight class, 1 to 1000>  italic=<0|1>
   mapped=<glyphs its cmap maps, 1 to 65535>
@@ -1028,10 +1032,19 @@ checked again.
   A refusal ends with its `why=` line. The lines from `upem` on are there only with `ok=1`, and then all
   of them are, each on a line of its own (`wght` and `bold` only for a font with a weight axis). `ascent`
   and `descent` are the font's own unless they are far from what its letters reach (then what they reach).
+  `pitch` (from the verdicts numbered 3 on, issue #628) is there for a font whose ASCII letters and digits are made
+  of horizontal and vertical lines alone, with every point on one grid and some side of a letter one step of it long;
+  its line (`ascent` and `descent`) is 6 to 64 steps high, and it has no weight axis. Such a font is drawn at a whole
+  number of screen pixels a step (docs/DESIGN.md, Your own fonts). A `pitch` outside that range, or beside a
+  `wght` line, makes the file no verdict. `most` (as new) is there for such a font whose words, at a whole number of
+  screen pixels a step, are wider than the screens have room for at one of the text sizes: no line of it is drawn
+  taller than that, but with a screen pixel a step fewer, or, where that is too small to read, off the grid. Outside
+  its range, or beside a `pitch` of 0, it makes the file no verdict.
   Grimoire draws a font only when the bytes it reads hash to `hash`; other bytes under the same name, size
   and time are checked again. The first line's
   number stands for the text and for the check's rules together: 2.1.0 wrote `grimoire-font 1` with a
-  16-digit FNV-1a 64 `hash`, which is no verdict now, so each font is checked once more after the update.
+  16-digit FNV-1a 64 `hash`, and the versions before 2.5 `grimoire-font 2` with no `pitch` and no `most` line; neither is a
+  verdict now, so each font is checked once more after the update.
   On the Kindle a `<key>.font` in `fonts/.cache/` is 2.1.0's: it is not read and not written, and goes when
   its font file does.
 - `<key>.pgm`, the preview (P5 PGM): the family's name (and its style, unless Regular) drawn in the font,
@@ -1045,7 +1058,7 @@ checked again.
   agree: the font is left for one more try. The line is
 
   ```text
-  grimoire-font 2 slow <time | glyphs | time,glyphs> <SHA-256 of the whole font file, 64 hex digits>
+  grimoire-font 3 slow <time | glyphs | time,glyphs> <SHA-256 of the whole font file, 64 hex digits>
   ```
 
   the verdict's number, how the earlier checks ended, and the bytes they were of. A mark that does not read
@@ -2257,6 +2270,21 @@ optional asynchronous `http_*` calls. The two-finger bottom-to-middle swipe alwa
 `close()` is the app's own safe path. Both run `app_stop` and save state. [APPS.md](APPS.md) has the
 complete manifest and ABI.
 
+## Recognizer packages (issue #595)
+
+What reads handwriting for Find is a package kind of its own beside widgets and apps, installed from the
+Store's catalog, a repository or the developer import folder like them: `packages/recognizers/<id>/` holds its
+`package.yaml` (`type: recognizer`), its one artifact (a file at the folder's top, `model.bin` as
+`tools/hwr/export.py` makes it: tools/hwr/README.md, "The model file") and `source.txt`, the address it was
+installed from. There is no index: the folder is the record. A recognizer is data that Grimoire's own reader
+reads, never code that runs, so its manifest names no capability, setting or `spec`, and the rules for `id`,
+`version`, the text fields, `platforms` and `artifact` are an app's. The installer checks the artifact's size
+and SHA-256, the catalog's withdrawals, and that the model file reads whole: the network, its word list, and
+the language model it may carry after the word list (its header's `lm`). A load checks the same again: a plain
+file in its own folder, the digest the manifest gives, not withdrawn. With more than one installed, Find reads
+with the one installed last. An update replaces the folder whole; an uninstall removes it and keeps the text it
+read ("Handwriting read for Find" below).
+
 ## `settings.ini`
 
 `key=value` lines; `#` starts a comment line. Readers strip one carriage return at the end of a
@@ -2306,7 +2334,7 @@ owner's to copy back or delete. Older versions ignore it.
 | `whatsnew_seen` | the version whose What's new notes were last shown or due (`2.0.0-rc.11`): the first start after an update opens them once over the Library, when the file was saved by a Grimoire before (it has `settings_version`) and this names another version, every update (since 2.0.0 whatever `whatsnew_hide` says). A file without `settings_version` (a fresh start, or one written by hand) records the running version as seen. Written after `shape_min_mm`. Since 2.0.0-rc.11, as `gestures` |
 | `whatsnew_hide` | 0 or 1: What's new's Don't show this again of 2.0.0-rc.11 to 2.0.0-beta.2, off by default; there, on, an update opened no notes by themselves (the bat in the Library's top bar still opened them). Since 2.0.0 the box is gone (the owner's rule of 2026-11-05: every update opens What's new once): the key is read and written back as it was, so those versions keep its meaning, but it is never set and not used. Written after `whatsnew_seen`. Since 2.0.0-rc.11, as `gestures` |
 | `shape_corner` | 0 to 100: Smart shapes' Corner roundness, the corners of a snapped rectangle, square, quad or triangle rounded by this percentage of the largest radius the shape holds (one radius for every corner; at 100 the arcs at the ends of its tightest edge meet in its middle, so a square is a circle), 0 (Sharp) by default, clamped to 0..100. The arcs are part of the stroke's points (the stroke is ink); link areas keep sharp corners. Written after `whatsnew_hide`. Since 2.0.0-rc.12, as `gestures` |
-| `font` | Classic's font, Settings > Font: `terminess` (the default, also when the key is missing), `atkinson` (Atkinson Hyperlegible Next), `noto-sans` (Noto Sans) or `literata` (Literata). Every screen's text in Classic, the share pages' too; never a page, a paper label, the clock, a PDF or a picture, and never the icons. Gothic keeps its own faces whatever it says (the line stays; since 2.5, issue #618, Gothic has a font of its own in `font_gothic`). A value this version does not have (a later one's font) draws as Terminess and is written back as it was (below) until a font is picked and applied with Done. Written after `shape_corner`. Since 2.1.0; older versions keep the line as one they do not know. Since 2.1.0-beta.2 also `file:<path>`, a font of the owner's own by its path under `fonts/` (`file:Inter.ttf`, `file:Inter/Inter-Regular.ttf`; Your own fonts): used when the file is there, passed its check and the crash guard lets it in, else Terminess draws and the line stays as it is (the file put back brings the font back); the share pages get Terminess. 2.1.0-beta.1 reads it as a font it does not have |
+| `font` | Classic's font, Settings > Font: `terminess` (the default, also when the key is missing), `atkinson` (Atkinson Hyperlegible Next), `noto-sans` (Noto Sans), `literata` (Literata) or, since 2.5 (issue #628), `cozette` (Cozette) or `creep2` (creep2), pixel fonts. Every screen's text in Classic, the share pages' too; never a page, a paper label, the clock, a PDF or a picture, and never the icons. Gothic keeps its own faces whatever it says (the line stays; since 2.5, issue #618, Gothic has a font of its own in `font_gothic`). A value this version does not have (a later one's font) draws as Terminess and is written back as it was (below) until a font is picked and applied with Done. Written after `shape_corner`. Since 2.1.0; older versions keep the line as one they do not know. Since 2.1.0-beta.2 also `file:<path>`, a font of the owner's own by its path under `fonts/` (`file:Inter.ttf`, `file:Inter/Inter-Regular.ttf`; Your own fonts): used when the file is there, passed its check and the crash guard lets it in, else Terminess draws and the line stays as it is (the file put back brings the font back); the share pages get Terminess. 2.1.0-beta.1 reads it as a font it does not have |
 | `font_bold` | `file:<path>`: the Bold file to draw a custom `font`'s bold with, for a hand to set. The line is not there unless it was set: without it bold comes from the font's weight axis, else from the Bold file of its family in the same folder (weight 600 or more, upright), else the regular is overprinted. Any other value is not used and is written back as it was. Picking another font in Settings > Font removes it. Written after `font`. Since 2.1.0-beta.2; older versions keep the line as one they do not know |
 | `files_card` | `1`: the Files card is the Library's last card (2.2). The line is not there unless the card is shown: "Show Files in Library" in the file picker's root writes it, the card's Hide from Library takes it away. `0` reads as absent. Any other value is not used (the card is hidden) and is written back as it was. Written after `font_bold`. Since 2.2; older versions keep the line as one they do not know |
 | `files_sort` | Files' order: `newest` (the newest first) or `size` (the largest first); absent, or `name`, by name (the default, not written). Folders come first in each. Read exactly as written: any other value (another case, a later version's) sorts by name and is written back as it was until the order is changed. Written after `files_card`. Since 2.2, as `files_card` |
@@ -2327,7 +2355,7 @@ owner's to copy back or delete. Older versions ignore it.
 | `link_on` | 0 or 1: Link to Napture (2.4; Settings > General's Link to Napture row), off by default and written only when on: while it is on and the Kindle is awake, the share server stays up for computers paired through Napture, without the Share screen. Pairing and the paired computers are not here but in `root/.link/state`, which holds the link's keys: no file to share. Turning the link off keeps the computers paired; Settings > Paired computers forgets them (with the link on or off). Earlier versions carry the unknown key |
 | `live_warmth` | Live view's Warmth (2.5, issue #604; the slider in the browser's View settings): `follow`, the picture in the front light's own warmth as the Kindle reports it ("As on the Kindle"), or a level `0` (white) to `24` (2400 K), whatever the front light's; absent, `12`, halfway (the default, not written). Chosen in any paired browser (`POST /live/look`, httpd.rs) and given to every viewer at each connection (`GET /live/look`), so a browser, a profile or an app that keeps nothing of its own starts from it. Read exactly as written (plain digits): any other value is `12` and is written back as it was until a browser chooses again. Written after `link_on`. Since 2.5; older versions keep the line as one they do not know, and their pages keep the look in the browser alone |
 | `live_brightness` | Live view's Brightness (2.5, #604; the slider under Warmth): the percent of the light the picture is drawn in, `10` to `100` in steps of 5; absent, `90` (the default, not written). As `live_warmth`: chosen in any paired browser, given to every viewer, and any other value is `90`, written back as it was until a browser chooses again. The Kindle's own light is never changed. Written after `live_warmth`. Since 2.5, as `live_warmth` |
-| `font_gothic` | Gothic's font (2.5, issue #618; Settings > Font in Gothic): the values of `font` (`terminess`, `atkinson`, `noto-sans`, `literata`, or `file:<path>` for a font of the owner's own, under the same rules), drawing Gothic's text, bold and caps; its titles stay Jacquard 24, paper labels and icons Terminess. Absent (the default, not written), Gothic draws its own faces, as before 2.5, and Settings shows "Theme's own"; an empty value reads the same and is not written. A value this version does not have draws Gothic's own faces and is written back as it was until a font is picked. Picking Theme's own removes the line. The share pages keep Gothic's own faces whatever it says. Written after `link_on`. Earlier versions keep the line as one they do not know (so Gothic on them is its own faces) |
+| `font_gothic` | Gothic's font (2.5, issue #618; Settings > Font in Gothic): the values of `font` (`terminess`, `atkinson`, `noto-sans`, `literata`, `cozette`, `creep2`, or `file:<path>` for a font of the owner's own, under the same rules), drawing Gothic's text, bold and caps; its titles stay Jacquard 24, paper labels and icons Terminess. Absent (the default, not written), Gothic draws its own faces, as before 2.5, and Settings shows "Theme's own"; an empty value reads the same and is not written. A value this version does not have draws Gothic's own faces and is written back as it was until a font is picked. Picking Theme's own removes the line. The share pages keep Gothic's own faces whatever it says. Written after `link_on`. Earlier versions keep the line as one they do not know (so Gothic on them is its own faces) |
 | `font_gothic_bold` | `file:<path>`: as `font_bold`, for a custom `font_gothic`. Not there unless it was set; picking another font for Gothic removes it. Written after `font_gothic`. Since 2.5, as `font_gothic` |
 | `controller` | 0 or 1: start the Bluetooth helper with Grimoire (Settings > Pair > Bluetooth controller, Settings > Controller before 2.0.0-beta.2; docs/SHORTCUTS.md), off by default; it only starts while shortcuts are on too. Since 2.0.0-beta.5; versions before keep the line (from 1.0.0-beta.2 on) or drop it (1.0.0-beta), and start nothing |
 | `updates` | `stable` (releases only) or `preview` (betas too): which of Grimoire's feeds Settings > Updates checks (docs/KPM.md, Updating). Absent: by the running version (a beta or RC: preview). Since 2.0.0-beta.5; versions before keep or drop it as above |
@@ -3147,7 +3175,7 @@ What 2.1.0 does with what a version that numbers its font verdicts 2 writes (rea
 
 | new data (font verdicts numbered 2) | 2.1.0 |
 |---|---|
-| a font's verdict (`grimoire-font 2`; on the Kindle in `/var/local/grimoire`), `fonts/.cache/<key>.no` | 2.1.0 never looks outside the storage: on the Kindle it keeps and reads its own `fonts/.cache/<key>.font`, which the later version never reads there and leaves alone, so a font 2.1.0 had checked is ready at once. Where the later version keeps its verdicts in `fonts/.cache/`, 2.1.0 takes `grimoire-font 2` as no verdict and checks the font once. `<key>.no` is a name it does not read; it goes with its font file |
+| a font's verdict (`grimoire-font 2`, since 2.5 `grimoire-font 3`; on the Kindle in `/var/local/grimoire`), `fonts/.cache/<key>.no` | 2.1.0 never looks outside the storage: on the Kindle it keeps and reads its own `fonts/.cache/<key>.font`, which the later version never reads there and leaves alone, so a font 2.1.0 had checked is ready at once. Where the later version keeps its verdicts in `fonts/.cache/`, 2.1.0 takes `grimoire-font 2` as no verdict and checks the font once. `<key>.no` is a name it does not read; it goes with its font file |
 | `fonts/.cache/<key>.slow` with its line of text | 2.1.0 knows the mark by its name and time and never reads what it holds: it takes it as the mark of a first check of its own that ran out of time |
 
 What 2.1.0 and the versions before it do with KOReader's hand-over by path (2.2):
@@ -3219,6 +3247,7 @@ What 2.4 and the versions before it do with Grimacs's data (2.5, issue #492):
 | `.org` files in `notes/` | not text notes to them (their Files opens `.md` and `.txt`): never opened or changed |
 | `#<name>#` auto-save files in `notes/` | not text notes to them: never opened or changed |
 | `roam-index.ini`, `grimacs.ini` | never read or written |
+| `ink-ledger.ini` (issue #625, a cache; not Grimacs's) | never read or written; a page they write has another stamp, and is read again |
 | the notes' positions in the Graph of all notebooks (`pos._roam.<page id>` in `graph-all.ini`) | dropped when their Graph saves: a cache, made again |
 | `graph-index.ini`, `backlinks.ini` | unchanged: nothing of the notes is written there |
 
@@ -3370,6 +3399,49 @@ folder left out the file is removed. It is kept apart from
 nodes in the Graph of all notebooks and links to or from them no edges; `graph-all.ini` keeps their positions
 as it keeps any notebook the model lacks, so a notebook shown again comes back where it was.
 
+### Ink ledger: ink-ledger.ini (2.5, issue #625)
+
+`root/ink-ledger.ini` keeps what each page's ink adds up to, so that a screen that shows a library's totals (strokes,
+the pen used most, what the ink went into) need not read every page. It is a cache, never data: deleting it, or a file
+that does not read, loses nothing (it is built again when such a screen asks), it is never exported, and no other
+version reads it. It holds no name, no date and nothing by hour or by day.
+
+```
+# Grimoire: what the ink adds up to, page by page (a cache: deleting it loses nothing)
+v=1
+at=20261012-090000-b2c4,3
+notes=12,48210
+nb=20261010-143205-a3f1
+pg=1,9f3c22d05b1e4471,-,n,5210,412000,0:12,10:640
+pg=2,1b2c3d4e5f607182,e,d,2204,96000,8:210
+pg=3,77aa66bb55cc44dd,-,-,0,0
+```
+
+| line | says |
+|---|---|
+| `v=1` | first; the version of the file and of the rules below. Another is not read, and the file is built again |
+| `at=<notebook id>,<page id>` | only while a pass is under way: the next run goes on at that page |
+| `notes=<files>,<bytes>` | the typed notes: the text files in `notes/` that hold anything (`.md`, `.txt`, `.org`, to 7 folders deep; no `README.txt`, no name starting with `.` or `#`, no link followed) and their sizes together |
+| `nb=<notebook id>` | the pages after it are that notebook's; notebooks sorted by id |
+| `pg=<page id>,<stamp>,<listed>,<kind>,<mm>,<ms>[,<pen>:<strokes>...]` | one page, sorted by page id: its file's stamp when it was read (as in `backlinks.ini`; 0 for no file); `e` when it was listed in `erased.txt` then, else `-`; what it is for; the length of its pens' strokes; how long the pen was down for them (a stroke of over 10 minutes counts as 0); and its strokes by pen (0 to 12, the numbers of `brush.rs`'s tools: a page file's tool ids, then 10 the Ink pen, 11 the Spray, 12 the Shader; a pen with none is left out) |
+
+- **A stroke** is one stroke of a pen that shows, white ink too. Not counted: the precise eraser's, floor and layer
+  markers, strokes off the page, and pixel art's cell strokes. A stroke erased entirely does not show: on a page listed
+  in `erased.txt` the strokes compaction would leave out (`page_droppable`) are not counted; a page not listed has none
+  left. So the count drops as soon as a page with erased ink is read again, and compacting the page then changes
+  nothing. A stroke erased in part counts whole.
+- **Kinds.** `m` a document's page (an image paper of role 1) with ink on it; else `x` pixel art, where its cells (their
+  number times their side) are longer than the pens' strokes; else `n` notes, where at least 58% of the ink's length is
+  in strokes at most 100 mm wide and 12 mm tall (highlighting and white ink aside); else `d` a drawing; `-` no ink shows.
+  Typed notes count as one page for every 1200 bytes begun, all of them together.
+- **Kept current** by `BgKind::InkLedger`, a background job behind every other kind (it takes turns with handwriting's
+  reading, a slice each), which only such a screen asks for. A page is read again when its stamp changed, or when it is
+  listed in `erased.txt` and was not when it was read (the editor writes a page before it lists it). A run works about 4
+  seconds, writes the file if anything changed, and is queued again while pages are left. A page or a notebook that does
+  not read keeps its lines; one that is gone loses them at the pass's end.
+- A line of any other kind, lines out of order, a page or a notebook twice, or a file over 4 MiB make the file not
+  read. It is read only when it is a plain file.
+
 Smart-shape settings: `shapes` (on by default), `shape_hold_ms` (550; menu choices 400/550/900),
 `shape_quads` (0 uneven allowed, 1 rectangles/default, 2 squares only), `shape_round` (0 as drawn,
 1 prefer circles/default, 2 circles only), `shape_corner` (0 to 100, Corner roundness; 0 sharp),
@@ -3438,6 +3510,36 @@ hidden, so a change to how layers draw changes the fingerprint too (until the la
 drawn, as every hidden layer is; turning `LAYERS_HIDE` on changes the fingerprint). A drawing of a page of user layers
 is of what it shows, its hidden layers left out once they hide; hiding or showing a layer changes the page file
 (`layr`), and so its stamp.
+
+## Handwriting read for Find: `.ink-index/` (issue #595)
+
+With a recognizer installed, a background job (`BgKind::ReadInk`, hwrindex.rs) reads the handwriting of each
+page into the notebook's `.ink-index/p<page ID>.txt`, as UTF-8 lines:
+
+```text
+grimoire-ink-text 1
+page <inode>:<size>:<mtime>:<mtime_nsec>
+reader <recognizer id> <version> <first 16 hex of its digest> <feature spec> <reading>
+<x0> <y0> <x1> <y1>\t<the line's text>
+```
+
+the second line the page file's identity when it was read, the third the recognizer that read it and the number
+of the rules the page was read by (`READING` in hwrindex.rs, 2; a text without one is from before they were
+counted), then one line per line of writing the page reader found (tools/hwr/pagereader.py,
+rust/src/hwrpage.rs), top to bottom, with its box in page pixels. The writing is the ink a hand writes letters
+with (no highlighter, eraser, spray, shader or pixel-art cells) less the ink erasing hid and the long straight
+strokes (a strike, an X, a rule, an underline). A found line whose characters the network names with a mean
+probability under 0.6 is a drawing and is left out. A page whose file, recognizer or rules are not the ones its
+text names is read again; texts of pages no longer in the notebook are removed. The job runs at start, after a
+recognizer installs and as a notebook is left, after every other job, a slice of 20 seconds at a time; it is
+dropped when Grimoire ends and goes on from the pages read at the next start. It reads the pages this recognizer has
+not read first, then those written on since they were read, the last written last. Before it reads a page it writes
+the page's text with ` begun` after the third line's last number and the lines the text had: a page whose text
+still says so ended the job, or was being read when the job was stopped, and is read again after all others. A
+notebook whose folder does not take the file is left for another run, and a run that read no page is not followed by
+another. An `.ink-index` that is a link, or no folder, is neither written nor emptied. Find (the editor's Find sheet)
+offers the lines that have what is typed, capitals and marks ignored, after the page names that have it. The
+folder is disposable: removed, the pages are read again.
 
 ## The notebook PDF and its page streams: `.cache/pdf/<id>/` (2.1.0-beta.2)
 

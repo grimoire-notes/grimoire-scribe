@@ -714,7 +714,7 @@ pub fn store_index_parse(data: &[u8], base: &str) -> Result<StoreIndex, String> 
         let name = jstr(data, toks, it, "name", 160);
         let version = jstr(data, toks, it, "version", 64);
         let kind = jstr(data, toks, it, "type", 16);
-        if !store_id_ok(&id) || name.is_empty() || version.is_empty() || !matches!(kind.as_str(), "app" | "widget") {
+        if !store_id_ok(&id) || name.is_empty() || version.is_empty() || !matches!(kind.as_str(), "app" | "widget" | "recognizer") {
             continue;
         }
         if index.packages.iter().any(|p| p.id == id) {
@@ -1149,13 +1149,27 @@ fn card_ref(n: i32) -> Option<PkgRef> {
     }
 }
 
+/// An installed package's manifest, re-read from its folder, by its kind.
+fn installed_manifest_of(kind: &str, id: &str) -> Option<WidgetPackage> {
+    match kind {
+        "app" => app_package_installed_manifest(id),
+        "recognizer" => crate::hwrpkg::recognizer_package_installed_manifest(id),
+        _ => widget_package_installed_manifest(id),
+    }
+}
+
+/// The packages of a kind installed.
+fn installed_list_of(kind: &str) -> Vec<WidgetInstall> {
+    match kind {
+        "app" => app_package_list(),
+        "recognizer" => crate::hwrpkg::recognizer_package_list(),
+        _ => widget_package_list(),
+    }
+}
+
 /// An installed package as a catalog entry looks, so the list and the detail page show both alike.
 fn installed_package(it: &WidgetInstall, kind: &str) -> StorePackage {
-    let manifest = if kind == "app" {
-        app_package_installed_manifest(&it.id)
-    } else {
-        widget_package_installed_manifest(&it.id)
-    };
+    let manifest = installed_manifest_of(kind, &it.id);
     let icon = if kind == "widget" {
         if it.icon.trim().is_empty() { IconKind::Grid } else { widget_icon(&it.icon) }
     } else {
@@ -1184,6 +1198,9 @@ fn refresh_installed(ui: &mut PackageStoreUi) {
     }
     for it in app_package_list() {
         out.push(installed_package(&it, "app"));
+    }
+    for it in crate::hwrpkg::recognizer_package_list() {
+        out.push(installed_package(&it, "recognizer"));
     }
     out.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()).then_with(|| a.id.cmp(&b.id)));
     ui.installed = out;
@@ -1236,11 +1253,11 @@ fn dev_import_read(dir: &str) -> Result<(String, WidgetPackage, bool), String> {
         .map(|b| String::from_utf8_lossy(&b).into_owned())
         .ok_or_else(|| format!("{label}: package.yaml could not be read"))?;
     let p = widget_package_parse(&text).map_err(|e| format!("{label}: {e}"))?;
-    if !matches!(p.type_.as_str(), "app" | "widget") {
+    if !matches!(p.type_.as_str(), "app" | "widget" | "recognizer") {
         return Err(format!("{label}: package.yaml names no package type"));
     }
     let (want_sha, _) = widget_package_artifact_digest(&p);
-    let installed = if p.type_ == "app" { app_package_installed(&p.id) } else { widget_package_installed(&p.id) };
+    let installed = installed_list_of(&p.type_).into_iter().find(|it| it.id == p.id);
     let current = installed.as_ref().is_some_and(|it| {
         let rebuilt = it.version == p.version && !it.sha.eq_ignore_ascii_case(want_sha);
         let newer = update_version_cmp(&p.version, &it.version) > 0;
@@ -1279,6 +1296,8 @@ fn import_dev_folder(dir: &str, w: i32, h: i32) -> Result<(String, String), Stri
     let source = DEV_IMPORT_SOURCE.to_string();
     let it = if p.type_ == "app" {
         app_package_install(&text, &artifact, icon.as_deref(), &source, w, h)
+    } else if p.type_ == "recognizer" {
+        crate::hwrpkg::recognizer_package_install(&text, &artifact, &source).inspect(|_| crate::hwrindex::hwr_queue_reading(None, store_dpi()))
     } else {
         widget_package_install(&text, &artifact, &source, w, h)
     }
@@ -1436,17 +1455,15 @@ fn installed_kind(id: &str) -> Option<&'static str> {
         Some("app")
     } else if widget_package_installed(id).is_some() {
         Some("widget")
+    } else if crate::hwrpkg::recognizer_package_installed(id).is_some() {
+        Some("recognizer")
     } else {
         None
     }
 }
 
 fn installed_for(p: &StorePackage) -> Option<WidgetInstall> {
-    if p.kind == "app" {
-        app_package_list().into_iter().find(|x| x.id == p.id)
-    } else {
-        widget_package_list().into_iter().find(|x| x.id == p.id)
-    }
+    installed_list_of(&p.kind).into_iter().find(|x| x.id == p.id)
 }
 
 fn install_label(p: &StorePackage) -> (String, ButtonStyle, bool) {
@@ -1572,7 +1589,8 @@ fn after_repo_manifest(ui: &mut PackageStoreUi, data: &[u8], w: i32, h: i32) {
         let checked = match p.type_.as_str() {
             "app" => app_package_validate(&p, w, h),
             "widget" => widget_package_validate(&p, w, h),
-            _ => Err("The manifest is neither an app nor a widget package.".to_string()),
+            "recognizer" => crate::hwrpkg::recognizer_package_validate(&p),
+            _ => Err("The manifest is neither an app, a widget nor a recognizer package.".to_string()),
         };
         checked.map(|_| p)
     });
@@ -1667,6 +1685,7 @@ fn validate_for_kind(p: &WidgetPackage, kind: &str, w: i32, h: i32) -> Result<()
     match kind {
         "app" => app_package_validate(p, w, h),
         "widget" => widget_package_validate(p, w, h),
+        "recognizer" => crate::hwrpkg::recognizer_package_validate(p),
         _ => Err("The Store does not know this package kind.".into()),
     }
 }
@@ -1701,6 +1720,11 @@ fn install_from_pending(a: &mut App, icon: Option<&[u8]>) -> Result<(String, Str
         app_package_install(&manifest, &artifact, icon, &source, a.w, a.h - status_reserved(a))?
     } else if kind == "widget" {
         widget_package_install(&manifest, &artifact, &source, a.w, a.h - status_reserved(a))?
+    } else if kind == "recognizer" {
+        let it = crate::hwrpkg::recognizer_package_install(&manifest, &artifact, &source)?;
+        // (every notebook's handwriting read with it, in the background)
+        crate::hwrindex::hwr_queue_reading(None, a.dpi);
+        it
     } else {
         return Err(tr("The Store does not know this package kind.").to_string());
     };
@@ -2440,11 +2464,7 @@ fn installed_license(p: &StorePackage) -> String {
     if installed_kind(&p.id).is_none() {
         return String::new();
     }
-    let m = if p.kind == "app" {
-        app_package_installed_manifest(&p.id)
-    } else {
-        widget_package_installed_manifest(&p.id)
-    };
+    let m = installed_manifest_of(&p.kind, &p.id);
     m.map(|m| m.license.trim().to_string()).filter(|l| !l.is_empty()).unwrap_or_default()
 }
 
@@ -2507,11 +2527,7 @@ fn open_agree(a: &mut App) {
 /// `license_url`, or the LICENSE file beside the manifest); the license's name shows while it is read.
 fn open_license(a: &mut App) {
     let Some(p) = a.store.selected_package().cloned() else { return };
-    let installed = if p.kind == "app" {
-        app_package_installed_manifest(&p.id)
-    } else {
-        widget_package_installed_manifest(&p.id)
-    };
+    let installed = installed_manifest_of(&p.kind, &p.id);
     let source = installed_for(&p).map(|it| it.source_url).unwrap_or_default();
     let mut urls = Vec::new();
     match installed.as_ref() {
@@ -2576,6 +2592,8 @@ fn uninstall_selected(a: &mut App, keep: bool) {
     let kind = installed_kind(&pkg.id).unwrap_or(pkg.kind.as_str());
     let res = if kind == "app" {
         app_package_remove(&pkg.id, keep)
+    } else if kind == "recognizer" {
+        crate::hwrpkg::recognizer_package_remove(&pkg.id)
     } else {
         widget_package_remove(&pkg.id, keep)
     };
@@ -2928,7 +2946,13 @@ fn draw_pager(c: &mut Canvas, ui: &mut PackageStoreUi, area: Rect, cards: Rect, 
 }
 
 fn kind_word(p: &StorePackage) -> &'static str {
-    if p.kind == "app" { tr("App") } else { tr("Widget") }
+    match p.kind.as_str() {
+        "app" => tr("App"),
+        // TRANSLATORS: the Package Store's tag for a package that reads handwriting for Find (a short word in a
+        // small rounded box).
+        "recognizer" => tr("Recognizer"),
+        _ => tr("Widget"),
+    }
 }
 
 fn draw_tag(c: &mut Canvas, r: Rect, text: &str, selected: bool) {
@@ -3457,7 +3481,11 @@ fn draw_trust(c: &mut Canvas, ui: &mut PackageStoreUi, aw: i32, ah: i32) {
         1400,
         // TRANSLATORS: the Package Store's trust page. %s is the package kind (app or widget).
         tr("You MUST trust the author of this package. Grimoire does not review, vet, or verify %s code and is not responsible for any damage, data loss, or malfunction caused by installing or running it."),
-        if p.kind == "app" { "app" } else { "widget" }
+        match p.kind.as_str() {
+            "app" => "app",
+            "recognizer" => "recognizer",
+            _ => "widget",
+        }
     );
     let top = area.y + icon_sz + ui_px(34.0);
     let button = Rect::new(area.x, area.y + area.h - ui_px(110.0), area.w, ui_px(100.0));
@@ -3655,13 +3683,21 @@ fn draw_remove(c: &mut Canvas, ui: &mut PackageStoreUi, aw: i32, ah: i32) {
         ui.view = StoreView::List;
         return;
     };
+    // (a recognizer is a model, no code: it keeps no data, and what it read is the notebooks', kept)
+    let recognizer = installed_kind(&p.id).unwrap_or(p.kind.as_str()) == "recognizer";
     let mut text = String::new();
     csnprintf!(
         &mut text,
         1200,
-        // TRANSLATORS: the Package Store's uninstall page (wraps, about 1500 px at 40 px, up to six lines). %s is
-        // the package's name.
-        tr("Uninstall %s? Its widget or app is closed and its files are deleted. Its saved data (its settings and what it stored) is deleted too, unless you keep it. Your layout is kept."),
+        if recognizer {
+            // TRANSLATORS: the Package Store's uninstall page for a recognizer, a package that reads handwriting
+            // for Find (wraps, about 1500 px at 40 px, up to six lines). %s is the package's name.
+            tr("Uninstall %s? Its files are deleted and Find reads no new handwriting with it. The text it has already read in your notebooks is kept.")
+        } else {
+            // TRANSLATORS: the Package Store's uninstall page (wraps, about 1500 px at 40 px, up to six lines). %s
+            // is the package's name.
+            tr("Uninstall %s? Its widget or app is closed and its files are deleted. Its saved data (its settings and what it stored) is deleted too, unless you keep it. Your layout is kept.")
+        },
         &p.name
     );
     draw_description(c, Rect::new(area.x, area.y, area.w, ui_px(380.0)), &StorePackage { description: text, ..p.clone() });
@@ -3672,13 +3708,20 @@ fn draw_remove(c: &mut Canvas, ui: &mut PackageStoreUi, aw: i32, ah: i32) {
     let cancel = Rect::new(area.x, area.y + area.h - bh, area.w, bh);
     let keep = Rect::new(area.x, cancel.y - gap - bh, area.w, bh);
     let yes = Rect::new(area.x, keep.y - gap - bh, area.w, bh);
-    // TRANSLATORS: the uninstall page's buttons (each about 1400 px at 40 px, an icon beside it): delete
-    // everything of the package, its saved data included (the default) ...
-    gui_button_row(c, yes, IconKind::Close, tr("Uninstall and delete its data"), ButtonStyle::Primary);
+    let delete = if recognizer {
+        tr("Uninstall")
+    } else {
+        // TRANSLATORS: the uninstall page's buttons (each about 1400 px at 40 px, an icon beside it): delete
+        // everything of the package, its saved data included (the default) ...
+        tr("Uninstall and delete its data")
+    };
+    gui_button_row(c, yes, IconKind::Close, delete, ButtonStyle::Primary);
     hits_add(&mut ui.hits, yes, H_UNINSTALL_YES, 0);
-    // TRANSLATORS: ... or remove the package but keep its saved data for a later install from the same source.
-    gui_button_row(c, keep, IconKind::Close, tr("Uninstall, keep its data"), ButtonStyle::Plain);
-    hits_add(&mut ui.hits, keep, H_UNINSTALL_KEEP, 0);
+    if !recognizer {
+        // TRANSLATORS: ... or remove the package but keep its saved data for a later install from the same source.
+        gui_button_row(c, keep, IconKind::Close, tr("Uninstall, keep its data"), ButtonStyle::Plain);
+        hits_add(&mut ui.hits, keep, H_UNINSTALL_KEEP, 0);
+    }
     gui_button_row(c, cancel, IconKind::Back, tr("Cancel"), ButtonStyle::Plain);
     // (arg 1: a Cancel apart from the header's Back arrow, for the focus ring's place)
     hits_add(&mut ui.hits, cancel, H_BACK, 1);

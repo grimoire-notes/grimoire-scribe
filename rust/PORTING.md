@@ -281,6 +281,10 @@ notebook.ini write in store.rs, `libindex_note_gone` in `store_delete`, `libinde
 `map-node <notebook id>:<page id>` form. The C tree's Graph stays one notebook's; a notebook it changes is
 read again at the next check by its three stamps.
 
+The ink ledger (2.5, issue #625, docs/FORMAT.md Ink ledger) is Rust only too: `inkledger.rs` (root/ink-ledger.ini:
+what each page's ink adds up to), `BgKind::InkLedger` in bgjob.rs and `compact_listed_pages` in bgwork_compact.rs. No
+screen shows it yet: a screen that does calls `inkledger_refresh` as it opens and draws `inkledger_totals`.
+
 Text notes (2.4, issue #405) are Rust only too: `textedit.rs`, `notemd.rs` and `textnote.rs`, `ScreenId::Text`
 (SCR_COUNT is 6 here), Files' text rows, its Notes place and New text note button (browser.rs), `notes` in
 fsview's write allow-list, `keyboard_clipboard_set`, the runner's `tap text NAME` and `textnote.*` probes. The C
@@ -325,8 +329,8 @@ know (src/koreader.c knows only the first, `legacy/2-terminess-ui-font.lua`, and
 the patch is toggled). test_koreader.rs and test_scenarios.rs hold them.
 
 Classic's fonts (2.1, docs/DESIGN.md, Text) are Rust only: font.rs's `FONT_FAMILIES` and the files past
-`TTF_JP` (assets.rs's `FONT_ATKINSON_*`, `FONT_NOTO_SANS_*`, `FONT_LITERATA_*`; the Makefile's FONTS_CLASSIC,
-which build/gen/fonts.c leaves out), `FaceMap.fallback`, `font_set_family`, `font_family`,
+`TTF_JP` (assets.rs's `FONT_ATKINSON_*`, `FONT_NOTO_SANS_*`, `FONT_LITERATA_*`; `FONT_COZETTE` and `FONT_CREEP2` since #628; the
+Makefile's FONTS_CLASSIC, which build/gen/fonts.c leaves out), `FaceMap.fallback`, `font_set_family`, `font_family`,
 `font_with_family`, `font_family_find` and `font_family_file`; the Settings key `font` (store.rs, with
 `settings_kept`); library.rs's Font chip and `Modal::Font`; the icon `IconKind::Font`; httpd.rs's pages and
 fonts for the family and `httpd_restyle` (the style and font changed while the server runs); the probes `font`, `settings.font`, `settings.kept.KEY` and `library.font.pick`; and

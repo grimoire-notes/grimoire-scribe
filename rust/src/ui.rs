@@ -584,19 +584,21 @@ pub fn ui_button_hollow(c: &mut Canvas, r: Rect, icon: IconKind, st: ButtonStyle
 }
 /// The size ui_button draws a label alone at in r (the small size where it takes two lines), and
 /// such a button with its label at px instead (one line at px, else two): a grid of buttons draws
-/// every label at the smallest size any of them needs, rather than each at its own.
+/// every label at the smallest size any of them needs, rather than each at its own. (A label that in a pixel font
+/// goes on its two lines only a whole step under the small size, font_label_px, needs that.)
 pub fn ui_button_text_px(r: Rect, label: &str, st: ButtonStyle) -> f32 {
     if label.is_empty() {
         return 0.0;
     }
-    let ts = text_label_px(r.h - 2 * ui_px(8.0));
+    let in_h = r.h - 2 * ui_px(8.0);
+    let ts = text_label_px(in_h);
     let min = ts.min(ui_small_size());
-    let s = font_fit_px(FontFace::Caps, ts, min, label, r.w - 2 * label_inset(carved(r.w, r.h), st),
-    );
+    let w = r.w - 2 * label_inset(carved(r.w, r.h), st);
+    let s = font_fit_px(FontFace::Caps, ts, min, label, w);
     if s > 0.0 {
         s
     } else {
-        min
+        font_label_px(FontFace::Caps, min, label, w, text_lines(FontFace::Caps, min, in_h, 2))
     }
 }
 pub fn ui_button_text_at(c: &mut Canvas, r: Rect, label: &str, st: ButtonStyle, px: f32) {
@@ -1173,6 +1175,11 @@ pub fn ui_checkbox(c: &mut Canvas, r: Rect, label: &str, checked: bool) {
     );
 }
 
+/// The lines ui_text gives a text at px in a room h high: max_lines, or as many as it holds, one at least.
+fn text_lines(f: FontFace, px: f32, h: i32, max_lines: i32) -> i32 {
+    let lh = font_ascent(f, px) + font_descent(f, px);
+    max_lines.min((if lh > 0 { h / lh } else { 1 }).max(1))
+}
 /// Text that fits r, for labels a translation may make longer: on one line at px if it can; else
 /// at the largest size down to min_px that holds it on one line (font_fit_px: Gothic's pixel face
 /// has only whole steps, 44 px to 34 px being the one that counts); else on up to max_lines lines
@@ -1189,10 +1196,7 @@ pub fn ui_text(c: &mut Canvas, f: FontFace, mut px: f32, mut min_px: f32, r: Rec
         if s > 0.0 {
             px = s;
         } else {
-            let lh = font_ascent(f, min_px) + font_descent(f, min_px);
-            let room = if lh > 0 { r.h / lh } else { 1 };
-            font_draw_wrapped(c, f, min_px, r, text, if max_lines < room { max_lines } else if room < 1 { 1 } else { room }, 0, center, gray,
-            );
+            font_draw_wrapped(c, f, min_px, r, text, text_lines(f, min_px, r.h, max_lines), 0, center, gray);
             return;
         }
     }

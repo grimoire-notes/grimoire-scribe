@@ -85,8 +85,8 @@ pub struct SavedPen {
 /// A theme's font (#618): settings.ini's pair of lines for it (THEME_FONTS).
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct ThemeFont {
-    /// The family, an index of font.rs's FONT_FAMILIES (the line's value: terminess, atkinson, noto-sans or
-    /// literata; Classic's since 2.1), None for the theme's own faces (Gothic's with no line; Classic always
+    /// The family, an index of font.rs's FONT_FAMILIES (the line's value: terminess, atkinson, noto-sans,
+    /// literata, cozette or creep2; Classic's since 2.1), None for the theme's own faces (Gothic's with no line; Classic always
     /// names one, Terminess by default). Also what draws while the font of the owner's own below does not: the
     /// theme's default (THEME_FONTS).
     pub family: Option<usize>,
@@ -4785,7 +4785,7 @@ fn page_file_size(path: &str) -> Option<(i32, i32)> {
 }
 
 /// Whether path is a plain file past PAGE_FILE_MAX (which no page reader reads).
-fn page_file_oversize(path: &str) -> bool {
+pub(crate) fn page_file_oversize(path: &str) -> bool {
     std::fs::symlink_metadata(path).is_ok_and(|m| m.is_file() && m.len() > PAGE_FILE_MAX as u64)
 }
 

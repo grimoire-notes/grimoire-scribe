@@ -3,7 +3,7 @@
 
 use crate::prelude::*;
 use crate::appicon::AppIcon;
-use crate::globalui::{gui_app_h, gui_app_show_all, gui_app_square, gui_app_square_side, gui_button, gui_chip, gui_chip_h, gui_fab, gui_foot_rule, gui_gap, gui_hair_rule, gui_hair_rule_h, gui_head_h, gui_header, gui_icon_button, gui_margin, gui_popup, gui_radius, gui_row_h, gui_row_min_h, gui_section_break, gui_section_break_half, gui_select, gui_select_h, gui_sheet_top, gui_status_bar, gui_status_h, gui_title_rule, gui_title_rule_h, gui_top_button_h, GuiFabShape, GuiPopupItem};
+use crate::globalui::{gui_app_h, gui_app_show_all, gui_app_square, gui_app_square_side, gui_button, gui_chip, gui_chip_h, gui_fab, gui_foot_rule, gui_gap, gui_hair_rule, gui_hair_rule_h, gui_head_h, gui_header, gui_icon_button, gui_margin, gui_page_title, gui_page_title_chosen, gui_popup, gui_radius, gui_row_h, gui_row_min_h, gui_section_break, gui_section_break_half, gui_select, gui_select_h, gui_sheet_top, gui_status_bar, gui_status_h, gui_title_rule, gui_title_rule_h, gui_top_button_h, GuiFabShape, GuiPopupItem};
 use crate::settingsmenu;
 use crate::ui::{ui_row, ui_row_page, ui_row_pager, Row as UiRow};
 use crate::browser::{BrowseMode, Browser, BrowserResult, FilesPrefs, PickSpec};
@@ -487,6 +487,9 @@ pub struct LibraryState {
     sort: i32,
     query: String,
     search_active: bool,
+    /// Each notebook's handwriting as read for Find (hwrindex.rs, issue #595), by its id: its lines folded
+    /// (`hwrindex::fold`), one a line. Read as the search opens, so the search typed key by key reads no storage.
+    ink_text: std::collections::HashMap<String, String>,
     all_items: Vec<Item>,
     /// the minute the status bar last showed (library_tick redraws when it changes)
     status_min: i64,
@@ -1032,6 +1035,9 @@ fn item_name<'a>(s: &'a LibraryState, it: &'a Item) -> &'a str {
 fn apply_view(s: &mut LibraryState, pp: i32) {
     let query = s.query.trim().to_lowercase();
     let searching = !query.is_empty();
+    // (a notebook whose handwriting has the words typed is found too, issue #595)
+    let ink_query = crate::hwrindex::fold(&query);
+    let in_ink = |id: &str| !ink_query.is_empty() && s.ink_text.get(id).is_some_and(|t| t.contains(&ink_query));
     let filter = clampi(s.filter, 0, 2);
     let mut items: Vec<Item> = Vec::with_capacity(s.all_items.len());
     for it in s.all_items.iter().copied() {
@@ -1062,7 +1068,7 @@ fn apply_view(s: &mut LibraryState, pp: i32) {
             if !searching && nb.folder != s.cur_folder {
                 continue;
             }
-            if searching && !name_matches(nb.name.as_str(), &query) {
+            if searching && !name_matches(nb.name.as_str(), &query) && !in_ink(nb.id.as_str()) {
                 continue;
             }
             items.push(it);
@@ -7328,6 +7334,8 @@ fn language_auto_label(out: &mut String, cap: usize) {
 /// every submenu are this same frame.
 pub(crate) struct SettingsPage {
     pub content: Rect,
+    /// Where the page's title is (the Font sheet draws its own there).
+    pub title: Rect,
     pub back: Rect,
     pub close: Rect,
     /// The strip at the foot a page with a control there (Pen feel's Reset tool) leaves for it.
@@ -7364,7 +7372,7 @@ pub(crate) fn settings_page(
     } else {
         RECT_EMPTY
     };
-    SettingsPage { content, back: back_r, close: close_r, footer: footer_r }
+    SettingsPage { content, title: head.title, back: back_r, close: close_r, footer: footer_r }
 }
 
 /// The index of the Settings category that holds a row, found by the row and not by a number: the
@@ -7558,7 +7566,7 @@ fn draw_settings(a: &mut App) {
                 let own_name = crate::userfonts::userfonts_in_use_name();
                 let chosen = font_theme_family(ui_theme()).map_or_else(font_theme_own_words, |f| FONT_FAMILIES[f].short);
                 // TRANSLATORS: (Settings) the row that opens the Font sheet, with the font in use by its short name,
-                // never translated ("Terminess", "Atkinson", "Noto Sans", "Literata"; one of your own fonts by its
+                // never translated ("Terminess", "Atkinson", "Noto Sans", "Literata", "Cozette", "creep2"; one of your own fonts by its
                 // family's name, cut short if it is long), or in Gothic with no font chosen the sheet's "Theme's own".
                 csnprintf!(&mut label_buf, 96, tr("Font: %s"), own_name.as_deref().unwrap_or(chosen));
                 &label_buf
@@ -7797,7 +7805,8 @@ fn draw_font_own_row(c: &mut Canvas, r: Rect, f: &mut crate::userfonts::UserFont
 /// be tapped once it has passed, as one copied over USB); the one in use with a check; then Back and Done. A
 /// tap applies a font at once, so the sheet's own words are in the font in use, unless that font is one of the
 /// owner's own: then they are the theme's default (Terminess, Gothic's own faces), so a font that went wrong can
-/// always be taken back.
+/// always be taken back. The sheet's title and the sample's name are always in the font highlighted, in Gothic too,
+/// where every other title stays blackletter: they are there to show it.
 fn draw_font_sheet(a: &mut App) {
     let theme = ui_theme();
     if font_own() {
@@ -7839,7 +7848,8 @@ fn draw_font_sheet_in(a: &mut App, applied: Option<Option<usize>>) {
     // (the two sections' labels: Built in's, and Your fonts' with its page count)
     let (lh, lh2) = (ui_px(60.0), ui_px(80.0));
     // TRANSLATORS: the title of Settings > Font, the list of fonts the style in use can be drawn in.
-    let page = settings_page(c, aw, ah, tr("Font"), true, false);
+    let sheet_title = tr("Font");
+    let page = settings_page(c, aw, ah, "", true, false); // (its title comes with the sample, in the same font)
     hits_add_as(&mut s.hits, page.back, H_FONT_CANCEL, 0, HitRole::Back);
     hits_add_as(&mut s.hits, page.close, H_FONT_DONE, 0, HitRole::Back);
     let in_ = page.content;
@@ -7853,11 +7863,18 @@ fn draw_font_sheet_in(a: &mut App, applied: Option<Option<usize>>) {
     let sentence = tr("The quick brown fox jumps over the lazy dog.");
     let own_pick = if s.font_file.is_empty() { None } else { s.fonts.iter().position(|f| f.rel == s.font_file) };
     let draw_sample = |c: &mut Canvas, name: &str, named: bool| {
+        // (a theme's own faces show their own title face)
+        let face = if named || pick.is_some() { font_chosen_title() } else { FontFace::Title };
+        if face == FontFace::Title {
+            gui_page_title(c, page.title, sheet_title);
+        } else {
+            gui_page_title_chosen(c, page.title, sheet_title, face);
+        }
         let title = Rect::new(tx, sample.y + ui_px(16.0), tw, ui_px(90.0));
         if named {
-            font_draw_left_name(c, FontFace::Title, ui_title_size(), title, name, 0);
+            font_draw_left_name(c, face, ui_title_size(), title, name, 0);
         } else {
-            font_draw_left(c, FontFace::Title, ui_title_size(), title, name, 0);
+            font_draw_left(c, face, ui_title_size(), title, name, 0);
         }
         font_draw_wrapped(c, FontFace::Regular, ui_text_size(), Rect::new(tx, sample.y + ui_px(106.0), tw, ui_px(124.0)),
             sentence, 2, ui_px(62.0), false, 0);
@@ -7878,6 +7895,7 @@ fn draw_font_sheet_in(a: &mut App, applied: Option<Option<usize>>) {
                 font_with_own(true, || draw_sample(c, &name, true));
             } else {
                 s.font_sample_how = "preview";
+                gui_page_title(c, page.title, sheet_title);
                 let f = &mut s.fonts[i];
                 let base = f.base().to_string();
                 if let Some(p) = crate::userfonts::userfont_preview(f) {
@@ -7894,8 +7912,13 @@ fn draw_font_sheet_in(a: &mut App, applied: Option<Option<usize>>) {
     }
     s.font_own_rows.clear();
     let built_rows = n.div_ceil(cols) as i32;
-    let fixed = sample_h + lh + built_rows * (rh + gap) + lh2;
-    let rows_max = ((in_.h - fixed + gap) / (rh + gap)).max(1) as usize;
+    // Under them the sheet has room for two rows at least: the folder's text and Add a font... while there are no
+    // fonts. Where the screen is too low for that (1404 x 1872 in Gothic, whose built-in rows are seven: #628) the
+    // built-in rows, a name each, are lower.
+    let own_room = in_.h - sample_h - lh - lh2;
+    let two = 2 * rh + gap;
+    let bh = if own_room - built_rows * (rh + gap) < two { ((own_room - two) / built_rows - gap).clamp(ui_px(80.0), rh) } else { rh };
+    let rows_max = ((own_room - built_rows * (bh + gap) + gap) / (rh + gap)).max(1) as usize;
     let per_page = rows_max * cols;
     let nown = s.fonts.len();
     // (the Add a font... row is the list's last item, after every font: no font's row moves for it, and with a
@@ -7910,28 +7933,29 @@ fn draw_font_sheet_in(a: &mut App, applied: Option<Option<usize>>) {
     let first = s.font_first;
     let shown = nown.saturating_sub(first).min(per_page);
     let cw = (in_.w - (cols as i32 - 1) * gap) / cols as i32;
-    let cell = |i: usize, top: i32| Rect::new(in_.x + (i % cols) as i32 * (cw + gap), top + (i / cols) as i32 * (rh + gap), cw, rh);
+    let cell_of = |i: usize, top: i32, h: i32| Rect::new(in_.x + (i % cols) as i32 * (cw + gap), top + (i / cols) as i32 * (h + gap), cw, h);
+    let cell = |i: usize, top: i32| cell_of(i, top, rh);
     let mut y = sample.y + sample.h;
     // TRANSLATORS: (Settings > Font) the heading over the fonts that come with Grimoire. 34 px bold, about
     // 800 px.
     font_draw_left(c, FontFace::Bold, ui_small_size(), Rect::new(in_.x, y, in_.w, lh), tr("Built in"), 0);
     y += lh;
     for (i, &choice) in rows.iter().enumerate() {
-        let r = cell(i, y);
+        let r = cell_of(i, y, bh);
         let on = own_pick.is_none() && choice == pick;
         let fg: u8 = if on { 255 } else { 0 };
         settings_card(c, r, if on { ButtonStyle::Selected } else { ButtonStyle::Plain });
-        let mark = rh - ui_px(30.0);
+        let mark = bh - ui_px(30.0);
         let name = choice.map_or_else(font_theme_own_words, |f| FONT_FAMILIES[f].name);
         font_with_choice(choice, || {
-            font_draw_left(c, FontFace::Bold, ui_text_size(), Rect::new(r.x + settings_pad(), r.y, r.w - 2 * settings_pad() - mark, rh), name, fg);
+            font_draw_left(c, FontFace::Bold, ui_text_size(), Rect::new(r.x + settings_pad(), r.y, r.w - 2 * settings_pad() - mark, bh), name, fg);
         });
         if applied == Some(choice) {
             ui_icon(c, IconKind::Check, Rect::new(r.x + r.w - ui_px(25.0) - mark, r.y + ui_px(15.0), mark, mark), fg);
         }
         hits_add(&mut s.hits, r, H_FONT_PICK, choice.map_or(-1, |f| f as i32));
     }
-    y += built_rows * (rh + gap);
+    y += built_rows * (bh + gap);
     // The owner's own: the heading names the folder, with the pages' arrows at its right when the fonts
     // take more than one.
     let mut heading = String::new();
@@ -10198,6 +10222,16 @@ fn act(a: &mut App, h: &Hit) {
         H_SEARCH => {
             let initial = lib(a).query.as_bytes().to_vec();
             lib(a).search_active = true;
+            // (the handwriting read for Find, every notebook's, once for this search: issue #595)
+            let texts = lib(a)
+                .books
+                .iter()
+                .filter_map(|nb| {
+                    let lines = crate::hwrindex::ink_text_lines(nb);
+                    (!lines.is_empty()).then(|| (nb.id.as_str().to_string(), lines.into_iter().map(|l| l.2).collect::<Vec<_>>().join("\n")))
+                })
+                .collect();
+            lib(a).ink_text = texts;
             open_kb_sel(a, KbPurpose::Search, tr("Search"), &initial, !initial.is_empty());
         }
         H_ADD => open_modal(a, Modal::Add),
@@ -14516,6 +14550,15 @@ mod tests {
         s.query = "nothing here".into();
         apply_view(&mut s, 6);
         assert!(s.items.is_empty(), "a query nothing matches leaves no card");
+        // a notebook whose handwriting has it, its name not (issue #595), within a line, never across two
+        s.books[0].id = FixedStr::from_str("nb-zebra");
+        s.ink_text.insert("nb-zebra".into(), "call the dentist\nbuy milk".into());
+        s.query = "The Dentist".into();
+        apply_view(&mut s, 6);
+        assert_eq!(names(&s), ["Zebra"], "found by its handwriting");
+        s.query = "dentist buy".into();
+        apply_view(&mut s, 6);
+        assert!(s.items.is_empty(), "two lines are not one");
     }
 
     fn probe(a: &mut App, key: &str) -> String {
@@ -15035,6 +15078,8 @@ mod tests {
     // to an action the Library has not, it does nothing.
     #[test]
     fn a_finger_swiped_across_the_cards_turns_their_page() {
+        // (the bar shows the minute: held, or a minute turning between two pictures below tells them apart, #622)
+        crate::light::test_wall_clock(Some(1_700_000_000));
         let root = std::env::temp_dir().join(format!("grimoire-home-swipe-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         assert_eq!(store_init(root.to_str().unwrap()), 0);
@@ -15145,6 +15190,7 @@ mod tests {
         let r = card_rect(w, h, at % per_page(&a));
         stroke(&mut a, finger, (r.x + r.w / 2, r.y + r.h / 3), (r.x + r.w / 2 + 6, r.y + r.h / 3 + 4), 80, 0);
         assert_eq!(probe(&mut a, "folder"), "Shelf", "tapped open");
+        crate::light::test_wall_clock(None);
         library_free(&mut a);
         canvas_free(&mut a.screen);
         let _ = std::fs::remove_dir_all(&root);
@@ -17195,6 +17241,72 @@ mod tests {
     // row takes taps again. A copy that ends while the sheet is in front is the sheet's to show, not a toast's, and
     // not while the pick is over it. Over a notebook's page (Settings opened from the editor) the sheet has no such
     // row, and its pages are counted without it.
+    /// The Font sheet's title and its sample's name are in the font highlighted: a family's and a font's of the
+    /// owner's own, in Classic and in Gothic, whose own row alone shows them in blackletter. The rest of the sheet's
+    /// chrome does not follow a font of the owner's own.
+    #[test]
+    fn the_font_sheets_title_is_in_the_font_shown() {
+        use crate::fontcheck::{facts_in_process, SafeFace};
+        use std::rc::Rc;
+        let mut a = pen_record_app();
+        a.scr = ScreenId::Library;
+        settings_default(&mut a.settings);
+        let noto = font_family_find(b"noto-sans").unwrap();
+        let atkinson = font_family_find(b"atkinson").unwrap();
+        let data = Rc::new(std::fs::read(concat!(env!("CARGO_MANIFEST_DIR"), "/../tests/fixtures/fonts/good/GrimoireTest-Regular.ttf")).unwrap());
+        let facts = facts_in_process(&data).unwrap();
+        let own = || OwnFont { regular: SafeFace::new(data.clone(), Rc::new(facts.clone()), false).unwrap(), bold: None };
+        // the pixels of the title's band right of Back (and the sample's name under it), and of the rows' heading
+        let looks = |a: &mut App| {
+            redraw(a, RefreshMode::Full);
+            let (w, u) = (a.screen.w, ui_px(1.0).max(1));
+            let part = |a: &App, r: Rect| -> Vec<u8> { (r.y..r.y + r.h).flat_map(|y| a.screen.px[(y * w + r.x) as usize..(y * w + r.x + r.w) as usize].to_vec()).collect() };
+            let top = gui_status_h();
+            let x = gui_margin() + gui_top_button_h() + ui_px(22.0);
+            let foot = top + gui_head_h();
+            [part(a, Rect::new(x, top, 500 * u, gui_head_h())), part(a, Rect::new(gui_margin() + ui_px(24.0), foot + ui_px(16.0), 700 * u, ui_px(90.0))), part(a, Rect::new(gui_margin(), foot + ui_px(300.0), 500 * u, ui_px(60.0)))]
+        };
+        for theme in [UiTheme::Classic, UiTheme::Gothic] {
+            ui_set_theme(theme);
+            font_set_own(None);
+            let s = lib(&mut a);
+            s.modal = Modal::Font;
+            s.fonts.clear();
+            s.font_file = Default::default();
+            let mut seen = Vec::new();
+            for pick in [THEME_FONTS[theme as usize].default, Some(atkinson), Some(noto)] {
+                font_set_theme_family(theme, pick);
+                lib(&mut a).font_pick = pick;
+                seen.push(looks(&mut a));
+            }
+            for i in 0..2 {
+                assert!(seen[0][i] != seen[1][i] && seen[1][i] != seen[2][i] && seen[0][i] != seen[2][i], "{theme:?}, part {i}: each font its own look");
+            }
+            // one of the owner's own, in use
+            font_set_theme_family(theme, THEME_FONTS[theme as usize].default);
+            let plain = seen.swap_remove(0);
+            font_set_own(Some(own()));
+            let rel = "GrimoireTest-Regular.ttf";
+            lib(&mut a).font_file = rel.into();
+            lib(&mut a).fonts = vec![crate::userfonts::userfont_missing(rel)];
+            lib(&mut a).font_pick = None;
+            for loaded in [false, true] {
+                crate::userfonts::userfonts_test_in_use(loaded.then_some(rel));
+                let shown = looks(&mut a);
+                // (one the app has not loaded: its picture, and the title in the theme's default)
+                assert_eq!(shown[0] != plain[0], loaded, "{theme:?}: the title is in the font, once it is loaded");
+                assert!(shown[1] != plain[1] || !loaded, "{theme:?}: so is its name");
+                assert!(shown[0].iter().any(|&p| p < 128), "{theme:?}: there is a title");
+                assert!(shown[2] == plain[2], "{theme:?}: the rows' heading keeps the theme's default");
+            }
+            crate::userfonts::userfonts_test_in_use(None);
+            font_set_own(None);
+        }
+        ui_set_theme(UiTheme::Classic);
+        font_set_theme_family(UiTheme::Classic, Some(0));
+        font_set_theme_family(UiTheme::Gothic, None);
+    }
+
     #[test]
     fn the_font_sheets_add_a_font_row() {
         use crate::bgwork_copy::CopyTo;
@@ -17282,6 +17394,61 @@ mod tests {
         assert_eq!(library_sheet_folder(&a), None, "the editor, no Settings over it");
         a.scr = ScreenId::Library;
         font_sheet_closed(&mut a);
+        library_free(&mut a);
+        canvas_free(&mut a.screen);
+        std::env::remove_var("GRIMOIRE_STORAGE");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    // The Font sheet on every screen Grimoire has, upright and sideways, in both styles and at every size of the status
+    // bar: the built-in fonts' rows, then, with no fonts of the owner's own, the folder's text and the Add a font... row,
+    // all inside the screen and none over another. (#628: with two pixel fonts more, Gothic has seven rows of built-in
+    // ones, and on 1404 x 1872 the Add row ended under the screen's foot.) Where there is room, the built-in rows
+    // are as tall as the others.
+    #[test]
+    fn the_font_sheets_rows_are_all_on_the_screen() {
+        let root = std::env::temp_dir().join(format!("grimoire-font-rows-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("fonts")).unwrap();
+        std::env::set_var("GRIMOIRE_STORAGE", &root);
+        assert_eq!(store_init(root.join("grimoire").to_str().unwrap()), 0);
+        let mut a = pen_record_app();
+        a.scr = ScreenId::Library;
+        settings_default(&mut a.settings);
+        let mut lower = 0;
+        for size in 0..crate::status::STATUS_SIZES {
+            crate::globalui::gui_status_style(size, false);
+            for theme in [UiTheme::Gothic, UiTheme::Classic] {
+                ui_set_theme(theme);
+                a.settings.theme = theme as i32;
+                for (w, h) in [(1404, 1872), (1872, 1404), (1860, 2480), (2480, 1860), (1920, 2560), (2560, 1920)] {
+                    (a.w, a.h) = (w, h);
+                    canvas_free(&mut a.screen);
+                    assert_eq!(canvas_init(&mut a.screen, w, h), 0);
+                    lib(&mut a).modal = Modal::Settings;
+                    act(&mut a, &Hit { id: H_SET_FONT, ..Default::default() });
+                    let at = format!("size {size} {theme:?} {w}x{h}");
+                    let rows = |id: i32| a.lib.as_ref().unwrap().hits.h.iter().filter(|h| h.id == id).map(|h| h.r).collect::<Vec<Rect>>();
+                    let (built, add) = (rows(H_FONT_PICK), rows(H_FONT_ADD));
+                    assert!(built.len() == font_builtin_rows().len() && add.len() == 1, "{at}: {} rows, {} to add", built.len(), add.len());
+                    let foot = built.iter().map(|r| r.y + r.h).max().unwrap();
+                    // (between them the heading, 80 px, and the folder's text, a row high)
+                    assert!(foot + ui_px(80.0 + 130.0) <= add[0].y, "{at}: {foot}, then {:?}", add[0]);
+                    assert!(add[0].y + add[0].h <= h && add[0].h == ui_px(130.0), "{at}: {:?}", add[0]);
+                    assert!(built.iter().enumerate().all(|(i, r)| built[..i].iter().all(|o| { let both = rect_intersect(*o, *r); both.w <= 0 || both.h <= 0 })), "{at}");
+                    assert!(built.iter().all(|r| r.h == built[0].h && r.h >= ui_px(80.0)), "{at}: {:?}", built[0]);
+                    if w.min(h) == 1404 {
+                        lower += (built[0].h < ui_px(130.0)) as i32;
+                    } else {
+                        assert_eq!(built[0].h, ui_px(130.0), "{at}");
+                    }
+                    font_sheet_closed(&mut a);
+                }
+            }
+        }
+        assert!(lower > 0);
+        crate::globalui::gui_status_style(0, false);
+        ui_set_theme(UiTheme::Gothic);
         library_free(&mut a);
         canvas_free(&mut a.screen);
         std::env::remove_var("GRIMOIRE_STORAGE");

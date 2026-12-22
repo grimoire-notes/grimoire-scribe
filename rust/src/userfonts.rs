@@ -1585,7 +1585,8 @@ fn load_file(st: &FsStorage, rel: &str, dpi: f32, room: usize) -> Result<Loaded,
 }
 
 /// The Bold file that goes with a font: in its folder, of the same family, upright, of weight 600 or more,
-/// itself checked and passed, the one nearest 700. None for a font that is itself that heavy.
+/// itself checked and passed, the one nearest 700. None for a font that is itself that heavy. A pixel font's is a
+/// pixel font too, whose line is as many design pixels high (#628, `FaceFacts::takes_bold`).
 fn pair_of(rel: &str, facts: &FaceFacts) -> Option<String> {
     if facts.weight >= 600 || facts.family.is_empty() {
         return None;
@@ -1596,7 +1597,7 @@ fn pair_of(rel: &str, facts: &FaceFacts) -> Option<String> {
     let mut best: Option<(i32, String)> = None;
     for l in files.iter().filter(|l| l.rel != rel && folder(&l.rel) == folder(rel) && l.size <= FONT_FILE_MAX as u64) {
         let Some(Verdict { what: VerdictKind::Passed(f), .. }) = verdict_for(&vd, l.key, l.size) else { continue };
-        if f.italic || f.weight < 600 || !f.family.eq_ignore_ascii_case(&facts.family) {
+        if f.italic || f.weight < 600 || !f.family.eq_ignore_ascii_case(&facts.family) || !facts.takes_bold(&f) {
             continue;
         }
         let d = (f.weight - 700).abs();
@@ -1625,8 +1626,9 @@ fn guarded_face(l: &Loaded, bold: bool) -> Option<SafeFace> {
 /// Loads the font at `rel` (a path under grimoire/fonts) for drawing: its regular face, and its bold by its
 /// weight axis, else by `bold_rel` (settings.ini's font_bold) or the Bold file of its family, else none (bold
 /// is then the regular overprinted). `held` is what other loaded fonts hold already: all together stay under
-/// FONT_LOADED_MAX, the bold file giving way first. The crash guard is armed for each file before it is read
-/// as a font. Returns the font, its files' keys, and how its bold is made.
+/// FONT_LOADED_MAX, the bold file giving way first. A Bold file that is not on a pixel font's grid does not count
+/// (#628). The crash guard is armed for each file before it is read as a font. Returns the font, its files' keys,
+/// and how its bold is made.
 fn load_font(rel: &str, bold_rel: &str, dpi: f32, held: usize) -> Result<(OwnFont, Vec<u64>, &'static str), LoadErr> {
     let st = storage().ok_or(LoadErr::Missing)?;
     if mem_available().is_some_and(|m| m < USERFONT_MEM_FLOOR) {
@@ -1651,6 +1653,9 @@ fn load_font(rel: &str, bold_rel: &str, dpi: f32, held: usize) -> Result<(OwnFon
         let pair = if explicit { Some(bold_rel.to_string()) } else { pair_of(rel, &reg.facts) };
         if let Some(p) = pair {
             match load_file(&st, &p, dpi, FONT_LOADED_MAX.saturating_sub(held + bytes)) {
+                Ok(b) if !reg.facts.takes_bold(&b.facts) => {
+                    qlog!("font: the Bold file is not on the pixel font's grid: bold is overprinted");
+                }
                 Ok(b) => {
                     if let Some(face) = guarded_face(&b, false) {
                         bytes += b.data.len();
@@ -1822,6 +1827,12 @@ pub fn userfonts_sample(a: &mut App, rel: Option<&str>) -> bool {
 /// Whether the custom font in use is the one at `rel`.
 pub fn userfonts_in_use(rel: &str) -> bool {
     font_own() && with(|st| st.in_use.as_ref().is_some_and(|(r, _)| r == rel))
+}
+
+/// The font at `rel` said to be the one in use (font_set_own), as if it had been loaded from the folder.
+#[cfg(test)]
+pub fn userfonts_test_in_use(rel: Option<&str>) {
+    with(|st| st.in_use = rel.map(|r| (r.to_string(), Default::default())));
 }
 
 /// The family name of the custom font in use (None while a family draws): Settings' chip shows it.

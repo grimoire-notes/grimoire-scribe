@@ -1,6 +1,6 @@
 """Write a trained recognizer as a recognizer package, and read one back (issue #404).
 
-    export.py --data DIR --run NAME --out FOLDER --id ID --version X.Y.Z [--dtype f32|f16]
+    export.py --data DIR --run NAME --out FOLDER --id ID --version X.Y.Z [--dtype f32|f16] [--lm FILE]
     export.py --fixture FOLDER        the tiny random model and its expected numbers (fixtures/)
 
 A package is FOLDER/package.yaml and one artifact, FOLDER/model.bin. README.md describes model.bin;
@@ -22,6 +22,7 @@ import features
 import text
 
 MAGIC = b"GRMHWR\x00\x01"
+LM_MAGIC = b"GRMHLM\x00\x01"     # lm.py's
 LEXICON_WORDS = 20000
 SOURCE_NAMES = (("fonts", "synthetic ink"), ("uji", "UJI Pen Characters (v2)"), ("unipen", "UNIPEN Train-R01/V07"),
                 ("donated", "handwriting donated under CC0"))
@@ -48,14 +49,20 @@ def shapes_of(cfg):
     return shapes + [(cfg["n_out"], 2 * h), (cfg["n_out"],)]
 
 
-def write_model(path, cfg, tensors, dtype="f32", lexicon=()):
+def write_model(path, cfg, tensors, dtype="f32", lexicon=(), lm=b""):
+    """lm: a language model file's bytes (lm.py's), carried after the word list; the header names its length only
+    when there is one, so a model without one is the file it always was."""
     lex = "".join(w + "\n" for w in lexicon).encode()
+    if lm and lm[:8] != LM_MAGIC:
+        raise ValueError("not a language model file")
     head = {
         "format": 1, "features": features.SPEC_VERSION, "step": features.STEP,
         "n_features": cfg["n_features"], "conv": cfg["conv"], "kernel": cfg["kernel"], "stride": cfg["stride"],
         "hidden": cfg["hidden"], "layers": cfg["layers"], "n_out": cfg["n_out"], "dtype": dtype,
         "alphabet": " ".join("%x" % ord(c) for c in text.ALPHABET), "lexicon": len(lex),
     }
+    if lm:
+        head["lm"] = len(lm)
     header = "".join("%s=%s\n" % kv for kv in head.items()).encode()
     header += b"\n" * (-(len(MAGIC) + 4 + len(header)) % 4)
     np_type = {"f32": "<f4", "f16": "<f2"}[dtype]
@@ -65,6 +72,7 @@ def write_model(path, cfg, tensors, dtype="f32", lexicon=()):
             assert t.shape == shape, (t.shape, shape)
             f.write(t.astype(np_type).tobytes())
         f.write(lex)
+        f.write(lm)
 
 
 def read_model(path):
@@ -86,10 +94,21 @@ def read_model(path):
         count = int(np.prod(shape))
         tensors.append(np.frombuffer(blob, np_type, count, at).astype(np.float32).reshape(shape))
         at += count * size
-    lex = int(head["lexicon"])
-    if at + lex != len(blob):
+    lex, lm = int(head["lexicon"]), int(head.get("lm", "0"))
+    if at + lex + lm != len(blob):
         raise ValueError("size differs from the header's")
-    return cfg, alphabet, tensors, blob[at:].decode().split("\n")[:-1] if lex else []
+    if lm and blob[at + lex:at + lex + 8] != LM_MAGIC:
+        raise ValueError("the language model it carries is not one")
+    return cfg, alphabet, tensors, blob[at:at + lex].decode().split("\n")[:-1] if lex else []
+
+
+def read_model_lm(path):
+    """The language model file a model carries (its bytes), or None."""
+    blob = open(path, "rb").read()
+    n = struct.unpack("<I", blob[8:12])[0]
+    head = dict(line.split("=", 1) for line in blob[12:12 + n].decode().split("\n") if line)
+    lm = int(head.get("lm", "0"))
+    return blob[len(blob) - lm:] if lm else None
 
 
 def _sigmoid(v):
@@ -207,7 +226,8 @@ def export(a):
     _, corpus = D.load(a.data, False, False)
     os.makedirs(a.out, exist_ok=True)
     path = os.path.join(a.out, "model.bin")
-    write_model(path, net.cfg, tensors_of(ck["state"], net.cfg), a.dtype, corpus.words[:LEXICON_WORDS])
+    lm = open(a.lm, "rb").read() if a.lm else b""
+    write_model(path, net.cfg, tensors_of(ck["state"], net.cfg), a.dtype, corpus.words[:LEXICON_WORDS], lm)
     cfg, alphabet, tensors, _ = read_model(path)
     worst, same = 0.0, 0
     items = D.test_set(a.data, True, 20, 7)
@@ -234,6 +254,7 @@ def export(a):
 def fixture(folder):
     """A tiny model of random weights, three units of synthetic ink and the numbers `run` gives for
     them: the on-device runtime's test, which needs no trained weights."""
+    import decode
     rng = np.random.default_rng(404)
     cfg = dict(n_features=features.N_FEATURES, conv=6, kernel=7, stride=3, hidden=5, layers=2, n_out=len(text.ALPHABET) + 1)
     tensors = [rng.uniform(-0.6, 0.6, s) for s in shapes_of(cfg)]
@@ -264,6 +285,7 @@ def fixture(folder):
             "logp_first": np.round(logp[0], 4).tolist(),
             "logp_last": np.round(logp[-1], 4).tolist(),
             "text": best_path(logp, alphabet),
+            "confidence": round(decode.confidence(logp), 6),
         })
     with open(os.path.join(folder, "expected.json"), "w") as f:
         json.dump({"spec": features.SPEC_VERSION, "units": units}, f, separators=(",", ":"))
@@ -279,6 +301,7 @@ def main():
     ap.add_argument("--id", default="org.grimoire.hwr.en")
     ap.add_argument("--version", default="0.1.0")
     ap.add_argument("--dtype", default="f32", choices=["f32", "f16"])
+    ap.add_argument("--lm", help="a language model file (lm.py's) for the model to carry after its word list")
     ap.add_argument("--fixture")
     a = ap.parse_args()
     if a.fixture:

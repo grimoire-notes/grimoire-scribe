@@ -343,15 +343,23 @@ fn fonts_icons_and_the_cache() {
     check!(has(&t, "Copyright (C) 2020 Dimitar Toshkov Zhekov") && has(&t, "SIL OPEN FONT LICENSE Version 1.1"));
     check!(has(&t, "Pictogrammers Free License") && has(&t, "TERMS AND CONDITIONS FOR USE, REPRODUCTION, AND DISTRIBUTION"));
     check!(has(&t, "soft-type-jacquard") && has(&t, "soft-type-jersey"));
-    // the Classic fonts (2.1): each family's Regular and Bold, with their licenses
+    // the Classic fonts (2.1): each family's Regular and Bold, with their licenses (the pixel fonts have a Regular)
     for (i, f) in FONT_FAMILIES.iter().enumerate() {
-        for (w, bold) in [(f.web[0], false), (f.web[1], true)] {
+        for (w, bold) in [(Some(f.web), false), (f.web_bold, true)] {
+            let Some(w) = w else {
+                check!(font_family_file(i, bold).is_none() && ["cozette", "creep2"].contains(&f.id));
+                check!(get(&format!("/font/{}-bold.ttf", f.id)).status() == "HTTP/1.0 404 Not Found");
+                continue;
+            };
             let r = get(&format!("/font/{w}"));
-            check!(r.status() == "HTTP/1.0 200 OK" && r.body == font_family_file(i, bold));
+            check!(r.status() == "HTTP/1.0 200 OK" && Some(&r.body[..]) == font_family_file(i, bold));
             check!(r.header("Link") == Some("</font/licenses.txt>; rel=\"license\""));
         }
     }
     check!(has(&t, "atkinson-hyperlegible-next") && has(&t, "The Noto Project Authors") && has(&t, "The Literata Project Authors"));
+    // (Cozette's and creep2's drawings are under the MIT License, whose text goes with every copy)
+    check!(has(&t, "Copyright (c) 2020, Ines") && has(&t, "Copyright (c) 2014 Romeo Van Snick"));
+    check!(t.matches("Permission is hereby granted, free of charge, to any person obtaining a copy").count() == 2);
     let nope = get("/font/nope.ttf");
     check!(nope.status() == "HTTP/1.0 404 Not Found" && nope.text() == "not found\n" && nope.header("Cache-Control") == Some("no-store"));
     let icon = get("/icon.svg");
@@ -380,6 +388,18 @@ fn the_classic_style_follows_the_font() {
     check!(has(&t, "/font/literata.ttf?v=") && has(&t, "/font/literata-bold.ttf?v=") && has(&t, "<body class=classic>"));
     check!(has(&t, "body{font-family:'Grimoire Text',serif;"));
     check!(has(&t, "font-family:'Grimoire Mono';src:url(/font/terminess.ttf?v=") && !has(&t, "terminess-bold"));
+}
+
+// In a pixel font (#628), which has no Bold: its one file is declared as the text's regular and no bold is, so that
+// the browser makes one; a bold declared with the regular's file would draw headings as thin as the text.
+fn the_classic_style_in_a_font_without_a_bold() {
+    let t = get("/").text();
+    check!(has(&t, "/font/creep2.ttf?v=") && !has(&t, "creep2-bold") && has(&t, "<body class=classic>"));
+    check!(t.matches("@font-face{font-family:'Grimoire Text'").count() == 1 && has(&t, "font-weight:400;font-display:swap}"));
+    check!(!has(&t, "font-weight:700;font-display:swap}"));
+    // (what it lacks, creep2 all of Polish's own letters, is Terminess's, from the file the page brings)
+    check!(has(&t, "body{font-family:'Grimoire Text','Grimoire Mono','Terminess Nerd Font',ui-monospace,Menlo,monospace;"));
+    check!(has(&t, "font-family:'Grimoire Mono';src:url(/font/terminess.ttf?v="));
 }
 
 fn heads_answer_without_a_body() {
@@ -885,6 +905,10 @@ fn test_httpd() {
     httpd_restyle(false);
     font_set_family(0);
     run!(the_classic_style_follows_the_font);
+    font_set_family(font_family_find(b"creep2").unwrap());
+    httpd_restyle(false);
+    font_set_family(0);
+    run!(the_classic_style_in_a_font_without_a_bold);
     httpd_restyle(true);
     let t = get("/").text();
     check!(has(&t, "/font/jacquard24.ttf?v=") && has(&t, "<body class=gothic>") && !has(&t, "literata"));

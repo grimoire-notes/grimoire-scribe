@@ -27,7 +27,8 @@ a Files batch on the items selected (Delete, Restore) take that long first, so i
 makes the page previews job's drawing of a dense page (a page file of 512 KB or more) take that many
 milliseconds longer, as a Kindle
 takes seconds, and `GRIMOIRE_SIM_CORES` stands for the number of cores the background jobs see (under 3:
-no second job process beside the first). `GRIMOIRE_SIM_BACKLINKS_STEP_MS` (headless runner only) makes
+no second job process beside the first). `GRIMOIRE_LEDGER_SLICE_MS` is how long one run of the ink ledger reads pages
+(4000 without it; 0: one page a run, tests/test_inkledger.rs). `GRIMOIRE_SIM_BACKLINKS_STEP_MS` (headless runner only) makes
 each idle tick of the backlinks cache's check take that many milliseconds longer (a tick with no check
 under way is not slowed), as a loaded runner reads the notebooks slower:
 tests/scenarios/z_links_3_bar_learns.qs runs with 60, so its check of 120 notebooks takes over 11 s

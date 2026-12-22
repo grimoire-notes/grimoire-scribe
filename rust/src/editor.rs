@@ -5871,6 +5871,11 @@ fn close_notebook(a: &mut App) {
             bg_queue(BgKind::CompactPages, Some(id.as_str()), None, dpi, false);
         }
     }
+    // The handwriting of the pages written on, read for Find (hwrindex.rs, issue #595): after the compaction, in
+    // the background, when a recognizer is installed.
+    if a.running {
+        crate::hwrindex::hwr_queue_reading(Some(id.as_str()), dpi);
+    }
     let s = ed(a);
     let unlisted = s.hist.iter().filter(|e| e.to_list).count() as i32;
     if unlisted != 0 {
@@ -14761,6 +14766,9 @@ pub fn editor_init(a: &mut App) {
     // Erased ink an earlier run left in page files (it left with the notebook open, or a compaction
     // was stopped): taken out now, in the background, unless the notebook is opened first.
     compact_queue_listed(a.dpi);
+    // Handwriting read for Find (hwrindex.rs, issue #595): the pages written or changed since the last reading, of
+    // every notebook, after everything else, when a recognizer is installed.
+    crate::hwrindex::hwr_queue_reading(None, a.dpi);
 }
 
 pub fn editor_free(a: &mut App) {

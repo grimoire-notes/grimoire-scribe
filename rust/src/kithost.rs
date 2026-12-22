@@ -171,13 +171,13 @@ pub fn kit_metric(id: i32, body: (i32, i32), status_bar_h: i32) -> i32 {
         M_SCALE_MILLI => ui_px(1000.0),
         M_DPI => ui_px(300.0),
         M_THEME => (ui_theme() == UiTheme::Classic) as i32,
-        // (the theme's font of Settings > Font: its family, 4 for the reader's own font, and 5 for Gothic's own
-        // faces; #618: Gothic too can have a font chosen)
+        // (the theme's font of Settings > Font: its family's number, 4 for the reader's own font, and 5 for Gothic's
+        // own faces; #618: Gothic too can have a font chosen; #628: 6 and 7)
         M_FONT => {
             if font_own() {
                 4
             } else {
-                font_theme_family(ui_theme()).map_or(5, |f| f as i32)
+                font_theme_family(ui_theme()).map_or(5, |f| FONT_FAMILIES[f].kit)
             }
         }
         M_STATUS_BAR_H => status_bar_h,
@@ -330,11 +330,11 @@ pub fn kit_lines(f: FontFace, px: f32, text: &str, w: i32) -> Vec<String> {
 }
 
 /// One line of text in `r`, vertically centred, at its alignment; cut short with "..." where it is too wide (as
-/// Grimoire's labels are). Right-aligned text that is too wide is drawn as left-aligned text is: it fills the
-/// width.
+/// Grimoire's labels are), at the size asked in every font and at every alignment (docs/KIT.md). Right-aligned text
+/// that is too wide is drawn as left-aligned text is: it fills the width.
 fn one_line(c: &mut Canvas, f: FontFace, px: f32, r: Rect, text: &str, align: i32, gray: u8) {
     match align {
-        1 => font_draw_centered(c, f, px, r, text, gray),
+        1 => font_draw_centered_name(c, f, px, r, text, gray),
         2 if font_measure(f, px, text) <= r.w => {
             let w = font_measure(f, px, text);
             let base = r.y + (r.h - line_h(f, px)) / 2 + font_ascent(f, px);

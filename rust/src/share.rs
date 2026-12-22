@@ -99,7 +99,7 @@ fn s(a: &mut App) -> &mut ShareState {
 // One line of text centered in r. Returns the bottom of r. (On the Kindle the log leaves the
 // line's text out: it may be the address, and grimoire.log goes to public bug reports.)
 fn draw_line(c: &mut Canvas, f: FontFace, px: f32, r: Rect, s: &str, gray: u8) -> i32 {
-    let w = font_measure(f, px, s);
+    let (px, w) = line_size(f, px, s, r.w);
     #[cfg(feature = "sim")]
     if w > r.w {
         qlog!(
@@ -119,6 +119,13 @@ fn draw_line(c: &mut Canvas, f: FontFace, px: f32, r: Rect, s: &str, gray: u8) -
     }
     font_draw_centered(c, f, px, r, s, gray);
     r.y + r.h
+}
+
+/// The size draw_line's text is drawn at in a room `room` px wide, and its width there: px, or in a pixel font a whole
+/// step smaller when only that holds it (font_label_px).
+fn line_size(f: FontFace, px: f32, s: &str, room: i32) -> (f32, i32) {
+    let px = font_label_px(f, px, s, room, 1);
+    (px, font_measure(f, px, s))
 }
 
 /// draw_line at the largest size from px down to min_px that holds the line on one line (font_fit_px), as
@@ -1525,4 +1532,36 @@ pub fn share_probe(a: &App, key: &str, out: &mut String, cap: usize) -> i32 {
         _ => return -1,
     }
     0
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // The layout's own check measures a line at the size it is drawn at: in a pixel font (#628) a line that takes the
+    // step under is not cut, and is not said to be. One that no step holds is.
+    #[test]
+    fn a_line_is_measured_at_the_size_it_is_drawn_at() {
+        assert_eq!(font_init(), 0);
+        ui_init(300.0);
+        ui_set_theme(UiTheme::Classic);
+        font_set_family(font_family_find(b"creep2").unwrap());
+        // (Live view's card sideways on 1404 x 1872, in Spanish)
+        let (line, room) = ("El ordenador ve lo que muestra esta pantalla, no el c\u{f3}digo.", 857);
+        let px = ui_small_size();
+        assert!(font_measure(FontFace::Regular, px, line) > room);
+        let (drawn, w) = line_size(FontFace::Regular, px, line, room);
+        assert!(drawn < px && w <= room, "{drawn}: {w} px");
+        let shot = |px: f32| {
+            let mut c = Canvas::default();
+            assert_eq!(canvas_init(&mut c, 900, 80), 0);
+            assert_eq!(draw_line(&mut c, FontFace::Regular, px, Rect::new(20, 10, room, 60), line, 0), 70);
+            c.px
+        };
+        assert!(shot(px) == shot(drawn));
+        assert!(line_size(FontFace::Regular, px, line, 300).1 > 300, "a line that is cut is still told");
+        font_set_family(0);
+        assert_eq!(line_size(FontFace::Regular, px, line, 300), (px, font_measure(FontFace::Regular, px, line)));
+        ui_set_theme(UiTheme::Gothic);
+    }
 }

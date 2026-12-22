@@ -73,7 +73,8 @@ FONTS := TerminessNerdFontMono-Regular.ttf TerminessNerdFontMono-Bold.ttf Jacqua
 # The Classic fonts the Font sheet offers beside Terminess (2.1, Rust only: rust/src/assets.rs embeds
 # them; the C tree's build/gen/fonts.c keeps FONTS alone). Made by make fonts-subset.
 FONTS_CLASSIC := AtkinsonHyperlegibleNext-Regular.ttf AtkinsonHyperlegibleNext-Bold.ttf \
-         NotoSans-Regular.ttf NotoSans-Bold.ttf Literata-Regular.ttf Literata-Bold.ttf
+         NotoSans-Regular.ttf NotoSans-Bold.ttf Literata-Regular.ttf Literata-Bold.ttf \
+         Cozette-Regular.ttf creep2-Regular.ttf
 $(BUILD)/gen/fonts.c: $(addprefix assets/,$(FONTS))
 	@mkdir -p $(BUILD)/gen
 	( cd assets && for f in $(FONTS); do xxd -i $$f; done ) > $@.tmp && mv $@.tmp $@
@@ -330,8 +331,10 @@ $(BUILD)/host/mkicon: FORCE
 # fonts-subset FONTS_PYTHON=<venv>/bin/python. Then the Classic fonts (2.1): tools/fonts_classic.py
 # downloads Atkinson Hyperlegible Next, Noto Sans and Literata from Google Fonts' repository at pinned
 # commits into the same cache, checks them by SHA-256, and writes each family's Regular and Bold, static
-# and subset, with its OFL text (FONTS_CLASSIC below). FONTS_SUBSET_FLAGS=--verify writes nothing and
-# checks that the committed fonts are what the recipes make.
+# and subset, with its OFL text (FONTS_CLASSIC above). Then the two pixel fonts (#628):
+# tools/fonts_pixel.py downloads Cozette's and creep2's bitmaps at pinned releases into the same cache,
+# checks them by SHA-256, and writes each as outlines, with its MIT text. FONTS_SUBSET_FLAGS=--verify
+# writes nothing and checks that the committed fonts are what the recipes make.
 FONTS_PYTHON ?= python3
 FONTS_CACHE ?= $(HOME)/.cache/grimoire-fonts
 FONTS_SUBSET_FLAGS ?=
@@ -339,6 +342,7 @@ FONTS_SUBSET_FLAGS ?=
 fonts-subset:
 	$(FONTS_PYTHON) -I tools/fonts_subset.py --cache "$(FONTS_CACHE)" --keep assets/terminess-keep.txt --out assets $(FONTS_SUBSET_FLAGS)
 	$(FONTS_PYTHON) -I tools/fonts_classic.py --cache "$(FONTS_CACHE)" --out assets $(FONTS_SUBSET_FLAGS)
+	$(FONTS_PYTHON) -I tools/fonts_pixel.py --cache "$(FONTS_CACHE)" --out assets $(FONTS_SUBSET_FLAGS)
 
 # The logo for the README and releases, black and white on transparent (committed, like the icon).
 # Pixel blocks of 8: shown at half size they land on whole pixels on ordinary and Retina screens.
@@ -556,7 +560,7 @@ KOPLUGIN_ZIP := KOReader plugin (optional)
 ICON_LICENSES := assets/MaterialDesignIcons-LICENSE.txt assets/MaterialDesignIcons-Apache-2.0.txt
 package: $(BUILD)/dist/Grimoire.zip
 $(BUILD)/dist/Grimoire.zip: $(BUILD)/kindle/grimoire kindle/Grimoire.sh kindle/app/grimoire.sh kindle/app/bluetooth.sh kindle/app/wifi.sh kindle/app/update.sh $(RESET_SH) \
-                           assets/icon.png kindle/README.txt LICENSE VERSION Makefile tools/archive.py tools/crate_licenses.py rust/Cargo.lock $(BUILD)/dist/source-date $(wildcard assets/*-OFL-1.1.txt) $(ICON_LICENSES) \
+                           assets/icon.png kindle/README.txt LICENSE VERSION Makefile tools/archive.py tools/crate_licenses.py rust/Cargo.lock $(BUILD)/dist/source-date $(wildcard assets/*-OFL-1.1.txt assets/*-MIT.txt) $(ICON_LICENSES) \
                            $(wildcard third_party/stb_*.h) $(VENDOR_LICENSES) $(FBINK_SRC) $(KOPLUGIN_SRC) $(KOPATCH_SRC) $(KOLEGACY_SRC) kindle/koreader/PATCHES.txt
 	rm -rf $(PKG) && mkdir -p $(PKG)/documents $(PKG)/app/licenses
 	cp $(BUILD)/kindle/grimoire kindle/app/grimoire.sh kindle/app/bluetooth.sh kindle/app/wifi.sh kindle/app/update.sh $(PKG)/app/
@@ -574,7 +578,7 @@ $(BUILD)/dist/Grimoire.zip: $(BUILD)/kindle/grimoire kindle/Grimoire.sh kindle/a
 	cp $(KOPLUGIN_SRC) "$(PKG)/$(KOPLUGIN_ZIP)/grimoire.koplugin/"
 	sed -n 's/^# Capabilities: //p' kindle/Grimoire.sh > $(PKG)/app/CAPABILITIES
 	cp LICENSE $(PKG)/app/licenses/GPL-3.0.txt
-	cp assets/*-OFL-1.1.txt $(ICON_LICENSES) $(PKG)/app/licenses/
+	cp assets/*-OFL-1.1.txt assets/*-MIT.txt $(ICON_LICENSES) $(PKG)/app/licenses/
 	for d in third_party/*/; do d=$${d%/}; n=$${d##*/}; out=$(PKG)/app/licenses/$$n-LICENSE.txt; \
 	  for f in $$d/LICENSE* $$d/COPYING*; do [ -f "$$f" ] || continue; \
 	    [ -s $$out ] && printf '\n\n' >> $$out; cat "$$f" >> $$out; done; \
