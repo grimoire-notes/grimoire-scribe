@@ -7746,8 +7746,13 @@ fn draw_font_sheet_in(a: &mut App, applied: Option<Option<usize>>) {
     }
     s.font_own_rows.clear();
     let built_rows = n.div_ceil(cols) as i32;
-    let fixed = sample_h + lh + built_rows * (rh + gap) + lh2;
-    let rows_max = ((in_.h - fixed + gap) / (rh + gap)).max(1) as usize;
+    // Under them the sheet has room for two rows at least: the folder's text and Add a font... while there are no
+    // fonts. Where the screen is too low for that (1404 x 1872 in Gothic, whose built-in rows are seven: #628) the
+    // built-in rows, a name each, are lower.
+    let own_room = in_.h - sample_h - lh - lh2;
+    let two = 2 * rh + gap;
+    let bh = if own_room - built_rows * (rh + gap) < two { ((own_room - two) / built_rows - gap).clamp(ui_px(80.0), rh) } else { rh };
+    let rows_max = ((own_room - built_rows * (bh + gap) + gap) / (rh + gap)).max(1) as usize;
     let per_page = rows_max * cols;
     let nown = s.fonts.len();
     // (the Add a font... row is the list's last item, after every font: no font's row moves for it, and with a
@@ -7762,28 +7767,29 @@ fn draw_font_sheet_in(a: &mut App, applied: Option<Option<usize>>) {
     let first = s.font_first;
     let shown = nown.saturating_sub(first).min(per_page);
     let cw = (in_.w - (cols as i32 - 1) * gap) / cols as i32;
-    let cell = |i: usize, top: i32| Rect::new(in_.x + (i % cols) as i32 * (cw + gap), top + (i / cols) as i32 * (rh + gap), cw, rh);
+    let cell_of = |i: usize, top: i32, h: i32| Rect::new(in_.x + (i % cols) as i32 * (cw + gap), top + (i / cols) as i32 * (h + gap), cw, h);
+    let cell = |i: usize, top: i32| cell_of(i, top, rh);
     let mut y = sample.y + sample.h;
     // TRANSLATORS: (Settings > Font) the heading over the fonts that come with Grimoire. 34 px bold, about
     // 800 px.
     font_draw_left(c, FontFace::Bold, ui_small_size(), Rect::new(in_.x, y, in_.w, lh), tr("Built in"), 0);
     y += lh;
     for (i, &choice) in rows.iter().enumerate() {
-        let r = cell(i, y);
+        let r = cell_of(i, y, bh);
         let on = own_pick.is_none() && choice == pick;
         let fg: u8 = if on { 255 } else { 0 };
         settings_card(c, r, if on { ButtonStyle::Selected } else { ButtonStyle::Plain });
-        let mark = rh - ui_px(30.0);
+        let mark = bh - ui_px(30.0);
         let name = choice.map_or_else(font_theme_own_words, |f| FONT_FAMILIES[f].name);
         font_with_choice(choice, || {
-            font_draw_left(c, FontFace::Bold, ui_text_size(), Rect::new(r.x + settings_pad(), r.y, r.w - 2 * settings_pad() - mark, rh), name, fg);
+            font_draw_left(c, FontFace::Bold, ui_text_size(), Rect::new(r.x + settings_pad(), r.y, r.w - 2 * settings_pad() - mark, bh), name, fg);
         });
         if applied == Some(choice) {
             ui_icon(c, IconKind::Check, Rect::new(r.x + r.w - ui_px(25.0) - mark, r.y + ui_px(15.0), mark, mark), fg);
         }
         hits_add(&mut s.hits, r, H_FONT_PICK, choice.map_or(-1, |f| f as i32));
     }
-    y += built_rows * (rh + gap);
+    y += built_rows * (bh + gap);
     // The owner's own: the heading names the folder, with the pages' arrows at its right when the fonts
     // take more than one.
     let mut heading = String::new();
@@ -16902,6 +16908,61 @@ mod tests {
         assert_eq!(library_sheet_folder(&a), None, "the editor, no Settings over it");
         a.scr = ScreenId::Library;
         font_sheet_closed(&mut a);
+        library_free(&mut a);
+        canvas_free(&mut a.screen);
+        std::env::remove_var("GRIMOIRE_STORAGE");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    // The Font sheet on every screen Grimoire has, upright and sideways, in both styles and at every size of the status
+    // bar: the built-in fonts' rows, then, with no fonts of the owner's own, the folder's text and the Add a font... row,
+    // all inside the screen and none over another. (#628: with two pixel fonts more, Gothic has seven rows of built-in
+    // ones, and on 1404 x 1872 the Add row ended under the screen's foot.) Where there is room, the built-in rows
+    // are as tall as the others.
+    #[test]
+    fn the_font_sheets_rows_are_all_on_the_screen() {
+        let root = std::env::temp_dir().join(format!("grimoire-font-rows-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("fonts")).unwrap();
+        std::env::set_var("GRIMOIRE_STORAGE", &root);
+        assert_eq!(store_init(root.join("grimoire").to_str().unwrap()), 0);
+        let mut a = pen_record_app();
+        a.scr = ScreenId::Library;
+        settings_default(&mut a.settings);
+        let mut lower = 0;
+        for size in 0..crate::status::STATUS_SIZES {
+            crate::globalui::gui_status_style(size, false);
+            for theme in [UiTheme::Gothic, UiTheme::Classic] {
+                ui_set_theme(theme);
+                a.settings.theme = theme as i32;
+                for (w, h) in [(1404, 1872), (1872, 1404), (1860, 2480), (2480, 1860), (1920, 2560), (2560, 1920)] {
+                    (a.w, a.h) = (w, h);
+                    canvas_free(&mut a.screen);
+                    assert_eq!(canvas_init(&mut a.screen, w, h), 0);
+                    lib(&mut a).modal = Modal::Settings;
+                    act(&mut a, &Hit { id: H_SET_FONT, ..Default::default() });
+                    let at = format!("size {size} {theme:?} {w}x{h}");
+                    let rows = |id: i32| a.lib.as_ref().unwrap().hits.h.iter().filter(|h| h.id == id).map(|h| h.r).collect::<Vec<Rect>>();
+                    let (built, add) = (rows(H_FONT_PICK), rows(H_FONT_ADD));
+                    assert!(built.len() == font_builtin_rows().len() && add.len() == 1, "{at}: {} rows, {} to add", built.len(), add.len());
+                    let foot = built.iter().map(|r| r.y + r.h).max().unwrap();
+                    // (between them the heading, 80 px, and the folder's text, a row high)
+                    assert!(foot + ui_px(80.0 + 130.0) <= add[0].y, "{at}: {foot}, then {:?}", add[0]);
+                    assert!(add[0].y + add[0].h <= h && add[0].h == ui_px(130.0), "{at}: {:?}", add[0]);
+                    assert!(built.iter().enumerate().all(|(i, r)| built[..i].iter().all(|o| { let both = rect_intersect(*o, *r); both.w <= 0 || both.h <= 0 })), "{at}");
+                    assert!(built.iter().all(|r| r.h == built[0].h && r.h >= ui_px(80.0)), "{at}: {:?}", built[0]);
+                    if w.min(h) == 1404 {
+                        lower += (built[0].h < ui_px(130.0)) as i32;
+                    } else {
+                        assert_eq!(built[0].h, ui_px(130.0), "{at}");
+                    }
+                    font_sheet_closed(&mut a);
+                }
+            }
+        }
+        assert!(lower > 0);
+        crate::globalui::gui_status_style(0, false);
+        ui_set_theme(UiTheme::Gothic);
         library_free(&mut a);
         canvas_free(&mut a.screen);
         std::env::remove_var("GRIMOIRE_STORAGE");
