@@ -7,6 +7,8 @@ body.inverted{--bg:#000;--soft:#444}
 .stage .screen{display:block;outline:1px solid var(--soft);background:var(--light,#fff)}
 .stage .up{image-rendering:pixelated}
 .stage .pen{position:absolute;pointer-events:none}
+.stage .penvideo{position:absolute;pointer-events:none;object-fit:fill;opacity:0}
+.stage .penvideo.shown{opacity:1}
 body.inverted .stage .screen{background:#000}
 body.clear,body.clear .stage .screen{background:transparent}
 body.monitor{margin:0;padding:0;overflow:hidden}
@@ -98,4 +100,5 @@ body.chrome-idle #live .rail{opacity:0}
 .popout-placeholder{max-width:40em;margin:auto;text-align:center}
 .popout-placeholder button{font:inherit;color:var(--fg);background:var(--bg);border:2px solid var(--fg);border-radius:8px;padding:6px 12px;cursor:pointer}
 .pipvideo{position:fixed;left:0;bottom:0;width:2px;height:2px;opacity:0;pointer-events:none}
+.pipvideo.shaped{width:120px;height:auto}
 .pipvideo.shown{position:static;display:block;width:auto;height:auto;max-width:100%;max-height:calc(100vh - 14em);margin:12px auto;opacity:1;pointer-events:auto;background:#000}

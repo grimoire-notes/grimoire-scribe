@@ -1118,6 +1118,35 @@
         if (stream && typeof stream.requestFrame === 'function') return () => stream.requestFrame();
         return null;
     }
+    // Whether the pen shows in a video of its own over the picture (#632), and video picture in
+    // picture as the samples come: in WebKit's own engine alone (Safari on a Mac or an iPad, and the
+    // browsers and views there with Safari's engine inside: CriOS, FxiOS), which gives a page 60
+    // animation frames a second on any display, while a video of a canvas shows what it is sent as
+    // it is sent. Not Chromium (whose AppleWebKit and Safari are only names), Electron or Firefox:
+    // there nothing is drawn, timed or made otherwise than before. asks(): whether the canvas capture
+    // sends a frame when asked (framesOnRequest), tried last, as it makes a canvas.
+    function penVideoIn(win, asks) {
+        const nav = win.navigator || {}, ua = String(nav.userAgent || '');
+        if (!/AppleWebKit\//.test(ua) || !/Mac OS X/.test(ua) || /(Chrome|Chromium|Edg|OPR|Electron|Firefox)\//.test(ua)) return false;
+        if (nav.vendor && !/^Apple/.test(nav.vendor)) return false;  // (another engine under Safari's name)
+        const canvas = win.HTMLCanvasElement && win.HTMLCanvasElement.prototype;
+        const video = win.HTMLVideoElement && win.HTMLVideoElement.prototype;
+        return !!(canvas && canvas.captureStream && video && video.requestVideoFrameCallback && asks());
+    }
+    // The size for an rw x rh screen's video in w x h pixels, in the screen's own ratio: Safari gives
+    // the picture in picture window the video's shape, and each side rounded on its own is off it (a
+    // window 90 pixels wide by up to 0.9%: a bar along one side). Of the widths a little under the
+    // largest that fits, the one whose height comes closest to a whole number: exact within three of
+    // them for a 3:4 screen. At most the screen's own pixels. off: how far off the ratio is, a part of it.
+    function ratioFit(rw, rh, w, h) {
+        const most = Math.max(1, Math.floor(rw * Math.min(1, w / rw, h / rh) + 1e-6));
+        let best = null;
+        for (let ow = most; ow >= Math.max(1, Math.min(most - 8, most * 0.97)); ow--) {
+            const oh = Math.max(1, Math.round(ow * rh / rw)), off = Math.abs(ow * rh / (oh * rw) - 1);
+            if (!best || off < best.off - 1e-9) best = {w: ow, h: oh, off};
+        }
+        return best;
+    }
 
     // A pop-out (or a Document Picture-in-Picture window) adopts the live picture alone (root: its
     // stage), leaving a placeholder in the original tab, whose controls stay where they are. It
@@ -1178,7 +1207,7 @@
             CodecRecorder, readStyle, readSamples, FastInk, Playout, Timeline, inkWidth, PaintAges, shade, INK_LEVEL, areaAverage, DOT_SIZES, DOT_COLORS,
             lookTable, plainLook, lookRect, grayAverage, BAND,
             dotColor, dotSize, liveKeyCode, liveKeyMods, keyEditing, LiveKeyboard, LivePopout, ZOOMS, liveSize, sizeValue,
-            viewSize, zoomStep, anchorScroll, pipTier, pipTiers, frameRequester};
+            viewSize, zoomStep, anchorScroll, pipTier, pipTiers, frameRequester, penVideoIn, ratioFit};
         return;
     }
 
@@ -1262,6 +1291,7 @@
     const popout = new LivePopout(window, document, stage, words, () => {
         pipButton.setAttribute('aria-pressed', String(!!popout.win || vpip.on));
         keyboard.release();
+        pvidDrop();
         rafAsked = false;  // (a frame asked of a window now closed never comes)
         layout();
         presentSoon(0, 0, raw.width, raw.height);
@@ -1316,13 +1346,57 @@
     // vpip: video picture in picture's parts and state (vpipMake).
     const vpip = {made: false, on: false, firefox: false, video: null, track: null, out: null, outCtx: null,
         base: null, baseCtx: null, pic: null, unit: 1, win: null, away: null, refit: false, keep: 0, frame: null,
-        over: null, changed: null, whole: true, scratch: null, scratchCtx: null, onRequest: undefined};
+        over: null, changed: null, whole: true, scratch: null, scratchCtx: null, onRequest: undefined, waited: false};
+    // penVideo: penVideoIn's answer for this browser, asked once. pvid: the pen's video's parts and
+    // state (pvidFrame). live: the pen is near, or was a moment ago; shown: the video covers the
+    // canvases; off: it failed, and is not tried again until the pen comes back; since: when its first
+    // frame that is right as things stand was drawn (0: none yet); waits: since when a frame sent
+    // has not been presented (0: none is out); at, until, segs, count, key, dot, size, on, exclude:
+    // what its last frame shows (pvidStill).
+    const penVideo = penVideoIn(window, framesOnRequest);
+    const pvid = {live: false, shown: false, off: false, video: null, track: null, out: null, outCtx: null, pic: null, unit: 1,
+        frame: null, seen: null, over: null, changed: null, whole: true, since: 0, presented: 0, sentAt: 0, waits: 0, asked: false,
+        watched: false, restAt: 0, resting: false, at: null, until: 0, segs: null, count: 0, key: '', dot: '', size: '', on: true, exclude: true};
     // (rafAsked, tickAsked: a frame asked of each clock and not come yet, so a hidden tab, whose
     // animation frames wait, piles up no requests. nowAsked, nowFraming, nowAt, nowHeavy: the same
     // for a hidden tab's video PiP, below.)
     let frameQueued = false, framing = false, layoutQueued = false, layoutApprox = false, stale = null, dirty = null;
     let frameAt = -Infinity, rafAsked = false, tickAsked = false, nowAsked = false, nowFraming = false, nowAt = -Infinity, nowHeavy = false;
     const NOW_GAP = 8;  // (ms: a hidden PiP's frames for the pen moving on, at most one this often)
+    let frameWas = -Infinity;  // (the frame before the last one: frameAt until then)
+    // The quick clock (#632, penVideo only): the pen's video, and video PiP while this tab shows, are
+    // drawn in a microtask once the read that brought something is done with (quickSoon), at most
+    // once in QUICK_GAP ms, and never for more than half of the time (quickGap: twice what the last one
+    // took). What comes sooner, and what the playout has still to show, waits for a timer of the
+    // rest of that; an animation frame asks too, so a timer the browser holds back costs one frame
+    // at most. All ask quickRun, which draws only when it is time, so no two draw the same.
+    // quickWant: something is to be drawn; quickAsked, quickTimer: a microtask, a timer is out.
+    const QUICK_GAP = 4;
+    let quickWant = false, quickAsked = false, quickTimer = false, quickAt = -Infinity, quickGap = QUICK_GAP;
+    function quickOn() { return penVideo && !activeDocument().hidden && (vpip.on || pvid.live); }
+    function quickSoon() {
+        quickWant = true;
+        if (quickAsked) return;
+        quickAsked = true;
+        Promise.resolve().then(() => { quickAsked = false; quickRun(); });
+    }
+    function quickRun() {
+        if (!quickWant) return;
+        if (!quickOn() || (!vpip.on && !pvidReady())) { quickWant = false; return; }
+        const now = performance.now(), wait = quickAt + quickGap - now;
+        if (wait > 0) {
+            if (!quickTimer) {
+                quickTimer = true;
+                later(wait, () => { quickTimer = false; quickRun(); });
+            }
+            return;
+        }
+        quickWant = false;
+        quickAt = now;
+        if (vpip.on) frame();
+        else pvidFrame(now);
+        quickGap = Math.max(QUICK_GAP, 2 * (performance.now() - now));
+    }
     // light: only the pen moved on (the same state, no new stroke), which may wait for the next.
     function frameSoon(light) {
         if (framing) return;
@@ -1347,9 +1421,14 @@
                 try { frame(); } finally { nowFraming = false; }
             });
         }
+        if (quickOn()) quickSoon();
         if (!rafAsked) {
             rafAsked = true;
-            animationFrame(() => { rafAsked = false; frame(); });
+            animationFrame(() => {
+                rafAsked = false;
+                if (vpip.on && quickOn()) quickRun();  // (the quick clock's frames, this its second)
+                else frame();
+            });
         }
         // (video PiP goes on while this tab is hidden: the ticker's frames then, every 16 ms; while
         // it shows, animation frames draw it as they draw the page, and the ticker only stands in for
@@ -1370,6 +1449,7 @@
     function frame() {
         if (!frameQueued) return;  // (the other clock came first)
         frameQueued = false;
+        frameWas = frameAt;
         frameAt = performance.now();
         framing = true;
         try {
@@ -1766,6 +1846,7 @@
         if (gesture && !on && document.fullscreenElement && document.exitFullscreen)
             document.exitFullscreen().catch(() => {});
         layout();
+        pvidCheck();
     }
     // The latency readout's clock, measured again every 30 s while it shows.
     let syncing = false;
@@ -1837,6 +1918,7 @@
     document.addEventListener('visibilitychange', () => {
         if (activeDocument().hidden) keyboard.release();
         if (document.hidden && filming()) composeStale();  // (a recording goes on: what waited for a frame)
+        pvidCheck();
     });
     function handleKeyDown(e) {
         if (e.key === 'Escape' && openSheet && !e.defaultPrevented) {  // (focus anywhere: a click gave it back)
@@ -1906,7 +1988,7 @@
     // the check riding the interval above.
     const SILENT_MS = 40000;
     const listening = new Set();
-    let asleep = false;
+    let asleep = false, kindleState = 0;  // (kindleState: the last state frame's)
     // A stream asked for (ctl: its fetch's AbortController, where the browser has one), from before
     // its answer comes; reader: its body's, once it has come.
     function listen(ctl) {
@@ -1939,6 +2021,7 @@
         const b = gesture.before;
         stage.style.transformOrigin = (cx - b.left) + 'px ' + (cy - b.top) + 'px';
         stage.style.transform = 'scale(' + gesture.f + ')';
+        pvidCheck();
         clearTimeout(gestureTimer);
         gestureTimer = setTimeout(endGesture, 150);
     }
@@ -2020,8 +2103,10 @@
         });
         lookTable({invert: on, clear, light}, table);
         tableKey = [on, clear, light].join();
-        if (!vpip.on) picLook(viewPic);
-        else if (picLook(vpip.pic)) {
+        if (!vpip.on) {
+            if (picLook(viewPic) && pvid.live) quickSoon();
+            pvidCheck();
+        } else if (picLook(vpip.pic)) {
             vpip.whole = true;
             penSoon();
         }
@@ -2051,7 +2136,7 @@
     // canvases at each step, a read of the screen's every pixel).
     // (settle: the last resize's exact picture; a timer of another window's cannot be cleared from
     // this one, so a newer resize makes an older one's timer do nothing instead.)
-    let settle = 0;
+    let settle = 0, laidRatio = 1;  // (laidRatio: the pixel ratio of the last layout)
     function layout(approx) {
         layoutQueued = layoutApprox = false;
         const away = !!popout.win, win = activeWindow();
@@ -2063,7 +2148,7 @@
         viewport.style.padding = pad.map(v => v + 'px').join(' ');
         fullButton.setAttribute('aria-pressed', String(!!document.fullscreenElement));
         if (!raw.width) { sizeLabel(); return; }
-        const ratio = win.devicePixelRatio || 1;
+        const ratio = laidRatio = win.devicePixelRatio || 1;
         const room = away ? win.innerWidth : viewport.clientWidth - pad[1] - pad[3];
         const tall = away ? win.innerHeight : (viewport.clientHeight || innerHeight) - pad[0] - pad[2];
         const vs = viewSize(fitted, Math.max(1, room || 1), Math.max(1, tall || 1), raw.width, raw.height, ratio);
@@ -2072,6 +2157,7 @@
         sizeLabel();
         viewport.classList.toggle('pannable', !away && (vs.cssW > room + 0.5 || vs.cssH > tall + 0.5));
         if (was && was.cssW === vs.cssW && was.cssH === vs.cssH && view.width === vs.w && view.height === vs.h) return;
+        if (pvid.live) pvidHide();  // (until a frame of the new size shows)
         view.style.width = vs.cssW + 'px';
         view.style.height = vs.cssH + 'px';
         view.classList.toggle('up', vs.up);
@@ -2089,6 +2175,7 @@
         penLayer.style.width = vs.cssW + 'px';
         penLayer.style.height = vs.cssH + 'px';
         inkLayer.style.cssText = penLayer.style.cssText;
+        if (pvid.video) pvid.video.style.cssText = penLayer.style.cssText;
         penShown = null;
         penSoon();
         if (!resized || vpip.on) return;  // (only the browser's enlargement changed; or the view is off, until vpipOff)
@@ -2110,14 +2197,12 @@
     // In a hidden tab's video PiP the frames come only as the samples do (frameSoon), so there is
     // nothing to pace and nothing to come back for: all that has come is drawn (until undefined),
     // the dot where the newest sample is. The playout's clock still runs, for when the tab shows.
+    // While the pen's video covers the page a sample shows there first, and its age counts there.
     function drawPen() {
         penQueued = false;
         const now = performance.now(), clock = fastConnected ? playout.clock(now) : undefined;
         const until = vpip.on && activeDocument().hidden ? undefined : clock;
-        let i = 0;
-        while (i < paintSamples.length && !(until < paintSamples[i].t)) i++;
-        if (debug) for (const s of paintSamples.slice(0, i)) ages.add(ages.samples, now, s.ms);
-        paintSamples.splice(0, i);
+        if (!pvid.shown) sampleAges(until, now);
         showAges();
         if (fastConnected) {
             const at = !dotShown() ? null : until === undefined ? ink.pen : ink.penAt(until);
@@ -2139,41 +2224,271 @@
         const m = showPen ? penMark(pen, view.width / raw.width, u) : null;
         penShown = m && m.box;
         if (m) drawMark(penCtx, m);
+        if (pvid.live) quickSoon();  // (its video is as far as this frame, or draws)
     }
-    // Video PiP's frame: its picture, the quick ink and the dot laid in out, sent as one frame. Only
-    // what changed is drawn again: where the last frame laid the quick ink and the dot (vpip.over),
-    // what of the picture changed since (vpip.changed, from present) and where they go now; all of
-    // it after a refit, a new look or a new window (vpip.whole). At a large PiP window out has
-    // millions of pixels; while every frame drew them all (before 2.0.0-beta.2) the owner measured
-    // the pen 15 to 23 ms later there than on the page, more the larger the window.
+    // The samples the playout has reached at until show now: their ages, once each.
+    function sampleAges(until, now) {
+        let i = 0;
+        while (i < paintSamples.length && !(until < paintSamples[i].t)) i++;
+        if (debug) for (const s of paintSamples.slice(0, i)) ages.add(ages.samples, now, s.ms);
+        paintSamples.splice(0, i);
+    }
+    // Video PiP's frame: its picture, the quick ink and the dot laid in out, sent as one frame.
     function vpipDraw(until) {
-        const c = vpip.outCtx, w = vpip.out.width, h = vpip.out.height, k = w / raw.width;
+        const c = vpip.outCtx;
+        if (videoDraw(vpip, c, until, pen)) {
+            if (vpip.frame) vpip.frame();
+        }
+    }
+    // A video's canvas (t: vpip, or pvid, the pen's; c its context) drawn: the picture, the quick ink
+    // as far as until and the dot at `at`. Only what changed is drawn again: where the last frame laid
+    // the quick ink and the dot (over), what of the picture changed since (changed, videoChanged)
+    // and where they go now; all of it after a refit, a new look or a new window (whole). At a large
+    // PiP window out has millions of pixels; while every frame drew them all (before 2.0.0-beta.2)
+    // the owner measured the pen 15 to 23 ms later there than on the page, more the larger the
+    // window. false: nothing changed, so there is no frame to send.
+    function videoDraw(t, c, until, at) {
+        const w = t.out.width, h = t.out.height, k = w / raw.width;
         const inkBox = drawable() ? ink.box(k, until) : null;
-        const m = showPen ? penMark(pen, k, vpip.unit) : null;
+        const m = showPen ? penMark(at, k, t.unit) : null;
         const over = [inkBox, m && m.box].reduce((a, b) => !b ? a : a ? union(a, b) : b, null);
-        let box = vpip.whole ? {x: 0, y: 0, w, h} : [vpip.over, vpip.changed, over].reduce((a, b) => !b ? a : a ? union(a, b) : b, null);
-        vpip.whole = false;
-        vpip.changed = null;
-        vpip.over = over;
+        let box = t.whole ? {x: 0, y: 0, w, h} : [t.over, t.changed, over].reduce((a, b) => !b ? a : a ? union(a, b) : b, null);
+        t.whole = false;
+        t.changed = null;
+        t.over = over;
         if (box) {
             const x0 = Math.max(0, box.x), y0 = Math.max(0, box.y);
             const x1 = Math.min(w, box.x + box.w), y1 = Math.min(h, box.y + box.h);
             box = x1 > x0 && y1 > y0 ? {x: x0, y: y0, w: x1 - x0, h: y1 - y0} : null;
         }
-        if (box) {
-            c.save();
-            c.beginPath();
-            c.rect(box.x, box.y, box.w, box.h);
-            c.clip();
+        if (!box) return false;
+        c.save();
+        c.beginPath();
+        c.rect(box.x, box.y, box.w, box.h);
+        c.clip();
+        if (t.base) {
             c.fillStyle = 'rgb(' + (inverted() ? [0, 0, 0] : light).join(',') + ')';  // (a video has no transparency)
             c.fillRect(box.x, box.y, box.w, box.h);
-            c.drawImage(vpip.base, box.x, box.y, box.w, box.h, box.x, box.y, box.w, box.h);
-            if (vpip.scratch.width !== w || vpip.scratch.height !== h) { vpip.scratch.width = w; vpip.scratch.height = h; }
-            if (inkBox) ink.draw(c, k, {invert: inverted(), clear, light, exclude: layerOn[0]}, {canvas: vpip.scratch, ctx: vpip.scratchCtx}, until);
-            if (m) drawMark(c, m);
-            c.restore();
-            if (vpip.frame) vpip.frame();
+            c.drawImage(t.base, box.x, box.y, box.w, box.h, box.x, box.y, box.w, box.h);
+            if (t.scratch.width !== w || t.scratch.height !== h) { t.scratch.width = w; t.scratch.height = h; }
+        } else c.putImageData(t.pic.img, 0, 0, box.x, box.y, box.w, box.h);  // (the view's own pixels, kept in memory; opaque)
+        if (inkBox) ink.draw(c, k, {invert: inverted(), clear, light, exclude: layerOn[0]},
+            t.scratch ? {canvas: t.scratch, ctx: t.scratchCtx} : inkScratch(w, h), until);
+        if (m) drawMark(c, m);
+        c.restore();
+        return true;
+    }
+    // A rect of raw (its pixels) changed in t's picture: what of its canvas the next frame draws again.
+    function videoChanged(t, d) {
+        const k = t.out.width / raw.width, x = Math.floor(d.x * k) - 1, y = Math.floor(d.y * k) - 1;
+        const r = {x, y, w: Math.ceil((d.x + d.w) * k) + 1 - x, h: Math.ceil((d.y + d.h) * k) + 1 - y};
+        t.changed = t.changed ? union(t.changed, r) : r;
+    }
+    // The pen's video (#632, penVideo only). Safari gives a page 60 animation frames a second on any
+    // display and may show what one drew a frame late, but shows a video of a canvas as its frames
+    // are sent. So while the pen is near a <video> lies over the view and the pen's canvases, its
+    // canvas (out) as big as the view and drawn as video PiP's is (videoDraw) on the quick clock, as
+    // far as the playout has got: a quicker copy of what is under it, which goes on as before in
+    // animation frames. Its picture is the view's own pixels in memory (viewPic), so it has no base.
+    // It shows only once a frame drawn since it was last hidden has been presented, no older than the
+    // canvases under it (pvidSeen), and hides at once when it may not (pvidMay), when frames sent
+    // are not presented for PVID_STALL ms, and PVID_REST ms after the pen has left and the last of its ink is
+    // in the picture (pvidRest: nothing of it runs from then on). Hidden is opacity 0: Safari pauses
+    // a muted video that is not visible. Made when the pen first comes, let go (pvidDrop) when Live
+    // view stops, when the picture goes to another window, and when it fails; it is made again when
+    // the pen comes next.
+    const PVID_STALL = 250, PVID_GONE = 2000, PVID_REST = 500;
+    // Whether the pen's video may cover the canvases now: the view shows the picture, whole, at its size
+    // and in its look, and nothing else is done to it (Transparent paper, which a video has not;
+    // Monitor mode; another window or PiP; a hidden tab; dimmed or asleep; a zoom under way; enlarged,
+    // which the browser does pixelated to a canvas only).
+    function pvidMay() {
+        const s = shownSize;
+        return fastConnected && kindleState === 0 && !clear && !monitor && !popout.win && !vpip.on && !document.hidden && !gesture &&
+            !!s && !s.up && !layoutQueued && laidRatio === (window.devicePixelRatio || 1) && view.width === s.w && view.height === s.h &&
+            !!viewPic.img && !viewPic.whole && viewPic.w === view.width && viewPic.h === view.height && viewPic.key === tableKey;
+    }
+    function pvidCheck() { if (pvid.live && !pvidMay()) pvidHide(); }
+    // The same, asked before each quick frame: hidden at once, no timer kept for it, and nothing left
+    // of it once the pen has gone. A pixel ratio changed (another display) with no resize is laid out.
+    function pvidReady() {
+        if (pvidMay()) return true;
+        pvidHide();
+        if (!ink.pen) pvid.live = false;
+        if (laidRatio !== (window.devicePixelRatio || 1) && !layoutQueued) layoutSoon();
+        return false;
+    }
+    // The pen came (or is here still): its video goes on from the next quick frame.
+    function pvidWake() {
+        if (!ink.pen) { pvid.off = false; return; }
+        if (pvid.off || pvid.live) return;
+        pvid.live = true;
+        pvid.restAt = 0;
+        if (pvid.video && pvid.video.paused) pvidPlay();
+    }
+    function pvidPlay() {
+        const v = pvid.video, played = v.play();
+        if (played && played.catch) played.catch(() => { if (pvid.video === v) pvidDrop(true); });
+    }
+    function pvidMake() {
+        const out = document.createElement('canvas'), v = document.createElement('video');
+        try {
+            const c = out.getContext('2d', {alpha: false, willReadFrequently: true});  // (in memory: each frame sent is read back)
+            out.width = view.width;
+            out.height = view.height;
+            const stream = out.captureStream(0), track = stream.getVideoTracks()[0];
+            v.className = 'penvideo';
+            v.muted = v.autoplay = v.playsInline = v.disablePictureInPicture = v.disableRemotePlayback = true;
+            v.controls = false;
+            v.setAttribute('aria-hidden', 'true');
+            v.setAttribute('x-webkit-airplay', 'deny');
+            v.style.cssText = penLayer.style.cssText;
+            v.srcObject = stream;
+            track.onended = () => { if (pvid.track === track) pvidDrop(true); };
+            Object.assign(pvid, {out, outCtx: c, track, video: v, pic: viewPic, frame: frameRequester(stream, track), whole: true,
+                seen: (now, meta) => { if (pvid.video === v) pvidSeen(meta || {}); }});
+        } catch (e) { pvid.live = false; pvid.off = true; return false; }
+        stage.append(v);
+        pvidPlay();
+        return true;
+    }
+    function pvidDrop(off) {
+        pvid.live = false;
+        pvid.off = !!off;
+        const {video, track, out} = pvid;
+        if (!video) return;
+        pvidHide();
+        Object.assign(pvid, {out: null, outCtx: null, track: null, video: null, pic: null, frame: null, seen: null, waits: 0, asked: false});
+        track.onended = null;
+        if (track.stop) track.stop();
+        video.srcObject = null;
+        video.remove();
+        out.width = out.height = 0;
+    }
+    // Off the canvases, at once: they are drawn as far as the playout has got in the same paint. What
+    // shows next is a frame drawn whole after this.
+    function pvidHide() {
+        pvid.whole = true;
+        pvid.since = pvid.presented = 0;
+        if (!pvid.shown) return;
+        pvid.shown = false;
+        pvid.video.classList.remove('shown');
+        penSoon();
+    }
+    function pvidRest() {
+        pvid.live = false;
+        pvid.restAt = 0;
+        pvidHide();
+    }
+    function pvidRestSoon(ms) {
+        if (pvid.resting) return;
+        pvid.resting = true;
+        later(ms, () => {
+            pvid.resting = false;
+            if (!pvid.live || !pvid.restAt) return;  // (the pen came back)
+            const left = pvid.restAt - performance.now();
+            if (left > 0) pvidRestSoon(left);
+            else pvidRest();
+        });
+    }
+    // A quick frame of it: what a batch brought first (while it shows; else the animation frame
+    // does that, as before), then the ink and the dot as far as the playout has got.
+    function pvidFrame(now) {
+        if (!pvid.video && !pvidMake()) return;
+        if (pvid.shown) {
+            framing = true;  // (the animation frame asked with it draws the canvases)
+            try {
+                composeStale();
+                present();
+                painted();
+            } finally { framing = false; }
         }
+        const w = view.width, h = view.height;
+        if (pvid.out.width !== w || pvid.out.height !== h) {
+            pvid.out.width = w;
+            pvid.out.height = h;
+            pvid.whole = true;
+        }
+        const until = playout.clock(now), at = dotShown() ? ink.penAt(until) : null;
+        if (pvid.shown) sampleAges(until, now);
+        if (!pvidStill(until, at)) {
+            pvid.unit = w / shownSize.cssW;
+            if (videoDraw(pvid, pvid.outCtx, until, at)) pvidSend(now);
+        }
+        if (ink.pending(until)) quickSoon();
+        if (at || ink.pending(until) || (drawable() && ink.segments.length)) pvid.restAt = 0;
+        else if (!pvid.restAt) {
+            pvid.restAt = now + PVID_REST;
+            pvidRestSoon(PVID_REST);
+        }
+    }
+    // Whether a frame now would be its last one again (a pen held still, a sample that adds nothing):
+    // each frame sent is read back whole, so it is not sent twice. Keeps what this one shows.
+    function pvidStill(until, at) {
+        const segs = ink.segments, last = segs[segs.length - 1];
+        if (pvid.key !== viewPic.key) pvid.whole = true;  // (another look)
+        const still = !pvid.whole && !pvid.changed && samePen(at, pvid.at) && pvid.segs === segs && pvid.count === segs.length &&
+            !(last && last.to.t > pvid.until) && pvid.dot === DOT.color && pvid.size === DOT.size && pvid.on === showPen &&
+            pvid.exclude === layerOn[0];
+        pvid.at = at;
+        pvid.until = until;
+        pvid.segs = segs;
+        pvid.count = segs.length;
+        pvid.key = viewPic.key;
+        pvid.dot = DOT.color;
+        pvid.size = DOT.size;
+        pvid.on = showPen;
+        pvid.exclude = layerOn[0];
+        return still;
+    }
+    function pvidSend(now) {
+        pvid.sentAt = now;
+        if (!pvid.since) pvid.since = now;
+        if (!pvid.waits) pvid.waits = now;
+        pvidAsk();  // (first: the frame may be presented before this returns)
+        pvid.frame();
+        if (!pvid.watched) {
+            pvid.watched = true;
+            later(PVID_STALL, pvidWatch);
+        }
+    }
+    function pvidAsk() {
+        if (pvid.asked) return;
+        pvid.asked = true;
+        pvid.video.requestVideoFrameCallback(pvid.seen);
+    }
+    // A frame of it was presented: the one drawn at captureTime (Safari names it, in this page's own
+    // time, to the ms), so what was sent before it is no longer out. It may show once that frame is
+    // of the view's size and drawn since it was hidden, and is no older than what the canvases under it
+    // show (the last animation frame's, or the one before it if that has only just run) or is the
+    // last there is: it never takes the pen back. Where no time comes with it, the second one since then.
+    function pvidSeen(meta) {
+        pvid.asked = false;
+        const now = performance.now(), at = meta.captureTime;
+        const timed = typeof at === 'number' && Math.abs(now - at) < PVID_GONE;
+        pvid.waits = timed && pvid.sentAt > at + 1 ? now : 0;
+        if (pvid.waits) pvidAsk();
+        if (pvid.shown || !pvid.live || !pvid.since || meta.width !== view.width || meta.height !== view.height) return;
+        pvid.presented++;
+        const canvases = Math.min(now - frameAt < QUICK_GAP ? frameWas : frameAt, pvid.sentAt);
+        if (!(timed ? at + 1 >= Math.max(pvid.since, canvases) : pvid.presented > 1) || !pvidMay()) return;
+        pvid.shown = true;
+        pvid.video.classList.add('shown');
+    }
+    // Frames sent and none presented: hidden after PVID_STALL, still tried (whole) until PVID_GONE,
+    // then let go until the pen comes next.
+    function pvidWatch() {
+        pvid.watched = false;
+        if (document.hidden) pvid.waits = 0;  // (a hidden tab is shown none)
+        if (!pvid.video || !pvid.waits) return;
+        const late = performance.now() - pvid.waits;
+        if (late >= PVID_GONE) { pvidDrop(true); return; }
+        if (late >= PVID_STALL) {
+            pvidHide();
+            if (pvid.video.paused) pvidPlay();  // (the browser paused it)
+        }
+        pvid.watched = true;
+        later(late < PVID_STALL ? PVID_STALL - late : PVID_STALL, pvidWatch);
     }
     function samePen(a, b) { return a === b || (!!a && !!b && a.x === b.x && a.y === b.y && a.state === b.state); }
     // The pen moved, came, went, or was switched off: on the page at the next frame, in film now (it
@@ -2331,10 +2646,11 @@
         if (!raw.width || !d) return;
         if (vpip.on) {
             picUpdate(vpip.pic, d);
-            const k = vpip.out.width / raw.width, x = Math.floor(d.x * k) - 1, y = Math.floor(d.y * k) - 1;
-            const r = {x, y, w: Math.ceil((d.x + d.w) * k) + 1 - x, h: Math.ceil((d.y + d.h) * k) + 1 - y};
-            vpip.changed = vpip.changed ? union(vpip.changed, r) : r;
-        } else picUpdate(viewPic, d);
+            videoChanged(vpip, d);
+        } else {
+            picUpdate(viewPic, d);
+            if (pvid.out) videoChanged(pvid, d);
+        }
     }
     // A canvas the picture shows in, at its own size, at most the screen's (#616): the view, and video
     // PiP's base. plain: its pixels' levels before the look (grayAverage of raw: each the mean of
@@ -2552,14 +2868,54 @@
         const ratio = window.devicePixelRatio || 1;
         if (!w || !h) h = w = ((typeof screen !== 'undefined' && screen.availHeight) || 1000) * 0.5 * ratio;
         else { w *= ratio; h *= ratio; }
-        const k = Math.min(1, w / raw.width, h / raw.height);
-        const ow = Math.max(1, Math.round(raw.width * k)), oh = Math.max(1, Math.round(raw.height * k));
+        const k = Math.min(1, w / raw.width, h / raw.height), exact = penVideo ? ratioFit(raw.width, raw.height, w, h) : null;
+        const ow = exact ? exact.w : Math.max(1, Math.round(raw.width * k)), oh = exact ? exact.h : Math.max(1, Math.round(raw.height * k));
         vpip.unit = ratio / Math.min(w / ow, h / oh);  // (the dot as big as on the page, in CSS pixels)
         if (vpip.out.width === ow && vpip.out.height === oh) return;
         vpip.out.width = vpip.base.width = ow;
         vpip.out.height = vpip.base.height = oh;
+        if (penVideo && vpip.video) vpipShape(ow, oh);
         if (vpip.on) picUpdate(vpip.pic, {x: 0, y: 0, w: raw.width, h: raw.height});
         vpip.whole = true;
+    }
+    // Safari gives the PiP window the video's own shape (#632): the element has the picture's from the
+    // start (its attributes, its CSS ratio; live.css's .shaped gives it a size worth measuring), and
+    // out is in its exact ratio (ratioFit). After the screen turns both follow (a hello's vpipFit).
+    function vpipShape(w, h) {
+        const v = vpip.video;
+        v.classList.add('shaped');
+        v.setAttribute('width', String(w));
+        v.setAttribute('height', String(h));
+        v.style.aspectRatio = w + ' / ' + h;
+    }
+    // Whether the video knows its shape, out's as it is now: it has had a frame of it.
+    function vpipShaped() {
+        const v = vpip.video, o = vpip.out;
+        return v.readyState >= 1 && v.videoWidth > 0 && Math.abs(v.videoWidth * o.height / o.width - v.videoHeight) < 1;
+    }
+    // A press before that (Safari would float it in another shape, or refuse): a frame is sent, and it is
+    // floated when its shape has come, while the press still counts (a second); else the page says to
+    // press again, and a second press that finds it so goes to the next tier.
+    function vpipWait(ask, next) {
+        const v = vpip.video;
+        if (vpip.waited) { vpip.waited = false; next(); return; }
+        vpip.waited = true;
+        let over = false;
+        const done = late => {
+            if (over || (!late && !vpipShaped())) return;
+            over = true;
+            v.removeEventListener('loadedmetadata', shaped);
+            v.removeEventListener('resize', shaped);
+            if (!late) { vpip.waited = false; ask(); }
+            else if (!vpip.on) say(words.pipAgain);
+        };
+        const shaped = () => done(false);
+        v.addEventListener('loadedmetadata', shaped);
+        v.addEventListener('resize', shaped);
+        later(1000, () => done(true));
+        if (v.paused) { const played = v.play(); if (played && played.catch) played.catch(() => {}); }
+        vpip.whole = true;
+        vpipDraw();
     }
     // A video made at this press has had no frame, and is floated by no browser before its first:
     // this press cannot float it, and the page says to press again (#616). One made before that the
@@ -2573,9 +2929,13 @@
             if (fresh) say(words.pipAgain);
             else next();
         };
-        let asked = null;
-        try { asked = vpip.video.requestPictureInPicture(); } catch (e) { failed(); return; }
-        if (asked && asked.then) asked.then(w => vpipOn(w), failed);
+        const ask = () => {
+            let asked = null;
+            try { asked = vpip.video.requestPictureInPicture(); } catch (e) { failed(); return; }
+            if (asked && asked.then) asked.then(w => vpipOn(w), failed);
+        };
+        if (penVideo && !vpipShaped()) vpipWait(ask, next);
+        else ask();
     }
     // Firefox: the video in the page in the picture's place, for its own picture-in-picture button
     // (shown while the pointer is on it, or in its context menu); Bring back ends it. Also where
@@ -2595,6 +2955,7 @@
         }
         if (w) vpipFit(w.width, w.height);
         if (vpip.on) return;
+        pvidDrop();
         vpip.on = true;
         vpip.away = vpip.away || awayNote(vpip.firefox ? words.pipFirefoxHint : words.popoutActive, vpipClose);
         if (vpip.firefox) {
@@ -2819,8 +3180,10 @@
                     probeH264(w, h);
                     layout();
                     presentSoon(0, 0, w, h);
-                    if (vpip.made) vpipFit(vpip.win && vpip.win.width, vpip.win && vpip.win.height);
-                    else vpipMake();
+                    if (vpip.made) {
+                        vpipFit(vpip.win && vpip.win.width, vpip.win && vpip.win.height);
+                        if (penVideo && vpip.video && !vpip.on && !vpipShaped()) vpipDraw();  // (a turn: a frame of the new shape, so a press can float it)
+                    } else vpipMake();
                     shownCatchUp(true);  // (recording: shown and film anew, of the new screen)
                     tileHellos++;
                     for (const wake of helloWaiters.splice(0)) wake();
@@ -2882,6 +3245,8 @@
                     if (s !== 0) { ink.reset(); paintSamples = []; movePen(null); dropToast(); }  // (any state but awake takes the pen and the toast away)
                     if (asleep && s !== 1) for (const other of listening) other.heard = performance.now();  // (awake: from now)
                     asleep = s === 1;
+                    kindleState = s;
+                    pvidCheck();
                     // (4: a password is being typed on the Kindle: the picture stays as it was, dimmed, until it is done)
                     bodies(b => b.classList.toggle('paused', s === 4));
                     if (s === 0) status(words.live, true);
@@ -2948,6 +3313,7 @@
                     // The dot plays out at the next frames (drawPen); a hidden tab has none, so a
                     // recording takes the newest place at once.
                     if (activeDocument().hidden) placePen(dotShown() ? ink.pen : null);
+                    if (penVideo) pvidWake();
                     penSoon(!turned);
                 } else if (type === 5 && body[0] !== 0) {
                     ink.reset();
@@ -2990,6 +3356,8 @@
             playout.reset();
             paintSamples = [];
             penEpoch = 0;
+            if (how === 'gone' || how === 'bye') pvidDrop();
+            else if (pvid.live) pvidRest();
             movePen(null);
             if (how === 'gone' || how === 'bye') {
                 seen = tileHellos;
@@ -3021,6 +3389,7 @@
             listening.delete(l);
             if (pen) movePen(null);  // (a new stream starts without one)
             if (how === 'bye') {
+                pvidDrop();
                 // Live view turned off on the Kindle: see now and then whether it is back.
                 await sleep(5000);
                 continue;
