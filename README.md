@@ -40,7 +40,8 @@ considered stable): see [Supernote](#supernote).</sub>
 <p><img src="docs/screens/liveview.png" width="97%" alt="Live view: the Kindle's screen in a browser, live"></p>
 
 The pages above were drawn on a Kindle Scribe in Grimoire; the last picture is Live view, the
-Kindle's screen in a computer's browser as you write.
+Kindle's screen in a computer's browser as you write ([how to set it up so that it is
+smooth](docs/LIVE-VIEW.md)).
 
 > **Pre-release 2.4.0-beta.1.** The first beta of 2.4: Grimoire is in daily use on a Kindle Scribe, and
 > every build passes several hundred automated checks, but it is a beta: it autosaves every stroke and

@@ -1181,11 +1181,13 @@ checks above. Synthetic tests cannot establish real-hand acceptance or accidenta
   p90, maximum), each from when the Kindle read the pen, plus the clocks' uncertainty. It times the
   browser's drawing callback, not when a monitor physically lights a pixel. A 240 fps video showing
   the pen and monitor together is the final check. USB mode and Wi-Fi power saving are not changed
-  by Live view. Live view is sometimes choppy, an open issue not explained yet: the dot skips, in
-  any browser, through restarts, and the Latency readout's Playout delay sat at its cap (20 ms when
-  this was seen; 2.0.0-rc.10 raised the cap to 160 ms). While it is, `ping -i 0.1` from the Kindle
-  to the computer stalls about 250 ms in every 330 ms. On 2026-10-28 a change of the radio's power saving (`iw dev wlan0 set power_save on` or `off`) ended
-  it, in one direction in the afternoon and the other in the evening: neither setting is the cure.
+  by Live view. What makes it smooth, for users, is
+  in [LIVE-VIEW.md](LIVE-VIEW.md): every finding goes there too. Choppy, with the dot skipping in any
+  browser and through restarts, was the Kindle's link on 2.4 GHz: `ping -i 0.1` from the Kindle to the
+  computer stalled about 250 ms in every 330 ms there, and on 5 GHz the same evening 90% came within
+  7.2 ms and none over 11.7 (2026-10-28). `iw dev wlan0 link` says the band. A change of the radio's power
+  saving (`iw dev wlan0 set power_save on` or `off`) ended it once in each direction that day: neither
+  setting is the cure. Why 2.4 GHz stalls is not known.
   The rail's Size button (or Ctrl or Cmd with the scroll wheel, a trackpad pinch, and the keys -, +
   and 0 where live-keys.ini leaves them free) sets Fit, Fit width or 25% to 200% of the Kindle's
   pixels, remembered by the browser; a larger page scrolls and drags with the mouse.

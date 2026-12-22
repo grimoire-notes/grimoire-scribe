@@ -1698,7 +1698,8 @@ Built: Apply pen, the first button of a selection's second row (docs/DESIGN.md, 
 - **Live view smoothness.** rc.10 replaced the playout (smooth through stalls); still to measure on
   the device with the owner. Ideas left: a 'Wi-Fi is stalling' hint when lateness stays high,
   decode/compose/average in a Worker, 4-bit tiles on a congested link. The intermittent lag measured so far was the Kindle's 2.4 GHz link
-  stalling (5 GHz was clean). When it lags: check the band (`iw dev wlan0 link`) and a
+  stalling (5 GHz was clean). What users can do is in `docs/LIVE-VIEW.md`.
+  When it lags: check the band (`iw dev wlan0 link`) and a
   `ping -i 0.1` from the Kindle while it happens; the page's Latency readout shows playout pinned
   at 20 ms during bursts.
 
