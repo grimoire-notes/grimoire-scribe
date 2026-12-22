@@ -1339,26 +1339,44 @@ announcements: goingToScreenSaver draws the sleep screen, outOfScreenSaver is th
    (`live_set_warmth`: `light_warmth()`, as read once at Grimoire's start or as the Display sheet
    last set it, at every tick, so the main loop never waits on lipc for it; 255 without warm light);
    every stream starts with one. The browser's picture follows Invert colors until its own switch
-   says otherwise (for that visit), and the front light's warmth only while its Warmth is "As on
+   says otherwise, and the front light's warmth only while its Warmth is "As on
    the Kindle": inverted, the whole page is black; warmth tints the picture's light (the paper, or
    the ink when inverted) from white at 0 to 2400 K at 24, in even steps of mireds, in the pixels
    so a recording has it. Its Brightness slider (10% to 100%; the Kindle's own light is never
    changed) dims that light the same way, warm or not: black stays black, and on transparent paper
-   only inverted ink has light to dim. The Warmth (a level, or follow) and the Brightness are kept
-   on the Kindle (issue #604; settings.ini `live_warmth`, `live_brightness`): every viewer asks for
-   them at each connection (`GET /live/look`, answered from what the app gave the server at Live
-   view's start, `httpd_live_look_set`), so a browser, a profile or an app's in-memory pane that
-   keeps nothing starts from the newest any viewer chose; where nothing is kept they are halfway
-   (12) and 90%, the owner's defaults. A choice goes back once a slider is let go and has rested
-   400 ms (a drag sends nothing until then, a run of key presses one), and "As on the Kindle" as
-   follow: `POST /live/look` with no body and the choice in an `X-Grimoire-Look` header
-   (`warmth=8`, `brightness=60`, or both), as `/live/key` takes a key, from any paired viewer,
-   Share's or the link's (the look is how the browsers show the picture, not an action on the
-   Kindle), and only what that page changed, so a page that has not seen another viewer's newer
-   warmth never puts its own back with a brightness. The app takes it at its next tick
-   (`live_look_tick`) and saves settings.ini; a choice the Kindle did not take (asleep, out of
-   reach) is sent at the page's next connection, and the browser keeps it in localStorage too,
-   which is all a Grimoire without `/live/look` has. A slider's step only asks for a frame, which
+   only inverted ink has light to dim. Every choice of View settings is kept on the Kindle, with the
+   picture's size and Monitor mode (issues #604, #642): one table there (rust/src/live_look.rs,
+   settings.ini's `live_` lines) and one in the page (web/live.js, KEPT), by the same names. Every
+   viewer asks for them at each connection (`GET /live/look`, answered from what the app gave the
+   server at Live view's start, `httpd_live_look_set`), so a browser, a profile or an app's
+   in-memory pane that keeps nothing starts from the newest any viewer chose; where nothing is kept
+   warmth is halfway (12) and brightness 90%, the owner's defaults. All viewers share the look
+   (Invert, Warmth, Brightness), the dot's color and size and whether it shows, the toolbar and the
+   clock and battery corner over the page, and Drawn ahead: the Kindle's newest holds at every
+   connection. The picture's size, Monitor mode, Transparent paper and Latency say how the picture
+   sits on one screen, so they are each browser's own: its own choice holds, and where it has made
+   none the page starts from the last one made anywhere (once: another viewer's later choice does not
+   move a page that is open). A choice goes back once it has rested 400 ms (a slider's drag sends
+   nothing until it is let go; a color dragged in the picker and a run of key presses send one
+   value), Warmth and Invert put back by "As on the Kindle" as follow: `POST /live/look` with no body
+   and the choice in an `X-Grimoire-Look` header (`warmth=8`, or several, `mark_color=2f6fe4,pen=0`),
+   as `/live/key` takes a key, from any paired viewer, Share's or the link's (they are how the
+   browsers show the picture, not an action on the Kindle), and only what that page changed, so a
+   page that has not seen another viewer's newer warmth never puts its own back with a brightness. A
+   header with one bad word is refused whole. One POST is under way at a time, so that over a poor
+   link an older choice never comes after a newer one. The app takes it at its next tick
+   (`live_look_tick`) and saves settings.ini, a line only for what is away from its default. A choice
+   the Kindle did not take (asleep, out of reach) is sent at the next connection, and the browser
+   remembers that it was not (localStorage), so a later visit sends it too. The browser keeps every
+   choice in localStorage besides, and the page starts in those before the Kindle has answered: the
+   first picture has the kept look, and the answer changes only what differs. That is also all a
+   Grimoire without `/live/look`, or one that answers only some of the names, has for the rest. The
+   answer has every name, null where no browser has chosen, which a browser that kept choices before
+   the Kindle did (2.4 and earlier) fills once, at its first connection, with what it has away from
+   the defaults (those pages wrote the first color, the small size and Monitor mode off at every
+   start, chosen or not); from then on a null is the default, chosen elsewhere. What a pointer, an
+   open list or the open color picker holds is not changed by the answer. A slider's step only asks
+   for a frame, which
    draws the picture once however many steps came, at the size it shows at (below: no read of the
    screen's pixels), and nothing sets a slider a pointer holds:
    a state frame meanwhile changes what the Kindle has, not the thumb, and a warmth let go on the
@@ -1562,7 +1580,7 @@ announcements: goingToScreenSaver draws the sleep screen, outOfScreenSaver is th
    makes no other picture. There is none in white, with the pen up (the dot alone goes on), over lost
    samples, where the tiles hold the line's end already, 100 ms after the last sample taken, in a hidden tab,
    while the Kindle shows no page, or after a reset. How far, 0, 6, 8 or 10 ms, is chosen beside the
-   latency figures (Drawn ahead, there only while they show) and kept in the browser; with 0 nothing is
+   latency figures (Drawn ahead, there only while they show) and kept with View settings; with 0 nothing is
    guessed.
 
    As the clock runs on by the 8 ms, a sample is held for 8 ms less than the hold, on a good link not at
@@ -1575,12 +1593,12 @@ announcements: goingToScreenSaver draws the sleep screen, outOfScreenSaver is th
    has none. In a hidden tab (no animation frames) a recording and Picture
    in picture take the newest place at once. The dot's color (five presets and the browser's color
    picker) and size (small, the default and smaller than before, medium, the old size, or large)
-   are remembered in the browser (localStorage, failures ignored).
+   are kept with the rest of View settings (`/live/look`, above).
 
    The editor's panel and the clock and battery corner are layers of their own (frame 9: u8 which,
    its rect, its PNG; w 0 when it is not on the screen), shown over the page in the browser by
    default and switched off each by its own switch (Show toolbar, Show clock and battery,
-   remembered). The frame holds the page under the panel: app_flush pushes the rect a.screen
+   kept). The frame holds the page under the panel: app_flush pushes the rect a.screen
    presents, then composes the part of it under the panel again without the panel
    (`editor_live_under_panel`: compose with the panel left out, pushed, the pixels put back) and
    copies the panel into its layer (`live_layer`). The layer is the screen where the panel is, as the
@@ -1714,7 +1732,7 @@ announcements: goingToScreenSaver draws the sleep screen, outOfScreenSaver is th
    once a frame, makes no canvas again while the size holds, lets the browser scale the canvas it
    has while the resize lasts (no canvas made, nothing read) and draws the exact picture 150 ms
    after. The size engine (Fit, Fit width, or k device pixels to each Kindle pixel, 25% to 200%,
-   remembered in localStorage) never makes a canvas larger than the Kindle's screen: above 100%
+   kept) never makes a canvas larger than the Kindle's screen: above 100%
    the browser enlarges it with `image-rendering: pixelated`.
 
    Picture in picture takes the best tier the browser has (pipTiers: document, video, Firefox's
@@ -1776,8 +1794,8 @@ announcements: goingToScreenSaver draws the sleep screen, outOfScreenSaver is th
    still sends no frames there either.
 
    Monitor mode (M, or its button) fits the page, fades the controls rail until the pointer moves
-   or keyboard focus reaches it, and asks for full screen when chosen; the browser remembers it (storage that
-   fails is ignored). Latency (its switch in View settings) shows two ages at the animation frame that draws them,
+   or keyboard focus reaches it, and asks for full screen when chosen; it is kept, and leaves Show pen
+   as it was chosen. Latency (its switch in View settings) shows two ages at the animation frame that draws them,
    p50, p90 and the largest of the latest 1000 (in Safari a sample counts once, at the video's frame while
    that covers the page, when a play sign follows the pen's figures, and at the animation frame
    otherwise): the pen's quick line, from its sample's Kindle time, and the page image, from the time
@@ -1855,10 +1873,11 @@ announcements: goingToScreenSaver draws the sleep screen, outOfScreenSaver is th
    quick ink painted while PNGs decode and retired by the batch that holds it, the ink epochs in
    either order, the pen stream's states, Monitor mode, how the pen stream retries, and the Warmth
    and Brightness sliders: never moved while held, one draw a frame, brightness composed with
-   warmth, inverted colors and transparent paper, halfway and 90% where nothing is kept, the
-   Kindle's kept look at each connection, one POST of what changed once a slider rests, "As on the
-   Kindle" kept as follow, and this browser's localStorage where the Kindle keeps none), and checks
-   that no viewer outlives the app. test_live (rust/tests/test_live.rs) checks the ring, the frames
+   warmth, inverted colors and transparent paper, halfway and 90% where nothing is kept; and every
+   control of View settings, the size and Monitor mode kept: one POST of it once it rests, there
+   again in the browser's next page before the Kindle answers and in another browser, the Kindle's
+   newest or the browser's own as each is, what an earlier page kept given once, a choice not taken
+   sent at the next connection, and an older Grimoire), and checks that no viewer outlives the app. test_live (rust/tests/test_live.rs) checks the ring, the frames
    and the watermark against the viewer children over socket pairs.
 2. **SSH / rsync** - `tools/grimoire-pull` (Mac) rsyncs `root/notebooks` from the Kindle
    (USBNetwork or any sshd on the device, host from `$GRIMOIRE_HOST`, default `kindle`), then runs
@@ -5467,8 +5486,8 @@ included. The log says when its frame reached the panel (`link: the watch questi
 a slow start can be read from it. A yes is spent when the token is issued. The token is the link's own
 (`link_live_open`): one at a time, good from the address that asked for it and from no other (`session_scopes`), first
 used within 30 s (`LINK_LIVE_FIRST_MS`), for watching only (`/live/keys` lists no keys for it and `POST /live/key`
-answers 403), and it takes none of Share's sessions. Its viewer keeps the picture's look as a browser does
-(`/live/look`, issue #604: how the viewers show the picture, not an action on the Kindle). Allowing another computer ends the first one's Live view. Its
+answers 403), and it takes none of Share's sessions. Its viewer reads and chooses Live view's settings
+as a browser does (`/live/look`, issues #604 and #642: how the viewers show the picture, not an action on the Kindle). Allowing another computer ends the first one's Live view. Its
 viewers stop with its session (`live::live_end_link_viewers`), and Live view stops 8 s after the link's last viewer
 left, unless Share's own viewers watch; Share's screen opening Live view makes it Share's (`link::live_shared`), from
 its Live view button or by Share opening while Live view runs (`share_open_live`). Live view's frames travel as for
