@@ -1717,6 +1717,24 @@ announcements: goingToScreenSaver draws the sleep screen, outOfScreenSaver is th
    remembered in localStorage) never makes a canvas larger than the Kindle's screen: above 100%
    the browser enlarges it with `image-rendering: pixelated`.
 
+   In Safari no loop of the page's runs over the picture (issue #641). Safari does not compile the JavaScript of a
+   plain http page served by another machine, as the Kindle's is: it is interpreted, and there the average and the
+   look held the page for about 25 ms at a tile of 640 x 320 and for half a second at a page turn, while the pen's
+   samples waited. So where the pen's video is on (penVideo) the browser draws the picture: drawImage at
+   `imageSmoothingQuality` 'medium' into a canvas in memory (`willReadFrequently`), which in WebKit gives the mean of
+   the area each pixel covers (scaleArea), and the look by blending: the light multiplied by the grays, inverted by
+   their difference from white; with transparent paper the bytes are copied one place on, so that a gray is read as
+   an opacity (layLook). A canvas in 2D and not WebGL, since there is no context to lose, and a hidden page's
+   floating video still gets its frames. At load the page asks whether this browser draws so (drawsAlike: lines 1 px
+   wide at three ratios, and the grays in each kind of look); if not, or once a canvas throws, the loops above draw
+   the picture, all of it at the next change. The tiles are decoded in a Worker, which puts them in memory, since
+   createImageBitmap decodes on the thread that asks (25 ms for a page's 40); without one, or when one has not
+   answered for 2 s, the page does it. WebKit brings a gray PNG's levels up to 2 off, and not alike in red, green
+   and blue, so there the header is changed for one with a palette of the 256 grays, which come as they are
+   (grayPng). A tile's picture is begun just after a frame of the pen's video is sent, and shows with the next, 4 ms
+   on: WebKit reads a frame back only after all it was asked to draw, and the page waits meanwhile. After a change of
+   more than a quarter of the screen the pen's next frame leaves the drawing up to 12 ms for the same reason.
+
    Picture in picture takes the best tier the browser has (pipTiers: document, video, Firefox's
    own button, pop-out), and where one fails the next (issue #617): a window refused (Document PiP
    or the pop-out's window.open throwing or giving nothing) or a request rejected. A browser's view
@@ -1784,7 +1802,11 @@ announcements: goingToScreenSaver draws the sleep screen, outOfScreenSaver is th
    of the newest sample its painted batch vouches for (the
    Kindle's own handling, rendering, PNGs and the network all in it); with the clocks'
    uncertainty: of eight paired `GET /live/time` requests the one with the smallest round trip is
-   taken, half of it the uncertainty, again every 30 s. The round trip is the request's own, from when
+   taken once all eight are in, half of it the uncertainty, again every 30 s, the clock before it in use until then
+   (issue #641: the first answer alone could make the ages 40 ms too high). A pause counts in neither age: a sample
+   from before the page last came into sight (it was behind another window or tab, where nothing is drawn) is left
+   out, and a batch counts only when it holds a touch of the pen that no batch before it did, since one that comes for
+   something else after a pause names the last sample from before it. The round trip is the request's own, from when
    it left to its answer's first byte, by the browser's record of it (Resource Timing's requestStart
    and responseStart; requestTimes), and from the page's asking to the whole answer where the browser
    keeps no such times. Each request makes a connection of its own first, which all falls before the
