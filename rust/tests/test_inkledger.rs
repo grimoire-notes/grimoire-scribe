@@ -522,7 +522,8 @@ fn a_screen_asks_and_the_job_answers() {
 }
 
 // A library that takes many runs: each ends with pages left, is queued again, and lets a job queued meanwhile go
-// first. (With no time for a run, each reads one page.)
+// first. (With no time for a run, each reads one page: GRIMOIRE_LEDGER_SLICE_MS, a simulator's build only.)
+#[cfg(feature = "sim")]
 fn a_long_pass_goes_on_run_after_run() {
     let nb = book("Long", 6);
     for i in 0..6 {
@@ -597,6 +598,7 @@ fn test_inkledger() {
     run!(pages_that_hold_nothing_to_read_count_as_nothing);
     run!(typed_notes_count_by_their_length);
     run!(a_screen_asks_and_the_job_answers);
+    #[cfg(feature = "sim")]
     run!(a_long_pass_goes_on_run_after_run);
     run!(the_ledger_waits_for_everything_else);
     let _ = std::fs::remove_dir_all(root());
