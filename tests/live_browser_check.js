@@ -29,14 +29,16 @@ function counted(Base, tally) {
 // (added to each video), pixels (each canvas keeps the pixels putImageData puts in it, ctx.px, as
 // big as the canvas was then; 'drawn': every call the page makes is drawn, raster()), source (another
 // live.js's text: the one before, for the memory counts). page.frame() is an animation frame with
-// the clock left as it is, page.run(ms) that long with its timers (at: when each is due). page.tally: the bytes the page asked for by getImageData (read), createImageData
+// the clock left as it is, page.run(ms) that long with its timers (at: when each is due; one asked by a
+// timer's own work, and so on past ten, no sooner than 4 ms, as WebKit has it, unless a MessageChannel's
+// message came between; page.channels: how many of those were made; opts.chain: there are none). page.tally: the bytes the page asked for by getImageData (read), createImageData
 // (made) and typed arrays (arrays), as they add up.
 function page(respond, opts = {}) {
     const canvases = [], raf = [], readers = {}, handlers = {}, timers = [], fetches = [], toggles = [], elements = [];
     const intervals = [], tally = {read: 0, made: 0, arrays: 0};
     // The page's clock (performance.now): each paint is a frame 100 ms later, so a sample that came
     // before it has played out (the playout holds samples back by at most 20 ms).
-    let clock = 1000;
+    let clock = 1000, nest = 0, channels = 0;
     let fullscreen = 0, focused = null;
     function element(tag) {
         const names = new Set();
@@ -114,10 +116,16 @@ function page(respond, opts = {}) {
         sessionStorage: {getItem() { throw Error('private storage'); }, setItem() { throw Error('private storage'); }},
         location: {replace() {}, reload() {}},
         requestAnimationFrame: fn => raf.push(fn), addEventListener: (name, fn) => { handlers[name] = fn; },
-        setInterval: (fn, ms) => intervals.push({fn, ms}), setTimeout: (fn, ms) => timers.push({fn, ms, at: clock + ms}), clearTimeout() {}};
+        setInterval: (fn, ms) => intervals.push({fn, ms}), clearTimeout() {},
+        setTimeout: (fn, ms) => timers.push({fn, ms, nest: nest + 1, at: clock + (nest < 10 ? ms : Math.max(4, ms))}),
+        MessageChannel: opts.chain ? undefined : function () {
+            channels++;
+            this.port1 = {onmessage: null};
+            this.port2 = {postMessage: data => setImmediate(() => { nest = 0; this.port1.onmessage({data}); })};
+        }};
     vm.runInNewContext(opts.source || SOURCE, context);
     return {canvases, raf, readers, handlers, timers, intervals, fetches, toggles, decode, elements, host, body, document, tally,
-        window: context.window, get focused() { return focused; }, get now() { return clock; }, get fullscreen() { return fullscreen; },
+        window: context.window, get channels() { return channels; }, get focused() { return focused; }, get now() { return clock; }, get fullscreen() { return fullscreen; },
         view: canvases[3], button: label => elements.find(e => e.tag === 'button' && e.textContent === label),
         overlay: canvases[5].ctx, raw: canvases[1].ctx,
         advance(ms) { clock += ms; },
@@ -126,7 +134,13 @@ function page(respond, opts = {}) {
             for (let i = 0; i < ms; i++) {
                 clock++;
                 if (each) await each(clock);
-                for (const t of timers.filter(t => t.at <= clock && !t.ran)) { t.ran = true; t.fn(); }
+                for (const t of timers.filter(t => t.at <= clock && !t.ran)) {
+                    t.ran = true;
+                    nest = t.nest;
+                    t.fn();
+                    await turn();
+                    nest = 0;
+                }
                 await turn();
             }
         },
@@ -427,7 +441,7 @@ const OTHERS = {
     'no name': ['', '']};
 function mediaPage(ua, o = {}) {
     const sent = [], videos = [];
-    const q = page(o.respond || null, {source: o.source, pixels: o.pixels, storage: o.storage, globals: o.globals,
+    const q = page(o.respond || null, {source: o.source, chain: o.chain, pixels: o.pixels, storage: o.storage, globals: o.globals,
         window: Object.assign({navigator: {userAgent: ua, vendor: o.vendor === undefined ? 'Apple Computer, Inc.' : o.vendor}, devicePixelRatio: o.ratio || 1,
             HTMLCanvasElement: {prototype: {captureStream() {}}},
             HTMLVideoElement: {prototype: Object.assign({requestVideoFrameCallback() {}}, o.pip ? {requestPictureInPicture() {}} : {})}}, o.window),
@@ -556,7 +570,7 @@ async function transcript(source, ua, vendor) {
     return q.canvases.map((c, i) => 'canvas ' + i + ' ' + c.width + ' x ' + c.height + ' sized ' + c.sized + ' ' + Array.from(c.ctx.raster ? c.ctx.raster() : []).reduce((a, v) => (a * 31 + Math.round(v * 8)) % 1e9, 7))
         .concat(...q.canvases.map((c, i) => c.ctx.calls.map((k, n) => i + '.' + n + ' ' + k.map(word).join(' '))),
             q.timers.map(t => 'timer ' + t.ms + ' at ' + t.at), q.sent.map(f => 'frame ' + f.at + ' of ' + q.canvases.indexOf(f.canvas)),
-            ['elements ' + q.elements.length, 'bytes ' + JSON.stringify(q.tally), 'frames waiting ' + q.raf.length]);
+            ['elements ' + q.elements.length, 'message channels ' + q.channels, 'bytes ' + JSON.stringify(q.tally), 'frames waiting ' + q.raf.length]);
 }
 // This live.js with the switch (penVideo) off whatever the browser.
 const SWITCHED_OFF = SOURCE.replace('const penVideo = penVideoIn(window, framesOnRequest);', 'const penVideo = false;');
@@ -625,6 +639,28 @@ async function safariChecks(ok) {
         const lifted = q.sent.length;
         for (let i = 0; i < 6; i++) { q.fast.push(packet([q.at(140, 60, {state: 1})])); await turn(); await q.run(5); }
         ok('pen video: a pen held still sends no frame again', lifted > n && q.sent.length === lifted);
+    }
+    // The same with frames that cost 1 ms each: every one is asked for by the timer of the one before, and the
+    // browser gives such a chain of timers no less than 4 ms each (page(): nest), which on top of the cost
+    // would be a frame every 5 ms or more.
+    {
+        const gaps = async chain => {
+            const q = await writing(SAFARI, {chain});
+            await q.near(2);
+            const c = q.pen.srcObject.canvas.ctx, put = c.putImageData;
+            c.putImageData = (...a) => { q.advance(1); return put(...a); };
+            q.sent.length = q.raf.length = 0;
+            let next = q.now + 1, list = [];
+            await q.run(400, async now => {
+                for (; next <= now; next++) if (next % 4 === 0) list.push(Object.assign(q.at(40 + (next >> 2) % 150, 60, {state: 1}), {t: next + q.t}));
+                if (list.length >= 5) { q.fast.push(packet(list.splice(0))); await turn(); }
+            });
+            const g = q.sent.slice(1).map((f, i) => f.at - q.sent[i].at).slice(20);
+            return [Math.min(...g), g.reduce((a, b) => a + b, 0) / g.length, Math.max(...g)];
+        };
+        const now = await gaps(false), without = await gaps(true);
+        ok('pen video: frames of 1 ms, samples in bursts of 20, come every 4 ms too (' + now.map(v => v.toFixed(1)).join(' / ') + ' ms, least, mean and most; ' +
+            without.map(v => v.toFixed(1)).join(' / ') + ' with the timers a chain)', now[2] === 4 && without[1] > 4.5);
     }
     // A frame that takes long (a stall, a page turn) leaves the page as long again, 16 ms at most.
     {

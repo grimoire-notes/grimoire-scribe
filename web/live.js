@@ -1379,11 +1379,12 @@
     // once in QUICK_GAP ms. One that took long (a page turn, a stall) leaves the page as long again
     // for the rest, QUICK_REST ms at most (quickGap, from its start), so no run of slow ones holds
     // the page. What comes sooner, and what the playout has still to show, waits for a timer of the
-    // rest of that; an animation frame asks too, so a timer the browser holds back costs one frame at
-    // most. All ask quickRun, which draws only when it is time, so no two draw the same. quickWant:
-    // something is to be drawn; quickAsked, quickTimer: a microtask, a timer is out.
+    // rest of that (quickLater); an animation frame asks too, so a timer the browser holds back costs one
+    // frame at most. All ask quickRun, which draws only when it is time, so no two draw the same.
+    // quickWant: something is to be drawn; quickAsked, quickTimer: a microtask, a timer is out;
+    // quickPort: the message channel's end that quickLater posts to (null: not asked for yet).
     const QUICK_GAP = 4, QUICK_REST = 16;
-    let quickWant = false, quickAsked = false, quickTimer = false, quickAt = -Infinity, quickGap = QUICK_GAP;
+    let quickWant = false, quickAsked = false, quickTimer = false, quickPort = null, quickAt = -Infinity, quickGap = QUICK_GAP;
     function quickOn() { return penVideo && !activeDocument().hidden && (vpip.on || pvid.live); }
     function quickSoon() {
         quickWant = true;
@@ -1396,10 +1397,7 @@
         if (!quickOn() || (!vpip.on && !pvidReady())) { quickWant = false; return; }
         const now = performance.now(), wait = quickAt + quickGap - now;
         if (wait > 0) {
-            if (!quickTimer) {
-                quickTimer = true;
-                later(wait, () => { quickTimer = false; quickRun(); });
-            }
+            quickLater();
             return;
         }
         quickWant = false;
@@ -1408,6 +1406,25 @@
         else pvidFrame(now);
         const took = performance.now() - now;
         quickGap = Math.max(QUICK_GAP, took + Math.min(QUICK_REST, took));
+    }
+    // The timer for the rest of the gap, asked for from a message: each frame is drawn by the timer the one
+    // before asked for, and after ten in such a chain WebKit makes every timer 4 ms at least, so frames
+    // of 1 ms came 6 to 8 ms apart. A message is no timer, and the chain starts again at it.
+    function quickLater() {
+        if (quickTimer) return;
+        quickTimer = true;
+        if (quickPort === null) {
+            const c = typeof MessageChannel === 'function' ? new MessageChannel() : null;
+            if (c) c.port1.onmessage = quickSet;
+            quickPort = c ? c.port2 : false;
+        }
+        if (quickPort) quickPort.postMessage(0);
+        else quickSet();
+    }
+    function quickSet() {
+        const wait = quickAt + quickGap - performance.now(), due = () => { quickTimer = false; quickRun(); };
+        if (wait > 0) later(wait, due);
+        else due();
     }
     // light: only the pen moved on (the same state, no new stroke), which may wait for the next.
     function frameSoon(light) {
