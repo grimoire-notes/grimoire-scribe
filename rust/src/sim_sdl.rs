@@ -1376,8 +1376,12 @@ pub fn input_hover_hook(f: Option<fn(f32, f32)>) {
 }
 // The raw digitizer a pen viewer reads (GRIMOIRE_SIM_RAWPEN: a FIFO of input_event records, x and y
 // in screen pixels, pressure 0..4095, tilt in hundredths of a degree), placed as it is.
+// GRIMOIRE_SIM_RAWPEN_PIPE names pipes instead (LiveRawMap.pipe), the same records in PATH.0 and PATH.1,
+// one for each pen viewer slot.
 pub fn input_raw_pen(out: &mut LiveRawMap) -> bool {
-    let Some(path) = std::env::var_os("GRIMOIRE_SIM_RAWPEN") else { return false };
+    let pipe = std::env::var_os("GRIMOIRE_SIM_RAWPEN_PIPE");
+    let is_pipe = pipe.is_some();
+    let Some(path) = pipe.or_else(|| std::env::var_os("GRIMOIRE_SIM_RAWPEN")) else { return false };
     *out = LiveRawMap {
         m: [1.0, 0.0, 0.0, 0.0, 1.0, 0.0],
         rmin: [0, 0],
@@ -1387,6 +1391,7 @@ pub fn input_raw_pen(out: &mut LiveRawMap) -> bool {
         tilt_min: [-9000, -9000],
         tilt_max: [9000, 9000],
         tm: [1.0, 0.0, 0.0, 1.0],
+        pipe: is_pipe,
         ..Default::default()
     };
     out.path.set_bytes(path.as_bytes());

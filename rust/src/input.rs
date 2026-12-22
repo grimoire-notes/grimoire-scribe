@@ -313,9 +313,19 @@ pub fn input_touch_trace_event(line: &str) {
 /// its frames map onto the screen, as this module places its own events. false while there is none
 /// to read: no raw digitizer, its place not trusted (pensync_hover_orientation -1), its times not
 /// in CLOCK_MONOTONIC, or the pen and touch not Grimoire's (input_set_grab).
+/// A platform whose system lets no app open the node may name pipes instead (LiveRawMap.pipe), one
+/// for each pen viewer slot, that it has filled with the same records as the samples come.
 #[inline]
 pub fn input_raw_pen(out: &mut LiveRawMap) -> bool {
     active().input_raw_pen(out)
+}
+/// A raw frame's pressure (0..1 over the map's range, the eraser end's or not) as this platform's own
+/// pen events have it: a platform that fits the pressure it is given answers with the same function
+/// here, so the quick ink weighs what the real ink will. Asked by a pen viewer, in its own process,
+/// of each frame that touches: it answers from its arguments alone.
+#[inline]
+pub fn input_raw_pressure(pressure: f32, eraser: bool) -> f32 {
+    active().input_raw_pressure(pressure, eraser)
 }
 /// In a forked child, before it closes what it inherited: the stop handler (SIGTERM, SIGINT,
 /// SIGHUP) writes nowhere from now on. The handler stays as it was, but the signal pipe's numbers

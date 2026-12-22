@@ -462,7 +462,7 @@ function ffmpegChecks(work) {
 }
 
 // Fast ink exercises the same model and draw calls the page uses, with no GUI or timing sleeps.
-const {readStyle, readSamples, FastInk, Playout, inkWidth, PaintAges, shade, INK_LEVEL, areaAverage} = require('../web/live.js');
+const {readStyle, readSamples, FastInk, Playout, liveReach, inkWidth, PaintAges, requestTimes, shade, INK_LEVEL, areaAverage} = require('../web/live.js');
 const styleBytes = new Uint8Array(64), sd = new DataView(styleBytes.buffer);
 styleBytes[0] = 1; styleBytes[1] = 2;
 [1, 9, .1, .9, 2, .2, .8].forEach((v, i) => sd.setFloat32(4 + i * 4, v, true));
@@ -540,19 +540,26 @@ fastInk.reconcile(0xfffffe00);
 ok('fast: reconciliation survives the identities\' wrap', fastInk.segments.length === 1 && fastInk.segments[0].to.id === 0x100);
 ok('fast: the timeline runs on across the wrap, in milliseconds', Math.abs(fastInk.segments[0].to.t - 1.28) < 1e-9);
 // The playout: samples that came in a burst show at their own pace, a few milliseconds behind.
+// (reach 0: the clock with nothing guessed past the newest sample; the guess is checked after it)
+const plainClock = () => Object.assign(new Playout(), {reach: 0});
 {
-    const ink2 = new FastInk(), po = new Playout();
-    let now = 5000;
-    // 20 samples 4 ms apart on the Kindle; the first five on time, then a burst of the rest 30 ms late.
-    for (let i = 0; i < 20; i++) {
-        const sm = makeSample(100000 + i * 4000, 300 + i * 10, 2, i ? 16 : 20);
-        ink2.accept(sm, inkStyle);
-        po.arrive(sm.t, i < 5 ? now + i * 4 : now + 76 + 30);
+    const ink2 = new FastInk(), po = plainClock();
+    const now = 5000, came = [], shown = [];
+    // 20 samples 4 ms apart on the Kindle; the first five on time, then a burst of the rest 30 ms late,
+    // drawn 240 times a second until just after it.
+    for (let i = 0, t = 0; t < 116; t += 4) {
+        for (; i < 20 && (i < 5 ? i * 4 : 106) <= t; i++) {
+            const sm = makeSample(100000 + i * 4000, 300 + i * 10, 2, i ? 16 : 20);
+            ink2.accept(sm, inkStyle);
+            po.arrive(sm.t, now + t, i === 0);
+            came[i] = t;
+        }
+        shown.push(po.clock(now + t));
     }
-    ok('playout: the offset is the quickest path, the delay at most PLAYOUT_MAX', po.offset === now && po.delay <= 160 && po.delay > 0);
-    // (at a time the clock has reached the samples: it runs po.delay behind them)
-    const until = po.clock(now + 50 + po.delay);
-    const at = ink2.penAt(until);
+    ok('playout: a link without jitter is not held back, the clock stops at the newest sample and goes on from there when more come, no jump over the burst (' +
+        shown.slice(26).map(t => t.toFixed(1)).join(', ') + ' of 76 ms)', po.base === now &&
+        shown.slice(0, 5).every((t, i) => t === i * 4) && shown.slice(5, 27).every(t => t === 16) && shown[27] > 16 && shown[28] - shown[27] <= 12 && shown[28] < 76);
+    const until = shown[28], at = ink2.penAt(until);
     ok('playout: the dot glides between samples', at && at.state === 2 && at.x > 300 && Math.abs((at.x - 300) / 10 * 4 - until) < 1e-6);
     ok('playout: more is still to play, so another frame is asked', ink2.pending(until) && !ink2.pending(1e9));
     const lines = [];
@@ -574,12 +581,12 @@ ok('fast: the timeline runs on across the wrap, in milliseconds', Math.abs(fastI
         i4.accept(makeSample(2000, 100, 0, 0), inkStyle);
         return i4.penAt(0).state === 1 && i4.penAt(1) === null;
     })());
-    const p2 = new Playout();
+    const p2 = plainClock();
     ok('playout: before any sample everything shows', p2.clock(123) === Infinity);
     // The dot's motion at 60 frames a second, from a pen moving 1 px every 4 ms whose samples reach
     // the page in bursts every 20 ms (Wi-Fi's way), with and without the playout: the step from
     // one frame to the next should be the pen's own 4.2 px.
-    const ink3 = new FastInk(), po3 = new Playout(), arrivals = [];
+    const ink3 = new FastInk(), po3 = plainClock(), arrivals = [];
     for (let i = 0; i < 1000; i++) arrivals.push({i, at: Math.ceil((i * 4 + 3) / 20) * 20});
     let next = 0, newest = null;
     const plain = [], played = [], delays = [];
@@ -598,17 +605,19 @@ ok('fast: the timeline runs on across the wrap, in milliseconds', Math.abs(fastI
     }
     const steps = xs => xs.slice(1).map((x, k) => x - xs[k]).slice(60);  // (after the first second)
     const spread = xs => { const m = xs.reduce((a, b) => a + b, 0) / xs.length; return Math.sqrt(xs.reduce((a, b) => a + (b - m) * (b - m), 0) / xs.length); };
-    const sp = spread(steps(plain)), sq = spread(steps(played)), most = Math.max(...steps(played).map(Math.abs));
+    const sp = spread(steps(plain)), sq = spread(steps(played)), most = Math.max(...steps(played)), least = Math.min(...steps(played));
     console.log('     playout: the dot\'s steps a frame (the pen moves 4.2 px), samples in 20 ms bursts: ' +
         'drawn as they come sd ' + sp.toFixed(2) + ' px, max ' + Math.max(...steps(plain)).toFixed(1) +
-        ' px; played out sd ' + sq.toFixed(2) + ' px, max ' + most.toFixed(1) + ' px, added delay ' +
+        ' px, least ' + Math.min(...steps(plain)).toFixed(1) + '; played out sd ' + sq.toFixed(2) + ' px, max ' + most.toFixed(1) + ' px, least ' + least.toFixed(1) + ', added delay ' +
         delays[delays.length - 1].toFixed(1) + ' ms');
-    ok('playout: bursts every 20 ms play out as a glide (the steps\' spread a tenth of drawing them as they come or less)',
-       sq < sp / 10 && most < 5 && delays[delays.length - 1] <= 30);
+    // (the hold is what lag and unevenness together cost least with, #635: less than the 20 ms a burst
+    // needs to play out quite even, for steps a fifth as uneven as without it, none of which stands still)
+    ok('playout: bursts every 20 ms play out in steps a quarter as uneven as drawn as they come or less, none under half the pen\'s own, for a hold shorter than a burst',
+       sq < sp / 4 && least > 2.1 && Math.min(...steps(plain)) === 0 && delays[delays.length - 1] >= 5 && delays[delays.length - 1] < 20);
     // A Wi-Fi stall: the pen moves on (1 px every 4 ms) but nothing reaches the page for 250 ms, then
     // it all comes at once. Drawn as it comes the dot jumps 60 px; played out the clock never goes back
     // and the dot moves on a little quicker for a moment (2.0.0-rc.10).
-    const ink5 = new FastInk(), po5 = new Playout();
+    const ink5 = new FastInk(), po5 = plainClock();
     const arr5 = [];
     for (let i = 0; i < 1500; i++) {
         const sent = i * 4 + 3;
@@ -639,14 +648,249 @@ ok('fast: the timeline runs on across the wrap, in milliseconds', Math.abs(fastI
     ok('playout: after a stall the clock never goes back, and the dot catches up in steps under 3x its own',
        !back && jump(plain5) > 40 && jump(played5) < 3 * 4.2 + 0.5);
     ok('playout: the delay comes back down once the link is clean again', delays5[delays5.length - 1] < 25);
+    // A freeze as a stroke starts, after 0.8 s without the pen, on a clean link (a sample every 2 ms):
+    // the line is late while it is made up and no longer (#630; it stayed 95 ms late for two seconds).
+    // One that comes back every 250 ms is not waited for (#635): a hold that hides it would be as long as
+    // the freeze, all the time. It shows, and the line is back where it was before the next.
+    const stroke = freezes => {
+        const po = plainClock(), arr = [];
+        for (let t = 0; t < 1000; t += 2) arr.push([t, t + 3 + t % 3]);
+        let last = 0;
+        for (let t = 1800; t < 5800; t += 2) {
+            let at = t + 3 + t % 3;
+            for (const [from, ms] of freezes) if (at >= 1800 + from && at < 1800 + from + ms) at = 1800 + from + ms;
+            last = Math.max(last, at);
+            arr.push([t, last]);
+        }
+        const ages = [], ends = [];
+        let n = 0, prev = null, uneven = 0, frames = 0;
+        for (let now = 0; now < 5800; now += 1000 / 60) {
+            while (n < arr.length && arr[n][1] <= now) po.arrive(...arr[n++]);
+            const c = po.clock(now);
+            if (c < 1800) continue;
+            ages.push([now - 1800, now - c]);
+            if (prev !== null) { frames++; if (Math.abs((c - prev) / (1000 / 60) - 1) > 0.25) uneven++; }
+            prev = c;
+            ends.push(po.delay);
+        }
+        return {after: ms => Math.max(...ages.filter(a => a[0] >= ms).map(a => a[1])), ages, delay: Math.max(...ends), uneven: uneven / frames};
+    };
+    const once = [150, 300].map(ms => stroke([[0, ms]]).after(2 * ms + 50));
+    const often = stroke(Array.from({length: 16}, (_, i) => [i * 250 + 20, 65]));
+    const settled = Math.max(...often.ages.filter(a => a[0] > 250 && (a[0] - 20) % 250 > 165).map(a => a[1]));  // (100 ms after each)
+    console.log('     playout: one freeze of 150 or 300 ms at the first touch: once made up, the line at most ' +
+        once.map(x => x.toFixed(0)).join(' and ') + ' ms late; one of 65 ms every 250 ms: hold at most ' + often.delay.toFixed(0) + ' ms, the line ' + settled.toFixed(0) +
+        ' ms late at most from 100 ms after each, uneven frames ' + (often.uneven * 100).toFixed(0) + '%');
+    ok('playout: one freeze at the first touch holds the line back only while it is made up', once.every(x => x < 20));
+    ok('playout: a freeze that keeps coming back is not waited for: the hold stays short, and the line is back from 100 ms after each', often.delay < 15 && settled < 25);
     // The pen away for a second (no samples), then a new stroke: it shows within its delay, not after a
     // glide across the empty second.
-    const po6 = new Playout();
+    const po6 = plainClock();
     for (let i = 0; i < 100; i++) po6.arrive(1000 + i * 4, 5000 + i * 4);
     for (let now = 5000; now < 5400; now += 16) po6.clock(now);
     po6.arrive(1000 + 99 * 4 + 1000, 5000 + 99 * 4 + 1000);
     const resumed = po6.clock(5000 + 99 * 4 + 1000 + 16);
     ok('playout: after a gap the next sample shows within its delay', resumed >= 1000 + 99 * 4 + 1000 - 1);
+    // Two places draw, 4 ms apart and 60 times a second, and one of them is seen (#635): what it shows and the
+    // hold are those it has with the other never drawing, whichever it is, and what either is told never goes back.
+    const uneven = i => 3 + [0, 9, 2, 14, 5][Math.floor(i / 6) % 5];  // (six samples a packet, some later than others)
+    const two = (seen, unseen, both, naive) => {
+        const po = plainClock(), told = [], shown = [];
+        let i = 0, last = -Infinity, back = false, a = 120, b = 121;
+        for (let now = 100; now < 4100; now++) {
+            for (; i < 2000 && 100 + Math.floor(i / 6) * 12 + uneven(i) <= now; i++) po.arrive(i * 2, now, false, true);
+            if (both && now >= b) { b += unseen; told.push(po.clock(now, naive ? 'page' : null)); }
+            if (now >= a) { a += seen; told.push(po.clock(now, 'page')); shown.push(told[told.length - 1]); }
+        }
+        for (const t of told) { if (t < last) back = true; last = t; }
+        return {shown, hold: po.delay, back, draws: po.draws.length};
+    };
+    const FRAME = 1000 / 60, off = (a, b) => Math.max(...a.shown.map((t, i) => t === b.shown[i] ? 0 : Math.abs(t - b.shown[i])));
+    for (const [name, seen, unseen] of [['the video', 4, FRAME], ['the canvases', FRAME, 4]]) {
+        const alone = two(seen, unseen, false), both = two(seen, unseen, true), naive = two(seen, unseen, true, true);
+        ok('playout: ' + name + ' seen and the other drawn too: the times shown are those of it alone (' + off(alone, both).toFixed(3) + ' ms off at most; ' + off(alone, naive).toFixed(1) +
+            ' if both moved the clock), the hold ' + alone.hold.toFixed(1) + ' ms in both, never back', off(alone, both) < 0.51 && Math.abs(alone.hold - both.hold) < 0.01 && !both.back && both.draws === alone.draws && off(alone, naive) > 0.5);
+    }
+    // The place seen changes (the video comes and goes): never back, the hold carried over and then the new one's own.
+    {
+        const po = plainClock();
+        let i = 0, last = -Infinity, back = false, most = 0;
+        for (let now = 120; now < 4100; now++) {
+            for (; i < 2000 && 100 + Math.floor(i / 6) * 12 + uneven(i) <= now; i++) po.arrive(i * 2, now, false, true);
+            const video = Math.floor(now / 370) % 2 === 1;
+            for (const t of [now % 4 ? null : po.clock(now, video ? 'video' : null), now % 16 ? null : po.clock(now, video ? null : 'page')])
+                if (t !== null) { if (t < last) back = true; last = t; }
+            most = Math.max(most, po.delay);
+        }
+        ok('playout: the place that is seen changing every 370 ms: no time shown before one shown already, the hold ' + most.toFixed(1) + ' ms at most',
+            !back && most < 30);
+    }
+    // A hidden tab's video PiP draws all that has come: the clock goes on from there when the tab shows.
+    {
+        const po = plainClock();
+        for (let t = 0; t < 1000; t += 4) { po.arrive(t, 5000 + t); if (t % 8 === 0) po.clock(5000 + t, 'pip'); }
+        for (let t = 1000; t < 1200; t += 4) { po.arrive(t, 5000 + t + 20); po.all(); }
+        const then = [1, 5, 9, 13].map(t => po.clock(6216 + t, 'pip'));
+        ok('playout: after a hidden tab drew all there was, none of it is taken back (' + then.join(', ') + ')', then.every(t => t >= 1196));
+        // (at once, on a link whose bursts are held for, and as a pen whose line ran ahead leaves)
+        const held = plainClock();
+        let i = 0;
+        for (let now = 120; now < 2120; now += 4) { for (; 100 + Math.floor(i / 6) * 12 + uneven(i) <= now; i++) held.arrive(i * 2, now, false, true); held.clock(now, 'pip'); }
+        const behind = held.newest - held.shown;
+        held.all();
+        const soon = held.clock(2121, 'pip'), gone = new Playout();
+        for (let t = 0; t <= 400; t += 2) { gone.arrive(t, 5000 + t); gone.clock(5000 + t); }
+        const ahead = gone.shown;
+        gone.arrive(402, 5402, false, false);
+        ok('playout: nor when it shows in the next ms, ' + behind.toFixed(1) + ' ms behind till then, nor is the time taken back as the pen leaves', behind > 5 && soon === held.newest && ahead === 408 && gone.clock(5403) === 408);
+        // On that link: the place that draws next is weighed by its own draws, from the hold as it was; and a pen that
+        // goes down shows its first ink at the next draw, though what came before it was held back.
+        const next = plainClock();
+        i = 0;
+        const go = (from, to, by) => { for (let now = from; now < to; now += 4) { for (; 100 + Math.floor(i / 6) * 12 + uneven(i) <= now; i++) next.arrive(i * 2, now, false, true); next.clock(now, by); } };
+        go(120, 2120, 'video');
+        const was = next.delay, log = next.draws.length;
+        next.clock(2121, 'page');
+        const anew = next.draws.length, now = next.delay;
+        go(2124, 2160, 'page');
+        const at = next.newest + 4, lag = at - next.clock(2160, 'page');
+        next.arrive(at, 2161, true, true);
+        ok('playout: a new place to draw is weighed by its own draws (' + log + ' remembered, then ' + anew + '), from the hold as it was (' + was.toFixed(1) + ' and ' + now.toFixed(1) + ' ms)', log > 200 && anew === 1 && Math.abs(was - now) < 0.5);
+        ok('playout: a stroke\'s first ink waits for nothing, ' + lag.toFixed(1) + ' ms behind before it', lag > 8 && next.clock(2162, 'page') === at);
+        // The pen away between words on that link, the clock not asked meanwhile, for longer than the draws are remembered: the
+        // hold is what it was as the pen comes back, and the first quarter second of the word as even as the end of the last.
+        const words = away => {
+            const po = plainClock(), errs = [], holds = [];
+            for (let w = 0, now = 120, id = 0; w < 4; w++, now += away) {
+                const from = now, wait = [];
+                for (let n = 0, was = null; now < from + 700; now += 2) {
+                    if (now < from + 660) wait.push([id += 2, n++ === 0]);  // (then a last burst, and the pen goes)
+                    if ((now - from) % 20 === 18) for (const [t, first] of wait.splice(0)) po.arrive(t, now, first, true);
+                    if ((now - from) % 4 || po.newest === null || now - from < 20) continue;
+                    const t = po.clock(now);
+                    if (w > 1 && was !== null && now - from > 40 && now - from < 240) errs.push(t - was - 4);
+                    if (was === null) holds.push(po.delay);
+                    was = t;
+                }
+                id += away + 40;
+            }
+            return {rms: Math.sqrt(errs.reduce((a, e) => a + e * e, 0) / errs.length), holds: holds.slice(2)};
+        };
+        const rests = [600, 1200, 3000].map(words), said = rests.map(r => r.rms.toFixed(2) + ' ms (hold ' + Math.min(...r.holds).toFixed(0) + ')').join(', ');
+        ok('playout: the pen back after 0.6, 1.2 and 3 s away on a link of bursts: steps off by ' + said + ' from 40 to 240 ms into the word', rests.every(r => r.rms < 1 && Math.min(...r.holds) > 10));
+        // Ink that is never guessed (white): the clock stops at the newest sample, though the reach is 8 ms, so the hold is whole, the steps
+        // as even as with a reach of 0. What the readout says is held is less by the reach where the clock runs on, and never under 0.
+        const inWhite = (reach, plain) => {
+            const po = Object.assign(new Playout(), {reach}), errs = [];
+            let i = 0, was = null, over = 0;
+            for (let now = 120; now < 3120; now += 4) {
+                for (; Math.ceil((i * 2 + 1) / 20) * 20 + 100 <= now; i++) po.arrive(i * 2, now, i === 0, true, plain);
+                const t = Math.min(po.clock(now), plain ? po.newest : Infinity);
+                over = Math.max(over, po.shown - po.newest);
+                if (was !== null && now > 1500) errs.push(t - was - 4);
+                was = t;
+            }
+            return {rms: Math.sqrt(errs.reduce((a, e) => a + e * e, 0) / errs.length), over, delay: po.delay, held: po.held()};
+        };
+        const white = inWhite(8, true), none = inWhite(0, true), black = inWhite(8, false);
+        ok('playout: ink that is not guessed is held as with nothing drawn ahead: steps off by ' + white.rms.toFixed(2) + ' ms at 8, ' + none.rms.toFixed(2) + ' at 0', white.over === 0 && black.over > 4 && white.rms < 0.6 && Math.abs(white.rms - none.rms) < 0.01);
+        ok('playout: held back is the hold less how far the clock runs on: ' + [none, white, black].map(r => r.held.toFixed(1)).join(', ') + ' ms, not under 0', none.held === none.delay && white.held === white.delay && Math.abs(black.held - (black.delay - 8)) < 1e-9 && black.held > 0 &&
+            Object.assign(new Playout(), {delay: 3}).held() === 0);
+        ok('playout: a sample awaited keeps the draws coming for 250 ms, a pen away does not', po.waiting(6216 + 249) && !po.waiting(6216 + 250) &&
+            (po.arrive(1200, 6220, false, false), !po.waiting(6221)));
+    }
+}
+// (#635) The guess: the pen's way on from its newest sample, for one draw. Made-up pens, a sample every 2 ms.
+{
+    // fed(way, ms, more): the ink of a pen at way(t) = [x, y, pressure] for that long, touching; more: {style, flags(t), state(t), each(ink, t) after each sample}.
+    const fed = (way, ms, {style = {}, flags = () => 0, state = () => 2, each} = {}) => {
+        const f = new FastInk(), look = Object.assign({}, inkStyle, {clip: [0, 0, 5000, 5000], exclude: [0, 0, 0, 0]}, style);
+        for (let t = 0; t <= ms; t += 2) {
+            const [x, y, pressure = .5] = way(t), sm = {id: 1e6 + t * 1000, ms: t, x: Math.round(x), y: Math.round(y), pressure, state: state(t), flags: (state(t) === 2 ? 16 : 0) | (t === 0 ? 4 : 0) | flags(t)};
+            f.heard(1000 + t, t);
+            f.accept(sm, look);
+            if (each) each(f, t);
+        }
+        return f;
+    };
+    const newest = f => f.trail[f.trail.length - 1];
+    // The guess at `ahead` ms past the newest sample, then: how far its end is from the sample.
+    const past = (f, ahead = 8, quiet = 0) => { const s = newest(f), g = f.guess(s.t + ahead, 1000 + s.ms + quiet); return g ? Math.hypot(g.x - s.x, g.y - s.y) : null; };
+    const line = t => [100 + 1.5 * t, 700];
+    const f = fed(line, 200), s = newest(f), g = f.guess(s.t + 8, 1200);
+    ok('guess: a line drawn at an even pace goes on straight, 8 ms ahead of the newest sample (' + (g.x - s.x).toFixed(2) + ' of 12 px)', Math.abs(g.x - s.x - 12) < 0.6 && Math.abs(g.y - s.y) < 0.2 && g.state === 2);
+    ok('guess: three segments joined to the line\'s end, as wide and as dark as it, for the draw of that time alone', f.guessed.length === 3 && f.guessed[0].from === f.prev &&
+        f.guessed.every((q, i) => (!i || q.from === f.guessed[i - 1].to) && q.to.width === f.prev.width && q.to.opacity === f.prev.opacity) &&
+        f.shown(s.t + 8).length === f.segments.length + 3 && f.shown(s.t + 7).length === f.segments.length && f.shown(undefined).length === f.segments.length);
+    const box = f.box(1, s.t + 8), without = f.box(1, s.t + 4);
+    ok('guess: the box of that draw holds it (' + (box.x + box.w - without.x - without.w) + ' px more), another\'s does not', box.x + box.w >= g.x + f.prev.width / 2 && without.x + without.w < g.x);
+    ok('guess: none at the newest sample\'s own time, before it, or with no time (a hidden tab)', [0, -4].every(d => past(f, d) === null && f.guessed === null) && f.guess(undefined, 1200) === null && f.guessed === null &&
+        f.guess(Infinity, 1200) === null);
+    ok('guess: none 100 ms after the last sample came', past(f, 8, 99) > 11 && past(f, 8, 100) === null && f.guessed === null);
+    ok('guess: nothing of it is kept: the segments and the samples are what they were', f.segments.length === 101 && f.trail.length === 101 && f.segments[100].to.x === 400);
+    // Where there is none.
+    const none = f => past(f) === null || f.guessed === null;
+    ok('guess: no white ink, the dot goes on', (w => past(w) > 11 && w.guessed === null)(fed(line, 200, {style: {white: true}})));
+    ok('guess: none by the stroke eraser, a pen up over the page, or one off the paper', none(fed(line, 200, {style: {whole: true}})) && none(fed(line, 200, {state: () => 1})) && none(fed(line, 200, {style: {clip: [0, 0, 50, 50]}})));
+    ok('guess: the pen away, nothing', past(fed(line, 200, {state: t => t > 196 ? 0 : 2})) === null);
+    ok('guess: no ink once the pen is up, nor over lost samples until the next stroke', none(fed(line, 200, {state: t => t > 150 ? 1 : 2})) && none(fed(line, 200, {flags: t => t === 100 ? 8 : 0})) &&
+        (w => past(w) > 11 && w.guessed !== null)(fed(line, 200, {flags: t => t === 100 ? 8 : t === 110 ? 4 : 0})));
+    ok('guess: a stroke\'s first two samples say nothing, a new ink epoch or a reset takes all of it', past(fed(line, 2)) === null && past(fed(line, 4)) > 0 && (w => { w.reset(); return w.guessed === null && w.guess(208, 1200) === null; })(fed(line, 200)));
+    ok('guess: none on from ink the tiles have by now (it would lie on it twice)', (w => { past(w); const had = w.guessed !== null; w.reconcile(newest(w).id, newest(w).ms); return had && w.segments.length === 0 && none(w); })(fed(line, 200)));
+    // Where it is cut short: a dead stop, a corner, a lift coming (made-up, at 1.5 mm in 10 ms or so).
+    const stop = t => [100 + 1.5 * Math.min(t, 200), 700], still = [0, 4, 10, 20, 30].map(ms => past(fed(stop, 200 + ms)));
+    ok('guess: at a dead stop it is ' + still.map(v => v.toFixed(1)).join(', ') + ' px long 0, 4, 10, 20 and 30 ms after', still[0] > 11 && still[2] < 7 && still[3] < 3 && still[4] < 0.01);
+    const corner = t => t <= 200 ? [100 + 1.5 * t, 700] : [400, 700 + 1.5 * (t - 200)], off = [];
+    for (let ms = 2; ms <= 40; ms += 2) { const w = fed(corner, 200 + ms), q = w.guess(newest(w).t + 8, 1200 + ms), [x, y] = corner(208 + ms); off.push(Math.hypot(q.x - x, q.y - y)); }
+    ok('guess: turning a square corner at that pace it is ' + Math.max(...off).toFixed(1) + ' px off at most, and right again 40 ms on (' + off[19].toFixed(1) + ')', Math.max(...off) < 17 && off[19] < 2);
+    // (to and fro over 60 px, slowing for 39 ms to its first turn: the guess stops at about the turn, not past it)
+    const fro = t => [300 + 60 * Math.sin(t / 25), 700], over = [];
+    for (let ms = 20; ms <= 40; ms += 2) { const w = fed(fro, ms), q = w.guess(newest(w).t + 8, 1000 + ms); if (q) over.push(q.x - 360); }
+    ok('guess: as the pen slows to turn back it ends ' + Math.max(...over).toFixed(1) + ' px past the turning point at most', over.length === 11 && Math.max(...over) < 1);
+    // (asked at every sample, as a page does: what it was off at the corner shortens it for a while after)
+    const lengths = {};
+    fed(corner, 900, {each: (w, t) => { const v = past(w); if ([198, 240, 300, 900].includes(t)) lengths[t] = v; }});
+    ok('guess: ' + lengths[198].toFixed(1) + ' px long before that corner, ' + lengths[240].toFixed(1) + ' and ' + lengths[300].toFixed(1) + ' 40 and 100 ms after it, as it was wide of it, and ' + lengths[900].toFixed(1) + ' again 0.7 s on',
+        lengths[198] > 11 && lengths[240] < 8 && lengths[300] > lengths[240] && lengths[300] < 11 && lengths[900] > 11);
+    const lift = t => [100 + 1.5 * t, 700, .5 * Math.min(1, (206 - t) / 20)];
+    ok('guess: the pressure falling before a lift cuts it short (' + past(fed(lift, 200)).toFixed(1) + ' of 12 px)', past(fed(lift, 200)) < 5);
+    ok('guess: a pen held still stays where it is, to the bit', past(fed(() => [400, 700], 200)) === 0);
+    // Samples that waited in the tablet and were stamped as they were read, microseconds apart: a pen at 1 px a ms, its reader held
+    // up once in the stroke, played and drawn as in the page. No guess is longer than one and a half times the pen's own 8 ms, and there is
+    // one at every draw again once the bunch is older than the 30 ms it is made from.
+    const held = (ms, us, step, every) => {
+        let longest = 0, missed = 0;
+        for (let phase = 0; phase < 8; phase++) {
+            const f = new FastInk(), po = new Playout(), list = [], from = 150 + phase;
+            let end = 0;
+            for (let t = 0, last = -1; t < 400; t += step) { last = Math.max(t > from && t < from + ms ? from + ms : t, last + us / 1000); list.push([t, last]); if (last > t) end = last; }
+            for (let now = 5, i = 0; now < 400; now += every) {
+                for (; i < list.length && list[i][1] + 5 <= now; i++) {
+                    const [t, at] = list[i], sm = {id: Math.round(1e6 + at * 1000), ms: Math.floor(1000 + at), x: Math.round(100 + t), y: 700, pressure: .5, state: 2, flags: i ? 16 : 20};
+                    f.heard(now, sm.ms);
+                    if (f.accept(sm, Object.assign({}, inkStyle, {clip: [0, 0, 5000, 5000], exclude: [0, 0, 0, 0]}))) po.arrive(sm.t, now, i === 0, true);
+                }
+                if (!i) continue;
+                const until = po.clock(now), q = f.guess(until, now);
+                if (now > from && q) longest = Math.max(longest, Math.hypot(q.x - newest(f).x, q.y - newest(f).y));
+                if (now > end + 5 + 30 + step && !q && until > newest(f).t) missed++;
+            }
+        }
+        return [longest, missed];
+    };
+    const bunched = [];
+    let missed = 0;
+    for (const step of [2.075, 4]) for (const every of [1000 / 240, 1000 / 60]) for (const us of [15, 50, 200, 500]) for (const ms of [10, 20, 25, 30, 41, 55, 67, 80, 100]) { const [l, n] = held(ms, us, step, every); bunched.push(l); missed += n; }
+    ok('guess: samples held up in the tablet and stamped in a bunch never send it further than ' + Math.max(...bunched).toFixed(1) + ' px (8 ms are 8), and every draw has one again 30 ms after them (' + missed + ' have not)',
+        Math.max(...bunched) < 13 && missed === 0);
+    // Samples older than the newest are none: they do not keep a guess standing.
+    const stale = fed(line, 200), kept = [];
+    for (let ms = 20; ms < 300; ms += 20) { const sm = {id: 1e6 + 190e3, ms: 190, x: 385, y: 700, pressure: .5, state: 2, flags: 16}; stale.heard(1200 + ms, sm.ms); if (stale.accept(sm, inkStyle)) break; kept.push(past(stale, 8, ms) !== null); }
+    ok('guess: samples that are older than the newest go on coming, and it ends 100 ms after the last good one all the same', kept.length === 14 && kept.every((k, i) => k === (i * 20 + 20 < 100)));
+    // The clock runs that far past the newest sample, no further, and only while the pen is near.
+    const run = (reach, near) => { const po = new Playout(); po.reach = reach; let u = 0; for (let t = 0; t <= 300; t += 2) { po.arrive(t, 5000 + t, t === 0, near); u = po.clock(5000 + t); } return [u - 300, po.clock(5340) - 300]; };
+    ok('guess: the clock at 0, 6, 8 and 10 ms of reach stops so far past the newest sample, and at it with the pen away', [0, 6, 8, 10].every(r => run(r, true).every(v => Math.abs(v - r) < 1e-9) && run(r, false).every(v => v === 0)));
+    ok('guess: the choice kept: 0, 6, 8, 10, and 8 for anything else', ['0', '6', '8', '10'].every(v => liveReach(v) === Number(v)) && [null, undefined, '', '7', 'x', '12', ' 0'].every(v => liveReach(v) === 8) && new Playout().reach === 8);
 }
 let commands = [];
 const ctx = new Proxy({}, {get: (_, key) => (...args) => commands.push([key, ...args]),
@@ -800,7 +1044,7 @@ ok('fast: disconnected tile transport cannot grow memory indefinitely', fastInk.
 }
 // The size engine's pure parts.
 {
-    const {liveSize, sizeValue, viewSize, zoomStep, anchorScroll, ZOOMS, pipTier, frameRequester} = require('../web/live.js');
+    const {liveSize, sizeValue, viewSize, zoomStep, anchorScroll, ZOOMS, pipTier, frameRequester, penVideoIn, ratioFit, windowFit} = require('../web/live.js');
     ok('size: what the browser remembers: Fit for anything else, kept to 25%..200%',
        liveSize(null).mode === 'fit' && liveSize('fit').mode === 'fit' && liveSize('junk').mode === 'fit' && liveSize('-1').mode === 'fit' &&
        liveSize('width').mode === 'width' && liveSize('0.5').k === 0.5 && liveSize('9').k === 2 && liveSize('0.01').k === 0.25 &&
@@ -843,6 +1087,78 @@ ok('fast: disconnected tile transport cannot grow memory indefinitely', fastInk.
         ok('pip: frames asked of the track, else of the stream (Firefox), else none',
            calls.join(',') === 'track,stream' && frameRequester({}, {}) === null && frameRequester(null, null) === null);
     }
+    // The pen's video (#632): in WebKit's own engine alone, by the names browsers give themselves, and
+    // only with a capture that sends a frame when asked and a video that says when one is presented.
+    {
+        const parts = {HTMLCanvasElement: {prototype: {captureStream() {}}}, HTMLVideoElement: {prototype: {requestVideoFrameCallback() {}}}};
+        let probes = 0;
+        const on = (userAgent, vendor, more) => penVideoIn(Object.assign({navigator: {userAgent, vendor}}, parts, more), () => { probes++; return true; });
+        const mac = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/', apple = 'Apple Computer, Inc.', google = 'Google Inc.';
+        const safari = mac + '605.1.15 (KHTML, like Gecko) Version/27.0 Safari/605.1.15';
+        const yes = {
+            'Safari on a Mac': [safari, apple],
+            'Safari on an iPad, as a Mac': [mac + '605.1.15 (KHTML, like Gecko) Version/18.6 Safari/605.1.15', apple],
+            'Safari on an iPad': ['Mozilla/5.0 (iPad; CPU OS 18_6 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.6 Mobile/15E148 Safari/604.1', apple],
+            'Chrome on an iPad (Safari\'s engine)': ['Mozilla/5.0 (iPad; CPU OS 18_6 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) CriOS/150.0.7871.92 Mobile/15E148 Safari/604.1', apple],
+            'an app\'s web view on a Mac': [mac + '605.1.15 (KHTML, like Gecko)', apple]};
+        const no = {
+            'Chrome': [mac + '537.36 (KHTML, like Gecko) Chrome/156.0.0.0 Safari/537.36', google],
+            'Edge': [mac + '537.36 (KHTML, like Gecko) Chrome/156.0.0.0 Safari/537.36 Edg/156.0.0.0', google],
+            'Electron': [mac + '537.36 (KHTML, like Gecko) app/3.3.8 Chrome/152.0.7977.4 Electron/45.1.0 Safari/537.36', google],
+            'Chrome under Safari\'s name': [safari, google],
+            'Firefox under Safari\'s name (its vendor is empty)': [safari, ''],
+            'Firefox as an iPad (Responsive Design Mode)': ['Mozilla/5.0 (iPad; CPU OS 18_6 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.6 Mobile/15E148 Safari/604.1', ''],
+            'a Safari\'s name and no vendor at all': [safari, undefined],
+            'Chrome on Android': ['Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/156.0.0.0 Mobile Safari/537.36', google],
+            'Firefox': ['Mozilla/5.0 (Macintosh; Intel Mac OS X 10.15; rv:161.0) Gecko/20100101 Firefox/161.0', ''],
+            'a WebKit browser on Linux': ['Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Safari/605.1.15', apple],
+            'no name': ['', '']};
+        for (const [name, [ua, vendor]] of Object.entries(yes)) ok('pen video: on in ' + name, on(ua, vendor) === true);
+        probes = 0;
+        for (const [name, [ua, vendor]] of Object.entries(no)) ok('pen video: off in ' + name, on(ua, vendor) === false);
+        ok('pen video: no capture is tried where it is off', probes === 0);
+        ok('pen video: off in a Safari without one of its parts, or whose capture sends frames only by itself',
+           !on(safari, apple, {HTMLCanvasElement: {prototype: {}}}) && !on(safari, apple, {HTMLVideoElement: {prototype: {}}}) &&
+           !penVideoIn(Object.assign({navigator: {userAgent: safari, vendor: apple}}, parts), () => false) && !penVideoIn({}, () => true));
+    }
+    // The size of Safari's video in picture in picture: in the screen's ratio, however small.
+    {
+        const each = (rw, rh, fit) => {
+            let off = 0, least = 1, over = 0;
+            for (let w = 60; w <= 1600; w++) for (const h of [w * rh / rw * 0.92, w * rh / rw, w * rh / rw * 1.1]) {
+                const s = fit(rw, rh, w, h), k = Math.min(1, w / rw, h / rh);
+                off = Math.max(off, Math.abs(s.w * rh / rw - s.h));
+                if (w >= 300) least = Math.min(least, s.w / (rw * k));
+                if (s.w > rw * k + 1e-6 || s.h > Math.ceil(rh * k)) over++;
+            }
+            return {off, least, over};
+        };
+        const rounded = (rw, rh, w, h) => { const k = Math.min(1, w / rw, h / rh); return {w: Math.round(rw * k), h: Math.round(rh * k)}; };
+        for (const [rw, rh] of [[1860, 2480], [2480, 1860], [1920, 2560], [1986, 2648], [1404, 1872]]) {
+            const now = each(rw, rh, ratioFit), was = each(rw, rh, rounded);
+            ok('pip shape: ' + rw + ' x ' + rh + ' in windows from 60 to 1600 pixels: the exact ratio at every size (rounding each side was off by ' + was.off.toFixed(2) +
+               ' px), at least ' + (100 * now.least).toFixed(1) + '% of the largest width', now.off < 1e-9 && now.over === 0 && now.least > 0.96 && was.off > 0.3);
+        }
+        // Once the window is known: its own pixels across, so no line is resampled, and the ratio kept to half a
+        // pixel, however it told its size (whole CSS pixels, rounded down, up or to the nearest).
+        for (const [rw, rh] of [[1860, 2480], [2480, 1860], [1986, 2648], [1264, 1680], [1680, 1264], [1072, 1448]]) {
+            let n = 0, own = 0, was = 0, off = 0;
+            for (const px of [1, 2]) for (const round of [Math.floor, Math.round, Math.ceil]) for (let cw = 90; cw * px <= rw; cw++) {
+                const w = cw * px, h = round(cw * rh / rw) * px, s = windowFit(rw, rh, w, h, px);
+                n++;
+                if (s.w === w) own++;
+                if (ratioFit(rw, rh, w, h).w === w) was++;
+                off = Math.max(off, Math.abs(s.w * rh / rw - s.h));
+            }
+            ok('pip shape: ' + rw + ' x ' + rh + ' in ' + n + ' windows of its shape: each at the window\'s own width (the exact ratio alone: ' + (100 * was / n).toFixed(0) + '% of them), within ' +
+               off.toFixed(2) + ' px of the ratio', own === n && off <= 0.5 + 1e-9);
+        }
+        const turned = windowFit(2480, 1860, 360, 480, 2), large = windowFit(1072, 1448, 1400, 1892, 2);
+        ok('pip shape: a window not yet turned with the screen gets the exact ratio, one larger than the screen the screen\'s pixels',
+           turned.w * 1860 === turned.h * 2480 && turned.w <= 360 && large.w === 1072 && large.h === 1448);
+        const odd = each(1072, 1448, ratioFit);
+        ok('pip shape: 1072 x 1448, whose ratio has few exact sizes: within ' + odd.off.toFixed(2) + ' px at every size', odd.off < 0.15 && odd.over === 0);
+    }
 }
 const clock = new PaintAges();
 clock.sync(1000, 1020, 0xfffffffa);
@@ -859,6 +1175,18 @@ ok('clock: recovery forgets old calibration and observations', clock.best === In
 clock.sync(2000, 2004, 1000);
 clock.add(clock.samples, 2012, 1000);
 ok('clock: recovery measures from the new calibration only', clock.stats(clock.samples).join() === '10,10,10');
+// (#635) When a request was on its way, by the browser's own record of it: the newest of the path's since it was
+// asked; none where there is no such record, or its times are missing, zero, in no order or outside the request.
+{
+    const rec = (startTime, requestStart, responseStart, name = 'http://10.0.0.5:8080/live/time') => ({name, startTime, requestStart, responseStart});
+    const of = (...list) => { const t = requestTimes(list, '/live/time', 100, 130); return t && t.join(); };
+    ok('clock: a request\'s own times, from when it left to the answer\'s first byte', of(rec(100, 118, 124)) === '118,124');
+    ok('clock: of several records the newest of that path', of(rec(40, 50, 60), rec(100, 110, 128), rec(101, 118, 124), rec(105, 106, 107, 'http://10.0.0.5:8080/live/key')) === '118,124');
+    ok('clock: none without a record of it, or with only an older request\'s', of() === null && of(rec(40, 50, 60)) === null &&
+        of(rec(100, 118, 124, 'http://10.0.0.5:8080/live/look')) === null);
+    ok('clock: none where the times are missing, zero, in the wrong order or outside the request', [[undefined, undefined], [0, 0], [118, 0], [0, 124], [124, 118], [90, 124], [118, 140], [NaN, 124]]
+        .every(([a, b]) => of(rec(100, a, b)) === null));
+}
 const fastPath = path.join(path.dirname(bin), 'fast.bin');
 if (fs.existsSync(fastPath)) {
     let actualStyle = null, count = 0, sawTilt = false;

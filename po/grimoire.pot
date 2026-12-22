@@ -5495,6 +5495,12 @@ msgstr ""
 msgid "Playout delay"
 msgstr ""
 
+#. TRANSLATORS: beside the latency readout, a choice of 0, 6, 8 or 10 ms: how far past the pen's
+#. newest place the browser draws the line, where it expects the pen to go.
+#: rust/src/httpd.rs
+msgid "Drawn ahead"
+msgstr ""
+
 #: rust/src/httpd.rs
 msgid "Record"
 msgstr ""

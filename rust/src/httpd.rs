@@ -2309,6 +2309,9 @@ fn route_live_page(query: &[u8]) {
         // TRANSLATORS: the latency readout: how long the browser holds the pen's samples back so that
         // a burst of them draws as a smooth line instead of a jump.
         live_word(&mut b, &mut n, "playout", tr("Playout delay"));
+        // TRANSLATORS: beside the latency readout, a choice of 0, 6, 8 or 10 ms: how far past the pen's
+        // newest place the browser draws the line, where it expects the pen to go.
+        live_word(&mut b, &mut n, "ahead", tr("Drawn ahead"));
         live_word(&mut b, &mut n, "record", tr("Record"));
         // TRANSLATORS: Live view's Record button where the browser can make no MP4 at all (WebM is the
         // other video format), and its tooltip saying why.
