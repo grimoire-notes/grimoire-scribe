@@ -62,7 +62,7 @@ pub fn child_cpu_budget(kind: BgKind) -> u64 {
     const MIN: u64 = 60;
     match kind {
         BgKind::MirrorPdf => 60 * MIN,
-        BgKind::PagePreviews | BgKind::CompactPages | BgKind::PdfImport => 30 * MIN,
+        BgKind::PagePreviews | BgKind::CompactPages | BgKind::PdfImport | BgKind::InkLedger => 30 * MIN,
         BgKind::GraphLayout | BgKind::GraphLayoutAll => 10 * MIN,
         // (a worker these exec sets its own, lower: a picture's 300 s, a slice's 60; under this hard limit, never above)
         BgKind::Template | BgKind::ImportFolder | BgKind::FontCheck | BgKind::FilePreviews | BgKind::CopyFile | BgKind::EmptyTrash | BgKind::PackagePictures => 10 * MIN,
@@ -236,7 +236,7 @@ mod tests {
         let kinds = [
             BgKind::MirrorPdf, BgKind::CompactPages, BgKind::Template, BgKind::ImportFolder, BgKind::GraphLayout, BgKind::PagePreviews,
             BgKind::GraphLayoutAll, BgKind::PdfImport, BgKind::FontCheck, BgKind::FilePreviews, BgKind::CopyFile, BgKind::PageTemplate,
-            BgKind::PackagePictures, BgKind::EmptyTrash,
+            BgKind::PackagePictures, BgKind::EmptyTrash, BgKind::InkLedger, BgKind::ReadInk,
         ];
         for k in kinds {
             assert!(child_cpu_budget(k) >= workers && child_cpu_budget(k) >= 600, "{k:?}");

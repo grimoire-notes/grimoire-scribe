@@ -68,12 +68,18 @@ pub enum BgKind {
     /// most a few seconds a run. It ends 0, 3 while names are left (queued again, behind whatever ranks higher, as a
     /// PDF import's slice is), or 1 (the trash could not be opened as Grimoire's, or another Empty trash holds it).
     EmptyTrash = 13,
+    /// id: none, path: "ledger"; the pages that changed since root/ink-ledger.ini was written read again, for the
+    /// profile's numbers (inkledger.rs, 2.5, issue #625), a slice of a few seconds a run. It ends 0, 3 while pages are
+    /// left (queued again, behind whatever ranks higher), or 1 (the file was not written). Behind every other kind
+    /// but handwriting's reading, and dropped at exit: the next look asks again.
+    InkLedger = 14,
     /// id: the notebook, or "" for every notebook; path: none. The handwriting of the pages whose text is missing or
     /// not current, read by the recognizer installed into the notebook's `.ink-index/` (hwrindex.rs, issue #595): a
     /// slice of at most READ_SLICE_MS a run, which ends 0, or hwrindex::CODE_MORE while pages are left and it has read
-    /// one (queued again, behind whatever ranks higher, as Empty trash's slice is). Last of all jobs, and dropped at
-    /// exit: the next start or notebook left queues it again, and it goes on from the pages read.
-    ReadInk = 14,
+    /// one (queued again, behind whatever ranks higher, as Empty trash's slice is). Last of all jobs, taking turns with
+    /// the ink ledger, and dropped at exit: the next start or notebook left queues it again, and it goes on from the
+    /// pages read.
+    ReadInk = 15,
 }
 
 /// Queues a job (a queued duplicate, same kind, id and path, is merged). notify: report the result
@@ -97,6 +103,10 @@ pub fn bg_queue(kind: BgKind, id: Option<&str>, path: Option<&str>, dpi: f32, no
         return;
     }
     if with(|s| s.q.len()) == BG_QUEUE {
+        // (the ink ledger, 2.5, never pushes another job out: its pass goes on when a screen asks again)
+        if kind == BgKind::InkLedger {
+            return;
+        }
         // The oldest of the last to go first: a compaction (its pages stay listed for the next one)
         // before a mirror, before anything the user waits on.
         let gone = with(|s| {
@@ -287,8 +297,10 @@ pub fn bg_poll_job(done_kind:Option<&mut i32>,mut done_id:Option<&mut FixedStr<S
             let is_pdf = kind == BgKind::PdfImport;
             // (a template PDF's slice that left pages for the next, 2.2, and Empty trash's slice that left names, 2.3:
             // queued again as an import's slice is)
+            // (and the ink ledger's slice that left pages, 2.5, and handwriting's)
             let tpl_more = (template_pdf(&job) && code == crate::bgwork_tplpdf::CODE_MORE)
                 || (kind == BgKind::EmptyTrash && code == crate::bgwork_empty::CODE_MORE)
+                || (kind == BgKind::InkLedger && code == INKLEDGER_MORE)
                 || (kind == BgKind::ReadInk && code == crate::hwrindex::CODE_MORE);
             // (a template PDF's worker refused a sandbox step, 2.2: the child's session is broken, and now this one's,
             // as an import's progress record and a font check's 4 tell it here, so no look queues the job again)
@@ -388,6 +400,8 @@ pub fn bg_detach_rest() {
     if previews > 0 {
         qlog!("bg: %d file preview(s) dropped (Grimoire ends)", previews as i32);
     }
+    // (nor the ink ledger's pass, 2.5: it goes on from where it stopped when a screen asks again)
+    with(|s| s.q.retain(|j| j.kind != BgKind::InkLedger));
     // (nor handwriting's reading: the next start or notebook left queues it again, from the pages read)
     let reading = with(|s| {
         let n = s.q.len();
@@ -487,7 +501,7 @@ struct Job {
 }
 
 // (by the kind's number)
-const K_KIND_NAMES: [&str; 15] = [
+const K_KIND_NAMES: [&str; 16] = [
     "export",
     "compaction",
     "template",
@@ -502,6 +516,7 @@ const K_KIND_NAMES: [&str; 15] = [
     "page template",
     "package pictures",
     "empty trash",
+    "ink ledger",
     "handwriting",
 ];
 
@@ -620,6 +635,7 @@ fn run_job(j: &Job) -> i32 {
         BgKind::FilePreviews => crate::bgwork_previews::bg_file_preview(j.dir.as_str()),
         BgKind::PackagePictures => crate::pkgpics::bg_package_picture(j.dir.as_str()),
         BgKind::EmptyTrash => crate::bgwork_empty::bg_empty_trash(j.dir.as_str()),
+        BgKind::InkLedger => bg_ink_ledger(),
         BgKind::ReadInk => crate::hwrindex::bg_read_ink(j.id.as_str(), j.dpi),
     }
 }
@@ -711,7 +727,12 @@ fn rank(j: &Job) -> i32 {
         BgKind::PackagePictures => 4,
         // (an idle warm-up of the Pages view's previews: after anything asked for, with compaction)
         BgKind::PagePreviews => 5,
-        // (handwriting read for Find: after everything, compaction too, a slice at a time)
+        // (the ink ledger, 2.5: behind compaction, which takes erased ink out so that the ledger need not judge it, and
+        // the first to go from a full queue: it goes on where it stopped)
+        BgKind::InkLedger => 6,
+        // (handwriting read for Find: with the ledger, after everything else, compaction too. Both go a slice at a time
+        // and are queued again at the end, so they take turns: a library's first reading, which can take hours, holds
+        // the ledger up by one slice)
         BgKind::ReadInk => 6,
         _ => 5,
     }
@@ -724,6 +745,7 @@ fn job_of(j: &Job) -> &str {
         (false, _) => j.id.as_str(),
         (true, BgKind::FilePreviews | BgKind::PackagePictures) => "a file",
         (true, _) if template_pdf(j) => "a file",
+        (true, BgKind::InkLedger) => "the library",
         (true, _) => "a folder",
     }
 }
@@ -913,12 +935,13 @@ fn start_job(j: Job, extra: bool) -> bool {
         // 4, 5 and 6, some files wait, no worker can be had, more fonts are left, and what it finds cannot be kept;
         // a copy's 2, 3 and 4, the file is bigger than its folder takes, is no longer the one listed, and has too
         // long a path; a template PDF's 3 and 4, more pages are left, and the sandbox refused its worker a step; a
-        // package picture's 4, the same; Empty trash's 3, names are left.)
+        // package picture's 4, the same; Empty trash's 3, names are left; the ink ledger's 3, pages are left.)
         let says_more = (j.kind == BgKind::PdfImport && (rc == 2 || rc == 3))
             || (j.kind == BgKind::FontCheck && (rc == 3 || rc == 4 || rc == 5 || rc == 6))
             || (j.kind == BgKind::CopyFile && (rc == 2 || rc == 3 || rc == 4))
             || (template_pdf(&j) && (rc == crate::bgwork_tplpdf::CODE_MORE || rc == crate::bgwork_tplpdf::CODE_SANDBOX))
             || (j.kind == BgKind::EmptyTrash && rc == crate::bgwork_empty::CODE_MORE)
+            || (j.kind == BgKind::InkLedger && rc == INKLEDGER_MORE)
             || (j.kind == BgKind::ReadInk && rc == crate::hwrindex::CODE_MORE)
             || (j.kind == BgKind::PackagePictures && rc == crate::pkgpics::CODE_SANDBOX);
         unsafe { libc::_exit(if rc == 0 { 0 } else if says_more { rc } else { 1 }) };
@@ -1179,6 +1202,31 @@ mod tests {
         assert_eq!(end_reason(true, 1 << 8, 0), "exit 1");
         assert_eq!(end_reason(true, 4 << 8, 0), "exit 4");
         assert_eq!(end_reason(false, 0, libc::ECHILD), format!("its end was not seen: {}", strerror(libc::ECHILD)));
+    }
+
+    // The two jobs behind every other take turns, a slice at a time: a slice that left pages is queued again at the end
+    // (bg_poll_job), so a library's first reading holds the ink ledger up by one slice, and the other way round.
+    // Anything else goes before both.
+    #[test]
+    fn handwriting_and_the_ink_ledger_take_turns() {
+        let job = |kind| Job { kind, id: FixedStr::from_str(""), dir: FixedStr::from_str(""), dpi: 300.0, notify: false };
+        let mut s = State::default();
+        s.q = vec![job(BgKind::ReadInk), job(BgKind::InkLedger)];
+        let mut ran = Vec::new();
+        for turn in 0..6 {
+            if turn == 3 {
+                s.q.push(job(BgKind::CompactPages));
+            }
+            let (i, extra) = next_job(&mut s, true).expect("a job waits");
+            assert!(!extra);
+            let j = take(&mut s.q, i);
+            ran.push(j.kind);
+            if j.kind != BgKind::CompactPages {
+                s.q.push(j);
+            }
+        }
+        use BgKind::{CompactPages, InkLedger, ReadInk};
+        assert_eq!(ran, [ReadInk, InkLedger, ReadInk, CompactPages, InkLedger, ReadInk]);
     }
 
     fn queued(id: &str, path: &str, notify: bool) -> Job {
