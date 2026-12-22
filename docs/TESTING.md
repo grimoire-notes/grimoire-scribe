@@ -4334,7 +4334,8 @@ counted once; the ink and dot canvases and a recording as without it; video PiP'
 Firefox (also under Safari's name) and a browser with no name, a scripted session makes the same calls, timers and
 frames with the video's switch off in the source; to compare with another version's page too, save that version's
 web/live.js and run `LIVE_BASE=<that file>` before the `node tests/live_check.js ...` command that tests/live_check.sh
-runs.
+runs. That comparison sets both versions' playout aside (what has come shows at the next draw, nothing drawn ahead)
+and leaves out the count of elements, so it works against a page from before #635 too and tells everything else.
 
 A WebKit without a window presents no video frames, so what follows can only be seen in Safari. On a Mac, over the
 Kindle's plain http address, with Latency on (Live view Settings, Diagnostics). A play sign after the pen's three
@@ -4358,6 +4359,42 @@ figures says that the video covers the page and is what they count:
    on a Kindle whose screen is not 3:4 (1264 x 1680, 1072 x 1448)? With the tab still shown, does the pen in it keep up
    with the page's?
 6. **An iPad**: 1 to 3 again in Safari there.
+
+## 2.5, Live view: the pen's line held back less, and its end drawn ahead (issue #635): device and browser checks
+
+Not yet seen in any browser or on a tablet. What there is: figures from recorded writing played through the page's own
+code over made-up links and displays, and the checks of `make check` on stand-in canvases (the hold and its clock, two
+places that draw, the guess in each place it shows and in none it may not, a stroke whose samples stop). Only a real
+display and a real pen can say whether it looks calm, and only a 240 fps video of the pen and the monitor together
+how late it is. The Latency figures fall by themselves in this version, with nothing made faster: they were too high by
+half of what each request's connection took.
+
+With Latency on (Live view Settings, Diagnostics) a choice stands beside the figures: Drawn ahead, 0, 6, 8 or 10 ms, 8
+at first. Do each of these at 8 and at 0, then at 10, in Safari and in Chrome, over Wi-Fi:
+
+1. **Is the line's end calm?** Write a few lines at your usual pace, looking at the end of the line and not at the
+   figures. Does it flicker, wag or sprout hairs? Is it nearer to the pen than at 0? What are the three figures and the
+   Playout delay, at 0 and at 8? The guess itself is not counted, but at 8 the samples are held for up to 8 ms less, so
+   both should be lower than at 0: the Playout delay by up to 8 ms, 0 on a good link, and the pen's age, in the
+   simulation, by about 2 ms on good Wi-Fi and by 5 to 7 ms where the samples come in bursts of 20 ms.
+2. **Quick flicks**: ticks, dashes and long fast strokes that lift at full speed. Does the line overshoot where the pen
+   left the screen, for how long, and by how much?
+3. **Dead stops and sharp corners**: stop hard in the middle of a stroke and keep the pen down; write W, M, Z and
+   squares quickly. Does the end run past a corner or a stop and come back?
+4. **A pen held still**, down and hovering, for ten seconds. Do the line's end and the dot stand still?
+5. **Zoomed in** at 200% and 400%: 1 to 3 again. Is anything of it visible that is not at Fit?
+6. **The dot as the pen lands and lifts**, and in quick hovering to and fro: does it jump, forward or back?
+7. **The highlighter and the eraser**: is the highlighter as even at its end as behind it? Does white ink or the eraser
+   leave anything past where the pen was? Does the white line follow as evenly at 8 as at 0?
+8. **Wi-Fi at its worst**: walk away from the router, or start a large download, and write. The line may show a stall;
+   is it back under the pen at once after it? Is a word begun after a pause of three seconds or more as even from its
+   start as the one before? Switch Wi-Fi off in the middle of a stroke: does the line end where the
+   pen was, with no tail left standing?
+9. **Safari's video** (a play sign after the pen's figures): bring the pen near and take it away, clear the page, zoom.
+   Does the line or the dot ever step back as the video comes and goes?
+10. **Picture in picture**, with the tab shown and hidden: does the line follow, with no tail left?
+11. **Record** while writing quickly at 10 ms and play the file: is the dot where the ink comes, never ahead of it?
+12. **Kept**: choose 0, load the page again, Latency on: is it 0? With Latency off, is the choice gone from the page?
 
 ## 2.5, Custom layouts and planners (issue #493): device checks
 

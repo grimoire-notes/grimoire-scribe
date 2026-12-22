@@ -223,6 +223,31 @@
   would not float the picture or open another window for it." instead of nothing.
 - New texts: the two picture in picture lines; Spanish has them, Japanese and Polish show them in English until their
   translator's text comes.
+- **Find searches handwriting** (#595). With a recognizer installed (a new kind of package, beside widgets and apps),
+  Grimoire reads the ink of every notebook's pages into text, on the device and in the background, and reads a page
+  again when it changes. Find then offers the lines of handwriting that have what is typed, each with its page, after
+  the page names, and the Library's search shows a notebook when its handwriting has it. Drawings, and the strokes
+  that strike words out or underline them, are not read as writing. A recognizer is data, never code: it asks for no
+  permission, and with none installed nothing is read. The text is kept in each notebook's folder, `.ink-index`
+  (docs/FORMAT.md).
+- New texts: Find's "No page names or handwriting match.", the Store's tag "Recognizer" and the question before one is
+  uninstalled; Spanish has them, Polish and Japanese show them in English until their translator's text comes.
+- **Live view: the pen from a pipe** (#629). A platform whose system lets no app open the pen's digitizer can hand
+  Live view the pen's samples through named pipes, one for each browser that watches, as it hands them to Grimoire:
+  the quick ink then no longer waits while the page is being drawn (`LiveRawMap.pipe`, rust/PORTING.md). The Kindle
+  reads its digitizer itself, as before; nothing changes there.
+- **Live view: the pen's line is held back less** (#630, #632, #635). In Safari, which draws a page 60 times a second,
+  the pen shows in a video laid over the picture, drawn as its samples come, once in 4 ms at most. In every browser the
+  line waits only as long as the connection's unevenness is worth, and one freeze of the Wi-Fi no longer holds it back
+  for the seconds after. The line's end is drawn up to 8 ms ahead of the pen's last known place, where the pen is
+  expected to go; that part is drawn anew each time and is never in the page, a recording or anything saved. With
+  Latency on, a choice beside its figures, Drawn ahead, sets it to 0 (off), 6, 8 or 10 ms, and the browser keeps it.
+  The Latency figures were read too high before; a part of their fall is that alone. Not yet seen on a real screen.
+- New text: Drawn ahead, beside Live view's latency figures; Spanish has it, Japanese and Polish show it in English
+  until their translator's text comes.
+- **Link to Napture: the first session after pairing** (#621). A computer's first session right after pairing could be
+  dropped before it was confirmed, so its first try failed. The log also names the code of each pairing or session step
+  the device refuses, never a key or a number.
 
 <!-- RELEASE-PLACEHOLDER (2.5.0): what 2.5.0 brings after 2.4.0-beta.1 (nebuff's Polish and Japanese texts, fixes, new features), one entry each in plain words, then delete this line. -->
 

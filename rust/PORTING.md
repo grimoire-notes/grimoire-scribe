@@ -213,6 +213,31 @@ would be at least that large. The default, 0, sends the one box, as the Kindle n
 waveform's time whatever its size. The simulator answers the defaults; its tests set others with
 `sim_redraw_min_set` and `sim_fast_apart_set`.
 
+Live view's pen viewers read the raw digitizer themselves where a platform can say where it is (`input_raw_pen`:
+the node, and the map from its units to the screen's). A platform whose system lets no app open the node, but which
+is handed the pen's samples before the main loop can read them, may give pipes instead (`LiveRawMap.pipe`, issue
+#629; docs/DESIGN.md, Live view). `path` is then the pipes' common name: pen viewer slot i opens the named pipe
+`path.i`, i from 0 to `LIVE_VIEWERS` less one, and the platform makes them before it names them, in a folder only the
+app's user can read. What it writes there:
+
+- `struct input_event` records in the target's own layout, stamped with CLOCK_MONOTONIC: the time that gives the
+  sample's `InEvent.k_us` and `t_ms` too, to the microsecond, or the tiles cannot retire the quick ink.
+- Whole frames, each with every value whatever changed: BTN_TOOL_PEN or BTN_TOOL_RUBBER, BTN_TOUCH, BTN_STYLUS,
+  BTN_STYLUS2, ABS_X, ABS_Y, ABS_PRESSURE (0 while the pen does not touch), ABS_TILT_X, ABS_TILT_Y, then SYN_REPORT.
+  A pen that leaves is a frame with neither tool.
+- Never half a frame: a write of at most PIPE_BUF bytes goes in whole or not at all. Opened with O_NONBLOCK, for
+  writing alone: with no viewer there the open fails (ENXIO), a pipe that is full refuses the write (EAGAIN), and a
+  viewer that ended ends the pipe (EPIPE, with SIGPIPE ignored). After a frame that did not go in, and as the first
+  thing into a pipe just opened, SYN_DROPPED and a SYN_REPORT come before the next one.
+
+`input_raw_pressure` is the platform's own fit of the pressure, if it has one; a pen viewer asks it, in its own
+process, so it answers from its arguments alone. `live::live_pen_pipes` says which slots have a viewer (nobody else
+opens a pipe) and which one, by its process, the newest frame each has taken, and whether it stands waiting for more:
+one that does not may be held in a send by its browser for a second, which says nothing about its pipe. A frame
+stamped before the ink epoch the viewer reads it in (a page turned, a pause) is not sent. The default is no digitizer:
+the samples then wait for the main loop. The simulator's `GRIMOIRE_SIM_RAWPEN_PIPE` is that answer for the tests
+(docs/SIM.md).
+
 A platform whose data root sits inside a larger storage, one the user's other files are in, sets
 `GRIMOIRE_STORAGE` to that storage: the root of Files' All storage and of every storage path Grimoire keeps
 (fsview.rs, docs/SIM.md). Files' places at that root have the Kindle's folder names unless the platform names its
@@ -281,6 +306,10 @@ notebook.ini write in store.rs, `libindex_note_gone` in `store_delete`, `libinde
 `map-node <notebook id>:<page id>` form. The C tree's Graph stays one notebook's; a notebook it changes is
 read again at the next check by its three stamps.
 
+The ink ledger (2.5, issue #625, docs/FORMAT.md Ink ledger) is Rust only too: `inkledger.rs` (root/ink-ledger.ini:
+what each page's ink adds up to), `BgKind::InkLedger` in bgjob.rs and `compact_listed_pages` in bgwork_compact.rs. No
+screen shows it yet: a screen that does calls `inkledger_refresh` as it opens and draws `inkledger_totals`.
+
 Text notes (2.4, issue #405) are Rust only too: `textedit.rs`, `notemd.rs` and `textnote.rs`, `ScreenId::Text`
 (SCR_COUNT is 6 here), Files' text rows, its Notes place and New text note button (browser.rs), `notes` in
 fsview's write allow-list, `keyboard_clipboard_set`, the runner's `tap text NAME` and `textnote.*` probes. The C
@@ -301,7 +330,9 @@ digitizer (`input_raw_pen`, `live_set_raw_map`, `live_set_capture`, `live_set_bl
 `live_raw_*` functions), samples known by the kernel's microseconds (`InEvent.k_us`), the editor's
 panel and the clock's corner as layers (`live_layer`, `editor_live_panel`,
 `editor_live_under_panel`, `status_live`), and the runner's stand-in nodes
-(`GRIMOIRE_SIM_RAWPEN`, `GRIMOIRE_SIM_RAWPEN_MAIN`, `GRIMOIRE_SIM_STALL_MS`; docs/SIM.md). The C
+(`GRIMOIRE_SIM_RAWPEN`, `GRIMOIRE_SIM_RAWPEN_MAIN`, `GRIMOIRE_SIM_STALL_MS`; docs/SIM.md), and in 2.5 the pipes a
+platform may name in the node's place (`LiveRawMap.pipe`, `input_raw_pressure`, `live_pen_pipes`,
+`GRIMOIRE_SIM_RAWPEN_PIPE`). The C
 tree streams version 2: `make c-check` cannot run tests/live_check.sh. The toast's layer
 (2.0.0-beta.2: `LIVE_LAYER_TOAST`, its gray and alpha (`live_layer_bpp`, `live_layer_drawn`,
 `live_matte`) and its smaller buffer, `frame_layout`, `live_layer_now`, app.rs's `live_toast_sync`,

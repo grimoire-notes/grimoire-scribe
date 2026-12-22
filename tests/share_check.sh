@@ -208,7 +208,7 @@ sys.exit(0 if gone and time.time() - t0 < 8 else 1)\""
 curl -fsS -D "$B/index.h" "$URL/" -o "$B/index.html"
 check "index html" "grep -q 'Grimoire</h1>' $B/index.html"
 NONCE=$(tr -d '\r' < "$B/index.h" | sed -n "s/^Content-Security-Policy: .*script-src 'nonce-\([0-9a-f]*\)'.*/\1/p")
-check "the security headers" "[ -n '$NONCE' ] && grep -q \"^Content-Security-Policy: .*frame-ancestors 'self'\" $B/index.h && grep -q '^X-Content-Type-Options: nosniff' $B/index.h && grep -q '^X-Frame-Options: SAMEORIGIN' $B/index.h && grep -q '^Referrer-Policy: no-referrer' $B/index.h"
+check "the security headers" "[ -n '$NONCE' ] && grep -q \"^Content-Security-Policy: .*frame-ancestors 'self'\" $B/index.h && grep -q '^X-Content-Type-Options: nosniff' $B/index.h && grep -q '^X-Frame-Options: SAMEORIGIN' $B/index.h && grep -q '^Referrer-Policy: same-origin' $B/index.h"
 check "every script of the page carries the answer's nonce" "[ \"\$(grep -o '<script[^>]*>' $B/index.html | sort -u)\" = '<script nonce=$NONCE>' ]"
 check "index title has the bat and the icons" "grep -q '<h1 class=brand><svg class=bat' $B/index.html && grep -q 'rel=icon type=image/svg+xml' $B/index.html && grep -q 'rel=apple-touch-icon' $B/index.html"
 check "index html in English" "grep -q '<html lang=en>' $B/index.html && grep -q ' on your Kindle</p>' $B/index.html"

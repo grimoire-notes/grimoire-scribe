@@ -7,6 +7,7 @@
 //!   the network; a word the list does not hold costs a penalty once, and nothing is ever forbidden. A character
 //!   written alone, or characters written apart, are read as characters (`Reader::as_chars`), with constants of
 //!   their own.
+//! - `confidence`: how sure the network is of the characters it names; a line under `DRAWING_FLOOR` is a drawing.
 //!
 //! The tests read `tools/hwr/fixtures/decode/`: a tiny language model, outputs made by hand and what the reference
 //! reads them as.
@@ -25,6 +26,9 @@ pub const ALONE: u8 = 1;
 pub const APART: u8 = 2;
 /// Contexts kept before the cache starts again: 768 bytes each, so at most about 6 MB.
 const CACHE_MAX: usize = 8192;
+/// A line whose characters the network names with less confidence than this is a drawing, a sketch or a scribble,
+/// and a page's reading leaves it out (`decode.DRAWING_FLOOR`, which says how it was measured).
+pub const DRAWING_FLOOR: f64 = 0.6;
 
 /// A character's symbol: the edge, or its place in the alphabet from 1.
 pub fn symbol(ch: char) -> Option<u8> {
@@ -66,6 +70,12 @@ pub struct Lm {
 /// The constants a language model file may hold (`lm.DECODE`'s keys).
 const DECODE_KEYS: [&str; 10] =
     ["beam", "alpha", "beta", "oov", "prune", "chars_frames", "chars_spaced", "chars_alpha", "chars_beta", "chars_spaced_beta"];
+
+/// The most words a language model's list may hold: each costs 8 bytes beside its letters, and the lists made so far
+/// hold tens of thousands.
+const WORDS_MAX: usize = 1 << 20;
+/// The widest beam a language model file may ask for (64 is the usual one).
+const BEAM_MAX: f64 = 1024.0;
 
 impl Lm {
     /// Reads a language model file whole, refusing one that is not exactly what its header says (`LM.__init__`).
@@ -115,6 +125,10 @@ impl Lm {
         let mut levels = Vec::with_capacity(order);
         for (lv, &count) in counts.iter().enumerate() {
             let sym = take(1, count)?.to_vec();
+            // (a symbol is a place in the arrays of V a context's row is made in)
+            if sym.iter().any(|&s| s as usize >= V) {
+                return Err("a level holds a symbol past the alphabet".into());
+            }
             let logp = i16s(take(2, count)?);
             let (mut bow, mut child) = (Vec::new(), Vec::new());
             if lv + 1 < order {
@@ -139,6 +153,9 @@ impl Lm {
         let mut sorted = Vec::new();
         let mut at = 0usize;
         for line in text.split_inclusive('\n').filter(|l| l.ends_with('\n')) {
+            if sorted.len() == WORDS_MAX {
+                return Err("more words than this reader takes".into());
+            }
             sorted.push((at as u32, (line.len() - 1) as u32));
             at += line.len();
         }
@@ -147,7 +164,11 @@ impl Lm {
         let mut decode = HashMap::new();
         for k in DECODE_KEYS {
             if let Ok(v) = get(k) {
-                decode.insert(k.to_string(), v.trim().parse::<f64>().map_err(|_| format!("{k} is not a number"))?);
+                let v = v.trim().parse::<f64>().ok().filter(|v| v.is_finite()).ok_or_else(|| format!("{k} is not a number"))?;
+                if k == "beam" && !(1.0..=BEAM_MAX).contains(&v) {
+                    return Err("beam is out of range".into());
+                }
+                decode.insert(k.to_string(), v);
             }
         }
         Ok(Lm { order, levels, text, sorted, decode, cache: RefCell::new(HashMap::new()) })
@@ -256,6 +277,25 @@ fn argmax(row: &[f64]) -> usize {
         }
     }
     best
+}
+
+/// How sure the network is of the characters it names: the mean probability of the likeliest output over the frames
+/// where that output is not the blank, 0 when it is the blank in every frame (`decode.confidence`). `logp` is frames
+/// rows of `n_out` outputs.
+pub fn confidence(logp: &[f64], n_out: usize) -> f64 {
+    let (mut sum, mut named) = (0.0, 0usize);
+    for row in logp.chunks_exact(n_out) {
+        let v = argmax(row);
+        if v != 0 {
+            sum += row[v].exp();
+            named += 1;
+        }
+    }
+    if named == 0 {
+        0.0
+    } else {
+        sum / named as f64
+    }
 }
 
 /// A prefix the search holds: the log-probabilities of the network's paths that give it ending in a blank and in
@@ -575,7 +615,34 @@ mod tests {
             let want = d.num(d.get(u, "score"));
             assert!((score - want).abs() <= 0.5e-4 + 1e-9, "unit {ui}: score {score} against {want}");
             assert_eq!(rd.read(&logp), got);
+            let (sure, want) = (confidence(&logp, V), d.num(d.get(u, "confidence")));
+            assert!((sure - want).abs() <= 0.5e-6 + 1e-9, "unit {ui}: confidence {sure} against {want}");
         }
+        assert_eq!(DRAWING_FLOOR, d.num(d.get(0, "floor")), "the reference's floor");
+    }
+
+    /// decode.py's own test (TestConfidence), and a line a little either side of the floor.
+    #[test]
+    fn only_the_frames_that_name_a_character_say_how_sure_the_network_is() {
+        // (a frame for each (output, its probability), the rest shared evenly)
+        let logp = |frames: &[(usize, f64)]| -> Vec<f64> {
+            let mut out = Vec::new();
+            for &(v, p) in frames {
+                let mut row = vec![((1.0 - p) / (V - 1) as f64).ln(); V];
+                row[v] = p.ln();
+                out.extend(row);
+            }
+            out
+        };
+        let sure = |frames: &[(usize, f64)]| confidence(&logp(frames), V);
+        assert!((sure(&[(0, 0.99), (34, 0.97), (0, 0.99), (35, 0.95), (0, 0.6)]) - 0.96).abs() < 1e-9, "the blanks do not count");
+        assert!((sure(&[(0, 0.99), (17, 0.4), (0, 0.99), (50, 0.5)]) - 0.45).abs() < 1e-9);
+        assert_eq!(sure(&[(0, 0.9); 5]), 0.0, "nothing named");
+        assert_eq!(sure(&[]), 0.0);
+        assert!(sure(&[(3, 0.7), (0, 0.9), (9, 0.501)]) >= DRAWING_FLOOR);
+        assert!(sure(&[(3, 0.7), (0, 0.9), (9, 0.499)]) < DRAWING_FLOOR);
+        // (as likely as the blank is not named: the first of equals, as the reference has it)
+        assert_eq!(confidence(&vec![(1.0 / V as f64).ln(); V], V), 0.0);
     }
 
     #[test]
@@ -591,6 +658,16 @@ mod tests {
         assert_eq!(rd.search(&logp, 0).0, "a");
     }
 
+    /// The fixture's language model with a constant of its header set to `v`.
+    fn with_constant(key: &str, v: &str) -> Vec<u8> {
+        let end = 12 + u32::from_le_bytes([LM_BIN[8], LM_BIN[9], LM_BIN[10], LM_BIN[11]]) as usize;
+        let head = std::str::from_utf8(&LM_BIN[12..end]).unwrap();
+        let mut lines: Vec<String> = head.split('\n').filter(|l| !l.is_empty() && !l.starts_with(&format!("{key}="))).map(str::to_string).collect();
+        lines.push(format!("{key}={v}"));
+        let head = lines.join("\n") + "\n";
+        [&LM_BIN[..8], &(head.len() as u32).to_le_bytes(), head.as_bytes(), &LM_BIN[end..]].concat()
+    }
+
     #[test]
     fn a_broken_language_model_is_refused() {
         assert!(Lm::parse(b"").is_err());
@@ -601,6 +678,21 @@ mod tests {
         let mut bad = LM_BIN.to_vec();
         bad[3] = b'X';
         assert!(Lm::parse(&bad).is_err(), "another magic");
+        // A symbol past the alphabet: read, it would end the run at every page. (Level 1's symbols come first after
+        // the header.)
+        let head = 12 + u32::from_le_bytes([LM_BIN[8], LM_BIN[9], LM_BIN[10], LM_BIN[11]]) as usize;
+        for (sym, reads) in [(LM_BIN[head], true), (V as u8 - 1, true), (V as u8, false), (200, false)] {
+            let mut bad = LM_BIN.to_vec();
+            bad[head] = sym;
+            assert_eq!(Lm::parse(&bad).is_ok(), reads, "symbol {sym}");
+        }
+        // Constants no search can run with.
+        for (key, values) in [("beam", ["0", "1e18", "nan"]), ("alpha", ["inf", "nan", "x"])] {
+            for v in values {
+                assert!(Lm::parse(&with_constant(key, v)).is_err(), "{key}={v}");
+            }
+        }
+        assert_eq!(Lm::parse(&with_constant("beam", "32")).unwrap().decode["beam"], 32.0);
         let lm = Lm::parse(LM_BIN).unwrap();
         let other: Vec<char> = ('a'..='z').collect();
         assert!(Reader::new(Some(&lm), &other).is_err(), "a network of another alphabet");

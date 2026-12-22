@@ -920,10 +920,11 @@ real folders and plain files. Temporary files named after the process (`<name>.<
 `<name>.pdf.<pid>.tmp`, the PDF cache's `p<id>.z.<pid>.tmp`, the share spool) are made afresh
 (`util::create_fresh_nofollow`): what stands at the name is removed, never opened. `mkdir_p` takes an existing
 entry as the folder, a link to one included; code that prunes or empties a folder of Grimoire's checks that
-folder first (`util::no_link_below`, `pdfcache::real_dirs`, the previews' sweep). The mirror's sweep of stale
-temporaries works in the mirror folder the user chose. Your own fonts' files are read the same way: the crash
-guard (`grimoire/.font-inuse`, at most 1 KiB) and the check's `.slow` marks and previews by
-`util::read_file_max`, and its verdicts from a descriptor of the folder that keeps them (`userfonts::read_at`,
+folder first (`util::no_link_below`, `pdfcache::real_dirs`, the previews' sweep, the handwriting index's job).
+The mirror's sweep of stale temporaries works in the mirror folder the user chose. Your own fonts' files are
+read the same way: the crash guard (`grimoire/.font-inuse`, at most 1 KiB) and the check's `.slow` marks and
+previews by `util::read_file_max`, and its verdicts from a descriptor of the folder that keeps them
+(`userfonts::read_at`,
 never through a link and never waiting).
 
 The page size: a new notebook gets the device's (`store_set_device`), and
@@ -1293,7 +1294,7 @@ announcements: goingToScreenSaver draws the sleep screen, outOfScreenSaver is th
    Every answer carries a Content-Security-Policy (scripts only with the nonce made for that answer, everything
    else from the server itself, `frame-ancestors 'self'`, `form-action 'self'`, `base-uri 'none'`),
    `X-Content-Type-Options: nosniff`, `X-Frame-Options: SAMEORIGIN` (the PDF download's hidden frame is the page's
-   own), `Referrer-Policy: no-referrer` and `Cross-Origin-Resource-Policy: same-origin`. No header line it writes
+   own), `Referrer-Policy: same-origin` and `Cross-Origin-Resource-Policy: same-origin`. No header line it writes
    can hold a control byte (`header_text`; a download's name is cut to printable ASCII and percent-encoded whole).
    Slow clients get time limits. A request's head (and a pairing form's body) must arrive within 10 s of its first
    byte. Past its first 60 s, a reader must keep up 4 KB/s on average, in the server and in a render child. With
@@ -1442,6 +1443,31 @@ announcements: goingToScreenSaver draws the sleep screen, outOfScreenSaver is th
    starts again at the sample after it; the capture state a read finds half written is the one
    before. Without the node, or while the map is withdrawn, the viewer reads the ring as before.
 
+   Where the system lets no app open the digitizer, the platform can name pipes in the map instead of
+   the node (issue #629, `LiveRawMap.pipe`): one named pipe for each pen viewer slot, since a
+   pipe's bytes go to one reader alone. Whatever hands the platform its input writes each pen sample
+   there too, as the node's own input_event records, once it has sent the sample itself on its way,
+   so the main loop is not on the path. The viewer opens its own pipe (`raw_open`: for writing too,
+   so it never reads as ended while no writer is there; what an earlier reader left is thrown away)
+   and everything above holds as it does for the node: the map, the gate, the identity. Four things
+   differ, as a pipe has no kernel behind it to ask. Every frame carries the whole state, not what
+   changed; whether a contact is new it does not say, so one that goes on as the viewer comes, wakes
+   or reads on after a drop is taken as a pen-down where the viewer first sees it. A writer that finds
+   the pipe full never waits: it drops whole frames, and the next one that fits comes after a
+   SYN_DROPPED and its SYN_REPORT, where the viewer breaks the line and takes a pen on the glass as
+   one that comes down there (`raw_pump`), so a lift or a tap on the panel among the dropped frames
+   cannot leave a stroke drawing. A pipe holds up to a second of the pen while its viewer stands in a
+   send to a browser that takes nothing, so a frame older than the ink epoch (`ink_since` in the
+   shared frame) is not sent in it: a page may have been turned, or a password typed, between the two.
+   And the pressure is the one the writer was given: a platform that fits it to its pen says how
+   (`input_raw_pressure`, asked in the viewer), so the quick ink weighs what the real ink will. Each
+   viewer notes in the shared frame the newest frame it has taken from its pipe and whether it stands
+   waiting for more (`live_pen_pipes`): the platform knows from it which pipes have a viewer, which
+   samples a held main loop would have sent late, and a pipe that brings nothing from a viewer whose
+   browser takes nothing. Measured headless as below (the `pipe` run of tests/live_pen_stall.py): p50
+   and p90 0.1 ms, max 0.2 ms, every frame delivered; tests/live_pen_pipe.py has the viewers and the
+   writer coming and going.
+
    A sample is known by its identity: the kernel's time of its frame in microseconds (u32,
    wrapping), the same for the raw node's frame the viewer reads and for the main loop's own event
    of it (InEvent.k_us; the simulator's scripted events, which have no kernel time, take the time
@@ -1498,17 +1524,55 @@ announcements: goingToScreenSaver draws the sleep screen, outOfScreenSaver is th
    main view; video PiP draws the quick ink and the dot into its own frames.
 
    The page plays the samples out at the pace the Kindle read them (Playout): each shows at its own
-   time on the samples' timeline (the identities' microseconds unwrapped) plus an offset, the least
-   this computer's clock has run ahead of the samples over the last 4 s (the quickest path from the
-   pen), plus a delay: the 90th percentile of how late the last 120 came and one sample's spacing
-   more (so the sample after the clock is there to glide to), at most 20 ms, rising at once and
-   falling slowly. A pen moving 1 px every 4 ms whose samples come in bursts every 20 ms steps
-   from frame to frame at 60 Hz with a spread of 1.86 px drawn as they come, and of 0.00 px played
-   out, 20 ms behind (tests/live_check.js). A burst within it draws as a smooth line, the
-   segment that the clock falls inside cut where it falls, and the dot glides between the two
-   samples on either side of the clock (only between samples of the same state, close in time: no
-   glide across a lift or a gap). The latency readout shows the delay (Playout delay), and a
-   sample's age counts as it shows. In a hidden tab (no animation frames) a recording and Picture
+   time on the samples' timeline (the identities' microseconds unwrapped), on a clock that runs behind
+   them by a hold. The hold is chosen at the draws, by what it costs (issue #635). At each draw the
+   newest sample is some age, past the least seen in the last second, and no newer tip can show; with a
+   hold of T ms the tip shows as late as that age or T, whichever is more, and one left further behind
+   by a late packet makes that up by a part of the way at each draw, a third of it left after 15 ms, at
+   three times the pen's own pace at most. The hold is the T, 0 to 30 ms, that would have cost least
+   over the draws of the last second: the lag, and 12 times the square of how much the lag changed from
+   each draw to the next, weighed ten times a second and eased in over a tenth. So a good link's small
+   jitter is let through, bursts that keep coming are held for, a page drawn 60 times a second gets
+   another answer than one drawn 240, and one freeze is not held for at all, nor is one of 65 ms that
+   comes back four times a second: it shows, and the line is where it was 100 ms later. (Before, the
+   hold was the 95th percentile of how late the samples of 2 s came and a sample's spacing more, at
+   most 160 ms: quite even, and later than it had to be; #630 had taken the single freeze out of it.) A
+   pen moving 1 px every 4 ms whose samples come in bursts every 20 ms steps from frame to frame at 60
+   Hz with a spread of 1.86 px drawn as they come, and of 0.35 px played out, 15 ms behind; it was 0.00
+   px, 20 ms behind (tests/live_check.js). A burst within the hold draws as a smooth line, the segment
+   that the clock falls inside cut where it falls, and the dot glides between the two samples on either
+   side of the clock (only between samples of the same state, close in time: no glide across a lift or a
+   gap). A stroke's first ink waits for nothing. While the pen is near and no sample comes the page goes
+   on drawing for 250 ms, or the clock would stand and then jump. The pen back from a pause longer than
+   the draws are remembered, the hold is as it was: that one draw is nothing to weigh by.
+
+   Past the newest sample the clock runs on for up to 8 ms, and the pen's way there is guessed
+   (FastInk.guess): place, speed and acceleration by weighted least squares over the stroke's samples
+   of the last 30 ms, cut short before a turn or a stop, before a lift that the falling pressure tells
+   of, and while its guesses of just now were more than 2 px off, 8 ms ahead. Where the kernel's times
+   are not to be had, samples that waited are stamped as the main loop reads them, microseconds apart,
+   and a speed fitted to such a bunch sent the guess across the screen (on a stand-in): so there is none
+   from a stretch with more samples than one a ms, and none goes further than one and a half times the
+   pen's mean pace over the stretch. The guess is ink joined to
+   the line's end and laid as one run with it, so a see-through tool is no darker where they meet, and
+   the dot stands at its end, over the page too. It belongs to one draw: each place that draws the quick
+   ink (the canvases, the pen's video, picture in picture) asks for its own just before, box() and draw()
+   give it to a draw of that same time only (shown), and the next draw guesses again. Nothing keeps it:
+   a recording takes the dot at the samples' own places (penReal), never any quick ink, and the page
+   makes no other picture. There is none in white, with the pen up (the dot alone goes on), over lost
+   samples, where the tiles hold the line's end already, 100 ms after the last sample taken, in a hidden tab,
+   while the Kindle shows no page, or after a reset. How far, 0, 6, 8 or 10 ms, is chosen beside the
+   latency figures (Drawn ahead, there only while they show) and kept in the browser; with 0 nothing is
+   guessed.
+
+   As the clock runs on by the 8 ms, a sample is held for 8 ms less than the hold, on a good link not at
+   all, and the guess fills what that leaves. White ink and the precise eraser have no guess, so while
+   the pen draws in white the clock stops at the newest sample: with the hold cut short and nothing to
+   fill it, their line stood and started on a link that sends in bursts.
+
+   The latency readout shows how long samples are held (Playout delay: the hold less how far the clock
+   runs on, 0 at least), and a sample's age counts as it shows; a guess
+   has none. In a hidden tab (no animation frames) a recording and Picture
    in picture take the newest place at once. The dot's color (five presets and the browser's color
    picker) and size (small, the default and smaller than before, medium, the old size, or large)
    are remembered in the browser (localStorage, failures ignored).
@@ -1597,6 +1661,15 @@ announcements: goingToScreenSaver draws the sleep screen, outOfScreenSaver is th
    leaves the page as long again for the rest, 16 ms at most. A pen that hovers still sends no
    frames; one pressed down does, as each sample adds to the line.
 
+   Two places then ask the playout's clock: the video, 4 ms apart, and the canvases under it, 60 times
+   a second. One of them is seen, and it alone moves the clock on and is weighed for the hold (issue
+   #635): a hold for steps of 4 ms and 16.7 ms together is right for neither, and with both moving it
+   the line on the canvases came 1 to 3 ms later in a trial on made-up links. The other is told, by a
+   copy, the time it would have now. No time told is earlier than one told before, whichever place
+   asked, so the pen does not step back as the video comes and goes; the place that takes over is
+   weighed anew, from the hold as it was. (Playout.clock's `by`: page, video, pip, or null for a draw
+   nobody sees.)
+
    The canvases under the video are drawn in animation frames as before, so it can go at any moment.
    It shows only once a frame drawn since it was last hidden, of the view's size, has been
    presented, and only if that takes neither the pen nor the picture back (pvidSeen): the canvases
@@ -1674,7 +1747,7 @@ announcements: goingToScreenSaver draws the sleep screen, outOfScreenSaver is th
    once; the pen merely moving on draws once 8 ms at most and waits for its next packet otherwise
    (it keeps sending while it is near). Those frames draw all the ink that has come and the dot at
    the newest sample, not the playout's paced clock, as there are no frames between packets to
-   pace. A frame never asks for the next this way, so it cannot spin. With the tab shown, animation
+   pace (the clock is told, so it does not go back when the tab shows). A frame never asks for the next this way, so it cannot spin. With the tab shown, animation
    frames draw video PiP as they draw the page, and the ticker stands in only when none has come
    for 30 ms (it fires after 34): before 2.0.0-beta.2 it added a frame between every two, so PiP
    drew and captured about 120 frames a second to the page's 60. Each frame draws again only what
@@ -1711,7 +1784,13 @@ announcements: goingToScreenSaver draws the sleep screen, outOfScreenSaver is th
    of the newest sample its painted batch vouches for (the
    Kindle's own handling, rendering, PNGs and the network all in it); with the clocks'
    uncertainty: of eight paired `GET /live/time` requests the one with the smallest round trip is
-   taken, half of it the uncertainty, again every 30 s. These are software estimates, not when a
+   taken, half of it the uncertainty, again every 30 s. The round trip is the request's own, from when
+   it left to its answer's first byte, by the browser's record of it (Resource Timing's requestStart
+   and responseStart; requestTimes), and from the page's asking to the whole answer where the browser
+   keeps no such times. Each request makes a connection of its own first, which all falls before the
+   Kindle reads its clock, so with it in the round trip the ages read too high by about half of what
+   it took (issue #635). The page clears those records before each request, as a browser keeps 250 and
+   drops the rest. These are software estimates, not when a
    monitor lights a pixel: a 240 fps video of the pen and the monitor together is the real check.
    The pen stream follows the tile stream: it starts once a tile hello says the Kindle streams,
    retries as the tile stream does (500 ms, doubling to 8 s), and after a 404 (Live view off, or a
@@ -2235,8 +2314,8 @@ capped at 1 GiB plus its margin, never left without one. Both caps are a Linux k
 `linux-kernel` feature (PORTING.md) applies them too, except that a child there that cannot read its size gets no
 address-space cap (an allocator there may hold more than 1 GiB from the start); the host build on macOS applies
 nothing. From 2.4 a third cap, `RLIMIT_CPU` (`child_cpu_budget`, `child_cpu_apply`): a bgjob child's processor time
-by its kind (the PDF mirror 60 minutes; previews, compaction and a PDF's import slice 30; the map layouts, templates,
-imports of folders, font checks, file previews, copies, Empty trash and package pictures 10; the detached child the
+by its kind (the PDF mirror 60 minutes; previews, compaction, the ink ledger and a PDF's import slice 30; the map
+layouts, templates, imports of folders, font checks, file previews, copies, Empty trash and package pictures 10; the detached child the
 sum of its jobs'), a share render child's 5 minutes, soft, with 5 s more hard, never raised. Each is far past what
 the job takes on the Kindle, so it ends a child that spins and never one that is getting somewhere; a worker a child
 starts sets its own, lower limit under it (each budget is at least every worker's). Live view's viewers take none:

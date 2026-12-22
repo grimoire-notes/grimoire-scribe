@@ -66,6 +66,9 @@ else echo "FAIL $left of $pids viewer(s) outlived the app"; fail=1; fi
 # Fast ink with the main loop busy: the ring's samples (before) against the pen viewer's own reader
 # of the raw digitizer (after), timed from each frame to the browser.
 python3 -I tests/live_pen_stall.py "$PORT" "$HEADLESS" "$B/pen-stall" || fail=1
+# The same from pipes, one for each pen viewer, where no node can be opened: a viewer stopped, killed and
+# back, the writer going and coming, a sleep, a turn and the app's end.
+python3 -I tests/live_pen_pipe.py "$PORT" "$HEADLESS" "$B/pen-pipe" || fail=1
 # A slow browser while the Kindle turns again and again: the pen's samples still come at once, and
 # the tile stream ends on the app's last screen.
 python3 -I tests/live_slow_reader.py "$PORT" "$HEADLESS" "$B/slow-reader" || fail=1

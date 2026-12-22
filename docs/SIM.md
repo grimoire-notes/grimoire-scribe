@@ -27,7 +27,8 @@ a Files batch on the items selected (Delete, Restore) take that long first, so i
 makes the page previews job's drawing of a dense page (a page file of 512 KB or more) take that many
 milliseconds longer, as a Kindle
 takes seconds, and `GRIMOIRE_SIM_CORES` stands for the number of cores the background jobs see (under 3:
-no second job process beside the first). `GRIMOIRE_SIM_BACKLINKS_STEP_MS` (headless runner only) makes
+no second job process beside the first). `GRIMOIRE_LEDGER_SLICE_MS` is how long one run of the ink ledger reads pages
+(4000 without it; 0: one page a run, tests/test_inkledger.rs). `GRIMOIRE_SIM_BACKLINKS_STEP_MS` (headless runner only) makes
 each idle tick of the backlinks cache's check take that many milliseconds longer (a tick with no check
 under way is not slowed), as a loaded runner reads the notebooks slower:
 tests/scenarios/z_links_3_bar_learns.qs runs with 60, so its check of 120 notebooks takes over 11 s
@@ -65,7 +66,10 @@ and y in screen pixels, pressure 0..4095, tilt in hundredths of a degree) that a
 as its own reader of the node (`input_raw_pen`), and `GRIMOIRE_SIM_RAWPEN_MAIN=PATH` another that
 the main loop reads as the Kindle's main loop reads the node, its frames becoming pen events with
 their kernel times; `GRIMOIRE_SIM_STALL_MS=N` then holds the main loop N ms after each read that
-brought frames, as an expensive ink frame holds it on the Kindle. `GRIMOIRE_LIVE_PEN_SOURCE=ring`
+brought frames, as an expensive ink frame holds it on the Kindle. `GRIMOIRE_SIM_RAWPEN_PIPE=PATH`, in
+the first one's place, is a platform that names pipes and no node (issue #629, `LiveRawMap.pipe`):
+`PATH.0` and `PATH.1`, FIFOs of the same records, one for each pen viewer
+(tests/live_pen_pipe.py). `GRIMOIRE_LIVE_PEN_SOURCE=ring`
 (any build) makes the pen viewers take the samples from the main loop's ring even where a raw
 digitizer is: the measurement's "before".
 

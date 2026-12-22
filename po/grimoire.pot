@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Grimoire 2.5.0-beta.0\n"
 "Report-Msgid-Bugs-To: https://github.com/ganten1998/grimoire-scribe/issues\n"
-"POT-Creation-Date: 2026-12-21 17:34-0600\n"
+"POT-Creation-Date: 2026-12-22 08:55-0600\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -3307,6 +3307,12 @@ msgid_plural "There is no page %d (%d pages)."
 msgstr[0] ""
 msgstr[1] ""
 
+#. TRANSLATORS: a line of the Find sheet when neither a page name nor the handwriting read on the
+#. pages has what was typed (not a button, about 1300 px at 44 px).
+#: rust/src/findsheet.rs
+msgid "No page names or handwriting match."
+msgstr ""
+
 #. TRANSLATORS: a line of the Find sheet when no page name has what was typed (not a button, about
 #. 1300 px at 44 px).
 #: rust/src/findsheet.rs
@@ -5144,6 +5150,12 @@ msgstr ""
 #. a burst of them draws as a smooth line instead of a jump.
 #: rust/src/httpd.rs
 msgid "Playout delay"
+msgstr ""
+
+#. TRANSLATORS: beside the latency readout, a choice of 0, 6, 8 or 10 ms: how far past the pen's
+#. newest place the browser draws the line, where it expects the pen to go.
+#: rust/src/httpd.rs
+msgid "Drawn ahead"
 msgstr ""
 
 #: rust/src/httpd.rs
@@ -9476,6 +9488,12 @@ msgstr ""
 msgid "App"
 msgstr ""
 
+#. TRANSLATORS: the Package Store's tag for a package that reads handwriting for Find (a short word in a
+#. small rounded box).
+#: rust/src/packagestore.rs
+msgid "Recognizer"
+msgstr ""
+
 #: rust/src/packagestore.rs
 msgid "Widget"
 msgstr ""
@@ -9656,8 +9674,17 @@ msgstr ""
 msgid "Uninstall this package?"
 msgstr ""
 
-#. TRANSLATORS: the Package Store's uninstall page (wraps, about 1500 px at 40 px, up to six lines). %s is
-#. the package's name.
+#. TRANSLATORS: the Package Store's uninstall page for a recognizer, a package that reads handwriting
+#. for Find (wraps, about 1500 px at 40 px, up to six lines). %s is the package's name.
+#: rust/src/packagestore.rs
+#, c-format
+msgid ""
+"Uninstall %s? Its files are deleted and Find reads no new handwriting with "
+"it. The text it has already read in your notebooks is kept."
+msgstr ""
+
+#. TRANSLATORS: the Package Store's uninstall page (wraps, about 1500 px at 40 px, up to six lines). %s
+#. is the package's name.
 #: rust/src/packagestore.rs
 #, c-format
 msgid ""

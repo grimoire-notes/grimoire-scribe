@@ -467,6 +467,10 @@ class TestReadingAsChars(unittest.TestCase):
             self.assertEqual(got, u["beam"])
             self.assertAlmostEqual(score, u["score"], places=3)
             self.assertEqual(rd.read(logp), u["beam"])
+            self.assertAlmostEqual(decode.confidence(logp), u["confidence"], places=6)
+        self.assertEqual(d["floor"], decode.DRAWING_FLOOR)
+        self.assertEqual([u["confidence"] < d["floor"] for u in d["units"]], [False] * 6 + [True, False],
+                         "the lone character at a half is under the floor, the rest over it")
 
 
 # ---------------------------------------------------------------------------------------------
@@ -495,6 +499,17 @@ class TestConfidence(unittest.TestCase):
         self.assertLess(decode.confidence(unsure), decode.DRAWING_FLOOR)
         self.assertEqual(decode.confidence(self.logp([(0, 0.9)] * 5)), 0.0, "nothing named")
         self.assertEqual(decode.confidence([]), 0.0)
+
+    def test_the_tiny_models_units(self):
+        """fixtures/tiny/expected.json holds the confidence the runtime's test (hwr.rs) gives its units."""
+        import export
+        import features
+        with open(os.path.join(HERE, "fixtures", "tiny", "expected.json")) as f:
+            d = json.load(f)
+        cfg, _, tensors, _ = export.read_model(os.path.join(HERE, "fixtures", "tiny", "model.bin"))
+        for u in d["units"]:
+            logp = export.run(cfg, tensors, features.features([np.array(s) for s in u["strokes"]]))
+            self.assertAlmostEqual(decode.confidence(logp), u["confidence"], places=5)
 
 
 class TestFlags(unittest.TestCase):
@@ -607,6 +622,29 @@ class TestDonatedBound(unittest.TestCase):
                  if len(t) >= 15]
         self.assertEqual(len(rates), 5514)
         self.assertLess(max(rates), 0.7 * D.DONATED_POINTS_PER_CHAR)
+
+
+class TestPageFixture(unittest.TestCase):
+    def test_the_page_fixture_is_what_the_reader_finds_now(self):
+        """fixtures/pages/expected.json (the runtime's test of hwrpage.rs) is made again byte for byte: a change to
+        segment, words_in_order or the synthetic pages shows here before the runtime disagrees."""
+        import tempfile
+        import pagereader
+        with tempfile.TemporaryDirectory() as tmp:
+            cases = pagereader.fixture(tmp)
+            with open(os.path.join(tmp, "expected.json"), "rb") as f:
+                made = f.read()
+        with open(os.path.join(HERE, "fixtures", "pages", "expected.json"), "rb") as f:
+            self.assertEqual(made, f.read())
+        lines = {c["name"]: len(c["lines"]) for c in cases}
+        self.assertEqual((lines["tight"], lines["tighter"], lines["a word added later"], lines["two columns"]),
+                         (16, 18, 8, 16))
+        # Long straight strokes are in no line, and split none: each page has the lines it was written with.
+        out = {c["name"]: len(c["strokes"]) - sum(map(len, c["lines"])) for c in cases}
+        self.assertEqual({n: (lines[n], out[n]) for n in list(lines)[10:]}, {
+            "words struck through": (6, 2), "words crossed out": (6, 4), "underlines": (6, 4), "rules only": (0, 10),
+            "dashes between rules": (1, 3), "short straight letters": (5, 0), "either side of the rule": (7, 2),
+            "a drawing": (124, 0)})
 
 
 if __name__ == "__main__":

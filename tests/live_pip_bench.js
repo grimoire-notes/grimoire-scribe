@@ -382,7 +382,7 @@ window.__P = {
     busy(px) { const ms = (window.__CAPTURE_MS || 0) * px / 1e6, t = performance.now(); while (performance.now() - t < ms) {} },
     handed(pip) {
         const now = performance.now();
-        if (window.__hooks) this.delay.push(window.__hooks.playout.delay);
+        if (window.__hooks) { const p = window.__hooks.playout; this.delay.push(p.held ? p.held() : p.delay); }
         this.hands.push(now);
         if (this.ready.length) { for (const a of this.ready) this.lat.push(now - a); this.merged.push(this.ready.length); this.ready = []; }
     },
@@ -504,7 +504,7 @@ async function measure(kind) {
             // what the video shows after many frames drawn piecemeal against the same picture drawn
             // whole, in one task (no data comes between): they must not differ (the stamp aside)
             if (CHECK_PIXELS) (results.pixels = results.pixels || []).push(await b.eval(`(() => {
-                const v = __hooks.vpip, w = v.out.width, h = v.out.height, until = __hooks.fastConnected ? __hooks.playout.clock(performance.now()) : undefined;
+                const v = __hooks.vpip, w = v.out.width, h = v.out.height, until = __hooks.fastConnected ? __hooks.playout.clock(performance.now(), null) : undefined;
                 if (!('whole' in v)) return null;
                 __hooks.vpipDraw(until); const a = v.outCtx.getImageData(0, 0, w, h).data;
                 v.whole = true; __hooks.vpipDraw(until); const b = v.outCtx.getImageData(0, 0, w, h).data;
