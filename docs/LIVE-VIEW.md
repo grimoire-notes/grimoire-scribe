@@ -65,6 +65,10 @@ The router's app usually lists the devices connected to it with their band, so y
   against 0.03 s with the fast engine (timed outside the browser, Apple M5 Pro), and the pen's line waits meanwhile
   ([#641](https://github.com/grimoire-notes/grimoire-scribe/issues/641)). Safari also draws a page at most 60 times a
   second, whatever the display can do ([#632](https://github.com/grimoire-notes/grimoire-scribe/issues/632)).
+- **Safari one screen behind.** You open a menu on the device and Safari still shows the one before. Safari can keep the
+  end of an update back until more arrives, so the new screen comes with the next change, or after 15 seconds at most.
+  Hold the pen near the screen and move it a little: that is enough of a change. Timed on a Kindle Scribe, 4 of 10
+  updates waited, the longest 15 s ([#645](https://github.com/grimoire-notes/grimoire-scribe/issues/645)).
 - **The display.** The line moves once for each picture the display shows: every 17 ms at 60 Hz, 8 ms at 120 Hz,
   4 ms at 240 Hz. A faster display takes a few milliseconds off, in browsers other than Safari.
 - **Picture in picture.** The page's address is plain `http`, so browsers hold back their best floating window until
