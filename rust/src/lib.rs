@@ -178,6 +178,7 @@ pub mod stickersheet; // the Stickers sheet: the sticker library's tiles, a tap 
 pub mod pixelart; // pixel art: the pixel editor over the page and its cell strokes (2.4, issue #406)
 pub mod live;
 pub mod live_keys;
+pub mod live_look; // Live view's settings as the browsers choose them: settings.ini's live_ lines, /live/look (Rust only, #604, #642)
 pub mod pagesview;
 pub mod panel; // header only
 pub mod pensettings;
@@ -295,6 +296,7 @@ pub mod prelude {
     pub use crate::stickersheet::*;
     pub use crate::pixelart::*;
     pub use crate::live::*;
+    pub use crate::live_look::*;
     pub use crate::musicbuild::*;
     pub use crate::nav::*;
     pub use crate::doclinks::*;

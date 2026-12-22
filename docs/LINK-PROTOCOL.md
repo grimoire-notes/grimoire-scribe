@@ -936,8 +936,9 @@ followed by `path`, with that cookie, in an isolated in-memory browsing session,
 token:
 
 - is valid only from the source address of the `live/start` request that received it, and only for Live view's
-  watching routes and the picture's look (`/live/look`, its Warmth and Brightness, which every viewer shares):
-  Live view's key and input routes refuse it (watch only);
+  watching routes and Live view's settings (`/live/look`: how the browsers show the picture, from its Warmth to the
+  pen mark's color, kept on the Kindle for every viewer), which it may read and choose as a browser that watches
+  through Share may: Live view's key and input routes refuse it (watch only);
 - must be first used within 30 s of issue, or it goes;
 - goes when its session ends, on `live/stop`, on Forget, the row going off or sleep, when another computer is
   allowed, and 8 s after its last viewer connection closed (Live view's own rule for stopping);

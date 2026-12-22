@@ -1089,52 +1089,83 @@ fn symmetry_setting_is_kept_and_carried() {
     unlink(&path);
 }
 
-// Live view's look (2.5, issue #604): `live_warmth=` (`follow` or 0 to 24) and `live_brightness=` (10 to 100 in steps
-// of 5), no line at their defaults, halfway and 90%, which a file without them (a fresh install, an update) reads as. A
-// look chosen is written and read back; a value this version cannot use is the default and is written back as it was
-// until a browser chooses again. A version before 2.5 carries both lines as ones it does not know (after its own keys),
-// and they read as the look again here.
+// Live view's settings (2.5, issues #604, #642): a line for each choice of the browsers' page, `live_warmth=` (`follow`
+// or 0 to 24) to `live_latency=`, none at its default, which a file without them (a fresh install, an update) reads as.
+// Each choice is written and read back alone and all together; a value this version cannot use is none kept, and is
+// written back as it was until a browser chooses, the default too. A version before 2.5 carries the lines as ones it
+// does not know (after its own keys), and they read as the choices again here.
 fn live_look_setting_is_kept_and_carried() {
+    // (each key's default, the other words it has, and values that are none of its)
+    let all: [(&str, &str, &[&str], &[&str]); 13] = [
+        ("live_warmth", "12", &["follow", "0", "5", "24"], &["25", "-1", "07", "1.5", "Follow", "", "warm"]),
+        ("live_brightness", "90", &["10", "45", "100"], &["92", "5", "105", "090", "dim", ""]),
+        ("live_invert", "follow", &["0", "1"], &["2", "on", "Follow", ""]),
+        ("live_mark_color", "f03c28", &["2f6fe4", "000000", "012345", "ffffff"], &["#2f6fe4", "2f6fe", "2f6fe4a", "2f6fg4", "red", "\"><b>", ""]),
+        ("live_mark_size", "small", &["medium", "large"], &["Small", "huge", "7", ""]),
+        ("live_pen", "1", &["0"], &["2", "off", "01", ""]),
+        ("live_toolbar", "1", &["0"], &["yes", ""]),
+        ("live_status", "1", &["0"], &["-1", ""]),
+        ("live_ahead", "8", &["0", "6", "10"], &["7", "12", "08", "8 ms", ""]),
+        ("live_size", "fit", &["width", "25", "33.33", "66.7", "100", "133.33", "200"], &["24.99", "200.01", "50.", "50.0", "50.10", ".5", "33.333", "050", "1e2", "100%", "-50", "Fit", ""]),
+        ("live_monitor", "0", &["1"], &["on", ""]),
+        ("live_clear", "0", &["1"], &["2", ""]),
+        ("live_latency", "0", &["1"], &["true", ""]),
+    ];
+    check!(all.iter().map(|a| (a.0, a.1)).eq(LIVE_SETTINGS.iter().map(|l| (l.key, l.default))));
     let path = format!("{}/settings.ini", store_root());
+    let none = LiveLook::default();
+    let chosen = |key: &str, w: &str| none.choose(format!("{}={w}", &key[5..]).as_bytes());
     let mut s = Settings::default();
     unlink(&path);
-    check!(settings_load(&mut s) != 0 && s.live_warmth == 12 && s.live_brightness == 90);
-    check!(LIVE_WARMTH_DEFAULT == 12 && LIVE_BRIGHT_DEFAULT == 90);
+    check!(settings_load(&mut s) != 0 && s.live_look == none);
     check!(settings_save(&s) == 0);
     check!(file_text(&path).as_deref().is_some_and(|t| !t.contains("live_")));
-    for (w, b, lines) in [(LIVE_WARMTH_FOLLOW, 60, ["live_warmth=follow", "live_brightness=60"]), (0, 10, ["live_warmth=0", "live_brightness=10"]),
-        (24, 100, ["live_warmth=24", "live_brightness=100"]), (5, 90, ["live_warmth=5", ""])] {
-        s.live_warmth = w;
-        s.live_brightness = b;
-        check!(settings_save(&s) == 0);
-        let t = file_text(&path);
-        check!(t.as_ref().is_some_and(|t| has_line(t, lines[0]) == 1 && (lines[1].is_empty() || has_line(t, lines[1]) == 1)));
-        check!(t.as_ref().is_some_and(|t| t.matches("live_").count() == if lines[1].is_empty() { 1 } else { 2 }));
-        let mut r = Settings::default();
-        check!(settings_load(&mut r) == 0 && r.live_warmth == w && r.live_brightness == b);
+    for (key, default, words, bad) in all {
+        unlink(&path);
+        check!(settings_load(&mut s) != 0);
+        for w in words {
+            s.live_look = chosen(key, w).unwrap_or(none);
+            check!(s.live_look != none && settings_save(&s) == 0);
+            check!(file_text(&path).is_some_and(|t| has_line(&t, &format!("{key}={w}")) == 1 && t.matches("live_").count() == 1));
+            let mut r = Settings::default();
+            check!(settings_load(&mut r) == 0 && r.live_look == s.live_look);
+        }
+        // chosen back at its default: no line
+        s.live_look = chosen(key, default).unwrap_or(none);
+        check!(s.live_look != none && settings_save(&s) == 0);
+        check!(file_text(&path).as_deref().is_some_and(|t| !t.contains("live_")));
+        // values this version cannot use: none kept, the line written back as it was, also as another is chosen
+        for v in bad {
+            let line = format!("{key}={v}");
+            check!(chosen(key, v).is_none());
+            check!(write_file_atomic(&path, format!("side_button=1\n{line}\n").as_bytes()) == 0);
+            check!(settings_load(&mut s) == 0 && s.live_look == none);
+            check!(settings_save(&s) == 0);
+            check!(file_text(&path).as_deref().is_some_and(|t| has_line(t, &line) == 1));
+            let other = if key == "live_pen" { "toolbar=0" } else { "pen=0" };
+            s.live_look = none.choose(other.as_bytes()).unwrap_or(none);
+            check!(settings_save(&s) == 0);
+            check!(file_text(&path).as_deref().is_some_and(|t| has_line(t, &line) == 1 && has_line(t, &format!("live_{other}")) == 1));
+        }
+        // until a browser chooses: another word, or the default
+        for w in [words[0], default] {
+            check!(write_file_atomic(&path, format!("side_button=1\n{key}={}\n", bad[0]).as_bytes()) == 0);
+            check!(settings_load(&mut s) == 0);
+            s.live_look = chosen(key, w).unwrap_or(none);
+            check!(settings_save(&s) == 0);
+            check!(file_text(&path).as_deref().is_some_and(|t| t.matches("live_").count() == usize::from(w != default) && has_line(t, &format!("{key}={}", bad[0])) == 0));
+        }
     }
-    s.live_warmth = LIVE_WARMTH_DEFAULT;
-    s.live_brightness = LIVE_BRIGHT_DEFAULT;
-    check!(settings_save(&s) == 0);
-    check!(file_text(&path).as_deref().is_some_and(|t| !t.contains("live_")));
-    // values this version cannot use: the defaults, the line written back as it was
-    for line in ["live_warmth=25", "live_warmth=-1", "live_warmth=07", "live_warmth=1.5", "live_warmth=Follow", "live_warmth=",
-        "live_brightness=92", "live_brightness=5", "live_brightness=105", "live_brightness=090", "live_brightness=dim"] {
-        let f = format!("side_button=1\n{line}\n");
-        check!(write_file_atomic(&path, f.as_bytes()) == 0);
-        check!(settings_load(&mut s) == 0 && s.live_warmth == 12 && s.live_brightness == 90);
-        check!(settings_save(&s) == 0);
-        check!(file_text(&path).as_deref().is_some_and(|t| has_line(t, line) == 1));
-    }
-    // until a browser chooses again
-    check!(write_file_atomic(&path, b"side_button=1\nlive_warmth=warm\n") == 0);
-    check!(settings_load(&mut s) == 0 && s.live_warmth == 12);
-    s.live_warmth = 3;
-    check!(settings_save(&s) == 0);
-    check!(file_text(&path).as_deref().is_some_and(|t| has_line(t, "live_warmth=3") == 1 && !t.contains("warm\n")));
-    // the lines as a version before 2.5 carries them (unknown lines, kept after its own keys) read as the look
-    check!(write_file_atomic(&path, b"side_button=1\nlink_on=1\nlive_warmth=follow\nlive_brightness=45\n") == 0);
-    check!(settings_load(&mut s) == 0 && s.live_warmth == LIVE_WARMTH_FOLLOW && s.live_brightness == 45);
+    // a color written by hand in capitals is the color, and is written small
+    check!(write_file_atomic(&path, b"side_button=1\nlive_mark_color=2F6FE4\n") == 0);
+    check!(settings_load(&mut s) == 0 && Some(s.live_look) == chosen("live_mark_color", "2f6fe4") && settings_save(&s) == 0);
+    check!(file_text(&path).as_deref().is_some_and(|t| has_line(t, "live_mark_color=2f6fe4") == 1));
+    // all of them, as a version before 2.5 carries them (unknown lines, kept after its own keys)
+    let lines: String = all.iter().map(|(key, _, words, _)| format!("{key}={}\n", words[0])).collect();
+    let header: Vec<String> = all.iter().map(|(key, _, words, _)| format!("{}={}", &key[5..], words[0])).collect();
+    check!(write_file_atomic(&path, format!("side_button=1\nlink_on=1\n{lines}").as_bytes()) == 0);
+    check!(settings_load(&mut s) == 0 && Some(s.live_look) == none.choose(header.join(",").as_bytes()));
+    check!(settings_save(&s) == 0 && file_text(&path).as_deref().is_some_and(|t| t.contains(&lines)));
     unlink(&path);
 }
 

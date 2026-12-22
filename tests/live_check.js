@@ -12,7 +12,7 @@
 const fs = require('fs');
 const path = require('path');
 const { execFileSync, spawnSync } = require('child_process');
-const { Frames, lightColor, liveBrightness, liveWarmth, pictureLight, BRIGHT_MIN, LOOK_WARMTH, LOOK_BRIGHT, readPen, penMark, drawMark, filmFit, recordType, H264, filmConfig, filmChoices, annexbNals,
+const { Frames, lightColor, liveBrightness, liveWarmth, pictureLight, BRIGHT_MIN, LOOK_WARMTH, LOOK_BRIGHT, liveInvert, readPen, penMark, drawMark, filmFit, recordType, H264, filmConfig, filmChoices, annexbNals,
     annexbSample, avcCOf, mp4Boxes,
         MP4_SCALE, CodecRecorder } = require(path.join(__dirname, '..', 'web', 'live.js'));
 
@@ -76,6 +76,8 @@ light('warmth: kept levels and follow read back', liveWarmth('follow') === null 
     liveWarmth(0) === 0 && liveWarmth(24) === 24 && liveWarmth('30') === 24 && liveWarmth('-2') === 0 && liveWarmth(6.6) === 7);
 light('warmth: halfway where nothing is kept, or nothing readable', LOOK_WARMTH === 12 && liveWarmth(null) === 12 &&
     liveWarmth(undefined) === 12 && liveWarmth('') === 12 && liveWarmth('warm') === 12 && liveWarmth(true) === 12);
+light('invert: 1, 0, and following the Kindle for anything else', liveInvert('1') === true && liveInvert('0') === false &&
+    ['follow', null, undefined, '', 'on', 1, true].every(v => liveInvert(v) === null));
 const ok = light;
 // The pen frame: the stream's own (the pen live_stream.py read), little-endian, and away as null.
 if (pentxt && fs.existsSync(pentxt) && fs.readFileSync(pentxt, 'utf8').trim()) {
@@ -1044,11 +1046,20 @@ ok('fast: disconnected tile transport cannot grow memory indefinitely', fastInk.
 }
 // The size engine's pure parts.
 {
-    const {liveSize, sizeValue, viewSize, zoomStep, anchorScroll, ZOOMS, pipTier, frameRequester, penVideoIn, ratioFit, windowFit} = require('../web/live.js');
+    const {liveSize, sizeValue, sizeWord, sizeOf, viewSize, zoomStep, anchorScroll, ZOOMS, pipTier, frameRequester, penVideoIn, ratioFit, windowFit} = require('../web/live.js');
     ok('size: what the browser remembers: Fit for anything else, kept to 25%..200%',
        liveSize(null).mode === 'fit' && liveSize('fit').mode === 'fit' && liveSize('junk').mode === 'fit' && liveSize('-1').mode === 'fit' &&
        liveSize('width').mode === 'width' && liveSize('0.5').k === 0.5 && liveSize('9').k === 2 && liveSize('0.01').k === 0.25 &&
        sizeValue(liveSize('0.75')) === '0.75' && sizeValue({mode: 'width'}) === 'width');
+    // (httpd.rs refuses any other spelling: rust/src/live_look.rs, percent)
+    let odd = 0;
+    for (let k = ZOOMS[0]; k <= 2; k += 0.000371) {
+        const word = sizeWord({mode: 'scale', k});
+        if (!/^[1-9]\d{1,2}(\.\d?[1-9])?$/.test(word) || Math.abs(sizeOf(word).k - k) > 6e-5) odd++;
+    }
+    ok('size: as the Kindle keeps it: fit, width, or a percent with two decimals at most, back within a hundredth of one', odd === 0 &&
+       ZOOMS.map(k => sizeWord({mode: 'scale', k})).join() === '25,33.33,50,66.67,75,100,150,200' && sizeWord({mode: 'fit'}) === 'fit' && sizeWord({mode: 'width'}) === 'width' &&
+       sizeOf('fit').mode === 'fit' && sizeOf('width').mode === 'width' && sizeOf('junk').mode === 'fit' && sizeOf('900').k === 2);
     const vs = (size, room, tall, ratio, rw = 1860, rh = 2480) => viewSize(size, room, tall, rw, rh, ratio);
     const fit = vs({mode: 'fit'}, 1188, 768, 2);
     ok('size: Fit, the whole page in the room (' + fit.cssW + ' x ' + fit.cssH + ' CSS, ' + fit.w + ' x ' + fit.h + ' px)',

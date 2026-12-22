@@ -27,11 +27,12 @@
 //!   GET /live/stream              the screen, for a paired browser (a viewer child answers it)
 //!   GET /live/pen                 the pen's samples, for a paired browser (a pen viewer child)
 //!   GET /live/time                the Kindle's now_ms(), for a paired browser's latency meter
-//!   GET /live/look                the picture's Warmth and Brightness as the Kindle keeps them (settings.ini
-//!                                 live_warmth, live_brightness; issue #604), for a paired browser at each connection:
-//!                                 {"warmth":12,"brightness":90}, "follow" for the front light's own warmth
-//!   POST /live/look               a paired browser's new choice of them, in its X-Grimoire-Look header
-//!                                 (`warmth=follow`, `brightness=60`, or both, comma-separated), no body
+//!   GET /live/look                what the browsers show the picture with, as the Kindle keeps it (settings.ini's
+//!                                 live_ lines, live_look.rs; issues #604, #642), for a paired browser at each
+//!                                 connection: {"warmth":12,"brightness":90,"invert":null,"mark_color":"2f6fe4",...},
+//!                                 null where no browser has chosen, "follow" for the Kindle's own
+//!   POST /live/look               a paired browser's new choice of any of them, in its X-Grimoire-Look header
+//!                                 (`warmth=follow`, `mark_color=2f6fe4,mark_size=large`), no body
 //!   POST /upload                  a PDF sent from the Share page (issue #175): kept only once the Kindle has
 //!                                 asked and the user said Import (upload.rs has the request's rules)
 //!   POST /link/v2/...             the link's routes (Link to Napture, grimoire-link/2, linkhttp.rs and
@@ -445,10 +446,10 @@ struct State {
     live_for_link: bool,
     live_pairings: i32,
     live_keys: LiveKeys,
-    /// Live view's picture as the Kindle keeps it (#604): (warmth, brightness), as Settings.live_warmth and
-    /// live_brightness have them (httpd_live_look_set), what GET /live/look answers; and whether a browser changed it
-    /// since the app last took it to save (httpd_live_look_take)
-    live_look: (i32, i32),
+    /// Live view's settings as the Kindle keeps them (#604, #642): Settings.live_look, as the app gave it
+    /// (httpd_live_look_set), what GET /live/look answers; and whether a browser changed it since the app last took it
+    /// to save (httpd_live_look_take)
+    live_look: LiveLook,
     live_look_new: bool,
     /// the request being answered is a HEAD
     head: bool,
@@ -504,7 +505,7 @@ impl Default for State {
             owners: 0,
             live_pairings: 0,
             live_keys: LiveKeys::default(),
-            live_look: (LIVE_WARMTH_DEFAULT, LIVE_BRIGHT_DEFAULT),
+            live_look: LiveLook::default(),
             live_look_new: false,
             head: false,
             cl: (0..MAX_CLIENTS).map(|_| Client::new()).collect(),
@@ -744,16 +745,16 @@ pub(crate) fn test_live_key_press(code: i32) -> i32 {
     with(|s| s.live_keys.submit(format!("grimoire_session={token}"), code, 0, 1, now_ms()))
 }
 
-/// Live view's picture as settings.ini keeps it (Settings.live_warmth, live_brightness), given at each Live view start:
-/// what GET /live/look answers until a browser chooses another.
-pub fn httpd_live_look_set(warmth: i32, brightness: i32) {
+/// Live view's settings as settings.ini keeps them (Settings.live_look), given at each Live view start: what GET
+/// /live/look answers until a browser chooses another.
+pub fn httpd_live_look_set(look: LiveLook) {
     with(|s| {
-        s.live_look = (warmth, brightness);
+        s.live_look = look;
         s.live_look_new = false;
     });
 }
 /// The look a paired browser chose (POST /live/look) since the last call, once, for the app to keep in settings.ini.
-pub fn httpd_live_look_take() -> Option<(i32, i32)> {
+pub fn httpd_live_look_take() -> Option<LiveLook> {
     with(|s| std::mem::take(&mut s.live_look_new).then_some(s.live_look))
 }
 
@@ -2505,7 +2506,7 @@ fn parse_live_key(event: &[u8]) -> Option<[i32; 3]> {
     Some(values)
 }
 
-// Live view's picture kept on the Kindle (#604): a bodyless POST with the choice in a bounded non-simple header, as
+// Live view's settings kept on the Kindle (#604, #642): a bodyless POST with the choice in a bounded non-simple header, as
 // /live/key's (another site's script would need a preflight, which this server refuses; a form's simple POST cannot
 // send it). From any paired viewer, Share's or the link's: the look is how the browsers show the picture, never an
 // action on the Kindle. It is the server's at once (the next GET /live/look has it) and the app's to save
@@ -2517,30 +2518,14 @@ fn route_live_look(req: &[u8]) {
         || header_get(req, "Content-Length", 32).is_some_and(|v| v != b"0") {
         return respond_text(400, "no body allowed");
     }
-    let Some(text) = header_get(req, "X-Grimoire-Look", 48) else { return respond_text(400, "look header required") };
-    let Some(look) = parse_live_look(&text, with(|s| s.live_look)) else { return respond_text(400, "bad look") };
-    if with(|s| std::mem::replace(&mut s.live_look, look) != look) {
-        with(|s| s.live_look_new = true);
-        qlog!("live: a browser chose the picture's look (warmth %s, brightness %d)", &live_warmth_text(look.0), look.1);
+    let Some(text) = header_get(req, "X-Grimoire-Look", LIVE_LOOK_MAX) else { return respond_text(400, "look header required") };
+    let was = with(|s| s.live_look);
+    let Some(look) = was.choose(&text) else { return respond_text(400, "bad look") };
+    if look != was {
+        with(|s| (s.live_look, s.live_look_new) = (look, true));
+        qlog!("live: a browser chose how the picture shows (%s)", &look.since(&was));
     }
     respond_text(200, "ok");
-}
-/// X-Grimoire-Look's value: `warmth=<w>`, `brightness=<b>` or both, comma-separated, each once (store.rs
-/// live_warmth_read, live_brightness_read: `follow` or 0..24, and 10..100 in steps of 5), over `look` (warmth,
-/// brightness): what a browser changed, so one viewer's Brightness never undoes another's Warmth. None for anything
-/// else.
-fn parse_live_look(text: &[u8], look: (i32, i32)) -> Option<(i32, i32)> {
-    let (mut warmth, mut brightness) = (None, None);
-    for part in text.split(|&b| b == b',') {
-        let eq = part.iter().position(|&b| b == b'=')?;
-        let (key, v) = (&part[..eq], &part[eq + 1..]);
-        match key {
-            b"warmth" if warmth.is_none() => warmth = Some(live_warmth_read(v)?),
-            b"brightness" if brightness.is_none() => brightness = Some(live_brightness_read(v)?),
-            _ => return None,
-        }
-    }
-    Some((warmth.unwrap_or(look.0), brightness.unwrap_or(look.1)))
 }
 
 fn route_live(path: &[u8], query: &[u8]) {
@@ -2593,12 +2578,10 @@ fn route_live(path: &[u8], query: &[u8]) {
     }
     if path == b"/live/key" { return respond_text(405, "POST only"); }
     if path == b"/live/look" {
-        // (the picture's look as the Kindle keeps it, for every paired viewer at each connection: #604)
+        // (Live view's settings as the Kindle keeps them, for every paired viewer at each connection: #604)
         if session_scopes() & PAIR_LIVE == 0 { return respond_text(401, "pair first"); }
-        let (warmth, brightness) = with(|s| s.live_look);
-        let warmth = if warmth == LIVE_WARMTH_FOLLOW { "\"follow\"".to_string() } else { live_warmth_text(warmth) };
         let mut b = Buf::default();
-        buf_printf!(&mut b, "{\"warmth\":%s,\"brightness\":%s}", &warmth, &live_brightness_text(brightness));
+        buf_puts(&mut b, &with(|s| s.live_look).json());
         respond(200, "application/json", &b, None);
         return;
     }
@@ -5408,11 +5391,11 @@ mod tests {
         state_reset();
     }
 
-    /// Live view's look (#604). GET /live/look answers the picture's Warmth and Brightness as the Kindle keeps them (the
-    /// defaults, halfway and 90%, until the app gives settings.ini's), to a paired Live view session only. POST
-    /// /live/look takes a paired browser's choice from its X-Grimoire-Look header, what it names only, for the app to
-    /// save once; anything else is refused and changes nothing: no session, Live view off, another site, a body, no
-    /// header, one too long, a value out of range or a key twice, a GET with the header, another method.
+    /// Live view's settings (#604, #642). GET /live/look answers them as the Kindle keeps them (none, warmth and
+    /// brightness at halfway and 90%, until the app gives settings.ini's), to a paired Live view session only. POST
+    /// /live/look takes a paired browser's choice of any from its X-Grimoire-Look header, what it names only, for the
+    /// app to save once; anything else is refused whole and changes nothing: no session, Live view off, another site, a
+    /// body, no header, one too long, a value out of range or a key twice, a GET with the header, another method.
     #[test]
     fn live_look_is_kept_from_a_paired_viewer_only() {
         state_reset();
@@ -5428,22 +5411,38 @@ mod tests {
         let body = |t: &str| t.split("\r\n\r\n").nth(1).unwrap_or("").to_string();
         let get = || ask(HTTPD_LIVE, "GET /live/look", &cookie);
         let post = |headers: &str| ask(HTTPD_LIVE, "POST /live/look", &format!("{cookie}{headers}"));
-        // nothing kept: the defaults; then settings.ini's, as the app gives them at Live view's start
+        let of = |t: &str| LiveLook::default().choose(t.as_bytes()).expect(t);
+        // nothing kept: every name, null but for warmth and brightness; then settings.ini's, as the app gives them at
+        // Live view's start
         let t = get();
         assert!(t.starts_with("HTTP/1.0 200 ") && t.contains("Content-Type: application/json"), "{t}");
-        assert_eq!(body(&t), "{\"warmth\":12,\"brightness\":90}");
-        httpd_live_look_set(LIVE_WARMTH_FOLLOW, 60);
-        assert_eq!(body(&get()), "{\"warmth\":\"follow\",\"brightness\":60}");
+        assert_eq!(body(&t), "{\"warmth\":12,\"brightness\":90,\"invert\":null,\"mark_color\":null,\"mark_size\":null,\"pen\":null,\
+            \"toolbar\":null,\"status\":null,\"ahead\":null,\"size\":null,\"monitor\":null,\"clear\":null,\"latency\":null}");
+        httpd_live_look_set(of("warmth=follow,brightness=60,mark_color=012345,pen=0"));
+        let t = body(&get());
+        assert!(t.starts_with("{\"warmth\":\"follow\",\"brightness\":60,\"invert\":null,\"mark_color\":\"012345\",\"mark_size\":null,\"pen\":\"0\","), "{t}");
         assert_eq!(httpd_live_look_take(), None, "given by the app, nothing to save");
         // a paired browser's choice (from the page's own Origin too): what it names only, taken once
         assert!(post("X-Grimoire-Look: brightness=55\r\nOrigin: http://127.0.0.1:8765\r\n").starts_with("HTTP/1.0 200 "));
-        assert_eq!(httpd_live_look_take(), Some((LIVE_WARMTH_FOLLOW, 55)));
+        assert_eq!(httpd_live_look_take(), Some(of("warmth=follow,brightness=55,mark_color=012345,pen=0")));
         assert_eq!(httpd_live_look_take(), None, "once");
+        // every setting, all in one header, each at its longest: the bound holds them, and not a byte more
+        let longest = "warmth=follow,brightness=100,invert=follow,mark_color=F03C28,mark_size=medium,pen=0,toolbar=0,status=0,ahead=10,\
+            size=133.33,monitor=1,clear=1,latency=1";
+        assert_eq!((longest.split(',').count(), longest.len()), (LIVE_SETTINGS.len(), LIVE_LOOK_MAX - 1));
+        assert!(post(&format!("X-Grimoire-Look: {longest}\r\n")).starts_with("HTTP/1.0 200 "));
+        assert_eq!(httpd_live_look_take(), Some(of(longest)));
+        assert_eq!(body(&get()), "{\"warmth\":\"follow\",\"brightness\":100,\"invert\":\"follow\",\"mark_color\":\"f03c28\",\
+            \"mark_size\":\"medium\",\"pen\":\"0\",\"toolbar\":\"0\",\"status\":\"0\",\"ahead\":\"10\",\"size\":\"133.33\",\"monitor\":\"1\",\
+            \"clear\":\"1\",\"latency\":\"1\"}", "a color in small letters");
+        assert!(post(&format!("X-Grimoire-Look: {longest},\r\n")).ends_with("look header required\n"), "one more is no header");
         assert!(post("X-Grimoire-Look: warmth=24,brightness=100\r\n").starts_with("HTTP/1.0 200 "));
         assert!(post("X-Grimoire-Look: warmth=0\r\nContent-Length: 0\r\n").starts_with("HTTP/1.0 200 "));
-        assert_eq!(httpd_live_look_take(), Some((0, 100)), "the newest");
-        assert_eq!(body(&get()), "{\"warmth\":0,\"brightness\":100}", "for every viewer's next connection");
-        assert!(post("X-Grimoire-Look: brightness=100,warmth=0\r\n").starts_with("HTTP/1.0 200 "));
+        let newest = longest.replace("warmth=follow", "warmth=0");
+        assert_eq!(httpd_live_look_take(), Some(of(&newest)), "the newest");
+        let answer = body(&get());
+        assert!(answer.starts_with("{\"warmth\":0,\"brightness\":100,"), "for every viewer's next connection: {answer}");
+        assert!(post("X-Grimoire-Look: brightness=100,warmth=0,latency=1\r\n").starts_with("HTTP/1.0 200 "));
         assert_eq!(httpd_live_look_take(), None, "the same again: nothing to save");
         // refused, whatever else the request says
         let look = "X-Grimoire-Look: warmth=5\r\n";
@@ -5457,7 +5456,7 @@ mod tests {
             (HTTPD_LIVE, "POST /live/look", format!("{cookie}{look}Content-Length: 9\r\n"), "400 "),
             (HTTPD_LIVE, "POST /live/look", format!("{cookie}{look}Transfer-Encoding: chunked\r\n"), "400 "),
             (HTTPD_LIVE, "POST /live/look", cookie.clone(), "400 "),
-            (HTTPD_LIVE, "POST /live/look", format!("{cookie}X-Grimoire-Look: warmth=5,brightness=50{}\r\n", " ".repeat(30)), "400 "),
+            (HTTPD_LIVE, "POST /live/look", format!("{cookie}X-Grimoire-Look: warmth=5{}\r\n", " ".repeat(LIVE_LOOK_MAX)), "400 "),
             (HTTPD_LIVE, "POST /live/look?warmth=5", format!("{cookie}{look}"), "405 "),
             (HTTPD_LIVE, "PUT /live/look", format!("{cookie}{look}"), "405 "),
             (HTTPD_LIVE, "DELETE /live/look", format!("{cookie}{look}"), "405 "),
@@ -5466,18 +5465,19 @@ mod tests {
             let t = ask(*owners, line, headers);
             assert!(t.starts_with(&format!("HTTP/1.0 {status}")), "{line} {headers:?}: {t}");
         }
-        // (a header of 48 bytes or more is no header: none that reads is that long)
-        assert!(post(&format!("X-Grimoire-Look: warmth=5,brightness=50{}\r\n", " ".repeat(30))).ends_with("look header required\n"));
         for bad in ["warmth=25", "warmth=-1", "warmth=07", "warmth=1.5", "warmth=", "warmth", "Warmth=5", "warmth=Follow", "brightness=5",
             "brightness=92", "brightness=105", "brightness=0", "brightness=090", "warmth=5,warmth=6", "brightness=50,brightness=50",
-            "warmth=5,", ",warmth=5", "warmth=5;brightness=50", "invert=1", "warmth=5,invert=1", ""] {
+            "warmth=5,", ",warmth=5", "warmth=5;brightness=50", "tint=1", "warmth=5,tint=1", "live_warmth=5", "invert=on", "invert=null",
+            "mark_color=#2f6fe4", "mark_color=2f6fe", "mark_color=2f6fe4a", "mark_color=<b>abc", "mark_color=%32f6fe", "mark_color=", "mark_size=huge",
+            "mark_size=Small", "pen=2", "pen=", "toolbar=no", "status=01", "ahead=7", "ahead=12", "size=24.9", "size=201", "size=50.0", "size=0.5", "size=50%",
+            "size=Width", "monitor=on", "clear=-1", "latency=true", "pen=0,mark_color=red", "mark_color=2f6fe4,mark_color=2f6fe4", "toolbar=0,brightness=41", ""] {
             let t = post(&format!("X-Grimoire-Look: {bad}\r\n"));
             assert!(t.starts_with("HTTP/1.0 400 "), "{bad}: {t}");
         }
         // a GET carrying the header answers the look and changes nothing
         assert!(ask(HTTPD_LIVE, "GET /live/look", &format!("{cookie}{look}")).starts_with("HTTP/1.0 200 "));
         assert_eq!(httpd_live_look_take(), None, "nothing refused changed the look");
-        assert_eq!(body(&get()), "{\"warmth\":0,\"brightness\":100}");
+        assert_eq!(body(&get()), answer);
         pair_reset();
         state_reset();
     }

@@ -4396,6 +4396,39 @@ at first. Do each of these at 8 and at 0, then at 10, in Safari and in Chrome, o
 11. **Record** while writing quickly at 10 ms and play the file: is the dot where the ink comes, never ahead of it?
 12. **Kept**: choose 0, load the page again, Latency on: is it 0? With Latency off, is the choice gone from the page?
 
+## 2.5, Live view remembers its settings (issue #642): device and browser checks
+
+Not yet seen in any browser. Automated, in `make check`: the words settings.ini and `/live/look` take and refuse
+(rust/tests/test_format.rs, httpd.rs), the save at the app's next tick (app.rs, and tests/live_stream.py on the real
+server), and each control of the page on a stand-in Kindle (tests/live_browser_check.js, keptChecks). In two browsers, A
+and B, both paired:
+
+1. **Each control**: in A, change every one of View settings (Invert, Warmth, Brightness, Transparent paper, Show pen, the
+   dot's color and its size, Show toolbar, Show clock and battery, Latency, and Drawn ahead beside the figures), the size
+   and Monitor mode. Load the page again: is each as it was left, from the first moment, with no flash of the red dot or
+   of an uninverted page?
+2. **Over a restart**: close Grimoire, start it, open Live view in A again. Is it all still there?
+3. **The other browser**: open the page in B, for the first time. Has it the dot's color and size and the rest from A?
+   Change the dot's color in B, then load A again: has A the color from B, and its own size and Monitor mode still?
+4. **The color picker**: open Other color and drag about in it for ten seconds. Does the dot follow, and does
+   `grimoire.log` have one line, `live: a browser chose how the picture shows (mark_color=...)`, for each rest, not a
+   stream of them? In Safari, whose picker is a window of its own, leave it open and turn the Kindle's Wi-Fi off and on:
+   does the color stay as picked? Then close the picker with Esc, choosing nothing, click the page, and change the color
+   in B: has A the color from B after the Wi-Fi was off and on once more?
+5. **Asleep**: with the Kindle asleep, change the dot's size in A. Wake it, A's page left as it is: does B have the size
+   once it is loaded again, a few seconds after? The same, with A's tab closed before the Kindle wakes and opened again
+   after.
+6. **After the update**: a browser that had a dot of another color, a size or a switch changed before this version: is it
+   all as it was at the first connection, and does B then start with it?
+7. **As on the Kindle**: Invert on and Warmth moved, press it, load the page again: do both follow the Kindle?
+8. **Monitor mode with Show pen off**: does the pen stay hidden as Monitor mode goes on and off?
+9. **Napture's Live view**, which keeps nothing of its own: does it open in the newest settings, and does a choice made in
+   it show in A after a reload?
+10. **Closed at once**: in A, press another color and close the tab in the same moment. Load B: has it the color? Choose
+    another in B, then open A again: has A the color from B? (In Safari, Chrome and Firefox.)
+11. **Two tabs of A**: with the Kindle's Wi-Fi off, press blue in one tab and close it. Wi-Fi on: does the other tab turn
+    blue as it connects again, and has B blue after a reload?
+
 ## 2.5, Custom layouts and planners (issue #493): device checks
 
 Not yet run on a device. The Mac's tests cover the model, drawing, storage, the builder's fit on 1404 x 1872, 1860 x
