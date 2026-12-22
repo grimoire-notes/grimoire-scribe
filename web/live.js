@@ -1354,7 +1354,7 @@
     // has not been presented (0: none is out); at, until, segs, count, key, dot, size, on, exclude:
     // what its last frame shows (pvidStill).
     const penVideo = penVideoIn(window, framesOnRequest);
-    const pvid = {live: false, shown: false, off: false, video: null, track: null, out: null, outCtx: null, pic: null, unit: 1,
+    const pvid = {live: false, shown: false, off: false, video: null, track: null, out: null, outCtx: null, pic: null, layer: null, unit: 1,
         frame: null, seen: null, over: null, changed: null, whole: true, since: 0, presented: 0, sentAt: 0, waits: 0, asked: false,
         watched: false, restAt: 0, resting: false, at: null, until: 0, segs: null, count: 0, key: '', dot: '', size: '', on: true, exclude: true};
     // (rafAsked, tickAsked: a frame asked of each clock and not come yet, so a hidden tab, whose
@@ -1366,12 +1366,13 @@
     let frameWas = -Infinity;  // (the frame before the last one: frameAt until then)
     // The quick clock (#632, penVideo only): the pen's video, and video PiP while this tab shows, are
     // drawn in a microtask once the read that brought something is done with (quickSoon), at most
-    // once in QUICK_GAP ms, and never for more than half of the time (quickGap: twice what the last one
-    // took). What comes sooner, and what the playout has still to show, waits for a timer of the
-    // rest of that; an animation frame asks too, so a timer the browser holds back costs one frame
-    // at most. All ask quickRun, which draws only when it is time, so no two draw the same.
-    // quickWant: something is to be drawn; quickAsked, quickTimer: a microtask, a timer is out.
-    const QUICK_GAP = 4;
+    // once in QUICK_GAP ms. One that took long (a page turn, a stall) leaves the page as long again
+    // for the rest, QUICK_REST ms at most (quickGap, from its start), so no run of slow ones holds
+    // the page. What comes sooner, and what the playout has still to show, waits for a timer of the
+    // rest of that; an animation frame asks too, so a timer the browser holds back costs one frame at
+    // most. All ask quickRun, which draws only when it is time, so no two draw the same. quickWant:
+    // something is to be drawn; quickAsked, quickTimer: a microtask, a timer is out.
+    const QUICK_GAP = 4, QUICK_REST = 16;
     let quickWant = false, quickAsked = false, quickTimer = false, quickAt = -Infinity, quickGap = QUICK_GAP;
     function quickOn() { return penVideo && !activeDocument().hidden && (vpip.on || pvid.live); }
     function quickSoon() {
@@ -1395,7 +1396,8 @@
         quickAt = now;
         if (vpip.on) frame();
         else pvidFrame(now);
-        quickGap = Math.max(QUICK_GAP, 2 * (performance.now() - now));
+        const took = performance.now() - now;
+        quickGap = Math.max(QUICK_GAP, took + Math.min(QUICK_REST, took));
     }
     // light: only the pen moved on (the same state, no new stroke), which may wait for the next.
     function frameSoon(light) {
@@ -2273,7 +2275,7 @@
             if (t.scratch.width !== w || t.scratch.height !== h) { t.scratch.width = w; t.scratch.height = h; }
         } else c.putImageData(t.pic.img, 0, 0, box.x, box.y, box.w, box.h);  // (the view's own pixels, kept in memory; opaque)
         if (inkBox) ink.draw(c, k, {invert: inverted(), clear, light, exclude: layerOn[0]},
-            t.scratch ? {canvas: t.scratch, ctx: t.scratchCtx} : inkScratch(w, h), until);
+            t.layer || {canvas: t.scratch, ctx: t.scratchCtx}, until);
         if (m) drawMark(c, m);
         c.restore();
         return true;
@@ -2333,7 +2335,8 @@
     function pvidMake() {
         const out = document.createElement('canvas'), v = document.createElement('video');
         try {
-            const c = out.getContext('2d', {alpha: false, willReadFrequently: true});  // (in memory: each frame sent is read back)
+            // (in memory: each frame sent is read back whole, 0.7 ms at 1326 x 1768, 4 to 5 from the GPU)
+            const c = out.getContext('2d', {alpha: false, willReadFrequently: true});
             out.width = view.width;
             out.height = view.height;
             const stream = out.captureStream(0), track = stream.getVideoTracks()[0];
@@ -2345,20 +2348,35 @@
             v.style.cssText = penLayer.style.cssText;
             v.srcObject = stream;
             track.onended = () => { if (pvid.track === track) pvidDrop(true); };
-            Object.assign(pvid, {out, outCtx: c, track, video: v, pic: viewPic, frame: frameRequester(stream, track), whole: true,
+            Object.assign(pvid, {out, outCtx: c, track, video: v, pic: viewPic, layer: pvidLayer, frame: frameRequester(stream, track), whole: true,
                 seen: (now, meta) => { if (pvid.video === v) pvidSeen(meta || {}); }});
         } catch (e) { pvid.live = false; pvid.off = true; return false; }
         stage.append(v);
         pvidPlay();
         return true;
     }
+    // Its canvas for a see-through run (FastInk.draw's layer), in memory as out is: the page's own,
+    // on the GPU, would be read back whole at each frame (measured: 2 to 3 ms a frame, 1 with this).
+    // Made when the first such run is drawn, so a pen that covers never has it.
+    const pvidLayer = {made: null, get canvas() { return this.at().canvas; }, get ctx() { return this.at().ctx; }, at() {
+        const {width, height} = pvid.out;
+        if (!this.made) {
+            const canvas = document.createElement('canvas');
+            this.made = {canvas, ctx: canvas.getContext('2d', cpu)};
+        }
+        const c = this.made.canvas;
+        if (c.width !== width || c.height !== height) { c.width = width; c.height = height; }
+        return this.made;
+    }};
     function pvidDrop(off) {
         pvid.live = false;
         pvid.off = !!off;
         const {video, track, out} = pvid;
         if (!video) return;
         pvidHide();
-        Object.assign(pvid, {out: null, outCtx: null, track: null, video: null, pic: null, frame: null, seen: null, waits: 0, asked: false});
+        Object.assign(pvid, {out: null, outCtx: null, track: null, video: null, pic: null, layer: null, frame: null, seen: null, waits: 0, asked: false});
+        if (pvidLayer.made) pvidLayer.made.canvas.width = pvidLayer.made.canvas.height = 0;
+        pvidLayer.made = null;
         track.onended = null;
         if (track.stop) track.stop();
         video.srcObject = null;

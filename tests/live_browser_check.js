@@ -572,8 +572,8 @@ async function safariChecks(ok) {
         q.fast.push(packet([q.at(60, 60, {state: 1})]));
         await turn();
         const v = q.pen, stage = q.elements.find(e => e.className === 'stage'), out = v && v.srcObject.canvas;
-        ok('pen video: made as the pen comes, last in the picture, one canvas of the view\'s size (and the see-through ink\'s, which the page has too)',
-            !!v && stage.kids[stage.kids.length - 1] === v && out.width === 180 && out.height === 240 && q.canvases.length <= made + 1 && v.srcObject.track.fps === 0);
+        ok('pen video: made as the pen comes, last in the picture, one canvas of the view\'s size and no other',
+            !!v && stage.kids[stage.kids.length - 1] === v && out.width === 180 && out.height === 240 && q.canvases.length === made + 1 && v.srcObject.track.fps === 0);
         ok('pen video: over the view exactly, muted, inline, no controls, hidden from screen readers, not offered to float or to play elsewhere',
             v.style.cssText === q.canvases[4].style.cssText && v.muted && v.playsInline && v.autoplay && !v.controls && v['@aria-hidden'] === 'true' &&
             v.disablePictureInPicture && v.disableRemotePlayback);
@@ -612,11 +612,38 @@ async function safariChecks(ok) {
         const out = q.pen.srcObject.canvas, last = out.ctx.calls.filter(c => c[0] === 'arc').pop();
         ok('pen video: what is still to play is drawn by the timer alone, to the last sample, and then nothing', Math.abs(last[1] - 140.5 * 0.75) < 1e-6 &&
             q.sent[q.sent.length - 1].at < q.now - 20);
+        const made = () => q.canvases.filter(c => c.width === 180 && c.height === 240).length, had = made();
+        q.fast.push(packet([q.at(50, 100, {down: true}), q.at(60, 100), q.at(70, 100)])); await turn(); await q.run(30);
+        const pen = made();
+        q.fast.push(styleOf(4, 0.4, SW, SH)); q.fast.push(packet([q.at(80, 100, {down: true}), q.at(90, 100), q.at(100, 100)])); await turn(); await q.run(30);
+        const seen = made();
+        for (let i = 0; i < 20; i++) { q.fast.push(packet([q.at(101 + i, 100)])); await turn(); await q.run(4); }
+        ok('pen video: a second canvas only once a see-through tool draws, and no other for its frames', pen === had && seen === had + 1 && made() === seen);
         const n = q.sent.length;
         for (let i = 0; i < 6; i++) { q.fast.push(packet([q.at(140, 60, {state: 1})])); await turn(); await q.run(5); }
         const lifted = q.sent.length;
         for (let i = 0; i < 6; i++) { q.fast.push(packet([q.at(140, 60, {state: 1})])); await turn(); await q.run(5); }
         ok('pen video: a pen held still sends no frame again', lifted > n && q.sent.length === lifted);
+    }
+    // A frame that takes long (a stall, a page turn) leaves the page as long again, 16 ms at most.
+    {
+        const slow = [];
+        const q = await writing(SAFARI);
+        await q.near(2);
+        const after = async ms => {
+            await q.run(20);
+            const c = q.pen.srcObject.canvas.ctx, put = c.putImageData;
+            c.putImageData = (...a) => { c.putImageData = put; q.advance(ms); return put(...a); };
+            q.fast.push(packet([q.at(100 + ms % 9, 60, {state: 1})])); await turn();
+            const n = q.sent.length, t = q.sent[n - 1].at - ms;
+            q.raf.length = 0;
+            let x = 0;
+            await q.run(40, async () => { q.fast.push(packet([q.at(60 + x++, 60, {state: 1})])); await turn(); });
+            slow.push(q.sent[n].at - t);
+        };
+        await after(0); await after(6); await after(300);
+        ok('pen video: a slow frame leaves the page as long again, 16 ms at most: the next after ' + slow.join(', ') + ' ms for frames of 0, 6 and 300',
+            slow[0] === 4 && slow[1] === 12 && slow[2] >= 316 && slow[2] <= 320);
     }
     // The playout paces it: samples in bursts of 16 ms, the dot of each frame where a playout of the
     // check's own, fed the same and asked at the same times, has got to, never at the newest of a burst.
