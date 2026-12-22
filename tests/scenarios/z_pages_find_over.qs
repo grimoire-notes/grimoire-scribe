@@ -23,6 +23,9 @@ wait 1100
 fpath 1400 1300 600 1320 200
 wait 300
 expect editor.pages.screen is 2
+# (its pages' previews drawn: ones that land under the sheet refresh the whole grid as it closes)
+waitbg
+wait 200
 tap panel pages.multi
 wait 100
 tap panel pages.page.11
