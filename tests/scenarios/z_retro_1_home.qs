@@ -17,12 +17,12 @@ clock 1795772460
 wait 300
 expect screen is library
 expect library.pages is 2
+expect toast is Last update failed. See grimoire.log.
 tap library folder.School
 wait 300
 waitbg
 tap library back
 wait 300
-expect toast is Last update failed. See grimoire.log.
 expect screen.fresh is yes
 shot 01-home-toast
 tap library add
