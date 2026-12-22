@@ -250,7 +250,8 @@ const _: () = assert!(cfg!(target_has_atomic = "32"), "the tile marks must work 
 // no byte of its own. capture, raw_map and each layer are written the same way (Seq), and blocked
 // is live_set_blocked's. ring_only: GRIMOIRE_LIVE_PEN_SOURCE=ring (tests and measurements: the pen
 // viewers take the samples from the ring even where a raw digitizer is). piped: the newest frame
-// (its identity) each pen viewer has taken from its pipe, 0 before the first: the viewer writes it.
+// (its identity) each pen viewer has taken from its pipe, 0 before the first, and piped_idle whether
+// it stands waiting for more: the viewer writes both.
 #[repr(C)]
 struct Shared {
     epoch: AtomicU32,
@@ -271,6 +272,7 @@ struct Shared {
     blocked: AtomicU32,
     ring_only: AtomicU32,
     piped: [AtomicU32; LIVE_VIEWERS],
+    piped_idle: [AtomicU32; LIVE_VIEWERS],
     capture: Seq<CAPTURE_WORDS>,
     raw_map: Seq<MAP_WORDS>,
     raw_epoch: AtomicU32,
@@ -584,16 +586,28 @@ pub fn live_viewers() -> i32 {
     })
 }
 
-/// Each pen viewer slot: None while no viewer has it, else the newest frame (its identity) that
-/// viewer has taken from its pipe (LiveRawMap.pipe), whether or not it was one to send; 0 before the
-/// first and where the source is no pipe. The slots are the pipes' numbers, so the platform's writer
-/// knows which have a reader.
-pub fn live_pen_pipes() -> [Option<u32>; LIVE_VIEWERS] {
+/// A pen viewer, as a platform that fills its pipe sees it (live_pen_pipes).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct LivePenPipe {
+    /// its process: another one in the same slot is another viewer
+    pub viewer: i32,
+    /// the newest frame (its identity) it has taken from its pipe (LiveRawMap.pipe), whether or not
+    /// it was one to send; 0 before the first and where the source is no pipe
+    pub seen: u32,
+    /// it stands waiting for what comes next. Not while it sends: a browser that takes nothing holds
+    /// it there for up to a second, and its pipe is read again after that.
+    pub waiting: bool,
+}
+
+/// Each pen viewer slot: None while no viewer has it. The slots are the pipes' numbers, so the
+/// platform's writer knows which have a reader.
+pub fn live_pen_pipes() -> [Option<LivePenPipe>; LIVE_VIEWERS] {
     let mut out = [None; LIVE_VIEWERS];
     let Some(f) = frame() else { return out };
     let v = with(|s| s.v);
     for (i, o) in out.iter_mut().enumerate() {
-        *o = (v[LIVE_VIEWERS + i].pid > 0).then(|| f.sh().piped[i].load(SeqCst));
+        let viewer = v[LIVE_VIEWERS + i].pid;
+        *o = (viewer > 0).then(|| LivePenPipe { viewer, seen: f.sh().piped[i].load(SeqCst), waiting: f.sh().piped_idle[i].load(SeqCst) != 0 });
     }
     out
 }
@@ -2433,8 +2447,11 @@ fn pen_main(f: Frame, slot: usize, fd: i32, wake: i32, parent: libc::pid_t) -> !
             libc::pollfd { fd, events: libc::POLLIN, revents: 0 },
             libc::pollfd { fd: rfd, events: libc::POLLIN, revents: 0 },
         ];
+        let idle = &sh.piped_idle[slot - LIVE_VIEWERS]; // (live_pen_pipes)
+        idle.store(1, SeqCst);
         // SAFETY: poll reads and writes the pollfds of the local array (a negative fd is skipped).
         let got = unsafe { libc::poll(pf.as_mut_ptr(), if rfd >= 0 { 3 } else { 2 }, 1000) };
+        idle.store(0, SeqCst);
         if got < 0 && errno() != libc::EINTR {
             break;
         }
@@ -2875,6 +2892,7 @@ fn take_viewer(fd: i32, fast: bool, link: Option<&str>) -> bool {
     f.sh().woken[slot as usize].store(0, SeqCst); // (a new child reads the frame first thing)
     if fast {
         f.sh().piped[slot as usize - LIVE_VIEWERS].store(0, SeqCst); // (it has read nothing yet)
+        f.sh().piped_idle[slot as usize - LIVE_VIEWERS].store(0, SeqCst);
     }
     // SAFETY: getpid takes no arguments. (The child compares its parent with it: see viewer_main.)
     let parent = unsafe { libc::getpid() };

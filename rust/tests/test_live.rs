@@ -1267,26 +1267,43 @@ fn pipe_writer(path: &str) -> i32 {
     -1
 }
 
-// Each pen viewer reads its own pipe, while the main loop does nothing at all: whole frames as they come;
-// a drop breaks the stroke and the pen still down starts one of its own there; a writer that goes and
-// comes back is read on; what an ended viewer left in its pipe is never read by the next; asleep nothing
-// has the pipe open, and the wake opens it again.
-fn each_pen_viewer_reads_its_own_pipe() {
+/// The newest frame each pen viewer has taken from its pipe (live_pen_pipes).
+fn taken() -> [Option<u32>; LIVE_VIEWERS] {
+    live_pen_pipes().map(|p| p.map(|p| p.seen))
+}
+
+/// The time of a frame made now, in microseconds.
+fn stamp() -> u64 {
+    let (sec, usec) = mono_now();
+    sec * 1_000_000 + usec
+}
+
+/// The pipes of a stem of this test's own, made: the stem and the paths.
+fn make_pipes(name: &str) -> (String, [String; 2]) {
     let mut dir = tl_tmp();
-    if dir.len() + "/penpipe-4294967295.1".len() > 127 {
+    if dir.len() + name.len() + "/-4294967295.1".len() > 127 {
         dir = "/tmp".into(); // (as a_pen_viewer_reads_the_raw_node_itself)
     }
     let _ = std::fs::create_dir_all(&dir);
     // SAFETY: getpid takes no arguments.
-    let stem = cformat!("%s/penpipe-%d", &dir, unsafe { libc::getpid() });
+    let stem = cformat!("%s/%s-%d", &dir, name, unsafe { libc::getpid() });
     let paths = [live_pipe_path(&stem, 0), live_pipe_path(&stem, 1)];
-    check!(paths[1] == format!("{stem}.1"));
     for p in &paths {
         let c = std::ffi::CString::new(p.as_str()).unwrap();
         // SAFETY: unlink and mkfifo read the NUL-terminated path.
         unsafe { libc::unlink(c.as_ptr()) };
         check!(unsafe { libc::mkfifo(c.as_ptr(), 0o600) } == 0);
     }
+    (stem, paths)
+}
+
+// Each pen viewer reads its own pipe, while the main loop does nothing at all: whole frames as they come;
+// a drop breaks the stroke and the pen still down starts one of its own there; a writer that goes and
+// comes back is read on; what an ended viewer left in its pipe is never read by the next; asleep nothing
+// has the pipe open, and the wake opens it again.
+fn each_pen_viewer_reads_its_own_pipe() {
+    let (stem, paths) = make_pipes("penpipe");
+    check!(paths[1] == format!("{stem}.1"));
     check!(live_start(300, 400) == 0);
     check!(live_pen_pipes() == [None, None]);
     let style = LiveStyle { enabled: 1, tool: 2, clip: Rect { x: 0, y: 0, w: 300, h: 400 }, ..Default::default() };
@@ -1304,9 +1321,9 @@ fn each_pen_viewer_reads_its_own_pipe() {
     };
     // (the last free slot is taken first)
     let b = join();
-    check!(live_pen_pipes() == [None, Some(0)]);
+    check!(taken() == [None, Some(0)]);
     let a = join();
-    check!(live_pen_pipes() == [Some(0), Some(0)]);
+    check!(taken() == [Some(0), Some(0)]);
     let (wa, wb) = (pipe_writer(&paths[0]), pipe_writer(&paths[1]));
     check!(wa >= 0 && wb >= 0);
     let (sec, usec) = mono_now();
@@ -1323,7 +1340,9 @@ fn each_pen_viewer_reads_its_own_pipe() {
         check!(flags == vec![(t0 as u32, LIVE_PEN_HOVER as u8, 0), (t0 as u32 + 2000, LIVE_PEN_TOUCH as u8, LIVE_DOWN | LIVE_DRAW), (t0 as u32 + 4000, LIVE_PEN_TOUCH as u8, LIVE_DRAW)]);
     }
     sleep_ms(50); // (said once they are on their way)
-    check!(live_pen_pipes() == [Some(t0 as u32 + 4000); 2]);
+    check!(taken() == [Some(t0 as u32 + 4000); 2]);
+    let one = live_pen_pipes()[1];
+    check!(one.is_some_and(|p| p.viewer > 0 && p.waiting));
     // The writer found the pipe full and dropped frames, a lift and another pen-down among them: the
     // frame after says it all, and is a stroke's first with the line broken before it.
     let mut evs = vec![raw_ev(sec, usec, SYN, 3, 0), raw_ev(sec, usec, SYN, 0, 0)];
@@ -1351,7 +1370,7 @@ fn each_pen_viewer_reads_its_own_pipe() {
         }
         sleep_ms(10);
     }
-    check!(live_pen_pipes() == [Some(t0 as u32 + 200_000), None]);
+    check!(taken() == [Some(t0 as u32 + 200_000), None]);
     let half = whole_frame(t0 + 210_000, true, false, true, 250, 100)[6..].iter().flat_map(ev_bytes).collect::<Vec<u8>>();
     // SAFETY: write reads the bytes we own. (Rust's test program ignores SIGPIPE: an EPIPE here.)
     check!(unsafe { libc::write(wb, half.as_ptr() as *const libc::c_void, half.len()) } < 0);
@@ -1363,7 +1382,8 @@ fn each_pen_viewer_reads_its_own_pipe() {
     let b = join();
     sleep_ms(100);
     close(keep);
-    check!(live_pen_pipes()[1] == Some(0));
+    check!(taken()[1] == Some(0));
+    check!(live_pen_pipes()[1].map(|p| p.viewer) != one.map(|p| p.viewer)); // (another viewer in the same slot)
     write_events(wb, &whole_frame(t0 + 300_000, true, false, false, 260, 0));
     let got = next_samples(b, 1, &mut frames);
     check!(got.len() == 1 && u32_(&got[0].1) == t0 as u32 + 300_000 && got[0].1[17] == 0);
@@ -1372,7 +1392,7 @@ fn each_pen_viewer_reads_its_own_pipe() {
     let mut st = [0u8; 3];
     check!(next_state(a, &mut st) && next_state(b, &mut st));
     sleep_ms(50);
-    let asleep = whole_frame(t0 + 400_000, true, false, true, 270, 900).iter().flat_map(ev_bytes).collect::<Vec<u8>>();
+    let asleep = whole_frame(stamp(), true, false, true, 270, 900).iter().flat_map(ev_bytes).collect::<Vec<u8>>();
     // SAFETY: as above.
     check!(unsafe { libc::write(wa, asleep.as_ptr() as *const libc::c_void, asleep.len()) } < 0);
     live_set_state(LIVE_AWAKE);
@@ -1380,18 +1400,18 @@ fn each_pen_viewer_reads_its_own_pipe() {
         check!(next_kind(fd, LIVE_HELLO).is_some() && next_kind(fd, LIVE_SAMPLES).is_some());
     }
     sleep_ms(50);
-    write_events(wa, &whole_frame(t0 + 500_000, true, false, true, 280, 900));
+    let t = stamp();
+    write_events(wa, &whole_frame(t, true, false, true, 280, 900));
     let got = next_samples(a, 1, &mut frames);
-    check!(got.len() == 1 && u32_(&got[0].1) == t0 as u32 + 500_000 && got[0].1[17] == LIVE_DOWN | LIVE_DRAW);
+    check!(got.len() == 1 && u32_(&got[0].1) == t as u32 && got[0].1[17] == LIVE_DOWN | LIVE_DRAW);
     // The pairing card, and a password being typed: the same.
-    for (i, private) in [false, true].into_iter().enumerate() {
-        let t = t0 + 600_000 + i as u64 * 100_000;
+    for private in [false, true] {
         let hold = |on: bool| if private { live_set_private(on) } else { live_set_state(if on { LIVE_PAIRING } else { LIVE_AWAKE }) };
         hold(true);
         let told = if private { LIVE_PRIVATE } else { LIVE_PAIRING } as u8;
         check!(next_state(a, &mut st) && st[0] == told && next_state(b, &mut st) && st[0] == told);
         sleep_ms(50);
-        let held = whole_frame(t, true, false, true, 281, 900).iter().flat_map(ev_bytes).collect::<Vec<u8>>();
+        let held = whole_frame(stamp(), true, false, true, 281, 900).iter().flat_map(ev_bytes).collect::<Vec<u8>>();
         // SAFETY: as above.
         check!(unsafe { libc::write(wa, held.as_ptr() as *const libc::c_void, held.len()) } < 0);
         check!(quiet(a, 100) && quiet(b, 100));
@@ -1400,18 +1420,19 @@ fn each_pen_viewer_reads_its_own_pipe() {
             check!(next_kind(fd, LIVE_HELLO).is_some() && next_kind(fd, LIVE_SAMPLES).is_some());
         }
         sleep_ms(50);
-        write_events(wa, &whole_frame(t + 50_000, true, false, true, 282, 900));
+        let t = stamp();
+        write_events(wa, &whole_frame(t, true, false, true, 282, 900));
         let got = next_samples(a, 1, &mut frames);
-        check!(got.len() == 1 && u32_(&got[0].1) == t as u32 + 50_000 && got[0].1[17] == LIVE_DOWN | LIVE_DRAW);
+        check!(got.len() == 1 && u32_(&got[0].1) == t as u32 && got[0].1[17] == LIVE_DOWN | LIVE_DRAW);
     }
     // The input another's (LiveCapture.ok): the pipe is read empty and nothing of it sent, and a contact
     // held through that draws nothing after.
     let cap = |ok, editor, handled| live_set_capture(&LiveCapture { ok, editor, handled, styles: [[style; 4]; 2] });
-    let t = t0 + 800_000;
+    let t = stamp();
     let id = |du: u64| (t + du) as u32;
     cap(false, true, 0);
     write_events(wa, &whole_frame(t, true, false, true, 283, 900));
-    check!(quiet(a, 100) && live_pen_pipes()[0] == Some(id(0)));
+    check!(quiet(a, 100) && taken()[0] == Some(id(0)));
     cap(true, true, 0);
     write_events(wa, &whole_frame(t + 2000, true, false, true, 284, 900));
     let got = next_samples(a, 1, &mut frames);
@@ -1436,9 +1457,10 @@ fn each_pen_viewer_reads_its_own_pipe() {
     let before = got.last().map_or(0, |g| g.0);
     live_reset();
     check!(next_kind(a, LIVE_HELLO).is_some() && next_kind(a, LIVE_SAMPLES).is_some());
-    write_events(wa, &whole_frame(t + 14_000, true, false, true, 288, 900));
+    let t = stamp();
+    write_events(wa, &whole_frame(t, true, false, true, 288, 900));
     let got = next_samples(a, 1, &mut frames);
-    check!(got.len() == 1 && got[0].0 == before + 1 && u32_(&got[0].1) == id(14_000) && got[0].1[17] == 0);
+    check!(got.len() == 1 && got[0].0 == before + 1 && u32_(&got[0].1) == t as u32 && got[0].1[17] == 0);
     live_stop();
     check!(live_pen_pipes() == [None, None]);
     for fd in [a, b, wa, wb] {

@@ -232,8 +232,10 @@ app's user can read. What it writes there:
 
 `input_raw_pressure` is the platform's own fit of the pressure, if it has one; a pen viewer asks it, in its own
 process, so it answers from its arguments alone. `live::live_pen_pipes` says which slots have a viewer (nobody else
-opens a pipe) and the newest frame each has taken. The default is no digitizer: the samples then wait for the main
-loop. The simulator's `GRIMOIRE_SIM_RAWPEN_PIPE` is that answer for the tests (docs/SIM.md).
+opens a pipe) and which one, by its process, the newest frame each has taken, and whether it stands waiting for more:
+one that does not may be held in a send by its browser for a second, which says nothing about its pipe. The default is
+no digitizer: the samples then wait for the main loop. The simulator's `GRIMOIRE_SIM_RAWPEN_PIPE` is that answer for
+the tests (docs/SIM.md).
 
 A platform whose data root sits inside a larger storage, one the user's other files are in, sets
 `GRIMOIRE_STORAGE` to that storage: the root of Files' All storage and of every storage path Grimoire keeps
