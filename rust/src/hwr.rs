@@ -218,7 +218,9 @@ pub struct Model {
     pub n_out: usize,
     pub alphabet: Vec<char>,
     /// The word list, most frequent first.
-    pub lexicon: Vec<String>,
+    pub lexicon: String,
+    /// The language model file the model carries after its word list (hwrread::Lm::parse reads it), empty for none.
+    pub lm: Vec<u8>,
     /// [conv][kernel][N_FEATURES]
     conv_w: Vec<f32>,
     conv_b: Vec<f32>,
@@ -274,6 +276,18 @@ impl Weights<'_> {
     }
 }
 
+/// How many weights a model of these sizes has. In 64 bits: sizes within their limits (DIM_MAX) make more than 32
+/// hold, and a count that wrapped on the Kindle passed for a small file's.
+fn weight_count(conv: usize, kernel: usize, hidden: usize, layers: usize, n_out: usize) -> u64 {
+    let (conv, kernel, hidden, n_out) = (conv as u64, kernel as u64, hidden as u64, n_out as u64);
+    let mut count = conv * kernel * N_FEATURES as u64 + conv;
+    for layer in 0..layers {
+        let n_in = if layer == 0 { conv } else { 2 * hidden };
+        count += 2 * (4 * hidden * n_in + 4 * hidden * hidden + 4 * hidden);
+    }
+    count + n_out * 2 * hidden + n_out
+}
+
 impl Model {
     /// Reads a `model.bin` whole, refusing a file that is not exactly what its header says (`read_model`).
     pub fn parse(blob: &[u8]) -> Result<Model, String> {
@@ -321,19 +335,19 @@ impl Model {
             _ => return Err("a dtype this reader does not know".into()),
         };
         let lex: usize = get("lexicon")?.trim().parse().map_err(|_| "lexicon is not a number")?;
+        let lm_len: usize = match kv.get("lm") {
+            Some(v) => v.trim().parse().map_err(|_| "lm is not a number")?,
+            None => 0,
+        };
         // The weights' count, then the size it makes: the whole file, to the byte.
-        let mut count = conv * kernel * nf + conv;
-        for layer in 0..layers {
-            let n_in = if layer == 0 { conv } else { 2 * hidden };
-            count += 2 * (4 * hidden * n_in + 4 * hidden * hidden + 4 * hidden);
-        }
-        count += n_out * 2 * hidden + n_out;
-        let weights_end = count
-            .checked_mul(if half { 2 } else { 4 })
-            .and_then(|b| b.checked_add(head_end))
-            .ok_or("the weights' size overflows")?;
-        if weights_end.checked_add(lex) != Some(blob.len()) {
+        let weights_end = head_end as u64 + weight_count(conv, kernel, hidden, layers, n_out) * if half { 2 } else { 4 };
+        let lex_end = weights_end.checked_add(lex as u64).ok_or("the word list's size overflows")?;
+        if lex_end.checked_add(lm_len as u64) != Some(blob.len() as u64) {
             return Err("the size differs from the header's".into());
+        }
+        let (weights_end, lex_end) = (weights_end as usize, lex_end as usize); // (both inside the file)
+        if lm_len > 0 && (lm_len < crate::hwrread::LM_MAGIC.len() || &blob[lex_end..lex_end + 8] != crate::hwrread::LM_MAGIC) {
+            return Err("the language model it carries is not one".into());
         }
         let mut w = Weights { blob, at: head_end, half };
         let conv_w = w.take(conv * kernel * nf);
@@ -352,14 +366,18 @@ impl Model {
         let out_b = w.take(n_out);
         // (the word list: UTF-8 lines, each ended by a newline; what follows the last newline is not a word)
         let lexicon = if lex == 0 {
-            Vec::new()
+            String::new()
         } else {
-            let t = std::str::from_utf8(&blob[weights_end..]).map_err(|_| "the word list is not UTF-8")?;
-            let mut words: Vec<String> = t.split('\n').map(str::to_string).collect();
-            words.pop();
-            words
+            // (kept as the file has it: a list of short words would take many times its size word by word)
+            std::str::from_utf8(&blob[weights_end..lex_end]).map_err(|_| "the word list is not UTF-8")?.to_string()
         };
-        Ok(Model { conv, kernel, stride, hidden, layers, n_out, alphabet, lexicon, conv_w, conv_b, lstm, out_w, out_b })
+        let lm = blob[lex_end..].to_vec();
+        Ok(Model { conv, kernel, stride, hidden, layers, n_out, alphabet, lexicon, lm, conv_w, conv_b, lstm, out_w, out_b })
+    }
+
+    /// The words of its list, most frequent first.
+    pub fn words(&self) -> impl Iterator<Item = &str> {
+        self.lexicon.split_inclusive('\n').filter_map(|l| l.strip_suffix('\n'))
     }
 
     /// How many frames `run` gives for this many feature rows.
@@ -645,7 +663,7 @@ mod tests {
         assert_eq!(m.alphabet.len(), 95);
         assert_eq!(m.alphabet[0], ' ');
         assert_eq!(m.alphabet[94], '~');
-        assert_eq!(m.lexicon, ["the", "and", "of"]);
+        assert_eq!(m.words().collect::<Vec<_>>(), ["the", "and", "of"]);
     }
 
     #[test]
@@ -668,6 +686,55 @@ mod tests {
         other[at + 7] = b'6';
         other[at + 8] = b'4';
         assert!(Model::parse(&other).is_err(), "a dtype it does not know");
+    }
+
+    /// The tiny model with a language model after its word list, its header naming its length (export.py --lm).
+    fn carrying(model: &[u8], lm: &[u8]) -> Vec<u8> {
+        let n = u32::from_le_bytes([model[8], model[9], model[10], model[11]]) as usize;
+        let mut head = std::str::from_utf8(&model[12..12 + n]).unwrap().trim_end_matches('\n').to_string();
+        head.push_str(&format!("\nlm={}\n", lm.len()));
+        while (12 + head.len()) % 4 != 0 {
+            head.push('\n');
+        }
+        let mut out = model[..8].to_vec();
+        out.extend_from_slice(&(head.len() as u32).to_le_bytes());
+        out.extend_from_slice(head.as_bytes());
+        out.extend_from_slice(&model[12 + n..]);
+        out.extend_from_slice(lm);
+        out
+    }
+
+    // The Kindle counts in 32 bits: a header whose sizes are each within their limits, and whose weights wrap there
+    // to exactly the file's length, passed the size check, and the first weights were taken from past its end.
+    #[test]
+    fn sizes_that_wrap_at_32_bits_are_refused() {
+        let head = "format=1\nfeatures=1\nn_features=4\nconv=16384\nkernel=1\nstride=1\nhidden=16384\nlayers=1\nn_out=2\n\
+                    alphabet=61\ndtype=f16\nlexicon=0\n";
+        let count = weight_count(16384, 1, 16384, 1, 2);
+        assert_eq!(count, 4_295_245_826, "counted whole, whatever a usize holds");
+        let mut blob = MAGIC.to_vec();
+        blob.extend((head.len() as u32).to_le_bytes());
+        blob.extend(head.as_bytes());
+        blob.resize(blob.len() + 2 * count as u32 as usize, 0);
+        assert!(blob.len() < 600_000);
+        assert_eq!(Model::parse(&blob).err().as_deref(), Some("the size differs from the header's"));
+        assert!(weight_count(DIM_MAX, DIM_MAX, DIM_MAX, LAYERS_MAX, DIM_MAX) < 1 << 40, "nor do 64 bits wrap at the limits");
+    }
+
+    #[test]
+    fn a_model_carries_its_language_model() {
+        const LM: &[u8] = include_bytes!("../../tools/hwr/fixtures/decode/lm.bin");
+        assert!(Model::parse(TINY_MODEL).unwrap().lm.is_empty(), "none in the fixture");
+        let blob = carrying(TINY_MODEL, LM);
+        let m = Model::parse(&blob).expect("a model with its language model reads");
+        assert_eq!(m.lm, LM);
+        assert_eq!(m.words().collect::<Vec<_>>(), ["the", "and", "of"], "the word list ends where the language model starts");
+        assert!(crate::hwrread::Lm::parse(&m.lm).is_ok(), "and the language model reads");
+        assert!(Model::parse(&blob[..blob.len() - 1]).is_err(), "a byte short");
+        let mut other = blob.clone();
+        let at = other.len() - LM.len();
+        other[at] = b'X';
+        assert!(Model::parse(&other).is_err(), "what it carries is no language model");
     }
 
     #[test]
@@ -730,12 +797,18 @@ mod tests {
                 }
             }
             assert_eq!(best_path(&logp, m.n_out, &m.alphabet), d.string(d.get(u, "text")), "unit {ui}: text");
+            // How sure it is of them, from this network's own numbers.
+            let sure = crate::hwrread::confidence(&logp.iter().map(|&v| v as f64).collect::<Vec<_>>(), m.n_out);
+            let want = d.num(d.get(u, "confidence"));
+            assert!((sure - want).abs() <= 2e-6, "unit {ui}: confidence {sure} against {want}");
         }
     }
 
     /// A trained model on real ink, against what the reference read with it (neither is in the repository: the
     /// weights and the ink are private). GRIMOIRE_HWR_MODEL names a `model.bin`, GRIMOIRE_HWR_UNITS a file of JSON
-    /// lines, each a unit's `strokes`, the reference's `frames`, `best` and every frame's `logp`, one after another.
+    /// lines, each a unit's `strokes`, the reference's `rows`, `frames`, `best`, every frame's `logp`, one after
+    /// another, and its `confidence` (decode.confidence), which has to fall on the same side of the floor here, but for
+    /// one within a hair of it.
     /// Prints the time the reading took, on one core.
     #[test]
     #[ignore]
@@ -751,6 +824,7 @@ mod tests {
         let (mut beams, mut beams_same) = (0, 0);
         let mut beam_took = std::time::Duration::ZERO;
         let (mut n, mut same, mut near, mut chars, mut worst) = (0, 0, 0, 0usize, 0f64);
+        let (mut drawings, mut sides, mut ties, mut worst_sure) = (0, 0, 0, 0f64);
         let mut took = std::time::Duration::ZERO;
         let mut toks = vec![JsonTok::default(); 4_000_000];
         for line in text.lines() {
@@ -774,8 +848,18 @@ mod tests {
             for (g, w) in logp.iter().zip(&want) {
                 worst = worst.max((*g as f64 - w).abs());
             }
+            let lp: Vec<f64> = logp.iter().map(|&v| v as f64).collect();
+            let (sure, floor) = (crate::hwrread::confidence(&lp, m.n_out), crate::hwrread::DRAWING_FLOOR);
+            let sure_there = d.num(d.get(0, "confidence"));
+            worst_sure = worst_sure.max((sure - sure_there).abs());
+            drawings += (sure_there < floor) as usize;
+            if (sure < floor) == (sure_there < floor) {
+                sides += 1;
+            } else {
+                eprintln!("the other side of the floor: {sure} here, {sure_there} there");
+                ties += ((sure_there - floor).abs() < 1e-5) as usize;
+            }
             if let Some(rd) = &rd {
-                let lp: Vec<f64> = logp.iter().map(|&v| v as f64).collect();
                 let t1 = std::time::Instant::now();
                 let got = rd.read(&lp);
                 beam_took += t1.elapsed();
@@ -814,11 +898,16 @@ mod tests {
             took.as_secs_f64() * 1e3 / n as f64,
             took.as_secs_f64() * 1e3 / chars as f64
         );
+        eprintln!(
+            "confidence: worst difference {worst_sure:.2e}; {sides} of {n} on the same side of the floor, {drawings} of the \
+             reference's under it"
+        );
         if beams > 0 {
             eprintln!("beam search: {beams_same} of {beams} read the same; {:.1} ms a unit", beam_took.as_secs_f64() * 1e3 / beams as f64);
         }
         assert_eq!(same + near, n, "every reading that differs differs at a near tie");
         assert!(worst < 1e-2);
+        assert_eq!(sides + ties, n, "a line is a drawing here where it is one there, but at a near tie");
     }
 
     #[test]

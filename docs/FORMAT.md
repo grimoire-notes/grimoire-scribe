@@ -46,6 +46,7 @@ root/layouts/.last.layout, .draft.layout   the last layout used; the builder's u
 root/backlinks.ini                      links between notebooks, turned around (2.0.0-beta.2; a cache: Backlinks cache)
 root/graph-index.ini                    every notebook's pages, names and links, for the Graph (2.0.0-beta.2; a cache: Library index)
 root/graph-all.ini                      the Graph of all notebooks' layout (2.0.0-beta.2; a cache: Library index)
+root/ink-ledger.ini                     what the ink adds up to, page by page (2.5, issue #625; a cache: Ink ledger)
 root/graph-omit.ini                     folders left out of the Graph of all notebooks (2.0.0-beta.2; Library index)
 root/widgets.ini                        the open widget windows' places and sizes (2.2, issue #200; Widgets)
 root/packages/index.json                the installed widget packages (2.2, issue #200; Widget packages)
@@ -55,6 +56,7 @@ root/packages/widgets/<id>.previous/    the version an update replaced, for a ro
 root/packages/apps-index.json           the installed full-screen app packages (2.3; App packages)
 root/packages/apps/<id>/package.yaml    an app package's manifest and WebAssembly (2.3; App packages)
 root/packages/apps/<id>/state/          an app's state and its declared settings (2.3; App packages)
+root/packages/recognizers/<id>/         a recognizer package: its manifest, model.bin, source.txt (issue #595; Recognizer packages)
 root/clipboard.qpg                      the lasso's clipboard: what Copy or Cut took (2.0.0-beta.2; The clipboard)
 root/shortcuts.ini                      keyboard and controller mappings the owner edits (2.0; settings.ini)
 root/controller.ini                     controller buttons learned in Settings (2.0; settings.ini)
@@ -2257,6 +2259,21 @@ optional asynchronous `http_*` calls. The two-finger bottom-to-middle swipe alwa
 `close()` is the app's own safe path. Both run `app_stop` and save state. [APPS.md](APPS.md) has the
 complete manifest and ABI.
 
+## Recognizer packages (issue #595)
+
+What reads handwriting for Find is a package kind of its own beside widgets and apps, installed from the
+Store's catalog, a repository or the developer import folder like them: `packages/recognizers/<id>/` holds its
+`package.yaml` (`type: recognizer`), its one artifact (a file at the folder's top, `model.bin` as
+`tools/hwr/export.py` makes it: tools/hwr/README.md, "The model file") and `source.txt`, the address it was
+installed from. There is no index: the folder is the record. A recognizer is data that Grimoire's own reader
+reads, never code that runs, so its manifest names no capability, setting or `spec`, and the rules for `id`,
+`version`, the text fields, `platforms` and `artifact` are an app's. The installer checks the artifact's size
+and SHA-256, the catalog's withdrawals, and that the model file reads whole: the network, its word list, and
+the language model it may carry after the word list (its header's `lm`). A load checks the same again: a plain
+file in its own folder, the digest the manifest gives, not withdrawn. With more than one installed, Find reads
+with the one installed last. An update replaces the folder whole; an uninstall removes it and keeps the text it
+read ("Handwriting read for Find" below).
+
 ## `settings.ini`
 
 `key=value` lines; `#` starts a comment line. Readers strip one carriage return at the end of a
@@ -3163,6 +3180,7 @@ What 2.4 and the versions before it do with Grimacs's data (2.5, issue #492):
 | `.org` files in `notes/` | not text notes to them (their Files opens `.md` and `.txt`): never opened or changed |
 | `#<name>#` auto-save files in `notes/` | not text notes to them: never opened or changed |
 | `roam-index.ini`, `grimacs.ini` | never read or written |
+| `ink-ledger.ini` (issue #625, a cache; not Grimacs's) | never read or written; a page they write has another stamp, and is read again |
 | the notes' positions in the Graph of all notebooks (`pos._roam.<page id>` in `graph-all.ini`) | dropped when their Graph saves: a cache, made again |
 | `graph-index.ini`, `backlinks.ini` | unchanged: nothing of the notes is written there |
 
@@ -3314,6 +3332,49 @@ folder left out the file is removed. It is kept apart from
 nodes in the Graph of all notebooks and links to or from them no edges; `graph-all.ini` keeps their positions
 as it keeps any notebook the model lacks, so a notebook shown again comes back where it was.
 
+### Ink ledger: ink-ledger.ini (2.5, issue #625)
+
+`root/ink-ledger.ini` keeps what each page's ink adds up to, so that a screen that shows a library's totals (strokes,
+the pen used most, what the ink went into) need not read every page. It is a cache, never data: deleting it, or a file
+that does not read, loses nothing (it is built again when such a screen asks), it is never exported, and no other
+version reads it. It holds no name, no date and nothing by hour or by day.
+
+```
+# Grimoire: what the ink adds up to, page by page (a cache: deleting it loses nothing)
+v=1
+at=20261012-090000-b2c4,3
+notes=12,48210
+nb=20261010-143205-a3f1
+pg=1,9f3c22d05b1e4471,-,n,5210,412000,0:12,10:640
+pg=2,1b2c3d4e5f607182,e,d,2204,96000,8:210
+pg=3,77aa66bb55cc44dd,-,-,0,0
+```
+
+| line | says |
+|---|---|
+| `v=1` | first; the version of the file and of the rules below. Another is not read, and the file is built again |
+| `at=<notebook id>,<page id>` | only while a pass is under way: the next run goes on at that page |
+| `notes=<files>,<bytes>` | the typed notes: the text files in `notes/` that hold anything (`.md`, `.txt`, `.org`, to 7 folders deep; no `README.txt`, no name starting with `.` or `#`, no link followed) and their sizes together |
+| `nb=<notebook id>` | the pages after it are that notebook's; notebooks sorted by id |
+| `pg=<page id>,<stamp>,<listed>,<kind>,<mm>,<ms>[,<pen>:<strokes>...]` | one page, sorted by page id: its file's stamp when it was read (as in `backlinks.ini`; 0 for no file); `e` when it was listed in `erased.txt` then, else `-`; what it is for; the length of its pens' strokes; how long the pen was down for them (a stroke of over 10 minutes counts as 0); and its strokes by pen (0 to 12, the numbers of `brush.rs`'s tools: a page file's tool ids, then 10 the Ink pen, 11 the Spray, 12 the Shader; a pen with none is left out) |
+
+- **A stroke** is one stroke of a pen that shows, white ink too. Not counted: the precise eraser's, floor and layer
+  markers, strokes off the page, and pixel art's cell strokes. A stroke erased entirely does not show: on a page listed
+  in `erased.txt` the strokes compaction would leave out (`page_droppable`) are not counted; a page not listed has none
+  left. So the count drops as soon as a page with erased ink is read again, and compacting the page then changes
+  nothing. A stroke erased in part counts whole.
+- **Kinds.** `m` a document's page (an image paper of role 1) with ink on it; else `x` pixel art, where its cells (their
+  number times their side) are longer than the pens' strokes; else `n` notes, where at least 58% of the ink's length is
+  in strokes at most 100 mm wide and 12 mm tall (highlighting and white ink aside); else `d` a drawing; `-` no ink shows.
+  Typed notes count as one page for every 1200 bytes begun, all of them together.
+- **Kept current** by `BgKind::InkLedger`, a background job behind every other kind (it takes turns with handwriting's
+  reading, a slice each), which only such a screen asks for. A page is read again when its stamp changed, or when it is
+  listed in `erased.txt` and was not when it was read (the editor writes a page before it lists it). A run works about 4
+  seconds, writes the file if anything changed, and is queued again while pages are left. A page or a notebook that does
+  not read keeps its lines; one that is gone loses them at the pass's end.
+- A line of any other kind, lines out of order, a page or a notebook twice, or a file over 4 MiB make the file not
+  read. It is read only when it is a plain file.
+
 Smart-shape settings: `shapes` (on by default), `shape_hold_ms` (550; menu choices 400/550/900),
 `shape_quads` (0 uneven allowed, 1 rectangles/default, 2 squares only), `shape_round` (0 as drawn,
 1 prefer circles/default, 2 circles only), `shape_corner` (0 to 100, Corner roundness; 0 sharp),
@@ -3382,6 +3443,36 @@ hidden, so a change to how layers draw changes the fingerprint too (until the la
 drawn, as every hidden layer is; turning `LAYERS_HIDE` on changes the fingerprint). A drawing of a page of user layers
 is of what it shows, its hidden layers left out once they hide; hiding or showing a layer changes the page file
 (`layr`), and so its stamp.
+
+## Handwriting read for Find: `.ink-index/` (issue #595)
+
+With a recognizer installed, a background job (`BgKind::ReadInk`, hwrindex.rs) reads the handwriting of each
+page into the notebook's `.ink-index/p<page ID>.txt`, as UTF-8 lines:
+
+```text
+grimoire-ink-text 1
+page <inode>:<size>:<mtime>:<mtime_nsec>
+reader <recognizer id> <version> <first 16 hex of its digest> <feature spec> <reading>
+<x0> <y0> <x1> <y1>\t<the line's text>
+```
+
+the second line the page file's identity when it was read, the third the recognizer that read it and the number
+of the rules the page was read by (`READING` in hwrindex.rs, 2; a text without one is from before they were
+counted), then one line per line of writing the page reader found (tools/hwr/pagereader.py,
+rust/src/hwrpage.rs), top to bottom, with its box in page pixels. The writing is the ink a hand writes letters
+with (no highlighter, eraser, spray, shader or pixel-art cells) less the ink erasing hid and the long straight
+strokes (a strike, an X, a rule, an underline). A found line whose characters the network names with a mean
+probability under 0.6 is a drawing and is left out. A page whose file, recognizer or rules are not the ones its
+text names is read again; texts of pages no longer in the notebook are removed. The job runs at start, after a
+recognizer installs and as a notebook is left, after every other job, a slice of 20 seconds at a time; it is
+dropped when Grimoire ends and goes on from the pages read at the next start. It reads the pages this recognizer has
+not read first, then those written on since they were read, the last written last. Before it reads a page it writes
+the page's text with ` begun` after the third line's last number and the lines the text had: a page whose text
+still says so ended the job, or was being read when the job was stopped, and is read again after all others. A
+notebook whose folder does not take the file is left for another run, and a run that read no page is not followed by
+another. An `.ink-index` that is a link, or no folder, is neither written nor emptied. Find (the editor's Find sheet)
+offers the lines that have what is typed, capitals and marks ignored, after the page names that have it. The
+folder is disposable: removed, the pages are read again.
 
 ## The notebook PDF and its page streams: `.cache/pdf/<id>/` (2.1.0-beta.2)
 

@@ -920,10 +920,11 @@ real folders and plain files. Temporary files named after the process (`<name>.<
 `<name>.pdf.<pid>.tmp`, the PDF cache's `p<id>.z.<pid>.tmp`, the share spool) are made afresh
 (`util::create_fresh_nofollow`): what stands at the name is removed, never opened. `mkdir_p` takes an existing
 entry as the folder, a link to one included; code that prunes or empties a folder of Grimoire's checks that
-folder first (`util::no_link_below`, `pdfcache::real_dirs`, the previews' sweep). The mirror's sweep of stale
-temporaries works in the mirror folder the user chose. Your own fonts' files are read the same way: the crash
-guard (`grimoire/.font-inuse`, at most 1 KiB) and the check's `.slow` marks and previews by
-`util::read_file_max`, and its verdicts from a descriptor of the folder that keeps them (`userfonts::read_at`,
+folder first (`util::no_link_below`, `pdfcache::real_dirs`, the previews' sweep, the handwriting index's job).
+The mirror's sweep of stale temporaries works in the mirror folder the user chose. Your own fonts' files are
+read the same way: the crash guard (`grimoire/.font-inuse`, at most 1 KiB) and the check's `.slow` marks and
+previews by `util::read_file_max`, and its verdicts from a descriptor of the folder that keeps them
+(`userfonts::read_at`,
 never through a link and never waiting).
 
 The page size: a new notebook gets the device's (`store_set_device`), and
@@ -1293,7 +1294,7 @@ announcements: goingToScreenSaver draws the sleep screen, outOfScreenSaver is th
    Every answer carries a Content-Security-Policy (scripts only with the nonce made for that answer, everything
    else from the server itself, `frame-ancestors 'self'`, `form-action 'self'`, `base-uri 'none'`),
    `X-Content-Type-Options: nosniff`, `X-Frame-Options: SAMEORIGIN` (the PDF download's hidden frame is the page's
-   own), `Referrer-Policy: no-referrer` and `Cross-Origin-Resource-Policy: same-origin`. No header line it writes
+   own), `Referrer-Policy: same-origin` and `Cross-Origin-Resource-Policy: same-origin`. No header line it writes
    can hold a control byte (`header_text`; a download's name is cut to printable ASCII and percent-encoded whole).
    Slow clients get time limits. A request's head (and a pairing form's body) must arrive within 10 s of its first
    byte. Past its first 60 s, a reader must keep up 4 KB/s on average, in the server and in a render child. With
@@ -1500,9 +1501,12 @@ announcements: goingToScreenSaver draws the sleep screen, outOfScreenSaver is th
    The page plays the samples out at the pace the Kindle read them (Playout): each shows at its own
    time on the samples' timeline (the identities' microseconds unwrapped) plus an offset, the least
    this computer's clock has run ahead of the samples over the last 4 s (the quickest path from the
-   pen), plus a delay: the 90th percentile of how late the last 120 came and one sample's spacing
-   more (so the sample after the clock is there to glide to), at most 20 ms, rising at once and
-   falling slowly. A pen moving 1 px every 4 ms whose samples come in bursts every 20 ms steps
+   pen), plus a delay: the 95th percentile of how late those of the last 2 s came and one sample's
+   spacing more (so the sample after the clock is there to glide to), at most 160 ms, rising at once
+   and falling over about a second. Lateness counts only as far as it comes back: at most what three
+   separate tenths of a second of those 2 s reached. One freeze hands over all its samples at once,
+   and counted one by one they held the line back for two seconds after it (#630); the clock, at up
+   to twice its pace, makes one up by itself. A pen moving 1 px every 4 ms whose samples come in bursts every 20 ms steps
    from frame to frame at 60 Hz with a spread of 1.86 px drawn as they come, and of 0.00 px played
    out, 20 ms behind (tests/live_check.js). A burst within it draws as a smooth line, the
    segment that the clock falls inside cut where it falls, and the dot glides between the two
@@ -2235,8 +2239,8 @@ capped at 1 GiB plus its margin, never left without one. Both caps are a Linux k
 `linux-kernel` feature (PORTING.md) applies them too, except that a child there that cannot read its size gets no
 address-space cap (an allocator there may hold more than 1 GiB from the start); the host build on macOS applies
 nothing. From 2.4 a third cap, `RLIMIT_CPU` (`child_cpu_budget`, `child_cpu_apply`): a bgjob child's processor time
-by its kind (the PDF mirror 60 minutes; previews, compaction and a PDF's import slice 30; the map layouts, templates,
-imports of folders, font checks, file previews, copies, Empty trash and package pictures 10; the detached child the
+by its kind (the PDF mirror 60 minutes; previews, compaction, the ink ledger and a PDF's import slice 30; the map
+layouts, templates, imports of folders, font checks, file previews, copies, Empty trash and package pictures 10; the detached child the
 sum of its jobs'), a share render child's 5 minutes, soft, with 5 s more hard, never raised. Each is far past what
 the job takes on the Kindle, so it ends a child that spins and never one that is getting somewhere; a worker a child
 starts sets its own, lower limit under it (each budget is at least every worker's). Live view's viewers take none:

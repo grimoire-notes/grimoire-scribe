@@ -208,6 +208,13 @@ pub fn compact_listed(id: &str) -> bool {
     !ids.is_empty()
 }
 
+/// The pages notebook `id` lists (those that may still hold erased ink), for the ink ledger (inkledger.rs); none for a
+/// notebook with no list, None for a list that is there but does not read now.
+pub fn compact_listed_pages(id: &str) -> Option<Vec<u32>> {
+    let mut ids: Vec<u32> = Vec::new();
+    (list_read(id, &mut ids) != -2).then_some(ids)
+}
+
 /// At startup: queues the compaction of every notebook with pages listed (an earlier run left while
 /// the notebook was open, or a compaction was stopped before it was done). Returns how many.
 pub fn compact_queue_listed(dpi: f32) -> i32 {

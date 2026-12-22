@@ -4744,7 +4744,7 @@ fn page_file_size(path: &str) -> Option<(i32, i32)> {
 }
 
 /// Whether path is a plain file past PAGE_FILE_MAX (which no page reader reads).
-fn page_file_oversize(path: &str) -> bool {
+pub(crate) fn page_file_oversize(path: &str) -> bool {
     std::fs::symlink_metadata(path).is_ok_and(|m| m.is_file() && m.len() > PAGE_FILE_MAX as u64)
 }
 

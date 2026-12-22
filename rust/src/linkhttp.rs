@@ -176,6 +176,8 @@ fn digits(v: &[u8]) -> Option<u64> {
 
 /// A plain error (section 10).
 fn plain_error(e: PlainError) {
+    // (the code only, under the route httpd just logged: which rule said no, never a key or a number)
+    qlog!("link: refused: %d %s", e.status as i32, e.code);
     let body = format!("{{\"error\":\"{}\"}}", e.code);
     respond_bytes(e.status as i32, "application/json", body.as_bytes(), None, None, None);
 }
@@ -608,7 +610,7 @@ pub(super) fn link_held(c: usize, now: u32) -> bool {
 }
 
 fn since_ms(now: u32, t: u32) -> u32 {
-    now.wrapping_sub(t)
+    crate::linkstate::since(now, t)
 }
 
 /// The connection went away (hang-up, timeout, server stop) while held, queued or receiving a push.

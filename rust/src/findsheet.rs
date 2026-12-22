@@ -41,6 +41,8 @@ pub struct FindRow {
     pub page: i32,
     /// a page found by its name (drawn in bold with its number at the right), not by its number
     pub named: bool,
+    /// a page found by its handwriting (the line read, with the page's number at the right; issue #595)
+    pub ink: bool,
     pub label: FixedStr<128>,
 }
 
@@ -77,6 +79,8 @@ pub struct FindSheet {
     on_keys: bool,
     /// the most rows there is room for
     max_rows: usize,
+    /// the notebook's handwriting as read (hwrindex.rs): read from its files at the first letters typed
+    ink_lines: Option<Vec<(i32, String, String)>>,
 }
 
 fn u(v: f32) -> i32 {
@@ -142,7 +146,8 @@ pub fn findsheet_update(f: &mut FindSheet, _a: &App, nb: &NotebookInfo, nav: &Na
     let before: Vec<(i32, String)> = f.rows[..f.n].iter().map(|r| (r.page, r.label.as_str().to_string())).collect();
     let old = f.rect;
     let text = f.kb.text.as_str().trim().to_string();
-    let mut rows: Vec<(i32, String, bool)> = Vec::new();
+    // (each row: its page, its label, found by its name, found in its handwriting)
+    let mut rows: Vec<(i32, String, bool, bool)> = Vec::new();
     if text.is_empty() {
         // (nothing typed: no rows)
     } else if text.bytes().all(|b| b.is_ascii_digit()) {
@@ -159,12 +164,12 @@ pub fn findsheet_update(f: &mut FindSheet, _a: &App, nb: &NotebookInfo, nav: &Na
             } else {
                 cformat!(tr("Go to page %d"), n as i32)
             };
-            rows.push((n as i32 - 1, row, false));
+            rows.push((n as i32 - 1, row, false, false));
         } else {
             // TRANSLATORS: a line of the Find sheet for a page number the notebook does not have (not a button, about
             // 1300 px at 44 px): the first %d is the number typed, the second how many pages it has.
             let msg = ng_("There is no page %d (%d page).", "There is no page %d (%d pages).", npages);
-            rows.push((-1, cformat!(msg, n.min(i32::MAX as i64) as i32, npages as i32), false));
+            rows.push((-1, cformat!(msg, n.min(i32::MAX as i64) as i32, npages as i32), false, false));
         }
     } else {
         // The named pages the text finds, best first and in page order among equals.
@@ -179,18 +184,39 @@ pub fn findsheet_update(f: &mut FindSheet, _a: &App, nb: &NotebookInfo, nav: &Na
         }
         found.sort_by_key(|&(rank, i)| (-rank, i));
         for (_, i) in found.into_iter().take(f.max_rows.max(1)) {
-            rows.push((i, nav_name(nav, nb.page_ids[i as usize]).to_string(), true));
+            rows.push((i, nav_name(nav, nb.page_ids[i as usize]).to_string(), true, false));
         }
+        // Then the lines of handwriting that have it, in page order (issue #595): a page found by its name is not
+        // offered again for its writing.
+        let ink = f.ink_lines.get_or_insert_with(|| crate::hwrindex::ink_text_lines(nb));
+        let q = crate::hwrindex::fold(&text);
+        if !q.is_empty() {
+            for (page, line, folded) in ink.iter() {
+                if rows.len() >= f.max_rows.max(1) {
+                    break;
+                }
+                if folded.contains(&q) && !rows.iter().any(|r| r.0 == *page) {
+                    rows.push((*page, line.clone(), false, true));
+                }
+            }
+        }
+        let read_any = !ink.is_empty();
         if rows.is_empty() {
-            // TRANSLATORS: a line of the Find sheet when no page name has what was typed (not a button, about
-            // 1300 px at 44 px).
-            rows.push((-1, tr("No page names match.").to_string(), false));
+            if read_any {
+                // TRANSLATORS: a line of the Find sheet when neither a page name nor the handwriting read on the
+                // pages has what was typed (not a button, about 1300 px at 44 px).
+                rows.push((-1, tr("No page names or handwriting match.").to_string(), false, false));
+            } else {
+                // TRANSLATORS: a line of the Find sheet when no page name has what was typed (not a button, about
+                // 1300 px at 44 px).
+                rows.push((-1, tr("No page names match.").to_string(), false, false));
+            }
         }
     }
     rows.truncate(f.max_rows.max(1));
     f.n = rows.len();
-    for (i, (page, label, named)) in rows.iter().enumerate() {
-        f.rows[i] = FindRow { page: *page, named: *named, label: FixedStr::default() };
+    for (i, (page, label, named, ink)) in rows.iter().enumerate() {
+        f.rows[i] = FindRow { page: *page, named: *named, ink: *ink, label: FixedStr::default() };
         f.rows[i].label.set_cut(label);
     }
     layout(f);
@@ -218,8 +244,12 @@ fn draw_rows(f: &FindSheet, a: &mut App) {
             ui_frame(c, r, u(16.0), 0, false, u(3.0));
             let col = u(150.0);
             let text = Rect { x: r.x + u(30.0), y: r.y, w: r.w - u(30.0) - col - u(14.0), h: r.h };
-            if row.named {
-                font_draw_left_name(c, FontFace::Bold, ts, text, row.label.as_str(), 0);
+            if row.named || row.ink {
+                if row.named {
+                    font_draw_left_name(c, FontFace::Bold, ts, text, row.label.as_str(), 0);
+                } else {
+                    font_draw_left(c, FontFace::Regular, ts, text, row.label.as_str(), 0);
+                }
                 // TRANSLATORS: a row of the Find sheet, in its right column at 34 px (about 150 px): the page a name is on, %d its number ("p. 12").
                 let at = cformat!(c_("bar", "p. %d"), row.page + 1);
                 font_draw_centered(c, FontFace::Regular, ui_small_size(), Rect { x: r.x + r.w - col - u(8.0), y: r.y, w: col, h: r.h }, &at, 0);
