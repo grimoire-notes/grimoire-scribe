@@ -48,7 +48,8 @@ A desktop simulator (SDL3) and an SDL-free headless script runner exist for deve
 | store.h/.c | notebooks on disk, page files (docs/FORMAT.md), settings ini, thumbnails | page, brush |
 | power.h/.c | the power key (press, release, 4 s hold) and the power service's state, as pure logic | input |
 | fbcheck.h/.c | framebuffer readback at 8 and 32 bpp, refresh health, the dpi choice (pure) | - |
-| ui.h/.c | widgets (button, slider, sheet, toast, hit lists) in two themes; `ui_frame` draws any box in the theme's shape (rounded, or cut corners via `canvas_chamfer_rect`), plus gothic ornaments (rules, arch frieze, quatrefoil); icons are Terminess Nerd Font glyphs | canvas, font |
+| theme.rs | (the Rust build only) the themes, each one row of a table: `UiTheme`, `ThemeSpec`, the theme in use, drawing in a given one (The themes, below) | font |
+| ui.h/.c | widgets (button, slider, sheet, toast, hit lists) in the theme in use; `ui_frame` draws any box in the theme's shape (rounded, or cut corners via `canvas_chamfer_rect`), plus gothic ornaments (rules, arch frieze, quatrefoil); icons are Terminess Nerd Font glyphs | canvas, font |
 | keyboard.h/.c | on-screen keyboard modal (rename / name a notebook): UTF-8, a letters page, a symbols page and an accents page | ui |
 | qr.h/.c | QR codes as whole-pixel modules (the Share screen's address), with third_party/qrcodegen | canvas |
 | app.h/.c | App struct, main loop glue, dirty-rect + refresh accumulation, screen switch, toasts, power button and sleep | all screens |
@@ -638,8 +639,8 @@ draws them. White ink and the precise eraser make them.
   sets every theme's family and loads the theme in use's own font (or lets one go): a style switch applies
   that style's choice at once, and a font both themes chose follows the switch without loading again. What
   asks whether a font is in use counts either theme's: Files' "Font in use." and a rename taking the setting
-  along (`fonts_named`, two a theme). A third theme is one more pair in `THEME_FONTS` and one more table in
-  `THEME_FACES`. The share pages keep Gothic's pixel look whatever font Gothic has (BACKLOG.md).
+  along (`fonts_named`, two a theme). A further theme is one more pair in `THEME_FONTS` and one more table in
+  `THEME_FACES` (The themes, below). The share pages keep Gothic's pixel look whatever font Gothic has (BACKLOG.md).
 - Settings > Font (library.rs, `Modal::Font`, 2.1; a page of the new Settings menu since #115): Settings'
   Display category has a Font row, "Font: Terminess" (the family's short name, or the family name
   of one of the owner's own fonts); Gothic has it too since #618 (`Show::ClassicOnly` before), "Font: Theme's
@@ -1252,7 +1253,7 @@ announcements: goingToScreenSaver draws the sleep screen, outOfScreenSaver is th
    new connection from the previous request); renders fork, two at a time, the rest queue
    oldest first and are dropped when their browser hangs up. The pages use the fonts of the
    Kindle's style (served from the binary, cached a year) and the language in use (Languages
-   above): in Classic the font in use (Settings > Font; its Regular and Bold
+   above); the theme's row says how they set their text (`ThemeSpec::share_type`): in Classic the font in use (Settings > Font; its Regular and Bold
    as 'Grimoire Text', the browser's serif, sans-serif or monospace after it, and Terminess as 'Grimoire
    Mono' for the studio's command line). The server takes the style and the font as it starts, and again
    when either changes while it runs (Live view keeps it up across screens: the style row, the theme
@@ -5346,6 +5347,56 @@ screen under the sheet does not turn its page meanwhile (`live_keys_tick`).
   alike the next one looks, and its answer goes to that question alone.
 - The name the link announces is the device's own (`library::device_name`), given to the link once the link is on
   (`link::set_device_name`).
+
+## The themes (2.5, #627; Rust only)
+
+A theme is one row of a table in theme.rs: `ThemeSpec`, in `THEMES` by `UiTheme`. `spec()` is the row of the theme in
+use (`ui_set_theme`), `theme.spec()` any theme's. The row is data; the drawing stays where it was, in ui.rs, globalui.rs
+and the screens' own files.
+
+- **A field is one decision**, named for what it decides, with a line that says where it is seen. Two things that only
+  agree today have a field each (a card's corners and a surface's, a chip's ends and a select's), so either can change
+  alone; a thing drawn in two places as one (a button's carved line, and the same line in the map's name tag) has one.
+- **A measure is a number of pixels at 300 dpi**, turned into the screen's where it is used (`ui_px`). Sums are taken of
+  the screen's pixels where they always were: `ui_px(a) + ui_px(b)` and `ui_px(a + b)` differ by a pixel at some
+  densities.
+- **A shape is a value of a small enum**, named for what is drawn and never for a theme: `Corners::Cut` or `Round`,
+  `Rule::Single` or `ThickOverThin`, `Bullet::Lozenge` or `Disc`. The code that draws the thing is a `match` on it with
+  every value named and no `_`, so a new value does not compile until each place that draws the thing has answered.
+  Numbers that belong to the shape and not to the theme stay in the match (a lozenge is drawn larger than the disc it
+  stands for).
+- **Nothing else asks which theme it is.** rust/tests/test_theme.rs reads the sources (`nobody_else_asks_which_theme_it_is`)
+  and fails on a theme's name, a theme compared, a `match` on one and a table by theme outside theme.rs. What may name
+  one is listed there with its reason: the fonts' tables, settings.ini's lines for Classic's font, the Style row's words,
+  the tools that draw the logo and the Library cover. A cache whose answer depends on the look is keyed by `ui_theme()`
+  and `font_look()`.
+
+A theme more is:
+
+1. a value of `UiTheme` with its number, and with it `COUNT`, `ALL` and the check under them, which does not compile
+   until they agree;
+2. its row in `THEMES`: every field, the ones its shapes need as new values of their enums, and what each `match` the
+   compiler then names draws for them. Its name (`id`, settings.ini's `theme=`) and its number for packages
+   (`kit_number`) are kept by files and packages from then on: neither is ever another theme's;
+3. its faces (font.rs `THEME_FACES`) and its font's lines in settings.ini (store.rs `THEME_FONTS`), arrays by theme that
+   do not compile without it;
+4. its row's words in Settings (`style_row`, a new msgid beside settingsmenu.rs `STYLE_GOTHIC`) and, where its share pages
+   need rules of their own, its class in web/studio.css and web/live.css (`share_class`);
+5. its values in test_theme.rs, recorded once it is meant to look so.
+
+Settings' Style row and the theme shortcut go to the next theme in `ALL` and round again (`app_next_theme`). An older
+Grimoire reads a `theme=` it does not know as Gothic and keeps the line until the style is changed
+(Forward compatibility).
+
+`ui_in_theme(theme, f)` runs `f`, which draws, with that theme's row and its own faces, whatever theme and font are in
+use, for a page that is drawn as its owner has it; no screen does so yet. After it the theme, every theme's family and
+the owner's font with its sample are as they were, also after a panic (`FontsInUse`, put back as a guard is dropped).
+It nests. It loads no font, and the glyph cache keeps what it has: its keys are the font files, not the theme.
+
+What holds the looks: test_theme.rs draws every element of ui.rs and globalui.rs that asks the row, in each theme at
+300, 212 and 331 dpi, against CRC-32s; the private pieces of the screens (the notes' dots, a tile's name, the Store's
+tags, the map's tags, the pixel editor, the Custom layout sheet, the top of a share page) have the same beside them
+(`theme::theme_crcs`). The values were recorded on the code before the table.
 
 ## Shared building blocks (2.1, lane L0)
 

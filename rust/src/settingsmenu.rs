@@ -6,7 +6,7 @@
 //! * `Item::toggle(icon, label, id, check)` — an on/off row with its switch at the right;
 //! * `Item::value(icon, label, id)` — a row whose label is built from the current setting
 //!   (`Label::Style`, `Label::Font`, ...), and `Item::value_toggle` for one with a switch too;
-//! * `.when(Show::Wifi)` — a row that a platform which leaves that service to its system leaves
+//! * `.when(Show::Wifi)`: a row that a platform which leaves that service to its system leaves
 //!   out (`Show`, light.rs's `Services`).
 //!
 //! Then add its `SettingId` to `library::setting_hit` (and its action to `library::act` if it is a
