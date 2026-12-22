@@ -38,6 +38,9 @@ key 106 0
 keyup 106 0
 wait 100
 expect focus.shown is 1
+# (Controls has four rows since On-screen keyboard in Grimacs, #563: Right comes to the last, three Ups to the first)
+key 103 0
+keyup 103 0
 key 103 0
 keyup 103 0
 key 103 0

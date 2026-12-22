@@ -1,5 +1,6 @@
 # settings: status_mode=1
 # settings: shortcuts_enabled=1
+# settings: grimacs_keyboard=1
 # env: GRIMOIRE_CHECK_FOCUS=1
 # env: GRIMOIRE_SIM_SIZE=1404x1872
 # rust-only
@@ -69,8 +70,15 @@ keyup 545 0 1
 wait 100
 key 545 0 1
 keyup 545 0 1
+wait 100
+key 545 0 1
+keyup 545 0 1
+wait 100
+key 545 0 1
+keyup 545 0 1
 wait 200
-expect focus.id is 9:5
+expect grimacs.whichkey.row.8 is d → dread
+expect focus.id is 9:7
 key 304 0 1
 keyup 304 0 1
 wait 300

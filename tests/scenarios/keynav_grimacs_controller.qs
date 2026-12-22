@@ -1,5 +1,6 @@
 # settings: status_mode=1
 # settings: shortcuts_enabled=1
+# settings: grimacs_keyboard=1
 # env: GRIMOIRE_CHECK_FOCUS=1
 # rust-only
 # copy: tests/fixtures/grimacs/notes notes
@@ -59,13 +60,13 @@ key 546 0 1
 keyup 546 0 1
 wait 200
 expect focus.id is 8:0
-# which-key's sheet: its rows (19), not the chips under it
+# which-key's sheet: its rows (27), not the chips under it
 key 304 0 1
 keyup 304 0 1
 wait 300
 expect grimacs.whichkey is C-x
 expect focus.surface is grimacs.which-key
-expect focus.count is 19
+expect focus.count is 27
 expect focus.id is 9:0
 shot 02-which-key
 key 305 0 1
@@ -92,9 +93,15 @@ keyup 545 0 1
 wait 100
 key 545 0 1
 keyup 545 0 1
+wait 100
+key 545 0 1
+keyup 545 0 1
+wait 100
+key 545 0 1
+keyup 545 0 1
 wait 200
-expect grimacs.whichkey.row.6 is d → dread
-expect focus.id is 9:5
+expect grimacs.whichkey.row.8 is d → dread
+expect focus.id is 9:7
 key 304 0 1
 keyup 304 0 1
 wait 300
