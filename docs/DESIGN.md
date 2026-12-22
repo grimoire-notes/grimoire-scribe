@@ -1485,9 +1485,12 @@ announcements: goingToScreenSaver draws the sleep screen, outOfScreenSaver is th
    The page plays the samples out at the pace the Kindle read them (Playout): each shows at its own
    time on the samples' timeline (the identities' microseconds unwrapped) plus an offset, the least
    this computer's clock has run ahead of the samples over the last 4 s (the quickest path from the
-   pen), plus a delay: the 90th percentile of how late the last 120 came and one sample's spacing
-   more (so the sample after the clock is there to glide to), at most 20 ms, rising at once and
-   falling slowly. A pen moving 1 px every 4 ms whose samples come in bursts every 20 ms steps
+   pen), plus a delay: the 95th percentile of how late those of the last 2 s came and one sample's
+   spacing more (so the sample after the clock is there to glide to), at most 160 ms, rising at once
+   and falling over about a second. Lateness counts only as far as it comes back: at most what three
+   separate tenths of a second of those 2 s reached. One freeze hands over all its samples at once,
+   and counted one by one they held the line back for two seconds after it (#630); the clock, at up
+   to twice its pace, makes one up by itself. A pen moving 1 px every 4 ms whose samples come in bursts every 20 ms steps
    from frame to frame at 60 Hz with a spread of 1.86 px drawn as they come, and of 0.00 px played
    out, 20 ms behind (tests/live_check.js). A burst within it draws as a smooth line, the
    segment that the clock falls inside cut where it falls, and the dot glides between the two

@@ -591,14 +591,16 @@
     // even pace, but the samples reach the page in bursts (Wi-Fi, and the Kindle's own work); drawn as
     // they come, the line grows in jerks and the dot skips. Each is shown instead on a clock of its
     // own that runs behind the samples by `delay`: what most samples come late by over the last two
-    // seconds (their 95th percentile, past the quickest path from the pen to here, `offset`) and one
-    // sample's spacing more, at most PLAYOUT_MAX. That clock never runs backwards and never jumps: it
+    // seconds (their 95th percentile, past the quickest path from the pen to here, `offset`), as far
+    // as that lateness keeps coming back (recurring), and one sample's spacing more, at most
+    // PLAYOUT_MAX. That clock never runs backwards and never jumps: it
     // runs faster (up to twice) while it is behind where it should be and slower while ahead, and
     // stops at the newest sample. A Wi-Fi stall of a quarter second plays out as the pen moving on a
     // little quicker for a moment, not as a freeze and then a jump, and on a clean link the delay is
     // a few milliseconds. (Before 2.0.0-rc.10 the delay was capped at 20 ms, so a longer stall froze
     // then jumped, and when the delay rose the clock went back, taking drawn ink away for a frame.)
     const PLAYOUT_MAX = 160, PLAYOUT_SPAN = 4000, PLAYOUT_LATE_SPAN = 2000, PLAYOUT_GAP = 60;
+    const PLAYOUT_TIMES = 3;  // (tenths of a second in the window a lateness must come back in to be waited for)
     function Playout() { this.reset(); }
     Playout.prototype.reset = function () {
         this.seen = []; this.lates = []; this.offset = null; this.delay = 0; this.last = null; this.spacing = 0;
@@ -632,10 +634,22 @@
         if (now - this.wantAt >= 50 || this.lates.length < 8) {
             this.wantAt = now;
             const sorted = this.lates.map(x => x[1]).sort((x, y) => x - y);
-            this.want = Math.min(PLAYOUT_MAX, sorted[Math.floor((sorted.length - 1) * 0.95)] + this.spacing);
+            this.want = Math.min(PLAYOUT_MAX, Math.min(sorted[Math.floor((sorted.length - 1) * 0.95)], this.recurring()) + this.spacing);
         }
         // The target rises at once (the clock then slows to meet it) and falls over about a second.
         this.delay = this.want > this.delay ? this.want : this.delay + (this.want - this.delay) * 0.01;
+    };
+    // The lateness that keeps coming back: the most that PLAYOUT_TIMES separate tenths of a second of
+    // the window reached. A freeze hands over all its samples at once: counted one by one they held
+    // the line back for two seconds after a single one (#630). The clock's quicker pace makes one up.
+    Playout.prototype.recurring = function () {
+        const worst = new Map();
+        for (const [at, late] of this.lates) {
+            const tenth = Math.floor(at / 100);
+            if (!(worst.get(tenth) >= late)) worst.set(tenth, late);
+        }
+        const most = [...worst.values()].sort((x, y) => y - x);
+        return most[Math.min(most.length, PLAYOUT_TIMES) - 1];
     };
     // The timeline's time showing now (Infinity before any sample: draw what there is): where the
     // clock has got to, moved on from where it was at the last call by the time since, at its rate.

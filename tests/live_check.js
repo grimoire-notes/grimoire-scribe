@@ -632,6 +632,39 @@ ok('fast: the timeline runs on across the wrap, in milliseconds', Math.abs(fastI
     ok('playout: after a stall the clock never goes back, and the dot catches up in steps under 3x its own',
        !back && jump(plain5) > 40 && jump(played5) < 3 * 4.2 + 0.5);
     ok('playout: the delay comes back down once the link is clean again', delays5[delays5.length - 1] < 25);
+    // A freeze as a stroke starts, after 0.8 s without the pen, on a clean link (a sample every 2 ms):
+    // the line is late while it is made up and no longer (#630; it stayed 95 ms late for two seconds).
+    // One that comes back every 250 ms is still waited for, and a frame in five at most is uneven.
+    const stroke = freezes => {
+        const po = new Playout(), arr = [];
+        for (let t = 0; t < 1000; t += 2) arr.push([t, t + 3 + t % 3]);
+        let last = 0;
+        for (let t = 1800; t < 5800; t += 2) {
+            let at = t + 3 + t % 3;
+            for (const [from, ms] of freezes) if (at >= 1800 + from && at < 1800 + from + ms) at = 1800 + from + ms;
+            last = Math.max(last, at);
+            arr.push([t, last]);
+        }
+        const ages = [], ends = [];
+        let n = 0, prev = null, uneven = 0, frames = 0;
+        for (let now = 0; now < 5800; now += 1000 / 60) {
+            while (n < arr.length && arr[n][1] <= now) po.arrive(...arr[n++]);
+            const c = po.clock(now);
+            if (c < 1800) continue;
+            ages.push([now - 1800, now - c]);
+            if (prev !== null) { frames++; if (Math.abs((c - prev) / (1000 / 60) - 1) > 0.25) uneven++; }
+            prev = c;
+            ends.push(po.delay);
+        }
+        return {after: ms => Math.max(...ages.filter(a => a[0] >= ms).map(a => a[1])), delay: ends[ends.length - 1], uneven: uneven / frames};
+    };
+    const once = [150, 300].map(ms => stroke([[0, ms]]).after(2 * ms + 50));
+    const often = stroke(Array.from({length: 16}, (_, i) => [i * 250 + 20, 65]));
+    console.log('     playout: one freeze of 150 or 300 ms at the first touch: once made up, the line at most ' +
+        once.map(x => x.toFixed(0)).join(' and ') + ' ms late; one of 65 ms every 250 ms: delay ' + often.delay.toFixed(0) +
+        ' ms, uneven frames ' + (often.uneven * 100).toFixed(0) + '%');
+    ok('playout: one freeze at the first touch holds the line back only while it is made up', once.every(x => x < 20));
+    ok('playout: a freeze that keeps coming back is waited for', often.delay > 45 && often.uneven < 0.25);
     // The pen away for a second (no samples), then a new stroke: it shows within its delay, not after a
     // glide across the empty second.
     const po6 = new Playout();
