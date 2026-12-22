@@ -265,6 +265,8 @@ struct State {
     live_viewers: i32,
     /// the panel's rect as Live view's layer last has it (live_push_screen)
     live_panel: Rect,
+    /// when the Kindle was last seen awake (cable_tick)
+    awake_ms: u32,
     // sleep_minute_ms's minute, read from the environment once (the simulator's)
     #[cfg(feature = "sim")]
     minute_ms: i32,
@@ -767,6 +769,7 @@ pub fn app_init(a: &mut App, w: i32, h: i32, dpi: f32) -> i32 {
     bt_init(&store_root(), getenv("GRIMOIRE_BT_SCRIPT").as_deref(), standin.as_deref(),
     );
     wifi_init(getenv("GRIMOIRE_WIFI_SCRIPT").as_deref());
+    usbnet_init(getenv("GRIMOIRE_USB_SCRIPT").as_deref());
     // The status bar's Wi-Fi glyph needs the radio's state before Settings or Share asks for it
     // (the rest of the reads stay with those screens).
     wifi_request(WifiAction::Status);
@@ -905,6 +908,7 @@ pub fn app_shutdown(a: &mut App) {
     // The viewers stop before anything else is freed, and before bg_detach_rest: a detached export
     // must not hold a viewer's socket, and the headless runner waits for every child at exit.
     live_view_stop(a, false);
+    usbnet_free();
     for op in K_SCREENS.iter() {
         (op.free_)(a);
     }
@@ -2646,8 +2650,26 @@ pub fn app_tick(a: &mut App, now: u32) {
     a.frames = a.frames.wrapping_add(1);
     app_tick_screens(a, now);
     link_tick(a, now);
+    cable_tick(a, now);
     live_keys_tick(a);
     live_cap_sync(a);
+}
+
+/// How long after the Kindle fell asleep the cable goes: the page on the computer has heard of the sleep by then.
+const CABLE_SLEEP_MS: u32 = 1500;
+// Live view over the USB cable (usbnet.rs, issue #644) follows Live view itself, however that starts and stops (the
+// card, ten minutes with nobody watching, a paired computer, Grimoire's end), its switch, and the Kindle's sleep: the
+// USB port is the Kindle's own whenever Live view does not use it.
+fn cable_tick(a: &mut App, now: u32) {
+    let awake = with(|s| {
+        if !a.asleep {
+            s.awake_ms = now;
+        }
+        now.wrapping_sub(s.awake_ms) < CABLE_SLEEP_MS
+    });
+    usbnet_sync(live_on() && a.settings.live_usb && awake, a.settings.http_port);
+    usbnet_watch(!a.asleep && share_live_card_up(a));
+    usbnet_tick();
 }
 
 // The link to a paired computer (link.rs, grimoire-link/2). Its server owner is taken only while the row is on and
@@ -3641,6 +3663,11 @@ pub fn app_probe(a: &mut App, key: &str, out: &mut String, cap: usize) -> i32 {
         // what the viewers are told: 0 awake, 1 asleep, 2 the pairing card, 4 paused while a password is typed
         // (issue #422); -1 off
         csnprintf!(out, cap, "%d", live_state());
+    } else if key == "settings.live_usb" {
+        csnprintf!(out, cap, "%d", a.settings.live_usb as i32);
+    } else if key == "live.usb" {
+        // the USB cable (issue #644): off, waiting (for a computer), connecting, "connected ADDRESS", or "refused WHY"
+        csnprintf!(out, cap, "%s", &usbnet_probe());
     } else if key == "live.viewers" {
         csnprintf!(out, cap, "%d", live_viewers());
     } else if key == "live.pairing" {

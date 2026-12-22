@@ -160,6 +160,8 @@ link_8_live_writing 9.3
 link_9_live_over_peers 6.6
 live_1_card 2.3
 live_2_password_paused 7.0
+live_3_usb_cable 8.5
+live_4_usb_only 3.4
 m_sleep 13.2
 n_tools_papers 3.7
 o_new_pens 1.7
