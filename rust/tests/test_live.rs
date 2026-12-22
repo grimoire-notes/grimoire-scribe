@@ -610,32 +610,49 @@ fn the_pen_is_never_sent_asleep_and_a_turn_takes_it_away() {
     canvas_free(&mut c);
 }
 
-// A stream that falls quiet is sent a ping, then one more, then nothing (issue #645: Safari can keep
+// A stream that falls quiet is sent a ping at each of LIVE_TAIL_MS, then nothing (issue #645: Safari can keep
 // the last bytes of a stream from its page until more come). from: before what it last told was sent.
-fn two_pings_then_silence(fd: i32, from: u32) {
-    for ms in LIVE_TAIL_MS {
+// (A viewer kept off the processor over some of the times sends one for them: fewer, the last no sooner.)
+fn pings_then_silence(fd: i32, from: u32) {
+    let (mut pings, mut at) = (0, 0);
+    while !silent(fd, 1300) { // (over the viewer's wait of a second: it looks again, and has nothing to say)
         check!(matches!(read_any(fd), Some((t, b)) if t == LIVE_PING as u8 && b.is_empty()));
-        check!(now_ms().wrapping_sub(from) >= ms);
+        pings += 1;
+        at = now_ms().wrapping_sub(from);
+        check!(at >= LIVE_TAIL_MS[0]);
     }
-    check!(silent(fd, 1200)); // (over the viewer's wait of a second: it looks again, and has nothing to say)
+    check!((1..=LIVE_TAIL_MS.len()).contains(&pings) && at >= LIVE_TAIL_MS[2]);
 }
 
-fn a_quiet_stream_is_pinged_twice_and_a_busy_one_is_not() {
+fn a_quiet_stream_is_pinged_a_few_times_and_a_busy_one_is_not() {
     // When a ping is due, by the clock alone, over its wrap too.
     for t0 in [5000u32, u32::MAX - 100, u32::MAX - 8000] {
         let at = |ms: u32| t0.wrapping_add(ms);
         let mut q = LiveQuiet::new(t0);
         check!(q.ping_in(at(0)) == LIVE_TAIL_MS[0] && q.ping_in(at(LIVE_TAIL_MS[0] - 1)) == 1 && q.ping_in(at(LIVE_TAIL_MS[0])) == 0);
-        q.pinged(at(41));
+        let unasked = || -> bool { panic!("asked what the browser has, for a ping that is not the last") };
+        check!(!q.due(at(39), unasked) && q.due(at(41), unasked));
         check!(q.ping_in(at(41)) == LIVE_TAIL_MS[1] - 41 && q.ping_in(at(LIVE_TAIL_MS[1])) == 0 && q.ping_in(at(900)) == 0);
-        q.pinged(at(210));
-        check!(q.ping_in(at(210)) == LIVE_PING_MS && q.ping_in(at(210 + LIVE_PING_MS - 1)) == 1 && q.ping_in(at(210 + LIVE_PING_MS)) == 0);
-        q.pinged(at(15300));
-        check!(q.ping_in(at(15300)) == LIVE_PING_MS); // (idle: one every 15 s, no tail again)
+        check!(q.due(at(210), unasked) && q.ping_in(at(210)) == LIVE_TAIL_MS[2] - 210);
+        check!(q.due(at(1010), || true));
+        check!(q.ping_in(at(1010)) == LIVE_PING_MS && q.ping_in(at(1010 + LIVE_PING_MS - 1)) == 1 && q.ping_in(at(1010 + LIVE_PING_MS)) == 0);
+        check!(!q.due(at(1500), unasked) && q.due(at(16100), unasked));
+        check!(q.ping_in(at(16100)) == LIVE_PING_MS); // (idle: one every 15 s, no tail again)
         q.sent(at(20000));
         check!(q.ping_in(at(20000)) == LIVE_TAIL_MS[0]); // (news: from the start)
-        q.pinged(at(20500));
-        check!(q.ping_in(at(20500)) == LIVE_PING_MS); // (so late that both were due: one ping does)
+        check!(q.due(at(21500), || true) && q.ping_in(at(21500)) == LIVE_PING_MS); // (so late that all were due: one does)
+        // A link that stalls holds the news and the pings behind it: the last ping waits until that is through,
+        // looking again now and then, however long it takes.
+        q.sent(at(30000));
+        check!(q.due(at(30040), unasked) && q.due(at(30200), unasked));
+        for i in 0..50 {
+            let now = at(31000 + i * LIVE_TAIL_HOLD_MS);
+            check!(q.ping_in(now) == 0 && !q.due(now, || false) && q.ping_in(now) == LIVE_TAIL_HOLD_MS);
+        }
+        check!(q.due(at(31000 + 50 * LIVE_TAIL_HOLD_MS), || true) && q.ping_in(at(31000 + 50 * LIVE_TAIL_HOLD_MS)) == LIVE_PING_MS);
+        q.sent(at(40000)); // (late as well: one goes for the first two, and the last still waits)
+        check!(q.due(at(41200), || false) && q.ping_in(at(41200)) == 0 && !q.due(at(41201), || false) && q.due(at(41301), || true));
+        check!(q.ping_in(at(41301)) == LIVE_PING_MS);
     }
     // The tiles: after the first screen, after a change, and after a state.
     let (w, h) = (300, 200);
@@ -651,12 +668,12 @@ fn a_quiet_stream_is_pinged_twice_and_a_busy_one_is_not() {
     check!(skip_head(sv[1]));
     let (mut seen, mut hellos) = (vec![0u8; (w * h) as usize], 0);
     check!(read_batch(sv[1], &mut seen, w, h, &mut hellos) > 0);
-    two_pings_then_silence(sv[1], t0);
+    pings_then_silence(sv[1], t0);
     let t0 = now_ms();
     canvas_fill(&mut c, Rect { x: 70, y: 70, w: 20, h: 20 }, 0);
     live_push(&c, Rect { x: 70, y: 70, w: 20, h: 20 });
     check!(read_batch(sv[1], &mut seen, w, h, &mut hellos) == 1);
-    two_pings_then_silence(sv[1], t0);
+    pings_then_silence(sv[1], t0);
     // A change every 15 ms for a second: batches, and a ping only where this test itself was held up.
     let (mut last, mut late) = (now_ms(), 0);
     for i in 0..66 {
@@ -689,7 +706,7 @@ fn a_quiet_stream_is_pinged_twice_and_a_busy_one_is_not() {
     live_set_state(LIVE_ASLEEP);
     let mut st = [0u8; 3];
     check!(next_state(sv[1], &mut st) && st[0] == LIVE_ASLEEP as u8);
-    two_pings_then_silence(sv[1], t0);
+    pings_then_silence(sv[1], t0);
     live_stop();
     close(sv[1]);
     canvas_free(&mut c);
@@ -701,17 +718,17 @@ fn a_quiet_stream_is_pinged_twice_and_a_busy_one_is_not() {
     close(sv[0]);
     check!(skip_head(sv[1]));
     check!(next_kind(sv[1], LIVE_SAMPLES).is_some());
-    two_pings_then_silence(sv[1], t0);
+    pings_then_silence(sv[1], t0);
     let t0 = now_ms();
     let e = InEvent { type_: InType::PenDown, x: 9.0, y: 50.0, pressure: 0.5, t_ms: 500, k_ms: 200, k_us: 200_000, ..Default::default() };
     check!(live_sample(&e, &LiveStyle::default()) != 0);
     live_wake_samples();
     check!(next_samples(sv[1], 1, &mut Vec::new()).len() == 1);
-    two_pings_then_silence(sv[1], t0);
+    pings_then_silence(sv[1], t0);
     let t0 = now_ms();
     live_set_state(LIVE_ASLEEP);
     check!(next_state(sv[1], &mut st) && st[0] == LIVE_ASLEEP as u8);
-    two_pings_then_silence(sv[1], t0);
+    pings_then_silence(sv[1], t0);
     live_stop();
     close(sv[1]);
 }
@@ -1780,6 +1797,69 @@ fn noise(v: u32, x: i32, y: i32) -> u8 {
     (k >> 24) as u8
 }
 
+// The end of the news held back by a link that stalls for longer than the pings wait: they lie behind it and come
+// in one piece with it, so one more goes once it is through (LiveQuiet::due).
+fn a_ping_follows_what_a_stalled_link_held() {
+    let (w, h) = (128, 512);
+    let mut c = Canvas::default();
+    check!(canvas_init(&mut c, w, h) == 0);
+    canvas_fill(&mut c, Rect { x: 0, y: 0, w, h }, 90);
+    check!(live_start(w, h) == 0);
+    live_push(&c, Rect { x: 0, y: 0, w, h });
+    let tv = tcp_pair(8 * 1024);
+    check!(live_take_viewer(tv[0], None)); // (tv[0] stays open here: what the socket holds is read by it)
+    check!(skip_head(tv[1]));
+    let (mut seen, mut hellos) = (vec![0u8; (w * h) as usize], 0);
+    check!(read_batch(tv[1], &mut seen, w, h, &mut hellos) > 0);
+    // A round is told again where this test was held up as the news came through, and cannot tell the order.
+    let mut after = false;
+    for round in 0..4u32 {
+        // Changes of about 16 KB, unread, until the browser's end takes no more and the app's holds the rest.
+        let t0 = now_ms();
+        let mut v = 1000 * (round + 1);
+        // (for a moment it holds some at every change; and loopback's receive buffer grows as it fills)
+        let stuck = || (0..15).all(|_| backlog(tv[0]) > 0 && { sleep_ms(20); true });
+        while !stuck() && now_ms().wrapping_sub(t0) < 20_000 {
+            v += 1;
+            for y in 0..128 {
+                for x in 0..w {
+                    c.px[(y * c.stride + x) as usize] = noise(v, x, y);
+                }
+            }
+            live_push(&c, Rect { x: 0, y: 0, w, h: 128 });
+            sleep_ms(35);
+        }
+        sleep_ms(LIVE_TAIL_MS[2] as i32 + 500);
+        let mut left = 0;
+        // SAFETY: ioctl FIONREAD writes one int to the local left.
+        unsafe { libc::ioctl(tv[1], libc::FIONREAD, &mut left as *mut libc::c_int) };
+        eprintln!("    a stalled link: {} changes, {} bytes with the browser, {} still with the app", v - 1000 * (round + 1), left, backlog(tv[0]));
+        check!(backlog(tv[0]) > 0);
+        // Read until nothing is left at either end: the news, and the pings that lay behind it.
+        let (mut held, mut at) = (true, now_ms());
+        while held || !silent(tv[1], 0) {
+            held = backlog(tv[0]) > 0;
+            if !silent(tv[1], 0) {
+                check!(read_any(tv[1]).is_some());
+            }
+            if held {
+                at = now_ms();
+            }
+        }
+        let quick = now_ms().wrapping_sub(at) < LIVE_TAIL_HOLD_MS / 4;
+        after = !silent(tv[1], 1000) && matches!(read_any(tv[1]), Some((t, _)) if t == LIVE_PING as u8);
+        if after || quick {
+            break;
+        }
+    }
+    check!(after);
+    check!(silent(tv[1], 1300)); // (one, and no more)
+    live_stop();
+    close(tv[0]);
+    close(tv[1]);
+    canvas_free(&mut c);
+}
+
 // A browser that stops reading (a busy link) while the screen changes again and again, and a pen
 // stroke goes on: the pen's samples still come at once, and once the browser reads again it gets
 // the newest screen after little more than what the tile socket held, never the versions between.
@@ -1885,7 +1965,8 @@ fn test_live() {
     run!(the_pen_word_packs_cuts_and_reads_back);
     run!(a_viewer_sends_the_pen_after_the_tiles_and_only_its_newest_place);
     run!(the_pen_is_never_sent_asleep_and_a_turn_takes_it_away);
-    run!(a_quiet_stream_is_pinged_twice_and_a_busy_one_is_not);
+    run!(a_quiet_stream_is_pinged_a_few_times_and_a_busy_one_is_not);
+    run!(a_ping_follows_what_a_stalled_link_held);
     run!(no_viewer_for_ten_minutes_turns_it_off);
     run!(fast_samples_arrive_in_order_without_a_present);
     run!(a_ring_overrun_is_explicit_and_keeps_the_newest_samples);
