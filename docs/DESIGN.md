@@ -1378,7 +1378,8 @@ announcements: goingToScreenSaver draws the sleep screen, outOfScreenSaver is th
    (`live_look_tick`) and saves settings.ini; a choice the Kindle did not take (asleep, out of
    reach) is sent at the page's next connection, and the browser keeps it in localStorage too,
    which is all a Grimoire without `/live/look` has. A slider's step only asks for a frame, which
-   draws the whole picture once however many steps came, and nothing sets a slider a pointer holds:
+   draws the picture once however many steps came, at the size it shows at (below: no read of the
+   screen's pixels), and nothing sets a slider a pointer holds:
    a state frame meanwhile changes what the Kindle has, not the thumb, and a warmth let go on the
    front light's own level stays that level (only "As on the Kindle" follows the light). The page itself is dark, as every share
    page is (httpd.c's :root colors), around a screen drawn as the Kindle draws it. The canvas on
@@ -1616,18 +1617,43 @@ announcements: goingToScreenSaver draws the sleep screen, outOfScreenSaver is th
    and shows no ring.
 
    The page works per animation frame: a batch read only unions its rect into what waits, and the
-   next frame composes it once (a burst after a Wi-Fi stall is one compose), shows it, draws the
-   changed rect where the picture is and retires the quick ink its batches vouch for. A hidden tab
-   has no frames, so its work waits and runs once on return; only a recording composes at once.
-   The canvases read back each batch (page, raw, shown) are `willReadFrequently`, so they stay in
-   memory and nothing goes to the GPU and back; areaAverage keeps its span tables and buffer
-   between calls. A resize lays out once a frame, makes no canvas again while the size holds,
-   scales the picture with the browser while the resize lasts and averages it exactly 150 ms
+   next frame composes it once (a burst after a Wi-Fi stall is one compose), draws the changed rect
+   where the picture is and retires the quick ink its batches vouch for. A hidden tab has no
+   frames, so its work waits and runs once on return; only a recording composes at once. The
+   canvases read back each batch (page, raw, shown) are `willReadFrequently`, so they stay in
+   memory and nothing goes to the GPU and back.
+
+   The look (inverted, warmth, brightness, transparent paper) is laid on after the average, at the
+   size the picture shows at (issue #616). Before 2.5 each Warmth or Brightness step drew the whole
+   screen again in the look (shown, at the Kindle's size) and averaged it into the view: at the
+   Scribe's 1920 x 2560 in a 1440 x 900 window at two device pixels a CSS pixel (a 1302 x 1736
+   view), 39.3 MB read with getImageData and 18.1 MB more made, every step, with a 53 MB buffer
+   kept (counted in `tests/live_browser_check.js`, memory()); in Safari the view fell out of step
+   and a step could crash the tab (the report in #616). Now each picture (the view, video PiP's base) keeps its pixels'
+   levels before the look, one byte each (grayAverage: raw is opaque gray, so the mean of its red
+   is enough), and the look is a 256-entry table from level to pixel (lookTable), laid on the
+   levels into an ImageData kept with it (lookRect). Tint and inversion are the same sum on every
+   pixel, so they commute with the mean; with transparent paper the alpha-weighted mean of the
+   ink's one color is that color at the mean opacity, 255 less the mean level. A look step reads
+   nothing and makes nothing: the table, the levels into the kept pixels, one putImageData of the
+   view. A tile's change reads that rect of raw 64 rows at a time (a page turn reads the screen
+   once, 19.7 MB in 64-row bands, nothing made). The pixels match the old loop's within 1 of 255 a
+   channel at every size, in every look, with quick ink over them and video PiP's fill under them,
+   and a recording's to the bit (the old loop is kept in the checks as the reference). shown, the
+   screen in its look at its own size, is made only while recording (0 x 0 otherwise); a slider's
+   drag leaves it as it was and it catches up once, when the pointer lets go. A resize lays out
+   once a frame, makes no canvas again while the size holds, lets the browser scale the canvas it
+   has while the resize lasts (no canvas made, nothing read) and draws the exact picture 150 ms
    after. The size engine (Fit, Fit width, or k device pixels to each Kindle pixel, 25% to 200%,
    remembered in localStorage) never makes a canvas larger than the Kindle's screen: above 100%
    the browser enlarges it with `image-rendering: pixelated`.
 
-   Picture in picture takes the best tier the browser has. Document Picture-in-Picture (a secure
+   Picture in picture takes the best tier the browser has (pipTiers: document, video, Firefox's
+   own button, pop-out), and where one fails the next (issue #617): a window refused (Document PiP
+   or the pop-out's window.open throwing or giving nothing) or a request rejected. A browser's view
+   inside another app may allow neither a floating video nor a window; then a line beside the
+   rail says so for 10 s ("This browser would not float the picture or open another window for
+   it."), and the rail does not fade while it shows. Document Picture-in-Picture (a secure
    page only) and, without any, a pop-out adopt the live picture alone (its stage) into their
    window and copy only styles; the original tab keeps a placeholder, the controls, the streams and
    the JavaScript, and draws nothing: animation frames, size and pixel ratio follow that window,
@@ -1635,7 +1661,13 @@ announcements: goingToScreenSaver draws the sleep screen, outOfScreenSaver is th
    (Safari, Chromium on plain http; Firefox there through its own button on the video) floats a
    video of a canvas of its own sized to the PiP window's pixels: the picture averaged into it, the
    quick ink and the dot drawn over it, and `captureStream(0)` with `requestFrame` only when
-   something changed. The page's view is off meanwhile and frames come from a Worker's timer as
+   something changed. It is made at the first hello only where it is the browser's tier and its
+   capture sends frames only when asked (a capture of a one-pixel canvas is asked once, and
+   stopped); where the capture would take 30 frames a second by itself, used or not, and where it
+   is a tier to fall to, it is made at the press, and its picture is drawn only while it floats
+   (issue #616). A video made at the press has had no frame, which no browser floats, so that
+   press says "Picture in picture needed a moment to start. Press it again." and the next floats
+   it. The page's view is off meanwhile and frames come from a Worker's timer as
    well as animation frames, since a hidden tab has none; the held eraser's lease renewals use that
    timer too. While the tab is hidden (behind the floating window, or another tab in front) a frame
    is also drawn as soon as a network read asks for it, in a microtask, since Firefox Nightly 161
@@ -1673,7 +1705,13 @@ announcements: goingToScreenSaver draws the sleep screen, outOfScreenSaver is th
    monitor lights a pixel: a 240 fps video of the pen and the monitor together is the real check.
    The pen stream follows the tile stream: it starts once a tile hello says the Kindle streams,
    retries as the tile stream does (500 ms, doubling to 8 s), and after a 404 (Live view off, or a
-   Grimoire without fast ink) or a bye waits for the next tile hello. A page of another protocol
+   Grimoire without fast ink) or a bye waits for the next tile hello. A stream gone quiet is ended
+   (issue #616): each stream pings after 15 s with nothing else to send, so one that brings nothing
+   for 40 s is gone even where the browser has not noticed (a Kindle dropped from Wi-Fi, or one that
+   gave up on a tab held back); the page aborts its fetch and cancels its reader, and connects
+   again, the new stream's hello drawing the whole screen fresh. Not while the last state frame
+   said asleep: asleep the pen stream sends nothing. The Kindle's side is unchanged, so an older
+   page behaves as before. A page of another protocol
    version than the Kindle's (a tab left open across an update) loads itself again, once a minute
    at most.
 

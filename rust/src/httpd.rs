@@ -2333,6 +2333,14 @@ fn route_live_page(query: &[u8]) {
         // TRANSLATORS: Live view in Firefox without picture in picture of its own: the page shows as a
         // video, and Firefox floats it from its own button or its right-click menu.
         live_word(&mut b, &mut n, "pipFirefoxHint", tr("Point at the picture and click Firefox's Picture-in-Picture button, or right-click it and choose Picture-in-Picture."));
+        // TRANSLATORS: Live view in the browser, beside its buttons for a few seconds, when its picture
+        // in picture button could do nothing: the browser would neither float the picture nor open a
+        // window of its own for it (an app that shows the page in a view of its own may allow neither).
+        live_word(&mut b, &mut n, "pipNone", tr("This browser would not float the picture or open another window for it."));
+        // TRANSLATORS: Live view in the browser, beside its buttons for a few seconds: picture in picture
+        // was only set up by this press (the browser floats it from the next one), so the button is to
+        // be pressed once more.
+        live_word(&mut b, &mut n, "pipAgain", tr("Picture in picture needed a moment to start. Press it again."));
         // TRANSLATORS: Live view's help in the browser on how to get the sharpest picture in picture,
         // which browsers give only to pages they treat as secure (the Kindle's page is plain HTTP).
         // %s is this page's address. about:config, dom.securecontext.allowlist, chrome://flags,

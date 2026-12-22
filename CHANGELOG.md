@@ -286,6 +286,18 @@
   and a rename carries the setting along. The choice is `font_gothic=` (and `font_gothic_bold=`) in settings.ini,
   written only once Gothic has a font, so nothing changes until one is picked; older versions keep the lines and draw
   Gothic's own faces. The share pages keep Gothic's pixel look for now.
+- **Live view keeps up in Safari** (#616). A Warmth or Brightness step no longer draws the whole screen again at
+  the Kindle's size: the look is laid on the picture at the size it shows at, from levels the page keeps, so a step
+  reads none of the screen's pixels and makes nothing (at 1920 x 2560 in a 1440 x 900 window, 0 bytes a step where it
+  was 57 MB). The pixels are the same within 1 of 255 a channel. A recording's picture catches up once when the
+  slider is let go. A stream that brings nothing for 40 s (the Kindle pings every 15 s) is ended and the page connects
+  again, drawing the whole screen fresh. Video picture in picture is made at the first press where it would capture
+  frames all the time; that press says "Picture in picture needed a moment to start. Press it again."
+- **Picture in picture falls back** (#617). Where the browser refuses a floating window or video, the next way is
+  tried (a floating video, then a window of its own), and where none works a line beside the rail says "This browser
+  would not float the picture or open another window for it." instead of nothing.
+- New texts: the two picture in picture lines; Spanish has them, Japanese and Polish show them in English until their
+  translator's text comes.
 
 <!-- RELEASE-PLACEHOLDER (2.5.0): what 2.5.0 brings after 2.4.0-beta.1 (nebuff's Polish and Japanese texts, fixes, new features), one entry each in plain words, then delete this line. -->
 
