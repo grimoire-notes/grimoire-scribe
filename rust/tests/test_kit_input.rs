@@ -2162,6 +2162,39 @@ fn passes_drawn_in_parts_leave_no_stale_pixel_whatever_is_drawn_over_the_app() {
     let _ = std::fs::remove_dir_all(root);
 }
 
+/// A pass that changes nothing but some digits of a caption draws them, whichever digits they are and wherever the
+/// caption stands: here a score between "Score 14,0NN" and "Score 18,0NN", another in every pass. (The check of the
+/// whole screen is put off, as in a release build, which has none.)
+#[cfg(feature = "sim")]
+#[test]
+fn a_score_that_changes_is_drawn_whichever_its_digits() {
+    let root = fresh_root("score");
+    grimoire::apphost::apphost_check_every(u32::MAX);
+    let words = |n: i32| format!("Score {}", if n % 2 == 1 { format!("14,0{:02}", n * 7 % 100) } else { format!("18,0{:02}", n * 13 / 2 % 100) });
+    let all: String = (0..1_000).map(words).collect();
+    let len = words(0).len() as i32;
+    for (x, role) in [(300, ROLE_BODY), (640, ROLE_TITLE)] {
+        let mut k = Kit::new(Host::App, Vec::new());
+        k.imports.push(("grimoire", "request_redraw", "i", 'v'));
+        k.data = vec![(8192, all.clone().into_bytes())];
+        let mut draw = bump(R_AT, i(1));
+        let at = seq(&[load(R_AT), i(len), vec![MUL], i(8192), vec![ADD]]);
+        draw.extend(seq(&[i(x), i(60), i(400), i(80), at, i(len), i(role), i(0), invoke("text"), vec![0x1a]]));
+        draw.extend(extra(&k, 0, &[100]));
+        k.code[0] = draw;
+        let id = "test.ki.score";
+        let mut a = asked_open(id, &k.bytes(), 10_000);
+        for n in 2..1_000 {
+            let drawn = asked_tick(&mut a, 10_000 + 100 * n as u32).is_some();
+            assert!(drawn, "at {x} in role {role}: {:?} stayed where {:?} is drawn", words(n - 1), words(n));
+        }
+        sim_clock_set(None);
+        app_done(a, id);
+    }
+    grimoire::apphost::apphost_check_every(8);
+    let _ = std::fs::remove_dir_all(root);
+}
+
 /// What a pass costs beside the module (#651): the module is called before anything of the screen is touched; a pass
 /// that is drawn whole makes the page white once (the app's body was made white twice); a pass drawn in
 /// parts copies what the last one changed, and makes white and compares the tiles that changed alone. A pass with an

@@ -5174,7 +5174,8 @@ refreshes covered while it was down cleaned once after the lift.
 An app's pass (`apphost_pass`, issue #651) calls the module before it touches the screen, so that a key pressed since
 the last pass reaches the module's own clock as soon as it can. The module's commands are then given each its room on
 the screen (`Picture`), and counted into the 64 px tiles of the screen their rooms touch (`apptiles.rs`). A tile whose
-count is the last pass's holds the same commands in the same order, so the same pixels; the others, at most six parts
+count is the last pass's holds the same commands in the same order, so the same pixels (a count is 64 bits, each of
+them hanging on all that was counted: two pictures of a tile share one by chance alone); the others, at most six parts
 of the screen or the box of them all, are made white, drawn and compared with the copy the host keeps of the screen,
 and that copy is brought up to date by what the last pass changed alone. A fill and an outline are counted by their box
 and gray, a text by its room (`text_room`: its line, with a margin for a glyph's overhang; the host draws a text within
@@ -5189,8 +5190,9 @@ or Live view's start is whole. A pass drawn whole makes the page white once. Deb
 among them, draw one in eight of the passes in parts again whole beside the screen, and end the program at a pixel that
 differs. grimoire.log has a line every 30 s of an app's passes: how many, how many in parts, and what the module and
 the host took of the mean one. Tests: `apptiles.rs`, `apphost.rs` (every kind of text in every family leaves no ink
-outside its room; random pictures drawn by their parts are the whole ones), `test_kit_input.rs`
-(`passes_drawn_in_parts_leave_no_stale_pixel_whatever_is_drawn_over_the_app`,
+outside its room; random pictures drawn by their parts are the whole ones; digits of a text that change together change
+its count), `test_kit_input.rs` (`a_score_that_changes_is_drawn_whichever_its_digits`,
+`passes_drawn_in_parts_leave_no_stale_pixel_whatever_is_drawn_over_the_app`,
 `a_pass_calls_the_module_first_and_touches_only_what_it_changes`, `a_stale_pixel_on_the_screen_ends_a_debug_build`).
 
 While an app is

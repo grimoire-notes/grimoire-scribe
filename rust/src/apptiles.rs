@@ -11,12 +11,16 @@ use crate::prelude::*;
 pub const TILE: i32 = 64;
 /// The most parts a pass is taken in; past it, the box of them all.
 pub const PARTS_MAX: usize = 6;
-const MIX: u64 = 0x9e37_79b9_7f4a_7c15;
 
-/// One number into a count.
+/// One number into a count. Every bit of either is spread over all of the result (two multiplies, each folded down). It
+/// takes both: a multiply carries a change upward alone, so with less the change of one digit of a text was undone by
+/// that of another some places on, the tile counted as unchanged, and the old words stayed on the screen.
 #[inline]
 pub fn mix(h: u64, v: u64) -> u64 {
-    (h.rotate_left(23) ^ v).wrapping_mul(MIX)
+    let x = h.rotate_left(23) ^ v;
+    let x = (x ^ (x >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+    let x = (x ^ (x >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+    x ^ (x >> 31)
 }
 
 /// A rectangle into a count.
@@ -185,6 +189,27 @@ mod tests {
         for (i, a) in words.iter().enumerate() {
             for (j, b) in words.iter().enumerate() {
                 assert_eq!(mix_text(5, a) == mix_text(5, b), i == j, "{a:?} {b:?}");
+            }
+        }
+    }
+
+    /// Digits of one text that change together do not undo each other in its count, wherever they stand: the texts of one
+    /// shape (`#`: any digit) all have counts of their own, from any count before them. (A few digits apart by a word
+    /// of eight bytes and a little are the ones that did.)
+    #[test]
+    fn digits_that_change_together_change_the_count() {
+        for shape in ["Score 1#,0#9", "Best 1:##.##", "Score 1#,0#9,2#4", "0123456#89#123#5", "Lines #  Level ##"] {
+            let digits: Vec<usize> = shape.bytes().enumerate().filter(|b| b.1 == b'#').map(|b| b.0).collect();
+            for before in 0..20 {
+                let mut counts = std::collections::HashMap::new();
+                for k in 0..10u32.pow(digits.len() as u32) {
+                    let mut words = shape.as_bytes().to_vec();
+                    digits.iter().enumerate().for_each(|(i, &at)| words[at] = b'0' + (k / 10u32.pow(i as u32) % 10) as u8);
+                    let words = String::from_utf8(words).unwrap();
+                    if let Some(other) = counts.insert(mix_text(mix(5, before), &words), words.clone()) {
+                        panic!("{other:?} and {words:?} have one count");
+                    }
+                }
             }
         }
     }
