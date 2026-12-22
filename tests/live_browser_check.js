@@ -1257,6 +1257,7 @@ async function safariChecks(ok) {
         know(); v3.listeners.loadedmetadata.slice(-1)[0]({}); await turn();
         ok('pip shape: after a late press and one that floats it, a press while the turned shape is not known waits for it again', floats === 1 && waits && q3.floated.length === 2 && opened === 0);
     }
+    await guessChecks(ok);
     // Every other browser: the script's calls are those of a page with none of this in it (the switch
     // off in the source), to the pixel and the byte; and, with LIVE_BASE naming a file, those of that
     // live.js but for the playout (docs/TESTING.md).
@@ -1272,6 +1273,208 @@ async function safariChecks(ok) {
     }
     const safari = await transcript(undefined, SAFARI), none = await transcript(SWITCHED_OFF, SAFARI);
     ok('other browsers: the same script in Safari is not, so it would show', firstOff(safari, none) !== '');
+}
+
+// The line's end drawn ahead (#635), in the page: on its canvases (Chrome), in the pen's video (Safari) and in video
+// picture in picture, each the canvas whose drawing is what is seen (o.at(q)).
+const PIP = {width: 60, height: 80, addEventListener() {}};
+const PLACES = {
+    canvases: {ua: OTHERS.Chrome, at: q => q.canvases[5], dot: q => q.canvases[4]},
+    'pen video': {ua: [SAFARI], at: q => q.pen.srcObject.canvas},
+    'video PiP': {ua: OTHERS.Chrome, pip: true, at: q => q.elements.find(e => e.className === 'pipvideo').srcObject.canvas},
+    'video PiP in Safari': {ua: [SAFARI], pip: true, at: q => q.elements.find(e => e.className === 'pipvideo').srcObject.canvas}};
+// A page in that place, the pen near, its choice of how far ahead `ahead` ms.
+async function placed(place, ahead, more = {}) {
+    const q = await writing(place.ua[0], Object.assign({vendor: place.ua[1], pixels: 'drawn', storage: {'grimoire.live.ahead': String(ahead)}},
+        place.pip && {pip: PIP, video: {readyState: 1}}, more));
+    if (place.pip) {
+        const v = q.elements.find(e => e.className === 'pipvideo');
+        Object.assign(v, {videoWidth: v.srcObject.canvas.width, videoHeight: v.srcObject.canvas.height});
+        q.button('pictureInPicture').click(); await turn(); await q.go(40);
+    }
+    await q.up();
+    q.seen = place.at(q);
+    q.k = q.seen.width / SW;
+    // The pen drawing on: a sample every 4 ms from (x, y), dx, dy each; each(now, the newest sample's x) every ms.
+    q.draws = async (ms, x, y, dx, dy, each, first = true) => {
+        let n = 0;
+        await q.go(ms, async now => {
+            if (now % 4 === 0) { q.fast.push(packet([q.at(Math.round(x + n * dx), Math.round(y + n * dy), {down: first && n === 0})])); n++; await turn(); }
+            if (each) each(now, Math.round(x + (n - 1) * dx));
+        });
+        return [Math.round(x + (n - 1) * dx), Math.round(y + (n - 1) * dy)];
+    };
+    // Where the line drawn last ends, in the screen's pixels: the furthest lineTo of the last draw.
+    q.end = () => { const c = q.seen.ctx.calls, from = c.map(k => k[0]).lastIndexOf(place.pip || q.pen ? 'putImageData' : 'clearRect'); return Math.max(-1, ...c.slice(place.pip ? 0 : from).filter(k => k[0] === 'lineTo').map(k => k[1])); };
+    return q;
+}
+async function guessChecks(ok) {
+    // A stroke whose samples stop for good in the middle of it: its end was drawn ahead of the newest sample, and
+    // within an eighth of a second it is where the samples have it, no pixel of the guess left, and nothing runs.
+    // With the dot at its end and without.
+    for (const [name, place, dotted] of Object.entries(PLACES).flatMap(([n, p]) => [[n, p, true], [n, p, false]])) {
+        const run = async ahead => {
+            const q = await placed(place, ahead);
+            if (!dotted) { q.elements.find(e => e.textContent === 'pen').click(); await q.go(20); }
+            q.seen.ctx.calls.length = 0;
+            let past = -99, gone = 0;
+            const [x] = await q.draws(160, 40, 100, 3, 1, (now, newest) => { past = Math.max(past, q.end() - newest); });
+            const lines = () => q.seen.ctx.calls.filter(k => k[0] === 'lineTo');
+            const from = q.now;
+            await q.go(600, () => { const l = lines(); if (l[l.length - 1][1] > x + 0.001) gone = q.now - from; });  // (the last ms it was still there)
+            const timers = q.timers.filter(t => !t.ran && t.ms < 900).length;
+            return {past, gone, pixels: Array.from(q.seen.ctx.raster()), dot: place.dot ? Array.from(place.dot(q).ctx.raster()) : [], out: q.raf.length + timers};
+        };
+        const on = await run(8), off = await run(0);
+        const most = (a, b) => a.reduce((m, v, i) => Math.max(m, Math.abs(v - b[i])), 0), left = Math.max(most(on.pixels, off.pixels), most(on.dot, off.dot));
+        ok('guess, ' + name + (dotted ? '' : ', the dot off') + ': the line drawn ' + on.past.toFixed(1) + ' px past the newest sample (4.5 to 6 are 8 ms), none with 0 (' + off.past.toFixed(1) +
+            '); its samples stopped for good, it ends at the last of them ' + on.gone + ' ms on, no pixel left (' + left.toFixed(2) + ' of 255 off at most) and nothing out (' + on.out + ')',
+            on.past > 2 && on.past < 7 && off.past <= 0.001 && on.gone > 60 && on.gone <= 125 && off.gone === 0 && left < 0.01 && on.out === 0);
+    }
+    // While it moves: a pen that whips to and fro and stops dead leaves nothing beside its line at any frame (the
+    // canvas is the picture with this draw's ink alone): each frame's pixels are those of a page drawn whole then.
+    // With the dot over it and without.
+    for (const [name, dotted] of ['pen video', 'video PiP', 'video PiP in Safari'].flatMap(n => [[n, true], [n, false]])) {
+        const q = await placed(PLACES[name], 10, {source: SOURCE.replace('const pvid = {', 'window.parts = {vpip, get pvid() { return pvid; }, draw: videoDraw, get at() { return pen; }};\n    const pvid = {')
+            .replace('    function videoDraw(t, c, until, at) {', '    function videoDraw(t, c, until, at) {\n        if (window.drawn) window.drawn(t, until, at);')});
+        const c = q.seen.ctx, parts = q.window.parts, t = PLACES[name].pip ? parts.vpip : parts.pvid;
+        if (!dotted) { q.elements.find(e => e.textContent === 'pen').click(); await q.go(20); }
+        let worst = 0, frames = 0, last = null;
+        q.window.drawn = (which, until, at) => { if (which === t) last = [until, at]; };
+        const whole = () => {
+            if (!last) return;
+            const [until, at] = last, piece = Float32Array.from(c.raster());
+            last = null;
+            q.window.drawn = null;
+            t.whole = true;
+            parts.draw(t, c, until, at);
+            q.window.drawn = (which, u, a) => { if (which === t) last = [u, a]; };
+            const now = c.raster();
+            for (let i = 0; i < now.length; i++) worst = Math.max(worst, Math.abs(now[i] - piece[i]));
+            frames++;
+        };
+        let x = 60, y = 90;
+        for (const [dx, dy, ms] of [[6, 0, 60], [-6, 1, 60], [0, 5, 40], [0, 0, 40], [5, -5, 50], [-7, 2, 60], [0, 0, 60]])
+            [x, y] = await q.draws(ms, x, y, dx, dy, whole, x === 60 && y === 90);
+        ok('guess, ' + name + ': to and fro, dead stops and corners at 10 ms' + (dotted ? '' : ', the dot off') + ': every one of ' + frames + ' frames has the pixels of one drawn whole (' + worst.toFixed(2) + ' of 255 off at most)', frames > 20 && worst <= 1.01);
+    }
+    // A highlighter: where the guess joins its line, and all along it, no pixel darker than one layer of it; white ink
+    // goes no further than its samples.
+    for (const [tool, opacity, what] of [[4, 0.4, 'a highlighter'], [0, 1, 'white ink']]) {
+        const q = await placed(PLACES.canvases, 8);
+        const style = styleOf(tool, opacity, SW, SH);
+        if (tool === 0) style[5 + 2] = 1;  // (white)
+        q.fast.push(style); await turn();
+        let dark = 0, past = -99, frames = 0;
+        await q.draws(200, 40, 100, 3, 0, (now, newest) => {
+            frames++;
+            const p = q.seen.ctx.raster();
+            for (let i = 3; i < p.length; i += 4) dark = Math.max(dark, p[i]);
+            const ends = q.canvases.flatMap(c => c.ctx.calls.filter(k => k[0] === 'lineTo').slice(-1)).map(k => k[1]);
+            past = Math.max(past, Math.max(...ends) - newest);
+        });
+        if (tool === 4) ok('guess: ' + what + ' of ' + opacity + ' is drawn ahead too (' + past.toFixed(1) + ' px), and no pixel of ' + frames + ' looks at it is darker than one layer of it (' + (dark / 255).toFixed(3) + ')',
+            past > 2 && dark > 90 && dark <= opacity * 255 + 0.51);
+        else ok('guess: ' + what + ' is never past its samples (' + past.toFixed(1) + ' px)', past <= 0.001 && dark > 200);
+    }
+    // Never in a recording: its picture has the dot at the samples' own places, no line at all; the same dot drawn
+    // ahead on the page.
+    {
+        class Recorder {
+            static isTypeSupported(t) { return /^video\/mp4/.test(t); }
+            start() {}
+            stop() {}
+        }
+        for (const name of ['canvases', 'pen video', 'video PiP']) {
+            const q = await placed(PLACES[name], 10, {globals: {MediaRecorder: Recorder}, window: {MediaRecorder: Recorder}});
+            q.elements.find(e => e.className === 'ic ic-rec').click();
+            await turn();
+            const film = q.canvases.filter(c => c.ctx.calls.some(k => k[0] === 'arc') || c === q.canvases[6]).find(c => c === q.canvases[6]);
+            film.ctx.calls.length = 0;
+            let looks = 0, most = -99, marks = 0, page = -99;
+            const arcs = c => c.ctx.calls.filter(k => k[0] === 'arc').slice(-1).map(k => k[1] / (c.width / SW) - 0.5);
+            await q.draws(200, 40, 100, 3, 0, (now, newest) => {
+                looks++;
+                const [f] = arcs(film), [p] = arcs(name === 'canvases' ? q.canvases[4] : q.seen);
+                if (f !== undefined) { most = Math.max(most, f - newest); marks++; }
+                if (p !== undefined && looks > 40) page = Math.max(page, p - newest);
+                if (now % 64 === 0) q.elements.filter(e => e.className === 'swatch')[(now >> 6) % 5].click();  // (a dot of another color: drawn anew there too)
+            });
+            ok('guess: never in a recording (' + name + '): over ' + marks + ' looks at it the dot is ' + most.toFixed(1) + ' px past the newest sample at most, the page\'s ' + page.toFixed(1) + '; no line in it',
+                marks > 100 && most <= 0.001 && page > 2 && !film.ctx.calls.some(k => k[0] === 'lineTo' || k[0] === 'moveTo'));
+        }
+        // The page makes no still picture of its own and copies none; what a browser itself saves or copies of the
+        // page is the picture under the pointer, and that is the view: the quick ink and the dot let the pointer through.
+        const css = fs.readFileSync(path.join(__dirname, '../web/live.css'), 'utf8');
+        ok('guess: no still picture or copy is made from what has it', !/toBlob|toDataURL|convertToBlob|ClipboardItem|navigator\.clipboard|ImageCapture|grabFrame/.test(SOURCE) &&
+            /\.stage \.pen\{[^}]*pointer-events:none/.test(css) && /\.stage \.penvideo\{[^}]*pointer-events:none/.test(css));
+    }
+    // What ends it at once, in the middle of a quick stroke: the next draw has none, and none comes until a stroke
+    // after it. undo: the page back as it was.
+    const ends = {
+        'a password typed on the Kindle, or a pause': q => { q.tiles.push(frame(5, new Uint8Array([4, 0, 255]))); },
+        'the Kindle asleep': q => { q.tiles.push(frame(5, new Uint8Array([1, 0, 255]))); },
+        'a new ink epoch': q => { q.fast.push(helloOf(SW, SH, 2)); },
+        'the pen stream dropped': q => { q.fast.end(); },
+        'the pen lifted': q => { q.fast.push(packet([q.at(160, 100, {state: 1})])); },
+        'the pen away': q => { q.fast.push(packet([q.at(160, 100, {state: 0})])); },
+        'samples lost': q => { q.fast.push(packet([q.at(160, 100, {gap: true})])); }};
+    for (const [name, place] of [['canvases', PLACES.canvases], ['pen video', PLACES['pen video']]]) {
+        const bad = [];
+        for (const [what, act] of Object.entries(ends)) {
+            const got = [];
+            for (const ahead of [10, 0]) {
+                const q = await placed(place, ahead), ink = q.canvases[5], dot = q.canvases[4];
+                await q.draws(120, 40, 100, 4, 0);
+                const sum = () => [ink, dot].concat(q.on ? q.pen.srcObject.canvas : []).map(c => c.ctx.raster().reduce((a, v) => (a * 31 + Math.round(v * 8)) % 1e9, 7)).join();
+                const before = sum();
+                act(q);
+                for (let i = 0; i < 5; i++) await turn();
+                await q.go(32);
+                got.push([before, sum()]);
+            }
+            if (got[0][0] === got[1][0] || got[0][1] !== got[1][1]) bad.push(what);
+        }
+        ok('guess, ' + name + ': gone two frames on, the canvases those of a page without it, after ' + Object.keys(ends).join(', ') + (bad.length ? ' (NOT: ' + bad + ')' : ''), bad.length === 0);
+    }
+    // Samples that come while the Kindle shows no page: nothing is drawn ahead, and after it is back it is.
+    {
+        const q = await placed(PLACES.canvases, 10);
+        let paused = -99, back = -99;
+        q.tiles.push(frame(5, new Uint8Array([4, 0, 255]))); await turn();
+        q.seen.ctx.calls.length = 0;
+        await q.draws(120, 40, 100, 3, 0, (now, newest) => { paused = Math.max(paused, q.end() - newest); });
+        q.tiles.push(frame(5, new Uint8Array([0, 0, 255]))); await turn();
+        await q.draws(120, 130, 140, 3, 0, (now, newest) => { back = Math.max(back, q.end() - newest); });
+        ok('guess: a stroke while the Kindle is paused is not drawn ahead (' + paused.toFixed(1) + ' px), one after it is (' + back.toFixed(1) + ')', paused <= 0.001 && back > 2);
+    }
+    // The tab hidden in the middle of it, picture in picture floating: its next frame has the line to the last sample.
+    for (const name of ['video PiP', 'video PiP in Safari']) {
+        const q = await placed(PLACES[name], 10);
+        const [x] = await q.draws(120, 40, 100, 4, 0);
+        const had = q.end() - x;
+        q.document.hidden = true;
+        q.seen.ctx.calls.length = 0;
+        await q.run(40);
+        const alone = q.end() - x;
+        q.fast.push(packet([q.at(x + 4, 100)])); await turn(); await q.run(20);
+        ok('guess, ' + name + ': the tab hidden, the frame after it has none though no sample comes (' + had.toFixed(1) + ' px before, ' + alone.toFixed(1) + ' after), nor the next sample\'s', had > 2 && Math.abs(alone) < 0.001 && Math.abs(q.end() - x - 4) < 0.001);
+    }
+    // The choice: beside the figures, there only while they show, kept in this browser, taken at the next draw.
+    {
+        const store = {}, q = await writing(SAFARI, {storage: store, source: SOURCE.replace('playout = new Playout();', 'playout = window.playout = new Playout();')});
+        const box = q.elements.find(e => e.className === 'latency'), choice = q.elements.filter(e => e.tag === 'select').find(e => e.value === '8');
+        const hidden = box.hidden, latency = q.elements.find(e => e.textContent === 'latency');
+        const options = choice.kids.map(o => o.value + '=' + o.textContent).join();
+        latency.click();
+        const shows = !box.hidden;
+        choice.value = '6'; choice.change();
+        const six = q.window.playout.reach, kept = JSON.stringify(store);
+        const again = await writing(SAFARI, {storage: store, source: SOURCE.replace('playout = new Playout();', 'playout = window.playout = new Playout();')});
+        latency.click();
+        ok('guess: the choice is with the latency figures, hidden until they show, 8 at first: ' + options + '; 6 taken and kept (' + kept + ')', hidden && shows && box.hidden && box.kids.some(k => k.kids.includes(choice)) &&
+            options === '0=0 ms,6=6 ms,8=8 ms,10=10 ms' && six === 6 && again.window.playout.reach === 6 && again.elements.filter(e => e.tag === 'select').some(e => e.value === '6'));
+    }
 }
 
 module.exports = async function browserChecks(ok) {

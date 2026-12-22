@@ -462,7 +462,7 @@ function ffmpegChecks(work) {
 }
 
 // Fast ink exercises the same model and draw calls the page uses, with no GUI or timing sleeps.
-const {readStyle, readSamples, FastInk, Playout, inkWidth, PaintAges, requestTimes, shade, INK_LEVEL, areaAverage} = require('../web/live.js');
+const {readStyle, readSamples, FastInk, Playout, liveReach, inkWidth, PaintAges, requestTimes, shade, INK_LEVEL, areaAverage} = require('../web/live.js');
 const styleBytes = new Uint8Array(64), sd = new DataView(styleBytes.buffer);
 styleBytes[0] = 1; styleBytes[1] = 2;
 [1, 9, .1, .9, 2, .2, .8].forEach((v, i) => sd.setFloat32(4 + i * 4, v, true));
@@ -732,9 +732,70 @@ const plainClock = () => Object.assign(new Playout(), {reach: 0});
         for (let t = 1000; t < 1200; t += 4) { po.arrive(t, 5000 + t + 20); po.all(); }
         const then = [1, 5, 9, 13].map(t => po.clock(6216 + t, 'pip'));
         ok('playout: after a hidden tab drew all there was, none of it is taken back (' + then.join(', ') + ')', then.every(t => t >= 1196));
+        // (at once, on a link whose bursts are held for, and as a pen whose line ran ahead leaves)
+        const held = plainClock();
+        let i = 0;
+        for (let now = 120; now < 2120; now += 4) { for (; 100 + Math.floor(i / 6) * 12 + uneven(i) <= now; i++) held.arrive(i * 2, now, false, true); held.clock(now, 'pip'); }
+        const behind = held.newest - held.shown;
+        held.all();
+        const soon = held.clock(2121, 'pip'), gone = new Playout();
+        for (let t = 0; t <= 400; t += 2) { gone.arrive(t, 5000 + t); gone.clock(5000 + t); }
+        const ahead = gone.shown;
+        gone.arrive(402, 5402, false, false);
+        ok('playout: nor when it shows in the next ms, ' + behind.toFixed(1) + ' ms behind till then, nor is the time taken back as the pen leaves', behind > 5 && soon === held.newest && ahead === 408 && gone.clock(5403) === 408);
         ok('playout: a sample awaited keeps the draws coming for 250 ms, a pen away does not', po.waiting(6216 + 249) && !po.waiting(6216 + 250) &&
             (po.arrive(1200, 6220, false, false), !po.waiting(6221)));
     }
+}
+// (#635) The guess: the pen's way on from its newest sample, for one draw. Made-up pens, a sample every 2 ms.
+{
+    // fed(way, ms, more): the ink of a pen at way(t) = [x, y, pressure] for that long, touching; more: {style, flags(t), state(t)}.
+    const fed = (way, ms, {style = {}, flags = () => 0, state = () => 2} = {}) => {
+        const f = new FastInk(), look = Object.assign({}, inkStyle, {clip: [0, 0, 5000, 5000], exclude: [0, 0, 0, 0]}, style);
+        for (let t = 0; t <= ms; t += 2) {
+            const [x, y, pressure = .5] = way(t), sm = {id: 1e6 + t * 1000, ms: t, x: Math.round(x), y: Math.round(y), pressure, state: state(t), flags: (state(t) === 2 ? 16 : 0) | (t === 0 ? 4 : 0) | flags(t)};
+            f.heard(1000 + t, t);
+            f.accept(sm, look);
+        }
+        return f;
+    };
+    const newest = f => f.trail[f.trail.length - 1];
+    // The guess at `ahead` ms past the newest sample, then: how far its end is from the sample.
+    const past = (f, ahead = 8, quiet = 0) => { const s = newest(f), g = f.guess(s.t + ahead, 1000 + s.ms + quiet); return g ? Math.hypot(g.x - s.x, g.y - s.y) : null; };
+    const line = t => [100 + 1.5 * t, 700];
+    const f = fed(line, 200), s = newest(f), g = f.guess(s.t + 8, 1200);
+    ok('guess: a line drawn at an even pace goes on straight, 8 ms ahead of the newest sample (' + (g.x - s.x).toFixed(2) + ' of 12 px)', Math.abs(g.x - s.x - 12) < 0.6 && Math.abs(g.y - s.y) < 0.2 && g.state === 2);
+    ok('guess: three segments joined to the line\'s end, as wide and as dark as it, for the draw of that time alone', f.guessed.length === 3 && f.guessed[0].from === f.prev &&
+        f.guessed.every((q, i) => (!i || q.from === f.guessed[i - 1].to) && q.to.width === f.prev.width && q.to.opacity === f.prev.opacity) &&
+        f.shown(s.t + 8).length === f.segments.length + 3 && f.shown(s.t + 7).length === f.segments.length && f.shown(undefined).length === f.segments.length);
+    const box = f.box(1, s.t + 8), without = f.box(1, s.t + 4);
+    ok('guess: the box of that draw holds it (' + (box.x + box.w - without.x - without.w) + ' px more), another\'s does not', box.x + box.w >= g.x + f.prev.width / 2 && without.x + without.w < g.x);
+    ok('guess: none at the newest sample\'s own time, before it, or with no time (a hidden tab)', [0, -4].every(d => past(f, d) === null && f.guessed === null) && f.guess(undefined, 1200) === null && f.guessed === null &&
+        f.guess(Infinity, 1200) === null);
+    ok('guess: none 100 ms after the last sample came', past(f, 8, 99) > 11 && past(f, 8, 100) === null && f.guessed === null);
+    ok('guess: nothing of it is kept: the segments and the samples are what they were', f.segments.length === 101 && f.trail.length === 101 && f.segments[100].to.x === 400);
+    // Where there is none.
+    const none = f => past(f) === null || f.guessed === null;
+    ok('guess: no white ink, the dot goes on', (w => past(w) > 11 && w.guessed === null)(fed(line, 200, {style: {white: true}})));
+    ok('guess: none by the stroke eraser, a pen up over the page, or one off the paper', none(fed(line, 200, {style: {whole: true}})) && none(fed(line, 200, {state: () => 1})) && none(fed(line, 200, {style: {clip: [0, 0, 50, 50]}})));
+    ok('guess: the pen away, nothing', past(fed(line, 200, {state: t => t > 196 ? 0 : 2})) === null);
+    ok('guess: no ink once the pen is up, nor over lost samples until the next stroke', none(fed(line, 200, {state: t => t > 150 ? 1 : 2})) && none(fed(line, 200, {flags: t => t === 100 ? 8 : 0})) &&
+        (w => past(w) > 11 && w.guessed !== null)(fed(line, 200, {flags: t => t === 100 ? 8 : t === 110 ? 4 : 0})));
+    ok('guess: a stroke\'s first two samples say nothing, a new ink epoch or a reset takes all of it', past(fed(line, 2)) === null && past(fed(line, 4)) > 0 && (w => { w.reset(); return w.guessed === null && w.guess(208, 1200) === null; })(fed(line, 200)));
+    ok('guess: none on from ink the tiles have by now (it would lie on it twice)', (w => { past(w); const had = w.guessed !== null; w.reconcile(newest(w).id, newest(w).ms); return had && w.segments.length === 0 && none(w); })(fed(line, 200)));
+    // Where it is cut short: a dead stop, a corner, a lift coming (made-up, at 1.5 mm in 10 ms or so).
+    const stop = t => [100 + 1.5 * Math.min(t, 200), 700], still = [0, 4, 10, 20, 30].map(ms => past(fed(stop, 200 + ms)));
+    ok('guess: at a dead stop it is ' + still.map(v => v.toFixed(1)).join(', ') + ' px long 0, 4, 10, 20 and 30 ms after', still[0] > 11 && still[2] < 7 && still[3] < 3 && still[4] < 0.01);
+    const corner = t => t <= 200 ? [100 + 1.5 * t, 700] : [400, 700 + 1.5 * (t - 200)], off = [];
+    for (let ms = 2; ms <= 40; ms += 2) { const w = fed(corner, 200 + ms), q = w.guess(newest(w).t + 8, 1200 + ms), [x, y] = corner(208 + ms); off.push(Math.hypot(q.x - x, q.y - y)); }
+    ok('guess: turning a square corner at that pace it is ' + Math.max(...off).toFixed(1) + ' px off at most, and right again 40 ms on (' + off[19].toFixed(1) + ')', Math.max(...off) < 17 && off[19] < 2);
+    const lift = t => [100 + 1.5 * t, 700, .5 * Math.min(1, (206 - t) / 20)];
+    ok('guess: the pressure falling before a lift cuts it short (' + past(fed(lift, 200)).toFixed(1) + ' of 12 px)', past(fed(lift, 200)) < 5);
+    ok('guess: a pen held still stays where it is, to the bit', past(fed(() => [400, 700], 200)) === 0);
+    // The clock runs that far past the newest sample, no further, and only while the pen is near.
+    const run = (reach, near) => { const po = new Playout(); po.reach = reach; let u = 0; for (let t = 0; t <= 300; t += 2) { po.arrive(t, 5000 + t, t === 0, near); u = po.clock(5000 + t); } return [u - 300, po.clock(5340) - 300]; };
+    ok('guess: the clock at 0, 6, 8 and 10 ms of reach stops so far past the newest sample, and at it with the pen away', [0, 6, 8, 10].every(r => run(r, true).every(v => Math.abs(v - r) < 1e-9) && run(r, false).every(v => v === 0)));
+    ok('guess: the choice kept: 0, 6, 8, 10, and 8 for anything else', ['0', '6', '8', '10'].every(v => liveReach(v) === Number(v)) && [null, undefined, '', '7', 'x', '12', ' 0'].every(v => liveReach(v) === 8) && new Playout().reach === 8);
 }
 let commands = [];
 const ctx = new Proxy({}, {get: (_, key) => (...args) => commands.push([key, ...args]),
