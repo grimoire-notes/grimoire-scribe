@@ -4396,6 +4396,78 @@ at first. Do each of these at 8 and at 0, then at 10, in Safari and in Chrome, o
 11. **Record** while writing quickly at 10 ms and play the file: is the dot where the ink comes, never ahead of it?
 12. **Kept**: choose 0, load the page again, Latency on: is it 0? With Latency off, is the choice gone from the page?
 
+## 2.5, Live view in Safari: the page as a tablet's is run, and the picture drawn by the browser (issue #641): browser checks
+
+**A page tested from the same computer is not run as Safari runs a tablet's.** Safari gives a plain http page of
+another machine a process of its own that may not compile JavaScript: it is interpreted. Live view's page always is
+one. At `http://localhost` or `http://127.0.0.1` (a relay, the headless app, a stand-in tablet) the same page is
+compiled, and what it computes itself takes a fraction of the time (the loop below a fifth, the loops over the
+picture a twentieth and less): figures from there say nothing of what the page costs in Safari at a tablet's
+address. The pixels, the order of things and the network can be tested there; speed cannot. So, to test speed in
+Safari:
+
+- open the tablet's own address, or, for a stand-in on the same Mac, the Mac's address on the network and not
+  localhost;
+- know which it is: in the page's console run
+  `(() => { const t = performance.now(); let s = 0; for (let i = 0; i < 2e6; i++) s = (s * 31 + i) | 0; return performance.now() - t; })()`
+  a few times, at the tablet's address and at localhost. Interpreted, the answer is several times as large (here,
+  WebKit 27.2 on an M-series Mac busy with other work: about 70 ms, and 14 compiled);
+- never compare a figure from one with a figure from the other;
+- a WKWebView without a window runs a page so with `securityRestrictionMode` set to `.maximizeCompatibility` in its
+  `WKWebpagePreferences`. Time the loop there too before believing a figure.
+
+What the picture costs, interpreted: how long the page's thread is held at once, in ms, median / 90% / worst of 50
+to 540. WebKit 27.2 without a window, a stand-in tablet of 1920 x 2560 with the pen at 480 samples a second, and a Mac
+busy with builds all the while (a load of 21 to 33 on 15 cores), so the worst are partly theirs: as long a time with
+no picture in it was held for 1.0 / 3.5 / 23.6. "Before" is the loops alone, without the tiles' decoding (another 22 to
+28 ms for a whole page).
+
+| | before, loops | after |
+|---|---|---|
+| tiles of 640 x 320, page at 1302 x 1736 | 23.3 / 24.8 / 28.5 | 1.5 / 2.8 / 23.6 |
+| a whole page, the same | 553 / 570 / 578 | 6.6 / 10.0 / 23.6 |
+| a Warmth or Brightness step, the same | 47.1 / 50.1 / 53.9 | 3.5 / 5.7 / 10.5 |
+| tiles of 640 x 320, floating video at 840 x 1120 | 23.7 / 27.1 / 29.2 | 1.3 / 2.5 / 14.7 |
+| a whole page, the same | 602 / 625 / 644 | 2.9 / 4.9 / 6.3 |
+| a step, the same | 28.5 / 29.6 / 31.2 | 3.4 / 3.9 / 8.8 |
+
+Transparent paper costs more, since its pixels go out of the browser's drawing and back: 3.2 / 7.5 / 26.0 for the
+tiles, 21.9 / 31.4 / 34.7 for a whole page, 9.1 / 16.5 / 27.6 for a step (at a load of 48 to 64). A frame of the pen
+itself takes 0.2 / 0.2 / 0.8 on the page and 0.3 / 0.3 / 1.3 in the
+floating video (one frame of 6,700 took 2.8 in another run), with Latency on.
+
+Automated, in `make check` through tests/live_check.sh, in Safari's part of tests/live_browser_check.js, on stand-in
+canvases that scale and blend as WebKit's do: the picture the browser draws against the loops, at four sizes and in
+each look, whole, by tiles and at a look step (2 levels of 255 at most, 1 on average); that no pixel passes through
+the page on that path (no getImageData or putImageData; with transparent paper their bytes are copied and none is
+looked at), and that the check sees the loops when they are put back; the loops again, and the picture whole, where a
+canvas does not draw so or throws; a Worker that is missing, throws, fails, refuses or never answers; a tile while the
+video floats over a hidden tab, and in a window of its own; that no ink that has shown goes while its tile is on the way in; a recording; and the
+Latency figures: a pen away or still for 15 s, with the tab hidden at any moment of it, on the page and in picture in
+picture, counts nowhere, samples that come late do, and a round of the clock whose first answer was late moves no
+age. Every other browser makes the calls it did (`LIVE_BASE`, above).
+
+The picture was also compared in WebKit itself, from the PNG to the canvas, with the loops there: 1 px lines, text,
+dither, a photograph and noise at four sizes in six looks. At most 2 levels of 255 at any pixel and 0.22 on average;
+with paper both transparent and inverted 2.7 at most, where the loops' own picture is as far from the exact one,
+since a canvas rounds a color that is nearly clear.
+
+Not yet run in Safari. In Safari on a Mac, at the tablet's plain http address, with Latency on (Live view Settings,
+Diagnostics):
+
+1. **Write for two minutes**, with a page turn now and then. What are the three figures of the pen? Does the third
+   stay near the second but for the moment after a page turn? Watch it for a spike that comes with nothing.
+2. **A pause**: write, take the pen away for 15 s, write again. Then the same with Safari covered by another window
+   while the pen is away, and with another tab in front. Does the third figure stay as it was each time?
+3. **Picture in picture**: 1 and 2 again while it floats, with the tab shown and with another in front. Does each
+   stroke's final ink come in the floating picture while the tab is hidden?
+4. **The same picture**: a ruled page, a page of text and one with a picture, at Fit, at 100% and in a small floating
+   window: are lines as heavy and even as in Chrome beside it? Warmth from end to end, Brightness, Invert, Transparent
+   paper, each on and off: is the shade Chrome's, and does the picture follow a slider smoothly?
+5. **A page turn while writing**: does the pen stand still for longer than a blink?
+6. **Left open** for an hour, with the Mac asleep for a part of it: is the picture right when you come back, at once
+   or with the next page turn?
+
 ## 2.5, Custom layouts and planners (issue #493): device checks
 
 Not yet run on a device. The Mac's tests cover the model, drawing, storage, the builder's fit on 1404 x 1872, 1860 x
