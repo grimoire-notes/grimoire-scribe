@@ -89,12 +89,12 @@
         const c = rgb(1e6 / (1e6 / 6500 + (1e6 / 2400 - 1e6 / 6500) * w)), white = rgb(6500);
         return c.map((v, i) => Math.round(Math.min(255, Math.max(0, v * 255 / white[i]))));
     }
-    // The picture's look, the viewers' own (the Kindle's light is never told), kept on the Kindle
-    // (GET and POST /live/look, settings.ini; this browser's localStorage too, all an older Grimoire
-    // has): its warmth, a level 0..WARMEST or null to follow the front light's own ('follow' as
-    // kept), and its brightness, a percent of the light, BRIGHT_MIN..100 in steps of BRIGHT_STEP.
-    // Halfway and 90% where nothing is kept (#604, the owner: "change the default to 90 Brightness
-    // and warmth at halfway"), and for a kept value it cannot read.
+    // The picture's look, the viewers' own (the Kindle's light is never told), kept (KEPT): its warmth,
+    // a level 0..WARMEST or null to follow the front light's own ('follow' as kept), and its
+    // brightness, a percent of the light, BRIGHT_MIN..100 in steps of BRIGHT_STEP. Halfway and 90%
+    // where nothing is kept (#604, the owner: "change the default to 90 Brightness and warmth at
+    // halfway"), and for a kept value it cannot read. Its colors inverted or not (true, false: '1',
+    // '0' as kept), or null to follow the Kindle's.
     const BRIGHT_MIN = 10, BRIGHT_STEP = 5, LOOK_WARMTH = 12, LOOK_BRIGHT = 90;
     function liveBrightness(v) {
         const n = Number(v);
@@ -107,6 +107,7 @@
         if (v === null || v === undefined || v === '' || typeof v === 'boolean' || !Number.isFinite(n)) return LOOK_WARMTH;
         return Math.min(WARMEST, Math.max(0, Math.round(n)));
     }
+    function liveInvert(v) { return v === '1' ? true : v === '0' ? false : null; }
     // The light the picture is drawn in: the front light's color at a warmth, dimmed to a brightness
     // (a percent). The paper is in it, and the ink while inverted; black stays black.
     function pictureLight(level, bright) {
@@ -714,7 +715,7 @@
     const PLAYOUT_EASE = 100;  // (ms: a new hold comes in over about this)
     const PLAYOUT_GAP = 60, PLAYOUT_WAIT = 250;
     // (ms: how far the clock runs past the newest sample while the pen is in reach, one of REACHES, the page's
-    // choice beside the latency readout, kept by this browser)
+    // choice beside the latency readout, kept: KEPT)
     const REACH = 8, REACHES = [0, 6, 8, 10];
     function liveReach(v) { return REACHES.find(ms => String(ms) === v) ?? REACH; }
     function Playout() { this.reach = REACH; this.reset(); }
@@ -1215,6 +1216,9 @@
         return {mode: 'scale', k: Math.min(ZOOM_MAX, Math.max(ZOOM_MIN, k))};
     }
     function sizeValue(size) { return size.mode === 'scale' ? String(size.k) : size.mode; }
+    // The same as the Kindle keeps it: 'fit', 'width' or a percent with two decimals at most ('33.33').
+    function sizeWord(size) { return size.mode === 'scale' ? String(Math.round(size.k * 1e4) / 100) : size.mode; }
+    function sizeOf(word) { return liveSize(word === 'fit' || word === 'width' ? word : Number(word) / 100); }
     // A size in a room of room x tall CSS pixels, for an rw x rh screen at ratio device pixels to a
     // CSS pixel: {cssW, cssH} on the page, {w, h} the canvas's pixels, which are never more than the
     // Kindle's own (above that, up: the browser enlarges them, pixelated, so the e-ink pixels stay
@@ -1365,11 +1369,11 @@
     }
 
     if (typeof module !== 'undefined' && module.exports) {
-        module.exports = {Frames, lightColor, liveBrightness, liveWarmth, pictureLight, BRIGHT_MIN, LOOK_WARMTH, LOOK_BRIGHT, readPen, penMark, drawMark,
+        module.exports = {Frames, lightColor, liveBrightness, liveWarmth, pictureLight, BRIGHT_MIN, LOOK_WARMTH, LOOK_BRIGHT, liveInvert, readPen, penMark, drawMark,
             filmFit, recordType, H264, filmConfig, filmChoices, annexbNals, annexbSample, avcCOf, mp4Boxes, MP4_SCALE,
             CodecRecorder, readStyle, readSamples, FastInk, Playout, liveReach, Timeline, inkWidth, PaintAges, requestTimes, shade, INK_LEVEL, areaAverage, DOT_SIZES, DOT_COLORS,
             lookTable, plainLook, lookRect, grayAverage, BAND,
-            dotColor, dotSize, liveKeyCode, liveKeyMods, keyEditing, LiveKeyboard, LivePopout, ZOOMS, liveSize, sizeValue,
+            dotColor, dotSize, liveKeyCode, liveKeyMods, keyEditing, LiveKeyboard, LivePopout, ZOOMS, liveSize, sizeValue, sizeWord, sizeOf,
             viewSize, zoomStep, anchorScroll, pipTier, pipTiers, frameRequester, penVideoIn, ratioFit, windowFit};
         return;
     }
@@ -1425,25 +1429,27 @@
     const TOAST = 2;
     const layers = [0, 1, TOAST].map(() => ({x: 0, y: 0, w: 0, h: 0, bmp: null}));
     const layerOn = [true, true, true];
-    // size: the picture's size (liveSize), remembered; Monitor mode and a pop-out or PiP window fit
-    // it whatever it is. shownSize: viewSize's answer at the last layout. bright: the picture's
-    // brightness (liveBrightness), as this browser keeps it until the Kindle says (fetchLook).
-    let size = {mode: 'fit'}, shownSize = null, bright = LOOK_BRIGHT;
-    try {
-        layerOn[0] = localStorage.getItem('grimoire.layer.toolbar') !== '0';
-        layerOn[1] = localStorage.getItem('grimoire.layer.status') !== '0';
-        DOT.color = dotColor(localStorage.getItem('grimoire.dot.color'));
-        DOT.size = dotSize(localStorage.getItem('grimoire.dot.size'));
-        size = liveSize(localStorage.getItem('grimoire.live.size'));
-        bright = liveBrightness(localStorage.getItem('grimoire.live.brightness'));
-        playout.reach = liveReach(localStorage.getItem('grimoire.live.ahead'));
-    } catch (e) { /* private browsing: the defaults */ }
+    // What this browser keeps by a name, null for nothing: in private browsing too, where it may refuse to.
+    function stored(name) { try { return localStorage.getItem(name); } catch (e) { return null; } }
+    function store(name, v) { try { localStorage.setItem(name, v); } catch (e) { /* this visit only */ } }
+    // The choices kept (KEPT), as this browser has them, so the first picture is drawn in them; the
+    // Kindle's come a moment later (fetchLook) and change what differs.
+    // size: the picture's size (liveSize); Monitor mode and a pop-out or PiP window fit it whatever it
+    // is. shownSize: viewSize's answer at the last layout. bright: the picture's brightness
+    // (liveBrightness).
+    let size = liveSize(stored('grimoire.live.size')), shownSize = null, bright = liveBrightness(stored('grimoire.live.brightness'));
+    layerOn[0] = stored('grimoire.layer.toolbar') !== '0';
+    layerOn[1] = stored('grimoire.layer.status') !== '0';
+    DOT.color = dotColor(stored('grimoire.dot.color'));
+    DOT.size = dotSize(stored('grimoire.dot.size'));
+    playout.reach = liveReach(stored('grimoire.live.ahead'));
+    debug = stored('grimoire.live.latency') === '1';
+    monitor = stored('grimoire.monitor') === '1';
     const latency = document.createElement('div');  // the latency readout, and beside it how far ahead the line is drawn
     latency.className = 'latency';
     latency.hidden = true;
     const meter = document.createElement('output');
     latency.append(meter);
-    try { monitor = localStorage.getItem('grimoire.monitor') === '1'; } catch (e) { /* private browsing */ }
     const film = document.createElement('canvas');     // shown with the pen on it: recording only
     const filmCtx = film.getContext('2d');
     // pen: where the Kindle's pen is drawn (its guess's end: drawPen), null while away; penReal: where it is by its
@@ -1453,7 +1459,7 @@
     // while Transparent paper is on; h264: the codec VideoEncoder takes at the screen's size
     // (probeH264: its first choice VideoEncoder takes), null for none, undefined while not known yet.
     // A pop-out moves the same live picture to another window; film is for recording only.
-    let pen = null, penReal = null, showPen = true, penShown = null, penQueued = false, filmPen = null;
+    let pen = null, penReal = null, showPen = stored('grimoire.live.pen') !== '0', penShown = null, penQueued = false, filmPen = null;
     let fitIn = {k: 1, x: 0, y: 0}, flat = false, recordAs = null, h264, probing = '';
     const popout = new LivePopout(window, document, stage, words, () => {
         pipButton.setAttribute('aria-pressed', String(!!popout.win || vpip.on));
@@ -1827,22 +1833,21 @@
     // the browser has no Document Picture-in-Picture, how to give it one.
     const pictureBox = group(settingsSheet, words.picture);
     // invertChoice, warmthChoice: null while the picture follows the Kindle's Invert colors and front
-    // light warmth, else this page's own (invertChoice for this visit; warmthChoice kept, liveWarmth,
-    // as this browser keeps it until the Kindle says: fetchLook). kindleWarmth: null on a Kindle
+    // light warmth, else the choice made (liveInvert, liveWarmth). kindleWarmth: null on a Kindle
     // without warm light.
-    let clear = false, recorder = null, chunks = [], kindleInvert = false, invertChoice = null;
-    let kindleWarmth = null, warmthChoice = LOOK_WARMTH, light = [255, 255, 255];
+    let clear = stored('grimoire.live.clear') === '1', recorder = null, chunks = [], kindleInvert = false, invertChoice = liveInvert(stored('grimoire.live.invert'));
+    let kindleWarmth = null, warmthChoice = liveWarmth(stored('grimoire.live.warmth')), light = [255, 255, 255];
     // table: the look as it stands (lookTable), which the view and video PiP's picture are drawn
     // in, and tableKey, it in words (a picture's key: the look its pixels are in); shownLook,
     // shownTable: the one shown (a recording's) is in, which catches up with it only once no slider
     // is held (shownCatchUp).
     const table = new Uint32Array(256), shownTable = new Uint32Array(256);
     let tableKey = '', shownLook = null;
-    try { warmthChoice = liveWarmth(localStorage.getItem('grimoire.live.warmth')); } catch (e) { /* private browsing: the default */ }
     const invertSwitch = switchRow(words.invert, pictureBox, false, () => {
         const want = !inverted();
         invertChoice = want === kindleInvert ? null : want;  // (back to the Kindle's: following it again)
         look();
+        keepLook('invert');
     });
     // The sliders. A step only takes the value and asks for a frame, whose look() draws the picture
     // once however many steps came, at the size it shows at and from the levels kept for it (#616:
@@ -1873,81 +1878,41 @@
         lookSoon();
         keepLook(s === warmthSlider ? 'warmth' : 'brightness');
     }
-    for (const type of ['pointerup', 'pointercancel']) document.addEventListener(type, () => { if (held) letGo(held); });
+    // touched: the control pressed last, until it is let go; one whose list (lists) or color picker is
+    // open, until a choice is made in it or something else is pressed.
+    let touched = null;
+    document.addEventListener('pointerdown', e => { touched = e.target; });
+    document.addEventListener('change', () => { touched = null; });
+    for (const type of ['pointerup', 'pointercancel']) document.addEventListener(type, () => {
+        if (held) letGo(held);
+        if (!lists.includes(touched)) touched = null;
+    });
     const warmthSlider = slider(words.warmth, 0, WARMEST, 1, v => { warmthChoice = v; });
     const followButton = button(words.follow, () => {
+        const own = ['warmth', 'invert'].filter(k => KEPT[k].word() !== 'follow');
         invertChoice = warmthChoice = null;
         look();
-        keepLook('warmth');
+        for (const k of own) keepLook(k);
     }, pictureBox, 'follow');
     const brightSlider = slider(words.brightness, BRIGHT_MIN, 100, BRIGHT_STEP, v => { bright = liveBrightness(v); });
-    // The look kept (#604). This browser keeps it at once (localStorage); the Kindle (POST
-    // /live/look, its X-Grimoire-Look header: "warmth=follow", "brightness=60") once the choice has
-    // rested KEEP_MS, so a drag sends nothing until it is let go and a run of key presses sends one.
-    // Only what was chosen here goes (unkept: not taken by the Kindle yet), so a page that has not
-    // seen another viewer's newer warmth never puts its own back with a brightness; what the Kindle
-    // did not take (asleep, out of reach) goes at the next connection. GET /live/look at each
-    // connection (run) gives this page the newest kept, but for what it has not got to the Kindle
-    // yet or a pointer holds; keeps: the Kindle answered it (an older Grimoire has no /live/look:
-    // the look is this browser's then).
-    const KEEP_MS = 400;
-    let keeps = false, keepTimer = null;
-    const unkept = new Set();
-    function lookWord(k) {
-        return k === 'warmth' ? (warmthChoice === null ? 'follow' : String(warmthChoice)) : String(bright);
-    }
-    function keepLook(k) {
-        try { localStorage.setItem('grimoire.live.' + k, lookWord(k)); } catch (e) { /* this visit only */ }
-        if (!keeps) return;
-        unkept.add(k);
-        clearTimeout(keepTimer);
-        keepTimer = setTimeout(sendLook, KEEP_MS);
-    }
-    async function sendLook() {
-        keepTimer = null;
-        const sent = [...unkept].map(k => [k, lookWord(k)]);
-        if (!sent.length) return;
-        try {
-            const r = await fetch('/live/look', {method: 'POST', cache: 'no-store', credentials: 'same-origin',
-                headers: {'X-Grimoire-Look': sent.map(([k, v]) => k + '=' + v).join(',')}});
-            if (!r.ok) return;
-        } catch (e) { return; /* sent again at the next connection */ }
-        for (const [k, v] of sent) if (lookWord(k) === v) unkept.delete(k);  // (chosen again since: its own send follows)
-    }
-    async function fetchLook() {
-        let kept;
-        try {
-            const r = await fetch('/live/look', {cache: 'no-store', credentials: 'same-origin'});
-            if (!r.ok || !r.json) return;
-            kept = await r.json();
-        } catch (e) { return; /* an older Grimoire, or out of reach: the look stays as it is */ }
-        if (!kept || typeof kept !== 'object') return;
-        keeps = true;
-        if (unkept.size && keepTimer === null) sendLook();
-        const w = liveWarmth(kept.warmth), b = liveBrightness(kept.brightness);
-        let changed = false;
-        if (!unkept.has('warmth') && held !== warmthSlider && w !== warmthChoice) { warmthChoice = w; changed = true; }
-        if (!unkept.has('brightness') && held !== brightSlider && b !== bright) { bright = b; changed = true; }
-        if (changed) look();
-    }
-    const clearButton = switchRow(words.clear, pictureBox, false, () => {
+    const clearButton = switchRow(words.clear, pictureBox, clear, () => {
         clear = !clear;
-        clearButton.setAttribute('aria-checked', String(clear));
-        bodies(b => b.classList.toggle('clear', clear));
         look();
+        keepLook('clear');
     });
     const penBox = group(settingsSheet, words.penGroup);
-    const penSwitch = switchRow(words.pen, penBox, true, () => {
-        showPen = !showPen;
-        penSwitch.setAttribute('aria-checked', showPen ? 'true' : 'false');
+    const penSwitch = switchRow(words.pen, penBox, showPen, () => { penShows(!showPen); keepLook('pen'); });
+    function penShows(on) {
+        showPen = on;
+        penSwitch.setAttribute('aria-checked', String(on));
         movePen(pen, penReal);
-    });
-    // The dot's color (a few presets and any other) and size, remembered in this browser.
+    }
+    // The dot's color (a few presets and any other) and size.
     const dotBox = el('div', 'dot', penBox);
     dotBox.setAttribute('role', 'group');
     dotBox.setAttribute('aria-label', words.dotColor);
     const swatches = DOT_COLORS.map((c, i) => {
-        const b = button('', () => setDot(c, DOT.size), dotBox, 'swatch');
+        const b = button('', () => { setDot(c, DOT.size); keepLook('mark_color'); }, dotBox, 'swatch');
         b.style.background = c;  // (inline: no pressed button's colors cover it)
         b.title = [words.dotRed, words.dotBlue, words.dotGreen, words.dotOrange, words.dotPurple][i] || c;
         b.setAttribute('aria-label', b.title);
@@ -1957,7 +1922,12 @@
     dotPicker.type = 'color';
     dotPicker.title = words.dotCustom;
     dotPicker.setAttribute('aria-label', words.dotCustom);
-    dotPicker.addEventListener('input', () => setDot(dotPicker.value, DOT.size));
+    dotPicker.addEventListener('click', () => { touched = dotPicker; });  // (opened, by a press or a key)
+    dotPicker.addEventListener('input', () => {
+        touched = dotPicker;
+        setDot(dotPicker.value, DOT.size);
+        keepLook('mark_color');
+    });
     const dotSizes = el('select', '', dotBox);
     dotSizes.title = words.dotSize;
     dotSizes.setAttribute('aria-label', words.dotSize);
@@ -1966,14 +1936,10 @@
         o.value = v;
         o.textContent = label;
     }
-    dotSizes.addEventListener('change', () => setDot(DOT.color, dotSizes.value));
+    dotSizes.addEventListener('change', () => { setDot(DOT.color, dotSizes.value); keepLook('mark_size'); });
     function setDot(color, size) {
         DOT.color = dotColor(color);
         DOT.size = dotSize(size);
-        try {
-            localStorage.setItem('grimoire.dot.color', DOT.color);
-            localStorage.setItem('grimoire.dot.size', DOT.size);
-        } catch (e) { /* private browsing: for this visit only */ }
         swatches.forEach((b, i) => b.setAttribute('aria-pressed', String(DOT_COLORS[i] === DOT.color)));
         dotPicker.value = DOT.color;
         dotSizes.value = DOT.size;
@@ -1981,22 +1947,26 @@
     }
     // The toolbar and the clock and battery corner, each shown over the page or not.
     const overBox = group(settingsSheet, words.overPage);
-    const layerSwitches = [words.toolbar, words.statusCorner].map((label, i) => switchRow(label, overBox, layerOn[i], b => {
-        layerOn[i] = !layerOn[i];
-        b.setAttribute('aria-checked', String(layerOn[i]));
-        try { localStorage.setItem(i ? 'grimoire.layer.status' : 'grimoire.layer.toolbar', layerOn[i] ? '1' : '0'); } catch (e) {}
+    const layerSwitches = [words.toolbar, words.statusCorner].map((label, i) => switchRow(label, overBox, layerOn[i], () => {
+        layerShows(i, !layerOn[i]);
+        keepLook(i ? 'status' : 'toolbar');
+    }));
+    function layerShows(i, on) {
+        layerOn[i] = on;
+        layerSwitches[i].setAttribute('aria-checked', String(on));
         const l = layers[i];
         if (l.w) composeSoon(l.x, l.y, l.w, l.h);
         penSoon();  // (the quick ink keeps off the toolbar only while it shows)
-    }));
+    }
     const debugBox = group(settingsSheet, words.diagnostics);
-    const debugButton = switchRow(words.latency, debugBox, false, () => {
-        debug = !debug;
-        latency.hidden = !debug;
-        debugButton.setAttribute('aria-checked', String(debug));
-        if (debug) syncClock();
-    });
-    // How far past its newest sample the pen's line is drawn (Playout.reach), kept in this browser.
+    const debugButton = switchRow(words.latency, debugBox, debug, () => { latencyShows(!debug); keepLook('latency'); });
+    function latencyShows(on) {
+        debug = on;
+        latency.hidden = !on;
+        debugButton.setAttribute('aria-checked', String(on));
+        if (on) syncClock();
+    }
+    // How far past its newest sample the pen's line is drawn (Playout.reach).
     const aheadRow = el('label', '', latency);
     aheadRow.append(words.ahead);
     const aheadChoice = el('select', '', aheadRow);
@@ -2006,11 +1976,122 @@
         o.textContent = ms + ' ms';
     }
     aheadChoice.value = String(playout.reach);
-    aheadChoice.addEventListener('change', () => {
-        playout.reach = liveReach(aheadChoice.value);
-        try { localStorage.setItem('grimoire.live.ahead', String(playout.reach)); } catch (e) { /* this visit only */ }
+    aheadChoice.addEventListener('change', () => { reachAs(aheadChoice.value); keepLook('ahead'); });
+    function reachAs(v) {
+        playout.reach = liveReach(v);
+        aheadChoice.value = String(playout.reach);
         penSoon();
-    });
+    }
+    const lists = [dotSizes, aheadChoice];
+
+    // What is kept of the choices made here (#604, #642), by the Kindle's names for them (settings.ini's
+    // live_ lines, X-Grimoire-Look). All but the own ones are every browser's: at each connection the
+    // newest made anywhere holds. An own one (how the picture sits on this screen) is this browser's: its
+    // own choice holds, and where it has made none the page starts from the last made anywhere.
+    // at: this browser's name for it in localStorage. base: what holds while none is made. word: the
+    // choice as it stands, in the Kindle's words. here: in this browser's, where they are others (its
+    // earlier pages read them too). take: the Kindle's word put in force. by: its controls.
+    const onOff = on => on ? '1' : '0';
+    const KEPT = {
+        warmth: {at: 'grimoire.live.warmth', base: String(LOOK_WARMTH), word: () => warmthChoice === null ? 'follow' : String(warmthChoice),
+            take: w => { warmthChoice = liveWarmth(w); lookSoon(); }, by: [warmthSlider, followButton]},
+        brightness: {at: 'grimoire.live.brightness', base: String(LOOK_BRIGHT), word: () => String(bright),
+            take: w => { bright = liveBrightness(w); lookSoon(); }, by: [brightSlider]},
+        invert: {at: 'grimoire.live.invert', base: 'follow', word: () => invertChoice === null ? 'follow' : onOff(invertChoice),
+            take: w => { invertChoice = liveInvert(w); lookSoon(); }, by: [invertSwitch, followButton]},
+        mark_color: {at: 'grimoire.dot.color', base: DOT_COLORS[0].slice(1), word: () => DOT.color.slice(1), here: () => DOT.color,
+            take: w => setDot('#' + w, DOT.size), by: [dotPicker, ...swatches]},
+        mark_size: {at: 'grimoire.dot.size', base: 'small', word: () => DOT.size, take: w => setDot(DOT.color, w), by: [dotSizes]},
+        pen: {at: 'grimoire.live.pen', base: '1', word: () => onOff(showPen), take: w => penShows(w !== '0'), by: [penSwitch]},
+        toolbar: {at: 'grimoire.layer.toolbar', base: '1', word: () => onOff(layerOn[0]), take: w => layerShows(0, w !== '0'), by: [layerSwitches[0]]},
+        status: {at: 'grimoire.layer.status', base: '1', word: () => onOff(layerOn[1]), take: w => layerShows(1, w !== '0'), by: [layerSwitches[1]]},
+        ahead: {at: 'grimoire.live.ahead', base: String(REACH), word: () => String(playout.reach), take: reachAs, by: [aheadChoice]},
+        size: {own: true, at: 'grimoire.live.size', base: 'fit', word: () => sizeWord(size), here: () => sizeValue(size),
+            take: w => sizeAs(sizeOf(w)), by: []},
+        monitor: {own: true, at: 'grimoire.monitor', base: '0', word: () => onOff(monitor), here: () => monitor ? '1' : 'off',
+            take: w => setMonitor(w === '1', false), by: [monitorButton]},
+        clear: {own: true, at: 'grimoire.live.clear', base: '0', word: () => onOff(clear), here: () => clear ? '1' : 'off',
+            take: w => { clear = w === '1'; lookSoon(); }, by: [clearButton]},
+        latency: {own: true, at: 'grimoire.live.latency', base: '0', word: () => onOff(debug), here: () => debug ? '1' : 'off',
+            take: w => latencyShows(w === '1'), by: [debugButton]},
+    };
+    // A choice made here (keepLook) is this browser's at once and the Kindle's (POST /live/look) once it
+    // has rested KEEP_MS, so a drag sends nothing until it is let go, and a color dragged in the picker or
+    // a run of key presses one value. Only what was chosen here goes (unsent), so a page that has not seen
+    // another viewer's newer warmth never puts its own back with a brightness; what the Kindle did not
+    // take (asleep, out of reach) goes at the next connection, a later visit's too (LATER keeps the names).
+    // known: the names the Kindle answered last: an older Grimoire has fewer, and the rest is then this
+    // browser's alone. made: the own ones chosen in this browser (an earlier page wrote Monitor mode's
+    // '0' at every start, chosen or not, so a '0' is none). given: the Kindle has had what this browser
+    // kept before the Kindle kept it, once (GIVEN): from then on a null is a choice of the default.
+    const KEEP_MS = 400, LATER = 'grimoire.live.unsent', GIVEN = 'grimoire.live.given';
+    const names = Object.keys(KEPT), known = new Set();
+    const made = new Set(names.filter(k => KEPT[k].own && ![null, '0'].includes(stored(KEPT[k].at))));
+    const unsent = new Set((stored(LATER) || '').split(',').filter(k => names.includes(k)));
+    let given = stored(GIVEN) !== null, started = false, keepTimer = null, sending = null, taken = 0;
+    function keepHere(k) { store(KEPT[k].at, (KEPT[k].here || KEPT[k].word)()); }
+    function keepUnsent() { store(LATER, [...unsent].join()); }
+    function keepLook(k) {
+        if (KEPT[k].own) made.add(k);
+        keepHere(k);
+        unsent.add(k);
+        keepUnsent();
+        if (!known.has(k)) return;
+        clearTimeout(keepTimer);
+        keepTimer = setTimeout(sendLook, KEEP_MS);
+    }
+    // One POST at a time: over a poor link two could come in the other order, the older choice last.
+    async function sendLook() {
+        keepTimer = null;
+        if (sending) return;  // (what is left goes when it is done)
+        const sent = [...unsent].filter(k => known.has(k)).map(k => [k, KEPT[k].word()]);
+        if (!sent.length) return;
+        const ctl = controller(), mine = sending = {end() { if (ctl) ctl.abort(); }};
+        let ok = false;
+        try {
+            ok = (await fetch('/live/look', {method: 'POST', cache: 'no-store', credentials: 'same-origin', signal: ctl ? ctl.signal : undefined,
+                headers: {'X-Grimoire-Look': sent.map(([k, v]) => k + '=' + v).join(',')}})).ok;
+        } catch (e) { /* sent again at the next connection */ }
+        if (sending !== mine) return;  // (given up for a new connection's)
+        sending = null;
+        if (!ok) return;
+        taken++;
+        for (const [k, v] of sent) if (KEPT[k].word() === v) unsent.delete(k);
+        keepUnsent();
+        if (keepTimer === null) sendLook();
+    }
+    // What a pointer or the color picker holds.
+    function holding(k) { return k === 'size' ? !!gesture : KEPT[k].by.some(e => e === held || e === touched); }
+    // The choices as the Kindle has them, asked for at each connection (run). null: none made.
+    async function fetchLook() {
+        const before = taken;
+        let answer;
+        try {
+            const r = await fetch('/live/look', {cache: 'no-store', credentials: 'same-origin'});
+            if (!r.ok || !r.json) return;
+            answer = await r.json();
+        } catch (e) { return; /* an older Grimoire, or out of reach: all stays as it is */ }
+        if (!answer || typeof answer !== 'object') return;
+        if (taken !== before) return fetchLook();  // (a choice went meanwhile: the answer may be from before it)
+        known.clear();
+        for (const k of names) if (answer[k] !== undefined) known.add(k);
+        for (const k of known) {
+            const s = KEPT[k], none = answer[k] === null;
+            if (none && !given && s.word() !== s.base) unsent.add(k);
+            if (unsent.has(k) || holding(k) || (s.own && (made.has(k) || started))) continue;
+            const w = none ? s.base : String(answer[k]);
+            if (w !== s.word()) s.take(w);
+            if (!s.own) keepHere(k);
+        }
+        keepUnsent();
+        if (known.size === names.length) {
+            given = started = true;
+            store(GIVEN, '1');
+        }
+        if (sending) sending.end();
+        sending = null;
+        if (keepTimer === null) sendLook();
+    }
     // How to make this page secure for Document Picture-in-Picture (which browsers give a secure
     // page only: https, or one the browser is told to trust): only where it is missing.
     if (tier !== 'document') {
@@ -2038,13 +2119,13 @@
         }
         return layer;
     }
-    // Monitor mode fits the page (the size chosen comes back after it) and fades the rail.
+    // Monitor mode fits the page (the size chosen comes back after it) and fades the rail. gesture:
+    // chosen here, by a press, so it may ask for full screen, and is kept.
     function setMonitor(on, gesture) {
-        monitor = on; showPen = true;
-        penSwitch.setAttribute('aria-checked', 'true');
+        monitor = on;
         document.body.classList.toggle('monitor', on);
         monitorButton.setAttribute('aria-pressed', String(on));
-        try { localStorage.setItem('grimoire.monitor', on ? '1' : '0'); } catch (e) {}
+        if (gesture) keepLook('monitor');
         if (gesture && on && !document.fullscreenElement && document.documentElement.requestFullscreen)
             document.documentElement.requestFullscreen().catch(() => {});
         if (gesture && !on && document.fullscreenElement && document.exitFullscreen)
@@ -2279,10 +2360,13 @@
         pan = null;
         viewport.classList.remove('panning');
     });
-    // A size chosen: remembered, laid out at once, the point at (cx, cy) kept where it was.
+    // A size chosen, or taken: laid out at once, the point at (cx, cy) kept where it was.
     function setSize(next, cx, cy) {
+        sizeAs(next, cx, cy);
+        keepLook('size');
+    }
+    function sizeAs(next, cx, cy) {
         size = next;
-        try { localStorage.setItem('grimoire.live.size', sizeValue(size)); } catch (e) { /* this visit only */ }
         if (monitor || popout.win || !raw.width) { sizeLabel(); return; }
         const before = view.getBoundingClientRect ? view.getBoundingClientRect() : null;
         layout();
@@ -2302,7 +2386,7 @@
 
     function inverted() { return invertChoice === null ? kindleInvert : invertChoice; }
     function warmth() { return warmthChoice === null ? (kindleWarmth || 0) : warmthChoice; }
-    // The Invert switch and the Warmth and Brightness sliders as they stand, "As on the Kindle" only
+    // The Invert and Transparent paper switches and the Warmth and Brightness sliders as they stand, "As on the Kindle" only
     // while the picture does not follow the Kindle's Invert colors or front light, the page (black
     // while inverted) and the picture: where it shows (the view, or video PiP's) at once, from the
     // levels kept for it, and a recording's once no slider is held.
@@ -2310,6 +2394,7 @@
         lookQueued = false;
         const on = inverted();
         invertSwitch.setAttribute('aria-checked', on ? 'true' : 'false');
+        clearButton.setAttribute('aria-checked', String(clear));
         showSlider(warmthSlider, warmth());
         showSlider(brightSlider, bright);
         brightSlider.setAttribute('aria-valuetext', pct(bright / 100));
@@ -2317,6 +2402,7 @@
         light = pictureLight(warmth(), bright);
         bodies(b => {
             b.classList.toggle('inverted', on);
+            b.classList.toggle('clear', clear);
             b.style.setProperty('--light', 'rgb(' + light.join(',') + ')');
         });
         lookTable({invert: on, clear, light}, table);
@@ -3430,6 +3516,7 @@
     setDot(DOT.color, DOT.size);
     look();
     setMonitor(monitor, false);
+    if (debug) latencyShows(true);
 
     // Draws the stream until it ends: 'bye' when Live view was turned off on the Kindle. l: its
     // listen(), told whenever anything comes.
@@ -3664,7 +3751,7 @@
                 }
                 if (r.ok && r.body) {
                     delay = 500;
-                    fetchLook();  // (the newest look kept, at each connection: it comes long before the first tiles are drawn)
+                    fetchLook();  // (the choices kept, at each connection: they come long before the first tiles are drawn)
                     l.reader = r.body.getReader();
                     how = await read(l.reader, l);
                 }

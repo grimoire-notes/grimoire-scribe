@@ -358,6 +358,26 @@ if toasts:
           (gw, gh) == (tw, th) and clear and dark > tw * th // 2 and light > tw * th // 100 and toast_went())
 else:
     check('the first browser\'s toast comes as a layer of its own', False)
+# What a browser chooses of View settings (issue #642): the app saves it in settings.ini within a few ticks, and every
+# viewer is given it from then on; a header with one bad word changes nothing.
+def look(choice):
+    c = http.client.HTTPConnection('127.0.0.1', PORT, timeout=10)
+    c.request('POST', '/live/look', headers={'Cookie': session, 'X-Grimoire-Look': choice})
+    st = c.getresponse().status
+    c.close()
+    return st
+ini = os.path.join(OUT, 'root', 'settings.ini')
+was = json.loads(get('/live/look', session)[2])
+took, refused = look('mark_color=2f6fe4,mark_size=large,size=33.33'), look('toolbar=0,mark_color=<b>')
+for _ in range(100):
+    lines = open(ini).read().split('\n')
+    if 'live_size=33.33' in lines: break
+    time.sleep(.05)
+now = json.loads(get('/live/look', session)[2])
+check('the mark\'s color and size and the picture\'s size, chosen in a browser, are saved and given to every viewer; a bad color refuses all with it',
+      took == 200 and refused == 400 and len(was) == 13 and was['mark_color'] is None and
+      now == {**was, 'mark_color': '2f6fe4', 'mark_size': 'large', 'size': '33.33'} and
+      [l for l in lines if l.startswith('live_')] == ['live_mark_color=2f6fe4', 'live_mark_size=large', 'live_size=33.33'])
 with open(os.path.join(OUT, 'fast.bin'), 'wb') as f: f.write(fast_raw)
 with open(os.path.join(OUT, 'fast.txt'), 'w') as f: f.write(''.join('%d %d\n' % item for item in fast_frames))
 cp.close()
