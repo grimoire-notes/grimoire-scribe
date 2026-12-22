@@ -4374,7 +4374,9 @@ at first. Do each of these at 8 and at 0, then at 10, in Safari and in Chrome, o
 
 1. **Is the line's end calm?** Write a few lines at your usual pace, looking at the end of the line and not at the
    figures. Does it flicker, wag or sprout hairs? Is it nearer to the pen than at 0? What are the three figures and the
-   Playout delay, at 0 and at 8 (they should hardly differ: the guess is not counted)?
+   Playout delay, at 0 and at 8? The guess itself is not counted, but at 8 the samples are held for up to 8 ms less, so
+   both should be lower than at 0: the Playout delay by up to 8 ms, 0 on a good link, and the pen's age, in the
+   simulation, by about 2 ms on good Wi-Fi and by 5 to 7 ms where the samples come in bursts of 20 ms.
 2. **Quick flicks**: ticks, dashes and long fast strokes that lift at full speed. Does the line overshoot where the pen
    left the screen, for how long, and by how much?
 3. **Dead stops and sharp corners**: stop hard in the middle of a stroke and keep the pen down; write W, M, Z and
@@ -4383,9 +4385,10 @@ at first. Do each of these at 8 and at 0, then at 10, in Safari and in Chrome, o
 5. **Zoomed in** at 200% and 400%: 1 to 3 again. Is anything of it visible that is not at Fit?
 6. **The dot as the pen lands and lifts**, and in quick hovering to and fro: does it jump, forward or back?
 7. **The highlighter and the eraser**: is the highlighter as even at its end as behind it? Does white ink or the eraser
-   leave anything past where the pen was?
+   leave anything past where the pen was? Does the white line follow as evenly at 8 as at 0?
 8. **Wi-Fi at its worst**: walk away from the router, or start a large download, and write. The line may show a stall;
-   is it back under the pen at once after it? Switch Wi-Fi off in the middle of a stroke: does the line end where the
+   is it back under the pen at once after it? Is a word begun after a pause of three seconds or more as even from its
+   start as the one before? Switch Wi-Fi off in the middle of a stroke: does the line end where the
    pen was, with no tail left standing?
 9. **Safari's video** (a play sign after the pen's figures): bring the pen near and take it away, clear the page, zoom.
    Does the line or the dot ever step back as the video comes and goes?

@@ -1543,7 +1543,8 @@ announcements: goingToScreenSaver draws the sleep screen, outOfScreenSaver is th
    that the clock falls inside cut where it falls, and the dot glides between the two samples on either
    side of the clock (only between samples of the same state, close in time: no glide across a lift or a
    gap). A stroke's first ink waits for nothing. While the pen is near and no sample comes the page goes
-   on drawing for 250 ms, or the clock would stand and then jump.
+   on drawing for 250 ms, or the clock would stand and then jump. The pen back from a pause longer than
+   the draws are remembered, the hold is as it was: that one draw is nothing to weigh by.
 
    Past the newest sample the clock runs on for up to 8 ms, and the pen's way there is guessed
    (FastInk.guess): place, speed and acceleration by weighted least squares over the stroke's samples
@@ -1564,7 +1565,13 @@ announcements: goingToScreenSaver draws the sleep screen, outOfScreenSaver is th
    latency figures (Drawn ahead, there only while they show) and kept in the browser; with 0 nothing is
    guessed.
 
-   The latency readout shows the hold (Playout delay), and a sample's age counts as it shows; a guess
+   As the clock runs on by the 8 ms, a sample is held for 8 ms less than the hold, on a good link not at
+   all, and the guess fills what that leaves. White ink and the precise eraser have no guess, so while
+   the pen draws in white the clock stops at the newest sample: with the hold cut short and nothing to
+   fill it, their line stood and started on a link that sends in bursts.
+
+   The latency readout shows how long samples are held (Playout delay: the hold less how far the clock
+   runs on, 0 at least), and a sample's age counts as it shows; a guess
    has none. In a hidden tab (no animation frames) a recording and Picture
    in picture take the newest place at once. The dot's color (five presets and the browser's color
    picker) and size (small, the default and smaller than before, medium, the old size, or large)

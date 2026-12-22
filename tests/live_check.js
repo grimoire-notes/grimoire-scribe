@@ -605,15 +605,15 @@ const plainClock = () => Object.assign(new Playout(), {reach: 0});
     }
     const steps = xs => xs.slice(1).map((x, k) => x - xs[k]).slice(60);  // (after the first second)
     const spread = xs => { const m = xs.reduce((a, b) => a + b, 0) / xs.length; return Math.sqrt(xs.reduce((a, b) => a + (b - m) * (b - m), 0) / xs.length); };
-    const sp = spread(steps(plain)), sq = spread(steps(played)), most = Math.max(...steps(played).map(Math.abs));
+    const sp = spread(steps(plain)), sq = spread(steps(played)), most = Math.max(...steps(played)), least = Math.min(...steps(played));
     console.log('     playout: the dot\'s steps a frame (the pen moves 4.2 px), samples in 20 ms bursts: ' +
         'drawn as they come sd ' + sp.toFixed(2) + ' px, max ' + Math.max(...steps(plain)).toFixed(1) +
-        ' px; played out sd ' + sq.toFixed(2) + ' px, max ' + most.toFixed(1) + ' px, added delay ' +
+        ' px, least ' + Math.min(...steps(plain)).toFixed(1) + '; played out sd ' + sq.toFixed(2) + ' px, max ' + most.toFixed(1) + ' px, least ' + least.toFixed(1) + ', added delay ' +
         delays[delays.length - 1].toFixed(1) + ' ms');
     // (the hold is what lag and unevenness together cost least with, #635: less than the 20 ms a burst
-    // needs to play out quite even, for steps a fifth as uneven as without it)
-    ok('playout: bursts every 20 ms play out in steps a quarter as uneven as drawn as they come or less, for a hold shorter than a burst',
-       sq < sp / 4 && most < 5.1 && delays[delays.length - 1] >= 5 && delays[delays.length - 1] < 20);
+    // needs to play out quite even, for steps a fifth as uneven as without it, none of which stands still)
+    ok('playout: bursts every 20 ms play out in steps a quarter as uneven as drawn as they come or less, none under half the pen\'s own, for a hold shorter than a burst',
+       sq < sp / 4 && least > 2.1 && Math.min(...steps(plain)) === 0 && delays[delays.length - 1] >= 5 && delays[delays.length - 1] < 20);
     // A Wi-Fi stall: the pen moves on (1 px every 4 ms) but nothing reaches the page for 250 ms, then
     // it all comes at once. Drawn as it comes the dot jumps 60 px; played out the clock never goes back
     // and the dot moves on a little quicker for a moment (2.0.0-rc.10).
@@ -757,6 +757,45 @@ const plainClock = () => Object.assign(new Playout(), {reach: 0});
         next.arrive(at, 2161, true, true);
         ok('playout: a new place to draw is weighed by its own draws (' + log + ' remembered, then ' + anew + '), from the hold as it was (' + was.toFixed(1) + ' and ' + now.toFixed(1) + ' ms)', log > 200 && anew === 1 && Math.abs(was - now) < 0.5);
         ok('playout: a stroke\'s first ink waits for nothing, ' + lag.toFixed(1) + ' ms behind before it', lag > 8 && next.clock(2162, 'page') === at);
+        // The pen away between words on that link, the clock not asked meanwhile, for longer than the draws are remembered: the
+        // hold is what it was as the pen comes back, and the first quarter second of the word as even as the end of the last.
+        const words = away => {
+            const po = plainClock(), errs = [], holds = [];
+            for (let w = 0, now = 120, id = 0; w < 4; w++, now += away) {
+                const from = now, wait = [];
+                for (let n = 0, was = null; now < from + 700; now += 2) {
+                    if (now < from + 660) wait.push([id += 2, n++ === 0]);  // (then a last burst, and the pen goes)
+                    if ((now - from) % 20 === 18) for (const [t, first] of wait.splice(0)) po.arrive(t, now, first, true);
+                    if ((now - from) % 4 || po.newest === null || now - from < 20) continue;
+                    const t = po.clock(now);
+                    if (w > 1 && was !== null && now - from > 40 && now - from < 240) errs.push(t - was - 4);
+                    if (was === null) holds.push(po.delay);
+                    was = t;
+                }
+                id += away + 40;
+            }
+            return {rms: Math.sqrt(errs.reduce((a, e) => a + e * e, 0) / errs.length), holds: holds.slice(2)};
+        };
+        const rests = [600, 1200, 3000].map(words), said = rests.map(r => r.rms.toFixed(2) + ' ms (hold ' + Math.min(...r.holds).toFixed(0) + ')').join(', ');
+        ok('playout: the pen back after 0.6, 1.2 and 3 s away on a link of bursts: steps off by ' + said + ' from 40 to 240 ms into the word', rests.every(r => r.rms < 1 && Math.min(...r.holds) > 10));
+        // Ink that is never guessed (white): the clock stops at the newest sample, though the reach is 8 ms, so the hold is whole, the steps
+        // as even as with a reach of 0. What the readout says is held is less by the reach where the clock runs on, and never under 0.
+        const inWhite = (reach, plain) => {
+            const po = Object.assign(new Playout(), {reach}), errs = [];
+            let i = 0, was = null, over = 0;
+            for (let now = 120; now < 3120; now += 4) {
+                for (; Math.ceil((i * 2 + 1) / 20) * 20 + 100 <= now; i++) po.arrive(i * 2, now, i === 0, true, plain);
+                const t = Math.min(po.clock(now), plain ? po.newest : Infinity);
+                over = Math.max(over, po.shown - po.newest);
+                if (was !== null && now > 1500) errs.push(t - was - 4);
+                was = t;
+            }
+            return {rms: Math.sqrt(errs.reduce((a, e) => a + e * e, 0) / errs.length), over, delay: po.delay, held: po.held()};
+        };
+        const white = inWhite(8, true), none = inWhite(0, true), black = inWhite(8, false);
+        ok('playout: ink that is not guessed is held as with nothing drawn ahead: steps off by ' + white.rms.toFixed(2) + ' ms at 8, ' + none.rms.toFixed(2) + ' at 0', white.over === 0 && black.over > 4 && white.rms < 0.6 && Math.abs(white.rms - none.rms) < 0.01);
+        ok('playout: held back is the hold less how far the clock runs on: ' + [none, white, black].map(r => r.held.toFixed(1)).join(', ') + ' ms, not under 0', none.held === none.delay && white.held === white.delay && Math.abs(black.held - (black.delay - 8)) < 1e-9 && black.held > 0 &&
+            Object.assign(new Playout(), {delay: 3}).held() === 0);
         ok('playout: a sample awaited keeps the draws coming for 250 ms, a pen away does not', po.waiting(6216 + 249) && !po.waiting(6216 + 250) &&
             (po.arrive(1200, 6220, false, false), !po.waiting(6221)));
     }

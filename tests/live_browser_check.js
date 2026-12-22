@@ -583,7 +583,7 @@ if (SWITCHED_OFF === SOURCE) throw new Error('live_browser_check: penVideo not f
 // awaited. For comparisons of all the rest: where the draws come at other times (with the pen's video and
 // without), and with a live.js from before it chose its hold by cost (#635).
 function plainPlayout(source) {
-    const plain = source.replace('playout = new Playout();', `playout = {delay: 0, reach: 0, newest: Infinity, reset() { this.newest = Infinity; }, arrive(t) { this.newest = t; },
+    const plain = source.replace('playout = new Playout();', `playout = {delay: 0, held() { return 0; }, reach: 0, newest: Infinity, reset() { this.newest = Infinity; }, arrive(t) { this.newest = t; },
         clock() { return this.newest; }, all() {}, waiting() { return false; }};`);
     if (plain === source) throw new Error('live_browser_check: the playout not found');
     return plain;
@@ -1387,6 +1387,49 @@ async function guessChecks(ok) {
         if (tool === 4) ok('guess: ' + what + ' of ' + opacity + ' is drawn ahead too (' + past.toFixed(1) + ' px), and no pixel of ' + frames + ' looks at it is darker than one layer of it (' + (dark / 255).toFixed(3) + ')',
             past > 2 && dark > 90 && dark <= opacity * 255 + 0.51);
         else ok('guess: ' + what + ' is never past its samples (' + past.toFixed(1) + ' px)', past <= 0.001 && dark > 200);
+    }
+    // On a link whose bursts are held for (ten samples every 20 ms), 8 ms ahead: white ink, of which nothing is guessed, grows as evenly as
+    // with 0, its samples held for all of the hold, and so does black; the pen away for 1.2 or 3 s between words loses neither.
+    // And the readout says how long the samples are held: the hold, less what the line runs ahead.
+    for (const [name, place] of [['canvases', PLACES.canvases], ['pen video', PLACES['pen video']]]) {
+        const run = async (ahead, white, away) => {
+            const asks = [], q = await writing(place.ua[0], {vendor: place.ua[1], storage: {'grimoire.live.ahead': String(ahead)}, window: {asks}, source: SOURCE.replace('playout = new Playout();', `playout = window.playout = new Playout();
+                window.ink = ink;
+                Object.defineProperty(playout, 'clock', {value(now, by) { const t = Playout.prototype.clock.call(playout, now, by); if (by !== null && t < Infinity) window.asks.push({now, t, newest: playout.newest, hold: playout.delay}); return t; }});`)});
+            q.elements.find(e => e.textContent === 'latency').click();
+            const look = styleOf(0, 1, SW, SH);
+            if (white) look[5 + 2] = 1;
+            q.fast.push(look); await turn();
+            let n = 0, wait = [], was = null, off = [], holds = [], said = '';
+            const word = async ms => {
+                const from = q.now;
+                let first = true;
+                was = null;
+                await q.go(ms, async now => {
+                    const into = now - from;
+                    if (into % 2 === 0 && into < ms - 40) { wait.push(q.at(30 + (n++ >> 2) % 150, 60, {state: into < 20 ? 1 : 2, down: into === 20})); }
+                    if (into % 20 === 0 && wait.length) { q.fast.push(packet(wait.splice(0))); await turn(); }
+                    for (const a of asks.splice(0)) {
+                        if (first) { holds.push(a.hold); first = false; }
+                        const end = Math.min(a.t, q.window.ink.guessed ? a.t : a.newest);  // (where the ink ends)
+                        if (was && into > 60 && into < ms - 60 && (away ? into < 240 : into > 1500)) off.push(end - was.end - (a.now - was.now));
+                        was = {end, now: a.now};
+                    }
+                    if (into === ms - 60) said = q.elements.find(e => e.tag === 'output').textContent.match(/playout: ([\d.]+)/)[1];
+                });
+            };
+            await word(2500);
+            if (away) { off = []; q.fast.push(packet([q.at(60, 60, {state: 0})])); await turn(); await q.go(away); asks.length = 0; await word(500); }
+            return {rms: Math.sqrt(off.reduce((a, e) => a + e * e, 0) / off.length), said: Number(said), hold: q.window.playout.delay, back: holds[1]};
+        };
+        const got = {white0: await run(0, true), white: await run(8, true), black: await run(8, false), after12: await run(8, false, 1200), after3: await run(8, false, 3000)};
+        const said = k => got[k].rms.toFixed(2);
+        ok('guess, ' + name + ': on a link of bursts the end of white ink grows as evenly with 8 as with 0 (steps ' + said('white') + ' and ' + said('white0') + ' ms off), as black does (' + said('black') + ')',
+            got.white.rms < 1.5 && Math.abs(got.white.rms - got.white0.rms) < 0.1 && got.black.rms < 1.5);
+        ok('playout, ' + name + ': the pen back after 1.2 and 3 s, the hold is ' + got.after12.back.toFixed(1) + ' and ' + got.after3.back.toFixed(1) + ' ms at the first draw, and that word\'s first quarter second is as even (' + said('after12') + ' and ' + said('after3') + ' ms off)',
+            got.after12.back > 10 && got.after3.back > 10 && got.after12.rms < 1.5 && got.after3.rms < 1.5);
+        ok('playout, ' + name + ': the readout says how long samples are held: ' + got.white0.said + ' ms with 0, ' + got.black.said + ' with 8, ' + got.white.said + ' in white with 8',
+            got.white0.said > 10 && Math.abs(got.white0.said - got.white0.hold) < 1 && Math.abs(got.black.said - (got.black.hold - 8)) < 1 && Math.abs(got.white.said - got.white.hold) < 1);
     }
     // Never in a recording: its picture has the dot at the samples' own places, no line at all; the same dot drawn
     // ahead on the page.

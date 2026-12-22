@@ -703,7 +703,9 @@
     // jitter of a good link is let through, bursts that keep coming are held for, and one freeze never
     // is (#630); a page drawn 60 times a second gets its own answer, not that of one drawn at 240.
     // The clock never runs backwards and stops `reach` ms past the newest sample (#635): from the sample on the
-    // pen's way is guessed (FastInk.guess); with 0 nothing is.
+    // pen's way is guessed (FastInk.guess); with 0 nothing is. So samples are held for `reach` ms less (held),
+    // and the guess fills what that leaves. White ink is never guessed: while the pen draws in it (plain) the
+    // clock stops at the sample, or on a bursty link its line would stand and start.
     const PLAYOUT_EVEN = 12;   // (a step d ms too long or short costs what 1 ms of lag does over 12 d^2 ms)
     const PLAYOUT_CATCH = 15;  // (ms: what a stall left behind shrinks to a third in this,)
     const PLAYOUT_QUICK = 3;   // (at no more than this many times the pen's own pace)
@@ -722,10 +724,14 @@
         this.newest = null; this.near = false; this.came = 0;
         this.shown = null; this.shownAt = 0; this.by = ''; this.given = -Infinity;
         this.draws = []; this.base = 0; this.want = 0; this.wantAt = -Infinity; this.delay = 0;
-        this.resume = null; this.before = null; this.down = null;
+        this.resume = null; this.before = null; this.down = null; this.plain = false;
     };
-    // t: the sample's time; down: it starts a stroke (LIVE_DOWN); near: the pen is in reach.
-    Playout.prototype.arrive = function (t, now, down = false, near = true) {
+    // How far past the newest sample the clock runs, and how long samples are held back with that (ms).
+    Playout.prototype.ahead = function () { return this.plain ? 0 : this.reach; };
+    Playout.prototype.held = function () { return Math.max(0, this.delay - this.ahead()); };
+    // t: the sample's time; down: it starts a stroke (LIVE_DOWN); near: the pen is in reach; plain: it draws ink
+    // that is not guessed.
+    Playout.prototype.arrive = function (t, now, down = false, near = true, plain = false) {
         if (down) this.down = t;
         // A gap in the samples (the pen away, then back): nothing to show between, so once the clock has
         // shown what came before it, it goes straight to the sample after (clock), never gliding across.
@@ -735,6 +741,7 @@
         }
         if (this.newest === null || t > this.newest) this.newest = t;
         this.near = near;
+        this.plain = plain;
         this.came = now;
     };
     // The timeline's time showing now (Infinity before any sample: draw what there is). Called once a draw.
@@ -749,9 +756,9 @@
     Playout.prototype.clock = function (now, by = 'page') {
         if (this.newest === null) return Infinity;
         if (by === null) return this.given = Object.assign(new Playout(), this, {draws: this.draws.slice()}).clock(now, this.by);
-        const age = now - this.newest, dt = Math.max(0, now - this.shownAt);
+        const age = now - this.newest, dt = Math.max(0, now - this.shownAt), ahead = this.ahead();
         // (a start, or a jump of either clock too long to glide over)
-        const first = this.shown === null || Math.abs(now - this.base - this.delay + this.reach - this.shown) > 2000;
+        const first = this.shown === null || Math.abs(now - this.base - this.delay + ahead - this.shown) > 2000;
         const fresh = first || (this.resume !== null && this.shown >= this.before);
         this.base = first ? age : Math.min(this.base, age);
         if (first || by !== this.by) {
@@ -763,8 +770,8 @@
         while (this.draws.length && now - this.draws[0].at > PLAYOUT_SPAN) this.draws.shift();
         if (now - this.wantAt >= PLAYOUT_WEIGH) { this.wantAt = now; this.weigh(); }
         this.delay += (this.want - this.delay) * (1 - Math.exp(-dt / PLAYOUT_EASE));
-        const reach = this.near ? this.reach : 0;
-        const ideal = now - this.base - this.delay + this.reach, behind = ideal - this.shown - dt;
+        const reach = this.near ? ahead : 0;
+        const ideal = now - this.base - this.delay + ahead, behind = ideal - this.shown - dt;
         let to;
         if (fresh) to = Math.max(ideal, this.resume === null ? this.newest : this.resume);
         // A stroke's first ink waits for nothing: none of it shows yet, so nothing jumps.
@@ -784,6 +791,8 @@
         let base = Infinity, least = Infinity;
         for (const d of this.draws) if (d.age < base) base = d.age;
         this.base = base;
+        // (the pen back from a pause: the one draw that ends it costs nothing at any hold, so the hold stays as it was)
+        if (this.draws.every(d => d.fresh)) return;
         for (let hold = 0; hold <= PLAYOUT_MAX; hold++) {
             const to = base + hold;
             let x = to, cost = 0;
@@ -2078,7 +2087,7 @@
         const fmt = list => { const s = ages.stats(list); return s ? s.map(x => x.toFixed(1)).join(' / ') + ' ms' : '...'; };
         // (a play sign after the pen's age while the pen's video covers the page, and is what it counts)
         meter.textContent = words.sampleAge + ': ' + fmt(ages.samples) + (pvid.shown ? ' \u25b6\ufe0e' : '') + ' | ' + words.tileAge + ': ' + fmt(ages.tiles) +
-            ' | ' + words.stats + ' | ' + words.playout + ': ' + (fastConnected ? playout.delay.toFixed(1) + ' ms' : '...') +
+            ' | ' + words.stats + ' | ' + words.playout + ': ' + (fastConnected ? playout.held().toFixed(1) + ' ms' : '...') +
             ' | ' + words.clockError + ': ' + (ages.best < Infinity ? (ages.best / 2).toFixed(1) + ' ms' : '...');
     }
     recordLabel();
@@ -3580,7 +3589,7 @@
                         }
                         if (ink.accept(sample, style)) {
                             paintSamples.push(sample);
-                            playout.arrive(sample.t, now, !!(sample.flags & 4), sample.state !== 0);
+                            playout.arrive(sample.t, now, !!(sample.flags & 4), sample.state !== 0, ink.active && style.white);
                         }
                     }
                     if (paintSamples.length > 2048) paintSamples.splice(0, paintSamples.length - 2048);

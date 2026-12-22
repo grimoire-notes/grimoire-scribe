@@ -382,7 +382,7 @@ window.__P = {
     busy(px) { const ms = (window.__CAPTURE_MS || 0) * px / 1e6, t = performance.now(); while (performance.now() - t < ms) {} },
     handed(pip) {
         const now = performance.now();
-        if (window.__hooks) this.delay.push(window.__hooks.playout.delay);
+        if (window.__hooks) { const p = window.__hooks.playout; this.delay.push(p.held ? p.held() : p.delay); }
         this.hands.push(now);
         if (this.ready.length) { for (const a of this.ready) this.lat.push(now - a); this.merged.push(this.ready.length); this.ready = []; }
     },
