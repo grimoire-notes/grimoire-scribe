@@ -3,18 +3,20 @@
 //! below 128 except ink, so everything stays crisp under GL16/DU refresh. A gray of the chrome is ui_gray's to give:
 //! a theme may have none.
 //! Sizes scale with dpi via ui_px(); at 300 dpi a standard touch target is ~ 10 mm.
-//! Icons come from Terminess Nerd Font (its Material Design glyphs); type follows the theme.
+//! Icons come from Terminess Nerd Font (its Material Design glyphs), or in a theme drawn in whole pixels from
+//! pixelicons.rs; type follows the theme.
 //! Text goes through i18n.h's _() and friends (included here for every screen).
 
+use crate::pixelicons::{pixel_icon, pixel_icon_hollow, pixel_picture, PIXEL_SHAPES, PIXEL_SHAPES_OFF};
 use crate::prelude::*;
 use crate::relief::*;
-use crate::theme::{Checkbox, Corners, Edge, Grays, Ground, HairRule, LightEdge, Relief, Rule, Shade, SheetTitle, SliderShape};
+use crate::theme::{Checkbox, Corners, Edge, Grays, Ground, HairRule, Icons, LightEdge, Relief, Rule, Shade, SheetTitle, SliderShape};
 use std::cell::Cell;
 
 // ui.c: widgets, in the theme in use: each asks its row (theme.rs, spec) for the shape and the measures it
 // decides, and every shape is drawn here. Classic: Terminess, rounded corners. Gothic: book and
-// blackletter type, cut-stone corners, double rules, lozenges and pointed arches. Retro: pixel type, square
-// panels in whole units (relief.rs). Icons are Terminess Nerd Font in every theme.
+// blackletter type, cut-stone corners, double rules, lozenges and pointed arches. Retro: pixel type and icons, square
+// panels in whole units (relief.rs).
 
 thread_local! {
     static G_SCALE: Cell<f32> = const { Cell::new(1.0) };
@@ -726,14 +728,31 @@ pub fn ui_tool_icon(tool: i32) -> IconKind {
         IconKind::Pencil
     }
 }
-/// Icon glyph scaled to fit r (with a small inset), centered.
+/// Icon glyph scaled to fit r (with a small inset), centered; a picture in whole pixels takes all of r.
 pub fn ui_icon(c: &mut Canvas, k: IconKind, r: Rect, gray: u8) {
     if k == IconKind::None || K_ICON_CP[k as usize] == 0 {
         return;
     }
+    match spec().icons {
+        Icons::Glyph => {}
+        Icons::Picture => return pixel_icon(c, k, font_icon_room(r), gray),
+    }
     let inset = (if r.w < r.h { r.w } else { r.h }) / 10;
     font_draw_icon(c, FontFace::Regular, K_ICON_CP[k as usize], rect_inflate(r, -inset), gray,
     );
+}
+/// The editor's Smart shapes button's icon, no IconKind of its own: solid while shapes are made, in outline and struck
+/// through while they are not. It takes all of r, as a glyph with no inset.
+pub fn ui_shapes_icon(c: &mut Canvas, r: Rect, on: bool) {
+    match spec().icons {
+        Icons::Glyph => {
+            font_draw_icon(c, FontFace::Regular, if on { 0xF0831 } else { 0xF0832 }, r, 0);
+            if !on {
+                canvas_slash(c, r, ui_px(4.0));
+            }
+        }
+        Icons::Picture => pixel_picture(c, if on { &PIXEL_SHAPES } else { &PIXEL_SHAPES_OFF }, r, 0),
+    }
 }
 /// A page tile whose preview is still being made (the Pages view's, a page picker's): an hourglass in
 /// the middle of the tile, black, a third of its smaller side, drawn once with the tile and left until
@@ -745,6 +764,10 @@ pub fn ui_tile_loading(c: &mut Canvas, r: Rect) {
 /// The same icon hollow: its outline in edge, a few px wide, around its shape in inside (the
 /// surface under it, so the glyph reads as drawn in outline). A pen that draws white ink shows so.
 pub fn ui_icon_hollow(c: &mut Canvas, k: IconKind, r: Rect, edge: u8, inside: u8) {
+    match spec().icons {
+        Icons::Glyph => {}
+        Icons::Picture => return pixel_icon_hollow(c, k, font_icon_room(r), edge, inside),
+    }
     // The glyph drawn in edge all round within t px (a disc of offsets), then in inside where it is.
     let t = ui_px(4.0);
     for dy in -t..=t {

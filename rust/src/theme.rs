@@ -126,6 +126,15 @@ pub enum Grays {
     Cut,
 }
 
+/// The icons (ui.rs, `ui_icon`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Icons {
+    /// the icon font's glyphs, smooth at their edges
+    Glyph,
+    /// pictures of 13 by 13 pixels, each a whole number of the screen's (pixelicons.rs)
+    Picture,
+}
+
 /// What a box has beside its outline.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Edge {
@@ -298,6 +307,8 @@ pub struct ThemeSpec {
     pub ground: Ground,
     /// what the chrome's grays are drawn as
     pub grays: Grays,
+    /// what the icons are
+    pub icons: Icons,
     /// a button's corners (`ui_button`)
     pub button_corner: f32,
     /// a button's inside, where it is large enough for a line there, and a name's tag on the map, drawn as a button is
@@ -414,6 +425,7 @@ const GOTHIC: ThemeSpec = ThemeSpec {
     sheet_shade: Shade::Bare,
     ground: Ground::Paper,
     grays: Grays::Shown,
+    icons: Icons::Glyph,
     button_corner: 16.0,
     button_edge: Edge::Carved,
     button_label_lift: 6.0, // (clear of the line inside)
@@ -481,6 +493,7 @@ const CLASSIC: ThemeSpec = ThemeSpec {
     sheet_shade: Shade::Bare,
     ground: Ground::Paper,
     grays: Grays::Shown,
+    icons: Icons::Glyph,
     button_corner: 22.0,
     button_edge: Edge::Plain,
     button_label_lift: 0.0,
@@ -548,6 +561,7 @@ const RETRO: ThemeSpec = ThemeSpec {
     sheet_shade: Shade::Checker,
     ground: Ground::Dots,
     grays: Grays::Cut,
+    icons: Icons::Picture,
     button_corner: 0.0,
     button_edge: Edge::Plain,
     button_label_lift: 0.0,

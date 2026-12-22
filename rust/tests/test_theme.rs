@@ -343,11 +343,6 @@ fn test_theme() {
 
 // ---- black and white, in whole units (#638) ----
 
-/// Icons are Terminess's glyphs in every theme, smooth at their edges, until every IconKind has a picture in design
-/// pixels. Till then a scene here is drawn with its icons a pixel large, and what is left of one alone may be gray. With
-/// the pictures in, this is false, and the icons are held as everything else is.
-const ICONS_ARE_SMOOTH: bool = true;
-
 /// `draw` on white in Retro at `dpi`, the canvas W by H.
 fn in_retro(dpi: f32, draw: impl FnOnce(&mut Sheet)) -> Canvas {
     let mut s = Sheet { c: Canvas::default(), told: Vec::new() };
@@ -356,37 +351,16 @@ fn in_retro(dpi: f32, draw: impl FnOnce(&mut Sheet)) -> Canvas {
     ui_set_theme(UiTheme::Retro);
     assert_eq!(canvas_init(&mut s.c, W, H), 0);
     canvas_fill(&mut s.c, Rect::new(0, 0, W, H), 255);
-    if ICONS_ARE_SMOOTH {
-        font_with_icon_side_max(1, || draw(&mut s));
-    } else {
-        draw(&mut s);
-    }
+    draw(&mut s);
     ui_init(300.0);
     ui_set_theme(UiTheme::Gothic);
     s.c
 }
 
-/// The pixels of c that are neither black nor white, by what they are; those in a patch of three units each way
-/// at the most, are an icon's (one drawn hollow is drawn a few pixels round) while ICONS_ARE_SMOOTH.
+/// The pixels of c that are neither black nor white, by what they are.
 fn grays(c: &Canvas) -> Vec<(i32, i32, u8)> {
     let at = |x: i32, y: i32| c.px[(y * c.stride + x) as usize];
-    let gray = |x: i32, y: i32| !matches!(at(x, y), 0 | 255);
-    let mut left: std::collections::BTreeSet<(i32, i32)> = (0..c.h).flat_map(|y| (0..c.w).map(move |x| (y, x))).filter(|&(y, x)| gray(x, y)).collect();
-    let mut out = Vec::new();
-    while let Some(first) = left.pop_first() {
-        // (one patch of gray: what touches it, at a corner too)
-        let mut patch = vec![first];
-        let mut k = 0;
-        while let Some(&(y, x)) = patch.get(k) {
-            patch.extend((-1..=1).flat_map(|dy| (-1..=1).map(move |dx| (y + dy, x + dx))).filter(|p| left.remove(p)));
-            k += 1;
-        }
-        let side = |of: fn(&(i32, i32)) -> i32| patch.iter().map(of).max().unwrap() - patch.iter().map(of).min().unwrap() + 1;
-        if !(ICONS_ARE_SMOOTH && side(|p| p.0) <= 12 && side(|p| p.1) <= 12) {
-            out.extend(patch.iter().map(|&(y, x)| (x, y, at(x, y))));
-        }
-    }
-    out
+    (0..c.h).flat_map(|y| (0..c.w).map(move |x| (x, y))).map(|(x, y)| (x, y, at(x, y))).filter(|p| !matches!(p.2, 0 | 255)).collect()
 }
 
 /// What in the scenes is not of Retro's drawing: the gray the frames' third column stands on, a picture's, and the

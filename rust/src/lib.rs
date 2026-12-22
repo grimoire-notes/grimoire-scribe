@@ -173,6 +173,7 @@ pub mod linkbar; // the Links bar: the page's links as numbered rows (Rust only,
 pub mod linkcard; // the long-press card: what a held link (or bar row) can do (Rust only, the Index's phase 2)
 pub mod popout; // one popout: a card anchored beside what was held, its place (2.1, DESIGN.md "One popout")
 pub mod quicksize; // quick sizes: a held pen button's card of four widths (2.1, lane L1)
+pub mod pixelicons; // the icons as pictures of 13 by 13 pixels (issue #638)
 pub mod relief; // square panels in whole units: raised boxes, wells, grooves, the desk (issue #638)
 pub mod savedpens; // saved pens: the pen in use under a name, in the tool picker and pinned (2.4, #397)
 pub mod stickersheet; // the Stickers sheet: the sticker library's tiles, a tap places one (2.4, issue #403)

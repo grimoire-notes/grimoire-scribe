@@ -1646,8 +1646,7 @@ fn draw_panel(a: &mut App) {
     let shapes = Rect { x, y, w, h:btn_h() };
     ui_button(c, shapes, IconKind::None, "", ButtonStyle::Plain);
     let icon = Rect { x:x+ui_px(24.0), y:y+ui_px(16.0), w:w-ui_px(48.0), h:btn_h()-ui_px(32.0) };
-    font_draw_icon(c, FontFace::Regular, if st.shapes {0xF0831} else {0xF0832}, icon, 0);
-    if !st.shapes { canvas_slash(c, icon, ui_px(4.0)); }
+    ui_shapes_icon(c, icon, st.shapes);
     hits_add(&mut s.hits, shapes, P_SHAPES, 0);
     s.panel_cells.push(shapes);
     y += btn_h() + gap();
