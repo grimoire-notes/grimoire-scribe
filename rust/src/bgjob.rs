@@ -68,6 +68,11 @@ pub enum BgKind {
     /// most a few seconds a run. It ends 0, 3 while names are left (queued again, behind whatever ranks higher, as a
     /// PDF import's slice is), or 1 (the trash could not be opened as Grimoire's, or another Empty trash holds it).
     EmptyTrash = 13,
+    /// id: none, path: "ledger"; the pages that changed since root/ink-ledger.ini was written read again, for the
+    /// profile's numbers (inkledger.rs, 2.5, issue #625), a slice of a few seconds a run. It ends 0, 3 while pages are
+    /// left (queued again, behind whatever ranks higher), or 1 (the file was not written). Behind every other kind, and
+    /// dropped at exit: the next look asks again.
+    InkLedger = 14,
 }
 
 /// Queues a job (a queued duplicate, same kind, id and path, is merged). notify: report the result
@@ -91,6 +96,10 @@ pub fn bg_queue(kind: BgKind, id: Option<&str>, path: Option<&str>, dpi: f32, no
         return;
     }
     if with(|s| s.q.len()) == BG_QUEUE {
+        // (the ink ledger, 2.5, never pushes another job out: its pass goes on when a screen asks again)
+        if kind == BgKind::InkLedger {
+            return;
+        }
         // The oldest of the last to go first: a compaction (its pages stay listed for the next one)
         // before a mirror, before anything the user waits on.
         let gone = with(|s| {
@@ -281,7 +290,10 @@ pub fn bg_poll_job(done_kind:Option<&mut i32>,mut done_id:Option<&mut FixedStr<S
             let is_pdf = kind == BgKind::PdfImport;
             // (a template PDF's slice that left pages for the next, 2.2, and Empty trash's slice that left names, 2.3:
             // queued again as an import's slice is)
-            let tpl_more = (template_pdf(&job) && code == crate::bgwork_tplpdf::CODE_MORE) || (kind == BgKind::EmptyTrash && code == crate::bgwork_empty::CODE_MORE);
+            // (and the ink ledger's slice that left pages, 2.5)
+            let tpl_more = (template_pdf(&job) && code == crate::bgwork_tplpdf::CODE_MORE)
+                || (kind == BgKind::EmptyTrash && code == crate::bgwork_empty::CODE_MORE)
+                || (kind == BgKind::InkLedger && code == INKLEDGER_MORE);
             // (a template PDF's worker refused a sandbox step, 2.2: the child's session is broken, and now this one's,
             // as an import's progress record and a font check's 4 tell it here, so no look queues the job again)
             if template_pdf(&job) && code == crate::bgwork_tplpdf::CODE_SANDBOX {
@@ -380,6 +392,8 @@ pub fn bg_detach_rest() {
     if previews > 0 {
         qlog!("bg: %d file preview(s) dropped (Grimoire ends)", previews as i32);
     }
+    // (nor the ink ledger's pass, 2.5: it goes on from where it stopped when a screen asks again)
+    with(|s| s.q.retain(|j| j.kind != BgKind::InkLedger));
     // (nor a package's picture: the next look at its screen asks again)
     let pictures = with(|s| {
         let n = s.q.len();
@@ -470,7 +484,7 @@ struct Job {
 }
 
 // (by the kind's number)
-const K_KIND_NAMES: [&str; 14] = [
+const K_KIND_NAMES: [&str; 15] = [
     "export",
     "compaction",
     "template",
@@ -485,6 +499,7 @@ const K_KIND_NAMES: [&str; 14] = [
     "page template",
     "package pictures",
     "empty trash",
+    "ink ledger",
 ];
 
 /// bgjob.c's g_q, g_n, g_pid, g_running_notify and g_running.
@@ -602,6 +617,7 @@ fn run_job(j: &Job) -> i32 {
         BgKind::FilePreviews => crate::bgwork_previews::bg_file_preview(j.dir.as_str()),
         BgKind::PackagePictures => crate::pkgpics::bg_package_picture(j.dir.as_str()),
         BgKind::EmptyTrash => crate::bgwork_empty::bg_empty_trash(j.dir.as_str()),
+        BgKind::InkLedger => bg_ink_ledger(),
     }
 }
 
@@ -692,6 +708,9 @@ fn rank(j: &Job) -> i32 {
         BgKind::PackagePictures => 4,
         // (an idle warm-up of the Pages view's previews: after anything asked for, with compaction)
         BgKind::PagePreviews => 5,
+        // (the ink ledger, 2.5: behind compaction, which takes erased ink out so that the ledger need not judge it, and
+        // the first to go from a full queue: it goes on where it stopped)
+        BgKind::InkLedger => 6,
         _ => 5,
     }
 }
@@ -703,6 +722,7 @@ fn job_of(j: &Job) -> &str {
         (false, _) => j.id.as_str(),
         (true, BgKind::FilePreviews | BgKind::PackagePictures) => "a file",
         (true, _) if template_pdf(j) => "a file",
+        (true, BgKind::InkLedger) => "the library",
         (true, _) => "a folder",
     }
 }
@@ -892,12 +912,13 @@ fn start_job(j: Job, extra: bool) -> bool {
         // 4, 5 and 6, some files wait, no worker can be had, more fonts are left, and what it finds cannot be kept;
         // a copy's 2, 3 and 4, the file is bigger than its folder takes, is no longer the one listed, and has too
         // long a path; a template PDF's 3 and 4, more pages are left, and the sandbox refused its worker a step; a
-        // package picture's 4, the same; Empty trash's 3, names are left.)
+        // package picture's 4, the same; Empty trash's 3, names are left; the ink ledger's 3, pages are left.)
         let says_more = (j.kind == BgKind::PdfImport && (rc == 2 || rc == 3))
             || (j.kind == BgKind::FontCheck && (rc == 3 || rc == 4 || rc == 5 || rc == 6))
             || (j.kind == BgKind::CopyFile && (rc == 2 || rc == 3 || rc == 4))
             || (template_pdf(&j) && (rc == crate::bgwork_tplpdf::CODE_MORE || rc == crate::bgwork_tplpdf::CODE_SANDBOX))
             || (j.kind == BgKind::EmptyTrash && rc == crate::bgwork_empty::CODE_MORE)
+            || (j.kind == BgKind::InkLedger && rc == INKLEDGER_MORE)
             || (j.kind == BgKind::PackagePictures && rc == crate::pkgpics::CODE_SANDBOX);
         unsafe { libc::_exit(if rc == 0 { 0 } else if says_more { rc } else { 1 }) };
     }

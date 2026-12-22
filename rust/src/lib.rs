@@ -78,6 +78,7 @@ pub use util as common;
 pub mod annotate;
 pub mod backlinks; // which pages of other notebooks link here: root/backlinks.ini, a cache (Rust only, 2.0.0-beta.2)
 pub mod libindex; // every notebook's pages, names and links for the Graph of all notebooks: root/graph-index.ini (Rust only, 2.0.0-beta.2)
+pub mod inkledger; // what the library's ink adds up to: root/ink-ledger.ini, a cache, and BgKind::InkLedger (Rust only, 2.5, issue #625)
 pub mod bgimage;
 pub mod pngread; // the PNG reader of the pictures Grimoire's own processes draw, in pure Rust (2.4)
 pub mod opening; // the crash-loop breaker: what a run stopped while opening is held back at the next start (2.4)
@@ -242,6 +243,7 @@ pub mod prelude {
     pub use crate::app::*;
     pub use crate::backlinks::*;
     pub use crate::libindex::*;
+    pub use crate::inkledger::*;
     pub use crate::bat::*;
     pub use crate::bgimage::*;
     pub use crate::bgjob::*;
