@@ -8,15 +8,17 @@
 #   stop-owned  the same, for the launcher's restore: before volumd goes on
 #   status      what is up, and whether a computer is on the cable
 # Each prints a report of name=value lines: state (off, up or refused), reason (with refused, and with off when the
-# watcher ended it: busy, usbnet, unsupported, failed, gone), link and lease (0 or 1), address and interface.
+# watcher ended it: busy, usbnet, unsupported, failed, gone), link and lease (0 or 1), address, interface, and watcher
+# (with up: that process's id, so that Grimoire can tell by itself when it is gone).
 #
 # The USB port has one owner at a time. "up" refuses while any gadget is on the port, while volumd runs unpaused,
 # beside another USB network (its interface is used as it is), and on a Kindle without the kernel's parts (configfs,
 # RNDIS, ECM). It loads modules by name and removes only those it loaded; it makes a gadget of its own, "grimoire",
 # and never touches the system's. Everything it keeps is in /tmp/grimoire-usbnet, in memory: no service, no boot
 # setting, nothing on the system partition. The firewall is opened on the cable's interface only, for Grimoire's
-# port and for the address a computer asks for (DHCP), and closed again. No address given to a computer names a
-# router or a DNS server, so the computer's own way to the internet stays as it was.
+# port and for the address a computer asks for (DHCP), and closed again; what the Kindle's own rules let through
+# there besides (all of usb0, and everything where the default is to accept) this script neither opens nor closes. No
+# address given to a computer names a router or a DNS server, so its own way to the internet stays as it was.
 #
 # GRIMOIRE_USB_MAC: the adapter's two hardware addresses, the computer's side then the Kindle's (Grimoire makes them
 # at random once and keeps them): never logged. GRIMOIRE_ROOT: the data folder, for grimoire.log. GRIMOIRE_SYSROOT,
@@ -54,6 +56,13 @@ clock() {  # sets CLOCK
     [ -n "$CLOCK" ] || CLOCK=$(date +%s)
 }
 late() { clock; [ $((CLOCK - $1)) -gt "$2" ]; }
+first_line() { LINE=""; { read -r LINE <"$1"; } 2>/dev/null; }  # sets LINE
+# The process runs. One that has ended and that nobody has waited for (state Z) does not.
+runs() {
+    kill -0 "$1" 2>/dev/null || return 1
+    first_line "$SYS/proc/$1/stat"
+    case "$LINE" in *") Z "*) return 1 ;; esac
+}
 
 # ---- one run at a time ----
 
@@ -74,7 +83,7 @@ take_lock() {
     broke=""
     until ln -s "is-$$" "$LOCK" 2>/dev/null; do
         named "$LOCK"
-        if [ -n "$NAMED" ] && ! kill -0 "$NAMED" 2>/dev/null; then
+        if [ -n "$NAMED" ] && ! runs "$NAMED"; then
             dead=$NAMED
             named "$LOCK"
             [ "$NAMED" = "$dead" ] && rm -f "$LOCK"
@@ -129,7 +138,6 @@ volumd_awake() {
     done
     return 1
 }
-first_line() { LINE=""; { read -r LINE <"$1"; } 2>/dev/null; }  # sets LINE
 port_taken() {  # another gadget is on a USB port
     for u in "$GADGETS"/*/UDC; do
         if [ ! -e "$u" ] || [ "$u" = "$G/UDC" ]; then continue; fi
@@ -166,21 +174,27 @@ pick_net() {
     SUBNET=15
     if routed 15 || ifconfig 2>/dev/null | grep -q '[: ]192\.168\.15\.[0-9]'; then SUBNET=16; fi
 }
-rule() {  # rule -I|-D INTERFACE PROTOCOL PORT
-    iptables "$1" INPUT -i "$2" -p "$3" --dport "$4" -j ACCEPT 2>/dev/null
+# rule -I|-D INTERFACE PROTOCOL PORT. iptables fails while another one is at work: tried again for a second.
+rule() {
+    tries=0
+    until iptables "$1" INPUT -i "$2" -p "$3" --dport "$4" -j ACCEPT 2>/dev/null; do
+        [ "$tries" -lt 20 ] || return 1
+        nap
+        tries=$((tries + STEP))
+    done
 }
 open_port() {
     # (each is written down before it is made, so that whatever stops this script leaves the record to undo it by)
     for r in "tcp $PORT" "udp 67"; do
         echo "$1 $r" >>"$STATE/rules"
         # shellcheck disable=SC2086
-        rule -I "$1" $r || { nap; nap; rule -I "$1" $r; } || say "the firewall was not opened for $r on $1"
+        rule -I "$1" $r || say "the firewall was not opened for $r on $1"
     done
 }
 close_port() {
     [ -f "$STATE/rules" ] || return 0
     while read -r c_if c_proto c_port; do
-        rule -D "$c_if" "$c_proto" "$c_port" </dev/null
+        rule -D "$c_if" "$c_proto" "$c_port" </dev/null || say "the firewall's rule for $c_proto $c_port on $c_if did not go, or was not there"
     done <"$STATE/rules"
     rm -f "$STATE/rules"
 }
@@ -189,10 +203,17 @@ close_port() {
 start_dhcp() {
     printf 'start %s\nend %s\ninterface %s\nmax_leases 1\nlease_file %s\npidfile %s\noption subnet 255.255.255.0\noption lease 300\n' \
         "192.168.$SUBNET.200" "192.168.$SUBNET.200" "$1" "$STATE/leases" "$STATE/udhcpd.pid" >"$STATE/udhcpd.conf"
-    : >"$STATE/leases"
+    [ "$LEASED" = 1 ] || : >"$STATE/leases"  # (one started again knows the computer's lease)
     udhcpd -f "$STATE/udhcpd.conf" </dev/null >/dev/null 2>&1 &
     DHCP=$!
     echo "$DHCP" >"$STATE/dhcp"
+}
+# The server has ended by itself, and is to be started again: a computer that cannot renew its lease loses its address.
+# Five times at once, then once a minute: one that will not stay must not cost a program every second.
+dhcp_died() {
+    runs "$DHCP" && return 1
+    DEAD=$((DEAD + 1))
+    [ "$DEAD" -le 5 ] || [ $((DEAD % 60)) = 0 ]
 }
 dhcp_pids() {
     first_line "$STATE/dhcp"
@@ -225,6 +246,7 @@ enter() {
     ON=$1
     LEASED=0
     ROUNDS=0
+    DEAD=0
     ifconfig "$1" "192.168.$SUBNET.244" netmask 255.255.255.0 up 2>/dev/null || say "$1 took no address"
     open_port "$1"
     start_dhcp "$1"
@@ -251,9 +273,7 @@ leased() {
     if [ "$ROUNDS" -gt 60 ] && [ $((ROUNDS % 10)) != 0 ]; then return 1; fi  # (a computer that asks for none)
     bytes=$(wc -c <"$STATE/leases" 2>/dev/null) || bytes=0
     [ $((bytes)) -gt 8 ] && return 0
-    if kill -0 "$DHCP" 2>/dev/null; then kill -USR1 "$DHCP" 2>/dev/null
-    elif [ "$ROUNDS" -lt 60 ]; then start_dhcp "$ON"
-    fi
+    kill -USR1 "$DHCP" 2>/dev/null
     return 1
 }
 
@@ -296,6 +316,11 @@ watch() {
                 [ -n "$now" ] && enter "$now"
                 give_lock
             fi
+        elif [ -n "$ON" ] && dhcp_died; then
+            if take_lock 2; then
+                start_dhcp "$ON"
+                give_lock
+            fi
         elif [ -n "$ON" ] && [ "$LEASED" = 0 ] && leased; then
             LEASED=1
             publish
@@ -318,7 +343,8 @@ watch() {
 # ---- up and down ----
 
 # Everything back as it was, from what is there and what was written down: whatever step the run before stopped at.
-# The port first (the gadget lets go of it), then the rest. Run with the lock held.
+# The port first (the gadget lets go of it), then the rest. Run with the lock held. It fails when the adapter does not
+# come apart: the port is free then, and the record of its modules stays for the next run, which finds it to finish.
 undo_all() {
     first_line "$STATE/watch"
     if [ -n "$LINE" ] && [ "$LINE" != "$$" ]; then
@@ -347,7 +373,13 @@ undo_all() {
             nap
             i=$((i + STEP))
         done
-        [ -d "$G" ] && say "the adapter could not be taken apart (the port is free)"
+        if [ -d "$G" ]; then
+            say "the adapter could not be taken apart (the port is free)"
+            for f in "$STATE"/*; do
+                case "$f" in "$STATE/modules" | "$STATE/interfaces") ;; *) rm -f "$f" ;; esac
+            done
+            return 1
+        fi
     fi
     if [ -f "$STATE/modules" ]; then
         # (the ones "up" loaded, the last first; one that something else has come to use stays)
@@ -404,6 +436,8 @@ status() {
         else
             printf 'state=up\nlink=0\nlease=0\n'
         fi
+        first_line "$STATE/watch"
+        echo "watcher=$LINE"
         return 0
     fi
     echo "state=off"
@@ -479,7 +513,7 @@ up() {
     # What an earlier Grimoire left (one that was killed, or whose watcher was): away with it, then start afresh.
     if [ -e "$G" ] || [ -e "$STATE" ]; then
         say "undoing what an earlier run left"
-        undo_all
+        undo_all || refuse failed "what an earlier run left is still there"
     fi
     rm -f "$WHY"
     step
@@ -489,9 +523,10 @@ up() {
         if [ -e "$u" ]; then udc=${u##*/}; break; fi
     done
     [ -n "$udc" ] || refuse unsupported "this Kindle shows no USB port to use"
+    # (the network first: one made through configfs has its gadget on the port too)
+    other_usbnet && refuse usbnet "another USB network is there already; its address is used as it is"
     port_taken && refuse busy "the USB port is in use"
     volumd_awake && refuse busy "the Kindle's USB service (volumd) is not paused"
-    other_usbnet && refuse usbnet "another USB network is there already; its address is used as it is"
     rm -rf "$STATE"
     mkdir "$STATE" 2>/dev/null || refuse failed "$STATE cannot be made"
     echo "$OWNER $PORT" >"$STATE/for"
@@ -531,7 +566,8 @@ up() {
         i=$((i + STEP))
     done
     say "the USB port is a network adapter for a computer now (RNDIS $rndis, ECM $ecm)"
-    printf 'state=up\nlink=0\nlease=0\n'
+    first_line "$STATE/watch"
+    printf 'state=up\nlink=0\nlease=0\nwatcher=%s\n' "$LINE"
     give_lock
 }
 

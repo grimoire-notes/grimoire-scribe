@@ -121,7 +121,11 @@ class UsbNet(unittest.TestCase):
                            stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, timeout=timeout)
         self.assertEqual(p.stderr, '')
         self.code = p.returncode
-        return dict(line.split('=', 1) for line in p.stdout.splitlines())
+        report = dict(line.split('=', 1) for line in p.stdout.splitlines())
+        # (which process the watcher is: in every report of an adapter that is up, and in no other)
+        self.watcher = report.pop('watcher', None)
+        self.assertEqual(self.watcher is not None, report.get('state') == 'up' and args[0] in ('up', 'status'), report)
+        return report
 
     def spawn(self, *args, **more):
         return subprocess.Popen([self.shell, self.script, *args], env=dict(self.env, **more), stdin=subprocess.DEVNULL,
@@ -262,6 +266,53 @@ class UsbNet(unittest.TestCase):
         self.run_it('down')
         self.as_it_was()
 
+    def test_a_server_that_died_after_the_lease_is_started_again(self):
+        self.plugged('usb1')
+        first = self.servers()[0][0]
+        os.kill(first, signal.SIGKILL)
+        self.until('another', lambda: [p for p, _ in self.servers() if p != first])
+        self.assertEqual(self.run_it('status')['lease'], '1')
+        # One that will not stay is not started every second for as long as the cable is in.
+        write(os.path.join(self.state, 'no-server'), '')
+        started = read(self.calls).count('udhcpd -f ')
+        os.kill(self.servers()[0][0], signal.SIGKILL)
+        self.until('it is tried again', lambda: read(self.calls).count('udhcpd -f ') > started)
+        time.sleep(3)  # (some 25 of the watcher's rounds)
+        self.assertLess(read(self.calls).count('udhcpd -f ') - started, 8)
+        self.run_it('down')
+        self.as_it_was()
+
+    def test_the_report_names_the_watcher(self):
+        """Grimoire looks whether that process is there (usbnet.rs), and asks for the status when it is not."""
+        self.plugged('usb1')
+        self.assertEqual([p for p, c in self.processes() if c.endswith(' watch')], [int(self.watcher)])
+        self.run_it('up', '8090')  # (up already: the same one)
+        self.assertEqual([p for p, c in self.processes() if c.endswith(' watch')], [int(self.watcher)])
+        os.kill(int(self.watcher), signal.SIGKILL)
+        self.until('it is gone', lambda: not self.watchers())
+        self.assertEqual(self.run_it('status'), {'state': 'off'})
+        self.assertEqual(self.run_it('down'), {'state': 'off'})
+        self.as_it_was()
+
+    def ended_unwaited(self, pid):
+        """A process that has ended and that its parent has not waited for: a signal still reaches it."""
+        write(self.path('proc/%d/stat' % pid), '%d (sh) Z 1 1 1 0 -1\n' % pid)
+
+    def test_a_process_that_ended_and_was_not_waited_for_does_not_run(self):
+        self.plugged('usb1')
+        first = self.servers()[0][0]
+        self.ended_unwaited(first)
+        self.until('another server', lambda: [p for p, _ in self.servers() if p != first])
+        # ... nor does one of this script's runs hold the lock (Grimoire ended it): a "down" goes on at once
+        run = subprocess.Popen(['/bin/sh', '-c', 'read -r forever', 'usbnet.sh up'], stdin=subprocess.PIPE)
+        os.symlink('is-%d' % run.pid, os.path.join(self.run_dir, 'grimoire-usbnet.lock'))
+        self.ended_unwaited(run.pid)
+        self.assertEqual(self.run_it('down'), {'state': 'off'})
+        self.assertNotIn('a run is stuck', self.log())
+        self.assertIsNone(run.poll())
+        run.communicate()
+        self.as_it_was()
+
     # ---- who has the port ----
 
     def refused(self, reason, **more):
@@ -295,6 +346,10 @@ class UsbNet(unittest.TestCase):
 
     def test_another_usb_network_is_left_alone(self):
         write(self.path('sys/class/net/usb0/carrier'), '1\n')
+        self.before = self.world()
+        self.refused('usbnet')
+        # one made through configfs, as this script's is: its gadget is on the port too
+        write(self.path('sys/kernel/config/usb_gadget/g1/UDC'), '11211000.usb\n')
         self.before = self.world()
         self.refused('usbnet')
         self.assertNotIn('modprobe', read(self.calls))
@@ -353,6 +408,41 @@ class UsbNet(unittest.TestCase):
         self.assertFalse(os.path.exists(self.gadget('')))  # (the port was the first thing to go)
         self.assertEqual(self.run_it('down'), {'state': 'off'})
         self.until('the tool that hung ends', lambda: not self.processes(), 40)
+        self.as_it_was()
+
+    def test_an_iptables_that_is_busy_leaves_no_rule_behind(self):
+        """Another iptables (the launcher's own, as Grimoire ends) holds the kernel's lock as the rules are to go."""
+        lock = os.path.join(self.state, 'xtables.lock')
+        self.plugged('usb1')
+        os.symlink(str(os.getpid()), lock)
+        down = self.spawn('down')
+        self.until('it is refused', lambda: '--dport 8090 -j ACCEPT (busy)' in read(self.calls))
+        os.unlink(lock)
+        self.assertEqual(down.communicate(timeout=25)[0], 'state=off\n')
+        self.assertNotIn('did not go', self.log())
+        self.as_it_was()
+        # One that is never free: it is said, and the rest goes all the same.
+        self.plugged('usb1')
+        os.symlink(str(os.getpid()), lock)
+        self.assertEqual(self.run_it('down'), {'state': 'off'})
+        self.assertIn("the firewall's rule for tcp 8090 on usb1 did not go", self.log())
+        self.assertIn("the firewall's rule for udp 67 on usb1 did not go", self.log())
+        self.assertFalse(os.path.exists(self.gadget('')))
+
+    def test_an_adapter_that_does_not_come_apart_is_known_for_its_own(self):
+        """What is left keeps its record: a later run finishes, and "up" does not take it for another's network."""
+        self.plugged('usb1')
+        stuck = {'FAKE_STUCK': 'functions/ecm.u'}
+        self.assertEqual(self.run_it('stop-owned', **stuck), {'state': 'off'})
+        self.assertEqual(read(self.gadget('UDC')).strip(), '', 'the port is free all the same')
+        self.assertEqual(self.firewall(), ['-i wlan0 -p tcp --dport 8090 -j ACCEPT'])
+        self.assertEqual(self.servers() + self.watchers(), [])
+        self.assertIn('could not be taken apart', self.log())
+        self.assertNotIn('the USB port is as it was', self.log())
+        self.assertEqual(self.run_it('status'), {'state': 'off'})
+        self.assertEqual(self.run_it('up', '8090', **stuck), {'state': 'refused', 'reason': 'failed'})
+        self.assertEqual(self.run_it('stop-owned'), {'state': 'off'})
+        self.assertIn('the USB port is as it was', self.log())
         self.as_it_was()
 
     def test_only_its_own_modules_go(self):
