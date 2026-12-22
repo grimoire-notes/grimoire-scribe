@@ -1293,7 +1293,7 @@ announcements: goingToScreenSaver draws the sleep screen, outOfScreenSaver is th
    Every answer carries a Content-Security-Policy (scripts only with the nonce made for that answer, everything
    else from the server itself, `frame-ancestors 'self'`, `form-action 'self'`, `base-uri 'none'`),
    `X-Content-Type-Options: nosniff`, `X-Frame-Options: SAMEORIGIN` (the PDF download's hidden frame is the page's
-   own), `Referrer-Policy: no-referrer` and `Cross-Origin-Resource-Policy: same-origin`. No header line it writes
+   own), `Referrer-Policy: same-origin` and `Cross-Origin-Resource-Policy: same-origin`. No header line it writes
    can hold a control byte (`header_text`; a download's name is cut to printable ASCII and percent-encoded whole).
    Slow clients get time limits. A request's head (and a pairing form's body) must arrive within 10 s of its first
    byte. Past its first 60 s, a reader must keep up 4 KB/s on average, in the server and in a render child. With
