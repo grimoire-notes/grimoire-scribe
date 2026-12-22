@@ -194,9 +194,37 @@ fn a_line_is_black_and_white() {
     ui_set_theme(UiTheme::Classic);
 }
 
-// Neither has a Bold file: bold is the regular printed again one design pixel to the right, and the two dots of a
-// letter stay two, as Jersey 10's do. A letter of Polish that creep2's bitmaps lack is Terminess Bold's as it is,
-// not printed twice.
+/// A character as drawn at k screen pixels a design pixel: its rows from the top of the line down, from two design
+/// pixels before the pen on, true for ink. Every block is whole: all ink or none.
+fn blocks_of(f: FontFace, px: f32, k: i32, ch: char) -> Vec<Vec<bool>> {
+    let (c, w) = drawn(f, px, &ch.to_string());
+    check!(pure(&c) || ch == ' ' || ch == '\u{a0}');
+    let (up, down) = (font_ascent(f, px) / k, font_descent(f, px) / k);
+    let at = |x: i32, y: i32| c.px[(y * c.stride + x) as usize] == 0;
+    (0..up + down)
+        .map(|r| {
+            (0..w / k + 4)
+                .map(|x| {
+                    let (x0, y0) = (PEN + (x - 2) * k, BASE - (up - r) * k);
+                    let ink = at(x0, y0);
+                    check!((0..k * k).all(|d| at(x0 + d % k, y0 + d / k) == ink));
+                    ink
+                })
+                .collect()
+        })
+        .collect()
+}
+
+/// Whether a design pixel is a gap that stands: paper between two pixels of ink in its row, and the same in the row
+/// over it or under it.
+fn standing_gap(m: &[Vec<bool>], x: usize, y: usize) -> bool {
+    let gap = |y: usize| m.get(y).is_some_and(|r| x > 0 && x + 1 < r.len() && !r[x] && r[x - 1] && r[x + 1]);
+    gap(y) && (gap(y + 1) || (y > 0 && gap(y - 1)))
+}
+
+// Neither has a Bold file: bold is the regular printed again one design pixel to the right, but for the gaps that
+// stand two rows or more, which move that pixel right and stay open; and the two dots of a letter stay two, as Jersey
+// 10's do. A letter of Polish that creep2's bitmaps lack is Terminess Bold's as it is, not printed twice.
 fn bold_is_the_regular_overprinted_by_a_design_pixel() {
     ui_set_theme(UiTheme::Classic);
     for (id, rows) in [("cozette", 13), ("creep2", 11)] {
@@ -204,11 +232,19 @@ fn bold_is_the_regular_overprinted_by_a_design_pixel() {
         font_set_family(fam);
         for k in [2, 3, 5] {
             let px = px_of(&FONT_FAMILIES[fam], rows, k);
-            for ch in 'A'..='z' {
-                let (r, _) = drawn(FontFace::Regular, px, &ch.to_string());
-                let (b, _) = drawn(FontFace::Bold, px, &ch.to_string());
-                let both = (0..r.px.len()).all(|i| b.px[i] == r.px[i].min(if i >= k as usize { r.px[i - k as usize] } else { 255 }));
-                check!(both);
+            for ch in '!'..='~' {
+                let (r, b) = (blocks_of(FontFace::Regular, px, k, ch), blocks_of(FontFace::Bold, px, k, ch));
+                let mut as_said = true;
+                for y in 0..r.len() {
+                    for x in 1..r[y].len() {
+                        let want = (r[y][x] || r[y][x - 1]) && !(standing_gap(&r, x - 1, y));
+                        as_said &= b[y][x] == want;
+                    }
+                }
+                if !as_said {
+                    eprintln!("  {id}: bold {ch:?} at {k} blocks");
+                }
+                check!(as_said);
             }
             for ch in ['\u{fc}', '\u{eb}', '\u{d6}'] {
                 let dots = |f: FontFace| {
@@ -231,6 +267,68 @@ fn bold_is_the_regular_overprinted_by_a_design_pixel() {
         }
     }
     font_set_family(0);
+}
+
+/// Some letters' bold, as `Bits`: what the two families' are drawn as.
+const COZETTE_BOLD: [Bits; 4] = [
+    ('m', 5, &[".#####.", ".##.#.#", ".##.#.#", ".##.#.#", ".##.#.#", ".##.#.#"]),
+    ('M', 7, &[".##..##", ".######", ".##.#.#", ".##.#.#", ".##..##", ".##..##", ".##..##", ".##..##"]),
+    ('w', 5, &[".##..##", ".##..##", ".##.#.#", ".##.#.#", "..##.#.", "..##.#."]),
+    ('&', 8, &["...##..", "..##.#.", "..##.#.", "...##..", "..#####", ".##.##.", ".##.##.", ".##.##.", "..#####"]),
+];
+const CREEP2_BOLD: [Bits; 3] = [
+    ('K', 6, &["##.##", "####.", "###..", "##.#.", "##.#.", "##.##", "##.##"]),
+    ('N', 6, &["##.##", "###.#", "###.#", "##.##", "##.##", "##.##", "##.##"]),
+    ('R', 6, &["####.", "##.##", "##.##", "####.", "###..", "####.", "##.##"]),
+];
+
+// A letter's own gaps stay open in bold: one design pixel of paper between two strokes, in two rows or more, is there
+// in the bold too. Printed twice as it is, Cozette's m is a black block. A gap a single row high, as in the second row
+// of its M or by the leg of creep2's R, closes.
+fn bold_keeps_a_letters_gaps() {
+    ui_set_theme(UiTheme::Classic);
+    for (id, rows, table) in [("cozette", 13, &COZETTE_BOLD[..]), ("creep2", 11, &CREEP2_BOLD[..])] {
+        let fam = font_family_find(id.as_bytes()).unwrap();
+        font_set_family(fam);
+        for k in [2, 3, 5] {
+            let px = px_of(&FONT_FAMILIES[fam], rows, k);
+            for (letter, top, want) in table {
+                let got = blocks_of(FontFace::Bold, px, k, *letter);
+                let first = (font_ascent(FontFace::Bold, px) / k - 1 - top) as usize;
+                let shown: Vec<String> = got.iter().map(|r| r[2..].iter().map(|&i| if i { '#' } else { '.' }).collect()).collect();
+                let mut same = shown.iter().enumerate().all(|(y, r)| (first..first + want.len()).contains(&y) || !r.contains('#'));
+                same &= want.iter().enumerate().all(|(y, w)| shown[first + y].trim_end_matches('.') == w.trim_end_matches('.'));
+                if !same {
+                    eprintln!("  {id}: bold {letter:?} at {k} blocks:\n    {}", shown.join("\n    "));
+                }
+                check!(same);
+            }
+        }
+        // no letter or digit has three rows that are solid ink from side to side, and are not in the regular
+        let px = px_of(&FONT_FAMILIES[fam], rows, 2);
+        let mut letters = 0;
+        for cp in (0x21..0x180).filter(|&cp| char::from_u32(cp).is_some_and(char::is_alphanumeric) && font_face_has_glyph(FontFace::Bold, cp)) {
+            let ch = char::from_u32(cp).unwrap();
+            let (r, b) = (blocks_of(FontFace::Regular, px, 2, ch), blocks_of(FontFace::Bold, px, 2, ch));
+            let left = r.iter().filter_map(|r| r.iter().position(|&i| i)).min().unwrap();
+            let right = r.iter().filter_map(|r| r.iter().rposition(|&i| i)).max().unwrap();
+            // (the bold's box is a design pixel wider)
+            let gone = (0..r.len()).filter(|&y| b[y][left..=right + 1].iter().all(|&i| i) && !r[y][left..=right].iter().all(|&i| i)).count();
+            if gone >= 3 {
+                eprintln!("  {id}: {gone} rows of the bold {ch:?} are solid");
+            }
+            check!(gone < 3);
+            letters += 1;
+        }
+        check!(letters >= if id == "cozette" { 250 } else { 120 });
+    }
+    font_set_family(0);
+    // and a pixel font of the owner's own: its H is two stems a pixel apart
+    font_set_own(Some(OwnFont { regular: face(ttf(&test_font_pixel("Regular", 400)), false), bold: None }));
+    let k = font_ascent(FontFace::Bold, 44.0) / (PIXEL_ROWS - PIXEL_BELOW);
+    let h: Vec<String> = blocks_of(FontFace::Bold, 44.0, k, 'H').iter().map(|r| r[3..7].iter().map(|&i| if i { '#' } else { '.' }).collect()).collect();
+    check!(h[2..7] == ["##.#", "##.#", "####", "##.#", "##.#"]);
+    font_set_own(None);
 }
 
 // A family's number in the app kit is its own for good: an app built for another Grimoire knows it.
@@ -390,16 +488,20 @@ fn a_bold_file_counts_on_the_same_grid() {
     check!(facts(&other).pitch_milli != 0 && !reg.takes_bold(&facts(&other)) && !reg.takes_bold(&facts(&test_font("Bold", 700))));
     // (a font without a grid takes any, as before)
     check!(facts(&test_font("Regular", 400)).takes_bold(&facts(&test_font_pixel("Bold", 700))));
-    let shot = |bold: Option<Vec<u8>>| {
-        font_set_own(Some(OwnFont { regular: face(regular(), false), bold: bold.map(|b| face(b, false)) }));
-        let (c, w) = drawn(FontFace::Bold, 44.0, "Bold 8");
+    let set = |f: FontFace, regular: Vec<u8>, bold: Option<Vec<u8>>| {
+        font_set_own(Some(OwnFont { regular: face(regular, false), bold: bold.map(|b| face(b, false)) }));
+        let (c, w) = drawn(f, 44.0, "Bold 8");
         check!(pure(&c));
         font_set_own(None);
         (c.px, w)
     };
+    let shot = |bold: Option<Vec<u8>>| set(FontFace::Bold, regular(), bold);
     let overprint = shot(None);
-    // (the fixture's Bold is as wide as the overprint and its strokes too: the same blocks by another road)
-    check!(shot(Some(ttf(&test_font_pixel("Bold", 700)))) == overprint);
+    // (the fixture's Bold is as wide as the overprint, but closes the gaps between its letters' stems, which the
+    // overprint keeps)
+    let bold = shot(Some(ttf(&test_font_pixel("Bold", 700))));
+    check!(bold.1 == overprint.1 && bold.0 != overprint.0);
+    check!(bold == set(FontFace::Regular, ttf(&test_font_pixel("Bold", 700)), None));
     check!(shot(Some(ttf(&other))) == overprint && shot(Some(ttf(&test_font("Bold", 700)))) == overprint);
 }
 
@@ -492,6 +594,7 @@ fn test_pixel_fonts() {
     run!(a_letter_is_its_bitmap_in_blocks);
     run!(a_line_is_black_and_white);
     run!(bold_is_the_regular_overprinted_by_a_design_pixel);
+    run!(bold_keeps_a_letters_gaps);
     run!(the_sizes_of_the_screens);
     run!(a_label_too_long_takes_the_step_under);
     run!(the_kits_font_numbers);

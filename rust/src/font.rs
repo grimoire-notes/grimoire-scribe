@@ -286,7 +286,8 @@ struct Glyph {
     blocks: bool,
     /// empty where the C has NULL (a glyph with no ink, a space)
     bmp: Vec<u8>,
-    /// pixel glyphs above U+007F: the bold weight, w + k wide (see pixel_bold); empty until made
+    /// a pixel glyph's bold weight where it is a bitmap of its own, w + k wide (bold_is_made, pixel_bold); empty until
+    /// made
     bold: Vec<u8>,
 }
 
@@ -344,7 +345,7 @@ struct State {
     family: [Option<usize>; UiTheme::COUNT],
     cache: Vec<Glyph>,
     cache_used: i32,
-    /// the bytes of the bitmaps in the cache
+    /// the bytes of the bitmaps in the cache, the bold ones too
     cache_bytes: usize,
     overflow: Option<FontOverflowHook>,
     /// the custom faces (TTF_OWN + i): the font in use, then the Font sheet's sample
@@ -1097,12 +1098,20 @@ fn blit_solid(c: &mut Canvas, bmp: &[u8], w: i32, h: i32, gx: i32, gy: i32, gray
 
 /// Letters the overprint would turn into others: sharp s (U+00DF) closes into a B, the notch
 /// between its stem and its bowls being all that tells them apart, and o slash (U+00F8, U+00D8)
-/// fills its counter around the slash until it reads as a theta.
+/// fills its counter around the slash until it reads as a theta. They keep every one-pixel gap, in
+/// every pixel face. (In the pixel fonts of #628 every letter keeps those two rows high or more: pixel_bold.)
 fn bold_keeps_gaps(cp: u32) -> bool {
     cp == 0xDF || cp == 0xF8 || cp == 0xD8
 }
 
-/// The bold weight of a pixel glyph above U+007F, made on first use. Bold is the glyph printed
+/// Whether a pixel glyph's bold is a bitmap of its own (`pixel_bold`), not the glyph printed twice as it is drawn:
+/// above U+007F in Gothic's own faces, whose ASCII draws exactly as it always has, and every glyph in the pixel
+/// fonts of #628.
+fn bold_is_made(ttf: usize, cp: u32) -> bool {
+    cp > 0x7F || ttf >= TTF_COZETTE
+}
+
+/// The bold weight of a pixel glyph (`bold_is_made`), made on first use. Bold is the glyph printed
 /// again one design pixel to the right, which closes every one-pixel gap: the dots of u-umlaut
 /// run together into a macron, the tilde and the circumflex fill in. So here the letter takes the
 /// overprint as before, but a detached mark (a component wholly above or below the letter's
@@ -1110,14 +1119,21 @@ fn bold_keeps_gaps(cp: u32) -> bool {
 /// overprint would close a one-pixel gap in it. Marks it cannot harm (an acute, the dot of an
 /// inverted exclamation mark) keep the overprint. In the letters of bold_keeps_gaps a one-pixel
 /// gap moves one design pixel right instead of closing: the stroke on its left takes the
-/// overprint, the one on its right keeps its width. ASCII never comes here: it draws exactly as
-/// it always has. Returns whether g.bold holds the bold weight (false: plain overprint, as for a glyph
-/// that is not in whole blocks: its width is no whole number of them).
+/// overprint, the one on its right keeps its width. In the pixel fonts of #628, whose letters are so
+/// narrow that the gaps between an m's stems are one pixel wide (closed, the m is a black block), so
+/// does every gap that stands at the same place in two rows or more; one a single row high, as
+/// between two steps of a diagonal, closes. Returns whether g.bold holds the bold weight (false: plain
+/// overprint, as for a glyph that is not in whole blocks: its width is no whole number of them, and for one of
+/// those fonts whose bold would be past the greatest size, GLYPH_SIDE_MAX).
 fn pixel_bold(g: &mut Glyph) -> bool {
     if !g.bold.is_empty() || g.bmp.is_empty() || !g.blocks {
         return !g.bold.is_empty();
     }
     let k = -g.size4;
+    let of_628 = g.face as usize >= TTF_COZETTE;
+    if of_628 && !glyph_size_ok(g.w as i64 + k as i64, g.h as i64) {
+        return false;
+    }
     let (w, h) = (g.w / k, g.h / k);
     let n = (w * h) as usize;
     // Per design pixel: its component (0 = paper), then a flood-fill stack; per component: its
@@ -1208,12 +1224,17 @@ fn pixel_bold(g: &mut Glyph) -> bool {
             }
         }
     }
-    if bold_keeps_gaps(g.cp) {
-        for y in 0..h {
-            for x in 1..(w - 1).max(1) {
-                if lab[(y * w + x) as usize] == 0 && lab[(y * w + x - 1) as usize] != 0 && lab[(y * w + x + 1) as usize] != 0 {
-                    out[(y * (w + 1) + x + 1) as usize] = 0;
-                }
+    // The gaps that stay: paper one design pixel wide between two inked pixels of a row. (Not in a mark drawn as
+    // designed, which has none of its gaps closed.)
+    let gap = |x: i32, y: i32| {
+        let at = |x: i32| lab[(y * w + x) as usize];
+        (0..h).contains(&y) && at(x) == 0 && at(x - 1) != 0 && at(x + 1) != 0 && !plain[zone[at(x + 1) as usize - 1] as usize]
+    };
+    let all = bold_keeps_gaps(g.cp);
+    for y in 0..h {
+        for x in 1..(w - 1).max(1) {
+            if (all || of_628) && gap(x, y) && (all || gap(x, y - 1) || gap(x, y + 1)) {
+                out[(y * (w + 1) + x + 1) as usize] = 0;
             }
         }
     }
@@ -1512,15 +1533,24 @@ fn layout(
         }
         let advance;
         if let Some(cv) = c.as_deref_mut() {
-            let gi = glyph_get(st, ttf, gpx, k, cp);
-            let g = &mut st.cache[gi];
+            let mut gi = glyph_get(st, ttf, gpx, k, cp);
+            // Accented letters in a pixel face's bold spare their marks, and every letter of a pixel font of #628
+            // its gaps (pixel_bold); that bitmap already holds the overprint of one design pixel (bold == k px).
+            let mut bb = bold != 0 && bold_is_made(ttf, cp) && bold == -st.cache[gi].size4;
+            if bb && st.cache[gi].bold.is_empty() {
+                // (it is a bitmap more in the cache, which makes room for it as it does for a glyph)
+                if st.cache_bytes > CACHE_BYTES_MAX {
+                    cache_flush(st);
+                    gi = glyph_get(st, ttf, gpx, k, cp);
+                }
+                bb = pixel_bold(&mut st.cache[gi]);
+                st.cache_bytes += st.cache[gi].bold.len();
+            }
+            let g = &st.cache[gi];
             advance = g.advance;
             if !g.bmp.is_empty() {
                 let gx = pen.round_ties_even() as i32 + g.xoff;
                 let gy = baseline + g.yoff;
-                // Accented letters in a pixel face's bold spare their marks (pixel_bold); that
-                // bitmap already holds the overprint of one design pixel (bold == k px).
-                let bb = bold != 0 && cp > 0x7F && bold == -g.size4 && pixel_bold(g);
                 // (the pixel fonts of #628: pure black and white)
                 let put = if g.blocks && ttf >= TTF_COZETTE { blit_solid } else { blit };
                 if bb {
@@ -2320,7 +2350,9 @@ mod tests {
             assert_eq!(*len as i64, *w as i64 * *h as i64, "{what}: U+{cp:04X} at {size4}");
             assert!(glyph_size_ok(*w as i64, *h as i64), "{what}: U+{cp:04X} at {size4} is {w} by {h}");
         }
-        let all: usize = glyphs.iter().map(|g| g.4).sum();
+        // (a pixel glyph's bold is a bitmap more: pixel_bold)
+        let bold: usize = with(|st| st.cache.iter().filter(|g| g.used).map(|g| g.bold.len()).sum());
+        let all = glyphs.iter().map(|g| g.4).sum::<usize>() + bold;
         assert_eq!(all, with(|st| st.cache_bytes), "{what}");
         assert!(all <= 2 * CACHE_BYTES_MAX, "{what}: {all} bytes of glyphs");
     }
@@ -3275,6 +3307,42 @@ mod tests {
         }
         assert!(with(|st| st.cache_used) < 20);
         assert!(font_measure(FontFace::Regular, 20.0, "Hello") > 0);
+    }
+
+    // The bold of a pixel glyph is a bitmap beside its regular's, and counts in the cache as that one does (#628:
+    // every letter of a pixel font has one): a screen of large letters, the regular and then the bold, stays under
+    // the cap and one glyph, and draws the same after a flush as before.
+    #[test]
+    fn a_made_bold_counts_in_the_glyph_cache() {
+        up();
+        font_set_family(font_family_find(b"cozette").unwrap());
+        let k = 60;
+        let px = px_of(FontFace::Regular, k);
+        let mut c = Canvas::default();
+        assert_eq!(canvas_init(&mut c, 600, 1000), 0);
+        let mut shot = |f: FontFace, ch: char| {
+            c.px.fill(255);
+            font_draw(&mut c, f, px, 60, 800, &ch.to_string(), 0);
+            c.px.clone()
+        };
+        let mut first = Vec::new();
+        // (the small letters alone nearly fill the cache, and then their bolds come with no glyph new to it)
+        for (f, letters) in [(FontFace::Regular, 'a'..='z'), (FontFace::Bold, 'a'..='z'), (FontFace::Regular, 'A'..='z'), (FontFace::Bold, 'A'..='z')] {
+            for ch in letters {
+                let now = shot(f, ch);
+                the_cache_is_within_its_sizes(&format!("{f:?} {ch:?}"));
+                assert!(with(|st| st.cache_bytes) <= CACHE_BYTES_MAX + 2 * (7 * 13 * k * k) as usize, "{f:?} {ch:?}");
+                if ch == 'm' {
+                    first.push(now);
+                }
+            }
+        }
+        assert!(first[0] != first[1] && first[0] == first[2] && first[1] == first[3]);
+        // (a bold past the greatest size is not made: the regular printed twice)
+        let glyph = |w: i32, h: i32| Glyph { face: TTF_COZETTE as u8, size4: -1, cp: 'm' as u32, w, h, blocks: true, bmp: vec![255; (w * h) as usize], ..Default::default() };
+        assert!(pixel_bold(&mut glyph(1023, 1024)));
+        assert!(!pixel_bold(&mut glyph(4096, 1)) && !pixel_bold(&mut glyph(1024, 4096)));
+        font_set_family(0);
     }
 
     /// The boxes drawn in c at px on the baseline: the left x of each one's cell, found by its exact pixels
