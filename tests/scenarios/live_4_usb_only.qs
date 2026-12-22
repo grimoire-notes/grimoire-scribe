@@ -2,11 +2,12 @@
 # env: GRIMOIRE_USB_SCRIPT=tests/fixtures/usb/helper.sh
 # env: GRIMOIRE_WIFI_SCRIPT=tests/fixtures/wifi/helper.sh
 # env: FAKE_USB=waiting,connected
-# env: GRIMOIRE_SIM_ADDRS=
+# env: GRIMOIRE_SIM_ADDRS=usb1=192.168.15.244
 # env: GRIMOIRE_CHECK_FIT=1
 # env: TZ=UTC
 # Live view over the USB cable without Wi-Fi (issue #644): until a computer is on the cable the card says there is no
 # connection, as before; then it shows the cable's address in big type and the code a computer types.
+# (The Kindle lists the cable's interface among its own addresses, as here: the card never shows it twice.)
 clock 1795772460
 wait 300
 tap library add
@@ -26,6 +27,7 @@ wait 200
 tap share usb
 wait 600
 expect share.cable is 192.168.15.244
+expect share.text is By cable, on this computer: | http://192.168.15.244/live
 expect share.layout is 0
 shot 02-cable-only
 rotate 1

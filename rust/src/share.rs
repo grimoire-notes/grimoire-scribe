@@ -72,6 +72,8 @@ pub struct ShareState {
     cable_only: bool,
     /// the "share: layout:" lines check_layout logged in the last draw (the probe share.layout)
     misplaced: i32,
+    /// the lines over the code as last drawn, top down (the probe share.text): never the code
+    said: Vec<String>,
     /// the question a PDF sent from the Share page asks, while the server waits for its answer (issue #175)
     ask: Option<Ask>,
 }
@@ -430,11 +432,13 @@ fn draw_text(
     let mut y = y;
     let mut other = String::new();
     let mut text = String::new();
+    let mut said = Vec::new();
     // The computer on the USB cable first, on one line: the shortest way to this screen from where it is.
     if let Some(ip) = cable_line(a) {
         text = cable_text(a, ip);
         let r = Rect { x, y, w, h: ui_px(64.0) };
         draw_line_fit(&mut a.screen, FontFace::Bold, ui_text_size(), ui_small_size(), r, &text, 0);
+        said.push(text.clone());
         y += ui_px(90.0);
     }
     // TRANSLATORS: over the Share screen's address (1640 px at 44 px upright, 1578 sideways beside
@@ -459,6 +463,7 @@ fn draw_text(
         (2 * (font_ascent(f, small) + font_descent(f, small))).max(ui_px(80.0))
     };
     ui_text(&mut a.screen, f, px, small, Rect { x, y, w, h: cap_h }, caption, 2, true, 0);
+    said.extend([caption.to_string(), url.to_string()]);
     y += ui_px(110.0) + cap_h - ui_px(80.0);
     draw_line_fit(
         &mut a.screen,
@@ -498,8 +503,10 @@ fn draw_text(
             &text,
             0,
         );
+        said.push(text.clone());
         y += ui_px(70.0);
     }
+    s(a).said = said;
     y += ui_px(30.0);
     let mut end = y;
     if pairing(a) {
@@ -1657,8 +1664,8 @@ pub fn share_wifi_open(a: &App) -> bool {
 
 /// The headless runner's checks (app_probe's "share." keys): "ask", the question's title as drawn ("" with none);
 /// "code", the send's code under it as drawn ("Code 4821", "" with none); "upload", where the server's upload is
-/// (none, receiving or asking); "cable" and "cable.note", the USB cable on Live view's card; "layout", how many parts
-/// of the screen are misplaced.
+/// (none, receiving or asking); "cable" and "cable.note", the USB cable on Live view's card; "text", the lines over
+/// the pairing code as drawn; "layout", how many parts of the screen are misplaced.
 pub fn share_probe(a: &App, key: &str, out: &mut String, cap: usize) -> i32 {
     match key {
         "ask" => {
@@ -1683,6 +1690,11 @@ pub fn share_probe(a: &App, key: &str, out: &mut String, cap: usize) -> i32 {
         // the parts of the screen as last drawn that ran out of it or into each other (check_layout)
         "layout" => {
             csnprintf!(out, cap, "%d", a.share.as_ref().map_or(0, |st| st.misplaced));
+        }
+        // the lines over the pairing code as drawn, top down, without the port (each test run has its own)
+        "text" => {
+            let t = a.share.as_ref().map_or(String::new(), |st| st.said.join(" | "));
+            csnprintf!(out, cap, "%s", &t.replace(&format!(":{}/", a.settings.http_port), "/"));
         }
         "cable.note" => {
             csnprintf!(out, cap, "%s", a.share.as_ref().map_or("", |st| cable_note(st.cable)));
