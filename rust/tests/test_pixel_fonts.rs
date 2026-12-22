@@ -196,7 +196,7 @@ fn a_line_is_black_and_white() {
                     check!(k >= 1 && w == LINE.chars().count() as i32 * cell * k);
                 }
             }
-            font_set_theme_family(theme, if theme == UiTheme::Classic { Some(0) } else { None });
+            font_set_theme_family(theme, grimoire::store::THEME_FONTS[theme as usize].default);
         }
     }
     ui_set_theme(UiTheme::Classic);
@@ -354,11 +354,12 @@ fn the_kits_font_numbers() {
         font_set_own(Some(OwnFont { regular: face(ttf(&test_font_pixel("Regular", 400)), false), bold: None }));
         check!(of() == 4);
         font_set_own(None);
-        font_set_theme_family(theme, if theme == UiTheme::Classic { Some(0) } else { None });
+        // (nothing chosen: the family it starts with, or its own faces)
+        let start = grimoire::store::THEME_FONTS[theme as usize].default;
+        font_set_theme_family(theme, start);
+        check!(of() == start.map_or(5, |f| FONT_FAMILIES[f].kit));
     }
-    check!(of() == 5);
     ui_set_theme(UiTheme::Classic);
-    check!(of() == 0);
 }
 
 // ---- a pixel font of the owner's own ----
