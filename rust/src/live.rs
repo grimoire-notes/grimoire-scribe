@@ -147,7 +147,7 @@ pub const LIVE_PEN_MS: u32 = 33;
 /// once its machine has all that went before (LiveQuiet::due).
 pub const LIVE_TAIL_MS: [u32; 3] = [40, 200, 1000];
 /// How long the last of them waits before it looks again whether the browser's machine has it all.
-pub const LIVE_TAIL_HOLD_MS: u32 = 100;
+pub const LIVE_TAIL_LOOK_MS: u32 = 100;
 const _: () = assert!(LIVE_TAIL_MS[0] > LIVE_PEN_MS, "a ping between every two places of a moving pen");
 /// A ping after this long without anything else, so that a browser gone away is noticed.
 pub const LIVE_PING_MS: u32 = 15000;
@@ -2117,7 +2117,7 @@ impl LiveQuiet {
         if self.tails < all && gone == all && !got() {
             gone = all - 1;
             if self.tails == gone {
-                self.told = now.wrapping_add(LIVE_TAIL_HOLD_MS).wrapping_sub(LIVE_TAIL_MS[gone]);
+                self.told = now.wrapping_add(LIVE_TAIL_LOOK_MS).wrapping_sub(LIVE_TAIL_MS[gone]);
                 return false;
             }
         }

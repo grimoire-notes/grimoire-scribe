@@ -646,10 +646,10 @@ fn a_quiet_stream_is_pinged_a_few_times_and_a_busy_one_is_not() {
         q.sent(at(30000));
         check!(q.due(at(30040), unasked) && q.due(at(30200), unasked));
         for i in 0..50 {
-            let now = at(31000 + i * LIVE_TAIL_HOLD_MS);
-            check!(q.ping_in(now) == 0 && !q.due(now, || false) && q.ping_in(now) == LIVE_TAIL_HOLD_MS);
+            let now = at(31000 + i * LIVE_TAIL_LOOK_MS);
+            check!(q.ping_in(now) == 0 && !q.due(now, || false) && q.ping_in(now) == LIVE_TAIL_LOOK_MS);
         }
-        check!(q.due(at(31000 + 50 * LIVE_TAIL_HOLD_MS), || true) && q.ping_in(at(31000 + 50 * LIVE_TAIL_HOLD_MS)) == LIVE_PING_MS);
+        check!(q.due(at(31000 + 50 * LIVE_TAIL_LOOK_MS), || true) && q.ping_in(at(31000 + 50 * LIVE_TAIL_LOOK_MS)) == LIVE_PING_MS);
         q.sent(at(40000)); // (late as well: one goes for the first two, and the last still waits)
         check!(q.due(at(41200), || false) && q.ping_in(at(41200)) == 0 && !q.due(at(41201), || false) && q.due(at(41301), || true));
         check!(q.ping_in(at(41301)) == LIVE_PING_MS);
@@ -1846,7 +1846,7 @@ fn a_ping_follows_what_a_stalled_link_held() {
                 at = now_ms();
             }
         }
-        let quick = now_ms().wrapping_sub(at) < LIVE_TAIL_HOLD_MS / 4;
+        let quick = now_ms().wrapping_sub(at) < LIVE_TAIL_LOOK_MS / 4;
         after = !silent(tv[1], 1000) && matches!(read_any(tv[1]), Some((t, _)) if t == LIVE_PING as u8);
         if after || quick {
             break;
