@@ -286,8 +286,8 @@ l10n:
 # data root its "# copy:" line fills first, as make scenarios does. Then (Rust build only) the
 # unified Index, the notebook links selector, page management and backlinks scenarios from their
 # fixtures, z_wifi.qs with and without an address, z_wifi_networks.qs (Settings > Wi-Fi, with the keys
-# on for its Esc), and tests/l10n/live-usb.qs (Live view's card with the USB cable, on the smallest screen),
-# in every language and style. Under make check
+# on for its Esc), and tests/l10n/live-usb.qs and live-usb-only.qs (Live view's card with the USB cable, beside Wi-Fi and
+# without it, on the smallest screen), in every language and style. Under make check
 # it waits for
 # the scenarios: both give their runs the same ports. With SCEN_SKIP_RUST_ONLY set (make
 # c-check), y_all_screens.qs is skipped: it visits screens only the Rust build has.

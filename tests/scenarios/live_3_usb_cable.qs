@@ -26,11 +26,16 @@ expect share.cable is 192.168.15.244
 expect share.cable.note is The computer is connected.
 # (the cable's address first, once; the big one, and the QR code, are Wi-Fi's)
 expect share.text is By cable, on this computer: http://192.168.15.244/live | Scan with your phone, or open this in a browser: | http://192.168.0.20/live
+expect share.digits is 6
+expect share.help is Same Wi-Fi network, or this cable. The code works once. | The computer sees what this screen shows, not the code.
 expect share.layout is 0
 shot 01-connected
 rotate 1
 wait 300
 expect share.cable is 192.168.15.244
+expect share.text is By cable, on this computer: http://192.168.15.244/live | Scan with your phone, or open this in a browser: | http://192.168.0.20/live
+expect share.digits is 6
+expect share.help is Same Wi-Fi network, or this cable. The code works once. | The computer sees what this screen shows, not the code.
 expect share.layout is 0
 shot 02-connected-sideways
 rotate 0
@@ -51,6 +56,8 @@ expect live.usb is refused busy
 expect share.cable is
 expect share.text is Scan with your phone, or open this in a browser: | http://192.168.0.20/live | Also: http://192.168.15.244/live (usb1)
 expect share.cable.note is The USB port is in use.
+expect share.digits is 6
+expect share.help is Same Wi-Fi network only. The code works once. | The computer sees what this screen shows, not the code.
 expect share.layout is 0
 shot 03-busy
 # the switch: off, and nothing is said; on, it starts again (here the Kindle takes the port back at once)

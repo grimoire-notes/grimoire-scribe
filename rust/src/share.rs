@@ -72,8 +72,11 @@ pub struct ShareState {
     cable_only: bool,
     /// the "share: layout:" lines check_layout logged in the last draw (the probe share.layout)
     misplaced: i32,
-    /// the lines over the code as last drawn, top down (the probe share.text): never the code
+    /// the lines over the code as last drawn, top down, the digits of the code, and the lines under it (the probes
+    /// share.text, share.digits and share.help): never the code
     said: Vec<String>,
+    digits: usize,
+    help: Vec<String>,
     /// the question a PDF sent from the Share page asks, while the server waits for its answer (issue #175)
     ask: Option<Ask>,
 }
@@ -541,6 +544,7 @@ fn draw_text(
             &shown,
             0,
         );
+        s(a).digits = shown.bytes().filter(u8::is_ascii_digit).count();
         y += ui_px(170.0);
         for i in 0..help_lines(a) {
             let help = help_line(a, i);
@@ -557,6 +561,7 @@ fn draw_text(
                 help,
                 60,
             );
+            s(a).help.push(help.to_string());
             y += ui_px(70.0);
         }
         return end;
@@ -913,6 +918,10 @@ fn draw(a: &mut App) {
             foot = Rect::new(in_.x + in_.w - half, by, half, bh);
         }
     }
+    // (what draw_text draws, if it is called)
+    s(a).said.clear();
+    s(a).help.clear();
+    s(a).digits = 0;
     let has_code = n > 0 && phone_reachable(ad[0].ifname.as_str());
     let hero_h = if n == 0 {
         ui_px(760.0)
@@ -1665,7 +1674,8 @@ pub fn share_wifi_open(a: &App) -> bool {
 /// The headless runner's checks (app_probe's "share." keys): "ask", the question's title as drawn ("" with none);
 /// "code", the send's code under it as drawn ("Code 4821", "" with none); "upload", where the server's upload is
 /// (none, receiving or asking); "cable" and "cable.note", the USB cable on Live view's card; "text", the lines over
-/// the pairing code as drawn; "layout", how many parts of the screen are misplaced.
+/// the pairing code as drawn; "digits", how many the code has as drawn; "help", the lines under it; "layout", how many
+/// parts of the screen are misplaced.
 pub fn share_probe(a: &App, key: &str, out: &mut String, cap: usize) -> i32 {
     match key {
         "ask" => {
@@ -1695,6 +1705,13 @@ pub fn share_probe(a: &App, key: &str, out: &mut String, cap: usize) -> i32 {
         "text" => {
             let t = a.share.as_ref().map_or(String::new(), |st| st.said.join(" | "));
             csnprintf!(out, cap, "%s", &t.replace(&format!(":{}/", a.settings.http_port), "/"));
+        }
+        // (the code's length, never the code)
+        "digits" => {
+            csnprintf!(out, cap, "%d", a.share.as_ref().map_or(0, |st| st.digits as i32));
+        }
+        "help" => {
+            csnprintf!(out, cap, "%s", &a.share.as_ref().map_or(String::new(), |st| st.help.join(" | ")));
         }
         "cable.note" => {
             csnprintf!(out, cap, "%s", a.share.as_ref().map_or("", |st| cable_note(st.cable)));
