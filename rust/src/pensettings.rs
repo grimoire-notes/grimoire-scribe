@@ -2,8 +2,9 @@
 //! tweakable parameter, a live pressure curve, a raw-vs-mapped readout, and a test pad that
 //! draws with the tool being tuned.
 
-use crate::globalui::{gui_gothic, gui_head_h, gui_margin, gui_page_title_px, gui_row_min_h, gui_status_h, gui_top_button_h};
+use crate::globalui::{gui_head_h, gui_margin, gui_page_title_px, gui_row_min_h, gui_status_h, gui_top_button_h};
 use crate::prelude::*;
+use crate::theme::LongTitle;
 use std::f32::consts::PI;
 use std::rc::Rc;
 
@@ -548,7 +549,11 @@ fn draw_all(a: &mut App) {
     // it, as Classic's header draws one (gui_page_title).
     let title_r = header_title_rect(aw);
     let mut title_px = 0.0;
-    if gui_gothic() && font_measure(FontFace::Title, gui_page_title_px(), &title) > title_r.w {
+    let cut = match spec().long_title {
+        LongTitle::Cut => font_measure(FontFace::Title, gui_page_title_px(), &title) > title_r.w,
+        LongTitle::Shrinks => false,
+    };
+    if cut {
         let px = font_fit_px(FontFace::Title, gui_page_title_px(), ui_small_size(), &title, title_r.w);
         title_px = if px > 0.0 { px } else { ui_small_size() };
     }
@@ -1379,11 +1384,11 @@ pub fn pensettings_probe(a: &mut App, key: &str, out: &mut String, cap: usize) -
             let mut title = String::new();
             csnprintf!(&mut title, 128, tr("Pen feel: %s"), tool_label(s.tab));
             let px = if s.title_px > 0.0 { s.title_px } else { gui_page_title_px() };
-            let cut = if s.title_px > 0.0 || gui_gothic() {
-                font_measure(FontFace::Title, px, &title) > header_title_rect(screen.w).w
-            } else {
+            let w = header_title_rect(screen.w).w;
+            let cut = match spec().long_title {
+                LongTitle::Cut => font_measure(FontFace::Title, px, &title) > w,
                 // (Classic's header takes a smaller step, down to the small size, before it cuts)
-                font_fit_px(FontFace::Title, px, ui_small_size(), &title, header_title_rect(screen.w).w) <= 0.0
+                LongTitle::Shrinks => font_fit_px(FontFace::Title, px, ui_small_size(), &title, w) <= 0.0,
             };
             csnprintf!(out, cap, "%d", cut as i32);
             return 0;
