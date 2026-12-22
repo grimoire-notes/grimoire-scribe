@@ -15,7 +15,9 @@
 //! pixels. A line the network names with little confidence is a drawing and has none (hwrread::DRAWING_FLOOR): its
 //! letters are guesses, and Find would offer them. A page whose file, recognizer or READING is no longer the one its
 //! text says is read again; a page that has no text file has not been read. The job (BgKind::ReadInk) reads in the
-//! background child, a slice at a time, the pages of one notebook or of all of them, and stops with Grimoire.
+//! background child, a slice at a time, the pages of one notebook or of all of them, and stops with Grimoire. Before a
+//! page it writes that its reading began (BEGUN, after READING, over the lines the text had), so a page that ends the
+//! child is read after the others the next time (`unread`).
 
 use crate::hwr::{features, Pt};
 use crate::hwrpage::{segment, writing_ink};
@@ -31,6 +33,8 @@ const MAGIC: &str = "grimoire-ink-text 1";
 /// (what hwrpage.rs takes for writing and for a line, what is left out here), so the pages read before are read
 /// again. 2: long straight strokes and drawings left out; a text with no number is from before them.
 const READING: u32 = 2;
+/// After the reader's stamp in the text of a page whose reading began and has not ended: read again, after the others.
+const BEGUN: &str = " begun";
 /// A run's time, by the machine's clock: then it ends CODE_MORE and is queued again behind whatever ranks higher.
 pub const READ_SLICE_MS: u32 = 20_000;
 pub const CODE_MORE: i32 = 3;
@@ -88,9 +92,19 @@ fn reader_stamp(r: &Recognizer) -> String {
     format!("{} {READING}", r.stamp())
 }
 
+// Tests: a page's reading ends the run where it is, as the caps on a child do (childcaps.rs).
+#[cfg(test)]
+thread_local! {
+    static ENDS_IN_PAGE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
 /// A page read: its writing (the ink erasing hid left out) found as lines, each line's ink read by the network and
 /// the reader. Drawings (DRAWING_FLOOR) and lines that read as nothing are left out.
 pub fn read_page_text(r: &Recognizer, reader: &Reader, p: &Page, dpi: f32) -> Vec<TextLine> {
+    #[cfg(test)]
+    if ENDS_IN_PAGE.with(|c| c.get()) {
+        panic!("a test ends the run here");
+    }
     let mut drop = vec![false; p.strokes.len()];
     page_droppable(p, dpi, &mut drop);
     let ink = writing_ink(p, Some(&drop));
@@ -124,61 +138,98 @@ fn real_now_ms() -> u64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64)
 }
 
-/// What one notebook's pass did: pages read, and whether its time ran out first.
-fn read_notebook(id: &str, r: &Recognizer, reader: &Reader, stamp: &str, until: u64) -> (u32, bool) {
-    let mut nb = NotebookInfo::default();
-    let mut dir = String::new();
-    if store_load_info(id, &mut nb) != 0 || store_notebook_dir(id, &mut dir, 600) != 0 {
-        return (0, false);
+/// A notebook as the job goes through it.
+struct Book {
+    nb: NotebookInfo,
+    dir: String,
+    /// Its index did not take a page's text: its other pages wait for another run.
+    shut: bool,
+}
+
+impl Book {
+    /// None for a notebook with no folder.
+    fn new(nb: NotebookInfo) -> Option<Book> {
+        let mut dir = String::new();
+        if store_notebook_dir(nb.id.as_str(), &mut dir, 600) != 0 {
+            return None;
+        }
+        Some(Book { nb, dir, shut: false })
     }
-    let index = format!("{dir}/{INK_INDEX_DIR}");
-    let mut read = 0;
-    for (i, &pid) in nb.page_ids.iter().enumerate() {
-        let Some(page) = page_stamp(&format!("{dir}/p{pid}.qpg")) else { continue };
-        let path = format!("{index}/p{pid}.txt");
-        let current = read_file_max(&path, TEXT_FILE_MAX)
-            .and_then(|d| page_text_parse(&d))
-            .is_some_and(|(pg, rd, _)| pg == page && rd == stamp);
-        if current {
-            continue;
-        }
-        if real_now_ms() >= until {
-            return (read, true);
-        }
-        let mut p: Option<Box<Page>> = None;
-        if store_read_page(&nb, i as i32, &mut p) != 0 {
-            continue;
-        }
-        let Some(p) = p else { continue };
-        // (erased ink at the dpi the strokes were read at, as compaction checks it: bgwork_compact.rs)
-        let lines = read_page_text(r, reader, &p, store_dpi());
-        // (the notebook's own folder only: one gone to the trash meanwhile is not made again)
-        if std::fs::metadata(&dir).is_err() {
-            return (read, false);
-        }
-        let _ = std::fs::create_dir(&index);
-        if write_file_atomic(&path, &page_text_serialize(&page, stamp, &lines)) == 0 {
-            read += 1;
-        }
+
+    fn index(&self) -> String {
+        format!("{}/{INK_INDEX_DIR}", self.dir)
     }
-    // (the texts of pages no longer in the notebook go)
-    if let Ok(rd) = std::fs::read_dir(&index) {
+
+    fn page(&self, pid: u32) -> String {
+        format!("{}/p{pid}.qpg", self.dir)
+    }
+
+    fn text_path(&self, pid: u32) -> String {
+        format!("{}/p{pid}.txt", self.index())
+    }
+
+    fn text(&self, pid: u32) -> Option<(String, String, Vec<TextLine>)> {
+        page_text_parse(&read_file_max(&self.text_path(pid), TEXT_FILE_MAX)?)
+    }
+
+    /// Writes a page's text; false when it was not kept. (In the notebook's own folder only: one gone to the trash
+    /// meanwhile is not made again.)
+    fn keep(&self, pid: u32, page: &str, reader: &str, lines: &[TextLine]) -> bool {
+        let _ = std::fs::create_dir(self.index());
+        write_file_atomic(&self.text_path(pid), &page_text_serialize(page, reader, lines)) == 0
+    }
+
+    /// The texts of pages no longer in the notebook go.
+    fn sweep(&self) {
+        let Ok(rd) = std::fs::read_dir(self.index()) else { return };
         for e in rd.flatten() {
             let name = e.file_name().to_string_lossy().into_owned();
             let pid = name.strip_prefix('p').and_then(|n| n.strip_suffix(".txt")).and_then(|n| n.parse::<u32>().ok());
-            if pid.is_some_and(|pid| !nb.page_ids.contains(&pid)) {
+            if pid.is_some_and(|pid| !self.nb.page_ids.contains(&pid)) {
                 let _ = std::fs::remove_file(e.path());
             }
         }
     }
-    (read, false)
+}
+
+/// The pages whose text is missing or not current, by their notebook's and their own place, in the order they are
+/// read. First those this reader has not read, as they stand. Then those written on since, the last written last:
+/// the page under the pen is saved every few seconds, and first it took every slice from the others. Last, those
+/// whose reading began and never ended, the last begun last: a page that ends its reader each time (childcaps.rs)
+/// holds back no other, not even one whose reader was only stopped.
+fn unread(books: &[Book], stamp: &str) -> Vec<(usize, usize)> {
+    let mut out = Vec::new();
+    for (b, book) in books.iter().enumerate() {
+        for (i, &pid) in book.nb.page_ids.iter().enumerate() {
+            let Some(page) = page_stamp(&book.page(pid)) else { continue };
+            let (begun, changed) = match book.text(pid) {
+                Some((pg, rd, _)) if rd == stamp && pg == page => continue,
+                Some((_, rd, _)) => (rd.strip_suffix(BEGUN) == Some(stamp), rd == stamp),
+                None => (false, false),
+            };
+            let since = match (begun, changed) {
+                (true, _) => Some(book.text_path(pid)),
+                (_, true) => Some(book.page(pid)),
+                _ => None,
+            };
+            let since = since.and_then(|f| std::fs::metadata(f).ok()).map(|m| (m.mtime(), m.mtime_nsec()));
+            out.push(((begun, since), (b, i)));
+        }
+    }
+    out.sort_by_key(|&(order, _)| order);
+    out.into_iter().map(|(_, at)| at).collect()
 }
 
 /// The job (BgKind::ReadInk, in the background child): the pages of notebook `id`, or of every notebook when it is
 /// empty, whose text is missing or not current, read with the recognizer installed. 0 when done (or there is no
-/// recognizer), CODE_MORE when its time ran out with pages left, -1 when the recognizer does not load.
+/// recognizer), CODE_MORE when its time ran out with pages left, -1 when the recognizer does not load or a page's
+/// text could not be kept.
 pub fn bg_read_ink(id: &str, dpi: f32) -> i32 {
     let _ = dpi; // (the pages' erased ink is checked at store_dpi(), as compaction checks it)
+    read_ink(id, READ_SLICE_MS)
+}
+
+fn read_ink(id: &str, slice: u32) -> i32 {
     let Some(active) = recognizer_active() else { return 0 };
     let r = match recognizer_load(&active.id) {
         Ok(r) => r,
@@ -195,25 +246,56 @@ pub fn bg_read_ink(id: &str, dpi: f32) -> i32 {
         }
     };
     let stamp = reader_stamp(&r);
-    let until = real_now_ms() + READ_SLICE_MS as u64;
-    let ids: Vec<String> = if id.is_empty() {
-        let mut all = Vec::new();
+    let until = real_now_ms() + slice as u64;
+    let mut all = Vec::new();
+    if id.is_empty() {
         store_list(&mut all);
-        all.iter().map(|nb| nb.id.as_str().to_string()).collect()
     } else {
-        vec![id.to_string()]
-    };
-    let mut total = 0;
-    for nb in &ids {
-        let (n, more) = read_notebook(nb, &r, &reader, &stamp, until);
-        total += n;
-        if more {
-            qlog!("hwr: %d page(s) read, more left", total as i32);
-            return CODE_MORE;
+        let mut nb = NotebookInfo::default();
+        if store_load_info(id, &mut nb) == 0 {
+            all.push(nb);
         }
     }
-    if total > 0 {
-        qlog!("hwr: %d page(s) read", total as i32);
+    let mut books: Vec<Book> = all.into_iter().filter_map(Book::new).collect();
+    books.iter().for_each(Book::sweep);
+    let mut read = 0;
+    for (b, i) in unread(&books, &stamp) {
+        let book = &books[b];
+        if book.shut {
+            continue;
+        }
+        // (only a run that has read a page is queued again: with nowhere to keep a text, each would find the same
+        // pages unread, and there would be no last one)
+        if read > 0 && real_now_ms() >= until {
+            qlog!("hwr: %d page(s) read, more left", read);
+            return CODE_MORE;
+        }
+        let pid = book.nb.page_ids[i];
+        let Some(page) = page_stamp(&book.page(pid)) else { continue };
+        let mut p: Option<Box<Page>> = None;
+        if store_read_page(&book.nb, i as i32, &mut p) != 0 {
+            continue;
+        }
+        let Some(p) = p else { continue };
+        // (that its reading began is written first, with the lines it had, which Find goes on finding: a page that
+        // ends this child has said so, and an index that takes no file says so before the page is read for nothing)
+        let had = book.text(pid).map_or(Vec::new(), |t| t.2);
+        // (erased ink at the dpi the strokes were read at, as compaction checks it: bgwork_compact.rs)
+        let kept = book.keep(pid, &page, &format!("{stamp}{BEGUN}"), &had)
+            && book.keep(pid, &page, &stamp, &read_page_text(&r, &reader, &p, store_dpi()));
+        if kept {
+            read += 1;
+        } else {
+            books[b].shut = true;
+        }
+    }
+    let shut = books.iter().filter(|b| b.shut).count() as i32;
+    if read > 0 {
+        qlog!("hwr: %d page(s) read", read);
+    }
+    if shut > 0 {
+        qlog!("hwr: %d notebook(s) could not keep their pages' text: left for another run", shut);
+        return -1;
     }
     0
 }
@@ -331,12 +413,166 @@ mod tests {
         p
     }
 
-    #[test]
-    fn the_job_reads_what_changed_and_find_reads_it_back() {
-        let root = std::env::temp_dir().join(format!("grimoire-hwrindex-{}", std::process::id()));
+    /// A data root of the test's own.
+    fn store(name: &str) -> std::path::PathBuf {
+        let root = std::env::temp_dir().join(format!("grimoire-hwrindex-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         std::fs::create_dir_all(&root).unwrap();
         assert_eq!(store_init(root.to_str().unwrap()), 0);
+        root
+    }
+
+    /// The fixture's tiny model, as a recognizer installed.
+    fn install_tiny() {
+        let tiny: &[u8] = include_bytes!("../../tools/hwr/fixtures/tiny/model.bin");
+        let m = format!(
+            "name: Tiny\nid: org.example.tiny\nversion: 1.0.0\ntype: recognizer\nauthor: Grimoire\nplatforms: [all]\n\
+             artifact:\n  path: model.bin\n  sha256: {}\n  size: {}\n",
+            crate::sha256::sha256_of(tiny),
+            tiny.len()
+        );
+        crate::hwrpkg::recognizer_package_install(&m, tiny, "").unwrap();
+    }
+
+    /// A notebook of `pages` written pages, and its index's folder.
+    fn book(name: &str, pages: usize) -> (NotebookInfo, String) {
+        let mut nb = NotebookInfo::default();
+        assert_eq!(store_create(name, "", PaperKind::default(), &mut nb), 0);
+        for i in 1..pages {
+            assert_eq!(store_add_page(&mut nb, i as i32, PaperKind::default()), 0);
+        }
+        for i in 0..pages {
+            assert_eq!(store_save_page(&nb, i as i32, &two_lines()), 0);
+        }
+        let mut dir = String::new();
+        store_notebook_dir(nb.id.as_str(), &mut dir, 600);
+        (nb, format!("{dir}/{INK_INDEX_DIR}"))
+    }
+
+    /// Puts a notebook after the others in the Library's list (the last changed is first, and these are all of one
+    /// second).
+    fn long_ago(index: &str) {
+        let ini = index.replace(INK_INDEX_DIR, "notebook.ini");
+        let t = std::fs::read_to_string(&ini).unwrap();
+        let t: Vec<&str> = t.lines().map(|l| if l.starts_with("modified=") { "modified=1000" } else { l }).collect();
+        std::fs::write(&ini, t.join("\n") + "\n").unwrap();
+    }
+
+    /// One run of the job over every notebook, its time up as soon as it has read a page: a page a slice, as a full
+    /// page of writing is on the Kindle.
+    fn slice() -> i32 {
+        read_ink("", 0)
+    }
+
+    /// Which of a notebook's pages have a text that a reading ended with, by their place in it.
+    fn read_pages_of(nb: &NotebookInfo, index: &str) -> Vec<usize> {
+        let ended = |pid: &u32| {
+            read_file_max(&format!("{index}/p{pid}.txt"), TEXT_FILE_MAX)
+                .and_then(|d| page_text_parse(&d))
+                .is_some_and(|(_, reader, _)| reader.ends_with(&format!(" {READING}")))
+        };
+        (0..nb.page_ids.len()).filter(|&i| ended(&nb.page_ids[i])).collect()
+    }
+
+    // A full storage, or an index that takes no file: a run queued again for pages it cannot keep the text of
+    // would read the same ones for as long as Grimoire runs.
+    #[test]
+    fn a_run_that_keeps_nothing_is_not_queued_again() {
+        let root = store("shut");
+        install_tiny();
+        let (good, good_index) = book("Good", 2);
+        long_ago(&good_index);
+        let (shut, index) = book("Shut", 3);
+        // (a folder at a text's name takes no file, whoever runs the test)
+        for pid in &shut.page_ids {
+            std::fs::create_dir_all(format!("{index}/p{pid}.txt/x")).unwrap();
+        }
+        let runs: Vec<i32> = (0..4).map(|_| slice()).collect();
+        assert_eq!(read_pages_of(&good, &good_index), [0, 1], "the notebooks beside it are read: {runs:?}");
+        assert!(read_pages_of(&shut, &index).is_empty());
+        assert_ne!(runs[3], CODE_MORE, "and then there is no more to do: {runs:?}");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    // The page under the pen is saved every few seconds, and its notebook is the first of the list: read again at
+    // every slice, it left the others none.
+    #[test]
+    fn a_page_written_on_does_not_hold_the_others_back() {
+        let root = store("open");
+        install_tiny();
+        let (other, other_index) = book("Other", 4);
+        long_ago(&other_index);
+        let (mut open, open_index) = book("Open", 1);
+        let mut p = two_lines();
+        let mut done = Vec::new();
+        for _ in 0..8 {
+            let rc = slice();
+            done.push(read_pages_of(&other, &other_index).len());
+            if rc != CODE_MORE {
+                break;
+            }
+            let last = p.strokes.last().unwrap().clone();
+            p.strokes.push(last);
+            assert_eq!(store_save_page(&open, 0, &p), 0);
+            assert_eq!(store_save_info(&mut open), 0);
+        }
+        assert_eq!(done, [0, 1, 2, 3, 4, 4], "a page of the other notebook at each slice after the open page's first");
+        assert_eq!(read_pages_of(&open, &open_index), [0]);
+        assert_eq!(slice(), 0);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// A run that ends over the first page it reads, as a child the kernel kills does: nothing after it is run.
+    fn killed() {
+        ENDS_IN_PAGE.with(|c| c.set(true));
+        let run = std::panic::catch_unwind(slice);
+        ENDS_IN_PAGE.with(|c| c.set(false));
+        assert!(run.is_err(), "the run was to end inside a page");
+        std::thread::sleep(std::time::Duration::from_millis(20)); // (some systems' file times move in steps)
+    }
+
+    // A child killed over a page leaves nothing but what it wrote before: the next run begins with the others.
+    #[test]
+    fn a_page_that_ended_its_reader_comes_last() {
+        let root = store("ended");
+        install_tiny();
+        let (nb, index) = book("Pages", 3);
+        // (what the page had is found until it is read)
+        let line = TextLine { bbox: [100, 270, 720, 330], text: "Call the Dentist".into() };
+        std::fs::create_dir(&index).unwrap();
+        std::fs::write(format!("{index}/p{}.txt", nb.page_ids[0]), page_text_serialize("1:2:3:4", "before", &[line])).unwrap();
+        killed();
+        assert!(read_pages_of(&nb, &index).is_empty());
+        assert_eq!(ink_text_search(&nb, "dentist", 5).len(), 1);
+        let after: Vec<Vec<usize>> = (0..3)
+            .map(|_| {
+                slice();
+                read_pages_of(&nb, &index)
+            })
+            .collect();
+        assert_eq!(after, [vec![1], vec![1, 2], vec![0, 1, 2]]);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    // Two of them take turns, so one that ends every reader does not keep the other from being read.
+    #[test]
+    fn pages_that_ended_their_readers_take_turns() {
+        let root = store("turns");
+        install_tiny();
+        let (nb, index) = book("Pages", 2);
+        killed(); // (over the first)
+        killed(); // (over the second, the first being last by now)
+        killed(); // (over the first again)
+        slice();
+        assert_eq!(read_pages_of(&nb, &index), [1]);
+        slice();
+        assert_eq!(read_pages_of(&nb, &index), [0, 1]);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn the_job_reads_what_changed_and_find_reads_it_back() {
+        let root = store("reads");
         let mut nb = NotebookInfo::default();
         assert_eq!(store_create("Test", "", PaperKind::default(), &mut nb), 0);
         assert_eq!(store_save_page(&nb, 0, &two_lines()), 0);
@@ -346,14 +582,7 @@ mod tests {
         let text = format!("{dir}/{INK_INDEX_DIR}/p{}.txt", nb.page_ids[0]);
         assert!(std::fs::metadata(&text).is_err());
 
-        let tiny: &[u8] = include_bytes!("../../tools/hwr/fixtures/tiny/model.bin");
-        let m = format!(
-            "name: Tiny\nid: org.example.tiny\nversion: 1.0.0\ntype: recognizer\nauthor: Grimoire\nplatforms: [all]\n\
-             artifact:\n  path: model.bin\n  sha256: {}\n  size: {}\n",
-            crate::sha256::sha256_of(tiny),
-            tiny.len()
-        );
-        crate::hwrpkg::recognizer_package_install(&m, tiny, "").unwrap();
+        install_tiny();
         assert_eq!(bg_read_ink("", 300.0), 0);
         let first = std::fs::read(&text).expect("the page's text is written");
         let (page, reader, _) = page_text_parse(&first).unwrap();

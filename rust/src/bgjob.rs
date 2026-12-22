@@ -70,9 +70,9 @@ pub enum BgKind {
     EmptyTrash = 13,
     /// id: the notebook, or "" for every notebook; path: none. The handwriting of the pages whose text is missing or
     /// not current, read by the recognizer installed into the notebook's `.ink-index/` (hwrindex.rs, issue #595): a
-    /// slice of at most READ_SLICE_MS a run, which ends 0, or hwrindex::CODE_MORE while pages are left (queued
-    /// again, behind whatever ranks higher, as Empty trash's slice is). Last of all jobs, and dropped at exit: the
-    /// next start or notebook left queues it again, and it goes on from the pages read.
+    /// slice of at most READ_SLICE_MS a run, which ends 0, or hwrindex::CODE_MORE while pages are left and it has read
+    /// one (queued again, behind whatever ranks higher, as Empty trash's slice is). Last of all jobs, and dropped at
+    /// exit: the next start or notebook left queues it again, and it goes on from the pages read.
     ReadInk = 14,
 }
 

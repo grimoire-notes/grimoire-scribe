@@ -3418,7 +3418,12 @@ strokes (a strike, an X, a rule, an underline). A found line whose characters th
 probability under 0.6 is a drawing and is left out. A page whose file, recognizer or rules are not the ones its
 text names is read again; texts of pages no longer in the notebook are removed. The job runs at start, after a
 recognizer installs and as a notebook is left, after every other job, a slice of 20 seconds at a time; it is
-dropped when Grimoire ends and goes on from the pages read at the next start. Find (the editor's Find sheet)
+dropped when Grimoire ends and goes on from the pages read at the next start. It reads the pages this recognizer has
+not read first, then those written on since they were read, the last written last. Before it reads a page it writes
+the page's text with ` begun` after the third line's last number and the lines the text had: a page whose text
+still says so ended the job, or was being read when the job was stopped, and is read again after all others. A
+notebook whose folder does not take the file is left for another run, and a run that read no page is not followed by
+another. Find (the editor's Find sheet)
 offers the lines that have what is typed, capitals and marks ignored, after the page names that have it. The
 folder is disposable: removed, the pages are read again.
 
