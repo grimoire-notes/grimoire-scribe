@@ -56,7 +56,7 @@ const H_DASH: i32 = 11;
 const H_FOOTER: i32 = 12;
 /// corfu's popup's rows (grimacscapf.rs, #610): the visible row
 pub(crate) const H_CORFU: i32 = 13;
-/// the capture's card: the template menu's rows, the calendar's days (grimacscapture.rs)
+/// the capture's card: the template menu's rows, the calendar's days (grimacscapture.rs; 14: #610's corfu popup has 13)
 const H_CAP: i32 = 14;
 
 /// The chips of the echo row.
