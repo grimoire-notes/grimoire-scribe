@@ -800,7 +800,7 @@ ok('fast: disconnected tile transport cannot grow memory indefinitely', fastInk.
 }
 // The size engine's pure parts.
 {
-    const {liveSize, sizeValue, viewSize, zoomStep, anchorScroll, ZOOMS, pipTier, frameRequester, penVideoIn, ratioFit} = require('../web/live.js');
+    const {liveSize, sizeValue, viewSize, zoomStep, anchorScroll, ZOOMS, pipTier, frameRequester, penVideoIn, ratioFit, windowFit} = require('../web/live.js');
     ok('size: what the browser remembers: Fit for anything else, kept to 25%..200%',
        liveSize(null).mode === 'fit' && liveSize('fit').mode === 'fit' && liveSize('junk').mode === 'fit' && liveSize('-1').mode === 'fit' &&
        liveSize('width').mode === 'width' && liveSize('0.5').k === 0.5 && liveSize('9').k === 2 && liveSize('0.01').k === 0.25 &&
@@ -895,6 +895,23 @@ ok('fast: disconnected tile transport cannot grow memory indefinitely', fastInk.
             ok('pip shape: ' + rw + ' x ' + rh + ' in windows from 60 to 1600 pixels: the exact ratio at every size (rounding each side was off by ' + was.off.toFixed(2) +
                ' px), at least ' + (100 * now.least).toFixed(1) + '% of the largest width', now.off < 1e-9 && now.over === 0 && now.least > 0.96 && was.off > 0.3);
         }
+        // Once the window is known: its own pixels across, so no line is resampled, and the ratio kept to half a
+        // pixel, however it told its size (whole CSS pixels, rounded down, up or to the nearest).
+        for (const [rw, rh] of [[1860, 2480], [2480, 1860], [1986, 2648], [1264, 1680], [1680, 1264], [1072, 1448]]) {
+            let n = 0, own = 0, was = 0, off = 0;
+            for (const px of [1, 2]) for (const round of [Math.floor, Math.round, Math.ceil]) for (let cw = 90; cw * px <= rw; cw++) {
+                const w = cw * px, h = round(cw * rh / rw) * px, s = windowFit(rw, rh, w, h, px);
+                n++;
+                if (s.w === w) own++;
+                if (ratioFit(rw, rh, w, h).w === w) was++;
+                off = Math.max(off, Math.abs(s.w * rh / rw - s.h));
+            }
+            ok('pip shape: ' + rw + ' x ' + rh + ' in ' + n + ' windows of its shape: each at the window\'s own width (the exact ratio alone: ' + (100 * was / n).toFixed(0) + '% of them), within ' +
+               off.toFixed(2) + ' px of the ratio', own === n && off <= 0.5 + 1e-9);
+        }
+        const turned = windowFit(2480, 1860, 360, 480, 2), large = windowFit(1072, 1448, 1400, 1892, 2);
+        ok('pip shape: a window not yet turned with the screen gets the exact ratio, one larger than the screen the screen\'s pixels',
+           turned.w * 1860 === turned.h * 2480 && turned.w <= 360 && large.w === 1072 && large.h === 1448);
         const odd = each(1072, 1448, ratioFit);
         ok('pip shape: 1072 x 1448, whose ratio has few exact sizes: within ' + odd.off.toFixed(2) + ' px at every size', odd.off < 0.15 && odd.over === 0);
     }

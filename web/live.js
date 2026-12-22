@@ -1147,6 +1147,16 @@
         }
         return best;
     }
+    // The size once the window is known, w x h pixels of px to a CSS pixel (it tells its size in whole CSS
+    // pixels, so it may be one larger). In the picture's shape, as Safari makes it: the window's own
+    // width and the height that goes with it, half a pixel off the ratio at most, so the video is
+    // drawn at its own pixels (scaled by even 1%, 1 px lines come out uneven). In another shape (the
+    // screen has just turned, and the window follows the video): ratioFit's.
+    function windowFit(rw, rh, w, h, px) {
+        if (Math.abs(w * rh / rw - h) > px * (1 + rh / rw) + 1) return ratioFit(rw, rh, w, h);
+        const ow = Math.max(1, Math.round(Math.min(rw, w, (h + px) * rw / rh)));
+        return {w: ow, h: Math.max(1, Math.round(ow * rh / rw))};
+    }
 
     // A pop-out (or a Document Picture-in-Picture window) adopts the live picture alone (root: its
     // stage), leaving a placeholder in the original tab, whose controls stay where they are. It
@@ -1207,7 +1217,7 @@
             CodecRecorder, readStyle, readSamples, FastInk, Playout, Timeline, inkWidth, PaintAges, shade, INK_LEVEL, areaAverage, DOT_SIZES, DOT_COLORS,
             lookTable, plainLook, lookRect, grayAverage, BAND,
             dotColor, dotSize, liveKeyCode, liveKeyMods, keyEditing, LiveKeyboard, LivePopout, ZOOMS, liveSize, sizeValue,
-            viewSize, zoomStep, anchorScroll, pipTier, pipTiers, frameRequester, penVideoIn, ratioFit};
+            viewSize, zoomStep, anchorScroll, pipTier, pipTiers, frameRequester, penVideoIn, ratioFit, windowFit};
         return;
     }
 
@@ -2886,10 +2896,11 @@
     // known), the screen whole in it, in device pixels, at most the Kindle's own. base gets the
     // picture at its new size while it floats (vpipOn gives it the whole picture when it starts).
     function vpipFit(w, h) {
-        const ratio = window.devicePixelRatio || 1;
-        if (!w || !h) h = w = ((typeof screen !== 'undefined' && screen.availHeight) || 1000) * 0.5 * ratio;
+        const ratio = window.devicePixelRatio || 1, known = w && h;
+        if (!known) h = w = ((typeof screen !== 'undefined' && screen.availHeight) || 1000) * 0.5 * ratio;
         else { w *= ratio; h *= ratio; }
-        const k = Math.min(1, w / raw.width, h / raw.height), exact = penVideo ? ratioFit(raw.width, raw.height, w, h) : null;
+        const k = Math.min(1, w / raw.width, h / raw.height);
+        const exact = !penVideo ? null : known ? windowFit(raw.width, raw.height, w, h, ratio) : ratioFit(raw.width, raw.height, w, h);
         const ow = exact ? exact.w : Math.max(1, Math.round(raw.width * k)), oh = exact ? exact.h : Math.max(1, Math.round(raw.height * k));
         vpip.unit = ratio / Math.min(w / ow, h / oh);  // (the dot as big as on the page, in CSS pixels)
         if (vpip.out.width === ow && vpip.out.height === oh) return;
@@ -2901,7 +2912,8 @@
     }
     // Safari gives the PiP window the video's own shape (#632): the element has the picture's from the
     // start (its attributes, its CSS ratio; live.css's .shaped gives it a size worth measuring), and
-    // out is in its exact ratio (ratioFit). After the screen turns both follow (a hello's vpipFit).
+    // out is in its exact ratio until the window is known (ratioFit), then the window's own pixels
+    // (windowFit). After the screen turns both follow (a hello's vpipFit).
     function vpipShape(w, h) {
         const v = vpip.video;
         v.classList.add('shaped');
@@ -2956,7 +2968,7 @@
             if (asked && asked.then) asked.then(w => vpipOn(w), failed);
         };
         if (penVideo && !vpipShaped()) vpipWait(ask, next);
-        else ask();
+        else { vpip.waited = false; ask(); }
     }
     // Firefox: the video in the page in the picture's place, for its own picture-in-picture button
     // (shown while the pointer is on it, or in its context menu); Bring back ends it. Also where

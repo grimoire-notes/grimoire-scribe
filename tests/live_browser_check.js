@@ -948,7 +948,8 @@ async function safariChecks(ok) {
         v.listeners.loadedmetadata[0]({}); await turn();
         ok('pip shape: a press before the video knows its size sends a frame and waits, and floats it when it does', asked === 0 && blind === 0 && nudged === n + 1 &&
             q.floated.length === 1 && pip['@aria-pressed'] === 'true');
-        ok('pip shape: at the window\'s size, still in the exact ratio (' + out.width + ' x ' + out.height + ')', shape() && out.width === 120 && out.height === 160);
+        ok('pip shape: once the window is known, 61 x 81 at two pixels each, its own width and the height that goes with it (' + out.width + ' x ' + out.height + ')',
+            shape() && out.width === 122 && out.height === 163);
         q.tiles.push(helloOf(SH, SW)); await turn(); await q.go(20);
         ok('pip shape: the screen turned, the video turns with it (' + out.width + ' x ' + out.height + ')', shape() && out.width * SW === out.height * SH && out.width > out.height);
         v.leavepictureinpicture(); await q.go(20);
@@ -963,6 +964,20 @@ async function safariChecks(ok) {
         const said = note.textContent;
         q2.button('pictureInPicture').click(); await turn();
         ok('pip shape: a video that never knows its size: "press again" after a second, and the next press goes on to the next way', said === 'pipAgain' && q2.floated.length === 0 && q2.opened === true);
+        // One late press, one that floats, the screen turned: a press then waits for the shape as the first did.
+        let opened = 0;
+        const q3 = await writing(SAFARI, {pip: win, window: {open() { opened++; return null; }}});
+        const v3 = q3.elements.find(e => e.className === 'pipvideo'), o3 = v3.srcObject.canvas, press = () => q3.button('pictureInPicture').click();
+        const know = () => Object.assign(v3, {readyState: 1, videoWidth: o3.width, videoHeight: o3.height});
+        press(); await q3.run(1010);
+        know(); press(); await turn();
+        const floats = q3.floated.length;
+        v3.leavepictureinpicture(); await q3.go(30);
+        q3.tiles.push(helloOf(SH, SW)); await turn(); await q3.go(20);
+        press(); await turn();
+        const waits = opened === 0 && q3.floated.length === 1;
+        know(); v3.listeners.loadedmetadata.slice(-1)[0]({}); await turn();
+        ok('pip shape: after a late press and one that floats it, a press while the turned shape is not known waits for it again', floats === 1 && waits && q3.floated.length === 2 && opened === 0);
     }
     // Every other browser: the script's calls are those of a page with none of this in it (the switch
     // off in the source), to the pixel and the byte; and, with LIVE_BASE naming a file, those of that
