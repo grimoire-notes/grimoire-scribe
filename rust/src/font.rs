@@ -722,6 +722,12 @@ pub fn font_with_choice<R>(family: Option<usize>, f: impl FnOnce() -> R) -> R {
     r
 }
 
+/// The face that shows a chosen font at a title's size, in the theme in use: its title face, or its bold where the
+/// theme keeps its titles for itself (Gothic's blackletter). For the Font sheet, which shows the font.
+pub fn font_chosen_title() -> FontFace {
+    with(|st| if THEME_FACES[st.theme].takes[FontFace::Title as usize] { FontFace::Title } else { FontFace::Bold })
+}
+
 /// font_with_choice in a family.
 pub fn font_with_family<R>(family: usize, f: impl FnOnce() -> R) -> R {
     font_with_choice(Some(family), f)

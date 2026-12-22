@@ -209,7 +209,8 @@
 - **A font for Gothic too** (#618). Settings > Display > Font is in Gothic as well as Classic, and each style keeps a
   font of its own. In Gothic the sheet's first row, Theme's own, is Gothic's pixel faces, as before; Terminess,
   Atkinson Hyperlegible Next, Noto Sans, Literata or one of your own fonts draw Gothic's text, bold and capitals,
-  while its titles stay blackletter and paper labels and icons stay Terminess. Switching the style applies that
+  while its titles stay blackletter and paper labels and icons stay Terminess. On the Font sheet itself, in either
+  style, the title and the sample's name are in the font picked, one of your own included. Switching the style applies that
   style's font at once. A font chosen for either style counts as in use: Files refuses to delete it ("Font in use.")
   and a rename carries the setting along. The choice is `font_gothic=` (and `font_gothic_bold=`) in settings.ini,
   written only once Gothic has a font, so nothing changes until one is picked; older versions keep the lines and draw

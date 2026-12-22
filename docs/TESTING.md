@@ -4293,7 +4293,8 @@ Classic's screens without a font chosen unchanged (test_font.rs, test_golden.rs)
 
 1. **The row in Gothic**: Settings > Display shows "Font: Theme's own". Tap it: the sheet's first row, Theme's own,
    is drawn in Gothic's pixel faces and checked. Tap Atkinson: does every screen come back in it at once, with the
-   titles (the Library's, a sheet's) still blackletter? Are the pixel faces' sizes and Atkinson's comparable, and
+   titles (the Library's, a sheet's) still blackletter? On the Font sheet alone the title and the sample's name
+   follow the font tapped, in Gothic and in Classic, for a font of your own too. Are the pixel faces' sizes and Atkinson's comparable, and
    is anything cut or crowded in Gothic that is not in Classic in the same font (the Library's cards, the toolbar's
    sheets, the keyboard's keys)?
 2. **Each theme its own**: with Atkinson in Gothic and Noto Sans in Classic, switch the style in Settings (and with
