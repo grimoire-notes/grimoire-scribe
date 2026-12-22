@@ -1687,7 +1687,7 @@ announcements: goingToScreenSaver draws the sleep screen, outOfScreenSaver is th
    attributes and `aspect-ratio`), follows a turn, and is floated only once the video knows its size
    (`loadedmetadata`; after a second without it, the press says to press again). The canvas is the
    largest whole size in the exact ratio that fits the window (ratioFit): rounding each side put it
-   up to 1 px off the ratio, 1.7% in the smallest windows (tests/live_check.js).
+   up to 1 px off the ratio (tests/live_check.js), which is 1.7% in the smallest windows.
 
    Monitor mode (M, or its button) fits the page, fades the controls rail until the pointer moves
    or keyboard focus reaches it, and asks for full screen when chosen; the browser remembers it (storage that
