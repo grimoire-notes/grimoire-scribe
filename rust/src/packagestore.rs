@@ -2202,9 +2202,14 @@ fn tick_catalog(a: &mut App) -> bool {
             let selected = a.store.selected.clone();
             a.store.index = index;
             a.store.reset_list_icons();
-            a.store.selected = selected.filter(|id| a.store.index.packages.iter().any(|p| &p.id == id));
-            if a.store.selected.is_none() {
-                a.store.clear_selection();
+            // (a package from outside the catalog, a repository's or the import folder's, stays selected: its
+            // trust page must not close because the catalog arrived without it)
+            let outside = a.store.repo_install && a.store.repo_pkg.as_ref().is_some_and(|p| selected.as_deref() == Some(p.id.as_str()));
+            if !outside {
+                a.store.selected = selected.filter(|id| a.store.index.packages.iter().any(|p| &p.id == id));
+                if a.store.selected.is_none() {
+                    a.store.clear_selection();
+                }
             }
             if a.store.view == StoreView::Busy || a.store.view == StoreView::Error {
                 a.store.view = StoreView::List;

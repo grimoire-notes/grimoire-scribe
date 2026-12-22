@@ -3,6 +3,7 @@
     prompts.py --out hwr-sheets.pdf                 set 1
     prompts.py --set 2 --out hwr-sheets-2.pdf       set 2
     prompts.py --set 3 --out hwr-sheets-3.pdf       set 3
+    prompts.py --set 4 --out hwr-sheets-4.pdf       set 4 (printed: PRINT_SETS)
 
 Each page has ten rows: a line of small print and a rule under it to write that line on. The PDF's
 pages are 3:4, the shape of the devices' pages, so a row lies at the same share of the page's height
@@ -19,7 +20,10 @@ Courier (CHARS_FACE), in which l, I and 1 differ; everything else is Helvetica.
 The lines below were written for this file and are dedicated to the public domain (CC0 1.0), so a
 set of handwriting copied from them can be given away with its labels.
 
-No language model, word list or training text holds a line of either set: text.py takes any line it
+Set 4 (2026-12-18) is printed: its header asks for print, letters apart (PRINT_SETS), so the
+owner's print is learned beside their joined hand; it shares no line with sets 1 to 3.
+
+No language model, word list or training text holds a line of any set: text.py takes any line it
 finds out of a book's text (cut_lines below), and lm.py leaves out a unit that holds one.
 """
 
@@ -418,16 +422,149 @@ c e o a c e o a C E O A
 x X * + x X * + y Y v V""".split("\n")
 
 
+# Set 4: the same kinds, PRINTED. The owner's sets 1 to 3 are in their joined hand; this one asks for
+# print (letters apart, not joined), so the model learns the owner's print as well as their cursive.
+# Its lines lean on letters print confuses (rn and m, cl and d, u and v, n and h, I, l and 1, O and
+# 0) and on the text of everyday notes. 4 sheets of sentences, 3 of words, 3 of numbers, 2 of
+# characters (printed in Courier).
+SENTENCES_4 = """Pick up milk and two lemons.
+Ask Sam about the Friday plan.
+The printer jammed again today.
+Bring the blue folder to work.
+Water the fern on the porch.
+Quiz on chapter nine is Monday.
+Jot down every new idea here.
+Fix the squeaky hinge, finally.
+My zipper broke on the way in.
+Check if the van needs oil.
+Box up the old jackets for Kim.
+Yes, the key is under the mat.
+Vote early; the line gets long.
+Pay Jo back for the pizza.
+Weigh the flour, don't guess.
+Return the drill to Uncle Vic.
+Lunch with Max at half past one.
+Wipe the board before class.
+Gym, then groceries, then rest.
+Is the oven still on? Check!
+Rewrite the intro; too long.
+Order new ink for the pen.
+Feed Oscar at six, not seven.
+Charge the camera battery.
+Zoe's party is on the 14th.
+Keep receipts in the red jar.
+Email Dr. Patel about results.
+Read twenty pages before bed.
+Sweep the garage and the steps.
+Quick note: the gate is stuck.
+Text Liv when the train leaves.
+Buy stamps, envelopes and tape.
+Wear the warm coat tomorrow.
+Hang the picture by the window.
+Jazz night moved to Thursday.
+Unplug the heater when you go.
+Mix the paint before using it.
+Never skip the warm-up again.
+Plan: draft, edit, then submit.
+Thank Yuki for the kind gift.""".split("\n")
+
+WORDS_4 = """barn burn born corn horn
+clip dip lip slip chip
+modern modem moon noon
+vine wine nine line fine
+quiet quite quilt quote
+jump jumbo jungle junk
+hazel haze lazy dizzy
+kayak knock kiosk kick
+oxygen exit extra index
+habit rabbit hobby bubble
+would could should hold
+Paris Tokyo Lima Oslo Cairo
+Alex Beth Chris Dana Eli
+March April June July
+maybe perhaps likely surely
+buy bye by be bee
+cell sell seal sale sail
+your you're yore year
+Wednesday Saturday Sunday
+meeting notes agenda minutes
+receipt recipe receive recite
+vacuum valve velvet vivid
+gauge gauze gaze graze
+sixth sixty fifth fifty
+NASA FBI USA UK EU
+OK FYI ASAP TBD RSVP
+email inbox reply forward
+laptop charger cable mouse
+Mr. Mrs. Ms. Dr. St. Ave.
+half full empty open shut""".split("\n")
+
+NUMBERS_4 = """9 8 7 6 5 4 3 2 1 0
+10 20 30 40 50 60 70 80 90
+11 22 33 44 55 66 77 88 99
+1/2 1/3 1/4 3/4 2/3
+$4.99 $12.50 $100 $0.75
+7:05 am, 12:40 pm, 9:58 pm
+From 2026-12-18 to 2027-01-06
+18/12/26 or 12/18/26
+Room 214, floor 3, desk 17
+555-0142 ext. 31
+3.14 2.72 1.41 0.5 99.9
+15% off, 20% tip, 8.25% tax
+x2 x3 x10 -5 +7 =12
+6th 9th 22nd 23rd 30th 101st
+24 hours, 7 days, 52 weeks
+6 ft 2 in, 180 lb, 72 kg
+350 F, 180 C, 2 cups, 1 tsp
+Mile 13.1, 26.2, 5K, 10K
+Page 47, line 12, ch. 9
+#1 #2 #3 #10 #42 #100
+1,000 25,000 1,250,000
+Flight 2208 at 6:40 am
+Terminal 2, Gate D7, seat 14A
+4 x 6 = 24, 81 / 9 = 9
+2 + 2 = 4, 10 - 3 = 7
+Kids: 3, 9, and 16 years
+1999 2000 2010 2025 2030
+0.1 0.01 0.001 1e3
+Q1 Q2 Q3 Q4, FY27
+v1.2.3, v2.0, rev 14""".split("\n")
+
+CHARS_4 = """a b c d e f g h i j k l m
+n o p q r s t u v w x y z
+M L K J I H G F E D C B A
+Z Y X W V U T S R Q P O N
+rn m rn m cl d cl d vv w
+u v u v n h n h a d a d
+1 l I 7 1 l I 7 i 1 l I
+O 0 o Q O 0 o Q D 0 O o
+5 S 2 Z 6 b 9 g 4 A 7 T
+E F 3 E P R P R B 8 B 3
+c ( C ( e c e c o 0 o 0
+? 7 ? 2 ! 1 : ; , . ' "
+* + # = - _ ~ ^ * + # =
+[ ] [x] -> <- => * - [x]
+K k X x V v W w Z z S s
+Y y U u J j G g Q q N n
+h n r m h n r m b p q d
+t f t f l t i j y g q p
+@ & % $ < > { } ( ) @ &
+M W M W N Z N Z H K H K""".split("\n")
+
 SETS = {
     1: (("sentence", SENTENCES), ("words", WORDS), ("numbers", NUMBERS), ("chars", CHARS)),
     2: (("sentence", SENTENCES_2), ("words", WORDS_2), ("numbers", NUMBERS_2), ("chars", CHARS_2)),
     3: (("sentence", SENTENCES_3), ("words", WORDS_3), ("numbers", NUMBERS_3), ("chars", CHARS_3)),
+    4: (("sentence", SENTENCES_4), ("words", WORDS_4), ("numbers", NUMBERS_4), ("chars", CHARS_4)),
 }
+
+# The sets a writer prints rather than writes in their own hand: their header says so.
+PRINT_SETS = {4}
 
 # The face and size a set's rows of characters are printed in, when not Helvetica at 9 points: in
 # Courier, l, I and 1 differ (in Helvetica l and I are one glyph), and the space between two
 # characters is as wide as a character.
-CHARS_FACE = {2: ("Courier", 10), 3: ("Courier", 10)}
+CHARS_FACE = {2: ("Courier", 10), 3: ("Courier", 10), 4: ("Courier", 10)}
 
 
 def rows(set=1):
@@ -521,6 +658,9 @@ def _esc(s):
 def header(sheet, sheets, set=1):
     """A page's first line: the sheet's number, the set when it is not set 1, and what to do."""
     named = "" if set == 1 else ", set %d" % set
+    if set in PRINT_SETS:
+        return ("Handwriting sheet %d of %d%s. PRINT each line once, letters apart (not joined), on the rule under it."
+                % (sheet + 1, sheets, named))
     return ("Handwriting sheet %d of %d%s. Write each line once, on the rule under it, at your usual size and speed."
             % (sheet + 1, sheets, named))
 

@@ -29,6 +29,21 @@ CHARS = dict(chars_frames=14, chars_spaced=1, chars_alpha=0.0, chars_beta=-2.0, 
 ALONE, APART = 1, 2             # Reader.as_chars: a character alone, characters written apart
 
 
+# A line whose characters the network names with less than DRAWING_FLOOR confidence (`confidence`) is a drawing, a
+# sketch or a scribble, not writing, and a page's reading leaves it out (notescore.py). Measured 2026-12-18 on d01,
+# the owner's development set (never the test): drawings read as lines 17 of 213 found lines; at 0.6, 12 of them
+# left out and 2 text lines (a lone dot or 0); the reading 12.16% -> 10.88% CER (a perfect filter: 10.67%; at 0.75
+# real lines go: 11.81%). Checked once on n01: 6.81% -> 6.73%.
+DRAWING_FLOOR = 0.6
+
+
+def confidence(logp):
+    """How sure the network is of the characters it names: the mean probability of the likeliest output over the
+    frames where that output is not the blank; 0 when it is the blank in every frame."""
+    named = [math.exp(max(row)) for row in logp if max(range(len(row)), key=lambda v: row[v]) != 0]
+    return sum(named) / len(named) if named else 0.0
+
+
 def best_path(logp):
     """The most likely output per frame, repeats merged, blanks dropped."""
     out, prev = [], 0

@@ -15,6 +15,7 @@ would quietly change every measure; a deliberate change updates the digests and 
 import collections
 import hashlib
 import json
+import math
 import os
 import re
 import unittest
@@ -151,7 +152,7 @@ class TestCharsText(unittest.TestCase):
         training and validation rows: the sampler never writes one."""
         import prompts
         lines = set(prompts.lines())
-        self.assertEqual(len(lines), 360)
+        self.assertEqual(len(lines), 120 * len(prompts.SETS))
         rng = np.random.default_rng(5)
         for _ in range(20000):
             self.assertNotIn(text.chars_sample(rng)[0], lines)
@@ -470,6 +471,31 @@ class TestReadingAsChars(unittest.TestCase):
 
 # ---------------------------------------------------------------------------------------------
 # train.py and export.py: the flags and the sources a package names
+
+class TestConfidence(unittest.TestCase):
+    """decode.confidence: how sure the network is of the characters it names; under DRAWING_FLOOR a line is a
+    drawing (2026-12-18)."""
+
+    def logp(self, frames):
+        """Log-probabilities over 97 outputs (0 the blank), a frame for each (output, its probability), the rest
+        shared evenly."""
+        out = []
+        for v, p in frames:
+            row = [math.log((1 - p) / 96)] * 97
+            row[v] = math.log(p)
+            out.append(row)
+        return out
+
+    def test_the_named_frames_alone_count(self):
+        sure = self.logp([(0, 0.99), (34, 0.97), (0, 0.99), (35, 0.95), (0, 0.6)])
+        self.assertAlmostEqual(decode.confidence(sure), 0.96, places=6)       # the blanks' 0.6 does not count
+        self.assertGreaterEqual(decode.confidence(sure), decode.DRAWING_FLOOR)
+        unsure = self.logp([(0, 0.99), (17, 0.4), (0, 0.99), (50, 0.5)])
+        self.assertAlmostEqual(decode.confidence(unsure), 0.45, places=6)
+        self.assertLess(decode.confidence(unsure), decode.DRAWING_FLOOR)
+        self.assertEqual(decode.confidence(self.logp([(0, 0.9)] * 5)), 0.0, "nothing named")
+        self.assertEqual(decode.confidence([]), 0.0)
+
 
 class TestFlags(unittest.TestCase):
     def test_defaults(self):

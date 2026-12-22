@@ -50,6 +50,8 @@ SET2_PDF = "0d93e2ffd3832b7310a54408bb00f52c08ff4e460abfdfacb7eacdbc727d8982"
 # Set 3, pinned when its PDF went to the Kindle to be written on (2026-12-18).
 SET3_ROWS = "8a2e1b131e9b14b4b0e12d49612df6d6a5cd3a7aabbc4584618c3c011ed92284"
 SET3_PDF = "770a7dc9a13bd8aae50be394deb80cf90204defe1e9f4596099f031aa0deaedd"
+SET4_ROWS = "4020886fdacc459ece13741d6294868afc9a420743dbed4c8138e4d63f5a942e"
+SET4_PDF = "a3f677b6e794c99722277752ba2b469637724a66dbde21b27a888cdf9259c859"
 
 
 def rows_digest(rows):
@@ -207,6 +209,31 @@ class Sets(unittest.TestCase):
         found = [(a, b, why) for i, a in enumerate(lines) for b in lines[i + 1:] for why in [near(a, b)] if why]
         self.assertEqual(found, [])
 
+    def test_set4_pinned(self):
+        self.assertEqual(rows_digest(prompts.rows(4)), SET4_ROWS)
+        self.assertEqual(hashlib.sha256(prompts.pdf_bytes(4)).hexdigest(), SET4_PDF)
+
+    def test_set4_is_printed_and_shares_no_line(self):
+        # The owner's print: its header asks for it, every letter both ways is on its rows of
+        # characters, and the pairs print confuses stand side by side. It shares no line with sets
+        # 1 to 3, nor two of its lines one another.
+        counts = {kind: len(lines) for kind, lines in prompts.SETS[4]}
+        self.assertEqual(counts, {"sentence": 40, "words": 30, "numbers": 30, "chars": 20})
+        self.assertEqual(prompts.PRINT_SETS, {4})
+        for s in range(12):
+            self.assertIn("PRINT each line", prompts.header(s, 12, 4))
+            self.assertNotIn("PRINT", prompts.header(s, 12, 3))
+        chars = {c for line in prompts.CHARS_4 for c in line.split() if len(c) == 1}
+        letters = "abcdefghijklmnopqrstuvwxyz"
+        self.assertEqual({c for c in letters + letters.upper() + "0123456789" if c not in chars}, set())
+        for pair in ("rn m", "cl d", "u v", "n h", "O 0"):
+            self.assertTrue(any(pair in line for line in prompts.CHARS_4), pair)
+        found = [(a, b, why) for a in prompts.lines([4]) for b in prompts.lines([1, 2, 3]) for why in [near(a, b)] if why]
+        self.assertEqual(found, [])
+        lines = prompts.lines([4])
+        found = [(a, b, why) for i, a in enumerate(lines) for b in lines[i + 1:] for why in [near(a, b)] if why]
+        self.assertEqual(found, [])
+
     def test_set3_prints_its_characters_in_courier(self):
         blob = prompts.pdf_bytes(3)
         self.assertEqual(blob.count(b"/BaseFont /Courier "), 1)
@@ -219,7 +246,7 @@ class Sets(unittest.TestCase):
         # PDF prompts.py makes now. Set 2's first build (3 sheets of each kind) is one.
         import collect as C
         made = {hashlib.sha256(prompts.pdf_bytes(s)).hexdigest() for s in prompts.SETS}
-        self.assertEqual(made, {SET1_PDF, SET2_PDF, SET3_PDF})
+        self.assertEqual(made, {SET1_PDF, SET2_PDF, SET3_PDF, SET4_PDF})
         self.assertEqual(set(C.RETIRED) & made, set())
         self.assertTrue(all(re.fullmatch("[0-9a-f]{64}", d) for d in C.RETIRED), list(C.RETIRED))
         self.assertIn("f8d39db3d329f236b12cc48822bc803e37d454a129a180f7044e43760f75a94c", C.RETIRED)
@@ -514,34 +541,65 @@ class Donated(unittest.TestCase):
         self.assertTrue(same(D.donated_validation(self.data, ("w02",)), [u[:2] for u in val]))
         self.assertTrue(same(D.donated_units(self.data, "w02", "val"), val))     # the same every time
 
-    def test_w01_is_refused(self):
-        for call in (lambda: D.donated_units(self.data, "w01", "train"),
-                     lambda: D.donated_units(self.data, "w01", "val"),
-                     lambda: D.Donated(self.data, ("w01",)),
-                     lambda: D.Donated(self.data, ("w02", "w01")),
-                     lambda: D.source("donated", self.data, donated=("w01",))):
-            with self.assertRaises(SystemExit) as e:
-                call()
-            self.assertIn("w01", str(e.exception))
-        self.assertIn("w01", D.TEST_WRITERS)
+    def test_a_test_writer_is_refused(self):
+        # None is named since 2026-12-18 (w01 trains from round 7); the guard stays for one that is.
+        self.assertEqual(D.TEST_WRITERS, ())
+        self.collected()
+        saved = D.TEST_WRITERS
+        D.TEST_WRITERS = ("w02",)
+        try:
+            for call in (lambda: D.donated_units(self.data, "w02", "train"),
+                         lambda: D.donated_units(self.data, "w02", "test"),
+                         lambda: D.Donated(self.data, ("w02",)),
+                         lambda: D.source("donated", self.data, donated=("w02",))):
+                with self.assertRaises(SystemExit) as e:
+                    call()
+                self.assertIn("w02", str(e.exception))
+        finally:
+            D.TEST_WRITERS = saved
 
-    def test_w01s_rows_under_another_name_are_refused(self):
+    def test_rows_under_another_name_are_refused(self):
         path = self.collected()
         rows = read_jsonl(path)
         with open(path, "w") as f:
             for u in rows:
-                f.write(json.dumps(dict(u, writer="w01")) + "\n")
+                f.write(json.dumps(dict(u, writer="w09")) + "\n")
         with self.assertRaises(SystemExit):
             D.Donated(self.data, ("w02",))
 
-    def test_set1_rows_are_refused(self):
-        # The first sheets' lines are the test's text, whoever wrote them.
+    def test_set1_rows_train_and_have_no_test_slice(self):
+        # Set 1 was the test's text until round 7; its rows now train, its held-out slice validates.
         nb = write_notebook(os.path.join(self.data, "nb1"), 1)
-        got = collect(nb, "w03", os.path.join(self.data, "real", "w03.jsonl"), 1)
+        got = collect(nb, "w01", os.path.join(self.data, "real", "w01.jsonl"), 1)
         self.assertEqual(got.returncode, 0, got.stderr)
-        with self.assertRaises(SystemExit) as e:
-            D.donated_units(self.data, "w03", "train")
-        self.assertIn("set 1", str(e.exception))
+        train = D.donated_units(self.data, "w01", "train")
+        val = D.donated_units(self.data, "w01", "val")
+        self.assertEqual(len(train) + len(val), len(prompts.rows(1)))
+        self.assertEqual(len(val), len(prompts.rows(1)) // D.HELD_OUT)
+        self.assertEqual(D.donated_units(self.data, "w01", "test"), [])
+
+    def test_set3_test_slice_is_never_trained_or_validated_on(self):
+        path = self.collected("w03", 3)
+        rows = prompts.rows(3)
+        test = D.donated_units(self.data, "w03", "test")
+        train = D.donated_units(self.data, "w03", "train")
+        val = D.donated_units(self.data, "w03", "val")
+        self.assertEqual(len(test) + len(train) + len(val), len(rows))
+        want = [(sh, r) for sh, r, _, _ in rows if (sh * prompts.ROWS + r) % 3 == 1]
+        self.assertEqual(len(test), len(want))
+        self.assertEqual(len(test), 40)
+        self.assertEqual(len(val), 20)
+        self.assertFalse(any(D.held_out(sh, r) for sh, r in want))
+        # every kind is in the test, about as the set holds it
+        self.assertEqual(sorted({kind for _, _, kind in test}), ["chars", "numbers", "sentence", "words"])
+        texts = {t for _, t, _ in test}
+        self.assertFalse(any(t in texts for _, t, _ in train + val))
+        trained = D.Donated(self.data, ("w03",))
+        self.assertFalse(any(t in texts for _, t in trained.units))
+        self.assertFalse(any(t in texts for _, t in D.donated_validation(self.data, ("w03",))))
+        import evaluate
+        self.assertEqual(sorted(t for _, _, t in evaluate.ink_set(path, "test")), sorted(texts))
+        self.assertEqual(len(evaluate.ink_set(path)), len(rows))
 
     def test_notes_rows_are_the_readers_lines_with_their_labels(self):
         import notes, pages, pagereader as PR
@@ -572,6 +630,11 @@ class Donated(unittest.TestCase):
         self.assertIn("a page of the test", str(e.exception))
         with self.assertRaises(SystemExit):
             notes.rows([dict(page, notebook="20261201-000000-bbbb")], "x1", [self.data])
+        # labels made against the finder as it is (2) read alike here (no long straight stroke); an unknown one is refused
+        self.assertEqual(notes.rows([dict(page, finder=2)], "x1", [self.data]), rows)
+        with self.assertRaises(SystemExit) as e:
+            notes.rows([dict(page, finder=9)], "x1", [self.data])
+        self.assertIn("no line finder 9", str(e.exception))
 
     def test_rows_that_are_not_their_sets_rows_are_refused(self):
         path = self.collected()
@@ -670,6 +733,55 @@ class Donated(unittest.TestCase):
         with self.assertRaises(SystemExit) as e:
             D.Donated(self.data, ("w03",))
         self.assertIn("(w03): 1 over 2400 points", str(e.exception))
+
+
+def word(x0, y, h=20.0, w=60.0):
+    """A written word: a wave h tall and w wide, its middle at height y."""
+    xs = np.linspace(x0, x0 + w, 40)
+    return np.stack([xs, y + 0.5 * h * np.sin(xs / 3.0)], axis=1)
+
+
+def straight(x0, y0, x1, y1, n=12):
+    return np.stack([np.linspace(x0, x1, n), np.linspace(y0, y1, n)], axis=1)
+
+
+class LineFinder(unittest.TestCase):
+    """pagereader.segment's rule (2026-12-18): a long straight stroke (a strike, an X, a rule, an underline) is not
+    writing, and segscore.score, which measured it."""
+
+    def page(self):
+        # one written line of six words (a letter is 20 tall), written left to right, then struck and underlined
+        strokes = [word(100 + 80 * k, 300) for k in range(6)]
+        strokes += [straight(180, 300, 240, 300)]                       # a strike through the second word: 3 H
+        strokes += [straight(260, 285, 320, 315), straight(260, 315, 320, 285)]   # an X over the third
+        strokes += [straight(90, 325, 590, 325)]                        # an underline: 25 H
+        strokes += [straight(350, 292, 350, 308)]                       # a short straight stroke (an l): writing
+        return strokes
+
+    def test_a_long_straight_stroke_is_not_writing(self):
+        import pagereader as PR
+        strokes = self.page()
+        self.assertGreater(PR.straightness(strokes[6]), 0.99)
+        self.assertLess(PR.straightness(strokes[0]), 0.9)
+        lines = PR.segment(strokes)
+        self.assertEqual(len(lines), 1)
+        self.assertEqual(sorted(lines[0]), [0, 1, 2, 3, 4, 5, 10], "the words and the short stroke, no rule")
+        old = PR.segment(strokes, rule=0)     # the finder before: the underline a line, the l written after it another
+        self.assertEqual(sorted(sorted(L) for L in old), [[0, 1, 2, 3, 4, 5, 6, 7, 8], [9], [10]])
+        self.assertEqual(PR.segment([straight(0, 0, 500, 0), straight(0, 50, 500, 60)]), [], "nothing but rules")
+
+    def test_segscore_counts_exact_split_merged_lost_and_textless(self):
+        import segscore
+        ink = [word(100 + 80 * k, 300) for k in range(4)] + [word(100 + 80 * k, 400) for k in range(4)]
+        ink += [word(900, 900, h=60.0, w=200.0)]                       # a drawing, in no box
+        boxes = [[90, 280, 420, 320], [90, 380, 420, 420]]
+        r = segscore.score(ink, boxes, [[0, 1, 2, 3], [4, 5, 6, 7], [8]])
+        self.assertEqual({k: r[k] for k in ("exact", "split", "frags", "merged", "lost", "textless")},
+                         dict(exact=2, split=0, frags=0, merged=0, lost=0, textless=1))
+        r = segscore.score(ink, boxes, [[0, 1, 2], [3], [4, 5, 6, 7]])  # the first line split
+        self.assertEqual((r["exact"], r["split"], r["frags"]), (1, 1, 1))
+        r = segscore.score(ink, boxes, [[0, 1, 2, 3, 4, 5, 6, 7]])     # both in one: merged, the second lost
+        self.assertEqual((r["exact"], r["merged"], r["lost"]), (0, 1, 1))
 
 
 @unittest.skipUnless(DATA, "HWR_DATA is not set")

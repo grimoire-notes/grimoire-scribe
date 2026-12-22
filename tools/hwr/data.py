@@ -45,9 +45,16 @@ Donated sheets. A writer copies the sheets of prompts.py and collect.py turns th
 DATA/real/WRITER.jsonl, one row of a sheet a line. Every 6th row of a writer's sheets, counted from
 the first sheet's first row (held_out), is held out: personal validation, never trained on. In set 2
 that is 20 rows (6 of sentences, 5 of words, 5 of numbers and 4 of characters), each on an
-odd-numbered row of a page (rows 1, 3, 5, 7 or 9, counting from 0). The test writers (TEST_WRITERS:
-w01, who wrote set 1) are refused outright, and so is every row of set 1: its lines are the test's
-text.
+odd-numbered row of a page (rows 1, 3, 5, 7 or 9, counting from 0).
+
+The test slice. From set 3 on, a third of every set's rows is a test that is never trained or
+validated on (test_row: every TEST_EVERY-th row, counted from the first sheet's second row): about
+40 of a set's 120, spread over its kinds as the held-out slice is, and never the same row as it (a
+held-out row is the 6th, 12th, ...; a test row the 2nd, 5th, 8th, ...). The pool of test rows grows
+with each set the owner writes, so no round leans on one set read over and over. Set 1 (w01) was the
+whole test until 2026-12-18: rounds 3 to 6 each read it once at their end and round 6 chose between
+models on it, so it no longer measures cleanly, and from round 7 it is training rows like set 2's
+(its held-out slice validating). TEST_WRITERS still refuses a writer outright; it names none now.
 """
 
 import json
@@ -66,9 +73,11 @@ import text
 HELD_FONTS = {"EMSTech", "EMSNeato", "EMSQwandry"}
 HELD_BOOKS = {"pg64317.txt", "pg219.txt"}
 MAX_T = 1200          # training leaves out the few units longer than this many points
-TEST_WRITERS = ("w01",)       # donated sheets that are a test: never trained on, never validated on
+TEST_WRITERS = ()             # writers whose sheets are all test: none since 2026-12-18 (w01 trains)
 DONATED_WRITERS = ("w02",)    # the donated source's writers when train.py --donated names none
 HELD_OUT = 6                  # every 6th row of a writer's sheets is held out (held_out)
+TEST_EVERY = 3                # from set TEST_FROM_SET on, every 3rd row is the set's test (test_row)
+TEST_FROM_SET = 3
 # A donated row's bound, per character of the sheets' longest line (Donated.max_t): three times
 # cost.py's 25 rows a character. UNIPEN's training writers' lines of text of 15 characters or more
 # (5,514) take 19.2 a character on average and 46.2 at the most. Set from those and not from a
@@ -161,6 +170,14 @@ def held_out(sheet, row):
     return (sheet * prompts.ROWS + row) % HELD_OUT == HELD_OUT - 1
 
 
+def test_row(set_no, sheet, row):
+    """Whether a row of a set's sheets is in its test slice, never trained or validated on: from set
+    TEST_FROM_SET on, every TEST_EVERY-th row counted from the first sheet's second row (the 2nd, the
+    5th, ...), so never a held-out row. Sets 1 and 2 and the "notes" rows have none."""
+    return (isinstance(set_no, int) and set_no >= TEST_FROM_SET
+            and (sheet * prompts.ROWS + row) % TEST_EVERY == 1)
+
+
 def _writers(writers):
     """The writers, or SystemExit when one is a test writer."""
     bad = [w for w in writers if w in TEST_WRITERS]
@@ -171,14 +188,15 @@ def _writers(writers):
 
 def donated_units(data, writer, part):
     """[(strokes, text, kind)] of a writer's donated sheets, DATA/real/WRITER.jsonl: part "train" is
-    every row but the held-out slice, "val" the held-out slice. A row with no ink or an erase stroke
-    across it is left out, as evaluate.py --ink leaves it out. Refused: a test writer, a row written
-    by one, a row of set 1, and a row whose text is not its set's row in prompts.py (sheets collected
-    with the wrong --set, or lines changed after they were written). A row of set "notes" (notes.py:
-    a line of everyday notes and a person's transcription of it) has no sheet to hold its text to,
-    and is taken as it is."""
-    if part not in ("train", "val"):
-        raise ValueError("part: train or val, not %r" % part)
+    every row but the held-out slice and the test slice, "val" the held-out slice, "test" the test
+    slice (test_row; evaluate.py --ink-part test reads it, nothing here trains on it). A row with no
+    ink or an erase stroke across it is left out, as evaluate.py --ink leaves it out. Refused: a test
+    writer, a row written by one, and a row whose text is not its set's row in prompts.py (sheets
+    collected with the wrong --set, or lines changed after they were written). A row of set "notes"
+    (notes.py: a line of everyday notes and a person's transcription of it) has no sheet to hold its
+    text to, and is taken as it is."""
+    if part not in ("train", "val", "test"):
+        raise ValueError("part: train, val or test, not %r" % part)
     _writers([writer])
     path = os.path.join(data, "real", writer + ".jsonl")
     if not os.path.exists(path):
@@ -191,15 +209,15 @@ def donated_units(data, writer, part):
         if u["writer"] in TEST_WRITERS or u["writer"] != writer:
             raise SystemExit("%s: written by %s, not %s" % (where, u["writer"], writer))
         s = u.get("set", 1)
-        if s == 1:
-            raise SystemExit("%s: a row of set 1, whose lines are the test's text; collect.py --set names "
-                             "the sheets a notebook was made from" % where)
         if s != "notes":
             if s in prompts.SETS and s not in sets:
                 sets[s] = {(sh, r): (kind, t) for sh, r, kind, t in prompts.rows(s)}
             if sets.get(s, {}).get((u["sheet"], u["row"])) != (u["kind"], u["text"]):
                 raise SystemExit("%s: not that row of set %s's sheets in prompts.py" % (where, s))
-        if held_out(u["sheet"], u["row"]) != (part == "val"):
+        if test_row(s, u["sheet"], u["row"]):
+            if part != "test":
+                continue
+        elif part == "test" or held_out(u["sheet"], u["row"]) != (part == "val"):
             continue
         if not u["strokes"] or "erased" in u["flags"]:
             continue
