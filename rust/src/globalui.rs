@@ -232,6 +232,15 @@ pub fn gui_page_title(c: &mut Canvas, r: Rect, title: &str) {
     }
 }
 
+/// A screen's title in the font the reader chose, in whatever face `f` that font is drawn with (the Font sheet's,
+/// #618), at the size a plain title has: a chosen font is no blackletter, so it does not take the blackletter's.
+pub fn gui_page_title_chosen(c: &mut Canvas, r: Rect, title: &str, f: FontFace) {
+    let (px, min) = (ui_title_size() * 1.1, ui_small_size());
+    let fit = font_fit_px(f, px, min, title, r.w);
+    TITLE_DRAWN.with(|d| d.set((fit > 0.0, if fit > 0.0 { fit } else { min })));
+    ui_text(c, f, px, min, r, title, 1, false, 0);
+}
+
 thread_local! {
     /// How gui_page_title last drew a title: whole or cut short, and at what size.
     static TITLE_DRAWN: Cell<(bool, f32)> = const { Cell::new((true, 0.0)) };

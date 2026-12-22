@@ -1829,6 +1829,12 @@ pub fn userfonts_in_use(rel: &str) -> bool {
     font_own() && with(|st| st.in_use.as_ref().is_some_and(|(r, _)| r == rel))
 }
 
+/// The font at `rel` said to be the one in use (font_set_own), as if it had been loaded from the folder.
+#[cfg(test)]
+pub fn userfonts_test_in_use(rel: Option<&str>) {
+    with(|st| st.in_use = rel.map(|r| (r.to_string(), Default::default())));
+}
+
 /// The family name of the custom font in use (None while a family draws): Settings' chip shows it.
 pub fn userfonts_in_use_name() -> Option<String> {
     (font_own() && with(|st| st.in_use.is_some())).then(|| with(|st| st.in_use_name.clone()))

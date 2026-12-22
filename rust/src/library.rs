@@ -3,7 +3,7 @@
 
 use crate::prelude::*;
 use crate::appicon::AppIcon;
-use crate::globalui::{gui_app_h, gui_app_show_all, gui_app_square, gui_app_square_side, gui_button, gui_chip, gui_chip_h, gui_fab, gui_foot_rule, gui_gap, gui_hair_rule, gui_hair_rule_h, gui_head_h, gui_header, gui_icon_button, gui_margin, gui_popup, gui_radius, gui_row_h, gui_row_min_h, gui_section_break, gui_section_break_half, gui_select, gui_select_h, gui_sheet_top, gui_status_bar, gui_status_h, gui_title_rule, gui_title_rule_h, gui_top_button_h, GuiFabShape, GuiPopupItem};
+use crate::globalui::{gui_app_h, gui_app_show_all, gui_app_square, gui_app_square_side, gui_button, gui_chip, gui_chip_h, gui_fab, gui_foot_rule, gui_gap, gui_hair_rule, gui_hair_rule_h, gui_head_h, gui_header, gui_icon_button, gui_margin, gui_page_title, gui_page_title_chosen, gui_popup, gui_radius, gui_row_h, gui_row_min_h, gui_section_break, gui_section_break_half, gui_select, gui_select_h, gui_sheet_top, gui_status_bar, gui_status_h, gui_title_rule, gui_title_rule_h, gui_top_button_h, GuiFabShape, GuiPopupItem};
 use crate::settingsmenu;
 use crate::ui::{ui_row, ui_row_page, ui_row_pager, Row as UiRow};
 use crate::browser::{BrowseMode, Browser, BrowserResult, FilesPrefs, PickSpec};
@@ -7171,6 +7171,8 @@ fn language_auto_label(out: &mut String, cap: usize) {
 /// every submenu are this same frame.
 pub(crate) struct SettingsPage {
     pub content: Rect,
+    /// Where the page's title is (the Font sheet draws its own there).
+    pub title: Rect,
     pub back: Rect,
     pub close: Rect,
     /// The strip at the foot a page with a control there (Pen feel's Reset tool) leaves for it.
@@ -7207,7 +7209,7 @@ pub(crate) fn settings_page(
     } else {
         RECT_EMPTY
     };
-    SettingsPage { content, back: back_r, close: close_r, footer: footer_r }
+    SettingsPage { content, title: head.title, back: back_r, close: close_r, footer: footer_r }
 }
 
 /// The index of the Settings category that holds a row, found by the row and not by a number: the
@@ -7649,7 +7651,8 @@ fn draw_font_own_row(c: &mut Canvas, r: Rect, f: &mut crate::userfonts::UserFont
 /// be tapped once it has passed, as one copied over USB); the one in use with a check; then Back and Done. A
 /// tap applies a font at once, so the sheet's own words are in the font in use, unless that font is one of the
 /// owner's own: then they are the theme's default (Terminess, Gothic's own faces), so a font that went wrong can
-/// always be taken back.
+/// always be taken back. The sheet's title and the sample's name are always in the font highlighted, in Gothic too,
+/// where every other title stays blackletter: they are there to show it.
 fn draw_font_sheet(a: &mut App) {
     let theme = ui_theme();
     if font_own() {
@@ -7691,7 +7694,8 @@ fn draw_font_sheet_in(a: &mut App, applied: Option<Option<usize>>) {
     // (the two sections' labels: Built in's, and Your fonts' with its page count)
     let (lh, lh2) = (ui_px(60.0), ui_px(80.0));
     // TRANSLATORS: the title of Settings > Font, the list of fonts the style in use can be drawn in.
-    let page = settings_page(c, aw, ah, tr("Font"), true, false);
+    let sheet_title = tr("Font");
+    let page = settings_page(c, aw, ah, "", true, false); // (its title comes with the sample, in the same font)
     hits_add(&mut s.hits, page.back, H_FONT_CANCEL, 0);
     hits_add(&mut s.hits, page.close, H_FONT_DONE, 0);
     let in_ = page.content;
@@ -7705,11 +7709,18 @@ fn draw_font_sheet_in(a: &mut App, applied: Option<Option<usize>>) {
     let sentence = tr("The quick brown fox jumps over the lazy dog.");
     let own_pick = if s.font_file.is_empty() { None } else { s.fonts.iter().position(|f| f.rel == s.font_file) };
     let draw_sample = |c: &mut Canvas, name: &str, named: bool| {
+        // (a theme's own faces show their own title face)
+        let face = if named || pick.is_some() { font_chosen_title() } else { FontFace::Title };
+        if face == FontFace::Title {
+            gui_page_title(c, page.title, sheet_title);
+        } else {
+            gui_page_title_chosen(c, page.title, sheet_title, face);
+        }
         let title = Rect::new(tx, sample.y + ui_px(16.0), tw, ui_px(90.0));
         if named {
-            font_draw_left_name(c, FontFace::Title, ui_title_size(), title, name, 0);
+            font_draw_left_name(c, face, ui_title_size(), title, name, 0);
         } else {
-            font_draw_left(c, FontFace::Title, ui_title_size(), title, name, 0);
+            font_draw_left(c, face, ui_title_size(), title, name, 0);
         }
         font_draw_wrapped(c, FontFace::Regular, ui_text_size(), Rect::new(tx, sample.y + ui_px(106.0), tw, ui_px(124.0)),
             sentence, 2, ui_px(62.0), false, 0);
@@ -7730,6 +7741,7 @@ fn draw_font_sheet_in(a: &mut App, applied: Option<Option<usize>>) {
                 font_with_own(true, || draw_sample(c, &name, true));
             } else {
                 s.font_sample_how = "preview";
+                gui_page_title(c, page.title, sheet_title);
                 let f = &mut s.fonts[i];
                 let base = f.base().to_string();
                 if let Some(p) = crate::userfonts::userfont_preview(f) {
@@ -16821,6 +16833,72 @@ mod tests {
     // row takes taps again. A copy that ends while the sheet is in front is the sheet's to show, not a toast's, and
     // not while the pick is over it. Over a notebook's page (Settings opened from the editor) the sheet has no such
     // row, and its pages are counted without it.
+    /// The Font sheet's title and its sample's name are in the font highlighted: a family's and a font's of the
+    /// owner's own, in Classic and in Gothic, whose own row alone shows them in blackletter. The rest of the sheet's
+    /// chrome does not follow a font of the owner's own.
+    #[test]
+    fn the_font_sheets_title_is_in_the_font_shown() {
+        use crate::fontcheck::{facts_in_process, SafeFace};
+        use std::rc::Rc;
+        let mut a = pen_record_app();
+        a.scr = ScreenId::Library;
+        settings_default(&mut a.settings);
+        let noto = font_family_find(b"noto-sans").unwrap();
+        let atkinson = font_family_find(b"atkinson").unwrap();
+        let data = Rc::new(std::fs::read(concat!(env!("CARGO_MANIFEST_DIR"), "/../tests/fixtures/fonts/good/GrimoireTest-Regular.ttf")).unwrap());
+        let facts = facts_in_process(&data).unwrap();
+        let own = || OwnFont { regular: SafeFace::new(data.clone(), Rc::new(facts.clone()), false).unwrap(), bold: None };
+        // the pixels of the title's band right of Back (and the sample's name under it), and of the rows' heading
+        let looks = |a: &mut App| {
+            redraw(a, RefreshMode::Full);
+            let (w, u) = (a.screen.w, ui_px(1.0).max(1));
+            let part = |a: &App, r: Rect| -> Vec<u8> { (r.y..r.y + r.h).flat_map(|y| a.screen.px[(y * w + r.x) as usize..(y * w + r.x + r.w) as usize].to_vec()).collect() };
+            let top = gui_status_h();
+            let x = gui_margin() + gui_top_button_h() + ui_px(22.0);
+            let foot = top + gui_head_h();
+            [part(a, Rect::new(x, top, 500 * u, gui_head_h())), part(a, Rect::new(gui_margin() + ui_px(24.0), foot + ui_px(16.0), 700 * u, ui_px(90.0))), part(a, Rect::new(gui_margin(), foot + ui_px(300.0), 500 * u, ui_px(60.0)))]
+        };
+        for theme in [UiTheme::Classic, UiTheme::Gothic] {
+            ui_set_theme(theme);
+            font_set_own(None);
+            let s = lib(&mut a);
+            s.modal = Modal::Font;
+            s.fonts.clear();
+            s.font_file = Default::default();
+            let mut seen = Vec::new();
+            for pick in [THEME_FONTS[theme as usize].default, Some(atkinson), Some(noto)] {
+                font_set_theme_family(theme, pick);
+                lib(&mut a).font_pick = pick;
+                seen.push(looks(&mut a));
+            }
+            for i in 0..2 {
+                assert!(seen[0][i] != seen[1][i] && seen[1][i] != seen[2][i] && seen[0][i] != seen[2][i], "{theme:?}, part {i}: each font its own look");
+            }
+            // one of the owner's own, in use
+            font_set_theme_family(theme, THEME_FONTS[theme as usize].default);
+            let plain = seen.swap_remove(0);
+            font_set_own(Some(own()));
+            let rel = "GrimoireTest-Regular.ttf";
+            lib(&mut a).font_file = rel.into();
+            lib(&mut a).fonts = vec![crate::userfonts::userfont_missing(rel)];
+            lib(&mut a).font_pick = None;
+            for loaded in [false, true] {
+                crate::userfonts::userfonts_test_in_use(loaded.then_some(rel));
+                let shown = looks(&mut a);
+                // (one the app has not loaded: its picture, and the title in the theme's default)
+                assert_eq!(shown[0] != plain[0], loaded, "{theme:?}: the title is in the font, once it is loaded");
+                assert!(shown[1] != plain[1] || !loaded, "{theme:?}: so is its name");
+                assert!(shown[0].iter().any(|&p| p < 128), "{theme:?}: there is a title");
+                assert!(shown[2] == plain[2], "{theme:?}: the rows' heading keeps the theme's default");
+            }
+            crate::userfonts::userfonts_test_in_use(None);
+            font_set_own(None);
+        }
+        ui_set_theme(UiTheme::Classic);
+        font_set_theme_family(UiTheme::Classic, Some(0));
+        font_set_theme_family(UiTheme::Gothic, None);
+    }
+
     #[test]
     fn the_font_sheets_add_a_font_row() {
         use crate::bgwork_copy::CopyTo;

@@ -682,7 +682,10 @@ draws them. White ink and the precise eraser make them.
   Display category has a Font row, "Font: Terminess" (the family's short name, or the family name
   of one of the owner's own fonts); Gothic has it too since #618 (`Show::ClassicOnly` before), "Font: Theme's
   own" while its own faces draw. The sheet works on the theme in use: in Gothic its first row is "Theme's own",
-  drawn in Gothic's faces (`font_builtin_rows`), and a tap saves `font_gothic=`. The row opens the Font
+  drawn in Gothic's faces (`font_builtin_rows`), and a tap saves `font_gothic=`. The sheet's title and the
+  sample's name are in the font highlighted in every theme (`gui_page_title_chosen`; in the bold face where a
+  theme keeps its titles, `font_chosen_title`), a font of the owner's own included once it is loaded; the rest
+  of the sheet keeps the theme's default under one of those, so a font that went wrong can be taken back. The row opens the Font
   sheet, a Settings page with Back at its top left and the X at its top right: a sample card (the
   highlighted font's name at the title size, a translated sentence at the text size, digits and accents at
   the small size, all drawn in it), then a row for each family drawn in itself and a check on the one in
