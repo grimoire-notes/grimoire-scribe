@@ -272,6 +272,8 @@ class UsbNet(unittest.TestCase):
         os.kill(first, signal.SIGKILL)
         self.until('another', lambda: [p for p, _ in self.servers() if p != first])
         self.assertEqual(self.run_it('status')['lease'], '1')
+        # (it finds the lease the first one wrote down: it need not refuse the computer its address)
+        self.assertGreater(os.path.getsize(os.path.join(self.run_dir, 'grimoire-usbnet/leases')), 8)
         # One that will not stay is not started every second for as long as the cable is in.
         write(os.path.join(self.state, 'no-server'), '')
         started = read(self.calls).count('udhcpd -f ')
