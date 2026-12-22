@@ -3359,8 +3359,57 @@ fn append_cut(out: &mut String, cap: usize, piece: &str) {
     out.push_str(cut_at_bytes(piece, room));
 }
 
+// The runner's screen.fresh: "yes" when the screen, after whatever parts of it were drawn again, is what drawing it
+// whole gives, else where they differ ("x y w h", all of it in one rect). The whole is drawn as after a wake
+// (app_redraw_mode), so an open sheet stays open; what lies over the screen (a toast, the quick settings) is on neither.
+#[cfg(feature = "sim")]
+fn screen_fresh(a: &mut App) -> String {
+    let (w, stride, was) = (a.w, a.screen.stride as usize, a.screen.px.clone());
+    app_redraw_mode(a, RefreshMode::Ui);
+    let mut at = RECT_EMPTY;
+    for (y, (new, old)) in a.screen.px.chunks(stride).zip(was.chunks(stride)).enumerate() {
+        let differ = |x: &usize| new[*x] != old[*x];
+        if let Some(x0) = (0..w as usize).find(differ) {
+            let x1 = (0..w as usize).rfind(differ).unwrap_or(x0);
+            at = rect_union(at, Rect::new(x0 as i32, y as i32, (x1 - x0 + 1) as i32, 1));
+        }
+    }
+    if rect_is_empty(at) { "yes".to_string() } else { format!("{} {} {} {}", at.x, at.y, at.w, at.h) }
+}
+// The same asked of a copy of the process, so that the scenario goes on from the screen as it was: a relayout starts Pen
+// feel and the calibration again. A copy that a lock of another thread's holds up is ended, and the answer is "".
+#[cfg(all(feature = "sim", unix))]
+fn screen_fresh_aside(a: &mut App) -> String {
+    use std::io::Read;
+    use std::os::fd::FromRawFd;
+    let mut ends = [0i32; 2];
+    if unsafe { libc::pipe(ends.as_mut_ptr()) } != 0 {
+        return String::new();
+    }
+    let pid = unsafe { libc::fork() };
+    if pid == 0 {
+        unsafe { libc::alarm(10) };
+        let said = screen_fresh(a);
+        unsafe {
+            libc::write(ends[1], said.as_ptr().cast(), said.len());
+            libc::_exit(0);
+        }
+    }
+    unsafe { libc::close(ends[1]) };
+    let mut said = String::new();
+    let _ = unsafe { std::fs::File::from_raw_fd(ends[0]) }.read_to_string(&mut said);
+    if pid > 0 {
+        unsafe { libc::waitpid(pid, std::ptr::null_mut(), 0) };
+    }
+    said
+}
+#[cfg(all(feature = "sim", not(unix)))]
+fn screen_fresh_aside(a: &mut App) -> String {
+    screen_fresh(a)
+}
+
 /// The headless runner's `expect` checks read the app's state through this (tests only; cheap).
-/// Keys: "screen" (library|editor|penset|calib|share|text), "toast" and "toast.rect" (the visible toast
+/// Keys: "screen" (library|editor|penset|calib|share|text), "screen.fresh" (screen_fresh, above), "toast" and "toast.rect" (the visible toast
 /// and its rect, "" if none), "notice" and "notice.key" (the staying notice's text and key on the panel), "asleep" (0|1), "asleep.mode", "host", "rotation" (0..3), "size"
 /// (WxH), "language", "bg.busy", "bg.children", "settings.<settings.ini key>" for a few and for
 /// every tool's pen feel ("settings.ballpoint.size_max_mm"), "light.intensity", "light.warmth",
@@ -3373,6 +3422,11 @@ pub fn app_probe(a: &mut App, key: &str, out: &mut String, cap: usize) -> i32 {
     const K_NAMES: [&str; ScreenId::COUNT] = ["library", "editor", "penset", "calib", "share", "text", "grimacs"];
     if cap == 0 {
         return -1;
+    }
+    #[cfg(feature = "sim")]
+    if key == "screen.fresh" {
+        csnprintf!(out, cap, "%s", &screen_fresh_aside(a));
+        return 0;
     }
     if key == "quick" || key.starts_with("quick.") {
         return crate::quick::quick_probe(a, key, out, cap);
