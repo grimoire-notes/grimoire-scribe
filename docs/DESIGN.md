@@ -56,6 +56,7 @@ A desktop simulator (SDL3) and an SDL-free headless script runner exist for deve
 | status.rs | (the Rust build only) the clock and battery corner: a small indicator in the top left, painted over the screen for each refresh like a toast; its tap zone, its refreshes at the minute and on a battery change, held back while the pen is near, its battery reading (the kernel's power supply, else the power service) | app, ui, light |
 | share.c | the Share screen: the QR code, the addresses, its own layout check; the server answers its routes only while it is open. Also Live view's pairing card | app, httpd, qr |
 | live.h/.c, web/live.* | Live view: the shared copy of the screen, its 64 px tile marks, the viewer children that stream the tiles as PNGs; the pen sample ring and the pen viewer children (fast ink), the presented watermark; the browser's viewer | canvas, input |
+| usbnet.rs (Rust only, 2.5) | Live view over the USB cable on a Kindle: starts and stops the launcher's helper (`kindle/app/usbnet.sh`) beside the UI thread, and says what the cable does | common |
 | pair.h/.c | one-use pairing codes and QR tokens, and the browser sessions they give (memory only) | - |
 | library.h/.c | library screen, new-notebook sheet (paper picker), rename/delete, Settings (Language among them) | app, store, ui, keyboard |
 | editor.h/.c | the notebook editor, live ink, eraser, floating panel, page nav, autosave, read-only pages | app, page, history, store |
@@ -1315,6 +1316,23 @@ announcements: goingToScreenSaver draws the sleep screen, outOfScreenSaver is th
    after the present that removes it (`live_set_private`), the viewers are told state 4 and send nothing of the
    screen, the pen or its samples meanwhile, and the browser dims its picture and says "Paused while a password
    is typed on the Kindle".
+   **Over the USB cable** (2.5, issue #644, Rust only; docs/KINDLE.md, Live view over the USB cable, has what it
+   changes on the Kindle and how to undo it). `app_tick` (`cable_tick`) compares each time what is wanted, Live view
+   on, its switch on (`live_usb`) and the Kindle awake, with what is there, so every start and stop of Live view is
+   covered by the one comparison and no caller of `live_view_stop` has to know of the cable. `usbnet.rs` then runs the
+   launcher's helper (`GRIMOIRE_USB_SCRIPT`) in a process group of its own, one run at a time, with a limit on each
+   (`up` 25 s, `down` 15 s, `status` 5 s): the UI thread only reads what has come, without waiting. Turning it off
+   while `up` runs ends that run and starts `down`, which takes apart whatever was made. The helper leaves a watcher
+   that goes by itself when Grimoire's pid is gone, and `app_shutdown` starts a last `down` it does not wait for; the
+   launcher's `stop-owned` comes after both. So three hands can give the port back, and each does nothing when another
+   already has: they take turns by a lock that names its holder's pid, and one left by a killed run is taken over. A
+   refusal stands until Live view or the switch has been off, so a port in use is asked about once, not every tick.
+   The card asks for the status every 2 s, and only while it is up. With a computer on the cable (carrier and a lease)
+   its address is the card's first line and Wi-Fi's stays under it in big type, with the QR code; without Wi-Fi the
+   cable's takes the big type, and the pairing code is there as always. The cable's own address is left out of the
+   "Also:" line. The server needs nothing of it: it listens on every interface, its Host check takes the Kindle's
+   addresses as they are (getifaddrs), and pairing binds a browser to the address it came from, the cable's or
+   Wi-Fi's.
    While Live view is on, `app_flush` and `app_press_feedback` copy each rect they present into a
    shared frame (`live_push`: a memcpy of the rect, before the toast is drawn, so neither the toast
    nor the chip is ever in the tiles; the toast comes as a layer of its own, below, and the chip not
@@ -1681,7 +1699,7 @@ announcements: goingToScreenSaver draws the sleep screen, outOfScreenSaver is th
    `grimoire-pull --http <ip>` uses the share server instead (curl), no ssh needed. Share pairs it the first
    time (it asks for the code the Share screen shows) and keeps the cookie in `~/.config/grimoire/share-cookies`
    (`GRIMOIRE_COOKIES`).
-3. **USB cable** - with `mirror_pdf` on (default), closing a notebook writes
+3. **USB cable** (as a drive; Live view over the cable is under 1) - with `mirror_pdf` on (default), closing a notebook writes
    `/mnt/us/grimoire/PDFs/<folder>/<name>.pdf` from a niced background process (bgjob.c), so
    the UI never waits on a render. Plug in; they're in grimoire/PDFs. (Not in documents/: the Kindle indexes every PDF there, and each one made its home screen redraw on top of Grimoire.)
    Exports still queued at exit go to a detached child (`bg_detach_rest`), which waits for the
@@ -5002,7 +5020,7 @@ What reaches the share server from the network, and who:
 |---|---|---|---|
 | Pairing (`/pair`, `POST /pair`, `POST /live/pair`) | Share or Live view runs | anyone on the network | the code or the QR token only in a POST of at most 1024 bytes, from the server's own page; a wrong one costs its address 2 s, doubling to 60 s, before the next is looked at; five wrong codes lock the code 30 s, not the QR token; one invitation at a time, single use, 300 s |
 | Share's pages and downloads (every GET but `/live`) | the Share screen is open | a browser paired with the Kindle's code or QR token (pair.rs), from the address it paired from; anyone on the network with Trusted network on | Host must name the Kindle by address; an Origin must be the server's own, and a request another site's page makes is refused; 16 connections, a 4096-byte request whose head is in within 10 s, 30 s idle, a reader at 4 KB/s once 60 s have gone; renders forked, 2 at a time, others queued 2 minutes at most; a path is decoded once, and that one path decides whether a child renders it, what the log shows and what is answered, in the child too; a route's own words spelled with %-escapes are refused (400), only the names it carries may be; an export is made outside a child only when the fork fails |
-| Live view (`/live` and its streams, `POST /live/key`) | Live view is on | a browser paired with the Kindle's one-use code or QR token (pair.c) | sessions in an HttpOnly SameSite=Strict cookie, counted only from the address that paired; the key POST is bodyless, its event in a custom header, its preflight refused |
+| Live view (`/live` and its streams, `POST /live/key`) | Live view is on; over the USB cable too while its switch is (2.5), where the firewall takes this port and the address request (UDP 67) on the cable's interface alone | a browser paired with the Kindle's one-use code or QR token (pair.c) | sessions in an HttpOnly SameSite=Strict cookie, counted only from the address that paired; the key POST is bodyless, its event in a custom header, its preflight refused |
 | Send a PDF (`POST /upload`) | the Share screen is open | a paired browser (or any, with Trusted network on) that loaded the Share page (its token) | one send at a time, 64 MB at most, one Content-Length and each header the rules read once; the body only into one temporary file; the Kindle asks with the send's code, which only the sending page has; nothing kept without Import on the Kindle; 5 s before the next send after one ends |
 
 **The rules, in short.** While Share is open, a browser that loaded its page may send one PDF at a time; with Share
