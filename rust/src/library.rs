@@ -7210,8 +7210,8 @@ fn settings_cat_of(id: settingsmenu::SettingId) -> i32 {
 
 /// Whether Settings shows a row: its platform keeps what it does, and the link's rows only where the link can keep
 /// its keys (link::link_available).
-fn settings_item_shown(it: &settingsmenu::Item, classic: bool, services: Services) -> bool {
-    it.show.visible(classic, services) && (!matches!(it.show, settingsmenu::Show::Link) || crate::link::link_available() || cfg!(test))
+fn settings_item_shown(it: &settingsmenu::Item, services: Services) -> bool {
+    it.show.visible(services) && (!matches!(it.show, settingsmenu::Show::Link) || crate::link::link_available() || cfg!(test))
 }
 
 /// Maps a settings row to the hit id its action already handles: adding a row in settingsmenu.rs
@@ -7295,7 +7295,6 @@ fn draw_share_menu(a: &mut App) {
 /// settingsmenu.rs; this function only lays them out and maps each row to its action.
 fn draw_settings(a: &mut App) {
     let (aw, ah) = (a.w, a.h);
-    let classic = ui_theme() == UiTheme::Classic;
     let App {
         screen: c,
         lib,
@@ -7368,7 +7367,7 @@ fn draw_settings(a: &mut App) {
     let shown: Vec<&settingsmenu::Item> = cat
         .items
         .iter()
-        .filter(|it| settings_item_shown(it, classic, services))
+        .filter(|it| settings_item_shown(it, services))
         .collect();
     let list_area = Rect::new(content_x, list_top, content_w, content_bottom - list_top - ui_px(20.0));
     let list = ui_row_page(list_area, shown.len(), s.settings_rows_page, gui_row_h(), gui_row_min_h());
@@ -7386,11 +7385,7 @@ fn draw_settings(a: &mut App) {
                     settingsmenu::DISPLAY_NO_LIGHT
                 })
             }
-            settingsmenu::Label::Style => tr(if classic {
-                settingsmenu::STYLE_CLASSIC
-            } else {
-                settingsmenu::STYLE_GOTHIC
-            }),
+            settingsmenu::Label::Style => tr(spec().style_row),
             settingsmenu::Label::Font => {
                 label_buf.clear();
                 // (one of the owner's own fonts by its family's name, cut short as a name is; the theme's own
@@ -17179,7 +17174,7 @@ mod tests {
                     let want: Vec<i32> = cat
                         .items
                         .iter()
-                        .filter(|it| settings_item_shown(it, theme == UiTheme::Classic, sys_services()))
+                        .filter(|it| settings_item_shown(it, sys_services()))
                         .map(|it| setting_hit(it.id))
                         .collect();
                     let mut got: Vec<i32> = Vec::new();
