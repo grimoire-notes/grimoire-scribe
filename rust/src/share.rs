@@ -12,6 +12,7 @@
 //! (httpd.rs keeps the browsers that paired). Share's code is never on a stream: Live view's card takes Share's
 //! place while Live view is on.
 
+use crate::globalui::gui_ground;
 use crate::prelude::*;
 
 const H_DONE: i32 = 1;
@@ -207,7 +208,7 @@ fn draw_counter(a: &mut App) {
             viewers
         );
     }
-    canvas_fill(&mut a.screen, counter, 255);
+    gui_ground(&mut a.screen, a.w, a.h, counter);
     draw_line(
         &mut a.screen,
         FontFace::Regular,

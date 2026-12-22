@@ -223,7 +223,7 @@ pub fn dash_draw_item(c: &mut Canvas, r: Rect, i: usize, selected: bool) {
     let pad = col / 2;
     font_draw_left(c, FontFace::FixedBold, px, Rect::new(r.x + pad, r.y, lw, r.h), label, 0);
     let kx = r.x + pad + lw + col;
-    font_draw_left(c, FontFace::Fixed, px, Rect::new(kx, r.y, (r.x + r.w - kx).max(0), r.h), keys, 0x50);
+    font_draw_left(c, FontFace::Fixed, px, Rect::new(kx, r.y, (r.x + r.w - kx).max(0), r.h), keys, ui_gray(0x50));
     if selected {
         canvas_invert(c, r);
     }
@@ -243,7 +243,7 @@ pub fn dash_draw(c: &mut Canvas, area: Rect, sel: Option<usize>, info: &str) -> 
     for i in 0..DASH_ITEMS {
         dash_draw_item(c, l.items[i], i, sel == Some(i));
     }
-    font_draw_centered(c, FontFace::Fixed, px * 0.8, l.info, info, 0x70);
+    font_draw_centered(c, FontFace::Fixed, px * 0.8, l.info, info, ui_gray(0x70));
     font_with_icon_side_max(l.footer.w, || font_draw_icon(c, FontFace::Regular, FEATHER, l.footer, 0));
     c.clip = outer;
     l

@@ -11,6 +11,8 @@ use crate::browser::{Browser, BrowserResult, FilesPrefs, PickSpec};
 use crate::globalui::gui_status_h;
 use crate::kithost::{kit_keep, KitEvent};
 use crate::prelude::*;
+use crate::relief::relief_desk_dot;
+use crate::theme::{spec, Ground};
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
@@ -1559,7 +1561,7 @@ fn draw_panel(a: &mut App) {
         return;
     }
     // (the floating clock's outline: the toolbar and the clock match, issue #194)
-    ui_tray(c, p, ui_px(22.0), ui_px(2.0), head_h() - ui_px(4.0));
+    let inside = ui_tray(c, p, ui_px(22.0), ui_px(2.0), head_h() - ui_px(4.0));
     let mut x = p.x + ui_px(14.0);
     // (a column's width: the one column's panel less 14 px each side; two columns stand 14 px apart)
     let w = panel_w() - ui_px(28.0);
@@ -1655,7 +1657,7 @@ fn draw_panel(a: &mut App) {
     hits_add(&mut s.hits, pen, P_PENSET, 0);
     s.panel_cells.push(pen);
     y += btn_h() + gap();
-    ui_divider(c, x, x + w, y + div_h() / 2 - ui_px(6.0), ui_px(3.0), 160);
+    ui_tray_break(c, x, w, y + div_h() / 2 - ui_px(6.0), ui_px(3.0), 160);
     y += div_h();
     let h = if s.open { s.cur_hist() } else { None };
     let cu = h.is_some_and(|i| history_can_undo(&s.hist[i].h));
@@ -1694,7 +1696,7 @@ fn draw_panel(a: &mut App) {
         x = p.x + panel_col2_dx();
         y = top;
     } else {
-        ui_divider(c, x, x + w, y + div_h() / 2 - ui_px(6.0), ui_px(3.0), 160);
+        ui_tray_break(c, x, w, y + div_h() / 2 - ui_px(6.0), ui_px(3.0), 160);
         y += div_h();
     }
     let rp = Rect { x, y, w, h: btn_h() ,
@@ -1730,7 +1732,7 @@ fn draw_panel(a: &mut App) {
     hits_add(&mut s.hits, rl, P_LINKS, 0);
     s.panel_cells.push(rl);
     y += btn_h() + gap();
-    ui_divider(c, x, x + w, y + div_h() / 2 - ui_px(6.0), ui_px(3.0), 160);
+    ui_tray_break(c, x, w, y + div_h() / 2 - ui_px(6.0), ui_px(3.0), 160);
     y += div_h();
     // Widgets, Paper, Settings and Library (icons only, like the rest of the panel).
     let rest: [(IconKind, i32); 4] = [
@@ -1746,6 +1748,10 @@ fn draw_panel(a: &mut App) {
         hits_add(&mut s.hits, r, id, 0);
         s.panel_cells.push(r);
         y += btn_h() + gap();
+    }
+    // (the first two are the header's grip and its fold: they have no box)
+    for &r in &s.panel_cells[2..] {
+        ui_seat(c, inside, r, gap());
     }
 }
 
@@ -3430,9 +3436,14 @@ fn blit_hrow(
 /// Black and white come out the same under every waveform, so no refresh leaves a strip of another shade, and none
 /// flashes for it. The finest regular pattern at that level: one period of 2 pixels, no texture of its own to see at
 /// 300 dpi. Fixed to the screen, not the page, so it holds still while the page pans or a pinch scales it, and a
-/// rect drawn again fits the desk around it.
+/// rect drawn again fits the desk around it. A theme whose chrome lies on a desk of dots (theme.rs, Ground::Dots)
+/// has that one here too, black and white and fixed to the screen like the other.
 pub fn desk_px(x: i32, y: i32) -> u8 {
-    if (x | y) & 1 == 0 {
+    let dot = match spec().ground {
+        Ground::Paper => (x | y) & 1 == 0,
+        Ground::Dots => relief_desk_dot(x.div_euclid(ui_unit()), y.div_euclid(ui_unit())),
+    };
+    if dot {
         0
     } else {
         255
@@ -3442,9 +3453,21 @@ pub fn desk_px(x: i32, y: i32) -> u8 {
 /// The desk (desk_px) along `row`, the screen's row y from column x0.
 fn desk_row(row: &mut [u8], x0: i32, y: i32) {
     row.fill(255);
-    if y & 1 == 0 {
-        for p in row.iter_mut().skip((x0 & 1) as usize).step_by(2) {
-            *p = 0;
+    match spec().ground {
+        Ground::Paper => {
+            if y & 1 == 0 {
+                for p in row.iter_mut().skip((x0 & 1) as usize).step_by(2) {
+                    *p = 0;
+                }
+            }
+        }
+        Ground::Dots => {
+            let u = ui_unit();
+            let (cy, end) = (y.div_euclid(u), x0 + row.len() as i32);
+            for cx in (x0.div_euclid(u)..=end.div_euclid(u)).filter(|&cx| relief_desk_dot(cx, cy)) {
+                let (a, b) = ((cx * u).max(x0) - x0, (cx * u + u).min(end) - x0);
+                row[a.min(b) as usize..b as usize].fill(0);
+            }
         }
     }
 }
@@ -3945,11 +3968,11 @@ fn draw_tools(a: &mut App) {
     ui_button(c, hb, IconKind::None, "", if s.pin_mode { ButtonStyle::Primary } else { ButtonStyle::Plain },
     );
     let hh_in = ui_room(hb).h;
+    let icon_at = |b: Rect| ui_icon_within(b, Rect { x: b.x + ui_px(14.0), y: b.y + (hh_in - hi) / 2, w: hi, h: hi });
     ui_icon(
         c,
         if s.pin_mode { IconKind::Check } else { IconKind::Pin },
-        Rect { x: hb.x + ui_px(14.0), y: hb.y + (hh_in - hi) / 2, w: hi, h: hi ,
-        },
+        icon_at(hb),
         0,
     );
     ui_text(
@@ -3974,7 +3997,7 @@ fn draw_tools(a: &mut App) {
         let sw = clampi(lx + font_measure(FontFace::Caps, hs, sel) + pad, ui_px(210.0), w / 3);
         let sb = Rect { x: hb.x - ui_px(16.0) - sw, y: hb.y, w: sw, h: hh };
         ui_button(c, sb, IconKind::None, "", ButtonStyle::Plain);
-        ui_icon(c, IconKind::Lasso, Rect { x: sb.x + ui_px(14.0), y: sb.y + (hh_in - hi) / 2, w: hi, h: hi }, 0);
+        ui_icon(c, IconKind::Lasso, icon_at(sb), 0);
         ui_text(c, FontFace::Caps, hs, hs, Rect { x: sb.x + lx, y: sb.y, w: sb.w - lx - pad, h: hh_in }, sel, 1, true, 0);
         hits_add(&mut s.tools_hits, sb, P_PICK_SELECT, 0);
         // Stickers (issue #403), left of Select: the Stickers sheet, the saved selections to place on the page.
@@ -3985,7 +4008,7 @@ fn draw_tools(a: &mut App) {
         let kw = clampi(lx + font_measure(FontFace::Caps, hs, stk) + pad, ui_px(210.0), w / 4);
         let kb = Rect { x: sb.x - ui_px(16.0) - kw, y: hb.y, w: kw, h: hh };
         ui_button(c, kb, IconKind::None, "", ButtonStyle::Plain);
-        ui_icon(c, IconKind::Image, Rect { x: kb.x + ui_px(14.0), y: kb.y + (hh_in - hi) / 2, w: hi, h: hi }, 0);
+        ui_icon(c, IconKind::Image, icon_at(kb), 0);
         ui_text(c, FontFace::Caps, hs, hs, Rect { x: kb.x + lx, y: kb.y, w: kb.w - lx - pad, h: hh_in }, stk, 1, true, 0);
         hits_add(&mut s.tools_hits, kb, P_PICK_STICKERS, 0);
         title_end = kb.x;
@@ -4632,9 +4655,10 @@ fn compose(a: &mut App, r: Rect) {
         // a refresh of the groups where they moved, or of anything joined with them, would show that.
         let groups = editor_status_groups(a);
         let above = editor_bar_above(a);
+        let page = page_on_screen(a);
         let clip = a.screen.clip;
         canvas_set_clip(&mut a.screen, rect_intersect(clip, r));
-        crate::globalui::gui_status_bar_transparent(&mut a.screen, a.w, status_bar_time(whole), &above, &groups);
+        crate::globalui::gui_status_bar_transparent(&mut a.screen, a.w, status_bar_time(whole), &above, &groups, page);
         a.screen.clip = clip;
         if whole {
             ed(a).bar_drawn = Some(groups);
@@ -4718,7 +4742,8 @@ pub fn editor_bar_heal(a: &mut App) -> Rect {
     }
     let r = (0..2)
         .filter(|&k| drawn.boxes()[k] != now.boxes()[k])
-        .fold(RECT_EMPTY, |u, k| rect_union(u, rect_union(drawn.boxes()[k], now.boxes()[k])));
+        .flat_map(|k| [drawn.boxes()[k], now.boxes()[k]])
+        .fold(RECT_EMPTY, |u, b| rect_union(u, crate::globalui::gui_status_group_reach(a.w, b)));
     if !rect_is_empty(r) {
         // (within r alone: a menu over it, as the tool picker, would otherwise draw itself whole again, its blended
         // edges over themselves outside r, which this refresh does not send)
@@ -20678,6 +20703,37 @@ mod tests {
                 assert_eq!(fast.px, got.px, "fast and bilinear differ at zoom={zoom} ox={ox} oy={oy}");
             }
         }
+    }
+
+    // Where the chrome lies on a desk of dots, the desk round a page is that one: a row of it drawn from any column, and
+    // a rect, are what the chrome's ground has there.
+    #[test]
+    fn the_desk_is_the_chromes_where_that_is_a_desk() {
+        for dpi in [300.0, 212.0, 331.0] {
+            assert_eq!(font_init(), 0);
+            ui_init(dpi);
+            ui_in_theme(UiTheme::Retro, || {
+                let (mut want, mut got) = (Canvas::default(), Canvas::default());
+                assert_eq!((canvas_init(&mut want, 97, 61), canvas_init(&mut got, 97, 61)), (0, 0));
+                ui_ground(&mut want, Rect::new(0, 0, 97, 61));
+                desk_fill(&mut got, Rect::new(0, 0, 97, 61));
+                assert!(want.px == got.px, "{dpi}");
+                got.px.fill(9);
+                for (x0, w) in [(0, 13), (13, 0), (13, 1), (14, 83)] {
+                    for y in 0..61 {
+                        let at = (y * got.stride + x0) as usize;
+                        desk_row(&mut got.px[at..at + w], x0, y);
+                    }
+                }
+                for y in 0..61 {
+                    for x in 0..97 {
+                        let at = (y * got.stride + x) as usize;
+                        assert_eq!((got.px[at], desk_px(x, y)), (want.px[at], want.px[at]), "{x},{y} at {dpi}");
+                    }
+                }
+            });
+        }
+        ui_init(300.0);
     }
 
     #[test]

@@ -13,7 +13,7 @@
 //! until then, and when the worker refuses it or none can be had, a card or a page shows what it
 //! shows for a picture that is missing.
 
-use crate::globalui::{gui_button, gui_button_h, gui_button_row, gui_chip, gui_chip_h, gui_chip_w, gui_ends, gui_gap, gui_header, gui_icon_button, gui_margin, gui_radius};
+use crate::globalui::{gui_button, gui_button_h, gui_button_row, gui_chip, gui_chip_h, gui_chip_w, gui_ends, gui_gap, gui_ground, gui_header, gui_icon_button, gui_margin, gui_radius};
 use crate::pkgpics::{picture_cached, picture_request, Ask, Cached, PicForm, PicSrc};
 use crate::prelude::*;
 use crate::sha256::sha256_of;
@@ -2859,7 +2859,7 @@ fn store_page(c: &mut Canvas, aw: i32, ah: i32, title: &str, back: bool, tools: 
 
 /// store_page, with the list's tools: Refresh, Search and (`repo`, Developer mode only) Install from GitHub.
 fn store_page_with(c: &mut Canvas, aw: i32, ah: i32, title: &str, back: bool, tools: bool, repo: bool) -> StorePage {
-    canvas_fill(c, Rect::new(0, 0, aw, ah), 255);
+    gui_ground(c, aw, ah, Rect::new(0, 0, aw, ah));
     let mut actions: Vec<(IconKind, i32)> = Vec::with_capacity(4);
     if tools {
         actions.push((IconKind::Update, 0));

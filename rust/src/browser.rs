@@ -31,7 +31,7 @@
 use crate::bgwork_copy::{copy_refusal, copy_request, CopyFail, CopyTo};
 use crate::bgwork_previews::{CoverTiles, TileShow, PREVIEW_H, PREVIEW_W};
 use crate::fsview::*;
-use crate::globalui::{gui_header, gui_margin};
+use crate::globalui::{gui_ground_on, gui_ground_text, gui_header, gui_margin, gui_page_panel_over, gui_pager_rule};
 use crate::home::{home_folder_ok, Home};
 use crate::prelude::*;
 
@@ -822,6 +822,10 @@ pub(crate) fn empty_size(b: u64) -> String {
     }
 }
 
+// The panel the list is on in a theme with a desk: it ends at the pager's rule.
+fn page_panel(aw: i32, ah: i32) -> Rect {
+    gui_page_panel_over(aw, ah - u(170.0) - 2 * ui_unit())
+}
 fn u(v: f32) -> i32 {
     ui_px(v)
 }
@@ -3659,7 +3663,7 @@ impl Browser {
         self.per_last = per;
         self.screen = self.screen.min(self.rows.len().saturating_sub(1) / per);
         let c = &mut a.screen;
-        canvas_fill(c, Rect::new(0, 0, aw, ah), 255);
+        gui_ground_on(c, page_panel(aw, ah), Rect::new(0, 0, aw, ah));
         let m = gui_margin();
         // (no Back at the folder that is home, 2.2, issue #160: nothing is further up for it, as at the Library's
         // top, and the title stands where the Library's does; the path bar's parts still open the folders above)
@@ -3761,11 +3765,14 @@ impl Browser {
         let pages = self.pages(ah);
         let y = ah - u(170.0);
         let c = &mut a.screen;
-        ui_rule(c, 0, aw, y - u(10.0), u(3.0), 0);
+        gui_pager_rule(c, aw, y - u(10.0), u(3.0));
         let pr = Rect::new(m, y + u(15.0), u(220.0), u(170.0) - u(30.0));
         let nr = Rect::new(aw - m - u(220.0), pr.y, u(220.0), pr.h);
         ui_button(c, pr, IconKind::Prev, "", if self.screen > 0 { ButtonStyle::Plain } else { ButtonStyle::Disabled });
         ui_button(c, nr, IconKind::Next, "", if self.screen + 1 < pages { ButtonStyle::Plain } else { ButtonStyle::Disabled });
+        for r in [pr, nr] {
+            ui_seat(c, Rect::new(0, 0, aw, ah), r, 2 * ui_unit());
+        }
         if self.screen > 0 {
             hits_add(&mut self.hits, pr, B_PREV, 0);
         }
@@ -3774,7 +3781,7 @@ impl Browser {
         }
         // TRANSLATORS: between the Library's page buttons (1320 px at 44 px).
         let pl = cformat!(tr("Page %d of %d"), self.screen as i32 + 1, pages as i32);
-        font_draw_centered(c, FontFace::Bold, ui_text_size(), Rect::new(pr.x + pr.w, pr.y, nr.x - pr.x - pr.w, pr.h), &pl, 0);
+        gui_ground_text(c, Rect::new(pr.x + pr.w, pr.y, nr.x - pr.x - pr.w, pr.h), FontFace::Bold, ui_text_size(), &pl);
         if self.card.is_some() {
             self.draw_card(a);
         }
@@ -4092,7 +4099,7 @@ impl Browser {
         let boxed = selecting && self.selectable(row);
         let picked = boxed && self.is_selected(row);
         let more = !selecting && self.has_card(i);
-        canvas_fill(c, Rect::new(r.x - u(4.0), r.y - u(4.0), r.w + u(8.0), r.h + u(8.0)), 255);
+        gui_ground_on(c, page_panel(c.w, c.h), Rect::new(r.x - u(4.0), r.y - u(4.0), r.w + u(8.0), r.h + u(8.0)));
         ui_box(c, r, u(12.0), 0, if picked { u(9.0) } else { u(3.0) });
         let r = ui_room(r);
         // (a file Grimoire cannot use, and a link, greyed: Show all lists them so the folder is seen whole)
@@ -4169,7 +4176,7 @@ impl Browser {
     /// pixel), the hourglass while it is to come, else the kind's icon; its name under it, and under that what the
     /// list's row says of an import.
     fn draw_tile(&mut self, c: &mut Canvas, r: Rect, i: usize) {
-        canvas_fill(c, rect_inflate(r, u(4.0)), 255);
+        gui_ground_on(c, page_panel(c.w, c.h), rect_inflate(r, u(4.0)));
         let name_h = u(70.0);
         let pic = Rect::new(r.x, r.y, r.w, r.h - name_h - u(10.0));
         let s = (pic.w as f32 / PREVIEW_W as f32).min(pic.h as f32 / PREVIEW_H as f32).min(1.0);

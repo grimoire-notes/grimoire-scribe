@@ -630,7 +630,7 @@ pub fn mini_draw_line(c: &mut Canvas, r: Rect, m: &Mini) {
     let t = m.input.text();
     // (a file prompt's text before a restart in the marker gray: file-name-shadow-mode)
     let shadow = m.path.as_ref().map_or(0, |p| p.shadow.min(t.len()));
-    let x2 = left + font_draw(c, FontFace::Fixed, px, left, base, &t[..shadow], 0x80);
+    let x2 = left + font_draw(c, FontFace::Fixed, px, left, base, &t[..shadow], ui_gray(0x80));
     font_draw(c, FontFace::Fixed, px, x2, base, &t[shadow..], 0);
     canvas_fill(c, Rect::new(cx, base - asc, ui_px(4.0).max(2), asc + desc), 0);
     canvas_reset_clip(c);
@@ -657,14 +657,14 @@ pub fn mini_draw_rows(c: &mut Canvas, r: Rect, m: &Mini, max: usize, row_h: i32)
         let lead = if k == 0 { format!("{} ", mini_count(m)) } else { String::new() };
         let lw = if lead.is_empty() { 0 } else { font_measure(FontFace::Fixed, px, &lead) };
         if !lead.is_empty() {
-            font_draw_left_name(c, FontFace::Fixed, px, Rect::new(row.x + pad, row.y, lw, row.h), &lead, 0x50);
+            font_draw_left_name(c, FontFace::Fixed, px, Rect::new(row.x + pad, row.y, lw, row.h), &lead, ui_gray(0x50));
         }
         let note = (i < m.shown.len()).then(|| m.cands[m.shown[i]].note.as_str()).unwrap_or("");
         let nw = if note.is_empty() { 0 } else { font_measure(FontFace::Fixed, px, note) + pad };
         let tr_ = Rect::new(row.x + pad + lw, row.y, (row.w - 2 * pad - lw - nw).max(0), row.h);
         font_draw_left_name(c, FontFace::Fixed, px, tr_, &text, 0);
         if !note.is_empty() {
-            font_draw_left_name(c, FontFace::Fixed, px, Rect::new(row.x + row.w - pad - nw + pad, row.y, nw - pad, row.h), note, 0x70);
+            font_draw_left_name(c, FontFace::Fixed, px, Rect::new(row.x + row.w - pad - nw + pad, row.y, nw - pad, row.h), note, ui_gray(0x70));
         }
         if i == m.sel && !m.path.as_ref().is_some_and(|p| p.prompt_sel) {
             canvas_invert(c, row);

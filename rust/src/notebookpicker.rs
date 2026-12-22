@@ -1,6 +1,7 @@
 //! A link destination browser. Selecting a notebook never replaces the editor's unsaved origin.
 //! Copy to notebook... uses it too (start_copy): then the open notebook is not listed, and a page tile
 //! (the copies go before it) or At the end says where the pages go.
+use crate::globalui::{gui_ground_on, gui_page_panel_wide};
 use crate::prelude::*;
 
 #[derive(Default)]
@@ -59,7 +60,7 @@ impl NotebookPicker {
     pub fn draw(&mut self,a:&mut App) {
         hits_clear(&mut self.hits);
         let w=a.w;let h=a.h;let u=ui_px;
-        canvas_fill(&mut a.screen,Rect::new(0,0,w,h),255);
+        gui_ground_on(&mut a.screen,gui_page_panel_wide(w,h,false),Rect::new(0,0,w,h));
         let back=Rect::new(u(30.0),u(20.0),u(150.0),u(150.0));
         ui_button(&mut a.screen,back,IconKind::Back,"",ButtonStyle::Plain);
         hits_add(&mut self.hits,back,1,0);
@@ -144,7 +145,7 @@ impl NotebookPicker {
             if only.is_some_and(|o|!o.contains(&nb.page_ids[i])) {continue;}
             let n=(i-first) as i32;let r=Rect::new(gap+n%cols*(cw+gap),u(220.0)+n/cols*ch,cw,u(235.0));
             let cell=Rect::new(r.x,r.y,r.w,ch-u(15.0));
-            if only.is_some() {canvas_fill(&mut a.screen,cell,255);}
+            if only.is_some() {gui_ground_on(&mut a.screen,gui_page_panel_wide(w,h,false),cell);}
             match self.cache.tile(nb,nb.page_ids[i],&mut self.previews,rect_contains_rect(a.screen.clip,r)) {
                 Tile::Preview(thumb)=>canvas_blit_fit(&mut a.screen,thumb,r),
                 Tile::Loading=>ui_tile_loading(&mut a.screen,r),

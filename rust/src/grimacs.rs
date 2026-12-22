@@ -20,6 +20,7 @@
 //!   over a buffer's edits without a yes (grimacscmd.rs).
 
 use crate::fsview::StoragePath;
+use crate::globalui::{gui_ground_on, gui_page_panel_over, gui_page_panel_wide};
 use crate::grimacscmd as cmd;
 use crate::grimacsdash::{dash_draw, dash_draw_item, dash_layout, DASH_ITEMS};
 use crate::grimacsinit::Found;
@@ -488,6 +489,16 @@ pub fn grimacs_frame(aw: i32, ah: i32, bottom: i32) -> GrimacsFrame {
     GrimacsFrame { body, mode, echo, head }
 }
 
+/// The panel all of it is on in a theme with a desk (globalui.rs, gui_ground_on): the page's, down past the echo row,
+/// which stands lower than the margin; the whole screen where there is no room for a header.
+fn page_panel(aw: i32, ah: i32, head: bool) -> Rect {
+    if head {
+        gui_page_panel_over(aw, ah - 3 * ui_unit())
+    } else {
+        gui_page_panel_wide(aw, ah, false)
+    }
+}
+
 // ---- buffers ----
 
 /// The buffers' first three: the dashboard, *scratch* and *Messages*, made at init.
@@ -608,9 +619,9 @@ pub(crate) fn draw_all(a: &mut App) {
         return;
     }
     let (aw, ah) = (a.w, a.h);
-    canvas_fill(&mut a.screen, Rect::new(0, 0, aw, ah), 255);
     let drawn = drawn_now(a);
     let frame = drawn.frame;
+    gui_ground_on(&mut a.screen, page_panel(aw, ah, frame.head), Rect::new(0, 0, aw, ah));
     let (title, kind, capture, ro) = (drawn.title.clone(), drawn.kind, drawn.capture, drawn.ro);
     let mut actions: Vec<(IconKind, i32)> = if kind == Kind::Dashboard {
         vec![(IconKind::Search, H_FIND)]
@@ -712,7 +723,7 @@ pub(crate) fn paint_body(a: &mut App, full: bool, follow: bool) {
         // TRANSLATORS: the line over a capture buffer in Grimacs (org-capture's own words): C-c C-c and C-c C-k are
         // keys (keep them). One line of about 1700 px at 44 px in the fixed face.
         let msg = tr("Capture buffer. Finish ‘C-c C-c’, abort ‘C-c C-k’.");
-        font_draw_left(&mut a.screen, FontFace::Fixed, ui_text_size() * 0.85, r, msg, 0x50);
+        font_draw_left(&mut a.screen, FontFace::Fixed, ui_text_size() * 0.85, r, msg, ui_gray(0x50));
     }
     let rects = paint_doc(a, full, follow, false);
     if full {
@@ -936,7 +947,7 @@ fn draw_wk(a: &mut App) {
         let kw = font_measure(FontFace::FixedBold, px, &row.key);
         font_draw_left_name(&mut a.screen, FontFace::FixedBold, px, Rect::new(r.x, r.y, kw, r.h), &row.key, 0);
         let rest = format!(" → {}", row.desc);
-        font_draw_left_name(&mut a.screen, FontFace::Fixed, px, Rect::new(r.x + kw, r.y, (r.w - kw).max(0), r.h), &rest, if row.group { 0x50 } else { 0 });
+        font_draw_left_name(&mut a.screen, FontFace::Fixed, px, Rect::new(r.x + kw, r.y, (r.w - kw).max(0), r.h), &rest, if row.group { ui_gray(0x50) } else { 0 });
         rects.push(r);
     }
     let area = Rect::new(content.x - ui_px(40.0), ah - h - ui_px(40.0), content.w + ui_px(80.0), h + ui_px(40.0));
@@ -983,7 +994,8 @@ pub(crate) fn redraw_over(a: &mut App, fast: bool) {
         return;
     }
     s.redraws += 1;
-    canvas_fill(&mut a.screen, old, 255);
+    let (panel, screen) = (page_panel(a.w, a.h, now.frame.head), &mut a.screen);
+    gui_ground_on(screen, panel, old);
     let s = st(a);
     hits_clear(&mut s.hits);
     for &(r, id) in &s.head_hits {

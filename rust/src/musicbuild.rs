@@ -273,7 +273,7 @@ pub fn musicbuild_draw(b: &mut MusicBuild, a: &mut App) -> Rect {
         let btn = [(B_REMOVE, IconKind::Close, b.m.n > 1), (B_DOWN, IconKind::Down, i + 1 < b.m.n), (B_UP, IconKind::Up, i > 0)];
         for (id, ic, ok) in btn {
             let br = Rect { x: bx, y: row.y + pad, w: bs, h: bs };
-            ui_button(c, br, ic, "", if ok { ButtonStyle::Plain } else { ButtonStyle::Disabled });
+            ui_button(c, ui_within(row, br), ic, "", if ok { ButtonStyle::Plain } else { ButtonStyle::Disabled });
             if ok {
                 hits_add(&mut b.hits, rect_inflate(br, pad / 2), id, i);
             }

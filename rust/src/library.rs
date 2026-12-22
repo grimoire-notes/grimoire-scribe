@@ -3,7 +3,7 @@
 
 use crate::prelude::*;
 use crate::appicon::AppIcon;
-use crate::globalui::{gui_app_h, gui_app_show_all, gui_app_square, gui_app_square_side, gui_button, gui_chip, gui_chip_h, gui_fab, gui_foot_rule, gui_gap, gui_hair_rule, gui_hair_rule_h, gui_head_h, gui_header, gui_icon_button, gui_margin, gui_page_title, gui_page_title_chosen, gui_popup, gui_radius, gui_row_h, gui_row_min_h, gui_section_break, gui_section_break_half, gui_select, gui_select_h, gui_sheet_top, gui_status_bar, gui_status_h, gui_title_rule, gui_title_rule_h, gui_top_button_h, GuiFabShape, GuiPopupItem};
+use crate::globalui::{gui_app_h, gui_app_show_all, gui_app_square, gui_app_square_side, gui_button, gui_chip, gui_chip_h, gui_fab, gui_foot_rule, gui_gap, gui_ground, gui_ground_on, gui_hair_rule, gui_hair_rule_h, gui_head_h, gui_header, gui_icon_button, gui_margin, gui_page_panel, gui_page_panel_over, gui_page_span, gui_page_title, gui_page_title_chosen, gui_popup, gui_radius, gui_row_h, gui_row_min_h, gui_section_break, gui_section_break_half, gui_select, gui_select_h, gui_sheet_top, gui_status_bar, gui_status_h, gui_title_rule, gui_title_rule_h, gui_top_button_h, GuiFabShape, GuiPopupItem};
 use crate::settingsmenu;
 use crate::ui::{ui_row, ui_row_page, ui_row_pager, Row as UiRow};
 use crate::browser::{BrowseMode, Browser, BrowserResult, FilesPrefs, PickSpec};
@@ -2430,7 +2430,9 @@ fn draw_folder_face(c: &mut Canvas, s: &mut LibraryState, tb: Rect, path: &str, 
         canvas_blit_fit(c, pv, rect_inflate(tb, -ui_px(3.0)));
         c.clip = saved;
     } else {
-        draw_folder_art(c, &look.icon, rect_inflate(tb, -inset));
+        let art = rect_inflate(tb, -inset);
+        draw_folder_art(c, &look.icon, art);
+        ui_whole(c, art);
     }
 }
 
@@ -2600,7 +2602,9 @@ fn draw_folder_look(a: &mut App) {
             tw,
         );
         canvas_fill(c, tile, 255);
-        (def.art)(c, rect_inflate(tile, -ui_px(30.0)));
+        let art = rect_inflate(tile, -ui_px(30.0));
+        (def.art)(c, art);
+        ui_whole(c, art);
         let sel = def.name == current;
         ui_picture_frame(c, rect_inflate(tile, if sel { ui_px(8.0) } else { 0 }), ui_px(12.0), 0, if sel { ui_px(9.0) } else { ui_px(3.0) });
         font_draw_centered(c, FontFace::Regular, ui_small_size(), Rect::new(tile.x, tile.y + tw, tile.w, label_h), def.name, ui_gray(60));
@@ -2813,7 +2817,7 @@ fn draw_base(a: &mut App) {
     let App { screen: c, lib, .. } = a;
     let s = lib.as_deref_mut().unwrap();
     hits_clear(&mut s.hits);
-    canvas_fill(c, Rect::new(0, 0, aw, ah), 255);
+    gui_ground(c, aw, ah, Rect::new(0, 0, aw, ah));
 
     // The status bar (2.3, issue #209): time and date, Wi-Fi and Bluetooth, the battery. The minute it
     // is drawn with is the one library_tick compares: a tick draws the home again only once the
@@ -2850,9 +2854,9 @@ fn draw_base(a: &mut App) {
     // app row and the sorting line, the light rule between the sorting line and the cards, and the foot rule over the
     // pager and the + button, each in the paper between two parts (the bands above draw_base). The title and foot
     // rules run from the screen's left edge to its right (#337, the owner: "The outer ones at least need to go all
-    // the way across the screen"), closing the page across its whole width; the two inner marks run from margin to
-    // margin, the section break's lozenge on the screen's centre.
-    let (ex0, ex1) = (0, aw);
+    // the way across the screen"), closing the page across its whole width (on a desk across its panel); the two inner
+    // marks run from margin to margin, the section break's lozenge on the screen's centre.
+    let (ex0, ex1) = gui_page_span(aw, gui_page_panel(aw, ah));
     let (rx0, rx1) = (m, aw - m);
     // (the section break is drawn after the row, centred under its lowest name: section_break_cy)
     gui_title_rule(c, ex0, ex1, title_rule_y());
@@ -6842,21 +6846,10 @@ fn draw_shape_thumb(c: &mut Canvas, r: Rect, g: &FsGesture) {
     let side_x = (r.w - 2 * pad).max(1);
     let side_y = (r.h - 2 * pad).max(1);
     let sample = &g.samples[fs_medoid(g).min(g.n - 1)];
-    for i in 1..FS_N {
-        let x0 = r.x + pad + sample.xy[(i - 1) * 2] as i32 * side_x / 255;
-        let y0 = r.y + pad + sample.xy[(i - 1) * 2 + 1] as i32 * side_y / 255;
-        let x1 = r.x + pad + sample.xy[i * 2] as i32 * side_x / 255;
-        let y1 = r.y + pad + sample.xy[i * 2 + 1] as i32 * side_y / 255;
-        canvas_line_aa(
-            c,
-            x0 as f32,
-            y0 as f32,
-            x1 as f32,
-            y1 as f32,
-            ui_px(3.0) as f32,
-            0,
-        );
-    }
+    let pts: Vec<(f32, f32)> = (0..FS_N)
+        .map(|i| ((r.x + pad + sample.xy[i * 2] as i32 * side_x / 255) as f32, (r.y + pad + sample.xy[i * 2 + 1] as i32 * side_y / 255) as f32))
+        .collect();
+    ui_poly(c, &pts, ui_px(3.0) as f32, 0);
     let clip = rect_intersect(r, c.clip);
     for y in clip.y..clip.y + clip.h {
         for x in clip.x..clip.x + clip.w {
@@ -7183,7 +7176,9 @@ pub(crate) fn settings_page(
     back: bool,
     footer: bool,
 ) -> SettingsPage {
-    canvas_fill(c, Rect::new(0, 0, aw, ah), 255);
+    // (a control in the strip at the foot is lower than a page's margin, and the panel goes down past it)
+    let panel = if footer { gui_page_panel_over(aw, ah - 3 * ui_unit()) } else { gui_page_panel(aw, ah) };
+    gui_ground_on(c, panel, Rect::new(0, 0, aw, ah));
     // Every page carries the app's chrome: the one status bar and header the home uses.
     let pad = gui_margin();
     let (head, actions) = gui_header(c, aw, title, back, &[(IconKind::Close, 0)]);
@@ -8146,7 +8141,7 @@ fn draw_apps(a: &mut App) {
     let apps = home_apps(&a.settings);
     let App { screen: c, lib, .. } = a;
     let s = lib.as_deref_mut().unwrap();
-    canvas_fill(c, Rect::new(0, 0, aw, ah), 255);
+    gui_ground(c, aw, ah, Rect::new(0, 0, aw, ah));
     let (_, actions) = gui_header(c, aw, tr("Apps"), false, &[(IconKind::Close, H_APPS_CLOSE)]);
     hits_add(&mut s.hits, actions[0].0, H_APPS_CLOSE, 0);
     let m = margin();
@@ -14583,9 +14578,11 @@ mod tests {
                                 assert!(hit.h == sq.h + crate::globalui::gui_app_label_gap() + crate::globalui::gui_app_label_line_h() || hit.h == apps_h(), "{at} {i}: one line or two: {hit:?}");
                                 // (the launcher's column: its step centred on the square, from its top to its room's foot)
                                 let col = Rect::new(sq.x + (sq.w - step) / 2, sq.y, step, apps_h());
+                                // (as much of it as is inside the page's panel, whose edge is in the margin)
+                                let col = crate::globalui::gui_page_inside(rect_intersect(col, Rect::new(0, 0, w, h)), gui_page_panel(w, h));
                                 let mut outside = Vec::new();
                                 for y in col.y..col.y + col.h {
-                                    for x in col.x.max(0)..(col.x + col.w).min(w) {
+                                    for x in col.x..col.x + col.w {
                                         if a.screen.px[(y * a.screen.stride + x) as usize] < 255 && !rect_contains(hit, x, y) {
                                             outside.push((x, y));
                                         }
@@ -14707,15 +14704,16 @@ mod tests {
                     assert_eq!(marks.iter().map(|m| m.0).collect::<Vec<_>>(), ["title", "break", "light", "foot"], "{at}");
                     assert!(marks.windows(2).all(|p| p[0].1 + p[0].2 < p[1].1), "{at}: top to bottom: {marks:?}");
                     // The title rule and the foot rule run from the screen's left edge to its right (#337), drawn
-                    // there to the first and the last column; the section break and the light rule from margin to
-                    // margin, paper beside them.
+                    // there to the first and the last column, or as far as the page's panel has room for them; the
+                    // section break and the light rule from margin to margin, paper beside them.
                     let mg = margin();
                     let ends: Vec<(i32, i32)> = marks.iter().map(|k| (k.3, k.4)).collect();
-                    assert_eq!(ends, [(0, w), (mg, w - mg), (mg, w - mg), (0, w)], "{at}");
+                    let (x0, x1) = crate::globalui::gui_page_span(w, gui_page_panel(w, h));
+                    assert_eq!(ends, [(x0, x1), (mg, w - mg), (mg, w - mg), (x0, x1)], "{at}");
                     let px = |x: i32, y: i32| a.screen.px[(y * a.screen.stride + x) as usize];
                     for k in [&marks[0], &marks[3]] {
                         let y = (k.1..k.1 + k.2).find(|&y| px(w / 2, y) == 0).unwrap_or(-1);
-                        assert!(y >= 0 && px(0, y) == 0 && px(w - 1, y) == 0, "{at}: {} at row {y}", k.0);
+                        assert!(y >= 0 && px(x0, y) == 0 && px(x1 - 1, y) == 0, "{at}: {} at row {y}", k.0);
                     }
                     let light = marks[2].1;
                     let gray = if theme == UiTheme::Retro { 0 } else { 136 }; // (its first dot)

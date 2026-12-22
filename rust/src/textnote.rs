@@ -52,6 +52,7 @@
 //!   Grimacs's buffers share; this screen holds one, with its file, its header, its keyboard and its saving.
 
 use crate::fsview::StoragePath;
+use crate::globalui::gui_ground;
 use crate::notelink::{link_at, link_target, LinkTo};
 use crate::prelude::*;
 use crate::textedit::{EditKind, History, Sel, TextBuf, TEXT_MAX};
@@ -332,7 +333,7 @@ fn touch_context(a: &mut App) {
 fn draw_all(a: &mut App) {
     let (aw, ah) = (a.w, a.h);
     let full = Rect::new(0, 0, aw, ah);
-    canvas_fill(&mut a.screen, full, 255);
+    gui_ground(&mut a.screen, aw, ah, full);
     let (readonly, name) = (st(a).doc.readonly, st(a).name.clone());
     let title = if readonly {
         // TRANSLATORS: a text note's title (the header, about 1200 px at 56 px) for a file it cannot change (outside

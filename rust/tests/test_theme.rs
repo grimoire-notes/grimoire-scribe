@@ -382,9 +382,9 @@ fn retro_is_black_and_white() {
 
 type Shape = (&'static str, fn(&mut Canvas, Rect));
 /// How many of the first of SHAPES may be as small as an icon.
-const SMALL: usize = 11;
+const SMALL: usize = 17;
 /// Every element that has a line, an edge, a dot or a pattern, with no text and no icon in it, drawn in a rect.
-const SHAPES: [Shape; 39] = [
+const SHAPES: [Shape; 50] = [
     ("a box", |c, r| ui_box(c, r, 16, 0, 3)),
     ("a primary box", |c, r| ui_box(c, r, 16, 0, 6)),
     ("a picked box", |c, r| ui_box(c, r, 16, 0, 9)),
@@ -396,6 +396,12 @@ const SHAPES: [Shape; 39] = [
     ("a picture's frame", |c, r| ui_picture_frame(c, r, 16, 0, 4)),
     ("a picked picture's frame", |c, r| ui_picture_frame(c, r, 16, 0, 9)),
     ("the focus", |c, r| ui_focus_frame(c, r, 16, 6)),
+    ("a disc", |c, r| ui_disc(c, middle(r).0, middle(r).1, r.h as f32 / 2.0, 0)),
+    ("a ring", |c, r| ui_ring(c, middle(r).0, middle(r).1, r.h as f32 / 2.0, 3.0)),
+    ("a graph's dot, of one link", |c, r| ui_graph_dot(c, middle(r).0, middle(r).1, r.h as f32 / 2.0, 3.0, 1)),
+    ("a graph's dot, of two", |c, r| ui_graph_dot(c, middle(r).0, middle(r).1, r.h as f32 / 2.0, 3.0, 2)),
+    ("a graph's dot, of many", |c, r| ui_graph_dot(c, middle(r).0, middle(r).1, r.h as f32 / 2.0, 3.0, 4)),
+    ("a lozenge", |c, r| ui_lozenge(c, middle(r).0, middle(r).1, r.h as f32 / 2.0, 0)),
     ("a line", |c, r| ui_hline(c, r.x, r.x + r.w, r.y, 3, 120)),
     ("a line down", |c, r| ui_vline(c, r.x, r.y, r.y + r.h, 2, 0)),
     ("a divider", |c, r| ui_divider(c, r.x, r.x + r.w, r.y, 2, 190)),
@@ -424,7 +430,21 @@ const SHAPES: [Shape; 39] = [
     ("a select", |c, r| gui_select(c, r, "", "")),
     ("the + button", |c, r| _ = gui_fab(c, r, IconKind::None)),
     ("a battery", |c, r| gui_battery(c, r, 100)),
+    ("a curve", |c, r| ui_poly(c, &[(r.x as f32, r.y as f32), (r.x as f32 + 61.0, r.y as f32 + 90.0), (r.x as f32 + 117.0, r.y as f32 + 4.0)], 6.0, 0)),
+    ("a curve in dashes", |c, r| ui_dash_poly(c, &[(r.x as f32, r.y as f32), (r.x as f32 + 61.0, r.y as f32 + 90.0)], 5, 20, 14, 3)),
+    ("a sheet from the top", |c, r| ui_drawer(c, r, 2)),
+    ("a tray with a control on it", |c, r| {
+        let inside = ui_tray(c, r, 16, 2, 20);
+        let control = Rect::new(r.x + 14, r.y + 40, 60, 60);
+        ui_box(c, control, 16, 0, 3);
+        ui_seat(c, inside, control, 8);
+    }),
+    ("text on the desk", |c, r| gui_ground_text(c, r, FontFace::Bold, 44.0, "")),
 ];
+/// The middle of r.
+fn middle(r: Rect) -> (f32, f32) {
+    (r.x as f32 + r.w as f32 / 2.0, r.y as f32 + r.h as f32 / 2.0)
+}
 
 // A line, an edge or a dot is as thick as a whole number of units, at every density and wherever it stands: over what a
 // shape draws, no run of black pixels is thinner than that, or a unit and a part. (A box's own width is any number: a
@@ -478,6 +498,37 @@ fn the_desk_is_the_same_whatever_part_of_it_is_drawn() {
         let dark = (0..square).flat_map(|y| (0..square).map(move |x| (x, y))).filter(|&(x, y)| whole.px[(y * whole.stride + x) as usize] == 0).count() as i32;
         assert_eq!(dark * 8, square * square, "{dpi} dpi");
         assert_eq!(grays(&whole), []);
+    }
+    // A part of a screen's ground, the panel its page is on over the desk, is what the whole has there; no edge of the panel
+    // cuts a dot of the desk, and nothing of the page is on the desk where a screen's margin is.
+    for (dpi, u) in DENSITIES.into_iter().zip([4, 3, 4]) {
+        for (what, panel) in [
+            ("a header's", gui_page_panel as fn(i32, i32) -> Rect),
+            ("Files'", |w, h| gui_page_panel_over(w, h - 170)),
+            ("the Graph's", |w, h| gui_page_panel_wide(w, h, true)),
+            ("a picker's", |w, h| gui_page_panel_wide(w, h, false)),
+        ] {
+            let mut on = RECT_EMPTY;
+            let whole = in_retro(dpi, |s| {
+                on = panel(W, H);
+                gui_ground_on(&mut s.c, on, Rect::new(0, 0, W, H));
+            });
+            let parts = in_retro(dpi, |s| {
+                for y in (0..H).step_by(97) {
+                    for x in (0..W).step_by(131) {
+                        gui_ground_on(&mut s.c, on, Rect::new(x, y, 131, 97));
+                    }
+                }
+            });
+            assert!(whole.px == parts.px, "{what}, {dpi} dpi");
+            let at = |x: i32, y: i32| whole.px[(y * whole.stride + x) as usize];
+            for y in (0..=H - u).step_by(u as usize) {
+                for x in (0..=W - u).step_by(u as usize) {
+                    let same = (0..u * u).all(|k| at(x + k % u, y + k / u) == at(x, y));
+                    assert!(same || rect_contains_rect(on, Rect::new(x, y, u, u)), "{what}, {dpi} dpi: a dot cut at {x}, {y}");
+                }
+            }
+        }
     }
     // (plain paper in the others)
     for theme in UiTheme::ALL.into_iter().filter(|&t| t != UiTheme::Retro) {

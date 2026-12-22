@@ -152,7 +152,7 @@ pub fn savedpens_draw_button(c: &mut Canvas, r: Rect, icon: IconKind, label: &st
     let hs = ui_small_size();
     let hi = r.h - u(24.0);
     let lx = u(14.0) + hi + u(10.0);
-    ui_icon(c, icon, Rect { x: r.x + u(14.0), y: r.y + (r.h - hi) / 2, w: hi, h: hi }, fg);
+    ui_icon(c, icon, ui_icon_within(face, Rect { x: r.x + u(14.0), y: r.y + (r.h - hi) / 2, w: hi, h: hi }), fg);
     ui_text(c, FontFace::Caps, hs, hs, Rect { x: r.x + lx, y: r.y, w: r.w - lx - u(16.0), h: r.h }, label, 1, true, fg);
     ui_cut_face(c, face, st);
 }

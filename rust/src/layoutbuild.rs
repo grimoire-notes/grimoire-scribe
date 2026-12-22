@@ -640,7 +640,7 @@ fn draw_chip(c: &mut Canvas, r: Rect, icon: IconKind, text: &str, on: bool, off:
     if icon != IconKind::None {
         let s = (r.h - px(28.0)).max(1);
         let ir = Rect::new(r.x + pad - px(4.0), r.y + (r.h - s) / 2, s, s);
-        ui_icon(c, icon, ir, fg);
+        ui_icon(c, icon, ui_icon_within(chip, ir), fg);
         tr_.x = ir.x + s + px(8.0);
         tr_.w = r.x + r.w - pad - tr_.x;
     }
@@ -652,7 +652,7 @@ fn draw_chip(c: &mut Canvas, r: Rect, icon: IconKind, text: &str, on: bool, off:
 
 // A dashed outline of r in gray (an overlay guide, not part of the paper), t px thick, clipped to clip.
 fn dash_outline(c: &mut Canvas, r: Rect, t: i32, gray: u8) {
-    let (on, off) = (px(14.0).max(2), px(10.0).max(2));
+    let (t, on, off) = (ui_stroke(t), ui_stroke(px(14.0).max(2)), ui_stroke(px(10.0).max(2)));
     let mut x = r.x;
     while x < r.x + r.w {
         let w = on.min(r.x + r.w - x);
@@ -670,7 +670,7 @@ fn dash_outline(c: &mut Canvas, r: Rect, t: i32, gray: u8) {
 }
 
 fn dash_line(c: &mut Canvas, x0: i32, y0: i32, x1: i32, y1: i32, t: i32) {
-    let (on, off) = (px(20.0).max(2), px(12.0).max(2));
+    let (t, on, off) = (ui_stroke(t), ui_stroke(px(20.0).max(2)), ui_stroke(px(12.0).max(2)));
     if y0 == y1 {
         let (a, b) = (x0.min(x1), x0.max(x1));
         canvas_fill(c, Rect::new(a, y0 - t / 2 - px(3.0), b - a, t + px(6.0)), 255);
@@ -688,7 +688,7 @@ fn dash_line(c: &mut Canvas, x0: i32, y0: i32, x1: i32, y1: i32, t: i32) {
             y += on + off;
         }
     } else {
-        canvas_dash_poly(c, &[(x0 as f32, y0 as f32), (x1 as f32, y1 as f32)], t, on, off, px(3.0), 0);
+        ui_dash_poly(c, &[(x0 as f32, y0 as f32), (x1 as f32, y1 as f32)], t, on, off, px(3.0));
     }
 }
 
@@ -1862,7 +1862,7 @@ fn draw_preview(b: &mut LayoutBuild, a: &mut App) {
         dash_outline(c, to_screen(b, bx.rect), t, ui_gray(136));
     }
     // (the dividers, what a finger drags, solid: they read apart from the regions' own edges)
-    let dt = px(3.0).max(1);
+    let dt = ui_stroke(px(3.0).max(1));
     for dv in &g.dividers {
         if dv.axis == LytAxis::Down {
             canvas_fill(c, Rect::new(sx(b, dv.from), sy(b, dv.at) - dt / 2, sx(b, dv.to) - sx(b, dv.from), dt), ui_gray(119));
@@ -1876,7 +1876,7 @@ fn draw_preview(b: &mut LayoutBuild, a: &mut App) {
             let s = px(40.0).min(r.w / 3).min(r.h / 3);
             for k in 1..=3 {
                 let o = (s * k / 3) as f32;
-                canvas_line_aa(c, (r.x + r.w) as f32 - o, r.y as f32, (r.x + r.w) as f32, r.y as f32 + o, px(3.0) as f32, 0);
+                ui_poly(c, &[((r.x + r.w) as f32 - o, r.y as f32), ((r.x + r.w) as f32, r.y as f32 + o)], px(3.0) as f32, 0);
             }
         }
         if b.doc.node(bx.node).is_some_and(is_newer_block) {
@@ -1886,12 +1886,12 @@ fn draw_preview(b: &mut LayoutBuild, a: &mut App) {
             }
         }
     }
-    let heavy = px(6.0).max(2);
+    let heavy = ui_stroke(px(6.0).max(2));
     let mut handles = Vec::new();
     for bx in g.boxes.iter().filter(|bx| bx.node == b.sel) {
         let r = rect_inflate(to_screen(b, bx.rect), -px(2.0));
         canvas_rect_outline(c, r, heavy, 0);
-        let k = px(18.0);
+        let k = ui_stroke(px(18.0));
         for (x, y) in [(r.x, r.y), (r.x + r.w, r.y), (r.x, r.y + r.h), (r.x + r.w, r.y + r.h)] {
             canvas_fill(c, Rect::new(x - k / 2, y - k / 2, k, k), 0);
         }
@@ -1907,7 +1907,7 @@ fn draw_preview(b: &mut LayoutBuild, a: &mut App) {
             handles.push((i, (dv.from + dv.to) / 2));
         }
     }
-    let (hl, ht, hw) = (px(118.0), px(6.0).max(2), px(4.0).max(1));
+    let (hl, ht, hw) = (ui_stroke(px(118.0)), ui_stroke(px(6.0).max(2)), ui_stroke(px(4.0).max(1)));
     for &(i, mid) in &handles {
         let dv = g.dividers[i];
         let r = if dv.axis == LytAxis::Down {
@@ -2175,12 +2175,12 @@ fn draw_look(c: &mut Canvas, r: Rect, look: &Look) {
         Look::Picker(icon, text) => {
             // (a chip's frame, the value in bold after its icon, a chevron at its right: it opens a list)
             draw_chip(c, r, IconKind::None, "", false, false);
-            let r = ui_room(r);
+            let (chip, r) = (r, ui_room(r));
             let ch = (r.h - px(28.0)).max(1);
             ui_icon(c, IconKind::Next, Rect::new(r.x + r.w - ch - px(16.0), r.y + (r.h - ch) / 2, ch, ch), 0);
             let mut x = r.x + px(24.0);
             if *icon != IconKind::None {
-                ui_icon(c, *icon, Rect::new(x - px(4.0), r.y + (r.h - ch) / 2, ch, ch), 0);
+                ui_icon(c, *icon, ui_icon_within(chip, Rect::new(x - px(4.0), r.y + (r.h - ch) / 2, ch, ch)), 0);
                 x += ch + px(8.0);
             }
             let tr_ = Rect::new(x, r.y, (r.x + r.w - ch - px(32.0) - x).max(0), r.h);

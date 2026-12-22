@@ -1,5 +1,5 @@
 //! relief.rs: square panels in whole units (issue #638), what a theme's row asks for with Corners::Square,
-//! Relief::Bevel, LightEdge::Dotted, Shade::Checker, Ground::Dots and the etched rules (theme.rs). One unit is
+//! Relief::Bevel, LightEdge::Dotted, Shade::Checker, Ground::Dots, Strokes::Whole and the etched rules (theme.rs). One unit is
 //! `ui_unit` screen pixels, and every line, dot and pattern here is whole units of black or white, so nothing is
 //! smoothed and a panel looks the same at every density.
 //!
@@ -144,10 +144,11 @@ pub fn relief_arrow_down(c: &mut Canvas, r: Rect) {
     }
 }
 
-/// White over every other unit of r in a checker, on a grid fixed to the screen: what is black under it is left as
-/// half of it, a control that does nothing now.
+/// White over every other square of r in a checker, on a grid fixed to the screen: what is black under it is left as
+/// half of it, a control that does nothing now. The one pattern finer than a unit, half of one: the strokes it cuts are a
+/// unit wide or less and stand anywhere on the grid, and squares as wide as they are would take some of them whole.
 pub fn relief_cut(c: &mut Canvas, r: Rect) {
-    let u = ui_unit();
+    let u = ((ui_unit() + 1) / 2).max(1);
     let part = rect_intersect(r, c.clip);
     for y in part.y..part.y + part.h {
         for x in part.x..part.x + part.w {
@@ -158,10 +159,159 @@ pub fn relief_cut(c: &mut Canvas, r: Rect) {
     }
 }
 
+/// Whether the desk has a dot at the unit x across and y down from the screen's corner: one in every eight.
+pub fn relief_desk_dot(x: i32, y: i32) -> bool {
+    matches!((x.rem_euclid(4), y.rem_euclid(4)), (0, 0) | (2, 2))
+}
+
 /// The desk: white with one dot of a unit in every eight square units, on a grid fixed to the screen, so that a part
 /// drawn again joins what stands round it.
 pub fn relief_desk(c: &mut Canvas, r: Rect) {
-    pattern(c, r, (0, 0), |x, y| (x % 4 == 0 && y % 4 == 0) || (x % 4 == 2 && y % 4 == 2));
+    pattern(c, r, (0, 0), relief_desk_dot);
+}
+
+/// The desk in a box of its own that may stand anywhere, the editor's toolbar: the same dots, less those r has not the
+/// whole of.
+pub fn relief_desk_in(c: &mut Canvas, r: Rect) {
+    let u = ui_unit();
+    let inner = Rect::new((r.x + u - 1).div_euclid(u) * u, (r.y + u - 1).div_euclid(u) * u, r.w, r.h);
+    let (w, h) = ((r.x + r.w - inner.x).div_euclid(u).max(0) * u, (r.y + r.h - inner.y).div_euclid(u).max(0) * u);
+    canvas_fill(c, r, 255);
+    relief_desk(c, Rect { w, h, ..inner });
+}
+
+/// White round r out to the desk's next whole units past `gap / 2` px, `gap` at most: what stands on the desk has no dot
+/// cut by its edge or against it, and two of them no more than `gap` apart have none between them.
+pub fn relief_seat(c: &mut Canvas, r: Rect, gap: i32) {
+    let u = ui_unit();
+    let less = |v: i32| ((v - gap / 2).div_euclid(u) * u).max(v - gap);
+    let more = |v: i32| -((-v - gap / 2).div_euclid(u) * u).max(-v - gap);
+    let (x0, y0, x1, y1) = (less(r.x), less(r.y), more(r.x + r.w), more(r.y + r.h));
+    for part in [
+        Rect::new(x0, y0, x1 - x0, r.y - y0),
+        Rect::new(x0, r.y + r.h, x1 - x0, y1 - r.y - r.h),
+        Rect::new(x0, r.y, r.x - x0, r.h),
+        Rect::new(r.x + r.w, r.y, x1 - r.x - r.w, r.h),
+    ] {
+        canvas_fill(c, part, 255);
+    }
+}
+
+// ---- what is no box ----
+
+/// How many units a disc of radius r reaches past its middle one. Discs round one point share that unit, so a ring is as
+/// wide all round.
+fn cells_reach(r: f32) -> i32 {
+    ((r / ui_unit() as f32 - 0.5).round() as i32).max(0)
+}
+
+/// The unit in the middle of what is drawn round (cx, cy): its corner.
+fn cells_middle(cx: f32, cy: f32) -> (i32, i32) {
+    let half = ui_unit() as f32 / 2.0;
+    ((cx - half).round() as i32, (cy - half).round() as i32)
+}
+
+// The units within `reach` of the one round (cx, cy), each handed to `cell` with its place counted from that one.
+fn cells_round(cx: f32, cy: f32, reach: i32, mut cell: impl FnMut(Rect, i32, i32)) {
+    let (u, (x, y)) = (ui_unit(), cells_middle(cx, cy));
+    // (half a unit over the reach, squared, in quarters: the usual round of a disc this small)
+    let most = (2 * reach + 1) * (2 * reach + 1);
+    for j in -reach..=reach {
+        for i in -reach..=reach {
+            if 4 * (i * i + j * j) <= most {
+                cell(Rect::new(x + i * u, y + j * u, u, u), i, j);
+            }
+        }
+    }
+}
+
+/// A disc of radius r round (cx, cy), an odd number of units across.
+pub fn cells_disc(c: &mut Canvas, cx: f32, cy: f32, r: f32, gray: u8) {
+    cells_round(cx, cy, cells_reach(r), |at, _, _| canvas_fill(c, at, gray));
+}
+
+/// A ring of radius r and t px wide round (cx, cy), one unit at least, and inside it white with black over `level` in
+/// four of its units: none, one, every other one in a checker, or all.
+pub fn cells_ring(c: &mut Canvas, cx: f32, cy: f32, r: f32, t: f32, level: i32) {
+    let reach = cells_reach(r);
+    cells_round(cx, cy, reach, |at, _, _| canvas_fill(c, at, 0));
+    let inner = reach - ((t / ui_unit() as f32).round() as i32).max(1);
+    if inner >= 0 {
+        cells_round(cx, cy, inner, |at, i, j| {
+            let black = match level {
+                0 => false,
+                1 => i % 2 == 0 && j % 2 == 0,
+                2 | 3 => (i + j) % 2 == 0,
+                _ => true,
+            };
+            canvas_fill(c, at, if black { 0 } else { 255 });
+        });
+    }
+}
+
+/// A square on its corner round (cx, cy), r px from its middle to each corner.
+pub fn cells_lozenge(c: &mut Canvas, cx: f32, cy: f32, r: f32, gray: u8) {
+    let (u, (x, y), n) = (ui_unit(), cells_middle(cx, cy), cells_reach(r));
+    for j in -n..=n {
+        let half = n - j.abs();
+        canvas_fill(c, Rect::new(x - half * u, y + j * u, (2 * half + 1) * u, u), gray);
+    }
+}
+
+/// A line through the points, `thick` units wide, in steps of whole units from the first of them: whole, or with `dash`
+/// as many units on and then off, on round its corners.
+pub fn cells_poly(c: &mut Canvas, pts: &[(f32, f32)], thick: i32, dash: Option<(i32, i32)>, gray: u8) {
+    let Some(&first) = pts.first() else { return };
+    let (u, from) = (ui_unit(), cells_middle(first.0, first.1));
+    let cell = |p: (f32, f32)| (((p.0 - first.0) / u as f32).round() as i32, ((p.1 - first.1) / u as f32).round() as i32);
+    let mut at = (0, 0);
+    let mut step = 0;
+    let mut stamp = |at: (i32, i32)| {
+        if dash.is_none_or(|(on, off)| step % (on + off).max(1) < on) {
+            canvas_fill(c, Rect::new(from.0 + (at.0 - thick / 2) * u, from.1 + (at.1 - thick / 2) * u, thick * u, thick * u), gray);
+        }
+        step += 1;
+    };
+    stamp(at);
+    for &p in &pts[1..] {
+        let to = cell(p);
+        let (dx, dy) = ((to.0 - at.0).abs(), -(to.1 - at.1).abs());
+        let (sx, sy) = ((to.0 - at.0).signum(), (to.1 - at.1).signum());
+        let mut err = dx + dy;
+        while at != to {
+            let twice = 2 * err;
+            if twice >= dy {
+                err += dy;
+                at.0 += sx;
+            }
+            if twice <= dx {
+                err += dx;
+                at.1 += sy;
+            }
+            stamp(at);
+        }
+    }
+}
+
+/// Every square unit of r on the screen's grid black or white, whichever most of it is: a picture drawn smooth, made
+/// again in whole units.
+pub fn cells_whole(c: &mut Canvas, r: Rect) {
+    let u = ui_unit();
+    let r = rect_intersect(r, Rect::new(0, 0, c.w, c.h));
+    if rect_is_empty(r) {
+        return;
+    }
+    for uy in r.y / u..=(r.y + r.h - 1) / u {
+        for ux in r.x / u..=(r.x + r.w - 1) / u {
+            let at = rect_intersect(Rect::new(ux * u, uy * u, u, u), r);
+            let mut sum = 0;
+            for y in at.y..at.y + at.h {
+                let i = (y * c.stride + at.x) as usize;
+                sum += c.px[i..i + at.w as usize].iter().map(|&p| p as i32).sum::<i32>();
+            }
+            canvas_fill(c, at, if sum < 128 * at.w * at.h { 0 } else { 255 });
+        }
+    }
 }
 
 /// Black over the units of r that `on` names, their places counted from `from` and in fours, white over the rest.

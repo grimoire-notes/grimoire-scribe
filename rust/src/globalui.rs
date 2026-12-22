@@ -168,18 +168,58 @@ pub fn gui_top_button_h() -> i32 {
 
 /// The panel a screen's page is on in a theme whose ground is a desk (theme.rs, Ground::Dots), on a screen aw by ah: a
 /// strip of the desk round it, its top under the status bar. Its edge and the desk outside it are in the page's own
-/// margin (`gui_margin`), so nothing a screen lays out moves for it.
+/// margin (`gui_margin`), so nothing a screen lays out moves for it, and it stands on the desk's whole units, so its edge
+/// cuts none of the dots.
 pub fn gui_page_panel(aw: i32, ah: i32) -> Rect {
-    let side = 5 * ui_unit();
-    Rect::new(side, gui_status_h(), aw - 2 * side, ah - gui_status_h() - side)
+    gui_page_panel_over(aw, ah - 5 * ui_unit())
 }
 
-/// Clears the part r of a screen aw by ah to what its chrome lies on: white, or in a theme with a desk the desk and on
-/// it the page's panel, as much of both as r holds. A screen with a header calls it with its whole rect where it
-/// would fill it white, and with the part it draws again where it clears one: the desk's dots are on a grid fixed to
-/// the screen, so a part joins what stands round it. (Not for a notebook's page, a reader's or an app's own surface:
-/// those are white in every theme.)
-pub fn gui_ground(c: &mut Canvas, aw: i32, ah: i32, r: Rect) {
+/// The panel of a screen whose page ends at `foot`, over the margin or under it: one that turns its pages with buttons
+/// at the screen's foot (Files), which stand on the desk under the panel, and Grimacs, whose last row is lower than a
+/// page's.
+pub fn gui_page_panel_over(aw: i32, foot: i32) -> Rect {
+    let (u, top) = (ui_unit(), page_panel_top());
+    let x = 5 * u;
+    Rect::new(x, top, (aw - x) / u * u - x, foot / u * u - top)
+}
+
+/// The panel of a screen whose content goes out past the margins (the Graph, the List and the Pages): from side to side
+/// of the screen and down to its foot, from under the status bar, or from the screen's top where it has no `bar`.
+pub fn gui_page_panel_wide(aw: i32, ah: i32, bar: bool) -> Rect {
+    let top = if bar { page_panel_top() } else { 0 };
+    Rect::new(0, top, aw, ah - top)
+}
+
+/// The last of the desk's units that starts over the status bar's foot.
+fn page_panel_top() -> i32 {
+    gui_status_h() / ui_unit() * ui_unit()
+}
+
+/// Where a screen whose page is on `panel` may draw: on paper all of `full`, the screen or what of it the page has, on a
+/// desk what of it is inside the panel's edge. What a screen draws out to its own edges (the Graph's dots and lines) is
+/// clipped to it.
+pub fn gui_page_inside(full: Rect, panel: Rect) -> Rect {
+    match spec().ground {
+        Ground::Paper => full,
+        Ground::Dots => rect_intersect(full, rect_inflate(panel, -4 * ui_unit())),
+    }
+}
+
+/// From where to where a rule that parts a whole screen runs, on a screen aw wide whose page is on `panel`: from edge to
+/// edge on paper, and on a desk inside the panel, five units in from its edges.
+pub fn gui_page_span(aw: i32, panel: Rect) -> (i32, i32) {
+    match spec().ground {
+        Ground::Paper => (0, aw),
+        Ground::Dots => (panel.x + 5 * ui_unit(), panel.x + panel.w - 5 * ui_unit()),
+    }
+}
+
+/// Clears the part r of a screen to what its chrome lies on: white, or in a theme with a desk the desk and on it
+/// `panel`, the page's, as much of both as r holds. A screen calls it with its whole rect where it would fill it white,
+/// and with the part it draws again where it clears one: the desk's dots are on a grid fixed to the screen, so a part
+/// joins what stands round it. (Not for a notebook's page, a reader's or an app's own surface: those are white in every
+/// theme.)
+pub fn gui_ground_on(c: &mut Canvas, panel: Rect, r: Rect) {
     match spec().ground {
         Ground::Paper => canvas_fill(c, r, 255),
         Ground::Dots => {
@@ -187,11 +227,43 @@ pub fn gui_ground(c: &mut Canvas, aw: i32, ah: i32, r: Rect) {
             c.clip = rect_intersect(clip, r);
             if !rect_is_empty(c.clip) {
                 ui_ground(c, r);
-                relief_raised(c, gui_page_panel(aw, ah), 1, 2, spec().light_edge);
+                relief_raised(c, panel, 1, 2, spec().light_edge);
             }
             c.clip = clip;
         }
     }
+}
+
+/// `gui_ground_on` for a screen aw by ah whose page is on `gui_page_panel`, as a screen with a header's is.
+pub fn gui_ground(c: &mut Canvas, aw: i32, ah: i32, r: Rect) {
+    gui_ground_on(c, gui_page_panel(aw, ah), r);
+}
+
+/// The rule over a pager that `gui_page_panel_over` leaves on the desk, its top at y: where the panel ends, whose foot
+/// is the rule there. `w` px thick on paper.
+pub fn gui_pager_rule(c: &mut Canvas, aw: i32, y: i32, w: i32) {
+    match spec().ground {
+        Ground::Paper => ui_rule(c, 0, aw, y, w, 0),
+        Ground::Dots => {}
+    }
+}
+
+/// Text on the ground itself, in the middle of r (a pager's count): on a desk in a well, as the status bar's items are.
+pub fn gui_ground_text(c: &mut Canvas, r: Rect, face: FontFace, px: f32, text: &str) {
+    match spec().ground {
+        Ground::Paper => {}
+        Ground::Dots => {
+            let u = ui_unit();
+            let (w, h) = ((font_measure(face, px, text) + 12 * u).min(r.w), (px * 1.8) as i32 / u * u);
+            // (on the desk's whole units)
+            let on = |v: i32| v.div_euclid(u) * u;
+            let well = Rect::new(on(r.x + (r.w - w) / 2), on(r.y + (r.h - h) / 2), on(w + u - 1), h);
+            relief_well(c, well, if relief_fits(well) { 2 } else { 1 }, spec().light_edge, 255);
+            font_draw_centered(c, face, px, ui_well_room(well), text, 0);
+            return;
+        }
+    }
+    font_draw_centered(c, face, px, r, text, 0);
 }
 
 /// Where a header's title, Back and actions are.
@@ -1135,8 +1207,9 @@ pub fn gui_status_bar(c: &mut Canvas, aw: i32, now: i64) {
 /// The notebook's key status bar: the same time, connections and battery with no white background, so
 /// what is drawn under it (the page) still shows through. Nothing of it is drawn inside `above` (#337: the
 /// toolbar and a popup it opened, which stand above the bar), and its two groups stand where `groups` puts
-/// them (gui_status_groups_layout: clear of the toolbar).
-pub fn gui_status_bar_transparent(c: &mut Canvas, aw: i32, now: i64, above: &[Rect], groups: &StatusGroups) {
+/// them (gui_status_groups_layout: clear of the toolbar). `page` is what the page covers of the screen: a group beside it,
+/// on a desk, is in a well as on every other screen.
+pub fn gui_status_bar_transparent(c: &mut Canvas, aw: i32, now: i64, above: &[Rect], groups: &StatusGroups, page: Rect) {
     if !gui_status_visible() {
         return;
     }
@@ -1147,7 +1220,7 @@ pub fn gui_status_bar_transparent(c: &mut Canvas, aw: i32, now: i64, above: &[Re
     for piece in rect_subtract(Rect::new(0, 0, aw, h), above) {
         c.clip = rect_intersect(clip, piece);
         if !rect_is_empty(c.clip) {
-            status_groups_draw(c, aw, now, groups, items);
+            status_groups_draw(c, aw, now, groups, items, page);
         }
     }
     c.clip = clip;
@@ -1268,7 +1341,8 @@ fn gui_status_bar_in(c: &mut Canvas, aw: i32, now: i64, clock: bool, fill: bool)
     let m = gui_margin();
     status_under_save(c, aw, h);
     if fill {
-        ui_ground(c, Rect::new(0, 0, aw, h));
+        // (over a desk down to the page's panel, whose edge starts a little over the bar's foot)
+        ui_ground(c, Rect::new(0, 0, aw, if spec().ground == Ground::Dots { page_panel_top() } else { h }));
     }
     let items = status_items();
     // (on a desk each group is in a well, where it stands; the notebook's bar has none: it lies on the page)
@@ -1286,16 +1360,63 @@ fn gui_status_bar_in(c: &mut Canvas, aw: i32, now: i64, clock: bool, fill: bool)
     status_right_group(Some(&mut *c), aw - m, y, h, clock, items);
 }
 
+/// Under the status bar of a screen that is not on the desk, an app's own surface: where the desk ends, a line a unit wide
+/// over it. Nothing in a theme without a desk.
+pub fn gui_status_foot(c: &mut Canvas, aw: i32) {
+    match spec().ground {
+        Ground::Paper => {}
+        Ground::Dots => {
+            let top = page_panel_top();
+            canvas_fill(c, Rect::new(0, top - ui_unit(), aw, ui_unit()), 0);
+            canvas_fill(c, Rect::new(0, top, aw, gui_status_h() - top), 255);
+        }
+    }
+}
+
 /// The well of a group of the status bar that takes w px from x, on a screen aw wide: as wide as the group and as far
 /// round it as the page's panel is from the page's margin, so that the first one's edge stands over the panel's, a
-/// unit under the screen's edge and two over the panel. Returns the rows its items are centred in.
+/// unit under the screen's edge and two over the panel, and out to the desk's whole units. Returns the rows its items are
+/// centred in.
 fn status_well(c: &mut Canvas, aw: i32, x: i32, w: i32) -> (i32, i32) {
-    let u = ui_unit();
-    let room = gui_margin() - gui_page_panel(aw, 0).x;
-    let r = Rect::new(x - room, u, w + 2 * room, gui_status_h() - 3 * u);
+    let r = status_well_rect(aw, x, w);
     relief_well(c, r, if relief_fits(r) { 2 } else { 1 }, spec().light_edge, 255);
     let inner = ui_well_room(r);
     (inner.y, inner.h)
+}
+
+fn status_well_rect(aw: i32, x: i32, w: i32) -> Rect {
+    let u = ui_unit();
+    let p = gui_page_panel(aw, 0);
+    let room = gui_margin() - p.x;
+    let (x0, x1) = ((x - room).div_euclid(u) * u, -(-(x + w + room)).div_euclid(u) * u);
+    Rect::new(x0, u, x1 - x0, p.y - 3 * u)
+}
+
+/// What a group of the notebook's bar takes of a screen aw wide in its box b: the box, and in a theme with a desk its
+/// well.
+pub fn gui_status_group_reach(aw: i32, b: Rect) -> Rect {
+    match spec().ground {
+        Ground::Dots if !rect_is_empty(b) => rect_union(b, status_well_rect(aw, b.x, b.w)),
+        Ground::Dots | Ground::Paper => b,
+    }
+}
+
+/// What a group of the notebook's bar that takes w px from x, in the box b, is drawn on: nothing where it lies on the
+/// page. On the desk beside the page a well, and across the page's edge white in place of the desk's dots. Returns the
+/// rows its items are centred in.
+fn status_group_ground(c: &mut Canvas, aw: i32, x: i32, w: i32, b: Rect, page: Rect) -> (i32, i32) {
+    match spec().ground {
+        Ground::Dots if w > 0 => {
+            if !rect_overlaps(status_well_rect(aw, x, w), page) {
+                return status_well(c, aw, x, w);
+            }
+            for part in rect_subtract(Rect::new(x, b.y, w, b.h), &[page]) {
+                canvas_fill(c, part, 255);
+            }
+        }
+        Ground::Dots | Ground::Paper => {}
+    }
+    (b.y, b.h)
 }
 
 /// The time and the date from x, in rows y..y + h, the date's text ending by date_end; returns the group's width,
@@ -1450,17 +1571,22 @@ pub fn gui_status_groups_layout(aw: i32, panel: Rect, lw: i32, rw: i32) -> Statu
 }
 
 /// The bar's two groups where `groups` puts them (gui_status_groups_layout), inside c's clip.
-fn status_groups_draw(c: &mut Canvas, aw: i32, now: i64, groups: &StatusGroups, items: StatusItems) {
+fn status_groups_draw(c: &mut Canvas, aw: i32, now: i64, groups: &StatusGroups, items: StatusItems, page: Rect) {
     let m = gui_margin();
     let b = groups.left;
     if !rect_is_empty(b) {
         // (the date's text ends at the middle of the screen where it stands at the edge padding, as on every screen)
         let date_end = if b.x == m { aw / 2 } else { b.x + b.w + gui_gap() };
-        status_left_group(Some(&mut *c), b.x, b.y, b.h, now, date_end);
+        let w = status_left_group(None, b.x, b.y, b.h, now, date_end).min(date_end - b.x);
+        let (y, h) = status_group_ground(c, aw, b.x, w, b, page);
+        status_left_group(Some(&mut *c), b.x, y, h, now, date_end);
     }
     let b = groups.right;
     if !rect_is_empty(b) {
-        status_right_group(Some(&mut *c), b.x + b.w, b.y, b.h, true, items);
+        let end = b.x + b.w;
+        let w = status_right_group(None, end, b.y, b.h, true, items);
+        let (y, h) = status_group_ground(c, aw, end - w, w, b, page);
+        status_right_group(Some(&mut *c), end, y, h, true, items);
     }
 }
 
@@ -1917,7 +2043,7 @@ mod tests {
                         assert!((0..aw).all(|x| at(x, h) == 130 && matches!(at(x, 0), 0 | 255)), "{at_}");
                         let end = (x0..aw).find(|&x| at(x, u1) != 0).unwrap();
                         let text = font_measure(FontFace::Bold, px as f32, "10:21") + u(2.0) + u(18.0) + font_measure(FontFace::Regular, px as f32, "Nov 27");
-                        assert!(at(x0 - 1, u1) == 255 && (end - (m + text) - (m - x0)).abs() <= 1, "{at_}: the well from {x0} to {end}");
+                        assert!(at(x0 - 1, u1) == 255 && (end - (m + text) - (m - x0)).abs() <= u1, "{at_}: the well from {x0} to {end}");
                         let ink = ink_rows(&c, Rect::new(m, 5 * u1, text, h - 11 * u1)).expect("the time and the date");
                         assert!((ink.0 + ink.1 - (h - 1)).abs() <= h / 4, "{at_}: in its middle, {ink:?} of {h}");
                         canvas_free(&mut c);
@@ -2204,13 +2330,14 @@ mod tests {
         canvas_fill(&mut c, Rect::new(0, 0, 1860, 200), 130);
         let t = 1_795_772_460;
         let home = gui_status_groups_layout(1860, RECT_EMPTY, lw, rw);
-        gui_status_bar_transparent(&mut c, 1860, t, &[], &home);
+        let whole = Rect::new(0, 0, 1860, 200);
+        gui_status_bar_transparent(&mut c, 1860, t, &[], &home, whole);
         let (left_ink, right_ink) = (dark(&c, home.left), dark(&c, home.right));
         assert!(left_ink > 100 && right_ink > 100);
         for tb in [Rect::new(1704, 0, 128, 1842), Rect::new(1704, 41, 128, 1801), Rect::new(8, 0, 128, 1842)] {
             canvas_fill(&mut c, Rect::new(0, 0, 1860, 200), 130);
             let b = gui_status_groups_layout(1860, tb, lw, rw);
-            gui_status_bar_transparent(&mut c, 1860, t, &[tb], &b);
+            gui_status_bar_transparent(&mut c, 1860, t, &[tb], &b, whole);
             assert_eq!((dark(&c, b.left), dark(&c, b.right)), (left_ink, right_ink), "{tb:?}: {b:?}");
             for y in 0..200 {
                 for x in 0..1860 {
@@ -2223,7 +2350,7 @@ mod tests {
         // a popup over part of the left box (drawn with the group's layout as it is): nothing of the bar inside it
         canvas_fill(&mut c, Rect::new(0, 0, 1860, 200), 130);
         let over = Rect::new(150, 20, 400, 300);
-        gui_status_bar_transparent(&mut c, 1860, t, &[over], &home);
+        gui_status_bar_transparent(&mut c, 1860, t, &[over], &home, whole);
         assert!((over.y..200).all(|y| (over.x..over.x + over.w).all(|x| at(&c, x, y) == 130)));
         assert!(dark(&c, Rect::new(home.left.x, 0, over.x - home.left.x, 72)) > 50, "the group's part beside it");
         canvas_free(&mut c);

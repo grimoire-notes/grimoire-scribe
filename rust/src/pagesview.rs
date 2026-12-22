@@ -25,7 +25,7 @@
 //! the Pages view's history (one step, `move_undo` or `add_undo`, and `redo`) stays apart from a page's own.
 //! The `select-all` action ticks every page (pagesview_select_all).
 
-use crate::globalui::{gui_status_bar, gui_status_h};
+use crate::globalui::{gui_ground_on, gui_page_span, gui_status_bar, gui_status_h};
 use crate::prelude::*;
 
 const PG_BACK: i32 = 1;
@@ -627,7 +627,8 @@ pub fn pagesview_draw(v: &mut PagesView, a: &mut App, nb: &NotebookInfo, nav: &N
     hits_clear(&mut v.hits);
     let (aw, ah) = (a.w, a.h);
     let c = &mut a.screen;
-    canvas_fill(c, Rect { x: 0, y: 0, w: aw, h: ah }, 255);
+    gui_ground_on(c, index_panel(aw, ah), Rect { x: 0, y: 0, w: aw, h: ah });
+    let (x0, x1) = gui_page_span(aw, index_panel(aw, ah));
     let m = ui_px(50.0);
     let th0 = gui_status_h() + ui_px(190.0);
     let bh = ui_px(150.0);
@@ -690,9 +691,9 @@ pub fn pagesview_draw(v: &mut PagesView, a: &mut App, nb: &NotebookInfo, nav: &N
     ui_button(c, index_tab, IconKind::None, &title, if v.index_tab { ButtonStyle::Selected } else { ButtonStyle::Plain });
     hits_add(&mut v.hits, pages_tab, PG_TAB, 0);
     hits_add(&mut v.hits, index_tab, PG_TAB, 1);
-    ui_rule(c, 0, aw, th0, ui_px(4.0), 0);
+    ui_rule(c, x0, x1, th0, ui_px(4.0), 0);
     if v.unified {
-        canvas_fill(c,Rect::new(0,0,aw,th0),255);hits_clear(&mut v.hits);
+        gui_ground_on(c,index_panel(aw,ah),Rect::new(0,0,aw,th0));hits_clear(&mut v.hits);
         if v.picking {
             ui_button(c,back,IconKind::Back,"",ButtonStyle::Plain);hits_add(&mut v.hits,back,PG_BACK,0);
             font_draw_left_name(c,FontFace::Bold,ui_title_size(),Rect::new(ui_px(230.0),by,aw-ui_px(280.0),bh),nb.name.as_str(),0);
@@ -821,7 +822,7 @@ pub fn pagesview_draw(v: &mut PagesView, a: &mut App, nb: &NotebookInfo, nav: &N
     let y = ah - ui_px(170.0);
     a.toast_floor = y; // keep a Copy page notice above the bottom controls when Pages reopens
     let c = &mut a.screen;
-    ui_hline(c, 0, aw, y, ui_px(3.0), 0);
+    ui_hline(c, x0, x1, y, ui_px(3.0), 0);
     let pr = Rect { x: m, y: y + ui_px(15.0), w: ui_px(220.0), h: ui_px(140.0) };
     let nr = Rect { x: aw - m - ui_px(220.0), y: y + ui_px(15.0), w: ui_px(220.0), h: ui_px(140.0) };
     let screen = if v.index_tab { v.index_screen } else { v.screen };
@@ -1030,7 +1031,7 @@ fn draw_footer(v:&mut PagesView,a:&mut App,screens:i32,k:i32,all:bool,undo:Optio
     let (aw,ah)=(a.w,a.h);
     let y=ah-ui_px(170.0);
     let c=&mut a.screen;
-    canvas_fill(c,Rect::new(0,y,aw,ah-y),255);ui_hline(c,0,aw,y,ui_px(3.0),0);
+    gui_ground_on(c,index_panel(aw,ah),Rect::new(0,y,aw,ah-y));let (x0,x1)=gui_page_span(aw,index_panel(aw,ah));ui_hline(c,x0,x1,y,ui_px(3.0),0);
     v.hits.h.retain(|h|h.r.y<y);
     let side=ui_px(120.0);let wide=ui_px(260.0);let gap=ui_px(12.0);
     // (no arrows since 2.0.0-rc.12: one finger flicked sideways, or the page-turn action, turns the screen)
@@ -1104,7 +1105,7 @@ fn redraw_tiles(v:&mut PagesView,a:&mut App,nb:&NotebookInfo,nav:&Nav,only:Optio
         let Some(&pid)=nb.page_ids.get(i as usize)else{break};
         if only.is_some_and(|o|!o.contains(&i)) {continue;}
         let (cell,..)=tile_rects(v,a,nb,slot);
-        canvas_fill(&mut a.screen,cell,255);
+        gui_ground_on(&mut a.screen,index_panel(a.w,a.h),cell);
         dirty=rect_union(dirty,draw_tile(v,a,nb,nav,slot,i,pid));
     }
     dirty

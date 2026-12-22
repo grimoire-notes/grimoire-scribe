@@ -2,7 +2,7 @@
 //! tweakable parameter, a live pressure curve, a raw-vs-mapped readout, and a test pad that
 //! draws with the tool being tuned.
 
-use crate::globalui::{gui_head_h, gui_margin, gui_page_title_px, gui_row_min_h, gui_status_h, gui_top_button_h};
+use crate::globalui::{gui_ground, gui_head_h, gui_margin, gui_page_title_px, gui_row_min_h, gui_status_h, gui_top_button_h};
 use crate::prelude::*;
 use crate::theme::LongTitle;
 use std::f32::consts::PI;
@@ -139,7 +139,7 @@ fn draw_graph(a: &mut App) {
     let g = s.graph;
     let p = &settings.tools[s.tab.0 as usize];
     // Clear enough margin for the live dot (it can sit on the graph's edge).
-    canvas_fill(c, rect_inflate(g, ui_px(26.0)), 255);
+    gui_ground(c, c.w, c.h, rect_inflate(g, ui_px(26.0)));
     canvas_rect_outline(c, g, ui_stroke(ui_px(3.0)), 0);
     // Quarter grid.
     for i in 1..4 {
@@ -151,27 +151,24 @@ fn draw_graph(a: &mut App) {
     let cx = g.x + (p.pressure_ceiling * g.w as f32) as i32;
     let mut y = g.y;
     while y < g.y + g.h {
-        canvas_vline(c, fx, y, y + ui_px(12.0), ui_px(3.0), ui_gray(120));
-        canvas_vline(c, cx, y, y + ui_px(12.0), ui_px(3.0), ui_gray(120));
+        canvas_vline(c, fx, y, y + ui_px(12.0), ui_stroke(ui_px(3.0)), ui_gray(120));
+        canvas_vline(c, cx, y, y + ui_px(12.0), ui_stroke(ui_px(3.0)), ui_gray(120));
         y += ui_px(24.0);
     }
-    let (mut px, mut py) = (0.0f32, 0.0f32);
-    for i in 0..=64 {
-        let x = i as f32 / 64.0;
-        let y = brush_pressure(p, x);
-        // (g.x + x * g.w and g.y + g.h - y * g.h: the product is contracted with the sum, see fmla)
-        let sx = fmla(x, g.w as f32, g.x as f32);
-        let sy = fmla(-y, g.h as f32, (g.y + g.h) as f32);
-        if i != 0 {
-            canvas_line_aa(c, px, py, sx, sy, ui_px(6.0) as f32, 0);
-        }
-        px = sx;
-        py = sy;
-    }
+    let curve: Vec<(f32, f32)> = (0..=64)
+        .map(|i| {
+            let x = i as f32 / 64.0;
+            let y = brush_pressure(p, x);
+            // (g.x + x * g.w and g.y + g.h - y * g.h: the product is contracted with the sum, see fmla)
+            (fmla(x, g.w as f32, g.x as f32), fmla(-y, g.h as f32, (g.y + g.h) as f32))
+        })
+        .collect();
+    ui_poly(c, &curve, ui_px(6.0) as f32, 0);
     if s.live_raw >= 0.0 {
         let y = brush_pressure(p, s.live_raw);
-        canvas_disc_aa(c, fmla(s.live_raw, g.w as f32, g.x as f32), fmla(-y, g.h as f32, (g.y + g.h) as f32), ui_px(18.0) as f32, 0, 1.0);
-        canvas_disc_aa(c, fmla(s.live_raw, g.w as f32, g.x as f32), fmla(-y, g.h as f32, (g.y + g.h) as f32), ui_px(8.0) as f32, 255, 1.0);
+        let (lx, ly) = (fmla(s.live_raw, g.w as f32, g.x as f32), fmla(-y, g.h as f32, (g.y + g.h) as f32));
+        ui_disc(c, lx, ly, ui_px(18.0) as f32, 0);
+        ui_disc(c, lx, ly, ui_px(8.0) as f32, 255);
     }
     let ss = ui_small_size();
     // TRANSLATORS: the axes of Pen feel's pressure graph: under it, how hard the pen presses; over
@@ -185,7 +182,7 @@ fn draw_readout(a: &mut App) {
     let dpi = a.dpi;
     let App { screen: c, settings, ps, .. } = &mut *a;
     let s = ps.as_deref().expect("Pen feel's state");
-    canvas_fill(c, s.readout, 255);
+    gui_ground(c, c.w, c.h, s.readout);
     let p = &settings.tools[s.tab.0 as usize];
     let mut line = String::new();
     if s.live_raw < 0.0 {

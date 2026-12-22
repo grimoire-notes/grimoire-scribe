@@ -135,6 +135,16 @@ pub enum Icons {
     Picture,
 }
 
+/// What the chrome draws that is no box and no letter: a line at a slope, a disc, a folder's picture (ui.rs, `ui_poly`,
+/// `ui_disc`, `ui_whole`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Strokes {
+    /// smooth at its edges
+    Smooth,
+    /// squares of one unit, black or white
+    Whole,
+}
+
 /// What a box has beside its outline.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Edge {
@@ -309,6 +319,8 @@ pub struct ThemeSpec {
     pub grays: Grays,
     /// what the icons are
     pub icons: Icons,
+    /// the lines at a slope, the discs and the folders' pictures
+    pub strokes: Strokes,
     /// a button's corners (`ui_button`)
     pub button_corner: f32,
     /// a button's inside, where it is large enough for a line there, and a name's tag on the map, drawn as a button is
@@ -426,6 +438,7 @@ const GOTHIC: ThemeSpec = ThemeSpec {
     ground: Ground::Paper,
     grays: Grays::Shown,
     icons: Icons::Glyph,
+    strokes: Strokes::Smooth,
     button_corner: 16.0,
     button_edge: Edge::Carved,
     button_label_lift: 6.0, // (clear of the line inside)
@@ -494,6 +507,7 @@ const CLASSIC: ThemeSpec = ThemeSpec {
     ground: Ground::Paper,
     grays: Grays::Shown,
     icons: Icons::Glyph,
+    strokes: Strokes::Smooth,
     button_corner: 22.0,
     button_edge: Edge::Plain,
     button_label_lift: 0.0,
@@ -562,6 +576,7 @@ const RETRO: ThemeSpec = ThemeSpec {
     ground: Ground::Dots,
     grays: Grays::Cut,
     icons: Icons::Picture,
+    strokes: Strokes::Whole,
     button_corner: 0.0,
     button_edge: Edge::Plain,
     button_label_lift: 0.0,

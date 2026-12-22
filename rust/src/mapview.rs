@@ -1,5 +1,5 @@
 //! The Index map. This view owns its raster and interaction; the editor owns navigation and names.
-use crate::globalui::{gui_status_bar, gui_status_h};
+use crate::globalui::{gui_ground_on, gui_page_inside, gui_page_panel_wide, gui_page_span, gui_status_bar, gui_status_h};
 use crate::prelude::*;
 use crate::roamgraph::{roamgraph_card, roamgraph_generation, roamgraph_is_book, roamgraph_label, roamgraph_name, roamgraph_target};
 use crate::theme::Edge;
@@ -270,6 +270,14 @@ fn full(v: &MapView) -> Rect {
 }
 fn plot(v: &MapView) -> Rect {
     plot_for(v, v.selected >= 0)
+}
+// What of the plot shows: all of it on paper, inside the page's panel on a desk.
+fn plot_shown(v: &MapView) -> Rect {
+    gui_page_inside(plot(v), index_panel(v.w, v.h))
+}
+/// The panel the three Index views are on in a theme with a desk: their tabs and buttons stand outside the margins.
+pub fn index_panel(w: i32, h: i32) -> Rect {
+    gui_page_panel_wide(w, h, true)
 }
 // The plot with the selected page's card up (200 px shorter) or without it.
 fn plot_for(v: &MapView, card: bool) -> Rect {
@@ -1693,12 +1701,6 @@ fn button(v: &mut MapView, c: &mut Canvas, r: Rect, id: u8, text: &str, icon: Ic
         });
     }
 }
-fn ring(c: &mut Canvas, x: f32, y: f32, r: f32, t: f32) {
-    canvas_disc_aa(c, x, y, r, 0, 1.0);
-    if r > t {
-        canvas_disc_aa(c, x, y, r - t, 255, 1.0);
-    }
-}
 // Node i's radius on screen. In the Graph of all notebooks a dot is never drawn under 3 px, so a whole
 // library's fit reads as a shape and not as white speckle.
 fn dot_r(v: &MapView, i: usize) -> f32 {
@@ -1719,7 +1721,7 @@ fn visible_rect(v: &MapView, i: usize) -> Rect {
 }
 fn render(v: &mut MapView, c: &mut Canvas, nav: &Nav) {
     canvas_reset_clip(c);
-    canvas_fill(c, full(v), 255);
+    gui_ground_on(c, index_panel(v.w, v.h), full(v));
     gui_status_bar(c, v.w, sys_wall_clock());
     v.hits.clear();
     v.labels.clear();
@@ -1732,7 +1734,7 @@ fn render(v: &mut MapView, c: &mut Canvas, nav: &Nav) {
     if v.list {render_list(v,c,nav);return;}
     let pr = plot(v);
     render_foreign(v,c);
-    canvas_set_clip(c, pr);
+    canvas_set_clip(c, plot_shown(v));
     for k in 0..v.g.edges.len() {
         if k & 63 == 0 {
             work_pump();
@@ -1755,9 +1757,9 @@ fn render(v: &mut MapView, c: &mut Canvas, nav: &Nav) {
                 e.dir & GRAPH_DIR_BA == 0
             };
         if incoming {
-            canvas_dash_poly(c, &[a, b], u(5.0), u(20.0), u(14.0), 0, 0);
+            ui_dash_poly(c, &[a, b], u(5.0), u(20.0), u(14.0), 0);
         } else {
-            canvas_line_aa(c, a.0, a.1, b.0, b.1, width, 0);
+            ui_poly(c, &[a, b], width, 0);
         }
     }
     // All knockouts precede all dots, so a neighbouring dot cannot erase another dot's ring.
@@ -1768,7 +1770,7 @@ fn render(v: &mut MapView, c: &mut Canvas, nav: &Nav) {
         if let Some(p) = location(v, i) {
             let (x, y) = screen_point(v, p);
             let r = dot_r(v, i);
-            canvas_disc_aa(c, x, y, r + knockout(v, r), 255, 1.0);
+            ui_disc(c, x, y, r + knockout(v, r), 255);
         }
     }
     // The selected node's notebook (in the Graph of all notebooks): each of its dots gets a thin outer ring.
@@ -1789,14 +1791,14 @@ fn render(v: &mut MapView, c: &mut Canvas, nav: &Nav) {
         // Outer rings first: their white interiors must not erase the dot's fill or inner ring. Every selected
         // node has the selected ring.
         if is_selected(v, i) {
-            ring(c, x, y, r + 12.0, 8.0);
+            ui_ring(c, x, y, r + 12.0, 8.0);
         } else if same_book == Some(n.book) {
-            ring(c, x, y, r + 5.0, 1.5);
+            ui_ring(c, x, y, r + 5.0, 1.5);
         }
         if n.open {
             // ("you are here": at least 8 px across even at a whole library's fit)
             let o = if v.scope == MapScope::All { (r + 6.0).max(8.0) } else { r + 6.0 };
-            ring(c, x, y, o, 2.0);
+            ui_ring(c, x, y, o, 2.0);
         }
         let level = match n.degree {
             0 => 0,
@@ -1804,18 +1806,14 @@ fn render(v: &mut MapView, c: &mut Canvas, nav: &Nav) {
             2 | 3 => 2,
             _ => 4,
         };
-        canvas_disc_pattern(c, x, y, r, level);
-        if level < 4 {
-            ring(c, x, y, r, 3.0);
-            canvas_disc_pattern(c, x, y, (r - 3.0).max(0.0), level);
-        }
+        ui_graph_dot(c, x, y, r, 3.0, level);
         if n.index_links > 0 {
-            canvas_lozenge(c, x + r, y - r, u(8.0) as f32, 0);
+            ui_lozenge(c, x + r, y - r, u(8.0) as f32, 0);
         }
         if n.broken > 0 {
             // (a link of it goes to a page or notebook that is gone: lane C's dashed language)
             let side = u(16.0);
-            canvas_dash_rect(c, Rect::new((x + r * 0.7) as i32, (y + r * 0.7) as i32, side, side), u(2.0), u(5.0), u(4.0), 0);
+            ui_dash_rect(c, Rect::new((x + r * 0.7) as i32, (y + r * 0.7) as i32, side, side), u(2.0), u(5.0), u(4.0), 0);
         }
         v.hits.push(MapHit {
             rect: rect_from_points(x, y, x, y, r.max(u(59.0) as f32)),
@@ -2543,7 +2541,7 @@ pub fn mapview_pointer(v: &mut MapView, a: &mut App, nav: &Nav, phase: i32, e: &
         return MapResult::None;
     }
     if phase == 1 {
-        let pr = plot(v);
+        let pr = plot_shown(v);
         let Some(d) = v.drag.as_mut() else {
             return MapResult::None;
         };
@@ -2733,7 +2731,7 @@ pub fn mapview_pinch(v: &mut MapView, a: &mut App, e: &InEvent) {
         v.needs_redraw = true;
         return;
     }
-    let pr = plot(v);
+    let pr = plot_shown(v);
     let Some(d) = v.drag.as_mut() else {
         return;
     };
@@ -5384,7 +5382,7 @@ pub fn index_navigation(c:&mut Canvas,w:i32,selected:usize)->[Rect;4] {
         tabs[i+1]=Rect::new(first+i as i32*(width+gap),top+u(20.0),width,u(150.0));
         ui_button(c,tabs[i+1],IconKind::None,text,if i==selected{ButtonStyle::Selected}else{ButtonStyle::Plain});
     }
-    ui_hline(c,0,w,top+u(190.0),u(3.0),0);tabs
+    let (x0,x1)=gui_page_span(w,index_panel(w,c.h));ui_hline(c,x0,x1,top+u(190.0),u(3.0),0);tabs
 }
 /// The Graph's bar when it was opened from the Library (no notebook open): Back, and the Graph tab alone, as
 /// wide as index_navigation's (there is no List or Pages to go to).
@@ -5394,7 +5392,7 @@ pub fn graph_navigation(c:&mut Canvas,w:i32)->[Rect;2] {
     ui_button(c,back,IconKind::Back,"",ButtonStyle::Plain);
     let tab=Rect::new(first,top+u(20.0),width,u(150.0));
     ui_button(c,tab,IconKind::None,tr("Graph"),ButtonStyle::Selected);
-    ui_hline(c,0,w,top+u(190.0),u(3.0),0);[back,tab]
+    let (x0,x1)=gui_page_span(w,index_panel(w,c.h));ui_hline(c,x0,x1,top+u(190.0),u(3.0),0);[back,tab]
 }
 fn render_list(v:&mut MapView,c:&mut Canvas,nav:&Nav) {
     let tabs=index_navigation(c,v.w,1);
@@ -5464,9 +5462,9 @@ fn render_foreign(v:&mut MapView,c:&mut Canvas) {
         for (k,&pid) in f.here.iter().enumerate() {
             if let Some(at)=v.g.nodes.iter().position(|n|n.pid==pid){if let Some(p)=location(v,at){
                 let (sx,sy)=screen_point(v,p);let end=(x as f32,(y+r.h/2)as f32);
-                canvas_set_clip(c,pr);
-                if f.here_out.get(k).copied().unwrap_or(f.out) && !f.broken {canvas_line_aa(c,sx,sy,end.0,end.1,2.0,ui_gray(110));}
-                else {canvas_dash_poly(c,&[(sx,sy),end],u(3.0),u(14.0),u(10.0),0,0);}
+                canvas_set_clip(c,plot_shown(v));
+                if f.here_out.get(k).copied().unwrap_or(f.out) && !f.broken {ui_poly(c,&[(sx,sy),end],2.0,ui_gray(110));}
+                else {ui_dash_poly(c,&[(sx,sy),end],u(3.0),u(14.0),u(10.0),0);}
                 canvas_reset_clip(c);
             }}
         }
