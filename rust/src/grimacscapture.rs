@@ -2949,6 +2949,38 @@ mod screen_tests {
         let _ = std::fs::remove_dir_all(&r);
     }
 
+    /// A controller at the capture's questions (#526 with #611), no on-screen keyboard: the template menu's rows and
+    /// the calendar's days are the ring's, as they are a finger's, the chosen day its first place; each is a surface
+    /// of its own beside the minibuffer's, so none starts where another was left.
+    #[test]
+    fn a_controller_reaches_the_card() {
+        let (mut a, r) = front_init("pad", MENU, &[]);
+        a.settings.grimacs_keyboard = false;
+        let at = |a: &App, name: &str| {
+            let p = grimacs_control_point(a, name).unwrap();
+            let f = grimacs_focus_front(a, true);
+            let i = f.hits.h.iter().position(|h| rect_contains(h.r, p.0 as i32, p.1 as i32));
+            (f.key, f.hits.h.len(), i.map(|i| hits_meta(&f.hits, i).role))
+        };
+        c_c_n(&mut a, "f");
+        typ(&mut a, "Pick");
+        let ask = grimacs_focus_front(&a, true).key;
+        key(&mut a, RET, 0);
+        assert_eq!(probe(&mut a, "mini"), "Template key: ");
+        let (menu, rows, role) = at(&a, "cap.0");
+        assert_eq!((rows, role), (4, Some(HitRole::Button)), "d, g, C and q");
+        key(&mut a, 34, C);
+        c_c_n(&mut a, "d");
+        key(&mut a, 46, 0);
+        let today = crate::calendar::civil_days(crate::calendar::calendar_today());
+        let (cal, days, role) = at(&a, &format!("cap.{today}"));
+        assert_eq!(role, Some(HitRole::Current));
+        assert!(ask != menu && ask != cal && menu != cal, "{ask} {menu} {cal}");
+        assert!((89..=92).contains(&days), "three months: {days}");
+        assert_eq!(at(&a, &format!("cap.{}", today + 1)).2, Some(HitRole::Button));
+        let _ = std::fs::remove_dir_all(&r);
+    }
+
     /// :immediate-finish from C-c n i: the node made and the link put in at once, no capture buffer.
     #[test]
     fn immediate_finish_from_node_insert() {

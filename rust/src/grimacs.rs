@@ -2319,8 +2319,9 @@ fn dread_rows(b: &Buffer) -> Vec<(Rect, usize)> {
 }
 
 /// Grimacs for the keys and a controller (keynav.rs, issue #526). A keyboard's keys are Grimacs's own (grimacs_key):
-/// Text. For a controller's, a menu: with which-key's sheet or the minibuffer up, their rows and the chips (what a
-/// finger can tap then), the minibuffer's on-screen keyboard's keys too, the ring starting on the row selected; with
+/// Text. For a controller's, a menu: with which-key's sheet or the minibuffer up, their rows, the capture card's
+/// (the template menu's rows, the calendar's days, #611) and the chips (what a finger can tap then), the minibuffer's
+/// on-screen keyboard's keys too, the ring starting on the row selected or the calendar's chosen day; with
 /// the composer's keyboard up, its keys, the header and the chips; else the header, the chips and the buffer's own
 /// rows: the dashboard's items, dread's entries, a note's links and task boxes, Down past the last row shown and Up
 /// past the first scrolling the buffer.
@@ -2351,8 +2352,9 @@ pub fn grimacs_focus_front(a: &App, pad: bool) -> crate::keynav::FocusFront {
             hits_mark(&mut hits, 0, HitRole::Primary);
         }
     }
+    let day = s.cap.cal.as_ref().map(|c| crate::calendar::civil_days(c.sel) as i32);
     for h in &s.hits.h {
-        if overlay && !matches!(h.id, H_MINI | H_WK | H_CHIP) {
+        if overlay && !matches!(h.id, H_MINI | H_WK | H_CHIP | H_CORFU | H_CAP) {
             continue;
         }
         // (the chips which-key's sheet covers: its rows are the keys then, B its C-g)
@@ -2362,6 +2364,7 @@ pub fn grimacs_focus_front(a: &App, pad: bool) -> crate::keynav::FocusFront {
         let role = match h.id {
             H_BACK => HitRole::Back,
             H_MINI if h.arg as usize == s.mini.sel => HitRole::Current,
+            H_CAP if Some(h.arg) == day => HitRole::Current,
             H_DASH if h.arg as usize == s.dash_sel.unwrap_or(0) => HitRole::Primary,
             _ => HitRole::Button,
         };
@@ -2385,7 +2388,13 @@ pub fn grimacs_focus_front(a: &App, pad: bool) -> crate::keynav::FocusFront {
         scroll = true;
     }
     let dread = scroll && b.kind == Kind::Dread;
-    let sub = if sheet == FOCUS_BUFFER { s.cur as u32 } else { 0 };
+    // (the calendar and the template menu keep a place each: from another's the ring would come to the row nearest it,
+    // the menu's Abort)
+    let card = match hits.h.iter().any(|h| h.id == H_CAP) {
+        true if sheet == FOCUS_MINI => 1 + day.is_none() as u32,
+        _ => 0,
+    };
+    let sub = if sheet == FOCUS_BUFFER { s.cur as u32 } else { card };
     let name = match sheet {
         FOCUS_WK => "grimacs.which-key",
         FOCUS_MINI => "grimacs.minibuffer",
