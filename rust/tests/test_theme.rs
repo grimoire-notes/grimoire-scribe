@@ -3,10 +3,12 @@
 // A density away from 300 dpi is here for the rounding: a measure that is split or added up in another order lands on
 // another pixel there. Record again (only for a change that means to look different) with
 //   GRIMOIRE_GOLDEN_PRINT=1 cargo test --test test_theme -- --nocapture
-// and no source but theme.rs asks which theme it is (nobody_else_asks_which_theme_it_is, at the end).
+// and no source but theme.rs asks which theme it is (nobody_else_asks_which_theme_it_is), and no rule of the share
+// pages' styles does (at the end).
 mod testlib;
 use grimoire::globalui::*;
 use grimoire::prelude::*;
+use grimoire::theme::ShareType;
 use testlib::*;
 
 /// The machine the values were recorded on (test_golden.rs: another one's floats round otherwise in places).
@@ -486,7 +488,7 @@ fn tells_apart(t: &[(usize, String)]) -> Vec<(usize, String)> {
     let s = |i: usize| t.get(i).map_or("", |x| x.1.as_str());
     let theme = |i: usize| {
         let w = s(i);
-        w == "theme" || w.ends_with("_theme") && !w.starts_with("set_") && !w.contains("_set_") || matches!(w, "kit_number" | "share_class" | "style_row")
+        w == "theme" || w.ends_with("_theme") && !w.starts_with("set_") && !w.contains("_set_") || matches!(w, "kit_number" | "style_row")
     };
     let mut out = Vec::new();
     for i in 0..t.len() {
@@ -624,4 +626,36 @@ fn the_reader_of_sources_finds_a_question() {
     assert_eq!(asks(&format!("{gated}fn g() {{ gothic }}")).0, 1, "what stands after a test is read");
     // a theme passed on, set, kept or used for its fonts is no question
     assert_eq!(asks("ui_set_theme(theme); a.settings.theme = theme as i32; let k = (ui_theme(), 1); THEME_FONTS[ui_theme() as usize].default"), (0, vec![]));
+}
+
+// ---- what the sources do not hold ----
+
+fn top() -> &'static std::path::Path {
+    std::path::Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap()
+}
+
+// The rules of the share pages' stylesheets that set text go by how a page sets it (ShareType, its body's class), so a
+// theme more has its bold and its command line with its row's `share_type`. A rule by a theme's name would leave it out.
+#[test]
+fn the_share_pages_styles_go_by_how_they_set_text() {
+    let css = |name: &str| std::fs::read_to_string(top().join("web").join(name)).unwrap();
+    let (studio, live) = (css("studio.css"), css("live.css"));
+    for theme in UiTheme::ALL {
+        let t = theme.spec();
+        let class = t.share_type.class();
+        for rule in [".st-cmd{font-family:", ".st-btn,"] {
+            assert!(studio.contains(&format!("\n.{class} {rule}")), "{theme:?}: web/studio.css has no .{class} {rule}");
+        }
+        // (live.css's own rules are a family's)
+        let own: &[&str] = match t.share_type {
+            ShareType::Pixel => &[".ic-size{", ".sheet legend,"],
+            ShareType::Family => &[],
+        };
+        for rule in own {
+            assert!(live.contains(&format!("\n.{class} #live {rule}")), "{theme:?}: web/live.css has no .{class} #live {rule}");
+        }
+        for (name, css) in [("studio.css", &studio), ("live.css", &live)] {
+            assert!(!css.contains(&format!(".{} ", t.id)), "web/{name} has a rule by {theme:?}'s name");
+        }
+    }
 }

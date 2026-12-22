@@ -211,7 +211,7 @@ fn the_index_lists_every_notebook_in_its_folder() {
     check!(has(&t, "window.GRIMOIRE_DOWNLOAD_WORDS=[\"Preparing PDF...\",\"Preparing PDF: {done} / {total} pages\""));
     check!(t.ends_with("</script></body></html>"));
     // the Gothic style's fonts (the next test asks for the Classic ones), and where their licenses are
-    check!(has(&t, "/font/jacquard24.ttf?v=") && has(&t, "/font/jersey10.ttf?v=") && has(&t, "<body class=gothic>"));
+    check!(has(&t, "/font/jacquard24.ttf?v=") && has(&t, "/font/jersey10.ttf?v=") && has(&t, "<body class=pixel>"));
     check!(has(&t, "<style>/* The fonts' licenses: /font/licenses.txt */@font-face{"));
     check!(page_body(&get("/index.html")) == page_body(&r) && get("/index.html").body != r.body);
 
@@ -367,7 +367,7 @@ fn the_classic_style_has_its_own_fonts() {
     let r = get("/");
     check!(r.status() == "HTTP/1.0 200 OK");
     let t = r.text();
-    check!(has(&t, "/font/terminess.ttf?v=") && has(&t, "/font/terminess-bold.ttf?v=") && has(&t, "<body class=classic>"));
+    check!(has(&t, "/font/terminess.ttf?v=") && has(&t, "/font/terminess-bold.ttf?v=") && has(&t, "<body class=family>"));
     check!(has(&t, "<style>/* The fonts' licenses: /font/licenses.txt */@font-face{"));
     check!(!has(&t, "jacquard24") && !has(&t, "literata"));
     check!(has(&t, "body{font-family:'Grimoire Text','Terminess Nerd Font',ui-monospace,Menlo,monospace;"));
@@ -377,7 +377,7 @@ fn the_classic_style_has_its_own_fonts() {
 // sans-serif after it, and Terminess only for the studio's command line ('Grimoire Mono').
 fn the_classic_style_follows_the_font() {
     let t = get("/").text();
-    check!(has(&t, "/font/literata.ttf?v=") && has(&t, "/font/literata-bold.ttf?v=") && has(&t, "<body class=classic>"));
+    check!(has(&t, "/font/literata.ttf?v=") && has(&t, "/font/literata-bold.ttf?v=") && has(&t, "<body class=family>"));
     check!(has(&t, "body{font-family:'Grimoire Text',serif;"));
     check!(has(&t, "font-family:'Grimoire Mono';src:url(/font/terminess.ttf?v=") && !has(&t, "terminess-bold"));
 }
@@ -887,7 +887,7 @@ fn test_httpd() {
     run!(the_classic_style_follows_the_font);
     httpd_restyle(UiTheme::Gothic);
     let t = get("/").text();
-    check!(has(&t, "/font/jacquard24.ttf?v=") && has(&t, "<body class=gothic>") && !has(&t, "literata"));
+    check!(has(&t, "/font/jacquard24.ttf?v=") && has(&t, "<body class=pixel>") && !has(&t, "literata"));
     httpd_stop();
     serving(HTTPD_SHARE);
     run!(a_second_owner_shares_the_server_and_the_last_one_stops_it);

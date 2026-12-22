@@ -186,6 +186,15 @@ pub enum ShareType {
     /// in the family chosen for the theme, its Bold for bold
     Family,
 }
+impl ShareType {
+    /// The class of a page's body, which the rules of web/studio.css and web/live.css that set text go by.
+    pub fn class(self) -> &'static str {
+        match self {
+            ShareType::Pixel => "pixel",
+            ShareType::Family => "family",
+        }
+    }
+}
 
 // ---- a row ----
 
@@ -297,9 +306,7 @@ pub struct ThemeSpec {
     pub card_name: FontFace,
 
     // the share pages (httpd.rs)
-    /// the class of a page's body, which web/studio.css and web/live.css go by
-    pub share_class: &'static str,
-    /// how the pages set their text
+    /// how the pages set their text: their fonts, and the rules of web/studio.css and web/live.css for them
     pub share_type: ShareType,
 }
 
@@ -359,7 +366,6 @@ const GOTHIC: ThemeSpec = ThemeSpec {
     // (its overprinted bold turns a name in capitals into a solid black bar)
     card_name: FontFace::Regular,
 
-    share_class: "gothic",
     share_type: ShareType::Pixel,
 };
 
@@ -418,7 +424,6 @@ const CLASSIC: ThemeSpec = ThemeSpec {
     long_title: LongTitle::Shrinks,
     card_name: FontFace::Bold,
 
-    share_class: "classic",
     share_type: ShareType::Family,
 };
 
@@ -668,7 +673,6 @@ mod tests {
         assert_eq!((UiTheme::Gothic as i32, UiTheme::Classic as i32), (0, 1));
         assert_eq!(UiTheme::ALL.map(|t| t.spec().id), ["gothic", "classic"]);
         assert_eq!(UiTheme::ALL.map(|t| t.spec().kit_number), [0, 1]);
-        assert_eq!(UiTheme::ALL.map(|t| t.spec().share_class), ["gothic", "classic"]);
         for (i, t) in UiTheme::ALL.into_iter().enumerate() {
             assert_eq!(UiTheme::from_index(i as i32), t);
             assert_eq!(UiTheme::from_id(t.spec().id.as_bytes()), Some(t));
@@ -728,8 +732,6 @@ mod tests {
             assert!(t.field_outline <= 160, "{theme:?}: an outline that shows on white");
             // a page's title is at least a sheet's, a slide-up sheet's no larger than one
             assert!((1.0..=2.0).contains(&t.page_title) && (0.5..=1.0).contains(&t.slide_title), "{theme:?}");
-            // a body's class is one word of CSS
-            assert!(!t.share_class.is_empty() && t.share_class.bytes().all(|b| b.is_ascii_lowercase()), "{theme:?}");
         }
         ui_set_theme(was);
     }

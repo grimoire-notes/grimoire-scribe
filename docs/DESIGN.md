@@ -5370,6 +5370,9 @@ and the screens' own files.
   one is listed there with its reason: the fonts' tables, settings.ini's lines for Classic's font, the Style row's words,
   the tools that draw the logo and the Library cover. A cache whose answer depends on the look is keyed by `ui_theme()`
   and `font_look()`.
+- **The share pages' stylesheets go by how a page sets its text**, not by its theme: the body's class is `share_type`'s
+  (`ShareType::class`: pixel or family), and web/studio.css and web/live.css have their rules for the command line, bold
+  and sizes by it. No rule there has a theme's name.
 
 A theme more is:
 
@@ -5380,8 +5383,9 @@ A theme more is:
    (`kit_number`) are kept by files and packages from then on: neither is ever another theme's;
 3. its faces (font.rs `THEME_FACES`) and its font's lines in settings.ini (store.rs `THEME_FONTS`), arrays by theme that
    do not compile without it;
-4. its row's words in Settings (`style_row`, a new msgid beside settingsmenu.rs `STYLE_GOTHIC`) and, where its share pages
-   need rules of their own, its class in web/studio.css and web/live.css (`share_class`);
+4. its row's words in Settings (`style_row`, a new msgid beside settingsmenu.rs `STYLE_GOTHIC`). Its share pages have the
+   rules of its `share_type`; a new way of setting text is a value of `ShareType` and its rules in web/studio.css and
+   web/live.css;
 5. its values in test_theme.rs, recorded once it is meant to look so.
 
 Settings' Style row and the theme shortcut go to the next theme in `ALL` and round again (`app_next_theme`). An older

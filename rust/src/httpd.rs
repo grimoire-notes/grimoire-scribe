@@ -1489,7 +1489,7 @@ fn page_head(b: &mut Buf, title: &[u8]) {
         ShareType::Family => css_family(b),
     }
     buf_puts(b, K_CSS_COMMON);
-    buf_printf!(b, "</style></head><body class=%s>", t.share_class);
+    buf_printf!(b, "</style></head><body class=%s>", t.share_type.class());
 }
 
 // The pixel faces' style.
@@ -4837,7 +4837,7 @@ mod tests {
     }
 
     // The top of a page in each style, Classic in each of its fonts: its CRC-32 with the version taken out (recorded
-    // on 65ab28c9).
+    // on 65ab28c9, but for the class of the body, which was the theme's name there).
     #[test]
     fn a_pages_head_is_the_themes() {
         let was = i18n_current();
@@ -4854,7 +4854,7 @@ mod tests {
         });
         with(|s| (s.theme, s.font) = (UiTheme::Gothic, 0));
         i18n_set(was);
-        assert_eq!(heads, [0x40675e20, 0x23613ccd, 0x4dc9ca76, 0x974a3091, 0xfc60cc3d], "{heads:#010x?}");
+        assert_eq!(heads, [0x0c0f0496, 0xeba1bf39, 0x2851e3ae, 0xcb13d4c5, 0x8abe8c95], "{heads:#010x?}");
     }
 
     #[test]
