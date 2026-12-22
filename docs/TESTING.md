@@ -4339,3 +4339,8 @@ test with is one whose manifest has `spec.quick_refresh: true` and that asks to 
    Is there a line for DU, and one for A2 when "as A2" rose? Is DU's mean of those sent alone near 190 ms, and A2's near
    95 ms, at room temperature (docs/INK-PERFORMANCE.md, The panel's own timing)? The kernel's log has no new lines from
    hwtcon after a run (`dmesg | grep -i hwtcon | tail`).
+2. **A2 beside gray text**: play with the app's captions on. Does "as A2" in `display: refreshes so far` now grow with
+   nearly every pass that changes no text (before, it stood at 0 when a caption lay in the changed box)? While pieces
+   move past them, do the captions keep their picture: no letter lighter, darker or broken up after a minute? When a
+   number changes, is a faint rim of the old digit left, and does the clean after the app pauses take it away
+   (docs/INK-PERFORMANCE.md, A2 over grays, says why one may be)?

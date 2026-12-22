@@ -1821,6 +1821,51 @@ fn a_fast_pass_black_and_white_where_it_changed_is_quick_when_the_app_asked() {
     let _ = std::fs::remove_dir_all(root);
 }
 
+/// An app whose passes turn two squares far apart black and white by turns, with a still gray one between them and
+/// another whose gray changes in the pass `gray_at` alone; it asks for a pass 100 ms after each while it has drawn
+/// fewer than `until`.
+#[cfg(feature = "sim")]
+fn squares_about_a_caption(gray_at: i32, until: i32) -> Kit {
+    let mut k = Kit::new(Host::App, Vec::new());
+    k.imports.push(("grimoire", "request_redraw", "i", 'v'));
+    let mut draw = bump(R_AT, i(1));
+    let bw = || black_or_white(load(R_AT));
+    draw.extend(seq(&[i(100), i(100), i(60), i(60), bw(), invoke("fill")]));
+    draw.extend(call("fill", &[300, 300, 200, 200, 144]));
+    // (its gray 200, and 90 in that one pass)
+    let odd = seq(&[load(R_AT), i(gray_at), vec![EQ], i(-110), vec![MUL], i(200), vec![ADD]]);
+    draw.extend(seq(&[i(600), i(300), i(50), i(50), odd, invoke("fill")]));
+    draw.extend(seq(&[i(1000), i(900), i(60), i(60), bw(), invoke("fill")]));
+    draw.extend(when(seq(&[load(R_AT), i(until), vec![LT_U]]), extra(&k, 0, &[100])));
+    k.code[0] = draw;
+    k
+}
+
+/// A gray that a pass did not change does not keep it from being quick, though it lies in the box of what it changed
+/// (a caption between two moving pieces, #651); one that it did change does, in that pass and in the one that changes
+/// it back.
+#[cfg(feature = "sim")]
+#[test]
+fn a_gray_beside_what_a_fast_pass_changed_does_not_keep_it_from_being_quick() {
+    let root = fresh_root("quickbeside");
+    let both = Rect { x: 100, y: 100, w: 960, h: 860 };
+    let of = |mode: RefreshMode, quick: bool| Some((both, mode, quick));
+    let id = "test.ki.quick.beside";
+    let module = squares_about_a_caption(5, 8).bytes();
+    let manifest = app_manifest(id, "Quick", &[], false, &module) + "  quick_refresh: true\n";
+    let mut a = asked_open_as(id, &manifest, &module, 10_000);
+    assert_eq!(quick_tick(&mut a, 10_100), of(RefreshMode::Ui, false), "after a rest");
+    assert_eq!(quick_tick(&mut a, 10_200), of(RefreshMode::Fast, true), "the grays between stay as they are");
+    assert_eq!(a.screen.px[(400 * a.screen.stride + 400) as usize], 144, "and are there");
+    assert_eq!(quick_tick(&mut a, 10_300), of(RefreshMode::Fast, true));
+    assert_eq!(quick_tick(&mut a, 10_400), of(RefreshMode::Fast, false), "a gray that changes");
+    assert_eq!(quick_tick(&mut a, 10_500), of(RefreshMode::Fast, false), "and changes back");
+    assert_eq!(quick_tick(&mut a, 10_600), of(RefreshMode::Fast, true));
+    sim_clock_set(None);
+    app_done(a, id);
+    let _ = std::fs::remove_dir_all(root);
+}
+
 /// A pass an app asks for waits, its time come, while the panel's last fast refresh still shows, and is drawn at the
 /// first tick after it ends (#567): a frame sent over one still showing left parts of both on the Kindle's panel.
 /// While it waits, the clean the fast passes owe waits too: the animation has not stopped.

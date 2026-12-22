@@ -418,12 +418,14 @@ metric KEYS_FAST (50) is 1 on a Grimoire that does this and -1 on an older one
 input waits its delay like any other; before, it could come due in the same tick.
 
 An app whose manifest sets `spec.quick_refresh: true` (a game, a timer) may have its fast refreshes sent
-quicker. A pass refreshed fast whose changed part is black and white (every pixel 0 or 255) before the pass and
-after it is sent with the platform's quickest two-level refresh: on the Kindle A2, which shows in about half the
+quicker. A pass refreshed fast of which every pixel it changed is black or white (0 or 255), before the pass and
+after it, is sent with the platform's quickest two-level refresh: on the Kindle A2, which shows in about half the
 time of the fast refresh (about 94 ms against 188 on a Scribe), so the next pass waits half as long. A2 shows no
-gray: a pass with any gray in its changed part, a pass at full depth, and a pass refreshed with anything of
+gray: a pass that changes a pixel to a gray or from one, a pass at full depth, and a pass refreshed with anything of
 Grimoire's over it (the toast, the corner's clock, a notice, the quick panel) go out as before, and so does the
-clean of what the fast refreshes covered. Elsewhere the key changes nothing. It is false when absent, and a
+clean of what the fast refreshes covered. Grays the pass leaves as they are, a caption's edges beside a moving piece,
+cost nothing: only the pixels that change count. Text has gray edges, so a pass in which a text changes (a score) is
+one that goes out as before; keep such changes out of the passes that must be quick. Elsewhere the key changes nothing. It is false when absent, and a
 Grimoire that does not know it ignores it, so an app may set it whatever version it asks for.
 
 `battery_percent` returns -1 when the device cannot tell. `wifi_connected` returns 1, 0 or -1.

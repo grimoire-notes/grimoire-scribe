@@ -489,7 +489,8 @@ pub struct AppRun {
     pub name: String,
     pub icon: IconKind,
     pub status_bar: bool,
-    /// the manifest's `spec.quick_refresh`: a fast pass that is black and white goes out quick (apphost_pass)
+    /// the manifest's `spec.quick_refresh`: a fast pass whose changed pixels are black and white goes out quick
+    /// (apphost_pass)
     pub quick_refresh: bool,
     pub error: String,
     pub body: Rect,
@@ -1043,15 +1044,15 @@ fn apphost_pass(a: &mut App, mode: RefreshMode) -> Rect {
     let at = kit_keep_into(&a.screen, screen, &mut kept);
     apphost_draw(a);
     let changed = at.map_or(screen, |at| canvas_changed_rect(kept.canvas(), &a.screen, at));
-    // (a fast pass of an app that asked for it, black and white where it changed, before and after: quick, issue #599)
+    // (a fast pass of an app that asked for it, each pixel it changed black or white before and after: quick, #599. A
+    // gray beside them that it did not change, a caption's, is in the refresh's box and stays as it is, #651)
     let quick = mode == RefreshMode::Fast
         && a.app_view.quick_refresh
         && at == Some(screen)
         && !rect_is_empty(changed)
-        && canvas_two_level(kept.canvas(), changed)
-        && canvas_two_level(&a.screen, changed);
+        && canvas_changed_two_level(kept.canvas(), &a.screen, changed);
     if !rect_is_empty(changed) {
-        // (a quick pass refreshed apart is quick in each part: each lies in the changed part, black and white too)
+        // (a quick pass refreshed apart is quick in each part: what changed in it is some of what changed)
         let refresh = |a: &mut App, r: Rect| {
             if quick {
                 app_invalidate_quick(a, r);

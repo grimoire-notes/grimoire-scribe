@@ -146,6 +146,36 @@ turns lighter: that difference is the panel's, and no update order removes it. A
 to black with the same frames as the first 7 of DU and stops there, so ink would not appear
 sooner with it, only finish sooner.
 
+### A2 over grays
+
+An app that asks for it (`spec.quick_refresh`, APPS.md) has a fast pass sent as A2 when every pixel
+it *changes* is black or white, before and after. A refresh is of a box, so unchanged grays, the
+edges of a caption between two things that move, are inside it (#651). What becomes of them was
+read, not measured:
+
+- **Grimoire's flush** (fbpack.rs) writes no pixel that did not change since the last one, so a gray
+  that stands stays that gray in the framebuffer; the changed ones are written as 0 or 255.
+- **FBInk** (`refresh_kindle_mtk`) sends A2, and only A2, with EPDC_FLAG_FORCE_MONOCHROME. In the
+  driver (hwtcon_v2, read from the module's disassembly) that flag makes the image stage turn its
+  own copy of the box black and white. The framebuffer is not written.
+- **The waveform table** above, zone 8: A2 drives a pixel only from the two or three levels next to
+  black or white, to the other end. From every gray between (levels 2 to 28 of 31) it has no frame
+  that drives, whatever the target. So a gray in the box keeps its picture on the panel.
+
+What the flag does leave is the driver's own record: it now has the gray as black or white. The
+next DU over it takes the framebuffer's gray again and drives nothing (DU has no frames toward a
+gray), which puts the record right. But when that next refresh changes the gray to the very end the
+driver took it for, a light gray edge of a digit that turns white, the driver sees no change and the
+edge stays, a faint rim, until the clean of what the fast refreshes covered (a flashing GC16 drives
+every pixel). It can happen once to a pixel between two cleans, since whatever a fast refresh
+changes is black or white from then on. A GL16 of a part sent before that clean (the status bar's
+minute, a toast) would start from the wrong record too, and leave such a gray too dark or too light
+until it.
+
+Sent without the flag, A2 would leave the record right as well: the pixels that change are already
+0 or 255 in the framebuffer, so the flag adds nothing to them. That is another way to send a refresh
+than FBInk's, untried here, so Grimoire does not do it.
+
 ## Pen mode
 
 MTK pen mode is the driver's path for handwriting. FBInk documents a Bellatrix3 MDP bypass for
