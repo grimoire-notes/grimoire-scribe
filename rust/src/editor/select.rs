@@ -3744,7 +3744,7 @@ mod tests {
                 continue;
             }
             spoken += 1;
-            for theme in [UiTheme::Gothic, UiTheme::Classic] {
+            for theme in UiTheme::ALL {
                 ui_set_theme(theme);
                 for (w, h) in [(1404, 1872), (1860, 2480), (1872, 1404), (2480, 1860)] {
                     let a = bar_on(w, h);
@@ -3769,7 +3769,7 @@ mod tests {
     // small size (labels that need more room take two lines there: a translation's, as the scenarios check).
     #[test]
     fn apply_pen_fits_the_second_row() {
-        for theme in [UiTheme::Gothic, UiTheme::Classic] {
+        for theme in UiTheme::ALL {
             ui_set_theme(theme);
             for (w, h) in [(1404, 1872), (1860, 2480), (1986, 2648), (1872, 1404), (2480, 1860), (2648, 1986)] {
                 let a = bar_on(w, h);

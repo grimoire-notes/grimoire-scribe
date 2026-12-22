@@ -460,8 +460,8 @@ fn labels_keep_to_their_tiles() {
     let mut wrapped = 0;
     for l in 0..i18n_language_count() {
         check!(i18n_set(i18n_language_code(l).unwrap()));
-        for th in 0..2 {
-            ui_set_theme(if th != 0 { UiTheme::Classic } else { UiTheme::Gothic });
+        for theme in UiTheme::ALL {
+            ui_set_theme(theme);
             for k in 0..6 {
                 let tr_ = Rect { x: 200, y: 20, w: g[k].tw, h: g[k].th };
                 for i in 0..=PAPER_SHEET_TILES {
@@ -487,7 +487,7 @@ fn labels_keep_to_their_tiles() {
                             eprintln!(
                                 "  ({}, {}, a {} px tile{}: \"{}\" inked from {} to {})",
                                 i18n_language_code(l).unwrap(),
-                                if th != 0 { "classic" } else { "gothic" },
+                                theme.spec().id,
                                 tr_.w,
                                 if sel != 0 { ", bold" } else { "" },
                                 label,
@@ -527,8 +527,8 @@ fn empty_state_paragraphs() {
     tplsheet_close(&mut s);
     for l in 0..i18n_language_count() {
         check!(i18n_set(i18n_language_code(l).unwrap()));
-        for th in 0..2 {
-            ui_set_theme(if th != 0 { UiTheme::Classic } else { UiTheme::Gothic });
+        for theme in UiTheme::ALL {
+            ui_set_theme(theme);
             for turn in 0..2 {
                 screen(&mut a, if turn != 0 { 2480 } else { 1860 }, if turn != 0 { 1860 } else { 2480 });
                 canvas_fill(&mut a.screen, Rect { x: 0, y: 0, w: a.w, h: a.h }, 255);
@@ -575,7 +575,7 @@ fn empty_state_paragraphs() {
                     let mut msg = format!(
                         "  ({}, {}, {}: {} bands, gaps",
                         i18n_language_code(l).unwrap(),
-                        if th != 0 { "classic" } else { "gothic" },
+                        theme.spec().id,
                         if turn != 0 { "sideways" } else { "upright" },
                         bands
                     );

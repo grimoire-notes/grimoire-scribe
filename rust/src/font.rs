@@ -2492,7 +2492,7 @@ mod tests {
             }
         }
         // A text that is fitted to a rectangle at such a height draws nothing, in either theme.
-        for theme in [UiTheme::Gothic, UiTheme::Classic] {
+        for theme in UiTheme::ALL {
             ui_set_theme(theme);
             for px in far {
                 c.px.fill(255);
@@ -3264,7 +3264,7 @@ mod tests {
         for cp in [0x323, 0xfe0f, 0xe0067, 0x7, 0x1f468, 0x1f469, 0x1f467, 0x1f3f3, 0x1f308, 0x1f3f4] {
             assert!(!font_has_glyph(FontFace::Regular, cp), "U+{cp:04X}");
         }
-        for theme in [UiTheme::Classic, UiTheme::Gothic] {
+        for theme in UiTheme::ALL {
             ui_set_theme(theme);
             for f in [FontFace::Regular, FontFace::Bold, FontFace::Title] {
                 let shot = |text: &str| {

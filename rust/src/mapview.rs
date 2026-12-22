@@ -5279,7 +5279,7 @@ mod names_tests {
         ui_init(300.0);
         assert_eq!(font_init(), 0);
         let r = Rect::new(20, 20, 320, tag_h());
-        for theme in [UiTheme::Gothic, UiTheme::Classic] {
+        for theme in UiTheme::ALL {
             ui_set_theme(theme);
             let mut c = Canvas::default();
             assert_eq!(canvas_init(&mut c, 360, 100), 0);

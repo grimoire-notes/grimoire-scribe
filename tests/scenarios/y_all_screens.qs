@@ -177,7 +177,8 @@ expect library.sheet is settings
 tap library done
 wait 50
 expect library.sheet is none
-# Settings: every row. The style row twice (the other style's sheet in between), the mirror,
+# Settings: every row. The style row once for each style (the other style's sheet in between), so that the last tap is
+# back in the style of the run (rust/tests/test_theme.rs holds that), the mirror,
 # turning and pinching rows twice, the pen button row through its four texts.
 tap library settings
 wait 50

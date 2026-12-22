@@ -812,7 +812,7 @@ mod tests {
 
     #[test]
     fn the_browser_lists_every_version_and_reads_the_selected_one() {
-        for theme in [UiTheme::Gothic, UiTheme::Classic] {
+        for theme in UiTheme::ALL {
             up(theme);
             for (aw, ah) in [(1860, 2480), (2480, 1860)] {
                 let mut c = screen(aw, ah);
@@ -851,7 +851,7 @@ mod tests {
     // Every version's notes fit the reader on one page, signed, in Gothic and Classic, upright and sideways.
     #[test]
     fn every_versions_notes_read_whole_and_signed() {
-        for theme in [UiTheme::Gothic, UiTheme::Classic] {
+        for theme in UiTheme::ALL {
             up(theme);
             for (aw, ah) in [(1860, 2480), (2480, 1860)] {
                 let mut c = screen(aw, ah);
@@ -894,7 +894,7 @@ mod tests {
         let link = format!("See {url} for the rest.");
         let ja = "グリモアはキンドルスクライブのためのノートです。「すべて読む」を押すと、すべての版のお知らせが一覧になり、タップするとその版のお知らせが一画面に収まります。".repeat(3);
         let strip = |s: &str| s.chars().filter(|c| !c.is_whitespace()).collect::<String>();
-        for theme in [UiTheme::Gothic, UiTheme::Classic] {
+        for theme in UiTheme::ALL {
             up(theme);
             for w in [900, 1200] {
                 for px in [ui_text_size(), ui_small_size()] {

@@ -23267,7 +23267,7 @@ mod tests {
         let mut st = Settings::default();
         settings_default(&mut st);
         let band = Rect { x: 598, y: 866, w: 1056, h: 136 };
-        for th in [UiTheme::Gothic, UiTheme::Classic] {
+        for th in UiTheme::ALL {
             ui_set_theme(th);
             let (c, m) = (shape_slider(P_SHAPE_CORNER, band, &st), shape_slider(P_SHAPE_MIN, band, &st));
             assert_eq!((c.track, c.text_w), (m.track, m.text_w));

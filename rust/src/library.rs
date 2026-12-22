@@ -14396,7 +14396,7 @@ mod tests {
         assert_eq!(lib(&mut a).modal, Modal::About);
         let note = lib(&mut a).about_note;
         close_modal(&mut a);
-        for theme in [UiTheme::Gothic, UiTheme::Classic] {
+        for theme in UiTheme::ALL {
             ui_set_theme(theme);
             for (folder, title, header) in [("", "Library", "title search settings"), ("School", "School", "back title search settings")] {
                 lib(&mut a).cur_folder.set(folder);
@@ -14525,7 +14525,7 @@ mod tests {
             i18n_set(lang);
             for size in 0..crate::status::STATUS_SIZES {
                 crate::globalui::gui_status_style(size, false);
-                for theme in [UiTheme::Gothic, UiTheme::Classic] {
+                for theme in UiTheme::ALL {
                     ui_set_theme(theme);
                     for (w, h) in [(1860, 2480), (2480, 1860)] {
                         a.w = w;
@@ -14656,7 +14656,7 @@ mod tests {
         for (size, lang) in (0..crate::status::STATUS_SIZES).flat_map(|n| [(n, "en"), (n, "pl")]) {
             crate::globalui::gui_status_style(size, false);
             i18n_set(lang);
-            for theme in [UiTheme::Gothic, UiTheme::Classic] {
+            for theme in UiTheme::ALL {
                 ui_set_theme(theme);
                 for (w, h) in [(1860, 2480), (2480, 1860), (1986, 2648), (2648, 1986)] {
                     a.w = w;
@@ -14990,7 +14990,7 @@ mod tests {
     #[test]
     fn a_cards_picture_is_clipped_to_the_cards_corners() {
         ui_init(300.0);
-        for theme in [UiTheme::Gothic, UiTheme::Classic] {
+        for theme in UiTheme::ALL {
             ui_set_theme(theme);
             let tb = Rect::new(20, 30, 402, 536);
             let (w, h) = (tb.x * 2 + tb.w, tb.y * 2 + tb.h);
@@ -17057,7 +17057,7 @@ mod tests {
         font_set_overflow_hook(Some(|text, need, have| panic!("{text:?} needs {need}px, has {have}px")));
         for language in ["en", "es"] {
             i18n_set(language);
-            for theme in [UiTheme::Gothic, UiTheme::Classic] {
+            for theme in UiTheme::ALL {
                 ui_set_theme(theme);
                 for (w, h) in [(1860, 2480), (2480, 1860)] {
                     let mut a = App { w, h, dpi: 300.0, ..Default::default() };
@@ -17083,7 +17083,7 @@ mod tests {
     #[test]
     fn buttons_rows_have_separate_reachable_touch_targets() {
         assert_eq!(font_init(), 0);
-        for theme in [UiTheme::Gothic, UiTheme::Classic] {
+        for theme in UiTheme::ALL {
             ui_set_theme(theme);
             for (w, h, dpi) in [(1860, 2480, 300.0), (1986, 2648, 320.0)] {
                 ui_init(dpi);
@@ -17172,7 +17172,7 @@ mod tests {
             .position(|c| c.items.iter().any(|it| it.id == settingsmenu::SettingId::Wifi))
             .expect("the Wi-Fi row's category") as i32;
         for lang in ["en", "es", "ja"] {
-            for theme in [UiTheme::Gothic, UiTheme::Classic] {
+            for theme in UiTheme::ALL {
                 for (w, h) in [(1860, 2480), (2480, 1860)] {
                     ui_init(300.0);
                     ui_set_theme(theme);
@@ -17211,7 +17211,7 @@ mod tests {
         assert_eq!(store_init(root.to_str().unwrap()), 0);
         assert_eq!(font_init(), 0);
         i18n_set("en");
-        for theme in [UiTheme::Gothic, UiTheme::Classic] {
+        for theme in UiTheme::ALL {
             for (w, h) in [(1860, 2480), (2480, 1860)] {
                 ui_init(300.0);
                 ui_set_theme(theme);

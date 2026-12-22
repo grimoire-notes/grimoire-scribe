@@ -2640,7 +2640,7 @@ mod tests {
     #[test]
     fn caps_on_draws_a_bar_under_the_shift_label() {
         assert_eq!(font_init(), 0);
-        for th in [UiTheme::Gothic, UiTheme::Classic] {
+        for th in UiTheme::ALL {
             ui_set_theme(th);
             for screen in [Rect { x: 0, y: 0, w: 1860, h: 2480 }, Rect { x: 0, y: 0, w: 2480, h: 1860 }] {
                 let shot = |shift: KbShift, pressed: bool| {
@@ -3003,7 +3003,7 @@ mod tests {
     #[test]
     fn a_tap_on_the_text_puts_the_caret_there_and_a_drag_selects() {
         assert_eq!(font_init(), 0);
-        for th in [UiTheme::Gothic, UiTheme::Classic] {
+        for th in UiTheme::ALL {
             ui_set_theme(th);
             let screen = Rect { x: 0, y: 0, w: 1860, h: 2480 };
             let mut kb = opened(b"abcdef");
@@ -3323,7 +3323,7 @@ mod tests {
         assert_eq!(font_init(), 0);
         for lang in ["en", "es", "ja"] {
             i18n_set(lang);
-            for th in [UiTheme::Gothic, UiTheme::Classic] {
+            for th in UiTheme::ALL {
                 ui_set_theme(th);
                 for screen in [Rect { x: 0, y: 0, w: 1860, h: 2480 }, Rect { x: 0, y: 0, w: 2480, h: 1860 }] {
                     let mut kb = opened(b"");

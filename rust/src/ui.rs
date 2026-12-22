@@ -1556,7 +1556,7 @@ mod tests {
     #[test]
     fn a_sheet_returns_the_room_inside_its_card() {
         up(300.0);
-        for theme in [UiTheme::Gothic, UiTheme::Classic] {
+        for theme in UiTheme::ALL {
             ui_set_theme(theme);
             let card = Rect { x: 50, y: 60, w: 600, h: 500 ,
             };

@@ -3,8 +3,8 @@
 // A density away from 300 dpi is here for the rounding: a measure that is split or added up in another order lands on
 // another pixel there. Record again (only for a change that means to look different) with
 //   GRIMOIRE_GOLDEN_PRINT=1 cargo test --test test_theme -- --nocapture
-// and no source but theme.rs asks which theme it is (nobody_else_asks_which_theme_it_is), and no rule of the share
-// pages' styles does (at the end).
+// and no source but theme.rs asks which theme it is (nobody_else_asks_which_theme_it_is), with what no compiler can
+// name for a theme more: the tests, the scenarios and the share pages' styles (at the end).
 mod testlib;
 use grimoire::globalui::*;
 use grimoire::prelude::*;
@@ -628,10 +628,123 @@ fn the_reader_of_sources_finds_a_question() {
     assert_eq!(asks("ui_set_theme(theme); a.settings.theme = theme as i32; let k = (ui_theme(), 1); THEME_FONTS[ui_theme() as usize].default"), (0, vec![]));
 }
 
-// ---- what the sources do not hold ----
+// ---- a theme more is in what goes through the themes ----
 
 fn top() -> &'static std::path::Path {
     std::path::Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap()
+}
+
+/// The tests that draw the C build's screens against what it drew: it has the two themes and no more.
+const THE_CS_THEMES: [&str; 2] = ["tests/test_share.rs", "tests/test_sheets_probe.rs"];
+
+/// Where a source goes through some of the themes and leaves the rest out, the themes being `every`: a list of themes
+/// and nothing else (UiTheme::ALL is that list), a list of more than themes that has two of them and not each, and a
+/// choice between two by a yes or no.
+fn leaves_a_theme_out(t: &[(usize, String)], every: &[String]) -> Vec<(usize, String)> {
+    let s = |i: usize| t.get(i).map_or("", |x| x.1.as_str());
+    let mut out = Vec::new();
+    // (the lists open here: the line of each, the themes in it, and whether it holds anything else)
+    let mut lists: Vec<(usize, std::collections::BTreeSet<String>, bool)> = Vec::new();
+    let mut i = 0;
+    while i < t.len() {
+        if let Some(name) = named(t, i) {
+            if let Some((_, names, more)) = lists.last_mut() {
+                names.insert(name.to_string());
+                *more |= !matches!(s(i + 3), "," | "]");
+            }
+            let other = named(t, i + 6).filter(|&o| o != name);
+            if let (Some(other), "{", "}", "else", "{", "}") = (other, s(i.wrapping_sub(1)), s(i + 3), s(i + 4), s(i + 5), s(i + 9)) {
+                out.push((t[i].0, format!("{name} or else {other}")));
+            }
+            i += 3;
+            continue;
+        }
+        match s(i) {
+            "[" => lists.push((t[i].0, Default::default(), false)),
+            "]" => {
+                if let Some((line, names, more)) = lists.pop() {
+                    let left: Vec<&str> = every.iter().filter(|n| !names.contains(*n)).map(String::as_str).collect();
+                    if names.len() > 1 && !more {
+                        out.push((line, "a list of themes: UiTheme::ALL".into()));
+                    } else if names.len() > 1 && !left.is_empty() {
+                        out.push((line, format!("a list without {}", left.join(", "))));
+                    }
+                }
+            }
+            "," => {}
+            _ => {
+                if let Some((_, _, more)) = lists.last_mut() {
+                    *more = true;
+                }
+            }
+        }
+        i += 1;
+    }
+    out
+}
+
+// A test that goes through the themes goes through them all, so a theme more is drawn by every one of them the day it
+// is a row, and where a test has a line of its own for each theme (a theme and a font, a theme and its sizes) it fails
+// here until the new one has its line.
+#[test]
+fn no_test_leaves_a_theme_out() {
+    let every = UiTheme::ALL.map(|t| format!("{t:?}"));
+    let mut files = Vec::new();
+    for dir in ["src", "tests"] {
+        sources(&top().join("rust").join(dir), &mut files);
+    }
+    files.sort();
+    let (mut found, mut used) = (Vec::new(), std::collections::BTreeSet::new());
+    for f in &files {
+        let name = f.strip_prefix(top().join("rust")).unwrap().to_string_lossy().replace('\\', "/");
+        if name == "src/theme.rs" {
+            continue; // (ALL itself)
+        }
+        for (line, what) in leaves_a_theme_out(&tokens(&std::fs::read_to_string(f).unwrap()), &every) {
+            match THE_CS_THEMES.iter().position(|file| *file == name) {
+                Some(k) => _ = used.insert(k),
+                None => found.push(format!("{name}:{line}: {what}")),
+            }
+        }
+    }
+    assert!(found.is_empty(), "these go through some of the themes only:\n  {}", found.join("\n  "));
+    assert_eq!(used.len(), THE_CS_THEMES.len(), "a line of THE_CS_THEMES no test needs any more");
+}
+
+#[test]
+fn the_reader_of_tests_finds_a_theme_left_out() {
+    let every = ["Gothic", "Classic", "Third"].map(String::from);
+    let out = |src: &str| leaves_a_theme_out(&tokens(src), &every).into_iter().map(|(line, what)| format!("{line}: {what}")).collect::<Vec<_>>();
+    assert_eq!(out("for t in [UiTheme::Gothic, UiTheme::Classic] {}"), ["1: a list of themes: UiTheme::ALL"]);
+    assert_eq!(out("const T: [UiTheme; 3] =\n  [UiTheme::Gothic, UiTheme::Classic, UiTheme::Third];"), ["2: a list of themes: UiTheme::ALL"]);
+    assert_eq!(out("let l = [(UiTheme::Gothic, 0), (UiTheme::Classic, 0), (UiTheme::Classic, 1)];"), ["1: a list without Third"]);
+    assert_eq!(out("ui_set_theme(if k != 0 { UiTheme::Classic } else { UiTheme::Gothic });"), ["1: Classic or else Gothic"]);
+    // all of them, a list about one theme, a look's own values
+    assert_eq!(out("let l = [(UiTheme::Gothic, 0), (UiTheme::Classic, 0), (UiTheme::Third, 1)];"), Vec::<String>::new());
+    assert_eq!(out("let l = [(UiTheme::Classic, 0), (UiTheme::Classic, 1)]; f[UiTheme::Gothic as usize]; UiTheme::ALL[k % UiTheme::COUNT]"), Vec::<String>::new());
+    assert_eq!(out("let w = if theme == UiTheme::Gothic { 80 } else { 72 };"), Vec::<String>::new());
+}
+
+// A scenario that taps the Style row either says which theme each tap brings, or runs in every theme (y_all_screens.qs)
+// and goes once round them, back to the one it is in: else what it draws after it is another theme's.
+#[test]
+fn a_scenario_steps_the_theme_all_the_way_round() {
+    let mut rounds = 0;
+    for dir in ["tests/scenarios", "tests/l10n"] {
+        for e in std::fs::read_dir(top().join(dir)).unwrap() {
+            let p = e.unwrap().path();
+            if p.extension().is_none_or(|x| x != "qs") {
+                continue;
+            }
+            let qs = std::fs::read_to_string(&p).unwrap();
+            let taps = qs.lines().filter(|l| l.trim() == "tap library theme").count();
+            if taps > 0 && !qs.contains("\nexpect settings.theme is ") {
+                assert_eq!(taps % UiTheme::COUNT, 0, "{}: {taps} taps on the Style row, and {} themes", p.display(), UiTheme::COUNT);
+                rounds += 1;
+            }
+        }
+    }
+    assert!(rounds > 0, "y_all_screens.qs goes round the themes");
 }
 
 // The rules of the share pages' stylesheets that set text go by how a page sets it (ShareType, its body's class), so a

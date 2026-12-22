@@ -1515,7 +1515,7 @@ mod tests {
         ui_init(300.0);
         assert_eq!(font_init(), 0);
         gui_status_style(1, false);
-        for theme in [UiTheme::Gothic, UiTheme::Classic] {
+        for theme in UiTheme::ALL {
             ui_set_theme(theme);
             let mut plain = Canvas::default();
             assert_eq!(canvas_init(&mut plain, 1860, 400), 0);
@@ -1540,7 +1540,7 @@ mod tests {
         ui_init(300.0);
         assert_eq!(font_init(), 0);
         let r = Rect::new(20, 20, 144, 144);
-        for theme in [UiTheme::Gothic, UiTheme::Classic] {
+        for theme in UiTheme::ALL {
             ui_set_theme(theme);
             let mut c = Canvas::default();
             assert_eq!(canvas_init(&mut c, 184, 184), 0);
@@ -1574,7 +1574,7 @@ mod tests {
     #[test]
     fn classics_section_break_is_gray_between_the_black_rules_and_the_light_rule() {
         ui_init(300.0);
-        for theme in [UiTheme::Gothic, UiTheme::Classic] {
+        for theme in UiTheme::ALL {
             ui_set_theme(theme);
             let mut c = Canvas::default();
             assert_eq!(canvas_init(&mut c, 400, 200), 0);
@@ -1617,7 +1617,7 @@ mod tests {
         font_set_overflow_hook(Some(hear));
         let small = ui_small_size();
         let w = 210;
-        for theme in [UiTheme::Gothic, UiTheme::Classic] {
+        for theme in UiTheme::ALL {
             ui_set_theme(theme);
             assert_eq!(gui_app_label_fit("Files", w), (small, 1), "{theme:?}");
             let long = "Pokaż wszystko";
@@ -1725,7 +1725,7 @@ mod tests {
         gui_status_items_for_test(Some((87, Some(false), Some(true))));
         // 2026-11-27 10:21 UTC: "10:21", "Nov 27", "87%"
         let t = 1_795_774_860;
-        for theme in [UiTheme::Gothic, UiTheme::Classic] {
+        for theme in UiTheme::ALL {
             ui_set_theme(theme);
             for size in 0..STATUS_SIZES {
                 gui_status_style(size, false);
@@ -1804,7 +1804,7 @@ mod tests {
             assert!(langs.contains(&want), "{want} in {langs:?}");
         }
         println!("theme size twelve lang | widest time | widest date | the date's box | to spare");
-        for theme in [UiTheme::Gothic, UiTheme::Classic] {
+        for theme in UiTheme::ALL {
             ui_set_theme(theme);
             for size in 0..STATUS_SIZES {
                 for twelve in [false, true] {
@@ -1869,7 +1869,7 @@ mod tests {
             bluetooth: Some(false),
             wifi: Some(true),
         };
-        for theme in [UiTheme::Gothic, UiTheme::Classic] {
+        for theme in UiTheme::ALL {
             ui_set_theme(theme);
             for size in 0..STATUS_SIZES {
                 for twelve in [false, true] {

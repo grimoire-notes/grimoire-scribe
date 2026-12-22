@@ -23,6 +23,7 @@ SCEN_SERIAL says which, and why).
 import argparse
 import heapq
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -532,6 +533,27 @@ CLASSIC_FONTS = ('atkinson', 'noto-sans', 'literata')
 GOTHIC_FONTS = ('terminess',) + CLASSIC_FONTS
 FONT_LANGS = ('en', 'es')
 
+
+def themes():
+    """The themes by settings.ini id, in the order of their rows in rust/src/theme.rs: a theme more is checked in every
+    language and screen as soon as it has a row."""
+    top = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    with open(f'{top}/rust/src/theme.rs', encoding='utf-8') as f:
+        return re.findall(r'^    id: "([^"]+)",$', f.read(), re.M)
+
+
+def l10n_styles():
+    """The styles the languages are checked in, and the settings.ini lines each runs with: every theme with no font
+    chosen (Gothic in its own faces, Classic in Terminess, its default font), then Classic in each other font of
+    Settings > Font (2.1, the Rust build's) and Gothic in each font chosen for it (#618)."""
+    inis = {t: [f'theme={t}'] for t in themes()}
+    for font in CLASSIC_FONTS:
+        inis[f'classic-{font}'] = ['theme=classic', f'font={font}']
+    for font in GOTHIC_FONTS:
+        inis[f'gothic-{font}'] = ['theme=gothic', f'font_gothic={font}']
+    return inis
+
+
 def l10n(args, hooks):
     failed = []
     if shutil.which('msgfmt'):
@@ -552,15 +574,9 @@ def l10n(args, hooks):
         print('l10n: skipped the check that po/*.mo match po/*.po (msgfmt is not installed)')
     b = args.build
     langs = args.langs.split()
-    # The styles, and the settings.ini lines each runs with: Gothic (in its own faces) and Classic (in Terminess,
-    # its default font), then Classic in each other font of Settings > Font (2.1, the Rust build's) and Gothic in
-    # each font chosen for it (#618), in English and Spanish (Japanese takes its letters from DotGothic16 in every
-    # font).
-    inis = {'gothic': ['theme=gothic'], 'classic': ['theme=classic']}
-    for font in CLASSIC_FONTS:
-        inis[f'classic-{font}'] = ['theme=classic', f'font={font}']
-    for font in GOTHIC_FONTS:
-        inis[f'gothic-{font}'] = ['theme=gothic', f'font_gothic={font}']
+    # Every style, those in a chosen font in English and Spanish alone (Japanese takes its letters from DotGothic16
+    # in every font).
+    inis = l10n_styles()
 
     def styles_for(lang):
         return [st for st in inis
