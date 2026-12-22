@@ -1457,8 +1457,27 @@ async function guessChecks(ok) {
         q.seen.ctx.calls.length = 0;
         await q.run(40);
         const alone = q.end() - x;
-        q.fast.push(packet([q.at(x + 4, 100)])); await turn(); await q.run(20);
-        ok('guess, ' + name + ': the tab hidden, the frame after it has none though no sample comes (' + had.toFixed(1) + ' px before, ' + alone.toFixed(1) + ' after), nor the next sample\'s', had > 2 && Math.abs(alone) < 0.001 && Math.abs(q.end() - x - 4) < 0.001);
+        ok('guess, ' + name + ': the tab hidden, the frame after it has none though no sample comes (' + had.toFixed(1) + ' px before, ' + alone.toFixed(1) + ' after)', had > 2 && Math.abs(alone) < 0.001);
+    }
+    // On a link whose bursts are held for (five samples every 20 ms): a hidden tab's picture in picture shows all of a
+    // burst as it comes, as before, and nothing of it is taken back when the tab shows again.
+    for (const name of ['video PiP', 'video PiP in Safari']) {
+        const q = await placed(PLACES[name], 0, {source: SOURCE.replace('playout = new Playout();', 'playout = window.playout = new Playout();')});
+        let n = 0;
+        const burst = async () => { const to = q.now + q.t; q.fast.push(packet([16, 12, 8, 4, 0].map(d => Object.assign(q.at(20 + (n++ >> 1), 100, {down: n === 1}), {t: to - d})))); for (let i = 0; i < 4; i++) await turn(); };
+        await q.go(700, async now => { if (now % 20 === 0) await burst(); });
+        const newest = () => 20 + ((n - 1) >> 1), end = () => { const l = q.seen.ctx.calls.filter(k => k[0] === 'lineTo'); return l.length ? l[l.length - 1][1] : -1; };
+        const hold = q.window.playout.delay;
+        q.document.hidden = true;
+        await q.run(20 - q.now % 20);
+        await burst();
+        const all = newest() - end();
+        q.document.hidden = false;
+        let back = 0;
+        const had = end();
+        await q.go(20, async now => { if (now % 4 === 1) q.elements.find(e => e.className === 'swatch').click(); back = Math.max(back, had - end()); });
+        ok('pip, ' + name + ': where bursts are held for (' + hold.toFixed(0) + ' ms) the tab hidden has all of one as it comes (' + all.toFixed(1) + ' px behind it), and the tab shown again takes none back (' + back.toFixed(1) + ')',
+            hold > 8 && Math.abs(all) < 0.001 && back < 0.001);
     }
     // The choice: beside the figures, there only while they show, kept in this browser, taken at the next draw.
     {

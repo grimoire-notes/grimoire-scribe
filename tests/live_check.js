@@ -789,6 +789,10 @@ const plainClock = () => Object.assign(new Playout(), {reach: 0});
     const corner = t => t <= 200 ? [100 + 1.5 * t, 700] : [400, 700 + 1.5 * (t - 200)], off = [];
     for (let ms = 2; ms <= 40; ms += 2) { const w = fed(corner, 200 + ms), q = w.guess(newest(w).t + 8, 1200 + ms), [x, y] = corner(208 + ms); off.push(Math.hypot(q.x - x, q.y - y)); }
     ok('guess: turning a square corner at that pace it is ' + Math.max(...off).toFixed(1) + ' px off at most, and right again 40 ms on (' + off[19].toFixed(1) + ')', Math.max(...off) < 17 && off[19] < 2);
+    // (to and fro over 60 px, slowing for 39 ms to its first turn: the guess stops at about the turn, not past it)
+    const fro = t => [300 + 60 * Math.sin(t / 25), 700], over = [];
+    for (let ms = 20; ms <= 40; ms += 2) { const w = fed(fro, ms), q = w.guess(newest(w).t + 8, 1000 + ms); if (q) over.push(q.x - 360); }
+    ok('guess: as the pen slows to turn back it ends ' + Math.max(...over).toFixed(1) + ' px past the turning point at most', over.length === 11 && Math.max(...over) < 1);
     const lift = t => [100 + 1.5 * t, 700, .5 * Math.min(1, (206 - t) / 20)];
     ok('guess: the pressure falling before a lift cuts it short (' + past(fed(lift, 200)).toFixed(1) + ' of 12 px)', past(fed(lift, 200)) < 5);
     ok('guess: a pen held still stays where it is, to the bit', past(fed(() => [400, 700], 200)) === 0);
