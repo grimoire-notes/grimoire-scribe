@@ -49,6 +49,8 @@ pub struct Font {
     pub symbol: bool,
     pub ascent: i16,
     pub descent: i16,
+    /// font units an em
+    pub upem: u16,
 }
 
 fn rows(c: char) -> Option<[&'static str; 5]> {
@@ -137,7 +139,7 @@ pub fn test_font(style: &str, weight: u16) -> Font {
         map.push((cp, glyphs.len() as u16));
         glyphs.push(glyph_of(cp as u8 as char, wider, 0));
     }
-    Font { family: "Grimoire Test".into(), style: style.into(), weight, italic: false, glyphs, map, wght: None, symbol: false, ascent: ASCENT, descent: DESCENT }
+    Font { family: "Grimoire Test".into(), style: style.into(), weight, italic: false, glyphs, map, wght: None, symbol: false, ascent: ASCENT, descent: DESCENT, upem: UPEM }
 }
 
 /// The same with Latin-1's upper half as well (192 glyphs), each drawn as its place in the block's letter.
@@ -220,6 +222,54 @@ pub fn pixel_half_off() -> Font {
     for p in f.glyphs[g].contours.iter_mut().flatten() {
         p.0 += pixel_units(1) / 2;
     }
+    f
+}
+
+/// The cell of a pixel font (`pixel_cell`): how many font units its line and its em are, how many design pixels, how many of
+/// those are under the baseline, a letter's advance and how many pixels high each of its five rows is, and how a font
+/// tool brings an edge to a whole unit.
+#[derive(Clone, Copy)]
+pub struct Cell {
+    pub units: i32,
+    pub rows: i32,
+    pub below: i32,
+    pub advance: i32,
+    pub tall: i32,
+    pub round: fn(f64) -> f64,
+}
+
+impl Cell {
+    /// `n` design pixels in font units.
+    pub fn at(&self, n: i32) -> i16 {
+        (self.round)(n as f64 * self.units as f64 / self.rows as f64) as i16
+    }
+}
+
+/// "Grimoire Test Cell" (#628): the pixel font's letters in a cell of any size, their strokes one design pixel wide.
+pub fn pixel_cell(c: Cell) -> Font {
+    let mut f = test_font("Regular", 400);
+    f.family = "Grimoire Test Cell".into();
+    f.upem = c.units as u16;
+    (f.ascent, f.descent) = (c.at(c.rows - c.below), c.at(-c.below));
+    for cp in 0x20u16..0x7F {
+        let mut g = Glyph { advance: c.at(c.advance) as u16, ..Default::default() };
+        for (row, line) in rows(cp as u8 as char).unwrap_or(["..."; 5]).iter().enumerate() {
+            for (x, _) in line.char_indices().filter(|c| c.1 == '#') {
+                let (x0, x1) = (c.at(x as i32 + 1), c.at(x as i32 + 2));
+                let (y0, y1) = (c.at((4 - row as i32) * c.tall), c.at((5 - row as i32) * c.tall));
+                g.contours.push(vec![(x0, y0), (x0, y1), (x1, y1), (x1, y0)]);
+            }
+        }
+        f.glyphs[(cp - 0x20 + 1) as usize] = g;
+    }
+    f
+}
+
+/// The same with an outline of its own for the V, in font units.
+pub fn pixel_cell_with(c: Cell, v: Vec<(i16, i16)>) -> Font {
+    let mut f = pixel_cell(c);
+    let g = gid(&f, 'V');
+    f.glyphs[g].contours = vec![v];
     f
 }
 
@@ -544,14 +594,14 @@ fn os2_of(f: &Font) -> Vec<u8> {
     v
 }
 
-fn head_of(loca_long: bool) -> Vec<u8> {
+fn head_of(loca_long: bool, upem: u16) -> Vec<u8> {
     let mut v = Vec::new();
     w32(&mut v, 0x0001_0000);
     w32(&mut v, 0x0001_0000);
     w32(&mut v, 0);
     w32(&mut v, 0x5F0F_3CF5);
     w16(&mut v, 0x000B);
-    w16(&mut v, UPEM);
+    w16(&mut v, upem);
     v.extend_from_slice(&[0; 16]); // created, modified: the same bytes on any day
     for b in [0i16, DESCENT, ADVANCE as i16, ASCENT] {
         wi16(&mut v, b);
@@ -719,7 +769,7 @@ fn ttf_with(f: &Font, pad: usize) -> Vec<u8> {
         w16(&mut maxp, x);
     }
     let mut tables = vec![
-        (*b"head", head_of(true)),
+        (*b"head", head_of(true, f.upem)),
         (*b"hhea", hhea_of(f)),
         (*b"maxp", maxp),
         (*b"OS/2", os2_of(f)),
@@ -892,7 +942,7 @@ pub fn otf(f: &Font, deep: usize, deep_one: bool) -> Vec<u8> {
         0x4F54_544F,
         vec![
             (*b"CFF ", cff),
-            (*b"head", head_of(false)),
+            (*b"head", head_of(false, f.upem)),
             (*b"hhea", hhea_of(f)),
             (*b"maxp", maxp),
             (*b"OS/2", os2_of(f)),

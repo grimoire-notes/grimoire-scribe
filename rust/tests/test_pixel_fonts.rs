@@ -371,6 +371,38 @@ fn the_check_finds_a_grid() {
     // One letter with a curve, or half a pixel off: none (its half pixels are a grid the letters are not drawn in).
     check!(pitch_of(&pixel_curved()) == 0);
     check!(pitch_of(&pixel_half_off()) == 0);
+    // Edges brought to a whole unit are within a unit of the grid whichever way: to the nearest, all down, all up.
+    let cell = Cell { units: 1000, rows: 21, below: 5, advance: 8, tall: 2, round: f64::round };
+    // (with a V of steps one design pixel high, from the foot of the line to its head: brought down, the points over
+    // the baseline are nearer to it than they were and those under it farther, and the pitch that fits them all best
+    // may miss one of them by more than a unit)
+    for units in [256, 512, 1000, 1024, 2048] {
+        for rows in 8..=40 {
+            for round in [f64::round, f64::floor, f64::ceil] {
+                let c = Cell { units, rows, below: rows / 4, tall: rows / 9 + 1, round, ..cell };
+                let (foot, head) = (-c.below, rows - c.below);
+                let mut v = vec![(0, c.at(foot)), (0, c.at(head)), (c.at(1), c.at(head))];
+                for y in (foot + 1..head).rev() {
+                    let x = v[v.len() - 1].0;
+                    let across = c.at(head - y + 1);
+                    v.extend([(x, c.at(y)), (across, c.at(y))]);
+                }
+                v.push((v[v.len() - 1].0, c.at(foot)));
+                let f = facts_in_process(&ttf(&pixel_cell_with(c, v))).expect("the font passes");
+                // (as near as edges a unit off tell it: a hundredth)
+                let found = f.pitch_milli != 0 && (f.rows() - rows as f32).abs() <= rows as f32 / 100.0;
+                if !found {
+                    eprintln!("  {units} units of {rows} rows, a half brought to {}: {} rows", round(0.5), f.rows());
+                }
+                check!(found);
+            }
+        }
+    }
+    // Where a unit is a whole design pixel, a side that goes a unit across leans: no pixel font, whose other letters
+    // would be sharp and that one smooth.
+    let small = Cell { units: 16, rows: 16, below: 3, advance: 6, tall: 2, round: f64::round };
+    check!(pitch_of(&pixel_cell(small)) == 1000);
+    check!(pitch_of(&pixel_cell_with(small, vec![(1, 10), (2, 10), (3, 0), (2, 0)])) == 0);
     // The other fixtures' letters are bars of 100 and 140 units, on no pitch of theirs; a weight axis has none.
     check!(pitch_of(&test_font("Regular", 400)) == 0 && pitch_of(&test_font("Bold", 700)) == 0);
     let mut axis = test_font_pixel("Regular", 400);

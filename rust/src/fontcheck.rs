@@ -375,6 +375,9 @@ fn on_pitch(v: i32, pitch: f64) -> Option<i32> {
 struct GridMarks {
     /// every side so far is horizontal or vertical (give or take a unit)
     square: bool,
+    /// some side is not quite: it goes a unit across as well (a font tool's rounding, where a unit is less than a
+    /// design pixel)
+    askew: bool,
     /// one bit per distance: the points' from the baseline and from the pen, and the sides' lengths
     at: Vec<u64>,
     sides: Vec<u64>,
@@ -383,7 +386,7 @@ struct GridMarks {
 impl GridMarks {
     fn new() -> GridMarks {
         let words = (i16::MAX as usize + 1).div_ceil(64) * 2;
-        GridMarks { square: true, at: vec![0; words], sides: vec![0; words] }
+        GridMarks { square: true, askew: false, at: vec![0; words], sides: vec![0; words] }
     }
 
     /// One outline, as `Outliner::outline` leaves it.
@@ -397,6 +400,7 @@ impl GridMarks {
                     self.square = false;
                     return;
                 }
+                self.askew |= dx.min(dy) != 0;
                 set_bit(&mut self.sides, dx.max(dy) as u32);
             }
             set_bit(&mut self.at, to.0.unsigned_abs());
@@ -419,22 +423,38 @@ impl GridMarks {
         // units at the most)
         let Some(&far) = at.first().filter(|_| at.len() <= 1024) else { return 0 };
         let holds = |p: f64| at.iter().all(|&v| on_pitch(v, p).is_some());
+        // The pitch the points fit best, in whole thousandths, as near `p` as the next step: of those at which every point
+        // is within the slack of the design pixel it is nearest at `p`, and not at the edge of them, where a thousandth is
+        // too much. There may be room for very few, less than a step: a tool that rounds down brings a point over the
+        // baseline nearer to it and one under it farther away.
+        let near = |p: f64| {
+            let slack = pitch_slack(p);
+            let (mut lo, mut hi, mut vn, mut nn) = (0.0f64, f64::MAX, 0.0f64, 0.0f64);
+            for &v in &at {
+                let (v, n) = (v as f64, (v as f64 / p).round_ties_even());
+                // (a step moves a point by half the slack at the most)
+                if (v - n * p).abs() > slack * if n == 0.0 { 1.0 } else { 1.5 } {
+                    return None;
+                }
+                if n != 0.0 {
+                    (lo, hi) = (lo.max((v - slack) / n), hi.min((v + slack) / n));
+                    vn += v * n;
+                    nn += n * n;
+                }
+            }
+            let edge = (hi - lo) / 4.0;
+            let milli = |best: f64| (best * 1000.0).round_ties_even() as i32;
+            (edge >= 0.0 && nn > 0.0).then(|| milli((vn / nn).clamp(lo + edge, hi - edge))).filter(|&m| holds(m as f64 / 1000.0))
+        };
         let mut p = line as f64 / FONT_ROWS_MIN as f64 * 1.005;
         let least = line as f64 / FONT_ROWS_MAX as f64 / 1.005;
         while p >= least {
-            if holds(p) {
-                // (the first that holds is the upper end of the pitches that do: the one the points fit best is
-                // among them)
-                let (mut vn, mut nn) = (0.0f64, 0.0f64);
-                for &v in &at {
-                    let n = on_pitch(v, p).unwrap_or(0) as f64;
-                    vn += v as f64 * n;
-                    nn += n * n;
-                }
-                let best = vn / nn.max(1.0);
+            if let Some(milli) = near(p) {
+                let best = milli as f64 / 1000.0;
                 let pixel_long = |i: u32| bit(&self.sides, i) && (i as f64 - best).abs() <= 2.0 * pitch_slack(best) && i as f64 > best / 2.0;
-                let milli = (best * 1000.0).round_ties_even() as i32;
-                let found = holds(best) && rows_ok(line, milli) && (1..self.sides.len() as u32 * 64).any(pixel_long);
+                // (in a font of a unit or so a design pixel, a side that goes a unit across is a slanted one)
+                let straight = !self.askew || 2.0 * pitch_slack(best) >= 1.0;
+                let found = straight && rows_ok(line, milli) && (1..self.sides.len() as u32 * 64).any(pixel_long);
                 return if found { milli } else { 0 };
             }
             // (half of the least room a pitch that holds has round it, at the farthest point)
