@@ -53,6 +53,13 @@ For the Kindle, replace `clang` with `zig cc -target arm-linux-musleabihf -mcpu=
 -static`. Compare hashes against the previous brush compiled with the same toolchain before
 comparing timings. The inputs are synthetic; no notebook or captured handwriting is needed.
 
+The copy of a fast refresh's box to the framebuffer (`fbpack_row_cached`, issue #651) compares each row with what was
+sent last eight pixels at a time, in both portrait orientations, and passes over the eight that are the same; the
+others go pixel by pixel as before, so the bytes written are the same ones (`tests/test_fbpack.rs`,
+`fast_rows_pass_over_what_did_not_change`). A box of 1,100 x 1,400 in which two squares of 140 px changed took 0.81 ms
+before and 0.22 ms after in RAM on a desktop computer (0.71 and 0.25 with the rows reversed). That is a ratio alone: it
+has not been measured on a Kindle, where the copy of an app's box took some 8 ms a million pixels.
+
 ## Gray paper: one transition per pixel
 
 DU can only drive a pixel to black or white, and a pixel cannot start a new transition until

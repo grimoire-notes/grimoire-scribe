@@ -506,8 +506,46 @@ fn solid_frames_leave_nothing_to_settle() {
     }
 }
 
+/// The fast rows with the RAM copy of the panel, forward and reversed, against the row of any step: the same bytes,
+/// whatever is the same eight at a time.
+fn fast_rows_pass_over_what_did_not_change() {
+    let mut s = 5u32;
+    let mut rnd = |n: u32| {
+        s ^= s << 13;
+        s ^= s >> 17;
+        s ^= s << 5;
+        s % n
+    };
+    for _ in 0..20_000 {
+        let (w, x, y, invert) = (1 + rnd(45) as usize, rnd(9) as i32, rnd(9) as i32, rnd(2) == 1);
+        let was: Vec<u8> = (0..w).map(|_| [0, 255, 0, 255, 90][rnd(5) as usize]).collect();
+        let mut src = was.clone();
+        for _ in 0..rnd(4) {
+            src[rnd(w as u32) as usize] = [0, 255, 255, 0, 170][rnd(5) as usize];
+        }
+        // (a row that is the last one turned round is another row, though its eights are the same ones backwards)
+        if rnd(4) == 0 {
+            src.reverse();
+        }
+        let shown: Vec<u8> = (0..w).map(|_| [0, 255][rnd(2) as usize]).collect();
+        // (pixel i at i forward, at w - 1 - i reversed, and at 2 i in the row of any step)
+        for reversed in [false, true] {
+            let at = |i: usize| if reversed { w - 1 - i } else { i };
+            let lay = |v: &[u8]| (0..w).map(|k| v[at(k)]).collect::<Vec<u8>>();
+            let (mut fb, mut pv, mut sh) = (lay(&shown), lay(&was), lay(&shown));
+            let step = if reversed { -1 } else { 1 };
+            fbpack_row_cached(&mut fb, at(0), step, Some(&mut pv), Some(&mut sh), at(0), step, &src, w as i32, x, y, 8, invert, true, true);
+            let (mut any, mut any_pv, mut any_sh) = (vec![0u8; 2 * w], was.clone(), shown.clone());
+            (0..w).for_each(|i| any[2 * i] = shown[i]);
+            fbpack_row_cached(&mut any, 0, 2, Some(&mut any_pv), Some(&mut any_sh), 0, 1, &src, w as i32, x, y, 8, invert, true, true);
+            check!((0..w).all(|i| fb[at(i)] == any[2 * i]) && lay(&any_pv) == pv && lay(&any_sh) == sh);
+        }
+    }
+}
+
 #[test]
 fn test_fbpack() {
+    run!(fast_rows_pass_over_what_did_not_change);
     run!(gray_paper_survives_live_ink_and_overlap);
     run!(live_ink_moves_each_pixel_once_toward_its_value);
     run!(black_and_white_pixels_keep_the_ordered_dither);

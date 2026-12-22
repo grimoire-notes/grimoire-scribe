@@ -4354,3 +4354,8 @@ test with is one whose manifest has `spec.quick_refresh: true` and that asks to 
    (swipe down from the top) and closed; asleep by the power button and woken; the Kindle turned upside down and back
    with Follow rotation on; Live view on in a browser beside it, where the same picture must show; a menu of the app's
    opened and left. The first pass after each is drawn whole, the ones after it in parts.
+4. **The copy to the panel**: `touch /mnt/us/grimoire/ink-metrics`, start Grimoire again, play for a minute with a
+   paired keyboard, and read "copy avg/max" in `grep "fast timing" /mnt/us/grimoire/grimoire.log | tail -n 5` (the
+   same with the build before this commit, for the difference). Then write a page of small text and rub some of it
+   out, held upright and upside down: no pixel of a stroke is missing or left behind, and
+   `grep "screen guard" /mnt/us/grimoire/grimoire.log` has no new line. Take the `ink-metrics` file away after.
