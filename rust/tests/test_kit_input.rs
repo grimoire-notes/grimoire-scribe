@@ -1866,6 +1866,111 @@ fn a_gray_beside_what_a_fast_pass_changed_does_not_keep_it_from_being_quick() {
     let _ = std::fs::remove_dir_all(root);
 }
 
+/// The square of ASKED_SQUARE black or white by `count`, a number the module makes of the passes it has drawn, a pass
+/// asked for 100 ms after each while it has drawn fewer than `until`; its manifest sets `spec.quick_refresh` or not.
+#[cfg(feature = "sim")]
+fn quick_open_as(id: &str, count: Vec<u8>, until: Option<i32>, quick: bool, t: u32) -> App {
+    let module = square(Host::App, 200, black_or_white(count), Some((100, until))).bytes();
+    let manifest = app_manifest(id, "Quick", &[], false, &module) + if quick { "  quick_refresh: true\n" } else { "" };
+    asked_open_as(id, &manifest, &module, t)
+}
+
+/// The code that leaves the passes drawn, no more than three of them, and one more for each `every` drawn (0: no more).
+#[cfg(feature = "sim")]
+fn three_and_every(every: i32) -> Vec<u8> {
+    let v = || load(value(V_PASSES));
+    let over = seq(&[v(), i(3), vec![GE_U]]);
+    let three = seq(&[v(), over, v(), i(3), vec![SUB], vec![MUL], vec![SUB]]);
+    if every == 0 {
+        return three;
+    }
+    seq(&[three, v(), i(every), vec![DIV_U], vec![ADD]])
+}
+
+/// An app that asks for quick refreshes holds the clean by asking for its next pass within the pause, whether its passes
+/// change anything or not (metric HOLDS_CLEAN, #651): the clean comes the pause after its last pass. A key's pass in
+/// between that changes something is fast. Any other app is cleaned the pause after the last pass back to back.
+#[cfg(feature = "sim")]
+#[test]
+fn an_app_that_asks_for_quick_refreshes_holds_the_clean_while_it_goes_on() {
+    use RefreshMode::{Clean, Fast, Ui};
+    let root = fresh_root("quickhold");
+    // black, white and black, then the same picture to its thirtieth pass
+    let id = "test.ki.quickhold";
+    let mut a = quick_open_as(id, three_and_every(0), Some(30), true, 10_000);
+    assert_eq!(asked_run(&mut a, 10_000, 10, 4_000, 10, ASKED_SQUARE), [(100, Ui), (200, Fast), (3_050, Clean)], "the 30th pass is at 2,900");
+    assert!(a.app_view.status().starts_with("p030 "), "{}", a.app_view.status());
+    app_done(a, id);
+    let mut a = quick_open_as(id, three_and_every(0), Some(30), false, 10_000);
+    assert_eq!(asked_run(&mut a, 10_000, 10, 4_000, 10, ASKED_SQUARE), [(100, Ui), (200, Fast), (450, Clean)], "one that does not ask for them");
+    app_done(a, id);
+    // (a change after a second in which nothing changed is a frame of the same animation, and holds the same clean)
+    let mut a = quick_open_as(id, three_and_every(12), Some(30), true, 10_000);
+    let got = asked_run(&mut a, 10_000, 10, 4_000, 10, ASKED_SQUARE);
+    assert_eq!(got, [(100, Ui), (200, Fast), (1_100, Fast), (2_300, Fast), (3_050, Clean)]);
+    sim_clock_set(None);
+    app_done(a, id);
+    let _ = std::fs::remove_dir_all(root);
+}
+
+/// An app that asks for ever does not hold the clean for ever: it goes once nothing has changed for ten seconds; and in
+/// an app that changes something now and then, five minutes after the first of what it covers, at the first pause in what
+/// changes. The app goes on after it: a change is refreshed fast as before, and what it covers is held, and bounded, anew.
+/// The same across the clock's wrap.
+#[cfg(feature = "sim")]
+#[test]
+fn an_app_that_asks_for_ever_is_still_cleaned() {
+    use RefreshMode::{Clean, Fast, Ui};
+    let root = fresh_root("quickbound");
+    // three pictures, then the same one, another only at each 130th pass (the first at 12.9 s)
+    let id = "test.ki.quickbound";
+    for base in [10_000, u32::MAX - 6_000] {
+        let mut a = quick_open_as(id, three_and_every(130), None, true, base);
+        let got = asked_run(&mut a, base, 10, 24_000, 10, ASKED_SQUARE);
+        assert_eq!(got, [(100, Ui), (200, Fast), (10_250, Clean), (12_900, Fast), (22_950, Clean)], "from {base}");
+        app_done(a, id);
+    }
+    // another picture every second, for ever: never still for ten seconds
+    let mut a = quick_open_as(id, three_and_every(10), None, true, 10_000);
+    let got = asked_run(&mut a, 10_000, 50, 620_000, 50, ASKED_SQUARE);
+    let cleans: Vec<u32> = got.iter().filter(|g| g.1 == Clean).map(|g| g.0).collect();
+    // (owed since 200 ms and held five minutes: the change at 299,900 holds it to 300,100, and after that no pass does)
+    assert_eq!(cleans.len(), 2, "{cleans:?}");
+    assert!((300_200..=300_400).contains(&cleans[0]) && (600_800..=602_000).contains(&cleans[1]), "{cleans:?}");
+    let slow = got.iter().filter(|g| g.1 == Ui).count();
+    assert_eq!(slow, 1, "each change but the first is fast, the ones after a clean too");
+    sim_clock_set(None);
+    app_done(a, id);
+    let _ = std::fs::remove_dir_all(root);
+}
+
+/// The metric HOLDS_CLEAN (53) is 1 in an app whose manifest asks for quick refreshes, 0 in one whose does not, and -1 in
+/// a widget, whose host has no clean of its own. The probe says the metric plus one.
+#[test]
+fn the_holds_clean_metric_says_whether_the_app_asks_for_quick_refreshes() {
+    let root = fresh_root("holdsclean");
+    assert_eq!(grimoire::apphost::M_HOLDS_CLEAN, 53);
+    let probe = |host: Host| {
+        let mut k = Kit::new(host, seq(&[i(grimoire::apphost::M_HOLDS_CLEAN), invoke("metric"), i(1), vec![ADD], digits_of(SAID_AT + 1, 1), host_status(SAID_AT, 2)]));
+        k.data = vec![(SAID_AT as u32, b"h0".to_vec())];
+        k
+    };
+    let mut rt = loaded("test.ki.holdsclean.widget", &probe(Host::Widget));
+    rt.draw();
+    assert_eq!(rt.status(), "h0", "a widget: -1");
+    #[cfg(feature = "sim")]
+    for (quick, says) in [(true, "h2"), (false, "h1")] {
+        let id = "test.ki.holdsclean";
+        let module = probe(Host::App).bytes();
+        let manifest = app_manifest(id, "Holds", &[], false, &module) + if quick { "  quick_refresh: true\n" } else { "" };
+        let a = asked_open_as(id, &manifest, &module, 10_000);
+        assert_eq!(a.app_view.status(), says, "quick_refresh {quick}");
+        sim_clock_set(None);
+        app_done(a, id);
+    }
+    let _ = std::fs::remove_dir_all(root);
+}
+
 // ---- a pass drawn in parts (#651) ----
 
 /// Where the module below keeps its caption: the words, and the place of its three digits.

@@ -177,7 +177,9 @@ edge stays, a faint rim, until the clean of what the fast refreshes covered (a f
 every pixel). It can happen once to a pixel between two cleans, since whatever a fast refresh
 changes is black or white from then on. A GL16 of a part sent before that clean (the status bar's
 minute, a toast) would start from the wrong record too, and leave such a gray too dark or too light
-until it.
+until it. An app that goes on asking for its next pass holds that clean back (KIT.md, How a pass
+follows input), so such a rim can stand as long: until nothing has changed for 10 seconds, or 5
+minutes.
 
 Sent without the flag, A2 would leave the record right as well: the pixels that change are already
 0 or 255 in the framebuffer, so the flag adds nothing to them. That is another way to send a refresh

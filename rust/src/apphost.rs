@@ -118,6 +118,17 @@ pub const APP_REDRAW_FLOOR_MS: i32 = 4;
 /// The kit's metric REDRAW_MIN (docs/KIT.md, Metrics), the app host's own: the shortest delay `request_redraw` is given
 /// here, in ms (app_redraw_floor_ms). A widget, and a Grimoire before 2.5.0, answer -1.
 pub const M_REDRAW_MIN: i32 = 52;
+/// The kit's metric HOLDS_CLEAN (docs/KIT.md, Metrics), the app host's own: 1 in an app that asks for quick refreshes
+/// (its manifest's `spec.quick_refresh`), which holds the clean of its fast refreshes back by asking for its next pass
+/// within the pause, whether its passes change anything or not (apphost_holds_clean); 0 in one that does not. A widget,
+/// and a Grimoire before it, answer -1.
+pub const M_HOLDS_CLEAN: i32 = 53;
+/// How long an app holds its clean so while its picture stands still: past it the clean goes, though the app goes on
+/// asking. A game's picture stands still so long when its player does.
+const HOLDS_CLEAN_STILL_MS: u32 = 10_000;
+/// And how long it holds one clean so in all: past it the clean goes at the first pause in what changes, as any other
+/// app's does, so one that asks for ever and changes a little now and then is cleaned too.
+const HOLDS_CLEAN_MOST_MS: u32 = 5 * 60_000;
 /// The delay `request_redraw` may name, in milliseconds; one outside is taken as the nearer end. The shortest is how
 /// often an app can have itself drawn again, and the screen refreshed, by asking: this one, or the platform's shorter
 /// floor (app_redraw_floor_ms).
@@ -254,6 +265,8 @@ struct HostState {
     status_bar: bool,
     /// the manifest's `spec.back_key: app`: the keys bound to `back` are the app's (app.rs app_leave_key)
     back_key: bool,
+    /// the manifest's `spec.quick_refresh` (M_HOLDS_CLEAN)
+    quick_refresh: bool,
     status: String,
     texts: Vec<String>,
     toast: Option<(String, u32)>,
@@ -319,6 +332,7 @@ impl KitHost for HostState {
         match id {
             M_BACK_KEY => Some(i32::from(self.back_key)),
             M_REDRAW_MIN => Some(app_redraw_floor_ms()),
+            M_HOLDS_CLEAN => Some(i32::from(self.quick_refresh)),
             _ => None,
         }
     }
@@ -504,9 +518,12 @@ pub struct AppRun {
     launched_at: Option<Instant>,
     /// the body's contact recognised (the kit's events) and the drawing pass input owes (kithost.rs)
     input: KitInput,
-    /// what the passes' fast refreshes covered once no contact is down, and when the last of them was owed: owed one
-    /// Clean refresh after a pause (apphost_wear_tick)
-    worn: Option<(Rect, u32)>,
+    /// what the passes' fast refreshes covered once no contact is down: owed one Clean refresh after a pause
+    /// (apphost_wear_tick)
+    worn: Option<Worn>,
+    /// the app asks for quick refreshes, one of its passes went out fast, and it has asked for its next pass within the
+    /// pause ever since (apphost_goes_on)
+    going: bool,
     /// when a pass the app asked for last refreshed something, or the app last sent a fast refresh, by the app's clock:
     /// a pass it asks for within the pause of this is back to back (apphost_tick)
     quick_at: Option<u32>,
@@ -517,6 +534,17 @@ pub struct AppRun {
     /// came from, oldest first: a device that goes owes the app a let-go of each of its own (apphost_hid_gone,
     /// apphost_let_go_next)
     held: Vec<AppHeldKey>,
+}
+
+/// A clean an app is owed.
+#[derive(Clone, Copy, Debug)]
+struct Worn {
+    /// what its fast refreshes covered
+    r: Rect,
+    /// when the last of them was, or what held the clean back since, by the app's clock: the pause runs from here
+    at: u32,
+    /// when the first of them was
+    since: u32,
 }
 
 /// What the host knows of the screen from one of an app's passes to the next, so that a pass pays only for the part of
@@ -712,6 +740,7 @@ impl AppRun {
         self.input.refreshed(r, mode);
         if mode == RefreshMode::Fast && !rect_is_empty(r) {
             self.quick_at = Some(now);
+            self.going = self.quick_refresh;
         }
     }
 
@@ -765,6 +794,7 @@ pub fn apphost_launch(a: &mut App, id: &str) -> bool {
                 launched_at: Some(Instant::now()),
                 input: KitInput::default(),
                 worn: None,
+                going: false,
                 quick_at: None,
                 seen: AppSeen::default(),
                 held: Vec::new(),
@@ -1355,13 +1385,15 @@ fn apphost_pause(a: &App) -> u32 {
 /// cleaned as the editor cleans a notebook's (editor.rs du_wear_tick; the Library has no cleaning of its own): a fast
 /// refresh shows grays dithered to black and white, and a later refresh drives only the pixels that change. Once no
 /// contact is down and the last pass is drawn, after the pause (apphost_pause, since the lift, the last fast pass, or
-/// the last back-to-back pass that changed nothing, apphost_tick), one Clean refresh of all they covered.
+/// the last back-to-back pass that changed nothing, apphost_tick), one Clean refresh of all they covered. An app that
+/// asks for quick refreshes holds it back by asking for its next pass (apphost_holds_clean).
 fn apphost_wear_tick(a: &mut App, now: u32) {
-    let Some((worn, at)) = a.app_view.worn else { return };
+    a.app_view.going &= apphost_goes_on(a, now);
+    let Some(Worn { r: worn, at, .. }) = a.app_view.worn else { return };
     if a.app_view.input.pointer.is_down() || a.app_view.input.owed() || a.pen_action_down || !a.input_drained {
         return;
     }
-    if now.wrapping_sub(at) < apphost_pause(a) {
+    if now.wrapping_sub(at) < apphost_pause(a) || (a.app_view.going && apphost_holds_clean(a, now)) {
         return;
     }
     a.app_view.worn = None;
@@ -1395,19 +1427,36 @@ fn apphost_back_to_back(a: &App, now: u32) -> bool {
 }
 
 /// Whether the app is animating at `now`: a pass is back to back with its last fast refresh, or what fast refreshes
-/// covered still waits for its clean. A pass it asks for is then refreshed fast, and so is one input owes with no
+/// covered still waits for its clean, or an app that asks for quick refreshes goes on (one cleaned while it did, having
+/// held its clean for as long as it may). A pass it asks for is then refreshed fast, and so is one input owes with no
 /// contact down (apphost_tick).
 fn apphost_animating(a: &App, now: u32) -> bool {
     let v = &a.app_view;
-    apphost_back_to_back(a, now) || v.worn.is_some() || v.input.fast_refreshed()
+    apphost_back_to_back(a, now) || v.worn.is_some() || v.input.fast_refreshed() || v.going
 }
 
 /// A fast pass back to back that changed nothing holds the owed clean back, as a frame that changed would: a frame
 /// that does not change in the middle of an animation does not let the clean out (apphost_tick).
 fn apphost_hold_clean(a: &mut App, now: u32) {
-    if let Some((w, _)) = a.app_view.worn {
-        a.app_view.worn = Some((w, now));
+    if let Some(w) = &mut a.app_view.worn {
+        w.at = now;
     }
+}
+
+/// Whether an app that asks for quick refreshes (`spec.quick_refresh`: a game) goes on: the next pass it asked for is
+/// due within the pause.
+fn apphost_goes_on(a: &App, now: u32) -> bool {
+    let v = &a.app_view;
+    v.quick_refresh && v.runtime.as_ref().and_then(|r| r.redraw_left(now)).is_some_and(|left| left < apphost_pause(a))
+}
+
+/// Whether an app that goes on (AppRun::going) holds the clean of what it refreshed fast so. It is told that it does
+/// (M_HOLDS_CLEAN), so it need not change a pixel in every pass to say that its picture still moves; the clean comes the
+/// pause after its last pass, once it stops asking or asks for a later one. It holds it no longer than
+/// HOLDS_CLEAN_STILL_MS since a pass of its changed something, nor than HOLDS_CLEAN_MOST_MS in all.
+fn apphost_holds_clean(a: &App, now: u32) -> bool {
+    let within = |at: Option<u32>, ms: u32| at.is_some_and(|at| now.wrapping_sub(at) < ms);
+    within(a.app_view.quick_at, HOLDS_CLEAN_STILL_MS) && within(a.app_view.worn.map(|w| w.since), HOLDS_CLEAN_MOST_MS)
 }
 
 /// Ticks an app's timers and its requested redraws. Called from the Library tick.
@@ -1474,11 +1523,11 @@ pub fn apphost_tick(a: &mut App, now: u32) {
     // ghost piece jumping rows showed as another shape, #567). Asked again then, not before: a fresh look, since a
     // pass of this tick may already have refreshed fast. While it waits it holds an owed clean back, as a frame that
     // changed nothing does: the animation has not stopped, and a clean at full depth would go out between its frames.
+    // In an app that asks for quick refreshes a pass that changes nothing holds the clean back whenever it comes within
+    // the pause of the pass before it, back to back or not (apphost_holds_clean).
     let panel_busy = display_fast_busy();
     if panel_busy && a.app_view.runtime.as_ref().is_some_and(|r| r.redraw_due(now)) {
-        if let Some((w, _)) = a.app_view.worn {
-            a.app_view.worn = Some((w, now));
-        }
+        apphost_hold_clean(a, now);
     } else if !panel_busy && a.app_view.runtime.as_mut().is_some_and(|r| r.redraw_taken(now)) {
         let back_to_back = apphost_back_to_back(a, now);
         let mode = if apphost_animating(a, now) { RefreshMode::Fast } else { RefreshMode::Ui };
@@ -1486,15 +1535,15 @@ pub fn apphost_tick(a: &mut App, now: u32) {
         a.app_view.refreshed(changed, mode, now);
         if !rect_is_empty(changed) {
             a.app_view.quick_at = Some(now);
-        } else if back_to_back {
+        } else if back_to_back || (a.app_view.going && apphost_holds_clean(a, now)) {
             apphost_hold_clean(a, now);
         }
     }
     // (once no contact is down, what the fast refreshes covered is owed one Clean refresh, the pause after the last
     // fast refresh or the last back-to-back pass that held it back: an animation is cleaned once, after it stops)
     if let Some(r) = a.app_view.input.take_worn() {
-        let was = a.app_view.worn.map_or(RECT_EMPTY, |(w, _)| w);
-        a.app_view.worn = Some((rect_union(was, r), now));
+        let was = a.app_view.worn.unwrap_or(Worn { r: RECT_EMPTY, at: now, since: now });
+        a.app_view.worn = Some(Worn { r: rect_union(was.r, r), at: now, ..was });
     }
     apphost_wear_tick(a, now);
     // The status bar's clock is the app's too when it is shown. Its pass refreshes all it changed, the bar's new
@@ -1743,6 +1792,7 @@ impl AppRuntime {
             close_requested: false,
             status_bar: m.spec.status_bar,
             back_key: m.spec.back_key_app(),
+            quick_refresh: m.spec.quick_refresh,
             status: String::new(),
             texts: Vec::new(),
             toast: None,
@@ -3371,6 +3421,7 @@ mod tests {
             close_requested: false,
             status_bar: false,
             back_key: false,
+            quick_refresh: false,
             status: String::new(),
             texts: Vec::new(),
             toast: None,

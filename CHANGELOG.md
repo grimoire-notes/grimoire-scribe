@@ -223,7 +223,9 @@
   a pass goes out as A2 when the pixels it changes are black and white; a gray caption beside them no longer keeps the
   whole pass at the slower refresh. The app is asked for its picture before anything else of the pass is done, and only
   the parts of the screen that changed are drawn again, not all of it. A fast refresh passes over what did not change
-  eight pixels at a time on its way to the panel.
+  eight pixels at a time on its way to the panel. The cleaning refresh of an app that asks for quick refreshes waits
+  while the app asks for its next pass at once, whether its picture changes or not, at most until nothing has changed for
+  10 seconds (metric HOLDS_CLEAN of the package kit).
 
 <!-- RELEASE-PLACEHOLDER (2.5.0): what 2.5.0 brings after 2.4.0-beta.1 (nebuff's Polish and Japanese texts, fixes, new features), one entry each in plain words, then delete this line. -->
 

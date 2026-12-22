@@ -145,11 +145,13 @@ which no screen draws yet, is the kit's own.
 | 44 | GRAY_RULE | 140 | a field's and a select's outline in Classic |
 | 50 | KEYS_FAST | 1: the pass input owes an app with no contact down is refreshed fast while the app animates ([How a pass follows input](#how-a-pass-follows-input)); -1 before Grimoire 2.5.0 | |
 | 52 | REDRAW_MIN | in an app, the shortest delay `request_redraw` is given, in ms: 100 on a Kindle, down to 50 on a platform whose panel takes an app's frames sooner, and down to 4 on a screen that shows each frame as it is presented (a computer's: its frame, 8 at 120 Hz); in a widget, and before Grimoire 2.5.0, -1 | the app host ([How a pass follows input](#how-a-pass-follows-input)) |
+| 53 | HOLDS_CLEAN | 1 in an app whose manifest says `spec.quick_refresh: true`: the clean of what its passes refreshed fast waits while it asks for its next pass within the pause (150 ms), whether its passes change anything or not ([How a pass follows input](#how-a-pass-follows-input)); 0 in an app that does not say so; in a widget, and before Grimoire 2.5.0, -1 | the app host |
 
-The app host answers two metrics of its own: BACK_KEY (51) and REDRAW_MIN (52, in the table). BACK_KEY is 1 in an
+The app host answers three metrics of its own: BACK_KEY (51), REDRAW_MIN (52) and HOLDS_CLEAN (53), the last two in
+the table. BACK_KEY is 1 in an
 app whose manifest says `spec.back_key: app`, so that the keys bound to Grimoire's `back` (Esc) reach it as keys
 ([APPS.md](APPS.md#returning-home)), and 0 in one that does not. A widget, and a Grimoire before 2.5.0, answer -1 to
-both: there Esc leaves the app.
+all three: there Esc leaves the app.
 
 ## Text
 
@@ -294,6 +296,14 @@ types into it with this.
   panel's last fast refresh is still showing, and is drawn at the first tick after it ends: a frame sent over one
   still showing would leave parts of both on the panel for a moment (on the Kindle a fast refresh shows for 188 ms
   at room temperature, longer in the cold). While it waits, the clean its fast passes owe waits too.
+- An app whose manifest says `spec.quick_refresh: true` (a game) goes on for as long as it asks, in each pass, for the
+  next within the pause: from Grimoire 2.5.0 its clean waits while it goes on, whether its passes change anything or
+  not, and comes the pause after its last pass. So it need not change a pixel in every pass to keep a clean from
+  coming between two moves; to have the clean, it stops asking, or asks for a later pass (at a game's pause, in its
+  menus). A change after a still moment is refreshed fast, as the frames before it. The clean is not held for ever:
+  it comes once nothing has changed for 10 seconds, and in any case at the first 150 ms without a change once 5
+  minutes have passed since the first fast refresh it is owed for; the app goes on after it as before. The metric
+  HOLDS_CLEAN (53) is 1 where a Grimoire does this for the app ([Metrics](#metrics)).
 - From Grimoire 2.5.0, in an app that is animating (a pass now would be back to back, or what fast refreshes covered
   still waits for its clean), the pass input owes with no contact down (a key's, and the one at a lift: so a press's
   or a drag's lift, whose own fast refreshes wait for their clean, is fast too) is refreshed fast, as a pass the app

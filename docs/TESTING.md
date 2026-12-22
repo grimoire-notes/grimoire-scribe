@@ -4359,3 +4359,7 @@ test with is one whose manifest has `spec.quick_refresh: true` and that asks to 
    same with the build before this commit, for the difference). Then write a page of small text and rub some of it
    out, held upright and upside down: no pixel of a stroke is missing or left behind, and
    `grep "screen guard" /mnt/us/grimoire/grimoire.log` has no new line. Take the `ink-metrics` file away after.
+5. **The clean waits for the app**: with an app that asks for quick refreshes and asks for its next pass all the time
+   it plays, watch a run of two minutes with still moments of a few seconds in it. Does no flash come between two moves?
+   Does one come within a fifth of a second of the app's pause? Leave it in play untouched: one flash after 10 seconds,
+   and none after it while nothing moves. Is the first move after it as quick as the others?

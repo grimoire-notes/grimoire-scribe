@@ -425,7 +425,13 @@ gray: a pass that changes a pixel to a gray or from one, a pass at full depth, a
 Grimoire's over it (the toast, the corner's clock, a notice, the quick panel) go out as before, and so does the
 clean of what the fast refreshes covered. Grays the pass leaves as they are, a caption's edges beside a moving piece,
 cost nothing: only the pixels that change count. Text has gray edges, so a pass in which a text changes (a score) is
-one that goes out as before; keep such changes out of the passes that must be quick. Elsewhere the key changes nothing. It is false when absent, and a
+one that goes out as before; keep such changes out of the passes that must be quick. Elsewhere this changes nothing.
+
+Everywhere, such an app also holds the clean of its fast refreshes back while it asks, in each pass, for the next one
+within 150 ms, whether its passes change anything or not (the kit's metric HOLDS_CLEAN, 53, is 1): the clean comes once
+it stops asking or asks for a later pass, once nothing has changed for 10 seconds, or at the first pause in its changes
+after 5 minutes. Ask for no pass, or a later one, wherever a full-depth picture is wanted: a pause, a menu
+([KIT.md](KIT.md#how-a-pass-follows-input)). `spec.quick_refresh` is false when absent, and a
 Grimoire that does not know it ignores it, so an app may set it whatever version it asks for.
 
 An app draws all of its picture in every pass. From Grimoire 2.5.0 the host draws again only the parts of the screen in
