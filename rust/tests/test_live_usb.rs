@@ -1,7 +1,8 @@
 // Not a port of a C test: Live view over the USB cable (issue #644) through the whole app, with a stand-in for the
 // launcher's helper that writes its calls down. The cable is up exactly while Live view, its switch and a Kindle that is
-// awake want it, however Live view ends, and Grimoire's own end takes it down in a run nobody waits for; the adapter's
-// two hardware addresses are made once, kept in Grimoire's own folder, and are in no other file.
+// awake want it, however Live view ends, and Grimoire's own end takes it down in a run nobody waits for; nothing is asked
+// while the card is closed; the adapter's two hardware addresses are made once, kept in Grimoire's own folder, but not
+// while the user writes, and are in no other file.
 // (the external-platform build has no launcher)
 #![cfg(not(feature = "external-platform"))]
 mod testlib;
@@ -32,6 +33,10 @@ impl Run {
     }
     fn calls(&self) -> Vec<String> {
         std::fs::read_to_string(&self.calls).unwrap_or_default().lines().map(|l| l.split(' ').next().unwrap_or("").to_string()).filter(|l| l != "status").collect()
+    }
+    /// How often the helper was asked for the status.
+    fn asked(&self) -> usize {
+        std::fs::read_to_string(&self.calls).unwrap_or_default().lines().filter(|l| l.starts_with("status")).count()
     }
     fn tick(&mut self) {
         app_tick(&mut self.a, now_ms().wrapping_add(self.ahead));
@@ -68,6 +73,14 @@ fn the_cable_follows_live_view_however_it_ends() {
     check!(r.comes_to("up down gone up"));
     check!(grimoire::share::share_back(&mut r.a));
     check!(live_on() && r.comes_to("up down gone up"));
+    // (the status is the card's alone: each one is a program started from the thread that draws the pen's ink)
+    let asked = r.asked();
+    check!(asked > 0);
+    let until = Instant::now() + Duration::from_millis(4500);
+    while Instant::now() < until {
+        r.tick();
+    }
+    check!(r.asked() == asked);
     r.ahead = LIVE_IDLE_OFF_MS + 60_000;
     check!(r.comes_to("up down gone up down gone") && !live_on());
     r.ahead = 0;
@@ -105,11 +118,33 @@ fn the_adapters_addresses_are_made_once_and_kept_apart() {
     let state = format!("{}/live-usb-state-{}", tl_tmp(), std::process::id());
     let _ = std::fs::remove_dir_all(&state);
     std::env::set_var("GRIMOIRE_STATE", &state);
+    // the file, by its place: Grimoire's own folder, the data root's in it, usb/mac
+    let kept = || {
+        let of = std::fs::read_dir(&state).into_iter().flatten().flatten().next()?.path();
+        let tag = of.file_name()?.to_str()?;
+        (tag.len() == 16 && tag.bytes().all(|b| b.is_ascii_hexdigit())).then(|| std::fs::read_to_string(of.join("usb/mac")).ok())?
+    };
     let mut seen = Vec::new();
-    for _ in 0..2 {
+    for turn in 0..3 {
+        if turn == 2 {
+            // (never a quiet moment: written as Grimoire ends)
+            let _ = std::fs::remove_dir_all(&state);
+        }
         let mut r = Run::new("");
         live_view_open(&mut r.a);
-        check!(r.comes_to("up"));
+        // The user writes: the file, which waits for the storage twice, is left for later.
+        let until = Instant::now() + Duration::from_secs(15);
+        while r.calls().join(" ") != "up" && Instant::now() < until {
+            r.a.last_input = now_ms();
+            r.tick();
+        }
+        check!(r.calls().join(" ") == "up" && kept().is_some() == (turn == 1));
+        if turn == 0 {
+            r.ahead = 2000;
+            r.tick();
+            r.ahead = 0;
+            check!(kept().is_some());
+        }
         let text = std::fs::read_to_string(&r.calls).unwrap_or_default();
         let up = text.lines().find(|l| l.starts_with("up ")).unwrap_or("").to_string();
         seen.push(up.splitn(3, ' ').nth(2).unwrap_or("").to_string());
@@ -119,7 +154,8 @@ fn the_adapters_addresses_are_made_once_and_kept_apart() {
             std::thread::sleep(Duration::from_millis(20));
         }
     }
-    check!(seen[0].len() == 35 && seen[0] == seen[1]);
+    check!(seen[0].len() == 35 && seen[0] == seen[1] && seen[1] != seen[2]);
+    check!(kept().is_some_and(|t| t.trim_end() == seen[2]));
     // one file has them, and only this user can read it
     let mut found = Vec::new();
     let mut folders = vec![std::path::PathBuf::from(&state), std::path::PathBuf::from(store_root())];
@@ -128,7 +164,7 @@ fn the_adapters_addresses_are_made_once_and_kept_apart() {
             let p = e.path();
             if e.file_type().is_ok_and(|t| t.is_dir()) {
                 folders.push(p);
-            } else if std::fs::read(&p).is_ok_and(|b| String::from_utf8_lossy(&b).contains(&seen[0][..17])) {
+            } else if std::fs::read(&p).is_ok_and(|b| String::from_utf8_lossy(&b).contains(&seen[2][..17])) {
                 found.push(p);
             }
         }

@@ -2670,6 +2670,9 @@ fn cable_tick(a: &mut App, now: u32) {
     usbnet_sync(live_on() && a.settings.live_usb && awake, a.settings.http_port);
     usbnet_watch(!a.asleep && share_live_card_up(a));
     usbnet_tick();
+    if crate::linkui::quiet(a, now) {
+        usbnet_keep();
+    }
 }
 
 // The link to a paired computer (link.rs, grimoire-link/2). Its server owner is taken only while the row is on and
