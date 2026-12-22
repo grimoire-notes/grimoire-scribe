@@ -4343,7 +4343,10 @@ test with is one whose manifest has `spec.quick_refresh: true` and that asks to 
    nearly every pass that changes no text (before, it stood at 0 when a caption lay in the changed box)? While pieces
    move past them, do the captions keep their picture: no letter lighter, darker or broken up after a minute? When a
    number changes, is a faint rim of the old digit left, and does the clean after the app pauses take it away
-   (docs/INK-PERFORMANCE.md, A2 over grays, says why one may be)?
+   (docs/INK-PERFORMANCE.md, A2 over grays, says why one may be)? Then a light gray shape: with an app that shows a word
+   in the disabled tone (170) at full depth, moves black and white squares beside it for a few passes ("as A2" grows),
+   and then takes the word away while it goes on moving them: does the word go at once, or does it stay, whole and
+   light, until the clean? The same with a word in the muted tone (100): it goes if the driver took it for black.
 3. **Passes drawn in parts**: play for two minutes, then
 
        grep "app: .* passes" /mnt/us/grimoire/grimoire.log | tail -n 5

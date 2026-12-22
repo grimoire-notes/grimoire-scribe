@@ -425,7 +425,10 @@ gray: a pass that changes a pixel to a gray or from one, a pass at full depth, a
 Grimoire's over it (the toast, the corner's clock, a notice, the quick panel) go out as before, and so does the
 clean of what the fast refreshes covered. Grays the pass leaves as they are, a caption's edges beside a moving piece,
 cost nothing: only the pixels that change count. Text has gray edges, so a pass in which a text changes (a score) is
-one that goes out as before; keep such changes out of the passes that must be quick. Elsewhere this changes nothing.
+one that goes out as before; keep such changes out of the passes that must be quick. Keep light gray fills and text (the
+disabled tone, 170) out of play too: one that stands while quick refreshes pass beside it, and that the app then takes
+away, may stay on the Kindle's panel until the clean (docs/INK-PERFORMANCE.md, A2 over grays). Elsewhere this changes
+nothing.
 
 Everywhere, such an app also holds the clean of its fast refreshes back while it asks, in each pass, for the next one
 within 150 ms, whether its passes change anything or not (the kit's metric HOLDS_CLEAN, 53, is 1): the clean comes once

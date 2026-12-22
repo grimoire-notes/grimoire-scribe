@@ -172,13 +172,22 @@ read, not measured:
 What the flag does leave is the driver's own record: it now has the gray as black or white. The
 next DU over it takes the framebuffer's gray again and drives nothing (DU has no frames toward a
 gray), which puts the record right. But when that next refresh changes the gray to the very end the
-driver took it for, a light gray edge of a digit that turns white, the driver sees no change and the
-edge stays, a faint rim, until the clean of what the fast refreshes covered (a flashing GC16 drives
-every pixel). It can happen once to a pixel between two cleans, since whatever a fast refresh
-changes is black or white from then on. A GL16 of a part sent before that clean (the status bar's
-minute, a toast) would start from the wrong record too, and leave such a gray too dark or too light
-until it. An app that goes on asking for its next pass holds that clean back (KIT.md, How a pass
-follows input), so it can stand as long: until the app rests, or nothing has changed for 10 seconds.
+driver took it for, the driver sees no change (the table has no frame that drives from white to
+white, or from black to black), and the gray stays on the panel:
+
+- the light gray edge of a digit that turns white stays as a faint rim;
+- a whole light gray shape that the app takes away, a word in the disabled tone (170) or a gray fill,
+  stays whole;
+- at the other end, a dark gray that turns black stays dark gray.
+
+It stays until the clean of what the fast refreshes covered (a flashing GC16 drives every pixel). An
+app that goes on asking for its next pass holds that clean back (KIT.md, How a pass follows input),
+so it can stand as long: until the app rests, or nothing has changed for 10 seconds. It can happen
+once to a pixel between two cleans, since whatever a fast refresh changes is black or white from
+then on. Which grays the driver takes for white was not found (its image stage decides; the middle is
+a guess), nor has any of this been looked at on a panel (docs/TESTING.md, an open app's passes). A
+GL16 of a part sent before that clean (the status bar's minute, a toast) would start from the wrong
+record too, and leave such a gray too dark or too light until it.
 
 Sent without the flag, A2 would leave the record right as well: the pixels that change are already
 0 or 255 in the framebuffer, so the flag adds nothing to them. That is another way to send a refresh

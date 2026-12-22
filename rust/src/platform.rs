@@ -64,9 +64,10 @@ pub trait Platform: Sync {
     /// that one present. A platform that adds a cleaning flash of its own to large refreshes can leave it out
     /// for this one. Nothing where a platform adds no flash of its own.
     fn display_unasked(&self, _on: bool) {}
-    /// display_quick: whether the next display_present, a Fast one, shows only black and white pixels where the
-    /// panel showed only black and white before (display.rs). It holds for that one present. A platform with a
-    /// quicker two-level waveform than its Fast can send it with that. Nothing by default: the Fast goes out as any.
+    /// display_quick: whether every pixel the next display_present, a Fast one, changes is black or white, before and
+    /// now (display.rs). Grays it does not change may lie in its rect, and must stay on the panel as they are. It holds
+    /// for that one present. A platform with a quicker two-level waveform than its Fast can send it with that, if it
+    /// leaves such grays alone (PORTING.md). Nothing by default: the Fast goes out as any.
     fn display_quick(&self, _on: bool) {}
     /// display_last_fast_waiting: false where no refresh waits on the driver.
     fn display_last_fast_waiting(&self) -> bool {
