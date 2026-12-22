@@ -1717,6 +1717,52 @@ announcements: goingToScreenSaver draws the sleep screen, outOfScreenSaver is th
    remembered in localStorage) never makes a canvas larger than the Kindle's screen: above 100%
    the browser enlarges it with `image-rendering: pixelated`.
 
+   In Safari no loop of the page's runs over the picture (issue #641). Safari does not compile the JavaScript of a
+   plain http page served by another machine, as the Kindle's is: it is interpreted, and there the average and the
+   look held the page for about 25 ms at a tile of 640 x 320 and for half a second at a page turn, while the pen's
+   samples waited. So where the pen's video is on (penVideo) the browser draws the picture: drawImage at
+   `imageSmoothingQuality` 'medium' into a canvas in memory (`willReadFrequently`), which in WebKit gives the mean
+   of the area each pixel covers (scaleArea), and the look by blending: the light multiplied by the grays, inverted
+   by their difference from white (layLook). A side of more than 0.995 of the screen's is the exception: there
+   WebKit takes no mean at any quality and is up to 75 levels off (Fit makes such a view in a window whose room is
+   1275 to 1279 CSS pixels high, for a screen of 1920 x 2560 on a display of ratio 2). Above 0.99 the picture is
+   therefore scaled from a copy of the screen twice as large each way, each pixel four times (`twice`), which takes
+   four times the screen's memory while the view has such a size, and 40 to 100 ms of drawing for a whole page. A
+   canvas in 2D and not WebGL, since there is no context to lose, and a hidden page's floating video still gets its
+   frames.
+
+   With transparent paper each pixel is as opaque as it is dark, and no blending makes an opacity of a gray: the
+   picture's bytes are read, moved on by one (`copyWithin`, no loop), so that a pixel's blue lies where its opacity
+   is read, and put back, and the ink's color is laid where they are not opaque. Such a read waits for all the
+   browser was asked to draw, 11 ms for a whole page. So the scaling is asked for first and the read comes when
+   that should be done (present, `begun`: 5 ms on for a tile, 16 or more for a whole page), and what a batch
+   vouches for waits with it, so no quick ink goes before its tile shows. Another color of the light or the ink
+   reads nothing.
+
+   At load the page asks whether this browser draws so (drawsAlike: lines 1 px wide at three ratios and at one
+   pixel less than the source's size, and the grays in each kind of look); if not, or once a canvas throws, the
+   loops above draw the picture, all of it at the next change. Safari's protection against fingerprinting adds
+   noise of up to 4 levels to what a page reads out of a canvas, not to what the canvas shows, so where an opaque
+   pixel reads as less than opaque the question allows for that. (With transparent paper that noise does come into
+   the picture, as it did with the loops.)
+
+   The tiles are decoded in a Worker, which puts them in memory, since createImageBitmap decodes on the thread that
+   asks (25 ms for a page's 40); without one, or when one has not answered for 2 s, the page does it. Those seconds
+   are counted at the page's checks each half second, one second at most for each, since a page that was held up or
+   suspended runs its timers before it reads the answers that came meanwhile; and a Worker that had answered before
+   it fell silent is followed by a new one. WebKit brings a gray PNG's levels up to 2 off, and not alike in red,
+   green and blue, so there the header is changed for one with a palette of the 256 grays, which come as they are
+   (grayPng). A tile is let go of once its picture is drawn, with the next batch where no frame draws it, and at
+   once while nobody sees the page: a covered window's streams go on. A tile's picture is begun just after a frame
+   of the pen's video is sent, and shows with the next, 4 ms on: WebKit reads a frame back only after all it was
+   asked to draw, and the page waits meanwhile. After a change of more than a quarter of the screen the pen's next
+   frame leaves the browser the time that should take, for the same reason (drawing: for a whole page 12 ms, up to
+   32 in a view near the screen's size, 85 where it is drawn from the doubled copy).
+
+   WebKit draws canvases in a process of its own, and when that ends every canvas is empty, with no event. The page
+   keeps one pixel painted (`witness`, canvasCheck) and reads it each half second while the picture is seen, and as
+   it comes into sight; once it is gone the tile stream is opened anew, whose hello draws the whole screen again.
+
    Picture in picture takes the best tier the browser has (pipTiers: document, video, Firefox's
    own button, pop-out), and where one fails the next (issue #617): a window refused (Document PiP
    or the pop-out's window.open throwing or giving nothing) or a request rejected. A browser's view
@@ -1784,7 +1830,13 @@ announcements: goingToScreenSaver draws the sleep screen, outOfScreenSaver is th
    of the newest sample its painted batch vouches for (the
    Kindle's own handling, rendering, PNGs and the network all in it); with the clocks'
    uncertainty: of eight paired `GET /live/time` requests the one with the smallest round trip is
-   taken, half of it the uncertainty, again every 30 s. The round trip is the request's own, from when
+   taken once all eight are in, half of it the uncertainty, again every 30 s, the clock before it in use until then
+   (issue #641: the first answer alone could make the ages 40 ms too high). A pause counts in neither age: a sample
+   from before the picture last came into sight (its page was behind another window or tab, where nothing is drawn,
+   or it was in a covered window of its own that was then closed) is left out, and a batch counts only when it
+   holds a touch of the pen that no batch before it did, since one that comes for something else after a pause
+   names the last sample from before it; the touches before the Kindle slept or paused (a password) are not waited
+   for. The round trip is the request's own, from when
    it left to its answer's first byte, by the browser's record of it (Resource Timing's requestStart
    and responseStart; requestTimes), and from the page's asking to the whole answer where the browser
    keeps no such times. Each request makes a connection of its own first, which all falls before the

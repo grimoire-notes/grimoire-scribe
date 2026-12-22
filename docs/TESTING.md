@@ -4396,6 +4396,120 @@ at first. Do each of these at 8 and at 0, then at 10, in Safari and in Chrome, o
 11. **Record** while writing quickly at 10 ms and play the file: is the dot where the ink comes, never ahead of it?
 12. **Kept**: choose 0, load the page again, Latency on: is it 0? With Latency off, is the choice gone from the page?
 
+## 2.5, Live view in Safari: the page as a tablet's is run, and the picture drawn by the browser (issue #641): browser checks
+
+**A page tested from the same computer is not run as Safari runs a tablet's.** Safari gives a plain http page of
+another machine a process of its own that may not compile JavaScript: it is interpreted. Live view's page always is
+one. At `http://localhost` or `http://127.0.0.1` (a relay, the headless app, a stand-in tablet) the same page is
+compiled, and what it computes itself takes a fraction of the time (the loop below a fifth, the loops over the
+picture a twentieth and less): figures from there say nothing of what the page costs in Safari at a tablet's
+address. The pixels, the order of things and the network can be tested there; speed cannot. So, to test speed in
+Safari:
+
+- open the tablet's own address, or, for a stand-in on the same Mac, the Mac's address on the network and not
+  localhost;
+- know which it is: in the page's console run
+  `(() => { const t = performance.now(); let s = 0; for (let i = 0; i < 2e6; i++) s = (s * 31 + i) | 0; return performance.now() - t; })()`
+  a few times, at the tablet's address and at localhost. Interpreted, the answer is several times as large (here,
+  WebKit 27.2 on an M-series Mac busy with other work: about 70 ms, and 14 compiled);
+- never compare a figure from one with a figure from the other;
+- a WKWebView without a window runs a page so with `securityRestrictionMode` set to `.maximizeCompatibility` in its
+  `WKWebpagePreferences`. Time the loop there too before believing a figure.
+
+What the picture costs, interpreted: how long the page's thread is held at once, in ms, median / 90% / worst of 50
+to 2000. WebKit 27.2 without a window, a stand-in tablet of 1920 x 2560 with the pen at 480 samples a second, a
+page turned every 0.7 s, and a Mac busy with builds all the while (a load of 26 to 43 on 15 cores), so the worst
+are partly theirs: as long a time with no picture in it was held for 1.3 / 3.6 / 15.4 on the page. "Before" is the
+loops alone, without the tiles' decoding (another 22 to 28 ms for a whole page), at a load of 21 to 33.
+
+| | before, loops | after |
+|---|---|---|
+| tiles of 640 x 320, page at 1302 x 1736 | 23.3 / 24.8 / 28.5 | 1.2 / 3.1 / 11.6 |
+| a whole page, the same | 553 / 570 / 578 | 3.0 / 5.6 / 18.5 |
+| a Warmth or Brightness step, the same | 47.1 / 50.1 / 53.9 | 5.5 / 11.0 / 18.2 |
+| tiles of 640 x 320, floating video at 840 x 1120 | 23.7 / 27.1 / 29.2 | 1.0 / 1.7 / 13.7 |
+| a whole page, the same | 602 / 625 / 644 | 2.0 / 7.2 / 10.1 |
+| a step, the same | 28.5 / 29.6 / 31.2 | 3.3 / 4.0 / 12.6 |
+
+The worst go over what is wanted (3 ms for a tile, 16 for a whole page), in this table and in the next: a second
+run of the page's gave 1.2 / 3.5 / 17.2 for the tiles and 3.6 / 8.5 / 29.0 for a whole page. With the Mac at a load
+of 10 a step on the page took 2.5 / 3.4 / 8.4. A frame of the pen itself takes 0.2 / 0.3 / 0.8 on the page and 0.3
+/ 0.4 / 1.3 in the floating video (1.8 once with transparent paper), with Latency on.
+
+Transparent paper, whose pixels are read back, in two parts (the scaling, and the look a task later), each counted;
+and what one read at once took in runs between these:
+
+| transparent paper | read at once | in two parts |
+|---|---|---|
+| tiles of 640 x 320, page at 1302 x 1736 | 2.8 / 5.3 / 18.4 | 0.7 / 2.4 / 10.3 |
+| a whole page, the same | 19.8 / 25.8 / 30.4 | 2.8 / 5.4 / 10.3 |
+| a step, the same | 12.0 / 17.4 / 28.3 | 5.3 / 9.0 / 12.6 |
+| tiles of 640 x 320, floating video at 840 x 1120 | 2.8 / 4.4 / 16.0 | 1.7 / 3.3 / 22.3 |
+| a whole page, the same | 14.7 / 18.5 / 22.9 | 5.9 / 8.9 / 17.2 |
+
+A view just under the screen's own size costs more, since it is drawn from a copy twice as large (docs/DESIGN.md):
+at 1914 x 2552 the tiles take 3.6 / 7.1 / 41.2 and a whole page 3.6 / 6.5 / 68.0, over what is wanted, and the
+pen's three figures were 4.1 / 22.3 / 86.8, since its next frame waits up to 85 ms after a page turn; at 1891 x
+2522, still scaled at once, 1.9 / 5.5 / 46.7 and 4.7 / 6.7 / 9.0.
+
+Automated, in `make check` through tests/live_check.sh, in Safari's part of tests/live_browser_check.js, on
+stand-in canvases that scale and blend as WebKit's do: the picture the browser draws against the loops, at six
+sizes, two of them just under the screen's own, and in each look, whole, by tiles and at a look step (2 levels of
+255 at most, 1 on average); that no pixel passes through the page on that path (no getImageData or putImageData;
+with transparent paper their bytes are moved and none is looked at), and that the check sees the loops when they
+are put back; the loops again, and the picture whole, where a canvas does not draw so, throws or is larger than the
+browser makes; the browser's drawing all the same where pixels are read with noise; with transparent paper no read
+sooner than 4 ms after the last drawing on that canvas, 16 for a whole page, and none at a step of the light; a
+Worker that is missing, throws, fails, refuses, never answers or stops answering, and one that stays while the page
+is held up for 2.6 s; no tile kept while the tab is hidden, also with a recording, while a pop-out is covered, or
+while no frame comes; every canvas emptied, as when the browser's drawing process ends, and the picture whole after
+the next check; how long the pen's frame leaves a page turn, by the view's size; a tile while the video floats over
+a hidden tab, and in a window of its own; that no ink that has shown goes while its tile is on the way in; a
+recording; and the Latency figures: a pen away or still for 15 s, with the tab hidden at any moment of it, on the
+page and in picture in picture, or in a covered pop-out that is shown again, brought back or closed, counts
+nowhere, nor does the time the Kindle sleeps with a stroke not yet in the picture; samples that come late do, and a
+round of the clock whose first answer was late moves no age. Every other browser makes the calls it did
+(`LIVE_BASE`, above).
+
+The picture was also compared in WebKit itself, from the PNG to the canvas, with the loops there: 1 px lines, text,
+dither, a photograph and noise at four sizes in six looks, and at nine sizes just under the screen's own, 1920 x
+2560 and 1264 x 1680. At most 2 levels of 255 at any pixel and 0.22 on average; under the screen's own size 3 at
+one or two pixels of the millions in a test pattern, 2 on a page of notes. With paper both transparent and inverted
+up to 3.7, 0.35 on average, where the loops' own picture is as far from the exact one, since a canvas rounds a
+color that is nearly clear. There too: a page hidden for 32 s while pages turned kept no tile and its process
+stayed at 180 to 192 MB; the Worker stayed after the page was held for 2.3 s and suspended for 2.6 s, four times
+each; with the process that draws ended, the picture was whole within 2.5 s, on the page and in the floating video;
+and with Safari's protection against fingerprinting on, the browser was let draw in 28 sessions of 28.
+
+Not yet run in Safari. In Safari on a Mac, at the tablet's plain http address, with Latency on (Live view Settings,
+Diagnostics):
+
+1. **Write for two minutes**, with a page turn now and then. What are the three figures of the pen? Does the third
+   stay near the second but for the moment after a page turn? Watch it for a spike that comes with nothing.
+2. **A pause**: write, take the pen away for 15 s, write again. Then the same with Safari covered by another window
+   while the pen is away, and with another tab in front. Does the third figure stay as it was each time?
+3. **Picture in picture**: 1 and 2 again while it floats, with the tab shown and with another in front. Does each
+   stroke's final ink come in the floating picture while the tab is hidden?
+4. **The same picture**: a ruled page, a page of text and one with a picture, at Fit, at 100% and in a small floating
+   window: are lines as heavy and even as in Chrome beside it? Warmth from end to end, Brightness, Invert, Transparent
+   paper, each on and off: is the shade Chrome's, and does the picture follow a slider smoothly?
+5. **A page turn while writing**: does the pen stand still for longer than a blink?
+6. **Left open** for an hour, with the Mac asleep for a part of it: is the picture right when you come back, at once
+   or with the next page turn?
+7. **Covered**: put another window over all of Safari's for ten minutes, with pages turned on the tablet now and
+   then: does the memory of the page (Activity Monitor names it by its address) stay level, and is the picture
+   right as it shows again? And where the picture in picture button opens a window of the page's own (a browser
+   that floats no video): cover that for 15 s while the pen writes, then bring the picture back with the button in
+   the first tab; again, and close the window instead. Does the third figure of the pen stay as it was?
+8. **Transparent paper** while writing and turning pages, on the page and in picture in picture: does any ink blink
+   as its final ink comes? The pen's figures there are the animation frames' (no play sign): a video has no
+   transparency.
+9. **A private window**, with its protection against fingerprinting: are the figures and the picture those of 1 and
+   4? With transparent paper, is there grain in the paper?
+10. **The window's height** moved slowly to where the picture is just under 100% (Fit, 1275 to 1279 CSS pixels of
+    room for a tablet of 2560 on a display of ratio 2): do lines stay as even as a little below that? How long does
+    the pen stand still at a page turn there?
+
 ## 2.5, Custom layouts and planners (issue #493): device checks
 
 Not yet run on a device. The Mac's tests cover the model, drawing, storage, the builder's fit on 1404 x 1872, 1860 x
