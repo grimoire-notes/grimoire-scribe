@@ -5,7 +5,9 @@
 // no canvas made again for a resize that keeps the size, the rail (its sheets, fading, clicks
 // that give focus back), the held eraser's renewals, picture in picture in each tier (the page's
 // own view drawing nothing while it floats), and View settings' Warmth and Brightness sliders and
-// the look the Kindle keeps (#604).
+// the look the Kindle keeps (#604). Last, Safari (#632): the pen's video over the picture, drawn as
+// the samples come, when it shows and hides, its pixels against the canvases under it, and that no
+// other browser's page does anything otherwise for it.
 'use strict';
 const fs = require('fs'), path = require('path'), vm = require('vm');
 const SOURCE = fs.readFileSync(path.join(__dirname, '../web/live.js'), 'utf8');
@@ -25,15 +27,18 @@ function counted(Base, tally) {
 // (page.intervals). opts: storage (an object: localStorage works, kept there), window and
 // document (added to theirs), globals (added to the page's), canvas (added to each canvas), video
 // (added to each video), pixels (each canvas keeps the pixels putImageData puts in it, ctx.px, as
-// big as the canvas was then), source (another live.js's text: the one before, for the memory
-// counts). page.tally: the bytes the page asked for by getImageData (read), createImageData
+// big as the canvas was then; 'drawn': every call the page makes is drawn, raster()), source (another
+// live.js's text: the one before, for the memory counts). page.frame() is an animation frame with
+// the clock left as it is, page.run(ms) that long with its timers (at: when each is due; one asked by a
+// timer's own work, and so on past ten, no sooner than 4 ms, as WebKit has it, unless a MessageChannel's
+// message came between; page.channels: how many of those were made; opts.chain: there are none). page.tally: the bytes the page asked for by getImageData (read), createImageData
 // (made) and typed arrays (arrays), as they add up.
 function page(respond, opts = {}) {
     const canvases = [], raf = [], readers = {}, handlers = {}, timers = [], fetches = [], toggles = [], elements = [];
     const intervals = [], tally = {read: 0, made: 0, arrays: 0};
     // The page's clock (performance.now): each paint is a frame 100 ms later, so a sample that came
     // before it has played out (the playout holds samples back by at most 20 ms).
-    let clock = 1000;
+    let clock = 1000, nest = 0, channels = 0;
     let fullscreen = 0, focused = null;
     function element(tag) {
         const names = new Set();
@@ -44,7 +49,8 @@ function page(respond, opts = {}) {
             getBoundingClientRect() { return {left: 0, top: 0, width: 100, height: 100}; }, focus() { focused = e; },
             blur() { e.blurred = (e.blurred || 0) + 1; },
             contains: other => other === e, querySelector: () => null, replaceWith() {}, insertBefore() {},
-            append() {}, replaceChildren() {}, setAttribute(k, v) { this['@' + k] = v; },
+            append(...n) { e.kids.push(...n); }, kids: [], remove() { e.removed = true; }, removeEventListener() {},
+            replaceChildren() {}, setAttribute(k, v) { this['@' + k] = v; },
             addEventListener(type, fn) { (this.listeners[type] = this.listeners[type] || []).push(fn); this[type] = fn; }, listeners: {}};
         elements.push(e);
         if (tag === 'canvas') {
@@ -60,7 +66,8 @@ function page(respond, opts = {}) {
                 for (let y = sy; y < sy + sh; y++)
                     ctx.px.set(img.data.subarray((y * iw + sx) * 4, (y * iw + sx + sw) * 4), ((dy + y) * e.width + dx + sx) * 4);
             };
-            e.getContext = () => ctx; e.ctx = ctx; canvases.push(e);
+            e.getContext = (kind, o) => { if (opts.pixels === 'drawn' && !ctx.raster) raster(e, ctx, o); return ctx; };
+            e.ctx = ctx; canvases.push(e);
             // (each new size of its pixels, which clears it, counted)
             let w = 0, h = 0;
             e.sized = 0;
@@ -109,14 +116,144 @@ function page(respond, opts = {}) {
         sessionStorage: {getItem() { throw Error('private storage'); }, setItem() { throw Error('private storage'); }},
         location: {replace() {}, reload() {}},
         requestAnimationFrame: fn => raf.push(fn), addEventListener: (name, fn) => { handlers[name] = fn; },
-        setInterval: (fn, ms) => intervals.push({fn, ms}), setTimeout: (fn, ms) => timers.push({fn, ms}), clearTimeout() {}};
+        setInterval: (fn, ms) => intervals.push({fn, ms}), clearTimeout() {},
+        setTimeout: (fn, ms) => timers.push({fn, ms, nest: nest + 1, at: clock + (nest < 10 ? ms : Math.max(4, ms))}),
+        MessageChannel: opts.chain ? undefined : function () {
+            channels++;
+            this.port1 = {onmessage: null};
+            this.port2 = {postMessage: data => setImmediate(() => { nest = 0; this.port1.onmessage({data}); })};
+        }};
     vm.runInNewContext(opts.source || SOURCE, context);
     return {canvases, raf, readers, handlers, timers, intervals, fetches, toggles, decode, elements, host, body, document, tally,
-        get focused() { return focused; }, get now() { return clock; }, get fullscreen() { return fullscreen; },
+        window: context.window, get channels() { return channels; }, get focused() { return focused; }, get now() { return clock; }, get fullscreen() { return fullscreen; },
         view: canvases[3], button: label => elements.find(e => e.tag === 'button' && e.textContent === label),
         overlay: canvases[5].ctx, raw: canvases[1].ctx,
         advance(ms) { clock += ms; },
+        frame() { for (const fn of raf.splice(0)) fn(clock); },
+        async run(ms, each) {
+            for (let i = 0; i < ms; i++) {
+                clock++;
+                if (each) await each(clock);
+                for (const t of timers.filter(t => t.at <= clock && !t.ran)) {
+                    t.ran = true;
+                    nest = t.nest;
+                    t.fn();
+                    await turn();
+                    nest = 0;
+                }
+                await turn();
+            }
+        },
         paint() { clock += 100; const batch = raf.splice(0); for (const fn of batch) fn(clock); }};
+}
+// The 2D calls live.js makes, drawn (in floats, so what is laid on in one canvas or in three comes out
+// the same): rects, circles and round-ended lines with an antialiased edge, clips, a scale,
+// source-over and destination-out, canvases and tiles (bitmaps with px) one pixel to one.
+function raster(e, ctx, o) {
+    const calls = ctx.calls, opaque = !!(o && o.alpha === false);
+    let buf = null, bw = 0, bh = 0, scale = 1, clips = [], path = [], stack = [], color = {};
+    ctx.raster = () => {
+        if (!buf || bw !== e.width || bh !== e.height) {
+            bw = e.width; bh = e.height;
+            buf = new Float32Array(bw * bh * 4);
+            if (opaque) for (let i = 3; i < buf.length; i += 4) buf[i] = 255;
+        }
+        return buf;
+    };
+    ctx.globalAlpha = 1; ctx.globalCompositeOperation = 'source-over'; ctx.lineWidth = 1; ctx.fillStyle = ctx.strokeStyle = '#000';
+    const props = ['globalAlpha', 'globalCompositeOperation', 'lineWidth', 'fillStyle', 'strokeStyle', 'lineCap', 'lineJoin'];
+    const rgba = v => color[v] || (color[v] = v[0] === '#' ? [1, 3, 5].map(i => parseInt(v.length === 4 ? v[(i + 1) / 2].repeat(2) : v.slice(i, i + 2), 16)).concat(1)
+        : (n => n.length < 4 ? n.concat(1) : n)(v.match(/[\d.]+/g).map(Number)));
+    const seen = (x, y) => clips.every(c => {
+        const n = c.rects.filter(r => x >= r[0] && x < r[0] + r[2] && y >= r[1] && y < r[1] + r[3]).length;
+        return c.odd ? n & 1 : n > 0;
+    });
+    const lay = (i, r, g, b, a) => {  // (r, g, b, a: premultiplied, of 255)
+        const p = ctx.raster(), left = 1 - a / 255;
+        if (ctx.globalCompositeOperation === 'destination-out') { for (let k = 0; k < 4; k++) p[i + k] *= left; return; }
+        p[i] = r + p[i] * left; p[i + 1] = g + p[i + 1] * left; p[i + 2] = b + p[i + 2] * left; p[i + 3] = a + p[i + 3] * left;
+    };
+    const cover = (style, box, cov) => {
+        ctx.raster();
+        const [r, g, b, a] = rgba(style);
+        for (let y = Math.max(0, Math.floor(box[1])); y < Math.min(bh, box[3]); y++)
+            for (let x = Math.max(0, Math.floor(box[0])); x < Math.min(bw, box[2]); x++) {
+                const c = Math.min(1, Math.max(0, cov(x + 0.5, y + 0.5))) * a * ctx.globalAlpha;
+                if (c > 0 && seen(x + 0.5, y + 0.5)) lay((y * bw + x) * 4, r * c, g * c, b * c, 255 * c);
+            }
+    };
+    const op = (name, fn) => { ctx[name] = (...args) => { calls.push([name, ...args]); return fn(...args); }; };
+    op('save', () => { stack.push({scale, clips: clips.slice(), was: props.map(k => ctx[k])}); });
+    op('restore', () => { const s = stack.pop(); scale = s.scale; clips = s.clips; props.forEach((k, i) => { ctx[k] = s.was[i]; }); });
+    op('scale', k => { scale *= k; });
+    op('beginPath', () => { path = []; });
+    op('rect', (x, y, w, h) => { path.push({rect: [x * scale, y * scale, w * scale, h * scale]}); });
+    op('clip', rule => { clips.push({odd: rule === 'evenodd', rects: path.map(p => p.rect)}); });
+    op('arc', (x, y, r) => { path.push({arc: [x * scale, y * scale, r * scale]}); });
+    op('moveTo', (x, y) => { path.push({line: [x * scale, y * scale]}); });
+    op('lineTo', (x, y) => { path[path.length - 1].line.push(x * scale, y * scale); });
+    op('fill', () => { for (const {arc: [x, y, r]} of path) cover(ctx.fillStyle, [x - r - 1, y - r - 1, x + r + 1, y + r + 1], (px, py) => r + 0.5 - Math.hypot(px - x, py - y)); });
+    op('stroke', () => {
+        const half = ctx.lineWidth * scale / 2;
+        for (const p of path) if (p.arc) {
+            const [x, y, r] = p.arc, m = r + half + 1;
+            cover(ctx.strokeStyle, [x - m, y - m, x + m, y + m], (px, py) => half + 0.5 - Math.abs(Math.hypot(px - x, py - y) - r));
+        } else {
+            const [x0, y0, x1, y1] = p.line, dx = x1 - x0, dy = y1 - y0, l = dx * dx + dy * dy, m = half + 1;
+            cover(ctx.strokeStyle, [Math.min(x0, x1) - m, Math.min(y0, y1) - m, Math.max(x0, x1) + m, Math.max(y0, y1) + m], (px, py) => {
+                const t = l ? Math.min(1, Math.max(0, ((px - x0) * dx + (py - y0) * dy) / l)) : 0;
+                return half + 0.5 - Math.hypot(px - x0 - t * dx, py - y0 - t * dy);
+            });
+        }
+    });
+    op('fillRect', (x, y, w, h) => cover(ctx.fillStyle, [x, y, x + w, y + h], () => 1));
+    op('clearRect', (x, y, w, h) => {
+        const p = ctx.raster(), x0 = Math.max(0, x);
+        for (let r = Math.max(0, y); r < Math.min(bh, y + h); r++) p.fill(0, (r * bw + x0) * 4, (r * bw + Math.max(x0, Math.min(bw, x + w))) * 4);
+    });
+    op('drawImage', (img, ...a) => {
+        const from = img.ctx ? img.ctx.raster() : img.px, iw = img.width;
+        if (!from) return;  // (a tile with no pixels)
+        const [sx, sy, w, h, dx, dy] = a.length > 4 ? a : [0, 0, iw, img.height, a[0], a[1]];
+        ctx.raster();
+        for (let y = Math.max(0, dy); y < Math.min(bh, dy + h); y++) for (let x = Math.max(0, dx); x < Math.min(bw, dx + w); x++) {
+            const i = ((sy + y - dy) * iw + sx + x - dx) * 4, k = ctx.globalAlpha;
+            if (from[i + 3] && seen(x + 0.5, y + 0.5)) lay((y * bw + x) * 4, from[i] * k, from[i + 1] * k, from[i + 2] * k, from[i + 3] * k);
+        }
+    });
+    op('putImageData', (img, dx, dy, sx = 0, sy = 0, sw = img.width, sh = img.height) => {
+        const p = ctx.raster();
+        for (let y = sy; y < sy + sh; y++) for (let x = sx; x < sx + sw; x++) {
+            const i = (y * img.width + x) * 4, j = ((dy + y) * bw + dx + x) * 4, a = img.data[i + 3] / 255;
+            for (let k = 0; k < 3; k++) p[j + k] = img.data[i + k] * a;
+            p[j + 3] = img.data[i + 3];
+        }
+    });
+    ctx.getImageData = (x, y, w, h) => {
+        calls.push(['getImageData', x, y, w, h]);
+        const p = ctx.raster(), data = new Uint8ClampedArray(w * h * 4);
+        for (let r = 0; r < h; r++) for (let c = 0; c < w; c++) {
+            const i = ((y + r) * bw + x + c) * 4, j = (r * w + c) * 4, a = p[i + 3] / 255;
+            for (let k = 0; k < 3; k++) data[j + k] = a ? p[i + k] / a : 0;
+            data[j + 3] = p[i + 3];
+        }
+        return {width: w, height: h, data};
+    };
+}
+// Canvases laid one over the other as the browser shows them, and the largest difference of a
+// channel between that and one canvas (its own pixels).
+function stacked(list) {
+    const out = Float32Array.from(list[0].ctx.raster());
+    for (const c of list.slice(1)) {
+        const p = c.ctx.raster();
+        for (let i = 0; i < out.length; i += 4) for (let k = 0, left = 1 - p[i + 3] / 255; k < 4; k++) out[i + k] = p[i + k] + out[i + k] * left;
+    }
+    return out;
+}
+function worstDrawn(a, b) {
+    let m = a.length === b.length ? 0 : 255;
+    for (let i = 0; i < a.length; i++) m = Math.max(m, Math.abs(a[i] - b[i]));
+    return m;
 }
 const turn = () => new Promise(resolve => setImmediate(resolve));
 const frame = (type, payload) => {
@@ -288,6 +425,795 @@ async function memory(source) {
     await measure(step);
     const stepped = await measure(step);
     return {view: [q.view.width, q.view.height], first, turn: turned, step: stepped};
+}
+
+// Safari (#632). The browsers' names, as they give them; a page in one of them, its canvas captures,
+// videos and their presented frames stand-ins: q.sent, each frame asked of a capture ({at, canvas});
+// q.pen, the pen's video, on; q.present(meta), the browser presents the last frame sent of it (at
+// the size and the time it was drawn, but for meta); q.go(ms, each), that long with an animation frame
+// every 16 ms, each after the presented frames as the browser does it (after(now): then). o.lag: a frame is
+// presented that long after it was taken, not at once.
+const SAFARI = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/27.0 Safari/605.1.15';
+const OTHERS = {
+    Chrome: ['Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/156.0.0.0 Safari/537.36', 'Google Inc.'],
+    Electron: ['Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) app/3.3.8 Chrome/152.0.7977.4 Electron/45.1.0 Safari/537.36', 'Google Inc.'],
+    Firefox: ['Mozilla/5.0 (Macintosh; Intel Mac OS X 10.15; rv:161.0) Gecko/20100101 Firefox/161.0', ''],
+    'Firefox under Safari\'s name': [SAFARI, ''],
+    'no name': ['', '']};
+function mediaPage(ua, o = {}) {
+    const sent = [], videos = [];
+    const q = page(o.respond || null, {source: o.source, chain: o.chain, pixels: o.pixels, storage: o.storage, globals: o.globals,
+        window: Object.assign({navigator: {userAgent: ua, vendor: o.vendor === undefined ? 'Apple Computer, Inc.' : o.vendor}, devicePixelRatio: o.ratio || 1,
+            HTMLCanvasElement: {prototype: {captureStream() {}}},
+            HTMLVideoElement: {prototype: Object.assign({requestVideoFrameCallback() {}}, o.pip ? {requestPictureInPicture() {}} : {})}}, o.window),
+        document: Object.assign({pictureInPictureEnabled: !!o.pip, pictureInPictureElement: null, hidden: false}, o.document),
+        canvas: Object.assign({captureStream(fps) {
+            const canvas = this;
+            const track = {fps, requestFrame() { sent.push({at: q.now, canvas, dot: q.dot && q.dot(canvas)}); }, stop() { this.stopped = true; }};
+            if (o.old) delete track.requestFrame;
+            return {canvas, track, getVideoTracks: () => [track]};
+        }}, o.canvas),
+        video: Object.assign({play() { this.plays = (this.plays || 0) + 1; return o.refuse && this.className === 'penvideo' ? Promise.reject(new Error('refused')) : Promise.resolve(); },
+            requestVideoFrameCallback(fn) { (this.asks = this.asks || []).push(fn); },
+            requestPictureInPicture() { videos.push(q.now); return Promise.resolve(o.pip); }}, o.video)});
+    Object.assign(q, {sent, floated: videos, now0: 0});
+    Object.defineProperty(q, 'pen', {get: () => q.elements.find(e => e.className === 'penvideo' && !e.removed)});
+    Object.defineProperty(q, 'on', {get: () => !!q.pen && q.pen.classList.contains('shown')});
+    q.of = canvas => sent.filter(f => f.canvas === canvas);
+    q.present = (meta = {}) => {
+        const v = q.pen;
+        if (!v || !v.asks || !v.asks.length || !v.srcObject) return false;
+        const c = v.srcObject.canvas, last = q.of(c).filter(f => !(f.at > q.now - o.lag)).pop();
+        if (o.lag !== undefined && (!last || last === q.shown)) return false;
+        q.shown = last;  // (the frame the video has: its canvas may be ahead)
+        for (const fn of v.asks.splice(0)) fn(q.now, Object.assign({width: c.width, height: c.height, captureTime: last && last.at}, meta));
+        return true;
+    };
+    q.go = (ms, each, after) => q.run(ms, async now => {
+        if (each) await each(now);
+        if (now % 16 || q.document.hidden) return;
+        await turn();
+        if (!q.stuck) q.present();
+        q.frame();
+        if (after) { await turn(); await after(now); }
+    });
+    return q;
+}
+// Pen samples ({t: ms on the Kindle's clock, x, y, state, down, gap}) as one packet; a style.
+function packet(list, epoch = 1) {
+    const p = new Uint8Array(8 + 20 * list.length), d = new DataView(p.buffer);
+    d.setUint32(0, epoch, true);
+    list.forEach((s, i) => {
+        const at = 8 + 20 * i, state = s.state === undefined ? 2 : s.state;
+        d.setUint32(at, s.t * 1000, true); d.setUint32(at + 4, s.t, true);
+        d.setUint16(at + 8, s.x, true); d.setUint16(at + 10, s.y, true); d.setUint16(at + 12, 32768, true);
+        p[at + 16] = state;
+        p[at + 17] = (state === 2 ? 16 : 0) | (s.down ? 4 : 0) | (s.gap ? 8 : 0);
+    });
+    return frame(7, p);
+}
+function styleOf(tool, opacity, w, h, exclude = [0, 0, 20, h]) {
+    const p = new Uint8Array(64), d = new DataView(p.buffer);
+    p[0] = 1; p[1] = tool;
+    [3, 9, 0, 1, 1, opacity, opacity].forEach((v, i) => d.setFloat32(4 + i * 4, v, true));
+    [0, 0, w, h, ...exclude].forEach((v, i) => d.setInt32(32 + i * 4, v, true));
+    return frame(8, p);
+}
+// The page at a 240 x 320 screen in a room where Fit shows it at 90 x 120 CSS pixels of two device
+// pixels each (a 180 x 240 view; o.tall 149, the room's height: 87 x 117, whose sides are rounded and so
+// 0.725 and 0.731 of the screen's), its picture screenOf's, both streams up; q.t: the Kindle's clock
+// less the page's (a sample's t is q.now + q.t when it is sent at once).
+const SW = 240, SH = 320;
+async function writing(ua, o = {}) {
+    const q = mediaPage(ua, Object.assign({ratio: 2}, o));
+    const vp = q.elements.find(e => e.className === 'viewport');
+    vp.clientWidth = 182;
+    vp.clientHeight = o.tall || 152;
+    await turn();
+    q.tiles = q.readers['/live/stream'];
+    q.tiles.push(helloOf(SW, SH)); await turn();
+    q.tiles.push(frame(5, new Uint8Array([0, 0, 255])));
+    q.decode({px: screenOf(SW, SH), width: SW, height: SH, close() {}});
+    q.tiles.push(tileOf(0, 0, SW, SH)); q.tiles.push(batch(0, 1));
+    for (let i = 0; i < 6; i++) await turn();
+    q.fast = q.readers['/live/pen'];
+    q.fast.push(helloOf(SW, SH)); q.fast.push(styleOf(0, 1, SW, SH));
+    await q.go(40);
+    q.t = 5000;
+    q.at = (x, y, more) => Object.assign({t: q.now + q.t, x, y}, more);
+    q.near = async (n = 1) => { for (let i = 0; i < n; i++) { q.fast.push(packet([q.at(60, 60 + i, {state: 1})])); await turn(); await q.run(4); } };
+    q.off = async () => { q.fast.push(packet([q.at(60, 60, {state: 0})])); await turn(); };
+    // The pen's video up and showing, the pen hovering.
+    q.up = async () => { let n = 0; await q.go(64, async now => { if (now % 4 === 0) { q.fast.push(packet([q.at(60 + n++ % 9, 60, {state: 1})])); await turn(); } }); };
+    return q;
+}
+// Something of everything the page draws, from a script: strokes and hovering at a sample every 4 ms
+// in uneven packets, a highlighter, white ink, tiles that retire the ink, a look step, a zoom and back,
+// the dot's size, the toolbar's switch, video PiP floated (the tab hidden for a while) and brought back, a pen that goes. after:
+// after every animation frame.
+async function script(q, after) {
+    const wait = [];
+    let n = 0, wx = 40, acked = 0;
+    const warmth = q.elements.find(e => e.tag === 'input' && e.max === '24');
+    await q.go(900, async now => {
+        const i = n++;
+        if (i === 200) q.fast.push(styleOf(4, 0.4, SW, SH));
+        if (i === 330) q.fast.push(styleOf(3, 1, SW, SH));
+        if (i === 420) q.fast.push(styleOf(0, 0.8, SW, SH));
+        if (i % 4 === 0 && i < 800) {
+            const touching = i % 200 > 40 && i % 200 < 180;
+            wx = 40 + (i * 1.7) % 170;
+            wait.push(q.at(Math.round(wx), Math.round(120 + 60 * Math.sin(i / 23)), {state: touching ? 2 : 1, down: touching && i % 200 === 44}));
+        }
+        if (i === 800) wait.push(q.at(100, 100, {state: 0}));
+        if (wait.length && (i % 7 === 0 || i % 11 === 3 || i >= 800)) { const s = wait.splice(0); acked = s[0].t; q.fast.push(packet(s)); }
+        if (i % 33 === 32) { q.tiles.push(tileOf((i * 3) % 170, (i * 5) % 250, 50, 40)); q.tiles.push(batch((acked - 30) * 1000, 1, acked - 30)); }
+        if (i === 250) { warmth.listeners.pointerdown[0]({}); warmth.value = '3'; warmth.input(); }
+        if (i === 260) q.handlers['document.pointerup']({});
+        if (i === 300) q.elements.find(e => e.title === 'smaller (-)').click();
+        if (i === 360) q.handlers.keydown({key: '0'});
+        if (i === 380) { const e = q.elements.find(e => e.tag === 'select'); e.value = 'large'; e.change(); }
+        if (i === 400) q.elements.find(e => e.textContent === 'toolbar').click();
+        if (i === 500 && q.pip) q.pip();
+        if ((i === 560 || i === 620) && q.pip) q.document.hidden = i === 560;
+        if (i === 640 && q.pip) q.pip.back();
+        await turn(); await turn();
+    }, after);
+}
+// What the page asked of the browser in that script, in words: every canvas call (a canvas by its
+// number, pixels by their size), each canvas's sizes, its pixels at the end; the timers, the frames of the captures, the
+// elements, and the bytes made.
+async function transcript(source, ua, vendor) {
+    const win = {width: 60, height: 80, addEventListener() {}};
+    const q = await writing(ua, {source, vendor, pixels: 'drawn', pip: win});
+    const button = q.button('pictureInPicture');
+    q.pip = () => button.click();
+    q.pip.back = () => q.elements.find(e => e.className === 'pipvideo' || e.classList.contains('shaped')).leavepictureinpicture();
+    await script(q);
+    const word = v => v && v.ctx ? 'canvas ' + q.canvases.indexOf(v) : v && v.data ? 'pixels ' + v.data.length : typeof v === 'object' ? 'tile' : String(v);
+    return q.canvases.map((c, i) => 'canvas ' + i + ' ' + c.width + ' x ' + c.height + ' sized ' + c.sized + ' ' + Array.from(c.ctx.raster ? c.ctx.raster() : []).reduce((a, v) => (a * 31 + Math.round(v * 8)) % 1e9, 7))
+        .concat(...q.canvases.map((c, i) => c.ctx.calls.map((k, n) => i + '.' + n + ' ' + k.map(word).join(' '))),
+            q.timers.map(t => 'timer ' + t.ms + ' at ' + t.at), q.sent.map(f => 'frame ' + f.at + ' of ' + q.canvases.indexOf(f.canvas)),
+            ['elements ' + q.elements.length, 'message channels ' + q.channels, 'bytes ' + JSON.stringify(q.tally), 'frames waiting ' + q.raf.length]);
+}
+// This live.js with the switch (penVideo) off whatever the browser.
+const SWITCHED_OFF = SOURCE.replace('const penVideo = penVideoIn(window, framesOnRequest);', 'const penVideo = false;');
+if (SWITCHED_OFF === SOURCE) throw new Error('live_browser_check: penVideo not found');
+const firstOff = (a, b) => { const i = a.findIndex((l, n) => l !== b[n]); return i < 0 && a.length === b.length ? '' : ' (' + (a[i] || 'end') + ' / ' + (b[i] || 'end') + ')'; };
+
+async function safariChecks(ok) {
+    const {FastInk, Playout, readStyle, readSamples} = require('../web/live.js');
+    // When it is made, what it is, and that it is drawn before any animation frame.
+    {
+        const q = await writing(SAFARI);
+        ok('pen video: nothing of it before the pen comes, no timer and no frame sent', !q.pen && q.sent.length === 0 && q.timers.every(t => t.ran));
+        const made = q.canvases.length, frames = q.raf.length;
+        q.fast.push(packet([q.at(60, 60, {state: 1})]));
+        await turn();
+        const v = q.pen, stage = q.elements.find(e => e.className === 'stage'), out = v && v.srcObject.canvas;
+        ok('pen video: made as the pen comes, last in the picture, one canvas of the view\'s size and no other',
+            !!v && stage.kids[stage.kids.length - 1] === v && out.width === 180 && out.height === 240 && q.canvases.length === made + 1 && v.srcObject.track.fps === 0);
+        ok('pen video: over the view exactly, muted, inline, no controls, hidden from screen readers, not offered to float or to play elsewhere',
+            v.style.cssText === q.canvases[4].style.cssText && v.muted && v.playsInline && v.autoplay && !v.controls && v['@aria-hidden'] === 'true' &&
+            v.disablePictureInPicture && v.disableRemotePlayback);
+        ok('pen video: drawn and sent once the read is done with, before any animation frame', q.sent.length === 1 && q.sent[0].at === q.now && q.raf.length >= frames &&
+            out.ctx.calls.some(c => c[0] === 'arc'));
+        ok('pen video: not shown before a frame of it is', !q.on);
+        q.present({width: 90, height: 120});
+        ok('pen video: nor for a frame of another size', !q.on);
+        await q.run(5);
+        q.fast.push(packet([q.at(64, 60, {state: 1})])); await turn();
+        q.present({captureTime: q.sent[0].at - 20});
+        ok('pen video: nor for one drawn before', !q.on);
+        await q.run(5);
+        q.fast.push(packet([q.at(68, 60, {state: 1})])); await turn();
+        q.present();
+        ok('pen video: shown once its own frame is presented', q.on);
+    }
+    // Nor with a frame in the look of before.
+    {
+        const q = await writing(SAFARI);
+        q.fast.push(packet([q.at(60, 60, {state: 1})])); await turn();
+        const n = q.sent.length;
+        q.button('invert').click(); await turn();
+        q.present();
+        const early = q.on, same = q.sent.length === n;
+        await q.near(2); q.present();
+        ok('pen video: a look chosen after a frame was sent: that one does not bring it up, the next does', same && !early && q.on);
+    }
+    // Where the browser gives no time with a frame: the second one presented.
+    {
+        const q = await writing(SAFARI);
+        await q.near(2); q.present({captureTime: undefined});
+        const one = q.on;
+        await q.near(2); q.present({captureTime: undefined});
+        ok('pen video: with no time on the frames, shown at the second one presented', !one && q.on);
+    }
+    // It never takes the pen back, or the picture: the pen moves 1 px in 2 ms, or holds still; the page's first frame
+    // of the video (its play(), or its drawing) takes a while, and so may a later one; each is presented a while after it
+    // is sent. What shows at each update is the frame the video has, or what the canvases had by then.
+    {
+        const seen = {back: 0, old: 0, up: 0, updates: 0};
+        for (const [play, draw, lag, ends, still] of [[118, 0, 0, 1], [118, 0, 6, 1], [40, 0, 3, 1], [12, 0, 0, 1], [0, 118, 6, 1], [0, 40, 0, 1], [0, 12, 3, 1], [0, 12, 11, 9],
+            [0, 3, 0, 1], [0, 0, 12, 1], [0, 30, 5, 3], [0, 22, 0, 7],
+            [118, 0, 0, 1, true], [0, 40, 0, 1, true], [0, 12, 0, 1, true], [0, 12, 3, 1, true]]) {
+            let q = null, plays = 0, frames = 0;
+            const page0 = {px: new Uint8ClampedArray(SW * SH * 4).fill(255), width: SW, height: SH, close() {}};
+            q = await writing(SAFARI, {pixels: 'drawn', lag, video: {play() { if (this.className === 'penvideo' && !plays++) q.advance(play); return Promise.resolve(); }}});
+            const level = c => c.ctx.raster()[(200 * c.width + 120) * 4];  // (a pixel of the picture the pen is never near)
+            const place = c => { const a = c.ctx.calls.findLast(k => k[0] === 'arc'); return a ? a[1] / 0.75 - 0.5 : -1; };
+            q.dot = c => ({x: place(c), level: level(c)});
+            const t0 = q.now, sample = t => ({t: t + q.t, x: still ? 60 : Math.round(20 + (t - t0) * 0.5), y: 40, state: 1});
+            let from = t0 - 4, screen = {x: -1, level: -1}, changedAt = 0, want = level(q.view);
+            const [view, dots] = [q.view, q.canvases[4]];
+            await q.run(300, async () => {
+                const list = [];
+                for (let t = from + 4; t <= q.now; from = t, t += 4) list.push(sample(t));
+                if (list.length) { q.fast.push(packet(list)); await turn(); }
+                const c = q.pen && q.pen.srcObject.canvas.ctx;
+                if (c && !c.slow) {
+                    const put = c.putImageData;
+                    c.slow = c.putImageData = (...a) => { if (++frames % 20 === ends) q.advance(draw); return put(...a); };
+                }
+                if (q.now - changedAt > 45) {  // (another picture, black or white there, about as often as batches come)
+                    changedAt = q.now;
+                    want = want ? 0 : 255;
+                    page0.px.fill(want);
+                    for (let i = 3; i < page0.px.length; i += 4) page0.px[i] = 255;
+                    q.decode({...page0, px: page0.px.slice()});
+                    q.tiles.push(tileOf(0, 0, SW, SH)); q.tiles.push(batch(0, 1));
+                    for (let i = 0; i < 6; i++) await turn();
+                }
+                if (q.now < (q.next || 0)) return;
+                q.next = q.now - q.now % 16 + 16;
+                q.present();
+                q.frame();
+                await turn();
+                // (a picture is old once the canvases have shown another: each is there for 45 ms)
+                const now = q.on ? q.shown.dot : {x: place(dots), level: level(view)};
+                seen.updates++;
+                if (q.on) seen.up++;
+                if (now.x < screen.x - 1e-6) seen.back++;
+                if (now.level !== screen.level && screen.under === screen.level && now.level !== level(view)) seen.old++;
+                screen = {...now, under: level(view)};
+            });
+        }
+        ok('pen video: whatever its first frame, or a later one, takes, and up to 12 ms from sent to shown, the pen never goes back (' + seen.back + '), nor the picture (' +
+            seen.old + '), at ' + seen.updates + ' updates, ' + seen.up + ' with it on',
+            seen.back === 0 && seen.old === 0 && seen.up > seen.updates * 0.6 && seen.up < seen.updates);
+    }
+    // Nor does it come up with a frame of long ago, while the canvases are brought up to date in that paint: here
+    // its first frame after Transparent paper took 100 ms.
+    {
+        const q = await writing(SAFARI);
+        await q.up();
+        q.button('clear').click();
+        await q.up();
+        const c = q.pen.srcObject.canvas.ctx, put = c.putImageData, n = q.sent.length;
+        c.putImageData = (...a) => { c.putImageData = put; q.advance(100); return put(...a); };
+        q.button('clear').click(); await turn();
+        const one = q.sent.length === n + 1;
+        q.fast.push(packet([q.at(100, 60, {state: 1})])); await turn();
+        q.present();
+        const old = q.on;
+        q.frame();
+        await q.up();
+        ok('pen video: a frame of 100 ms ago does not bring it up while the pen moves on, one drawn since does', one && !old && q.on);
+    }
+    // A browser that presents its frames too late to show: tried for about a second of the pen moving, then
+    // let go until the pen comes next; and one that is quick enough shows it all the while.
+    {
+        const tried = async lag => {
+            const q = await writing(SAFARI, {lag});
+            let up = 0, n = 0;
+            await q.go(3000, async now => { if (now % 4 === 0) { q.fast.push(packet([q.at(60 + n++ % 90, 60, {state: 1})])); await turn(); } if (q.on) up++; });
+            const at = q.sent.length ? q.sent[q.sent.length - 1].at - 1040 : 0, gone = !q.pen;
+            await q.off(); await q.go(30); await q.up();
+            return {up: up / 3000, at, gone, again: !!q.pen};
+        };
+        const quick = await tried(12), late = await tried(24);
+        ok('pen video: frames presented 12 ms after they are sent show it (' + (100 * quick.up).toFixed(0) + '% of 3 s), 24 ms after never do, and it is let go after ' + late.at +
+            ' ms, until the pen comes next', quick.up > 0.95 && !quick.gone && late.up === 0 && late.gone && late.at > 900 && late.at < 1200 && late.again);
+    }
+    // The pace: samples every ms, no animation frame at all. Then the pen holds still, and leaves.
+    {
+        const q = await writing(SAFARI);
+        q.sent.length = q.raf.length = 0;
+        let x = 40;
+        await q.run(100, async () => { q.fast.push(packet([q.at(++x, 60)])); await turn(); });
+        const gaps = q.sent.slice(1).map((f, i) => f.at - q.sent[i].at);
+        ok('pen video: at most once in 4 ms, however often samples come (' + q.sent.length + ' frames in 100 ms, ' + Math.min(...gaps) + ' to ' + Math.max(...gaps) + ' ms apart)',
+            Math.min(...gaps) === 4 && Math.max(...gaps) === 4);
+        await q.run(40);
+        const out = q.pen.srcObject.canvas, last = out.ctx.calls.filter(c => c[0] === 'arc').pop();
+        ok('pen video: what is still to play is drawn by the timer alone, to the last sample, and then nothing', Math.abs(last[1] - 140.5 * 0.75) < 1e-6 &&
+            q.sent[q.sent.length - 1].at < q.now - 20);
+        const made = () => q.canvases.filter(c => c.width === 180 && c.height === 240).length, had = made();
+        q.fast.push(packet([q.at(50, 100, {down: true}), q.at(60, 100), q.at(70, 100)])); await turn(); await q.run(30);
+        const pen = made();
+        q.fast.push(styleOf(4, 0.4, SW, SH)); q.fast.push(packet([q.at(80, 100, {down: true}), q.at(90, 100), q.at(100, 100)])); await turn(); await q.run(30);
+        const seen = made();
+        for (let i = 0; i < 20; i++) { q.fast.push(packet([q.at(101 + i, 100)])); await turn(); await q.run(4); }
+        ok('pen video: a second canvas only once a see-through tool draws, and no other for its frames', pen === had && seen === had + 1 && made() === seen);
+        const n = q.sent.length;
+        for (let i = 0; i < 6; i++) { q.fast.push(packet([q.at(140, 60, {state: 1})])); await turn(); await q.run(5); }
+        const lifted = q.sent.length;
+        for (let i = 0; i < 6; i++) { q.fast.push(packet([q.at(140, 60, {state: 1})])); await turn(); await q.run(5); }
+        ok('pen video: a pen held still sends no frame again', lifted > n && q.sent.length === lifted);
+    }
+    // The same with frames that cost 1 ms each: every one is asked for by the timer of the one before, and the
+    // browser gives such a chain of timers no less than 4 ms each (page(): nest), which on top of the cost
+    // would be a frame every 5 ms or more.
+    {
+        const gaps = async chain => {
+            const q = await writing(SAFARI, {chain});
+            await q.near(2);
+            const c = q.pen.srcObject.canvas.ctx, put = c.putImageData;
+            c.putImageData = (...a) => { q.advance(1); return put(...a); };
+            q.sent.length = q.raf.length = 0;
+            let next = q.now + 1, list = [];
+            await q.run(400, async now => {
+                for (; next <= now; next++) if (next % 4 === 0) list.push(Object.assign(q.at(40 + (next >> 2) % 150, 60, {state: 1}), {t: next + q.t}));
+                if (list.length >= 5) { q.fast.push(packet(list.splice(0))); await turn(); }
+            });
+            const g = q.sent.slice(1).map((f, i) => f.at - q.sent[i].at).slice(20);
+            return [Math.min(...g), g.reduce((a, b) => a + b, 0) / g.length, Math.max(...g)];
+        };
+        const now = await gaps(false), without = await gaps(true);
+        ok('pen video: frames of 1 ms, samples in bursts of 20, come every 4 ms too (' + now.map(v => v.toFixed(1)).join(' / ') + ' ms, least, mean and most; ' +
+            without.map(v => v.toFixed(1)).join(' / ') + ' with the timers a chain)', now[2] === 4 && without[1] > 4.5);
+    }
+    // A frame that takes long (a stall, a page turn) leaves the page as long again, 16 ms at most.
+    {
+        const slow = [];
+        const q = await writing(SAFARI);
+        await q.near(2);
+        const after = async ms => {
+            await q.run(20);
+            const c = q.pen.srcObject.canvas.ctx, put = c.putImageData;
+            c.putImageData = (...a) => { c.putImageData = put; q.advance(ms); return put(...a); };
+            q.fast.push(packet([q.at(100 + ms % 9, 60, {state: 1})])); await turn();
+            const n = q.sent.length, t = q.sent[n - 1].at - ms;
+            q.raf.length = 0;
+            let x = 0;
+            await q.run(40, async () => { q.fast.push(packet([q.at(60 + x++, 60, {state: 1})])); await turn(); });
+            slow.push(q.sent[n].at - t);
+        };
+        // (the first play(), 118 ms, is no part of the frame it follows)
+        const cold = await writing(SAFARI, {video: {play() { if (this.className === 'penvideo') { cold.advance(118); played = cold.now; } return Promise.resolve(); }}});
+        let cx = 60, played = 0;
+        await cold.run(30, async () => { cold.fast.push(packet([cold.at(cx++, 60, {state: 1})])); await turn(); });
+        const again = cold.sent.find(f => f.at > played).at - played;
+        await after(0); await after(6); await after(300);
+        ok('pen video: a slow frame leaves the page as long again, 16 ms at most: the next after ' + slow.join(', ') + ' ms for frames of 0, 6 and 300; after a first play() of 118 ms, ' + again,
+            again <= 4 && slow[0] === 4 && slow[1] === 12 && slow[2] >= 316 && slow[2] <= 320);
+    }
+    // The playout paces it: samples in bursts of 16 ms, the dot of each frame where a playout of the
+    // check's own, fed the same and asked at the same times, has got to, never at the newest of a burst.
+    {
+        const q = await writing(SAFARI), ink = new FastInk(), po = new Playout();
+        const style = readStyle(styleOf(0, 1, SW, SH).subarray(5));
+        q.raf.length = 0;
+        let burst = [], done = 0, off = 0, early = 0;
+        const check = now => {
+            if (!q.pen) return;
+            const arcs = q.pen.srcObject.canvas.ctx.calls.filter(c => c[0] === 'arc').filter((c, i) => i % 3 === 2);  // (the dot's fill)
+            for (; done < q.sent.length; done++) {
+                const x = arcs[done][1] / 0.75 - 0.5;
+                off = Math.max(off, Math.abs(x - ink.penAt(po.clock(now)).x));
+                if (done > 20 && x > ink.pen.x - 1 && now % 16 === 0) early++;
+            }
+        };
+        await q.run(240, async now => {
+            check(now - 1);
+            if (now % 4 === 0) burst.push(q.at(20 + (now - 1000) / 2, 60, {state: 1}));
+            if (now % 16) return;
+            const b = packet(burst);
+            burst = [];
+            for (const s of readSamples(b.subarray(5)).samples) { ink.accept(s, style); po.arrive(s.t, now); }
+            q.fast.push(b); await turn();
+        });
+        ok('pen video: samples in bursts of 16 ms play out: each of ' + done + ' frames has the dot where the playout is (off by ' + off.toFixed(4) +
+           ' px at most), none at the newest of a burst as it came', done > 40 && off < 0.01 && early === 0);
+    }
+    // Each reason it hides, at once, and that it comes back only with a frame drawn and presented since.
+    {
+        const q = await writing(SAFARI, {window: {open: () => null}});
+        await q.up();
+        ok('pen video: up and showing while the pen hovers', q.on);
+        const back = async () => { await q.up(); return q.on; };
+        const doc = q.document, vis = q.handlers['document.visibilitychange'];
+        const hides = async (name, act, undo) => {
+            const was = q.on;
+            act();
+            await turn();
+            const hid = !q.on, n = q.sent.length;
+            await q.up();
+            const kept = !q.on;
+            undo();
+            const before = q.on;  // (nothing brings it back but a new frame)
+            ok('pen video: ' + name + ' hides it at once, for as long as it lasts, and it comes back after a frame drawn since', was && hid && kept && !before && await back());
+        };
+        const clear = q.button('clear'), wheel = q.elements.find(e => e.className === 'viewport').listeners.wheel[0];
+        await hides('Transparent paper', () => clear.click(), () => clear.click());
+        await hides('Monitor mode', () => q.handlers.keydown({key: 'm'}), () => q.handlers.keydown({key: 'm'}));
+        await hides('the picture enlarged past the screen\'s pixels', () => q.elements.find(e => e.textContent === '200%').click(), () => q.handlers.keydown({key: '0'}));
+        await hides('a hidden tab', () => { doc.hidden = true; vis(); }, () => { doc.hidden = false; vis(); });
+        await hides('a password typed on the Kindle (paused)', () => q.tiles.push(frame(5, new Uint8Array([4, 0, 255]))), () => q.tiles.push(frame(5, new Uint8Array([0, 0, 255]))));
+        // A zoom: hidden while the gesture lasts, then until a frame of the new size.
+        wheel({ctrlKey: true, deltaY: 30, deltaMode: 0, clientX: 50, clientY: 50, preventDefault() {}});
+        const during = q.on;
+        await q.run(160, async now => { if (now % 16 === 0) q.frame(); if (now % 4 === 0) { q.fast.push(packet([q.at(60 + now % 7, 60, {state: 1})])); await turn(); } });
+        const w = q.view.width, out = q.pen.srcObject.canvas;
+        q.present({width: 180, height: 240});
+        const old = q.on;
+        await q.near(2);
+        q.present();
+        ok('pen video: a zoom hides it, and a frame of the old size does not bring it back, one of the new does (' + w + ' px wide)', !during && w !== 180 &&
+            out.width === w && !old && q.on);
+        q.handlers.keydown({key: '0'});
+        ok('pen video: a size chosen hides it in the same breath, before a frame of it', !q.on);
+        await back();
+        // The pixel ratio, with a resize event and without.
+        const win = q.window;
+        win.devicePixelRatio = 1;
+        q.fast.push(packet([q.at(61, 61, {state: 1})])); await turn();
+        const ratio = q.on;
+        await back();
+        ok('pen video: another pixel ratio hides it, the page is laid out for it, and it comes back at the new size', !ratio && q.view.width === 90 &&
+            q.pen.srcObject.canvas.width === 90 && q.on);
+        win.devicePixelRatio = 2; q.handlers.resize(); await turn();
+        const sized = q.on;
+        await q.up();
+        const lasts = q.on;  // (the exact picture comes 150 ms after the last)
+        await q.go(150);
+        ok('pen video: a resize hides it, until the exact picture of the new size', !sized && !lasts && await back() && q.view.width === 180);
+        // Frames sent and none presented.
+        const at = q.now;
+        q.stuck = true;
+        let gone = 0, let_go = 0, n = 0;
+        await q.go(2600, async now => {
+            if (!gone && !q.on) gone = now - at;
+            if (!let_go && !q.pen) let_go = now - at;
+            if (now % 4 === 0) { q.fast.push(packet([q.at(60 + n++ % 9, 60, {state: 1})])); await turn(); }
+        });
+        ok('pen video: frames sent and none presented hide it in about 250 ms (' + gone + '), and let it go after 2 s (' + let_go + ') until the pen comes next',
+            gone >= 230 && gone <= 290 && let_go >= 1980 && let_go <= 2600 && !q.pen);  // (from the first frame not presented, up to 16 ms before)
+        q.stuck = false;
+        await q.up();
+        const still = !q.pen;
+        await q.off(); await q.go(30);
+        ok('pen video: and it is back with the pen\'s next coming', still && await back());
+        // The last frames of a pen that leaves, never presented: let go after it has left.
+        q.stuck = true;
+        await q.near(3); await q.off(); await q.go(2600);
+        const left = !q.pen;
+        q.stuck = false;
+        ok('pen video: let go after the pen has left, it is back with the pen\'s next coming too', left && await back());
+        // The track's end.
+        const v = q.pen, track = v.srcObject.track;
+        track.onended();
+        ok('pen video: its track ended, it is taken away', !q.pen && v.removed && v.srcObject === null && !q.on);
+        await q.off(); await q.go(30);
+        // A pop-out takes the picture.
+        await back();
+        const body = {className: '', style: {}, classList: {toggle() {}}, append() {}};
+        win.open = () => ({document: {head: {append() {}}, body, addEventListener() {}}, closed: false, innerWidth: 100, innerHeight: 100, devicePixelRatio: 1,
+            focus() {}, addEventListener() {}, requestAnimationFrame() {}, close() { this.closed = true; }});
+        q.button('pip').click();
+        await q.up();
+        ok('pen video: let go when the picture goes to a window of its own', !q.pen);
+    }
+    {
+        const q = await writing(SAFARI, {refuse: true});
+        await q.near(3);
+        const tried = q.elements.filter(e => e.className === 'penvideo').length;
+        await q.near(5);
+        ok('pen video: play() refused, it is taken away and not tried again while the pen stays', !q.pen && tried === 1 &&
+            q.elements.filter(e => e.className === 'penvideo').length === 1);
+        await q.off(); await q.go(30); await q.near(2);
+        ok('pen video: but it is when the pen comes next', q.elements.filter(e => e.className === 'penvideo').length === 2);
+    }
+    // The pen gone: half a second after it and its last ink, nothing of it runs; a batch then is the
+    // animation frame's alone; Live view off lets it go.
+    {
+        const q = await writing(SAFARI);
+        await q.up();
+        q.fast.push(packet([q.at(80, 80, {down: true})])); await turn(); await q.go(4);
+        q.fast.push(packet([q.at(90, 90)])); await turn(); await q.go(4);
+        const ack = q.now + q.t - 4;
+        await q.off();
+        await q.go(700);
+        const waits = q.on;  // (its ink is not in the picture yet)
+        q.tiles.push(tileOf(60, 60, 40, 40)); q.tiles.push(batch(ack * 1000, 1, ack));
+        for (let i = 0; i < 5; i++) await turn();
+        const from = q.now;
+        let hid = 0;
+        await q.go(700, async now => { if (!hid && !q.on) hid = now - from; });
+        const n = q.sent.length, timers = q.timers.length;
+        ok('pen video: shown until half a second after the pen has left and its last ink is in the picture (' + hid + ' ms)', waits && hid >= 500 && hid <= 510 && !!q.pen);
+        ok('pen video: then no timer and no animation frame is out', q.timers.every(t => t.ran) && q.raf.length === 0);
+        q.tiles.push(tileOf(10, 10, 40, 40)); q.tiles.push(batch(0, 1));
+        for (let i = 0; i < 5; i++) await turn();
+        await q.go(100);
+        ok('pen video: the pen away, a batch is drawn in the animation frame alone', q.sent.length === n && q.timers.length === timers);
+        await q.up();
+        ok('pen video: the pen back, it shows again, the same one', q.on && q.elements.filter(e => e.className === 'penvideo').length === 1);
+        const v = q.pen, out = v.srcObject.canvas, track = v.srcObject.track;
+        q.fast.push(frame(5, new Uint8Array([3, 0, 255]))); q.tiles.push(frame(5, new Uint8Array([3, 0, 255])));
+        for (let i = 0; i < 5; i++) await turn();
+        ok('pen video: Live view turned off, it is let go: no element, no capture, no canvas', !q.pen && v.removed && track.stopped && out.width === 0 && out.height === 0);
+    }
+    // A batch while it shows: in it before any animation frame, with the ink it vouches for gone.
+    {
+        const q = await writing(SAFARI);
+        await q.up();
+        q.fast.push(packet([q.at(80, 80, {down: true}), q.at(100, 80), q.at(120, 90)])); await turn(); await q.go(30);
+        const out = q.pen.srcObject.canvas, ack = q.now + q.t;
+        const inked = out.ctx.calls.slice(-20).some(c => c[0] === 'lineTo');
+        await q.run(5);
+        out.ctx.calls.length = 0;
+        q.raf.length = 0;
+        const n = q.sent.length, views = q.view.ctx.calls.length;
+        q.tiles.push(tileOf(0, 200, 40, 40)); q.tiles.push(batch(ack * 1000, 1, ack));
+        for (let i = 0; i < 5; i++) await turn();
+        await q.run(5);
+        const puts = out.ctx.calls.filter(c => c[0] === 'putImageData').map(c => c.slice(4));
+        ok('pen video: a tile batch is in it as soon as it is read, what it changed alone, its ink retired', q.on && inked && q.sent.length > n && puts.length > 0 &&
+            puts.every(r => r[2] * r[3] < 180 * 240 * 0.7) && puts.some(r => r[1] + r[3] >= 170) && !out.ctx.calls.some(c => c[0] === 'lineTo') && q.view.ctx.calls.length > views);
+    }
+    // Its pixels are the canvases' under it at every animation frame, through the whole script: strokes,
+    // the highlighter, white ink, tiles, a look step, a zoom, the dot's size, the toolbar off; at a view in
+    // the screen's exact ratio, and at one whose sides are rounded.
+    for (const tall of [152, 149]) {
+        const q = await writing(SAFARI, {pixels: 'drawn', tall});
+        let worstOff = 0, compared = 0;
+        const [view, penLayer, inkLayer] = [q.canvases[3], q.canvases[4], q.canvases[5]], size = view.width + ' x ' + view.height;
+        await script(q, async () => {
+            if (!q.on) return;
+            q.advance(5);  // (a time both may draw at: the same place in the playout)
+            q.frame();
+            await turn();
+            if (!q.on || q.of(q.pen.srcObject.canvas).pop().at !== q.now) return;
+            compared++;
+            worstOff = Math.max(worstOff, worstDrawn(q.pen.srcObject.canvas.ctx.raster(), stacked([view, inkLayer, penLayer])));
+        });
+        ok('pen video: the same pixels as the picture, the quick ink and the dot under it, within ' + worstOff.toFixed(3) + ' of 255 at each of ' + compared +
+            ' animation frames, from a view of ' + size, compared > 25 && worstOff <= 1.01);
+    }
+    // What a batch takes away goes from it whole, down to the last row: a band low on the page, then the page.
+    {
+        const q = await writing(SAFARI, {pixels: 'drawn', tall: 149});
+        const under = [q.canvases[3], q.canvases[5], q.canvases[4]], off = [], ruled = new Uint8ClampedArray(SW * SH * 4).fill(255);
+        for (let i = 0; i < ruled.length; i += 4) if (i / 4 % SW % 8 < 4) ruled[i] = ruled[i + 1] = ruled[i + 2] = 0;
+        const tile = async (y, h, px) => {
+            q.decode({px, width: SW, height: h, close() {}});
+            q.tiles.push(tileOf(0, y, SW, h)); q.tiles.push(batch(0, 1));
+            for (let i = 0; i < 6; i++) await turn();
+            await q.up(); await q.go(48);
+            if (q.on) off.push(worstDrawn(q.pen.srcObject.canvas.ctx.raster(), stacked(under)));
+        };
+        await q.up();
+        await tile(0, SH, ruled);
+        for (let y = 200; y < 300; y += 20) await tile(y, 20, new Uint8ClampedArray(SW * 20 * 4).fill(255));
+        await tile(0, SH, new Uint8ClampedArray(SW * SH * 4).fill(255));
+        ok('pen video: ink taken away low on the page, and a page turned, leave no row of the old in it, at 174 x 234 (off by ' + Math.max(...off).toFixed(2) + ' of 255)',
+            under[0].width === 174 && under[0].height === 234 && off.length === 7 && Math.max(...off) <= 1.01);
+    }
+    // One dot at most: where the canvases keep their pixels at a layout (a chosen size on a display of another
+    // pixel ratio; one enlarged by the browser), the last dot is not left on them.
+    {
+        const dots = c => c.ctx.raster().filter((v, i) => i % 4 === 3 && v > 0).length, left = [], sized = [];
+        for (const [from, act] of [['50%', q => { q.window.devicePixelRatio = 1; }], ['150%', q => q.button('200%').click()]]) {
+            const q = await writing(SAFARI, {pixels: 'drawn'});
+            const hover = (x, ms) => q.go(ms, async now => { if (now % 4 === 0) { q.fast.push(packet([q.at(x, 100, {state: 1})])); await turn(); } });
+            q.button(from).click(); await q.go(200);
+            await hover(60, 80);
+            const had = dots(q.canvases[4]), was = q.canvases[4].sized;
+            act(q); await turn(); await hover(180, 100);
+            await q.off(); await q.go(800);
+            sized.push(had > 0 && q.canvases[4].sized === was);
+            left.push(dots(q.canvases[4]));
+        }
+        ok('pen video: another pixel ratio at a chosen size, and 150% to 200%, leave no dot behind once the pen has gone (' + left.join(' and ') + ' pixels)',
+            sized.every(Boolean) && left.every(n => n === 0));
+    }
+    // The canvases under it go on in animation frames as without it, and a recording is the same.
+    {
+        class Recorder {
+            static isTypeSupported(t) { return /^video\/mp4/.test(t); }
+            start() {}
+            stop() {}
+        }
+        const run = async source => {
+            const q = await writing(SAFARI, {source, pixels: 'drawn', globals: {MediaRecorder: Recorder}, window: {MediaRecorder: Recorder}});
+            q.elements.find(e => e.className === 'ic ic-rec').click();
+            const seen = [[], []];
+            let covered = 0;
+            const pixels = c => Array.from(c.ctx.raster()).reduce((a, v) => (a * 31 + Math.round(v * 8)) % 1e9, 7);
+            await script(q, () => { if (q.on) covered++; seen[0].push(pixels(q.view)); seen[1].push(pixels(q.canvases[6])); });
+            const words = c => c.ctx.calls.map(k => k.map(v => typeof v === 'object' ? 'pixels' : typeof v === 'number' ? v.toFixed(3) : v).join(' '));
+            return {ink: words(q.canvases[5]), dot: words(q.canvases[4]), view: seen[0], film: seen[1], covered};
+        };
+        const on = await run(), off = await run(SWITCHED_OFF);
+        ok('pen video: the quick ink\'s and the dot\'s canvases are drawn as without it, call for call (' + on.ink.length + ' and ' + on.dot.length + ')' +
+            firstOff(on.ink, off.ink) + firstOff(on.dot, off.dot), on.covered > 25 && off.covered === 0 && on.ink.length > 500 && !firstOff(on.ink, off.ink) && !firstOff(on.dot, off.dot));
+        ok('pen video: and the picture and a recording have the same pixels at every animation frame (' + on.film.length + ', the video over ' + on.covered + ' of them)' +
+            firstOff(on.view, off.view) + firstOff(on.film, off.film), !firstOff(on.view, off.view) && !firstOff(on.film, off.film) && new Set(on.film).size > 20);
+    }
+    // The latency readout: each sample's age once, where it shows first.
+    {
+        const aged = [];
+        const count = src => src.replace('ages.add(ages.samples, now, s.ms);', 'window.aged.push([now, s.ms]);');
+        const q = await writing(SAFARI, {source: count(SOURCE), window: {aged}, respond: url => url === '/live/time' ? {ok: true, json: async () => ({ms: 6000})} : null});
+        q.elements.find(e => e.textContent === 'latency').click(); await turn();
+        const given = [], on = new Set(), meter = q.elements.find(e => e.tag === 'output');
+        let marked = 0, wrong = 0;
+        await q.go(400, async now => {
+            if (now % 5 === 0) { const p = q.at(40 + now % 100, 60, {state: 1}); given.push(p.t); q.fast.push(packet([p])); await turn(); }
+            if (now === 1300 || now === 1340) q.button('clear').click();
+            if (q.on) on.add(now);
+        }, () => { if (meter.textContent.includes('\u25b6') !== q.on) wrong++; else if (q.on) marked++; });
+        await q.go(60);
+        const covered = aged.filter(a => on.has(a[0]));  // (it covered the page then: each at one of its own frames, never at an animation frame between)
+        ok('latency: ' + given.length + ' samples, each counted once, by the video while it covers the page (' + covered.length + ' of them) and by the canvases while not',
+            aged.map(a => a[1]).join() === given.join() && covered.length > 40 && covered.length < given.length && covered.every(a => q.sent.some(f => f.at === a[0])));
+        ok('latency: a play sign after the pen\'s age while the video covers the page, and only then (' + marked + ' frames)', wrong === 0 && marked > 10 && marked < 25);
+    }
+    // A batch that takes 10 ms to draw comes with the pen as far as it is after that, its age counted then.
+    {
+        const aged = [], from = [];
+        const count = src => src.replace('ages.add(ages.samples, now, s.ms);', 'window.aged.push([now, s.ms]);');
+        const q = await writing(SAFARI, {source: count(SOURCE), window: {aged}, respond: url => url === '/live/time' ? {ok: true, json: async () => ({ms: 6000})} : null});
+        q.elements.find(e => e.textContent === 'latency').click(); await turn();
+        const raw = q.canvases[1].ctx, read = raw.getImageData;
+        await q.up();
+        let x = 40, slow = false;
+        raw.getImageData = (...a) => { if (slow) { q.advance(10); slow = false; from.push(q.now); } return read(...a); };
+        await q.go(400, async now => {
+            if (now % 4 === 0) { q.fast.push(packet([q.at(40 + x++ % 150, 60, {state: 1})])); await turn(); }
+            if (now % 40 === 5 && q.on) { slow = true; q.tiles.push(tileOf(10, 200, 40, 40)); q.tiles.push(batch(0, 1)); for (let i = 0; i < 6; i++) await turn(); }
+        });
+        const at = from.filter(t => q.sent.some(f => f.at === t)), then = at.filter(t => aged.some(a => a[0] === t));
+        ok('pen video: with a batch that takes 10 ms, its frame has the pen and its ages as they are after it (' + then.length + ' of ' + at.length + ' such frames; none from before: ' +
+            aged.filter(a => from.includes(a[0] + 10)).length + ')', at.length >= 6 && then.length === at.length && !aged.some(a => from.includes(a[0] + 10)));
+    }
+    // A pen held still over ink not yet in the picture: a change of the dot, of its switch and of the
+    // toolbar's (which the ink keeps off while it shows) is a frame of its own, with the canvases' pixels.
+    {
+        const q = await writing(SAFARI, {pixels: 'drawn'});
+        await q.up();
+        q.fast.push(packet([q.at(10, 40, {down: true}), q.at(40, 80), q.at(70, 90)])); await turn();
+        await q.go(80, async now => { if (now % 4 === 0) { q.fast.push(packet([q.at(70, 90, {state: 1})])); await turn(); } });
+        const select = q.elements.find(e => e.tag === 'select'), text = t => q.elements.find(e => e.textContent === t);
+        const off = [];
+        for (const [name, act] of [['its size', () => { select.value = 'large'; select.change(); }], ['its color', () => q.elements.filter(e => e.className === 'swatch')[1].click()],
+            ['its switch', () => text('pen').click()], ['and back', () => text('pen').click()], ['the toolbar\'s switch', () => text('toolbar').click()]]) {
+            await q.run(10);
+            const n = q.sent.length;
+            act();
+            q.frame();
+            await turn();
+            const d = worstDrawn(q.pen.srcObject.canvas.ctx.raster(), stacked([q.canvases[3], q.canvases[5], q.canvases[4]]));
+            if (q.sent.length !== n + 1 || d > 1.01 || !q.on) off.push(name + ' ' + d);
+        }
+        ok('pen video: over a pen held still, the dot\'s size, color and switch and the toolbar\'s switch are one frame each, the canvases\' pixels' + (off.length ? ' (' + off + ')' : ''), off.length === 0);
+    }
+    // Video PiP while the tab shows: drawn as the samples come, in the playout's time, at most once in
+    // 4 ms; the pen's video is let go meanwhile. With the tab hidden, as in any other browser.
+    {
+        const win = {width: 60, height: 80, addEventListener() {}};
+        const q = await writing(SAFARI, {pip: win, video: {readyState: 1, videoWidth: 640, videoHeight: 852}});
+        await q.up();
+        const had = !!q.pen;
+        const video = q.elements.find(e => e.className === 'pipvideo'), out = video.srcObject.canvas;
+        Object.assign(video, {videoWidth: out.width, videoHeight: out.height});
+        q.button('pictureInPicture').click(); await turn(); await q.go(40);
+        ok('pip (Safari): it floats, and the pen\'s video is let go', had && !q.pen && q.button('pictureInPicture')['@aria-pressed'] === 'true');
+        q.raf.length = 0;
+        q.sent.length = 0;
+        let x = 40, burst = [];
+        await q.run(100, async now => { burst.push(q.at(++x, 60, {state: 1})); if (now % 5 === 0) { q.fast.push(packet(burst.splice(0))); await turn(); } });
+        const gaps = q.sent.slice(1).map((f, i) => f.at - q.sent[i].at), arcs = out.ctx.calls.filter(c => c[0] === 'arc');
+        ok('pip (Safari): with the tab shown its frames come with the samples, at least 4 ms apart, with no animation frame (' + q.sent.length + ' in 100 ms)',
+            q.sent.length >= 20 && Math.min(...gaps) >= 4 && q.sent.every(f => f.canvas === out) && arcs[arcs.length - 1][1] > 100 * out.width / SW);
+        const still = async ms => q.run(ms, async now => { if (now % 4 === 0) { q.fast.push(packet([q.at(140, 60, {state: 1})])); await turn(); } });
+        await still(60);
+        const n = q.sent.length, calls = out.ctx.calls.length;
+        await still(400);
+        const same = q.sent.length === n && out.ctx.calls.length === calls;
+        // (what it showed last while the tab was hidden counts: here a larger dot)
+        const select = q.elements.find(e => e.tag === 'select'), medium = select.value;
+        const dot = async size => { select.value = size; select.change(); await turn(); await q.run(20); };
+        q.document.hidden = true;
+        await dot('large');
+        const large = q.sent.length;
+        q.document.hidden = false;
+        await dot(medium);
+        ok('pip (Safari): with the tab shown a pen held still sends no frame again, but one with a larger dot while the tab was hidden, and one with the dot as it was', same && large > n &&
+            q.sent.length > large);
+        await q.off(); await q.run(200);
+        q.sent.length = q.raf.length = 0;
+        q.tiles.push(tileOf(10, 10, 40, 40)); q.tiles.push(batch(0, 1));
+        for (let i = 0; i < 5; i++) await turn();
+        ok('pip (Safari): the pen away, a tile batch is a frame as it is read too, and then nothing', q.sent.length === 1 && (await q.run(100), q.sent.length === 1));
+        video.leavepictureinpicture(); await q.go(200);
+        ok('pip (Safari): brought back with the pen away, no pen video is made', !q.pen && q.button('pictureInPicture')['@aria-pressed'] === 'false');
+        const frames = async (ua, source) => {
+            const q = await writing(ua, {pip: win, source, video: {readyState: 1}});
+            const v = q.elements.find(e => e.className === 'pipvideo');
+            Object.assign(v, {videoWidth: v.srcObject.canvas.width, videoHeight: v.srcObject.canvas.height});
+            q.button('pictureInPicture').click(); await turn(); await q.go(40);
+            q.document.hidden = true;
+            q.sent.length = v.srcObject.canvas.ctx.calls.length = 0;
+            await q.run(200, async now => { if (now % 5 === 0) { q.fast.push(packet([q.at(40 + now % 100, 60)])); await turn(); } });
+            return q.sent.map(f => f.at).join() + v.srcObject.canvas.ctx.calls.map(c => c.map(a => typeof a === 'object' ? '' : a).join(' ')).join();
+        };
+        const safari = await frames(SAFARI), was = await frames(SAFARI, SWITCHED_OFF);
+        ok('pip (Safari): with the tab hidden its frames are what they were, call for call', safari.length > 1000 && safari === was);
+    }
+    // The PiP window's shape: the video has the picture's from the start, in its exact ratio, and is
+    // asked to float only once it knows it; a turned screen turns it.
+    {
+        const win = {width: 61, height: 81, listeners: {}, addEventListener(t, fn) { this.listeners[t] = fn; }};
+        const q = await writing(SAFARI, {pip: win});
+        const v = q.elements.find(e => e.className === 'pipvideo'), out = v.srcObject.canvas, pip = q.button('pictureInPicture');
+        const shape = () => v['@width'] === String(out.width) && v['@height'] === String(out.height) && v.style.aspectRatio === out.width + ' / ' + out.height;
+        ok('pip shape: the video has the picture\'s shape from the first hello (' + out.width + ' x ' + out.height + ')', shape() && out.width * SH === out.height * SW && v.classList.contains('shaped'));
+        const n = q.sent.length;
+        pip.click(); await turn();
+        const asked = q.floated.length, nudged = q.sent.length;
+        v.listeners.loadedmetadata[0]({}); await turn();
+        const blind = q.floated.length;
+        Object.assign(v, {readyState: 1, videoWidth: out.width, videoHeight: out.height});
+        v.listeners.loadedmetadata[0]({}); await turn();
+        ok('pip shape: a press before the video knows its size sends a frame and waits, and floats it when it does', asked === 0 && blind === 0 && nudged === n + 1 &&
+            q.floated.length === 1 && pip['@aria-pressed'] === 'true');
+        ok('pip shape: once the window is known, 61 x 81 at two pixels each, its own width and the height that goes with it (' + out.width + ' x ' + out.height + ')',
+            shape() && out.width === 122 && out.height === 163);
+        q.tiles.push(helloOf(SH, SW)); await turn(); await q.go(20);
+        ok('pip shape: the screen turned, the video turns with it (' + out.width + ' x ' + out.height + ')', shape() && out.width * SW === out.height * SH && out.width > out.height);
+        v.leavepictureinpicture(); await q.go(20);
+        Object.assign(v, {videoWidth: out.width, videoHeight: out.height});
+        const m = q.sent.length;
+        q.tiles.push(helloOf(SW, SH)); await turn();
+        ok('pip shape: turned while it does not float, a frame of the new shape is sent, so the next press floats it so', q.of(out).length > 0 && q.sent.length === m + 1 && shape());
+        // No size ever: the line after a second, the next tier at the next press.
+        const q2 = await writing(SAFARI, {pip: win, window: {open() { q2.opened = true; return null; }}});
+        const note = q2.elements.find(e => e.className === 'note');
+        q2.button('pictureInPicture').click(); await q2.run(1010);
+        const said = note.textContent;
+        q2.button('pictureInPicture').click(); await turn();
+        ok('pip shape: a video that never knows its size: "press again" after a second, and the next press goes on to the next way', said === 'pipAgain' && q2.floated.length === 0 && q2.opened === true);
+        // One late press, one that floats, the screen turned: a press then waits for the shape as the first did.
+        let opened = 0;
+        const q3 = await writing(SAFARI, {pip: win, window: {open() { opened++; return null; }}});
+        const v3 = q3.elements.find(e => e.className === 'pipvideo'), o3 = v3.srcObject.canvas, press = () => q3.button('pictureInPicture').click();
+        const know = () => Object.assign(v3, {readyState: 1, videoWidth: o3.width, videoHeight: o3.height});
+        press(); await q3.run(1010);
+        know(); press(); await turn();
+        const floats = q3.floated.length;
+        v3.leavepictureinpicture(); await q3.go(30);
+        q3.tiles.push(helloOf(SH, SW)); await turn(); await q3.go(20);
+        press(); await turn();
+        const waits = opened === 0 && q3.floated.length === 1;
+        know(); v3.listeners.loadedmetadata.slice(-1)[0]({}); await turn();
+        ok('pip shape: after a late press and one that floats it, a press while the turned shape is not known waits for it again', floats === 1 && waits && q3.floated.length === 2 && opened === 0);
+    }
+    // Every other browser: the script's calls are those of a page with none of this in it (the switch
+    // off in the source), to the pixel and the byte; and, with LIVE_BASE naming a file, those of that
+    // live.js (docs/TESTING.md).
+    for (const [name, [ua, vendor]] of Object.entries(OTHERS)) {
+        const now = await transcript(undefined, ua, vendor), none = await transcript(SWITCHED_OFF, ua, vendor);
+        ok('other browsers, ' + name + ': the page is the one without the pen\'s video, call for call (' + now.length + ' calls, timers, frames and sizes)' + firstOff(now, none),
+            now.length > 3000 && firstOff(now, none) === '');
+        if (process.env.LIVE_BASE) {
+            const base = await transcript(fs.readFileSync(process.env.LIVE_BASE, 'utf8'), ua, vendor);
+            ok('other browsers, ' + name + ': and ' + process.env.LIVE_BASE + '\'s (' + base.length + ')' + firstOff(now, base), firstOff(now, base) === '');
+        }
+    }
+    const safari = await transcript(undefined, SAFARI), none = await transcript(SWITCHED_OFF, SAFARI);
+    ok('other browsers: the same script in Safari is not, so it would show', firstOff(safari, none) !== '');
 }
 
 module.exports = async function browserChecks(ok) {
@@ -1332,6 +2258,7 @@ module.exports = async function browserChecks(ok) {
         q.advance(2000); await tick();
         ok('quiet (#616): and end them after', t.cancelled === true && pen.cancelled === true);
     }
-
+    await safariChecks(ok);
 };
+module.exports.safari = safariChecks;
 module.exports.memory = memory;

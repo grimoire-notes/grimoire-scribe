@@ -800,7 +800,7 @@ ok('fast: disconnected tile transport cannot grow memory indefinitely', fastInk.
 }
 // The size engine's pure parts.
 {
-    const {liveSize, sizeValue, viewSize, zoomStep, anchorScroll, ZOOMS, pipTier, frameRequester} = require('../web/live.js');
+    const {liveSize, sizeValue, viewSize, zoomStep, anchorScroll, ZOOMS, pipTier, frameRequester, penVideoIn, ratioFit, windowFit} = require('../web/live.js');
     ok('size: what the browser remembers: Fit for anything else, kept to 25%..200%',
        liveSize(null).mode === 'fit' && liveSize('fit').mode === 'fit' && liveSize('junk').mode === 'fit' && liveSize('-1').mode === 'fit' &&
        liveSize('width').mode === 'width' && liveSize('0.5').k === 0.5 && liveSize('9').k === 2 && liveSize('0.01').k === 0.25 &&
@@ -842,6 +842,78 @@ ok('fast: disconnected tile transport cannot grow memory indefinitely', fastInk.
         viaTrack(); viaStream();
         ok('pip: frames asked of the track, else of the stream (Firefox), else none',
            calls.join(',') === 'track,stream' && frameRequester({}, {}) === null && frameRequester(null, null) === null);
+    }
+    // The pen's video (#632): in WebKit's own engine alone, by the names browsers give themselves, and
+    // only with a capture that sends a frame when asked and a video that says when one is presented.
+    {
+        const parts = {HTMLCanvasElement: {prototype: {captureStream() {}}}, HTMLVideoElement: {prototype: {requestVideoFrameCallback() {}}}};
+        let probes = 0;
+        const on = (userAgent, vendor, more) => penVideoIn(Object.assign({navigator: {userAgent, vendor}}, parts, more), () => { probes++; return true; });
+        const mac = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/', apple = 'Apple Computer, Inc.', google = 'Google Inc.';
+        const safari = mac + '605.1.15 (KHTML, like Gecko) Version/27.0 Safari/605.1.15';
+        const yes = {
+            'Safari on a Mac': [safari, apple],
+            'Safari on an iPad, as a Mac': [mac + '605.1.15 (KHTML, like Gecko) Version/18.6 Safari/605.1.15', apple],
+            'Safari on an iPad': ['Mozilla/5.0 (iPad; CPU OS 18_6 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.6 Mobile/15E148 Safari/604.1', apple],
+            'Chrome on an iPad (Safari\'s engine)': ['Mozilla/5.0 (iPad; CPU OS 18_6 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) CriOS/150.0.7871.92 Mobile/15E148 Safari/604.1', apple],
+            'an app\'s web view on a Mac': [mac + '605.1.15 (KHTML, like Gecko)', apple]};
+        const no = {
+            'Chrome': [mac + '537.36 (KHTML, like Gecko) Chrome/156.0.0.0 Safari/537.36', google],
+            'Edge': [mac + '537.36 (KHTML, like Gecko) Chrome/156.0.0.0 Safari/537.36 Edg/156.0.0.0', google],
+            'Electron': [mac + '537.36 (KHTML, like Gecko) app/3.3.8 Chrome/152.0.7977.4 Electron/45.1.0 Safari/537.36', google],
+            'Chrome under Safari\'s name': [safari, google],
+            'Firefox under Safari\'s name (its vendor is empty)': [safari, ''],
+            'Firefox as an iPad (Responsive Design Mode)': ['Mozilla/5.0 (iPad; CPU OS 18_6 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.6 Mobile/15E148 Safari/604.1', ''],
+            'a Safari\'s name and no vendor at all': [safari, undefined],
+            'Chrome on Android': ['Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/156.0.0.0 Mobile Safari/537.36', google],
+            'Firefox': ['Mozilla/5.0 (Macintosh; Intel Mac OS X 10.15; rv:161.0) Gecko/20100101 Firefox/161.0', ''],
+            'a WebKit browser on Linux': ['Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Safari/605.1.15', apple],
+            'no name': ['', '']};
+        for (const [name, [ua, vendor]] of Object.entries(yes)) ok('pen video: on in ' + name, on(ua, vendor) === true);
+        probes = 0;
+        for (const [name, [ua, vendor]] of Object.entries(no)) ok('pen video: off in ' + name, on(ua, vendor) === false);
+        ok('pen video: no capture is tried where it is off', probes === 0);
+        ok('pen video: off in a Safari without one of its parts, or whose capture sends frames only by itself',
+           !on(safari, apple, {HTMLCanvasElement: {prototype: {}}}) && !on(safari, apple, {HTMLVideoElement: {prototype: {}}}) &&
+           !penVideoIn(Object.assign({navigator: {userAgent: safari, vendor: apple}}, parts), () => false) && !penVideoIn({}, () => true));
+    }
+    // The size of Safari's video in picture in picture: in the screen's ratio, however small.
+    {
+        const each = (rw, rh, fit) => {
+            let off = 0, least = 1, over = 0;
+            for (let w = 60; w <= 1600; w++) for (const h of [w * rh / rw * 0.92, w * rh / rw, w * rh / rw * 1.1]) {
+                const s = fit(rw, rh, w, h), k = Math.min(1, w / rw, h / rh);
+                off = Math.max(off, Math.abs(s.w * rh / rw - s.h));
+                if (w >= 300) least = Math.min(least, s.w / (rw * k));
+                if (s.w > rw * k + 1e-6 || s.h > Math.ceil(rh * k)) over++;
+            }
+            return {off, least, over};
+        };
+        const rounded = (rw, rh, w, h) => { const k = Math.min(1, w / rw, h / rh); return {w: Math.round(rw * k), h: Math.round(rh * k)}; };
+        for (const [rw, rh] of [[1860, 2480], [2480, 1860], [1920, 2560], [1986, 2648], [1404, 1872]]) {
+            const now = each(rw, rh, ratioFit), was = each(rw, rh, rounded);
+            ok('pip shape: ' + rw + ' x ' + rh + ' in windows from 60 to 1600 pixels: the exact ratio at every size (rounding each side was off by ' + was.off.toFixed(2) +
+               ' px), at least ' + (100 * now.least).toFixed(1) + '% of the largest width', now.off < 1e-9 && now.over === 0 && now.least > 0.96 && was.off > 0.3);
+        }
+        // Once the window is known: its own pixels across, so no line is resampled, and the ratio kept to half a
+        // pixel, however it told its size (whole CSS pixels, rounded down, up or to the nearest).
+        for (const [rw, rh] of [[1860, 2480], [2480, 1860], [1986, 2648], [1264, 1680], [1680, 1264], [1072, 1448]]) {
+            let n = 0, own = 0, was = 0, off = 0;
+            for (const px of [1, 2]) for (const round of [Math.floor, Math.round, Math.ceil]) for (let cw = 90; cw * px <= rw; cw++) {
+                const w = cw * px, h = round(cw * rh / rw) * px, s = windowFit(rw, rh, w, h, px);
+                n++;
+                if (s.w === w) own++;
+                if (ratioFit(rw, rh, w, h).w === w) was++;
+                off = Math.max(off, Math.abs(s.w * rh / rw - s.h));
+            }
+            ok('pip shape: ' + rw + ' x ' + rh + ' in ' + n + ' windows of its shape: each at the window\'s own width (the exact ratio alone: ' + (100 * was / n).toFixed(0) + '% of them), within ' +
+               off.toFixed(2) + ' px of the ratio', own === n && off <= 0.5 + 1e-9);
+        }
+        const turned = windowFit(2480, 1860, 360, 480, 2), large = windowFit(1072, 1448, 1400, 1892, 2);
+        ok('pip shape: a window not yet turned with the screen gets the exact ratio, one larger than the screen the screen\'s pixels',
+           turned.w * 1860 === turned.h * 2480 && turned.w <= 360 && large.w === 1072 && large.h === 1448);
+        const odd = each(1072, 1448, ratioFit);
+        ok('pip shape: 1072 x 1448, whose ratio has few exact sizes: within ' + odd.off.toFixed(2) + ' px at every size', odd.off < 0.15 && odd.over === 0);
     }
 }
 const clock = new PaintAges();
