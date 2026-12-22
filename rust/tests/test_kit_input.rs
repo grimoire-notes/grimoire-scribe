@@ -1925,6 +1925,32 @@ fn an_app_that_asks_for_quick_refreshes_holds_the_clean_while_it_goes_on() {
     let _ = std::fs::remove_dir_all(root);
 }
 
+/// An app that asks for quick refreshes and for its next pass a second ahead is not going on: its clean comes the pause
+/// after its last fast pass, and each change after a rest is at full depth, as any other app's (a timer's, APPS.md).
+#[cfg(feature = "sim")]
+#[test]
+fn a_quick_app_that_asks_for_a_later_pass_is_cleaned_and_shown_at_full_depth() {
+    use RefreshMode::{Clean, Fast, Ui};
+    let root = fresh_root("quicklater");
+    let id = "test.ki.quicklater";
+    // (100 ms ahead in its first three passes, then 1,000)
+    let mut k = Kit::new(Host::App, Vec::new());
+    k.imports.push(("grimoire", "request_redraw", "i", 'v'));
+    let mut draw = bump(R_AT, i(1));
+    draw.extend(seq(&[i(100), i(100), i(200), i(200), black_or_white(load(R_AT)), invoke("fill")]));
+    draw.extend(when(seq(&[load(R_AT), i(4), vec![LT_U]]), extra(&k, 0, &[100])));
+    draw.extend(when(seq(&[load(R_AT), i(4), vec![GE_U]]), extra(&k, 0, &[1_000])));
+    k.code[0] = draw;
+    let module = k.bytes();
+    let manifest = app_manifest(id, "Later", &[], false, &module) + "  quick_refresh: true\n";
+    let mut a = asked_open_as(id, &manifest, &module, 10_000);
+    let got = asked_run(&mut a, 10_000, 10, 4_000, 10, ASKED_SQUARE);
+    assert_eq!(got, [(100, Ui), (200, Fast), (300, Fast), (450, Clean), (1_300, Ui), (2_300, Ui), (3_300, Ui)]);
+    sim_clock_set(None);
+    app_done(a, id);
+    let _ = std::fs::remove_dir_all(root);
+}
+
 /// An app that asks for its next pass 100 ms ahead in every pass goes on whatever its passes take: one that asks late in
 /// a long tick, 60 ms after it began, does not let the clean out in play. It comes the pause after the app's last pass,
 /// a long one too.
@@ -2337,8 +2363,8 @@ fn a_stale_pixel_on_the_screen_ends_a_debug_build() {
         if asked {
             app_invalidate(&mut a, Rect { x: at.0, y: at.1, w: 1, h: 1 }, RefreshMode::Ui);
         }
-        let ends = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| asked_tick(&mut a, 10_300))).is_err();
-        if !ends {
+        let ends = ends_at(&mut a, 10_300);
+        if ends.is_none() {
             assert_eq!(a.app_view.pass_work().parts, None);
             assert_eq!(a.screen.px[k], 255, "drawn over");
         }
@@ -2346,9 +2372,48 @@ fn a_stale_pixel_on_the_screen_ends_a_debug_build() {
         app_done(a, id);
         ends
     };
-    assert!(spoiled((1700, 2400), false), "far from all the pass draws");
-    assert!(spoiled((1500, 420), false), "in the caption's box");
-    assert!(!spoiled((1700, 2400), true), "with a refresh asked for");
+    let not_the_copy = |ends: Option<String>| ends.is_some_and(|e| e.contains("the copy of the screen is not the screen"));
+    assert!(not_the_copy(spoiled((1700, 2400), false)), "far from all the pass draws");
+    assert!(not_the_copy(spoiled((1500, 420), false)), "in the caption's box");
+    assert_eq!(spoiled((1700, 2400), true), None, "with a refresh asked for");
+    grimoire::apphost::apphost_check_every(8);
+    let _ = std::fs::remove_dir_all(root);
+}
+
+/// What the program ended with in the app's tick at `t`; None when it went on.
+#[cfg(feature = "sim")]
+fn ends_at(a: &mut App, t: u32) -> Option<String> {
+    let end = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| asked_tick(a, t))).err()?;
+    Some(end.downcast_ref::<String>().cloned().or_else(|| end.downcast_ref::<&str>().map(|e| e.to_string())).unwrap_or_default())
+}
+
+/// A tile taken for unchanged that was not leaves an old pixel on the screen and in the host's copy of it alike, which
+/// comparing the two does not tell. In a debug or test build one in eight of the passes drawn in parts is compared with
+/// the whole picture, which does: the program ends at the next of those, and says where the pixel is.
+#[cfg(feature = "sim")]
+#[test]
+fn a_tile_wrongly_taken_for_unchanged_ends_a_debug_build_within_eight_passes() {
+    let root = fresh_root("wrongtile");
+    let id = "test.ki.wrongtile";
+    let module = small_game(0).bytes();
+    // (the first pass drawn in parts, the launch's second after it, is one that is looked at)
+    // (one place on the bare page, one on the board, both far from what changes)
+    for (at, every, n) in [((1700, 2400), 8, 8), ((1000, 1600), 8, 8), ((1700, 2400), 1, 1)] {
+        grimoire::apphost::apphost_check_every(every);
+        let mut a = asked_open(id, &module, 10_000);
+        asked_tick(&mut a, 10_100);
+        assert_eq!(a.app_view.pass_work().parts, None);
+        asked_tick(&mut a, 10_200);
+        assert!(a.app_view.pass_work().parts.is_some());
+        grimoire::apphost::apphost_spoil_pixel(&mut a, at.0, at.1);
+        for pass in 1..n {
+            assert_eq!(ends_at(&mut a, 10_200 + 100 * pass), None, "pass {pass} after it");
+        }
+        let end = ends_at(&mut a, 10_200 + 100 * n).expect("the pass that is looked at");
+        assert!(end.contains("left a stale pixel") && end.contains(&format!("x: {}, y: {}, w: 1, h: 1", at.0, at.1)), "{end}");
+        sim_clock_set(None);
+        app_done(a, id);
+    }
     grimoire::apphost::apphost_check_every(8);
     let _ = std::fs::remove_dir_all(root);
 }

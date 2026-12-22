@@ -1344,6 +1344,14 @@ pub fn apphost_check_every(n: u32) {
     CHECK_IN.with(|c| c.set(0));
 }
 
+/// Tests: a pixel of the screen turned, and the host's copy of the screen brought up to it, as a tile taken for unchanged
+/// that was not leaves the two. They agree, so no comparison of them tells it: only apphost_check_parts does.
+#[cfg(any(debug_assertions, test))]
+pub fn apphost_spoil_pixel(a: &mut App, x: i32, y: i32) {
+    a.screen.px[(y * a.screen.stride + x) as usize] ^= 0x55;
+    assert!(a.app_view.seen.kept.follow(&a.screen, &[Rect::new(x, y, 1, 1)]), "no pass has kept a copy of the screen");
+}
+
 /// Now and then a pass drawn in parts is drawn again beside the screen, whole, and the two are compared: a pixel of an
 /// older pass, or of something else that drew on the screen and did not say so, ends the program with where it is. Debug
 /// and test builds alone.

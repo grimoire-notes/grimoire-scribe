@@ -5193,7 +5193,8 @@ the host took of the mean one. Tests: `apptiles.rs`, `apphost.rs` (every kind of
 outside its room; random pictures drawn by their parts are the whole ones; digits of a text that change together change
 its count), `test_kit_input.rs` (`a_score_that_changes_is_drawn_whichever_its_digits`,
 `passes_drawn_in_parts_leave_no_stale_pixel_whatever_is_drawn_over_the_app`,
-`a_pass_calls_the_module_first_and_touches_only_what_it_changes`, `a_stale_pixel_on_the_screen_ends_a_debug_build`).
+`a_pass_calls_the_module_first_and_touches_only_what_it_changes`, `a_stale_pixel_on_the_screen_ends_a_debug_build`,
+`a_tile_wrongly_taken_for_unchanged_ends_a_debug_build_within_eight_passes`).
 
 While an app is
 open the keys are its own, before the shortcuts; only `back` and `home` act, and leave it (`app.rs`,
