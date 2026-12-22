@@ -609,10 +609,6 @@ class TestDonatedBound(unittest.TestCase):
         self.assertLess(max(rates), 0.7 * D.DONATED_POINTS_PER_CHAR)
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 class TestPageFixture(unittest.TestCase):
     def test_the_page_fixture_is_what_the_reader_finds_now(self):
         """fixtures/pages/expected.json (the runtime's test of hwrpage.rs) is made again byte for byte: a change to
@@ -628,3 +624,12 @@ class TestPageFixture(unittest.TestCase):
         lines = {c["name"]: len(c["lines"]) for c in cases}
         self.assertEqual((lines["tight"], lines["tighter"], lines["a word added later"], lines["two columns"]),
                          (16, 18, 8, 16))
+        # Long straight strokes are in no line, and split none: each page has the lines it was written with.
+        out = {c["name"]: len(c["strokes"]) - sum(map(len, c["lines"])) for c in cases}
+        self.assertEqual({n: (lines[n], out[n]) for n in list(lines)[10:]}, {
+            "words struck through": (6, 2), "words crossed out": (6, 4), "underlines": (6, 4), "rules only": (0, 10),
+            "dashes between rules": (1, 3), "short straight letters": (5, 0), "either side of the rule": (7, 2)})
+
+
+if __name__ == "__main__":
+    unittest.main()

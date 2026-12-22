@@ -7,10 +7,11 @@
 //! about one letter height apart does not leave. A stroke whose height on the page (the median of its points'
 //! heights) is near the stroke written before it continues that stroke's line; one well above or below it, or
 //! lower after the pen came back to the left (the return to the margin), starts one. Small and flat marks (dots,
-//! crossbars, commas, dashes) then join the line of the stroke written before them, or the nearest band.
+//! crossbars, commas, dashes) then join the line of the stroke written before them, or the nearest band. A long
+//! straight stroke (a strike through words, an X over them, a rule, an underline) is not writing and is in no line.
 //!
-//! The arithmetic is in f64 and follows numpy's where the reference uses it (the median, the linear percentile),
-//! so the decisions come out the same on the same numbers.
+//! The arithmetic is in f64 and follows numpy's where the reference uses it (the median, the linear percentile,
+//! the sum in pairs), so the decisions come out the same on the same numbers.
 
 use crate::brush::{
     PenSample, ToolKind, TOOL_BALLPOINT, TOOL_ERASER, TOOL_HIGHLIGHTER, TOOL_MARKER, TOOL_SHADER, TOOL_SPRAY,
@@ -32,6 +33,11 @@ const MERGE: f64 = 0.5;
 const COLUMN_GAP: f64 = 5.0;
 /// Inside a line, strokes this many H apart or closer are one word.
 const WORD_GAP: f64 = 0.5;
+/// A stroke at least this many H from end to end and at least STRAIGHT straight is not writing: no letter is that
+/// long and that straight, and each such stroke used to start a line of its own (the measure is pagereader.py's).
+const RULE: f64 = 2.0;
+/// The distance between a stroke's ends over its path's length, 1 for a straight line.
+const STRAIGHT: f64 = 0.9;
 
 /// Ink a hand writes letters with, by a stroke's tool and tip variant (pagereader.py's `pages.is_writing`). Left
 /// out: erase strokes and floor markers, every highlighter tip, the marker's tips above 1 (they spray), the
@@ -98,6 +104,44 @@ fn percentile(v: &[f64], q: f64) -> f64 {
     }
 }
 
+/// numpy's sum of a list: in halves down to 128 numbers, each run of those in eight running sums, so the last bits
+/// are the reference's.
+fn sum(v: &[f64]) -> f64 {
+    if v.len() > 128 {
+        let half = v.len() / 2 / 8 * 8;
+        return sum(&v[..half]) + sum(&v[half..]);
+    }
+    if v.len() < 8 {
+        return v.iter().sum();
+    }
+    let whole = v.len() / 8 * 8;
+    let mut r = [0.0f64; 8];
+    for eight in v[..whole].chunks_exact(8) {
+        for (a, x) in r.iter_mut().zip(eight) {
+            *a += x;
+        }
+    }
+    let all = ((r[0] + r[1]) + (r[2] + r[3])) + ((r[4] + r[5]) + (r[6] + r[7]));
+    v[whole..].iter().fold(all, |a, x| a + x)
+}
+
+/// The distance between a stroke's ends.
+fn reach(s: &[Pt]) -> f64 {
+    let (a, b) = (s[0], s[s.len() - 1]);
+    (b[0] - a[0]).hypot(b[1] - a[1])
+}
+
+/// How straight a stroke is: its reach over its path's length, 0 for a stroke of no length
+/// (`pagereader.straightness`).
+fn straightness(s: &[Pt]) -> f64 {
+    let d = sum(&s.windows(2).map(|w| (w[1][0] - w[0][0]).hypot(w[1][1] - w[0][1])).collect::<Vec<_>>());
+    if d == 0.0 {
+        0.0
+    } else {
+        reach(s) / d
+    }
+}
+
 /// A letter's height on a page (H): the 75th percentile of its strokes' heights, 1 when no stroke has any.
 pub fn scale_of(strokes: &[Vec<Pt>]) -> f64 {
     let hs: Vec<f64> = strokes
@@ -150,7 +194,8 @@ fn words_in_order(strokes_of_line: &[usize], boxes: &[Box4], h: f64) -> Vec<usiz
 }
 
 /// A page's lines, top to bottom, each the indices of its strokes in reading order. `strokes` are in writing
-/// order (writing_ink). Each stroke of a word (taller or wider than SMALL_SHARE H, and not flat: under 0.2 H tall
+/// order (writing_ink). A stroke at least RULE H from end to end and at least STRAIGHT straight is not writing and
+/// is in no line; a page of nothing else has none. Each stroke of a word (taller or wider than SMALL_SHARE H, and not flat: under 0.2 H tall
 /// and 2 H wide) starts a line when it is more than FAR H above or below the stroke of a word written before it,
 /// or more than BAND H when the pen came down more than BACK H left of where it left that stroke or more than
 /// COLUMN_GAP H right of it; else it continues that stroke's line. Parts written apart on one band (a word added
@@ -165,15 +210,21 @@ pub fn segment(strokes: &[Vec<Pt>]) -> Vec<Vec<usize>> {
     let h = scale_of(strokes);
     let boxes: Vec<Box4> = strokes.iter().map(|s| box_of(s)).collect();
     let center: Vec<f64> = strokes.iter().map(|s| median(&s.iter().map(|p| p[1]).collect::<Vec<_>>())).collect();
+    let gone: Vec<bool> = strokes.iter().map(|s| s.len() > 1 && reach(s) >= RULE * h && straightness(s) >= STRAIGHT).collect();
     let mut is_big: Vec<bool> = boxes
         .iter()
-        .map(|b| {
+        .zip(&gone)
+        .map(|(b, &gone)| {
             let (w, t) = (b[2] - b[0], b[3] - b[1]);
-            w.max(t) >= SMALL_SHARE * h && !(t < 0.2 * h && w < 2.0 * h)
+            w.max(t) >= SMALL_SHARE * h && !(t < 0.2 * h && w < 2.0 * h) && !gone
         })
         .collect();
     if !is_big.iter().any(|&b| b) {
-        is_big = vec![true; n];
+        // (marks only: they are the writing, but for the strokes that are not)
+        is_big = gone.iter().map(|&gone| !gone).collect();
+        if !is_big.iter().any(|&b| b) {
+            return Vec::new();
+        }
     }
 
     // The parts: runs of strokes of words the hand wrote without leaving a line.
@@ -238,6 +289,9 @@ pub fn segment(strokes: &[Vec<Pt>]) -> Vec<Vec<usize>> {
     for i in 0..n {
         if is_big[i] {
             last_big = Some(i);
+            continue;
+        }
+        if gone[i] {
             continue;
         }
         let (b, c) = (boxes[i], center[i]);
@@ -363,7 +417,7 @@ mod tests {
     #[test]
     fn synthetic_pages_split_into_the_references_lines() {
         let all = cases();
-        assert_eq!(all.len(), 10, "the fixture's pages");
+        assert_eq!(all.len(), 17, "the fixture's pages");
         for (name, strokes, lines, scale) in &all {
             assert_eq!(&segment(strokes), lines, "{name}: the lines, stroke for stroke");
             if let Some(s) = scale {
@@ -376,6 +430,18 @@ mod tests {
         assert_eq!(count("a word added later"), 8, "a word written after the page joins its line");
         assert_eq!(count("two columns"), 16);
         assert_eq!(count("no ink"), 0);
+        // (the lines, and the strokes in none of them)
+        let rules = |n: &str| {
+            let c = all.iter().find(|c| c.0 == n).unwrap();
+            (c.2.len(), c.1.len() - c.2.iter().map(Vec::len).sum::<usize>())
+        };
+        assert_eq!(rules("words struck through"), (6, 2), "a strike through a word and one through a line are not writing");
+        assert_eq!(rules("words crossed out"), (6, 4), "nor an X over them");
+        assert_eq!(rules("underlines"), (6, 4));
+        assert_eq!(rules("rules only"), (0, 10), "a page of nothing else has no line");
+        assert_eq!(rules("dashes between rules"), (1, 3), "marks are the writing where the rest is rules");
+        assert_eq!(rules("short straight letters"), (5, 0), "a straight letter stays");
+        assert_eq!(rules("either side of the rule"), (7, 2), "a stroke just short of RULE and one just less than STRAIGHT stay");
     }
 
     #[test]
@@ -400,6 +466,28 @@ mod tests {
         assert_eq!(percentile(&[10.0, 20.0], 75.0), 17.5);
         assert_eq!(percentile(&[5.0], 75.0), 5.0);
         assert_eq!(scale_of(&[vec![[0.0, 0.0], [1.0, 0.0]]]), 1.0, "no stroke with any height");
+    }
+
+    #[test]
+    fn numpys_sum_and_how_straight_a_stroke_is() {
+        // (numpy's own sums of the square roots of 1..n, to the last bit; adding in order gives others)
+        let roots = |n: usize| (1..=n).map(|k| (k as f64).sqrt()).collect::<Vec<f64>>();
+        for (n, want) in [
+            (0, 0.0),
+            (5, 8.382332347441762),
+            (8, 16.306000526035724),
+            (100, 671.4629471031478),
+            (129, 982.2469261411575),
+            (300, 3472.556388576409),
+            (1000, 21097.455887480734),
+        ] {
+            assert_eq!(sum(&roots(n)), want, "{n} numbers");
+        }
+        assert_ne!(roots(300).iter().sum::<f64>(), sum(&roots(300)));
+        assert_eq!(straightness(&[[0.0, 0.0], [3.0, 4.0], [6.0, 8.0]]), 1.0);
+        assert_eq!(straightness(&[[0.0, 0.0], [3.0, 0.0], [3.0, 4.0]]), 5.0 / 7.0);
+        assert_eq!(straightness(&[[2.0, 2.0], [2.0, 2.0]]), 0.0, "a stroke of no length");
+        assert_eq!(straightness(&[[2.0, 2.0]]), 0.0, "a dot");
     }
 
     #[test]
