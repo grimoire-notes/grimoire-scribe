@@ -441,7 +441,14 @@ fn ink_columns(c: &Canvas, r: Rect, x0: &mut i32, x1: &mut i32) {
 // lines under it), so labels side by side never run into each other; a selected one, in bold,
 // stays within its column. In every language and style, in each picker's grid upright and
 // sideways.
+// (In the style's own faces, then in each of the pixel fonts of #628, whose bold is a whole design pixel a letter wider:
+// there no label is cut short either.)
 fn labels_keep_to_their_tiles() {
+    static CUT: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(0);
+    fn cut(text: &str, need: i32, have: i32) {
+        eprintln!("  (cut: {text:?}, {need} px in {have})");
+        CUT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    }
     let mut a = new_app();
     let mut g = [PaperGrid::default(); 6];
     a.w = 1860;
@@ -460,8 +467,10 @@ fn labels_keep_to_their_tiles() {
     let mut wrapped = 0;
     for l in 0..i18n_language_count() {
         check!(i18n_set(i18n_language_code(l).unwrap()));
-        for theme in UiTheme::ALL {
+        for (theme, family) in UiTheme::ALL.into_iter().flat_map(|t| ["", "cozette", "creep2"].map(|f| (t, f))) {
             ui_set_theme(theme);
+            font_set_theme_family(theme, font_family_find(family.as_bytes()));
+            font_set_overflow_hook(if family.is_empty() { None } else { Some(cut) });
             for k in 0..6 {
                 let tr_ = Rect { x: 200, y: 20, w: g[k].tw, h: g[k].th };
                 for i in 0..=PAPER_SHEET_TILES {
@@ -485,9 +494,10 @@ fn labels_keep_to_their_tiles() {
                         let in_ = x0 >= tr_.x - room && x1 < tr_.x + tr_.w + room;
                         if !in_ {
                             eprintln!(
-                                "  ({}, {}, a {} px tile{}: \"{}\" inked from {} to {})",
+                                "  ({}, {} {}, a {} px tile{}: \"{}\" inked from {} to {})",
                                 i18n_language_code(l).unwrap(),
                                 theme.spec().id,
+                                family,
                                 tr_.w,
                                 if sel != 0 { ", bold" } else { "" },
                                 label,
@@ -500,8 +510,11 @@ fn labels_keep_to_their_tiles() {
                     }
                 }
             }
+            font_set_overflow_hook(None);
+            font_set_theme_family(theme, None);
         }
     }
+    check!(CUT.load(std::sync::atomic::Ordering::Relaxed) == 0);
     check!(wrapped > 0); // (some labels are wider than their tiles: the test sees two lines)
     i18n_set("en");
     ui_set_theme(UiTheme::Gothic);

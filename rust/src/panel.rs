@@ -123,8 +123,9 @@ pub fn panel_chip_whole(npages: i32, f: PanelFit) -> bool {
 /// The page chip's text for page `page` (from 1) of `npages`, decided once for the notebook (#119), so the chip
 /// keeps one form while paging: "12 / 40" on every page where every page's label fits the chip at its size
 /// (panel_chip_whole), else the page alone, "1995", on every page. Every count under 100 fits in every font at
-/// every size the panel takes, and no count of 1000 or more does in any built-in font; between, it depends on
-/// the font and the size (in Gothic "100 / 100" is cut, while every label of 101 or 111 pages fits). The page
+/// every size the panel takes, but for creep2 (#628), whose wide bold digits fit up to nine pages; and no count of
+/// 1000 or more does in any built-in font; between, it depends on the font and the size (in Gothic "100 / 100" is
+/// cut, while every label of 101 or 111 pages fits). The page
 /// alone keeps the chip's size, readable at arm's length, where the whole count made small enough to fit would
 /// be two thirds to three quarters of it at "9999 / 9999"; Pages, which the chip opens, says the count in its
 /// title.

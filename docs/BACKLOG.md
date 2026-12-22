@@ -1259,6 +1259,24 @@ themes). No screen changed. Left:
   inside (`pixelart.rs`, `Card::Lose`: twice `sheet_inset`, where a card with no title has `sheet_bare_inset`). Kept as it
   was, since no screen was to change; it can show only where a line's last word ends in those 8 px.
 
+**Pixel fonts (2.5, #628): built.** Cozette and creep2 in Settings > Font, and a pixel font of one's own drawn in whole
+blocks (docs/DESIGN.md, Text and the keyboard, and Your own fonts). Left:
+
+- **The page chip in creep2** shows the page alone from ten pages on ("12", not "12 / 40"): creep2's bold digits are 18 px
+  each at the chip's size, so "10 / 10" is 126 px where the chip has 112. In every other font the count shows up to 99.
+- **Polish in creep2**: ą ć ę ł ń ś ź ż and most of Latin Extended-A are Terminess's, as its project has not drawn them. A
+  newer source is a line in tools/fonts_pixel.py.
+- **A pixel font of one's own can come out up to a third smaller than asked.** The whole number of screen pixels a design
+  pixel is the nearest one, and only a line more than a third too high is refused (drawn smooth). The other way round
+  the nearest number is never less than two thirds of the size (1.5 taken as 1), so a limit of a third there would
+  refuse nothing: a font of 24 rows in small text is 24 px high where 34 are asked, and sharp. A stricter limit (0.8,
+  say) would draw such a size smooth instead. The owner's choice.
+- **Pixel fonts of a wide cell** (8 x 16, 9 x 18, 11 x 22, 12 x 24) are smooth at one text size of three at 300 dpi, as
+  whole blocks there are too wide for the screens or too small to read (docs/DESIGN.md, Your own fonts). Letting them
+  be wide would cut labels short; drawing that size narrower than its cell is not possible in whole blocks.
+- **A pixel font whose strokes are all two pixels wide, some of them off the even grid,** has no side one pixel long: the
+  check finds it no grid and it is drawn smooth, as before. None is known.
+
 ## Your own fonts (2.1.0-beta.2, lane L10): choices for the owner, and what waits
 
 Built to the 2.1 plan's D30 (Done, below). Its check runs in the real sandbox in the CI job `sandbox`

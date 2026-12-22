@@ -7,8 +7,8 @@
 # copy: tests/fixtures/fonts/many fonts
 # The font settings.ini names is no longer in grimoire/fonts (deleted over USB): Grimoire draws in Terminess,
 # the setting stays as it is (the file put back brings the font back), and the Font sheet lists it greyed,
-# "File missing.". Twelve fonts and that row take two pages, upright (eight rows a page on the new Settings
-# page, #115) and sideways, where the rows stand two abreast (twelve a page); turned, the sheet shows the
+# "File missing.". Twelve fonts and that row take three pages upright (six rows a page on the new Settings
+# page, #115, under the six built-in ones, #628) and two sideways, where the rows stand two abreast (ten a page); turned, the sheet shows the
 # page that holds the first row it showed. Another setting saved keeps the lines; a pick and Done (the
 # sheet's X) replaces them. (2.1.0-beta.2)
 # rust-only
@@ -29,21 +29,22 @@ expect library.font.state.Gone.ttf is missing
 expect library.font.note.Gone.ttf is File missing.
 waitbg
 waitfor library.font.checking is 0
-expect library.font.page is 1/2
+expect library.font.page is 1/3
 shot 01-first-page
 tap library font.next
 wait 50
-expect library.font.shown is Test09.ttf|Test10.ttf|Test11.ttf|Test12.ttf|Gone.ttf
+expect library.font.shown is Test07.ttf|Test08.ttf|Test09.ttf|Test10.ttf|Test11.ttf|Test12.ttf
+tap library font.next
+wait 50
+expect library.font.page is 3/3
+expect library.font.shown is Gone.ttf
 expect library.ui_has.font.file:Gone.ttf is 0
 shot 02-missing
 rotate 1
 wait 100
 expect library.sheet is font
-expect library.font.page is 1/2
-tap library font.next
-wait 50
 expect library.font.page is 2/2
-expect library.font.shown is Gone.ttf
+expect library.font.shown is Test11.ttf|Test12.ttf|Gone.ttf
 shot 03-sideways
 rotate 0
 wait 100

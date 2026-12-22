@@ -11,7 +11,8 @@
 # stays up ("Checking 9 fonts..."); then each font shows its name drawn in itself (the picture the check made),
 # or its row says why it cannot be used: "Unreadable font." (cut short, or letters that draw nothing), "No Latin
 # letters." (a symbol font), "Use .ttf or .otf." (a web font, by its name or by its bytes). Rows that cannot be
-# used are greyed and take no tap. Eight rows a page upright: ten files take two pages. A tap on a font applies
+# used are greyed and take no tap. Six rows a page upright (under the six
+# built-in ones, #628): ten files take two pages. A tap on a font applies
 # it at once: saved as font=file:<its path>, the screen comes back in it with one Full refresh, the sample is
 # drawn in it, and the crash guard's mark is gone once that screen is on the panel. The sheet's Back keeps the
 # font that was tapped (and holds no other font file than the one in use); its X closes all of Settings, the
@@ -33,7 +34,7 @@ expect library.font.pick is terminess
 expect library.font.rows is 10
 expect library.font.checking is 9
 expect library.font.page is 1/2
-expect library.font.shown is Blank.ttf|Borrowing.ttf|Cut.ttf|GrimoireTest-Bold.ttf|GrimoireTest-Regular.ttf|GrimoireTestCFF.otf|GrimoireTestVariable.ttf|Symbols.ttf
+expect library.font.shown is Blank.ttf|Borrowing.ttf|Cut.ttf|GrimoireTest-Bold.ttf|GrimoireTest-Regular.ttf|GrimoireTestCFF.otf
 expect library.font.state.Blank.ttf is checking
 expect library.font.note.Blank.ttf is Checking...
 expect library.font.state.Web.woff2 is format
@@ -61,13 +62,13 @@ expect library.font.note.Borrowing.ttf is Some letters come from Terminess.
 expect library.ui_has.font.file:GrimoireTest-Regular.ttf is 1
 expect library.ui_has.font.file:Blank.ttf is 0
 expect library.ui_has.font.file:Cut.ttf is 0
-expect library.ui_has.font.file:Symbols.ttf is 0
 shot 02-checked
 # The second page of them
 tap library font.next
 wait 50
 expect library.font.page is 2/2
-expect library.font.shown is Web.woff2|WebInside.ttf
+expect library.font.shown is GrimoireTestVariable.ttf|Symbols.ttf|Web.woff2|WebInside.ttf
+expect library.ui_has.font.file:Symbols.ttf is 0
 expect library.ui_has.font.file:Web.woff2 is 0
 expect library.ui_has.font.file:WebInside.ttf is 0
 shot 03-second-page
@@ -110,7 +111,9 @@ expect library.font.pick is file:GrimoireTest-Regular.ttf
 expect library.font.checking is 0
 expect library.font.sample is own
 shot 07-sheet-own-in-use
-# The variable font: its bold comes from its weight axis
+# The variable font, on the second page: its bold comes from its weight axis
+tap library font.next
+wait 50
 tap library font.file:GrimoireTestVariable.ttf
 wait 100
 expect library.font.sample is own
@@ -147,7 +150,9 @@ expect library.font.sample is family
 expect font is noto-sans
 expect settings.font is noto-sans
 expect font.own.bytes is 0
-# The OpenType (CFF) one, with the Bold file of the test family beside it, for z_fonts_own_kept
+# The OpenType (CFF) one, on the first page, with the Bold file of the test family beside it, for z_fonts_own_kept
+tap library font.prev
+wait 50
 tap library font.file:GrimoireTestCFF.otf
 wait 100
 expect font is file:GrimoireTestCFF.otf

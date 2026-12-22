@@ -13,8 +13,9 @@ use testlib::*;
 const THEMES: [UiTheme; UiTheme::COUNT] = UiTheme::ALL;
 /// The styles text must fit in: Gothic, and Classic in each font of Settings > Font (2.1; FONT_FAMILIES,
 /// Terminess first). The fit checks below run in each.
-const STYLES: [(UiTheme, usize); 5] =
-    [(UiTheme::Gothic, 0), (UiTheme::Classic, 0), (UiTheme::Classic, 1), (UiTheme::Classic, 2), (UiTheme::Classic, 3)];
+const STYLES: [(UiTheme, usize); 7] =
+    [(UiTheme::Gothic, 0), (UiTheme::Classic, 0), (UiTheme::Classic, 1), (UiTheme::Classic, 2), (UiTheme::Classic, 3),
+     (UiTheme::Classic, 4), (UiTheme::Classic, 5)];
 
 // ---- printf formats ----
 
@@ -247,6 +248,20 @@ fn next_cp(s: &mut &[u8]) -> i64 {
 // another style: a translation must not need that. Nor in the Classic fonts of Settings > Font (2.1):
 // each family's Regular and Bold has its own glyph for every letter a translation uses, but for
 // Japanese's own, which come from DotGothic16 in every font.
+/// Whether a label of one line w wide is drawn whole: as it is, or in a pixel font one whole step smaller (#628).
+fn drawn_whole(f: FontFace, px: f32, label: &str, w: i32) -> bool {
+    static CUTS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+    font_set_overflow_hook(Some(|_, _, _| {
+        CUTS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    }));
+    let was = CUTS.load(std::sync::atomic::Ordering::Relaxed);
+    let mut c = Canvas::default();
+    assert_eq!(canvas_init(&mut c, w, 80), 0);
+    font_draw_left(&mut c, f, px, Rect::new(0, 0, w, 80), label, 0);
+    font_set_overflow_hook(None);
+    CUTS.load(std::sync::atomic::Ordering::Relaxed) == was
+}
+
 fn missing_glyphs(s: &str) -> i32 {
     let mut missing = 0;
     let mut s = s.as_bytes();
@@ -265,7 +280,9 @@ fn missing_glyphs(s: &str) -> i32 {
         let japanese = (0x2E80..=0x9FFF).contains(&cp) || (0xF900..=0xFAFF).contains(&cp) || (0xFF00..=0xFFEF).contains(&cp);
         for fam in 1..FONT_FAMILIES.len() {
             font_set_family(fam);
-            if !japanese && !(font_face_has_glyph(FontFace::Regular, cp as u32) && font_face_has_glyph(FontFace::Bold, cp as u32)) {
+            // (creep2's bitmaps have few letters past Latin-1, none of Polish's own: Terminess's stand in, #628)
+            let borrowed = FONT_FAMILIES[fam].id == "creep2" && (0x100..0x180).contains(&cp) && font_has_glyph(FontFace::Regular, cp as u32) && font_has_glyph(FontFace::Bold, cp as u32);
+            if !japanese && !borrowed && !(font_face_has_glyph(FontFace::Regular, cp as u32) && font_face_has_glyph(FontFace::Bold, cp as u32)) {
                 eprintln!("  U+{:04X} is missing from {}", cp, FONT_FAMILIES[fam].name);
                 ok = false;
             }
@@ -930,7 +947,7 @@ fn the_links_bar_strings_fit() {
                 check!(at(&w, if fits { 0 } else { font_measure(FontFace::Regular, small, &w) }, 592));
             }
             for w in [tr("To change one, hold it on the page."), tr("This page is read-only.")] {
-                let fits = font_fit_px(FontFace::Regular, small, small * 0.88, w, 716) > 0.0;
+                let fits = font_fit_px(FontFace::Regular, small, small * 0.88, w, 716) > 0.0 || drawn_whole(FontFace::Regular, small * 0.88, w, 716);
                 check!(at(w, if fits { 0 } else { font_measure(FontFace::Regular, small * 0.88, w) }, 716));
             }
             // the tool words, caps at 34 px under their icons, in a 430 px button (sideways 585) inside its edge
@@ -990,7 +1007,8 @@ fn gestures_and_record_card_strings_fit() {
                 if width > 248 {
                     eprintln!("  {} {:?}: footer {:?} is {} px, room 248", language, theme, label, width);
                 }
-                check!(width <= 248);
+                // (creep2's "Actualizaciones" is 270 px at its small size: it is drawn a whole step smaller)
+                check!(width <= 248 || (FONT_FAMILIES[fam].id == "creep2" && drawn_whole(FontFace::Caps, 34.0, label, 248)));
                 if language == "es" {
                     check!(label != source);
                 }

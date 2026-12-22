@@ -529,7 +529,7 @@ def shard_select(files, shards, index, times):
 
 # The Classic fonts besides Terminess (rust/src/font.rs's FONT_FAMILIES, by settings.ini id), the fonts Gothic can
 # have chosen instead of its own faces (#618: every family), and the languages every screen is checked in each of.
-CLASSIC_FONTS = ('atkinson', 'noto-sans', 'literata')
+CLASSIC_FONTS = ('atkinson', 'noto-sans', 'literata', 'cozette', 'creep2')
 GOTHIC_FONTS = ('terminess',) + CLASSIC_FONTS
 FONT_LANGS = ('en', 'es')
 

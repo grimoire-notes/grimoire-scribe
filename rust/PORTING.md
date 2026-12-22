@@ -326,8 +326,8 @@ know (src/koreader.c knows only the first, `legacy/2-terminess-ui-font.lua`, and
 the patch is toggled). test_koreader.rs and test_scenarios.rs hold them.
 
 Classic's fonts (2.1, docs/DESIGN.md, Text) are Rust only: font.rs's `FONT_FAMILIES` and the files past
-`TTF_JP` (assets.rs's `FONT_ATKINSON_*`, `FONT_NOTO_SANS_*`, `FONT_LITERATA_*`; the Makefile's FONTS_CLASSIC,
-which build/gen/fonts.c leaves out), `FaceMap.fallback`, `font_set_family`, `font_family`,
+`TTF_JP` (assets.rs's `FONT_ATKINSON_*`, `FONT_NOTO_SANS_*`, `FONT_LITERATA_*`; `FONT_COZETTE` and `FONT_CREEP2` since #628; the
+Makefile's FONTS_CLASSIC, which build/gen/fonts.c leaves out), `FaceMap.fallback`, `font_set_family`, `font_family`,
 `font_with_family`, `font_family_find` and `font_family_file`; the Settings key `font` (store.rs, with
 `settings_kept`); library.rs's Font chip and `Modal::Font`; the icon `IconKind::Font`; httpd.rs's pages and
 fonts for the family and `httpd_restyle` (the style and font changed while the server runs); the probes `font`, `settings.font`, `settings.kept.KEY` and `library.font.pick`; and

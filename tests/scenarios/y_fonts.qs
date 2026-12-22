@@ -58,6 +58,26 @@ expect font is literata
 expect settings.font is literata
 expect display.presents has full 0 0 1860 2480
 shot 05-font-literata
+# (the two pixel fonts, #628, the last built-in rows; then Literata again)
+expect display.presents not -1
+tap library font.cozette
+wait 50
+expect library.font.pick is cozette
+expect font is cozette
+expect settings.font is cozette
+expect display.presents has full 0 0 1860 2480
+shot 05b-font-cozette
+expect display.presents not -1
+tap library font.creep2
+wait 50
+expect library.font.pick is creep2
+expect font is creep2
+expect settings.font is creep2
+expect display.presents has full 0 0 1860 2480
+shot 05c-font-creep2
+tap library font.literata
+wait 50
+expect font is literata
 rotate 1
 wait 100
 expect library.sheet is font

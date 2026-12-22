@@ -133,7 +133,7 @@ which no screen draws yet, is the kit's own.
 | 30 | SCALE_MILLI | 1000 | the UI scale times 1000 |
 | 31 | DPI | 300 | the panel's |
 | 32 | THEME | 0 Gothic, 1 Classic | |
-| 33 | FONT | the theme in use's font: 0 Terminess, 1 Atkinson Hyperlegible Next, 2 Noto Sans, 3 Literata, 4 the reader's own font; 5 Gothic's own faces (since 2.5 Gothic with a font chosen gives that font's number) | Settings > Font |
+| 33 | FONT | the theme in use's font: 0 Terminess, 1 Atkinson Hyperlegible Next, 2 Noto Sans, 3 Literata, 4 the reader's own font; 5 Gothic's own faces (since 2.5 Gothic with a font chosen gives that font's number); since 2.5 also 6 Cozette, 7 creep2. A font keeps its number, and a later Grimoire may answer one that is not here: draw with the kit's roles, which need none | Settings > Font |
 | 34 | STATUS_BAR_H | 78 at the medium size (64 small, 92 large); an app that hides the bar: 0 | the status bar |
 | 35 | KEYBOARD_TOP | -1: no keyboard of the kit's is open in this level | |
 | 36 | BODY_W | the width of the body the call draws on, from the module's start on: a widget's frame's body, an app's under the status bar its manifest asks for; then a drawing pass's, and the last pass's in another call | |

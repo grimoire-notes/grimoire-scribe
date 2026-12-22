@@ -464,7 +464,7 @@ fn metric_answers_the_sizes_grimoires_screens_use_and_minus_one_for_an_id_it_doe
     let root = fresh_root("metric");
     let ids: Vec<i32> = vec![1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 30, 31, 32, 33, 34, 35, 36, 37, 40, 41, 42, 43, 44, 0, -1, 26, 29, 38, 45, 99, MAX, MIN];
     for host in HOSTS {
-        for (theme, family) in [(UiTheme::Gothic, 0), (UiTheme::Classic, 0), (UiTheme::Classic, 3)] {
+        for (theme, family) in [(UiTheme::Gothic, 0), (UiTheme::Classic, 0), (UiTheme::Classic, 3), (UiTheme::Classic, 4), (UiTheme::Classic, 5)] {
             ui_set_theme(theme);
             font_set_family(family);
             let got = results(host, &format!("test.kit.metric.{}.{}.{family}", tag(host), look(theme)), ids.iter().map(|&id| kept("metric", &[id])).collect(), &Texts::default());
@@ -502,7 +502,8 @@ fn metric_answers_the_sizes_grimoires_screens_use_and_minus_one_for_an_id_it_doe
                 1000,
                 300,
                 if gothic { 0 } else { 1 },
-                if gothic { 5 } else { family as i64 },
+                // (Cozette is 6 and creep2 7: 4 is the reader's own font, 5 Gothic's own faces)
+                if gothic { 5 } else { [0, 1, 2, 3, 6, 7][family] },
                 // (a widget's: the notebook's status bar; an app's that shows it: its own)
                 gui_status_h() as i64,
                 -1,
@@ -1083,6 +1084,20 @@ fn wrapped_text_centres_its_block_and_cuts_its_last_line_short_and_a_right_text_
             let (right, _) = one("right", &[K::Text(20, 100, 120, 0, "A text far wider than its room", 0, 2)]);
             let (left, _) = one("left", &[K::Text(20, 100, 120, 0, "A text far wider than its room", 0, 0)]);
             assert!(right.px == left.px, "{host:?} {theme:?}");
+            // In a pixel font of #628 it keeps the role's size at every alignment: "..." after as much as fits, not
+            // the whole text a step smaller, which is the way of Grimoire's own labels.
+            font_set_theme_family(theme, font_family_find(b"creep2"));
+            let mut sizes = Vec::new();
+            for align in 0..3 {
+                let (c, body) = one(&format!("small{align}"), &[K::Text(20, 100, 200, line_of(1), "Reading list today", 1, align)]);
+                let ink: Vec<i32> = (0..200 * line_of(1))
+                    .filter(|i| c.px[((body.y + 100 + i / 200) * c.stride + body.x + 20 + i % 200) as usize] < 128)
+                    .collect();
+                let rows = (ink[0] / 200, ink[ink.len() - 1] / 200);
+                sizes.push((ink.len(), rows));
+            }
+            assert!(sizes[0] == sizes[1] && sizes[0] == sizes[2], "{host:?} {theme:?}: {sizes:?}");
+            font_set_theme_family(theme, None);
         }
     }
     ui_set_theme(UiTheme::Gothic);

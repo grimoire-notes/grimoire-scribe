@@ -551,7 +551,7 @@ mod tests {
         use std::rc::Rc;
         let atk = font_family_find(b"atkinson").unwrap();
         let file = |bold: bool| {
-            let data = Rc::new(font_family_file(atk, bold).to_vec());
+            let data = Rc::new(font_family_file(atk, bold).unwrap().to_vec());
             let mut facts = facts_in_process(&data).unwrap();
             facts.scale_pm = 1000;
             SafeFace::new(data, Rc::new(facts), false).unwrap()

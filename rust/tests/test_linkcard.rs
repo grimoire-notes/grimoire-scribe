@@ -125,13 +125,13 @@ fn a_web_links_card_shows_its_address_and_done() {
 }
 
 // A web link's card shows the whole address and the real end of its host in every look the l10n check runs (Gothic,
-// and Classic in Terminess, Atkinson, Noto Sans and Literata): the address is drawn in Terminess, where 200 bytes of
+// and Classic in Terminess, Atkinson, Noto Sans, Literata, Cozette and creep2): the address is drawn in Terminess, where 200 bytes of
 // any printable character take 5 lines, under the 6 the card draws; the title, in Terminess bold, shows a host too
 // long for it as "..." and its end. (In a look's own face, 200 bytes of a wide character took up to 9 lines.)
 fn a_web_links_card_shows_the_whole_address_in_every_look() {
     check!(font_init() == 0);
     let mut looks: Vec<(&str, UiTheme, usize)> = vec![("gothic", UiTheme::Gothic, 0), ("classic", UiTheme::Classic, 0)];
-    for id in ["atkinson", "noto-sans", "literata"] {
+    for id in ["atkinson", "noto-sans", "literata", "cozette", "creep2"] {
         looks.push((id, UiTheme::Classic, font_family_find(id.as_bytes()).expect(id)));
     }
     let host = format!("www.example.org.{}.evil.example", "W".repeat(WEBLINK_ADDRESS_MAX - 8 - 16 - 13 - 1));

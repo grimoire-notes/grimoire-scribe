@@ -153,6 +153,12 @@ fn good_fonts_pass() {
 
     let (c, ..) = passed(check_font(&otf(&test_font("Regular", 400), 0, false), 44));
     check!(c.mapped == 95 && c.skip.is_empty() && (c.ascent, c.descent) == (800, -200));
+    // a pixel font's grid (#628) crosses the worker's pipe with the rest; its preview is in whole blocks: black and
+    // white alone, where the others' edges are gray
+    let (g, blocks, ..) = passed(check_font(&ttf(&test_font_pixel("Regular", 400)), 44));
+    check!(g.pitch_milli == facts_in_process(&ttf(&test_font_pixel("Regular", 400))).unwrap().pitch_milli && (g.rows() - PIXEL_ROWS as f32).abs() < 0.05);
+    check!(blocks.iter().all(|&v| v == 0 || v == 255) && blocks.contains(&0) && pv.iter().any(|&v| v != 0 && v != 255));
+    check!(f.pitch_milli == 0 && v.pitch_milli == 0 && c.pitch_milli == 0);
     let (c2, ..) = passed(check_font(&otf(&test_font("Regular", 400), 2, false), 44));
     check!(c2.skip.is_empty());
 
@@ -166,6 +172,15 @@ fn good_fonts_pass() {
     // the preview follows the screen's text size
     let (_, _, _, h2) = passed(check_font(&ttf(&test_font("Regular", 400)), 30));
     check!(h2 == 46);
+    // a pixel font's is as tall as its blocks need, which may be a good deal more than the size asked: 32 rows of two
+    // screen pixels each here, with the frame above and under them, so that a tail reaches its foot
+    let tall = Cell { units: 1000, rows: 32, below: 10, advance: 10, tall: 3, round: f64::round };
+    let (t, pv, w, h) = passed(check_font(&ttf(&pixel_cell(tall)), 44));
+    let at_44 = t.grid().blocks(44.0 * t.scale_pm as f32 / 1000.0);
+    let line = at_44.map_or(0, |k| 32 * k);
+    check!(t.pitch_milli != 0 && at_44 == Some(2) && h == line + 8 && pv.len() == (w * h) as usize);
+    let white = |y: i32| pv[(y * w) as usize..((y + 1) * w) as usize].iter().all(|&p| p == 255);
+    check!((0..4).all(white) && (h - 4..h).all(white) && pv.contains(&0));
     // a hairline font (stems 8 units of 1000 wide) is thin, not blank: it passes
     check!(passed(check_font(&ttf(&thin(8, 1000)), 44)).0.skip.is_empty());
 }
@@ -994,7 +1009,7 @@ fn a_first_trys_mark_counts_only_for_its_own_check() {
     let digest = hex32(&sha256(&bytes));
     let mark_says = |r: &str, kinds: &str| {
         let m = with_ext(r, "slow");
-        m.len() == 1 && std::fs::read(&m[0]).is_ok_and(|b| b == format!("grimoire-font 2 slow {kinds} {digest}\n").as_bytes())
+        m.len() == 1 && std::fs::read(&m[0]).is_ok_and(|b| b == format!("grimoire-font 3 slow {kinds} {digest}\n").as_bytes())
     };
     let verdict = |r: &str| with_ext(r, "font").first().and_then(|p| std::fs::read_to_string(p).ok()).unwrap_or_default();
     let hang = |on: bool| {
@@ -1021,7 +1036,7 @@ fn a_first_trys_mark_counts_only_for_its_own_check() {
     set_back(&mark);
     let (rc, text) = with_log(&format!("{r}/second.log"), job);
     check!(rc == 0 && text.contains("glyphs take too long to draw again"));
-    check!(verdict(&r).starts_with("grimoire-font 2\n") && verdict(&r).contains("\nwhy=slow\n") && with_ext(&r, "slow").is_empty());
+    check!(verdict(&r).starts_with("grimoire-font 3\n") && verdict(&r).contains("\nwhy=slow\n") && with_ext(&r, "slow").is_empty());
     std::env::remove_var("GRIMOIRE_FONT_TEST_SLOW");
 
     // The leftovers, then one check that runs out of time: a first try too. (Under the test watchdog the wait
@@ -1075,7 +1090,7 @@ fn a_first_trys_mark_counts_only_for_its_own_check() {
     // A mark of other bytes (another file had this name, size and time), a mark of another verdict number, and
     // a mark with a word this version does not write: each is no first try, and goes.
     let other = hex32(&sha256(b"another file"));
-    for (i, text) in [format!("grimoire-font 2 slow glyphs {other}\n"), format!("grimoire-font 3 slow glyphs {digest}\n"), format!("grimoire-font 2 slow often {digest}\n"), format!("grimoire-font 2 slow glyphs {digest}")].iter().enumerate() {
+    for (i, text) in [format!("grimoire-font 3 slow glyphs {other}\n"), format!("grimoire-font 4 slow glyphs {digest}\n"), format!("grimoire-font 3 slow often {digest}\n"), format!("grimoire-font 3 slow glyphs {digest}")].iter().enumerate() {
         let r = root(&format!("not-its-mark-{i}"));
         put(&r, "Other.ttf", &bytes);
         let key = only_key();
@@ -1091,12 +1106,20 @@ fn a_first_trys_mark_counts_only_for_its_own_check() {
     std::env::remove_var("GRIMOIRE_FONT_GLYPH_US");
 }
 
-// The command a worker takes is this build's alone: one of the grammar before (six fields) is refused, and so
-// is a glyph limit of nothing.
+// The command a worker takes is this build's alone: one of the grammars before (six fields, and seven: no height the
+// blocks may have) is refused, and so are a glyph limit of nothing and a height that is none.
 fn the_worker_refuses_a_command_of_another_grammar() {
     use grimoire::sandbox::{mono_ms, WorkKind, Worker};
     clean_env();
-    for (command, want) in [("F 10 0 44 1000 0\n", "E protocol"), ("F 10 0 44 1000 0 0\n", "E protocol"), ("F 10 0 44 1000 0 x\n", "E protocol"), ("F 10 0 44 1000 0 5000 1\n", "E protocol")] {
+    for (command, want) in [
+        ("F 10 0 44 1000 0\n", "E protocol"),
+        ("F 10 0 44 1000 0 5000\n", "E protocol"),
+        ("F 10 0 44 1000 0 0 0\n", "E protocol"),
+        ("F 10 0 44 1000 0 0 x\n", "E protocol"),
+        ("F 10 0 44 1000 0 5000 1\n", "E protocol"),
+        ("F 10 100 44 1000 1000 1251 5000\n", "E protocol"),
+        ("F 10 0 44 1000 0 0 5000 1\n", "E protocol"),
+    ] {
         let mut w = Worker::spawn(WorkKind::Font, None, &limits(10)).expect("a worker starts");
         let deadline = mono_ms() + 15_000;
         let hello = w.read_line(512, deadline).unwrap_or_default();
@@ -1115,7 +1138,7 @@ fn the_worker_refuses_a_command_of_another_grammar() {
     let mut w = Worker::spawn(WorkKind::Font, None, &limits(10)).expect("a worker starts");
     let deadline = mono_ms() + 15_000;
     let _ = (w.read_line(512, deadline), w.read_line(512, deadline));
-    check!(w.send("F 10 0 44 1000 0 5000\n") && w.send("0123456789"));
+    check!(w.send("F 10 0 44 1000 0 0 5000\n") && w.send("0123456789"));
     check!(w.read_line(512, deadline).is_ok_and(|l| l == b"E bad 0"));
     w.kill_and_reap();
 }
