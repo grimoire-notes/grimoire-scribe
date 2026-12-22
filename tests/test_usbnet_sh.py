@@ -312,6 +312,12 @@ class UsbNet(unittest.TestCase):
         self.before = self.world()
         self.refused('unsupported')
 
+    def test_a_kernel_with_the_parts_built_in(self):
+        for m in ('usb_f_rndis', 'usb_f_ecm'):
+            self.assertEqual(self.run_it('up', '8090', FAKE_NO_MODULE=m, FAKE_BUILT_IN='1')['state'], 'up')
+            self.run_it('down')
+            self.as_it_was()
+
     def test_volumd_waking_ends_it_at_once(self):
         self.plugged('usb1')
         self.volumd('S')

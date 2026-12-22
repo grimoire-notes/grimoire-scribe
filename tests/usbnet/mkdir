@@ -1,12 +1,18 @@
 #!/bin/sh
 # mkdir for kindle/app/usbnet.sh's tests: a folder made in configfs comes with its attributes, as the kernel makes
 # them, and a network function with its interface (usb0, usb1, in the order they are made). FAKE_NO_FUNCTION names a
-# function the kernel has not; FAKE_UDC_BUSY=1 makes a port that takes no gadget.
+# function the kernel has not; one whose module is not loaded is refused too, but with FAKE_BUILT_IN=1; FAKE_UDC_BUSY=1 makes a port that takes no gadget.
 . "${0%/*}/fake.lib"
 fake mkdir "$@"
 if [ "$1" = -p ]; then exec /bin/mkdir "$@"; fi  # (the launcher's own)
 for d in "$@"; do
     case "$d" in *"/usb_gadget/"*"/functions/${FAKE_NO_FUNCTION:-none}."*) exit 1 ;; esac
+    case "$d" in
+    *"/usb_gadget/"*"/functions/"*)
+        f=${d##*/}
+        [ -d "$MODULES/usb_f_${f%%.*}" ] || [ -n "${FAKE_BUILT_IN:-}" ] || exit 1
+        ;;
+    esac
     /bin/mkdir "$d" || exit 1
     case "$d" in
     *"/usb_gadget/"*"/functions/"*)

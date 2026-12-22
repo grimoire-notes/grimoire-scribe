@@ -486,13 +486,13 @@ up() {
     for m in usb_f_rndis usb_f_ecm u_ether; do
         [ -d "$SYS/sys/module/$m" ] || echo "$m"
     done >"$STATE/modules"
+    # (one that modprobe does not find may be part of the kernel itself: whether the adapter can be made tells)
     for m in usb_f_rndis usb_f_ecm; do
-        [ -d "$SYS/sys/module/$m" ] || modprobe "$m" >/dev/null 2>&1 ||
-            give_up unsupported "this Kindle's kernel has no $m"
+        [ -d "$SYS/sys/module/$m" ] || modprobe "$m" >/dev/null 2>&1
         step
     done
     # shellcheck disable=SC2086
-    build $macs || give_up unsupported "this Kindle's kernel did not take the adapter"
+    build $macs || give_up unsupported "this Kindle's kernel has not the parts for the adapter"
     step
     # (looked at once more, right before the port is taken)
     port_taken && give_up busy "the USB port is in use"
