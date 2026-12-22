@@ -3917,6 +3917,19 @@ pub fn store_control_point(ui: &PackageStoreUi, name: &str) -> Option<(f32, f32)
 mod tests {
     use super::*;
 
+    // A tag of the Store, chosen and not, in both themes (recorded on 65ab28c9).
+    #[cfg(all(target_arch = "aarch64", target_os = "macos"))] // (the machine the values were recorded on)
+    #[test]
+    fn a_tag_has_the_themes_ends() {
+        let crcs = crate::theme::theme_crcs(700, 300, |c| {
+            for (k, chosen) in [false, true].into_iter().enumerate() {
+                draw_tag(c, Rect::new(20, 20 + 130 * k as i32, 300, ui_px(52.0)), "Widget", chosen);
+                draw_tag(c, Rect::new(360, 20 + 130 * k as i32, 300, ui_px(80.0)), "App", chosen);
+            }
+        });
+        assert_eq!(crcs, [[0xa718b537, 0x8872810a], [0xf52ca196, 0xd0d87581], [0x22723aa2, 0x1ed02366]], "{crcs:#010x?}");
+    }
+
     fn catalog() -> &'static [u8] {
         br#"{
           "version": 1,

@@ -191,6 +191,7 @@ pub mod linkstate; // the link's peers, pairing card and sessions, with no clock
 pub mod linkui; // Link to Napture on the Kindle: the pairing card, the paired computers, the link's questions (2.4)
 pub mod linkfind; // the link's discovery: announcements, probes and change events over UDP (link.rs makes them)
 pub mod quick; // the global quick settings panel (2.3)
+pub mod theme; // the themes: each one row of a table, and drawing in a given one (issue #627)
 pub mod ui;
 pub mod upload; // Send a PDF from the Share page: the request's rules, the name shown, the temporary file (2.2, #175)
 pub mod widgets; // the editor's widget windows and widgets.ini (2.2, issue #200)
@@ -318,6 +319,7 @@ pub mod prelude {
     pub use crate::templates::*;
     pub use crate::touchgest::*;
     pub use crate::tplsheet::*;
+    pub use crate::theme::{spec, ui_in_theme, ui_set_theme, ui_theme, UiTheme};
     pub use crate::ui::*;
     pub use crate::update::*;
     pub use crate::wifi::*;

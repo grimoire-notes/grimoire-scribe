@@ -721,6 +721,17 @@ fn note_set_in(md: &'static str, bl: &[Block], w: i32, room: i32) -> Fit {
 mod tests {
     use super::*;
 
+    // The dots of the notes' lists at two sizes, in both themes (recorded on 65ab28c9).
+    #[cfg(all(target_arch = "aarch64", target_os = "macos"))] // (the machine the values were recorded on)
+    #[test]
+    fn a_lists_dots_are_the_themes() {
+        let crcs = crate::theme::theme_crcs(300, 200, |c| {
+            let items = [Item { r: Rect::new(0, 0, 60, 60), ink: Ink::Dot(1.0) }, Item { r: Rect::new(100, 20, 90, 90), ink: Ink::Dot(1.5) }];
+            draw_items(c, &items, Rect::new(20, 20, 260, 160));
+        });
+        assert_eq!(crcs, [[0x1ef4a78b, 0x64680d77], [0x56c80880, 0x32171c7f], [0xf4e1096c, 0xb7120cc8]], "{crcs:#010x?}");
+    }
+
     fn up(theme: UiTheme) {
         ui_init(300.0);
         assert_eq!(font_init(), 0);

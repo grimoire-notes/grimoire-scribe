@@ -6,15 +6,16 @@
 //! Text goes through i18n.h's _() and friends (included here for every screen).
 
 use crate::prelude::*;
+use crate::theme::{Checkbox, Corners, Edge, Rule, SheetTitle, SliderShape};
 use std::cell::Cell;
 
-// ui.c: widgets, in two themes. Classic: Terminess, rounded corners. Gothic: book and
+// ui.c: widgets, in the theme in use: each asks its row (theme.rs, spec) for the shape and the measures it
+// decides, and every shape is drawn here. Classic: Terminess, rounded corners. Gothic: book and
 // blackletter type, cut-stone corners, double rules, lozenges and pointed arches. Icons are
-// Terminess Nerd Font in both.
+// Terminess Nerd Font in every theme.
 
 thread_local! {
     static G_SCALE: Cell<f32> = const { Cell::new(1.0) };
-    static G_THEME: Cell<UiTheme> = const { Cell::new(UiTheme::Gothic) };
 }
 
 #[repr(i32)]
@@ -133,45 +134,24 @@ pub struct UiMetrics {
     pub scale: f32,
 }
 
-#[repr(i32)]
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
-pub enum UiTheme {
-    #[default]
-    Gothic = 0,  // THEME_GOTHIC
-    Classic = 1,  // THEME_CLASSIC
-}
-impl UiTheme {
-    /// the themes (what is kept for each, a font of its own among them, is an array of this many: #618)
-    pub const COUNT: usize = 2;
-    /// settings.ini's theme value (0 gothic, 1 classic) as the theme; anything else is Gothic
-    pub fn from_index(i: i32) -> UiTheme {
-        if i == UiTheme::Classic as i32 {
-            UiTheme::Classic
-        } else {
-            UiTheme::Gothic
-        }
-    }
-}
-/// also switches the fonts (to the theme's own, or the font chosen for it)
-pub fn ui_set_theme(t: UiTheme) {
-    let theme = if t == UiTheme::Classic { UiTheme::Classic } else { UiTheme::Gothic };
-    G_THEME.set(theme);
-    font_set_theme(theme);
-}
-pub fn ui_theme() -> UiTheme {
-    G_THEME.get()
-}
-
-fn gothic() -> bool {
-    G_THEME.get() == UiTheme::Gothic
-}
-
 /// A box in the theme's shape (rounded, or cut corners), same arguments as canvas_round_rect.
 pub fn ui_frame(c: &mut Canvas, r: Rect, radius: i32, gray: u8, filled: bool, t: i32) {
-    if gothic() {
-        canvas_chamfer_rect(c, r, radius + radius / 4, gray, filled, t);
-    } else {
-        canvas_round_rect(c, r, radius, gray, filled, t);
+    ui_frame_exact(c, r, ui_frame_corner(radius), gray, filled, t);
+}
+
+/// How deep ui_frame's corners go for a radius: cut corners a quarter deeper than round ones, to look as large.
+pub fn ui_frame_corner(radius: i32) -> i32 {
+    match spec().corners {
+        Corners::Cut => radius + radius / 4,
+        Corners::Round => radius,
+    }
+}
+
+/// ui_frame with its corners `corner` deep, cut or round: a sheet, a toast, the line inside a carved panel.
+pub fn ui_frame_exact(c: &mut Canvas, r: Rect, corner: i32, gray: u8, filled: bool, t: i32) {
+    match spec().corners {
+        Corners::Cut => canvas_chamfer_rect(c, r, corner, gray, filled, t),
+        Corners::Round => canvas_round_rect(c, r, corner, gray, filled, t),
     }
 }
 
@@ -179,10 +159,10 @@ pub fn ui_frame(c: &mut Canvas, r: Rect, radius: i32, gray: u8, filled: bool, t:
 /// cut corners, Classic's round ones). A Library card paints its paper back over its picture's corners with it, so
 /// nothing of the picture shows past its frame (#332).
 pub fn ui_frame_outside(c: &mut Canvas, r: Rect, radius: i32, gray: u8) {
-    if gothic() {
-        canvas_chamfer_rect_outside(c, r, radius + radius / 4, gray);
-    } else {
-        canvas_round_rect_outside(c, r, radius, gray);
+    let corner = ui_frame_corner(radius);
+    match spec().corners {
+        Corners::Cut => canvas_chamfer_rect_outside(c, r, corner, gray),
+        Corners::Round => canvas_round_rect_outside(c, r, corner, gray),
     }
 }
 
@@ -211,9 +191,10 @@ fn arch(c: &mut Canvas, x0: f32, x1: f32, ys: f32, w: f32, gray: u8) {
     }
 }
 
-/// Gothic only: a cornice of pointed arches h px deep hanging from y.
+/// A cornice of pointed arches h px deep hanging from y, whatever the theme: the Library cover's (bin/mkicon.rs). No
+/// screen has one.
 pub fn ui_frieze(c: &mut Canvas, x0: i32, x1: i32, y: i32, h: i32, gray: u8) {
-    if !gothic() || x1 - x0 < h {
+    if x1 - x0 < h {
         return;
     }
     // A cornice of pointed arches hanging from the rule at y, a lozenge drop at every springer.
@@ -238,13 +219,14 @@ pub fn ui_frieze(c: &mut Canvas, x0: i32, x1: i32, y: i32, h: i32, gray: u8) {
 
 /// A horizontal rule (gothic: thick over thin).
 pub fn ui_rule(c: &mut Canvas, x0: i32, x1: i32, y: i32, t: i32, gray: u8) {
-    if !gothic() {
-        canvas_hline(c, x0, x1, y, t, gray);
-        return;
+    match spec().rule {
+        Rule::Single => canvas_hline(c, x0, x1, y, t, gray),
+        Rule::ThickOverThin => {
+            // Thick over thin, the way a printer's rule frames a title page.
+            canvas_hline(c, x0, x1, y, t, gray);
+            canvas_hline(c, x0, x1, y + t + ui_px(5.0), ui_px(2.0), gray);
+        }
     }
-    // Thick over thin, the way a printer's rule frames a title page.
-    canvas_hline(c, x0, x1, y, t, gray);
-    canvas_hline(c, x0, x1, y + t + ui_px(5.0), ui_px(2.0), gray);
 }
 
 /// An ornamental divider centred on y: thin rule broken by a lozenge with two small ones beside it. Gothic's sheets
@@ -457,17 +439,16 @@ pub enum ButtonStyle {
 }
 fn radius() -> i32 {
     // Classic is the modern rounded design (2.3, issue #209); Gothic keeps its carved corners.
-    if gothic() {
-        ui_px(16.0)
-    } else {
-        ui_px(22.0)
-    }
+    ui_px(spec().button_corner)
 }
 
 // In Gothic a button big enough for one has the inner line of a carved panel, 2 px wide, this far
 // inside its edge.
 fn carved(w: i32, h: i32) -> bool {
-    gothic() && h >= ui_px(90.0) && w >= ui_px(90.0)
+    match spec().button_edge {
+        Edge::Carved => h >= ui_px(90.0) && w >= ui_px(90.0),
+        Edge::Plain => false,
+    }
 }
 fn carve_in(st: ButtonStyle) -> i32 {
     if st == ButtonStyle::Primary {
@@ -513,7 +494,7 @@ fn button(c: &mut Canvas, r: Rect, icon: IconKind, label: &str, st: ButtonStyle,
     if carve {
         // The inner line of a carved panel.
         let inset = carve_in(st);
-        canvas_chamfer_rect(
+        ui_frame_exact(
             c,
             rect_inflate(r, -inset),
             radius() - inset / 3,
@@ -533,12 +514,8 @@ fn button(c: &mut Canvas, r: Rect, icon: IconKind, label: &str, st: ButtonStyle,
         let ir = Rect { x: inner.x, y: inner.y, w: inner.w, h: inner.h - lh ,
         };
         ui_icon(c, icon, ir, fg);
-        let mut lr = Rect { x: lx, y: inner.y + inner.h - lh, w: lw, h: lh ,
+        let lr = Rect { x: lx, y: inner.y + inner.h - lh - ui_px(spec().button_label_lift), w: lw, h: lh ,
         };
-        if gothic() {
-            lr = Rect { x: lx, y: inner.y + inner.h - lh - ui_px(6.0), w: lw, h: lh ,
-            };
-        }
         font_draw_centered(c, FontFace::Caps, ts, lr, label, fg);
     } else if icon != IconKind::None {
         ui_icon(c, icon, rect_inflate(inner, -ui_px(6.0)), fg);
@@ -647,11 +624,7 @@ pub fn ui_row_icon() -> i32 {
 }
 /// The radius of a Settings card's corners (`ui_card`), in the theme's shape.
 pub fn ui_card_radius() -> i32 {
-    if gothic() {
-        ui_px(16.0)
-    } else {
-        ui_px(22.0)
-    }
+    ui_px(spec().card_corner)
 }
 /// The width of a card's outline.
 pub fn ui_line() -> i32 {
@@ -914,7 +887,10 @@ fn slider_t(s: &Slider) -> f32 {
 
 /// The knob's radius (the Gothic lozenge is wider than the gap ui_slider_layout leaves it).
 pub fn ui_slider_knob_radius() -> i32 {
-    ui_px(if gothic() { 32.0 } else { 26.0 })
+    ui_px(match spec().slider {
+        SliderShape::Groove => 32.0,
+        SliderShape::Track => 26.0,
+    })
 }
 
 pub fn ui_slider_draw(c: &mut Canvas, s: &Slider, value_text: Option<&str>) {
@@ -940,25 +916,28 @@ pub fn ui_slider_draw(c: &mut Canvas, s: &Slider, value_text: Option<&str>) {
     let t = slider_t(s);
     let fx = tr.x + (t * tr.w as f32).round_ties_even() as i32;
     let cy = tr.y as f32 + tr.h as f32 / 2.0;
-    if gothic() {
-        // A groove of two hairlines, filled solid up to a lozenge knob.
-        canvas_hline(c, tr.x, tr.x + tr.w, tr.y, ui_px(2.0), 0);
-        canvas_hline(c, tr.x, tr.x + tr.w, tr.y + tr.h - ui_px(2.0), ui_px(2.0), 0,
-        );
-        canvas_fill(c, Rect { x: tr.x, y: tr.y, w: fx - tr.x, h: tr.h ,
-            }, 0,
-        );
-        canvas_lozenge(c, fx as f32, cy, ui_slider_knob_radius() as f32, 0);
-        canvas_lozenge(c, fx as f32, cy, ui_px(20.0) as f32, 255);
-        canvas_lozenge(c, fx as f32, cy, ui_px(10.0) as f32, 0);
-        return;
+    match spec().slider {
+        SliderShape::Groove => {
+            // A groove of two hairlines, filled solid up to a lozenge knob.
+            canvas_hline(c, tr.x, tr.x + tr.w, tr.y, ui_px(2.0), 0);
+            canvas_hline(c, tr.x, tr.x + tr.w, tr.y + tr.h - ui_px(2.0), ui_px(2.0), 0,
+            );
+            canvas_fill(c, Rect { x: tr.x, y: tr.y, w: fx - tr.x, h: tr.h ,
+                }, 0,
+            );
+            canvas_lozenge(c, fx as f32, cy, ui_slider_knob_radius() as f32, 0);
+            canvas_lozenge(c, fx as f32, cy, ui_px(20.0) as f32, 255);
+            canvas_lozenge(c, fx as f32, cy, ui_px(10.0) as f32, 0);
+        }
+        SliderShape::Track => {
+            canvas_round_rect(c, tr, tr.h / 2, 190, true, 0);
+            canvas_round_rect(c, Rect { x: tr.x, y: tr.y, w: fx - tr.x + tr.h / 2, h: tr.h ,
+                }, tr.h / 2, 0, true, 0,
+            );
+            canvas_disc_aa(c, fx as f32, cy, ui_slider_knob_radius() as f32, 0, 1.0);
+            canvas_disc_aa(c, fx as f32, cy, ui_px(12.0) as f32, 255, 1.0);
+        }
     }
-    canvas_round_rect(c, tr, tr.h / 2, 190, true, 0);
-    canvas_round_rect(c, Rect { x: tr.x, y: tr.y, w: fx - tr.x + tr.h / 2, h: tr.h ,
-        }, tr.h / 2, 0, true, 0,
-    );
-    canvas_disc_aa(c, fx as f32, cy, ui_slider_knob_radius() as f32, 0, 1.0);
-    canvas_disc_aa(c, fx as f32, cy, ui_px(12.0) as f32, 255, 1.0);
 }
 fn slider_set_value(s: &mut Slider, mut v: f32) -> bool {
     if s.step > 0.0 {
@@ -1020,26 +999,33 @@ pub fn ui_slider_drag_to(s: &mut Slider, drag: &mut SliderDrag, x: f32, y: f32, 
 /// The content rect ui_sheet returns for card, with a title or without, before anything is drawn:
 /// what a sheet's edges and title take, for a sheet sized to what it holds (about.rs).
 pub fn ui_sheet_inner(card: Rect, titled: bool) -> Rect {
-    let (th, inset, bare) = if gothic() { (ui_px(130.0), ui_px(40.0), ui_px(44.0)) } else { (ui_px(120.0), ui_px(36.0), ui_px(36.0)) };
+    let t = spec();
     if titled {
-        return rect_inflate(Rect { y: card.y + th, h: card.h - th, ..card }, -inset);
+        let th = ui_px(t.sheet_title_h);
+        return rect_inflate(Rect { y: card.y + th, h: card.h - th, ..card }, -ui_px(t.sheet_inset));
     }
-    rect_inflate(card, -bare)
+    rect_inflate(card, -ui_px(t.sheet_bare_inset))
 }
 
 /// Modal sheet: dims nothing (e-ink), draws a white card with a thick border + title bar.
 /// Returns the content rect inside the card (ui_sheet_inner's).
 pub fn ui_sheet(c: &mut Canvas, card: Rect, title: &str) -> Rect {
-    if gothic() {
-        canvas_chamfer_rect(c, card, ui_px(34.0), 255, true, 0);
-        canvas_chamfer_rect(c, card, ui_px(34.0), 0, false, ui_px(6.0));
-        let inner = rect_inflate(card, -ui_px(16.0));
-        canvas_chamfer_rect(c, inner, ui_px(26.0), 0, false, ui_px(2.0));
-        let th = ui_px(130.0);
-        if !title.is_empty() {
+    let t = spec();
+    ui_frame_exact(c, card, ui_px(t.sheet_corner), 255, true, 0);
+    ui_frame_exact(c, card, ui_px(t.sheet_corner), 0, false, ui_px(6.0));
+    match t.sheet_edge {
+        Edge::Carved => ui_frame_exact(c, rect_inflate(card, -ui_px(16.0)), ui_px(26.0), 0, false, ui_px(2.0)),
+        Edge::Plain => {}
+    }
+    if title.is_empty() {
+        return ui_sheet_inner(card, false);
+    }
+    let th = ui_px(t.sheet_title_h);
+    match t.sheet_title {
+        SheetTitle::Centred => {
             font_draw_centered(
                 c,
-                FontFace::Title,
+                t.sheet_title_face,
                 ui_title_size(),
                 Rect { x: card.x + ui_px(80.0), y: card.y + ui_px(10.0), w: card.w - ui_px(160.0), h: th - ui_px(20.0) ,
                 },
@@ -1048,26 +1034,18 @@ pub fn ui_sheet(c: &mut Canvas, card: Rect, title: &str) -> Rect {
             );
             ui_ornament(c, card.x + ui_px(60.0), card.x + card.w - ui_px(60.0), card.y + th, 0,
             );
-            return ui_sheet_inner(card, true);
         }
-        return ui_sheet_inner(card, false);
-    }
-    canvas_round_rect(c, card, ui_px(24.0), 255, true, 0);
-    canvas_round_rect(c, card, ui_px(24.0), 0, false, ui_px(6.0));
-    let th = ui_px(120.0);
-    if !title.is_empty() {
-        font_draw_left(
+        SheetTitle::Left => font_draw_left(
             c,
-            FontFace::Bold,
+            t.sheet_title_face,
             ui_title_size(),
             Rect { x: card.x + ui_px(40.0), y: card.y, w: card.w - ui_px(80.0), h: th ,
             },
             title,
             0,
-        );
-        return ui_sheet_inner(card, true);
+        ),
     }
-    ui_sheet_inner(card, false)
+    ui_sheet_inner(card, true)
 }
 // A toast is one line of text, or two at the same size when it needs them: the box grows by a
 // line, as wide as the longer line needs, and keeps the ends of a one-line box (Gothic's points,
@@ -1076,11 +1054,7 @@ fn toast_one_h() -> i32 {
     ui_px(110.0)
 }
 fn toast_inset() -> i32 {
-    if gothic() {
-        ui_px(50.0)
-    } else {
-        ui_px(30.0)
-    }
+    ui_px(spec().toast_inset)
 }
 
 /// Toast-style message box centered near the bottom of the screen: one line, or two (taller) for
@@ -1119,13 +1093,11 @@ pub fn ui_toast_at(c: &mut Canvas, r: Rect, msg: &str) {
     let ts = ui_text_size();
     let ends = toast_one_h() / 2; // the ends' depth (or radius): half a one-line box
     let tr = rect_inflate(r, -toast_inset());
-    if gothic() {
-        // A black banner with pointed ends and a white inner line.
-        canvas_chamfer_rect(c, r, ends, 0, true, 0);
-        canvas_chamfer_rect(c, rect_inflate(r, -ui_px(9.0)), ends - ui_px(9.0), 255, false, ui_px(2.0),
-        );
-    } else {
-        canvas_round_rect(c, r, ends, 0, true, 0);
+    // (Gothic: a black banner with pointed ends and a white inner line)
+    ui_frame_exact(c, r, ends, 0, true, 0);
+    match spec().toast_edge {
+        Edge::Carved => ui_frame_exact(c, rect_inflate(r, -ui_px(9.0)), ends - ui_px(9.0), 255, false, ui_px(2.0)),
+        Edge::Plain => {}
     }
     if r.h > toast_one_h() {
         font_draw_wrapped(c, FontFace::Bold, ts, tr, msg, 2, 0, true, 255);
@@ -1142,21 +1114,24 @@ pub fn ui_checkbox(c: &mut Canvas, r: Rect, label: &str, checked: bool) {
     let bs = ui_px(64.0);
     let b = Rect { x: r.x, y: r.y + (r.h - bs) / 2, w: bs, h: bs ,
     };
-    if gothic() {
-        // A lozenge, filled when ticked.
-        let cx = b.x as f32 + bs as f32 / 2.0;
-        let cy = b.y as f32 + bs as f32 / 2.0;
-        let rr = bs as f32 / 2.0 + ui_px(4.0) as f32;
-        canvas_lozenge(c, cx, cy, rr, 0);
-        canvas_lozenge(c, cx, cy, rr - ui_px(5.0) as f32, 255);
-        if checked {
-            canvas_lozenge(c, cx, cy, rr - ui_px(14.0) as f32, 0);
+    match spec().checkbox {
+        Checkbox::Lozenge => {
+            // A lozenge, filled when ticked.
+            let cx = b.x as f32 + bs as f32 / 2.0;
+            let cy = b.y as f32 + bs as f32 / 2.0;
+            let rr = bs as f32 / 2.0 + ui_px(4.0) as f32;
+            canvas_lozenge(c, cx, cy, rr, 0);
+            canvas_lozenge(c, cx, cy, rr - ui_px(5.0) as f32, 255);
+            if checked {
+                canvas_lozenge(c, cx, cy, rr - ui_px(14.0) as f32, 0);
+            }
         }
-    } else {
-        canvas_round_rect(c, b, ui_px(10.0), if checked { 0 } else { 255 }, true, 0);
-        canvas_round_rect(c, b, ui_px(10.0), 0, false, ui_px(4.0));
-        if checked {
-            ui_icon(c, IconKind::Check, b, 255);
+        Checkbox::Square => {
+            canvas_round_rect(c, b, ui_px(10.0), if checked { 0 } else { 255 }, true, 0);
+            canvas_round_rect(c, b, ui_px(10.0), 0, false, ui_px(4.0));
+            if checked {
+                ui_icon(c, IconKind::Check, b, 255);
+            }
         }
     }
     ui_text(
@@ -1223,8 +1198,11 @@ pub fn ui_text_box_w(f: FontFace, px: f32, text: &str, pad: i32, min_w: i32, max
 pub fn ui_chip_w(f: FontFace, px: f32, text: &str, h: i32, min_w: i32, max_w: i32) -> i32 {
     // Gothic's ends are points as deep as half the chip (ui_frame's cut corners): the text keeps
     // all but 7 px of that from each tip. Classic's round ends leave the text room closer in.
-    ui_text_box_w(f, px, text, if gothic() { h / 2 - ui_px(7.0) } else { ui_px(24.0) }, min_w, max_w,
-    )
+    let pad = match spec().corners {
+        Corners::Cut => h / 2 - ui_px(7.0),
+        Corners::Round => ui_px(24.0),
+    };
+    ui_text_box_w(f, px, text, pad, min_w, max_w)
 }
 /// A notebook's or folder's name as the screens show it: name itself, a letter no font has as a box
 /// (2.1.0-beta.2), else without the characters that show nothing (font_drawable_copy: a control or

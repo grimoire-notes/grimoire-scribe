@@ -681,6 +681,39 @@ pub fn font_gothic() -> bool {
     with(|st| st.theme == UiTheme::Gothic as usize)
 }
 
+/// What decides the text's faces: the theme, the family of each, and whether and where a font of the owner's own
+/// draws. font_use_theme gives it as it was, for font_use_again.
+#[derive(Clone, Copy)]
+pub struct FontsInUse {
+    theme: usize,
+    family: [Option<usize>; UiTheme::COUNT],
+    own_for: usize,
+    own_pick: usize,
+    own_off: bool,
+}
+
+/// The faces of `theme` from now on, in `family` (None: its own) whatever is chosen for it, any font of the owner's
+/// own set aside: theme.rs ui_in_theme. What was in use, for font_use_again. Nothing is loaded and nothing cached is
+/// lost: the glyph cache keys each glyph by its file, and the owner's fonts stay where they are.
+pub fn font_use_theme(theme: UiTheme, family: Option<usize>) -> FontsInUse {
+    with(|st| {
+        let was = FontsInUse { theme: st.theme, family: st.family, own_for: st.own_for, own_pick: st.own_pick, own_off: st.own_off };
+        st.theme = theme as usize;
+        st.family[st.theme] = family;
+        st.own_off = true;
+        map_faces(st);
+        was
+    })
+}
+
+/// The faces that were in use before font_use_theme.
+pub fn font_use_again(was: FontsInUse) {
+    with(|st| {
+        FontsInUse { theme: st.theme, family: st.family, own_for: st.own_for, own_pick: st.own_pick, own_off: st.own_off } = was;
+        map_faces(st);
+    });
+}
+
 /// A theme's text from now on in FONT_FAMILIES[family] (#618; one past the list: Terminess), or None in the
 /// theme's own faces (Classic's are Terminess). The title and FIXED faces each theme keeps whatever the family
 /// (THEME_FACES), and icons are Terminess in every one. Nothing cached is lost: the glyph cache keys each glyph

@@ -4823,6 +4823,26 @@ mod tests {
         with(|s| s.gothic = true);
     }
 
+    // The top of a page in each style, Classic in each of its fonts: its CRC-32 with the version taken out (recorded
+    // on 65ab28c9).
+    #[test]
+    fn a_pages_head_is_the_themes() {
+        let was = i18n_current();
+        i18n_set("en");
+        let heads = [(true, 0), (false, 0), (false, 1), (false, 2), (false, 3)].map(|(gothic, font)| {
+            with(|s| (s.gothic, s.font) = (gothic, font));
+            let mut b = Buf::default();
+            page_head(&mut b, b"Notes & ink");
+            let text = String::from_utf8(b.data).unwrap().replace(GRIMOIRE_VERSION, "V");
+            let nonce = with(|s| std::mem::take(&mut s.nonce));
+            let text = if nonce.is_empty() { text } else { text.replace(&nonce, "N") };
+            text.bytes().fold(!0u32, |crc, b| (0..8).fold(crc ^ b as u32, |c, _| if c & 1 != 0 { 0xEDB88320 ^ (c >> 1) } else { c >> 1 })) ^ !0
+        });
+        with(|s| (s.gothic, s.font) = (true, 0));
+        i18n_set(was);
+        assert_eq!(heads, [0x40675e20, 0x23613ccd, 0x4dc9ca76, 0x974a3091, 0xfc60cc3d], "{heads:#010x?}");
+    }
+
     #[test]
     fn urls_decode_as_strtol_reads_them() {
         assert_eq!(url_decode(b"a%20b+c"), b"a b c");

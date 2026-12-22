@@ -4639,6 +4639,26 @@ mod tests {
         }
     }
 
+    // Where the name's chip stands beside the title, and the question cards, in both themes: each rect filled
+    // (recorded on 65ab28c9).
+    #[cfg(all(target_arch = "aarch64", target_os = "macos"))] // (the machine the values were recorded on)
+    #[test]
+    fn the_names_chip_and_the_question_card_keep_their_places() {
+        i18n_set("en");
+        let crcs = crate::theme::theme_crcs(1500, 1900, |c| {
+            for (k, w) in [1460, 1100, 700].into_iter().enumerate() {
+                canvas_fill(c, name_chip(Rect::new(10, 20 + 200 * k as i32, w, 1200)), 60 * k as u8);
+            }
+            let g = Geo { card: Rect::new(10, 620, 1480, 1270), ..Default::default() };
+            for (k, (lines, buttons, stacked)) in [(2, 2, false), (1, 3, true)].into_iter().enumerate() {
+                let (q, in_) = ask_card(&g, lines, buttons, stacked);
+                canvas_fill(c, q, 200 - 90 * k as u8);
+                canvas_fill(c, in_, 150 - 90 * k as u8);
+            }
+        });
+        assert_eq!(crcs, [[0xe13b5b4d, 0x10c959c2], [0xafbbff9f, 0xc03e5e77], [0x7803532f, 0x0eb4a401]], "{crcs:#010x?}");
+    }
+
     fn app(w: i32, h: i32) -> App {
         let mut a = App { w, h, dpi: 300.0, ..Default::default() };
         assert_eq!(canvas_init(&mut a.screen, w, h), 0);

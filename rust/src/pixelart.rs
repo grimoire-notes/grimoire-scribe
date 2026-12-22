@@ -1305,3 +1305,33 @@ pub fn pixel_point(p: &PixelEd, name: &str) -> Option<(f32, f32)> {
     let h = p.hits.h.iter().find(|h| h.id == id && h.arg == arg)?;
     Some(((h.r.x + h.r.w / 2) as f32, (h.r.y + h.r.h / 2) as f32))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // The pixel editor with each of its cards, and where the Stickers sheet's header puts New pixel art, in both
+    // themes (recorded on 65ab28c9).
+    #[cfg(all(target_arch = "aarch64", target_os = "macos"))] // (the machine the values were recorded on)
+    #[test]
+    fn the_editor_and_its_header_button_keep_their_places() {
+        i18n_apply("en");
+        let crcs = [Card::None, Card::Custom(24, 40), Card::Lose(8, 8)].map(|card| {
+            crate::theme::theme_crcs(1860, 2480, |c| {
+                let mut a = App { w: c.w, h: c.h, ..Default::default() };
+                std::mem::swap(&mut a.screen, c);
+                let mut p = PixelEd { swatch: 15, card, ..Default::default() };
+                pixel_draw(&mut p, &mut a);
+                std::mem::swap(&mut a.screen, c);
+            })
+        });
+        assert_eq!(crcs, [[[0x4626a67e, 0x3329f5b2], [0xe0ab6b6b, 0xb1c4791a], [0xa2f9cca6, 0x8a5f99b9]], [[0x3a06f409, 0x1f99dbf4], [0xfd0729b2, 0x9627dc77], [0xb7de14a1, 0x8f04f0b8]], [[0xaea68cb8, 0x32d45bb4], [0xe45ceec2, 0x886ede1c], [0x86bcefa4, 0xeecc8987]]], "{crcs:#010x?}");
+        let crcs = crate::theme::theme_crcs(1600, 1000, |c| {
+            for (k, (w, title, right)) in [(1560, "Stickers", 1560), (1560, "Stickers (12)", 1200), (900, "Stickers (12)", 700), (700, "Stickers (500)", 400)].into_iter().enumerate() {
+                let card = Rect::new(10, 10 + 240 * k as i32, w, 900);
+                canvas_fill(c, pixel_entry_rect(card, title, 10 + right), 50 * k as u8);
+            }
+        });
+        assert_eq!(crcs, [[0xcca70ccb, 0xb7c23589], [0x0d65e8e7, 0x3545fe5b], [0x3dc9d4ca, 0xcb988c91]], "{crcs:#010x?}");
+    }
+}

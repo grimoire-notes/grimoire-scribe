@@ -5305,6 +5305,17 @@ mod names_tests {
         ui_set_theme(UiTheme::Gothic);
     }
 
+    // The same tag at three densities, in both themes (recorded on 65ab28c9).
+    #[cfg(all(target_arch = "aarch64", target_os = "macos"))] // (the machine the values were recorded on)
+    #[test]
+    fn a_names_tag_draws_what_it_drew() {
+        let crcs = crate::theme::theme_crcs(700, 200, |c| {
+            name_tag(c, Rect::new(20, 20, 320, tag_h()), "Notes");
+            name_tag(c, Rect::new(360, 20, 300, tag_h()), "A notebook with a long name");
+        });
+        assert_eq!(crcs, [[0xa3b89f3e, 0x519f9bca], [0xa8c6526f, 0x718bed4f], [0x0ef58402, 0xd87e89e4]], "{crcs:#010x?}");
+    }
+
     // Names alone can make the rows fewer cards: the same 30 notebooks, five of them with names long enough that a row's
     // tags no longer fit across, have fewer cards a row, though their count crossed no step of the grid.
     #[test]
