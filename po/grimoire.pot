@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Grimoire 2.5.0-beta.0\n"
 "Report-Msgid-Bugs-To: https://github.com/ganten1998/grimoire-scribe/issues\n"
-"POT-Creation-Date: 2026-12-21 17:36-0600\n"
+"POT-Creation-Date: 2026-12-21 18:25-0600\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -1675,7 +1675,7 @@ msgstr ""
 msgid "Picture"
 msgstr ""
 
-#. TRANSLATORS: the title of Settings > Font, the list of fonts Classic can be drawn in.
+#. TRANSLATORS: the title of Settings > Font, the list of fonts the style in use can be drawn in.
 #: rust/src/browser.rs rust/src/library.rs
 msgid "Font"
 msgstr ""
@@ -8476,9 +8476,9 @@ msgstr ""
 msgid "Exit"
 msgstr ""
 
-#. TRANSLATORS: (Settings, Classic only) the row that opens the Font sheet, with the font in use
-#. by its short name, never translated ("Terminess", "Atkinson", "Noto Sans", "Literata"; one of
-#. your own fonts by its family's name, cut short if it is long).
+#. TRANSLATORS: (Settings) the row that opens the Font sheet, with the font in use by its short name,
+#. never translated ("Terminess", "Atkinson", "Noto Sans", "Literata"; one of your own fonts by its
+#. family's name, cut short if it is long), or in Gothic with no font chosen the sheet's "Theme's own".
 #: rust/src/library.rs
 #, c-format
 msgid "Font: %s"
@@ -8561,6 +8561,13 @@ msgstr ""
 #. TRANSLATORS: (a row of Your fonts, greyed) the font Grimoire was set to is no longer in the folder.
 #: rust/src/library.rs
 msgid "File missing."
+msgstr ""
+
+#. TRANSLATORS: (Settings > Font, in Gothic) the first of the built-in fonts: the style's own pixel faces, no
+#. font chosen. Drawn in them at 44 px bold in its row (about 1000 px sideways, two abreast), and at the title
+#. size over the sample; also after "Font: " on Settings' Font row.
+#: rust/src/library.rs
+msgid "Theme's own"
 msgstr ""
 
 #. TRANSLATORS: the Font sheet's sample sentence, drawn in each font at 44 px, at most two lines of

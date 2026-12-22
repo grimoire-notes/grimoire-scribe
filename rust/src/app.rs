@@ -817,9 +817,9 @@ pub fn app_init(a: &mut App, w: i32, h: i32, dpi: f32) -> i32 {
         return -1;
     }
     ui_set_theme(if a.settings.theme == UiTheme::Classic as i32 { UiTheme::Classic } else { UiTheme::Gothic });
-    font_set_family(a.settings.font.max(0) as usize);
-    // A font of the owner's own (font=file:...), if it passed its check and the crash guard lets it in:
-    // before the first screen is drawn, so that screen is the one the guard waits for.
+    // Each theme's family, and the theme's font of the owner's own (font=file:..., font_gothic=file:...), if it
+    // passed its check and the crash guard lets it in: before the first screen is drawn, so that screen is the
+    // one the guard waits for.
     crate::userfonts::userfonts_apply(a);
     display_set_invert(a.settings.invert);
     // The renderer's fingerprint, taken here once for the process and the jobs it forks: before any screen reads a
@@ -3889,15 +3889,12 @@ pub fn app_probe(a: &mut App, key: &str, out: &mut String, cap: usize) -> i32 {
         }
     } else if key == "settings.theme" {
         csnprintf!(out, cap, "%s", if st.theme == UiTheme::Classic as i32 { "classic" } else { "gothic" });
-    } else if key == "settings.font" {
-        // (terminess for a font this version does not have: settings.kept.font has the file's value)
-        if st.font_file.is_empty() {
-            csnprintf!(out, cap, "%s", FONT_FAMILIES[clampi(st.font, 0, FONT_FAMILIES.len() as i32 - 1) as usize].id);
-        } else {
-            csnprintf!(out, cap, "file:%s", st.font_file.as_str());
-        }
-    } else if key == "settings.font_bold" {
-        csnprintf!(out, cap, "%s", st.font_bold.as_str());
+    } else if let Some((t, keys)) = THEME_FONTS.iter().enumerate().find(|(_, k)| key.strip_prefix("settings.") == Some(k.font)) {
+        // Each theme's font line (#618): settings.font, settings.font_gothic ("" for the theme's own faces; the
+        // default for a font this version does not have: settings.kept.<key> has the file's value)
+        csnprintf!(out, cap, "%s", &theme_font_value(&st.fonts[t], keys));
+    } else if let Some((t, _)) = THEME_FONTS.iter().enumerate().find(|(_, k)| key.strip_prefix("settings.") == Some(k.bold)) {
+        csnprintf!(out, cap, "%s", st.fonts[t].bold.as_str());
     } else if key == "settings.pdf_gamma" {
         // darker lines in imported PDFs as settings.ini says it (2.2): 1.0, 1.5 or 2.0
         csnprintf!(out, cap, "%s", crate::pdfwork::Gamma::from_index(st.pdf_gamma).name());
@@ -3923,11 +3920,13 @@ pub fn app_probe(a: &mut App, key: &str, out: &mut String, cap: usize) -> i32 {
         let line = text.split(|&c| c == b'\n').find_map(|l| l.strip_prefix(b"home=")).unwrap_or_default();
         csnprintf!(out, cap, "%s", String::from_utf8_lossy(line).as_ref());
     } else if key == "font" {
-        // Classic's font in use: a family's id, or file:<path> while a font of the owner's own draws
-        if font_own() && crate::userfonts::userfonts_in_use(st.font_file.as_str()) {
-            csnprintf!(out, cap, "file:%s", st.font_file.as_str());
+        // The theme in use's font drawing now: a family's id, file:<path> while a font of the owner's own draws,
+        // or "theme" for the theme's own faces (#618)
+        let file = settings_theme_font(st).file;
+        if font_own() && crate::userfonts::userfonts_in_use(file.as_str()) {
+            csnprintf!(out, cap, "file:%s", file.as_str());
         } else {
-            csnprintf!(out, cap, "%s", FONT_FAMILIES[font_family()].id);
+            csnprintf!(out, cap, "%s", font_theme_family(ui_theme()).map_or("theme", |f| FONT_FAMILIES[f].id));
         }
     } else if key == "font.guard" {
         csnprintf!(out, cap, "%s", &crate::userfonts::userfonts_guard_probe()); // the crash guard's marks
@@ -4856,7 +4855,7 @@ pub fn app_global_action(a: &mut App, action: i32, src: ActionSrc) -> bool {
         SHORTCUT_THEME => {
             a.settings.theme = if a.settings.theme == UiTheme::Classic as i32 { UiTheme::Gothic as i32 } else { UiTheme::Classic as i32 };
             ui_set_theme(if a.settings.theme == UiTheme::Classic as i32 { UiTheme::Classic } else { UiTheme::Gothic });
-            crate::userfonts::userfonts_apply(a); // (Classic's own font, if it has one; Gothic holds none)
+            crate::userfonts::userfonts_apply(a); // (the theme's own choice of font, #618)
             httpd_restyle(ui_theme() == UiTheme::Gothic); // (the share pages, if Live view is on)
             relayout = true;
         }

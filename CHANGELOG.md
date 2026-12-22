@@ -278,6 +278,14 @@
   time it connects, so a new browser, profile or app starts from them instead of the defaults. "As on the Kindle" is
   kept too, as following the device's light. With nothing kept, Brightness starts at 90% and Warmth halfway (12 of
   24). A Warmth set to the device's own level stays that level; only "As on the Kindle" follows the light.
+- **A font for Gothic too** (#618). Settings > Display > Font is in Gothic as well as Classic, and each style keeps a
+  font of its own. In Gothic the sheet's first row, Theme's own, is Gothic's pixel faces, as before; Terminess,
+  Atkinson Hyperlegible Next, Noto Sans, Literata or one of your own fonts draw Gothic's text, bold and capitals,
+  while its titles stay blackletter and paper labels and icons stay Terminess. Switching the style applies that
+  style's font at once. A font chosen for either style counts as in use: Files refuses to delete it ("Font in use.")
+  and a rename carries the setting along. The choice is `font_gothic=` (and `font_gothic_bold=`) in settings.ini,
+  written only once Gothic has a font, so nothing changes until one is picked; older versions keep the lines and draw
+  Gothic's own faces. The share pages keep Gothic's pixel look for now.
 
 <!-- RELEASE-PLACEHOLDER (2.5.0): what 2.5.0 brings after 2.4.0-beta.1 (nebuff's Polish and Japanese texts, fixes, new features), one entry each in plain words, then delete this line. -->
 

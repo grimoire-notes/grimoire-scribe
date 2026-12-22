@@ -694,8 +694,8 @@ fn fit_in(bl: &[Block], w: i32, room: i32) -> Fit {
 
 thread_local! {
     /// note_set's answers: the notes (their text's place and length), the screen's width and height,
-    /// the look, Classic's font (2.1, Settings > Font; 0 in Gothic, which has one) and the body type's
-    /// size, and how note_fit set them.
+    /// the look, the theme's font (Settings > Font, as font_look numbers it: Classic's since 2.1, Gothic's
+    /// since #618) and the body type's size, and how note_fit set them.
     static NOTE_FIT: RefCell<Vec<((usize, usize, i32, i32, bool, usize, u32), Fit)>> = const { RefCell::new(Vec::new()) };
 }
 #[cfg(test)]
@@ -707,7 +707,7 @@ thread_local! {
 /// note_set's answer for the notes in a body w wide and room high (the full-screen browser's
 /// reader), found once for each note, size, look and font as note_set's is.
 fn note_set_in(md: &'static str, bl: &[Block], w: i32, room: i32) -> Fit {
-    let family = if gothic() { 0 } else { font_look() };
+    let family = font_look();
     let key = (md.as_ptr() as usize, md.len(), w, room, gothic(), family, ui_text_size().to_bits());
     if let Some(f) = NOTE_FIT.with_borrow(|v| v.iter().find(|e| e.0 == key).map(|e| e.1)) {
         return f;

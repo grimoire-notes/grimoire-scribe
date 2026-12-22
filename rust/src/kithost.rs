@@ -171,14 +171,13 @@ pub fn kit_metric(id: i32, body: (i32, i32), status_bar_h: i32) -> i32 {
         M_SCALE_MILLI => ui_px(1000.0),
         M_DPI => ui_px(300.0),
         M_THEME => (ui_theme() == UiTheme::Classic) as i32,
-        // (Classic's family of Settings > Font, 4 for the reader's own font, and 5 for Gothic's faces)
+        // (the theme's font of Settings > Font: its family, 4 for the reader's own font, and 5 for Gothic's own
+        // faces; #618: Gothic too can have a font chosen)
         M_FONT => {
-            if gui_gothic() {
-                5
-            } else if font_own() {
+            if font_own() {
                 4
             } else {
-                font_family() as i32
+                font_theme_family(ui_theme()).map_or(5, |f| f as i32)
             }
         }
         M_STATUS_BAR_H => status_bar_h,

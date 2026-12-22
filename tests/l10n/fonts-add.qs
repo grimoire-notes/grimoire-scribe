@@ -3,7 +3,8 @@
 # storage: 1
 # copy: tests/fixtures/fonts/good fonts
 # make l10n-check runs this in every language, in Classic (in Terminess, and in each other font in English and
-# Spanish), with GRIMOIRE_CHECK_FIT=1 and files_card=1: Add a font... (2.2, issue #161). Settings > Font with no
+# Spanish) and in Gothic with each font chosen for it (English and Spanish, #618), with GRIMOIRE_CHECK_FIT=1 and
+# files_card=1: Add a font... (2.2, issue #161). Settings > Font with no
 # fonts of your own (the row under the folder's text), upright and sideways; the font pick it opens (its title, the
 # Kindle's own fonts folder first), that folder's fonts and a font's card (Add to fonts), upright and sideways; the
 # sheet again with the row waiting for the copy (GRIMOIRE_BG_DELAY_MS holds each job back), then the new font being
@@ -11,7 +12,6 @@
 # only)
 # rust-only
 wait 300
-expect settings.theme is classic
 tap library settings
 wait 50
 tap library settings.cat.1
