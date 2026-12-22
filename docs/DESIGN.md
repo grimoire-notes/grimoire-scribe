@@ -2127,8 +2127,8 @@ capped at 1 GiB plus its margin, never left without one. Both caps are a Linux k
 `linux-kernel` feature (PORTING.md) applies them too, except that a child there that cannot read its size gets no
 address-space cap (an allocator there may hold more than 1 GiB from the start); the host build on macOS applies
 nothing. From 2.4 a third cap, `RLIMIT_CPU` (`child_cpu_budget`, `child_cpu_apply`): a bgjob child's processor time
-by its kind (the PDF mirror 60 minutes; previews, compaction and a PDF's import slice 30; the map layouts, templates,
-imports of folders, font checks, file previews, copies, Empty trash and package pictures 10; the detached child the
+by its kind (the PDF mirror 60 minutes; previews, compaction, the ink ledger and a PDF's import slice 30; the map
+layouts, templates, imports of folders, font checks, file previews, copies, Empty trash and package pictures 10; the detached child the
 sum of its jobs'), a share render child's 5 minutes, soft, with 5 s more hard, never raised. Each is far past what
 the job takes on the Kindle, so it ends a child that spins and never one that is getting somewhere; a worker a child
 starts sets its own, lower limit under it (each budget is at least every worker's). Live view's viewers take none:
