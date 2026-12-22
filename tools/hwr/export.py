@@ -254,6 +254,7 @@ def export(a):
 def fixture(folder):
     """A tiny model of random weights, three units of synthetic ink and the numbers `run` gives for
     them: the on-device runtime's test, which needs no trained weights."""
+    import decode
     rng = np.random.default_rng(404)
     cfg = dict(n_features=features.N_FEATURES, conv=6, kernel=7, stride=3, hidden=5, layers=2, n_out=len(text.ALPHABET) + 1)
     tensors = [rng.uniform(-0.6, 0.6, s) for s in shapes_of(cfg)]
@@ -284,6 +285,7 @@ def fixture(folder):
             "logp_first": np.round(logp[0], 4).tolist(),
             "logp_last": np.round(logp[-1], 4).tolist(),
             "text": best_path(logp, alphabet),
+            "confidence": round(decode.confidence(logp), 6),
         })
     with open(os.path.join(folder, "expected.json"), "w") as f:
         json.dump({"spec": features.SPEC_VERSION, "units": units}, f, separators=(",", ":"))

@@ -467,6 +467,10 @@ class TestReadingAsChars(unittest.TestCase):
             self.assertEqual(got, u["beam"])
             self.assertAlmostEqual(score, u["score"], places=3)
             self.assertEqual(rd.read(logp), u["beam"])
+            self.assertAlmostEqual(decode.confidence(logp), u["confidence"], places=6)
+        self.assertEqual(d["floor"], decode.DRAWING_FLOOR)
+        self.assertEqual([u["confidence"] < d["floor"] for u in d["units"]], [False] * 6 + [True, False],
+                         "the lone character at a half is under the floor, the rest over it")
 
 
 # ---------------------------------------------------------------------------------------------
@@ -495,6 +499,17 @@ class TestConfidence(unittest.TestCase):
         self.assertLess(decode.confidence(unsure), decode.DRAWING_FLOOR)
         self.assertEqual(decode.confidence(self.logp([(0, 0.9)] * 5)), 0.0, "nothing named")
         self.assertEqual(decode.confidence([]), 0.0)
+
+    def test_the_tiny_models_units(self):
+        """fixtures/tiny/expected.json holds the confidence the runtime's test (hwr.rs) gives its units."""
+        import export
+        import features
+        with open(os.path.join(HERE, "fixtures", "tiny", "expected.json")) as f:
+            d = json.load(f)
+        cfg, _, tensors, _ = export.read_model(os.path.join(HERE, "fixtures", "tiny", "model.bin"))
+        for u in d["units"]:
+            logp = export.run(cfg, tensors, features.features([np.array(s) for s in u["strokes"]]))
+            self.assertAlmostEqual(decode.confidence(logp), u["confidence"], places=5)
 
 
 class TestFlags(unittest.TestCase):

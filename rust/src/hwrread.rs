@@ -7,6 +7,7 @@
 //!   the network; a word the list does not hold costs a penalty once, and nothing is ever forbidden. A character
 //!   written alone, or characters written apart, are read as characters (`Reader::as_chars`), with constants of
 //!   their own.
+//! - `confidence`: how sure the network is of the characters it names; a line under `DRAWING_FLOOR` is a drawing.
 //!
 //! The tests read `tools/hwr/fixtures/decode/`: a tiny language model, outputs made by hand and what the reference
 //! reads them as.
@@ -25,6 +26,9 @@ pub const ALONE: u8 = 1;
 pub const APART: u8 = 2;
 /// Contexts kept before the cache starts again: 768 bytes each, so at most about 6 MB.
 const CACHE_MAX: usize = 8192;
+/// A line whose characters the network names with less confidence than this is a drawing, a sketch or a scribble,
+/// and a page's reading leaves it out (`decode.DRAWING_FLOOR`, which says how it was measured).
+pub const DRAWING_FLOOR: f64 = 0.6;
 
 /// A character's symbol: the edge, or its place in the alphabet from 1.
 pub fn symbol(ch: char) -> Option<u8> {
@@ -256,6 +260,25 @@ fn argmax(row: &[f64]) -> usize {
         }
     }
     best
+}
+
+/// How sure the network is of the characters it names: the mean probability of the likeliest output over the frames
+/// where that output is not the blank, 0 when it is the blank in every frame (`decode.confidence`). `logp` is frames
+/// rows of `n_out` outputs.
+pub fn confidence(logp: &[f64], n_out: usize) -> f64 {
+    let (mut sum, mut named) = (0.0, 0usize);
+    for row in logp.chunks_exact(n_out) {
+        let v = argmax(row);
+        if v != 0 {
+            sum += row[v].exp();
+            named += 1;
+        }
+    }
+    if named == 0 {
+        0.0
+    } else {
+        sum / named as f64
+    }
 }
 
 /// A prefix the search holds: the log-probabilities of the network's paths that give it ending in a blank and in
@@ -575,7 +598,34 @@ mod tests {
             let want = d.num(d.get(u, "score"));
             assert!((score - want).abs() <= 0.5e-4 + 1e-9, "unit {ui}: score {score} against {want}");
             assert_eq!(rd.read(&logp), got);
+            let (sure, want) = (confidence(&logp, V), d.num(d.get(u, "confidence")));
+            assert!((sure - want).abs() <= 0.5e-6 + 1e-9, "unit {ui}: confidence {sure} against {want}");
         }
+        assert_eq!(DRAWING_FLOOR, d.num(d.get(0, "floor")), "the reference's floor");
+    }
+
+    /// decode.py's own test (TestConfidence), and a line a little either side of the floor.
+    #[test]
+    fn only_the_frames_that_name_a_character_say_how_sure_the_network_is() {
+        // (a frame for each (output, its probability), the rest shared evenly)
+        let logp = |frames: &[(usize, f64)]| -> Vec<f64> {
+            let mut out = Vec::new();
+            for &(v, p) in frames {
+                let mut row = vec![((1.0 - p) / (V - 1) as f64).ln(); V];
+                row[v] = p.ln();
+                out.extend(row);
+            }
+            out
+        };
+        let sure = |frames: &[(usize, f64)]| confidence(&logp(frames), V);
+        assert!((sure(&[(0, 0.99), (34, 0.97), (0, 0.99), (35, 0.95), (0, 0.6)]) - 0.96).abs() < 1e-9, "the blanks do not count");
+        assert!((sure(&[(0, 0.99), (17, 0.4), (0, 0.99), (50, 0.5)]) - 0.45).abs() < 1e-9);
+        assert_eq!(sure(&[(0, 0.9); 5]), 0.0, "nothing named");
+        assert_eq!(sure(&[]), 0.0);
+        assert!(sure(&[(3, 0.7), (0, 0.9), (9, 0.501)]) >= DRAWING_FLOOR);
+        assert!(sure(&[(3, 0.7), (0, 0.9), (9, 0.499)]) < DRAWING_FLOOR);
+        // (as likely as the blank is not named: the first of equals, as the reference has it)
+        assert_eq!(confidence(&vec![(1.0 / V as f64).ln(); V], V), 0.0);
     }
 
     #[test]

@@ -6,26 +6,31 @@
 //! ```text
 //! grimoire-ink-text 1
 //! page <the page file: inode:size:mtime:mtime_nsec>
-//! reader <the recognizer: id version digest feature-spec>
+//! reader <the recognizer: id version digest feature-spec> <READING>
 //! <x0> <y0> <x1> <y1>\t<a line's text>
 //! ...
 //! ```
 //!
 //! one line of text per line of writing the page reader found (hwrpage.rs), top to bottom, with its box in page
-//! pixels. A page whose file or recognizer is no longer the one its text says is read again; a page that has no
-//! text file has not been read. The job (BgKind::ReadInk) reads in the background child, a slice at a time, the
+//! pixels. A line the network names with little confidence is a drawing and has none (hwrread::DRAWING_FLOOR): its
+//! letters are guesses, and Find would offer them. A page whose file, recognizer or READING is no longer the one its
+//! text says is read again; a page that has no text file has not been read. The job (BgKind::ReadInk) reads in the background child, a slice at a time, the
 //! pages of one notebook or of all of them, and stops with Grimoire.
 
 use crate::hwr::{features, Pt};
 use crate::hwrpage::{segment, writing_ink};
 use crate::hwrpkg::{recognizer_active, recognizer_load, Recognizer};
-use crate::hwrread::Reader;
+use crate::hwrread::{confidence, Reader, DRAWING_FLOOR};
 use crate::prelude::*;
 use std::os::unix::fs::MetadataExt;
 
 /// The folder of a notebook's page texts.
 pub const INK_INDEX_DIR: &str = ".ink-index";
 const MAGIC: &str = "grimoire-ink-text 1";
+/// How a page is read, beside the recognizer it is read with: raised whenever the same ink would read otherwise
+/// (what hwrpage.rs takes for writing and for a line, what is left out here), so the pages read before are read
+/// again. 2: long straight strokes and drawings left out; a text with no number is from before them.
+const READING: u32 = 2;
 /// A run's time, by the machine's clock: then it ends CODE_MORE and is queued again behind whatever ranks higher.
 pub const READ_SLICE_MS: u32 = 20_000;
 pub const CODE_MORE: i32 = 3;
@@ -78,8 +83,13 @@ fn page_text_serialize(page: &str, reader: &str, lines: &[TextLine]) -> Vec<u8> 
     s.into_bytes()
 }
 
+/// What the texts read now are stamped with (their `reader` line): the recognizer and READING.
+fn reader_stamp(r: &Recognizer) -> String {
+    format!("{} {READING}", r.stamp())
+}
+
 /// A page read: its writing (the ink erasing hid left out) found as lines, each line's ink read by the network and
-/// the reader. Lines that read as nothing are left out.
+/// the reader. Drawings (DRAWING_FLOOR) and lines that read as nothing are left out.
 pub fn read_page_text(r: &Recognizer, reader: &Reader, p: &Page, dpi: f32) -> Vec<TextLine> {
     let mut drop = vec![false; p.strokes.len()];
     page_droppable(p, dpi, &mut drop);
@@ -92,6 +102,9 @@ pub fn read_page_text(r: &Recognizer, reader: &Reader, p: &Page, dpi: f32) -> Ve
             continue;
         }
         let logp: Vec<f64> = r.model.run(&x).into_iter().map(f64::from).collect();
+        if confidence(&logp, r.model.n_out) < DRAWING_FLOOR {
+            continue;
+        }
         let text = reader.read(&logp).split_whitespace().collect::<Vec<_>>().join(" ");
         if text.is_empty() {
             continue;
@@ -181,7 +194,7 @@ pub fn bg_read_ink(id: &str, dpi: f32) -> i32 {
             return -1;
         }
     };
-    let stamp = r.stamp();
+    let stamp = reader_stamp(&r);
     let until = real_now_ms() + READ_SLICE_MS as u64;
     let ids: Vec<String> = if id.is_empty() {
         let mut all = Vec::new();
@@ -345,6 +358,7 @@ mod tests {
         let first = std::fs::read(&text).expect("the page's text is written");
         let (page, reader, _) = page_text_parse(&first).unwrap();
         assert!(reader.starts_with("org.example.tiny 1.0.0 "));
+        assert!(reader.ends_with(&format!(" {} {READING}", crate::hwr::SPEC_VERSION)));
         assert_eq!(Some(page), page_stamp(&format!("{dir}/p{}.qpg", nb.page_ids[0])));
         let before = std::fs::metadata(&text).unwrap().modified().unwrap();
         assert_eq!(bg_read_ink(nb.id.as_str(), 300.0), 0);
@@ -358,6 +372,13 @@ mod tests {
         assert!(ink_text_search(&nb, "doctor", 5).is_empty());
         assert_eq!(ink_text_lines(&nb).len(), 1);
 
+        // a page read before the drawings were left out (a stamp with no READING) is read again, once
+        let old = reader.strip_suffix(&format!(" {READING}")).unwrap();
+        write_file_atomic(&text, &page_text_serialize(&stamp, old, &[line.clone()]));
+        assert_eq!(bg_read_ink(nb.id.as_str(), 300.0), 0);
+        assert_eq!(std::fs::read(&text).unwrap(), first, "what it had is gone, the tiny model being sure of nothing");
+        assert!(ink_text_search(&nb, "the dentist", 5).is_empty());
+
         // a page no longer in the notebook takes its text with it
         let gone = format!("{dir}/{INK_INDEX_DIR}/p999999.txt");
         std::fs::write(&gone, b"x").unwrap();
@@ -366,18 +387,59 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
     }
 
+    /// The fixture's tiny random model, which is sure of nothing, with this much added to its output for "a": the
+    /// more, the surer it reads "a" everywhere.
+    fn sure_of_a(more: f32) -> Recognizer {
+        let mut blob = include_bytes!("../../tools/hwr/fixtures/tiny/model.bin").to_vec();
+        let symbol = 1 + (b'a' - b' ') as usize;
+        // (the outputs' biases are the last weights, with the word list after them)
+        let at = blob.len() - "the\nand\nof\n".len() - 4 * (96 - symbol);
+        let b = f32::from_le_bytes(blob[at..at + 4].try_into().unwrap());
+        blob[at..at + 4].copy_from_slice(&(b + more).to_le_bytes());
+        Recognizer { it: WidgetInstall::default(), model: crate::hwr::Model::parse(&blob).unwrap(), lm: None }
+    }
+
     #[test]
-    fn the_tiny_model_reads_a_synthetic_page() {
-        use crate::hwrpkg::Recognizer;
-        let model = crate::hwr::Model::parse(include_bytes!("../../tools/hwr/fixtures/tiny/model.bin")).unwrap();
-        let r = Recognizer { it: WidgetInstall::default(), model, lm: None };
-        let reader = Reader::new(None, &r.model.alphabet).unwrap();
+    fn a_line_the_network_is_unsure_of_is_a_drawing() {
         let p = two_lines();
-        // (the tiny random model reads nonsense or nothing: what is checked is the lines and their boxes)
-        let lines = read_page_text(&r, &reader, &p, 300.0);
-        assert!(lines.len() <= 2);
-        for l in &lines {
-            assert!(l.bbox[0] >= 100 && l.bbox[2] <= 100 + 2 * 260 + 200 && l.bbox[1] < l.bbox[3]);
+        let ink = writing_ink(&p, None);
+        let found = segment(&ink);
+        assert_eq!(found.len(), 2);
+        let (mut kept, mut left) = (0, 0);
+        for more in (0..=40).map(|k| k as f32 * 0.25) {
+            let r = sure_of_a(more);
+            let reader = Reader::new(None, &r.model.alphabet).unwrap();
+            let sure: Vec<f64> = found
+                .iter()
+                .map(|l| {
+                    let strokes: Vec<&[Pt]> = l.iter().map(|&j| ink[j].as_slice()).collect();
+                    let logp: Vec<f64> = r.model.run(&features(&strokes, None)).into_iter().map(f64::from).collect();
+                    confidence(&logp, r.model.n_out)
+                })
+                .collect();
+            let lines = read_page_text(&r, &reader, &p, 300.0);
+            assert_eq!(lines.len(), sure.iter().filter(|&&s| s >= DRAWING_FLOOR).count(), "{more} more: {sure:?}");
+            for l in &lines {
+                assert!(l.bbox[0] >= 100 && l.bbox[2] <= 100 + 2 * 260 + 200 && l.bbox[1] < l.bbox[3]);
+            }
+            kept += lines.len();
+            left += found.len() - lines.len();
         }
+        assert!(kept > 0 && left > 0, "either side of the floor: {kept} lines kept, {left} left out");
+    }
+
+    #[test]
+    fn a_strike_through_a_line_is_not_read() {
+        let r = sure_of_a(20.0);
+        let reader = Reader::new(None, &r.model.alphabet).unwrap();
+        let mut p = two_lines();
+        let clean = read_page_text(&r, &reader, &p, 300.0);
+        assert_eq!(clean.len(), 2);
+        let mut s = Stroke { tool: TOOL_BALLPOINT, ..Default::default() };
+        for i in 0..40 {
+            s.pts.push(PenSample { x: 80.0 + i as f32 * 18.0, y: 300.0, pressure: 0.5, t_ms: 5000 + i, ..Default::default() });
+        }
+        p.strokes.push(Box::new(s));
+        assert_eq!(read_page_text(&r, &reader, &p, 300.0), clean, "the page's lines and boxes as without it");
     }
 }

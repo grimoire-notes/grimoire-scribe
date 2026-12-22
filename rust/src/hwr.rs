@@ -773,12 +773,18 @@ mod tests {
                 }
             }
             assert_eq!(best_path(&logp, m.n_out, &m.alphabet), d.string(d.get(u, "text")), "unit {ui}: text");
+            // How sure it is of them, from this network's own numbers.
+            let sure = crate::hwrread::confidence(&logp.iter().map(|&v| v as f64).collect::<Vec<_>>(), m.n_out);
+            let want = d.num(d.get(u, "confidence"));
+            assert!((sure - want).abs() <= 2e-6, "unit {ui}: confidence {sure} against {want}");
         }
     }
 
     /// A trained model on real ink, against what the reference read with it (neither is in the repository: the
     /// weights and the ink are private). GRIMOIRE_HWR_MODEL names a `model.bin`, GRIMOIRE_HWR_UNITS a file of JSON
-    /// lines, each a unit's `strokes`, the reference's `frames`, `best` and every frame's `logp`, one after another.
+    /// lines, each a unit's `strokes`, the reference's `rows`, `frames`, `best`, every frame's `logp`, one after
+    /// another, and its `confidence` (decode.confidence), which has to fall on the same side of the floor here, but for
+    /// one within a hair of it.
     /// Prints the time the reading took, on one core.
     #[test]
     #[ignore]
@@ -794,6 +800,7 @@ mod tests {
         let (mut beams, mut beams_same) = (0, 0);
         let mut beam_took = std::time::Duration::ZERO;
         let (mut n, mut same, mut near, mut chars, mut worst) = (0, 0, 0, 0usize, 0f64);
+        let (mut drawings, mut sides, mut ties, mut worst_sure) = (0, 0, 0, 0f64);
         let mut took = std::time::Duration::ZERO;
         let mut toks = vec![JsonTok::default(); 4_000_000];
         for line in text.lines() {
@@ -817,8 +824,18 @@ mod tests {
             for (g, w) in logp.iter().zip(&want) {
                 worst = worst.max((*g as f64 - w).abs());
             }
+            let lp: Vec<f64> = logp.iter().map(|&v| v as f64).collect();
+            let (sure, floor) = (crate::hwrread::confidence(&lp, m.n_out), crate::hwrread::DRAWING_FLOOR);
+            let sure_there = d.num(d.get(0, "confidence"));
+            worst_sure = worst_sure.max((sure - sure_there).abs());
+            drawings += (sure_there < floor) as usize;
+            if (sure < floor) == (sure_there < floor) {
+                sides += 1;
+            } else {
+                eprintln!("the other side of the floor: {sure} here, {sure_there} there");
+                ties += ((sure_there - floor).abs() < 1e-5) as usize;
+            }
             if let Some(rd) = &rd {
-                let lp: Vec<f64> = logp.iter().map(|&v| v as f64).collect();
                 let t1 = std::time::Instant::now();
                 let got = rd.read(&lp);
                 beam_took += t1.elapsed();
@@ -857,11 +874,16 @@ mod tests {
             took.as_secs_f64() * 1e3 / n as f64,
             took.as_secs_f64() * 1e3 / chars as f64
         );
+        eprintln!(
+            "confidence: worst difference {worst_sure:.2e}; {sides} of {n} on the same side of the floor, {drawings} of the \
+             reference's under it"
+        );
         if beams > 0 {
             eprintln!("beam search: {beams_same} of {beams} read the same; {:.1} ms a unit", beam_took.as_secs_f64() * 1e3 / beams as f64);
         }
         assert_eq!(same + near, n, "every reading that differs differs at a near tie");
         assert!(worst < 1e-2);
+        assert_eq!(sides + ties, n, "a line is a drawing here where it is one there, but at a near tie");
     }
 
     #[test]

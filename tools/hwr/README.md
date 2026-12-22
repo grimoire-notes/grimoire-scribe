@@ -119,7 +119,7 @@ runs record and warns, and the others are added by hand.
 
 `fixtures/tiny/` is the runtime's test: a model of random weights (9.8 KB), three units of ink and
 what `run` gives for them (the frame, every feature row, the best output per frame, the first and
-last frame's log-probabilities). It needs no trained weights and no font.
+last frame's log-probabilities, `decode.confidence`). It needs no trained weights and no font.
 
 ## Training data
 
@@ -684,8 +684,9 @@ the `chars_` constants above but `chars_frames` 3, as its units have 2 frames a 
 `expected.json` with the model's 96 values after six contexts (`\n` is the edge) and eight units
 of network output made by hand (each frame: every output at `rest` but those listed), each with
 its best path, how it is read (0 as words, 1 a character alone, 2 characters apart), its beam
-reading and that reading's score. In three of them the model and the list
-mend a letter (`roin`, `nap`, `thc`); a doubled letter, a word no list holds (`zork`) and letters
+reading and that reading's score, and its confidence, beside the floor under which a line is a
+drawing ("Everyday notes"; the lone capital, at a half, is under it). In three of them the model and
+the list mend a letter (`roin`, `nap`, `thc`); a doubled letter, a word no list holds (`zork`) and letters
 after a digit (`3pm`) are read as written; a lone capital (`A`) and a capital among letters apart
 (`t B a`), which the model would read small, are read as characters.
 
@@ -1449,8 +1450,10 @@ What the device does with a model, in `rust/src/`: `hwr.rs` (feature spec 1, the
 the network), `hwrread.rs` (the language model and the beam search: `decode.py` and `lm.py`'s
 `LM`, tested against `fixtures/decode/`, reading lone characters as `Reader.as_chars` does),
 `hwrpage.rs` (the page reader: `pagereader.py`, tested against `fixtures/pages/`), `hwrpkg.rs`
-(recognizer packages) and `hwrindex.rs` (the background reading into `.ink-index/` and the
-search). docs/FORMAT.md has the package and the index files.
+(recognizer packages) and `hwrindex.rs` (the background reading into `.ink-index/`, which leaves
+drawings out by `decode.py`'s floor, and the search). docs/FORMAT.md has the package and the index
+files. A change to what the page reader or the floor decides raises `hwrindex.rs`'s `READING`, so the
+pages a device has read are read again.
 
 - **Erased ink.** The index job leaves out what erasing hid (`page_droppable`, in the
   background child, at the dpi compaction checks it at). A word erased in part is an open case.

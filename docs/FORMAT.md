@@ -3405,15 +3405,18 @@ page into the notebook's `.ink-index/p<page ID>.txt`, as UTF-8 lines:
 ```text
 grimoire-ink-text 1
 page <inode>:<size>:<mtime>:<mtime_nsec>
-reader <recognizer id> <version> <first 16 hex of its digest> <feature spec>
+reader <recognizer id> <version> <first 16 hex of its digest> <feature spec> <reading>
 <x0> <y0> <x1> <y1>\t<the line's text>
 ```
 
-the second line the page file's identity when it was read, the third the recognizer that read it, then one
-line per line of writing the page reader found (tools/hwr/pagereader.py, rust/src/hwrpage.rs), top to bottom,
-with its box in page pixels. The writing is the ink a hand writes letters with (no highlighter, eraser, spray,
-shader or pixel-art cells) less the ink erasing hid. A page whose file or recognizer is not the one its text
-names is read again; texts of pages no longer in the notebook are removed. The job runs at start, after a
+the second line the page file's identity when it was read, the third the recognizer that read it and the number
+of the rules the page was read by (`READING` in hwrindex.rs, 2; a text without one is from before they were
+counted), then one line per line of writing the page reader found (tools/hwr/pagereader.py,
+rust/src/hwrpage.rs), top to bottom, with its box in page pixels. The writing is the ink a hand writes letters
+with (no highlighter, eraser, spray, shader or pixel-art cells) less the ink erasing hid and the long straight
+strokes (a strike, an X, a rule, an underline). A found line whose characters the network names with a mean
+probability under 0.6 is a drawing and is left out. A page whose file, recognizer or rules are not the ones its
+text names is read again; texts of pages no longer in the notebook are removed. The job runs at start, after a
 recognizer installs and as a notebook is left, after every other job, a slice of 20 seconds at a time; it is
 dropped when Grimoire ends and goes on from the pages read at the next start. Find (the editor's Find sheet)
 offers the lines that have what is typed, capitals and marks ignored, after the page names that have it. The
