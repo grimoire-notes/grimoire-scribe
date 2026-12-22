@@ -1388,7 +1388,7 @@ fn apphost_pause(a: &App) -> u32 {
 /// the last back-to-back pass that changed nothing, apphost_tick), one Clean refresh of all they covered. An app that
 /// asks for quick refreshes holds it back by asking for its next pass (apphost_holds_clean).
 fn apphost_wear_tick(a: &mut App, now: u32) {
-    a.app_view.going &= apphost_goes_on(a, now);
+    a.app_view.going &= apphost_goes_on(a);
     let Some(Worn { r: worn, at, .. }) = a.app_view.worn else { return };
     if a.app_view.input.pointer.is_down() || a.app_view.input.owed() || a.pen_action_down || !a.input_drained {
         return;
@@ -1444,10 +1444,11 @@ fn apphost_hold_clean(a: &mut App, now: u32) {
 }
 
 /// Whether an app that asks for quick refreshes (`spec.quick_refresh`: a game) goes on: the next pass it asked for is
-/// due within the pause.
-fn apphost_goes_on(a: &App, now: u32) -> bool {
+/// due within the pause. That is counted from now, not from the tick's start: a request's time runs from the call that
+/// asked, so one made late in a long tick would seem to be due later than the app said.
+fn apphost_goes_on(a: &App) -> bool {
     let v = &a.app_view;
-    v.quick_refresh && v.runtime.as_ref().and_then(|r| r.redraw_left(now)).is_some_and(|left| left < apphost_pause(a))
+    v.quick_refresh && v.runtime.as_ref().and_then(|r| r.redraw_left(now_ms())).is_some_and(|left| left < apphost_pause(a))
 }
 
 /// Whether an app that goes on (AppRun::going) holds the clean of what it refreshed fast so. It is told that it does

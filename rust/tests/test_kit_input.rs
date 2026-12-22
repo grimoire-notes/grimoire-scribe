@@ -1913,6 +1913,44 @@ fn an_app_that_asks_for_quick_refreshes_holds_the_clean_while_it_goes_on() {
     let _ = std::fs::remove_dir_all(root);
 }
 
+/// An app that asks for its next pass 100 ms ahead in every pass goes on whatever its passes take: one that asks late in
+/// a long tick, 60 ms after it began, does not let the clean out in play. It comes the pause after the app's last pass,
+/// a long one too.
+#[cfg(feature = "sim")]
+#[test]
+fn a_long_tick_does_not_let_the_clean_out_in_play() {
+    use RefreshMode::{Clean, Fast, Ui};
+    let root = fresh_root("quicklong");
+    let id = "test.ki.quicklong";
+    for late in [0, 30, 49, 50, 60, 99] {
+        // black, white and black, then the same picture to its thirtieth pass; from the first second on each tick takes
+        // `late` ms before the module asks
+        let mut a = quick_open_as(id, three_and_every(0), Some(30), true, 10_000);
+        let (mut got, mut last, mut k) = (Vec::new(), 0, 10);
+        while k <= 9_000 {
+            let long = if k >= 1_000 { late } else { 0 };
+            let drawn = a.app_view.last_draw_at();
+            sim_clock_set(Some(10_000 + k + long));
+            a.dirty = RECT_EMPTY;
+            grimoire::apphost::apphost_tick(&mut a, 10_000 + k);
+            if a.app_view.last_draw_at() != drawn {
+                last = k;
+            }
+            if !rect_is_empty(a.dirty) {
+                got.push((k, a.dirty_mode));
+            }
+            k += long.max(10);
+        }
+        assert!(a.app_view.status().starts_with("p030 "), "{}", a.app_view.status());
+        assert_eq!(got.len(), 3, "asked {late} ms after the tick began, the last pass at {last}: {got:?}");
+        assert_eq!(got[..2], [(100, Ui), (200, Fast)]);
+        assert!(got[2].1 == Clean && (last + 150..last + 150 + late.max(10)).contains(&got[2].0), "asked {late} ms after the tick began, the last pass at {last}: {got:?}");
+        app_done(a, id);
+    }
+    sim_clock_set(None);
+    let _ = std::fs::remove_dir_all(root);
+}
+
 /// An app that asks for ever does not hold the clean for ever: it goes once nothing has changed for ten seconds; and in
 /// an app that changes something now and then, five minutes after the first of what it covers, at the first pause in what
 /// changes. The app goes on after it: a change is refreshed fast as before, and what it covers is held, and bounded, anew.
