@@ -1435,20 +1435,22 @@ announcements: goingToScreenSaver draws the sleep screen, outOfScreenSaver is th
    so it never reads as ended while no writer is there; what an earlier reader left is thrown away)
    and everything above holds as it does for the node: the map, the gate, the identity. Four things
    differ, as a pipe has no kernel behind it to ask. Every frame carries the whole state, not what
-   changed. A writer that finds the pipe full never waits: it drops whole frames, and the next one
-   that fits comes after a SYN_DROPPED and its SYN_REPORT, where the viewer breaks the line and takes
-   a pen on the glass as one that comes down there (`raw_pump`), so a lift or a tap on the panel among
-   the dropped frames cannot leave a stroke drawing. A pipe holds up to a second of the pen while its
-   viewer stands in a send to a browser that takes nothing, so a frame older than the ink epoch
-   (`ink_since` in the shared frame) is not sent in it: a page may have been turned, or a password
-   typed, between the two. And the pressure is the one the writer was given: a platform that fits it
-   to its pen says how (`input_raw_pressure`, asked in the viewer), so the quick ink weighs what the
-   real ink will. Each viewer notes in the shared frame the newest frame it has taken from its pipe
-   and whether it stands waiting for more (`live_pen_pipes`): the platform knows from it which pipes
-   have a viewer, which samples a held main loop would have sent late, and a pipe that brings nothing
-   from a viewer whose browser takes nothing. Measured headless as below (the `pipe` run of
-   tests/live_pen_stall.py): p50 and p90 0.1 ms, max 0.2 ms, every frame delivered;
-   tests/live_pen_pipe.py has the viewers and the writer coming and going.
+   changed; whether a contact is new it does not say, so one that goes on as the viewer comes, wakes
+   or reads on after a drop is taken as a pen-down where the viewer first sees it. A writer that finds
+   the pipe full never waits: it drops whole frames, and the next one that fits comes after a
+   SYN_DROPPED and its SYN_REPORT, where the viewer breaks the line and takes a pen on the glass as
+   one that comes down there (`raw_pump`), so a lift or a tap on the panel among the dropped frames
+   cannot leave a stroke drawing. A pipe holds up to a second of the pen while its viewer stands in a
+   send to a browser that takes nothing, so a frame older than the ink epoch (`ink_since` in the
+   shared frame) is not sent in it: a page may have been turned, or a password typed, between the two.
+   And the pressure is the one the writer was given: a platform that fits it to its pen says how
+   (`input_raw_pressure`, asked in the viewer), so the quick ink weighs what the real ink will. Each
+   viewer notes in the shared frame the newest frame it has taken from its pipe and whether it stands
+   waiting for more (`live_pen_pipes`): the platform knows from it which pipes have a viewer, which
+   samples a held main loop would have sent late, and a pipe that brings nothing from a viewer whose
+   browser takes nothing. Measured headless as below (the `pipe` run of tests/live_pen_stall.py): p50
+   and p90 0.1 ms, max 0.2 ms, every frame delivered; tests/live_pen_pipe.py has the viewers and the
+   writer coming and going.
 
    A sample is known by its identity: the kernel's time of its frame in microseconds (u32,
    wrapping), the same for the raw node's frame the viewer reads and for the main loop's own event

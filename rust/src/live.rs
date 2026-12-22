@@ -110,8 +110,11 @@
 //!                pressure (0..65535), i8 tilt x, y (degrees, the screen's frame), u8 LIVE_PEN_AWAY,
 //!                LIVE_PEN_HOVER or LIVE_PEN_TOUCH, u8 flags (LIVE_ERASER, LIVE_SIDE, LIVE_SIDE2, LIVE_DOWN,
 //!                LIVE_GAP, LIVE_DRAW), u16 0. LIVE_GAP breaks the stroke, and only LIVE_DOWN starts
-//!                one. A stream starts at the newest sample, without LIVE_DOWN, so it never draws a
-//!                stroke it saw only the end of.
+//!                one. A stream from the ring starts at the newest sample, without LIVE_DOWN, so it
+//!                never draws a stroke it saw only the end of. A pipe (LiveRawMap.pipe) does not say
+//!                whether a contact is new: the first frame read of one that goes on as the viewer
+//!                comes, wakes or reads on after a drop has LIVE_DOWN, and it is judged as one that
+//!                came down there (live_raw_gate).
 //!   8 style      LIVE_STYLE_BYTES (live_style_payload): what the samples after it draw, before the
 //!                first and whenever it changes. u8 enabled (0: no quick ink, as on a menu), u8 the
 //!                tool (0..9), u8 white (white ink or the precise eraser), u8 whole (the stroke eraser,
