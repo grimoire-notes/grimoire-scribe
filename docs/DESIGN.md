@@ -1548,14 +1548,18 @@ announcements: goingToScreenSaver draws the sleep screen, outOfScreenSaver is th
    Past the newest sample the clock runs on for up to 8 ms, and the pen's way there is guessed
    (FastInk.guess): place, speed and acceleration by weighted least squares over the stroke's samples
    of the last 30 ms, cut short before a turn or a stop, before a lift that the falling pressure tells
-   of, and while its guesses of just now were more than 2 px off, 8 ms ahead. The guess is ink joined to
+   of, and while its guesses of just now were more than 2 px off, 8 ms ahead. Where the kernel's times
+   are not to be had, samples that waited are stamped as the main loop reads them, microseconds apart,
+   and a speed fitted to such a bunch sent the guess across the screen (on a stand-in): so there is none
+   from a stretch with more samples than one a ms, and none goes further than one and a half times the
+   pen's mean pace over the stretch. The guess is ink joined to
    the line's end and laid as one run with it, so a see-through tool is no darker where they meet, and
    the dot stands at its end, over the page too. It belongs to one draw: each place that draws the quick
    ink (the canvases, the pen's video, picture in picture) asks for its own just before, box() and draw()
    give it to a draw of that same time only (shown), and the next draw guesses again. Nothing keeps it:
    a recording takes the dot at the samples' own places (penReal), never any quick ink, and the page
    makes no other picture. There is none in white, with the pen up (the dot alone goes on), over lost
-   samples, where the tiles hold the line's end already, 100 ms after the last sample, in a hidden tab,
+   samples, where the tiles hold the line's end already, 100 ms after the last sample taken, in a hidden tab,
    while the Kindle shows no page, or after a reset. How far, 0, 6, 8 or 10 ms, is chosen beside the
    latency figures (Drawn ahead, there only while they show) and kept in the browser; with 0 nothing is
    guessed.

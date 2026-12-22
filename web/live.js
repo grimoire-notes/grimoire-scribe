@@ -523,6 +523,7 @@
         sample.t = this.line.time(sample.id);
         if (sample.flags & 8) { this.prev = null; this.active = false; }
         this.id = sample.id;
+        this.takenAt = this.heardAt;
         this.pen = sample.state ? sample : null;
         const last = this.trail[this.trail.length - 1];
         if (!last || last.state !== sample.state || (sample.flags & 12)) this.since = sample.t;
@@ -613,20 +614,23 @@
     // acceleration is held towards nothing, both by the pace of this very stretch: slow writing gets a calm
     // fit, quick writing a lively one. It is cut short before a turn or a stop (GUESS_TURN), before a lift the
     // falling pressure tells of (GUESS_FALL), and while its own guesses of just now fell wide (GUESS_MISS).
+    // Samples that waited and were stamped only as they were read lie in a bunch, microseconds apart, and tell of a
+    // speed no pen has: there is no guess from a stretch with more of them than one a ms (a tablet reads one in 2 ms
+    // at most), and none is longer than the pen's pace over the whole stretch allows a hand (GUESS_LIVELY).
     const GUESS_KEEP = 30;     // (ms: how long a hand keeps an acceleration, 5 strokes up and 5 down a second)
     const GUESS_LIVELY = 1.5;  // (a hand's top speed over its mean speed)
     const GUESS_NOISE = 0.8;   // (px: a sample's error, its rounding to whole pixels in it)
     const GUESS_TURN = 0.3;    // (rad, or share of the speed: no further than the pen turns or slows by that)
     const GUESS_FALL = 0.5;    // (of the time the falling pressure has left)
     const GUESS_MISS = 2, GUESS_LOOK = 8, GUESS_MEMORY = 150;  // (px off, LOOK ms ahead: from there on shorter; remembered ms)
-    const GUESS_SILENT = 100;  // (ms without a sample: no guess)
+    const GUESS_SILENT = 100;  // (ms without a sample newer than the last: no guess)
     const swing = h => GUESS_KEEP * GUESS_KEEP * (Math.exp(-h / GUESS_KEEP) - 1 + h / GUESS_KEEP);  // (h^2/2, dying away)
     // From the sample tr[n], want ms on: {h: as far as it goes, at(ms): [x, y]}, or null. free: without the cuts.
     function guessFrom(tr, n, since, want, free) {
         const s = tr[n];
         let i = n, far = GUESS_NOISE;
         while (i > 0 && tr[i - 1].t >= since && s.t - tr[i - 1].t <= GUESS_KEEP) i--;
-        if (n - i < 2) return null;
+        if (n - i < 2 || s.t - tr[i].t < n - i) return null;
         for (let k = i; k < n; k++) far = Math.max(far, Math.hypot(tr[k].x - s.x, tr[k].y - s.y));
         const pull = GUESS_LIVELY * far / Math.max(8, s.t - tr[i].t) / GUESS_KEEP, drift = pull / GUESS_KEEP / 6 / GUESS_NOISE;
         let a = 0, b = 0, c = 0, d = 0, e = 0, f = (GUESS_NOISE / pull) ** 2, x0 = 0, x1 = 0, x2 = 0, y0 = 0, y1 = 0, y2 = 0;
@@ -640,6 +644,7 @@
         const det = a * A + b * B + c * D;
         const of = (p, q, r) => [(A * p + B * q + D * r) / det, (B * p + E * q + F * r) / det, (D * p + F * q + G * r) / det];
         const X = of(x0, x1, x2), Y = of(y0, y1, y2);
+        const at = u => { const g = swing(u); return [s.x + X[0] + X[1] * u + X[2] * g, s.y + Y[0] + Y[1] * u + Y[2] * g]; };
         let h = Math.min(want, s.t - since);
         if (!free) {
             const speed = Math.hypot(X[1], Y[1]), pulled = Math.hypot(X[2], Y[2]);
@@ -648,16 +653,18 @@
             while (k > i && s.t - tr[k].t < 8) k--;
             const fall = (tr[k].pressure - s.pressure) / (s.t - tr[k].t);
             if (fall > 0) h = Math.min(h, GUESS_FALL * s.pressure / fall);
+            const [x, y] = at(h), way = Math.hypot(x - s.x, y - s.y), most = GUESS_LIVELY * far / (s.t - tr[i].t) * h;
+            if (way > most) h *= most / way;
         }
         if (!(h > 0) || !Number.isFinite(X[0] + X[1] + X[2] + Y[0] + Y[1] + Y[2])) return null;
-        return {h, at: u => { const g = swing(u); return [s.x + X[0] + X[1] * u + X[2] * g, s.y + Y[0] + Y[1] * u + Y[2] * g]; }};
+        return {h, at};
     }
     // The guess for the draw at time until (undefined: a draw with none): {x, y, state} of its end, or null; its
     // ink is kept in guessed for box and draw at that same time.
     FastInk.prototype.guess = function (until, now) {
         this.guessed = null;
         const tr = this.trail, n = tr.length - 1, s = tr[n];
-        if (until === undefined || !s || !s.state || !(until > s.t) || until === Infinity || now - this.heardAt >= GUESS_SILENT) return null;
+        if (until === undefined || !s || !s.state || !(until > s.t) || until === Infinity || now - this.takenAt >= GUESS_SILENT) return null;
         const g = guessFrom(tr, n, this.since, until - s.t, false);
         if (!g) return null;
         if (s.t > this.missAt) {  // (what it would have said LOOK ms ago of where the pen is now)

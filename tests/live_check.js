@@ -816,6 +816,38 @@ const plainClock = () => Object.assign(new Playout(), {reach: 0});
     const lift = t => [100 + 1.5 * t, 700, .5 * Math.min(1, (206 - t) / 20)];
     ok('guess: the pressure falling before a lift cuts it short (' + past(fed(lift, 200)).toFixed(1) + ' of 12 px)', past(fed(lift, 200)) < 5);
     ok('guess: a pen held still stays where it is, to the bit', past(fed(() => [400, 700], 200)) === 0);
+    // Samples that waited in the tablet and were stamped as they were read, microseconds apart: a pen at 1 px a ms, its reader held
+    // up once in the stroke, played and drawn as in the page. No guess is longer than one and a half times the pen's own 8 ms, and there is
+    // one at every draw again once the bunch is older than the 30 ms it is made from.
+    const held = (ms, us, step, every) => {
+        let longest = 0, missed = 0;
+        for (let phase = 0; phase < 8; phase++) {
+            const f = new FastInk(), po = new Playout(), list = [], from = 150 + phase;
+            let end = 0;
+            for (let t = 0, last = -1; t < 400; t += step) { last = Math.max(t > from && t < from + ms ? from + ms : t, last + us / 1000); list.push([t, last]); if (last > t) end = last; }
+            for (let now = 5, i = 0; now < 400; now += every) {
+                for (; i < list.length && list[i][1] + 5 <= now; i++) {
+                    const [t, at] = list[i], sm = {id: Math.round(1e6 + at * 1000), ms: Math.floor(1000 + at), x: Math.round(100 + t), y: 700, pressure: .5, state: 2, flags: i ? 16 : 20};
+                    f.heard(now, sm.ms);
+                    if (f.accept(sm, Object.assign({}, inkStyle, {clip: [0, 0, 5000, 5000], exclude: [0, 0, 0, 0]}))) po.arrive(sm.t, now, i === 0, true);
+                }
+                if (!i) continue;
+                const until = po.clock(now), q = f.guess(until, now);
+                if (now > from && q) longest = Math.max(longest, Math.hypot(q.x - newest(f).x, q.y - newest(f).y));
+                if (now > end + 5 + 30 + step && !q && until > newest(f).t) missed++;
+            }
+        }
+        return [longest, missed];
+    };
+    const bunched = [];
+    let missed = 0;
+    for (const step of [2.075, 4]) for (const every of [1000 / 240, 1000 / 60]) for (const us of [15, 50, 200, 500]) for (const ms of [10, 20, 25, 30, 41, 55, 67, 80, 100]) { const [l, n] = held(ms, us, step, every); bunched.push(l); missed += n; }
+    ok('guess: samples held up in the tablet and stamped in a bunch never send it further than ' + Math.max(...bunched).toFixed(1) + ' px (8 ms are 8), and every draw has one again 30 ms after them (' + missed + ' have not)',
+        Math.max(...bunched) < 13 && missed === 0);
+    // Samples older than the newest are none: they do not keep a guess standing.
+    const stale = fed(line, 200), kept = [];
+    for (let ms = 20; ms < 300; ms += 20) { const sm = {id: 1e6 + 190e3, ms: 190, x: 385, y: 700, pressure: .5, state: 2, flags: 16}; stale.heard(1200 + ms, sm.ms); if (stale.accept(sm, inkStyle)) break; kept.push(past(stale, 8, ms) !== null); }
+    ok('guess: samples that are older than the newest go on coming, and it ends 100 ms after the last good one all the same', kept.length === 14 && kept.every((k, i) => k === (i * 20 + 20 < 100)));
     // The clock runs that far past the newest sample, no further, and only while the pen is near.
     const run = (reach, near) => { const po = new Playout(); po.reach = reach; let u = 0; for (let t = 0; t <= 300; t += 2) { po.arrive(t, 5000 + t, t === 0, near); u = po.clock(5000 + t); } return [u - 300, po.clock(5340) - 300]; };
     ok('guess: the clock at 0, 6, 8 and 10 ms of reach stops so far past the newest sample, and at it with the pen away', [0, 6, 8, 10].every(r => run(r, true).every(v => Math.abs(v - r) < 1e-9) && run(r, false).every(v => v === 0)));
