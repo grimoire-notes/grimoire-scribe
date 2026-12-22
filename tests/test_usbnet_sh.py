@@ -308,9 +308,12 @@ class UsbNet(unittest.TestCase):
         os.rmdir(self.path('sys/class/udc/11211000.usb'))
         self.before = self.world()
         self.refused('unsupported')
+        os.makedirs(self.path('sys/class/udc/11211000.usb'))
         shutil.rmtree(self.path('sys/kernel/config/usb_gadget'))
         self.before = self.world()
+        write(self.calls, '')
         self.refused('unsupported')
+        self.assertNotIn('modprobe', read(self.calls))
 
     def test_a_kernel_with_the_parts_built_in(self):
         for m in ('usb_f_rndis', 'usb_f_ecm'):
@@ -331,6 +334,25 @@ class UsbNet(unittest.TestCase):
         self.assertEqual(self.run_it('up', '8090')['state'], 'up')
         self.run_it('down')
         self.assertEqual(self.run_it('status'), {'state': 'off'})
+        self.as_it_was()
+
+    def test_an_adapter_taken_off_the_port_is_undone(self):
+        self.plugged('usb1')
+        write(self.gadget('UDC'), '\n')
+        self.until('all is undone', lambda: self.run_it('status') == {'state': 'off', 'reason': 'failed'})
+        self.until('the watcher ends', lambda: not self.watchers())
+        self.run_it('down')
+        self.as_it_was()
+
+    def test_an_undoing_that_hangs_holds_nobody_up(self):
+        self.plugged('usb1')
+        began = time.monotonic()
+        self.assertEqual(self.run_it('stop-owned', FAKE_HANG='rmmod'), {'state': 'up'})
+        self.assertEqual(self.code, 1)
+        self.assertLess(time.monotonic() - began, 15)  # (what Grimoire gives a "down": usbnet.rs, limit)
+        self.assertFalse(os.path.exists(self.gadget('')))  # (the port was the first thing to go)
+        self.assertEqual(self.run_it('down'), {'state': 'off'})
+        self.until('the tool that hung ends', lambda: not self.processes(), 40)
         self.as_it_was()
 
     def test_only_its_own_modules_go(self):

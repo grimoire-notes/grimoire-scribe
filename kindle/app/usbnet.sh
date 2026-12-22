@@ -46,6 +46,14 @@ nap() {
     sleep 1
     STEP=20
 }
+# late SINCE SECONDS: more than so many went by, whatever the naps took (on a busy Kindle they are longer).
+clock() {  # sets CLOCK
+    CLOCK=""
+    { read -r CLOCK _ </proc/uptime; } 2>/dev/null
+    CLOCK=${CLOCK%%.*}
+    [ -n "$CLOCK" ] || CLOCK=$(date +%s)
+}
+late() { clock; [ $((CLOCK - $1)) -gt "$2" ]; }
 
 # ---- one run at a time ----
 
@@ -60,6 +68,8 @@ command_of() {
 # take_lock TWENTIETHS [force]: waits that long for a run under way. One that was killed leaves its lock: it is
 # taken over at once. With force, one still running after that is killed, and its lock taken.
 take_lock() {
+    clock
+    since=$CLOCK
     waited=0
     broke=""
     until ln -s "is-$$" "$LOCK" 2>/dev/null; do
@@ -69,7 +79,7 @@ take_lock() {
             named "$LOCK"
             [ "$NAMED" = "$dead" ] && rm -f "$LOCK"
             broke=yes
-        elif [ "$waited" -ge "$1" ]; then
+        elif [ "$waited" -ge "$1" ] || late "$since" $(($1 / 20)); then
             [ "${2:-}" = force ] || return 1
             case "$(command_of "$NAMED")" in
             *usbnet.sh*)
@@ -367,10 +377,13 @@ down() {
         rm -f "$STOP.$$"
         ln -s "is-waiting" "$STOP.$$" 2>/dev/null
         detached sh "$0" undo "$$"
+        clock
+        began=$CLOCK
         i=0
         while [ -L "$STOP.$$" ]; do
-            if [ "$i" -ge 160 ]; then
-                say "undoing the USB network takes over 8 s: going on without it"
+            if [ "$i" -ge 200 ] || late "$began" 10; then
+                say "undoing the USB network takes over 10 s: going on without it"
+                rm -f "$STOP.$$"
                 echo "state=up"
                 return 1
             fi
