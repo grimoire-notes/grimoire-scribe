@@ -724,6 +724,17 @@ async function safariChecks(ok) {
         ok('pen video: frames presented 12 ms after they are sent show it (' + (100 * quick.up).toFixed(0) + '% of 3 s), 24 ms after never do, and it is let go after ' + late.at +
             ' ms, until the pen comes next', quick.up > 0.95 && !quick.gone && late.up === 0 && late.gone && late.at > 900 && late.at < 1200 && late.again);
     }
+    // Where frames are presented late the video comes up as the pen holds still, when all the canvases have is in it:
+    // that the playout's clock goes on then (Playout.waiting) is nothing to be drawn.
+    {
+        const q = await writing(SAFARI, {lag: 24});
+        let up = 0, x = 60;
+        await q.go(200, async now => { if (now % 8 === 3) { q.fast.push(packet([q.at(x++, 60, {state: 1})])); await turn(); } if (q.on) up++; });
+        const moving = up, from = q.now;
+        let after = 0;
+        await q.go(200, async now => { if (now % 8 === 3) { q.fast.push(packet([q.at(x, 60, {state: 1})])); await turn(); } if (q.on && !after) after = q.now - from; });
+        ok('pen video: with frames presented 24 ms late it is not shown while the pen moves (' + moving + ' ms), and is ' + after + ' ms after it stops over one place', moving === 0 && after > 0 && after < 120);
+    }
     // The pace: samples every ms, no animation frame at all. Then the pen holds still, and leaves.
     {
         const q = await writing(SAFARI);

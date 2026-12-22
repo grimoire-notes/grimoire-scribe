@@ -743,19 +743,34 @@ const plainClock = () => Object.assign(new Playout(), {reach: 0});
         const ahead = gone.shown;
         gone.arrive(402, 5402, false, false);
         ok('playout: nor when it shows in the next ms, ' + behind.toFixed(1) + ' ms behind till then, nor is the time taken back as the pen leaves', behind > 5 && soon === held.newest && ahead === 408 && gone.clock(5403) === 408);
+        // On that link: the place that draws next is weighed by its own draws, from the hold as it was; and a pen that
+        // goes down shows its first ink at the next draw, though what came before it was held back.
+        const next = plainClock();
+        i = 0;
+        const go = (from, to, by) => { for (let now = from; now < to; now += 4) { for (; 100 + Math.floor(i / 6) * 12 + uneven(i) <= now; i++) next.arrive(i * 2, now, false, true); next.clock(now, by); } };
+        go(120, 2120, 'video');
+        const was = next.delay, log = next.draws.length;
+        next.clock(2121, 'page');
+        const anew = next.draws.length, now = next.delay;
+        go(2124, 2160, 'page');
+        const at = next.newest + 4, lag = at - next.clock(2160, 'page');
+        next.arrive(at, 2161, true, true);
+        ok('playout: a new place to draw is weighed by its own draws (' + log + ' remembered, then ' + anew + '), from the hold as it was (' + was.toFixed(1) + ' and ' + now.toFixed(1) + ' ms)', log > 200 && anew === 1 && Math.abs(was - now) < 0.5);
+        ok('playout: a stroke\'s first ink waits for nothing, ' + lag.toFixed(1) + ' ms behind before it', lag > 8 && next.clock(2162, 'page') === at);
         ok('playout: a sample awaited keeps the draws coming for 250 ms, a pen away does not', po.waiting(6216 + 249) && !po.waiting(6216 + 250) &&
             (po.arrive(1200, 6220, false, false), !po.waiting(6221)));
     }
 }
 // (#635) The guess: the pen's way on from its newest sample, for one draw. Made-up pens, a sample every 2 ms.
 {
-    // fed(way, ms, more): the ink of a pen at way(t) = [x, y, pressure] for that long, touching; more: {style, flags(t), state(t)}.
-    const fed = (way, ms, {style = {}, flags = () => 0, state = () => 2} = {}) => {
+    // fed(way, ms, more): the ink of a pen at way(t) = [x, y, pressure] for that long, touching; more: {style, flags(t), state(t), each(ink, t) after each sample}.
+    const fed = (way, ms, {style = {}, flags = () => 0, state = () => 2, each} = {}) => {
         const f = new FastInk(), look = Object.assign({}, inkStyle, {clip: [0, 0, 5000, 5000], exclude: [0, 0, 0, 0]}, style);
         for (let t = 0; t <= ms; t += 2) {
             const [x, y, pressure = .5] = way(t), sm = {id: 1e6 + t * 1000, ms: t, x: Math.round(x), y: Math.round(y), pressure, state: state(t), flags: (state(t) === 2 ? 16 : 0) | (t === 0 ? 4 : 0) | flags(t)};
             f.heard(1000 + t, t);
             f.accept(sm, look);
+            if (each) each(f, t);
         }
         return f;
     };
@@ -793,6 +808,11 @@ const plainClock = () => Object.assign(new Playout(), {reach: 0});
     const fro = t => [300 + 60 * Math.sin(t / 25), 700], over = [];
     for (let ms = 20; ms <= 40; ms += 2) { const w = fed(fro, ms), q = w.guess(newest(w).t + 8, 1000 + ms); if (q) over.push(q.x - 360); }
     ok('guess: as the pen slows to turn back it ends ' + Math.max(...over).toFixed(1) + ' px past the turning point at most', over.length === 11 && Math.max(...over) < 1);
+    // (asked at every sample, as a page does: what it was off at the corner shortens it for a while after)
+    const lengths = {};
+    fed(corner, 900, {each: (w, t) => { const v = past(w); if ([198, 240, 300, 900].includes(t)) lengths[t] = v; }});
+    ok('guess: ' + lengths[198].toFixed(1) + ' px long before that corner, ' + lengths[240].toFixed(1) + ' and ' + lengths[300].toFixed(1) + ' 40 and 100 ms after it, as it was wide of it, and ' + lengths[900].toFixed(1) + ' again 0.7 s on',
+        lengths[198] > 11 && lengths[240] < 8 && lengths[300] > lengths[240] && lengths[300] < 11 && lengths[900] > 11);
     const lift = t => [100 + 1.5 * t, 700, .5 * Math.min(1, (206 - t) / 20)];
     ok('guess: the pressure falling before a lift cuts it short (' + past(fed(lift, 200)).toFixed(1) + ' of 12 px)', past(fed(lift, 200)) < 5);
     ok('guess: a pen held still stays where it is, to the bit', past(fed(() => [400, 700], 200)) === 0);
