@@ -462,7 +462,7 @@ function ffmpegChecks(work) {
 }
 
 // Fast ink exercises the same model and draw calls the page uses, with no GUI or timing sleeps.
-const {readStyle, readSamples, FastInk, Playout, inkWidth, PaintAges, shade, INK_LEVEL, areaAverage} = require('../web/live.js');
+const {readStyle, readSamples, FastInk, Playout, inkWidth, PaintAges, requestTimes, shade, INK_LEVEL, areaAverage} = require('../web/live.js');
 const styleBytes = new Uint8Array(64), sd = new DataView(styleBytes.buffer);
 styleBytes[0] = 1; styleBytes[1] = 2;
 [1, 9, .1, .9, 2, .2, .8].forEach((v, i) => sd.setFloat32(4 + i * 4, v, true));
@@ -964,6 +964,18 @@ ok('clock: recovery forgets old calibration and observations', clock.best === In
 clock.sync(2000, 2004, 1000);
 clock.add(clock.samples, 2012, 1000);
 ok('clock: recovery measures from the new calibration only', clock.stats(clock.samples).join() === '10,10,10');
+// (#635) When a request was on its way, by the browser's own record of it: the newest of the path's since it was
+// asked; none where there is no such record, or its times are missing, zero, in no order or outside the request.
+{
+    const rec = (startTime, requestStart, responseStart, name = 'http://10.0.0.5:8080/live/time') => ({name, startTime, requestStart, responseStart});
+    const of = (...list) => { const t = requestTimes(list, '/live/time', 100, 130); return t && t.join(); };
+    ok('clock: a request\'s own times, from when it left to the answer\'s first byte', of(rec(100, 118, 124)) === '118,124');
+    ok('clock: of several records the newest of that path', of(rec(40, 50, 60), rec(100, 110, 128), rec(101, 118, 124), rec(105, 106, 107, 'http://10.0.0.5:8080/live/key')) === '118,124');
+    ok('clock: none without a record of it, or with only an older request\'s', of() === null && of(rec(40, 50, 60)) === null &&
+        of(rec(100, 118, 124, 'http://10.0.0.5:8080/live/look')) === null);
+    ok('clock: none where the times are missing, zero, in the wrong order or outside the request', [[undefined, undefined], [0, 0], [118, 0], [0, 124], [124, 118], [90, 124], [118, 140], [NaN, 124]]
+        .every(([a, b]) => of(rec(100, a, b)) === null));
+}
 const fastPath = path.join(path.dirname(bin), 'fast.bin');
 if (fs.existsSync(fastPath)) {
     let actualStyle = null, count = 0, sawTilt = false;

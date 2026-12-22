@@ -1390,6 +1390,66 @@ module.exports = async function browserChecks(ok) {
             meter.textContent.startsWith('sampleAge: 100.0 / 100.0 / 100.0 ms'));
     }
 
+    // The readout's clock (#635): over a link of 3 ms each way where each request connects first (12 ms), the ages are
+    // read by the request's own times, which the browser's records give (at most 250 kept, as browsers do: more
+    // are dropped until they are cleared; late: the record comes a task after the answer).
+    {
+        const link = async (record, {late = false, most = 250} = {}) => {
+            let q = null, kept = [];
+            const performance = {now: () => q ? q.now : 1000};
+            if (record) Object.assign(performance, {getEntriesByType: () => kept.slice(), clearResourceTimings() { kept = []; }});
+            const add = (url, e) => { if (kept.length < most) kept.push(Object.assign({name: 'http://10.0.0.5:8080' + url}, e)); };
+            q = page(url => {
+                if (!q || url === '/live/stream' || url === '/live/pen') return null;
+                const at = q.now;
+                if (url !== '/live/time') { add(url, {startTime: at, requestStart: at, responseStart: at}); return {ok: true, json: async () => ({})}; }
+                q.advance(12); q.advance(3);
+                const ms = q.now + 5000;
+                q.advance(3);
+                const own = {startTime: at, requestStart: at + 12, responseStart: at + 18}, put = () => { if (record) add(url, record(own)); };
+                if (late) q.timers.push({fn: put, ms: 0, at: q.now}); else put();
+                return {ok: true, json: async () => ({ms})};
+            }, {globals: {performance}});
+            await turn();
+            const latency = q.elements.find(e => e.textContent === 'latency'), meter = q.elements.find(e => e.tag === 'output');
+            const read = async () => {
+                const t = q.readers['/live/stream'], r = q.readers['/live/pen'] || (t.push(hello(1)), await turn(), q.readers['/live/pen']);
+                r.push(hello(1)); r.push(style);
+                const ms = q.now + 5000;
+                r.push(sample((ms * 1000) >>> 0, 20, 20, 1, ms)); await turn(); q.paint();
+                const said = meter.textContent.split(' | ');
+                return [said[0].match(/[\d.]+/)[0], said[said.length - 1].match(/[\d.]+/)[0]].join();
+            };
+            latency.click(); await q.run(30);
+            return {q, read, kept: () => kept.length, add};
+        };
+        // (a sample painted 100 ms after the tablet read it; today's way gives 106 and 9: the connection halved)
+        const own = await (await link(e => e)).read(), late = await (await link(e => e, {late: true})).read(), none = await (await link(null)).read();
+        ok('latency: the clocks compared by the request\'s own times: a pen 100 ms old reads ' + own + ' (the uncertainty after it), also when the record comes a task late (' + late +
+            '), and ' + none + ' in a browser that keeps none', own === '100.0,3.0' && late === own && none === '106.0,9.0');
+        const bad = [];
+        for (const f of [e => ({startTime: e.startTime}), e => ({...e, requestStart: 0, responseStart: 0}), e => ({...e, requestStart: e.responseStart, responseStart: e.requestStart})])
+            bad.push(await (await link(f)).read());
+        ok('latency: as before where a record\'s times are missing, zero or in the wrong order (' + bad.join(' ') + ')', bad.every(v => v === none));
+        // An hour of it, and a thousand keys sent meanwhile: the records never fill up, and the times are still the request's own.
+        const l = await link(e => e);
+        let most = 0;
+        for (let i = 0; i < 120; i++) {
+            for (let k = 0; k < 9; k++) l.add('/live/key', {startTime: l.q.now, requestStart: l.q.now, responseStart: l.q.now});
+            most = Math.max(most, l.kept());
+            l.q.advance(30000); await l.q.run(3);
+        }
+        const asked = l.q.fetches.filter(u => u === '/live/time').length, after = await l.read();
+        ok('latency: after an hour (' + asked + ' requests) the browser holds ' + most + ' records at most, and the ages are read as at the start (' + after + ')',
+            asked > 900 && most < 20 && after === own);
+        // Switched off and on while a round is under way: the newer round alone goes on, eight requests, and one timer for the next.
+        const m = await link(e => e), latency = m.q.elements.find(e => e.textContent === 'latency');
+        const n = m.q.fetches.length;
+        latency.click(); latency.click(); latency.click(); latency.click(); await m.q.run(20);
+        ok('latency: a round begun while another is under way takes over from it', m.q.fetches.length - n <= 10 && m.q.timers.filter(t => !t.ran && t.ms === 30000).length === 1 &&
+            (await m.read()) === own);
+    }
+
     // The pen stream on a Kindle without it (404, and Live view off): it waits for the next tile
     // hello, never polls; a failure backs off as the tile stream does, from 500 ms to 8 s.
     let answer = {ok: false, status: 404};

@@ -977,6 +977,20 @@
         return [sorted[Math.floor((n - 1) * .5)], sorted[Math.floor((n - 1) * .9)], sorted[n - 1]];
     };
 
+    // When the request for path that began at start and was answered by end was on its way: [when it left,
+    // when its answer's first byte came], from the newest of the browser's records of requests (Resource
+    // Timing entries) that is its own; null without one, or where the times in it are missing, zero (a
+    // browser that gives none) or in no order.
+    function requestTimes(entries, path, start, end) {
+        for (let i = entries.length - 1; i >= 0; i--) {
+            const e = entries[i];
+            if (!String(e.name).endsWith(path) || !(e.startTime >= start - 1)) continue;  // (1: the clock's steps)
+            const left = e.requestStart, came = e.responseStart;
+            return left > 0 && left >= start - 1 && came >= left && came <= end + 1 ? [left, came] : null;
+        }
+        return null;
+    }
+
     // The browser's logical key names match shortcuts.ini. codeNNN bindings use KeyboardEvent.code
     // for punctuation/function keys; letters follow the owner's keyboard layout.
     function liveKeyCode(e) {
@@ -1228,7 +1242,7 @@
     if (typeof module !== 'undefined' && module.exports) {
         module.exports = {Frames, lightColor, liveBrightness, liveWarmth, pictureLight, BRIGHT_MIN, LOOK_WARMTH, LOOK_BRIGHT, readPen, penMark, drawMark,
             filmFit, recordType, H264, filmConfig, filmChoices, annexbNals, annexbSample, avcCOf, mp4Boxes, MP4_SCALE,
-            CodecRecorder, readStyle, readSamples, FastInk, Playout, Timeline, inkWidth, PaintAges, shade, INK_LEVEL, areaAverage, DOT_SIZES, DOT_COLORS,
+            CodecRecorder, readStyle, readSamples, FastInk, Playout, Timeline, inkWidth, PaintAges, requestTimes, shade, INK_LEVEL, areaAverage, DOT_SIZES, DOT_COLORS,
             lookTable, plainLook, lookRect, grayAverage, BAND,
             dotColor, dotSize, liveKeyCode, liveKeyMods, keyEditing, LiveKeyboard, LivePopout, ZOOMS, liveSize, sizeValue,
             viewSize, zoomStep, anchorScroll, pipTier, pipTiers, frameRequester, penVideoIn, ratioFit, windowFit};
@@ -1892,19 +1906,32 @@
         layout();
         pvidCheck();
     }
-    // The latency readout's clock, measured again every 30 s while it shows.
-    let syncing = false;
+    // The latency readout's clock, measured again every 30 s while it shows: when a request left and when
+    // its answer began, by the browser's own record of it (requestTimes), where it keeps one. From fetch
+    // to answer, as before (#635), the connection made first is in it, all on the way there, and the ages
+    // came out too high by about half of that. A newer call takes over from one under way: two at once
+    // could take each other's times.
+    let syncs = 0, syncing = false;
     async function syncClock() {
+        const mine = ++syncs;
         ages.best = Infinity;
-        for (let i = 0; debug && i < 8; i++) {
+        for (let i = 0; debug && mine === syncs && i < 8; i++) {
             try {
+                // (the browser keeps 250 records and then no more: each request of the page's makes one)
+                if (performance.clearResourceTimings) performance.clearResourceTimings();
                 const start = performance.now();
                 const r = await fetch('/live/time', {cache: 'no-store', credentials: 'same-origin'});
                 const data = await r.json(), end = performance.now();
-                if (r.ok && Number.isInteger(data.ms)) ages.sync(start, end, data.ms);
+                const own = () => performance.getEntriesByType ? requestTimes(performance.getEntriesByType('resource'), '/live/time', start, end) : [start, end];
+                let times = own();
+                if (!times) {  // (the record may come a task after the answer)
+                    await new Promise(wake => setTimeout(wake, 0));
+                    times = own() || [start, end];
+                }
+                if (mine === syncs && r.ok && Number.isInteger(data.ms)) ages.sync(times[0], times[1], data.ms);
             } catch (e) { /* try the next request */ }
         }
-        if (debug && !syncing) {
+        if (debug && mine === syncs && !syncing) {
             syncing = true;
             later(30000, () => { syncing = false; if (debug) syncClock(); });
         }

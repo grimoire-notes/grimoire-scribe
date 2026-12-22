@@ -1740,7 +1740,13 @@ announcements: goingToScreenSaver draws the sleep screen, outOfScreenSaver is th
    of the newest sample its painted batch vouches for (the
    Kindle's own handling, rendering, PNGs and the network all in it); with the clocks'
    uncertainty: of eight paired `GET /live/time` requests the one with the smallest round trip is
-   taken, half of it the uncertainty, again every 30 s. These are software estimates, not when a
+   taken, half of it the uncertainty, again every 30 s. The round trip is the request's own, from when
+   it left to its answer's first byte, by the browser's record of it (Resource Timing's requestStart
+   and responseStart; requestTimes), and from the page's asking to the whole answer where the browser
+   keeps no such times. Each request makes a connection of its own first, which all falls before the
+   Kindle reads its clock, so with it in the round trip the ages read too high by about half of what
+   it took (issue #635). The page clears those records before each request, as a browser keeps 250 and
+   drops the rest. These are software estimates, not when a
    monitor lights a pixel: a 240 fps video of the pen and the monitor together is the real check.
    The pen stream follows the tile stream: it starts once a tile hello says the Kindle streams,
    retries as the tile stream does (500 ms, doubling to 8 s), and after a 404 (Live view off, or a
