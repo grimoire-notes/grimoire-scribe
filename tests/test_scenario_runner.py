@@ -174,6 +174,7 @@ class Styles(unittest.TestCase):
             self.assertEqual(styles[t], [f'theme={t}'])
         self.assertEqual(styles['classic-literata'], ['theme=classic', 'font=literata'])
         self.assertEqual(styles['gothic-terminess'], ['theme=gothic', 'font_gothic=terminess'])
+        self.assertEqual(styles['retro-atkinson'], ['theme=retro', 'font_retro=atkinson'])
 
 
 if __name__ == '__main__':

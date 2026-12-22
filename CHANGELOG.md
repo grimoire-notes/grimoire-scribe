@@ -228,6 +228,14 @@
   screens. Your fonts are checked once more after the update. The values in settings.ini
   are `cozette` and `creep2`; older versions keep the line and draw Terminess (in Gothic its own faces). Both fonts are
   under the MIT License, whose texts are in the package and on the share pages.
+- **A third style: Retro** (#638). Settings > Display > Style goes on from Classic to Retro and round again, and so does the
+  theme shortcut. It is black and white alone: square buttons and sheets with a heavy edge at the bottom and right and a
+  dotted light one at the top and left, fields and pictures set into the page, a checker shade beside a sheet, and a dotted
+  desk round the page and behind the clock. What is chosen is black, what cannot be used is cut by a checker instead of
+  gray. Its text is Cozette until you pick another font for it in Settings > Font, which each style keeps for itself
+  (`font_retro=` and `font_retro_bold=` in settings.ini). Buttons, rows and text stand where they do in the other two styles.
+  Covers, previews and your pages keep their grays. The share pages follow it with the same font. Apps and widgets get
+  it as THEME 2 (docs/KIT.md). An older Grimoire shows Gothic and keeps the setting. Gothic and Classic look as before.
 - **Find searches handwriting** (#595). With a recognizer installed (a new kind of package, beside widgets and apps),
   Grimoire reads the ink of every notebook's pages into text, on the device and in the background, and reads a page
   again when it changes. Find then offers the lines of handwriting that have what is typed, each with its page, after

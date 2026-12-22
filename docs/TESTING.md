@@ -4334,6 +4334,41 @@ Gothic and in Classic, English and Spanish, upright and sideways) cover the logi
 6. **The share pages** in Classic with Cozette: the Library list in a browser is in Cozette, its bold the browser's own,
    and `/font/licenses.txt` ends with the two MIT texts.
 
+## 2.5, the Retro style (issue #638): its tests and device checks
+
+What holds it: test_theme.rs draws every element in it at 300, 212 and 331 dpi. `retro_is_black_and_white` fails on a gray
+pixel (`ICONS_ARE_SMOOTH`, beside it, leaves out the icons' own edges while they are the smooth ones; false holds them
+too), `retros_lines_are_whole_units` on a run of black or white that is no whole number of units, and
+`the_desk_is_the_same_whatever_part_of_it_is_drawn` on a dot out of the screen's grid.
+
+**Its recorded values are one file, rust/tests/theme_values/retro.rs.** `RETRO` there is empty until the look is approved:
+the tests that hold a theme to CRC-32s then print Retro's as lines of that table and hold nothing. To record them, on
+an Apple silicon Mac:
+
+```
+GRIMOIRE_GOLDEN_PRINT=1 cargo test --features sim --lib --test test_theme --test test_font --test test_pixel_fonts \
+    -- --nocapture --test-threads=1 2>&1 | grep -o '("[^"]*", \[0x[0-9a-f]*, 0x[0-9a-f]*, 0x[0-9a-f]*\]),' | sort -u
+```
+
+and put the lines in the table. From then on an element whose line is not there, or is another, fails, and Gothic's and
+Classic's values never move for it: theirs are in the tests as before.
+
+y_all_screens goes through it once, and `make l10n-check`'s `retro` and `retro-*` runs draw every screen in it, in Cozette and
+in English and Spanish in each other font. tests/share_check.sh lays the share pages out in it.
+
+Not yet run on a device. On a Kindle Scribe:
+
+1. **The style**: Settings > Display > Style, two taps from Gothic: "Style (Retro)". Is every line sharp and black, the dots of
+   the desk round the page, under the clock and beside a sheet even, with no gray anywhere but in covers, previews and icons?
+   Do they shimmer or leave a ghost after a sheet closes over them?
+2. **Small text**: is Cozette readable at arm's length in the captions, and is a disabled label (cut by a checker) still a
+   word you can read?
+3. **A part redrawn**: scroll the Library and a list in Settings, open and close a sheet, let the clock turn a minute. Do
+   the desk's dots join, with no line where a part was drawn again?
+4. **Its font**: Settings > Display > Font shows "Font: Cozette". Pick Literata, then switch the style twice round: is it still
+   Literata in Retro, and the other two as they were?
+5. **An app and a widget** you have installed: do their buttons, sheets and text draw in the style, with nothing cut?
+
 ## 2.5, Custom layouts and planners (issue #493): device checks
 
 Not yet run on a device. The Mac's tests cover the model, drawing, storage, the builder's fit on 1404 x 1872, 1860 x
