@@ -4,7 +4,7 @@
 // another pixel there. Record again (only for a change that means to look different) with
 //   GRIMOIRE_GOLDEN_PRINT=1 cargo test --test test_theme -- --nocapture
 // and no source but theme.rs asks which theme it is (nobody_else_asks_which_theme_it_is), with what no compiler can
-// name for a theme more: the tests, the scenarios and the share pages' styles (at the end).
+// name for a theme more: the tests, the scenarios, the share pages' styles and the packages' document (at the end).
 mod testlib;
 use grimoire::globalui::*;
 use grimoire::prelude::*;
@@ -770,5 +770,20 @@ fn the_share_pages_styles_go_by_how_they_set_text() {
         for (name, css) in [("studio.css", &studio), ("live.css", &live)] {
             assert!(!css.contains(&format!(".{} ", t.id)), "web/{name} has a rule by {theme:?}'s name");
         }
+    }
+}
+
+// docs/KIT.md is where an author reads what THEME and FONT answer: every theme's number stands there, and FONT's 5
+// names the themes whose own faces are no family.
+#[test]
+fn the_packages_document_has_every_themes_number() {
+    let doc = std::fs::read_to_string(top().join("docs/KIT.md")).unwrap();
+    let row = |id: i32, name: &str| doc.lines().find(|l| l.starts_with(&format!("| {id} | {name} |"))).unwrap_or_else(|| panic!("docs/KIT.md has no row {id} {name}"));
+    let (theme_row, font_row) = (row(32, "THEME"), row(33, "FONT"));
+    for theme in UiTheme::ALL {
+        let is = format!("{} {theme:?}", theme.spec().kit_number);
+        assert!(theme_row.split([',', '|']).any(|part| part.trim() == is), "docs/KIT.md, THEME: \"{is}\"");
+        let own = font_row.split(';').find(|part| part.trim().starts_with("5 ")).unwrap_or("");
+        assert_eq!(own.contains(&format!("{theme:?}'s")), THEME_FONTS[theme as usize].default.is_none(), "docs/KIT.md, FONT 5: {theme:?}");
     }
 }

@@ -5386,7 +5386,17 @@ A theme more is:
 4. its row's words in Settings (`style_row`, a new msgid beside settingsmenu.rs `STYLE_GOTHIC`). Its share pages have the
    rules of its `share_type`; a new way of setting text is a value of `ShareType` and its rules in web/studio.css and
    web/live.css;
-5. its values in test_theme.rs, recorded once it is meant to look so.
+5. its number in docs/KIT.md, where packages' authors read it: THEME's row, and FONT's 5 if its own faces are no family;
+6. its line wherever a test has one for each theme (a theme and a font, a theme and its sizes), and its values in
+   test_theme.rs, recorded once it is meant to look so;
+7. its tap in tests/scenarios/y_all_screens.qs, which goes round the themes once, and its Font sheet in every language
+   (tests/scenario_runner.py, `fonts-`: tests/l10n/fonts.qs for a theme that always names a family, fonts-gothic.qs for one
+   with faces of its own), with a style for each font it can have chosen (`l10n_styles`).
+
+The compiler stops at 1 to 4 until they are there, and test_theme.rs at a `ShareType` with no rules and at 5 to 7; nothing
+stops at the Font sheet's lines of 7. Every test that goes through the themes goes through `UiTheme::ALL`
+(`no_test_leaves_a_theme_out`), and the languages' runs and the Share screen's layouts (tests/share_check.sh) take the
+themes from theme.rs, so all of these run in the new theme as soon as it has a row.
 
 Settings' Style row and the theme shortcut go to the next theme in `ALL` and round again (`app_next_theme`). An older
 Grimoire reads a `theme=` it does not know as Gothic and keeps the line until the style is changed
