@@ -1385,15 +1385,16 @@ mod tests {
     #[test]
     fn the_theme_switches_the_fonts() {
         up(300.0);
-        // (ui_theme starts out Gothic but font_gothic false, as in the C: the fonts take the theme
+        // (ui_theme starts out Gothic and the fonts Classic, as in the C: the fonts take the theme
         // when ui_set_theme first runs, which the app does at startup)
+        let width = || font_measure(FontFace::Regular, 44.0, "Notebook");
         ui_set_theme(UiTheme::Gothic);
-        assert!(font_gothic());
+        let gothic = width();
         ui_set_theme(UiTheme::Classic);
         assert_eq!(ui_theme(), UiTheme::Classic);
-        assert!(!font_gothic());
+        assert_ne!(width(), gothic);
         ui_set_theme(UiTheme::Gothic);
-        assert!(font_gothic());
+        assert_eq!(width(), gothic);
     }
 
     #[test]

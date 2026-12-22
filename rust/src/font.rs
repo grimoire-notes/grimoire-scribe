@@ -672,15 +672,6 @@ pub fn font_set_theme(theme: UiTheme) {
     });
 }
 
-/// font_set_theme by a flag: Gothic, or Classic.
-pub fn font_set_gothic(gothic: bool) {
-    font_set_theme(if gothic { UiTheme::Gothic } else { UiTheme::Classic });
-}
-
-pub fn font_gothic() -> bool {
-    with(|st| st.theme == UiTheme::Gothic as usize)
-}
-
 /// What decides the text's faces: the theme, the family of each, and whether and where a font of the owner's own
 /// draws. font_use_theme gives it as it was, for font_use_again.
 #[derive(Clone, Copy)]
@@ -3101,6 +3092,29 @@ mod tests {
         ui_set_theme(UiTheme::Gothic);
         assert!(face_shot(FontFace::Regular, 44.0, "A") == gothic[0]);
         ui_set_theme(UiTheme::Classic);
+    }
+
+    // Another theme's faces used for a moment (font_use_theme, theme.rs ui_in_theme) load nothing and drop nothing: the
+    // glyphs cached before are there after it, beside the ones it drew, and it draws them again from there.
+    #[test]
+    fn a_theme_used_for_a_moment_keeps_the_glyph_cache() {
+        up();
+        let kept = || with(|st| (st.cache_used, st.cache_bytes, st.own_sets));
+        ui_set_theme(UiTheme::Classic);
+        let line = face_shot(FontFace::Regular, 44.0, "Moment");
+        let before = kept();
+        let was = font_use_theme(UiTheme::Gothic, None);
+        assert_eq!(kept(), before, "nothing goes as it starts");
+        let theirs = face_shot(FontFace::Regular, 44.0, "Moment");
+        let both = kept();
+        assert!(theirs != line && both.0 > before.0 && both.1 > before.1 && both.2 == before.2);
+        font_use_again(was);
+        assert_eq!(kept(), both, "nor as it ends");
+        assert!(face_shot(FontFace::Regular, 44.0, "Moment") == line);
+        let was = font_use_theme(UiTheme::Gothic, None);
+        assert!(face_shot(FontFace::Regular, 44.0, "Moment") == theirs);
+        font_use_again(was);
+        assert_eq!(kept(), both, "every glyph came from the cache");
     }
 
     // The glyph cache has a byte cap beside its slots: big glyphs flush it before it grows past it, and text

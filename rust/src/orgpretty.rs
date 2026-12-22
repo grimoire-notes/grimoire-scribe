@@ -490,14 +490,14 @@ mod tests {
     #[test]
     fn every_entity_draws() {
         assert_eq!(font_init(), 0);
-        for gothic in [true, false] {
-            font_set_gothic(gothic);
+        for theme in UiTheme::ALL {
+            font_set_theme(theme);
             for (name, t) in ENTITIES {
                 let cp = t.chars().next().unwrap() as u32;
                 assert!(font_has_glyph(FontFace::Regular, cp) && font_has_glyph(FontFace::Bold, cp), "{name} U+{cp:04X}");
             }
         }
-        font_set_gothic(true);
+        font_set_theme(UiTheme::Gothic);
     }
 
     // The flowers and bullets draw ink inside their room on the row, and the lean moves ink right.
