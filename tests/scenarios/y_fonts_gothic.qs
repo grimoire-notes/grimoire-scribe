@@ -70,6 +70,9 @@ tap library font.cancel
 wait 50
 tap library theme
 wait 100
+expect settings.theme is retro
+tap library theme
+wait 100
 expect settings.theme is gothic
 expect font is atkinson
 # A font of the owner's own for Gothic, once its check has passed
@@ -131,6 +134,9 @@ tap library settings
 wait 50
 tap library settings.cat.1
 wait 50
+tap library theme
+wait 100
+expect settings.theme is retro
 tap library theme
 wait 100
 expect settings.theme is gothic

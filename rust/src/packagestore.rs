@@ -2950,15 +2950,16 @@ fn draw_package_card(c: &mut Canvas, r: Rect, p: &StorePackage, featured: bool, 
     ui_box(c, r, gui_radius(), 0, ui_px(3.0));
     let pad = ui_px(24.0);
     let icon_box = Rect::new(r.x + pad, r.y + pad, ui_px(120.0), ui_px(120.0));
-    ui_box(c, icon_box, gui_radius(), 0, ui_px(2.0));
+    ui_well(c, icon_box, gui_radius(), 0, ui_px(2.0));
+    let inside = ui_well_room(icon_box);
     if let Some(image) = icon_image {
-        canvas_blit_fit(c, image, rect_inflate(icon_box, -ui_px(12.0)));
+        canvas_blit_fit(c, image, rect_inflate(inside, -ui_px(12.0)));
     } else {
         let glyph = match &p.icon {
             StoreIconRef::Glyph(g) => *g,
             StoreIconRef::Image(_) => IconKind::Package,
         };
-        ui_icon(c, glyph, rect_inflate(icon_box, -ui_px(22.0)), 0);
+        ui_icon(c, glyph, rect_inflate(inside, -ui_px(22.0)), 0);
     }
     let tx = icon_box.x + icon_box.w + ui_px(18.0);
     let tw = (r.x + r.w - pad - tx).max(0);
@@ -3108,8 +3109,8 @@ fn shot_coming(ui: &PackageStoreUi) -> bool {
 }
 
 fn draw_shot(c: &mut Canvas, ui: &mut PackageStoreUi, r: Rect, p: &StorePackage) {
-    ui_box(c, r, gui_radius(), 0, ui_px(3.0));
-    let inner = rect_inflate(r, -ui_px(16.0));
+    ui_well(c, r, gui_radius(), 0, ui_px(3.0));
+    let inner = rect_inflate(ui_well_room(r), -ui_px(16.0));
     let n = p.screenshots.len() as i32;
     if n == 0 {
         ui_icon(c, IconKind::Image, rect_inflate(inner, -ui_px(120.0)), ui_gray(150));
@@ -3149,7 +3150,7 @@ fn draw_meta(c: &mut Canvas, r: Rect, p: &StorePackage) {
     let lh = ui_px(38.0);
     let mut row = |text: &str, gray: u8| {
         if y + lh <= r.y + r.h {
-            font_draw_left(c, FontFace::Regular, ui_small_size(), Rect::new(r.x, y, r.w, lh), text, gray);
+            font_draw_left(c, FontFace::Regular, ui_small_size(), Rect::new(r.x, y, r.w, lh), text, ui_gray(gray));
             y += lh;
         }
     };
@@ -3309,15 +3310,16 @@ fn draw_detail(c: &mut Canvas, ui: &mut PackageStoreUi, aw: i32, ah: i32) {
         (info, shot)
     };
     let icon_r = Rect::new(info.x, info.y, icon_sz, icon_sz);
-    ui_box(c, icon_r, gui_radius(), 0, ui_px(3.0));
+    ui_well(c, icon_r, gui_radius(), 0, ui_px(3.0));
+    let inside = ui_well_room(icon_r);
     if ui.icon_for == p.id {
-        ui.icon.draw(c, rect_inflate(icon_r, -ui_px(20.0)), 0);
+        ui.icon.draw(c, rect_inflate(inside, -ui_px(20.0)), 0);
     } else {
         let glyph = match &p.icon {
             StoreIconRef::Glyph(g) => *g,
             StoreIconRef::Image(_) => IconKind::Package,
         };
-        ui_icon(c, glyph, rect_inflate(icon_r, -ui_px(28.0)), 0);
+        ui_icon(c, glyph, rect_inflate(inside, -ui_px(28.0)), 0);
     }
     let tx = icon_r.x + icon_r.w + ui_px(22.0);
     let tw = (info.x + info.w - tx).max(0);
@@ -3363,7 +3365,7 @@ fn draw_detail(c: &mut Canvas, ui: &mut PackageStoreUi, aw: i32, ah: i32) {
         let w = (font_measure(FontFace::Bold, ui_small_size(), label) + ui_px(56.0)).max(ui_px(170.0)).min(info.w);
         let b = Rect::new(info.x, y + desc_h - btn_h, w, btn_h);
         ui_box(c, b, btn_h / 2, 0, ui_px(3.0));
-        ui_text(c, FontFace::Bold, ui_small_size(), ui_small_size(), b, label, 1, true, 0);
+        ui_text(c, FontFace::Bold, ui_small_size(), ui_small_size(), ui_room(b), label, 1, true, 0);
         hits_add(&mut ui.hits, b, H_DESC_MORE, 0);
     }
     let meta_y = y + desc_h + ui_px(8.0);
@@ -3438,12 +3440,12 @@ fn draw_trust(c: &mut Canvas, ui: &mut PackageStoreUi, aw: i32, ah: i32) {
     let m = ui.manifest.clone().unwrap_or_default();
     let icon_sz = ui_px(160.0);
     let icon = Rect::new(area.x, area.y, icon_sz, icon_sz);
-    ui_box(c, icon, gui_radius(), 0, ui_px(3.0));
+    ui_well(c, icon, gui_radius(), 0, ui_px(3.0));
     let glyph = match &p.icon {
         StoreIconRef::Glyph(g) => *g,
         StoreIconRef::Image(_) => IconKind::Package,
     };
-    ui_icon(c, glyph, rect_inflate(icon, -ui_px(30.0)), 0);
+    ui_icon(c, glyph, rect_inflate(ui_well_room(icon), -ui_px(30.0)), 0);
     let tx = icon.x + icon.w + ui_px(22.0);
     let tw = (area.x + area.w - tx).max(0);
     font_draw_left(c, FontFace::Bold, ui_title_size() * 0.8, Rect::new(tx, area.y, tw, ui_px(76.0)), &p.name, 0);

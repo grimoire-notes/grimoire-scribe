@@ -1,12 +1,12 @@
-// test_theme: the themes (theme.rs, #627). Three things are held here: every element whose drawing or measures a theme
-// decides (ui.rs, globalui.rs), drawn at three densities, against CRC-32s recorded on 65ab28c9, before the themes became
-// rows of a table (Retro's, #638, which came after, stand in theme_values/retro.rs, which says how to fill it); that
-// Retro is black and white, in lines of whole units;
-// A density away from 300 dpi is here for the rounding: a measure that is split or added up in another order lands on
+// test_theme: the themes (theme.rs, #627). Three things are held here. Every element whose drawing or measures a theme
+// decides (ui.rs, globalui.rs) is drawn at three densities, against CRC-32s recorded on 65ab28c9, before the themes
+// became rows of a table (Retro's, #638, which came after, stand in theme_values/retro.rs, which says how to fill it).
+// A density away from 300 dpi is there for the rounding: a measure that is split or added up in another order lands on
 // another pixel there. Record again (only for a change that means to look different) with
 //   GRIMOIRE_GOLDEN_PRINT=1 cargo test --test test_theme -- --nocapture
-// and no source but theme.rs asks which theme it is (nobody_else_asks_which_theme_it_is), with what no compiler can
-// name for a theme more: the tests, the scenarios, the share pages' styles and the packages' document (at the end).
+// Retro is black and white, in lines of whole units, its desk on one grid. And no source but theme.rs asks which theme
+// it is (nobody_else_asks_which_theme_it_is), with what no compiler can name for a theme more: the tests, the
+// scenarios, the share pages' styles and the packages' document (at the end).
 mod testlib;
 #[path = "theme_values/retro.rs"]
 mod values;

@@ -557,7 +557,7 @@ struct Card {
 // The tag's width for notebook b's name (0 for a notebook with no name).
 fn name_tag_w(v: &MapView, b: u16) -> i32 {
     match v.book_names.get(b as usize).filter(|s| !s.is_empty()) {
-        Some(name) => font_measure(FontFace::Bold, u(34.0) as f32, name).min(u(420.0)) + 2 * tag_pad(),
+        Some(name) => ui_box_w(font_measure(FontFace::Bold, u(34.0) as f32, name).min(u(420.0)) + 2 * tag_pad(), tag_h()),
         None => 0,
     }
 }

@@ -1820,19 +1820,21 @@ fn touching(g: &LytGeom, r: Rect) -> Vec<(usize, i32)> {
 fn overlay_note(c: &mut Canvas, r: Rect, text: &str, lines: i32) {
     let size = ui_small_size();
     let pad = px(16.0);
-    let w = (font_measure(FontFace::Bold, size, text) + 2 * pad).min(r.w - 2 * px(8.0));
-    if w <= 2 * pad {
+    // (what the box's own edges take of its width, and as much of its height)
+    let edges = r.w - ui_text_room(r, 0).w;
+    let w = (font_measure(FontFace::Bold, size, text) + 2 * pad + edges).min(r.w - 2 * px(8.0));
+    if w <= 2 * pad + edges {
         return;
     }
-    let n = font_wrap_lines(FontFace::Bold, size, text, w - 2 * pad, None);
+    let n = font_wrap_lines(FontFace::Bold, size, text, w - 2 * pad - edges, None);
     let lh = font_ascent(FontFace::Bold, size) + font_descent(FontFace::Bold, size);
-    let h = n * lh + 2 * px(10.0);
+    let h = n * lh + 2 * px(10.0) + edges;
     if !(1..=lines).contains(&n) || h > r.h {
         return;
     }
     let cr = Rect::new(r.x + (r.w - w) / 2, r.y, w, h);
     ui_box(c, cr, ui_card_radius(), 0, px(3.0));
-    ui_text(c, FontFace::Bold, size, size, rect_inflate(cr, -pad.min(px(10.0))), text, n, true, 0);
+    ui_text(c, FontFace::Bold, size, size, ui_text_room(cr, pad.min(px(10.0))), text, n, true, 0);
 }
 
 // The preview and its overlay: every region's edge a dashed gray guide and every divider a solid gray line, the

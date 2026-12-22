@@ -117,7 +117,7 @@ fn draw_line(c: &mut Canvas, f: FontFace, px: f32, r: Rect, s: &str, gray: u8) -
             r.w
         );
     }
-    font_draw_centered(c, f, px, r, s, gray);
+    font_draw_centered(c, f, px, r, s, ui_gray(gray));
     r.y + r.h
 }
 

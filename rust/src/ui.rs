@@ -278,6 +278,11 @@ pub fn ui_room(r: Rect) -> Rect {
         Relief::Flat | Relief::Bevel => r,
     }
 }
+/// How wide a raised box h high is whose room is w wide: a box made to the width of the text in it.
+pub fn ui_box_w(w: i32, h: i32) -> i32 {
+    let any = Rect::new(0, 0, w.max(h), h);
+    w + any.w - ui_room(any).w
+}
 /// The same for text at a raised box's left, pad px in from its sides and past the dots where it has them.
 pub fn ui_text_room(r: Rect, pad: i32) -> Rect {
     let lead = match spec().light_edge {
@@ -808,6 +813,11 @@ fn label_edges(w: i32, h: i32, st: ButtonStyle) -> i32 {
 fn button_in_h(w: i32, h: i32) -> i32 {
     ui_room(Rect::new(0, 0, w, h)).h - 2 * ui_px(8.0)
 }
+// The height a label alone has in a button h high: what it has in a button with no heavy edge too, so that the names
+// that go there on two lines do so in every theme.
+fn label_in_h(h: i32) -> i32 {
+    h - 2 * ui_px(8.0)
+}
 // A label's size under an icon, and a label's alone (before a long one shrinks), for a button
 // whose inside (its rect less 8 px all round) is in_h tall.
 fn icon_label_px(in_h: i32) -> f32 {
@@ -855,13 +865,14 @@ fn button(c: &mut Canvas, r: Rect, icon: IconKind, label: &str, st: ButtonStyle,
         ui_icon(c, icon, rect_inflate(inner, -ui_px(6.0)), fg);
     } else if has_label {
         // A label too long for the button (a translation) takes the small size, then two lines.
-        let ts = if text_px > 0.0 { text_px } else { text_label_px(inner.h) };
+        let h = label_in_h(r.h);
+        let ts = if text_px > 0.0 { text_px } else { text_label_px(h) };
         ui_text(
             c,
             FontFace::Caps,
             ts,
             if text_px > 0.0 { ts } else { ts.min(ui_small_size()) },
-            Rect { x: lx, y: inner.y, w: lw, h: inner.h ,
+            Rect { x: lx, y: room.y + (room.h - h) / 2, w: lw, h ,
             },
             label,
             2,
@@ -911,7 +922,7 @@ pub fn ui_button_text_px(r: Rect, label: &str, st: ButtonStyle) -> f32 {
     if label.is_empty() {
         return 0.0;
     }
-    let in_h = button_in_h(r.w, r.h);
+    let in_h = label_in_h(r.h);
     let ts = text_label_px(in_h);
     let min = ts.min(ui_small_size());
     let w = r.w - label_edges(r.w, r.h, st);
@@ -927,14 +938,18 @@ pub fn ui_button_text_at(c: &mut Canvas, r: Rect, label: &str, st: ButtonStyle, 
 }
 /// The width a button h px tall (and at least 90 px wide) needs to show its label whole at its
 /// usual size, under its icon or alone: a row of buttons widens to the widest need, so that a
-/// longer translation fits.
+/// longer translation fits. In a theme whose raised boxes have dots inside them there is white between those and the
+/// label too, which a button of a given width goes without.
 pub fn ui_button_need_w(h: i32, icon: IconKind, label: &str, st: ButtonStyle) -> i32 {
     if label.is_empty() {
         return 0;
     }
-    let in_h = button_in_h(ui_px(90.0), h);
-    let ts = if icon != IconKind::None { icon_label_px(in_h) } else { text_label_px(in_h) };
-    font_measure(FontFace::Caps, ts, label) + label_edges(ui_px(90.0), h, st)
+    let ts = if icon != IconKind::None { icon_label_px(button_in_h(ui_px(90.0), h)) } else { text_label_px(label_in_h(h)) };
+    let air = match spec().light_edge {
+        LightEdge::Dotted => 4 * ui_unit(),
+        LightEdge::Bare => 0,
+    };
+    font_measure(FontFace::Caps, ts, label) + label_edges(ui_px(90.0), h, st) + air
 }
 /// The width a button h px tall (and at least 90 px wide) needs to show its label alone whole at the small size, on
 /// the two lines a label too long for its button takes (ui_text): the label on one line, or broken at the space that
@@ -944,7 +959,7 @@ pub fn ui_button_two_line_w(h: i32, label: &str, st: ButtonStyle) -> i32 {
     if label.is_empty() {
         return 0;
     }
-    let px = text_label_px(button_in_h(ui_px(90.0), h)).min(ui_small_size());
+    let px = text_label_px(label_in_h(h)).min(ui_small_size());
     let m = |t: &str| font_measure(FontFace::Caps, px, t.trim());
     let best = label.match_indices(' ').map(|(i, _)| m(&label[..i]).max(m(&label[i + 1..]))).fold(m(label), i32::min);
     best + label_edges(ui_px(90.0), h, st)

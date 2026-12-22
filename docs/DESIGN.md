@@ -5473,9 +5473,11 @@ A theme more is:
 5. its number in docs/KIT.md, where packages' authors read it: THEME's row, and FONT's 5 if its own faces are no family;
 6. its line wherever a test has one for each theme (a theme and a font, a theme and its sizes), and its values in
    test_theme.rs, recorded once it is meant to look so;
-7. its tap in tests/scenarios/y_all_screens.qs, which goes round the themes once, and its Font sheet in every language
-   (tests/scenario_runner.py, `fonts-`: tests/l10n/fonts.qs for a theme that always names a family, fonts-gothic.qs for one
-   with faces of its own), with a style for each font it can have chosen (`l10n_styles`).
+7. its tap in tests/scenarios/y_all_screens.qs, which goes round the themes once, and one more in the scenarios that go
+   from Classic back to Gothic (y_fonts, y_fonts_gothic, y_fonts_own_1_sheet, z_home_ruled, and v_actions_screen's key),
+   and its Font sheet in every language (tests/scenario_runner.py, `fonts-`: tests/l10n/fonts.qs for a theme that always
+   names a family, fonts-gothic.qs for one with faces of its own), with a style for each font it can have chosen
+   (`l10n_styles`).
 
 The compiler stops at 1 to 4 until they are there, and test_theme.rs at a `ShareType` with no rules and at 5 to 7; nothing
 stops at the Font sheet's lines of 7. Every test that goes through the themes goes through `UiTheme::ALL`
@@ -5496,7 +5498,7 @@ edge, dot and pattern of relief.rs is on that measure and black or white; nothin
   beside it (`sheet_shade`); `ui_sheet_room` is what is left for its content.
 - The relief is drawn inside the rect the element has in every theme, so no layout and no tap rect moves for it. What
   lies centred in such a box is centred in its face: `ui_room` of a raised box, `ui_well_room` of a well, `ui_text_room`
-  for text that starts at the left.
+  for text that starts at the left. A box made as wide as its text is `ui_box_w` wide, which adds the heavy edge.
 - Chosen is a black face with white on it, in `ui_state_box` with every other state of an element. `ui_focus_frame` is the
   frame of a focus past a white gap.
 - `light_edge`, `sheet_shade` and `ground` are a field each, so the dots, the shade or the desk goes with one value.

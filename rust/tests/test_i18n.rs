@@ -12,7 +12,8 @@ use testlib::*;
 
 const THEMES: [UiTheme; UiTheme::COUNT] = UiTheme::ALL;
 /// The styles text must fit in: Gothic, Classic in each font of Settings > Font (2.1; FONT_FAMILIES,
-/// Terminess first), and Retro in its own, Cozette (the others are no wider in it than in Classic). The fit checks below run in each.
+/// Terminess first), and Retro in its own, Cozette (the others are no wider in it than in Classic). The fit checks below
+/// run in each.
 const STYLES: [(UiTheme, usize); 8] =
     [(UiTheme::Gothic, 0), (UiTheme::Classic, 0), (UiTheme::Classic, 1), (UiTheme::Classic, 2), (UiTheme::Classic, 3),
      (UiTheme::Classic, 4), (UiTheme::Classic, 5), (UiTheme::Retro, 4)];
@@ -1424,17 +1425,18 @@ fn button_labels_clear_the_carved_line() {
         ui_set_theme(th);
         for primary in [false, true] {
             let st = if primary { ButtonStyle::Primary } else { ButtonStyle::Plain };
-            // the label's inset, and what a heavy edge takes at the right besides
-            let (inset, heavy) = match th {
-                UiTheme::Gothic => ((if primary { 13 } else { 10 }) + 2 + 4, 0),
-                UiTheme::Classic => (8, 0),
-                UiTheme::Retro => (12, 8),
+            // the label's inset, what a heavy edge takes at the right besides, and the white between a dotted edge
+            // and the label that a button of a given width goes without
+            let (inset, heavy, air) = match th {
+                UiTheme::Gothic => ((if primary { 13 } else { 10 }) + 2 + 4, 0, 0),
+                UiTheme::Classic => (8, 0, 0),
+                UiTheme::Retro => (12, 8, 16),
             };
             for icon in [false, true] {
                 let ik = if icon { IconKind::Share } else { IconKind::None };
                 let px: f32 = if icon { 34.0 } else { 44.0 };
                 let need = ui_button_need_w(150, ik, word, st);
-                check!(need == font_measure(FontFace::Caps, px, word) + 2 * inset + heavy);
+                check!(need == font_measure(FontFace::Caps, px, word) + 2 * inset + heavy + air);
                 // As wide as it needs: whole, inside the line (or Classic's edge) with room to spare.
                 let r = Rect { x: 0, y: 0, w: need, h: 150 };
                 canvas_fill(&mut a, whole, 255);
@@ -1450,8 +1452,8 @@ fn button_labels_clear_the_carved_line() {
                 }
                 check!(x0 >= inset && x1 < need - inset - heavy && x1 > x0);
                 if icon {
-                    // A pixel narrower: cut short, and the fit check hears of it.
-                    ui_button(&mut a, Rect { x: 0, y: 0, w: need - 1, h: 150 }, ik, word, st);
+                    // A pixel narrower (than it is without that white): cut short, and the fit check hears of it.
+                    ui_button(&mut a, Rect { x: 0, y: 0, w: need - air - 1, h: 150 }, ik, word, st);
                     check!(hook_calls() == 1);
                 }
             }

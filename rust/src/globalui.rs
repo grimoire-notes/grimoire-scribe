@@ -992,9 +992,9 @@ pub fn gui_sheet_row(c: &mut Canvas, r: Rect, icon: IconKind, label: &str, selec
 pub fn gui_tooltip(c: &mut Canvas, screen: Rect, anchor: Rect, text: &str) -> Rect {
     let pad = ui_px(22.0);
     let ts = ui_small_size();
-    let tw = font_measure(FontFace::Regular, ts, text) + 2 * pad;
-    let w = tw.min(screen.w - 2 * ui_px(20.0));
     let h = (ts * 1.6) as i32 + ui_px(16.0);
+    let tw = ui_box_w(font_measure(FontFace::Regular, ts, text) + 2 * pad, h);
+    let w = tw.min(screen.w - 2 * ui_px(20.0));
     let r = tooltip_place(screen, anchor, w, h);
     let rad = ui_px(spec().tooltip_corner);
     ui_box(c, r, rad, 0, ui_px(3.0));
