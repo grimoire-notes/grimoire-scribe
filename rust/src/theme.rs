@@ -645,6 +645,23 @@ mod tests {
         ui_set_theme(UiTheme::Gothic);
     }
 
+    // With the fonts up and no settings read yet, each theme draws as it does with nothing chosen (THEME_FONTS).
+    #[test]
+    fn each_theme_starts_in_its_own_font() {
+        // (a thread of its own: the fonts' state is each thread's)
+        std::thread::spawn(|| {
+            ui_init(300.0);
+            assert_eq!(font_init(), 0);
+            for t in UiTheme::ALL {
+                assert_eq!(font_theme_family(t), THEME_FONTS[t as usize].default, "{t:?}");
+                ui_set_theme(t);
+                assert_eq!(kit_font(), ui_in_theme(t, kit_font), "{t:?}");
+            }
+        })
+        .join()
+        .unwrap();
+    }
+
     // The themes' numbers, names and order: settings.ini has the names, packages the kit's numbers.
     #[test]
     fn each_theme_has_a_number_and_names_of_its_own() {

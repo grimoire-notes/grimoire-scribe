@@ -338,8 +338,8 @@ const NAMES_A_THEME: [(&str, &str, &str); 11] = [
     ("library.rs", "classic", "Bluetooth Classic"),
 ];
 
-/// What may still tell a theme's number apart: the file, and why.
-const TELLS_THEMES_APART: [(&str, &str); 1] = [("font.rs", "whether the owner's font in memory is the one of the theme in use")];
+/// What may still tell a theme's number apart: the file, what the reader below calls it, and why.
+const TELLS_THEMES_APART: [(&str, &str, &str); 1] = [("font.rs", "theme compared", "whether the owner's font in memory is the one of the theme in use")];
 
 /// What is kept by theme outside theme.rs: the fonts' tables, and what the owner chose for each theme.
 const KEPT_BY_THEME: [&str; 4] = ["THEME_FACES", "THEME_FONTS", "fonts", "family"];
@@ -472,7 +472,15 @@ fn without_tests(t: Vec<(usize, String)>) -> Vec<(usize, String)> {
     out
 }
 
-/// Where a source tells the themes apart by what is not a name: a theme, or a row's names, compared; a `match` on a
+/// The theme a source names at `i` (`UiTheme::Gothic`; COUNT, ALL and the functions are no theme).
+fn named(t: &[(usize, String)], i: usize) -> Option<&str> {
+    let s = |i: usize| t.get(i).map_or("", |x| x.1.as_str());
+    let mut name = s(i + 2).chars();
+    let theme = name.next().is_some_and(char::is_uppercase) && name.next().is_some_and(char::is_lowercase);
+    (s(i) == "UiTheme" && s(i + 1) == "::" && theme).then(|| s(i + 2))
+}
+
+/// Where a source tells the themes apart by what is not a name alone: a theme, or a row's names, compared; a `match` on a
 /// theme; a table of its own by theme; a theme by its number.
 fn tells_apart(t: &[(usize, String)]) -> Vec<(usize, String)> {
     let s = |i: usize| t.get(i).map_or("", |x| x.1.as_str());
@@ -484,6 +492,13 @@ fn tells_apart(t: &[(usize, String)]) -> Vec<(usize, String)> {
     for i in 0..t.len() {
         if s(i) == "from_index" && s(i.wrapping_sub(2)) == "UiTheme" && s(i + 2).starts_with(|c: char| c.is_ascii_digit()) {
             out.push((t[i].0, format!("UiTheme::from_index({})", s(i + 2))));
+        }
+        // a theme's own value, as it is or as its number
+        if let Some(name) = named(t, i) {
+            let end = i + if s(i + 3) == "as" { 5 } else { 3 };
+            if matches!(s(end), "==" | "!=") || i > 0 && matches!(s(i - 1), "==" | "!=") {
+                out.push((t[i].0, format!("UiTheme::{name} compared")));
+            }
         }
         if !theme(i) {
             continue;
@@ -573,7 +588,7 @@ fn nobody_else_asks_which_theme_it_is() {
             }
         }
         for (line, what) in tells_apart(&t) {
-            match TELLS_THEMES_APART.iter().position(|(file, _)| *file == name) {
+            match TELLS_THEMES_APART.iter().position(|(file, may, _)| *file == name && *may == what) {
                 Some(k) => _ = told.insert(k),
                 None => found.push(format!("{name}:{line}: {what}")),
             }
@@ -593,7 +608,9 @@ fn the_reader_of_sources_finds_a_question() {
         let named = t.iter().filter(|(_, w)| w.to_ascii_lowercase().contains("gothic")).count();
         (named, tells_apart(&t).into_iter().map(|(line, what)| format!("{line}: {what}")).collect::<Vec<_>>())
     };
-    assert_eq!(asks("fn f() { if ui_theme() == UiTheme::Gothic {} }"), (1, vec!["1: ui_theme compared".into()]));
+    assert_eq!(asks("fn f() { if ui_theme() == UiTheme::Gothic {} }"), (1, vec!["1: ui_theme compared".into(), "1: UiTheme::Gothic compared".into()]));
+    assert_eq!(asks("let a = from_fn(|t| (t == UiTheme::Gothic as usize).then_some(0));"), (1, vec!["1: UiTheme::Gothic compared".into()]));
+    assert_eq!(asks("let a = UiTheme::Gothic as usize != t; let b = n == UiTheme::COUNT;"), (1, vec!["1: UiTheme::Gothic compared".into()]));
     assert_eq!(asks("fn f() {\n  if 1 != a.settings.theme {}\n}"), (0, vec!["2: theme compared".into()]));
     assert_eq!(asks("let a = ui_theme() as i32 == 0;"), (0, vec!["1: ui_theme compared".into()]));
     assert_eq!(asks("match ui_theme() { t => {} }"), (0, vec!["1: a match on ui_theme".into()]));
