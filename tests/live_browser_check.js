@@ -102,12 +102,13 @@ function page(respond, opts = {}) {
         return stream(url);
     };
     const store = opts.storage;
+    const listenOn = on => (name, fn) => {  // (called one after the other, as they were added)
+        const key = on + name, before = handlers[key];
+        handlers[key] = before ? e => { before(e); fn(e); } : fn;
+    };
     const document = Object.assign({getElementById: id => id === 'live' ? host : null, createElement: element, body, title: 'Live',
         documentElement: html, pictureInPictureEnabled: false, querySelectorAll: () => [],
-        addEventListener(name, fn) {  // (called one after the other, as they were added)
-            const key = 'document.' + name, before = handlers[key];
-            handlers[key] = before ? e => { before(e); fn(e); } : fn;
-        }}, opts.document);
+        addEventListener: listenOn('document.')}, opts.document);
     const context = {console, Uint8Array: counted(Uint8Array, tally), Uint8ClampedArray: counted(Uint8ClampedArray, tally),
         Uint32Array: counted(Uint32Array, tally), Float32Array: counted(Float32Array, tally), Float64Array: counted(Float64Array, tally),
         DataView, Blob, performance: {now: () => clock}, Promise, Math, Number, Date,
@@ -118,7 +119,7 @@ function page(respond, opts = {}) {
             : {getItem() { throw Error('private storage'); }, setItem() { throw Error('private storage'); }},
         sessionStorage: {getItem() { throw Error('private storage'); }, setItem() { throw Error('private storage'); }},
         location: {replace() {}, reload() {}},
-        requestAnimationFrame: fn => raf.push(fn), addEventListener: (name, fn) => { handlers[name] = fn; },
+        requestAnimationFrame: fn => raf.push(fn), addEventListener: listenOn(''),
         setInterval: (fn, ms) => intervals.push({fn, ms}), clearTimeout(id) { if (timers[id - 1]) timers[id - 1].cleared = true; },
         setTimeout: (fn, ms) => timers.push({fn, ms, nest: nest + 1, at: clock + (nest < 10 ? ms : Math.max(4, ms))}),
         MessageChannel: opts.chain ? undefined : function () {
@@ -1561,10 +1562,11 @@ const KEPT_WORDS = {warmth: /^(follow|\d|1\d|2[0-4])$/, brightness: /^([1-9][05]
     size: /^(fit|width|\d{2,3}(\.\d?[1-9])?)$/, monitor: /^[01]$/, clear: /^[01]$/, latency: /^[01]$/};
 const OWN = ['size', 'monitor', 'clear', 'latency'];
 async function keptChecks(ok, source) {
-    // A Kindle: kept, what browsers chose of it; posts, the headers it was sent; away, out of reach; refuse, a POST
-    // refused; older, one from before #642. slow(url, method): its answers wait for what that gives, if anything.
+    // A Kindle: kept, what browsers chose of it; posts, the headers it was sent, and last, those of a page going; asked,
+    // the requests made of it, in reach or not; away, out of reach; refuse, a POST refused; busy, a GET answered with
+    // that status; older, one from before #642. slow(method): its answers wait for what that gives, if anything.
     function kindle(kept = {}) {
-        const k = {kept, posts: [], away: false, refuse: false, older: false, slow: () => null, answer() {
+        const k = {kept, posts: [], last: [], asked: 0, away: false, refuse: false, busy: 0, older: false, slow: () => null, answer() {
             const all = {warmth: 12, brightness: 90};
             for (const name of k.older ? ['warmth', 'brightness'] : Object.keys(KEPT_WORDS)) {
                 const w = k.kept[name];
@@ -1574,11 +1576,13 @@ async function keptChecks(ok, source) {
             return all;
         }, async respond(o) {
             const post = !!o && o.method === 'POST';
+            k.asked++;
             if (k.away) throw Error('out of reach');
             const all = k.answer();
             if (post) {
                 const text = o.headers['X-Grimoire-Look'], words = text.split(',').map(p => p.split('='));
                 k.posts.push(text);
+                if (o.keepalive) k.last.push(text);
                 await k.slow('POST');
                 if (k.refuse || !words.every(([n, w]) => n in all && KEPT_WORDS[n].test(w)) || new Set(words.map(w => w[0])).size !== words.length)
                     return {ok: false, status: 400};
@@ -1586,6 +1590,7 @@ async function keptChecks(ok, source) {
                 return {ok: true, status: 200};
             }
             await k.slow('GET');
+            if (k.busy) return {ok: false, status: k.busy};
             return {ok: true, status: 200, json: async () => all};
         }};
         return k;
@@ -1593,8 +1598,34 @@ async function keptChecks(ok, source) {
     // A browser with storage (null: none that works) on a Kindle, connected to it, the picture's room 200 x 200 and the
     // screen 100 x 100, Kindle's colors plain and its warmth 8. first(q) is called before anything is drawn or answered.
     async function browser(k, storage = {}, first) {
-        const q = page((url, now, o) => url === '/live/look' ? k.respond(o) : url === '/live/time' ? {ok: true, json: async () => ({ms: 1})} : null,
+        let gone = false;
+        const q = page((url, now, o) => url === '/live/look' ? k.respond(o).then(r => gone ? new Promise(() => {}) : r) : url === '/live/time' ? {ok: true, json: async () => ({ms: 1})} : null,
             {source, storage: storage || undefined});
+        // The page closed: nothing answered from then on finds it.
+        q.close = async () => {
+            gone = true;
+            q.handlers.pagehide({});
+            await turn();
+        };
+        // ms gone by in steps of 500, each with the timers due and the page's own check; the Kindle pings every 15 s, but asleep.
+        q.wait = async ms => {
+            for (let at = 500; at <= ms; at += 500) {
+                q.advance(500);
+                if (at % 15000 === 0 && !q.asleep) for (const s of ['/live/stream', '/live/pen']) q.readers[s].push(frame(4, new Uint8Array(0)));
+                await turn();
+                for (const t of q.timers.filter(t => !t.ran && !t.cleared && t.at <= q.now)) { t.ran = true; t.fn(); }
+                for (const t of q.intervals.filter(t => t.ms === 500)) t.fn();
+                for (let i = 0; i < 8; i++) await turn();
+            }
+            q.paint();
+        };
+        // The Kindle's state on the stream there is: 1 asleep, 0 awake.
+        q.state = async s => {
+            q.asleep = s === 1;
+            q.readers['/live/stream'].push(frame(5, new Uint8Array([s, 0, 8])));
+            for (let i = 0; i < 8; i++) await turn();
+            q.paint();
+        };
         q.storage = storage;
         q.sheet = id => q.elements.find(e => e.id === id);
         q.input = type => q.elements.find(e => e.type === type);
@@ -1804,6 +1835,179 @@ async function keptChecks(ok, source) {
         q.paint();
         ok('kept: an answer from before a choice was taken does not take it back', k.posts.length === 4 && k.kept.mark_color === 'ff8a00' && q.shows().mark_color === 'ff8a00');
     }
+    // The stream may outlast a sleep, and a link that lost a request, so neither waits for a new connection: what is
+    // unsent goes as the Kindle wakes, and a request that failed or hangs is made again while the stream stands.
+    {
+        const streams = q => q.fetches.filter(u => u === '/live/stream').length;
+        const k = kindle(), q = await browser(k);
+        await q.state(1);
+        k.away = true;
+        CHOICES.mark_size[1](q);
+        await q.rest();
+        const tried = k.asked;
+        await q.wait(120000);
+        const quiet = k.asked === tried;
+        k.away = false;
+        k.kept.mark_color = '1e9e4a';
+        await q.state(0);
+        const other = await browser(k);
+        ok('kept: chosen while the Kindle sleeps, sent as it wakes on the stream that lasted (' + k.posts + '), what was chosen elsewhere taken; asleep it is asked nothing', quiet &&
+            streams(q) === 1 && k.posts.join('|') === 'mark_size=large' && q.shows().mark_color === '1e9e4a' && other.shows().mark_size === 'large');
+        const color = (q, i) => q.elements.filter(e => e.className === 'swatch')[i].click();
+        const cases = {'out of reach': async (k, q) => {
+            k.away = true;
+            color(q, 1);
+            await q.rest();
+            k.away = false;
+            return '2f6fe4';
+        }, 'refused while a later choice waits': async (k, q) => {
+            let wake;
+            k.refuse = true;
+            k.slow = m => m === 'POST' ? new Promise(r => { wake = r; }) : null;
+            color(q, 1);
+            await q.rest();
+            color(q, 2);
+            await q.rest();
+            wake();
+            for (let i = 0; i < 8; i++) await turn();
+            Object.assign(k, {refuse: false, slow: () => null});
+            return '1e9e4a';
+        }, 'never answered while a later choice waits': async (k, q) => {
+            k.slow = m => m === 'POST' ? new Promise(() => {}) : null;
+            color(q, 1);
+            await q.rest();
+            k.slow = () => null;
+            color(q, 2);
+            await q.rest();
+            return '1e9e4a';
+        }};
+        for (const [what, how] of Object.entries(cases)) for (const storage of [{}, null]) {
+            const k = kindle(), q = await browser(k, storage), want = await how(k, q);
+            const before = k.kept.mark_color;
+            await q.wait(12000);
+            const n = k.asked, went = k.kept.mark_color;
+            await q.wait(120000);
+            ok('kept: a POST ' + what + (storage ? '' : ', in a browser that keeps nothing') + ': it goes on the same stream (' + k.posts + '), and then nothing more is asked',
+                streams(q) === 1 && before === undefined && went === want && k.asked === n);
+        }
+        const busy = kindle({mark_size: 'large'});
+        busy.busy = 503;
+        const b = await browser(busy);
+        await b.wait(5000);
+        CHOICES.mark_color[1](b);
+        await b.rest();
+        busy.busy = 0;
+        await b.wait(12000);
+        ok('kept: the Kindle\'s choices not given at the connection are asked for again, and a choice made meanwhile goes then', streams(b) === 1 && b.shows().mark_size === 'large' &&
+            busy.posts.join('|') === 'mark_color=2f6fe4');
+        const hung = kindle({mark_size: 'large'});
+        hung.slow = m => m === 'GET' ? new Promise(() => {}) : null;
+        const h = await browser(hung), blind = h.shows().mark_size;
+        hung.slow = () => null;
+        await h.wait(12000);
+        ok('kept: the same where that request is never answered', streams(h) === 1 && blind === 'small' && h.shows().mark_size === 'large');
+        busy.away = true;
+        CHOICES.pen[1](b);
+        await b.rest();
+        const from = busy.asked;
+        await b.wait(600000);
+        const tries = busy.asked - from;
+        const none = kindle();
+        none.busy = 404;
+        const old = await browser(none);
+        CHOICES.pen[1](old);
+        await old.wait(600000);
+        ok('kept: tried again later each time, up to a minute (' + tries + ' in ten), and a Grimoire that has no such page is asked once', tries >= 10 && tries <= 16 && none.asked === 1 && old.shows().pen === '0');
+    }
+    // A page that closes before its choice has rested sends it then, and the next page does not send it again over a
+    // newer one; asleep, out of reach or in doubt it stays unsent.
+    {
+        const k = kindle(), storage = {}, a = await browser(k, storage);
+        CHOICES.mark_color[1](a); CHOICES.pen[1](a);
+        await a.run(300);
+        const early = k.posts.length;
+        await a.close();
+        const b = await browser(k), had = b.shows();
+        b.elements.filter(e => e.className === 'swatch')[3].click();
+        await b.rest();
+        const next = await browser(k, storage);
+        await next.rest();
+        ok('kept: a page that closes sends what has not rested, in a request that outlives it (' + k.last + '), and a newer choice elsewhere holds in the next page', early === 0 &&
+            k.last.join('|') === 'mark_color=2f6fe4,pen=0' && had.mark_color === '2f6fe4' && had.pen === '0' && k.posts.length === 2 && next.shows().mark_color === 'ff8a00' && next.shows().pen === '0');
+        await next.close();
+        ok('kept: and one with nothing unsent sends nothing', k.posts.length === 2);
+        const cases = {asleep: async (k, q) => { await q.state(1); k.away = true; CHOICES.mark_size[1](q); await q.run(300); },
+            'out of reach': async (k, q) => { k.away = true; CHOICES.mark_size[1](q); await q.rest(); },
+            'one under way': async (k, q) => { k.slow = m => m === 'POST' ? new Promise(() => {}) : null; CHOICES.mark_size[1](q); await q.rest(); }};
+        for (const [what, how] of Object.entries(cases)) {
+            const k = kindle(), storage = {}, q = await browser(k, storage);
+            await how(k, q);
+            k.away = true;
+            await q.close();
+            Object.assign(k, {away: false, posts: [], slow: () => null});
+            await browser(k, storage);
+            ok('kept: closed with a choice ' + what + ', the next page sends it', k.posts.join('|') === 'mark_size=large');
+        }
+    }
+    // Two pages of one browser share what it keeps. Neither forgets what the other has not sent, nor sends what the
+    // other has, and the newer choice of the two is the browser's.
+    {
+        const swatch = (q, i) => q.elements.filter(e => e.className === 'swatch')[i].click();
+        const two = async (away = false) => {
+            const k = kindle(), storage = {};
+            k.away = away;
+            return [k, storage, await browser(k, storage), await browser(k, storage)];
+        };
+        {
+            const [k, storage, one, other] = await two();
+            k.away = true;
+            swatch(one, 1);
+            await one.rest();
+            k.away = false;
+            await other.connect();
+            const shown = other.shows().mark_color, next = await browser(k, storage);
+            ok('kept: two pages of a browser: what one could not send goes at the other\'s connection, and is there in the next page', k.posts.join('|') === 'mark_color=2f6fe4' &&
+                shown === '2f6fe4' && next.shows().mark_color === '2f6fe4');
+        }
+        {
+            const [k, , one, other] = await two();
+            swatch(one, 1);
+            await one.run(100);
+            await other.connect();
+            await one.rest();
+            ok('kept: two pages of a browser: a choice still resting in one is not put back by the other\'s connection, and goes once (' + k.posts + ')', k.posts.join('|') === 'mark_color=2f6fe4' &&
+                [one, other].every(q => q.shows().mark_color === '2f6fe4' && q.storage['grimoire.dot.color'] === '#2f6fe4'));
+        }
+        {
+            const k = kindle(), storage = {}, one = await browser(k, storage);
+            k.away = true;
+            swatch(one, 1);
+            await one.rest();
+            const other = await browser(k, storage);  // (opened while blue is unsent)
+            k.away = false;
+            await one.connect();
+            swatch(one, 2);
+            await one.rest();
+            await other.connect();
+            ok('kept: two pages of a browser: a choice the first sent since is not sent again over its newer one (' + k.posts + ')', k.posts.join('|') === 'mark_color=2f6fe4|mark_color=1e9e4a' &&
+                k.kept.mark_color === '1e9e4a' && other.shows().mark_color === '1e9e4a');
+        }
+        for (const never of [false, true]) {
+            const [k, storage, one, other] = await two(never);  // (never: neither had an answer before)
+            k.away = true;
+            swatch(one, 1); CHOICES.size[1](one); CHOICES.pen[1](one);
+            swatch(other, 2); other.button('50%').click();
+            await one.rest(); await other.rest();
+            k.away = false;
+            await one.connect();
+            const mine = one.shows(), posts = k.posts.join('|');
+            await other.connect();
+            const next = await browser(k, storage);
+            ok('kept: two pages of a browser chose the same while the Kindle was away: the newer goes, whichever connects first, and each keeps its own size' + (never ? ', at their first answer too' : '') + ' (' + k.posts + ')',
+                posts === 'mark_color=1e9e4a,pen=0' && mine.mark_color === '1e9e4a' && mine.size === '150' && k.posts.slice(1).join('|') === 'size=50' &&
+                other.shows().size === '50' && other.shows().pen === '0' && next.shows().mark_color === '1e9e4a' && next.shows().size === '50');
+        }
+    }
     // The color picker: a color dragged in it shows at each step and is sent once, at rest. What it holds, as what a
     // list or a pressed switch does, is not changed under it by the Kindle's answer.
     {
@@ -1848,6 +2052,37 @@ async function keptChecks(ok, source) {
         k.kept.mark_size = 'medium';
         await q.connect();
         ok('kept: the same for an open list, until a choice is made in it', listed === 'large' && k.posts[k.posts.length - 1] === 'mark_size=small' && q.shows().mark_size === 'medium');
+        // (each word is another than the page shows then: held, it is not taken)
+        const doc = (type, e) => q.handlers['document.' + type] && q.handlers['document.' + type](e);
+        const takes = async (name, w) => { k.kept[name] = w; await q.connect(); return q.shows()[name] === w; };
+        const seen = [];
+        picker.click({});
+        seen.push(await takes('mark_color', 'ff8a00'));
+        doc('keydown', {target: q.body, key: 'Escape'});
+        seen.push(await takes('mark_color', 'ff8a00'));
+        picker.click({});
+        q.document.activeElement = picker;  // (the window's focus went to the picker's own)
+        doc('focusout', {target: picker});
+        seen.push(await takes('mark_color', '9b30d9'));
+        q.document.activeElement = q.body;
+        doc('focusout', {target: picker});
+        seen.push(await takes('mark_color', '9b30d9'));
+        ok('kept: a color picker closed without a choice holds no longer once the page has a key or the focus moves on, not as its own window opens (' + seen + ')', seen.join() === 'false,true,false,true');
+        const listen = [];
+        for (const [list, name, words] of [[sizes, 'mark_size', ['large', 'small', 'medium']], [q.selects[1], 'ahead', ['10', '0', '6']]]) {
+            doc('keydown', {target: list, key: ' '});
+            listen.push(await takes(name, words[0]));
+            doc('keydown', {target: list, key: 'Escape'});
+            listen.push(await takes(name, words[0]));
+            doc('keydown', {target: list, key: 'ArrowDown'});
+            listen.push(await takes(name, words[1]));
+            q.document.activeElement = q.body;
+            doc('focusout', {target: list});
+            listen.push(await takes(name, words[1]));
+            doc('keydown', {target: list, key: 'Tab'});
+            listen.push(await takes(name, words[2]));
+        }
+        ok('kept: a list opened from the keyboard holds as one pressed does, until Esc, or the focus moves on (' + listen + ')', listen.join() === 'false,true,false,true,true,false,true,false,true,true');
         const pen = q.button('pen');
         q.handlers['document.pointerdown']({target: pen});
         k.kept.pen = '0';
@@ -1858,7 +2093,7 @@ async function keptChecks(ok, source) {
         await q.rest();
         ok('kept: a switch pressed as the answer comes does what its press meant', pressed === '1' && q.shows().pen === '0' && k.posts[k.posts.length - 1] === 'pen=0');
     }
-    // As on the Kindle puts Invert and Warmth back to following and that is kept, each only where it was not.
+    // As on the Kindle puts Invert and Warmth back to following and that is kept, both, and it is there until both do.
     {
         const k = kindle({warmth: '3', invert: '1'}), q = await browser(k), was = q.shows();
         q.button('follow').click();
@@ -1866,10 +2101,22 @@ async function keptChecks(ok, source) {
         const other = await browser(k);
         ok('kept: As on the Kindle: both follow again (' + k.posts + ')', was.invert === '1' && was.warmth === '3' && k.posts.join('|') === 'warmth=follow,invert=follow' &&
             [q, other].every(b => b.shows().invert === 'follow' && b.shows().warmth === 'follow' && b.button('follow').hidden));
-        const warm = kindle({warmth: '3'}), w = await browser(warm);
+        const warm = kindle({warmth: 'follow'}), w = await browser(warm);
+        w.button('invert').click();
+        await w.rest();
+        warm.kept.warmth = '5';  // (another browser's, which this page has not seen)
         w.button('follow').click();
         await w.rest();
-        ok('kept: As on the Kindle sends Invert only where it did not follow', warm.posts.join('|') === 'warmth=follow');
+        await w.connect();
+        ok('kept: As on the Kindle sends both, another viewer\'s Warmth since then too (' + warm.posts + ')', warm.posts.join('|') === 'invert=1|warmth=follow,invert=follow' &&
+            warm.kept.warmth === 'follow' && w.shows().warmth === 'follow' && w.button('follow').hidden);
+        const plain = await browser(kindle({warmth: 'follow', invert: '1'}));
+        const chosen = plain.button('follow').hidden;
+        plain.readers['/live/stream'].push(frame(5, new Uint8Array([0, 1, 8])));  // (the Kindle's own Invert colors on)
+        for (let i = 0; i < 4; i++) await turn();
+        const alike = plain.button('follow').hidden;
+        plain.button('follow').click();
+        ok('kept: As on the Kindle is there while Invert is chosen, the Kindle\'s the same or not, and gone once it follows', !chosen && !alike && plain.button('follow').hidden && plain.on('invert'));
         q.button('invert').click();
         await q.rest();
         q.readers['/live/stream'].push(frame(5, new Uint8Array([0, 1, 8])));

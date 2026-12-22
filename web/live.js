@@ -1429,9 +1429,14 @@
     const TOAST = 2;
     const layers = [0, 1, TOAST].map(() => ({x: 0, y: 0, w: 0, h: 0, bmp: null}));
     const layerOn = [true, true, true];
-    // What this browser keeps by a name, null for nothing: in private browsing too, where it may refuse to.
-    function stored(name) { try { return localStorage.getItem(name); } catch (e) { return null; } }
-    function store(name, v) { try { localStorage.setItem(name, v); } catch (e) { /* this visit only */ } }
+    // What this browser keeps by a name, null for nothing. refused: what it would not keep (private
+    // browsing, a full storage), this page's own for the visit.
+    const refused = new Map();
+    function stored(name) {
+        if (refused.has(name)) return refused.get(name);
+        try { return localStorage.getItem(name); } catch (e) { return null; }
+    }
+    function store(name, v) { try { localStorage.setItem(name, v); refused.delete(name); } catch (e) { refused.set(name, String(v)); } }
     // The choices kept (KEPT), as this browser has them, so the first picture is drawn in them; the
     // Kindle's come a moment later (fetchLook) and change what differs.
     // size: the picture's size (liveSize); Monitor mode and a pop-out or PiP window fit it whatever it
@@ -1878,10 +1883,14 @@
         lookSoon();
         keepLook(s === warmthSlider ? 'warmth' : 'brightness');
     }
-    // touched: the control pressed last, until it is let go; one whose list (lists) or color picker is
-    // open, until a choice is made in it or something else is pressed.
+    // touched: the control pressed last, until it is let go; one whose list (lists; a key opens one too)
+    // or color picker is open, until a choice is made in it or, as nothing tells of one closed without a
+    // choice, something else is pressed, the page has another key or the focus goes to another control
+    // (not to another window, which a color picker may be: it is the page's focused element still).
     let touched = null;
     document.addEventListener('pointerdown', e => { touched = e.target; });
+    document.addEventListener('keydown', e => { touched = lists.includes(e.target) && e.key !== 'Escape' && e.key !== 'Tab' ? e.target : null; });
+    document.addEventListener('focusout', e => { if (e.target === touched && document.activeElement !== touched) touched = null; });
     document.addEventListener('change', () => { touched = null; });
     for (const type of ['pointerup', 'pointercancel']) document.addEventListener(type, () => {
         if (held) letGo(held);
@@ -1889,10 +1898,10 @@
     });
     const warmthSlider = slider(words.warmth, 0, WARMEST, 1, v => { warmthChoice = v; });
     const followButton = button(words.follow, () => {
-        const own = ['warmth', 'invert'].filter(k => KEPT[k].word() !== 'follow');
         invertChoice = warmthChoice = null;
         look();
-        for (const k of own) keepLook(k);
+        keepLook('warmth');  // (both, also one that follows here already: another viewer may have chosen it since)
+        keepLook('invert');
     }, pictureBox, 'follow');
     const brightSlider = slider(words.brightness, BRIGHT_MIN, 100, BRIGHT_STEP, v => { bright = liveBrightness(v); });
     const clearButton = switchRow(words.clear, pictureBox, clear, () => {
@@ -2017,80 +2026,136 @@
     };
     // A choice made here (keepLook) is this browser's at once and the Kindle's (POST /live/look) once it
     // has rested KEEP_MS, so a drag sends nothing until it is let go, and a color dragged in the picker or
-    // a run of key presses one value. Only what was chosen here goes (unsent), so a page that has not seen
-    // another viewer's newer warmth never puts its own back with a brightness; what the Kindle did not
-    // take (asleep, out of reach) goes at the next connection, a later visit's too (LATER keeps the names).
+    // a run of key presses one value. Only what was chosen here goes (LATER, the names not taken yet), so a
+    // page that has not seen another viewer's newer warmth never puts its own back with a brightness. What
+    // the Kindle did not take (asleep, out of reach) goes when it wakes, at the next try (again) or at the
+    // next connection, a later visit's too. This browser's pages share LATER and the choices themselves
+    // (at), so both are read anew each time, and a page sends a choice only while it is the browser's
+    // newest (newest): never one that another page has sent since or chosen otherwise.
     // known: the names the Kindle answered last: an older Grimoire has fewer, and the rest is then this
     // browser's alone. made: the own ones chosen in this browser (an earlier page wrote Monitor mode's
-    // '0' at every start, chosen or not, so a '0' is none). given: the Kindle has had what this browser
-    // kept before the Kindle kept it, once (GIVEN): from then on a null is a choice of the default.
+    // '0' at every start, chosen or not, so a '0' is none). GIVEN: the Kindle has had what this browser
+    // kept before the Kindle kept it, once: from then on a null is a choice of the default.
+    // sending, asking: the POST and the GET under way. standing: the tile stream stands (run). misses: how
+    // many tries failed since one did not.
     const KEEP_MS = 400, LATER = 'grimoire.live.unsent', GIVEN = 'grimoire.live.given';
+    const ANSWER_MS = 8000, AGAIN_MS = 2000, AGAIN_MAX_MS = 60000;
     const names = Object.keys(KEPT), known = new Set();
     const made = new Set(names.filter(k => KEPT[k].own && ![null, '0'].includes(stored(KEPT[k].at))));
-    const unsent = new Set((stored(LATER) || '').split(',').filter(k => names.includes(k)));
-    let given = stored(GIVEN) !== null, started = false, keepTimer = null, sending = null, taken = 0;
-    function keepHere(k) { store(KEPT[k].at, (KEPT[k].here || KEPT[k].word)()); }
-    function keepUnsent() { store(LATER, [...unsent].join()); }
+    let started = false, keepTimer = null, againTimer = null, sending = null, asking = null, taken = 0, standing = false, misses = 0;
+    function hereWord(k) { return (KEPT[k].here || KEPT[k].word)(); }
+    function keepHere(k) { store(KEPT[k].at, hereWord(k)); }
+    function newest(k) { return stored(KEPT[k].at) === hereWord(k); }
+    function unsent() { return (stored(LATER) || '').split(',').filter(k => names.includes(k)); }
+    function setUnsent(k, on) {
+        const l = unsent();
+        if (on !== l.includes(k)) store(LATER, (on ? [...l, k] : l.filter(n => n !== k)).join());
+    }
     function keepLook(k) {
         if (KEPT[k].own) made.add(k);
         keepHere(k);
-        unsent.add(k);
-        keepUnsent();
+        setUnsent(k, true);
         if (!known.has(k)) return;
         clearTimeout(keepTimer);
         keepTimer = setTimeout(sendLook, KEEP_MS);
+    }
+    // A request for the choices or with some: answer, what read makes of the Kindle's, or null for none: out
+    // of reach, or end()ed, as hush() does to one with none in ANSWER_MS (a poor link can leave it hanging
+    // for minutes). at: when it was made.
+    function ask(options, read) {
+        const ctl = controller();
+        let end;
+        const ended = new Promise(r => { end = () => { r(null); if (ctl) ctl.abort(); }; });
+        const came = fetch('/live/look', Object.assign({cache: 'no-store', credentials: 'same-origin', signal: ctl ? ctl.signal : undefined}, options))
+            .then(read).catch(() => null);
+        return {at: performance.now(), answer: Promise.race([came, ended]), end};
+    }
+    // What can go now: [name, the Kindle's word, this browser's].
+    function toSend() { return unsent().filter(k => known.has(k) && newest(k)).map(k => [k, KEPT[k].word(), hereWord(k)]); }
+    function post(sent, last) {
+        return ask({method: 'POST', keepalive: last, headers: {'X-Grimoire-Look': sent.map(([k, w]) => k + '=' + w).join(',')}}, r => r.ok);
+    }
+    // A failed try made again, later each time, while the stream stands: no new connection need come then. Not
+    // asleep: its waking asks.
+    function again() {
+        if (!standing || asleep || againTimer !== null) return;
+        againTimer = setTimeout(fetchLook, Math.min(AGAIN_MS * 2 ** misses, AGAIN_MAX_MS));
+        misses++;
     }
     // One POST at a time: over a poor link two could come in the other order, the older choice last.
     async function sendLook() {
         keepTimer = null;
         if (sending) return;  // (what is left goes when it is done)
-        const sent = [...unsent].filter(k => known.has(k)).map(k => [k, KEPT[k].word()]);
+        const sent = toSend();
         if (!sent.length) return;
-        const ctl = controller(), mine = sending = {end() { if (ctl) ctl.abort(); }};
-        let ok = false;
-        try {
-            ok = (await fetch('/live/look', {method: 'POST', cache: 'no-store', credentials: 'same-origin', signal: ctl ? ctl.signal : undefined,
-                headers: {'X-Grimoire-Look': sent.map(([k, v]) => k + '=' + v).join(',')}})).ok;
-        } catch (e) { /* sent again at the next connection */ }
+        const mine = sending = post(sent, false), ok = await mine.answer;
         if (sending !== mine) return;  // (given up for a new connection's)
         sending = null;
-        if (!ok) return;
+        if (!ok) return again();
         taken++;
-        for (const [k, v] of sent) if (KEPT[k].word() === v) unsent.delete(k);
-        keepUnsent();
+        misses = 0;
+        for (const [k, , here] of sent) if (stored(KEPT[k].at) === here) setUnsent(k, false);
         if (keepTimer === null) sendLook();
     }
-    // What a pointer or the color picker holds.
+    // The page going: what has not gone goes now, in a request that outlives it. Its answer finds nobody, so
+    // with the Kindle in reach it counts as taken: the next page would send it over what was chosen
+    // elsewhere since. In doubt it stays unsent, for that page.
+    function sendLast() {
+        clearTimeout(keepTimer);
+        keepTimer = null;
+        const sent = toSend(), near = standing && !asleep && !misses && !asking && !sending;
+        if (!sent.length) return;
+        post(sent, true);
+        if (near) for (const [k] of sent) setUnsent(k, false);
+    }
+    // What a pointer, an open list or the color picker holds.
     function holding(k) { return k === 'size' ? !!gesture : KEPT[k].by.some(e => e === held || e === touched); }
-    // The choices as the Kindle has them, asked for at each connection (run). null: none made.
+    // The choices as the Kindle has them (null: none made), asked for at each connection (run) and as it
+    // wakes (read): askLook; and by again().
+    function askLook() {
+        misses = 0;
+        fetchLook();
+    }
     async function fetchLook() {
-        const before = taken;
-        let answer;
-        try {
-            const r = await fetch('/live/look', {cache: 'no-store', credentials: 'same-origin'});
-            if (!r.ok || !r.json) return;
-            answer = await r.json();
-        } catch (e) { return; /* an older Grimoire, or out of reach: all stays as it is */ }
-        if (!answer || typeof answer !== 'object') return;
+        clearTimeout(againTimer);
+        againTimer = null;
+        if (asking) asking.end();
+        const before = taken, mine = asking = ask({}, async r => r.ok && r.json ? {look: await r.json()} : {busy: r.status >= 500});
+        const answer = await mine.answer;
+        if (asking !== mine) return;  // (asked anew)
+        asking = null;
+        if (!answer || answer.busy) return again();
+        const kept = answer.look, given = stored(GIVEN) !== null;
+        if (!kept || typeof kept !== 'object') return;  // (an older Grimoire: all stays as it is)
         if (taken !== before) return fetchLook();  // (a choice went meanwhile: the answer may be from before it)
         known.clear();
-        for (const k of names) if (answer[k] !== undefined) known.add(k);
+        for (const k of names) if (kept[k] !== undefined) known.add(k);
         for (const k of known) {
-            const s = KEPT[k], none = answer[k] === null;
-            if (none && !given && s.word() !== s.base) unsent.add(k);
-            if (unsent.has(k) || holding(k) || (s.own && (made.has(k) || started))) continue;
-            const w = none ? s.base : String(answer[k]);
+            const s = KEPT[k], none = kept[k] === null;
+            if (none && !given && s.word() !== s.base && !unsent().includes(k)) {
+                keepHere(k);
+                setUnsent(k, true);
+            }
+            if (holding(k)) continue;
+            if (unsent().includes(k)) {  // (not chosen in this page: in another of this browser's, which may be gone)
+                if (s.own || newest(k)) continue;
+                s.take(String(stored(s.at)).replace('#', ''));
+                keepHere(k);
+                continue;
+            }
+            if (s.own && (made.has(k) || started)) continue;
+            const w = none ? s.base : String(kept[k]);
             if (w !== s.word()) s.take(w);
             if (!s.own) keepHere(k);
         }
-        keepUnsent();
         if (known.size === names.length) {
-            given = started = true;
+            started = true;
             store(GIVEN, '1');
         }
         if (sending) sending.end();
         sending = null;
         if (keepTimer === null) sendLook();
+        if (!sending) misses = 0;
     }
     // How to make this page secure for Document Picture-in-Picture (which browsers give a secure
     // page only: https, or one the browser is told to trust): only where it is missing.
@@ -2213,7 +2278,7 @@
     }
     addEventListener('keyup', e => keyboard.up(e));
     addEventListener('blur', () => keyboard.release());
-    addEventListener('pagehide', () => keyboard.release());
+    addEventListener('pagehide', () => { keyboard.release(); sendLast(); });
     document.addEventListener('visibilitychange', () => {
         if (activeDocument().hidden) keyboard.release();
         if (document.hidden && filming()) composeStale();  // (a recording goes on: what waited for a frame)
@@ -2303,6 +2368,7 @@
     function hush() {
         const now = performance.now();
         for (const l of listening) if (!asleep && now - l.heard > SILENT_MS) l.end();
+        for (const r of [sending, asking]) if (r && now - r.at > ANSWER_MS) r.end();  // (a choice's, ask())
     }
 
     addEventListener('resize', () => { layoutSoon(true); placeSheet(); });
@@ -2398,7 +2464,7 @@
         showSlider(warmthSlider, warmth());
         showSlider(brightSlider, bright);
         brightSlider.setAttribute('aria-valuetext', pct(bright / 100));
-        followButton.hidden = (invertChoice === null || invertChoice === kindleInvert) && warmthChoice === null;
+        followButton.hidden = invertChoice === null && warmthChoice === null;
         light = pictureLight(warmth(), bright);
         bodies(b => {
             b.classList.toggle('inverted', on);
@@ -3613,8 +3679,10 @@
                         look();
                     }
                     if (s !== 0) { ink.reset(); paintSamples = []; movePen(null); dropToast(); }  // (any state but awake takes the pen and the toast away)
-                    if (asleep && s !== 1) for (const other of listening) other.heard = performance.now();  // (awake: from now)
+                    const woke = asleep && s !== 1;
+                    if (woke) for (const other of listening) other.heard = performance.now();  // (awake: from now)
                     asleep = s === 1;
+                    if (woke && s !== 3) askLook();  // (chosen while it slept, here or elsewhere: the stream may outlast a sleep)
                     kindleState = s;
                     pvidCheck();
                     // (4: a password is being typed on the Kindle: the picture stays as it was, dimmed, until it is done)
@@ -3751,12 +3819,14 @@
                 }
                 if (r.ok && r.body) {
                     delay = 500;
-                    fetchLook();  // (the choices kept, at each connection: they come long before the first tiles are drawn)
+                    standing = true;
+                    askLook();  // (the choices kept, at each connection: they come long before the first tiles are drawn)
                     l.reader = r.body.getReader();
                     how = await read(l.reader, l);
                 }
             } catch (e) { /* the Kindle went to sleep, or out of reach, or the stream went quiet (hush): try again */ }
             listening.delete(l);
+            standing = false;
             if (pen) movePen(null);  // (a new stream starts without one)
             if (how === 'bye') {
                 pvidDrop();
