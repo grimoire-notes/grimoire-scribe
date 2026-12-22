@@ -14,7 +14,7 @@ use crate::assets::{
     FONT_TERMINESS_REGULAR,
 };
 use crate::ffi_stb::*;
-use crate::fontcheck::{grid_blocks, Outliner, SafeFace, FONT_CJK_EM, FONT_PX_MAX, FONT_PX_MIN};
+use crate::fontcheck::{Grid, Outliner, SafeFace, FONT_CJK_EM, FONT_PX_MAX, FONT_PX_MIN};
 use crate::prelude::*;
 use std::cell::RefCell;
 
@@ -322,8 +322,9 @@ struct OwnMap {
     scale: f32,
     bold_face: bool,
     /// the design pixels of its line when its regular is a pixel font (#628), 0 when it is not: then no face of it
-    /// is drawn in blocks. Its Bold takes its blocks from here too, so the two are always the same size.
-    rows: f32,
+    /// is drawn in blocks; and how tall its blocks may be. Its Bold takes its blocks from here too, so the two are
+    /// always the same size.
+    grid: Grid,
 }
 
 /// A font of the owner's own, ready to draw: its regular face, and its bold when it has one (None: bold is
@@ -698,20 +699,26 @@ fn pixel_rows(st: &State, ttf: usize) -> f32 {
         let (a, d, _l) = vmetrics(&st.font[ttf]);
         return if unit != 0 { (a - d) as f32 / unit as f32 } else { 0.0 };
     }
-    st.own_map[(ttf - TTF_COUNT) / 2].map_or(0.0, |m| m.rows)
+    own_grid(st, ttf).rows
+}
+
+/// How a face of the owner's own is set in whole blocks.
+fn own_grid(st: &State, ttf: usize) -> Grid {
+    st.own_map[(ttf - TTF_COUNT) / 2].map_or(Grid::default(), |m| m.grid)
 }
 
 /// How many screen pixels one design pixel of a face becomes at a requested line height; 0: the face is drawn
 /// smooth. An embedded pixel face takes the nearest whole number, one at the least. So does a font of the
 /// owner's own that is a pixel font, within the sizes the check drew, and only while that is not far larger than
-/// asked (fontcheck.rs, `grid_blocks`): else it is drawn smooth, as it was before #628.
+/// asked, nor wider than the check found its text fits at (fontcheck.rs, `Grid::blocks`): else it is drawn smooth, as
+/// it was before #628.
 fn pixel_k(st: &State, ttf: usize, px: f32) -> i32 {
     let line = pixel_rows(st, ttf);
     if line == 0.0 {
         return 0;
     }
     if ttf >= TTF_COUNT {
-        return grid_blocks(line, px).unwrap_or(0);
+        return own_grid(st, ttf).blocks(px).unwrap_or(0);
     }
     let k = (px / line).round_ties_even() as i32;
     if k < 1 {
@@ -824,7 +831,7 @@ fn set_own_slot(st: &mut State, which: usize, f: Option<OwnFont>) {
             if o.bold.as_ref().is_some_and(|b| !o.regular.facts().takes_bold(b.facts())) {
                 o.bold = None;
             }
-            let map = OwnMap { scale: o.regular.facts().scale_pm as f32 / 1000.0, bold_face: o.bold.is_some(), rows: o.regular.facts().rows() };
+            let map = OwnMap { scale: o.regular.facts().scale_pm as f32 / 1000.0, bold_face: o.bold.is_some(), grid: o.regular.facts().grid() };
             (Some(o.regular), o.bold, Some(map))
         }
         None => (None, None, None),
@@ -1755,7 +1762,7 @@ fn fit(f: FontFace, px: f32, s: &[u8], maxw: i32, report: Option<&str>) -> Optio
 /// than this share of the size asked and shows it whole. (An outline font's screens leave room for the words of
 /// every language with a little to spare, or shrink them a little; a pixel font has no size that is a little
 /// smaller. creep2's 3 screen pixels a design pixel in small text become 2, Cozette's 2 stay: 1 is not for reading.)
-const STEP_DOWN_MIN: f32 = 0.6;
+pub(crate) const STEP_DOWN_MIN: f32 = 0.6;
 
 /// The size for one whole step under the one `f` is drawn at for px; None: it is no pixel font of #628, or that
 /// step is too small (STEP_DOWN_MIN).

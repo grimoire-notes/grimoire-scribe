@@ -508,6 +508,43 @@ fn the_check_measures_the_sizes_it_will_be_drawn_at() {
     }
 }
 
+// A pixel font whose cell gives a text size no whole number of blocks its strings fit at: a letter of 8 x 16, 9 x 18, 11 x
+// 22 or 12 x 24 is half its line wide, a tenth wider than Terminess's, and at one of the screens' sizes one block a
+// design pixel is far too small and two are too wide. That size is drawn smooth, and the others in blocks, so that at
+// each of them 95 of 100 strings are no wider than in Terminess, as the check says of every font; a square cell, which
+// fits at none, is drawn in fewer blocks.
+fn blocks_too_wide_for_the_screens_are_not_drawn() {
+    ui_set_theme(UiTheme::Classic);
+    let mut strings: Vec<String> = Vec::new();
+    i18n_walk("es", &mut |e: &I18nEntry| {
+        if e.id.is_ascii() && (3..60).contains(&e.id.len()) && !e.id.contains('\n') {
+            strings.push(e.id.to_string());
+        }
+    });
+    check!(strings.len() > 1000);
+    for (advance, rows, below, blocks) in [(8, 16, 3, [0, 2, 3]), (9, 18, 4, [0, 2, 3]), (11, 22, 5, [1, 0, 2]), (12, 24, 5, [1, 0, 2])] {
+        let data = ttf(&pixel_cell(Cell { units: 1000, rows, below, advance, tall: rows / 9 + 1, round: f64::round }));
+        font_set_own(Some(OwnFont { regular: face(data, false), bold: None }));
+        for (px, k) in [34.0, 44.0, 64.0].into_iter().zip(blocks) {
+            let wide = strings.iter().filter(|s| font_measure(FontFace::Regular, px, s) > font_measure(FontFace::Fixed, px, s)).count();
+            let line = font_ascent(FontFace::Regular, px) + font_descent(FontFace::Regular, px);
+            if wide * 20 > strings.len() || (k != 0 && line != k * rows) {
+                eprintln!("  {advance} x {rows} at {px}: a line of {line}, {wide} of {} strings too wide", strings.len());
+            }
+            check!(wide * 20 <= strings.len());
+            check!(pure(&drawn(FontFace::Regular, px, "The quick brown fox").0) == (k != 0) && (k == 0 || line == k * rows));
+            check!(line as f32 >= px * 0.6);
+        }
+        font_set_own(None);
+    }
+    let square = facts_in_process(&ttf(&pixel_cell(Cell { units: 1024, rows: 8, below: 1, advance: 8, tall: 1, round: f64::round }))).unwrap();
+    check!(square.most_pm == 850 && [34.0, 44.0, 64.0].map(|px| square.grid().blocks(px * square.scale_pm as f32 / 1000.0)) == [Some(3), Some(4), Some(6)]);
+    // (the families' own files fit at every size, so nothing bounds them)
+    for file in ["Cozette-Regular.ttf", "creep2-Regular.ttf"] {
+        check!(facts_in_process(&std::fs::read(format!("{}/../assets/{file}", env!("CARGO_MANIFEST_DIR"))).unwrap()).unwrap().most_pm == 0);
+    }
+}
+
 // A Bold file beside a pixel font counts only on the same grid; the bold is the regular overprinted otherwise.
 fn a_bold_file_counts_on_the_same_grid() {
     ui_set_theme(UiTheme::Classic);
@@ -634,6 +671,7 @@ fn test_pixel_fonts() {
     run!(the_blocks_of_a_size);
     run!(a_pixel_font_of_the_owners_own_is_drawn_in_blocks);
     run!(the_check_measures_the_sizes_it_will_be_drawn_at);
+    run!(blocks_too_wide_for_the_screens_are_not_drawn);
     run!(a_bold_file_counts_on_the_same_grid);
     run!(the_largest_sizes_are_capped);
     done();

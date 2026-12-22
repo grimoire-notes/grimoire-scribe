@@ -17,10 +17,10 @@
 //!   validated, into a verdict (`Verdict`, the `.font` file's text) or a reason to mark the file.
 //!
 //! Commands (writer to worker, one line; `F` is followed by `len` bytes):
-//!   `F <len> <start> <px> <slice ms> <scale> <glyph us>`   check the font from glyph index `start`; `px` is the
-//!                                       preview's size; `scale` is 0 for the first slice, which settles the
-//!                                       font's scale, and that scale for the slices after it; `glyph us` is
-//!                                       the CPU time one glyph's draw may take, in microseconds
+//!   `F <len> <start> <px> <slice ms> <scale> <most> <glyph us>`   check the font from glyph index `start`; `px`
+//!                                       is the preview's size; `scale` and `most` are 0 for the first slice,
+//!                                       which settles them, and what it settled for the slices after it;
+//!                                       `glyph us` is the CPU time one glyph's draw may take, in microseconds
 //!   `T <len> <w> <h> <glyph us>`        Files' preview of the font (2.2): the face opened, the sample's glyphs
 //!                                       walked as the check walks a glyph (each draw held to `glyph us`), then
 //!                                       the fixed sample drawn in it on a w x h picture; answered `P <w> <h>`
@@ -34,9 +34,9 @@
 //!
 //! Records (worker to writer, text lines of a fixed grammar; numbers are decimal, without sign):
 //!   `B <version> <protocol>`, `S <0|1|2>` the handshake, as every worker's
-//!   `F face <upem> <ascent> <descent> <scale> <weight> <italic> <mapped> <pitch>`   (descent as a magnitude;
-//!                                       scale in thousandths; pitch in thousandths of a font unit, 0 for a font
-//!                                       that is no pixel font)
+//!   `F face <upem> <ascent> <descent> <scale> <weight> <italic> <mapped> <pitch> <most>`   (descent as a
+//!                                       magnitude; scale in thousandths; pitch in thousandths of a font unit, 0
+//!                                       for a font that is no pixel font; most as FaceFacts::most_pm)
 //!   `F wght <min> <default> <max> <bold at>`   only for a font with a weight axis
 //!   `F cover <6 counts>`, `F lacks <bits>`, `F family <hex>`, `F style <hex>`
 //!   `K <glyph>`                         a glyph that failed: it comes from Terminess
@@ -358,6 +358,42 @@ pub fn grid_blocks(rows: f32, px: f32) -> Option<i32> {
     (k * rows * 0.75 <= px).then_some(k as i32)
 }
 
+/// How a pixel font's text is set in whole blocks: what font.rs keeps of a font of the owner's own beside its scale.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Grid {
+    /// the design pixels of its line (they need not be whole), 0 for a font that is no pixel font
+    pub rows: f32,
+    /// the tallest line its blocks may make, and the least they are read at, each to the line height the text is drawn
+    /// at; 0: any `grid_blocks` gives
+    pub most: f32,
+    pub least: f32,
+}
+
+impl Grid {
+    /// The grid of a font of `rows` design pixels a line whose strings fit at `most_pm` thousandths of the size asked
+    /// (`FaceFacts::most_pm`, 0 for no bound), at a scale of `scale_pm`.
+    fn new(rows: f32, most_pm: i32, scale_pm: i32) -> Grid {
+        let of_drawn = |asked: f32| if most_pm == 0 { 0.0 } else { asked * 1000.0 / scale_pm.max(1) as f32 };
+        Grid { rows, most: of_drawn(most_pm as f32 / 1000.0), least: of_drawn(crate::font::STEP_DOWN_MIN) }
+    }
+    /// How many screen pixels a design pixel takes at a line height of `px` (the size asked, times the font's scale):
+    /// `grid_blocks`' number, or, where the line of that would be taller than the font's strings fit the screens at, the
+    /// largest under it that is not, while that is still a size to read. None: the text is drawn smooth, at `px`.
+    pub fn blocks(&self, px: f32) -> Option<i32> {
+        let mut k = grid_blocks(self.rows, px)?;
+        if self.most > 0.0 {
+            // (a two-thousandth: the numbers are thousandths)
+            while k as f32 * self.rows > px * self.most * 1.0005 {
+                k -= 1;
+            }
+            if k < 1 || k as f32 * self.rows < px * self.least {
+                return None;
+            }
+        }
+        Some(k)
+    }
+}
+
 /// How far a point may lie from the grid of `pitch` font units a design pixel: rounding to whole units, one unit or
 /// a fiftieth of the pitch, and never a quarter of the pitch or more (a pitch of a unit or two leaves rounding no
 /// room at all).
@@ -517,6 +553,10 @@ pub struct FaceFacts {
     /// a pixel font's grid (#628): the font units one of its design pixels takes, in thousandths. 0: it has none, and
     /// is drawn smooth
     pub pitch_milli: i32,
+    /// a pixel font's whose strings do not fit the screens in whole blocks at every size of the UI's text, whatever its
+    /// scale: the tallest line, in thousandths of the size asked, they fit at (850, the least scale, at least). Its
+    /// blocks make no taller one (`Grid::blocks`). 0: they fit, or it has no grid
+    pub most_pm: i32,
     /// how much bigger than asked its text is drawn, in thousandths (850 to 1250)
     pub scale_pm: i32,
     /// its weight class (100 to 1000), and whether it is italic or oblique
@@ -555,6 +595,10 @@ impl FaceFacts {
             self.line() as f32 / self.pitch()
         }
     }
+    /// How its text is set in whole blocks.
+    pub fn grid(&self) -> Grid {
+        Grid::new(self.rows(), self.most_pm, self.scale_pm)
+    }
     /// Whether a Bold file counts as this font's bold: any for a font that is no pixel font, and for one that is, a
     /// pixel font whose line is as many design pixels high (give or take a two-hundredth, as they are measured). Any
     /// other's letters would be of another size, or blurred beside sharp ones.
@@ -572,6 +616,7 @@ impl FaceFacts {
             && self.skip.windows(2).all(|w| w[0] < w[1])
             && (0..=1000).contains(&self.bold_at)
             && (self.pitch_milli == 0 || (rows_ok(self.line(), self.pitch_milli) && self.wght.is_none() && self.bold_at == 0))
+            && (self.most_pm == 0 || (self.pitch_milli != 0 && (SCALE_PM_MIN..=SCALE_PM_MAX).contains(&self.most_pm)))
     }
 }
 
@@ -642,9 +687,10 @@ fn name_of(font: &FontRef, ids: [StringId; 2]) -> String {
 }
 
 /// The first part of the check: the face read, its letters looked at, its line and scale settled. Every
-/// slice runs it (it is quick), and the first one reports it. `px` is the UI's body text on this screen, which the
-/// scale of a pixel font is settled for.
-fn open_face<'a>(data: &'a [u8], out: &mut Outliner, scale_pm: i32, px: f32) -> Result<Opened<'a>, Refuse> {
+/// slice runs it (it is quick), and the first one reports it. `settled` is the scale and the tallest line of blocks
+/// (`scale_pm`, `most_pm`) it settled, None for the first; `px` is the UI's body text on this screen, which a pixel
+/// font's are settled for.
+fn open_face<'a>(data: &'a [u8], out: &mut Outliner, settled: Option<(i32, i32)>, px: f32) -> Result<Opened<'a>, Refuse> {
     if data.len() >= 4 && (&data[..4] == b"wOFF" || &data[..4] == b"wOF2") {
         return Err(Refuse::Format);
     }
@@ -807,14 +853,13 @@ fn open_face<'a>(data: &'a [u8], out: &mut Outliner, scale_pm: i32, px: f32) -> 
     let mut facts = FaceFacts { upem, ascent, descent, pitch_milli, scale_pm: 1000, weight, italic, wght, bold_at, mapped: count, family, style, cover, ..Default::default() };
     // Its scale: capitals as tall as Terminess's, then smaller until its text is no wider than Terminess's.
     // (The first slice settles it; the ones after it are told.)
-    if scale_pm == 0 {
+    if let Some((scale_pm, most_pm)) = settled {
+        facts.scale_pm = scale_pm.clamp(SCALE_PM_MIN, SCALE_PM_MAX);
+        facts.most_pm = if pitch_milli != 0 { most_pm } else { 0 };
+    } else {
         let cap = out.outline(&glyphs, ascii[b'H' as usize], &[], line).ok().flatten().map_or(caps, |b| b.y1).max(1);
         let k = (FONT_CAP_OF_LINE * line as f32 / cap as f32).clamp(0.85, 1.25);
-        let (pm, lacks) = fit_strings(&font, &facts, (k * 1000.0).round() as i32, px);
-        facts.scale_pm = pm;
-        facts.lacks = lacks;
-    } else {
-        facts.scale_pm = scale_pm.clamp(850, 1250);
+        (facts.scale_pm, facts.most_pm, facts.lacks) = fit_strings(&font, &facts, (k * 1000.0).round() as i32, px);
     }
     let mut letters: Vec<u32> = (b'A'..=b'Z').chain(b'a'..=b'z').chain(b'0'..=b'9').map(|c| ascii[c as usize]).collect();
     letters.sort_unstable();
@@ -822,13 +867,22 @@ fn open_face<'a>(data: &'a [u8], out: &mut Outliner, scale_pm: i32, px: f32) -> 
     Ok(Opened { font, glyphs, facts, mapped, first_cp, letters })
 }
 
+/// The least and the greatest scale of a custom font, in thousandths.
+const SCALE_PM_MIN: i32 = 850;
+const SCALE_PM_MAX: i32 = 1250;
+
 /// A custom font's text against Terminess's, over every string of every language Grimoire speaks: the scale
 /// (thousandths, from `start` down to 850) at which 95 of 100 strings are no wider than Terminess draws them,
 /// and which languages need letters the font lacks (Japanese's kana and kanji never count: every font takes
 /// them from the Japanese face). Advances only, as font.rs measures: no glyph is drawn. A pixel font's are what
 /// it draws them at, whole blocks a design pixel (#628): the strings must fit at the size each of the UI's text
-/// sizes snaps to at that scale (TEXT_SIZES, for a body text of `body` px).
-fn fit_strings(font: &FontRef, facts: &FaceFacts, start: i32, body: f32) -> (i32, u32) {
+/// sizes snaps to at that scale (TEXT_SIZES, for a body text of `body` px). A whole number of blocks may be too wide
+/// at one of those sizes at every scale (a font of 12 x 24 in 44 px text: one block a design pixel is far too small,
+/// two are a line of 48 px). Then the tallest line the strings fit at (`FaceFacts::most_pm`, the second number
+/// returned; 0 where they fit) bounds the blocks: a size takes fewer, or where those would be too small to read is
+/// drawn smooth, as a font without a grid is, and the scale is the largest within the bound at which the fewest sizes
+/// are smooth.
+fn fit_strings(font: &FontRef, facts: &FaceFacts, start: i32, body: f32) -> (i32, i32, u32) {
     let cmap = font.charmap();
     let gm = font.glyph_metrics(Size::unscaled(), LocationRef::default());
     let line = facts.line() as f32;
@@ -910,21 +964,45 @@ fn fit_strings(font: &FontRef, facts: &FaceFacts, start: i32, body: f32) -> (i32
             }
         });
     }
-    let mut pm = start.clamp(850, 1250);
-    if !rows.is_empty() {
-        while pm > 850 {
-            // (how much larger than asked the text is drawn: by its scale, or as the blocks it snaps to come out)
-            let k = pm as f32 / 1000.0;
-            let drawn = TEXT_SIZES.map(|s| grid_blocks(facts.rows(), body * s * k).map_or(k, |n| n as f32 * facts.rows() / (body * s)));
-            let k = drawn.into_iter().fold(0.0, f32::max);
-            let fit = rows.iter().filter(|(a, b, t)| a * k + b <= *t).count();
-            if fit * 100 >= rows.len() * 95 {
-                break;
-            }
-            pm -= 10;
+    let start = start.clamp(SCALE_PM_MIN, SCALE_PM_MAX);
+    if rows.is_empty() {
+        return (start, 0, lacks);
+    }
+    // Whether the strings fit drawn `k` times as large as asked.
+    let fits = |k: f32| rows.iter().filter(|(a, b, t)| a * k + b <= *t).count() * 100 >= rows.len() * 95;
+    // Whether they do at each text size: drawn larger than asked by the scale, or as its blocks come out.
+    let all_fit = |pm: i32| {
+        let k = pm as f32 / 1000.0;
+        fits(TEXT_SIZES.map(|s| grid_blocks(facts.rows(), body * s * k).map_or(k, |n| n as f32 * facts.rows() / (body * s))).into_iter().fold(0.0, f32::max))
+    };
+    let mut pm = start;
+    while pm > SCALE_PM_MIN && !all_fit(pm) {
+        pm -= 10;
+    }
+    pm = pm.max(SCALE_PM_MIN);
+    if facts.pitch_milli == 0 || all_fit(pm) {
+        return (pm, 0, lacks);
+    }
+    // (the tallest line they fit at, by halves: a taller one is wider)
+    let (mut most, mut over) = (SCALE_PM_MIN, SCALE_PM_MAX + 1);
+    while over - most > 1 {
+        let mid = (most + over) / 2;
+        if fits(mid as f32 / 1000.0) {
+            most = mid;
+        } else {
+            over = mid;
         }
     }
-    (pm.max(850), lacks)
+    let smooth = |pm: i32| TEXT_SIZES.iter().filter(|&s| Grid::new(facts.rows(), most, pm).blocks(body * s * pm as f32 / 1000.0).is_none()).count();
+    let mut at = start.min(most);
+    (pm, at) = (at, at - 10);
+    while at >= SCALE_PM_MIN {
+        if smooth(at) < smooth(pm) {
+            pm = at;
+        }
+        at -= 10;
+    }
+    (pm, most, lacks)
 }
 
 /// The check's reading of a font, in this very process: for the tests (the headless and host builds only; the
@@ -933,7 +1011,7 @@ fn fit_strings(font: &FontRef, facts: &FaceFacts, start: i32, body: f32) -> (i32
 #[cfg(not(feature = "kindle"))]
 pub fn facts_in_process(data: &[u8]) -> Result<FaceFacts, Refuse> {
     let mut out = Outliner::new().ok_or(Refuse::Unreadable)?;
-    Ok(open_face(data, &mut out, 0, TEST_TEXT_PX)?.facts)
+    Ok(open_face(data, &mut out, None, TEST_TEXT_PX)?.facts)
 }
 
 /// The glyphs the cmap maps that fail the walk, in this very process: for the tests, as facts_in_process.
@@ -949,7 +1027,7 @@ pub fn glyphs_failing_in_process(data: &[u8]) -> Result<Vec<u32>, Refuse> {
 pub fn glyphs_slow_in_process(data: &[u8], limit_us: u64, hook: Option<TestSlow>) -> Result<(Vec<u32>, Vec<u32>, u64), Refuse> {
     let data = Rc::new(data.to_vec());
     let mut out = Outliner::new().ok_or(Refuse::Unreadable)?;
-    let o = open_face(&data, &mut out, 0, TEST_TEXT_PX)?;
+    let o = open_face(&data, &mut out, None, TEST_TEXT_PX)?;
     let faces = faces_of(&data, &o).ok_or(Refuse::Unreadable)?;
     TEST_SLOW.set(hook);
     TEST_CHARGE.set(0);
@@ -1239,17 +1317,27 @@ fn glyph_walk(o: &Opened, faces: &[SafeFace], out: &mut Outliner, gid: u32, limi
     }
 }
 
+/// The preview's line at a text size of `px`: the size it is drawn at, its pixels above and below the baseline, and the
+/// picture's height, which the writer holds the worker to. The tallest scale's line and a little air; a pixel font's
+/// blocks may make a taller one (#628), whose picture is that much higher.
+fn preview_line(f: &FaceFacts, px: f32) -> (TextSize, i32, i32, i32) {
+    let size = TextSize::of(f, (px * f.scale_pm as f32 / 1000.0).clamp(FONT_PX_MIN, FONT_PX_MAX));
+    let (asc, desc) = (size.px(f.ascent as f32).round_ties_even() as i32, size.px(-f.descent as f32).round_ties_even() as i32);
+    let mut h = (px * 1.25).ceil() as i32 + 8;
+    if size.k != 0 {
+        h = h.max(asc + desc + 8);
+    }
+    (size, asc, desc, h)
+}
+
 /// The preview: the font's family name drawn in the font itself at `px` (as text of that size is drawn, at
 /// the font's scale, a pixel font in whole blocks), with its style when that is not plain Regular (the Bold and
 /// the Italic of one family tell apart), black on white, cut at the last whole letter that fits. A name with no
 /// letter of the font in it gives the alphabet's start instead.
 fn preview(o: &Opened, out: &mut Outliner, px: f32) -> Option<(Vec<u8>, i32, i32)> {
     let f = &o.facts;
-    let size = TextSize::of(f, (px * f.scale_pm as f32 / 1000.0).clamp(FONT_PX_MIN, FONT_PX_MAX));
-    let h = (px * 1.25).ceil() as i32 + 8;
+    let (size, asc, desc, h) = preview_line(f, px);
     let wmax = (px * PREVIEW_EMS) as i32;
-    let asc = size.px(f.ascent as f32).round_ties_even() as i32;
-    let desc = size.px(-f.descent as f32).round_ties_even() as i32;
     let base = (h - (asc + desc)) / 2 + asc;
     let mut px_out: Vec<u8> = Vec::new();
     px_out.try_reserve_exact(wmax as usize * h as usize).ok()?;
@@ -1282,7 +1370,7 @@ struct TextSize {
 impl TextSize {
     /// The font at a line height of `px`: a pixel font at whole blocks a design pixel, as the UI draws it.
     fn of(f: &FaceFacts, px: f32) -> TextSize {
-        match grid_blocks(f.rows(), px) {
+        match f.grid().blocks(px) {
             Some(k) => TextSize { scale: k as f32 / f.pitch(), pitch: f.pitch(), k },
             None => TextSize { scale: px / f.line() as f32, pitch: 0.0, k: 0 },
         }
@@ -1374,13 +1462,13 @@ fn sample(o: &Opened, out: &mut Outliner, w: i32, h: i32) -> Option<Vec<u8>> {
 
 /// The check of one font from glyph index `start`, a glyph's draw held to `limit_us` of CPU: the records it
 /// sends. It counts no skipped glyphs: the writer does, which alone sees every slice.
-fn check_one(data: &Rc<Vec<u8>>, start: usize, px: f32, slice_ms: u64, scale_pm: i32, limit_us: u64, hooks: &Hooks) {
+fn check_one(data: &Rc<Vec<u8>>, start: usize, px: f32, slice_ms: u64, settled: (i32, i32), limit_us: u64, hooks: &Hooks) {
     let t0 = cpu_ms();
     let Some(mut out) = Outliner::new() else {
         say("E mem\n");
         return;
     };
-    let o = match open_face(data, &mut out, if start == 0 { 0 } else { scale_pm }, px) {
+    let o = match open_face(data, &mut out, (start != 0).then_some(settled), px) {
         Ok(o) => o,
         Err(why) => {
             say(&format!("E bad {}\n", why as i32));
@@ -1389,7 +1477,10 @@ fn check_one(data: &Rc<Vec<u8>>, start: usize, px: f32, slice_ms: u64, scale_pm:
     };
     let f = &o.facts;
     if start == 0 {
-        say(&format!("F face {} {} {} {} {} {} {} {}\n", f.upem, f.ascent, -f.descent, f.scale_pm, f.weight, f.italic as i32, f.mapped, f.pitch_milli));
+        say(&format!(
+            "F face {} {} {} {} {} {} {} {} {}\n",
+            f.upem, f.ascent, -f.descent, f.scale_pm, f.weight, f.italic as i32, f.mapped, f.pitch_milli, f.most_pm
+        ));
         if let Some((lo, def, hi)) = f.wght {
             say(&format!("F wght {lo} {def} {hi} {}\n", f.bold_at));
         }
@@ -1462,7 +1553,7 @@ fn sample_one(data: &Rc<Vec<u8>>, w: i32, h: i32, limit_us: u64) {
         say("E mem\n");
         return;
     };
-    let mut o = match open_face(data, &mut out, 1000, 0.0) {
+    let mut o = match open_face(data, &mut out, Some((1000, 0)), 0.0) {
         Ok(o) => o,
         Err(why) => {
             say(&format!("E bad {}\n", why as i32));
@@ -1514,12 +1605,15 @@ pub fn worker_run(_l: &Limits) -> i32 {
     while let Some(cmd) = read_line_fd(FD_IN) {
         let t: Vec<&str> = cmd.split(' ').collect();
         match t.as_slice() {
-            ["F", len, start, px, slice, scale, glyph_us] => {
-                let (Some(len), Some(start), Some(px), Some(slice), Some(scale), Some(glyph_us)) = (number(len), number(start), number(px), number(slice), number(scale), number(glyph_us)) else {
+            ["F", len, start, px, slice, scale, most, glyph_us] => {
+                let (Some(len), Some(start), Some(px), Some(slice), Some(scale), Some(most), Some(glyph_us)) =
+                    (number(len), number(start), number(px), number(slice), number(scale), number(most), number(glyph_us))
+                else {
                     say("E protocol\n");
                     return 1;
                 };
-                let scale_ok = if start == 0 { scale == 0 } else { (850..=1250).contains(&scale) };
+                let in_range = |n: usize| (SCALE_PM_MIN as usize..=SCALE_PM_MAX as usize).contains(&n);
+                let scale_ok = if start == 0 { scale == 0 && most == 0 } else { in_range(scale) && (most == 0 || in_range(most)) };
                 if len == 0 || len > FONT_FILE_MAX || start > 65_535 || !(8..=400).contains(&px) || slice == 0 || !scale_ok || glyph_us == 0 {
                     say("E protocol\n");
                     return 1;
@@ -1527,7 +1621,7 @@ pub fn worker_run(_l: &Limits) -> i32 {
                 let Some(data) = read_bytes_fd(FD_IN, len) else {
                     return 1;
                 };
-                check_one(&Rc::new(data), start, px as f32, slice as u64, scale as i32, glyph_us as u64, &hooks);
+                check_one(&Rc::new(data), start, px as f32, slice as u64, (scale as i32, most as i32), glyph_us as u64, &hooks);
             }
             #[cfg(not(feature = "kindle"))]
             ["H", hook, n, us] => {
@@ -1817,8 +1911,8 @@ pub fn check_font(data: &[u8], px: i32) -> FontOut {
         };
         let slice_end = mono_ms() + slice_ms.max(s1::FONT_CPU_SECS * 1000) + watchdog_ms();
         let mut deadline = (mono_ms() + watchdog_ms()).min(slice_end);
-        let scale = facts.as_ref().map_or(0, |f| f.scale_pm);
-        if !(w.send(&format!("F {} {} {} {} {} {}\n", data.len(), next, px, slice_ms, scale, limit_us)) && w.send_bytes(data, deadline)) {
+        let (scale, most) = facts.as_ref().map_or((0, 0), |f| (f.scale_pm, f.most_pm));
+        if !(w.send(&format!("F {} {} {} {} {} {} {}\n", data.len(), next, px, slice_ms, scale, most, limit_us)) && w.send_bytes(data, deadline)) {
             let stalled = mono_ms() >= deadline;
             w.kill_and_reap();
             return if stalled { FontOut::Slow } else { FontOut::Dead("the worker ended") };
@@ -1856,8 +1950,8 @@ pub fn check_font(data: &[u8], px: i32) -> FontOut {
                 FontOut::Dead("the worker broke the protocol")
             };
             match (t[0], t.get(1).copied().unwrap_or(""), t.len()) {
-                ("F", "face", 10) if started == 0 && facts.is_none() => {
-                    let v: Vec<Option<i64>> = (2..10).map(num).collect();
+                ("F", "face", 11) if started == 0 && facts.is_none() => {
+                    let v: Vec<Option<i64>> = (2..11).map(num).collect();
                     if v.iter().any(|x| x.is_none()) {
                         return bad(&mut w);
                     }
@@ -1871,6 +1965,7 @@ pub fn check_font(data: &[u8], px: i32) -> FontOut {
                         italic: v[5] == 1,
                         mapped: (v[6] as i32).min(65_535),
                         pitch_milli: v[7] as i32,
+                        most_pm: v[8] as i32,
                         ..Default::default()
                     };
                     if !f.sane() || v[5] > 1 || f.mapped < 1 {
@@ -1944,8 +2039,7 @@ pub fn check_font(data: &[u8], px: i32) -> FontOut {
                 }
                 ("P", _, 3) => {
                     let (Some(f), Some(pw), Some(ph)) = (facts.as_ref(), num(1), num(2)) else { return bad(&mut w) };
-                    let hmax = (px as f32 * 1.25).ceil() as i64 + 8;
-                    if !(8..=(px as f32 * PREVIEW_EMS) as i64).contains(&pw) || ph != hmax {
+                    if !(8..=(px as f32 * PREVIEW_EMS) as i64).contains(&pw) || ph != preview_line(f, px as f32).3 as i64 {
                         return bad(&mut w);
                     }
                     let n = pw as usize * ph as usize;
@@ -2179,8 +2273,8 @@ impl Verdict {
             VerdictKind::Slow => s.push_str("why=slow\n"),
             VerdictKind::Passed(f) => {
                 s.push_str(&format!(
-                    "ok=1\nupem={}\nascent={}\ndescent={}\npitch={}\nscale={}\nweight={}\nitalic={}\nmapped={}\n",
-                    f.upem, f.ascent, -f.descent, f.pitch_milli, f.scale_pm, f.weight, f.italic as i32, f.mapped
+                    "ok=1\nupem={}\nascent={}\ndescent={}\npitch={}\nmost={}\nscale={}\nweight={}\nitalic={}\nmapped={}\n",
+                    f.upem, f.ascent, -f.descent, f.pitch_milli, f.most_pm, f.scale_pm, f.weight, f.italic as i32, f.mapped
                 ));
                 if let Some((lo, def, hi)) = f.wght {
                     s.push_str(&format!("wght={lo} {def} {hi}\nbold={}\n", f.bold_at));
@@ -2237,6 +2331,7 @@ impl Verdict {
                 "ascent" => f.ascent = int(v)?,
                 "descent" => f.descent = -int(v)?,
                 "pitch" => f.pitch_milli = int(v)?,
+                "most" => f.most_pm = int(v)?,
                 "scale" => f.scale_pm = int(v)?,
                 "weight" => f.weight = int(v)?.clamp(1, 1000),
                 "italic" => f.italic = int(v)? == 1,
@@ -2417,6 +2512,7 @@ mod tests {
             ascent: 950,
             descent: -250,
             pitch_milli: 0,
+            most_pm: 0,
             scale_pm: 1040,
             weight: 400,
             italic: false,
@@ -2482,6 +2578,7 @@ mod tests {
             ascent: 1900,
             descent: -500,
             pitch_milli: if axis { 0 } else { 184_615 },
+            most_pm: if axis { 0 } else { 909 },
             scale_pm: 1000,
             weight: 400,
             italic: true,
@@ -2562,9 +2659,9 @@ mod tests {
         // a pixel font's pitch (#628), held to a line of 6 to 64 design pixels (here 2,400 units), and to a font
         // without a weight axis: a file that says otherwise would have the UI draw at a grid nobody found
         let grid = &texts[2];
-        assert!(grid.contains("\npitch=184615\nscale="));
+        assert!(grid.contains("\npitch=184615\nmost=909\nscale="));
         for good in ["pitch=0", "pitch=400000", "pitch=37500"] {
-            let v = Verdict::parse(grid.replace("pitch=184615", good).as_bytes()).map(|v| v.what);
+            let v = Verdict::parse(grid.replace("pitch=184615", good).replace("most=909", "most=0").as_bytes()).map(|v| v.what);
             assert!(matches!(&v, Some(VerdictKind::Passed(f)) if format!("pitch={}", f.pitch_milli) == good), "{good}");
         }
         for bad in [
@@ -2574,6 +2671,14 @@ mod tests {
             assert_eq!(Verdict::parse(grid.replace("pitch=184615", bad).as_bytes()), None, "{bad}");
         }
         assert_eq!(Verdict::parse(text.replace("pitch=0", "pitch=184615").as_bytes()), None, "a grid and a weight axis");
+        // the tallest line of its blocks: within the scales a font may have, 0 for none, and only beside a pitch
+        for good in ["most=0", "most=850", "most=1250"] {
+            assert!(Verdict::parse(grid.replace("most=909", good).as_bytes()).is_some(), "{good}");
+        }
+        for bad in ["most=849", "most=1251", "most=1", "most=-909", "most=0909", "most=909.5", "most=", "most=99999999999999999999"] {
+            assert_eq!(Verdict::parse(grid.replace("most=909", bad).as_bytes()), None, "{bad}");
+        }
+        assert_eq!(Verdict::parse(grid.replace("pitch=184615", "pitch=0").as_bytes()), None, "a bound and no grid");
         // (a name is 64 characters at most, as the writer cuts it)
         let long = text.replace("family=A Family = of Its Own", &format!("family={}", "n".repeat(FONT_NAME_CHARS + 1)));
         assert_eq!(Verdict::parse(long.as_bytes()), None);

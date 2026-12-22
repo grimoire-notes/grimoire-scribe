@@ -172,6 +172,15 @@ fn good_fonts_pass() {
     // the preview follows the screen's text size
     let (_, _, _, h2) = passed(check_font(&ttf(&test_font("Regular", 400)), 30));
     check!(h2 == 46);
+    // a pixel font's is as tall as its blocks need, which may be a good deal more than the size asked: 32 rows of two
+    // screen pixels each here, with the frame above and under them, so that a tail reaches its foot
+    let tall = Cell { units: 1000, rows: 32, below: 10, advance: 10, tall: 3, round: f64::round };
+    let (t, pv, w, h) = passed(check_font(&ttf(&pixel_cell(tall)), 44));
+    let at_44 = t.grid().blocks(44.0 * t.scale_pm as f32 / 1000.0);
+    let line = at_44.map_or(0, |k| 32 * k);
+    check!(t.pitch_milli != 0 && at_44 == Some(2) && h == line + 8 && pv.len() == (w * h) as usize);
+    let white = |y: i32| pv[(y * w) as usize..((y + 1) * w) as usize].iter().all(|&p| p == 255);
+    check!((0..4).all(white) && (h - 4..h).all(white) && pv.contains(&0));
     // a hairline font (stems 8 units of 1000 wide) is thin, not blank: it passes
     check!(passed(check_font(&ttf(&thin(8, 1000)), 44)).0.skip.is_empty());
 }
@@ -1097,12 +1106,20 @@ fn a_first_trys_mark_counts_only_for_its_own_check() {
     std::env::remove_var("GRIMOIRE_FONT_GLYPH_US");
 }
 
-// The command a worker takes is this build's alone: one of the grammar before (six fields) is refused, and so
-// is a glyph limit of nothing.
+// The command a worker takes is this build's alone: one of the grammars before (six fields, and seven: no height the
+// blocks may have) is refused, and so are a glyph limit of nothing and a height that is none.
 fn the_worker_refuses_a_command_of_another_grammar() {
     use grimoire::sandbox::{mono_ms, WorkKind, Worker};
     clean_env();
-    for (command, want) in [("F 10 0 44 1000 0\n", "E protocol"), ("F 10 0 44 1000 0 0\n", "E protocol"), ("F 10 0 44 1000 0 x\n", "E protocol"), ("F 10 0 44 1000 0 5000 1\n", "E protocol")] {
+    for (command, want) in [
+        ("F 10 0 44 1000 0\n", "E protocol"),
+        ("F 10 0 44 1000 0 5000\n", "E protocol"),
+        ("F 10 0 44 1000 0 0 0\n", "E protocol"),
+        ("F 10 0 44 1000 0 0 x\n", "E protocol"),
+        ("F 10 0 44 1000 0 5000 1\n", "E protocol"),
+        ("F 10 100 44 1000 1000 1251 5000\n", "E protocol"),
+        ("F 10 0 44 1000 0 0 5000 1\n", "E protocol"),
+    ] {
         let mut w = Worker::spawn(WorkKind::Font, None, &limits(10)).expect("a worker starts");
         let deadline = mono_ms() + 15_000;
         let hello = w.read_line(512, deadline).unwrap_or_default();
@@ -1121,7 +1138,7 @@ fn the_worker_refuses_a_command_of_another_grammar() {
     let mut w = Worker::spawn(WorkKind::Font, None, &limits(10)).expect("a worker starts");
     let deadline = mono_ms() + 15_000;
     let _ = (w.read_line(512, deadline), w.read_line(512, deadline));
-    check!(w.send("F 10 0 44 1000 0 5000\n") && w.send("0123456789"));
+    check!(w.send("F 10 0 44 1000 0 0 5000\n") && w.send("0123456789"));
     check!(w.read_line(512, deadline).is_ok_and(|l| l == b"E bad 0"));
     w.kill_and_reap();
 }
