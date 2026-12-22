@@ -1524,20 +1524,44 @@ announcements: goingToScreenSaver draws the sleep screen, outOfScreenSaver is th
    main view; video PiP draws the quick ink and the dot into its own frames.
 
    The page plays the samples out at the pace the Kindle read them (Playout): each shows at its own
-   time on the samples' timeline (the identities' microseconds unwrapped) plus an offset, the least
-   this computer's clock has run ahead of the samples over the last 4 s (the quickest path from the
-   pen), plus a delay: the 95th percentile of how late those of the last 2 s came and one sample's
-   spacing more (so the sample after the clock is there to glide to), at most 160 ms, rising at once
-   and falling over about a second. Lateness counts only as far as it comes back: at most what three
-   separate tenths of a second of those 2 s reached. One freeze hands over all its samples at once,
-   and counted one by one they held the line back for two seconds after it (#630); the clock, at up
-   to twice its pace, makes one up by itself. A pen moving 1 px every 4 ms whose samples come in bursts every 20 ms steps
-   from frame to frame at 60 Hz with a spread of 1.86 px drawn as they come, and of 0.00 px played
-   out, 20 ms behind (tests/live_check.js). A burst within it draws as a smooth line, the
-   segment that the clock falls inside cut where it falls, and the dot glides between the two
-   samples on either side of the clock (only between samples of the same state, close in time: no
-   glide across a lift or a gap). The latency readout shows the delay (Playout delay), and a
-   sample's age counts as it shows. In a hidden tab (no animation frames) a recording and Picture
+   time on the samples' timeline (the identities' microseconds unwrapped), on a clock that runs behind
+   them by a hold. The hold is chosen at the draws, by what it costs (issue #635). At each draw the
+   newest sample is some age, past the least seen in the last second, and no newer tip can show; with a
+   hold of T ms the tip shows as late as that age or T, whichever is more, and one left further behind
+   by a late packet makes that up by a part of the way at each draw, a third of it left after 15 ms, at
+   three times the pen's own pace at most. The hold is the T, 0 to 30 ms, that would have cost least
+   over the draws of the last second: the lag, and 12 times the square of how much the lag changed from
+   each draw to the next, weighed ten times a second and eased in over a tenth. So a good link's small
+   jitter is let through, bursts that keep coming are held for, a page drawn 60 times a second gets
+   another answer than one drawn 240, and one freeze is not held for at all, nor is one of 65 ms that
+   comes back four times a second: it shows, and the line is where it was 100 ms later. (Before, the
+   hold was the 95th percentile of how late the samples of 2 s came and a sample's spacing more, at
+   most 160 ms: quite even, and later than it had to be; #630 had taken the single freeze out of it.) A
+   pen moving 1 px every 4 ms whose samples come in bursts every 20 ms steps from frame to frame at 60
+   Hz with a spread of 1.86 px drawn as they come, and of 0.35 px played out, 15 ms behind; it was 0.00
+   px, 20 ms behind (tests/live_check.js). A burst within the hold draws as a smooth line, the segment
+   that the clock falls inside cut where it falls, and the dot glides between the two samples on either
+   side of the clock (only between samples of the same state, close in time: no glide across a lift or a
+   gap). A stroke's first ink waits for nothing. While the pen is near and no sample comes the page goes
+   on drawing for 250 ms, or the clock would stand and then jump.
+
+   Past the newest sample the clock runs on for up to 8 ms, and the pen's way there is guessed
+   (FastInk.guess): place, speed and acceleration by weighted least squares over the stroke's samples
+   of the last 30 ms, cut short before a turn or a stop, before a lift that the falling pressure tells
+   of, and while its guesses of just now were more than 2 px off, 8 ms ahead. The guess is ink joined to
+   the line's end and laid as one run with it, so a see-through tool is no darker where they meet, and
+   the dot stands at its end, over the page too. It belongs to one draw: each place that draws the quick
+   ink (the canvases, the pen's video, picture in picture) asks for its own just before, box() and draw()
+   give it to a draw of that same time only (shown), and the next draw guesses again. Nothing keeps it:
+   a recording takes the dot at the samples' own places (penReal), never any quick ink, and the page
+   makes no other picture. There is none in white, with the pen up (the dot alone goes on), over lost
+   samples, where the tiles hold the line's end already, 100 ms after the last sample, in a hidden tab,
+   while the Kindle shows no page, or after a reset. How far, 0, 6, 8 or 10 ms, is chosen beside the
+   latency figures (Drawn ahead, there only while they show) and kept in the browser; with 0 nothing is
+   guessed.
+
+   The latency readout shows the hold (Playout delay), and a sample's age counts as it shows; a guess
+   has none. In a hidden tab (no animation frames) a recording and Picture
    in picture take the newest place at once. The dot's color (five presets and the browser's color
    picker) and size (small, the default and smaller than before, medium, the old size, or large)
    are remembered in the browser (localStorage, failures ignored).
@@ -1626,6 +1650,15 @@ announcements: goingToScreenSaver draws the sleep screen, outOfScreenSaver is th
    leaves the page as long again for the rest, 16 ms at most. A pen that hovers still sends no
    frames; one pressed down does, as each sample adds to the line.
 
+   Two places then ask the playout's clock: the video, 4 ms apart, and the canvases under it, 60 times
+   a second. One of them is seen, and it alone moves the clock on and is weighed for the hold (issue
+   #635): a hold for steps of 4 ms and 16.7 ms together is right for neither, and with both moving it
+   the line on the canvases came 1 to 3 ms later in a trial on made-up links. The other is told, by a
+   copy, the time it would have now. No time told is earlier than one told before, whichever place
+   asked, so the pen does not step back as the video comes and goes; the place that takes over is
+   weighed anew, from the hold as it was. (Playout.clock's `by`: page, video, pip, or null for a draw
+   nobody sees.)
+
    The canvases under the video are drawn in animation frames as before, so it can go at any moment.
    It shows only once a frame drawn since it was last hidden, of the view's size, has been
    presented, and only if that takes neither the pen nor the picture back (pvidSeen): the canvases
@@ -1703,7 +1736,7 @@ announcements: goingToScreenSaver draws the sleep screen, outOfScreenSaver is th
    once; the pen merely moving on draws once 8 ms at most and waits for its next packet otherwise
    (it keeps sending while it is near). Those frames draw all the ink that has come and the dot at
    the newest sample, not the playout's paced clock, as there are no frames between packets to
-   pace. A frame never asks for the next this way, so it cannot spin. With the tab shown, animation
+   pace (the clock is told, so it does not go back when the tab shows). A frame never asks for the next this way, so it cannot spin. With the tab shown, animation
    frames draw video PiP as they draw the page, and the ticker stands in only when none has come
    for 30 ms (it fires after 34): before 2.0.0-beta.2 it added a frame between every two, so PiP
    drew and captured about 120 frames a second to the page's 60. Each frame draws again only what
