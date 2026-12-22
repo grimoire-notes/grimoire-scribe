@@ -4293,7 +4293,7 @@ fn draw_shape_menu(a: &mut App) {
     s.tools_rect=Rect{x,y,w,h};
     ui_frame(c,s.tools_rect,ui_px(22.0),255,true,0);
     ui_frame(c,s.tools_rect,ui_px(22.0),0,false,ui_px(6.0));
-    font_draw_left(c,if ui_theme()==UiTheme::Gothic{FontFace::Title}else{FontFace::Bold},ui_title_size(),Rect{x:x+ui_px(30.0),y:y+ui_px(15.0),w:w-ui_px(60.0),h:ui_px(85.0)},tr("Smart shapes"),0);
+    font_draw_left(c,spec().sheet_title_face,ui_title_size(),Rect{x:x+ui_px(30.0),y:y+ui_px(15.0),w:w-ui_px(60.0),h:ui_px(85.0)},tr("Smart shapes"),0);
     for (i,(id,label)) in rows.into_iter().enumerate() {
         let r=Rect{x:x+ui_px(30.0),y:y+ui_px(110.0)+i as i32*(rh+g),w:w-ui_px(60.0),h:rh};
         if shape_slider_id(id) {

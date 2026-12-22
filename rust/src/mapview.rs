@@ -2,6 +2,7 @@
 use crate::globalui::{gui_status_bar, gui_status_h};
 use crate::prelude::*;
 use crate::roamgraph::{roamgraph_card, roamgraph_generation, roamgraph_is_book, roamgraph_label, roamgraph_name, roamgraph_target};
+use crate::theme::Edge;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub enum MapResult {
@@ -2220,14 +2221,16 @@ fn place_label(v: &mut MapView, c: &mut Canvas, nav: &Nav, grid: &DotGrid, edges
 
 // A notebook's name in its tag (tag_h): the theme's button frame, white inside, the name in black from its left.
 fn name_tag(c: &mut Canvas, r: Rect, name: &str) {
-    let gothic = ui_theme() == UiTheme::Gothic;
-    let rad = if gothic { u(10.0) } else { u(14.0) };
+    let rad = u(spec().name_tag_corner);
     ui_frame(c, r, rad, 255, true, 0);
     ui_frame(c, r, rad, 0, false, u(3.0));
-    if gothic {
-        // (the carved inner line of Gothic's buttons, scaled to the tag)
-        let inset = u(5.0);
-        canvas_chamfer_rect(c, rect_inflate(r, -inset), rad - inset / 3, 0, false, u(2.0));
+    match spec().button_edge {
+        Edge::Carved => {
+            // (the carved inner line of Gothic's buttons, scaled to the tag)
+            let inset = u(5.0);
+            ui_frame_exact(c, rect_inflate(r, -inset), rad - inset / 3, 0, false, u(2.0));
+        }
+        Edge::Plain => {}
     }
     let pad = tag_pad();
     font_draw_left_name(c, FontFace::Bold, u(34.0) as f32, Rect::new(r.x + pad, r.y, r.w - 2 * pad, r.h), name, 0);

@@ -2497,14 +2497,7 @@ fn draw_card(c: &mut Canvas, s: &mut LibraryState, dpi: f32, r: Rect, idx: usize
         r.w - more - ui_px(10.0),
         ui_px(96.0),
     );
-    // Gothic names use the pixel face's regular weight: its overprinted bold turns a name in
-    // capitals into a solid black bar.
-    let face = if ui_theme() == UiTheme::Gothic {
-        FontFace::Regular
-    } else {
-        FontFace::Bold
-    };
-    ui_text_name(c, face, ui_text_size()*0.88, ui_small_size(), tr_, title, 2, 0);
+    ui_text_name(c, spec().card_name, ui_text_size()*0.88, ui_small_size(), tr_, title, 2, 0);
     let lr = Rect::new(r.x, tr_.y + tr_.h, r.w - more - ui_px(10.0), ui_px(40.0));
     let mut ls = ui_small_size();
     if font_measure(FontFace::Regular, ls, &line2) > lr.w {
@@ -2553,8 +2546,7 @@ fn draw_files_card(c: &mut Canvas, s: &mut LibraryState, r: Rect, idx: usize) {
     ui_frame(c, tb, gui_radius(), 0, false, ui_px(4.0));
     let more = ui_px(110.0);
     let tr_ = Rect::new(r.x, r.y + th + ui_px(14.0), r.w - more - ui_px(10.0), ui_px(96.0));
-    let face = if ui_theme() == UiTheme::Gothic { FontFace::Regular } else { FontFace::Bold };
-    ui_text_name(c, face, ui_text_size() * 0.88, ui_small_size(), tr_, tr("Files"), 2, 0);
+    ui_text_name(c, spec().card_name, ui_text_size() * 0.88, ui_small_size(), tr_, tr("Files"), 2, 0);
     if let Some(line) = s.files_free.as_deref() {
         let lr = Rect::new(r.x, tr_.y + tr_.h, r.w - more - ui_px(10.0), ui_px(40.0));
         let ls = ui_small_size();

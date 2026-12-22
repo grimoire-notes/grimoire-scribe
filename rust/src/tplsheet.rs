@@ -462,7 +462,7 @@ pub fn pdf_page_suffix(page: u32) -> String {
 // names are (the fit check does not hear of a name, which is the owner's). A PDF's page (#172) keeps its number in
 // view: the file's name is cut short before it.
 fn tile_name(c: &mut Canvas, tr: Rect, name: &str, page: u32, selected: bool) {
-    let f = if selected && ui_theme() != UiTheme::Gothic { FontFace::Bold } else { FontFace::Regular }; // (as the cards' names)
+    let f = if selected { spec().card_name } else { FontFace::Regular }; // (as the cards' names)
     let px = ui_small_size() * 0.9;
     let mut lr = Rect { x: tr.x, y: tr.y + tr.h + ui_px(16.0), w: tr.w, h: ui_px(64.0) };
     let w = font_measure(f, px, name);

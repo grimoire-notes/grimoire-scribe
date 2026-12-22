@@ -2008,7 +2008,7 @@ fn install_imports(linker: &mut Linker<HostState>) -> Result<(), String> {
     }).map_err(e)?;
     linker.func_wrap(ABI, "theme", |mut caller: Caller<'_, HostState>| -> Result<i32, wasmi::Error> {
         called(&mut caller)?;
-        Ok(matches!(ui_theme(), UiTheme::Classic) as i32)
+        Ok(spec().kit_number)
     }).map_err(e)?;
     linker.func_wrap(ABI, "status_bar_height", |mut caller: Caller<'_, HostState>| -> Result<i32, wasmi::Error> {
         called(&mut caller)?;

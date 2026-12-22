@@ -12,6 +12,7 @@
 //! and the work is kept as a draft (lyt_draft_set) at most every DRAFT_MS from the tick.
 
 use crate::prelude::*;
+use crate::theme::SheetTitle;
 
 // ---- sizes (px at 300 dpi) and timings ----
 
@@ -324,10 +325,6 @@ fn card(a: &App) -> Rect {
     Rect { x: m, y: top, w: (a.w - 2 * m).max(0), h: (a.h - top - m).max(0) }
 }
 
-fn gothic() -> bool {
-    ui_theme() == UiTheme::Gothic
-}
-
 #[derive(Clone, Debug, Default)]
 struct Geo {
     mode: Mode,
@@ -513,14 +510,14 @@ fn fit_page(b: &LayoutBuild, w: i32, h: i32) -> (i32, i32) {
 // The name's chip at the title's right, where the title leaves room for one (empty where it does not).
 fn name_chip(card: Rect) -> Rect {
     let title = tr("Custom layout");
-    let tw = font_measure(if gothic() { FontFace::Title } else { FontFace::Bold }, ui_title_size(), title);
-    let (y, h, left, right) = if gothic() {
-        let th = px(130.0);
-        let cx = card.x + card.w / 2;
-        (card.y + px(20.0), th - px(36.0), cx + tw / 2 + px(30.0), card.x + card.w - px(64.0))
-    } else {
-        let th = px(120.0);
-        (card.y + px(14.0), th - px(28.0), card.x + px(40.0) + tw + px(30.0), card.x + card.w - px(40.0))
+    let tw = font_measure(spec().sheet_title_face, ui_title_size(), title);
+    let th = px(spec().sheet_title_h);
+    let (y, h, left, right) = match spec().sheet_title {
+        SheetTitle::Centred => {
+            let cx = card.x + card.w / 2;
+            (card.y + px(20.0), th - px(36.0), cx + tw / 2 + px(30.0), card.x + card.w - px(64.0))
+        }
+        SheetTitle::Left => (card.y + px(14.0), th - px(28.0), card.x + px(40.0) + tw + px(30.0), card.x + card.w - px(40.0)),
     };
     let w = (right - left).min(px(560.0));
     if w < px(240.0) || h < px(72.0) {
@@ -2675,7 +2672,7 @@ fn ask_card(g: &Geo, lines: i32, buttons: i32, stacked: bool) -> (Rect, Rect) {
     let line = px(62.0);
     let bh = px(BAR_H);
     let gap = px(GAP);
-    let inset = if gothic() { px(44.0) } else { px(36.0) };
+    let inset = px(spec().sheet_bare_inset);
     let bts = if stacked { buttons * bh + (buttons - 1) * gap } else { bh };
     let h = 2 * inset + lines * line + px(30.0) + bts;
     let q = Rect::new(card.x + (card.w - w) / 2, card.y + (card.h - h) / 2, w, h);

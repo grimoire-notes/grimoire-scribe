@@ -26,6 +26,7 @@
 //! lifting off the last stroke taps nothing.
 
 use crate::prelude::*;
+use crate::theme::SheetTitle;
 use std::collections::VecDeque;
 
 /// A grid's sides, in cells.
@@ -305,24 +306,28 @@ pub fn pixel_entry_label() -> &'static str {
 /// sets it at the left: right of it, its right edge at `right` (Edit's left, or the card's right with no Edit)). Empty
 /// when that room is narrower than the button can shrink to.
 pub fn pixel_entry_rect(card: Rect, title: &str, right: i32) -> Rect {
-    let gothic = ui_theme() == UiTheme::Gothic;
-    let (th, top, side) = if gothic { (ui_px(130.0), ui_px(24.0), ui_px(44.0)) } else { (ui_px(120.0), ui_px(16.0), ui_px(36.0)) };
+    let t = spec();
+    let (th, top, side) = (ui_px(t.sheet_title_h), ui_px(t.sheet_button_top), ui_px(t.sheet_button_side));
     let h = th - 2 * top + ui_px(4.0);
     let gap = ui_px(24.0);
-    let (x0, x1) = if gothic {
-        let tw = font_measure(FontFace::Title, ui_title_size(), title);
-        (card.x + side, card.x + ui_px(80.0) + (card.w - ui_px(160.0) - tw) / 2 - gap)
-    } else {
-        let tw = font_measure(FontFace::Bold, ui_title_size(), title);
-        let end = if right < card.x + card.w { right - gap } else { card.x + card.w - side };
-        (card.x + ui_px(40.0) + tw + gap, end)
+    let tw = font_measure(t.sheet_title_face, ui_title_size(), title);
+    let (x0, x1) = match t.sheet_title {
+        SheetTitle::Centred => (card.x + side, card.x + ui_px(80.0) + (card.w - ui_px(160.0) - tw) / 2 - gap),
+        SheetTitle::Left => {
+            let end = if right < card.x + card.w { right - gap } else { card.x + card.w - side };
+            (card.x + ui_px(40.0) + tw + gap, end)
+        }
     };
     let room = x1 - x0;
     if room < ui_px(220.0) {
         return RECT_EMPTY;
     }
     let w = ui_px(300.0).max(ui_button_need_w(h, IconKind::None, pixel_entry_label(), ButtonStyle::Plain)).min(room);
-    Rect { x: if gothic { x0 } else { x1 - w }, y: card.y + top, w, h }
+    let x = match t.sheet_title {
+        SheetTitle::Centred => x0,
+        SheetTitle::Left => x1 - w,
+    };
+    Rect { x, y: card.y + top, w, h }
 }
 
 // ---- the editor ----
@@ -735,7 +740,7 @@ fn draw_card(p: &mut PixelEd, c: &mut Canvas) {
     match p.card {
         Card::None => {}
         Card::Custom(cw, ch) => {
-            let th = if ui_theme() == UiTheme::Gothic { ui_px(130.0) + ui_px(80.0) } else { ui_px(120.0) + ui_px(72.0) };
+            let th = ui_px(spec().sheet_title_h) + ui_px(2.0 * spec().sheet_inset);
             let h = th + 3 * bh + 3 * gap;
             let card = Rect { x: p.area.x + (p.area.w - w) / 2, y: p.area.y + (p.area.h - h) / 2, w, h };
             p.card_rect = card;
@@ -774,7 +779,7 @@ fn draw_card(p: &mut PixelEd, c: &mut Canvas) {
             // TRANSLATORS: the question before a smaller grid size crops painted cells away (up to three lines of about
             // 1000 px at 44 px); Resize does it, Cancel keeps the grid as it is.
             let text = c_("pixel", "Cells outside the new size will be lost.");
-            let th = if ui_theme() == UiTheme::Gothic { ui_px(80.0) } else { ui_px(72.0) };
+            let th = ui_px(2.0 * spec().sheet_inset);
             let line = ui_px(62.0);
             let iw = w - th;
             let n = clampi(font_wrap_lines(FontFace::Regular, ui_text_size(), text, iw, None), 1, 3);
@@ -809,7 +814,7 @@ pub fn pixel_draw(p: &mut PixelEd, a: &mut App) -> Rect {
     // TRANSLATORS: the pixel editor's grid size in its header, width by height in cells ("32 x 32"; about 300 px at
     // 44 px).
     csnprintf!(&mut sz, 64, c_("pixel", "%d x %d"), p.grid.w, p.grid.h);
-    let th = if ui_theme() == UiTheme::Gothic { ui_px(130.0) } else { ui_px(120.0) };
+    let th = ui_px(spec().sheet_title_h);
     let szw = ui_px(360.0);
     font_draw_centered(c, FontFace::Bold, ui_text_size(), Rect { x: card.x + card.w - ui_px(60.0) - szw, y: card.y + ui_px(10.0), w: szw, h: th - ui_px(20.0) }, &sz, 0);
     let portrait = a.h >= a.w;
