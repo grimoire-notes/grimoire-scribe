@@ -1515,9 +1515,11 @@ fn page_head(b: &mut Buf, title: &[u8]) {
              font-display:swap}",
             GRIMOIRE_VERSION
         );
-        // (Terminess goes on as the font installed under its Nerd Fonts name, then the system's)
+        // (Terminess goes on as the font installed under its Nerd Fonts name, then the system's. A pixel font, #628,
+        // takes the letters it lacks from Terminess as the screens do, from the file above)
         let fallback = if f.css_generic == "monospace" { "'Terminess Nerd Font',ui-monospace,Menlo,monospace" } else { f.css_generic };
-        buf_printf!(b, "body{font-family:'Grimoire Text',%s;font-size:16px}", fallback);
+        let mono = if f.web_bold.is_none() { "'Grimoire Mono'," } else { "" };
+        buf_printf!(b, "body{font-family:'Grimoire Text',%s%s;font-size:16px}", mono, fallback);
         buf_puts(b, K_CSS_CLASSIC);
     }
     buf_puts(b, K_CSS_COMMON);

@@ -397,7 +397,8 @@ fn the_classic_style_in_a_font_without_a_bold() {
     check!(has(&t, "/font/creep2.ttf?v=") && !has(&t, "creep2-bold") && has(&t, "<body class=classic>"));
     check!(t.matches("@font-face{font-family:'Grimoire Text'").count() == 1 && has(&t, "font-weight:400;font-display:swap}"));
     check!(!has(&t, "font-weight:700;font-display:swap}"));
-    check!(has(&t, "body{font-family:'Grimoire Text','Terminess Nerd Font',ui-monospace,Menlo,monospace;"));
+    // (what it lacks, creep2 all of Polish's own letters, is Terminess's, from the file the page brings)
+    check!(has(&t, "body{font-family:'Grimoire Text','Grimoire Mono','Terminess Nerd Font',ui-monospace,Menlo,monospace;"));
     check!(has(&t, "font-family:'Grimoire Mono';src:url(/font/terminess.ttf?v="));
 }
 
