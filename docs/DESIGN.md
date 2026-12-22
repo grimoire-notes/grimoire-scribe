@@ -1607,7 +1607,7 @@ announcements: goingToScreenSaver draws the sleep screen, outOfScreenSaver is th
    pixels are kept in memory. Both canvases are in memory (willReadFrequently), as each frame sent is
    read back whole: 0.75 ms a frame at 1326 x 1768, 4 to 5 ms from a GPU canvas, measured in WebKit
    27.2 without a window. There the captured frame equals its canvas to the bit, but the edges of the
-   quick ink differ from the ink canvas's by up to 82 of 255, since that canvas is drawn on the GPU,
+   quick ink differ from the ink canvas's by up to 91 of 255, since that canvas is drawn on the GPU,
    which smooths edges differently; the picture itself differs by 9 at most, in a few pixels.
 
    The look (inverted, warmth, brightness, transparent paper) is laid on after the average, at the
