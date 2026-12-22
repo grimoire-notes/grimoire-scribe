@@ -475,6 +475,9 @@ pub struct LibraryState {
     sort: i32,
     query: String,
     search_active: bool,
+    /// Each notebook's handwriting as read for Find (hwrindex.rs, issue #595), by its id: its lines folded
+    /// (`hwrindex::fold`), one a line. Read as the search opens, so the search typed key by key reads no storage.
+    ink_text: std::collections::HashMap<String, String>,
     all_items: Vec<Item>,
     /// the minute the status bar last showed (library_tick redraws when it changes)
     status_min: i64,
@@ -1012,6 +1015,9 @@ fn item_name<'a>(s: &'a LibraryState, it: &'a Item) -> &'a str {
 fn apply_view(s: &mut LibraryState, pp: i32) {
     let query = s.query.trim().to_lowercase();
     let searching = !query.is_empty();
+    // (a notebook whose handwriting has the words typed is found too, issue #595)
+    let ink_query = crate::hwrindex::fold(&query);
+    let in_ink = |id: &str| !ink_query.is_empty() && s.ink_text.get(id).is_some_and(|t| t.contains(&ink_query));
     let filter = clampi(s.filter, 0, 2);
     let mut items: Vec<Item> = Vec::with_capacity(s.all_items.len());
     for it in s.all_items.iter().copied() {
@@ -1042,7 +1048,7 @@ fn apply_view(s: &mut LibraryState, pp: i32) {
             if !searching && nb.folder != s.cur_folder {
                 continue;
             }
-            if searching && !name_matches(nb.name.as_str(), &query) {
+            if searching && !name_matches(nb.name.as_str(), &query) && !in_ink(nb.id.as_str()) {
                 continue;
             }
             items.push(it);
@@ -9990,6 +9996,16 @@ fn act(a: &mut App, h: &Hit) {
         H_SEARCH => {
             let initial = lib(a).query.as_bytes().to_vec();
             lib(a).search_active = true;
+            // (the handwriting read for Find, every notebook's, once for this search: issue #595)
+            let texts = lib(a)
+                .books
+                .iter()
+                .filter_map(|nb| {
+                    let lines = crate::hwrindex::ink_text_lines(nb);
+                    (!lines.is_empty()).then(|| (nb.id.as_str().to_string(), lines.into_iter().map(|l| l.2).collect::<Vec<_>>().join("\n")))
+                })
+                .collect();
+            lib(a).ink_text = texts;
             open_kb_sel(a, KbPurpose::Search, tr("Search"), &initial, !initial.is_empty());
         }
         H_ADD => open_modal(a, Modal::Add),
@@ -14222,6 +14238,15 @@ mod tests {
         s.query = "nothing here".into();
         apply_view(&mut s, 6);
         assert!(s.items.is_empty(), "a query nothing matches leaves no card");
+        // a notebook whose handwriting has it, its name not (issue #595), within a line, never across two
+        s.books[0].id = FixedStr::from_str("nb-zebra");
+        s.ink_text.insert("nb-zebra".into(), "call the dentist\nbuy milk".into());
+        s.query = "The Dentist".into();
+        apply_view(&mut s, 6);
+        assert_eq!(names(&s), ["Zebra"], "found by its handwriting");
+        s.query = "dentist buy".into();
+        apply_view(&mut s, 6);
+        assert!(s.items.is_empty(), "two lines are not one");
     }
 
     fn probe(a: &mut App, key: &str) -> String {

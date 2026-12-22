@@ -241,6 +241,7 @@ require abbreviating *Actualizaciones*. Record-card refusal lines are tested in 
 | Folder icon, Folder picture, Icon & picture... | **Icono de la carpeta**, **Imagen de la carpeta**, **Icono e imagen...** | *ícono* (Latin America). |
 | Package Store, the Store | **Tienda de paquetes**, **la Tienda** | Capitalized as a name, as the English. A package is a **paquete**; **app** and **widget** stay (*Gestionar apps...*). |
 | Install, Uninstall, Installed, Uninstalled; Remove (the package manager) | **Instalar, Desinstalar, Instalado, Desinstalado**; **Quitar** | *Installed* is a filter chip, a greyed button and a toast before a name (*Instalado Reloj*): one word for all three. |
+| Recognizer (the Store's tag for a package that reads handwriting for Find); handwriting | **Reconocedor**; **texto manuscrito** (*Ningún nombre ni texto manuscrito coincide.*), **escritura** (*escritura nueva*) | |
 | Refresh (the Store's catalog) | **Recargar** (*Recargando la Tienda...*) | Not *Actualizar*, which is Update beside it. |
 | repository, manifest, listing, license | **repositorio**, **manifiesto**, **ficha** (*su ficha de la Tienda*), **licencia** (*Contrato de licencia*) | |
 | Screenshot, Featured, Homepage, Tags, By / by | **Captura**, **Destacado**, **Sitio web**, **Etiquetas**, **Por / por** | |
