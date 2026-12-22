@@ -25,6 +25,14 @@ fn face(data: Vec<u8>, bold: bool) -> SafeFace {
     SafeFace::new(Rc::new(data), Rc::new(facts), bold).expect("the face is made")
 }
 
+/// The same at a scale of its own. The check fits a font's scale to every text of the app (fontcheck.rs, fit_strings), so
+/// that a new text can move it; the test fonts are at its least whatever the texts, and Literata is not.
+fn face_at(data: Vec<u8>, scale_pm: i32) -> SafeFace {
+    let mut facts = facts_in_process(&data).expect("the font passes");
+    facts.scale_pm = scale_pm;
+    SafeFace::new(Rc::new(data), Rc::new(facts), false).expect("the face is made")
+}
+
 // ---- a font without a grid ----
 
 /// The owner's fonts without a grid, as tests/fixtures/fonts has them: overprinted, with a Bold file, with a weight
@@ -36,7 +44,7 @@ fn ordinary() -> Vec<(&'static str, OwnFont)> {
         ("a Bold file", OwnFont { regular: face(latin(), false), bold: Some(face(ttf(&test_font("Bold", 700)), false)) }),
         ("a weight axis", OwnFont { regular: face(ttf(&test_font_variable()), false), bold: Some(face(ttf(&test_font_variable()), true)) }),
         ("CFF", OwnFont { regular: face(otf(&test_font("Regular", 400), 0, false), false), bold: None }),
-        ("Literata", OwnFont { regular: face(std::fs::read(format!("{}/../assets/Literata-Regular.ttf", env!("CARGO_MANIFEST_DIR"))).unwrap(), false), bold: None }),
+        ("Literata", OwnFont { regular: face_at(std::fs::read(format!("{}/../assets/Literata-Regular.ttf", env!("CARGO_MANIFEST_DIR"))).unwrap(), 1110), bold: None }),
     ]
 }
 
