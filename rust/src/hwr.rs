@@ -276,6 +276,18 @@ impl Weights<'_> {
     }
 }
 
+/// How many weights a model of these sizes has. In 64 bits: sizes within their limits (DIM_MAX) make more than 32
+/// hold, and a count that wrapped on the Kindle passed for a small file's.
+fn weight_count(conv: usize, kernel: usize, hidden: usize, layers: usize, n_out: usize) -> u64 {
+    let (conv, kernel, hidden, n_out) = (conv as u64, kernel as u64, hidden as u64, n_out as u64);
+    let mut count = conv * kernel * N_FEATURES as u64 + conv;
+    for layer in 0..layers {
+        let n_in = if layer == 0 { conv } else { 2 * hidden };
+        count += 2 * (4 * hidden * n_in + 4 * hidden * hidden + 4 * hidden);
+    }
+    count + n_out * 2 * hidden + n_out
+}
+
 impl Model {
     /// Reads a `model.bin` whole, refusing a file that is not exactly what its header says (`read_model`).
     pub fn parse(blob: &[u8]) -> Result<Model, String> {
@@ -328,20 +340,12 @@ impl Model {
             None => 0,
         };
         // The weights' count, then the size it makes: the whole file, to the byte.
-        let mut count = conv * kernel * nf + conv;
-        for layer in 0..layers {
-            let n_in = if layer == 0 { conv } else { 2 * hidden };
-            count += 2 * (4 * hidden * n_in + 4 * hidden * hidden + 4 * hidden);
-        }
-        count += n_out * 2 * hidden + n_out;
-        let weights_end = count
-            .checked_mul(if half { 2 } else { 4 })
-            .and_then(|b| b.checked_add(head_end))
-            .ok_or("the weights' size overflows")?;
-        let lex_end = weights_end.checked_add(lex).ok_or("the word list's size overflows")?;
-        if lex_end.checked_add(lm_len) != Some(blob.len()) {
+        let weights_end = head_end as u64 + weight_count(conv, kernel, hidden, layers, n_out) * if half { 2 } else { 4 };
+        let lex_end = weights_end.checked_add(lex as u64).ok_or("the word list's size overflows")?;
+        if lex_end.checked_add(lm_len as u64) != Some(blob.len() as u64) {
             return Err("the size differs from the header's".into());
         }
+        let (weights_end, lex_end) = (weights_end as usize, lex_end as usize); // (both inside the file)
         if lm_len > 0 && (lm_len < crate::hwrread::LM_MAGIC.len() || &blob[lex_end..lex_end + 8] != crate::hwrread::LM_MAGIC) {
             return Err("the language model it carries is not one".into());
         }
@@ -695,6 +699,23 @@ mod tests {
         out.extend_from_slice(&model[12 + n..]);
         out.extend_from_slice(lm);
         out
+    }
+
+    // The Kindle counts in 32 bits: a header whose sizes are each within their limits, and whose weights wrap there
+    // to exactly the file's length, passed the size check, and the first weights were taken from past its end.
+    #[test]
+    fn sizes_that_wrap_at_32_bits_are_refused() {
+        let head = "format=1\nfeatures=1\nn_features=4\nconv=16384\nkernel=1\nstride=1\nhidden=16384\nlayers=1\nn_out=2\n\
+                    alphabet=61\ndtype=f16\nlexicon=0\n";
+        let count = weight_count(16384, 1, 16384, 1, 2);
+        assert_eq!(count, 4_295_245_826, "counted whole, whatever a usize holds");
+        let mut blob = MAGIC.to_vec();
+        blob.extend((head.len() as u32).to_le_bytes());
+        blob.extend(head.as_bytes());
+        blob.resize(blob.len() + 2 * count as u32 as usize, 0);
+        assert!(blob.len() < 600_000);
+        assert_eq!(Model::parse(&blob).err().as_deref(), Some("the size differs from the header's"));
+        assert!(weight_count(DIM_MAX, DIM_MAX, DIM_MAX, LAYERS_MAX, DIM_MAX) < 1 << 40, "nor do 64 bits wrap at the limits");
     }
 
     #[test]
