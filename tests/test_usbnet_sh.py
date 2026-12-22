@@ -280,7 +280,7 @@ class UsbNet(unittest.TestCase):
         os.kill(self.servers()[0][0], signal.SIGKILL)
         self.until('it is tried again', lambda: read(self.calls).count('udhcpd -f ') > started)
         time.sleep(3)  # (some 25 of the watcher's rounds)
-        self.assertLess(read(self.calls).count('udhcpd -f ') - started, 8)
+        self.assertLess(read(self.calls).count('udhcpd -f ') - started, 12)
         self.run_it('down')
         self.as_it_was()
 

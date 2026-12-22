@@ -209,11 +209,11 @@ start_dhcp() {
     echo "$DHCP" >"$STATE/dhcp"
 }
 # The server has ended by itself, and is to be started again: a computer that cannot renew its lease loses its address.
-# Five times at once, then once a minute: one that will not stay must not cost a program every second.
+# Five times at once, then every ten seconds: one that will not stay must not cost a program every second.
 dhcp_died() {
     runs "$DHCP" && return 1
     DEAD=$((DEAD + 1))
-    [ "$DEAD" -le 5 ] || [ $((DEAD % 60)) = 0 ]
+    [ "$DEAD" -le 5 ] || [ $((DEAD % 10)) = 0 ]
 }
 dhcp_pids() {
     first_line "$STATE/dhcp"
