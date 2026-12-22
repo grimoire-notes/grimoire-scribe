@@ -597,92 +597,108 @@
         return this.trail.length > 0 && this.trail[this.trail.length - 1].t > t;
     };
     // The playout: when each sample shows, on this computer's clock. The Kindle reads the pen at an
-    // even pace, but the samples reach the page in bursts (Wi-Fi, and the Kindle's own work); drawn as
-    // they come, the line grows in jerks and the dot skips. Each is shown instead on a clock of its
-    // own that runs behind the samples by `delay`: what most samples come late by over the last two
-    // seconds (their 95th percentile, past the quickest path from the pen to here, `offset`), as far
-    // as that lateness keeps coming back (recurring), and one sample's spacing more, at most
-    // PLAYOUT_MAX. That clock never runs backwards and never jumps: it
-    // runs faster (up to twice) while it is behind where it should be and slower while ahead, and
-    // stops at the newest sample. A Wi-Fi stall of a quarter second plays out as the pen moving on a
-    // little quicker for a moment, not as a freeze and then a jump, and on a clean link the delay is
-    // a few milliseconds. (Before 2.0.0-rc.10 the delay was capped at 20 ms, so a longer stall froze
-    // then jumped, and when the delay rose the clock went back, taking drawn ink away for a frame.)
-    const PLAYOUT_MAX = 160, PLAYOUT_SPAN = 4000, PLAYOUT_LATE_SPAN = 2000, PLAYOUT_GAP = 60;
-    const PLAYOUT_TIMES = 3;  // (tenths of a second in the window a lateness must come back in to be waited for)
+    // even pace, but the samples reach the page unevenly (Wi-Fi, and the Kindle's own work); drawn as
+    // they come, the line grows in jerks and the dot skips; held back until none can be late, it lags.
+    // At each draw the newest sample is some age (past the least age seen, `base`), and the tip can show
+    // no newer. With a hold of T ms it shows max(age, T) behind, and one left further behind by a late
+    // moment comes back by a part of the way at each draw (PLAYOUT_CATCH). The hold (`delay`) is the T
+    // that would have cost least over the draws of the last PLAYOUT_SPAN ms: the lag, and the unevenness,
+    // PLAYOUT_EVEN times the square of how much the lag changed from each draw to the next. So the small
+    // jitter of a good link is let through, bursts that keep coming are held for, and one freeze never
+    // is (#630); a page drawn 60 times a second gets its own answer, not that of one drawn at 240.
+    // The clock never runs backwards and stops PLAYOUT_REACH past the newest sample (#635).
+    const PLAYOUT_EVEN = 12;   // (a step d ms too long or short costs what 1 ms of lag does over 12 d^2 ms)
+    const PLAYOUT_CATCH = 15;  // (ms: what a stall left behind shrinks to a third in this,)
+    const PLAYOUT_QUICK = 3;   // (at no more than this many times the pen's own pace)
+    const PLAYOUT_SPAN = 1000, PLAYOUT_WEIGH = 100;  // (ms: the draws judged by, and how often)
+    const PLAYOUT_MAX = 30;    // (ms: the longest hold; a longer stall shows as one, and is glided out of)
+    const PLAYOUT_EASE = 100;  // (ms: a new hold comes in over about this)
+    const PLAYOUT_GAP = 60, PLAYOUT_WAIT = 250;
+    const PLAYOUT_REACH = 0;   // (ms: how far the clock runs past the newest sample, while the pen is in reach)
     function Playout() { this.reset(); }
+    // newest: the newest sample's time; came: when it came; near: the pen was in reach. shown: the time the last
+    // draw that was seen had, at shownAt; by: the place that drew it; given: the latest time any draw had.
     Playout.prototype.reset = function () {
-        this.seen = []; this.lates = []; this.offset = null; this.delay = 0; this.last = null; this.spacing = 0;
-        this.newest = -Infinity; this.shown = null; this.shownAt = 0; this.wantAt = -Infinity;
-        this.resume = null; this.before = null;
+        this.newest = null; this.near = false; this.came = 0;
+        this.shown = null; this.shownAt = 0; this.by = ''; this.given = -Infinity;
+        this.draws = []; this.base = 0; this.want = 0; this.wantAt = -Infinity; this.delay = 0;
+        this.resume = null; this.before = null; this.down = null;
     };
-    Playout.prototype.arrive = function (t, now) {
-        if (this.last !== null && t > this.last)  // (the samples' own spacing, eased: about 4 ms on a Scribe)
-            this.spacing += (Math.min(10, t - this.last) - this.spacing) * (this.spacing ? 0.05 : 1);
+    // t: the sample's time; down: it starts a stroke (LIVE_DOWN); near: the pen is in reach.
+    Playout.prototype.arrive = function (t, now, down = false, near = true) {
+        if (down) this.down = t;
         // A gap in the samples (the pen away, then back): nothing to show between, so once the clock has
         // shown what came before it, it goes straight to the sample after (clock), never gliding across.
-        if (this.last !== null && t - this.last > PLAYOUT_GAP && this.resume === null) {
-            this.before = this.last;
+        if (this.newest !== null && t - this.newest > PLAYOUT_GAP && this.resume === null) {
+            this.before = this.newest;
             this.resume = t;
         }
-        this.last = t;
-        if (t > this.newest) this.newest = t;
-        const d = now - t;
-        this.seen.push([now, d]);
-        while (this.seen.length && (now - this.seen[0][0] > PLAYOUT_SPAN || this.seen.length > 2048)) this.seen.shift();
-        let least = Infinity;
-        for (const s of this.seen) if (s[1] < least) least = s[1];
-        // (a jump of the samples' line, a reset, can make the old offsets meaningless: start again)
-        if (this.offset !== null && Math.abs(least - this.offset) > 5000) {
-            this.seen = [[now, d]]; least = d; this.lates = []; this.shown = null; this.newest = t;
-        }
-        this.offset = least;
-        this.lates.push([now, d - least]);
-        while (this.lates.length && (now - this.lates[0][0] > PLAYOUT_LATE_SPAN || this.lates.length > 1024)) this.lates.shift();
-        // (the percentile at most every 50 ms: a sort of the window, not one per sample)
-        if (now - this.wantAt >= 50 || this.lates.length < 8) {
-            this.wantAt = now;
-            const sorted = this.lates.map(x => x[1]).sort((x, y) => x - y);
-            this.want = Math.min(PLAYOUT_MAX, Math.min(sorted[Math.floor((sorted.length - 1) * 0.95)], this.recurring()) + this.spacing);
-        }
-        // The target rises at once (the clock then slows to meet it) and falls over about a second.
-        this.delay = this.want > this.delay ? this.want : this.delay + (this.want - this.delay) * 0.01;
+        if (this.newest === null || t > this.newest) this.newest = t;
+        this.near = near;
+        this.came = now;
     };
-    // The lateness that keeps coming back: the most that PLAYOUT_TIMES separate tenths of a second of
-    // the window reached. A freeze hands over all its samples at once: counted one by one they held
-    // the line back for two seconds after a single one (#630). The clock's quicker pace makes one up.
-    Playout.prototype.recurring = function () {
-        const worst = new Map();
-        for (const [at, late] of this.lates) {
-            const tenth = Math.floor(at / 100);
-            if (!(worst.get(tenth) >= late)) worst.set(tenth, late);
+    // The timeline's time showing now (Infinity before any sample: draw what there is). Called once a draw.
+    // by: the place that draws, or null for a draw nobody sees. In Safari two places ask in turn (#632): the
+    // pen's video, 4 ms apart, and the canvases, in animation frames, of which one is over the other. Only
+    // the one that is seen moves the clock on, each time by the time since it last did, and only its draws
+    // are remembered: a hold weighed from steps of 4 and 16.7 ms together suits neither, and a draw between
+    // two that are seen would stop the clock at samples the second no longer waits for. A draw not seen
+    // is told the time one seen now would have, by a copy, and changes nothing. No draw is told an earlier
+    // time than one before it (given), whichever place made it, so the pen never goes back as the video
+    // comes and goes; the place that takes over starts its own remembering, with the hold as it was.
+    Playout.prototype.clock = function (now, by = 'page') {
+        if (this.newest === null) return Infinity;
+        if (by === null) return this.given = Object.assign(new Playout(), this, {draws: this.draws.slice()}).clock(now, this.by);
+        const age = now - this.newest, dt = Math.max(0, now - this.shownAt);
+        // (a start, or a jump of either clock too long to glide over)
+        const first = this.shown === null || Math.abs(now - this.base - this.delay + PLAYOUT_REACH - this.shown) > 2000;
+        const fresh = first || (this.resume !== null && this.shown >= this.before);
+        this.base = first ? age : Math.min(this.base, age);
+        if (first || by !== this.by) {
+            this.draws = [];
+            this.by = by;
+            if (!first) this.wantAt = now;  // (nothing to weigh by at first)
         }
-        const most = [...worst.values()].sort((x, y) => y - x);
-        return most[Math.min(most.length, PLAYOUT_TIMES) - 1];
-    };
-    // The timeline's time showing now (Infinity before any sample: draw what there is): where the
-    // clock has got to, moved on from where it was at the last call by the time since, at its rate.
-    Playout.prototype.clock = function (now) {
-        if (this.offset === null) return Infinity;
-        const ideal = now - this.offset - this.delay;
-        if (this.shown === null || Math.abs(ideal - this.shown) > 2000) {
-            this.shown = Math.min(ideal, this.newest);  // (a start, or a gap too long to glide over)
-            this.shownAt = now;
-            return this.shown;
-        }
-        if (this.resume !== null && this.shown >= this.before) {
-            this.shown = Math.max(this.shown, Math.min(ideal, this.resume));
-            this.resume = null;
-        }
-        // It follows where it should be (ideal) exactly while that moves on as time does, and only when
-        // ideal jumps (the delay rose or fell, a burst came) does it go at half to twice its pace to
-        // meet it: never back, never past the newest sample.
-        const dt = Math.max(0, now - this.shownAt);
+        if (this.near) this.draws.push({at: now, age, dt, keep: Math.exp(-dt / PLAYOUT_CATCH), fresh: fresh || dt > PLAYOUT_GAP});
+        while (this.draws.length && now - this.draws[0].at > PLAYOUT_SPAN) this.draws.shift();
+        if (now - this.wantAt >= PLAYOUT_WEIGH) { this.wantAt = now; this.weigh(); }
+        this.delay += (this.want - this.delay) * (1 - Math.exp(-dt / PLAYOUT_EASE));
+        const reach = this.near ? PLAYOUT_REACH : 0;
+        const ideal = now - this.base - this.delay + PLAYOUT_REACH, behind = ideal - this.shown - dt;
+        let to;
+        if (fresh) to = Math.max(ideal, this.resume === null ? this.newest : this.resume);
+        // A stroke's first ink waits for nothing: none of it shows yet, so nothing jumps.
+        else if (this.down !== null && this.down > this.shown - reach) to = Math.max(ideal, this.down);
+        // Else on by the time since: a part of the way more while behind, at half the pace at least while ahead.
+        else to = this.shown + dt + (behind > 0 ? Math.min(behind * (1 - Math.exp(-dt / PLAYOUT_CATCH)), dt * (PLAYOUT_QUICK - 1)) : Math.max(behind, -dt / 2));
+        if (fresh) this.resume = null;
+        this.down = null;
         this.shownAt = now;
-        const slow = this.shown + dt * 0.5, quick = this.shown + dt * 2;
-        this.shown = Math.max(this.shown, Math.min(Math.max(ideal, slow), quick, this.newest));
-        return this.shown;
+        return this.shown = this.given = Math.max(this.given, Math.min(to, this.newest + reach));
     };
+    // A draw of all that has come, whatever the clock (a hidden tab's video PiP: drawPen): none after it goes back.
+    Playout.prototype.all = function () { if (this.newest !== null) this.given = Math.max(this.given, this.newest); };
+    // The hold that would have cost least over the draws remembered (want), and their least age (base).
+    Playout.prototype.weigh = function () {
+        if (!this.draws.length) return;
+        let base = Infinity, least = Infinity;
+        for (const d of this.draws) if (d.age < base) base = d.age;
+        this.base = base;
+        for (let hold = 0; hold <= PLAYOUT_MAX; hold++) {
+            const to = base + hold;
+            let x = to, cost = 0;
+            for (const d of this.draws) {
+                if (d.fresh || d.age - base > PLAYOUT_MAX) { x = to; continue; }  // (no hold hides that)
+                const was = x;
+                x = Math.max(d.age, to + (x - to) * d.keep);
+                cost += (x - base) * d.dt + PLAYOUT_EVEN * (x - was) * (x - was);
+            }
+            if (cost < least) { least = cost; this.want = hold; }
+        }
+    };
+    // Whether to draw at the next frame though nothing is left to play: a sample is awaited, and the clock
+    // must run on meanwhile, or what a stall held back comes in one jump. For PLAYOUT_WAIT ms at most.
+    Playout.prototype.waiting = function (now) { return this.near && now - this.came < PLAYOUT_WAIT; };
     // What each tool deposits, 0 (black) .. 255 (src/brush.c's look_of, by tool id): the quick
     // line's shade, before the picture's own look (inverted, the warm light, transparent paper).
     const INK_LEVEL = [38, 32, 12, 255, 110, 8, 5, 22, 14, 6];
@@ -1410,13 +1426,15 @@
     // the page. What comes sooner, and what the playout has still to show, waits for a timer of the
     // rest of that (quickLater); an animation frame asks too, so a timer the browser holds back costs one
     // frame at most. All ask quickRun, which draws only when it is time, so no two draw the same.
-    // quickWant: something is to be drawn; quickAsked, quickTimer: a microtask, a timer is out;
+    // quickWant: something is to be drawn; quickIdle: nothing yet, only the playout's clock is to go on
+    // (Playout.waiting); quickAsked, quickTimer: a microtask, a timer is out;
     // quickPort: the message channel's end that quickLater posts to (null: not asked for yet).
     const QUICK_GAP = 4, QUICK_REST = 16;
-    let quickWant = false, quickAsked = false, quickTimer = false, quickPort = null, quickAt = -Infinity, quickGap = QUICK_GAP;
+    let quickWant = false, quickIdle = false, quickAsked = false, quickTimer = false, quickPort = null, quickAt = -Infinity, quickGap = QUICK_GAP;
     function quickOn() { return penVideo && !activeDocument().hidden && (vpip.on || pvid.live); }
     function quickSoon() {
         quickWant = true;
+        quickIdle = false;
         if (quickAsked) return;
         quickAsked = true;
         Promise.resolve().then(() => { quickAsked = false; quickRun(); });
@@ -2270,22 +2288,24 @@
         frameSoon(light);
     }
     // The quick ink and the dot as far as the playout has reached (until), and again at the next frame
-    // while samples are still to play. A sample's age counts as it shows. On the page, on inkLayer
+    // while samples are still to play or, for a moment, awaited (Playout.waiting). A sample's age counts as it shows. On the page, on inkLayer
     // and penLayer over view; in video PiP, on its film over its picture, sent as one video frame.
     // In a hidden tab's video PiP the frames come only as the samples do (frameSoon), so there is
     // nothing to pace and nothing to come back for: all that has come is drawn (until undefined),
-    // the dot where the newest sample is. The playout's clock still runs, for when the tab shows.
-    // While the pen's video covers the page a sample shows there first, and its age counts there.
+    // the dot where the newest sample is, and the playout's clock goes on from there when the tab shows.
+    // While the pen's video covers the page a sample shows there first, and its age counts there; the
+    // canvases under it are drawn for when it goes, which the playout's clock is told (null).
     function drawPen() {
         penQueued = false;
-        const now = performance.now(), clock = fastConnected ? playout.clock(now) : undefined;
-        const until = vpip.on && activeDocument().hidden ? undefined : clock;
+        const now = performance.now(), hidden = vpip.on && activeDocument().hidden;
+        if (hidden) playout.all();
+        const until = fastConnected && !hidden ? playout.clock(now, vpip.on ? 'pip' : pvid.shown ? null : 'page') : undefined;
         if (!pvid.shown) sampleAges(until, now);
         showAges();
         if (fastConnected) {
             const at = !dotShown() ? null : until === undefined ? ink.pen : ink.penAt(until);
             if (!samePen(at, pen)) placePen(at);
-            if (ink.pending(until)) penSoon();
+            if (ink.pending(until) || (!hidden && playout.waiting(now))) penSoon();
         }
         if (!raw.width) return;
         if (vpip.on) {
@@ -2537,11 +2557,15 @@
             pvid.out.height = h;
             pvid.whole = true;
         }
-        const until = playout.clock(now), at = dotShown() ? ink.penAt(until) : null;
+        const until = playout.clock(now, pvid.shown ? 'video' : null), at = dotShown() ? ink.penAt(until) : null;
         if (pvid.shown) sampleAges(until, now);
         pvid.unit = w / shownSize.cssW;
         if (!videoStill(pvid, until, at) && videoDraw(pvid, pvid.outCtx, until, at)) pvidSend(now);
         if (ink.pending(until)) quickSoon();
+        else if (playout.waiting(now) && !quickWant) {
+            quickSoon();
+            quickIdle = true;
+        }
         if (at || ink.pending(until) || (drawable() && ink.segments.length)) pvid.restAt = 0;
         else if (!pvid.restAt) {
             pvid.restAt = now + PVID_REST;
@@ -2583,7 +2607,7 @@
         if (pvid.shown || !pvid.live || !f) return;
         pvid.presented++;
         const canvases = now - frameAt < QUICK_GAP ? frameCount - 1 : frameCount;
-        const right = timed ? (f.under >= canvases && now - f.at <= PVID_LATE) || (!sent.length && !quickWant && !pvid.changed) :
+        const right = timed ? (f.under >= canvases && now - f.at <= PVID_LATE) || (!sent.length && (!quickWant || quickIdle) && !pvid.changed) :
             pvid.presented > 1 && !pvid.changed;
         if (right && meta.width === view.width && meta.height === view.height && pvidMay()) {
             pvid.shown = true;
@@ -3423,7 +3447,7 @@
                         }
                         if (ink.accept(sample, style)) {
                             paintSamples.push(sample);
-                            playout.arrive(sample.t, now);
+                            playout.arrive(sample.t, now, !!(sample.flags & 4), sample.state !== 0);
                         }
                     }
                     if (paintSamples.length > 2048) paintSamples.splice(0, paintSamples.length - 2048);

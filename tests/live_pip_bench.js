@@ -504,7 +504,7 @@ async function measure(kind) {
             // what the video shows after many frames drawn piecemeal against the same picture drawn
             // whole, in one task (no data comes between): they must not differ (the stamp aside)
             if (CHECK_PIXELS) (results.pixels = results.pixels || []).push(await b.eval(`(() => {
-                const v = __hooks.vpip, w = v.out.width, h = v.out.height, until = __hooks.fastConnected ? __hooks.playout.clock(performance.now()) : undefined;
+                const v = __hooks.vpip, w = v.out.width, h = v.out.height, until = __hooks.fastConnected ? __hooks.playout.clock(performance.now(), null) : undefined;
                 if (!('whole' in v)) return null;
                 __hooks.vpipDraw(until); const a = v.outCtx.getImageData(0, 0, w, h).data;
                 v.whole = true; __hooks.vpipDraw(until); const b = v.outCtx.getImageData(0, 0, w, h).data;

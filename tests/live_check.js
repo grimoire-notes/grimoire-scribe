@@ -542,17 +542,22 @@ ok('fast: the timeline runs on across the wrap, in milliseconds', Math.abs(fastI
 // The playout: samples that came in a burst show at their own pace, a few milliseconds behind.
 {
     const ink2 = new FastInk(), po = new Playout();
-    let now = 5000;
-    // 20 samples 4 ms apart on the Kindle; the first five on time, then a burst of the rest 30 ms late.
-    for (let i = 0; i < 20; i++) {
-        const sm = makeSample(100000 + i * 4000, 300 + i * 10, 2, i ? 16 : 20);
-        ink2.accept(sm, inkStyle);
-        po.arrive(sm.t, i < 5 ? now + i * 4 : now + 76 + 30);
+    const now = 5000, came = [], shown = [];
+    // 20 samples 4 ms apart on the Kindle; the first five on time, then a burst of the rest 30 ms late,
+    // drawn 240 times a second until just after it.
+    for (let i = 0, t = 0; t < 116; t += 4) {
+        for (; i < 20 && (i < 5 ? i * 4 : 106) <= t; i++) {
+            const sm = makeSample(100000 + i * 4000, 300 + i * 10, 2, i ? 16 : 20);
+            ink2.accept(sm, inkStyle);
+            po.arrive(sm.t, now + t, i === 0);
+            came[i] = t;
+        }
+        shown.push(po.clock(now + t));
     }
-    ok('playout: the offset is the quickest path, the delay at most PLAYOUT_MAX', po.offset === now && po.delay <= 160 && po.delay > 0);
-    // (at a time the clock has reached the samples: it runs po.delay behind them)
-    const until = po.clock(now + 50 + po.delay);
-    const at = ink2.penAt(until);
+    ok('playout: a link without jitter is not held back, the clock stops at the newest sample and goes on from there when more come, no jump over the burst (' +
+        shown.slice(26).map(t => t.toFixed(1)).join(', ') + ' of 76 ms)', po.base === now &&
+        shown.slice(0, 5).every((t, i) => t === i * 4) && shown.slice(5, 27).every(t => t === 16) && shown[27] > 16 && shown[28] - shown[27] <= 12 && shown[28] < 76);
+    const until = shown[28], at = ink2.penAt(until);
     ok('playout: the dot glides between samples', at && at.state === 2 && at.x > 300 && Math.abs((at.x - 300) / 10 * 4 - until) < 1e-6);
     ok('playout: more is still to play, so another frame is asked', ink2.pending(until) && !ink2.pending(1e9));
     const lines = [];
@@ -603,8 +608,10 @@ ok('fast: the timeline runs on across the wrap, in milliseconds', Math.abs(fastI
         'drawn as they come sd ' + sp.toFixed(2) + ' px, max ' + Math.max(...steps(plain)).toFixed(1) +
         ' px; played out sd ' + sq.toFixed(2) + ' px, max ' + most.toFixed(1) + ' px, added delay ' +
         delays[delays.length - 1].toFixed(1) + ' ms');
-    ok('playout: bursts every 20 ms play out as a glide (the steps\' spread a tenth of drawing them as they come or less)',
-       sq < sp / 10 && most < 5 && delays[delays.length - 1] <= 30);
+    // (the hold is what lag and unevenness together cost least with, #635: less than the 20 ms a burst
+    // needs to play out quite even, for steps a fifth as uneven as without it)
+    ok('playout: bursts every 20 ms play out in steps a quarter as uneven as drawn as they come or less, for a hold shorter than a burst',
+       sq < sp / 4 && most < 5.1 && delays[delays.length - 1] >= 5 && delays[delays.length - 1] < 20);
     // A Wi-Fi stall: the pen moves on (1 px every 4 ms) but nothing reaches the page for 250 ms, then
     // it all comes at once. Drawn as it comes the dot jumps 60 px; played out the clock never goes back
     // and the dot moves on a little quicker for a moment (2.0.0-rc.10).
@@ -641,7 +648,8 @@ ok('fast: the timeline runs on across the wrap, in milliseconds', Math.abs(fastI
     ok('playout: the delay comes back down once the link is clean again', delays5[delays5.length - 1] < 25);
     // A freeze as a stroke starts, after 0.8 s without the pen, on a clean link (a sample every 2 ms):
     // the line is late while it is made up and no longer (#630; it stayed 95 ms late for two seconds).
-    // One that comes back every 250 ms is still waited for, and a frame in five at most is uneven.
+    // One that comes back every 250 ms is not waited for (#635): a hold that hides it would be as long as
+    // the freeze, all the time. It shows, and the line is back where it was before the next.
     const stroke = freezes => {
         const po = new Playout(), arr = [];
         for (let t = 0; t < 1000; t += 2) arr.push([t, t + 3 + t % 3]);
@@ -663,15 +671,16 @@ ok('fast: the timeline runs on across the wrap, in milliseconds', Math.abs(fastI
             prev = c;
             ends.push(po.delay);
         }
-        return {after: ms => Math.max(...ages.filter(a => a[0] >= ms).map(a => a[1])), delay: ends[ends.length - 1], uneven: uneven / frames};
+        return {after: ms => Math.max(...ages.filter(a => a[0] >= ms).map(a => a[1])), ages, delay: Math.max(...ends), uneven: uneven / frames};
     };
     const once = [150, 300].map(ms => stroke([[0, ms]]).after(2 * ms + 50));
     const often = stroke(Array.from({length: 16}, (_, i) => [i * 250 + 20, 65]));
+    const settled = Math.max(...often.ages.filter(a => a[0] > 250 && (a[0] - 20) % 250 > 165).map(a => a[1]));  // (100 ms after each)
     console.log('     playout: one freeze of 150 or 300 ms at the first touch: once made up, the line at most ' +
-        once.map(x => x.toFixed(0)).join(' and ') + ' ms late; one of 65 ms every 250 ms: delay ' + often.delay.toFixed(0) +
-        ' ms, uneven frames ' + (often.uneven * 100).toFixed(0) + '%');
+        once.map(x => x.toFixed(0)).join(' and ') + ' ms late; one of 65 ms every 250 ms: hold at most ' + often.delay.toFixed(0) + ' ms, the line ' + settled.toFixed(0) +
+        ' ms late at most from 100 ms after each, uneven frames ' + (often.uneven * 100).toFixed(0) + '%');
     ok('playout: one freeze at the first touch holds the line back only while it is made up', once.every(x => x < 20));
-    ok('playout: a freeze that keeps coming back is waited for', often.delay > 45 && often.uneven < 0.25);
+    ok('playout: a freeze that keeps coming back is not waited for: the hold stays short, and the line is back from 100 ms after each', often.delay < 15 && settled < 25);
     // The pen away for a second (no samples), then a new stroke: it shows within its delay, not after a
     // glide across the empty second.
     const po6 = new Playout();
@@ -680,6 +689,50 @@ ok('fast: the timeline runs on across the wrap, in milliseconds', Math.abs(fastI
     po6.arrive(1000 + 99 * 4 + 1000, 5000 + 99 * 4 + 1000);
     const resumed = po6.clock(5000 + 99 * 4 + 1000 + 16);
     ok('playout: after a gap the next sample shows within its delay', resumed >= 1000 + 99 * 4 + 1000 - 1);
+    // Two places draw, 4 ms apart and 60 times a second, and one of them is seen (#635): what it shows and the
+    // hold are those it has with the other never drawing, whichever it is, and what either is told never goes back.
+    const uneven = i => 3 + [0, 9, 2, 14, 5][Math.floor(i / 6) % 5];  // (six samples a packet, some later than others)
+    const two = (seen, unseen, both, naive) => {
+        const po = new Playout(), told = [], shown = [];
+        let i = 0, last = -Infinity, back = false, a = 120, b = 121;
+        for (let now = 100; now < 4100; now++) {
+            for (; i < 2000 && 100 + Math.floor(i / 6) * 12 + uneven(i) <= now; i++) po.arrive(i * 2, now, false, true);
+            if (both && now >= b) { b += unseen; told.push(po.clock(now, naive ? 'page' : null)); }
+            if (now >= a) { a += seen; told.push(po.clock(now, 'page')); shown.push(told[told.length - 1]); }
+        }
+        for (const t of told) { if (t < last) back = true; last = t; }
+        return {shown, hold: po.delay, back, draws: po.draws.length};
+    };
+    const FRAME = 1000 / 60, off = (a, b) => Math.max(...a.shown.map((t, i) => t === b.shown[i] ? 0 : Math.abs(t - b.shown[i])));
+    for (const [name, seen, unseen] of [['the video', 4, FRAME], ['the canvases', FRAME, 4]]) {
+        const alone = two(seen, unseen, false), both = two(seen, unseen, true), naive = two(seen, unseen, true, true);
+        ok('playout: ' + name + ' seen and the other drawn too: the times shown are those of it alone (' + off(alone, both).toFixed(3) + ' ms off at most; ' + off(alone, naive).toFixed(1) +
+            ' if both moved the clock), the hold ' + alone.hold.toFixed(1) + ' ms in both, never back', off(alone, both) < 0.51 && Math.abs(alone.hold - both.hold) < 0.01 && !both.back && both.draws === alone.draws && off(alone, naive) > 0.5);
+    }
+    // The place seen changes (the video comes and goes): never back, the hold carried over and then the new one's own.
+    {
+        const po = new Playout();
+        let i = 0, last = -Infinity, back = false, most = 0;
+        for (let now = 120; now < 4100; now++) {
+            for (; i < 2000 && 100 + Math.floor(i / 6) * 12 + uneven(i) <= now; i++) po.arrive(i * 2, now, false, true);
+            const video = Math.floor(now / 370) % 2 === 1;
+            for (const t of [now % 4 ? null : po.clock(now, video ? 'video' : null), now % 16 ? null : po.clock(now, video ? null : 'page')])
+                if (t !== null) { if (t < last) back = true; last = t; }
+            most = Math.max(most, po.delay);
+        }
+        ok('playout: the place that is seen changing every 370 ms: no time shown before one shown already, the hold ' + most.toFixed(1) + ' ms at most',
+            !back && most < 30);
+    }
+    // A hidden tab's video PiP draws all that has come: the clock goes on from there when the tab shows.
+    {
+        const po = new Playout();
+        for (let t = 0; t < 1000; t += 4) { po.arrive(t, 5000 + t); if (t % 8 === 0) po.clock(5000 + t, 'pip'); }
+        for (let t = 1000; t < 1200; t += 4) { po.arrive(t, 5000 + t + 20); po.all(); }
+        const then = [1, 5, 9, 13].map(t => po.clock(6216 + t, 'pip'));
+        ok('playout: after a hidden tab drew all there was, none of it is taken back (' + then.join(', ') + ')', then.every(t => t >= 1196));
+        ok('playout: a sample awaited keeps the draws coming for 250 ms, a pen away does not', po.waiting(6216 + 249) && !po.waiting(6216 + 250) &&
+            (po.arrive(1200, 6220, false, false), !po.waiting(6221)));
+    }
 }
 let commands = [];
 const ctx = new Proxy({}, {get: (_, key) => (...args) => commands.push([key, ...args]),
