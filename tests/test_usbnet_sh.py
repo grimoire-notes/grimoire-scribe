@@ -449,7 +449,7 @@ class UsbNet(unittest.TestCase):
         self.until('it hangs', lambda: 'modprobe' in read(self.calls))
         began = time.monotonic()
         self.assertEqual(self.run_it('stop-owned'), {'state': 'off'})
-        self.assertLess(time.monotonic() - began, 9)
+        self.assertLess(time.monotonic() - began, 15)  # (what Grimoire gives a "down": usbnet.rs, limit)
         up.communicate(timeout=40)
         self.as_it_was()
 
