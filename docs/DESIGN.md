@@ -5575,10 +5575,14 @@ the app and says where the screen, as its parts were drawn again, differs. tests
 and z_retro_3_files ask it after a toast that goes, a menu that closes, a page turned, the bar's minute and the keyboard's
 coming and going, on each screen.
 
-`ui_in_theme(theme, f)` runs `f`, which draws, with that theme's row and its own faces, whatever theme and font are in
-use, for a page that is drawn as its owner has it; no screen does so yet. After it the theme, every theme's family and
-the owner's font with its sample are as they were, also after a panic (`FontsInUse`, put back as a guard is dropped).
-It nests. It loads no font, and the glyph cache keeps what it has: its keys are the font files, not the theme.
+`ui_in_look(theme, family, dpi, f)` runs `f`, which draws, with that theme's row, its text in that font (None, or a family
+this device does not have: the theme's own) and the measures of a screen of that density, whatever is in use: for a page
+that is drawn as its owner has it (The profile page, below). After it the theme, every theme's family, the owner's font
+with its sample and the density are as they were, also after a panic (`FontsInUse`, put back as a guard is dropped). It
+nests. It loads no font, and the glyph cache keeps what it has: its keys are the font files, not the theme. Layout and
+drawing are one function inside one such scope, for every room and length comes from the look; a header, a button, a toast
+and the feedback of a press stay outside it, in the look of whoever is looking. `ui_in_theme(theme, f)` is the same with
+the theme's own font and the density in use.
 
 What holds the looks: test_theme.rs draws every element of ui.rs and globalui.rs that asks the row, in each theme at
 300, 212 and 331 dpi, against CRC-32s; the private pieces of the screens (the notes' dots, a tile's name, the Store's

@@ -321,7 +321,7 @@ pub mod prelude {
     pub use crate::templates::*;
     pub use crate::touchgest::*;
     pub use crate::tplsheet::*;
-    pub use crate::theme::{spec, ui_in_theme, ui_set_theme, ui_theme, UiTheme};
+    pub use crate::theme::{spec, ui_in_look, ui_in_theme, ui_set_theme, ui_theme, UiTheme};
     pub use crate::ui::*;
     pub use crate::update::*;
     pub use crate::wifi::*;

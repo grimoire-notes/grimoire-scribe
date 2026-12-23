@@ -20,6 +20,8 @@ use std::cell::Cell;
 
 thread_local! {
     static G_SCALE: Cell<f32> = const { Cell::new(1.0) };
+    /// the density the scale is of (`ui_dpi`)
+    static G_DPI: Cell<f32> = const { Cell::new(300.0) };
 }
 
 #[repr(i32)]
@@ -872,7 +874,13 @@ pub fn ui_emblem(c: &mut Canvas, cx: f32, cy: f32, r: f32, ink: u8, bg: u8) {
 }
 
 pub fn ui_init(dpi: f32) {
-    G_SCALE.set(if dpi > 50.0 { dpi / 300.0 } else { 1.0 });
+    let dpi = if dpi > 50.0 { dpi } else { 300.0 };
+    G_DPI.set(dpi);
+    G_SCALE.set(dpi / 300.0);
+}
+/// The density in use: what `ui_init` was last given, 300 where that was none.
+pub fn ui_dpi() -> f32 {
+    G_DPI.get()
 }
 /// scales a 300-dpi pixel size to the current dpi
 pub fn ui_px(px_at_300dpi: f32) -> i32 {
