@@ -179,8 +179,10 @@ pub mod relief; // square panels in whole units: raised boxes, wells, grooves, t
 pub mod savedpens; // saved pens: the pen in use under a name, in the tool picker and pinned (2.4, #397)
 pub mod stickersheet; // the Stickers sheet: the sticker library's tiles, a tap places one (2.4, issue #403)
 pub mod pixelart; // pixel art: the pixel editor over the page and its cell strokes (2.4, issue #406)
+pub mod inkbox; // ink in a box: a sheet with an area to write or draw in (issue #662, Rust only)
 pub mod live;
 pub mod live_keys;
+pub mod liveink; // a stroke under the pen, the same on a page and in an ink box (issue #662, Rust only)
 pub mod pagesview;
 pub mod panel; // header only
 pub mod pensettings;
@@ -295,6 +297,7 @@ pub mod prelude {
     pub use crate::clipboard::*;
     pub use crate::stickers::*;
     pub use crate::linkoutline::*;
+    pub use crate::liveink::*;
     pub use crate::light::*;
     pub use crate::linkbar::*;
     pub use crate::linkcard::*;

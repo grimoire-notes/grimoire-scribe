@@ -16,10 +16,6 @@ use crate::theme::{spec, Ground};
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
-// The grayscale settle (see EditorState.settle): this long after a stroke with the pen still near,
-// or once the pen has been gone this long.
-pub(crate) const SETTLE_NEAR_MS: u32 = 1500;
-pub(crate) const SETTLE_LEFT_MS: u32 = 150;
 // The band of the page an erased stroke counts as toward DU wear (stroke_wear_area): its ink and the
 // paper right around it, about the height of a small handwritten letter.
 const WEAR_BAND_MM: f32 = 4.0;
@@ -2272,8 +2268,6 @@ fn pixel_hide(a: &mut App) {
 // What a contact on the pixel editor asked.
 fn pixel_result(a: &mut App, r: PxResult) {
     match r {
-        PxResult::Fast(d) => app_invalidate(a, d, RefreshMode::Fast),
-        PxResult::Ui(d) if !rect_is_empty(d) => app_invalidate(a, d, RefreshMode::Ui),
         PxResult::Close => pixel_hide(a),
         PxResult::Save => pixel_save(a),
         PxResult::Place => {
@@ -6292,13 +6286,7 @@ fn draw_begin(a: &mut App, ev: &InEvent) {
     s.cur = Some(cur);
     step_begin(s, false); // (live ink goes straight onto the page canvas: base keeps the page under it)
     smoother_reset(&mut s.sm);
-    // Ink asks for the pen mode (where it is on); an erase stroke is live ink without it, as the
-    // stroke eraser is (the driver's pen path is for ink going down).
-    if erase {
-        display_live_ink(true);
-    } else {
-        display_pen_mode(true);
-    }
+    ink_live(erase);
 }
 
 fn shape_anchor_moved(anchor: (f32,f32), point: (f32,f32), dpi: f32, preview: bool) -> bool {
@@ -6313,14 +6301,8 @@ fn draw_sample(a: &mut App, ev: &InEvent) {
     let dpi = a.dpi;
     let s = ed(a);
     let mut p = sample_of(s, ev);
-    // The pen's samples between the last one and this were lost (the kernel dropped them): a straight
-    // line to where the pen is, not one eased from where the smoothing had got to.
-    if ev.gap {
-        smoother_reset(&mut s.sm);
-    }
     let cur = s.cur.as_deref_mut().unwrap();
-    smoother_apply(&mut s.sm, cur.params.smoothing, &mut p);
-    sample_as_stored(&mut p); // (drawn as the page file will keep it: what a reopen draws)
+    ink_sample(&mut s.sm, cur.params.smoothing, &mut p, ev.gap, 1.0); // (what an ink box's goes through too)
     stroke_append(cur, &p, dpi);
     if s.sh.preview.is_some() {
         if !shape_anchor_moved(s.sh.anchor,(ev.x,ev.y),dpi,true) { return; }
@@ -6973,7 +6955,7 @@ fn draw_end_stroke(a: &mut App) -> (Vec<Rect>, Vec<Rect>) {
     let st = s.cur.take();
     s.owner = Owner::None;
     s.boxes.stale = true; // (a beta.5 link's ink may have been added to)
-    display_pen_mode(false);
+    ink_lifted();
     let Some(st) = st else { return (Vec::new(), Vec::new()) };
     if st.pts.is_empty() {
         stroke_free(st);
@@ -7121,7 +7103,7 @@ const SYMMETRY_SLOW_MS: u32 = 40;
 /// an erase stroke sweeps: the band its line lies in, its tip's width but at least WEAR_BAND_MM (the ink
 /// and the paper right around it, what the eye takes for the erased place), never more than its box. So a
 /// long thin line counts for its length, not for the page its box spans; a word for about its own box.
-fn stroke_wear_area(st: &Stroke, dpi: f32) -> f64 {
+pub(crate) fn stroke_wear_area(st: &Stroke, dpi: f32) -> f64 {
     let tip = 2.0 * brush_max_radius(stroke_render_tool(st), stroke_tip(st), &st.params, dpi);
     let band = tip.max(mm_to_px(WEAR_BAND_MM, dpi)) as f64;
     let len: f64 = st.pts.windows(2).map(|w| ((w[1].x - w[0].x) as f64).hypot((w[1].y - w[0].y) as f64)).sum();
@@ -13188,10 +13170,7 @@ fn editor_shortcut_in(a: &mut App, action: i32, x: f32, y: f32, src: ActionSrc) 
     // The pixel editor (issue #406): Esc and Back take its card down, else close it; the page's actions wait under it.
     if s.pix.open {
         if matches!(action, SHORTCUT_GO_BACK | SHORTCUT_CLOSE_MENU | SHORTCUT_BACK) {
-            if pixel_back(&mut ed(a).pix) {
-                let r = with_modal(a, |s| &mut s.pix, pixel_draw);
-                app_invalidate(a, r, RefreshMode::Ui);
-            } else {
+            if !with_modal(a, |s| &mut s.pix, pixel_go_back) {
                 pixel_hide(a);
             }
         }
@@ -15534,15 +15513,8 @@ fn editor_event_in(a: &mut App, ev: &InEvent) {
     }
     // The pixel editor (issue #406): every contact is its; the pen's coming and going times its clean.
     if ed_ref(a).pix.open {
-        let pen = matches!(ev.type_, InType::PenDown | InType::PenMove | InType::PenUp | InType::PenHover);
-        if pen || ev.type_ == InType::PenLeave {
-            pixel_hover(&mut ed(a).pix, pen, now_ms());
-        }
-        let ph = app_pointer_phase(ev);
-        if ph >= 0 {
-            let r = with_modal(a, |s| &mut s.pix, |p, a| pixel_pointer(p, a, ph, ev));
-            pixel_result(a, r);
-        }
+        let r = with_modal(a, |s| &mut s.pix, |p, a| pixel_event(p, a, ev));
+        pixel_result(a, r);
         return;
     }
     if ed_ref(a).destination.open {
@@ -16466,11 +16438,8 @@ fn settle_now_in(a: &mut App) {
 // settle an action forces (settle_now from Undo, a tap on the toolbar, Settings) is taken at once; and under the
 // Pages view nothing is settled at all (settle_now_in).
 fn settle_waits_for_flush(a: &App) -> bool {
-    if !ink_black_or_none() || rect_is_empty(a.dirty) {
-        return false;
-    }
     let s = ed_ref(a);
-    !s.pv.open && !rect_is_empty(s.settle) && rect_overlaps(a.dirty, page_to_screen(a, s.settle))
+    !s.pv.open && !rect_is_empty(s.settle) && ink_settle_waits(a, page_to_screen(a, s.settle))
 }
 
 // The settle with Ink edges at Solid (2.3, #320): page rect r composed on the screen, then refreshed in grays only
@@ -16486,14 +16455,13 @@ fn settle_solid(a: &mut App, r: Rect) {
         return;
     }
     compose(a, sr);
-    let d = display_settle_area(&a.screen, sr);
+    let sent = ink_settle(a, sr);
     let s = ed(a);
-    if rect_is_empty(d) {
+    if sent {
+        s.settles_sent += 1;
+    } else {
         s.settles_quiet += 1;
-        return;
     }
-    s.settles_sent += 1;
-    app_invalidate(a, d, RefreshMode::Ui);
 }
 
 /// Ink edges changed (Settings > Pen, 2.3, #320), maybe over an open notebook (the quick settings' Settings): what the
@@ -16609,9 +16577,7 @@ pub fn editor_tick(a: &mut App, now: u32) {
     }
     // (the pixel editor, issue #406: the clean of its fast refreshes once the pen pauses, and the page's idle save)
     if ed_ref(a).pix.open {
-        if let Some(r) = pixel_tick(&mut ed(a).pix, now) {
-            app_invalidate(a, r, RefreshMode::Clean);
-        }
+        with_modal(a, |s| &mut s.pix, |p, a| pixel_host_tick(p, a, now));
         idle_save(a, now);
         return;
     }
@@ -16670,8 +16636,7 @@ pub fn editor_tick(a: &mut App, now: u32) {
     pinch_tick(a, now);
     pb_drag_tick(a, now);
     let s = ed(a);
-    // The pen gone for SETTLE_LEFT_MS (not just lifted high for a moment), or near for too long.
-    let stopped = now.wrapping_sub(s.settle_from) >= SETTLE_NEAR_MS || (!s.pen_near && now.wrapping_sub(s.pen_left) >= SETTLE_LEFT_MS);
+    let stopped = ink_paused(now, s.settle_from, s.pen_near, s.pen_left);
     if s.open && s.owner == Owner::None && !s.pinching && (!rect_is_empty(s.settle) || s.panel_stale) && stopped
         && !settle_waits_for_flush(a)
     {

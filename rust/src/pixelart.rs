@@ -12,6 +12,11 @@
 //! base for each run of painted cells in a row, then a stroke for each run of same-gray cells, so every painted cell
 //! covers what lies under it; nothing for empty ones (docs/FORMAT.md, Cell strokes).
 //!
+//! Or it is given another target (PixTarget): the picture of the profile page (issue #662). It then opens on a draft of its
+//! own, or without one on the picture there is, has square grids alone, and in place of the two buttons Use as picture,
+//! which gives its host the grid itself. Its host is a screen of any kind: pixel_event, pixel_host_tick and pixel_go_back
+//! are all of it but what its last buttons do.
+//!
 //! On the panel, cells painted show at once with fast (DU) refreshes of their own rects, which draw grays as black or
 //! white; the rect they cover is flashed clean (RefreshMode::Clean) once the pen pauses, as the editor cleans what
 //! the eraser's fast refreshes leave (editor.rs du_wear_tick). No dithered preview.
@@ -56,6 +61,8 @@ pub const PEN_HAND_MS: u32 = 700;
 pub const DRAFT_SAVE_MS: u32 = 2000;
 /// The draft's file and its largest size (128 rows of 128 cells and their line ends, and the two header lines).
 const DRAFT_NAME: &str = "pixel-draft.txt";
+/// The profile's picture's, in the profile's folder.
+const PICTURE_DRAFT_NAME: &str = "picture-draft.txt";
 const DRAFT_MAX_BYTES: usize = 32 * 1024;
 const DRAFT_MAGIC: &str = "grimoire pixel draft 1";
 
@@ -369,6 +376,16 @@ fn tool_label(t: PixTool) -> &'static str {
     }
 }
 
+/// What the piece is made for.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum PixTarget {
+    /// ink: a sticker, or a piece placed on the open page
+    #[default]
+    Ink,
+    /// the picture of the profile page, kept as its cells
+    Picture,
+}
+
 // A card over the grid: Custom's two sizes being chosen, or the question before a resize crops cells away (the size
 // asked).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -392,6 +409,7 @@ const H_PLACE: i32 = 9;
 const H_STEP: i32 = 10; // arg: 0 to 3 the width by -8, -1, +1, +8; 4 to 7 the height
 const H_CARD_OK: i32 = 11;
 const H_CARD_CANCEL: i32 = 12;
+const H_USE: i32 = 13;
 const STEPS: [i32; 4] = [-8, -1, 1, 8];
 
 /// What a contact on the editor asks of its host.
@@ -408,11 +426,14 @@ pub enum PxResult {
     /// Save sticker, Place: the host makes the piece (pixel_group) and does it
     Save,
     Place,
+    /// Use as picture: the host keeps the grid, then lets the draft go (pixel_draft_drop) and closes it
+    Use,
 }
 
 #[derive(Clone, Debug, Default)]
 pub struct PixelEd {
     pub open: bool,
+    target: PixTarget,
     /// opened once since Grimoire started (the first time sets the swatch to black)
     started: bool,
     pub grid: PixGrid,
@@ -444,10 +465,8 @@ pub struct PixelEd {
     /// the screen rect of the fast refreshes not cleaned yet, and when the last was added (now_ms)
     wear: Rect,
     wear_at: u32,
-    /// the pen near the screen (hovering), when it left, and when its last contact lifted (now_ms)
-    pen_near: bool,
-    pen_left: u32,
-    pen_up: u32,
+    /// the pen near the screen or gone from it, for the hand that holds it
+    pen: PenHand,
 }
 
 // The value the swatch paints a cell with.
@@ -471,12 +490,30 @@ fn value_gray(v: u8) -> u8 {
 /// Opens it, on the piece as it was left: at the first opening after a start, the draft's (pixel_draft_read). Clear
 /// starts another piece.
 pub fn pixel_open(p: &mut PixelEd) {
-    if !p.started {
+    if !p.started || p.target != PixTarget::Ink {
         *p = PixelEd { started: true, swatch: 15, ..Default::default() };
         if let Some(g) = pixel_draft_read() {
             p.grid = g;
         }
     }
+    opened(p);
+}
+
+/// Opens it for the profile's picture: on the piece that was left before it was used, or on the picture there is, on the
+/// smallest of its square grids that holds it, or, with neither, on an empty grid of `side` cells each way.
+pub fn pixel_open_picture(p: &mut PixelEd, now: Option<&PixGrid>, side: i32) {
+    *p = PixelEd { started: true, swatch: 15, target: PixTarget::Picture, ..Default::default() };
+    let square = |g: &PixGrid| {
+        // (none of ours is larger than the largest: it is whole on a grid of its own side)
+        let long = g.w.max(g.h);
+        let side = PIX_SIZES.into_iter().find(|s| *s >= long).unwrap_or(long);
+        pix_resized(g, side, side)
+    };
+    p.grid = draft_read(p.target).or_else(|| now.cloned()).map_or_else(|| PixGrid::new(side, side), |g| square(&g));
+    opened(p);
+}
+
+fn opened(p: &mut PixelEd) {
     p.open = true;
     p.card = Card::None;
     p.before = None;
@@ -507,6 +544,13 @@ pub fn pixel_close(p: &mut PixelEd) {
 /// root/pixel-draft.txt.
 pub fn pixel_draft_path() -> String {
     format!("{}/{}", store_root(), DRAFT_NAME)
+}
+// Each target's own.
+fn draft_path(t: PixTarget) -> String {
+    match t {
+        PixTarget::Ink => pixel_draft_path(),
+        PixTarget::Picture => format!("{}/{}", crate::profilefile::profile_dir(), PICTURE_DRAFT_NAME),
+    }
 }
 
 // A cell's character in the draft: '.' empty, 1 to 9 and a to f the grays 1 to 15, w white.
@@ -569,7 +613,10 @@ pub fn pixel_draft_parse(b: &[u8]) -> Option<PixGrid> {
 /// The draft as it is on disk, or None (there is none, it is too large, a link or a folder, or it does not read: the
 /// editor then starts on an empty grid, and its next write replaces it).
 pub fn pixel_draft_read() -> Option<PixGrid> {
-    let b = read_file_max(&pixel_draft_path(), DRAFT_MAX_BYTES)?;
+    draft_read(PixTarget::Ink)
+}
+fn draft_read(t: PixTarget) -> Option<PixGrid> {
+    let b = read_file_max(&draft_path(t), DRAFT_MAX_BYTES)?;
     let g = pixel_draft_parse(&b);
     match &g {
         Some(g) => qlog!("pixel: the draft read (%dx%d, %d cells painted)", g.w, g.h, g.count() as i32),
@@ -585,7 +632,9 @@ pub fn pixel_draft_save(p: &mut PixelEd) -> bool {
     if !p.dirty && p.before.as_ref().is_none_or(|b| *b == p.grid) {
         return true;
     }
-    if write_file_atomic(&pixel_draft_path(), &pixel_draft_bytes(&p.grid)) != 0 {
+    // (the profile's folder is made by the first thing kept in it)
+    let made = p.target == PixTarget::Ink || mkdir_p(&crate::profilefile::profile_dir()) == 0;
+    if !made || write_file_atomic(&draft_path(p.target), &pixel_draft_bytes(&p.grid)) != 0 {
         qlog!("pixel: the draft not written");
         p.edited_at = now_ms();
         return false;
@@ -593,6 +642,16 @@ pub fn pixel_draft_save(p: &mut PixelEd) -> bool {
     p.dirty = false;
     qlog!("pixel: the draft written (%dx%d, %d cells painted)", p.grid.w, p.grid.h, p.grid.count() as i32);
     true
+}
+
+/// The piece is kept where it was made for: its draft goes, so that the next opening begins with what was kept. (Ink's stays:
+/// Place and Save sticker leave the piece for more.)
+pub fn pixel_draft_drop(p: &mut PixelEd) {
+    if p.target != PixTarget::Ink {
+        let _ = std::fs::remove_file(draft_path(p.target));
+        p.dirty = false;
+        p.before = None;
+    }
 }
 
 // The piece changed (an undo step, an undo or a redo): its draft is due.
@@ -682,6 +741,11 @@ fn size_label(k: usize) -> String {
     c_("pixel", "Custom").to_string()
 }
 
+// How many size chips it has: a picture is square, and has no Custom.
+fn size_chips(p: &PixelEd) -> i32 {
+    PIX_SIZES.len() as i32 + (p.target == PixTarget::Ink) as i32
+}
+
 // The size chips (16, 32, 64, Custom) in rects rs, the one the grid has selected.
 fn draw_sizes(p: &mut PixelEd, c: &mut Canvas, rs: &[Rect]) {
     let (w, h) = (p.grid.w, p.grid.h);
@@ -721,14 +785,26 @@ fn draw_swatches(p: &mut PixelEd, c: &mut Canvas, rs: &[Rect]) {
     }
 }
 
+// Use as picture: nothing to use while no cell is painted.
+fn draw_use(p: &mut PixelEd, c: &mut Canvas, r: Rect) {
+    let st = if p.grid.count() > 0 { ButtonStyle::Primary } else { ButtonStyle::Disabled };
+    // TRANSLATORS: the pixel editor's last button where the piece is one's own picture for the profile page, in the place of
+    // Place (about 850 px at 44 px, 500 px sideways): keeps the piece as that picture, and closes the editor.
+    button(p, c, r, IconKind::None, c_("pixel", "Use as picture"), st, H_USE, 0);
+}
+
 fn draw_outputs(p: &mut PixelEd, c: &mut Canvas, close: Rect, save: Rect, place: Rect) {
-    // TRANSLATORS: the pixel editor's buttons along its bottom (each about 560 px at 44 px, 500 px sideways): closes
-    // the editor (the piece is kept, as a draft, for its next opening).
-    button(p, c, close, IconKind::None, c_("pixel", "Close"), ButtonStyle::Plain, H_CLOSE, 0);
+    draw_close(p, c, close);
     // TRANSLATORS: the pixel editor's: saves the piece into the sticker library (the Stickers sheet), as "Pixel art 1".
     button(p, c, save, IconKind::None, c_("pixel", "Save sticker"), ButtonStyle::Plain, H_SAVE, 0);
     // TRANSLATORS: the pixel editor's: puts the piece on the open page, in the middle of the view, selected.
     button(p, c, place, IconKind::None, c_("pixel", "Place"), ButtonStyle::Primary, H_PLACE, 0);
+}
+
+fn draw_close(p: &mut PixelEd, c: &mut Canvas, r: Rect) {
+    // TRANSLATORS: the pixel editor's buttons along its bottom (each about 560 px at 44 px, 500 px sideways): closes
+    // the editor (the piece is kept, as a draft, for its next opening).
+    button(p, c, r, IconKind::None, c_("pixel", "Close"), ButtonStyle::Plain, H_CLOSE, 0);
 }
 
 // The card over the grid area.
@@ -831,12 +907,21 @@ pub fn pixel_draw(p: &mut PixelEd, a: &mut App) -> Rect {
         p.area = Rect { x: in_.x, y: top.y + bh + gap + ui_px(6.0), w: in_.w, h: tools.y - gap - (top.y + bh + gap + ui_px(6.0)) };
         (p.gridr, p.cs) = grid_geom(p.area, p.grid.w, p.grid.h);
         draw_grid(p, c);
-        draw_sizes(p, c, &row(sizes, 4, gap));
+        draw_sizes(p, c, &row(sizes, size_chips(p), gap));
         draw_history(p, c, &row(hist, 3, gap));
         draw_tools(p, c, &row(tools, 4, gap));
         draw_swatches(p, c, &row(swr, 16, sgap));
-        let bs = row(bottom, 3, gap);
-        draw_outputs(p, c, bs[0], bs[1], bs[2]);
+        match p.target {
+            PixTarget::Ink => {
+                let bs = row(bottom, 3, gap);
+                draw_outputs(p, c, bs[0], bs[1], bs[2]);
+            }
+            PixTarget::Picture => {
+                let bs = row(bottom, 2, gap);
+                draw_close(p, c, bs[0]);
+                draw_use(p, c, bs[1]);
+            }
+        }
     } else {
         let side = in_.h.min(in_.w * 3 / 5);
         p.area = Rect { x: in_.x, y: in_.y, w: side, h: in_.h };
@@ -850,7 +935,7 @@ pub fn pixel_draw(p: &mut PixelEd, a: &mut App) -> Rect {
             r
         };
         let r1 = next(bh);
-        let r2 = next(bh);
+        let r2 = if p.target == PixTarget::Ink { next(bh) } else { r1 };
         let r3 = next(bh);
         let r4 = next(bh);
         let r5 = next(bh);
@@ -859,7 +944,9 @@ pub fn pixel_draw(p: &mut PixelEd, a: &mut App) -> Rect {
         let s2 = next(sw);
         let sizes = row(r1, 3, gap);
         let mut all = sizes.clone();
-        all.push(r2);
+        if p.target == PixTarget::Ink {
+            all.push(r2);
+        }
         draw_sizes(p, c, &all);
         draw_history(p, c, &row(r3, 3, gap));
         let t1 = row(r4, 2, gap);
@@ -872,7 +959,13 @@ pub fn pixel_draw(p: &mut PixelEd, a: &mut App) -> Rect {
         let bottom = Rect { y: col.y + col.h - bh, h: bh, ..col };
         let save = Rect { y: bottom.y - bh - gap, ..bottom };
         let place = Rect { y: save.y - bh - gap, ..bottom };
-        draw_outputs(p, c, bottom, save, place);
+        match p.target {
+            PixTarget::Ink => draw_outputs(p, c, bottom, save, place),
+            PixTarget::Picture => {
+                draw_close(p, c, bottom);
+                draw_use(p, c, save);
+            }
+        }
     }
     draw_card(p, c);
     p.rect
@@ -994,15 +1087,21 @@ fn grid_up(p: &mut PixelEd, a: &mut App) -> PxResult {
     }
     p.hits.h.retain(|h| h.id != H_UNDO && h.id != H_REDO && h.id != H_CLEAR);
     draw_history(p, &mut a.screen, &rs);
-    PxResult::Ui(rs.iter().fold(RECT_EMPTY, |u, r| rect_union(u, *r)))
+    let mut d = rs.iter().fold(RECT_EMPTY, |u, r| rect_union(u, *r));
+    // (and Use as picture, whose first cell this may be, or its last)
+    if let Some(i) = p.hits.h.iter().position(|h| h.id == H_USE).filter(|_| (p.undo.back().map_or(0, PixGrid::count) > 0) != (p.grid.count() > 0)) {
+        let r = p.hits.h.remove(i).r;
+        // (its round corners are drawn on the sheet's white, not on the button it was)
+        canvas_fill(&mut a.screen, r, 255);
+        draw_use(p, &mut a.screen, r);
+        d = rect_union(d, r);
+    }
+    PxResult::Ui(d)
 }
 
 /// The pen hovering (near) or leaving the screen's range, for the pause that cleans the fast refreshes.
 pub fn pixel_hover(p: &mut PixelEd, near: bool, now: u32) {
-    if p.pen_near && !near {
-        p.pen_left = now;
-    }
-    p.pen_near = near;
+    p.pen.hover(near, now);
 }
 
 // Cells painted with a fast refresh: their rect counted for the clean that follows the pause.
@@ -1033,7 +1132,7 @@ fn pointer_in(p: &mut PixelEd, a: &mut App, phase: i32, ev: &InEvent) -> PxResul
     let (x, y, t) = (ev.x, ev.y, ev.t_ms);
     let pen = matches!(ev.type_, InType::PenDown | InType::PenMove | InType::PenUp);
     if pen && phase == 2 {
-        p.pen_up = now_ms();
+        p.pen.up = now_ms();
     }
     // (a palm landing while the pen draws, or the finger the pen's coming cancels: the pen's gesture goes on)
     if !pen && p.press.down && p.press_pen {
@@ -1042,7 +1141,7 @@ fn pointer_in(p: &mut PixelEd, a: &mut App, phase: i32, ev: &InEvent) -> PxResul
     let broad = !pen && ev.value & TOUCH_F_BROAD != 0;
     if phase == 0 {
         let on_grid = p.card == Card::None && rect_contains(p.gridr, x as i32, y as i32);
-        if !pen && (pen_hand(p, now_ms()) || broad || on_grid) {
+        if !pen && (p.pen.holds(now_ms()) || broad || on_grid) {
             p.press.down = false;
             return PxResult::None;
         }
@@ -1073,7 +1172,7 @@ fn pointer_in(p: &mut PixelEd, a: &mut App, phase: i32, ev: &InEvent) -> PxResul
     }
     // A finger's press on a control the panel now calls palm-sized, or one the touch layer cancels, or one the pen came
     // near during (its hand's, PEN_HAND_MS): let go, untapped.
-    if !pen && (broad || touch_cancelled(ev) || (phase == 2 && pen_hand(p, now_ms()))) {
+    if !pen && (broad || touch_cancelled(ev) || (phase == 2 && p.pen.holds(now_ms()))) {
         p.press.down = false;
         let released = app_press_release(a, &mut p.pressed);
         return if rect_is_empty(released) { PxResult::None } else { PxResult::Ui(released) };
@@ -1108,26 +1207,19 @@ fn pointer_in(p: &mut PixelEd, a: &mut App, phase: i32, ev: &InEvent) -> PxResul
     }
 }
 
-// The pen in range, or its last sign (its stroke's lift, its leaving range) under PEN_HAND_MS before `now`: a finger
-// now is the hand that holds it, and taps nothing.
-fn pen_hand(p: &PixelEd, now: u32) -> bool {
-    let recent = |t: u32| t != 0 && now.wrapping_sub(t) < PEN_HAND_MS;
-    p.pen_near || recent(p.pen_up) || recent(p.pen_left)
-}
-
 /// The pen's range as the editor saw it while this was closed, at its opening: its comings and goings reach
 /// pixel_hover only while it is open, so a pen that was in range at its last closing (a pen's tap on Place) and has
 /// gone since no longer holds the fingers back, and one in range now does.
 pub fn pixel_pen_sync(p: &mut PixelEd, near: bool) {
-    p.pen_near = near;
+    p.pen.near = near;
 }
 
 /// Tests: the pen's last lift and leaving range as if `ms` ago (the window measured without waiting).
 #[cfg(test)]
 pub fn pixel_pen_ago(p: &mut PixelEd, ms: u32) {
     let t = now_ms().wrapping_sub(ms);
-    p.pen_up = if p.pen_up != 0 { t } else { 0 };
-    p.pen_left = if p.pen_left != 0 { t } else { 0 };
+    p.pen.up = if p.pen.up != 0 { t } else { 0 };
+    p.pen.left = if p.pen.left != 0 { t } else { 0 };
 }
 
 // The hit at (x, y) that may be tapped now: with a card up, only the card's.
@@ -1148,7 +1240,7 @@ fn tap(p: &mut PixelEd, a: &mut App) -> PxResult {
         return PxResult::None;
     }
     // (a finger's Place, Close or Clear: down and lift on it without sliding, so a palm sliding over taps none)
-    if !p.press_pen && p.press.moved && matches!(h.id, H_PLACE | H_CLOSE | H_CLEAR) {
+    if !p.press_pen && p.press.moved && matches!(h.id, H_PLACE | H_CLOSE | H_CLEAR | H_USE) {
         return PxResult::None;
     }
     match h.id {
@@ -1185,6 +1277,7 @@ fn tap(p: &mut PixelEd, a: &mut App) -> PxResult {
         H_CLOSE => return PxResult::Close,
         H_SAVE => return PxResult::Save,
         H_PLACE => return PxResult::Place,
+        H_USE if p.grid.count() > 0 => return PxResult::Use,
         H_STEP => {
             let Card::Custom(w, hh) = p.card else { return PxResult::None };
             let d = STEPS[(h.arg % 4) as usize];
@@ -1218,12 +1311,45 @@ pub fn pixel_tick(p: &mut PixelEd, now: u32) -> Option<Rect> {
         return None;
     }
     let since = now.wrapping_sub(p.wear_at);
-    let paused = since >= crate::editor::SETTLE_NEAR_MS
-        || (!p.pen_near && now.wrapping_sub(p.pen_left) >= crate::editor::SETTLE_LEFT_MS && since >= crate::editor::SETTLE_LEFT_MS);
+    let paused = ink_paused(now, p.wear_at, p.pen.near, p.pen.left) && since >= SETTLE_LEFT_MS;
     if !paused {
         return None;
     }
     Some(std::mem::take(&mut p.wear))
+}
+
+// ---- for its host ----
+
+/// Every event while it is open: the pen's coming and going, which times its clean, and its contacts, what they drew
+/// refreshed. What is left for the host to do, or None.
+pub fn pixel_event(p: &mut PixelEd, a: &mut App, ev: &InEvent) -> PxResult {
+    let pen = matches!(ev.type_, InType::PenDown | InType::PenMove | InType::PenUp | InType::PenHover);
+    if pen || ev.type_ == InType::PenLeave {
+        pixel_hover(p, pen, now_ms());
+    }
+    let ph = app_pointer_phase(ev);
+    let r = if ph >= 0 { pixel_pointer(p, a, ph, ev) } else { PxResult::None };
+    match r {
+        PxResult::Fast(d) => app_invalidate(a, d, RefreshMode::Fast),
+        PxResult::Ui(d) => app_invalidate(a, d, RefreshMode::Ui),
+        r => return r,
+    }
+    PxResult::None
+}
+/// The host's tick while it is open (pixel_tick), what is due refreshed.
+pub fn pixel_host_tick(p: &mut PixelEd, a: &mut App, now: u32) {
+    if let Some(r) = pixel_tick(p, now) {
+        app_invalidate(a, r, RefreshMode::Clean);
+    }
+}
+/// Back, Go back or Close menu (pixel_back): false for the host to close it.
+pub fn pixel_go_back(p: &mut PixelEd, a: &mut App) -> bool {
+    let card = pixel_back(p);
+    if card {
+        let r = pixel_draw(p, a);
+        app_invalidate(a, r, RefreshMode::Ui);
+    }
+    card
 }
 
 /// The headless runner's "pixel.*" keys (key without the prefix; docs/SIM.md): open (1 while it is up), grid (WxH),
@@ -1255,7 +1381,7 @@ pub fn pixel_probe(p: &PixelEd, key: &str) -> Option<String> {
             _ => String::new(),
         },
         "worn" => (!rect_is_empty(p.wear) as i32).to_string(),
-        "draft" => read_file_max(&pixel_draft_path(), DRAFT_MAX_BYTES)
+        "draft" => read_file_max(&draft_path(p.target), DRAFT_MAX_BYTES)
             .and_then(|b| pixel_draft_parse(&b))
             .map_or_else(|| "none".to_string(), |g| format!("{}x{} {}", g.w, g.h, g.count())),
         _ => return None,
@@ -1264,7 +1390,7 @@ pub fn pixel_probe(p: &PixelEd, key: &str) -> Option<String> {
 
 /// Where the runner's `pixel.NAME` taps (docs/SIM.md): cell.X.Y (that cell's middle), size.16, size.32, size.64,
 /// size.custom, undo, redo, new (or clear), tool.pencil (eraser, fill, picker), swatch.N (0 white to 15 black), close, save,
-/// place, and on a card w-8, w-1, w+1, w+8, h-8 ... h+8, ok, cancel. None for another name, one not drawn now, or with
+/// place, use, and on a card w-8, w-1, w+1, w+8, h-8 ... h+8, ok, cancel. None for another name, one not drawn now, or with
 /// it closed.
 pub fn pixel_point(p: &PixelEd, name: &str) -> Option<(f32, f32)> {
     if !p.open {
@@ -1288,6 +1414,7 @@ pub fn pixel_point(p: &PixelEd, name: &str) -> Option<(f32, f32)> {
         "close" => (H_CLOSE, 0),
         "save" => (H_SAVE, 0),
         "place" => (H_PLACE, 0),
+        "use" => (H_USE, 0),
         "ok" => (H_CARD_OK, 0),
         "cancel" => (H_CARD_CANCEL, 0),
         _ => {
@@ -1337,5 +1464,138 @@ mod tests {
             }
         });
         assert_eq!(crcs, [[0xcca70ccb, 0xb7c23589], [0x0d65e8e7, 0x3545fe5b], [0x3dc9d4ca, 0xcb988c91]], "{crcs:#010x?}");
+    }
+
+    use crate::profilefile::{profile_dir, profile_part_save, profile_parts, tests::root, Art, Part};
+
+    fn app(w: i32, h: i32) -> App {
+        let mut a = App { w, h, dpi: 300.0, ..App::default() };
+        ui_init(300.0);
+        assert_eq!(canvas_init(&mut a.screen, w, h), 0);
+        a
+    }
+    fn ev(type_: InType, at: (f32, f32)) -> InEvent {
+        let t = now_ms();
+        InEvent { type_, x: at.0, y: at.1, pressure: 0.5, t_ms: t, k_ms: t, ..InEvent::default() }
+    }
+    /// The pen on it and off again at one of its named places.
+    fn tap_on(p: &mut PixelEd, a: &mut App, name: &str) -> PxResult {
+        let at = pixel_point(p, name).unwrap_or_else(|| panic!("no {name}"));
+        assert_eq!(pixel_event(p, a, &ev(InType::PenDown, at)), PxResult::None);
+        pixel_event(p, a, &ev(InType::PenUp, at))
+    }
+    fn cells(w: i32, h: i32) -> PixGrid {
+        PixGrid { w, h, cells: (0..w * h).map(|i| (i % 17) as u8).collect() }
+    }
+
+    /// The profile's picture made in it: from the picture there is, on square grids alone, into a draft of its own, and used;
+    /// the notebook's draft and piece are untouched by all of it.
+    #[test]
+    fn a_picture_is_made_and_used() {
+        root("pixel-picture");
+        let mut a = app(1860, 2480);
+        // the notebook's piece, with its draft
+        let mut p = PixelEd::default();
+        pixel_open(&mut p);
+        pixel_draw(&mut p, &mut a);
+        assert_eq!(tap_on(&mut p, &mut a, "cell.3.4"), PxResult::None);
+        assert!(pixel_draft_save(&mut p) && p.grid.count() == 1);
+        let ink = std::fs::read(pixel_draft_path()).unwrap();
+        for name in ["use", "size.custom", "save", "place"] {
+            assert_eq!(pixel_point(&p, name).is_some(), name != "use", "{name}");
+        }
+        // the picture's: none yet, so an empty grid of the side asked for, with nothing to use
+        let mut q = PixelEd::default();
+        pixel_open_picture(&mut q, None, 16);
+        pixel_draw(&mut q, &mut a);
+        assert_eq!((q.grid.w, q.grid.h, tap_on(&mut q, &mut a, "use")), (16, 16, PxResult::None));
+        for name in ["use", "size.custom", "save", "place", "size.16", "size.32", "size.64", "close"] {
+            assert_eq!(pixel_point(&q, name).is_some(), !["size.custom", "save", "place"].contains(&name), "{name}");
+        }
+        assert_eq!(tap_on(&mut q, &mut a, "cell.2.2"), PxResult::None);
+        assert_eq!(tap_on(&mut q, &mut a, "close"), PxResult::Close);
+        pixel_close(&mut q);
+        assert_eq!((std::fs::read(pixel_draft_path()).unwrap(), pixel_draft_parse(&std::fs::read(format!("{}/picture-draft.txt", profile_dir())).unwrap())), (ink.clone(), Some(q.grid.clone())));
+        // the draft that was left is what it opens on, whatever the picture is meanwhile
+        let mut q = PixelEd::default();
+        pixel_open_picture(&mut q, Some(&cells(32, 32)), 64);
+        pixel_draw(&mut q, &mut a);
+        assert_eq!((q.grid.w, q.grid.count()), (16, 1));
+        assert_eq!(tap_on(&mut q, &mut a, "use"), PxResult::Use);
+        profile_part_save(Part::Picture, Some(&Art::Pixels(q.grid.clone()))).unwrap();
+        pixel_draft_drop(&mut q);
+        pixel_close(&mut q);
+        assert_eq!(std::fs::read_dir(profile_dir()).unwrap().count(), 1, "the picture, and no draft");
+        // and then on the picture there is
+        let Some(Art::Pixels(g)) = profile_parts().picture else { panic!("no picture") };
+        pixel_open_picture(&mut q, Some(&g), 64);
+        assert_eq!(q.grid, g);
+        // the notebook's again, as it was, in the same editor too
+        assert_eq!(std::fs::read(pixel_draft_path()).unwrap(), ink);
+        pixel_open(&mut q);
+        assert_eq!((&q.grid, q.target), (&p.grid, PixTarget::Ink));
+        pixel_draw(&mut q, &mut a);
+        assert!(pixel_point(&q, "place").is_some() && pixel_point(&q, "use").is_none());
+    }
+
+    #[test]
+    fn a_picture_that_is_not_square_is_made_so() {
+        root("pixel-square");
+        for (w, h, side) in [(16, 16, 16), (24, 40, 64), (20, 9, 32), (8, 8, 16), (128, 100, 128)] {
+            let mut p = PixelEd::default();
+            pixel_open_picture(&mut p, Some(&cells(w, h)), 16);
+            assert_eq!((p.grid.w, p.grid.h, p.grid.count()), (side, side, cells(w, h).count()), "{w} by {h}");
+        }
+    }
+
+    /// Use as picture is there to be pressed as soon as there is a cell, and not a cell before, with no other tap between.
+    #[test]
+    fn use_as_picture_follows_the_grid() {
+        root("pixel-use");
+        for (w, h) in [(1860, 2480), (2480, 1860), (1404, 1872)] {
+            let mut a = app(w, h);
+            let mut p = PixelEd::default();
+            pixel_open_picture(&mut p, None, 32);
+            pixel_draw(&mut p, &mut a);
+            let whole = Rect::new(0, 0, w, h);
+            let names = ["size.16", "size.32", "size.64", "undo", "redo", "clear", "tool.pencil", "tool.eraser", "tool.fill", "tool.picker", "swatch.0", "swatch.15", "close", "use"];
+            assert!(names.iter().all(|n| pixel_point(&p, n).is_some_and(|(x, y)| rect_contains(whole, x as i32, y as i32))));
+            let r = p.hits.h.iter().find(|h| h.id == H_USE).unwrap().r;
+            let shot = |a: &App| (r.y..r.y + r.h).flat_map(|y| (r.x..r.x + r.w).map(move |x| (x, y))).map(|(x, y)| a.screen.px[(y * a.screen.stride + x) as usize]).collect::<Vec<_>>();
+            let off = shot(&a);
+            a.dirty = RECT_EMPTY;
+            tap_on(&mut p, &mut a, "cell.5.5");
+            assert!(shot(&a) != off && rect_contains_rect(a.dirty, r));
+            let on = shot(&a);
+            pixel_draw(&mut p, &mut a);
+            assert!(shot(&a) == on, "as the whole of it is drawn");
+            tap_on(&mut p, &mut a, "undo");
+            assert!(shot(&a) == off);
+            assert_eq!(tap_on(&mut p, &mut a, "use"), PxResult::None);
+        }
+        // (nothing was written while nothing was closed)
+        assert!(std::fs::read_dir(profile_dir()).is_err());
+    }
+
+    /// Its words fit their buttons in every language, upright and sideways, in every theme.
+    #[test]
+    fn a_pictures_words_fit() {
+        root("pixel-words");
+        assert_eq!(font_init(), 0);
+        for lang in ["en", "es", "ja", "pl"] {
+            i18n_apply(lang);
+            for th in UiTheme::ALL {
+                ui_set_theme(th);
+                for (w, h) in [(1860, 2480), (2480, 1860), (1404, 1872), (1872, 1404)] {
+                    let mut a = app(w, h);
+                    let mut p = PixelEd::default();
+                    pixel_open_picture(&mut p, Some(&cells(32, 32)), 32);
+                    let cut = crate::font::font_cut_texts(|| _ = pixel_draw(&mut p, &mut a));
+                    assert!(cut.is_empty(), "{lang} {th:?} {w}: {cut:?}");
+                }
+            }
+        }
+        i18n_apply("en");
+        ui_set_theme(UiTheme::Gothic);
     }
 }

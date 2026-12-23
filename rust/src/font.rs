@@ -1798,6 +1798,17 @@ pub fn font_set_overflow_hook(hook: Option<FontOverflowHook>) {
     with(|st| st.overflow = hook);
 }
 
+/// The texts f drew cut short, each with the width it needs and the one it has.
+#[cfg(test)]
+pub fn font_cut_texts(f: impl FnOnce()) -> Vec<String> {
+    thread_local!(static CUT: std::cell::RefCell<Vec<String>> = const { std::cell::RefCell::new(Vec::new()) });
+    CUT.with(|c| c.borrow_mut().clear());
+    font_set_overflow_hook(Some(|t, need, have| CUT.with(|c| c.borrow_mut().push(format!("{t}: {need} in {have}")))));
+    f();
+    font_set_overflow_hook(None);
+    CUT.with(|c| c.take())
+}
+
 /// f run with no overflow hook, and the hook as it was again after it: for text that is not Grimoire's own (a
 /// package's, kithost.rs), which no translation's fit check has anything to say about.
 pub fn font_without_overflow_hook<R>(f: impl FnOnce() -> R) -> R {
