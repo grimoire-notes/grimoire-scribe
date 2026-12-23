@@ -1188,8 +1188,8 @@ announcements: goingToScreenSaver draws the sleep screen, outOfScreenSaver is th
   a font without its license text, or a missing notice fails package-check, and so does a change to
   FBINK_SRC until its notice is added. package-check also holds the size guard (the owner's
   decision D23, raised for 2.1.0-beta.2, for 2.2, on main after 2.2 for the Kindle binary, for 2.4, and for the zip
-  and then the Kindle binary in the 2.5 wave): the Kindle binary under 18 MB (18,000,000 bytes) and the zip under
-  9 MB (9,000,000 bytes).
+  and then the Kindle binary in the 2.5 wave, and for both on the way to 3.0): the Kindle binary under 20 MB
+  (20,000,000 bytes) and the zip under 10 MB (10,000,000 bytes).
 
 ## Tests
 
