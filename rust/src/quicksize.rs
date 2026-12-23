@@ -353,6 +353,7 @@ fn draw_sample(a: &mut App, q: &QuickSize, t: ToolKind, well: Rect, i: usize, pa
     if t == TOOL_ERASER {
         let r = width * dpi / 25.4 / 2.0;
         let (cx, cy) = ((well.x + well.w / 2) as f32, (well.y + well.h / 2) as f32);
+        screen.clip = rect_intersect(saved, ui_sample_room(well));
         canvas_disc_aa(screen, cx, cy, r, 0, 1.0);
         canvas_disc_aa(screen, cx, cy, (r - u(4.0) as f32).max(0.0), 255, 1.0);
         screen.clip = saved;
@@ -387,8 +388,7 @@ pub fn quicksize_draw(q: &mut QuickSize, a: &mut App) -> Rect {
     let t = q.tool;
     {
         let s = &mut a.screen;
-        ui_frame(s, card, u(24.0), 255, true, 0);
-        ui_frame(s, card, u(24.0), 0, false, u(6.0));
+        ui_panel(s, card, u(24.0), u(6.0));
     }
     let now = quicksize_current(t, &a.settings.tools[t.0 as usize]);
     // The header: the tool's name, and at the right its width now (where a width tuned in Pen feel shows), or the
@@ -405,13 +405,13 @@ pub fn quicksize_draw(q: &mut QuickSize, a: &mut App) -> Rect {
         let on = now == Some(i);
         ui_button(&mut a.screen, r, IconKind::None, "", if on { ButtonStyle::Selected } else { ButtonStyle::Plain });
         // (the well stays white inside a Selected chip, so the ink sample stays black on white)
-        let well = Rect { x: r.x + u(12.0), y: r.y + u(12.0), w: r.w - u(24.0), h: u(100.0) };
+        let well = Rect { x: r.x + u(12.0), y: r.y + u(12.0), w: ui_room(r).w - u(24.0), h: u(100.0) };
         canvas_fill(&mut a.screen, well, if white { 0 } else { 255 });
         if !on {
-            canvas_rect_outline(&mut a.screen, well, u(2.0), 170);
+            ui_sample_edge(&mut a.screen, well, u(2.0), 170);
         }
         draw_sample(a, q, t, well, i, None);
-        let lr = Rect { x: r.x + u(6.0), y: well.y + well.h, w: r.w - u(12.0), h: r.y + r.h - well.y - well.h - u(6.0) };
+        let lr = Rect { x: r.x + u(6.0), y: well.y + well.h, w: ui_room(r).w - u(12.0), h: r.y + ui_room(r).h - well.y - well.h - u(6.0) };
         ui_text(&mut a.screen, FontFace::Regular, ui_small_size(), ui_small_size() * 0.8, lr, &quicksize_chip_label(t, i), 1, true, if on { 255 } else { 0 });
         hits_add(&mut q.hits, r, QS_CHIP, i as i32);
     }
@@ -445,13 +445,13 @@ pub fn quicksize_draw(q: &mut QuickSize, a: &mut App) -> Rect {
             let r = q.lay.patterns[v as usize];
             let on = pattern == v;
             ui_button(&mut a.screen, r, IconKind::None, "", if on { ButtonStyle::Selected } else { ButtonStyle::Plain });
-            let well = Rect { x: r.x + u(12.0), y: r.y + u(12.0), w: r.w - u(24.0), h: u(100.0) };
+            let well = Rect { x: r.x + u(12.0), y: r.y + u(12.0), w: ui_room(r).w - u(24.0), h: u(100.0) };
             canvas_fill(&mut a.screen, well, if white { 0 } else { 255 });
             if !on {
-                canvas_rect_outline(&mut a.screen, well, u(2.0), 170);
+                ui_sample_edge(&mut a.screen, well, u(2.0), 170);
             }
             draw_sample(a, q, t, well, size_chip, Some(v));
-            let lr = Rect { x: r.x + u(6.0), y: well.y + well.h, w: r.w - u(12.0), h: r.y + r.h - well.y - well.h - u(6.0) };
+            let lr = Rect { x: r.x + u(6.0), y: well.y + well.h, w: ui_room(r).w - u(12.0), h: r.y + ui_room(r).h - well.y - well.h - u(6.0) };
             ui_text(&mut a.screen, FontFace::Regular, ui_small_size(), ui_small_size() * 0.8, lr, spray_pattern_name(v), 1, true, if on { 255 } else { 0 });
             hits_add(&mut q.hits, r, QS_PATTERN, v as i32);
         }
@@ -463,14 +463,14 @@ pub fn quicksize_draw(q: &mut QuickSize, a: &mut App) -> Rect {
             let r = q.lay.tips[i];
             let on = k == t;
             ui_button(&mut a.screen, r, IconKind::None, "", if on { ButtonStyle::Selected } else { ButtonStyle::Plain });
-            let well = Rect { x: r.x + u(12.0), y: r.y + u(12.0), w: r.w - u(24.0), h: u(100.0) };
+            let well = Rect { x: r.x + u(12.0), y: r.y + u(12.0), w: ui_room(r).w - u(24.0), h: u(100.0) };
             canvas_fill(&mut a.screen, well, if white { 0 } else { 255 });
             if !on {
-                canvas_rect_outline(&mut a.screen, well, u(2.0), 170);
+                ui_sample_edge(&mut a.screen, well, u(2.0), 170);
             }
             let size_chip = quicksize_current(k, &a.settings.tools[k.0 as usize]).unwrap_or(QS_CHIPS / 2);
             draw_sample(a, q, k, well, size_chip, None);
-            let lr = Rect { x: r.x + u(6.0), y: well.y + well.h, w: r.w - u(12.0), h: r.y + r.h - well.y - well.h - u(6.0) };
+            let lr = Rect { x: r.x + u(6.0), y: well.y + well.h, w: ui_room(r).w - u(12.0), h: r.y + ui_room(r).h - well.y - well.h - u(6.0) };
             ui_text(&mut a.screen, FontFace::Regular, ui_small_size(), ui_small_size() * 0.8, lr, tool_label(k), 1, true, if on { 255 } else { 0 });
             hits_add(&mut q.hits, r, QS_TIP, i as i32);
         }
@@ -915,7 +915,8 @@ mod tests {
         let mut q = QuickSize::default();
         quicksize_open(&mut q, TOOL_ERASER, Rect { x: 1700, y: 600, w: 112, h: 112 }, UP, Rect { x: 1690, y: 220, w: 128, h: 1520 }, &[CORNER], 1.0);
         font_set_overflow_hook(Some(hear));
-        const STYLES: [(UiTheme, usize); 5] = [(UiTheme::Gothic, 0), (UiTheme::Classic, 0), (UiTheme::Classic, 1), (UiTheme::Classic, 2), (UiTheme::Classic, 3)];
+        const STYLES: [(UiTheme, usize); 6] =
+            [(UiTheme::Gothic, 0), (UiTheme::Classic, 0), (UiTheme::Classic, 1), (UiTheme::Classic, 2), (UiTheme::Classic, 3), (UiTheme::Retro, 4)];
         for (theme, family) in STYLES {
             ui_set_theme(theme);
             font_set_family(family);

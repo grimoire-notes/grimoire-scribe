@@ -278,6 +278,9 @@ keys `status_on`, `status_size` and `status_corner` (docs/FORMAT.md), the action
 `status.*` probes, and `editor_page_in_front` and `editor_control_at` (it shows on the notebook page only).
 The C tree has none of these; `make c-check` cannot run tests/scenarios/y_status_*.qs.
 
+`filestamp.rs` (the stamp the caches of the data root and the handwriting texts tell a changed file by, 2.5, issue
+#660) is Rust only.
+
 `backlinks.rs` (the backlinks cache, root/backlinks.ini, 2.0.0-beta.2) is Rust only too, with what reaches
 it: `nav_load_links`, `nav_target_state` and the call to `backlinks_note_saved` at the end of a successful
 `nav_save_links` in nav.rs (src/nav.c has none of them: the C tree never writes backlinks.ini, and a
@@ -338,13 +341,20 @@ know (src/koreader.c knows only the first, `legacy/2-terminess-ui-font.lua`, and
 the patch is toggled). test_koreader.rs and test_scenarios.rs hold them.
 
 Classic's fonts (2.1, docs/DESIGN.md, Text) are Rust only: font.rs's `FONT_FAMILIES` and the files past
-`TTF_JP` (assets.rs's `FONT_ATKINSON_*`, `FONT_NOTO_SANS_*`, `FONT_LITERATA_*`; the Makefile's FONTS_CLASSIC,
-which build/gen/fonts.c leaves out), `FaceMap.fallback`, `font_set_family`, `font_family`,
+`TTF_JP` (assets.rs's `FONT_ATKINSON_*`, `FONT_NOTO_SANS_*`, `FONT_LITERATA_*`; `FONT_COZETTE` and `FONT_CREEP2` since #628; the
+Makefile's FONTS_CLASSIC, which build/gen/fonts.c leaves out), `FaceMap.fallback`, `font_set_family`, `font_family`,
 `font_with_family`, `font_family_find` and `font_family_file`; the Settings key `font` (store.rs, with
 `settings_kept`); library.rs's Font chip and `Modal::Font`; the icon `IconKind::Font`; httpd.rs's pages and
 fonts for the family and `httpd_restyle` (the style and font changed while the server runs); the probes `font`, `settings.font`, `settings.kept.KEY` and `library.font.pick`; and
 the l10n runner's `classic-<font>` styles and tests/l10n/fonts.qs. The C tree draws Classic in Terminess and
 keeps a `font=` line as one it does not know; `make c-check` runs as before.
+
+The themes' table (2.5, docs/DESIGN.md, The themes) is Rust only: `theme.rs` holds `UiTheme`, `ui_theme` and
+`ui_set_theme`, which are ui.c's in the C tree, and a row a theme (`ThemeSpec`) that ui.rs, globalui.rs and the screens
+read where the C asks `gothic()`; `ui_in_theme`, font.rs's `font_use_theme` and `font_use_again`; `httpd_acquire` and
+`httpd_restyle` take the theme where src/httpd.c's take a yes or no, and in both the class of a page's body says how it
+sets its text (pixel, family), since both serve the stylesheets in web/. ui.c's `ui_frieze` draws in Gothic alone,
+ui.rs's in any theme (the Library cover is its one user). `font_set_gothic` and `font_gothic` are the C's alone.
 
 Your own fonts (2.1.0-beta.2, docs/DESIGN.md, Your own fonts) are Rust only: `fontcheck.rs` (the safe face:
 skrifa's outlines under the caps, drawn by `stbtt_Rasterize`, which ffi_stb.rs declares with `stbtt_vertex`

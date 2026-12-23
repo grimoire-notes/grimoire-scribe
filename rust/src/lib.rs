@@ -79,6 +79,7 @@ pub use util as common;
 
 // ---- wave 2: the model ----
 pub mod annotate;
+pub mod filestamp; // the number a cache tells a changed file by, the same after a restart (Rust only, 2.5, issue #660)
 pub mod backlinks; // which pages of other notebooks link here: root/backlinks.ini, a cache (Rust only, 2.0.0-beta.2)
 pub mod libindex; // every notebook's pages, names and links for the Graph of all notebooks: root/graph-index.ini (Rust only, 2.0.0-beta.2)
 pub mod inkledger; // what the library's ink adds up to: root/ink-ledger.ini, a cache, and BgKind::InkLedger (Rust only, 2.5, issue #625)
@@ -173,6 +174,8 @@ pub mod linkbar; // the Links bar: the page's links as numbered rows (Rust only,
 pub mod linkcard; // the long-press card: what a held link (or bar row) can do (Rust only, the Index's phase 2)
 pub mod popout; // one popout: a card anchored beside what was held, its place (2.1, DESIGN.md "One popout")
 pub mod quicksize; // quick sizes: a held pen button's card of four widths (2.1, lane L1)
+pub mod pixelicons; // the icons as pictures of 13 by 13 pixels (issue #638)
+pub mod relief; // square panels in whole units: raised boxes, wells, grooves, the desk (issue #638)
 pub mod savedpens; // saved pens: the pen in use under a name, in the tool picker and pinned (2.4, #397)
 pub mod stickersheet; // the Stickers sheet: the sticker library's tiles, a tap places one (2.4, issue #403)
 pub mod pixelart; // pixel art: the pixel editor over the page and its cell strokes (2.4, issue #406)
@@ -191,6 +194,7 @@ pub mod linkstate; // the link's peers, pairing card and sessions, with no clock
 pub mod linkui; // Link to Napture on the Kindle: the pairing card, the paired computers, the link's questions (2.4)
 pub mod linkfind; // the link's discovery: announcements, probes and change events over UDP (link.rs makes them)
 pub mod quick; // the global quick settings panel (2.3)
+pub mod theme; // the themes: each one row of a table, and drawing in a given one (issue #627)
 pub mod ui;
 pub mod upload; // Send a PDF from the Share page: the request's rules, the name shown, the temporary file (2.2, #175)
 pub mod widgets; // the editor's widget windows and widgets.ini (2.2, issue #200)
@@ -319,6 +323,7 @@ pub mod prelude {
     pub use crate::templates::*;
     pub use crate::touchgest::*;
     pub use crate::tplsheet::*;
+    pub use crate::theme::{spec, ui_in_theme, ui_set_theme, ui_theme, UiTheme};
     pub use crate::ui::*;
     pub use crate::update::*;
     pub use crate::wifi::*;

@@ -834,8 +834,7 @@ pub(super) fn sel_draw(a: &mut App, r: Rect) {
             .map(|&(br, b)| ui_button_text_px(br, btn_label(b), ButtonStyle::Plain))
             .fold(f32::MAX, f32::min);
         let c = &mut a.screen;
-        ui_frame(c, bar, ui_px(24.0), 255, true, 0);
-        ui_frame(c, bar, ui_px(24.0), 0, false, ui_px(6.0));
+        ui_panel_bare(c, bar, ui_px(24.0), ui_px(6.0));
         for (k, (br, b)) in btns.iter().enumerate() {
             let mut label = btn_label(*b).to_string();
             if *b == SelBtn::Copy && nlinks > 0 {
@@ -3744,7 +3743,7 @@ mod tests {
                 continue;
             }
             spoken += 1;
-            for theme in [UiTheme::Gothic, UiTheme::Classic] {
+            for theme in UiTheme::ALL {
                 ui_set_theme(theme);
                 for (w, h) in [(1404, 1872), (1860, 2480), (1872, 1404), (2480, 1860)] {
                     let a = bar_on(w, h);
@@ -3769,7 +3768,7 @@ mod tests {
     // small size (labels that need more room take two lines there: a translation's, as the scenarios check).
     #[test]
     fn apply_pen_fits_the_second_row() {
-        for theme in [UiTheme::Gothic, UiTheme::Classic] {
+        for theme in UiTheme::ALL {
             ui_set_theme(theme);
             for (w, h) in [(1404, 1872), (1860, 2480), (1986, 2648), (1872, 1404), (2480, 1860), (2648, 1986)] {
                 let a = bar_on(w, h);
@@ -3790,7 +3789,12 @@ mod tests {
                 // (the turns alone: a quarter of the row each)
                 let quarter = Rect { w: (bar.w - 5 * m) / 4, ..row[4].0 };
                 let alone = ui_button_text_px(quarter, btn_label(SelBtn::FlipH), ButtonStyle::Plain);
-                let least = if theme == UiTheme::Classic { ui_small_size() + 1.5 } else { alone.max(ui_small_size() + 0.5) };
+                let least = match theme {
+                    UiTheme::Gothic => alone.max(ui_small_size() + 0.5),
+                    UiTheme::Classic => ui_small_size() + 1.5,
+                    // (whole design pixels: its size under the usual one is the small size)
+                    UiTheme::Retro => ui_small_size(),
+                };
                 eprintln!("{:?} {}x{}: bar {} wide, row labels at {:.1} px, Apply pen {} px, Save sticker {} px", theme, w, h, bar.w, px, row[0].0.w, row[1].0.w);
                 assert!(px >= least, "{:?} {}x{}: the row's labels at {} px", theme, w, h, px);
                 for &(r, b) in &row {

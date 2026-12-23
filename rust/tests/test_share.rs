@@ -158,8 +158,8 @@ fn the_card_knows_whether_it_is_live_view() {
 fn wifi_controls_remain_reachable_on_live_cards_without_an_address() {
     let path=format!("{}/wifi-share-{}.sh",tl_tmp(),std::process::id());
     std::fs::write(&path,"printf 'wireless=0\\nenabled=0\\nconnected=0\\n'\n").unwrap();
-    for lang in ["en","es"] {for gothic in [true,false] {for (w,h) in [(1860,2480),(2480,1860)] {
-        std::env::set_var("GRIMOIRE_SIM_ADDRS","");i18n_apply(lang);ui_set_theme(if gothic{UiTheme::Gothic}else{UiTheme::Classic});
+    for lang in ["en","es"] {for theme in UiTheme::ALL {for (w,h) in [(1860,2480),(2480,1860)] {
+        std::env::set_var("GRIMOIRE_SIM_ADDRS","");i18n_apply(lang);ui_set_theme(theme);
         wifi_init(Some(&path));
         let mut a=App{w,h,dpi:300.0,..Default::default()};canvas_init(&mut a.screen,w,h);a.settings.http_port=PORT;
         grimoire::library::library_init(&mut a); // (Share's Wi-Fi button opens the Library's Settings > Wi-Fi)

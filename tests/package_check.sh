@@ -152,29 +152,31 @@ check "payload has no Mac metadata" sh -c '! grep -qE "(^|/)(\._|\.DS_Store)" "$
 if command -v file >/dev/null 2>&1; then
     check "grimoire is a static ARM binary" sh -c 'file "$1" | grep -q "ARM.*statically linked"' sh "$B/app/grimoire"
 fi
-for f in assets/*-OFL-1.1.txt $ICON_LICENSES; do
+for f in assets/*-OFL-1.1.txt assets/*-MIT.txt $ICON_LICENSES; do
     check "payload has licenses/${f##*/}" cmp -s "$f" "$B/app/licenses/${f##*/}"
 done
 check "the icons' notice names Material Design Icons and the Apache License" sh -c \
     'grep -qF "Pictogrammers Free License" "$1" && grep -qF "Apache License, Version 2.0" "$1"' sh assets/MaterialDesignIcons-LICENSE.txt
 check "the Apache-2.0 text is the license's" grep -qF "TERMS AND CONDITIONS FOR USE, REPRODUCTION, AND DISTRIBUTION" assets/MaterialDesignIcons-Apache-2.0.txt
-# Each font the binary embeds (FONTS and FONTS_CLASSIC in the Makefile) needs its OFL text: a
-# licenses/<family>-OFL-1.1.txt whose family begins the font's file name (Terminess-OFL-1.1.txt
-# covers TerminessNerdFontMono-Regular.ttf, NotoSans-OFL-1.1.txt NotoSans-Bold.ttf).
+# Each font the binary embeds (FONTS and FONTS_CLASSIC in the Makefile) needs its license text: a
+# licenses/<family>-OFL-1.1.txt, or <family>-MIT.txt (Cozette, creep2), whose family begins the font's
+# file name (Terminess-OFL-1.1.txt covers TerminessNerdFontMono-Regular.ttf, NotoSans-OFL-1.1.txt
+# NotoSans-Bold.ttf).
 FONTS=$(awk '/^FONTS(_CLASSIC)?[ \t]*:=/ { on = 1; sub(/^FONTS(_CLASSIC)?[ \t]*:=/, "") }
     on { l = $0; sub(/\\$/, "", l); print l; if ($0 !~ /\\$/) on = 0 }' Makefile)
 nfonts=0
 for font in $FONTS; do
     nfonts=$((nfonts + 1))
     found=no
-    for f in "$B"/app/licenses/*-OFL-1.1.txt; do
+    for f in "$B"/app/licenses/*-OFL-1.1.txt "$B"/app/licenses/*-MIT.txt; do
         family=${f##*/}
         family=${family%-OFL-1.1.txt}
+        family=${family%-MIT.txt}
         case "$font" in "$family"*) [ -s "$f" ] && found=yes ;; esac
     done
-    check "payload has the OFL text for $font" is "$found" yes
+    check "payload has the license text for $font" is "$found" yes
 done
-check "the Makefile's FONTS and FONTS_CLASSIC name the embedded fonts ($nfonts)" [ "$nfonts" -ge 11 ]
+check "the Makefile's FONTS and FONTS_CLASSIC name the embedded fonts ($nfonts)" [ "$nfonts" -ge 13 ]
 # The Classic fonts the binary embeds are the ones rust/src/assets.rs includes, and no other.
 for font in $FONTS; do
     check "rust/src/assets.rs embeds $font" grep -qF "assets/$font\")" rust/src/assets.rs
@@ -289,13 +291,14 @@ done
 
 # The size guard (the owner's decision D23, raised by the owner for 2.1.0-beta.2, for 2.2, on main after 2.2 for the
 # Kindle binary, #253, for 2.4, #421, the 2.4 wave having taken the zip to 7.08 MB and the binary to 13.8 MB, for
-# the zip in the 2.5 wave, #530, Grimacs having taken it past 8 MB, and for the binary in the 2.5 wave, #540, the
-# 2.5 lines together having taken it to about 16.5 MB): the Kindle binary stays under 18 MB and the zip under 9 MB
+# the zip in the 2.5 wave, #530, Grimacs having taken it past 8 MB, for the binary in the 2.5 wave, #540, the 2.5
+# lines together having taken it to about 16.5 MB, and for both on the way to 3.0, #664, the profile page and the
+# Live view lines together passing 18 MB and 9 MB): the Kindle binary stays under 20 MB and the zip under 10 MB
 # (the binary is on the Kindle twice: in documents/Grimoire.sh's archive and as app/grimoire).
 BIN_SIZE=$(wc -c <"$B/app/grimoire" | tr -d ' ')
 ZIP_SIZE=$(wc -c <"$ZIP" | tr -d ' ')
-check "the Kindle binary is under 18 MB ($BIN_SIZE bytes)" [ "$BIN_SIZE" -lt 18000000 ]
-check "the zip is under 9 MB ($ZIP_SIZE bytes)" [ "$ZIP_SIZE" -lt 9000000 ]
+check "the Kindle binary is under 20 MB ($BIN_SIZE bytes)" [ "$BIN_SIZE" -lt 20000000 ]
+check "the zip is under 10 MB ($ZIP_SIZE bytes)" [ "$ZIP_SIZE" -lt 10000000 ]
 
 if [ $fail = 0 ]; then
     rm -rf "$B"

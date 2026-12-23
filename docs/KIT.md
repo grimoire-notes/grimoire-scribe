@@ -103,7 +103,7 @@ export (optional): kit_event(kind, id, a, b, c) -> i32            nonzero: the p
 
 ## Metrics
 
-Pixels at 300 dpi, the size on every supported panel (Gothic / Classic where they differ). Each size a screen of
+Pixels at 300 dpi, the size on every supported panel (Gothic / Classic / Retro where they differ). Each size a screen of
 Grimoire's draws at is the function that screen reads (`globalui.rs`, `ui.rs`), so the two cannot differ; FIELD_H,
 which no screen draws yet, is the kit's own.
 
@@ -112,7 +112,7 @@ which no screen draws yet, is the kit's own.
 | 1 | TEXT_BODY | 44 | the text size |
 | 2 | TEXT_SMALL | 34 | the small size |
 | 3 | TEXT_TITLE | 64 | the title size |
-| 4 | TEXT_DISPLAY | 112 / 70 | a screen's title (the title size x 1.75 in Gothic's blackletter, x 1.1 in Classic) |
+| 4 | TEXT_DISPLAY | 112 / 70 / 112 | a screen's title (the title size x 1.75 in Gothic's blackletter and in Retro, x 1.1 in Classic) |
 | 5 to 9 | LINE_BODY, LINE_SMALL, LINE_TITLE, LINE_DISPLAY, LINE_MONO | a line of that role: the face's ascent and descent in the font in use | |
 | 10 | ROW_H | 118 | Settings' rows |
 | 11 | ROW_MIN_H | 90 | Settings' rows when a list is tight |
@@ -128,21 +128,21 @@ which no screen draws yet, is the kit's own.
 | 21 | GAP | 24 | the room between two elements |
 | 22 | ROW_GAP | 16 | the room between two rows of a list |
 | 23 | PAD | 30 | the room inside a card |
-| 24 | RADIUS | 16 / 22 | a card's corners (`card`, `row` and `frame` draw at it) |
-| 25 | LINE | 3 | a card's outline |
+| 24 | RADIUS | 16 / 22 / 0 | a card's corners (`card`, `row` and `frame` draw at it) |
+| 25 | LINE | 3 / 3 / 4 | a card's outline |
 | 30 | SCALE_MILLI | 1000 | the UI scale times 1000 |
 | 31 | DPI | 300 | the panel's |
-| 32 | THEME | 0 Gothic, 1 Classic | |
-| 33 | FONT | Classic: 0 Terminess, 1 Atkinson Hyperlegible Next, 2 Noto Sans, 3 Literata, 4 the reader's own font; Gothic: 5 | Settings > Font |
+| 32 | THEME | 0 Gothic, 1 Classic, 2 Retro, which came with 2.5. A theme keeps its number, and a later Grimoire may answer one that is not here: draw with the kit's elements and metrics, which need none | Settings > Style |
+| 33 | FONT | the theme in use's font: 0 Terminess, 1 Atkinson Hyperlegible Next, 2 Noto Sans, 3 Literata, 4 the reader's own font; 5 Gothic's own faces (since 2.5 Gothic with a font chosen gives that font's number); since 2.5 also 6 Cozette, 7 creep2. A font keeps its number, and a later Grimoire may answer one that is not here: draw with the kit's roles, which need none | Settings > Font |
 | 34 | STATUS_BAR_H | 78 at the medium size (64 small, 92 large); an app that hides the bar: 0 | the status bar |
 | 35 | KEYBOARD_TOP | -1: no keyboard of the kit's is open in this level | |
 | 36 | BODY_W | the width of the body the call draws on, from the module's start on: a widget's frame's body, an app's under the status bar its manifest asks for; then a drawing pass's, and the last pass's in another call | |
 | 37 | BODY_H | its height, the same way | |
 | 40 | GRAY_INK | 0 | |
 | 41 | GRAY_PAPER | 255 | |
-| 42 | GRAY_MUTED | 100 | a field's hint |
-| 43 | GRAY_DISABLED | 170 | a disabled control |
-| 44 | GRAY_RULE | 140 | a field's and a select's outline in Classic |
+| 42 | GRAY_MUTED | 100 / 100 / 0 | a field's hint |
+| 43 | GRAY_DISABLED | 170 / 170 / 0 | a disabled control (Retro draws no grays: it cuts the black of one in a checker, which an element and a text of tone 2 do by themselves) |
+| 44 | GRAY_RULE | 140 / 140 / 0 | a field's and a select's outline in Classic |
 | 50 | KEYS_FAST | 1: the pass input owes an app with no contact down is refreshed fast while the app animates ([How a pass follows input](#how-a-pass-follows-input)); -1 before Grimoire 2.5.0 | |
 | 52 | REDRAW_MIN | in an app, the shortest delay `request_redraw` is given, in ms: 100 on a Kindle, down to 50 on a platform whose panel takes an app's frames sooner, and down to 4 on a screen that shows each frame as it is presented (a computer's: its frame, 8 at 120 Hz); in a widget, and before Grimoire 2.5.0, -1 | the app host ([How a pass follows input](#how-a-pass-follows-input)) |
 | 53 | HOLDS_CLEAN | 1 in an app whose manifest says `spec.quick_refresh: true`: the clean of what its passes refreshed fast waits while it asks for its next pass within the pause (150 ms), whether its passes change anything or not ([How a pass follows input](#how-a-pass-follows-input)); 0 in an app that does not say so; in a widget, and before Grimoire 2.5.0, -1 | the app host |
@@ -164,14 +164,16 @@ A text is given a role, never a pixel size or a face. The role picks the theme's
 | 2 | LABEL | bold, 44 (Settings' category titles) |
 | 3 | CAPTION | bold, 34 |
 | 4 | TITLE | the title face, 64 |
-| 5 | MONO | fixed, 44 |
+| 5 | MONO | fixed, 44 (in Retro the text's own face where its letters are all as wide, as in its own font) |
 | 6 | MONO_SMALL | fixed, 34 |
-| 7 | DISPLAY | a screen's title: Gothic's blackletter at 112, Classic's title face at 70 |
+| 7 | DISPLAY | a screen's title: Gothic's blackletter at 112, Classic's title face at 70, Retro's at 112 |
 
 A role outside 0 to 7 is BODY.
 
 `flags`: bits 0 and 1 the alignment (0 left, 1 centred, 2 right; 3 is left); bit 2 (4) WRAP; bit 3 (8) FIT; bits 4
-and 5 the tone (0 ink, 1 muted 100, 2 disabled 170, 3 paper 255, for text on a filled element).
+and 5 the tone (0 ink, 1 muted, 2 disabled, 3 paper 255, for text on a filled element): muted and disabled are
+GRAY_MUTED and GRAY_DISABLED, and in Retro, which has no grays, black, a disabled one cut by a checker of white (small
+text, whose strokes are too thin to be cut, stays whole).
 
 - A text is one line, vertically centred in its rectangle, and cut short with `...` when it is wider than its
   room, as Grimoire's labels are. A right-aligned text too wide for its room is drawn as a left-aligned one is.
@@ -197,15 +199,15 @@ above 1 is on). A tone is as a text's.
 |---|---|---|---|---|
 | `text` | text in a role | one line (FIT: one or two; WRAP: all its lines) | the rest of the body from `x` | the height |
 | `text_lines` | a page of a text | the rest of the body below `y` | the rest of the body from `x` | its lines |
-| `button` | with an icon and a label, the Package Store's action button (`gui_button_row`: the label beside the icon, in Gothic's carved frame or Classic's pill); with one of them alone, Grimoire's button (Gothic's carved one, Classic's pill) | BUTTON_H | what its label and icon need, at least its height | the width |
-| `icon_button` | the header's round button (Gothic: carved) | ICON_BUTTON | its height | the width |
+| `button` | with an icon and a label, the Package Store's action button (`gui_button_row`: the label beside the icon, in Gothic's carved frame, Classic's pill or Retro's raised square one); with one of them alone, Grimoire's button (Gothic's carved one, Classic's pill, Retro's raised one) | BUTTON_H | what its label and icon need, at least its height | the width |
+| `icon_button` | the header's round button (Gothic: carved; Retro: raised and square) | ICON_BUTTON | its height | the width |
 | `row` | Settings' row: its card, icon, label (two lines at most) and switch | ROW_H | the rest of the body | the height |
 | `chip` | a filter chip; `selected` fills it | CHIP_H | the Package Store's chip: its label in the bold face and 78 px, at least 170 | the width |
 | `field` | a text field: icon, text or its hint, the mark that clears it; `flags` 1 draws the text as a star for each character | FIELD_H | the rest of the body | the height |
 | `select` | a select: `caption: value` (its first 159 bytes, cut between two characters, before the label rule) and its chevron | SELECT_H | the rest of the body | the height |
 | `checkbox` | a checkbox and its label (two lines at most); its rectangle is filled white first | TOUCH_MIN | the rest of the body | the height |
 | `card` | a Settings card | ROW_H | the rest of the body | |
-| `divider` | the theme's rule at `y`: a line 3 px thick (in Gothic, a thin one 5 px under it) | | the rest of the body | |
+| `divider` | the theme's rule at `y`: a line 3 px thick (in Gothic, a thin one 5 px under it; in Retro, 4 px thick with a line of dots 4 px under it) | | the rest of the body | |
 | `icon` | an icon by name (`spec.icon`'s names), in a tone | ICON | ICON | |
 | `fill` | a rectangle of a gray (0 to 255; another number the nearer end) | nothing is drawn | the rest of the body | |
 | `frame` | a box with the theme's corners at RADIUS, filled or outlined `thickness` thick (0 or less: LINE; at most 4,096) | nothing is drawn | the rest of the body | |

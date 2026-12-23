@@ -206,6 +206,38 @@
   Grimoire answer -1. Where the panel's small fast refreshes are quicker than its large ones, an app's fast frame
   whose changes lie far apart (two pieces moving at opposite ends of the screen) is refreshed in up to four parts,
   each a refresh of its own, instead of one refresh of the box around them all. Nothing changes on the Kindle.
+- **A font for Gothic too** (#618). Settings > Display > Font is in Gothic as well as Classic, and each style keeps a
+  font of its own. In Gothic the sheet's first row, Theme's own, is Gothic's pixel faces, as before; Terminess,
+  Atkinson Hyperlegible Next, Noto Sans, Literata or one of your own fonts draw Gothic's text, bold and capitals,
+  while its titles stay blackletter and paper labels and icons stay Terminess. On the Font sheet itself, in either
+  style, the title and the sample's name are in the font picked, one of your own included. Switching the style applies that
+  style's font at once. A font chosen for either style counts as in use: Files refuses to delete it ("Font in use.")
+  and a rename carries the setting along. The choice is `font_gothic=` (and `font_gothic_bold=`) in settings.ini,
+  written only once Gothic has a font, so nothing changes until one is picked; older versions keep the lines and draw
+  Gothic's own faces. The share pages keep Gothic's pixel look for now.
+- **Two pixel fonts, and pixel fonts of your own drawn sharp** (#628). Settings > Font offers Cozette and creep2, for
+  either style. Both are drawn as they were designed, each of their pixels a square of whole screen pixels, so text is
+  pure black on white with no gray edges: at 300 dpi small text, body text and titles are 2, 3 and 4 screen pixels a
+  design pixel in Cozette and 3, 4 and 5 in creep2. Their bold is the regular printed twice, a design pixel apart, with
+  the gaps inside a letter (between the stems of an m) kept open. Few
+  of creep2's letters go past Western European ones: Polish letters, for one, come from Terminess, on the share pages
+  too. A label that is too
+  long in one of them is drawn a whole size smaller instead of cut short. A font of your own that is a pixel font (its
+  letters and digits drawn in squares of one size) is now found out by the check and drawn the same way; an icon in it
+  that is not on its grid stays smooth, and so does its text at a size where whole squares would be too wide for the
+  screens. Your fonts are checked once more after the update. The values in settings.ini
+  are `cozette` and `creep2`; older versions keep the line and draw Terminess (in Gothic its own faces). Both fonts are
+  under the MIT License, whose texts are in the package and on the share pages.
+- **A third style: Retro** (#638). Settings > Display > Style goes on from Classic to Retro and round again, and so
+  does the theme shortcut. It is black and white alone: square buttons and sheets with a heavy edge at the bottom and
+  right and a dotted light one at the top and left, fields and pictures set into the page, a checker shade beside a
+  sheet, and a dotted desk round the page and behind the clock. A line of a list is flat over a line of dots, so what
+  is raised is a button. Its icons are pictures of 13 by 13 pixels. What is chosen is black, what cannot be used has a
+  dotted outline and is cut by a checker instead of gray. Its text is Cozette until you pick another
+  font for it in Settings > Font, which each style keeps for itself (`font_retro=` and `font_retro_bold=` in
+  settings.ini). Buttons, rows and text stand where they do in the other two styles. Covers, previews and your pages
+  keep their grays. The share pages follow it with the same font. Apps and widgets get it as THEME 2 (docs/KIT.md). An
+  older Grimoire shows Gothic and keeps the setting. Gothic and Classic look as before.
 - **Find searches handwriting** (#595). With a recognizer installed (a new kind of package, beside widgets and apps),
   Grimoire reads the ink of every notebook's pages into text, on the device and in the background, and reads a page
   again when it changes. Find then offers the lines of handwriting that have what is typed, each with its page, after
@@ -213,6 +245,10 @@
   that strike words out or underline them, are not read as writing. A recognizer is data, never code: it asks for no
   permission, and with none installed nothing is read. The text is kept in each notebook's folder, `.ink-index`
   (docs/FORMAT.md).
+- **After a restart, what Grimoire knows of your pages stays known** (#660). The links between notebooks, the Graph's
+  index, the notes' index, the ink's totals and the handwriting read for Find were kept under file numbers that the
+  Kindle's storage makes up as it goes, so a restart could have all of it read again. They now go by each file's size
+  and times. After this update each file is read once more, in the background; then only what changes is.
 - New texts: Find's "No page names or handwriting match.", the Store's tag "Recognizer" and the question before one is
   uninstalled; Spanish has them, Polish and Japanese show them in English until their translator's text comes.
 - **Link to Napture: the first session after pairing** (#621). A computer's first session right after pairing could be

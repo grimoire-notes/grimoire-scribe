@@ -40,7 +40,7 @@ A desktop simulator (SDL3) and an SDL-free headless script runner exist for deve
 | common.h / util.c | Rect math, mm_to_px, clampf, time, logging, string helpers, dates (in the language in use) | - |
 | i18n.h/.c | the language in use, lookups in the embedded catalogs (po/*.mo) with English fallback, plural rules, the language list (see Languages) | common |
 | canvas.h/.c | 8-bit gray canvas, clip, fill, AA lines/discs, ink deposit, blit, downsample | common |
-| font.h/.c | stb_truetype text from embedded fonts; faces by role (regular, bold, title, caps, fixed) mapped per theme: Classic = its font (`FONT_FAMILIES`, Rust only, 2.1: Terminess Nerd Font Mono by default, cut down to Terminus's text and the Material Design icons the app draws, `assets/terminess-keep.txt`; or Atkinson Hyperlegible Next, Noto Sans or Literata, settings.ini `font=`: the family's Regular for text, its Bold for bold, titles and caps, each drawn at its own scale), Gothic = pixel faces Jersey 10 (text, labels; bold = overprinted one design pixel, sparing accents: see Text and the keyboard) and Jacquard 24 titles, drawn one bitmap pixel per design pixel and blown up to whole k x k blocks (no smoothing); FIXED faces (paper labels) are Terminess in both, so pages never change with the theme. DotGothic16 is the Japanese fallback for kana and kanji in both themes | canvas |
+| font.h/.c | stb_truetype text from embedded fonts; faces by role (regular, bold, title, caps, fixed) mapped per theme: Classic = its font (`FONT_FAMILIES`, Rust only, 2.1: Terminess Nerd Font Mono by default, cut down to Terminus's text and the Material Design icons the app draws, `assets/terminess-keep.txt`; or Atkinson Hyperlegible Next, Noto Sans or Literata, or the pixel fonts Cozette and creep2 (#628), settings.ini `font=`: the family's Regular for text, its Bold for bold, titles and caps, each drawn at its own scale), Gothic = pixel faces Jersey 10 (text, labels; bold = overprinted one design pixel, sparing accents: see Text and the keyboard) and Jacquard 24 titles, drawn one bitmap pixel per design pixel and blown up to whole k x k blocks (no smoothing), or (#618) a font chosen for Gothic in its text, bold and caps, the titles still Jacquard 24 (`THEME_FACES`; each theme keeps its own choice, settings.ini `font_gothic=`), Retro (#638) = Cozette Regular for all four, or the font chosen for it (`font_retro=`); FIXED faces (paper labels) are Terminess in every theme, so pages never change with it. DotGothic16 is the Japanese fallback for kana and kanji in every theme | canvas |
 | paper.h/.c | page backgrounds (rules, staves); a kind it does not know draws blank ("Newer paper") | canvas |
 | brush.h/.c | tool params, pressure/tilt mapping, deterministic dab renderer, smoother | canvas |
 | page.h/.c | Stroke, Page, hit-test, page render, thumbnail | brush, paper |
@@ -48,7 +48,10 @@ A desktop simulator (SDL3) and an SDL-free headless script runner exist for deve
 | store.h/.c | notebooks on disk, page files (docs/FORMAT.md), settings ini, thumbnails | page, brush |
 | power.h/.c | the power key (press, release, 4 s hold) and the power service's state, as pure logic | input |
 | fbcheck.h/.c | framebuffer readback at 8 and 32 bpp, refresh health, the dpi choice (pure) | - |
-| ui.h/.c | widgets (button, slider, sheet, toast, hit lists) in two themes; `ui_frame` draws any box in the theme's shape (rounded, or cut corners via `canvas_chamfer_rect`), plus gothic ornaments (rules, arch frieze, quatrefoil); icons are Terminess Nerd Font glyphs | canvas, font |
+| theme.rs | (the Rust build only) the themes, each one row of a table: `UiTheme`, `ThemeSpec`, the theme in use, drawing in a given one (The themes, below) | font |
+| relief.rs | (the Rust build only) the shapes of a theme that draws in relief, all in whole units of black and white: raised, well, knob, dotted outline, groove, shade, the cut of a disabled thing, the desk (The themes, below) | ui, theme |
+| pixelicons.rs | (the Rust build only) the icons as pictures of 13 by 13 pixels, one for each `IconKind`, drawn at whole pixels of the screen (`Icons::Picture`, The themes, below) | relief, ui |
+| ui.h/.c | widgets (button, slider, sheet, toast, hit lists) in the theme in use; `ui_frame` draws any box in the theme's shape (rounded, or cut corners via `canvas_chamfer_rect`), plus gothic ornaments (rules, arch frieze, quatrefoil); icons are Terminess Nerd Font glyphs | canvas, font |
 | keyboard.h/.c | on-screen keyboard modal (rename / name a notebook): UTF-8, a letters page, a symbols page and an accents page | ui |
 | qr.h/.c | QR codes as whole-pixel modules (the Share screen's address), with third_party/qrcodegen | canvas |
 | app.h/.c | App struct, main loop glue, dirty-rect + refresh accumulation, screen switch, toasts, power button and sleep | all screens |
@@ -608,7 +611,7 @@ draws them. White ink and the precise eraser make them.
   settings.ini id, its name (never translated), the short name Settings' chip shows, its Regular and
   Bold files, its scale and its share-page file names. Terminess is first and the default, at scale 1;
   `font_set_family` maps Classic's faces to another family (Regular for text, Bold for bold, titles and
-  caps; FIXED and FIXED_BOLD stay Terminess, as do the icons), and Gothic's map never changes. A size is
+  caps; FIXED and FIXED_BOLD stay Terminess, as do the icons). A size is
   a line height (ascent to descent), and each family puts a different share of its line into its
   letters, so each is drawn bigger than asked by its scale: Atkinson Hyperlegible Next 1.10 and Noto Sans
   1.065 match Terminess's x-height (0.42 of the line), Literata 1.15 is the largest at which every screen
@@ -624,20 +627,82 @@ draws them. White ink and the precise eraser make them.
   icon of that size is not drawn. A screen's text and icons are far under it. The files are
   static Regular and Bold instances of Google Fonts' variable fonts, cut to Latin, Latin-1, Latin
   Extended-A and General Punctuation (238 KB for the six: `assets/README.md`).
-- Settings > Font (library.rs, `Modal::Font`, 2.1; a page of the new Settings menu since #115): in Classic
-  Settings' Display category has a Font row, "Font: Terminess" (the family's short name, or the family name
-  of one of the owner's own fonts); Gothic has no such row (`Show::ClassicOnly`). The row opens the Font
+- The pixel fonts (#628, Rust only). Cozette (a cell of 6 x 13 design pixels) and creep2 (5 x 11) are the last two
+  families of `FONT_FAMILIES`: their projects' bitmaps traced into outlines on a grid of 100 font units
+  (tools/fonts_pixel.py), drawn as Gothic's pixel faces are, one bitmap pixel a design pixel and then blown up to
+  whole k x k blocks (`K_UNIT`, `pixel_k`, `blow_up`). Their text is pure black and white (`blit_solid`: `blit`, which
+  mixes edges, leaves black text at 1 of 255, and the faces that drew before keep that). Neither has a Bold file:
+  their bold is the regular overprinted one design pixel to the right with the care for accents Gothic's has
+  (`pixel_bold`), and the share pages declare no bold face, so the browser makes one. Their letters are so narrow that
+  the gaps inside them are one design pixel wide, and the overprint would close them (Cozette's m a black block): in
+  these two and in a pixel font of the owner's own, ASCII too (`bold_is_made`), a gap of one design pixel between two
+  strokes that stands at the same place in two rows or more stays, moved one design pixel right, as every such gap does
+  in the few letters of `bold_keeps_gaps` (sharp s, o slash) in every pixel face. A gap a single row high, as beside a
+  step of a diagonal, closes. That changes 31 characters of Cozette (among them M N V W m v w 0 & @ #) and 21 of
+  creep2 (B K N 4 & @). A glyph borrowed from
+  Terminess Bold is not overprinted again (`FaceMap.fallback_too`: in Gothic's own faces it always has been).
+  Each scale makes the small letters as tall as Terminess's (0.42 of the line), and k is the whole number nearest
+  that; at 300 dpi:
+
+  | | small text (34 px) | body text (44 px) | a sheet's title (64 px) | Classic's page title (70.4 px) |
+  |---|---|---|---|---|
+  | Cozette, scale 0.91: blocks, line, small letters | 2, 26 px, 12 px | 3, 39 px, 18 px | 4, 52 px, 24 px | 5, 65 px, 30 px |
+  | creep2, scale 0.925 | 3, 33 px, 15 px | 4, 44 px, 20 px | 5, 55 px, 25 px | 6, 66 px, 30 px |
+  | Terminess: line, small letters | 34 px, 14.3 px | 44 px, 18.5 px | 64 px, 26.9 px | 70.4 px, 29.6 px |
+
+  A larger k for the title alone would fit too (Cozette at 0.93, creep2 at 1.0), further from Terminess's letters.
+  With small text in Cozette at 3 (a scale from 0.956 on; measured at 1.0) 17 labels of the screens are cut short in
+  English and Spanish, with body text in creep2 at 5 (from 1.125 on; measured at 1.13) 12. At the sizes above Cozette
+  cuts none, and creep2 four ("Narrow, no margin"; in Spanish "Fino, sin margen", "Copiar 3 páginas a un
+  cuaderno..." and "Para cambiar uno, mantenlo pulsado en la página."), for which all of creep2's text would have to
+  go a step down. So a label that a pixel font of #628 would cut short, or break a word of, is drawn one whole step
+  smaller when that shows it whole and is at least 0.6 of the size asked (font.rs, `step_down`, `label_px`): in
+  `font_draw_left`, `font_draw_centered` and `font_draw_wrapped`, never for a name, which "..." shortens by design,
+  and never in a face that is no pixel font of #628. Whoever measures a label before it is drawn, or draws several at
+  one size, asks for that size (`font_label_px`): a row of buttons (`ui_button_text_px`: all take the step one of them
+  needs), an app's name on the home (`gui_app_label_fit`, which goes on two lines rather than to a size that is drawn
+  far smaller: `font_drawn_px`), the share screen's own check of its lines. A paper's caption takes two lines where its
+  bold is too wide for one (`paper_tile_label`). The app kit's text keeps the role's size at every alignment
+  (docs/KIT.md), but for FIT, which is the label rule. The app kit's FONT number is the family's own (`FontFamily.kit`:
+  6 and 7), not its place in the list, as 4 and 5 were taken.
+- A font for every theme (#618, Rust only). Each theme keeps a choice of its own: a family, a font of the
+  owner's own, or (a theme whose own faces are no family: Gothic) its own faces. font.rs holds the family
+  chosen for each theme (`font_set_theme_family`, None for the theme's own faces) and the theme the custom
+  font in use was loaded for, which it draws alone; `THEME_FACES` is each theme's own faces and the faces a
+  chosen font takes: Classic's text, bold, title and caps, Gothic's text, bold and caps (its titles stay
+  Jacquard 24), Retro's text, bold, title and caps, the bold only where the font has a Bold file (`Takes::BoldFile`:
+  one overprinted beside Cozette's one weight would be the only smear on the screen). FIXED faces and icons stay Terminess in every theme. The family's scale and Terminess for
+  missing glyphs are as in Classic; a font of the owner's own takes its bold face or the overprint as there.
+  Gothic with no font chosen is its pixel faces, byte for byte (test_font.rs's tables). settings.ini keeps a
+  pair of lines a theme (store.rs `THEME_FONTS`, `Settings::fonts`): Classic's `font=` and `font_bold=` as
+  in 2.1, Gothic's `font_gothic=` and `font_gothic_bold=`, written only while Gothic has a font chosen, so an
+  update changes no one's screen and an older Grimoire keeps them as lines it does not know, and Retro's (#638)
+  `font_retro=` and `font_retro_bold=`, whose default is a family as Classic's is: Cozette. `userfonts_apply`
+  sets every theme's family and loads the theme in use's own font (or lets one go): a style switch applies
+  that style's choice at once, and a font both themes chose follows the switch without loading again. What
+  asks whether a font is in use counts every theme's: Files' "Font in use." and a rename taking the setting
+  along (`fonts_named`, two a theme). A further theme is one more pair in `THEME_FONTS` and one more table in
+  `THEME_FACES` (The themes, below). The share pages keep Gothic's pixel look whatever font Gothic has (BACKLOG.md).
+- Settings > Font (library.rs, `Modal::Font`, 2.1; a page of the new Settings menu since #115): Settings'
+  Display category has a Font row, "Font: Terminess" (the family's short name, or the family name
+  of one of the owner's own fonts); Gothic has it too since #618 (`Show::ClassicOnly` before), "Font: Theme's
+  own" while its own faces draw. The sheet works on the theme in use: in Gothic its first row is "Theme's own",
+  drawn in Gothic's faces (`font_builtin_rows`), and a tap saves `font_gothic=`. The sheet's title and the
+  sample's name are in the font highlighted in every theme (`gui_page_title_chosen`; in the bold face where a
+  theme keeps its titles, `font_chosen_title`), a font of the owner's own included once it is loaded; the rest
+  of the sheet keeps the theme's default under one of those, so a font that went wrong can be taken back. The row opens the Font
   sheet, a Settings page with Back at its top left and the X at its top right: a sample card (the
   highlighted font's name at the title size, a translated sentence at the text size, digits and accents at
   the small size, all drawn in it), then a row for each family drawn in itself and a check on the one in
   use. The sheet's own words stay in the font in use (in Terminess while that is one of the owner's own,
   2.1.0-beta.2: Your own fonts, which also adds the headings Built in and Your fonts, the rows of
   grimoire/fonts and their pages). A tap on a font applies it at once (`font_apply_pick`): it saves
-  `font=` (and `font=file:` for one of the owner's own, or takes such a line away when a family is
-  tapped, also the family that shows while that font does not draw), restyles the share pages and redraws
+  the theme's line, `font=` in Classic (and `font=file:` for one of the owner's own, or takes such a line away
+  when a family is tapped, also the family that shows while that font does not draw), restyles the share pages and redraws
   with a Full refresh, as a style change does. Back and Esc return to Settings and the X closes all of
   Settings (`close_settings`), each keeping the font tapped, as Language keeps a language picked.
-  `font_with_family` draws a family's row and sample and puts the font in use back.
+  `font_with_family` (`font_with_choice`, for the theme's own faces too) draws a family's row and sample and
+  puts the font in use back.
 - The keyboard's text is UTF-8 and its keys carry code points (`KB_KEY_*` below 32 for the named
   keys, `KB_KEY_FLICK` + row for the kana pad's own keys). There are four pages of characters,
   letters, symbols, accents and kana (`Keyboard.page`); the first three have `-`, `'` and `.`
@@ -1092,8 +1157,9 @@ announcements: goingToScreenSaver draws the sleep screen, outOfScreenSaver is th
   the sheet is wide) in each language, then tests/l10n/hosted.qs (the top bar as KOReader opens
   it) and tests/l10n/templates.qs (the Templates sheet with templates in it, its `# copy:` line
   honoured) in each language and style; the styles include Classic in each other font of Settings >
-  Font (`classic-atkinson`, `classic-noto-sans`, `classic-literata`) in English and Spanish, and
-  tests/l10n/fonts.qs shows the Font sheet in every language and every font. docs/TRANSLATING.md and
+  Font (`classic-atkinson`, `classic-noto-sans`, `classic-literata`) and Gothic with each font chosen for
+  it (`gothic-terminess`, `gothic-atkinson`, `gothic-noto-sans`, `gothic-literata`, #618), and both in Cozette and creep2 (#628), in English and
+  Spanish, and tests/l10n/fonts.qs and fonts-gothic.qs show the Font sheet in every language and every font. docs/TRANSLATING.md and
   docs/SIM.md have the rest.
 - Dependencies: HDRS holds the Makefile, VERSION and third_party/qrcodegen/qrcodegen.h besides
   src/*.h, so a change of flags rebuilds every program (FBInk's objects follow only their own
@@ -1110,7 +1176,7 @@ announcements: goingToScreenSaver draws the sleep screen, outOfScreenSaver is th
 - `make kindle` (zig cc -target arm-linux-musleabihf, static) -> build/kindle/grimoire
 - `make package` -> build/dist/Grimoire.zip. The licenses in its app/licenses: the GPL; the font
   licenses, which follow FONTS and FONTS_CLASSIC in the Makefile (each embedded font needs an
-  assets/<family>-OFL-1.1.txt whose family begins the font's file name); every
+  assets/<family>-OFL-1.1.txt, or <family>-MIT.txt, whose family begins the font's file name); every
   third_party/<dir>/LICENSE* or COPYING* as <dir>-LICENSE.txt and CREDITS* as <dir>-CREDITS.txt;
   the stb headers' license, extracted once into stb-LICENSE.txt; musl's COPYRIGHT, from `zig env`'s
   lib_dir; zig's LICENSE, found beside that lib_dir, as zig-compiler-rt-LICENSE.txt (zig cc links
@@ -1119,11 +1185,11 @@ announcements: goingToScreenSaver draws the sleep screen, outOfScreenSaver is th
   dfa-LICENSE.txt, each the head of its source (cutef8/utf8.c, cutef8/dfa.c) and its entry in
   FBInk's CREDITS, the only text the tree has for them. The recipe fails when it cannot find zig's
   LICENSE or musl's COPYRIGHT, or one of those notices. A vendored directory with no license file,
-  a font without its OFL text, or a missing notice fails package-check, and so does a change to
+  a font without its license text, or a missing notice fails package-check, and so does a change to
   FBINK_SRC until its notice is added. package-check also holds the size guard (the owner's
   decision D23, raised for 2.1.0-beta.2, for 2.2, on main after 2.2 for the Kindle binary, for 2.4, and for the zip
-  and then the Kindle binary in the 2.5 wave): the Kindle binary under 18 MB (18,000,000 bytes) and the zip under
-  9 MB (9,000,000 bytes).
+  and then the Kindle binary in the 2.5 wave, and for both on the way to 3.0): the Kindle binary under 20 MB
+  (20,000,000 bytes) and the zip under 10 MB (10,000,000 bytes).
 
 ## Tests
 
@@ -1232,14 +1298,15 @@ announcements: goingToScreenSaver draws the sleep screen, outOfScreenSaver is th
    new connection from the previous request); renders fork, two at a time, the rest queue
    oldest first and are dropped when their browser hangs up. The pages use the fonts of the
    Kindle's style (served from the binary, cached a year) and the language in use (Languages
-   above): in Classic the font in use (Settings > Font; its Regular and Bold
+   above); the theme's row says how they set their text (`ThemeSpec::share_type`): in Classic the font in use (Settings > Font; its Regular and Bold
    as 'Grimoire Text', the browser's serif, sans-serif or monospace after it, and Terminess as 'Grimoire
-   Mono' for the studio's command line). The server takes the style and the font as it starts, and again
+   Mono' for the studio's command line, and before the browser's own for the letters Cozette or creep2 lacks).
+   The server takes the style and the font as it starts, and again
    when either changes while it runs (Live view keeps it up across screens: the style row, the theme
    shortcut and a tap on a font in the Font sheet call `httpd_restyle`), so the next page a browser loads is in them;
    a page already open keeps its own until it loads again. The fonts' licenses go with them (Rust only): `/font/licenses.txt`
    holds the texts (Terminess's OFL, its Material Design icons' notice and the Apache License, the Gothic
-   fonts' and the Classic fonts' OFL), each font's answer names it in a `Link: rel="license"` header, and
+   fonts' and the Classic fonts' OFL, Cozette's and creep2's MIT License), each font's answer names it in a `Link: rel="license"` header, and
    the pages' style says where it is;
    every page is rendered at its notebook's page size (`store_read_page`), whichever Kindle
    renders it, and `X-Page-Size` says that size. The
@@ -2398,14 +2465,15 @@ assignment is advertised. `status-mode` remains a compatibility alias for the co
 ## Links between notebooks: backlinks, anchors, broken links (2.0.0-beta.2)
 
 What links INTO a notebook is spread over every other notebook's `links.ini`, so `backlinks.rs` keeps
-it turned around in `root/backlinks.ini` (docs/FORMAT.md, Backlinks cache): a cache, rebuilt by stamps.
+it turned around in `root/backlinks.ini` (docs/FORMAT.md, Backlinks cache): a cache, kept current by stamps
+(Stamps, below).
 A save of `links.ini` (nav_save_links) updates its notebook in memory at once; opening a notebook asks
 for a check of every notebook, which the editor's idle ticks do a few stamps at a time with at most one
 `links.ini` read a tick (512 KiB at most), so the page is never held up; the file itself is read on the first
 idle tick, never by a draw (a query sees what is in memory). Other notebooks' page names, for the Linked
 from rows and the anchors, come from `backlinks_book`: their `notebook.ini` and `nav.ini` only (never their
 `links.ini`), kept between builds for the 16 most recently used and read again only when one of the two
-files changed. The Links bar lists Linked from
+files changed (or was put there within the last 2 seconds). The Links bar lists Linked from
 after the page's own entries (its own notebook's sources from the open Nav, always current, then the
 cache's); a bar that is up is built again only when its rows changed. A Linked from row has no hold: a
 long press on it is its tap. The Graph boxes other notebooks'
@@ -2416,6 +2484,46 @@ notebook was deleted (`nav_target_state`: a notebook folder that is not there is
 `notebook.ini` does not read is only unavailable) is broken: dashed wherever it shows, and a tap opens
 its link's card, which leads with what is gone. Following a link into another notebook pushes the
 origin's page, view (zoom and offset, for its screen size) and back list; Back restores all three.
+
+## Stamps: how a cache knows a changed file (2.5, issue #660)
+
+Five caches keep what files said and check each file with one stat: `filestamp.rs` makes the stamp of all of them
+(docs/FORMAT.md, Stamps). None of them is data. What a stamp decides is only whether a file is read again:
+
+| cache | a stamp that does not hold costs | a wrong "unchanged" would show, until the file is next written |
+|---|---|---|
+| `backlinks.ini` (`backlinks_step`) | one `links.ini` read, one a tick | a link missing from another page's Linked from rows and the Graph's anchors, or one that is gone still there |
+| `graph-index.ini` (`libindex_step`) | one notebook's `notebook.ini`, `nav.ini` and `links.ini` read, one notebook a tick | the Graph with a notebook's old pages, names, folder and links, or a notebook left out of it still in it |
+| `roam-index.ini` (`roam_step`) | one note read and parsed, alone in its step; or one `links.ini` | a note's old title, tags, TODOs and links in node-find, the backlinks and the Graph |
+| `ink-ledger.ini` (`inkledger_run`) | one page read and added up, and drawn to judge it when it is in `erased.txt`; the whole library is seconds to minutes in the background child | the library's totals off by that page |
+| `.ink-index/` (`BgKind::ReadInk`) | one page's handwriting read, seconds each; the whole library is the longest of all | Find offering words the page no longer has, and not the new ones |
+
+(`backlinks_book` keeps other notebooks' names by the same stamps, in memory only.)
+
+- **It outlives a restart.** Until 2.5 a stamp hashed the file's device and inode numbers too. The Kindle's `/mnt/us` is
+  a FUSE file system that numbers inodes itself: of 40 page files none had the number it has on the disk under it. So
+  no cache could count on its stamps after a restart, and each could be built again. The storage does keep a file's size
+  and its times: files ten weeks old still gave the time they were written to the nanosecond (it moves in steps of
+  10 ms), and a change time within a second of it. A restart of the Kindle has not been watched yet (docs/TESTING.md,
+  issue #660).
+- **What takes the inode's place.** The inode told a small file written twice within a step of the storage's clock at
+  one size, a write being a new file renamed into place. Now a file last written or last changed within 2 seconds of the
+  clock has a stamp that holds for nothing, so it is read once more, once it is older. That also finds a file written
+  over in place, which has the inode it had. The change time is asked as well because a file put back from a copy may
+  bring an old time of its own. One case the inode told is lost: where the storage keeps no change time (FAT, ExFAT), a
+  file replaced by another of the same size and the same time (docs/FORMAT.md, Stamps). The Kindle's keeps one.
+- **What it costs.** A check of files that did not change makes the calls it made before: one stat a file, no file
+  opened. A notebook or a note just saved is read once more at the next check, in one tick of its own. The index is not
+  written for that, so what was saved last can be read once more after a restart too. The handwriting job gives a page
+  saved a moment ago up to 2 seconds to settle before it reads it: read at once, the page would be read twice, for
+  seconds.
+- **Not on these stamps yet**: the previews, kept drawings, cards and the PDF's page records, which still hold the
+  inode (docs/BACKLOG.md, "Kept drawings and previews").
+
+Measured on a Mac with a library made for it (50 notebooks of 20 pages, 100 notes) on disk images of four kinds of
+file system (APFS, HFS+, FAT32, ExFAT), each mounted again with another device number; the numbers are APFS's, in
+system calls: a check of the four root caches with nothing changed 2,025 before and after this change; the first one
+after mounting again 11,848 before (every file read) and 2,050 after (none).
 
 ## Links without ink and the long-press card (2.0.0-beta.6, Index phase 2)
 
@@ -3507,6 +3615,38 @@ its bytes.** Four parts keep it (`fontcheck.rs`, `userfonts.rs`, `font.rs`):
   the room it takes today. A custom font has no kerning (skrifa has no kerning API). Bold is `font_bold=`
   when it names a file, else the font's weight axis, else the Bold file of its family in the same folder, else
   overprint.
+- **A pixel font's grid** (#628). A font drawn in squares looks blurred and uneven at any size that gives a square no
+  whole number of screen pixels, so the check looks for one and font.rs draws by it. The check collects the points
+  of the outlines of A to Z, a to z and 0 to 9, which it reads anyway (`GridMarks`), and looks for the pitch: the font units
+  a design pixel takes, which need not be whole. There is one only if every side of those letters is horizontal or
+  vertical, every point is a whole number of pitches from the origin (give or take a unit, or 2% of the pitch, for a
+  font tool's rounding), the line is 6 to 64 pitches high, and the font has no weight axis; of several, the largest. (The
+  room for a pitch that all the points sit on may be a fraction of a step of the search, when a tool rounded every
+  coordinate down: it is worked out from the points at each step. And where a unit is about a design pixel, a side
+  that goes a unit across is a slanted one: no grid.)
+  One rule more: some side of a letter is one pitch long. Without it any font whose coordinates share a divisor has
+  a grid finer than its letters (a font of bars 100 and 140 units wide sits on 20, and a pixel font with one letter
+  half a pixel off on half its own), and would be drawn in blocks that are no pixels of its design. The pitch goes into the
+  verdict (`pitch=`), which is trusted no more than its other numbers: `sane()` holds it to the same 6 to 64.
+  Text is then drawn at `grid_blocks`' whole number of screen pixels a design pixel, the nearest to the size asked
+  that keeps the line within the check's 8 to 160 px, so every advance and the line are whole blocks. Where even one
+  screen pixel a design pixel would make the line more than a third too high (a font of 48 rows in small text) it is
+  drawn smooth, as before. So it is where whole blocks are too wide: a cell of 8 x 16, 9 x 18, 11 x 22 or 12 x 24 has
+  letters a tenth wider than Terminess's for their line, and at one of the text sizes the nearest whole number makes the
+  labels of the screens too long whatever the scale, and the one under it a text too small to read. The check then
+  settles the tallest line its strings fit at (`most_pm`, `most=` in the verdict: a line taller than that takes one
+  block fewer, and under 0.6 of the size asked the text is smooth, `Grid::blocks`), and the scale that leaves the fewest
+  of the three sizes smooth. At 300 dpi 8 x 16 and 9 x 18 are smooth in small text and in blocks of 2 and 3 in body
+  text and titles; 11 x 22 and 12 x 24 are in blocks of 1 in small text, smooth in body text and in blocks of 2 in
+  titles. A font whose strings fit has no such bound (`most=0`).
+  A glyph is looked at once, when it is made: on the grid, it is drawn at one pixel a design pixel
+  and blown up by the code of the embedded pixel faces; off it, as an icon patched into the font is, it is drawn smooth at
+  the size of the blocks (`rasterize_blocks`). Kana and kanji keep the size and the drawing they have in any font
+  of the owner's own. A Bold file counts only if its line has as many design pixels as the regular's
+  (`FaceFacts::takes_bold`); else, as with none, bold is the overprint by one design pixel. The strings that settle
+  the scale are measured at the whole sizes small text, body text and titles will be drawn at (`TEXT_SIZES`).
+  The caps are the same: the outline's, the 160 px, the greatest glyph and the cache's bytes, in which a bold bitmap
+  counts as its regular does. The Font sheet's preview is as tall as the blocks need (`preview_line`).
 - **The crash guard** (`grimoire/.font-inuse`): a font's mark is armed before its first use in a session and
   taken away by the first present after a custom face drew a glyph (`userfonts_screen_drawn`, called at the end
   of `app_flush`). An armed mark found at a start is a strike: one, and that start does not load the font; the
@@ -5353,6 +5493,168 @@ screen under the sheet does not turn its page meanwhile (`live_keys_tick`).
   alike the next one looks, and its answer goes to that question alone.
 - The name the link announces is the device's own (`library::device_name`), given to the link once the link is on
   (`link::set_device_name`).
+
+## The themes (2.5, #627; Rust only)
+
+A theme is one row of a table in theme.rs: `ThemeSpec`, in `THEMES` by `UiTheme`. `spec()` is the row of the theme in
+use (`ui_set_theme`), `theme.spec()` any theme's. The row is data; the drawing stays where it was, in ui.rs, globalui.rs
+and the screens' own files.
+
+- **A field is one decision**, named for what it decides, with a line that says where it is seen. Two things that only
+  agree today have a field each (a card's corners and a surface's, a chip's ends and a select's), so either can change
+  alone; a thing drawn in two places as one (a button's carved line, and the same line in the map's name tag) has one.
+- **A measure is a number of pixels at 300 dpi**, turned into the screen's where it is used (`ui_px`). Sums are taken of
+  the screen's pixels where they always were: `ui_px(a) + ui_px(b)` and `ui_px(a + b)` differ by a pixel at some
+  densities.
+- **A shape is a value of a small enum**, named for what is drawn and never for a theme: `Corners::Cut` or `Round`,
+  `Rule::Single` or `ThickOverThin`, `Bullet::Lozenge` or `Disc`. The code that draws the thing is a `match` on it with
+  every value named and no `_`, so a new value does not compile until each place that draws the thing has answered.
+  Numbers that belong to the shape and not to the theme stay in the match (a lozenge is drawn larger than the disc it
+  stands for).
+- **No screen draws a box, a line or a gray of its own.** A box is `ui_box`, `ui_well`, `ui_panel` or `ui_tick_box`, a
+  picture's frame `ui_picture_frame`, a line `ui_hline`, `ui_vline`, `ui_divider` or `ui_dash_rect`, and each takes the
+  corner and the line it has in Gothic and Classic, so a call reads as it draws there. A line of a list is `ui_row`, or
+  `ui_row_box`, `ui_row_state_box` or `ui_row_pick_box` where the screen draws what is in it, and `ui_note_box` where it
+  only says something. Every gray of the chrome goes through `ui_gray(gray)`: the gray itself, or in a theme without
+  grays (`Grays::Cut`) black for one darker than `TINT` (204) and white for the rest. It does not know what it is drawn
+  on: on a black element the ink is the caller's to give, `ui_ink` of the element's state. What says "disabled" goes
+  through `ui_dim` (a rect drawn, then dimmed), `ui_cut` or, where other things may stand in the rect, `ui_cut_over`,
+  which are nothing where the gray says it. A gray that is part of a picture, a sample of ink or a package's own drawing
+  is the caller's and stays as it is (`ui_frame_own_gray`).
+- **Nothing else asks which theme it is.** rust/tests/test_theme.rs reads the sources (`nobody_else_asks_which_theme_it_is`)
+  and fails on a theme's name, a theme compared, a `match` on one and a table by theme outside theme.rs. What may name
+  one is listed there with its reason: the fonts' tables, settings.ini's lines for Classic's font, the Style row's words,
+  the tools that draw the logo and the Library cover. A cache whose answer depends on the look is keyed by `ui_theme()`
+  and `font_look()`.
+- **The share pages' stylesheets go by how a page sets its text**, not by its theme: the body's class is `share_type`'s
+  (`ShareType::class`: pixel or family), and web/studio.css and web/live.css have their rules for the command line, bold
+  and sizes by it. No rule there has a theme's name.
+
+A theme more is:
+
+1. a value of `UiTheme` with its number, and with it `COUNT`, `ALL` and the check under them, which does not compile
+   until they agree;
+2. its row in `THEMES`: every field, the ones its shapes need as new values of their enums, and what each `match` the
+   compiler then names draws for them. Its name (`id`, settings.ini's `theme=`) and its number for packages
+   (`kit_number`) are kept by files and packages from then on: neither is ever another theme's;
+3. its faces (font.rs `THEME_FACES`) and its font's lines in settings.ini (store.rs `THEME_FONTS`), arrays by theme that
+   do not compile without it;
+4. its row's words in Settings (`style_row`, a new msgid beside settingsmenu.rs `STYLE_GOTHIC`). Its share pages have the
+   rules of its `share_type`; a new way of setting text is a value of `ShareType` and its rules in web/studio.css and
+   web/live.css;
+5. its number in docs/KIT.md, where packages' authors read it: THEME's row, and FONT's 5 if its own faces are no family;
+6. its line wherever a test has one for each theme (a theme and a font, a theme and its sizes), and its values in
+   test_theme.rs, recorded once it is meant to look so;
+7. its tap in tests/scenarios/y_all_screens.qs, which goes round the themes once, and one more in the scenarios that go
+   from Classic back to Gothic (y_fonts, y_fonts_gothic, y_fonts_own_1_sheet, z_home_ruled, and v_actions_screen's key),
+   and its Font sheet in every language (tests/scenario_runner.py, `fonts-`: tests/l10n/fonts.qs for a theme that always
+   names a family, fonts-gothic.qs for one with faces of its own), with a style for each font it can have chosen
+   (`l10n_styles`).
+
+The compiler stops at 1 to 4 until they are there, and test_theme.rs at a `ShareType` with no rules and at 5 to 7; nothing
+stops at the Font sheet's lines of 7. Every test that goes through the themes goes through `UiTheme::ALL`
+(`no_test_leaves_a_theme_out`), and the languages' runs and the Share screen's layouts (tests/share_check.sh) take the
+themes from theme.rs, so all of these run in the new theme as soon as it has a row.
+
+Settings' Style row and the theme shortcut go to the next theme in `ALL` and round again (`app_next_theme`). An older
+Grimoire reads a `theme=` it does not know as Gothic and keeps the line until the style is changed
+(Forward compatibility).
+
+**The relief (`Relief::Bevel`, #638).** Its measures are whole units: `ui_unit()` is the design pixel, 4 px at 300 dpi and
+the nearest whole number of pixels elsewhere, 2 at least (3 at 212, 4 at 331), and `ui_units(px)` is `px` of the screen's
+pixels rounded up to whole ones. Every edge, dot and pattern of relief.rs is on that measure and black or white; nothing
+in it is anti-aliased.
+
+- Raised: a line round it, a heavier solid edge at the bottom and the right, a dotted line inside the top and the left
+  (`light_edge`). A well is the reverse. A box under 13 units on a side has the line alone (`relief_fits`).
+- A sheet or a question has three units at the bottom and the right and, inside the rect it is given, a checker shade
+  beside it (`sheet_shade`); `ui_sheet_room` is the panel without it. Both take their room out of the sheet's inset:
+  `ui_sheet_inner`, where its content goes, is the same as Gothic's. A sheet nearly as wide and as high as the page lies
+  on the desk alone (`gui_sheet_ground`): the page would show only as torn strips beside it.
+- One box in another has one relief between them. A panel whose controls stand within three units of its edge has no dots
+  (`ui_panel_bare`: the selection's bar, a widget's window), and the bar of controls at a screen's foot is white under a
+  groove (`ui_foot_bar`).
+- The relief is drawn inside the rect the element has in every theme, so no layout and no tap rect moves for it. What
+  lies centred in such a box is centred in its face: `ui_room` of a raised box, `ui_well_room` of a well, `ui_text_room`
+  for text that starts at the left. A box made as wide as its text is `ui_box_w` wide, which adds the heavy edge.
+- Chosen is a black face with white on it, in `ui_state_box` with every other state of an element; a chosen picture keeps
+  its white field and has its caption on black (`ui_caption`), and a chosen page a black tick box in its corner
+  (`ui_picture_ticked`). `ui_focus_frame` is the frame of a focus past a white gap, and nothing else looks like it.
+- Disabled is a dotted outline round text and an icon cut by a checker. Strokes no wider than the checker's squares, small
+  text, are left whole: cut they would be dust.
+- `light_edge`, `sheet_shade` and `ground` are a field each, so the dots, the shade or the desk goes with one value.
+- What a box holds keeps a unit clear of its dots: an icon by `ui_icon_within`, a control by `ui_within`, a label as wide
+  as its button by moving to what is free at the button's right.
+
+**Lists and text sizes.** `rows` says what a line of a list is: a card, or in a theme that rules its lists
+(`RowShape::Ruled`) flat, with a line of dots under it and black where it is chosen, so that what is raised is a button.
+The menu of a question keeps its boxes, for they are its answers. Settings' categories are one well with dots between them
+(`ui_row_well`). `label_fit` says what a label too long for its row does: comes down in size by itself, or, where a size
+down is a whole step of a pixel font, takes a second line at the list's size where the two stand clear of the box
+(`ui_text`), and choices side by side are
+as small as the longest needs (`ui_choices_px`). `label_fill` is how much of a low button's height its label may take, and
+`status_text` the size of the status bar's text. `mono` is the face of the chrome's text in columns (`ui_mono`): the fixed
+face, or the text's own where its letters are all as wide, as in Retro's Cozette. What a pixel font borrows for a script it
+does not have (Japanese) is drawn without gray edges in a theme without grays.
+
+**Icons and slopes.** `icons` says what an icon is: a glyph of the icon font, smooth at its edges, or a picture of 13 by 13
+pixels (`Icons::Picture`, pixelicons.rs). The pictures are data, `#` for ink and `.` for none, one for each `IconKind`;
+`ui_icon` draws one at the largest whole number of the screen's pixels per pixel of it that fits the rect, in its middle,
+and `ui_icon_hollow` the same with its outline alone. An icon more needs its picture there: a test fails without one. An
+app's own icon and the logo are pictures of their own and stay what they are. `strokes` says the same of what the chrome
+draws at a slope or round: `ui_poly`, `ui_dash_poly`, `ui_disc`, `ui_ring`, `ui_graph_dot`, `ui_lozenge` and, for a
+folder's picture given as outlines, `ui_whole` draw it smooth or in squares of one unit. A page's ink, its paper and its
+layout blocks are no chrome and never go through them.
+
+**The ground.** What a screen's chrome lies on is the theme's too (`ground`): white paper, or a desk, dots on a grid fixed
+to the screen with the screen's page on it as a panel. `gui_ground(c, aw, ah, r)` (globalui.rs) draws the part `r` of it,
+on a screen `aw` by `ah`. A screen uses it so:
+
+1. where it would clear its whole canvas to white, it calls `gui_ground` with the whole rect, before its header;
+2. where it clears a part to draw that again (a list scrolled, a row changed), it calls it with that part. The dots
+   join what stands round the part, as their grid is the screen's and not the part's. A part cleared to white with
+   `canvas_fill` is right only inside the panel's edge;
+3. it lays out as in the other themes: the panel's edge and the strip of desk outside it (`gui_page_panel`) are within
+   `gui_margin` and under the status bar. A rule that runs from edge to edge of the screen ends inside the panel
+   (`gui_page_span`), and what a screen draws out to its own edges is clipped to it (`gui_page_inside`);
+4. a screen whose panel is another says so with `gui_ground_on(c, panel, r)`: `gui_page_panel_over` for one whose page
+   ends elsewhere than over the margin (Files' pager stands on the desk under it, its count in a well,
+   `gui_ground_text`; Pen feel's last row is lower than a page's, and Grimacs' echo row lies where the panel's lower edge
+   would be, so that its panel runs on past the screen's foot), `gui_page_panel_wide` for one whose content goes past the
+   margins (the Graph, the List, the Pages and the lists a link is chosen from): of that panel there is only the upper
+   edge, under the status bar;
+5. it does not call it for a notebook's page, a reader over the whole screen or an app's own surface: those are white
+   in every theme. An app's surface has the desk above it alone, behind the status bar, down to `gui_status_foot`.
+
+The status bar draws its own strip and puts the time and the battery each in a well there. A notebook's bar lies on the
+page, with no well; where the page is not under it (a page held sideways, or a small one, with the desk beside it) each
+group has its well too, and one that lies across the page's edge has white in place of the dots. The desk beside a page
+is the screens' own (`desk_px`, by `ground`): the dots of the theme's desk, or the fine dither of a theme with none. On the
+dots the page has a black line round it, out to the dots' grid (`draw_page_edge`), so that none of them is cut.
+
+The editor's toolbar is a piece of the desk with the controls raised on it (`ui_tray`). Where it stands at an edge of the
+screen it has no line there and a line two units wide on the side of the page; where it floats, a line all round, the
+right and the bottom two units wide. Its handle is on white over a line. Each control is drawn, then given its place by
+`ui_seat`, which puts white round it, and two groups are parted by a groove on white (`ui_tray_break`); the page's number
+is in a shallow well as wide as the buttons (`ui_tray_well`). The quick settings come down as `ui_drawer`.
+
+What holds the ground is a drawing compared with another: `screen.fresh` (docs/SIM.md) draws the screen whole in a copy of
+the app and says where the screen, as its parts were drawn again, differs. tests/scenarios/z_retro_1_home, z_retro_2_notebook
+and z_retro_3_files ask it after a toast that goes, a menu that closes, a page turned, the bar's minute and the keyboard's
+coming and going, on each screen.
+
+`ui_in_theme(theme, f)` runs `f`, which draws, with that theme's row and its own faces, whatever theme and font are in
+use, for a page that is drawn as its owner has it; no screen does so yet. After it the theme, every theme's family and
+the owner's font with its sample are as they were, also after a panic (`FontsInUse`, put back as a guard is dropped).
+It nests. It loads no font, and the glyph cache keeps what it has: its keys are the font files, not the theme.
+
+What holds the looks: test_theme.rs draws every element of ui.rs and globalui.rs that asks the row, in each theme at
+300, 212 and 331 dpi, against CRC-32s; the private pieces of the screens (the notes' dots, a tile's name, the Store's
+tags, the map's tags, the pixel editor, the Custom layout sheet, the top of a share page) have the same beside them
+(`theme::theme_crcs`). The values were recorded on the code before the table. A theme later than those two has all its
+values in one file, rust/tests/theme_values/ and its name, read by both (docs/TESTING.md says how it is filled); while the
+file is empty the tests print the values and hold nothing. Retro is held besides by what it is made of: every pixel of
+every element black or white, every run of them whole units, and the desk the same whatever part of it is drawn.
 
 ## Shared building blocks (2.1, lane L0)
 

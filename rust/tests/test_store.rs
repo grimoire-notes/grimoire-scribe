@@ -1024,27 +1024,109 @@ fn shape_corner_key() {
 fn font_key() {
     let path = format!("{}/settings.ini", store_root());
     let mut s = Settings::default();
+    let classic = UiTheme::Classic as usize;
     check!(write_file_atomic(&path, b"invert=1\n") == 0);
-    check!(settings_load(&mut s) == 0 && s.font == 0);
+    check!(settings_load(&mut s) == 0 && s.fonts[classic].family == Some(0));
     check!(settings_save(&s) == 0 && has_pins_line(&path, "font=terminess"));
     let text = read_file(&path).unwrap_or_default();
     let at = |k: &str| text.windows(k.len()).position(|w| w == k.as_bytes());
     check!(at("shape_corner=") < at("font="));
     for (i, f) in FONT_FAMILIES.iter().enumerate() {
         check!(write_file_atomic(&path, format!("font={}\n", f.id).as_bytes()) == 0);
-        check!(settings_load(&mut s) == 0 && s.font == i as i32 && settings_kept("font").is_none());
+        check!(settings_load(&mut s) == 0 && s.fonts[classic].family == Some(i) && settings_kept("font").is_none());
         check!(settings_save(&s) == 0 && has_pins_line(&path, &format!("font={}", f.id)));
     }
     check!(write_file_atomic(&path, b"font=comic-sans\ntheme=classic\n") == 0);
-    check!(settings_load(&mut s) == 0 && s.font == 0 && settings_kept("font").as_deref() == Some(&b"comic-sans"[..]));
+    check!(settings_load(&mut s) == 0 && s.fonts[classic].family == Some(0) && settings_kept("font").as_deref() == Some(&b"comic-sans"[..]));
     check!(settings_save(&s) == 0 && has_pins_line(&path, "font=comic-sans"));
     s.mirror_pdf = !s.mirror_pdf;
     check!(settings_save(&s) == 0 && has_pins_line(&path, "font=comic-sans"));
-    s.font = 3;
+    s.fonts[classic].family = Some(3);
     check!(settings_save(&s) == 0 && has_pins_line(&path, "font=literata") && !has_pins_line(&path, "font=comic-sans"));
     // (picked back to Terminess it is written as set: the kept value is forgotten once changed)
-    s.font = 0;
+    s.fonts[classic].family = Some(0);
     check!(settings_save(&s) == 0 && has_pins_line(&path, "font=terminess"));
+    unlink(&path);
+}
+
+// Each theme's font (#618): Gothic's lines are font_gothic= and font_gothic_bold=, its own faces without them (a
+// file of an older version, or of a fresh start, changes no one's screen) and no line written for them. A family,
+// or a font of the owner's own with its Bold file, is read and written as Classic's are, after every older key (an
+// older Grimoire keeps them as lines it does not know, and reads font= as Classic's alone, as it always did); a
+// value this version does not have is its own faces and goes back as it was. Classic's font= is untouched by it.
+fn theme_font_keys() {
+    let path = format!("{}/settings.ini", store_root());
+    let mut s = Settings::default();
+    let (gothic, classic) = (UiTheme::Gothic as usize, UiTheme::Classic as usize);
+    check!(THEME_FONTS[classic].font == "font" && THEME_FONTS[classic].bold == "font_bold");
+    check!(THEME_FONTS[gothic].font == "font_gothic" && THEME_FONTS[gothic].bold == "font_gothic_bold");
+    let any_gothic_line = |p: &str| read_file(p).is_some_and(|t| find(&t, "\nfont_gothic").is_some());
+    // no line: Gothic's own faces, and none written
+    check!(write_file_atomic(&path, b"font=atkinson\n") == 0);
+    check!(settings_load(&mut s) == 0 && s.fonts[gothic].family.is_none() && s.fonts[gothic].file.is_empty());
+    check!(s.fonts[classic].family == Some(1));
+    check!(settings_save(&s) == 0 && !any_gothic_line(&path) && has_pins_line(&path, "font=atkinson"));
+    // each family, read and written; Classic's line its own
+    for (i, f) in FONT_FAMILIES.iter().enumerate() {
+        check!(write_file_atomic(&path, format!("font_gothic={}\nfont=literata\n", f.id).as_bytes()) == 0);
+        check!(settings_load(&mut s) == 0 && s.fonts[gothic].family == Some(i) && s.fonts[classic].family == Some(3));
+        check!(settings_kept("font_gothic").is_none());
+        check!(settings_save(&s) == 0 && has_pins_line(&path, &format!("font_gothic={}", f.id)) && has_pins_line(&path, "font=literata"));
+    }
+    // after every older key (link_on, the newest before it), so an older Grimoire keeps it among its unknown lines
+    s.link_on = true;
+    check!(settings_save(&s) == 0);
+    let text = read_file(&path).unwrap_or_default();
+    let at = |k: &str| text.windows(k.len()).position(|w| w == k.as_bytes());
+    check!(at("\nlink_on=").is_some() && at("\nlink_on=") < at("\nfont_gothic="));
+    s.link_on = false;
+    // a font of the owner's own, with its Bold file
+    check!(write_file_atomic(&path, b"theme=gothic\nfont_gothic=file:Mine.ttf\nfont_gothic_bold=file:Mine-Bold.ttf\n") == 0);
+    check!(settings_load(&mut s) == 0 && s.fonts[gothic].file.as_str() == "Mine.ttf" && s.fonts[gothic].bold.as_str() == "Mine-Bold.ttf");
+    check!(s.fonts[gothic].family.is_none() && s.fonts[classic].file.is_empty() && s.fonts[classic].family == Some(0));
+    check!(settings_theme_font(&s).file.as_str() == "Mine.ttf");
+    check!(settings_save(&s) == 0 && has_pins_line(&path, "font_gothic=file:Mine.ttf") && has_pins_line(&path, "font_gothic_bold=file:Mine-Bold.ttf"));
+    check!(has_pins_line(&path, "font=terminess") && !has_pins_line(&path, "font_bold="));
+    // a font this version does not have: its own faces, the line back as it was until a font is picked
+    check!(write_file_atomic(&path, b"font_gothic=comic-sans\nfont_gothic_bold=bold-of-later\n") == 0);
+    check!(settings_load(&mut s) == 0 && s.fonts[gothic].family.is_none() && s.fonts[gothic].bold.is_empty());
+    check!(settings_kept("font_gothic").as_deref() == Some(&b"comic-sans"[..]));
+    check!(settings_save(&s) == 0 && has_pins_line(&path, "font_gothic=comic-sans") && has_pins_line(&path, "font_gothic_bold=bold-of-later"));
+    s.fonts[gothic].family = Some(2);
+    check!(settings_save(&s) == 0 && has_pins_line(&path, "font_gothic=noto-sans") && !has_pins_line(&path, "font_gothic=comic-sans"));
+    // the theme's own faces again: no line
+    s.fonts[gothic].family = None;
+    check!(settings_save(&s) == 0 && !has_pins_line(&path, "font_gothic=noto-sans") && !has_pins_line(&path, "font_gothic="));
+    check!(write_file_atomic(&path, b"font_gothic=\n") == 0);
+    check!(settings_load(&mut s) == 0 && s.fonts[gothic].family.is_none() && settings_kept("font_gothic").is_none());
+    check!(settings_save(&s) == 0 && !any_gothic_line(&path));
+    // the theme in use's font
+    s.theme = classic as i32;
+    s.fonts[classic].family = Some(1);
+    check!(settings_theme_font(&s).family == Some(1));
+    settings_theme_font_mut(&mut s).family = Some(2);
+    check!(s.fonts[classic].family == Some(2) && s.fonts[gothic].family.is_none());
+    // Retro's (#638): a family by default as Classic's is, but no line while it is that one, as Gothic has none
+    let retro = UiTheme::Retro as usize;
+    check!(THEME_FONTS[retro].font == "font_retro" && THEME_FONTS[retro].bold == "font_retro_bold");
+    let default = THEME_FONTS[retro].default;
+    let any_retro_line = |p: &str| read_file(p).is_some_and(|t| find(&t, "\nfont_retro").is_some());
+    check!(default.is_some_and(|f| FONT_FAMILIES[f].id == "cozette"));
+    check!(write_file_atomic(&path, b"theme=retro\nfont=atkinson\nfont_gothic=literata\n") == 0);
+    check!(settings_load(&mut s) == 0 && s.theme == retro as i32 && settings_theme_font(&s).family == default);
+    check!(settings_save(&s) == 0 && has_pins_line(&path, "theme=retro") && !any_retro_line(&path));
+    for (i, f) in FONT_FAMILIES.iter().enumerate() {
+        check!(write_file_atomic(&path, format!("font_retro={}\nfont=literata\n", f.id).as_bytes()) == 0);
+        check!(settings_load(&mut s) == 0 && s.fonts[retro].family == Some(i) && s.fonts[classic].family == Some(3));
+        check!(settings_save(&s) == 0 && has_pins_line(&path, &format!("font_retro={}", f.id)) == (Some(i) != default));
+    }
+    check!(write_file_atomic(&path, b"font_retro=file:Mine.ttf\nfont_retro_bold=file:Mine-Bold.ttf\n") == 0);
+    check!(settings_load(&mut s) == 0 && s.fonts[retro].file.as_str() == "Mine.ttf" && s.fonts[retro].bold.as_str() == "Mine-Bold.ttf");
+    check!(s.fonts[retro].family == default);
+    check!(settings_save(&s) == 0 && has_pins_line(&path, "font_retro=file:Mine.ttf") && has_pins_line(&path, "font_retro_bold=file:Mine-Bold.ttf"));
+    check!(write_file_atomic(&path, b"font_retro=comic-sans\n") == 0);
+    check!(settings_load(&mut s) == 0 && s.fonts[retro].family == default && settings_kept("font_retro").as_deref() == Some(&b"comic-sans"[..]));
+    check!(settings_save(&s) == 0 && has_pins_line(&path, "font_retro=comic-sans"));
     unlink(&path);
 }
 
@@ -2097,6 +2179,7 @@ fn test_store() {
     run!(shape_preferences_and_retired_bar_migration);
     run!(shape_corner_key);
     run!(font_key);
+    run!(theme_font_keys);
     run!(files_keys);
     run!(home_key);
     run!(pdf_gamma_key);

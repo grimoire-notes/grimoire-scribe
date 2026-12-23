@@ -437,7 +437,7 @@ impl WidgetRuntime {
                 DrawCmd::Rect { x, y, w, h, style } => {
                     let r = on_screen(body, x, y, w, h);
                     let fill = match style { 1 => 210, _ => 255 };
-                    ui_frame(c, r, ui_px(8.0), fill, true, 0);
+                    ui_frame_own_gray(c, r, ui_px(8.0), fill, true, 0);
                     ui_frame(c, r, ui_px(8.0), 0, false, ui_px(2.0));
                 }
                 DrawCmd::Text { x, y, w, h, text, px, center } => {

@@ -183,6 +183,7 @@ fn look(theme: UiTheme) -> &'static str {
     match theme {
         UiTheme::Gothic => "g",
         UiTheme::Classic => "c",
+        UiTheme::Retro => "r",
     }
 }
 
@@ -219,9 +220,9 @@ fn role(r: i32) -> (FontFace, f32) {
         2 => (FontFace::Bold, ui_text_size()),
         3 => (FontFace::Bold, ui_small_size()),
         4 => (FontFace::Title, ui_title_size()),
-        5 => (FontFace::Fixed, ui_text_size()),
-        6 => (FontFace::Fixed, ui_small_size()),
-        7 => (FontFace::Title, ui_title_size() * if ui_theme() == UiTheme::Gothic { 1.75 } else { 1.1 }),
+        5 => (ui_mono(false), ui_text_size()),
+        6 => (ui_mono(false), ui_small_size()),
+        7 => (FontFace::Title, ui_title_size() * if ui_theme() == UiTheme::Classic { 1.1 } else { 1.75 }),
         _ => (FontFace::Regular, ui_text_size()),
     }
 }
@@ -311,7 +312,17 @@ fn grimoires_own(c: &mut Canvas, body: Rect) {
     ui_card(c, at(20, 1010, rest(20), gui_row_h()), ButtonStyle::Plain);
     ui_rule(c, body.x + 20, body.x + body.w, body.y + 1150, ui_line(), 0);
     ui_icon(c, widget_icon("gear"), at(20, 1180, ui_row_icon(), ui_row_icon()), 0);
-    ui_icon(c, widget_icon("md-clock"), at(100, 1180, ui_row_icon(), ui_row_icon()), 170);
+    // (what does nothing now is gray, or in Retro black cut to half of itself, and what is muted is black there)
+    let retro = ui_theme() == UiTheme::Retro;
+    let (muted, disabled) = if retro { (0, 0) } else { (100, 170) };
+    let cut = |c: &mut Canvas, r: Rect| {
+        if retro {
+            grimoire::relief::relief_cut(c, r);
+        }
+    };
+    let clock = at(100, 1180, ui_row_icon(), ui_row_icon());
+    ui_icon(c, widget_icon("md-clock"), clock, disabled);
+    cut(c, clock);
     canvas_fill(c, at(200, 1180, 200, 60), 128);
     ui_frame(c, at(420, 1180, 200, 80), ui_card_radius(), 0, false, ui_line());
     ui_frame(c, at(640, 1180, 200, 80), ui_card_radius(), 0, true, ui_line());
@@ -333,10 +344,12 @@ fn grimoires_own(c: &mut Canvas, body: Rect) {
     text(c, at(20, 1340, 500, line_of(1)), "Small text", 1, 0, 0);
     text(c, at(540, 1340, 500, line_of(2)), "A label", 2, 1, 0);
     text(c, at(20, 1400, 500, line_of(3)), "A caption", 3, 2, 0);
-    text(c, at(540, 1400, 500, line_of(0)), "Muted", 0, 0, 100);
+    text(c, at(540, 1400, 500, line_of(0)), "Muted", 0, 0, muted);
     text(c, at(20, 1460, 900, line_of(4)), "A title", 4, 0, 0);
     text(c, at(20, 1540, 600, line_of(5)), "Mono 0123", 5, 0, 0);
-    text(c, at(640, 1540, 400, line_of(6)), "mono small", 6, 0, 170);
+    let small = at(640, 1540, 400, line_of(6));
+    text(c, small, "mono small", 6, 0, disabled);
+    cut(c, small);
     text(c, at(20, 1600, 1000, line_of(7)), "Display", 7, 0, 0);
     // (a text with WRAP: its own lines, one under the other, the block as tall as its lines)
     for (k, s) in ["First line", "Second line", "Third"].iter().enumerate() {
@@ -364,7 +377,8 @@ fn each_element_given_no_size_is_grimoires_own_pixel_for_pixel() {
     let root = fresh_root("own");
     let cmds = page();
     // (the page of text_lines asks for room for two lines of the body role: 52 px in every theme and family here)
-    let looks: Vec<(UiTheme, usize)> = vec![(UiTheme::Gothic, 0), (UiTheme::Classic, 0), (UiTheme::Classic, 1), (UiTheme::Classic, 2), (UiTheme::Classic, 3)];
+    let looks: Vec<(UiTheme, usize)> =
+        vec![(UiTheme::Gothic, 0), (UiTheme::Classic, 0), (UiTheme::Classic, 1), (UiTheme::Classic, 2), (UiTheme::Classic, 3), (UiTheme::Retro, 4)];
     for host in HOSTS {
         for &(theme, family) in &looks {
             ui_set_theme(theme);
@@ -464,7 +478,7 @@ fn metric_answers_the_sizes_grimoires_screens_use_and_minus_one_for_an_id_it_doe
     let root = fresh_root("metric");
     let ids: Vec<i32> = vec![1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 30, 31, 32, 33, 34, 35, 36, 37, 40, 41, 42, 43, 44, 0, -1, 26, 29, 38, 45, 99, MAX, MIN];
     for host in HOSTS {
-        for (theme, family) in [(UiTheme::Gothic, 0), (UiTheme::Classic, 0), (UiTheme::Classic, 3)] {
+        for (theme, family) in [(UiTheme::Gothic, 0), (UiTheme::Classic, 0), (UiTheme::Classic, 3), (UiTheme::Classic, 4), (UiTheme::Classic, 5), (UiTheme::Retro, 4)] {
             ui_set_theme(theme);
             font_set_family(family);
             let got = results(host, &format!("test.kit.metric.{}.{}.{family}", tag(host), look(theme)), ids.iter().map(|&id| kept("metric", &[id])).collect(), &Texts::default());
@@ -472,12 +486,18 @@ fn metric_answers_the_sizes_grimoires_screens_use_and_minus_one_for_an_id_it_doe
                 Host::Widget => WIDGET_BODY,
                 Host::App => app_body(),
             };
-            let gothic = theme == UiTheme::Gothic;
+            // (a page's title, a card's corners and its outline, the number THEME answers, and the grays of muted text,
+            // of a disabled control and of an outline)
+            let (title, corner, line, number, muted, disabled, rule) = match theme {
+                UiTheme::Gothic => (112, 16, 3, 0, 100, 170, 140),
+                UiTheme::Classic => (70, 22, 3, 1, 100, 170, 140),
+                UiTheme::Retro => (112, 0, 4, 2, 0, 0, 0),
+            };
             let want: Vec<i64> = vec![
                 44,
                 34,
                 64,
-                if gothic { 112 } else { 70 },
+                title,
                 line_of(0) as i64,
                 line_of(1) as i64,
                 line_of(4) as i64,
@@ -497,12 +517,13 @@ fn metric_answers_the_sizes_grimoires_screens_use_and_minus_one_for_an_id_it_doe
                 24,
                 16,
                 30,
-                if gothic { 16 } else { 22 },
-                3,
+                corner,
+                line,
                 1000,
                 300,
-                if gothic { 0 } else { 1 },
-                if gothic { 5 } else { family as i64 },
+                number,
+                // (Cozette is 6 and creep2 7: 4 is the reader's own font, 5 Gothic's own faces)
+                if theme == UiTheme::Gothic { 5 } else { [0, 1, 2, 3, 6, 7][family] },
                 // (a widget's: the notebook's status bar; an app's that shows it: its own)
                 gui_status_h() as i64,
                 -1,
@@ -510,9 +531,9 @@ fn metric_answers_the_sizes_grimoires_screens_use_and_minus_one_for_an_id_it_doe
                 body.h as i64,
                 0,
                 255,
-                100,
-                170,
-                140,
+                muted,
+                disabled,
+                rule,
             ];
             assert_eq!(&got[..want.len()], &want[..], "{host:?} {theme:?} {family}");
             assert!(got[want.len()..].iter().all(|&v| v == -1), "{host:?}: ids this level does not have: {:?}", &got[want.len()..]);
@@ -734,7 +755,7 @@ fn each_call_takes_its_charge_from_the_calls_budget_the_same_in_both_hosts() {
         near(charged(host, &h("line"), line(0.0, 100.0, 400.0, 100.0, 4.0, 0), line(-500.0, -500.0, -400.0, -500.0, 4.0, 0), &letters), 7 * (16 + 404 * 2), "a level line 4 wide");
         // (the pager: two buttons of three frames and an icon each, and its count)
         let arrow = 3 * frame(130, 90, 32) + 90 * 90 * 2;
-        let count = drawn_text_charge(3, ui_small_size(), FontFace::Fixed);
+        let count = drawn_text_charge(3, ui_small_size(), ui_mono(false));
         near(charged(host, &h("pager"), call("pager", &[1, 2, 0, 0, 1000, 1, 3]), call("pager", &[1, 2, 0, 0, 1000, 0, 1]), &letters), 2 * arrow + count, "a pager");
     }
     let _ = std::fs::remove_dir_all(&root);
@@ -1044,7 +1065,7 @@ fn an_apps_hit_regions_are_those_of_its_last_drawing_pass() {
 fn wrapped_text_centres_its_block_and_cuts_its_last_line_short_and_a_right_text_too_wide_is_drawn_as_left() {
     let root = fresh_root("textrules");
     for host in HOSTS {
-        for theme in [UiTheme::Gothic, UiTheme::Classic] {
+        for theme in UiTheme::ALL {
             ui_set_theme(theme);
             let lh = line_of(0);
             let (f, px) = role(0);
@@ -1083,6 +1104,20 @@ fn wrapped_text_centres_its_block_and_cuts_its_last_line_short_and_a_right_text_
             let (right, _) = one("right", &[K::Text(20, 100, 120, 0, "A text far wider than its room", 0, 2)]);
             let (left, _) = one("left", &[K::Text(20, 100, 120, 0, "A text far wider than its room", 0, 0)]);
             assert!(right.px == left.px, "{host:?} {theme:?}");
+            // In a pixel font of #628 it keeps the role's size at every alignment: "..." after as much as fits, not
+            // the whole text a step smaller, which is the way of Grimoire's own labels.
+            font_set_theme_family(theme, font_family_find(b"creep2"));
+            let mut sizes = Vec::new();
+            for align in 0..3 {
+                let (c, body) = one(&format!("small{align}"), &[K::Text(20, 100, 200, line_of(1), "Reading list today", 1, align)]);
+                let ink: Vec<i32> = (0..200 * line_of(1))
+                    .filter(|i| c.px[((body.y + 100 + i / 200) * c.stride + body.x + 20 + i % 200) as usize] < 128)
+                    .collect();
+                let rows = (ink[0] / 200, ink[ink.len() - 1] / 200);
+                sizes.push((ink.len(), rows));
+            }
+            assert!(sizes[0] == sizes[1] && sizes[0] == sizes[2], "{host:?} {theme:?}: {sizes:?}");
+            font_set_theme_family(theme, None);
         }
     }
     ui_set_theme(UiTheme::Gothic);
@@ -1336,7 +1371,7 @@ fn a_packages_text_is_not_reported_to_the_translations_fit_check() {
         K::Select(-1, 0, 780, 200, 0, long, long),
         K::Checkbox(-1, 0, 880, 200, 0, long, 0),
     ];
-    for theme in [UiTheme::Gothic, UiTheme::Classic] {
+    for theme in UiTheme::ALL {
         ui_set_theme(theme);
         for host in HOSTS {
             let mut rt = loaded(&format!("test.kit.fit.{}.{}", tag(host), look(theme)), &pass(host, &cmds));
@@ -1383,7 +1418,7 @@ fn kit_lines_breaks_at_the_texts_own_lines_and_between_words_and_a_long_word_bet
     let root = fresh_root("lines");
     let (f, px) = (FontFace::Regular, 44.0);
     let w = 400;
-    for theme in [UiTheme::Gothic, UiTheme::Classic] {
+    for theme in UiTheme::ALL {
         ui_set_theme(theme);
         let lines = kit_lines(f, px, "one two three four five six seven eight nine ten\nshort\n\nlast", w);
         assert!(lines.iter().all(|l| font_measure(f, px, l) <= w), "{lines:?}");

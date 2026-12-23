@@ -31,7 +31,7 @@
 use crate::bgwork_copy::{copy_refusal, copy_request, CopyFail, CopyTo};
 use crate::bgwork_previews::{CoverTiles, TileShow, PREVIEW_H, PREVIEW_W};
 use crate::fsview::*;
-use crate::globalui::{gui_header, gui_margin};
+use crate::globalui::{gui_ground_on, gui_ground_text, gui_header, gui_margin, gui_page_panel_over, gui_pager_rule};
 use crate::home::{home_folder_ok, Home};
 use crate::prelude::*;
 
@@ -691,10 +691,11 @@ pub struct Browser {
     /// a tick; begun once (a trash that cannot be read gives no sizes), and again after each write
     sizes: Option<TrashSizes>,
     sizes_tried: bool,
-    /// the fonts Settings names (issue #144): Classic's own font and its Bold file, each a path under grimoire/fonts
-    /// as settings.ini keeps it ("" for none). The host's, noted before a card acts: Delete refuses such a file (and
-    /// a folder that holds one), and Rename takes the names along
-    pub fonts_named: [String; 2],
+    /// the fonts Settings names (issue #144): each theme's own font and its Bold file (#618: two a theme, in
+    /// UiTheme's order), each a path under grimoire/fonts as settings.ini keeps it ("" for none). The host's,
+    /// noted before a card acts: Delete refuses such a file (and a folder that holds one), and Rename takes the
+    /// names along
+    pub fonts_named: Vec<String>,
     /// a rename inside grimoire/fonts just done: the item's path under that folder before and after, for the host
     /// (`font_follows`: what its check found goes with it, and Settings has `fonts_named` as it is now)
     font_renamed: Option<(String, String)>,
@@ -821,6 +822,10 @@ pub(crate) fn empty_size(b: u64) -> String {
     }
 }
 
+// The panel the list is on in a theme with a desk: it ends at the pager's rule.
+fn page_panel(aw: i32, ah: i32) -> Rect {
+    gui_page_panel_over(aw, ah - u(170.0) - 2 * ui_unit())
+}
 fn u(v: f32) -> i32 {
     ui_px(v)
 }
@@ -2415,8 +2420,8 @@ impl Browser {
         None
     }
 
-    /// Whether the item is a font Settings names (Classic's own font, or its Bold file), or the folder that holds
-    /// one: not deleted ("Font in use."), since Settings would be left naming a file that is gone.
+    /// Whether the item is a font Settings names (a theme's own font, or its Bold file: either theme's, #618), or the
+    /// folder that holds one: not deleted ("Font in use."), since Settings would be left naming a file that is gone.
     fn font_in_use(&self, p: &StoragePath, stat: &FsStat) -> bool {
         self.fonts_named.iter().any(|rel| self.font_part(p, stat, rel).is_some())
     }
@@ -3385,10 +3390,16 @@ impl Browser {
     fn font_follows(&mut self, a: &mut App) {
         let Some((old, new)) = self.font_renamed.take() else { return };
         crate::userfonts::userfonts_renamed(&old, &new);
-        let [font, bold] = &self.fonts_named;
-        if a.settings.font_file.as_str() != font || a.settings.font_bold.as_str() != bold {
-            a.settings.font_file.set(font);
-            a.settings.font_bold.set(bold);
+        let mut changed = false;
+        for (f, pair) in a.settings.fonts.iter_mut().zip(self.fonts_named.chunks(2)) {
+            let [font, bold] = pair else { continue };
+            if f.file.as_str() != font || f.bold.as_str() != bold {
+                f.file.set(font);
+                f.bold.set(bold);
+                changed = true;
+            }
+        }
+        if changed {
             settings_save(&a.settings);
             crate::userfonts::userfonts_apply(a);
         }
@@ -3403,9 +3414,9 @@ impl Browser {
         settings_save(&a.settings);
     }
 
-    /// The fonts Settings names, noted before a card or the rename keyboard acts (`fonts_named`).
+    /// The fonts Settings names, every theme's, noted before a card or the rename keyboard acts (`fonts_named`).
     fn note_fonts(&mut self, a: &App) {
-        self.fonts_named = [a.settings.font_file.as_str().to_string(), a.settings.font_bold.as_str().to_string()];
+        self.fonts_named = a.settings.fonts.iter().flat_map(|f| [f.file.as_str().to_string(), f.bold.as_str().to_string()]).collect();
     }
 
     /// Delete on the open card: the item checked again and not held; then the card asks, as the Library asks before a
@@ -3652,7 +3663,7 @@ impl Browser {
         self.per_last = per;
         self.screen = self.screen.min(self.rows.len().saturating_sub(1) / per);
         let c = &mut a.screen;
-        canvas_fill(c, Rect::new(0, 0, aw, ah), 255);
+        gui_ground_on(c, page_panel(aw, ah), Rect::new(0, 0, aw, ah));
         let m = gui_margin();
         // (no Back at the folder that is home, 2.2, issue #160: nothing is further up for it, as at the Library's
         // top, and the title stands where the Library's does; the path bar's parts still open the folders above)
@@ -3754,11 +3765,14 @@ impl Browser {
         let pages = self.pages(ah);
         let y = ah - u(170.0);
         let c = &mut a.screen;
-        ui_rule(c, 0, aw, y - u(10.0), u(3.0), 0);
+        gui_pager_rule(c, aw, y - u(10.0), u(3.0));
         let pr = Rect::new(m, y + u(15.0), u(220.0), u(170.0) - u(30.0));
         let nr = Rect::new(aw - m - u(220.0), pr.y, u(220.0), pr.h);
         ui_button(c, pr, IconKind::Prev, "", if self.screen > 0 { ButtonStyle::Plain } else { ButtonStyle::Disabled });
         ui_button(c, nr, IconKind::Next, "", if self.screen + 1 < pages { ButtonStyle::Plain } else { ButtonStyle::Disabled });
+        for r in [pr, nr] {
+            ui_seat(c, Rect::new(0, 0, aw, ah), r, 2 * ui_unit());
+        }
         if self.screen > 0 {
             hits_add(&mut self.hits, pr, B_PREV, 0);
         }
@@ -3767,7 +3781,7 @@ impl Browser {
         }
         // TRANSLATORS: between the Library's page buttons (1320 px at 44 px).
         let pl = cformat!(tr("Page %d of %d"), self.screen as i32 + 1, pages as i32);
-        font_draw_centered(c, FontFace::Bold, ui_text_size(), Rect::new(pr.x + pr.w, pr.y, nr.x - pr.x - pr.w, pr.h), &pl, 0);
+        gui_ground_text(c, Rect::new(pr.x + pr.w, pr.y, nr.x - pr.x - pr.w, pr.h), FontFace::Bold, ui_text_size(), &pl);
         if self.card.is_some() {
             self.draw_card(a);
         }
@@ -3813,13 +3827,13 @@ impl Browser {
             let iw = u(70.0);
             let w = (u(30.0) + iw + u(14.0) + font_measure(FontFace::Bold, small, label) + u(30.0)).clamp(u(220.0), band.w / 3);
             let r = Rect::new(x_right - w, band.y + u(10.0), w, band.h - u(20.0));
-            ui_frame(c, r, u(16.0), 255, true, 0);
-            ui_frame(c, r, u(16.0), 0, false, u(3.0));
-            ui_icon(c, icon, Rect::new(r.x + u(24.0), r.y + (r.h - iw) / 2, iw, iw), 0);
-            let tx = r.x + u(24.0) + iw + u(14.0);
+            ui_box(c, r, u(16.0), 0, u(3.0));
+            let b = ui_room(r);
+            ui_icon(c, icon, Rect::new(b.x + u(24.0), b.y + (b.h - iw) / 2, iw, iw), 0);
+            let tx = b.x + u(24.0) + iw + u(14.0);
             // (a word, not a name: the fit check hears of one cut short; one too long for a third of a narrow
             // screen's bar, #365, takes two lines)
-            ui_text(c, FontFace::Bold, small, small, Rect::new(tx, r.y, r.x + r.w - tx - u(20.0), r.h), label, 2, false, 0);
+            ui_text(c, FontFace::Bold, small, small, Rect::new(tx, b.y, b.x + b.w - tx - u(20.0), b.h), label, 2, false, 0);
             r
         };
         // (none in the trash: it keeps its own order, by the time in each name, and lists all it holds. Its one chip
@@ -3968,15 +3982,18 @@ impl Browser {
         let mut drawn: Vec<(String, bool)> = Vec::new();
         for (k, &(id, icon, label, on)) in chips.iter().enumerate().rev() {
             let r = Rect::new(x - ws[k], band.y + u(10.0), ws[k], band.h - u(20.0));
-            let ink = if on { 0 } else { 160 };
-            ui_frame(c, r, u(16.0), 255, true, 0);
-            ui_frame(c, r, u(16.0), ink, false, u(3.0));
+            let gray = if on { 0 } else { 160 };
+            ui_box(c, r, u(16.0), gray, u(3.0));
+            let (b, ink) = (ui_room(r), ui_gray(gray));
             if icon == IconKind::None {
-                ui_text(c, FontFace::Bold, small, small, Rect::new(r.x + u(20.0), r.y, r.w - u(40.0), r.h), label, 2, true, ink);
+                ui_text(c, FontFace::Bold, small, small, Rect::new(b.x + u(20.0), b.y, b.w - u(40.0), b.h), label, 2, true, ink);
             } else {
-                ui_icon(c, icon, Rect::new(r.x + u(24.0), r.y + (r.h - iw) / 2, iw, iw), ink);
-                let tx = r.x + u(24.0) + iw + u(14.0);
-                ui_text(c, FontFace::Bold, small, small, Rect::new(tx, r.y, r.x + r.w - tx - u(20.0), r.h), label, 2, false, ink);
+                ui_icon(c, icon, Rect::new(b.x + u(24.0), b.y + (b.h - iw) / 2, iw, iw), ink);
+                let tx = b.x + u(24.0) + iw + u(14.0);
+                ui_text(c, FontFace::Bold, small, small, Rect::new(tx, b.y, b.x + b.w - tx - u(20.0), b.h), label, 2, false, ink);
+            }
+            if !on {
+                ui_cut(c, rect_inflate(r, -u(8.0)));
             }
             if on {
                 hits_add(&mut self.hits, r, id, 0);
@@ -3994,8 +4011,7 @@ impl Browser {
     fn draw_check_box(c: &mut Canvas, place: Rect, on: bool) {
         let s = u(76.0).min(place.w).min(place.h);
         let b = Rect::new(place.x + (place.w - s) / 2, place.y + (place.h - s) / 2, s, s);
-        ui_frame(c, b, u(10.0), if on { 0 } else { 255 }, true, 0);
-        ui_frame(c, b, u(10.0), 0, false, u(4.0));
+        ui_tick_box(c, b, u(10.0), on, u(4.0));
         if on {
             ui_icon(c, IconKind::Check, rect_inflate(b, -u(12.0)), 255);
         }
@@ -4083,10 +4099,11 @@ impl Browser {
         let boxed = selecting && self.selectable(row);
         let picked = boxed && self.is_selected(row);
         let more = !selecting && self.has_card(i);
-        canvas_fill(c, Rect::new(r.x - u(4.0), r.y - u(4.0), r.w + u(8.0), r.h + u(8.0)), 255);
-        ui_frame(c, r, u(12.0), 0, false, if picked { u(9.0) } else { u(3.0) });
+        gui_ground_on(c, page_panel(c.w, c.h), Rect::new(r.x - u(4.0), r.y - u(4.0), r.w + u(8.0), r.h + u(8.0)));
+        let bright = ui_row_pick_box(c, r, u(12.0), picked, u(9.0), u(3.0));
+        let r = ui_room(r);
         // (a file Grimoire cannot use, and a link, greyed: Show all lists them so the folder is seen whole)
-        let ink = if matches!(row.kind, RowKind::Other | RowKind::Link) { 110 } else { 0 };
+        let ink = if !picked && matches!(row.kind, RowKind::Other | RowKind::Link) { ui_gray(110) } else { bright };
         ui_icon(c, Self::row_icon(row), Rect::new(r.x + u(20.0), r.y + u(20.0), u(90.0), r.h - u(40.0)), ink);
         let right = if more || boxed { u(150.0) } else { u(30.0) };
         let tx = r.x + u(140.0);
@@ -4100,7 +4117,7 @@ impl Browser {
             (Rect::new(tx, r.y + u(10.0), tw, r.h * 55 / 100), Rect::new(tx, r.y + r.h * 55 / 100, tw, r.h * 40 / 100))
         };
         if matches!(row.kind, RowKind::Place | RowKind::Look | RowKind::ShowCard) {
-            font_draw_left(c, FontFace::Bold, ui_text_size(), name_r, &label, 0);
+            font_draw_left(c, FontFace::Bold, ui_text_size(), name_r, &label, bright);
         } else {
             font_draw_left_name(c, FontFace::Bold, ui_text_size(), name_r, &label, ink);
         }
@@ -4111,12 +4128,12 @@ impl Browser {
                 // right of the row under its name (about 260 px at 34 px).
                 let t = tr("has notes");
                 let w = (font_measure(FontFace::Bold, ui_small_size(), t) + u(20.0)).min(sub_r.w / 2);
-                font_draw_left(c, FontFace::Bold, ui_small_size(), Rect::new(sub_r.x + sub_r.w - w, sub_r.y, w, sub_r.h), t, 0);
+                font_draw_left(c, FontFace::Bold, ui_small_size(), Rect::new(sub_r.x + sub_r.w - w, sub_r.y, w, sub_r.h), t, bright);
                 sw = sub_r.w - w - u(20.0);
             }
             let r2 = Rect::new(sub_r.x, sub_r.y, sw, sub_r.h);
             if row.kind == RowKind::Place || row.kind == RowKind::Dir {
-                font_draw_left_name(c, FontFace::Regular, ui_small_size(), r2, &sub, 0);
+                font_draw_left_name(c, FontFace::Regular, ui_small_size(), r2, &sub, bright);
             } else {
                 font_draw_left(c, FontFace::Regular, ui_small_size(), r2, &sub, ink);
             }
@@ -4159,7 +4176,7 @@ impl Browser {
     /// pixel), the hourglass while it is to come, else the kind's icon; its name under it, and under that what the
     /// list's row says of an import.
     fn draw_tile(&mut self, c: &mut Canvas, r: Rect, i: usize) {
-        canvas_fill(c, rect_inflate(r, u(4.0)), 255);
+        gui_ground_on(c, page_panel(c.w, c.h), rect_inflate(r, u(4.0)));
         let name_h = u(70.0);
         let pic = Rect::new(r.x, r.y, r.w, r.h - name_h - u(10.0));
         let s = (pic.w as f32 / PREVIEW_W as f32).min(pic.h as f32 / PREVIEW_H as f32).min(1.0);
@@ -4169,7 +4186,7 @@ impl Browser {
         let show = self.tile_show(i);
         let says = self.tile_says(i);
         let row = &self.rows[i];
-        let ink = if matches!(row.kind, RowKind::Other | RowKind::Link) { 110 } else { 0 };
+        let ink = if matches!(row.kind, RowKind::Other | RowKind::Link) { ui_gray(110) } else { 0 };
         match show {
             TileShow::Preview => {
                 if let Some(p) = row.stat.and_then(|st| self.covers.preview(&row.path, &st)) {
@@ -4182,7 +4199,7 @@ impl Browser {
                 ui_icon(c, Self::row_icon(row), Rect::new(bx.x + (bx.w - s) / 2, bx.y + (bx.h - s) / 2, s, s), ink);
             }
         }
-        ui_frame(c, bx, u(8.0), 0, false, u(3.0));
+        ui_picture_frame(c, bx, u(8.0), 0, u(3.0));
         // (while selecting, 2.4, issue #481: a tile that can be selected has a round box in its corner, filled with a
         // check and its frame heavier when it is selected)
         if self.sel.is_some() && self.selectable(row) {
@@ -4192,8 +4209,7 @@ impl Browser {
             }
             let m = u(64.0).min(bx.w / 3).max(1);
             let cr = Rect::new(bx.x + bx.w - m - u(10.0), bx.y + u(10.0), m, m);
-            ui_frame(c, cr, m / 2, if picked { 0 } else { 255 }, true, 0);
-            ui_frame(c, cr, m / 2, 0, false, u(4.0));
+            ui_tick_box(c, cr, m / 2, picked, u(4.0));
             if picked {
                 ui_icon(c, IconKind::Check, rect_inflate(cr, -u(10.0)), 255);
             }
@@ -4276,10 +4292,11 @@ impl Browser {
             let mut hits = HitList::default();
             for (i, (id, arg, icon, label)) in lines.iter().enumerate() {
                 let r = Rect::new(inner.x, inner.y + i as i32 * (rh + gap), inner.w, rh);
-                ui_frame(c, r, u(16.0), 255, true, 0);
-                ui_frame(c, r, u(16.0), 0, false, if matches!(*id, B_DELETE_YES | B_EMPTY_YES | B_SEL_YES | B_PURGE_YES) { u(6.0) } else { u(3.0) });
-                ui_icon(c, *icon, Rect::new(r.x + u(20.0), r.y + u(15.0), rh - u(30.0), rh - u(30.0)), 0);
-                font_draw_left(c, FontFace::Bold, ui_text_size(), Rect::new(r.x + rh + u(10.0), r.y, r.w - rh - u(30.0), r.h), label, 0);
+                ui_box(c, r, u(16.0), 0, if matches!(*id, B_DELETE_YES | B_EMPTY_YES | B_SEL_YES | B_PURGE_YES) { u(6.0) } else { u(3.0) });
+                let b = ui_room(r);
+                let isz = b.h - u(30.0);
+                ui_icon(c, *icon, Rect::new(b.x + u(20.0), b.y + u(15.0), isz, isz), 0);
+                font_draw_left(c, FontFace::Bold, ui_text_size(), Rect::new(b.x + rh + u(10.0), b.y, b.w - rh - u(30.0), b.h), label, 0);
                 hits_add(&mut hits, r, *id, *arg);
             }
             self.card = Some(Card { rect, hits, asked: rect, ..card });
@@ -4308,8 +4325,7 @@ impl Browser {
         };
         let rect = popout_place(cw, ch, anchor, Rect::new(0, 0, aw, ah), &[]);
         let c = &mut a.screen;
-        ui_frame(c, rect, u(24.0), 255, true, 0);
-        ui_frame(c, rect, u(24.0), 0, false, u(6.0));
+        ui_panel(c, rect, u(24.0), u(6.0));
         let inner = rect_inflate(rect, -u(24.0));
         let mut hits = HitList::default();
         font_draw_left_name(c, FontFace::Regular, ui_small_size(), Rect::new(inner.x + u(8.0), inner.y, inner.w - u(16.0), u(80.0)), &details, 0);
@@ -4323,10 +4339,12 @@ impl Browser {
             // (a picture's copy is the task's action in the picture pick, a font's in the font pick; in Files neither
             // of a picture's two is first, and a font's one is a row as the others)
             let primary = matches!(*id, B_CARD_IMPORT | B_CARD_PICTURES | B_CARD_NOTEBOOK | B_CARD_RESTORE) || (self.pick() && matches!(*id, B_CARD_TEMPLATE | B_CARD_PHOTO | B_CARD_FONT));
-            ui_frame(c, r, u(16.0), 255, true, 0);
-            ui_frame(c, r, u(16.0), 0, false, if primary { u(6.0) } else { u(3.0) });
-            ui_icon(c, *icon, Rect::new(r.x + u(20.0), r.y + u(15.0), rh - u(30.0), rh - u(30.0)), 0);
-            let text = Rect::new(r.x + rh + u(10.0), r.y, r.w - rh - u(30.0), r.h);
+            let st = if primary { ButtonStyle::Primary } else { ButtonStyle::Plain };
+            ui_row_state_box(c, r, u(16.0), st, if primary { u(6.0) } else { u(3.0) });
+            let b = ui_room(r);
+            let isz = b.h - u(30.0);
+            ui_icon(c, *icon, Rect::new(b.x + u(20.0), b.y + u(15.0), isz, isz), 0);
+            let text = Rect::new(b.x + rh + u(10.0), b.y, b.w - rh - u(30.0), b.h);
             if *id == B_HOME_GO {
                 // (it ends in a folder's name, which is cut short as names are)
                 ui_text_name(c, FontFace::Bold, ui_text_size(), ui_small_size(), text, label, 2, 0);
@@ -6552,8 +6570,8 @@ mod tests {
         assert_eq!(card_named(&mut p, "Book.pdf").1, ["Import as notebook", "Cancel"]);
     }
 
-    // The font in use (issue #144). Settings names Classic's own font, and its Bold file, by their paths under
-    // grimoire/fonts. Delete of such a file, or of the folder that holds one, is refused ("Font in use.") before its
+    // The font in use (issue #144). Settings names each theme's own font, and its Bold file, by their paths under
+    // grimoire/fonts (two a theme since #618: a font chosen for the theme not in use counts as much). Delete of such a file, or of the folder that holds one, is refused ("Font in use.") before its
     // question and at the question's Delete, and nothing is moved; another font is deleted as any file. Rename
     // takes the names along: the font's own file, its Bold file, and the folder they are in each leave
     // `fonts_named` with the new path, and say what was renamed for the host. A new name that would make a path
@@ -6574,7 +6592,7 @@ mod tests {
         i18n_set("en");
         let mut b = Browser::default();
         assert!(b.open(PickSpec::place(), FilesPrefs { card: true, ..Default::default() }));
-        b.fonts_named = ["Mine.ttf".to_string(), "Mine-Bold.ttf".to_string()];
+        b.fonts_named = vec!["Mine.ttf".to_string(), "Mine-Bold.ttf".to_string()];
         assert!(b.go(sp("grimoire/fonts")));
         let in_use = Err(("Font in use.".to_string(), Then::Nothing));
         for name in ["Mine.ttf", "Mine-Bold.ttf"] {
@@ -6603,7 +6621,7 @@ mod tests {
         b.open_card(row_of(&b, "Yours.ttf"));
         assert_eq!(b.delete_ask(), in_use);
         // a font in a folder: the folder that holds it is not deleted, and renamed it takes both names along
-        b.fonts_named = ["Fam/In.ttf".to_string(), "Fam/In-Bold.ttf".to_string()];
+        b.fonts_named = vec!["Fam/In.ttf".to_string(), "Fam/In-Bold.ttf".to_string()];
         b.open_card(row_of(&b, "Fam"));
         assert_eq!(b.delete_ask(), in_use, "the folder holds the font in use");
         assert_eq!(b.rename_begin(), Ok(b"Fam".to_vec()));
@@ -6621,16 +6639,32 @@ mod tests {
         assert!(b.go(sp("grimoire/fonts")));
         let deep = format!("{}.ttf", "D".repeat(120));
         std::fs::write(format!("{f}/Family/{deep}"), b"a font of a long name").unwrap();
-        b.fonts_named = [format!("Family/{deep}"), String::new()];
+        b.fonts_named = vec![format!("Family/{deep}"), String::new()];
         b.open_card(row_of(&b, "Family"));
         assert_eq!(b.rename_begin(), Ok(b"Family".to_vec()));
         assert_eq!(b.rename_to(long.as_bytes()), Err(("Name too long.".to_string(), Then::Keyboard)));
         assert_eq!(names(&f), ["Family", "Yours-Bold.ttf", "Yours.ttf"]);
         assert!(b.font_renamed.is_none());
+        // a font chosen for the other theme (#618): Gothic's pair first, Classic's after; refused, and renamed it
+        // takes that theme's name along
+        b.fonts_named = vec!["Yours.ttf".to_string(), String::new(), String::new(), String::new()];
+        b.open_card(row_of(&b, "Yours.ttf"));
+        assert_eq!(b.delete_ask(), in_use, "the font of the theme not in use");
+        assert_eq!(b.rename_begin(), Ok(b"Yours.ttf".to_vec()));
+        assert!(b.rename_to(b"Theirs.ttf").is_ok());
+        assert_eq!(b.fonts_named, ["Theirs.ttf", "", "", ""]);
+        assert_eq!(b.font_renamed.take(), Some(("Yours.ttf".to_string(), "Theirs.ttf".to_string())));
+        b.fonts_named = vec![String::new(), String::new(), "Theirs.ttf".to_string(), String::new()];
+        b.open_card(row_of(&b, "Theirs.ttf"));
+        assert_eq!(b.delete_ask(), in_use, "Classic's, Gothic in use");
+        assert_eq!(b.rename_begin(), Ok(b"Theirs.ttf".to_vec()));
+        assert!(b.rename_to(b"Yours.ttf").is_ok());
+        assert_eq!(b.fonts_named, ["", "", "Yours.ttf", ""]);
+        b.font_renamed = None;
         // a file elsewhere of a font's name is no font in use
         std::fs::create_dir_all(format!("{base}/grimoire/templates")).unwrap();
         std::fs::write(format!("{base}/grimoire/templates/Yours.ttf"), b"not in fonts").unwrap();
-        b.fonts_named = ["Yours.ttf".to_string(), String::new()];
+        b.fonts_named = vec!["Yours.ttf".to_string(), String::new()];
         b.prefs.show = 1;
         assert!(b.go(sp("grimoire/templates")));
         b.open_card(row_of(&b, "Yours.ttf"));
@@ -8207,7 +8241,7 @@ mod tests {
         bg_queue(BgKind::ImportFolder, None, Some("grimoire/photos/Album"), 0.0, false);
         std::fs::write(format!("{ph}/c.new"), b"another picture").unwrap();
         std::fs::rename(format!("{ph}/c.new"), format!("{ph}/c.jpg")).unwrap();
-        b.fonts_named = ["Trip/Mine.ttf".to_string(), String::new()];
+        b.fonts_named = vec!["Trip/Mine.ttf".to_string(), String::new()];
         std::fs::create_dir_all(format!("{base}/grimoire/fonts/Trip")).unwrap();
         std::fs::write(format!("{base}/grimoire/fonts/Trip/Mine.ttf"), b"ttf").unwrap();
         // (a font in use in this folder's terms: Trip here is not grimoire/fonts/Trip, so it goes)

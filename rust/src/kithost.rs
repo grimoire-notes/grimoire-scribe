@@ -22,11 +22,12 @@ use crate::apphost::{
     APP_ICON_NAME_MAX, APP_ICON_PX_MAX, APP_LINE_WIDTH_MAX, APP_TEXT_PX_MAX,
 };
 use crate::globalui::{
-    gui_button, gui_button_h, gui_button_row, gui_button_row_need_w, gui_chip, gui_chip_h, gui_chip_w, gui_field_h, gui_gap, gui_gothic, gui_head_h,
+    gui_button, gui_button_h, gui_button_row, gui_button_row_need_w, gui_chip, gui_chip_h, gui_chip_w, gui_field_h, gui_gap, gui_head_h,
     gui_icon_button, gui_margin, gui_page_title_px, gui_row_h, gui_row_min_h, gui_select, gui_select_h, gui_text_field,
     gui_top_button_h, GUI_GRAY_DISABLED, GUI_GRAY_MUTED, GUI_GRAY_RULE,
 };
 use crate::prelude::*;
+use crate::theme::{Grays, KitButton};
 use crate::wasmhost::{in_body, line_in_reach, on_screen, TextCharge};
 use wasmi::{Caller, FuncType, Linker, Val, ValType};
 
@@ -170,15 +171,14 @@ pub fn kit_metric(id: i32, body: (i32, i32), status_bar_h: i32) -> i32 {
         M_LINE => ui_line(),
         M_SCALE_MILLI => ui_px(1000.0),
         M_DPI => ui_px(300.0),
-        M_THEME => (ui_theme() == UiTheme::Classic) as i32,
-        // (Classic's family of Settings > Font, 4 for the reader's own font, and 5 for Gothic's faces)
+        M_THEME => spec().kit_number,
+        // (the theme's font of Settings > Font: its family's number, 4 for the reader's own font, and 5 for Gothic's
+        // own faces; #618: Gothic too can have a font chosen; #628: 6 and 7)
         M_FONT => {
-            if gui_gothic() {
-                5
-            } else if font_own() {
+            if font_look() > FONT_FAMILIES.len() {
                 4
             } else {
-                font_family() as i32
+                font_theme_family(ui_theme()).map_or(5, |f| FONT_FAMILIES[f].kit)
             }
         }
         M_STATUS_BAR_H => status_bar_h,
@@ -188,9 +188,9 @@ pub fn kit_metric(id: i32, body: (i32, i32), status_bar_h: i32) -> i32 {
         M_BODY_H => body.1,
         M_GRAY_INK => 0,
         M_GRAY_PAPER => 255,
-        M_GRAY_MUTED => GUI_GRAY_MUTED as i32,
-        M_GRAY_DISABLED => GUI_GRAY_DISABLED as i32,
-        M_GRAY_RULE => GUI_GRAY_RULE as i32,
+        M_GRAY_MUTED => ui_gray(GUI_GRAY_MUTED) as i32,
+        M_GRAY_DISABLED => ui_gray(GUI_GRAY_DISABLED) as i32,
+        M_GRAY_RULE => ui_gray(GUI_GRAY_RULE) as i32,
         M_KEYS_FAST => 1,
         _ => -1,
     }
@@ -214,8 +214,8 @@ pub fn role_face(role: i32) -> (FontFace, f32) {
         ROLE_LABEL => (FontFace::Bold, ui_text_size()),
         ROLE_CAPTION => (FontFace::Bold, ui_small_size()),
         ROLE_TITLE => (FontFace::Title, ui_title_size()),
-        ROLE_MONO => (FontFace::Fixed, ui_text_size()),
-        ROLE_MONO_SMALL => (FontFace::Fixed, ui_small_size()),
+        ROLE_MONO => (ui_mono(false), ui_text_size()),
+        ROLE_MONO_SMALL => (ui_mono(false), ui_small_size()),
         ROLE_DISPLAY => (FontFace::Title, gui_page_title_px()),
         _ => (FontFace::Regular, ui_text_size()),
     }
@@ -230,11 +230,26 @@ pub const FLAG_ALIGN: i32 = 3;
 pub const FLAG_WRAP: i32 = 4;
 pub const FLAG_FIT: i32 = 8;
 
-/// The gray of a tone (a text's flags >> 4, an icon's tone): ink, muted, disabled or paper; ink for another.
+/// The tone of what does nothing now.
+const TONE_DISABLED: i32 = 2;
+
+/// Whether a text with these flags is of what does nothing now.
+fn text_off(flags: i32) -> bool {
+    (flags >> 4) & 3 == TONE_DISABLED
+}
+
+/// Whether a text with these flags is cut by a checker as the theme in use draws it (`ui_cut_over`). Which of its
+/// strokes are cut hangs on how much of them is drawn, so a part of it drawn alone is not that part of the whole text.
+pub fn text_is_cut(flags: i32) -> bool {
+    text_off(flags) && spec().grays == Grays::Cut
+}
+
+/// The gray of a tone (a text's flags >> 4, an icon's tone), as the theme in use draws it: ink, muted, disabled or paper;
+/// ink for another.
 fn tone_gray(tone: i32) -> u8 {
     match tone {
-        1 => GUI_GRAY_MUTED,
-        2 => GUI_GRAY_DISABLED,
+        1 => ui_gray(GUI_GRAY_MUTED),
+        TONE_DISABLED => ui_gray(GUI_GRAY_DISABLED),
         3 => 255,
         _ => 0,
     }
@@ -331,11 +346,11 @@ pub fn kit_lines(f: FontFace, px: f32, text: &str, w: i32) -> Vec<String> {
 }
 
 /// One line of text in `r`, vertically centred, at its alignment; cut short with "..." where it is too wide (as
-/// Grimoire's labels are). Right-aligned text that is too wide is drawn as left-aligned text is: it fills the
-/// width.
+/// Grimoire's labels are), at the size asked in every font and at every alignment (docs/KIT.md). Right-aligned text
+/// that is too wide is drawn as left-aligned text is: it fills the width.
 fn one_line(c: &mut Canvas, f: FontFace, px: f32, r: Rect, text: &str, align: i32, gray: u8) {
     match align {
-        1 => font_draw_centered(c, f, px, r, text, gray),
+        1 => font_draw_centered_name(c, f, px, r, text, gray),
         2 if font_measure(f, px, text) <= r.w => {
             let w = font_measure(f, px, text);
             let base = r.y + (r.h - line_h(f, px)) / 2 + font_ascent(f, px);
@@ -412,7 +427,7 @@ pub enum KitCmd {
     Checkbox(Rect, String, bool),
     Card(Rect, i32),
     Divider(Rect),
-    Icon(Rect, String, u8),
+    Icon(Rect, String, i32),
     Fill(Rect, u8),
     /// gray, filled, thickness
     Frame(Rect, u8, bool, i32),
@@ -490,8 +505,11 @@ pub fn text_room(r: Rect, f: FontFace, px: f32) -> Rect {
 fn render(c: &mut Canvas, body: Rect, clip: Rect, cmd: &KitCmd) {
     let at = |r: &Rect| on_screen(body, r.x, r.y, r.w, r.h);
     match cmd {
-        KitCmd::Text(r, text, role, flags) => draw_text(c, at(r), text, *role, *flags),
-        KitCmd::Lines(r, lines, role, flags, wrapped) => draw_lines(c, at(r), lines, *role, *flags, *wrapped),
+        // (its rect may run to the body's edge, over what stands beside the text)
+        KitCmd::Text(r, text, role, flags) => ui_cut_over(c, at(r), text_off(*flags), |c| draw_text(c, at(r), text, *role, *flags)),
+        KitCmd::Lines(r, lines, role, flags, wrapped) => {
+            ui_cut_over(c, at(r), text_off(*flags), |c| draw_lines(c, at(r), lines, *role, *flags, *wrapped));
+        }
         KitCmd::Button(r, label, icon, style) => {
             // (with an icon and a label, the Package Store's action button, the label beside the icon in both themes;
             // with one of them, Grimoire's button)
@@ -523,9 +541,11 @@ fn render(c: &mut Canvas, body: Rect, clip: Rect, cmd: &KitCmd) {
             let r = at(r);
             ui_rule(c, r.x, r.x + r.w, r.y, ui_line(), 0);
         }
-        KitCmd::Icon(r, name, gray) => ui_icon(c, widget_icon(name), at(r), *gray),
+        KitCmd::Icon(r, name, tone) => {
+            ui_cut_over(c, at(r), *tone == TONE_DISABLED, |c| ui_icon(c, widget_icon(name), at(r), tone_gray(*tone)));
+        }
         KitCmd::Fill(r, gray) => canvas_fill(c, at(r), *gray),
-        KitCmd::Frame(r, gray, filled, t) => ui_frame(c, at(r), ui_card_radius(), *gray, *filled, *t),
+        KitCmd::Frame(r, gray, filled, t) => ui_frame_own_gray(c, at(r), ui_card_radius(), *gray, *filled, *t),
         KitCmd::Line(x0, y0, x1, y1, width, gray) => {
             if let Some((x0, y0, x1, y1)) = line_in_reach(body, *x0, *y0, *x1, *y1) {
                 canvas_line_aa(c, body.x as f32 + x0, body.y as f32 + y0, body.x as f32 + x1, body.y as f32 + y1, *width, *gray);
@@ -1304,18 +1324,26 @@ fn text_lines(cx: &mut dyn Call, [x, y, w, h, ptr, len, role, flags, first]: [i3
 
 /// The width a button `h` high needs for its label and icon as the kit draws it, at least `h` (a square).
 pub fn button_need_w(h: i32, icon: bool, label: &str) -> i32 {
-    let need = if gui_gothic() && icon && !label.is_empty() {
-        gui_button_row_need_w(h, label)
-    } else if gui_gothic() {
-        ui_button_need_w(h, if icon { IconKind::Grid } else { IconKind::None }, label, ButtonStyle::Plain)
-    } else if label.is_empty() {
-        0
-    } else {
-        // (gui_button's pill: its label in the bold face, its icon beside it, padded at both ends)
-        let inner_h = h - 2 * ui_px(8.0);
-        let ts = ui_text_size().min(inner_h as f32 * 0.46);
-        let isz = if icon { inner_h.min(ui_px(70.0)).max(ui_px(30.0)) + ui_px(18.0) } else { 0 };
-        font_measure(FontFace::Bold, ts, label) + isz + 2 * ui_px(22.0)
+    let need = match spec().kit_button {
+        KitButton::Framed if icon && !label.is_empty() => gui_button_row_need_w(h, label),
+        KitButton::Framed => ui_button_need_w(h, if icon { IconKind::Grid } else { IconKind::None }, label, ButtonStyle::Plain),
+        KitButton::Pill if label.is_empty() => 0,
+        KitButton::Pill => {
+            // (gui_button's pill: its label in the bold face, its icon beside it, padded at both ends)
+            let inner_h = h - 2 * ui_px(8.0);
+            let ts = ui_text_size().min(inner_h as f32 * 0.46);
+            let isz = if icon { inner_h.min(ui_px(70.0)).max(ui_px(30.0)) + ui_px(18.0) } else { 0 };
+            font_measure(FontFace::Bold, ts, label) + isz + 2 * ui_px(22.0)
+        }
+        KitButton::Block if label.is_empty() => 0,
+        KitButton::Block => {
+            // (the pill's insides, in the room its heavy edge leaves)
+            let edge = 2 * ui_unit();
+            let inner_h = h - edge - 2 * ui_px(8.0);
+            let ts = ui_text_size().min(inner_h as f32 * 0.46);
+            let isz = if icon { inner_h.min(ui_px(70.0)).max(ui_px(30.0)) + ui_px(18.0) } else { 0 };
+            font_measure(FontFace::Bold, ts, label) + isz + 2 * ui_px(22.0) + edge
+        }
     };
     need.max(h)
 }
@@ -1466,7 +1494,7 @@ fn icon(cx: &mut dyn Call, [x, y, w, h, np, nl, tone]: [i32; 7]) -> Res<()> {
     let r = Rect::new(x, y, or(w, ui_row_icon()), or(h, ui_row_icon()));
     let body = cx.host().kit_body();
     cx.charge(icon_in(body, r, 1))?;
-    cx.host().kit_push(Some(KitCmd::Icon(r, name, tone_gray(tone))), None);
+    cx.host().kit_push(Some(KitCmd::Icon(r, name, tone)), None);
     Ok(())
 }
 

@@ -17,7 +17,7 @@
 //! ```
 //!
 //! `nb=<id>,<notebook.ini>,<nav.ini>,<links.ini>` names a notebook and the stamps of its three files
-//! when they were read (backlinks' file stamps, 16 hex digits; 0 for a file that is not there), then
+//! when they were read (filestamp.rs, 16 hex digits; 0 for a file that is not there), then
 //! its name, folder, whether it is left out of the Graph (`omit=1`, notebook.ini's graph=0; no line when
 //! it is not), page order, page names and links (targets as links.ini writes them, links from
 //! pages not in `pages` left out). A notebook whose notebook.ini does not read, or that was left out
@@ -30,7 +30,8 @@
 //! libindex_note_gone when a notebook goes to the trash). And on idle ticks (libindex_step) every
 //! notebook's three stamps are checked, LIB_STATS_PER_STEP notebooks a tick, and one notebook whose
 //! files changed (another version, a copy, a notebook brought back) is read again, one a tick, with
-//! the pens pumped between its files: the main loop goes round every tick. A notebook not there any
+//! the pens pumped between its files: the main loop goes round every tick. So is one just saved, once:
+//! its new file's stamp was made too soon to hold (filestamp.rs). A notebook not there any
 //! more loses its entry once a check of every notebook ends. The file is read on the first idle tick
 //! (or when the Graph opens before it), and written after a check, or as a notebook closes, only when
 //! what it holds changed.
@@ -38,6 +39,7 @@
 //! The module is pure apart from its files: no screen (it times its reads, for the log). Its state is per
 //! thread (the store's root is), and starts again when the root changes (the tests' roots).
 
+use crate::filestamp::{stamp_holds, stamp_only_settled};
 use crate::prelude::*;
 use std::cell::RefCell;
 
@@ -132,7 +134,7 @@ fn with<R>(f: impl FnOnce(&mut Lib) -> R) -> R {
     })
 }
 
-/// The three files' stamps of notebook id now (backlinks' file stamps; 0 for a file not there).
+/// The three files' stamps of notebook id now (filestamp.rs; 0 for a file not there).
 pub fn libindex_stamps(id: &str) -> [u64; 3] {
     [backlinks_file_stamp(id, "notebook.ini"), backlinks_file_stamp(id, "nav.ini"), backlinks_file_stamp(id, "links.ini")]
 }
@@ -157,12 +159,15 @@ fn put(l: &mut Lib, mut e: LibEntry) {
     let before = total(l);
     match at {
         Ok(i) => {
-            if l.entries[i] != e {
-                if l.entries[i].book != e.book || l.entries[i].left_out != e.left_out {
+            let was = &l.entries[i];
+            if *was != e {
+                let says = was.book != e.book || was.left_out != e.left_out;
+                if says {
                     l.generation = l.generation.wrapping_add(1);
                 }
+                // (a notebook saved and read again since, which said the same: no write for that alone)
+                l.dirty |= says || was.stamps.iter().zip(&e.stamps).any(|(a, b)| a != b && !stamp_only_settled(*a, *b));
                 l.entries[i] = e;
-                l.dirty = true;
             }
         }
         Err(i) => {
@@ -602,7 +607,7 @@ pub fn libindex_step() -> bool {
             stats += 1;
             let stamps = libindex_stamps(id.as_str());
             let known = find(l, id.as_str()).ok().map(|i| l.entries[i].stamps);
-            if known == Some(stamps) && stamps[0] != 0 {
+            if known.is_some_and(|k| k.iter().zip(&stamps).all(|(a, b)| stamp_holds(*a, *b))) && stamps[0] != 0 {
                 continue;
             }
             reread(l, &id, stamps);
@@ -784,6 +789,7 @@ pub fn libindex_book(id: &str) -> Option<GraphBook> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::filestamp::tests_clock::Clock;
 
     fn root(tag: &str) -> std::path::PathBuf {
         let base = std::env::var("GRIMOIRE_TEST_TMP").map(std::path::PathBuf::from).unwrap_or_else(|_| std::env::temp_dir());
@@ -934,6 +940,7 @@ mod tests {
     #[test]
     fn built_from_nothing_then_read_back_without_reading_a_notebook() {
         let r = root("build");
+        let _settled = Clock::later(5); // (the notebooks were written a while ago)
         let (a, b) = (book("A", 3), book("B", 2));
         link(&a, 0, "p2", 1);
         link(&a, 1, &format!("n:{}:p{}", b.id.as_str(), b.page_ids[1]), 2);
@@ -970,13 +977,42 @@ mod tests {
         let _ = std::fs::remove_dir_all(&other);
     }
 
+    // An index of before 2.5 (its stamps had the files' inodes), or one whose files were all written since: every
+    // notebook is read once, the index written with their stamps now, and no notebook read by the run after.
     #[test]
-    fn a_save_needs_no_read_and_another_versions_change_is_read_once() {
+    fn an_index_with_other_stamps_is_read_once_more_then_stays() {
+        let r = root("older");
+        let _settled = Clock::later(5);
+        let books: Vec<NotebookInfo> = (0..12).map(|k| book(&format!("N{k}"), 2)).collect();
+        settle();
+        let other = r.with_extension("other");
+        let run_again = || {
+            assert_eq!(store_init(other.to_str().unwrap()), 0);
+            assert_eq!(libindex_reads(), 0);
+            assert_eq!(store_init(r.to_str().unwrap()), 0);
+            settle();
+            assert!(books.iter().all(matches_files));
+            libindex_reads()
+        };
+        assert_eq!(run_again(), 0, "a restart, nothing changed");
+        let mut entries = libindex_with(|e| e.to_vec());
+        entries.iter_mut().for_each(|e| e.stamps = e.stamps.map(|s| if s == 0 { 0 } else { s ^ 0x5a5a_5a5a_0000 }));
+        std::fs::write(r.join("graph-index.ini"), libindex_text(&entries)).unwrap();
+        assert_eq!(run_again(), 12);
+        assert_eq!(run_again(), 0);
+        let _ = std::fs::remove_dir_all(&r);
+        let _ = std::fs::remove_dir_all(&other);
+    }
+
+    #[test]
+    fn a_save_is_read_once_more_and_so_is_another_versions_change() {
         let r = root("save");
+        let clock = Clock::later(5);
         let (a, b) = (book("A", 2), book("B", 2));
         settle();
         let reads = libindex_reads();
         // This version's saves: the entry is current at once, with the new files' stamps.
+        clock.set_later(0);
         let gen = libindex_generation();
         link(&a, 0, "p2", 1);
         let mut nav = Nav::default();
@@ -988,9 +1024,19 @@ mod tests {
         assert_eq!(store_add_page(&mut a2, 2, PAPER_BLANK), 0);
         assert_ne!(libindex_generation(), gen);
         assert!(matches_files(&a2));
-        libindex_revalidate();
-        settle();
-        assert_eq!(libindex_reads(), reads, "a save's stamps need no read");
+        // They were made too soon to hold (filestamp.rs): the notebook is read once more when its files have
+        // settled, which finds nothing new, so the index is not written for it.
+        assert!(flush_now());
+        let file = || std::fs::metadata(r.join("graph-index.ini")).unwrap().modified().unwrap();
+        let (written, gen) = (file(), libindex_generation());
+        clock.set_later(5);
+        for _ in 0..3 {
+            libindex_revalidate();
+            settle();
+            assert_eq!(libindex_reads(), reads + 1, "a save needs one read, once");
+        }
+        assert!(matches_files(&a2) && libindex_generation() == gen && file() == written);
+        let reads = reads + 1;
         // Another version writes B's links.ini behind this one's back: one read of B, at the next check.
         let line = format!("link.{}=00000001,n:{}:p{}\n", b.page_ids[0], a.id.as_str(), a.page_ids[0]);
         std::fs::write(r.join(format!("notebooks/{}/links.ini", b.id.as_str())), line).unwrap();
@@ -998,6 +1044,56 @@ mod tests {
         settle();
         assert_eq!(libindex_reads(), reads + 1);
         assert!(matches_files(&b));
+        let _ = std::fs::remove_dir_all(&r);
+    }
+
+    // Another program writes one of a notebook's three files again and again in one step of the storage's clock, at one
+    // size, with the time it has then or each with one old time: the file says the same each time, and what each says is
+    // found.
+    #[test]
+    fn each_file_of_a_notebook_written_again_in_the_same_second_is_found() {
+        let r = root("second");
+        let files = ["notebook.ini", "nav.ini", "links.ini"];
+        // (a notebook for each file: its other two have really settled, so it is that file's stamp that is read by)
+        let books = files.map(|_| book("Book 9", 8));
+        for nb in &books {
+            for f in ["nav.ini", "links.ini"] {
+                std::fs::write(r.join(format!("notebooks/{}/{f}", nb.id.as_str())), "").unwrap();
+            }
+        }
+        std::thread::sleep(std::time::Duration::from_millis(2_100));
+        let _clock = Clock::in_steps(2);
+        settle();
+        for (at, (nb, file)) in books.iter().zip(files).enumerate() {
+            let path = r.join(format!("notebooks/{}/{file}", nb.id.as_str()));
+            let made = std::fs::read_to_string(&path).unwrap();
+            for time in Clock::times() {
+                let (mut was, mut alike) = (0, 0);
+                for k in 0..6 {
+                    let text = match at {
+                        0 => made.replace("name=Book 9\n", &format!("name=Book {k}\n")),
+                        1 => format!("name.{}=Page {k}\n", nb.page_ids[0]),
+                        _ => format!("link.{}=00000001,p{}\n", nb.page_ids[0], nb.page_ids[k + 1]),
+                    };
+                    std::fs::write(&path, text).unwrap();
+                    if let Some(t) = time {
+                        std::fs::File::options().write(true).open(&path).unwrap().set_modified(t).unwrap();
+                    }
+                    let now = libindex_stamps(nb.id.as_str())[at];
+                    alike += (now == was) as i32;
+                    was = now;
+                    libindex_revalidate();
+                    settle();
+                    let b = entry(nb.id.as_str()).unwrap().book;
+                    match at {
+                        0 => assert_eq!(b.name, format!("Book {k}").as_str(), "{time:?}"),
+                        1 => assert_eq!(b.names, [(nb.page_ids[0], format!("Page {k}"))], "{time:?}"),
+                        _ => assert_eq!(b.links, [GraphLink { src: nb.page_ids[0], to: GraphTo::Page(nb.page_ids[k + 1]) }], "{time:?}"),
+                    }
+                }
+                assert!(alike >= 3, "{file}: the times moved on under the test: {alike} of 5 alike");
+            }
+        }
         let _ = std::fs::remove_dir_all(&r);
     }
 
@@ -1134,6 +1230,7 @@ mod tests {
     #[test]
     fn a_tick_reads_at_most_one_notebook() {
         let r = root("bounded");
+        let _settled = Clock::later(5);
         let mut ids = Vec::new();
         for k in 0..20 {
             ids.push(book(&format!("N{k}"), 1).id);

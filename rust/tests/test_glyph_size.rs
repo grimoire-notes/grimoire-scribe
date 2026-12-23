@@ -79,7 +79,7 @@ fn drawing_at_any_size_leaves_the_process_no_larger_than_the_greatest_glyphs_do(
     assert_eq!(font_init(), 0);
     let mut c = Canvas::default();
     assert_eq!(canvas_init(&mut c, 1200, 900), 0);
-    let themes = [UiTheme::Classic, UiTheme::Gothic];
+    let themes = UiTheme::ALL;
     let at_start = most_held();
 
     // What a screen draws, and on to the greatest glyphs: text to 3,000 px high and an icon in a square of

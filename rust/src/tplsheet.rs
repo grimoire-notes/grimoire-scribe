@@ -143,17 +143,22 @@ fn templates_sheet_rect(a: &App, new_notebook: bool, g: &mut PaperGrid) -> (Rect
 /// A paper tile's label, under the tile (tile: its rect; gap: the grid's): on one line, centred,
 /// or on two lines no wider than the tile when it is wider than the tile (a break after a comma
 /// preferred: "Narrow," over "no margin"), so that labels side by side never run into each other.
-/// In bold for the selected tile, on as many lines as it has in regular. Where two lines no wider than the tile
+/// In bold for the selected tile, on as many lines as it has in regular (or two, where a pixel font's bold needs them).
+/// Where two lines no wider than the tile
 /// would break a word, or take more than two, in the face it is drawn in (a tile narrower than its labels were made
 /// for, a longer word in another language, or the bold's wider lines: #361), they take the tile and the gap beside it
 /// less PAPER_LABEL_CLEAR, centred on the tile: two such labels side by side keep that much apart.
-pub fn paper_tile_label(c: &mut Canvas, tile: Rect, gap: i32, label: &str, selected: bool) {
+/// The picked tile's label is `ui_caption`'s, under a frame that stands `edge` px out of the tile.
+pub fn paper_tile_label(c: &mut Canvas, tile: Rect, edge: i32, gap: i32, label: &str, selected: bool) {
     let tr = tile;
     let lf = if selected { FontFace::Bold } else { FontFace::Regular };
     let ls = ui_small_size() * 0.9;
-    // By its regular width, so that a label keeps its lines when its tile is selected (in bold).
-    if font_measure(FontFace::Regular, ls, label) > tr.w {
-        let w = if label_wraps_whole(lf, ls, label, tr.w) { tr.w } else { tr.w.max(tr.w + gap - ui_px(PAPER_LABEL_CLEAR)) };
+    // By its regular width, so that a label keeps its lines when its tile is selected (in bold). But a pixel font's bold
+    // is a whole design pixel a letter wider (#628, font_steps): one too wide for the one line's room takes two.
+    let too_wide = || font_steps(lf) && font_measure(lf, ls, label) > tr.w + gap;
+    if font_measure(FontFace::Regular, ls, label) > tr.w || too_wide() {
+        let w = if ui_wraps_whole(lf, ls, label, tr.w) { tr.w } else { tr.w.max(tr.w + gap - ui_px(PAPER_LABEL_CLEAR)) };
+        let ink = tile_caption(c, tr, edge, w, selected);
         font_draw_wrapped(
             c,
             lf,
@@ -163,27 +168,18 @@ pub fn paper_tile_label(c: &mut Canvas, tile: Rect, gap: i32, label: &str, selec
             2,
             ui_px(40.0),
             true,
-            0,
+            ink,
         );
     } else {
-        font_draw_centered(c, lf, ls, Rect { x: tr.x - gap / 2, y: tr.y + tr.h + ui_px(16.0), w: tr.w + gap, h: ui_px(64.0) }, label, 0);
+        let ink = tile_caption(c, tr, edge, font_measure(lf, ls, label) + 4 * ui_unit(), selected);
+        font_draw_centered(c, lf, ls, Rect { x: tr.x - gap / 2, y: tr.y + tr.h + ui_px(16.0), w: tr.w + gap, h: ui_px(64.0) }, label, ink);
     }
 }
-/// Whether a tile's label in face f at px goes on two lines w wide at most without breaking a word, as
-/// font_draw_wrapped breaks it. Japanese breaks between its characters by rule: of a word with them, only the part
-/// after its last one must stay whole, and a closing mark must not go alone on the second line ("中罫（余白なし" over
-/// "）", which the lines break between any two of its characters).
-fn label_wraps_whole(f: FontFace, px: f32, label: &str, w: i32) -> bool {
-    if let Some(last) = label.chars().last().filter(|&ch| "）」』】〕〉》、。".contains(ch)) {
-        if font_measure(f, px, &label[..label.len() - last.len_utf8()]) <= w {
-            return false;
-        }
-    }
-    font_wrap_lines(f, px, label, w, None) <= 2
-        && label.split(' ').all(|word| {
-            let tail = word.char_indices().filter(|&(_, ch)| crate::font::cjk(ch as u32)).last().map_or(word, |(i, ch)| &word[i + ch.len_utf8()..]);
-            font_measure(f, px, tail) <= w
-        })
+// Under the tile tr, the room of a label w px wide (`ui_caption`): as wide as the frame of the picked one, which stands
+// `edge` px out of the tile, or as the label where it is wider. Returns the label's ink.
+fn tile_caption(c: &mut Canvas, tr: Rect, edge: i32, w: i32, selected: bool) -> u8 {
+    let w = w.max(tr.w + 2 * edge);
+    ui_caption(c, Rect { x: tr.x + (tr.w - w) / 2, y: tr.y + tr.h, w, h: ui_px(88.0) }, selected, 0)
 }
 /// The More papers... tile's picture when it has none to show (the paper is no picture): a blank
 /// page with the sign for more.
@@ -462,22 +458,23 @@ pub fn pdf_page_suffix(page: u32) -> String {
 // names are (the fit check does not hear of a name, which is the owner's). A PDF's page (#172) keeps its number in
 // view: the file's name is cut short before it.
 fn tile_name(c: &mut Canvas, tr: Rect, name: &str, page: u32, selected: bool) {
-    let f = if selected && ui_theme() != UiTheme::Gothic { FontFace::Bold } else { FontFace::Regular }; // (as the cards' names)
+    let f = if selected { spec().card_name } else { FontFace::Regular }; // (as the cards' names)
     let px = ui_small_size() * 0.9;
     let mut lr = Rect { x: tr.x, y: tr.y + tr.h + ui_px(16.0), w: tr.w, h: ui_px(64.0) };
     let w = font_measure(f, px, name);
+    let ink = tile_caption(c, tr, ui_px(10.0), 0, selected);
     if w < lr.w {
         lr = Rect { x: lr.x + (lr.w - w) / 2, y: lr.y, w: w + 1, h: lr.h };
     } else if page > 0 {
         let suffix = pdf_page_suffix(page);
         let sw = font_measure(f, px, &suffix);
         if let Some(base) = name.strip_suffix(suffix.as_str()).filter(|_| sw < lr.w / 2) {
-            font_draw_left_name(c, f, px, Rect { w: lr.w - sw, ..lr }, base, 0);
-            font_draw_left(c, f, px, Rect { x: lr.x + lr.w - sw, w: sw + 1, ..lr }, &suffix, 0);
+            font_draw_left_name(c, f, px, Rect { w: lr.w - sw, ..lr }, base, ink);
+            font_draw_left(c, f, px, Rect { x: lr.x + lr.w - sw, w: sw + 1, ..lr }, &suffix, ink);
             return;
         }
     }
-    font_draw_left_name(c, f, px, lr, name, 0);
+    font_draw_left_name(c, f, px, lr, name, ink);
 }
 
 // The From a file... tile (#146): a blank page with Files' sign, or the hourglass while a copy it asked for runs.
@@ -494,11 +491,11 @@ fn tile_from_file(c: &mut Canvas, tr: Rect, copying: bool) {
 // The From a file... tile at r with its label, and its hit unless a copy runs.
 fn draw_from_file(s: &mut TplSheet, c: &mut Canvas, r: Rect, gap: i32) {
     tile_from_file(c, r, s.copying);
-    ui_frame(c, r, ui_px(12.0), 0, false, ui_px(3.0));
+    ui_picture_frame(c, r, ui_px(12.0), 0, ui_px(3.0));
     // TRANSLATORS: (also) the last tile of the Templates and Photos sheets, under its picture (a tile of about 250
     // px, on two lines if need be): it opens the file picker to copy a picture from anywhere on the Kindle into
     // grimoire/templates or grimoire/photos.
-    paper_tile_label(c, r, gap, tr("From a file..."), false);
+    paper_tile_label(c, r, 0, gap, tr("From a file..."), false);
     if !s.copying {
         hits_add(&mut s.hits, Rect { x: r.x, y: r.y, w: r.w, h: r.h + ui_px(90.0) }, TS_HIT_FROM_FILE, 0);
     }
@@ -514,11 +511,11 @@ fn tile_from_notebook(c: &mut Canvas, tr: Rect) {
 
 fn draw_from_notebook(s: &mut TplSheet, c: &mut Canvas, r: Rect, gap: i32) {
     tile_from_notebook(c, r);
-    ui_frame(c, r, ui_px(12.0), 0, false, ui_px(3.0));
+    ui_picture_frame(c, r, ui_px(12.0), 0, ui_px(3.0));
     // TRANSLATORS: (also) the tile after From a file... on the Templates sheet, under its picture (a tile of about
     // 250 px, on two lines if need be): it opens a pick of a notebook and one of its pages, to use that page as the
     // open page's template.
-    paper_tile_label(c, r, gap, tr("From a notebook..."), false);
+    paper_tile_label(c, r, 0, gap, tr("From a notebook..."), false);
     hits_add(&mut s.hits, Rect { x: r.x, y: r.y, w: r.w, h: r.h + ui_px(90.0) }, TS_HIT_FROM_NOTEBOOK, 0);
 }
 
@@ -533,14 +530,14 @@ fn offers_from_notebook(s: &TplSheet) -> bool {
 // A tile whose preview is not made yet: the sign for more, in gray, until it is.
 fn tile_waiting(c: &mut Canvas, tr: Rect) {
     let s = tr.w / 4;
-    ui_icon(c, IconKind::More, Rect { x: tr.x + (tr.w - s) / 2, y: tr.y + (tr.h - s) / 2, w: s, h: s }, 170);
+    ui_icon(c, IconKind::More, Rect { x: tr.x + (tr.w - s) / 2, y: tr.y + (tr.h - s) / 2, w: s, h: s }, ui_gray(170));
 }
 
 // A tile whose template the previews job found it cannot use since the sheet opened: a cross, in
 // gray. It cannot be picked, and is gone when the sheet opens again.
 fn tile_unusable(c: &mut Canvas, tr: Rect) {
     let s = tr.w / 4;
-    ui_icon(c, IconKind::Close, Rect { x: tr.x + (tr.w - s) / 2, y: tr.y + (tr.h - s) / 2, w: s, h: s }, 170);
+    ui_icon(c, IconKind::Close, Rect { x: tr.x + (tr.w - s) / 2, y: tr.y + (tr.h - s) / 2, w: s, h: s }, ui_gray(170));
 }
 
 // A paragraph of the empty state at y, centred, on the lines it takes (at most max, line px
@@ -616,6 +613,7 @@ pub fn tplsheet_draw(s: &mut TplSheet, a: &mut App) -> Rect {
     let mut g = PaperGrid::default();
     let (rect, grid_ty) = templates_sheet_rect(a, s.nb.is_none(), &mut g);
     s.rect = rect;
+    crate::globalui::gui_shared_sheet_ground(a, s.rect);
     let c = &mut a.screen;
     // TRANSLATORS: the title of the sheet of templates (pictures copied into grimoire/templates, to
     // write on as paper), which More papers... opens (1560 px at 64 px).
@@ -681,7 +679,7 @@ pub fn tplsheet_draw(s: &mut TplSheet, a: &mut App) -> Rect {
             s.pending = true; // (also a preview gone since the scan: made again, then shown)
         }
         let sel = i == s.selected;
-        ui_frame(c, rect_inflate(tr, if sel { ui_px(10.0) } else { 0 }), ui_px(12.0), 0, false, if sel { ui_px(9.0) } else { ui_px(3.0) });
+        ui_picture_frame(c, rect_inflate(tr, if sel { ui_px(10.0) } else { 0 }), ui_px(12.0), 0, if sel { ui_px(9.0) } else { ui_px(3.0) });
         tile_name(c, tr, t.name.as_str(), t.page, sel);
         if have {
             hits_add(&mut s.hits, Rect { x: tr.x, y: tr.y, w: tr.w, h: tr.h + ui_px(90.0) }, TS_HIT_TILE, i); // (none waiting, unusable)
@@ -926,4 +924,24 @@ pub fn tplsheet_point(s: &TplSheet, name: &str) -> Option<(f32, f32)> {
     };
     let h = s.hits.h.iter().find(|h| h.id == id).filter(|_| s.open)?;
     Some(((h.r.x + h.r.w / 2) as f32, (h.r.y + h.r.h / 2) as f32))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // A template's name under its tile, chosen and not, whole and cut short, in both themes (recorded on 65ab28c9).
+    #[cfg(all(target_arch = "aarch64", target_os = "macos"))] // (the machine the values were recorded on)
+    #[test]
+    fn a_tiles_name_is_in_the_cards_names_face() {
+        let crcs = crate::theme::theme_crcs("a tile's name", 900, 700, |c| {
+            for (k, chosen) in [false, true].into_iter().enumerate() {
+                let x = 20 + 440 * k as i32;
+                tile_name(c, Rect::new(x, 20, 400, 60), "Planner", 0, chosen);
+                tile_name(c, Rect::new(x, 220, 400, 60), "A planner with a name too long for its tile", 0, chosen);
+                tile_name(c, Rect::new(x, 420, 400, 60), &format!("A planner of many pages{}", pdf_page_suffix(12)), 12, chosen);
+            }
+        });
+        assert_eq!(crcs, [[0xf2ceba5d, 0x8d7d8c8a], [0xc7095732, 0x6d34faa3], [0x4fdc63da, 0x4e4890e2]], "{crcs:#010x?}");
+    }
 }

@@ -206,7 +206,7 @@ fn tile_name(c: &mut Canvas, tr: Rect, name: &str) {
 // not read, a picture for one too large to draw.
 fn tile_sign(c: &mut Canvas, tr: Rect, icon: IconKind) {
     let s = tr.w / 4;
-    ui_icon(c, icon, Rect { x: tr.x + (tr.w - s) / 2, y: tr.y + (tr.h - s) / 2, w: s, h: s }, 170);
+    ui_icon(c, icon, Rect { x: tr.x + (tr.w - s) / 2, y: tr.y + (tr.h - s) / 2, w: s, h: s }, ui_gray(170));
 }
 
 // The tile of list entry k in rect tr, and its hit.
@@ -222,7 +222,7 @@ fn draw_tile(s: &mut StickerSheet, c: &mut Canvas, k: usize, tr: Rect) {
         Preview::Failed(_) => tile_sign(c, tr, IconKind::Ban),
     }
     let chosen = s.edit && s.chosen.contains(&s.list[k].file);
-    ui_frame(c, tr, ui_px(12.0), 0, false, if chosen { ui_px(9.0) } else { ui_px(3.0) });
+    ui_picture_frame(c, tr, ui_px(12.0), 0, if chosen { ui_px(9.0) } else { ui_px(3.0) });
     if chosen {
         // (a check in the corner too: a chosen tile reads as chosen without its neighbours to compare with)
         let m = ui_px(64.0);
@@ -274,7 +274,8 @@ pub fn stickersheet_draw(s: &mut StickerSheet, a: &mut App) -> Rect {
     let in_ = ui_sheet(c, s.rect, &title);
     if !s.list.is_empty() {
         // Edit (Done in Edit) at the header's right, inside its band and the Gothic card's inner frame.
-        let (th, top, side) = if ui_theme() == UiTheme::Gothic { (ui_px(130.0), ui_px(24.0), ui_px(44.0)) } else { (ui_px(120.0), ui_px(16.0), ui_px(36.0)) };
+        let t = spec();
+        let (th, top, side) = (ui_px(t.sheet_title_h), ui_px(t.sheet_button_top), ui_px(t.sheet_button_side));
         let label = if s.edit {
             // TRANSLATORS: the Stickers sheet's button that leaves Edit, in its header (about 300 px at 44 px).
             tr("Done")

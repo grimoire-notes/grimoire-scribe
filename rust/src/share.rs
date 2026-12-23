@@ -12,6 +12,7 @@
 //! (httpd.rs keeps the browsers that paired). Share's code is never on a stream: Live view's card takes Share's
 //! place while Live view is on.
 
+use crate::globalui::gui_ground;
 use crate::prelude::*;
 
 const H_DONE: i32 = 1;
@@ -99,7 +100,7 @@ fn s(a: &mut App) -> &mut ShareState {
 // One line of text centered in r. Returns the bottom of r. (On the Kindle the log leaves the
 // line's text out: it may be the address, and grimoire.log goes to public bug reports.)
 fn draw_line(c: &mut Canvas, f: FontFace, px: f32, r: Rect, s: &str, gray: u8) -> i32 {
-    let w = font_measure(f, px, s);
+    let (px, w) = line_size(f, px, s, r.w);
     #[cfg(feature = "sim")]
     if w > r.w {
         qlog!(
@@ -117,8 +118,15 @@ fn draw_line(c: &mut Canvas, f: FontFace, px: f32, r: Rect, s: &str, gray: u8) -
             r.w
         );
     }
-    font_draw_centered(c, f, px, r, s, gray);
+    font_draw_centered(c, f, px, r, s, ui_gray(gray));
     r.y + r.h
+}
+
+/// The size draw_line's text is drawn at in a room `room` px wide, and its width there: px, or in a pixel font a whole
+/// step smaller when only that holds it (font_label_px).
+fn line_size(f: FontFace, px: f32, s: &str, room: i32) -> (f32, i32) {
+    let px = font_label_px(f, px, s, room, 1);
+    (px, font_measure(f, px, s))
 }
 
 /// draw_line at the largest size from px down to min_px that holds the line on one line (font_fit_px), as
@@ -200,7 +208,7 @@ fn draw_counter(a: &mut App) {
             viewers
         );
     }
-    canvas_fill(&mut a.screen, counter, 255);
+    gui_ground(&mut a.screen, a.w, a.h, counter);
     draw_line(
         &mut a.screen,
         FontFace::Regular,
@@ -624,7 +632,7 @@ fn draw_wifi(a: &mut App) {
         }
     };
     let status = Rect::new(in_.x, in_.y, in_.w, ui_px(170.0));
-    crate::library::settings_card(&mut a.screen, status, ButtonStyle::Plain);
+    ui_note_box(&mut a.screen, status, ButtonStyle::Plain);
     let isz = ui_px(70.0);
     let icon = Rect::new(
         status.x + crate::library::settings_pad(),
@@ -656,7 +664,7 @@ fn draw_wifi(a: &mut App) {
         in_.w,
         ui_px(280.0),
     );
-    crate::library::settings_card(&mut a.screen, help, ButtonStyle::Plain);
+    ui_note_box(&mut a.screen, help, ButtonStyle::Plain);
     for (i, line) in [
         tr("Connects to saved networks."),
         tr("Add new networks in Kindle settings or KOReader."),
@@ -936,10 +944,11 @@ fn draw_ask(a: &mut App) {
     let mut hits = HitList::default();
     for (i, (id, icon, label)) in rows.iter().enumerate() {
         let r = Rect::new(inner.x, inner.y + ch + i as i32 * (rh + gap), inner.w, rh);
-        ui_frame(c, r, ui_px(16.0), 255, true, 0);
-        ui_frame(c, r, ui_px(16.0), 0, false, if *id == H_ASK_IMPORT { ui_px(6.0) } else { ui_px(3.0) });
-        ui_icon(c, *icon, Rect::new(r.x + ui_px(20.0), r.y + ui_px(15.0), rh - ui_px(30.0), rh - ui_px(30.0)), 0);
-        font_draw_left(c, FontFace::Bold, ui_text_size(), Rect::new(r.x + rh + ui_px(10.0), r.y, r.w - rh - ui_px(30.0), r.h), label, 0);
+        ui_box(c, r, ui_px(16.0), 0, if *id == H_ASK_IMPORT { ui_px(6.0) } else { ui_px(3.0) });
+        let b = ui_room(r);
+        let side = b.h - ui_px(30.0);
+        ui_icon(c, *icon, Rect::new(b.x + ui_px(20.0), b.y + ui_px(15.0), side, side), 0);
+        font_draw_left(c, FontFace::Bold, ui_text_size(), Rect::new(b.x + rh + ui_px(10.0), b.y, b.w - rh - ui_px(30.0), b.h), label, 0);
         hits_add(&mut hits, r, *id, 0);
     }
     if let Some(k) = s(a).ask.as_mut() {
@@ -1036,13 +1045,13 @@ fn back_screen(a: &mut App) -> ScreenId {
 }
 
 fn start(a: &mut App) {
-    let gothic = ui_theme() == UiTheme::Gothic;
+    let theme = ui_theme();
     let (port, dpi) = (a.settings.http_port, a.dpi);
     httpd_share_pairing(!a.settings.share_trusted); // (issue #422: asked of every browser unless the network is trusted)
     let started = if s(a).live {
-        httpd_acquire(HTTPD_LIVE, port, dpi, gothic) == 0
+        httpd_acquire(HTTPD_LIVE, port, dpi, theme) == 0
     } else {
-        httpd_acquire(HTTPD_SHARE, port, dpi, gothic) == 0
+        httpd_acquire(HTTPD_SHARE, port, dpi, theme) == 0
     };
     s(a).started = started;
     app_watch_server(a);
@@ -1507,4 +1516,36 @@ pub fn share_probe(a: &App, key: &str, out: &mut String, cap: usize) -> i32 {
         _ => return -1,
     }
     0
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // The layout's own check measures a line at the size it is drawn at: in a pixel font (#628) a line that takes the
+    // step under is not cut, and is not said to be. One that no step holds is.
+    #[test]
+    fn a_line_is_measured_at_the_size_it_is_drawn_at() {
+        assert_eq!(font_init(), 0);
+        ui_init(300.0);
+        ui_set_theme(UiTheme::Classic);
+        font_set_family(font_family_find(b"creep2").unwrap());
+        // (Live view's card sideways on 1404 x 1872, in Spanish)
+        let (line, room) = ("El ordenador ve lo que muestra esta pantalla, no el c\u{f3}digo.", 857);
+        let px = ui_small_size();
+        assert!(font_measure(FontFace::Regular, px, line) > room);
+        let (drawn, w) = line_size(FontFace::Regular, px, line, room);
+        assert!(drawn < px && w <= room, "{drawn}: {w} px");
+        let shot = |px: f32| {
+            let mut c = Canvas::default();
+            assert_eq!(canvas_init(&mut c, 900, 80), 0);
+            assert_eq!(draw_line(&mut c, FontFace::Regular, px, Rect::new(20, 10, room, 60), line, 0), 70);
+            c.px
+        };
+        assert!(shot(px) == shot(drawn));
+        assert!(line_size(FontFace::Regular, px, line, 300).1 > 300, "a line that is cut is still told");
+        font_set_family(0);
+        assert_eq!(line_size(FontFace::Regular, px, line, 300), (px, font_measure(FontFace::Regular, px, line)));
+        ui_set_theme(UiTheme::Gothic);
+    }
 }

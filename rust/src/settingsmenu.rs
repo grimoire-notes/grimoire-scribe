@@ -6,8 +6,8 @@
 //! * `Item::toggle(icon, label, id, check)` — an on/off row with its switch at the right;
 //! * `Item::value(icon, label, id)` — a row whose label is built from the current setting
 //!   (`Label::Style`, `Label::Font`, ...), and `Item::value_toggle` for one with a switch too;
-//! * `.classic_only()` — a row Gothic hides; `.when(Show::Wifi)` — one a platform that leaves
-//!   that service to its system leaves out (`Show`, light.rs's `Services`).
+//! * `.when(Show::Wifi)`: a row that a platform which leaves that service to its system leaves
+//!   out (`Show`, light.rs's `Services`).
 //!
 //! Then add its `SettingId` to `library::setting_hit` (and its action to `library::act` if it is a
 //! new kind of action). Nothing draws the row itself: `library::draw_settings` lays the list out
@@ -16,7 +16,8 @@
 //!
 //! Adding a category is one `Category::new(...)` line in `CATEGORIES`: the sidebar, its title and
 //! the layout follow automatically, and so do the submenus built from `MenuRow`s (they are drawn with
-//! the same `ui_row`). `Show::ClassicOnly` hides a row in Gothic, as the Font row already is.
+//! the same `ui_row`). Every row is in every theme (the Font row was in Classic only until #618, when every theme had
+//! a font of its own).
 
 use crate::i18n::{n_, nc_};
 use crate::light::Services;
@@ -63,10 +64,6 @@ impl Item {
     /// A row that both shows a value and is an on/off choice (Mirror PDFs, with its switch).
     pub const fn value_toggle(icon: IconKind, label: Label, id: SettingId, check: Check) -> Item {
         Item { icon, label, id, check, show: Show::Always }
-    }
-    /// A row only the Classic style shows (Gothic has no such control).
-    pub const fn classic_only(self) -> Item {
-        Item { show: Show::ClassicOnly, ..self }
     }
     /// A row only where the platform leaves that service to Grimoire (`Show::Wifi`, `Show::Calibration`).
     pub const fn when(self, show: Show) -> Item {
@@ -167,12 +164,11 @@ impl Check {
     }
 }
 
-/// Whether a row is shown: in both themes or in Classic only, and where the platform leaves its service
+/// Whether a row is shown: where the platform leaves its service
 /// to Grimoire (`Services`, light.rs: the Kindle, the simulator and the host all of them).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Show {
     Always,
-    ClassicOnly,
     Wifi,
     Pairing,
     Updates,
@@ -183,10 +179,9 @@ pub enum Show {
 }
 
 impl Show {
-    pub fn visible(self, classic: bool, services: Services) -> bool {
+    pub fn visible(self, services: Services) -> bool {
         match self {
             Show::Always => true,
-            Show::ClassicOnly => classic,
             Show::Wifi => services.wifi,
             Show::Pairing => services.pairing,
             // (KPM's updater, or a release feed the platform names: update.rs, update_offered)
@@ -284,10 +279,11 @@ pub static GRAY_INK_LABELS: [&str; 2] = [
     n_("Dots: pencils in black dots, no second redraw"),
 ];
 
-/// The style row's two labels: the current theme in parentheses, as Rotation names its two
+/// The style row's labels, one for each theme: the current one in parentheses, as Rotation names its two
 /// orientations.
 pub const STYLE_GOTHIC: &str = n_("Style (Gothic)");
 pub const STYLE_CLASSIC: &str = n_("Style (Classic)");
+pub const STYLE_RETRO: &str = n_("Style (Retro)");
 
 /// The Display row's label where there is a front light to name, and where there is none (the sheet's own
 /// title then: no brightness or warmth).
@@ -331,7 +327,7 @@ pub static CATEGORIES: &[Category] = &[
         Item::value(IconKind::Castle, Label::Style, SettingId::Theme),
         // TRANSLATORS: the row that turns Grimoire's dark mode (white on black) on or off.
         Item::toggle(IconKind::Invert, n_("Dark mode"), SettingId::DarkMode, Check::DarkMode),
-        Item::value(IconKind::Font, Label::Font, SettingId::Font).classic_only(),
+        Item::value(IconKind::Font, Label::Font, SettingId::Font),
         Item::toggle(IconKind::Collapse, n_("Rotation (portrait and landscape)"), SettingId::Rotate, Check::FollowRotation),
         Item::toggle(IconKind::Search, n_("Pinch with two fingers to zoom"), SettingId::Pinch, Check::PinchZoom),
     ]),
@@ -407,7 +403,6 @@ mod tests {
 
         let value = Item::value(IconKind::Castle, Label::Style, SettingId::Theme);
         assert!(matches!(value.label, Label::Style));
-        assert!(matches!(value.classic_only().show, Show::ClassicOnly));
 
         let both = Item::value_toggle(IconKind::Download, Label::Mirror, SettingId::Mirror, Check::MirrorPdf);
         assert!(matches!(both.label, Label::Mirror));
@@ -415,9 +410,9 @@ mod tests {
 
         let gated = Item::open(IconKind::Share, "Example", SettingId::Wifi).when(Show::Wifi);
         assert!(matches!(gated.show, Show::Wifi));
-        assert!(Show::Always.visible(false, Services::ALL));
-        assert!(!Show::Wifi.visible(false, Services::without("wifi")));
-        assert!(Show::Wifi.visible(false, Services::ALL));
+        assert!(Show::Always.visible(Services::ALL));
+        assert!(!Show::Wifi.visible(Services::without("wifi")));
+        assert!(Show::Wifi.visible(Services::ALL));
     }
 
     #[test]
@@ -461,7 +456,7 @@ mod tests {
         for j in 3..6 {
             assert!(matches!(CATEGORIES[0].items[j].show, Show::Link));
         }
-        assert!(!Show::Link.visible(true, Services::without("link")) && Show::Link.visible(true, Services::ALL));
+        assert!(!Show::Link.visible(Services::without("link")) && Show::Link.visible(Services::ALL));
         assert_eq!(text(5, 0), "KOReader");
         assert_eq!(text(5, 2), "About: device and storage");
         assert!(matches!(CATEGORIES[1].items[0].label, Label::Display));
@@ -481,10 +476,11 @@ mod tests {
 
         assert_eq!(STYLE_GOTHIC, "Style (Gothic)");
         assert_eq!(STYLE_CLASSIC, "Style (Classic)");
+        assert_eq!(STYLE_RETRO, "Style (Retro)");
         assert!(matches!(CATEGORIES[1].items[1].label, Label::Style));
         assert!(matches!(CATEGORIES[1].items[2].check, Check::DarkMode));
         assert!(matches!(CATEGORIES[1].items[3].label, Label::Font));
-        assert!(matches!(CATEGORIES[1].items[3].show, Show::ClassicOnly));
+        assert!(matches!(CATEGORIES[1].items[3].show, Show::Always)); // (in Gothic too since #618)
         assert!(matches!(CATEGORIES[1].items[4].check, Check::FollowRotation));
         assert!(matches!(CATEGORIES[1].items[5].check, Check::PinchZoom));
         assert!(matches!(CATEGORIES[3].items[1].label, Label::SideButton));

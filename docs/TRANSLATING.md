@@ -53,7 +53,7 @@ every character to be in that font or the Latin faces.
    `hosted-es-classic/` for the Library opened from KOReader, and `templates-es-gothic/` and
    `templates-es-classic/` for the Templates sheet with templates in it. English and Spanish run in
    Classic in each other font of Settings > Font too (`es-classic-atkinson/`, `es-classic-noto-sans/`,
-   `es-classic-literata/`, and the same for hosted and templates), and `fonts-es-classic-literata/` and
+   `es-classic-literata/`, `es-classic-cozette/`, `es-classic-creep2/`, and the same for hosted and templates), and `fonts-es-classic-literata/` and
    the like show the Font sheet in every language and font.
 4. `make test` runs tests/test_i18n.c, which checks the catalog as well (What the checks catch,
    below).
@@ -112,11 +112,11 @@ Its log then says `i18n: (simulator) the catalog for es comes from /tmp/l10n/es.
   months are short names (Spanish *oct*, *sept*).
 - **Characters.** Every character must be one that a face can draw: Jersey 10 and Jacquard 24
   (Gothic), Terminess regular and bold (Classic), or, for Japanese, DotGothic16. The Classic fonts of
-  Settings > Font (Atkinson Hyperlegible Next, Noto Sans and Literata, Regular and Bold) must have every
-  character but Japanese's own too: they hold Latin, Latin-1, Latin Extended-A and the general
-  punctuation, less a few letters Atkinson lacks (`assets/README.md`). tests/test_i18n.c fails on any
-  other. The Gothic faces draw º and ª as a plain o and a, so the Spanish does without them.
-- **Font names** (Terminess, Atkinson Hyperlegible Next, Noto Sans, Literata) are never translated: they
+  Settings > Font (Atkinson Hyperlegible Next, Noto Sans and Literata, Regular and Bold, and Cozette) must
+  have every character but Japanese's own too: they hold Latin, Latin-1, Latin Extended-A and the general
+  punctuation, less a few letters Atkinson lacks (`assets/README.md`). creep2 has few letters past Latin-1, and
+  Terminess draws the others in it. tests/test_i18n.c fails on any other. The Gothic faces draw º and ª as a plain o and a, so the Spanish does without them.
+- **Font names** (Terminess, Atkinson Hyperlegible Next, Noto Sans, Literata, Cozette, creep2) are never translated: they
   reach `Font: %s` and the Font sheet as they are. The sheet's sample sentence ("The quick brown fox
   jumps over the lazy dog.") is yours to replace with a sentence of about the same length that uses
   many of your language's letters; the Spanish is "La cigüeña tocaba el saxofón detrás del palenque de

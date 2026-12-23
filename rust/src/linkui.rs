@@ -185,11 +185,14 @@ fn button(c: &mut Canvas, hits: &mut HitList, r: Rect, id: i32, arg: i32, icon: 
 #[allow(clippy::too_many_arguments)]
 fn button_ex(c: &mut Canvas, hits: &mut HitList, r: Rect, id: i32, arg: i32, icon: IconKind, label: &str, primary: bool, ready: bool) {
     let ink = if ready { 0 } else { 150 };
-    ui_frame(c, r, ui_px(16.0), 255, true, 0);
-    ui_frame(c, r, ui_px(16.0), ink, false, if primary { ui_px(6.0) } else { ui_px(3.0) });
-    let side = r.h - ui_px(30.0);
-    ui_icon(c, icon, Rect::new(r.x + ui_px(20.0), r.y + ui_px(15.0), side, side), ink);
-    font_draw_left(c, FontFace::Bold, ui_text_size(), Rect::new(r.x + r.h + ui_px(10.0), r.y, r.w - r.h - ui_px(30.0), r.h), label, ink);
+    ui_box(c, r, ui_px(16.0), ink, if primary { ui_px(6.0) } else { ui_px(3.0) });
+    let (b, ink) = (ui_room(r), ui_gray(ink));
+    let side = b.h - ui_px(30.0);
+    ui_icon(c, icon, Rect::new(b.x + ui_px(20.0), b.y + ui_px(15.0), side, side), ink);
+    font_draw_left(c, FontFace::Bold, ui_text_size(), Rect::new(b.x + r.h + ui_px(10.0), b.y, b.w - r.h - ui_px(30.0), b.h), label, ink);
+    if !ready {
+        ui_cut(c, rect_inflate(r, -ui_px(8.0)));
+    }
     hits_add(hits, r, id, arg);
 }
 

@@ -82,6 +82,53 @@ pub struct SavedPen {
     pub params: ToolParams,
 }
 
+/// A theme's font (#618): settings.ini's pair of lines for it (THEME_FONTS).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct ThemeFont {
+    /// The family, an index of font.rs's FONT_FAMILIES (the line's value: terminess, atkinson, noto-sans,
+    /// literata, cozette or creep2; Classic's since 2.1), None for the theme's own faces (Gothic's with no line;
+    /// Classic always names one, Terminess by default, and Retro, Cozette). Also what draws while the font of the
+    /// owner's own below does not: the theme's default (THEME_FONTS).
+    pub family: Option<usize>,
+    /// One of the owner's own fonts (file:<path>, 2.1.0-beta.2): its path under grimoire/fonts, "" for a
+    /// family. userfonts.rs loads it.
+    pub file: FixedStr<208>,
+    /// The Bold file that goes with it (the second line: file:<path>), "" to let Grimoire find one: the font's
+    /// own weight axis, else a Bold file of its family beside it, else the regular overprinted.
+    pub bold: FixedStr<208>,
+}
+
+/// A theme's font lines in settings.ini (#618): the font (a family's id, or file:<path> for one of the owner's
+/// own), that font's Bold file, and the family the theme draws in with no line or while a font of the owner's
+/// own does not draw (None: its own faces).
+pub struct ThemeFontKeys {
+    pub font: &'static str,
+    pub bold: &'static str,
+    pub default: Option<usize>,
+}
+
+/// Each theme's font lines, by UiTheme. Classic's are 2.1's font= and font_bold=, always written, Terminess by
+/// default; Gothic's came with 2.5, written only while it has a font chosen (an older Grimoire keeps them as
+/// lines it does not know, and draws Gothic in its pixel faces as it always did), and so did Retro's, Cozette by
+/// default, written only while it has another. A theme more is a pair of lines more here, and its faces in font.rs
+/// (THEME_FACES).
+pub const THEME_FONTS: [ThemeFontKeys; UiTheme::COUNT] = [
+    ThemeFontKeys { font: "font_gothic", bold: "font_gothic_bold", default: None },
+    ThemeFontKeys { font: "font", bold: "font_bold", default: Some(0) },
+    ThemeFontKeys { font: "font_retro", bold: "font_retro_bold", default: Some(4) },
+];
+const _: () = assert!(matches!(FONT_FAMILIES[4].id.as_bytes(), b"cozette"), "Retro's default font is Cozette");
+
+/// The theme in use's font (settings.ini's theme=).
+pub fn settings_theme_font(s: &Settings) -> &ThemeFont {
+    &s.fonts[UiTheme::from_index(s.theme) as usize]
+}
+
+/// The same, to change.
+pub fn settings_theme_font_mut(s: &mut Settings) -> &mut ThemeFont {
+    &mut s.fonts[UiTheme::from_index(s.theme) as usize]
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Settings {
     /// settings_version from the file (defaults migrate on upgrade)
@@ -119,18 +166,12 @@ pub struct Settings {
     pub sleep_mode: i32,
     /// sleep after this long without input (0 = never)
     pub sleep_minutes: i32,
-    /// UiTheme: 0 gothic, 1 classic (settings.ini: theme=gothic|classic)
+    /// UiTheme: 0 gothic, 1 classic, 2 retro (settings.ini: theme=gothic|classic|retro)
     pub theme: i32,
-    /// Classic's font, an index of font.rs's FONT_FAMILIES (settings.ini font=, the family's id:
-    /// terminess, atkinson, noto-sans or literata; 2.1). Gothic keeps its own faces whatever it is.
-    pub font: i32,
-    /// Classic's font when it is one of the owner's own (settings.ini font=file:<path>, 2.1.0-beta.2): its
-    /// path under grimoire/fonts, "" for a family (`font`, which is then what draws when the file is missing
-    /// or has not passed its check: Terminess). userfonts.rs loads it.
-    pub font_file: FixedStr<208>,
-    /// The Bold file that goes with it (settings.ini font_bold=file:<path>), "" to let Grimoire find one: the
-    /// font's own weight axis, else a Bold file of its family beside it, else the regular overprinted.
-    pub font_bold: FixedStr<208>,
+    /// Each theme's font, by UiTheme (#618; settings.ini's lines THEME_FONTS names: Classic's font= and
+    /// font_bold= of 2.1, Gothic's font_gothic= and font_gothic_bold=). `settings_theme_font` is the theme in
+    /// use's.
+    pub fonts: [ThemeFont; UiTheme::COUNT],
     pub pen_calib: InputCalib,
     pub touch_calib: InputCalib,
     /// The panel each calibration was made on (settings.ini pen.panel, touch.panel: WxH). A
@@ -5460,7 +5501,9 @@ pub fn settings_default(s: &mut Settings) {
     s.follow_rotation = true;
     s.pinch_zoom = true;
     s.theme = 0;
-    s.font = 0; // Terminess
+    for (f, k) in s.fonts.iter_mut().zip(THEME_FONTS.iter()) {
+        f.family = k.default; // (Classic: Terminess; Gothic: its own faces)
+    }
     s.sleep_mode = 0;
     s.sleep_minutes = SLEEP_MINUTES_DEFAULT;
     s.http_port = 8765;
@@ -5722,6 +5765,56 @@ fn keep_bool(k: &str, v: &[u8]) -> bool {
     on
 }
 
+/// A theme's font line (THEME_FONTS: Classic's font=, 2.1; Gothic's font_gothic=, #618).
+fn theme_font_line(f: &mut ThemeFont, keys: &ThemeFontKeys, v: &[u8]) {
+    let k = keys.font;
+    // (what a value this version cannot use draws as, and goes back as it was: the theme's default, Terminess for
+    // Classic, the line left out for Gothic's own faces)
+    let default = keys.default.map_or("", |i| FONT_FAMILIES[i].id);
+    let drawn = keys.default.map_or("the theme's own faces", |i| FONT_FAMILIES[i].name);
+    f.file.clear();
+    f.family = keys.default;
+    if let Some(rel) = v.strip_prefix(b"file:") {
+        // A font of the owner's own (2.1.0-beta.2): its path under grimoire/fonts. Whether the file is there
+        // and passed its check is found when it is loaded (userfonts.rs): until then, and for a path no font
+        // file can have, the theme's default draws, and the line stays in the file.
+        match std::str::from_utf8(rel).ok().filter(|r| crate::userfonts::userfont_rel_ok(r)) {
+            Some(r) => {
+                f.file.set(r);
+                keep_value(k, v, None);
+            }
+            None => {
+                qlog_once!("settings: %s=file: names no font file this version can use: %s", k, drawn);
+                keep_value(k, v, Some(default));
+            }
+        }
+    } else if v.is_empty() && keys.default.is_none() {
+        // (no font: the theme's own faces)
+        keep_value(k, v, None);
+    } else {
+        // A font this version does not have (a newer one's) draws as the default, and stays in the file.
+        let found = font_family_find(v);
+        if found.is_none() {
+            qlog_once!("settings: %s=%s is not a font of this version: %s", k, &String::from_utf8_lossy(v).into_owned(), drawn);
+        }
+        f.family = found.or(keys.default);
+        keep_value(k, v, if found.is_some() { None } else { Some(default) });
+    }
+}
+
+/// A theme's Bold file line (font_bold=, font_gothic_bold=): the Bold file of a custom font; anything else
+/// (empty, a value of a newer version) is not used and stays in the file.
+fn theme_font_bold_line(f: &mut ThemeFont, keys: &ThemeFontKeys, v: &[u8]) {
+    f.bold.clear();
+    match v.strip_prefix(b"file:").and_then(|r| std::str::from_utf8(r).ok()).filter(|r| crate::userfonts::userfont_rel_ok(r)) {
+        Some(r) => {
+            f.bold.set(r);
+            keep_value(keys.bold, v, None);
+        }
+        None => keep_value(keys.bold, v, Some("")),
+    }
+}
+
 fn settings_cb(s: &mut Settings, k: &[u8], v: &[u8]) -> bool {
     if let Some(dot) = k.iter().position(|&b| b == b'.') {
         let hl = dot;
@@ -5764,6 +5857,18 @@ fn settings_cb(s: &mut Settings, k: &[u8], v: &[u8]) -> bool {
         }
         return false; // a tool (or group) this version does not have
     }
+    // Each theme's font and its Bold file (THEME_FONTS: Classic's font= and font_bold=, Gothic's font_gothic= and
+    // font_gothic_bold=, #618, Retro's font_retro= and font_retro_bold=, #638)
+    for (t, keys) in THEME_FONTS.iter().enumerate() {
+        if k == keys.font.as_bytes() {
+            theme_font_line(&mut s.fonts[t], keys, v);
+            return true;
+        }
+        if k == keys.bold.as_bytes() {
+            theme_font_bold_line(&mut s.fonts[t], keys, v);
+            return true;
+        }
+    }
     match k {
         b"current_tool" => {
             s.current_tool = ToolKind(keep_int("current_tool", v, 0, TOOL_COUNT as i32 - 1))
@@ -5792,55 +5897,10 @@ fn settings_cb(s: &mut Settings, k: &[u8], v: &[u8]) -> bool {
         b"invert" => s.invert = keep_bool("invert", v),
         b"pinch_zoom" => s.pinch_zoom = keep_bool("pinch_zoom", v),
         b"theme" => {
-            s.theme = if v == b"classic" { 1 } else { 0 };
-            keep_value(
-                "theme",
-                v,
-                if s.theme == 1 || v == b"gothic" {
-                    None
-                } else {
-                    Some("gothic")
-                },
-            );
-        }
-        b"font" => {
-            s.font_file.clear();
-            if let Some(rel) = v.strip_prefix(b"file:") {
-                // A font of the owner's own (2.1.0-beta.2): its path under grimoire/fonts. Whether the file is
-                // there and passed its check is found when it is loaded (userfonts.rs): until then, and for a
-                // path no font file can have, Terminess draws, and the line stays in the file.
-                s.font = 0;
-                match std::str::from_utf8(rel).ok().filter(|r| crate::userfonts::userfont_rel_ok(r)) {
-                    Some(r) => {
-                        s.font_file.set(r);
-                        keep_value("font", v, None);
-                    }
-                    None => {
-                        qlog_once!("settings: font=file: names no font file this version can use: Terminess");
-                        keep_value("font", v, Some(FONT_FAMILIES[0].id));
-                    }
-                }
-            } else {
-                // A font this version does not have (a newer one's) draws as Terminess, and stays in the file.
-                let found = font_family_find(v);
-                if found.is_none() {
-                    qlog_once!("settings: font=%s is not a font of this version: Terminess", &String::from_utf8_lossy(v).into_owned());
-                }
-                s.font = found.unwrap_or(0) as i32;
-                keep_value("font", v, if found.is_some() { None } else { Some(FONT_FAMILIES[0].id) });
-            }
-        }
-        b"font_bold" => {
-            // The Bold file of a custom font; anything else (empty, a value of a newer version) is not used
-            // and stays in the file.
-            s.font_bold.clear();
-            match v.strip_prefix(b"file:").and_then(|r| std::str::from_utf8(r).ok()).filter(|r| crate::userfonts::userfont_rel_ok(r)) {
-                Some(r) => {
-                    s.font_bold.set(r);
-                    keep_value("font_bold", v, None);
-                }
-                None => keep_value("font_bold", v, Some("")),
-            }
+            let named = UiTheme::from_id(v);
+            let theme = named.unwrap_or_default();
+            s.theme = theme as i32;
+            keep_value("theme", v, if named.is_some() { None } else { Some(theme.spec().id) });
         }
         b"shortcuts_enabled" => s.shortcuts_enabled = keep_bool("shortcuts_enabled", v),
         b"controller" => s.controller = keep_bool("controller", v),
@@ -6592,6 +6652,33 @@ pub fn settings_language(out: &mut String, cap: usize) {
     strlcpy_q(out, &String::from_utf8_lossy(v.as_bytes()), cap);
 }
 
+/// A theme's font lines (THEME_FONTS): the font, a family's id or file:<path> for one of the owner's own (a value
+/// this build does not have goes back as it was, keep_value), a line that is `always` there (Classic's) or only while
+/// another font than the theme's default is chosen; then its Bold file, a line only a file that names one has (or had:
+/// a value not used goes back as it was).
+fn theme_font_put(b: &mut Vec<u8>, f: &ThemeFont, keys: &ThemeFontKeys, always: bool) {
+    let kept = |k: &str| with(|st| st.g_kept.iter().any(|e| e.key == k));
+    let v = theme_font_value(f, keys);
+    if always || v != keys.default.map_or("", |i| FONT_FAMILIES[i].id) || kept(keys.font) {
+        put(b, keys.font, &v);
+    }
+    if !f.bold.is_empty() {
+        put(b, keys.bold, &format!("file:{}", f.bold.as_str()));
+    } else if kept(keys.bold) {
+        put(b, keys.bold, "");
+    }
+}
+
+/// A theme's font line's value as this build writes it (settings.ini, the probes): file:<path> for a font of the
+/// owner's own, else the family's id, "" for the theme's own faces (no line).
+pub fn theme_font_value(f: &ThemeFont, keys: &ThemeFontKeys) -> String {
+    if !f.file.is_empty() {
+        format!("file:{}", f.file.as_str())
+    } else {
+        f.family.or(keys.default).map_or(String::new(), |i| FONT_FAMILIES[i.min(FONT_FAMILIES.len() - 1)].id.to_string())
+    }
+}
+
 /// One known key: a value kept from the file goes back as it was while the setting is unchanged.
 /// Once the setting is saved with another value it was changed here, and the kept value is
 /// forgotten: from then on the setting is saved as set, also when it is set back.
@@ -6679,11 +6766,7 @@ pub fn settings_save(s: &Settings) -> i32 {
     put(&mut b, "panel_tools", &t);
     put_int(&mut b, "before_eraser", s.before_eraser);
     put(&mut b, "music_layout", &cformat!("%u", s.music_layout.0));
-    put(
-        &mut b,
-        "theme",
-        if s.theme == 1 { "classic" } else { "gothic" },
-    );
+    put(&mut b, "theme", UiTheme::from_index(s.theme).spec().id);
     // A newer version's settings_version stays as it is: its own upgrades have already run.
     put_int(
         &mut b,
@@ -6765,19 +6848,9 @@ pub fn settings_save(s: &Settings) -> i32 {
     put(&mut b, "whatsnew_seen", s.whatsnew_seen.as_str());
     put_int(&mut b, "whatsnew_hide", s.whatsnew_hide as i32);
     put_int(&mut b, "shape_corner", s.shape_corner);
-    // 2.1: Classic's font (a value this build does not have goes back as it was, keep_value): a family's id, or
-    // file:<path> for a font of the owner's own (2.1.0-beta.2).
-    if s.font_file.is_empty() {
-        put(&mut b, "font", FONT_FAMILIES[clampi(s.font, 0, FONT_FAMILIES.len() as i32 - 1) as usize].id);
-    } else {
-        put(&mut b, "font", &format!("file:{}", s.font_file.as_str()));
-    }
-    // Its Bold file, a line only a file that names one has (or had: a value not used goes back as it was).
-    if !s.font_bold.is_empty() {
-        put(&mut b, "font_bold", &format!("file:{}", s.font_bold.as_str()));
-    } else if with(|st| st.g_kept.iter().any(|e| e.key == "font_bold")) {
-        put(&mut b, "font_bold", "");
-    }
+    // 2.1: Classic's font and its Bold file (theme_font_put).
+    let classic = UiTheme::Classic as usize;
+    theme_font_put(&mut b, &s.fonts[classic], &THEME_FONTS[classic], true);
     // 2.2: Files. Each line only away from its default, or when the file's value was one this build does not
     // have (it goes back as it was).
     let named = |names: &[&'static str], i: i32| names[clampi(i, 0, names.len() as i32 - 1) as usize];
@@ -6829,6 +6902,11 @@ pub fn settings_save(s: &Settings) -> i32 {
     put_unless_default(&mut b, "highlighter_tip", tip, HIGHLIGHTER_TIP_NAMES[0]);
     // 2.4: Link to Napture (link.rs), a line only when it is on: a new key goes after the older ones.
     put_unless_default(&mut b, "link_on", if s.link_on { "1" } else { "0" }, "0");
+    // 2.5: every other theme's font and its Bold file (#618: Gothic's font_gothic= and font_gothic_bold=; #638:
+    // Retro's font_retro= and font_retro_bold=), lines only while another than its default is chosen for it.
+    for (t, keys) in THEME_FONTS.iter().enumerate().filter(|&(t, _)| t != classic) {
+        theme_font_put(&mut b, &s.fonts[t], keys, false);
+    }
     // Lines this build does not know, as they were; but a pen.panel or touch.panel this build could
     // not read goes once the calibration's panel is recorded (written above in its place).
     let unknown = with(|st| st.g_set_unknown.clone());

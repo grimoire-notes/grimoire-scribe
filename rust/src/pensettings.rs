@@ -2,8 +2,9 @@
 //! tweakable parameter, a live pressure curve, a raw-vs-mapped readout, and a test pad that
 //! draws with the tool being tuned.
 
-use crate::globalui::{gui_gothic, gui_head_h, gui_margin, gui_page_title_px, gui_row_min_h, gui_status_h, gui_top_button_h};
+use crate::globalui::{gui_ground, gui_head_h, gui_margin, gui_page_title_px, gui_row_min_h, gui_status_h, gui_top_button_h};
 use crate::prelude::*;
+use crate::theme::LongTitle;
 use std::f32::consts::PI;
 use std::rc::Rc;
 
@@ -138,53 +139,52 @@ fn draw_graph(a: &mut App) {
     let g = s.graph;
     let p = &settings.tools[s.tab.0 as usize];
     // Clear enough margin for the live dot (it can sit on the graph's edge).
-    canvas_fill(c, rect_inflate(g, ui_px(26.0)), 255);
-    canvas_rect_outline(c, g, ui_px(3.0), 0);
+    gui_ground(c, c.w, c.h, rect_inflate(g, ui_px(26.0)));
+    canvas_rect_outline(c, g, ui_stroke(ui_px(3.0)), 0);
     // Quarter grid.
     for i in 1..4 {
-        canvas_hline(c, g.x, g.x + g.w, g.y + g.h * i / 4, 1, 200);
-        canvas_vline(c, g.x + g.w * i / 4, g.y, g.y + g.h, 1, 200);
+        ui_divider(c, g.x, g.x + g.w, g.y + g.h * i / 4, 1, 200);
+        ui_divider_v(c, g.x + g.w * i / 4, g.y, g.y + g.h, 1, 200);
     }
     // Deadzone + "full at" markers.
     let fx = g.x + (p.pressure_floor * g.w as f32) as i32;
     let cx = g.x + (p.pressure_ceiling * g.w as f32) as i32;
     let mut y = g.y;
     while y < g.y + g.h {
-        canvas_vline(c, fx, y, y + ui_px(12.0), ui_px(3.0), 120);
-        canvas_vline(c, cx, y, y + ui_px(12.0), ui_px(3.0), 120);
+        for x in [fx, cx].into_iter().filter(|&x| ui_plot_marks(g, x)) {
+            canvas_vline(c, x, y, y + ui_px(12.0), ui_stroke(ui_px(3.0)), ui_gray(120));
+        }
         y += ui_px(24.0);
     }
-    let (mut px, mut py) = (0.0f32, 0.0f32);
-    for i in 0..=64 {
-        let x = i as f32 / 64.0;
-        let y = brush_pressure(p, x);
-        // (g.x + x * g.w and g.y + g.h - y * g.h: the product is contracted with the sum, see fmla)
-        let sx = fmla(x, g.w as f32, g.x as f32);
-        let sy = fmla(-y, g.h as f32, (g.y + g.h) as f32);
-        if i != 0 {
-            canvas_line_aa(c, px, py, sx, sy, ui_px(6.0) as f32, 0);
-        }
-        px = sx;
-        py = sy;
-    }
+    ui_plot_frame(c, g, ui_px(3.0));
+    let curve: Vec<(f32, f32)> = (0..=64)
+        .map(|i| {
+            let x = i as f32 / 64.0;
+            let y = brush_pressure(p, x);
+            // (g.x + x * g.w and g.y + g.h - y * g.h: the product is contracted with the sum, see fmla)
+            (fmla(x, g.w as f32, g.x as f32), fmla(-y, g.h as f32, (g.y + g.h) as f32))
+        })
+        .collect();
+    ui_poly(c, &curve, ui_px(6.0) as f32, 0);
     if s.live_raw >= 0.0 {
         let y = brush_pressure(p, s.live_raw);
-        canvas_disc_aa(c, fmla(s.live_raw, g.w as f32, g.x as f32), fmla(-y, g.h as f32, (g.y + g.h) as f32), ui_px(18.0) as f32, 0, 1.0);
-        canvas_disc_aa(c, fmla(s.live_raw, g.w as f32, g.x as f32), fmla(-y, g.h as f32, (g.y + g.h) as f32), ui_px(8.0) as f32, 255, 1.0);
+        let (lx, ly) = (fmla(s.live_raw, g.w as f32, g.x as f32), fmla(-y, g.h as f32, (g.y + g.h) as f32));
+        ui_disc(c, lx, ly, ui_px(18.0) as f32, 0);
+        ui_disc(c, lx, ly, ui_px(8.0) as f32, 255);
     }
     let ss = ui_small_size();
     // TRANSLATORS: the axes of Pen feel's pressure graph: under it, how hard the pen presses; over
     // it, how much ink that puts down. Up to 570 px at 34 px (the test pad starts there).
-    font_draw(c, FontFace::Regular, ss, g.x, g.y + g.h + ui_px(44.0), tr("pen pressure"), 60);
+    font_draw(c, FontFace::Regular, ss, g.x, g.y + g.h + ui_px(44.0), tr("pen pressure"), ui_gray(60));
     // TRANSLATORS: over Pen feel's pressure graph (see pen pressure): how much ink.
-    font_draw(c, FontFace::Regular, ss, g.x, g.y - ui_px(14.0), tr("ink"), 60);
+    font_draw(c, FontFace::Regular, ss, g.x, g.y - ui_px(14.0), tr("ink"), ui_gray(60));
 }
 
 fn draw_readout(a: &mut App) {
     let dpi = a.dpi;
     let App { screen: c, settings, ps, .. } = &mut *a;
     let s = ps.as_deref().expect("Pen feel's state");
-    canvas_fill(c, s.readout, 255);
+    gui_ground(c, c.w, c.h, s.readout);
     let p = &settings.tools[s.tab.0 as usize];
     let mut line = String::new();
     if s.live_raw < 0.0 {
@@ -548,7 +548,11 @@ fn draw_all(a: &mut App) {
     // it, as Classic's header draws one (gui_page_title).
     let title_r = header_title_rect(aw);
     let mut title_px = 0.0;
-    if gui_gothic() && font_measure(FontFace::Title, gui_page_title_px(), &title) > title_r.w {
+    let cut = match spec().long_title {
+        LongTitle::Cut => font_measure(FontFace::Title, gui_page_title_px(), &title) > title_r.w,
+        LongTitle::Shrinks => false,
+    };
+    if cut {
         let px = font_fit_px(FontFace::Title, gui_page_title_px(), ui_small_size(), &title, title_r.w);
         title_px = if px > 0.0 { px } else { ui_small_size() };
     }
@@ -630,12 +634,12 @@ fn draw_all(a: &mut App) {
         let r = Rect { x: pad.x, y: pad.y - ui_px(14.0) - font_ascent(FontFace::Regular, ui_small_size()) - lh, w: pad.w, h: 2 * lh };
         let one = font_measure(FontFace::Regular, ui_small_size(), pad_label) <= pad.w;
         if one {
-            font_draw(&mut a.screen, FontFace::Regular, ui_small_size(), pad.x, pad.y - ui_px(14.0), pad_label, 60);
+            font_draw(&mut a.screen, FontFace::Regular, ui_small_size(), pad.x, pad.y - ui_px(14.0), pad_label, ui_gray(60));
         } else {
-            ui_text(&mut a.screen, FontFace::Regular, ui_small_size(), ui_small_size(), r, pad_label, 2, false, 60);
+            ui_text(&mut a.screen, FontFace::Regular, ui_small_size(), ui_small_size(), r, pad_label, 2, false, ui_gray(60));
         }
     } else {
-        font_draw(&mut a.screen, FontFace::Regular, ui_small_size(), pad.x, pad.y - ui_px(14.0), pad_label, 60);
+        font_draw(&mut a.screen, FontFace::Regular, ui_small_size(), pad.x, pad.y - ui_px(14.0), pad_label, ui_gray(60));
     }
     draw_readout(a);
     // Sliders.
@@ -644,7 +648,7 @@ fn draw_all(a: &mut App) {
     let mut y;
     if lay.fit == PenFit::Roomy {
         y = st(a).readout.y + st(a).readout.h + ui_px(30.0);
-        canvas_hline(&mut a.screen, m, aw - m, y, ui_px(3.0), 0);
+        ui_part_rule(&mut a.screen, m, aw - m, y, ui_px(3.0));
         y += ui_px(16.0);
         let avail = ah - y - ui_px(190.0); // (the foot: Reset tool, as Settings' pages leave it)
         let mut count = 0;
@@ -768,13 +772,15 @@ fn draw_all(a: &mut App) {
     // dark segment, and a rule separates each from the next.
     let strip = Rect { x: row.x + name_w, y: row.y, w: row.w - name_w, h: row.h };
     let segs = crate::library::settings_strip(c, strip, MODES.len() as i32, eraser_mode);
+    let labels: Vec<_> = MODES.iter().zip(&segs).map(|(name, r)| (c_("eraser", name), r.w - ui_px(32.0))).collect();
+    let px = ui_choices_px(FontFace::Caps, ui_text_size(), ui_small_size(), &labels);
     for i in 0..MODES.len() as i32 {
         let r = segs[i as usize];
         let on = eraser_mode == i;
         ui_text(
             c,
             FontFace::Caps,
-            ui_text_size(),
+            px,
             ui_small_size(),
             rect_inflate(r, -ui_px(16.0)),
             c_("eraser", MODES[i as usize]),
@@ -797,10 +803,10 @@ fn draw_all(a: &mut App) {
         let lh = font_ascent(FontFace::Regular, ui_small_size()) + font_descent(FontFace::Regular, ui_small_size());
         let one = font_fit_px(FontFace::Regular, ui_text_size(), ui_small_size(), note, row.w) > 0.0;
         let r = Rect { x: row.x, y: y + ui_px(30.0), w: row.w, h: if one { ui_px(80.0) } else { 3 * lh } };
-        ui_text(c, FontFace::Regular, ui_text_size(), ui_small_size(), r, note, 3, false, 60);
+        ui_text(c, FontFace::Regular, ui_text_size(), ui_small_size(), r, note, 3, false, ui_gray(60));
         s.eraser_note = r;
     } else {
-        font_draw_left(c, FontFace::Regular, ui_text_size(), Rect { x: m, y: y + ui_px(30.0), w: aw - 2 * m, h: ui_px(80.0) }, note, 60);
+        font_draw_left(c, FontFace::Regular, ui_text_size(), Rect { x: m, y: y + ui_px(30.0), w: aw - 2 * m, h: ui_px(80.0) }, note, ui_gray(60));
         s.eraser_note = Rect { x: m, y: y + ui_px(30.0), w: aw - 2 * m, h: ui_px(80.0) };
     }
 }
@@ -1379,11 +1385,11 @@ pub fn pensettings_probe(a: &mut App, key: &str, out: &mut String, cap: usize) -
             let mut title = String::new();
             csnprintf!(&mut title, 128, tr("Pen feel: %s"), tool_label(s.tab));
             let px = if s.title_px > 0.0 { s.title_px } else { gui_page_title_px() };
-            let cut = if s.title_px > 0.0 || gui_gothic() {
-                font_measure(FontFace::Title, px, &title) > header_title_rect(screen.w).w
-            } else {
+            let w = header_title_rect(screen.w).w;
+            let cut = match spec().long_title {
+                LongTitle::Cut => font_measure(FontFace::Title, px, &title) > w,
                 // (Classic's header takes a smaller step, down to the small size, before it cuts)
-                font_fit_px(FontFace::Title, px, ui_small_size(), &title, header_title_rect(screen.w).w) <= 0.0
+                LongTitle::Shrinks => font_fit_px(FontFace::Title, px, ui_small_size(), &title, w) <= 0.0,
             };
             csnprintf!(out, cap, "%d", cut as i32);
             return 0;
@@ -1510,7 +1516,8 @@ mod tests {
         ui_init(300.0);
         assert_eq!(font_init(), 0);
         font_set_overflow_hook(Some(hear));
-        const STYLES: [(UiTheme, usize); 5] = [(UiTheme::Gothic, 0), (UiTheme::Classic, 0), (UiTheme::Classic, 1), (UiTheme::Classic, 2), (UiTheme::Classic, 3)];
+        const STYLES: [(UiTheme, usize); 6] =
+            [(UiTheme::Gothic, 0), (UiTheme::Classic, 0), (UiTheme::Classic, 1), (UiTheme::Classic, 2), (UiTheme::Classic, 3), (UiTheme::Retro, 4)];
         let langs: Vec<&str> = (0..crate::i18n::i18n_language_count()).filter_map(crate::i18n::i18n_language_code).collect();
         for (w, h) in [(1860, 2480), (1986, 2648), (1404, 1872)] {
             for (w, h) in [(w, h), (h, w)] {

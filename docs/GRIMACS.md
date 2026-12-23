@@ -942,7 +942,8 @@ one; or writes about 64 KiB of the cache (a long note's lines a part of their ow
 read and whenever Grimacs, a notebook or the Graph of all notebooks opens (opening one never reads the cache at
 once: its steps do); at its end what is gone is dropped and, when what the file holds changed, its writing begins, a
 part a step (begun again from the start when the index changes under it). A note Grimacs saves is indexed from its
-text at once. A query reads whatever of the cache is still unread at once; when there was no cache to read and no
+text at once, and read once more by the next pass (a stamp made within 2 seconds of a write holds for nothing:
+docs/FORMAT.md, Stamps). A query reads whatever of the cache is still unread at once; when there was no cache to read and no
 pass has ended, the first query also reads the notes at the top of Notes (at most 64), so they are found at once.
 Queries never step; node-find waits up to 300 ms for a pass only when the index has nothing from before (no cache
 read, no pass ended). The index is per thread and starts again when the store's root changes.

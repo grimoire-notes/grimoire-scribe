@@ -233,15 +233,14 @@ fn draw_rows(f: &FindSheet, a: &mut App) {
         return;
     }
     let c = &mut a.screen;
-    ui_frame(c, f.rect, u(24.0), 255, true, 0);
-    ui_frame(c, f.rect, u(24.0), 0, false, u(6.0));
+    ui_panel(c, f.rect, u(24.0), u(6.0));
     let ts = ui_text_size();
     for i in 0..f.n {
         let r = row_rect(f, i);
         let row = &f.rows[i];
         if row.page >= 0 {
-            ui_frame(c, r, u(16.0), 255, true, 0);
-            ui_frame(c, r, u(16.0), 0, false, u(3.0));
+            ui_row_end_box(c, r, u(16.0), u(3.0), i + 1 == f.n);
+            let r = ui_room(r);
             let col = u(150.0);
             let text = Rect { x: r.x + u(30.0), y: r.y, w: r.w - u(30.0) - col - u(14.0), h: r.h };
             if row.named || row.ink {
@@ -258,7 +257,7 @@ fn draw_rows(f: &FindSheet, a: &mut App) {
             }
         } else {
             // (a line that says why there is nothing: no frame, lighter)
-            font_draw_left(c, FontFace::Regular, ts, Rect { x: r.x + u(30.0), y: r.y, w: r.w - u(60.0), h: r.h }, row.label.as_str(), 150);
+            font_draw_left(c, FontFace::Regular, ts, Rect { x: r.x + u(30.0), y: r.y, w: r.w - u(60.0), h: r.h }, row.label.as_str(), ui_gray(150));
         }
     }
 }

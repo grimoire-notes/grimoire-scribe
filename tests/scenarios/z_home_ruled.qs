@@ -298,6 +298,9 @@ tap library settings.cat.1
 wait 100
 tap library theme
 wait 300
+expect settings.theme is retro
+tap library theme
+wait 300
 expect settings.theme is gothic
 tap library done
 wait 300

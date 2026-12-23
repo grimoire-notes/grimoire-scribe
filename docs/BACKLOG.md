@@ -751,7 +751,8 @@ call the copy since issue #146 (each its own section, above).
 - **The Scribe's checks** (docs/TESTING.md, "2.2, Files' storage writes (issue #117): device checks"): whether the
   storage takes the no-replace rename (also for a name that differs in case only), whether a move into the trash
   is one rename for a file and a folder, and whether device and inode numbers stay the same across a restart and
-  while Grimoire runs. Not run yet (issue #100); due before the first screen that uses the writes ships.
+  while Grimoire runs. Not run yet (issue #100); due before the first screen that uses the writes ships. (The caches
+  of the data root no longer ask: issue #660.)
 
 ## nebuff's main and Clear page (2.1.0-beta.2, lane M, 2026-11-11): what waits
 
@@ -1240,6 +1241,43 @@ Waits, from the 2.1 plan:
 
 (Your own fonts and the glyph cache's 4 MB byte cap are built: 2.1.0-beta.2, lane L10, below.)
 
+**A font for every theme (2.5, #618): built.** Settings > Font works in Gothic too, each theme keeps its own choice
+(settings.ini `font_gothic=` and `font_gothic_bold=` beside Classic's `font=` and `font_bold=`), Gothic's titles stay
+Jacquard 24, and a switch applies the theme's choice at once (docs/DESIGN.md, A font for every theme). Left:
+
+- **The share pages in Gothic with a font chosen** keep Gothic's pixel look (Jersey 10 and Jacquard 24): only
+  Classic's font is served to the browser. Serving Gothic's would need its pixel CSS to give way to the family's.
+- **The fonts folder's README.txt** (userfonts.rs) still says "In Settings, with the Classic style, tap Font": new
+  wording changes a translated text, so it waits for a round with the Polish and Japanese translators.
+- **"Theme's own"** is the first row's wording on the Gothic sheet and on Settings' row ("Font: Theme's own"),
+  for the owner to confirm (Spanish "Propia del estilo").
+
+**Each theme one row of a table (2.5, #627): built.** theme.rs, and drawing in a given theme (docs/DESIGN.md, The
+themes). No screen changed. Left:
+
+- **`ui_in_theme` has no caller yet**: it waits for a page that is drawn as its owner has it.
+- **The pixel editor's question before a smaller grid** wraps its text to a width 8 px wider in Gothic than the card's
+  inside (`pixelart.rs`, `Card::Lose`: twice `sheet_inset`, where a card with no title has `sheet_bare_inset`). Kept as it
+  was, since no screen was to change; it can show only where a line's last word ends in those 8 px.
+
+**Pixel fonts (2.5, #628): built.** Cozette and creep2 in Settings > Font, and a pixel font of one's own drawn in whole
+blocks (docs/DESIGN.md, Text and the keyboard, and Your own fonts). Left:
+
+- **The page chip in creep2** shows the page alone from ten pages on ("12", not "12 / 40"): creep2's bold digits are 18 px
+  each at the chip's size, so "10 / 10" is 126 px where the chip has 112. In every other font the count shows up to 99.
+- **Polish in creep2**: ą ć ę ł ń ś ź ż and most of Latin Extended-A are Terminess's, as its project has not drawn them. A
+  newer source is a line in tools/fonts_pixel.py.
+- **A pixel font of one's own can come out up to a third smaller than asked.** The whole number of screen pixels a design
+  pixel is the nearest one, and only a line more than a third too high is refused (drawn smooth). The other way round
+  the nearest number is never less than two thirds of the size (1.5 taken as 1), so a limit of a third there would
+  refuse nothing: a font of 24 rows in small text is 24 px high where 34 are asked, and sharp. A stricter limit (0.8,
+  say) would draw such a size smooth instead. The owner's choice.
+- **Pixel fonts of a wide cell** (8 x 16, 9 x 18, 11 x 22, 12 x 24) are smooth at one text size of three at 300 dpi, as
+  whole blocks there are too wide for the screens or too small to read (docs/DESIGN.md, Your own fonts). Letting them
+  be wide would cut labels short; drawing that size narrower than its cell is not possible in whole blocks.
+- **A pixel font whose strokes are all two pixels wide, some of them off the even grid,** has no side one pixel long: the
+  check finds it no grid and it is drawn smooth, as before. None is known.
+
 ## Your own fonts (2.1.0-beta.2, lane L10): choices for the owner, and what waits
 
 Built to the 2.1 plan's D30 (Done, below). Its check runs in the real sandbox in the CI job `sandbox`
@@ -1488,12 +1526,18 @@ below; docs/DESIGN.md, The drag). Left open:
   lasso drag).
 - Found while diagnosing it, not part of the fix (for the owner to schedule):
   - **Kept drawings and previews were all retired by each update** (cached=0 for every page at the first
-    preview batch after a new build, on Nov 4 and 5), while the renderer's fingerprint stayed the same. A
-    hypothesis to check on the device: preview_stamp (store.rs) keys them on the page file's st_ino and
-    ctime; on vfat (/mnt/us) Linux makes inode numbers up when it reads the inode, so a remount or an evicted
-    inode changes them. Check with `stat -c '%i %Z'` on a page before and after a restart, its `.full.stamp`,
-    and `mount | grep /mnt/us`; if it holds, a stamp of size, mtime with nanoseconds and a hash of the file's
-    head and tail instead.
+    preview batch after a new build, on Nov 4 and 5), while the renderer's fingerprint stayed the same. The
+    likely cause: preview_stamp (store.rs) keys them on the page file's inode, and the Kindle's `/mnt/us` is a
+    FUSE file system that hands out inode numbers of its own (2026-12-22: of 40 page files none had the number
+    it has on the disk under it; that a restart changes them is not observed yet, docs/TESTING.md's check of
+    issue #660). The caches in the data root and the handwriting texts no longer hold it (issue #660, DESIGN.md,
+    "Stamps"). Still on it: previews, kept drawings and cards (preview_stamp, store_thumb_stamp, the previews'
+    `generation`) and the PDF's page records (pdfcache.rs). They cannot take filestamp.rs's rule as it is: a
+    drawing is kept right after its page is saved, so the 2 seconds would throw away the very drawings that are
+    slow to make. Instead, the inode can go where a file's time has parts of a second: the step there is 10 ms,
+    and no drawing is made and kept between two writes that near; where times are whole seconds it stays. That
+    draws every preview, card and kept drawing once more, as a new renderer does: best in a version whose
+    renderer changes anyway.
   - **A 9.2 s touch on the editor screen** (06:56:24 in his log) was opening his "2.0-b1 DEMO" notebook from
     the Graph, its open page drawn whole on the main loop with no kept drawing (the item above).
   - **The editor and the previews job drew the same dense page at once** (06:42, his Seyes p171, 1.48 MB, 5.4

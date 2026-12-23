@@ -10,11 +10,13 @@ use grimoire::prelude::*;
 use std::cell::RefCell;
 use testlib::*;
 
-const THEMES: [UiTheme; 2] = [UiTheme::Gothic, UiTheme::Classic];
-/// The styles text must fit in: Gothic, and Classic in each font of Settings > Font (2.1; FONT_FAMILIES,
-/// Terminess first). The fit checks below run in each.
-const STYLES: [(UiTheme, usize); 5] =
-    [(UiTheme::Gothic, 0), (UiTheme::Classic, 0), (UiTheme::Classic, 1), (UiTheme::Classic, 2), (UiTheme::Classic, 3)];
+const THEMES: [UiTheme; UiTheme::COUNT] = UiTheme::ALL;
+/// The styles text must fit in: Gothic, Classic in each font of Settings > Font (2.1; FONT_FAMILIES,
+/// Terminess first), and Retro in its own, Cozette (the others are no wider in it than in Classic). The fit checks below
+/// run in each.
+const STYLES: [(UiTheme, usize); 8] =
+    [(UiTheme::Gothic, 0), (UiTheme::Classic, 0), (UiTheme::Classic, 1), (UiTheme::Classic, 2), (UiTheme::Classic, 3),
+     (UiTheme::Classic, 4), (UiTheme::Classic, 5), (UiTheme::Retro, 4)];
 
 // ---- printf formats ----
 
@@ -247,6 +249,20 @@ fn next_cp(s: &mut &[u8]) -> i64 {
 // another style: a translation must not need that. Nor in the Classic fonts of Settings > Font (2.1):
 // each family's Regular and Bold has its own glyph for every letter a translation uses, but for
 // Japanese's own, which come from DotGothic16 in every font.
+/// Whether a label of one line w wide is drawn whole: as it is, or in a pixel font one whole step smaller (#628).
+fn drawn_whole(f: FontFace, px: f32, label: &str, w: i32) -> bool {
+    static CUTS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+    font_set_overflow_hook(Some(|_, _, _| {
+        CUTS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    }));
+    let was = CUTS.load(std::sync::atomic::Ordering::Relaxed);
+    let mut c = Canvas::default();
+    assert_eq!(canvas_init(&mut c, w, 80), 0);
+    font_draw_left(&mut c, f, px, Rect::new(0, 0, w, 80), label, 0);
+    font_set_overflow_hook(None);
+    CUTS.load(std::sync::atomic::Ordering::Relaxed) == was
+}
+
 fn missing_glyphs(s: &str) -> i32 {
     let mut missing = 0;
     let mut s = s.as_bytes();
@@ -265,7 +281,9 @@ fn missing_glyphs(s: &str) -> i32 {
         let japanese = (0x2E80..=0x9FFF).contains(&cp) || (0xF900..=0xFAFF).contains(&cp) || (0xFF00..=0xFFEF).contains(&cp);
         for fam in 1..FONT_FAMILIES.len() {
             font_set_family(fam);
-            if !japanese && !(font_face_has_glyph(FontFace::Regular, cp as u32) && font_face_has_glyph(FontFace::Bold, cp as u32)) {
+            // (creep2's bitmaps have few letters past Latin-1, none of Polish's own: Terminess's stand in, #628)
+            let borrowed = FONT_FAMILIES[fam].id == "creep2" && (0x100..0x180).contains(&cp) && font_has_glyph(FontFace::Regular, cp as u32) && font_has_glyph(FontFace::Bold, cp as u32);
+            if !japanese && !borrowed && !(font_face_has_glyph(FontFace::Regular, cp as u32) && font_face_has_glyph(FontFace::Bold, cp as u32)) {
                 eprintln!("  U+{:04X} is missing from {}", cp, FONT_FAMILIES[fam].name);
                 ok = false;
             }
@@ -930,7 +948,7 @@ fn the_links_bar_strings_fit() {
                 check!(at(&w, if fits { 0 } else { font_measure(FontFace::Regular, small, &w) }, 592));
             }
             for w in [tr("To change one, hold it on the page."), tr("This page is read-only.")] {
-                let fits = font_fit_px(FontFace::Regular, small, small * 0.88, w, 716) > 0.0;
+                let fits = font_fit_px(FontFace::Regular, small, small * 0.88, w, 716) > 0.0 || drawn_whole(FontFace::Regular, small * 0.88, w, 716);
                 check!(at(w, if fits { 0 } else { font_measure(FontFace::Regular, small * 0.88, w) }, 716));
             }
             // the tool words, caps at 34 px under their icons, in a 430 px button (sideways 585) inside its edge
@@ -990,7 +1008,8 @@ fn gestures_and_record_card_strings_fit() {
                 if width > 248 {
                     eprintln!("  {} {:?}: footer {:?} is {} px, room 248", language, theme, label, width);
                 }
-                check!(width <= 248);
+                // (creep2's "Actualizaciones" is 270 px at its small size: it is drawn a whole step smaller)
+                check!(width <= 248 || (FONT_FAMILIES[fam].id == "creep2" && drawn_whole(FontFace::Caps, 34.0, label, 248)));
                 if language == "es" {
                     check!(label != source);
                 }
@@ -1406,12 +1425,18 @@ fn button_labels_clear_the_carved_line() {
         ui_set_theme(th);
         for primary in [false, true] {
             let st = if primary { ButtonStyle::Primary } else { ButtonStyle::Plain };
-            let inset = if th == UiTheme::Gothic { (if primary { 13 } else { 10 }) + 2 + 4 } else { 8 }; // the label's inset
+            // the label's inset, what a heavy edge takes at the right besides, and the white between a dotted edge
+            // and the label that a button of a given width goes without
+            let (inset, heavy, air) = match th {
+                UiTheme::Gothic => ((if primary { 13 } else { 10 }) + 2 + 4, 0, 0),
+                UiTheme::Classic => (8, 0, 0),
+                UiTheme::Retro => (12, 8, 16),
+            };
             for icon in [false, true] {
                 let ik = if icon { IconKind::Share } else { IconKind::None };
                 let px: f32 = if icon { 34.0 } else { 44.0 };
                 let need = ui_button_need_w(150, ik, word, st);
-                check!(need == font_measure(FontFace::Caps, px, word) + 2 * inset);
+                check!(need == font_measure(FontFace::Caps, px, word) + 2 * inset + heavy + air);
                 // As wide as it needs: whole, inside the line (or Classic's edge) with room to spare.
                 let r = Rect { x: 0, y: 0, w: need, h: 150 };
                 canvas_fill(&mut a, whole, 255);
@@ -1425,10 +1450,10 @@ fn button_labels_clear_the_carved_line() {
                 if x0 < inset || x1 >= need - inset {
                     eprintln!("  ink {}..{} in {} px (inset {})", x0, x1, need, inset);
                 }
-                check!(x0 >= inset && x1 < need - inset && x1 > x0);
+                check!(x0 >= inset && x1 < need - inset - heavy && x1 > x0);
                 if icon {
-                    // A pixel narrower: cut short, and the fit check hears of it.
-                    ui_button(&mut a, Rect { x: 0, y: 0, w: need - 1, h: 150 }, ik, word, st);
+                    // A pixel narrower (than it is without that white): cut short, and the fit check hears of it.
+                    ui_button(&mut a, Rect { x: 0, y: 0, w: need - air - 1, h: 150 }, ik, word, st);
                     check!(hook_calls() == 1);
                 }
             }
@@ -1519,7 +1544,7 @@ fn button_grid_sizes() {
 
 // The zoom chip: 380 px for the English at every zoom, in both styles. A longer text keeps as far
 // from Gothic's pointed ends (each 50 px deep) as the widest English does from them, 43 px;
-// Classic's round ends leave it room closer in.
+// Classic's round ends and Retro's square ones leave it room closer in.
 fn chips() {
     for th in THEMES {
         ui_set_theme(th);
@@ -1533,7 +1558,7 @@ fn chips() {
         let pad = if th == UiTheme::Gothic { 43 } else { 24 };
         check!(tw + 2 * pad > 380);
         check!(ui_chip_w(FontFace::Bold, ui_small_size(), longer, 100, 380, 2400) == tw + 2 * pad);
-        check!(ui_chip_w(FontFace::Bold, ui_small_size(), longer, 100, 380, 500) == 500);
+        check!(ui_chip_w(FontFace::Bold, ui_small_size(), longer, 100, 380, 500) == (tw + 2 * pad).min(500));
     }
     font_set_family(0);
     ui_set_theme(UiTheme::Gothic);

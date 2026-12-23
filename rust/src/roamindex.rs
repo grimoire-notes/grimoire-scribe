@@ -35,6 +35,7 @@
 //! finds the nodes there at once, as the lookups before the index did. The state is per thread and starts again when
 //! the store's root changes.
 
+use crate::filestamp::{file_stamp_of, stamp_holds, stamp_only_settled};
 use crate::prelude::*;
 use crate::roam::*;
 use crate::roamfile::{link_contexts, parse, FileLink, TextEntry};
@@ -559,22 +560,15 @@ pub fn roamindex_parse(text: &[u8]) -> Option<(Vec<FileEnt>, Vec<BookEnt>)> {
 
 // ---- reading notes and notebooks ----
 
-/// A note's stamp (backlinks.rs's file_stamp: identity, size and times hashed), its size and mtime; None when it is
-/// not a regular file (a link, a folder, not there).
+/// A note's stamp (filestamp.rs), its size and mtime; None when it is not a regular file (a link, a folder, not
+/// there).
 fn stat_of(abs: &str) -> Option<(u64, u64, i64)> {
     use std::os::unix::fs::MetadataExt;
     let st = std::fs::symlink_metadata(abs).ok()?;
     if !st.file_type().is_file() {
         return None;
     }
-    let v = [st.dev(), st.ino(), st.size(), st.mtime() as u64, st.mtime_nsec() as u64, st.ctime() as u64];
-    let mut h: u64 = 1469598103934665603; // FNV-1a
-    for x in v {
-        for b in (0..64).step_by(8) {
-            h = (h ^ ((x >> b) & 0xFF)).wrapping_mul(1099511628211);
-        }
-    }
-    Some((h | 1, st.size(), st.mtime()))
+    Some((file_stamp_of(&st), st.size(), st.mtime()))
 }
 
 /// A note's entry from its text.
@@ -690,9 +684,13 @@ fn put(x: &mut Index, mut e: FileEnt, skipped: &mut Vec<(RoamSkip, String)>) {
         // it: a long note's is hundreds of links, #606)
         let FileEnt { rel, stamp, mtime, dialect, nodes, links, todos } = &x.files[i];
         if *stamp != e.stamp && *rel == e.rel && *mtime == e.mtime && *dialect == e.dialect && *nodes == e.nodes && *links == e.links && *todos == e.todos {
-            // (only the stamp moved: the cache's line changes, no answer does)
+            // (only the stamp moved: the cache's line changes, no answer does; and for a note saved and read again
+            // since, not even the line)
+            let settled = stamp_only_settled(*stamp, e.stamp);
             x.files[i].stamp = e.stamp;
-            mark(x);
+            if !settled {
+                mark(x);
+            }
             return;
         }
     } else if x.files.len() >= ROAM_FILES_MAX {
@@ -746,8 +744,12 @@ fn put_book(x: &mut Index, mut b: BookEnt, skipped: &mut Vec<(RoamSkip, String)>
         Ok(i) if x.books[i] == b => {}
         Ok(i) => {
             let links_changed = x.books[i].pages != b.pages;
+            // (a notebook saved and read again since, which said the same: no write for that alone)
+            let settled = !links_changed && stamp_only_settled(x.books[i].stamp, b.stamp);
             x.books[i] = b;
-            mark(x);
+            if !settled {
+                mark(x);
+            }
             if links_changed {
                 changed(x);
             }
@@ -1058,7 +1060,7 @@ fn step(x: &mut Index) -> bool {
                 None if roam_abs_of(&rel).is_some_and(|a| std::fs::symlink_metadata(a).is_err()) => {}
                 None => skip(&mut p.skipped, RoamSkip::NotRegular, &rel),
                 Some((_, size, _)) if size as usize > TEXT_MAX => skip(&mut p.skipped, RoamSkip::TooBig, &rel),
-                Some((stamp, _, _)) if cur.is_some_and(|i| x.files[i].stamp == stamp) => {
+                Some((stamp, _, _)) if cur.is_some_and(|i| stamp_holds(x.files[i].stamp, stamp)) => {
                     p.kept.insert(rel);
                 }
                 // (a changed note found after other stamps: read first thing in the next step, on its own)
@@ -1113,7 +1115,7 @@ fn step(x: &mut Index) -> bool {
             let nb = p.books.as_ref().unwrap()[p.book_at].clone();
             let stamp = crate::backlinks::backlinks_stamp(&nb);
             let cur = x.books.binary_search_by(|b| b.nb.as_str().cmp(&nb)).ok();
-            if !cur.is_some_and(|i| x.books[i].stamp == stamp) {
+            if !cur.is_some_and(|i| stamp_holds(x.books[i].stamp, stamp)) {
                 if read {
                     break;
                 }

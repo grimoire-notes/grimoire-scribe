@@ -25,7 +25,7 @@
 //! the Pages view's history (one step, `move_undo` or `add_undo`, and `redo`) stays apart from a page's own.
 //! The `select-all` action ticks every page (pagesview_select_all).
 
-use crate::globalui::{gui_status_bar, gui_status_h};
+use crate::globalui::{gui_ground_on, gui_page_span, gui_status_bar, gui_status_h};
 use crate::prelude::*;
 
 const PG_BACK: i32 = 1;
@@ -612,7 +612,7 @@ fn draw_index(v: &mut PagesView, a: &mut App, nb: &NotebookInfo, nav: &Nav, tota
         let mut number = String::new();
         csnprintf!(&mut number, 32, "%d", i + 1);
         font_draw_centered(c, FontFace::Bold, ui_text_size(), Rect { x: r.x + r.w - ui_px(200.0), y: r.y, w: ui_px(180.0), h: r.h }, &number, 0);
-        canvas_hline(c, r.x + ui_px(30.0), r.w - ui_px(30.0), r.y + r.h, ui_px(2.0), 160);
+        ui_divider(c, r.x + ui_px(30.0), r.w - ui_px(30.0), r.y + r.h, ui_px(2.0), 160);
         hits_add(&mut v.hits, r, PG_OPEN, i);
         row += 1;
     }
@@ -627,7 +627,8 @@ pub fn pagesview_draw(v: &mut PagesView, a: &mut App, nb: &NotebookInfo, nav: &N
     hits_clear(&mut v.hits);
     let (aw, ah) = (a.w, a.h);
     let c = &mut a.screen;
-    canvas_fill(c, Rect { x: 0, y: 0, w: aw, h: ah }, 255);
+    gui_ground_on(c, index_panel(aw, ah), Rect { x: 0, y: 0, w: aw, h: ah });
+    let (x0, x1) = gui_page_span(aw, index_panel(aw, ah));
     let m = ui_px(50.0);
     let th0 = gui_status_h() + ui_px(190.0);
     let bh = ui_px(150.0);
@@ -690,9 +691,9 @@ pub fn pagesview_draw(v: &mut PagesView, a: &mut App, nb: &NotebookInfo, nav: &N
     ui_button(c, index_tab, IconKind::None, &title, if v.index_tab { ButtonStyle::Selected } else { ButtonStyle::Plain });
     hits_add(&mut v.hits, pages_tab, PG_TAB, 0);
     hits_add(&mut v.hits, index_tab, PG_TAB, 1);
-    ui_rule(c, 0, aw, th0, ui_px(4.0), 0);
+    ui_rule(c, x0, x1, th0, ui_px(4.0), 0);
     if v.unified {
-        canvas_fill(c,Rect::new(0,0,aw,th0),255);hits_clear(&mut v.hits);
+        gui_ground_on(c,index_panel(aw,ah),Rect::new(0,0,aw,th0));hits_clear(&mut v.hits);
         if v.picking {
             ui_button(c,back,IconKind::Back,"",ButtonStyle::Plain);hits_add(&mut v.hits,back,PG_BACK,0);
             font_draw_left_name(c,FontFace::Bold,ui_title_size(),Rect::new(ui_px(230.0),by,aw-ui_px(280.0),bh),nb.name.as_str(),0);
@@ -744,11 +745,10 @@ pub fn pagesview_draw(v: &mut PagesView, a: &mut App, nb: &NotebookInfo, nav: &N
         font_draw_centered(c, FontFace::Bold, ui_title_size() * 1.4, tr_, &number, 0);
         let cur = i == v.current;
         let sel = (i as usize) < v.sel.len() && v.sel[i as usize];
-        ui_frame(c, rect_inflate(tr_, if cur { ui_px(8.0) } else { 0 }), ui_px(12.0), 0, false, if cur { ui_px(8.0) } else { ui_px(3.0) });
+        ui_picture_frame(c, rect_inflate(tr_, if cur { ui_px(8.0) } else { 0 }), ui_px(12.0), 0, if cur { ui_px(8.0) } else { ui_px(3.0) });
         let cb = Rect { x: tr_.x + tr_.w - ui_px(96.0), y: tr_.y + ui_px(16.0), w: ui_px(80.0), h: ui_px(80.0) };
         if !v.picking {
-            ui_frame(c, cb, ui_px(12.0), if sel { 0 } else { 255 }, true, 0);
-            ui_frame(c, cb, ui_px(12.0), 0, false, ui_px(5.0));
+            ui_tick_box(c, cb, ui_px(12.0), sel, ui_px(5.0));
             if sel {
                 ui_icon(c, IconKind::Check, cb, 255);
             }
@@ -822,7 +822,7 @@ pub fn pagesview_draw(v: &mut PagesView, a: &mut App, nb: &NotebookInfo, nav: &N
     let y = ah - ui_px(170.0);
     a.toast_floor = y; // keep a Copy page notice above the bottom controls when Pages reopens
     let c = &mut a.screen;
-    canvas_hline(c, 0, aw, y, ui_px(3.0), 0);
+    ui_part_rule(c, x0, x1, y, ui_px(3.0));
     let pr = Rect { x: m, y: y + ui_px(15.0), w: ui_px(220.0), h: ui_px(140.0) };
     let nr = Rect { x: aw - m - ui_px(220.0), y: y + ui_px(15.0), w: ui_px(220.0), h: ui_px(140.0) };
     let screen = if v.index_tab { v.index_screen } else { v.screen };
@@ -1031,7 +1031,7 @@ fn draw_footer(v:&mut PagesView,a:&mut App,screens:i32,k:i32,all:bool,undo:Optio
     let (aw,ah)=(a.w,a.h);
     let y=ah-ui_px(170.0);
     let c=&mut a.screen;
-    canvas_fill(c,Rect::new(0,y,aw,ah-y),255);canvas_hline(c,0,aw,y,ui_px(3.0),0);
+    gui_ground_on(c,index_panel(aw,ah),Rect::new(0,y,aw,ah-y));let (x0,x1)=gui_page_span(aw,index_panel(aw,ah));ui_part_rule(c,x0,x1,y,ui_px(3.0));
     v.hits.h.retain(|h|h.r.y<y);
     let side=ui_px(120.0);let wide=ui_px(260.0);let gap=ui_px(12.0);
     // (no arrows since 2.0.0-rc.12: one finger flicked sideways, or the page-turn action, turns the screen)
@@ -1055,7 +1055,7 @@ fn draw_footer(v:&mut PagesView,a:&mut App,screens:i32,k:i32,all:bool,undo:Optio
         let enabled=match id{PG_PREV=>v.screen>0,PG_NEXT=>v.screen<screens-1,PG_COPY=>k==1,PG_MOVE|PG_COPY_TO|PG_DELETE=>k>0,_=>true};
         let r=Rect::new(x,y+ui_px(15.0),w,ui_px(140.0));x+=w+gap;
         let (icon,label)=match id {PG_PREV=>(IconKind::Prev,""),PG_NEW=>(IconKind::Plus,""),PG_COPY=>(IconKind::Copy,""),PG_MOVE=>(IconKind::Grip,""),PG_UNDO_MOVE|PG_UNDO_ADD=>(IconKind::Undo,""),PG_REDO=>(IconKind::Redo,""),PG_COPY_TO=>(IconKind::Notebook,""),PG_NEXT=>(IconKind::Next,""),PG_MULTI=>(IconKind::None,tr("Multi-select")),PG_ALL=>(IconKind::None,if all{tr("Select none")}else{tr("Select all")}),PG_DELETE=>(IconKind::Trash,""),_=>(IconKind::Search,"")};
-        ui_button(c,r,icon,label,if !enabled{ButtonStyle::Disabled}else if id==PG_MULTI&&v.multi_select{ButtonStyle::Selected}else{ButtonStyle::Plain});
+        ui_button(c,ui_foot_box(r,ah),icon,label,if !enabled{ButtonStyle::Disabled}else if id==PG_MULTI&&v.multi_select{ButtonStyle::Selected}else{ButtonStyle::Plain});
         if enabled {hits_add(&mut v.hits,r,id,0);}
     }
 }
@@ -1083,10 +1083,9 @@ fn draw_tile(v:&mut PagesView,a:&mut App,nb:&NotebookInfo,nav:&Nav,slot:i32,i:i3
         Tile::Loading=>ui_tile_loading(&mut a.screen,image),
         Tile::Number=>font_draw_centered(&mut a.screen,FontFace::Bold,ui_title_size(),image,&format!("{}",i+1),0),
     }
-    ui_frame(&mut a.screen,image,0,0,false,ui_px(2.0));
+    ui_picture_frame(&mut a.screen,image,0,0,ui_px(2.0));
     if !v.picking && v.sel.get(i as usize)==Some(&true) {
-        let inner=rect_inflate(image,-ui_px(7.0));
-        ui_frame(&mut a.screen,inner,0,0,false,ui_px(4.0));
+        ui_picture_ticked(&mut a.screen,image);
     }
     let name=nav_name(nav,pid);
     let mut label=if name.is_empty(){format!("{}",i+1)}else{format!("{} · {}",i+1,name)};
@@ -1105,7 +1104,7 @@ fn redraw_tiles(v:&mut PagesView,a:&mut App,nb:&NotebookInfo,nav:&Nav,only:Optio
         let Some(&pid)=nb.page_ids.get(i as usize)else{break};
         if only.is_some_and(|o|!o.contains(&i)) {continue;}
         let (cell,..)=tile_rects(v,a,nb,slot);
-        canvas_fill(&mut a.screen,cell,255);
+        gui_ground_on(&mut a.screen,index_panel(a.w,a.h),cell);
         dirty=rect_union(dirty,draw_tile(v,a,nb,nav,slot,i,pid));
     }
     dirty
@@ -1219,14 +1218,16 @@ fn draw_context(v:&mut PagesView,a:&mut App,nb:&NotebookInfo,nav:&Nav,page:i32) 
     for (i,&(id,icon,label)) in rows.iter().enumerate() {
         let r=Rect::new(inner.x,inner.y+i as i32*(rh+gap),inner.w,rh);
         let enabled=nb.page_ids.get(page as usize).is_some() && (id!=PG_CONTEXT_RENAME || nav.writable);
-        let fg=if enabled{0}else{170};
-        ui_frame(&mut a.screen,r,ui_px(16.0),255,true,0);
-        ui_frame(&mut a.screen,r,ui_px(16.0),fg,false,ui_px(3.0));
+        let st=if enabled{ButtonStyle::Plain}else{ButtonStyle::Disabled};
+        let fg=ui_ink(st);
+        ui_row_state_box(&mut a.screen,r,ui_px(16.0),st,ui_px(3.0));
+        let b=ui_room(r);
         if icon!=IconKind::None {
-            ui_icon(&mut a.screen,icon,Rect::new(r.x+ui_px(20.0),r.y+ui_px(15.0),rh-ui_px(30.0),rh-ui_px(30.0)),fg);
+            ui_icon(&mut a.screen,icon,Rect::new(b.x+ui_px(20.0),b.y+ui_px(15.0),b.h-ui_px(30.0),b.h-ui_px(30.0)),fg);
         }
-        let text=Rect::new(r.x+rh+ui_px(10.0),r.y,r.w-rh-ui_px(30.0),r.h);
+        let text=Rect::new(b.x+rh+ui_px(10.0),b.y,b.w-rh-ui_px(30.0),b.h);
         font_draw_left(&mut a.screen,FontFace::Bold,ui_text_size(),text,label,fg);
+        ui_cut_face(&mut a.screen,r,st);
         if enabled {hits_add(&mut v.hits,r,id,0);}
     }
     a.toast_floor=card.y;

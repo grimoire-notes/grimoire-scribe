@@ -50,10 +50,10 @@
 //! and held to this host's limits. An element of the kit given an id of 0 or more is a hit region; a drawing
 //! pass's hit regions are the runner's names for the app's controls (`apphost_control_point`).
 
-use crate::globalui::{gui_app_tile, gui_chip, gui_fab, gui_select, gui_status_bar, gui_status_h, gui_surface, gui_text_field};
+use crate::globalui::{gui_app_tile, gui_chip, gui_fab, gui_select, gui_status_bar, gui_status_foot, gui_status_h, gui_surface, gui_text_field};
 use crate::apptiles::{mix, mix_rect, mix_text, Tiles};
 use crate::kithost::{
-    drawn_text_charge, icon_charge, kit_keep_into, kit_link, kit_missing_import, kit_render, kit_said, label_charge, role_face, text_room,
+    drawn_text_charge, icon_charge, kit_keep_into, kit_link, kit_missing_import, kit_render, kit_said, label_charge, role_face, text_is_cut, text_room,
     KitCmd, KitEvent, KitHost, KitInput, KitKept, EV_KEY, EV_SETTINGS, KIT_EVENT,
 };
 use crate::prelude::*;
@@ -809,6 +809,9 @@ pub fn apphost_launch(a: &mut App, id: &str) -> bool {
             let App { screen: c, app_view, .. } = a;
             let body = app_view.body;
             let commands = app_view.call(body);
+            if app_view.status_bar {
+                gui_status_foot(c, c.w); // (under the bar the Library drew, which stays)
+            }
             canvas_fill(c, body, 255);
             if let Some(commands) = commands {
                 let (picture, _) = Picture::of(body, commands, None);
@@ -896,6 +899,7 @@ fn apphost_show(a: &mut App, picture: Option<&Picture>) {
     canvas_fill(c, Rect::new(0, 0, aw, ah), 255);
     if app_view.status_bar {
         gui_status_bar(c, aw, sys_wall_clock());
+        gui_status_foot(c, aw);
     }
     if let Some(p) = picture {
         p.draw(c, body, body);
@@ -1663,7 +1667,7 @@ impl Picture {
 /// What the pixels of every text hang on beside its own face, size and words: the font in use (one of the owner's own
 /// too), the theme, and the sizes the kit's roles have.
 fn text_look() -> u64 {
-    let look = mix(mix(font_look() as u64, font_gothic() as u64), ui_small_size().to_bits() as u64);
+    let look = mix(mix(font_look() as u64, ui_theme() as u64), ui_small_size().to_bits() as u64);
     (0..8).map(role_face).fold(look, |h, (f, px)| mix(mix(h, f as u64), px.to_bits() as u64))
 }
 
@@ -1671,7 +1675,8 @@ fn text_look() -> u64 {
 /// commands with one room (cut by the clip in force) and one number draw the same. None for a command that is not told
 /// so, and makes its pass a whole one. A fill and an outline are told by their box, a text by the room its line has
 /// (kithost.rs text_room), its words, its face and size and the look of text (`look`, text_look). An element with a
-/// shape of the theme's (a button, a frame) is not: a page of them is drawn after a tap, not ten times a second.
+/// shape of the theme's (a button, a frame) is not: a page of them is drawn after a tap, not ten times a second. Nor is
+/// a text the theme cuts (kithost.rs text_is_cut).
 fn told(body: Rect, cmd: &DrawCmd, look: u64) -> Option<(Rect, u64)> {
     let at = |r: &Rect| on_screen(body, r.x, r.y, r.w, r.h);
     Some(match cmd {
@@ -1689,6 +1694,8 @@ fn told(body: Rect, cmd: &DrawCmd, look: u64) -> Option<(Rect, u64)> {
             let what = mix(mix(4, look), (*face as u64) << 8 | *gray as u64);
             (text_room(line, *face, *px), mix_text(mix_rect(mix(what, px.to_bits() as u64), p), text))
         }
+        // (cut by a checker in the theme in use: a part of it is no part of the whole)
+        DrawCmd::Kit(KitCmd::Text(_, _, _, flags) | KitCmd::Lines(_, _, _, flags, _)) if text_is_cut(*flags) => return None,
         DrawCmd::Kit(KitCmd::Text(r, text, role, flags)) => {
             let (face, px) = role_face(*role);
             let what = mix(mix(5, look), (*role as u32 as u64) << 32 | *flags as u32 as u64);
@@ -2442,7 +2449,7 @@ fn install_imports(linker: &mut Linker<HostState>) -> Result<(), String> {
     }).map_err(e)?;
     linker.func_wrap(ABI, "theme", |mut caller: Caller<'_, HostState>| -> Result<i32, wasmi::Error> {
         called(&mut caller)?;
-        Ok(matches!(ui_theme(), UiTheme::Classic) as i32)
+        Ok(spec().kit_number)
     }).map_err(e)?;
     linker.func_wrap(ABI, "status_bar_height", |mut caller: Caller<'_, HostState>| -> Result<i32, wasmi::Error> {
         called(&mut caller)?;
@@ -3061,8 +3068,10 @@ mod tests {
         };
         let inked = |c: &Canvas| c.px[(body.y * c.stride) as usize..].iter().filter(|p| **p != 255).count();
         let most = i32::MAX;
-        for theme in [UiTheme::Gothic, UiTheme::Classic] {
+        for theme in UiTheme::ALL {
             ui_set_theme(theme);
+            // (an icon that is a picture in whole pixels is no glyph: it is drawn at any size, and stb is not asked)
+            let glyphs = theme.spec().icons == crate::theme::Icons::Glyph;
             // An icon by itself, and a letter at a place: drawn by the host at its own greatest sizes, and not
             // at all once those are aside.
             for side in [6000, 12_000, 58_000, 90_000, 100_000, 120_000, 133_000, most] {
@@ -3070,7 +3079,7 @@ mod tests {
                 let args = [0, 4, 930 - side / 2, 1200 - side / 2, side, side, 0];
                 assert!(inked(&pass("icon", &args, b"gear", false).0) > 100_000, "{theme:?}: the host draws the icon of a square of {side} px at its own greatest size");
                 let (c, asked) = pass("icon", &args, b"gear", true);
-                assert_eq!((inked(&c), asked), (0, 0), "{theme:?}: an icon in a square of {side} px");
+                assert_eq!((if glyphs { inked(&c) } else { 0 }, asked), (0, 0), "{theme:?}: an icon in a square of {side} px");
             }
             for px_milli in [8_192_000, 20_000_000, 100_000_000, 150_000_000, 1_000_000_000, most] {
                 for face in 0..6 {
@@ -3085,7 +3094,7 @@ mod tests {
                 }
             }
             // The kit's elements that draw an icon as large as they are, far larger than the body: each is the
-            // element with no icon, pixel for pixel, and no bitmap is asked for its icon.
+            // element with no icon, pixel for pixel, where icons are glyphs, and no bitmap is asked for its icon.
             for (import, with_icon, without) in [
                 ("fab", vec![-49_000, -49_000, 100_000, 100_000, 0, 4], None),
                 ("button", vec![-49_000, -49_000, 100_000, 100_000, 0, 0, 0, 4, 0], Some(vec![-49_000, -49_000, 100_000, 100_000, 0, 0, 0, 0, 0])),
@@ -3093,7 +3102,7 @@ mod tests {
             ] {
                 let (c, asked) = pass(import, &with_icon, b"gear", true);
                 assert_eq!(asked, 0, "{theme:?}: {import} {with_icon:?}");
-                if let Some(without) = without {
+                if let Some(without) = without.filter(|_| glyphs) {
                     assert!(c.px == pass(import, &without, b"gear", true).0.px, "{theme:?}: {import} {with_icon:?} is the element with no icon");
                 }
             }
@@ -3159,6 +3168,15 @@ mod tests {
                 _ => self.text(w, h),
             }
         }
+        /// The next of them that is told in the theme in use.
+        fn told(&mut self, w: i32, h: i32) -> DrawCmd {
+            loop {
+                let cmd = self.command(w, h);
+                if !is_cut(&cmd) {
+                    return cmd;
+                }
+            }
+        }
     }
 
     fn page(w: i32, h: i32) -> Canvas {
@@ -3169,8 +3187,13 @@ mod tests {
 
     /// The themes, and in Classic every family: what the looks of text are.
     fn looks() -> Vec<(UiTheme, usize)> {
-        let families = (0..crate::font::FONT_FAMILIES.len()).map(|f| (UiTheme::Classic, f));
-        std::iter::once((UiTheme::Gothic, 0)).chain(families).collect()
+        let families = (1..crate::font::FONT_FAMILIES.len()).map(|f| (UiTheme::Classic, f));
+        [(UiTheme::Gothic, 0), (UiTheme::Classic, 0), (UiTheme::Retro, 4)].into_iter().chain(families).collect()
+    }
+
+    /// Whether it is a text the theme in use cuts by a checker, which a pass is not told by.
+    fn is_cut(cmd: &DrawCmd) -> bool {
+        matches!(cmd, DrawCmd::Kit(KitCmd::Text(_, _, _, flags) | KitCmd::Lines(_, _, _, flags, _)) if text_is_cut(*flags))
     }
 
     /// A text drawn within its room (text_room) alone is the text: none of its ink lies outside, in any look, at any
@@ -3189,8 +3212,9 @@ mod tests {
                 let cmd = dice.text(body.w, body.h);
                 let (mut free, mut held) = (page(body.w, body.h), page(body.w, body.h));
                 cmd.draw(&mut free, body);
+                let cut = is_cut(&cmd);
                 let (picture, all) = Picture::of(body, vec![cmd], None);
-                assert!(all, "a text is told");
+                assert_eq!(all, !cut, "a text is told, but where it is cut");
                 picture.draw(&mut held, body, body);
                 assert!(free.px == held.px, "{theme:?} {family}: {:?} drew outside {:?}", picture.commands, picture.rooms);
                 inked += free.px.iter().any(|&p| p != 255) as i32;
@@ -3216,14 +3240,15 @@ mod tests {
         for (theme, family) in looks() {
             ui_set_theme(theme);
             crate::font::font_set_family(family);
+            commands.retain(|cmd| !is_cut(cmd));
             for _ in 0..300 {
                 for _ in 0..dice.n(4) {
                     let at = dice.n(commands.len().max(1) as i32) as usize;
                     match dice.n(5) {
                         0 if commands.len() > 25 => drop(commands.remove(at)),
                         1 if commands.len() > 1 => commands.swap(at, 0),
-                        2 | 3 if !commands.is_empty() => commands[at] = dice.command(screen.w, screen.h),
-                        _ => commands.insert(at.min(commands.len()), dice.command(screen.w, screen.h)),
+                        2 | 3 if !commands.is_empty() => commands[at] = dice.told(screen.w, screen.h),
+                        _ => commands.insert(at.min(commands.len()), dice.told(screen.w, screen.h)),
                     }
                 }
                 tiles.begin(screen.w, screen.h);
@@ -3250,6 +3275,12 @@ mod tests {
             DrawCmd::Kit(KitCmd::Frame(Rect::new(9, 9, 90, 90), 0, false, 2)),
         ] {
             assert!(!Picture::of(screen, vec![untold.clone()], None).1, "{untold:?}");
+        }
+        // (a text that does nothing now is told where it is gray, and not where it is cut: Retro)
+        for theme in UiTheme::ALL {
+            ui_set_theme(theme);
+            let off = DrawCmd::Kit(KitCmd::Text(Rect::new(9, 9, 300, 90), "Off".into(), 0, 2 << 4));
+            assert_eq!(Picture::of(screen, vec![off], None).1, theme != UiTheme::Retro, "{theme:?}");
         }
         crate::font::font_set_family(0);
         ui_set_theme(UiTheme::Classic);

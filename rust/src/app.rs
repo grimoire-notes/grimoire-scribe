@@ -814,10 +814,10 @@ pub fn app_init(a: &mut App, w: i32, h: i32, dpi: f32) -> i32 {
     if font_init() != 0 {
         return -1;
     }
-    ui_set_theme(if a.settings.theme == UiTheme::Classic as i32 { UiTheme::Classic } else { UiTheme::Gothic });
-    font_set_family(a.settings.font.max(0) as usize);
-    // A font of the owner's own (font=file:...), if it passed its check and the crash guard lets it in:
-    // before the first screen is drawn, so that screen is the one the guard waits for.
+    ui_set_theme(UiTheme::from_index(a.settings.theme));
+    // Each theme's family, and the theme's font of the owner's own (font=file:..., font_gothic=file:...), if it
+    // passed its check and the crash guard lets it in: before the first screen is drawn, so that screen is the
+    // one the guard waits for.
     crate::userfonts::userfonts_apply(a);
     display_set_invert(a.settings.invert);
     // The renderer's fingerprint, taken here once for the process and the jobs it forks: before any screen reads a
@@ -1980,7 +1980,7 @@ fn live_stream_start(a: &mut App) -> bool {
     }
     let mut ok = live_start(a.w, a.h) == 0;
     if ok
-        && httpd_acquire(HTTPD_LIVE, a.settings.http_port, a.dpi, ui_theme() == UiTheme::Gothic) != 0
+        && httpd_acquire(HTTPD_LIVE, a.settings.http_port, a.dpi, ui_theme()) != 0
     {
         live_stop();
         ok = false;
@@ -2692,7 +2692,7 @@ fn link_tick(a: &mut App, now: u32) {
 
     if active {
         if httpd_owners() & HTTPD_LINK == 0 && crate::link::server_due(now) {
-            if httpd_acquire(HTTPD_LINK, a.settings.http_port, a.dpi, ui_theme() == UiTheme::Gothic) == 0 {
+            if httpd_acquire(HTTPD_LINK, a.settings.http_port, a.dpi, ui_theme()) == 0 {
                 app_watch_server(a);
                 qlog!("link: server up on port %d", a.settings.http_port);
             }
@@ -3360,8 +3360,59 @@ fn append_cut(out: &mut String, cap: usize, piece: &str) {
     out.push_str(cut_at_bytes(piece, room));
 }
 
+// The runner's screen.fresh: "yes" when the screen, after whatever parts of it were drawn again, is what drawing it
+// whole gives, else where they differ ("x y w h", all of it in one rect). The whole is drawn as after a wake
+// (app_redraw_mode), so an open sheet stays open; what lies over the screen (a toast, the quick settings) is on neither.
+#[cfg(feature = "sim")]
+fn screen_fresh(a: &mut App) -> String {
+    let (w, stride, was) = (a.w, a.screen.stride as usize, a.screen.px.clone());
+    app_redraw_mode(a, RefreshMode::Ui);
+    let mut at = RECT_EMPTY;
+    for (y, (new, old)) in a.screen.px.chunks(stride).zip(was.chunks(stride)).enumerate() {
+        let differ = |x: &usize| new[*x] != old[*x];
+        if let Some(x0) = (0..w as usize).find(differ) {
+            let x1 = (0..w as usize).rfind(differ).unwrap_or(x0);
+            at = rect_union(at, Rect::new(x0 as i32, y as i32, (x1 - x0 + 1) as i32, 1));
+        }
+    }
+    if rect_is_empty(at) { "yes".to_string() } else { format!("{} {} {} {}", at.x, at.y, at.w, at.h) }
+}
+// The same asked of a copy of the process, so that the scenario goes on from the screen as it was: a relayout starts Pen
+// feel and the calibration again. The copy holds none of the link's secrets, as any child of this process, so a screen
+// of the link's is not to be asked. A copy that a lock of another thread's holds up is ended, and the answer is "".
+#[cfg(all(feature = "sim", unix))]
+fn screen_fresh_aside(a: &mut App) -> String {
+    use std::io::Read;
+    use std::os::fd::FromRawFd;
+    let mut ends = [0i32; 2];
+    if unsafe { libc::pipe(ends.as_mut_ptr()) } != 0 {
+        return String::new();
+    }
+    let pid = unsafe { libc::fork() };
+    if pid == 0 {
+        crate::link::wipe_in_child(crate::link::Keep::Nothing);
+        unsafe { libc::alarm(10) };
+        let said = screen_fresh(a);
+        unsafe {
+            libc::write(ends[1], said.as_ptr().cast(), said.len());
+            libc::_exit(0);
+        }
+    }
+    unsafe { libc::close(ends[1]) };
+    let mut said = String::new();
+    let _ = unsafe { std::fs::File::from_raw_fd(ends[0]) }.read_to_string(&mut said);
+    if pid > 0 {
+        unsafe { libc::waitpid(pid, std::ptr::null_mut(), 0) };
+    }
+    said
+}
+#[cfg(all(feature = "sim", not(unix)))]
+fn screen_fresh_aside(a: &mut App) -> String {
+    screen_fresh(a)
+}
+
 /// The headless runner's `expect` checks read the app's state through this (tests only; cheap).
-/// Keys: "screen" (library|editor|penset|calib|share|text), "toast" and "toast.rect" (the visible toast
+/// Keys: "screen" (library|editor|penset|calib|share|text), "screen.fresh" (screen_fresh, above), "toast" and "toast.rect" (the visible toast
 /// and its rect, "" if none), "notice" and "notice.key" (the staying notice's text and key on the panel), "asleep" (0|1), "asleep.mode", "host", "rotation" (0..3), "size"
 /// (WxH), "language", "bg.busy", "bg.children", "settings.<settings.ini key>" for a few and for
 /// every tool's pen feel ("settings.ballpoint.size_max_mm"), "light.intensity", "light.warmth",
@@ -3374,6 +3425,11 @@ pub fn app_probe(a: &mut App, key: &str, out: &mut String, cap: usize) -> i32 {
     const K_NAMES: [&str; ScreenId::COUNT] = ["library", "editor", "penset", "calib", "share", "text", "grimacs"];
     if cap == 0 {
         return -1;
+    }
+    #[cfg(feature = "sim")]
+    if key == "screen.fresh" {
+        csnprintf!(out, cap, "%s", &screen_fresh_aside(a));
+        return 0;
     }
     if key == "quick" || key.starts_with("quick.") {
         return crate::quick::quick_probe(a, key, out, cap);
@@ -3741,16 +3797,13 @@ pub fn app_probe(a: &mut App, key: &str, out: &mut String, cap: usize) -> i32 {
             csnprintf!(out, cap, "%s", "");
         }
     } else if key == "settings.theme" {
-        csnprintf!(out, cap, "%s", if st.theme == UiTheme::Classic as i32 { "classic" } else { "gothic" });
-    } else if key == "settings.font" {
-        // (terminess for a font this version does not have: settings.kept.font has the file's value)
-        if st.font_file.is_empty() {
-            csnprintf!(out, cap, "%s", FONT_FAMILIES[clampi(st.font, 0, FONT_FAMILIES.len() as i32 - 1) as usize].id);
-        } else {
-            csnprintf!(out, cap, "file:%s", st.font_file.as_str());
-        }
-    } else if key == "settings.font_bold" {
-        csnprintf!(out, cap, "%s", st.font_bold.as_str());
+        csnprintf!(out, cap, "%s", UiTheme::from_index(st.theme).spec().id);
+    } else if let Some((t, keys)) = THEME_FONTS.iter().enumerate().find(|(_, k)| key.strip_prefix("settings.") == Some(k.font)) {
+        // Each theme's font line (#618): settings.font, settings.font_gothic ("" for the theme's own faces; the
+        // default for a font this version does not have: settings.kept.<key> has the file's value)
+        csnprintf!(out, cap, "%s", &theme_font_value(&st.fonts[t], keys));
+    } else if let Some((t, _)) = THEME_FONTS.iter().enumerate().find(|(_, k)| key.strip_prefix("settings.") == Some(k.bold)) {
+        csnprintf!(out, cap, "%s", st.fonts[t].bold.as_str());
     } else if key == "settings.pdf_gamma" {
         // darker lines in imported PDFs as settings.ini says it (2.2): 1.0, 1.5 or 2.0
         csnprintf!(out, cap, "%s", crate::pdfwork::Gamma::from_index(st.pdf_gamma).name());
@@ -3776,11 +3829,13 @@ pub fn app_probe(a: &mut App, key: &str, out: &mut String, cap: usize) -> i32 {
         let line = text.split(|&c| c == b'\n').find_map(|l| l.strip_prefix(b"home=")).unwrap_or_default();
         csnprintf!(out, cap, "%s", String::from_utf8_lossy(line).as_ref());
     } else if key == "font" {
-        // Classic's font in use: a family's id, or file:<path> while a font of the owner's own draws
-        if font_own() && crate::userfonts::userfonts_in_use(st.font_file.as_str()) {
-            csnprintf!(out, cap, "file:%s", st.font_file.as_str());
+        // The theme in use's font drawing now: a family's id, file:<path> while a font of the owner's own draws,
+        // or "theme" for the theme's own faces (#618)
+        let file = settings_theme_font(st).file;
+        if font_own() && crate::userfonts::userfonts_in_use(file.as_str()) {
+            csnprintf!(out, cap, "file:%s", file.as_str());
         } else {
-            csnprintf!(out, cap, "%s", FONT_FAMILIES[font_family()].id);
+            csnprintf!(out, cap, "%s", font_theme_family(ui_theme()).map_or("theme", |f| FONT_FAMILIES[f].id));
         }
     } else if key == "font.guard" {
         csnprintf!(out, cap, "%s", &crate::userfonts::userfonts_guard_probe()); // the crash guard's marks
@@ -4567,6 +4622,16 @@ pub fn app_relayout(a: &mut App) {
     app_redraw_mode(a, RefreshMode::Full);
 }
 
+/// The next theme (UiTheme::next) is in use from now on, with the font chosen for it (#618), and the share pages are in
+/// it, if Live view is on: Settings' Style row and the theme shortcut. The caller saves the settings and draws again.
+pub fn app_next_theme(a: &mut App) {
+    let theme = UiTheme::from_index(a.settings.theme).next();
+    a.settings.theme = theme as i32;
+    ui_set_theme(theme);
+    crate::userfonts::userfonts_apply(a);
+    httpd_restyle(theme);
+}
+
 /// Save and use the power-button sleep transition, including the current sleep-screen policy.
 pub fn app_request_sleep(a: &mut App) {
     if a.asleep {
@@ -4667,10 +4732,7 @@ pub fn app_global_action(a: &mut App, action: i32, src: ActionSrc) -> bool {
             msg.push_str(if a.settings.pinch_zoom { tr("Pinch zoom on.") } else { tr("Pinch zoom off.") });
         }
         SHORTCUT_THEME => {
-            a.settings.theme = if a.settings.theme == UiTheme::Classic as i32 { UiTheme::Gothic as i32 } else { UiTheme::Classic as i32 };
-            ui_set_theme(if a.settings.theme == UiTheme::Classic as i32 { UiTheme::Classic } else { UiTheme::Gothic });
-            crate::userfonts::userfonts_apply(a); // (Classic's own font, if it has one; Gothic holds none)
-            httpd_restyle(ui_theme() == UiTheme::Gothic); // (the share pages, if Live view is on)
+            app_next_theme(a);
             relayout = true;
         }
         SHORTCUT_SIDE_BUTTON => {

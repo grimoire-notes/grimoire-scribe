@@ -530,7 +530,7 @@ static void page_head(Buf *b, const char *title) {
         buf_puts(b, k_css_classic);
     }
     buf_puts(b, k_css_common);
-    buf_printf(b, "</style></head><body class=%s>", g_gothic ? "gothic" : "classic");
+    buf_printf(b, "</style></head><body class=%s>", g_gothic ? "pixel" : "family"); // (web/studio.css, web/live.css)
 }
 
 // The fonts the pages use: the binary's own copies, cached by the browser for a year (the

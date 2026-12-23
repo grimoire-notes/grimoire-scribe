@@ -1590,7 +1590,7 @@ as it was through other saves until a font is picked; written after `shape_corne
 translation's letters in each family's own Regular and Bold, Japanese's aside; the rare notices, the Links
 bar, the gestures, the pen labels and the raw labels fit in each font); test_httpd.rs (each family's files
 served with their license; the Classic pages load the font in use, Terminess for the studio's command line);
-tests/package_check.sh (each Classic font's OFL text in app/licenses; the binary under 11 MB and the zip
+tests/package_check.sh (each Classic font's license text in app/licenses; the binary under 11 MB and the zip
 under 6 MB, since 2.1.0-beta.2); tests/scenarios/y_fonts.qs (the chip opens the sheet on the font in use; a tap highlights and
 applies nothing; Cancel and Esc; Done applies and saves; Gothic has no chip), z_fonts_kept.qs (the font
 outlasts a restart) and y_fonts_unknown.qs (an unknown value kept); make l10n-check (every screen in English
@@ -2809,9 +2809,10 @@ docs/KINDLE.md (How it fits in).
    (`stat -c '%d %i %s %Y' /mnt/us/grimoire/.probe/keep`) after a restart of the Kindle, and with Grimoire open
    for a minute (from SSH while it runs). The same line every time: a file left alone never reads as changed. The
    Scribe connects to a computer over MTP, so its storage stays mounted while a cable is in: a connection is no
-   separate case to ask about. A new device or inode number after the restart matters only to a listing kept
-   across it (none is); one that changes while Grimoire runs would make the screens refuse for no reason: send
-   the lines.
+   separate case to ask about. A new device or inode number after the restart matters only to what is kept
+   across it: no listing is, and the caches of the data root do without them (2.5, issue #660), but the page
+   previews, kept drawings and the PDF's page records still hold the inode (docs/BACKLOG.md); one that changes
+   while Grimoire runs would make the screens refuse for no reason: send the lines.
 
 Tidy: `cd /; rm -rf /mnt/us/grimoire/.probe`.
 
@@ -2959,7 +2960,7 @@ answered). The two floors of free room beside it are set from step 1's answers.
    /var/local with the setgid bit, as in step 1, the folders show `drwx--S---` and its group, which they take
    from it and which has no rights in them; `cat` of the file gives the data folder's path);
    `ls -l /var/local/grimoire/*/fonts` (one small `.font` a
-   font); `head -3` of one says `grimoire-font 2` and a 64-digit `hash=`, which is `sha256sum` of
+   font); `head -3` of one says `grimoire-font 3` (2 before 2.5) and a 64-digit `hash=`, which is `sha256sum` of
    the font file. `ls /mnt/us/grimoire/fonts/.cache` has a `.pgm` a font (a `.no` for one the check
    refused), and 2.1.0's `.font` files untouched.
 4. **The next start, and the hash's cost.** Close and start Grimoire: the font draws on the first screen and
@@ -4282,6 +4283,94 @@ Each item is a question; only what the owner reports is a result.
 4. **The start screen on small screens**: with five items, does the start screen still fit sideways and on the
    smallest display, with nothing cut off?
 
+## 2.5, a font for every theme (issue #618): device checks
+
+Not yet run on a device. `font.rs`'s tests (Gothic with each family and with a font of the owner's own: text, bold
+and caps change, titles and fixed faces do not), `test_store.rs`'s `theme_font_keys` (the keys read, written and
+kept as older versions read them), `browser.rs`'s font tests (a font chosen for the other theme is in use), the
+scenarios y_fonts_gothic and z_fonts_gothic_kept, and `make l10n-check`'s `gothic-*` and `fonts-*-gothic*` runs
+(Gothic in each family, English and Spanish, upright and sideways) cover the logic on the Mac, with Gothic and
+Classic's screens without a font chosen unchanged (test_font.rs, test_golden.rs). On a Kindle Scribe:
+
+1. **The row in Gothic**: Settings > Display shows "Font: Theme's own". Tap it: the sheet's first row, Theme's own,
+   is drawn in Gothic's pixel faces and checked. Tap Atkinson: does every screen come back in it at once, with the
+   titles (the Library's, a sheet's) still blackletter? On the Font sheet alone the title and the sample's name
+   follow the font tapped, in Gothic and in Classic, for a font of your own too. Are the pixel faces' sizes and Atkinson's comparable, and
+   is anything cut or crowded in Gothic that is not in Classic in the same font (the Library's cards, the toolbar's
+   sheets, the keyboard's keys)?
+2. **Each theme its own**: with Atkinson in Gothic and Noto Sans in Classic, switch the style in Settings (and with
+   the shortcut, if one is set): does each switch redraw in that style's font with one Full refresh, and does a
+   restart keep both?
+3. **Your own font in Gothic**: pick a font of your own for Gothic. Does Gothic draw in it, its bold the Bold file
+   (or the overprint), and Classic keep its own choice? Then in Files > Fonts, delete that file: "Font in use."
+   Rename it: does Settings still show it in Gothic?
+4. **Back to Theme's own**: tap Theme's own: Gothic is its pixel faces again, as before the update, and settings.ini
+   has no `font_gothic=` line.
+
+## 2.5, pixel fonts (issue #628): device checks
+
+Not yet run on a device. `test_pixel_fonts.rs` (each family's letters are its source's bitmaps in blocks, a line is
+pure black and white in every face, the bold and the gaps it keeps, the kit's numbers, the grid found and not found, a
+pixel font of the owner's own with an icon off its grid, its Bold file, one too wide in whole blocks, a label too long and
+the size it is measured at), the unchanged tables of test_font.rs and
+test_golden.rs, fontcheck.rs's verdict tests and `make l10n-check`'s `*-cozette` and `*-creep2` runs (every screen in
+Gothic and in Classic, English and Spanish, upright and sideways) cover the logic on the Mac. On a Kindle Scribe:
+
+1. **Cozette and creep2 in Classic**: Settings > Display > Font. The sheet has six rows; tap Cozette, then creep2. Is
+   the text sharp, with no gray at a letter's edge and every stroke of a letter as wide as the next? Is small text
+   (the clock's date, the captions under the papers, the sample's third line) readable at arm's length, in Cozette
+   above all, whose small text is the smaller? Is anything cut or crowded in the Library's cards, the toolbar's
+   sheets, the keyboard? In the bold (a button's words, a notebook's name) are m, w, M, N and & letters and no black
+   blocks?
+2. **The same in Gothic**: seven rows, with Theme's own first and the page arrows, if you have fonts of your own, under
+   them. Titles stay blackletter. Is each font at ease beside Jacquard's titles?
+3. **A pixel font of your own**: copy one into `grimoire/fonts` (any .ttf drawn in squares; one of a line about 8 to 16
+   squares high is best). Once its row is ready: is its row in the sheet, its sample and every screen in it sharp, at a
+   size near the other fonts'? If it has icons patched in (a Nerd Fonts build), is a notebook's name with one of them
+   whole and the icon smooth? Put its Bold beside it: is bold text its Bold file, as sharp as the regular?
+4. **A font of your own that is no pixel font** looks as it did before the update (its row says "Checking..." once,
+   as every font is checked again).
+5. **Polish text in creep2**: Settings > Language > Polski, in creep2. The letters creep2 lacks (ą ć ę ł ń ś ź ż) are
+   Terminess's: is a sentence still easy to read, regular and bold? In Cozette every letter is its own.
+6. **The share pages** in Classic with Cozette: the Library list in a browser is in Cozette, its bold the browser's own,
+   and `/font/licenses.txt` ends with the two MIT texts.
+
+## 2.5, the Retro style (issue #638): its tests and device checks
+
+What holds it: test_theme.rs draws every element in it at 300, 212 and 331 dpi. `retro_is_black_and_white` fails on a gray
+pixel, `retros_lines_are_whole_units` on a run of black or white that is no whole number of units, and
+`the_desk_is_the_same_whatever_part_of_it_is_drawn` on a dot out of the screen's grid, on one cut by a panel's edge and on a
+panel's part that differs from the whole. pixelicons.rs's tests hold a picture to every icon. The scenarios z_retro_1_home,
+z_retro_2_notebook and z_retro_3_files go round the screens in it and compare what each shows, after every part it draws
+again, with the same screen drawn whole (`screen.fresh`): a screen's new menu, list or toast belongs in one of them.
+
+**Its recorded values are one file, rust/tests/theme_values/retro.rs**, one line for each element, private piece and face
+of text the tests hold to CRC-32s. To record them again after a wanted change of the look, on an Apple silicon Mac:
+
+```
+GRIMOIRE_GOLDEN_PRINT=1 cargo test --features sim --lib --test test_theme --test test_font --test test_pixel_fonts \
+    -- --nocapture --test-threads=1 2>&1 | grep -o '("[^"]*", \[0x[0-9a-f]*, 0x[0-9a-f]*, 0x[0-9a-f]*\]),' | sort -u
+```
+
+and put the lines in the table, in the order that prints them. An element whose line is not there, or is another, fails,
+and Gothic's and Classic's values never move for it: theirs are in the tests as before.
+
+y_all_screens goes through it once, and `make l10n-check`'s `retro` and `retro-*` runs draw every screen in it, in Cozette and
+in English and Spanish in each other font. tests/share_check.sh lays the share pages out in it.
+
+Not yet run on a device. On a Kindle Scribe:
+
+1. **The style**: Settings > Display > Style, two taps from Gothic: "Style (Retro)". Is every line sharp and black, the dots of
+   the desk round the page, under the clock and beside a sheet even, with no gray anywhere but in covers and previews?
+   Do they shimmer or leave a ghost after a sheet closes over them?
+2. **Small text**: is Cozette readable at arm's length in the captions, and is a disabled label (cut by a checker) still a
+   word you can read?
+3. **A part redrawn**: scroll the Library and a list in Settings, open and close a sheet, let the clock turn a minute. Do
+   the desk's dots join, with no line where a part was drawn again?
+4. **Its font**: Settings > Display > Font shows "Font: Cozette". Pick Literata, then switch the style twice round: is it still
+   Literata in Retro, and the other two as they were?
+5. **An app and a widget** you have installed: do their buttons, sheets and text draw in the style, with nothing cut?
+
 ## 2.5, Custom layouts and planners (issue #493): device checks
 
 Not yet run on a device. The Mac's tests cover the model, drawing, storage, the builder's fit on 1404 x 1872, 1860 x
@@ -4367,3 +4456,22 @@ test with is one whose manifest has `spec.quick_refresh: true` and that asks to 
    moves, late in the run too?
    Does one come within a fifth of a second of the app's pause? Leave it in play untouched: one flash after 10 seconds,
    and none after it while nothing moves. Is the first move after it as quick as the others?
+
+## 2.5, caches that outlive a restart (issue #660): device check
+
+Not run on a device. The Mac's tests: filestamp.rs's (another inode, a file written again in the same step of the
+clock, one put in place with an old time, one touched later, a clock set back), and those of each cache in
+backlinks.rs, libindex.rs, roam.rs, inkledger.rs and hwrindex.rs; and by hand, a library on disk images mounted again
+(docs/DESIGN.md, Stamps). What only the Kindle can tell is what its storage keeps over a restart. Over SSH:
+
+1. **The files**: `for f in /mnt/us/grimoire/notebooks/*/p*.qpg; do stat -c '%d %i %s %y %z' "$f"; done | head -40 >
+   /tmp/before`, copied to the computer (`/tmp` is emptied by a restart). Restart the Kindle, ask again before Grimoire
+   opens, and compare. The size and the two times are the same to the last digit: that is what the stamps rest on. The
+   first two numbers may differ (send them: they decide what docs/BACKLOG.md says of the previews). If the last time
+   differs, say so: the change time then has to leave the stamp.
+2. **The caches**: open a notebook and wait a minute, twice, with nothing written, and close it: the second time
+   `grimoire.log` has no new `libindex: N of M notebooks read again` line. Restart the Kindle and open the notebook
+   again: still no such line, or one that says 1 or 2 (what was saved last: the index does not write down that it has
+   been read since). With a recognizer installed, no `hwr: N page(s) read` line follows the start.
+3. **The first start after the update** has the lines once more, for every notebook and page: older stamps hold for
+   nothing.
