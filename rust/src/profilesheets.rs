@@ -9,7 +9,7 @@
 use crate::globalui::*;
 use crate::inkbox::InkFor;
 use crate::prelude::*;
-use crate::profile::{no_room, open_ink, open_pages, open_pixels, open_stickers, open_typing, Over, ProfileState, Typed};
+use crate::profile::{close_sheet, no_room, open_ink, open_pages, open_pixels, open_stickers, open_typing, Over, Places, ProfileState, Typed};
 use crate::profileedit::*;
 use crate::profilefile::*;
 use crate::profilelayout::*;
@@ -90,17 +90,32 @@ fn caption_h() -> i32 {
 fn done_h() -> i32 {
     ui_px(120.0)
 }
+/// Where a sheet h px high goes: as wide as the page it is about and over it, or on a screen held sideways as wide as the
+/// buttons beside the page leave it; and never over the header.
+fn sheet_place(at: &Places, aw: i32, ah: i32, h: i32) -> Rect {
+    let top = at.head + ui_px(10.0);
+    let h = h.min(ah - top - ui_px(40.0));
+    let (x, w) = if at.beside { (gui_margin(), at.foot.x - ui_px(44.0) - gui_margin()) } else { (at.page.r.x, at.page.r.w) };
+    debug_assert!(x + w <= aw);
+    let y = ((ah - h) / 3).max(top);
+    // (not through the first heading behind it, or on its line, which would look like an edge of the sheet: a little under it)
+    let head = at.page.screen(Rect::new(0, ROW + HEAD_BASE - ui_px(24.0), 1, ui_px(40.0)));
+    let low = head.y + head.h + ui_px(18.0);
+    Rect::new(x, if (head.y..low).contains(&y) && low + h <= ah - ui_px(40.0) { low } else { y }, w, h)
+}
 /// A sheet whose inside is h px high over its Done, drawn: what is inside it, over Done, and the row of that.
-fn sheet_box(c: &mut Canvas, hits: &mut HitList, card: &mut Rect, title: &str, h: i32) -> (Rect, Rect) {
+fn sheet_box(c: &mut Canvas, at: &Places, hits: &mut HitList, card: &mut Rect, title: &str, h: i32) -> (Rect, Rect) {
     let some = Rect::new(0, 0, 1000, 1000);
     let edges = some.h - ui_sheet_inner(some, true).h;
-    *card = crate::library::sheet_rect(c.w, c.h, h + gap() + done_h() + edges);
-    gui_sheet_ground(c, c.w, c.h, *card);
+    *card = sheet_place(at, c.w, c.h, h + gap() + done_h() + edges);
     let inside = ui_sheet(c, *card, title);
     let foot = Rect::new(inside.x, inside.y + inside.h - done_h(), inside.w, done_h());
-    let w = ui_px(340.0);
-    button(c, hits, Rect::new(foot.x + foot.w - w, foot.y, w, foot.h), tr("Done"), ButtonStyle::Plain, S_DONE, 0);
+    button(c, hits, done_place(foot), tr("Done"), ButtonStyle::Plain, S_DONE, 0);
     (Rect { h: inside.h - done_h() - gap(), ..inside }, foot)
+}
+fn done_place(foot: Rect) -> Rect {
+    let w = ui_px(340.0);
+    Rect::new(foot.x + foot.w - w, foot.y, w, foot.h)
 }
 fn button(c: &mut Canvas, hits: &mut HitList, r: Rect, label: &str, st: ButtonStyle, id: i32, arg: i32) {
     ui_button(c, r, IconKind::None, label, st);
@@ -111,17 +126,27 @@ fn button(c: &mut Canvas, hits: &mut HitList, r: Rect, label: &str, st: ButtonSt
 fn caption(c: &mut Canvas, x: i32, y: i32, w: i32, text: &str) {
     font_draw_left(c, FontFace::Bold, ui_small_size(), Rect::new(x, y, w, ui_px(44.0)), text, 0);
 }
-/// What was typed, in a well: a tap opens the keyboard on it. Empty, it says what goes in it.
-fn field(c: &mut Canvas, hits: &mut HitList, r: Rect, text: &str, hint: &str, id: i32, arg: i32) {
-    ui_well(c, r, gui_ends(spec().field_ends, r.h), spec().field_outline, ui_px(3.0));
-    let room = rect_inflate(ui_well_room(r), 0);
-    let room = Rect::new(room.x + ui_px(28.0), room.y, room.w - ui_px(56.0), room.h);
+/// What was typed, in a well, and at its end how much of the most it takes (or ""): a tap opens the keyboard on it. Empty, it
+/// says what goes in it.
+fn field(c: &mut Canvas, hits: &mut HitList, r: Rect, text: &str, hint: &str, count: &str, id: i32, arg: i32) {
+    well(c, r, r.h);
+    let room = ui_well_room(r);
+    let mut room = Rect::new(room.x + ui_px(28.0), room.y, room.w - ui_px(56.0), room.h);
+    if !count.is_empty() {
+        let w = font_measure(FontFace::Regular, ui_small_size(), count);
+        font_draw_left(c, FontFace::Regular, ui_small_size(), Rect::new(room.x + room.w - w, room.y, w + 1, room.h), count, ui_gray(96));
+        room.w -= w + ui_px(24.0);
+    }
     if text.is_empty() {
         ui_text(c, FontFace::Regular, ui_text_size(), ui_small_size(), room, hint, 1, false, ui_gray(GUI_GRAY_MUTED));
     } else {
-        font_draw_left_name(c, FontFace::Regular, ui_text_size(), room, text, 0);
+        ui_text_name(c, FontFace::Regular, ui_text_size(), ui_small_size(), room, text, 1, 0);
     }
     hits_add(hits, r, id, arg);
+}
+/// The well something typed or written stands in, its corners a field's `h` px high.
+fn well(c: &mut Canvas, r: Rect, h: i32) {
+    ui_well(c, r, gui_ends(spec().field_ends, h), spec().field_outline, ui_px(3.0));
 }
 /// A line of a list that is ticked or not.
 fn tick_row(c: &mut Canvas, r: Rect, label: &str, beside: &str, on: bool, name: bool) {
@@ -168,7 +193,7 @@ fn draw_you(s: &ProfileState, c: &mut Canvas, hits: &mut HitList, card: &mut Rec
     let h = if wide { (cap + plate).max(lines_h) } else { cap + plate + gap() + lines_h };
     // TRANSLATORS: the title of the sheet with its owner's part of the profile page: a picture, a name, a line by hand, a typed
     // line.
-    let (inside, _) = sheet_box(c, hits, card, tr("You"), h);
+    let (inside, _) = sheet_box(c, &s.at, hits, card, tr("You"), h);
     let across = if wide { plate + gap() + ui_px(310.0) } else { inside.w };
 
     // the picture as it is on the page, and beside it what makes one
@@ -208,9 +233,18 @@ fn draw_you(s: &ProfileState, c: &mut Canvas, hits: &mut HitList, card: &mut Rec
         hits_add(hits, r, S_KIND, i as i32);
     }
     if !s.draws {
-        let cw = (w - 2 * between) / 3;
+        // TRANSLATORS: before the three numbers 16, 32 and 64 on the sheet You (about 160 px at 34 px): how many cells a new
+        // picture in pixels has each way.
+        let label = c_("profile", "Cells");
+        // (left out where the numbers need all the room)
+        let lw = font_measure(FontFace::Regular, ui_small_size(), label) + between;
+        let lw = if (w - lw - 2 * between) / 3 >= ui_px(150.0) { lw } else { 0 };
+        if lw > 0 {
+            font_draw_left(c, FontFace::Regular, ui_small_size(), Rect { w: lw, ..row(1) }, label, 0);
+        }
+        let cw = (w - lw - 2 * between) / 3;
         for (i, n) in CELLS.into_iter().enumerate() {
-            let r = Rect { x: x + i as i32 * (cw + between), w: cw, ..row(1) };
+            let r = Rect { x: x + w - (3 - i as i32) * (cw + between) + between, w: cw, ..row(1) };
             gui_chip(c, r, &n.to_string(), s.cells == n);
             hits_add(hits, r, S_CELLS, n);
         }
@@ -220,27 +254,18 @@ fn draw_you(s: &ProfileState, c: &mut Canvas, hits: &mut HitList, card: &mut Rec
         // TRANSLATORS: a button under that one, as wide: the profile page has no picture any more.
         button(c, hits, row(3), tr("Take it off"), ButtonStyle::Plain, S_PICTURE_OFF, 0);
     }
+    let controls = x + w;
 
     let (x, w, mut y) = if wide { (inside.x + across + 2 * gap(), inside.w - across - 2 * gap(), inside.y) } else { (inside.x, inside.w, at.y + plate + gap()) };
     // TRANSLATORS: over the field with the owner's name on the sheet You.
     caption(c, x, y, w, c_("you", "Name"));
     y += cap;
     // TRANSLATORS: in the empty field for the name on the sheet You (700 px at 44 px), in gray.
-    field(c, hits, Rect::new(x, y, w, field_h), &s.profile.name, c_("profile", "Your name"), S_NAME, 0);
+    field(c, hits, Rect::new(x, y, w, field_h), &s.profile.name, c_("profile", "Your name"), "", S_NAME, 0);
     y += field_h + gap();
     // TRANSLATORS: over the line of handwriting under the name on the profile page, on the sheet You: a motto, a signature.
     caption(c, x, y, w, c_("profile", "A line by hand"));
     y += cap;
-    let strip = Rect::new(x, y, (ui_px(HAND_W as f32) + 2 * ui_px(28.0)).min(w - ui_px(220.0)), box_h);
-    ui_box(c, strip, ui_px(spec().button_corner), 0, ui_px(3.0));
-    let room = Rect::new(strip.x + ui_px(28.0), strip.y + ui_px(14.0), strip.w - ui_px(56.0), box_h - ui_px(28.0));
-    if let Some(g) = &s.parts.line {
-        ink_shown(c, room, g, true);
-    }
-    // (as far over the foot as the ink's own is, at the size it has here)
-    let k = (room.w as f32 / HAND_W as f32).min(room.h as f32 / HAND_H as f32).min(1.0);
-    ui_hline(c, room.x, room.x + room.w, room.y + room.h - ((HAND_H - HAND_RULE) as f32 * k) as i32, ui_px(2.0), 0);
-    hits_add(hits, strip, S_HAND, 0);
     let write = if s.parts.line.is_some() {
         // TRANSLATORS: the button beside the line by hand on the sheet You: a box to write it in opens, with what is there. 220 px at
         // 34 to 44 px sideways, 400 upright, one line or two.
@@ -249,49 +274,55 @@ fn draw_you(s: &ProfileState, c: &mut Canvas, hits: &mut HitList, card: &mut Rec
         // TRANSLATORS: the same button while there is no line by hand yet.
         tr("Write it")
     };
+    // (the button has its words on one line, with white beside them, where the strip can spare the room, else on two)
+    let need = ui_button_need_w(box_h, IconKind::None, write, ButtonStyle::Plain) + ui_px(40.0);
+    let need = if need > w * 2 / 5 { ui_px(190.0) } else { need.max(ui_px(190.0)) };
+    let strip = Rect::new(x, y, (ui_px(HAND_W as f32) + 2 * ui_px(28.0)).min(w - gap() - need), box_h);
+    well(c, strip, field_h);
+    let room = ui_well_room(strip);
+    let room = Rect::new(room.x + ui_px(28.0), room.y + ui_px(14.0), room.w - ui_px(56.0), room.h - ui_px(28.0));
+    // (its rule as far over the ink's foot as on the page, all of it at the size it has here and in the middle of the strip)
+    let k = (room.w as f32 / HAND_W as f32).min(room.h as f32 / HAND_H as f32).min(1.0);
+    let h = (HAND_H as f32 * k) as i32;
+    let room = Rect::new(room.x, room.y + (room.h - h) / 2, room.w, h);
+    if let Some(g) = &s.parts.line {
+        ink_shown(c, room, g, true);
+    }
+    ui_hline(c, room.x, room.x + room.w, room.y + (HAND_RULE as f32 * k) as i32, ui_px(2.0), 0);
+    hits_add(hits, strip, S_HAND, 0);
+    // (to where the picture's own buttons end)
     let bx = strip.x + strip.w + gap();
-    button(c, hits, Rect::new(bx, y, (x + w - bx).min(ui_px(400.0)), box_h), write, ButtonStyle::Plain, S_HAND, 0);
+    let end = if wide { x + w } else { controls };
+    button(c, hits, Rect::new(bx, y, end - bx, box_h), write, ButtonStyle::Plain, S_HAND, 0);
     y += box_h + gap();
     // TRANSLATORS: over the field with the typed line under the name on the profile page, on the sheet You, and the keyboard's
     // title while it is typed.
     caption(c, x, y, w, tr("A typed line"));
     y += cap;
-    let count = cformat!(tr("%d of %d"), s.profile.line.chars().count() as i32, PROFILE_LINE_MAX as i32);
-    let cw = font_measure(FontFace::Regular, ui_small_size(), &cformat!(tr("%d of %d"), PROFILE_LINE_MAX as i32, PROFILE_LINE_MAX as i32)) + ui_px(24.0);
+    let n = s.profile.line.chars().count() as i32;
+    let count = if n > 0 { cformat!(tr("%d of %d"), n, PROFILE_LINE_MAX as i32) } else { String::new() };
     // TRANSLATORS: in the empty field for the typed line on the sheet You (600 px at 34 to 44 px), in gray.
-    field(c, hits, Rect::new(x, y, w - cw, field_h), &s.profile.line, tr("A few words, if you like"), S_LINE, 0);
-    font_draw_left(c, FontFace::Regular, ui_small_size(), Rect::new(x + w - cw + ui_px(24.0), y, cw, field_h), &count, 0);
+    field(c, hits, Rect::new(x, y, w, field_h), &s.profile.line, tr("A few words, if you like"), &count, S_LINE, 0);
 }
 
 /// Layout: the three layouts as this page would be in each, the four papers, and the way back to the first page.
 fn draw_layout(s: &ProfileState, c: &mut Canvas, hits: &mut HitList, card: &mut Rect) {
     let wide = c.w > c.h;
-    let (cap, label, note) = (caption_h(), ui_px(96.0), ui_px(116.0));
-    let inner = |c: &Canvas| ui_sheet_inner(crate::library::sheet_rect(c.w, c.h, ui_px(1000.0)), true).w;
-    let all = inner(c);
-    // (sideways the papers stand beside the layouts)
-    let between = if wide { ui_px(36.0) } else { ((all - 4 * ui_px(250.0)) / 3).min(ui_px(110.0)) };
-    let tw = if wide { ((all - 6 * between - 2 * gap()) / 7).min(ui_px(230.0)) } else { ui_px(250.0) };
+    let (cap, label) = (caption_h(), ui_px(96.0));
+    let all = ui_sheet_inner(sheet_place(&s.at, c.w, c.h, ui_px(1000.0)), true).w;
+    // (four in a row, the first at the sheet's left edge and the last at its right; sideways the papers beside the layouts)
+    let between = if wide { ui_px(52.0) } else { ui_px(92.0).min(all / 12) };
+    let tw = if wide { ((all - 5 * between - 3 * gap()) / 7).min(ui_px(250.0)) } else { (all - 3 * between) / 4 };
     let th = tw * PAGE_H / PAGE_W;
-    let edge = ui_px(10.0);
-    let part = cap + edge + th + label;
-    let (inside, foot) = sheet_box(c, hits, card, tr("Layout"), if wide { part + note } else { 2 * part + note + gap() });
-    let tile = |x: i32, y: i32, i: i32| Rect::new(x + edge + i * (tw + between), y + cap + edge, tw, th);
-    let framed = |c: &mut Canvas, hits: &mut HitList, r: Rect, name: &str, on: bool, id: i32, i: usize| {
-        ui_picture_frame(c, rect_inflate(r, if on { edge } else { 0 }), ui_px(12.0), 0, if on { ui_px(9.0) } else { ui_px(3.0) });
-        paper_tile_label(c, r, edge, between, name, on);
-        hits_add(hits, Rect { h: th + label, ..r }, id, i as i32);
-    };
 
-    // TRANSLATORS: over the three small pictures of layouts on the profile page's sheet Layout.
-    caption(c, inside.x, inside.y, inside.w, tr("Blocks"));
+    // each layout, how the page is in it, and what it has no room for
     let (now, view) = (page_layout(&s.profile.layout).id, s.view());
-    for (i, l) in LAYOUTS.iter().enumerate() {
-        let r = tile(inside.x, inside.y, i as i32);
+    let (px, line, note_w) = (ui_small_size() * 0.9, ui_px(37.0), tw + between - ui_px(16.0));
+    let mut under_all = label;
+    let layouts = LAYOUTS.iter().map(|l| {
         let mut p = s.profile.clone();
         set_layout(&mut p, l.id);
         let v = View { profile: &p, ..view };
-        layout_picture(c, r, &profile_places(&v));
         let name = match l.id {
             // TRANSLATORS: a layout of the profile page, under a small picture of it (250 px at 31 px, one line or two).
             "two" => tr("Two columns"),
@@ -300,20 +331,43 @@ fn draw_layout(s: &ProfileState, c: &mut Canvas, hits: &mut HitList, card: &mut 
             // TRANSLATORS: a layout of the profile page, as wide: its blocks one under another.
             _ => c_("layout", "Column"),
         };
-        framed(c, hits, r, name, l.id == now, S_LAYOUT, i);
-        if let Some(text) = no_room(&profile_left_off(&v)) {
-            let w = tw + between - ui_px(16.0);
-            // (under the name, which has one line or two)
-            let (px, line) = (ui_small_size() * 0.9, ui_px(37.0));
+        // (under the name, which has one line or two)
+        let note = no_room(&profile_left_off(&v)).map(|text| {
             let under = if font_measure(FontFace::Regular, px, name) > tw { label } else { ui_px(76.0) };
-            let h = font_wrap_lines(FontFace::Regular, px, &text, w, None).clamp(1, 3) * line;
-            font_draw_wrapped(c, FontFace::Regular, px, Rect::new(r.x + (tw - w) / 2, r.y + th + under, w, h), &text, 3, line, true, 0);
+            let h = font_wrap_lines(FontFace::Regular, px, &text, note_w, None).clamp(1, 3) * line;
+            under_all = under_all.max(under + h + ui_px(8.0));
+            (text, under, h)
+        });
+        let places: Vec<(&'static str, Rect)> = profile_places(&v);
+        (l.id, name, places, note)
+    });
+    let layouts: Vec<_> = layouts.collect();
+
+    // (the sheet's own title says what the first ones are)
+    let first = if wide { cap } else { 0 };
+    let (inside, foot) = sheet_box(c, &s.at, hits, card, tr("Layout"), first + th + under_all + if wide { 0 } else { gap() + cap + th + label });
+    let tile = |x: i32, y: i32, i: i32| Rect::new(x + i * (tw + between), y, tw, th);
+    let framed = |c: &mut Canvas, hits: &mut HitList, r: Rect, name: &str, on: bool, id: i32, i: usize| {
+        ui_picture_frame(c, r, ui_px(12.0), 0, if on { ui_px(9.0) } else { ui_px(3.0) });
+        paper_tile_label(c, r, 0, between, name, on);
+        hits_add(hits, Rect { h: th + label, ..r }, id, i as i32);
+    };
+    if wide {
+        caption(c, inside.x, inside.y, inside.w, tr("Layout"));
+    }
+    for (i, (id, name, places, note)) in layouts.into_iter().enumerate() {
+        let r = tile(inside.x, inside.y + first, i as i32);
+        layout_picture(c, r, &places);
+        framed(c, hits, r, name, id == now, S_LAYOUT, i);
+        if let Some((text, under, h)) = note {
+            font_draw_wrapped(c, FontFace::Regular, px, Rect::new(r.x + (tw - note_w) / 2, r.y + th + under, note_w, h), &text, 3, line, true, 0);
         }
     }
-    let (x, y) = if wide { (inside.x + 3 * (tw + between) + 2 * gap(), inside.y) } else { (inside.x, inside.y + part + note + gap()) };
+    let (x, y) = if wide { (inside.x + 3 * tw + 2 * between + 3 * gap(), inside.y) } else { (inside.x, inside.y + th + under_all + gap()) };
+    // TRANSLATORS: over the four small pictures of papers on the profile page's sheet Layout.
     caption(c, x, y, inside.x + inside.w - x, tr("Paper"));
     for (i, id) in PAPERS.into_iter().enumerate() {
-        let r = tile(x, y, i as i32);
+        let r = tile(x, y + cap, i as i32);
         paper_picture(c, r, id);
         let name = match id {
             "blank" => paper_label(PAPER_BLANK),
@@ -324,17 +378,20 @@ fn draw_layout(s: &ProfileState, c: &mut Canvas, hits: &mut HitList, card: &mut 
         };
         framed(c, hits, r, name, id == paper_now(&s.profile), S_PAPER, i);
     }
-    // TRANSLATORS: a button at the foot of the profile page's sheet Layout, and the answer that does it (about 480 px at 44 px):
-    // the page is laid out again as it first was. What was written, drawn and chosen stays.
-    let st = tr("Start over");
-    let w = ui_px(340.0).max(ui_button_need_w(foot.h, IconKind::None, st, ButtonStyle::Plain)).min(foot.w - ui_px(340.0) - gap());
-    button(c, hits, Rect { w, ..foot }, st, ButtonStyle::Plain, S_START, 0);
+    // TRANSLATORS: plain words at the foot of the profile page's sheet Layout, and the answer that does it (about 480 px at 44
+    // px): the page is laid out again as it first was. What was written, drawn and chosen stays.
+    let text = tr("Start over");
+    // (on the line of the word beside them)
+    let (done, px) = (ui_room(done_place(foot)), ui_text_size());
+    let (asc, desc) = (font_ascent(FontFace::Caps, px), font_descent(FontFace::Caps, px));
+    let w = font_draw(c, FontFace::Regular, px, foot.x, done.y + (done.h - asc - desc) / 2 + asc, text, 0);
+    hits_add(hits, Rect { w: w + ui_px(40.0), ..foot }, S_START, 0);
 }
 /// A page this small: its masthead as a plate and two lines, its blocks as boxes with a heading.
 fn layout_picture(c: &mut Canvas, r: Rect, places: &[(&str, Rect)]) {
     canvas_fill(c, r, 255);
-    // (clear of the corners its frame cuts)
-    let r = rect_inflate(r, -ui_px(8.0));
+    // (clear of the corners its frame cuts, and of a heavier frame)
+    let r = rect_inflate(r, -ui_px(14.0));
     let on = |q: Rect| {
         let (x, y) = (r.x + q.x * r.w / PAGE_W, r.y + q.y * r.h / PAGE_H);
         Rect::new(x, y, r.x + (q.x + q.w) * r.w / PAGE_W - x, r.y + (q.y + q.h) * r.h / PAGE_H - y)
@@ -345,7 +402,7 @@ fn layout_picture(c: &mut Canvas, r: Rect, places: &[(&str, Rect)]) {
             // (the picture over the name in a column, beside it over the whole page)
             let stacked = q.w < PAGE_W / 2;
             let side = if stacked { PICTURE_SIDE } else { q.h };
-            canvas_fill(c, on(Rect::new(q.x, q.y, side, side)), 0);
+            ui_frame(c, on(Rect::new(q.x, q.y, side, side)), 0, 0, false, thin);
             let (x, y) = if stacked { (q.x, q.y + side + 90) } else { (q.x + side + 60, q.y + 60) };
             for (i, w) in [520, 380].into_iter().enumerate() {
                 let line = on(Rect::new(x, y + i as i32 * 100, w, 10));
@@ -383,18 +440,19 @@ fn paper_picture(c: &mut Canvas, r: Rect, id: &str) {
 /// Add: every block there is, and whether it is on the page.
 fn draw_add(s: &ProfileState, c: &mut Canvas, hits: &mut HitList, card: &mut Rect) {
     let n = profile_blocks().count() as i32;
-    let (row_h, space) = (ui_px(136.0), ui_row_space());
+    let row_h = ui_px(148.0);
     // TRANSLATORS: the title of the sheet with the blocks the profile page can have, each with a button that puts it there.
-    let (inside, _) = sheet_box(c, hits, card, tr("Add to the page"), n * (row_h + space) - space);
+    let (inside, _) = sheet_box(c, &s.at, hits, card, tr("Add to the page"), n * row_h);
     // (sideways on a small screen they are lower)
-    let row_h = row_h.min((inside.h + space) / n - space);
+    let row_h = row_h.min(inside.h / n);
     let on = blocks_now(&s.profile);
     let view = s.view();
     for (i, (word, _)) in profile_blocks().enumerate() {
-        let r = Rect::new(inside.x, inside.y + i as i32 * (row_h + space), inside.w, row_h);
-        ui_row_box(c, r, ButtonStyle::Plain);
-        let room = ui_room(r);
-        let picture = Rect::new(room.x + ui_row_pad(), room.y + (room.h - ui_px(84.0)) / 2, ui_px(120.0), ui_px(84.0));
+        let r = Rect::new(inside.x, inside.y + i as i32 * row_h, inside.w, row_h);
+        if i > 0 {
+            ui_hline(c, r.x, r.x + r.w, r.y, ui_px(2.0), 0);
+        }
+        let picture = Rect::new(r.x, r.y + (r.h - ui_px(84.0)) / 2, ui_px(120.0), ui_px(84.0));
         block_picture(c, picture, word);
         let name = match word {
             // TRANSLATORS: the blocks of the profile page, on the sheet that puts them there (about 700 px at 44 px). The page's
@@ -405,21 +463,24 @@ fn draw_add(s: &ProfileState, c: &mut Canvas, hits: &mut HitList, card: &mut Rec
             "shelf" => tr("Notebook shelf"),
             _ => tr("A note in ink"),
         };
-        let bw = ui_px(300.0);
-        let bx = room.x + room.w - ui_px(24.0) - bw;
-        let x = picture.x + picture.w + ui_px(40.0);
-        ui_text(c, FontFace::Regular, ui_text_size(), ui_small_size(), Rect::new(x, room.y, bx - gap() - x, room.h), name, 2, false, 0);
-        let at = Rect::new(bx, room.y + (room.h - ui_px(92.0)) / 2, bw, ui_px(92.0));
         let there = on.iter().any(|b| b.word == word);
         let left_off = s.drawn.left_off.iter().any(|w| w == word);
-        if !there && block_has_room(&view, word) {
+        // (the button and the words that stand in its place end where the sheet does)
+        let (end, small) = (r.x + r.w, ui_small_size());
+        let at = if !there && block_has_room(&view, word) {
+            let at = Rect::new(end - ui_px(300.0), r.y + (r.h - ui_px(92.0)) / 2, ui_px(300.0), ui_px(92.0));
             button(c, hits, at, tr("Add"), ButtonStyle::Plain, S_ADD, i as i32);
+            at
         } else {
-            // TRANSLATORS: at the end of a block's row on the same sheet, in place of its button Add (300 px at 34 px, one line or
-            // two): it is on the page; or the layout has no room for it.
+            // TRANSLATORS: at the end of a block's row on the same sheet, in place of its button Add (about 300 px at 34 px): it is
+            // on the page; or the layout has no room for it.
             let text = if there && !left_off { tr("On the page") } else { tr("No room") };
-            ui_text(c, FontFace::Regular, ui_small_size(), ui_small_size(), at, text, 2, true, 0);
-        }
+            let w = font_measure(FontFace::Regular, small, text);
+            font_draw_left(c, FontFace::Regular, small, Rect::new(end - w, r.y, w + 1, r.h), text, 0);
+            Rect::new(end - w, r.y, w, r.h)
+        };
+        let x = picture.x + picture.w + ui_px(40.0);
+        ui_text(c, FontFace::Regular, ui_text_size(), small, Rect::new(x, r.y, at.x - gap() - x, r.h), name, 2, false, 0);
     }
 }
 /// What a block is like, at a glance.
@@ -429,11 +490,13 @@ fn block_picture(c: &mut Canvas, r: Rect, word: &str) {
     match word {
         "ledger" => (0..3).for_each(|i| {
             let y = r.y + ui_px(14.0) + i * ui_px(28.0);
-            ui_hline(c, r.x, r.x + r.w / 3, y, 2 * t, 0);
-            (0..5).for_each(|k| ui_dot(c, (r.x + r.w / 3 + ui_px(12.0) + k * ui_px(8.0)) as f32, (y + t) as f32, t as f32 / 2.0, 0));
-            ui_hline(c, r.x + r.w * 3 / 4, r.x + r.w, y, 2 * t, 0);
+            let (from, to) = (r.x + r.w / 3, r.x + r.w * 3 / 4);
+            ui_hline(c, r.x, from, y, 2 * t, 0);
+            ui_hline(c, to, r.x + r.w, y, 2 * t, 0);
+            // (in the middle between the two)
+            (-2..=2).for_each(|k| ui_dot(c, (from + to) as f32 / 2.0 + (k * ui_px(8.0)) as f32, (y + t) as f32, t as f32 / 2.0, 0));
         }),
-        "stamps" => (0..2).for_each(|i| ui_ring(c, (across(1 + 2 * i, 4)) as f32, (r.y + r.h / 2) as f32, ui_px(26.0) as f32, ui_px(5.0) as f32)),
+        "stamps" => (0..2).for_each(|i| ui_ring(c, (across(1 + 2 * i, 4)) as f32, (r.y + r.h / 2) as f32, ui_px(26.0) as f32, t as f32)),
         "featured" => (0..2).for_each(|i| {
             let b = Rect::new(across(i, 2) + ui_px(2.0), r.y + ui_px(12.0), r.w / 2 - ui_px(8.0), r.h - ui_px(24.0));
             ui_frame(c, b, 0, 0, false, t);
@@ -450,55 +513,61 @@ fn block_picture(c: &mut Canvas, r: Rect, word: &str) {
             }
         }
         _ => {
-            // (a line of writing, loop after loop, and the one it stands on)
-            let (n, loops, h) = (96, 5.0, ui_px(19.0) as f32);
-            let (w, y) = (r.w as f32 - 1.3 * h, (r.y + r.h - ui_px(24.0)) as f32 - h);
-            let line: Vec<(f32, f32)> = (0..=n)
+            // (one low wave, and the line it is written on)
+            let (n, h) = (48, ui_px(11.0) as f32);
+            let (w, y) = ((r.w - 2 * t) as f32, (r.y + r.h / 2) as f32);
+            let wave: Vec<(f32, f32)> = (0..=n)
                 .map(|i| {
-                    let t = i as f32 / n as f32;
-                    let turn = t * loops * std::f32::consts::TAU;
-                    (r.x as f32 + 0.3 * h + t * w + h * (0.75 * turn.sin() + 0.35 * (1.0 - turn.cos()) / 2.0), y + h * turn.cos())
+                    let k = i as f32 / n as f32;
+                    ((r.x + t) as f32 + k * w, y - h * (k * 2.5 * std::f32::consts::TAU).sin())
                 })
                 .collect();
-            ui_poly(c, &line, ui_px(4.0) as f32, 0);
-            ui_hline(c, r.x, r.x + r.w, r.y + r.h - ui_px(16.0), ui_px(2.0), 0);
+            ui_poly(c, &wave, t as f32, 0);
+            ui_hline(c, r.x, r.x + r.w, r.y + r.h - ui_px(16.0), t, 0);
         }
     }
 }
 
-/// Featured: the works there are, each small, with its title, and one more while there is a place for it.
+/// Featured: the works there are, each small, with its title, and one more while there is a place for it. One whose file cannot
+/// be shown here has its place too, and can be taken off.
 fn draw_featured(s: &ProfileState, c: &mut Canvas, hits: &mut HitList, card: &mut Rect) {
-    let works: Vec<usize> = (0..PROFILE_WORKS).filter(|i| s.parts.works[*i].is_some()).collect();
-    let (row_h, space, more_h) = (ui_px(212.0), gap(), ui_px(116.0));
-    let more = works.len() < PROFILE_WORKS;
-    let n = works.len() as i32;
-    let h = n * (row_h + space) - if more { 0 } else { space } + if more { more_h } else { 0 };
-    let (inside, _) = sheet_box(c, hits, card, tr("Featured artwork"), h);
+    let works: Vec<usize> = (0..PROFILE_WORKS).filter(|i| s.parts.works[*i].is_some() || part_unread(&s.parts, Part::Work(*i)).is_some()).collect();
+    let (row_h, space, n) = (ui_px(212.0), gap(), works.len() as i32);
+    let (inside, foot) = sheet_box(c, &s.at, hits, card, tr("Featured artwork"), (n * (row_h + space) - space).max(0));
     let mut y = inside.y;
     for i in works {
         let small = Rect::new(inside.x, y, row_h * 4 / 3, row_h);
+        let (x, half) = (small.x + small.w + gap(), ui_px(100.0));
+        let w = inside.x + inside.w - x;
+        let title = &s.profile.works[i];
+        // TRANSLATORS: in the empty field for the title under a work on the profile page (about 900 px at 44 px), in gray.
+        let hint = tr("No title");
+        let bw = ((w - gui_gap()) / 2).min(ui_px(380.0));
+        let by = y + row_h - half;
         canvas_fill(c, small, 255);
         if let Some(art) = &s.parts.works[i] {
             art_shown(c, rect_inflate(small, -ui_px(12.0)), art);
+            ui_picture_frame(c, small, 0, 0, ui_px(3.0));
+            field(c, hits, Rect::new(x, y, w, half), title, hint, "", S_TITLE, i as i32);
+            // TRANSLATORS: the two buttons of a work on the profile page's sheet Featured artwork (about 380 px at 44 px): another
+            // one in its place; none.
+            button(c, hits, Rect::new(x, by, bw, half), tr("Change"), ButtonStyle::Plain, S_CHANGE, i as i32);
+        } else {
+            ui_dash_rect(c, small, ui_px(3.0), ui_px(12.0), ui_px(9.0), 0);
+            let (name, gray) = if title.is_empty() { (hint, ui_gray(GUI_GRAY_MUTED)) } else { (title.as_str(), 0) };
+            font_draw_left_name(c, FontFace::Regular, ui_text_size(), Rect::new(x, y, w, half), name, gray);
+            // TRANSLATORS: on the profile page's sheet Featured artwork, under the title of a work whose file is damaged or was drawn
+            // by a newer version of Grimoire, in place of its button Change (380 px at 34 px, one line or two).
+            ui_text(c, FontFace::Regular, ui_small_size(), ui_small_size(), Rect::new(x, by, bw, half), tr("It can't be shown here."), 2, false, 0);
         }
-        ui_picture_frame(c, small, 0, 0, ui_px(3.0));
-        let (x, half) = (small.x + small.w + gap(), ui_px(100.0));
-        let w = inside.x + inside.w - x;
-        // TRANSLATORS: in the empty field for the title under a work on the profile page (about 900 px at 44 px), in gray.
-        field(c, hits, Rect::new(x, y, w, half), &s.profile.works[i], tr("No title"), S_TITLE, i as i32);
-        let bw = ((w - gui_gap()) / 2).min(ui_px(380.0));
-        let by = y + row_h - half;
-        // TRANSLATORS: the two buttons of a work on the profile page's sheet Featured artwork (about 380 px at 44 px): another
-        // one in its place; none.
-        button(c, hits, Rect::new(x, by, bw, half), tr("Change"), ButtonStyle::Plain, S_CHANGE, i as i32);
         button(c, hits, Rect::new(x + bw + gui_gap(), by, bw, half), tr("Take off"), ButtonStyle::Plain, S_WORK_OFF, i as i32);
         y += row_h + space;
     }
-    if more {
-        // TRANSLATORS: the button under the works on the profile page's sheet Featured artwork: one more (about 700 px at 44 px).
+    if work_free(&s.profile, &s.parts).is_some() {
+        // TRANSLATORS: a button at the foot of the profile page's sheet Featured artwork: one more (about 700 px at 44 px).
         let label = tr("Add a work");
-        let w = ui_px(480.0).max(ui_button_need_w(more_h, IconKind::None, label, ButtonStyle::Plain)).min(inside.w);
-        button(c, hits, Rect::new(inside.x, y, w, more_h), label, ButtonStyle::Plain, S_WORK_ADD, 0);
+        let w = ui_px(480.0).max(ui_button_need_w(foot.h, IconKind::None, label, ButtonStyle::Plain)).min(done_place(foot).x - foot.x - gap());
+        button(c, hits, Rect { w, ..foot }, label, ButtonStyle::Plain, S_WORK_ADD, 0);
     }
 }
 
@@ -506,8 +575,9 @@ fn draw_featured(s: &ProfileState, c: &mut Canvas, hits: &mut HitList, card: &mu
 fn draw_shelf(s: &mut ProfileState, c: &mut Canvas, hits: &mut HitList, card: &mut Rect) {
     let n = s.library.len();
     let row = gui_row_h() + ui_row_space();
-    let h = (n.max(1) as i32 * row - ui_row_space()).min(crate::library::sheet_room(c.h));
-    let (inside, _) = sheet_box(c, hits, card, tr("Notebook shelf"), h);
+    // (no higher than the screen)
+    let h = (n.clamp(1, 100) as i32 * row - ui_row_space()).min(c.h);
+    let (inside, _) = sheet_box(c, &s.at, hits, card, tr("Notebook shelf"), h);
     if n == 0 {
         // TRANSLATORS: in place of the list of notebooks where there is none yet, and on the home (about 1100 px at 44 px).
         return ui_row(c, Rect { h: gui_row_h(), ..inside }, &Row::new(IconKind::Notebook, tr("No notebooks yet")).note());
@@ -534,7 +604,7 @@ fn same(a: &Book, b: &Book) -> bool {
 /// Ledger: its lines, ticked.
 fn draw_ledger(s: &ProfileState, c: &mut Canvas, hits: &mut HitList, card: &mut Rect) {
     let n = LEDGER_LINES.len();
-    let (inside, _) = sheet_box(c, hits, card, c_("profile", "Ledger"), n as i32 * (gui_row_h() + ui_row_space()) - ui_row_space());
+    let (inside, _) = sheet_box(c, &s.at, hits, card, c_("profile", "Ledger"), n as i32 * (gui_row_h() + ui_row_space()) - ui_row_space());
     let p = ui_row_page(inside, n, 0, gui_row_h(), gui_row_min_h());
     for (i, r) in p.rows.iter().enumerate() {
         tick_row(c, *r, ledger_label(LEDGER_LINES[i]), "", !s.profile.hide.iter().any(|h| h == LEDGER_LINES[i]), false);
@@ -582,7 +652,7 @@ pub(crate) fn draw_from(s: &mut ProfileState, c: &mut Canvas, i: usize) {
 pub(crate) fn act(s: &mut ProfileState, a: &mut App, h: Hit) {
     let i = h.arg.max(0) as usize;
     match h.id {
-        S_DONE => s.sheet = None,
+        S_DONE => close_sheet(s, a),
         S_LAYOUT => _ = s.change(a, &[], |p| set_layout(p, LAYOUTS[i].id)),
         S_PAPER => _ = s.change(a, &[], |p| set_paper(p, PAPERS[i])),
         S_START => {
@@ -602,14 +672,14 @@ pub(crate) fn act(s: &mut ProfileState, a: &mut App, h: Hit) {
         S_KIND => s.draws = h.arg == 1,
         S_CELLS => s.cells = h.arg,
         S_MAKE if s.draws => open_ink(s, a, InkFor::Picture),
-        S_MAKE => open_pixels(s),
+        S_MAKE => open_pixels(s, a),
         S_PICTURE_OFF => _ = s.change(a, &[(Part::Picture, None)], |_| {}),
         S_NAME => open_typing(s, a, Typed::Name),
         S_HAND => open_ink(s, a, InkFor::Line),
         S_LINE => open_typing(s, a, Typed::Line),
         S_TITLE => open_typing(s, a, Typed::Title(i)),
         S_CHANGE => s.over = Over::From(i),
-        S_WORK_ADD => s.over = work_free(&s.parts).map_or(Over::None, Over::From),
+        S_WORK_ADD => s.over = work_free(&s.profile, &s.parts).map_or(Over::None, Over::From),
         S_WORK_OFF => _ = s.change(a, &[(Part::Work(i), None)], |p| p.works[i].clear()),
         S_FROM => {
             if let Over::From(work) = s.over {

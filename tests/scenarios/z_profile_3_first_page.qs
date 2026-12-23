@@ -128,10 +128,12 @@ shot 07-shelf
 tap profile book.1
 wait 100
 expect profile.shelf is Notes 15|Notes 16|Notes 14
-# beside the sheet: it closes, and no more
+expect toast is Four at most.
+# beside the sheet: it closes, what was said on it with it, and no more
 tap 24 1200
 wait 200
 expect profile.sheet is none
+expect toast is
 shot 08-page
 # Arrange: the note added, written, and the paper
 tap profile arrange

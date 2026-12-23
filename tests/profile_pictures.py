@@ -54,29 +54,46 @@ def written(text, left, foot, height):
 
 
 def arranging():
-    """The same as pictures(), with the steps from the page to what is shown."""
+    """The same as pictures(), with the steps from the page to what is shown: each state in every theme, then what is only to be
+    seen once, and the small screen and both held sideways."""
     page = ['--layout', 'two']
     on = 'tap profile arrange\nwait 600\n'
-    tap = lambda name: f'tap profile {name}\nwait 300\n'
+    tap = lambda *names: ''.join(f'tap profile {name}\nwait 300\n' for name in names)
+    rest = 'pen leave\nwait 1500\n'
     home = 'tap profile close\nwait 600\nexpect screen is library\n'
-    out = {f'0{i + 1}-arrange-{t}': (page, t, {}, False, on) for i, t in enumerate(THEMES)}
-    out['04-block-picked-up'] = (page, 'gothic', {}, False, on + tap('grip.shelf'))
-    out['05-sticker-selected'] = (page, 'gothic', {}, False, on + tap('sticker.3'))
-    out['06-add'] = (page, 'gothic', {}, False, on + tap('x.featured') + tap('add'))
-    out['07-layout'] = (page, 'gothic', {}, False, on + tap('layout'))
-    out.update({f'{i + 8:02}-you-{t}': (page, t, {}, False, on + tap('masthead')) for i, t in enumerate(THEMES)})
-    line = tap('masthead') + tap('you.hand') + 'pentap profile ink.clear\nwait 200\n' + written('Drawn in all w', 140, 1312, 100) + 'pen leave\nwait 1500\n'
-    out['11-line-half-written'] = (page, 'gothic', {}, False, on + line)
-    out['12-featured'] = (page, 'gothic', {}, False, on + tap('featured') + tap('work.2.off'))
-    out['13-shelf'] = (page, 'gothic', {}, False, on + tap('shelf'))
-    out['14-use-as-picture'] = (page, 'gothic', {}, False, on + tap('masthead') + tap('you.make'))
-    out.update({f'{i + 15}-home-{t}': (page, t, {}, False, home) for i, t in enumerate(THEMES)})
-    out['18-arrange-1404x1872'] = (page, 'gothic', SMALL, False, on)
-    out['19-you-1404x1872'] = (page, 'gothic', SMALL, False, on + tap('masthead'))
-    out['20-arrange-sideways'] = (page, 'gothic', {}, True, on)
-    out['21-you-sideways'] = (page, 'gothic', {}, True, on + tap('masthead'))
-    out['22-arrange-1872x1404'] = (page, 'gothic', SMALL, True, on)
-    out['23-you-1872x1404'] = (page, 'gothic', SMALL, True, on + tap('masthead'))
+    line = tap('masthead', 'you.hand') + 'pentap profile ink.clear\nwait 200\n' + written('Drawn in all w', 107, 1294, 81) + rest
+    rubbed = 'pentap profile ink.erase\nwait 200\npen down profile ink.20.30\npen move profile ink.40.34\npen up profile ink.60.30\n' + rest
+    states = [
+        ('arrange', on),
+        ('block-picked', on + tap('grip.shelf')),
+        ('sticker-picked', on + tap('sticker.3')),
+        ('add', on + tap('x.featured') + 'wait 3500\n' + tap('add')),
+        ('layout', on + tap('layout')),
+        ('start-over', on + tap('layout', 'startover')),
+        ('you', on + tap('masthead')),
+        ('you-draw', on + tap('masthead', 'you.draw')),
+        ('line-half-written', on + line),
+        ('note-erasing', on + tap('note') + rubbed),
+        ('picture-drawn', on + tap('masthead', 'you.draw', 'you.make')),
+        ('typed-line', on + tap('masthead', 'you.line')),
+        ('featured', on + tap('featured', 'work.2.off')),
+        ('featured-from', on + tap('featured', 'work.2.off', 'work.add')),
+        ('shelf', on + tap('shelf', 'book.6')),
+        ('ledger', on + tap('ledger', 'ledger.mostly')),
+        ('use-as-picture', on + tap('masthead', 'you.make')),
+        ('home', home),
+        ('home-card', on + tap('masthead', 'you.off', 'sheet.done', 'done') + 'wait 600\n' + home),
+    ]
+    out = {f'{i + 1:02}-{name}-{t}': (page, t, {}, False, steps) for i, (name, steps) in enumerate(states) for t in THEMES}
+    state = dict(states)
+    n = len(states) + 1
+    for size, env, sideways, shown in (
+            ('1404x1872', SMALL, False, ('arrange', 'block-picked', 'sticker-picked', 'layout', 'you', 'note-erasing', 'use-as-picture', 'home')),
+            ('2480x1860', {}, True, ('arrange', 'block-picked', 'layout', 'you', 'note-erasing', 'use-as-picture', 'home')),
+            ('1872x1404', SMALL, True, ('arrange', 'add', 'layout', 'you', 'featured', 'note-erasing', 'home'))):
+        for name in shown:
+            out[f'{n:02}-{name}-gothic-{size}'] = (page, 'gothic', env, sideways, state[name])
+            n += 1
     return out
 
 

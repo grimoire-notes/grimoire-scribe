@@ -1372,11 +1372,18 @@ fn text_line(kb: &Keyboard) -> (Rect, FontFace, f32) {
     let f = ui_well_room(field_rect(kb.area, kb.page));
     let ts = ui_text_size();
     let title = kb.title.as_str();
-    let tw = if !title.is_empty() { font_measure(FontFace::Bold, ts, title) + ui_px(30.0) } else { 0 };
+    let (title_px, after) = title_look(kb);
+    let tw = if !title.is_empty() { font_measure(FontFace::Bold, title_px, title) + after } else { 0 };
     let count = count_shown(kb).map_or(0, |t| font_measure(FontFace::Regular, ui_small_size(), &t) + ui_px(24.0));
     let tr = Rect { x: f.x + ui_px(24.0) + tw, y: f.y, w: f.w - ui_px(48.0) - tw - count, h: f.h };
     let (face, size) = if kb.page == 4 { (FontFace::Bold, ts) } else { (FontFace::Regular, ts * 1.1) };
     (tr, face, size)
+}
+
+// The size of the title before the text, and the room after it. Where bold looks as the text does, a title beside a count is
+// as small as that, and further from the text: else the two read as one.
+fn title_look(kb: &Keyboard) -> (f32, i32) {
+    if kb.limit > 0 && !font_has_bold() { (ui_small_size(), ui_px(40.0)) } else { (ui_text_size(), ui_px(30.0)) }
 }
 
 // How many characters the text has of the most it takes, for a keyboard with a limit.
@@ -1478,11 +1485,10 @@ pub fn keyboard_draw(kb: &mut Keyboard, c: &mut Canvas, screen: Rect) -> Rect {
     let f = field_rect(area, kb.page);
     ui_well(c, f, ui_px(12.0), 0, ui_px(3.0));
     let f = ui_well_room(f);
-    let ts = ui_text_size();
     let title = kb.title.as_str();
     let (tr, face, size) = text_line(kb);
     if !title.is_empty() {
-        font_draw_left(c, FontFace::Bold, ts, Rect { x: f.x + ui_px(24.0), y: f.y, w: tr.x - f.x - ui_px(24.0), h: f.h }, title, 0);
+        font_draw_left(c, FontFace::Bold, title_look(kb).0, Rect { x: f.x + ui_px(24.0), y: f.y, w: tr.x - f.x - ui_px(24.0), h: f.h }, title, 0);
     }
     if let Some(t) = count_shown(kb) {
         let w = font_measure(FontFace::Regular, ui_small_size(), &t);

@@ -2826,17 +2826,18 @@ fn folder_picture_copy_ended(a: &mut App) {
     redraw(a, RefreshMode::Ui);
 }
 
-/// The button that opens the profile page from the home, in r: its owner's picture as it is, or a card where there is only a
-/// name. False with neither: nobody has begun one, and the page is in Settings.
+/// The button that opens the profile page from the home, in r, the box of the ones beside it: its owner's picture as it is in
+/// it, or a card where there is only a name. False with neither: nobody has begun one, and the page is in Settings.
 fn profile_door(c: &mut Canvas, r: Rect) -> bool {
-    if crate::profileview::profile_face(c, r) {
-        ui_picture_frame(c, r, 0, 0, ui_px(3.0));
+    let button = |c: &mut Canvas| gui_icon_button(c, r, IconKind::None, ButtonStyle::Plain);
+    // (64 px: a cell of the largest picture is one of them)
+    if crate::profileview::profile_face(c, rect_inflate(r, (ui_px(64.0) - r.w) / 2), button) {
         return true;
     }
     if crate::profilefile::profile_name().is_empty() {
         return false;
     }
-    gui_icon_button(c, r, IconKind::None, ButtonStyle::Plain);
+    button(c);
     ui_card_icon(c, rect_inflate(r, -ui_px(20.0)));
     true
 }
@@ -5086,24 +5087,11 @@ pub(crate) fn settings_strip(c: &mut Canvas, r: Rect, n: i32, on: i32) -> Vec<Re
         }
     }
     if (0..n).contains(&on) {
-        let s = seg(on);
-        // (its corners at the strip's ends reach under the card's outline, so that no white is left between the two:
-        // round ones of 16 px do, under cut corners of 20 and under round ones of 22)
-        let rad = match spec().corners {
-            Corners::Cut | Corners::Round => ui_px(16.0),
-            Corners::Square => 0,
-        };
-        if n == 1 {
-            canvas_round_rect(c, s, rad, 0, true, 0);
-        } else if on == 0 {
-            canvas_round_rect(c, s, rad, 0, true, 0);
-            canvas_fill(c, Rect { x: s.x + rad, y: s.y, w: s.w - rad, h: s.h }, 0);
-        } else if on == n - 1 {
-            canvas_fill(c, Rect { x: s.x, y: s.y, w: s.w - rad, h: s.h }, 0);
-            canvas_round_rect(c, s, rad, 0, true, 0);
-        } else {
-            canvas_fill(c, s, 0);
-        }
+        // (the whole card in black, as far as the picked segment goes: at the strip's ends it has the card's own corners)
+        let clip = c.clip;
+        canvas_set_clip(c, rect_intersect(clip, seg(on)));
+        settings_card(c, r, ButtonStyle::Selected);
+        canvas_set_clip(c, clip);
     }
     settings_card(c, r, ButtonStyle::Plain);
     for i in 1..n {
@@ -14581,9 +14569,10 @@ mod tests {
             let hits: Vec<(i32, i32, Rect)> = lib(a).hits.h.iter().filter(|h| h.id != H_PROFILE).map(|h| (h.id, h.arg, h.r)).collect();
             (probe(a, "home.header"), hits, lib(a).hits.h.iter().find(|h| h.id == H_PROFILE).map(|h| h.r))
         };
-        for theme in UiTheme::ALL {
+        for (lang, theme) in ["en", "es", "ja", "pl"].into_iter().flat_map(|l| UiTheme::ALL.map(|t| (l, t))) {
+            i18n_apply(lang);
             ui_set_theme(theme);
-            for (w, h, dpi) in [(1860, 2480, 300.0), (2480, 1860, 300.0), (1404, 1872, 300.0), (1872, 1404, 227.0)] {
+            for (w, h, dpi) in [(1860, 2480, 300.0), (2480, 1860, 300.0), (1404, 1872, 300.0), (1872, 1404, 300.0), (1404, 1872, 227.0), (1872, 1404, 227.0)] {
                 ui_init(dpi);
                 (a.w, a.h, a.dpi) = (w, h, dpi);
                 assert_eq!(canvas_init(&mut a.screen, w, h), 0);
@@ -14592,16 +14581,25 @@ mod tests {
                 profile_save(&mut p).unwrap();
                 profile_part_save(Part::Picture, None).unwrap();
                 let (header, plain, door) = home(&mut a, "");
+                let without = a.screen.clone();
                 assert_eq!((header.as_str(), door), ("title search settings", None));
                 p.name = "Wren Halloway".into();
                 profile_save(&mut p).unwrap();
                 let (header, named, door) = home(&mut a, "");
-                let at = format!("{theme:?} {w}x{h}");
+                let at = format!("{lang} {theme:?} {w}x{h} at {dpi}");
                 assert_eq!((header.as_str(), &named), ("title profile search settings", &plain), "{at}");
                 let search = named.iter().find(|h| h.0 == H_SEARCH).unwrap().2;
                 let r = door.unwrap();
                 assert!(r.w == search.w && r.h == search.h && r.y == search.y && r.x + r.w < search.x, "{at}: {r:?} beside {search:?}");
-                assert!(r.x > gui_margin() + font_measure(FontFace::Bold, ui_title_size(), tr("Library")), "{at}: on the title");
+                // (the title is drawn as it was without it, whole, and clear of the button)
+                let title = |c: &Canvas, y: i32| c.px[(y * c.stride) as usize..(y * c.stride + r.x) as usize].to_vec();
+                let mut end = 0;
+                for y in r.y..r.y + r.h {
+                    let row = title(&a.screen, y);
+                    assert_eq!(row, title(&without, y), "{at}: the title is another one");
+                    end = end.max(row.iter().rposition(|v| *v < 128).unwrap_or(0) as i32);
+                }
+                assert!(end > gui_margin() && end + ui_px(20.0) <= r.x, "{at}: the title ends at {end}, the button begins at {}", r.x);
                 let shot = |a: &App| (r.y..r.y + r.h).flat_map(|y| (r.x..r.x + r.w).map(move |x| (x, y))).map(|(x, y)| a.screen.px[(y * a.screen.stride + x) as usize]).collect::<Vec<_>>();
                 let card = shot(&a);
                 let art = |v: u8| Art::Pixels(PixGrid { w: 16, h: 16, cells: vec![v; 256] });
@@ -14622,6 +14620,7 @@ mod tests {
         assert_eq!(a.scr, ScreenId::Profile);
         crate::profile::profile_back(&mut a);
         assert_eq!(a.scr, ScreenId::Library);
+        i18n_apply("en");
         ui_set_theme(UiTheme::Gothic);
         ui_init(300.0);
         library_free(&mut a);

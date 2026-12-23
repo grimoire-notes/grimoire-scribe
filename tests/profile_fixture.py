@@ -252,8 +252,8 @@ def garden():
 
 
 def line_by_hand():
-    """A few words on their line, 84 px down, and under it the room for a tail."""
-    return ink(612, 104, handwriting(4, 80, 'Drawn in all weathers.', 30, 0.38))
+    """A few words on their line, 8 px over the rule, which is 84 px down, and under it the room for a tail."""
+    return ink(612, 104, handwriting(4, 76, 'Drawn in all weathers.', 30, 0.38))
 
 
 def note():

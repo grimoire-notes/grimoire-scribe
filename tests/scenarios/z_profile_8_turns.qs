@@ -130,6 +130,16 @@ tap profile you.make
 wait 200
 expect profile.over is pixels
 pentap profile pixel.cell.2.2
+expect profile.pixel.undo is 1
+# (cells under the pen as it sleeps are painted, and the pen has let go)
+pen down profile pixel.cell.2.4
+pen move profile pixel.cell.2.9
+sleep
+wait 200
+wake
+wait 300
+pen leave
+expect profile.pixel.undo is 2
 rotate 1
 wait 300
 expect profile.over is pixels

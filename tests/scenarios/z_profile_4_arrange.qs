@@ -34,6 +34,8 @@ wait 200
 expect profile.picked is none
 expect profile.blocks is masthead note ledger stamps featured shelf
 expect profile.undo is 1
+# (the cup stood on the note's corner, and there is no room for it by the note now: that is said)
+expect toast is No room for a sticker.
 shot 03-moved
 # Cancel, a tap on the block itself, and one on the masthead leave it there; so does one beside the page
 tap profile grip.note
@@ -65,7 +67,7 @@ wait 200
 touch up profile page.300.1100
 wait 300
 expect profile.blocks is masthead shelf note ledger stamps featured
-expect display.stale.0.0.1860.2480 is 0
+expect display.stale.0.0.1860.2100 is 0
 shot 05-dropped
 # the pen drags too
 pen down profile grip.shelf

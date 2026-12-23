@@ -8,13 +8,14 @@
 //!   `k` times the density: the area is a page at that zoom. So a line has the width of its pen where it will be seen, and
 //!   what is on the screen under the pen is, larger, what will be there.
 //! - Outside the area nothing is drawn and nothing is kept: a stroke that leaves it ends at its edge, and one that comes
-//!   back begins there. All of a contact is one step of Undo.
+//!   back begins there, as one does that comes down beside it. All of a contact is one step of Undo.
 //! - Its host gives it every event (`inkbox_event`) and every tick (`inkbox_tick`), and before the device sleeps or turns,
 //!   or the sheet goes for any other reason, calls `inkbox_finish`: a stroke under way is then a stroke that was drawn.
 
+use crate::globalui::GUI_GRAY_MUTED;
 use crate::prelude::*;
-use crate::profilefile::group_at;
-use crate::profileview::{note_room, HAND_H, HAND_RULE, HAND_W, NOTE_ROWS, PICTURE_SIDE};
+use crate::profilefile::{group_at, ink_cost, ink_thinned};
+use crate::profileview::{note_room, HAND_H, HAND_LIFT, HAND_RULE, HAND_W, NOTE_ROWS, PICTURE_SIDE};
 
 /// What the ink is for: what the sheet is called, and where in the area ink of another size stands.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -78,10 +79,14 @@ pub struct InkBox {
     /// what is written, in the target's px, and the steps back
     page: Page,
     hist: History,
-    /// there was ink when it opened: with none left, Use it takes that away
+    /// the page has ink there: with none left in it, Use it takes that away
     had: bool,
+    /// how often what is written has changed since it opened
+    edits: u32,
     /// the Erase button is on
     erasing: bool,
+    /// where on the screen its sheet may be (`inkbox_room`); empty, on all of it
+    room: Rect,
     /// as last drawn: the sheet, the area on the screen, how many px of it a px of the target is, the area's own canvas, the
     /// buttons' row and how they looked
     rect: Rect,
@@ -142,13 +147,13 @@ pub fn inkbox_pen(st: &Settings) -> (ToolKind, ToolParams) {
     (TOOL_FINELINER, p)
 }
 
-/// Opens it for `target`, with the ink that is there: as it was left when it was written here, and other ink where the page
-/// shows it, no larger than the area.
-pub fn inkbox_open(b: &mut InkBox, st: &Settings, target: InkTarget, ink: Option<&Group>) {
+/// Opens it for `target`, with the ink the page has there (`now`): as it was left when it was written here, and other ink where
+/// the page shows it, no larger than the area. Ink that was left in the box before it was used (`draft`) comes before that.
+pub fn inkbox_open(b: &mut InkBox, st: &Settings, target: InkTarget, now: Option<&Group>, draft: Option<&Group>) {
     let (tool, params) = inkbox_pen(st);
     let mut page = *page_new(target.w, target.h, PAPER_BLANK);
-    page.strokes = ink.map_or(Vec::new(), |g| placed(g, target));
-    let had = !page.strokes.is_empty();
+    page.strokes = draft.or(now).map_or(Vec::new(), |g| placed(g, target));
+    let had = now.is_some();
     *b = InkBox { open: true, target, tool, params, page, had, ..InkBox::default() };
     history_init(&mut b.hist);
     qlog!("inkbox: opened, %d by %d, %d strokes", target.w, target.h, b.page.strokes.len() as i32);
@@ -169,13 +174,18 @@ fn placed(g: &Group, t: InkTarget) -> Vec<Box<Stroke>> {
     group_at(g, Spot { dx: dx as f32, dy: dy as f32, scale: k })
 }
 
+/// Where its sheet may be, before it is drawn: the most of the screen it can have, and its width.
+pub fn inkbox_room(b: &mut InkBox, room: Rect) {
+    b.room = room;
+}
+
 /// Closes it, what it held with it. (`inkbox_finish` first where a stroke may be under way.)
 pub fn inkbox_close(b: &mut InkBox) {
     *b = InkBox::default();
 }
 
-/// What it holds, at its target's size, for `profile_part_save`; None when there is nothing to see. A note ends with the
-/// row its last ink is in.
+/// What it holds, at its target's size and with no more points than its lines need, for `profile_part_save`; None when there is
+/// nothing to see. A note ends with the row its last ink is in.
 pub fn inkbox_ink(b: &InkBox) -> Option<Group> {
     let mut c = Canvas::default();
     if b.page.strokes.is_empty() || canvas_init(&mut c, b.target.w, b.target.h) != 0 {
@@ -188,7 +198,7 @@ pub fn inkbox_ink(b: &InkBox) -> Option<Group> {
         _ => b.target.h,
     };
     let rubs = b.page.strokes.iter().filter(|s| stroke_is_erase(s)).count();
-    Some(Group {
+    Some(ink_thinned(Group {
         w: b.target.w,
         h,
         strokes: b.page.strokes.clone(),
@@ -196,7 +206,25 @@ pub fn inkbox_ink(b: &InkBox) -> Option<Group> {
         ink: b.page.strokes.len() - rubs,
         carried: rubs,
         ..Group::default()
-    })
+    }))
+}
+/// How often what it holds has changed since it opened; 0: it is as it was.
+pub fn inkbox_edits(b: &InkBox) -> u32 {
+    b.edits
+}
+/// How many bytes a file of what it holds has, and what drawing it costs: for its host to say in time that there is an end to
+/// the room.
+pub fn inkbox_weight(b: &InkBox) -> (usize, f64) {
+    let g = Group { w: b.target.w, h: b.target.h, strokes: b.page.strokes.clone(), box_: Rect::new(0, 0, b.target.w, b.target.h), ink: b.page.strokes.len(), ..Group::default() };
+    let g = ink_thinned(g);
+    (sticker_bytes(&g).map_or(usize::MAX, |b| b.len()), ink_cost(&g))
+}
+/// The highest a toast may reach to lie neither on the area nor on the buttons, as `App::toast_floor` has it: over the header
+/// where it would come down on the sheet; 0 where it does not.
+pub fn inkbox_toast_floor(b: &InkBox, a: &App) -> i32 {
+    let at = ui_toast_rect(Rect::new(0, 0, a.w, a.h), "");
+    let foot = at.y + at.h;
+    if b.open && b.rect.y + b.rect.h > foot - ui_toast_max_h() { 1 } else { 0 }
 }
 
 /// A stroke is under way: the device neither sleeps nor turns now.
@@ -258,19 +286,19 @@ fn looks(b: &InkBox) -> [ButtonStyle; 5] {
 /// buttons.
 fn places(b: &InkBox, aw: i32, ah: i32) -> (Rect, Rect, Rect, f32, Rect) {
     let t = b.target;
-    let side = ui_px(40.0);
-    let top = crate::globalui::gui_sheet_top();
+    let (side, top) = (ui_px(40.0), crate::globalui::gui_sheet_top());
+    let room = if rect_is_empty(b.room) { Rect::new(side, top, aw - 2 * side, ah - top - side) } else { b.room };
     let (bh, gap) = (ui_px(120.0), ui_px(30.0));
     // (the frame's own lines, and white between them and the ink)
     let air = ui_px(12.0).max(4 * ui_unit());
-    let probe = ui_sheet_inner(Rect::new(side, 0, aw - 2 * side, ah), true);
+    let probe = ui_sheet_inner(Rect::new(room.x, 0, room.w, ah), true);
     let inset = ah - probe.y - probe.h;
     let room_w = probe.w - 2 * air;
-    let room_h = ah - top - side - probe.y - 2 * air - gap - bh - inset;
+    let room_h = room.h - probe.y - 2 * air - gap - bh - inset;
     let k = (room_w as f32 / t.w.max(1) as f32).min(room_h as f32 / t.h.max(1) as f32).clamp(0.1, K_MOST);
     let (w, h) = ((t.w as f32 * k) as i32, (t.h as f32 * k) as i32);
     let card_h = probe.y + 2 * air + h + gap + bh + inset;
-    let card = Rect::new(side, ((ah - card_h) / 2).max(top), aw - 2 * side, card_h);
+    let card = Rect::new(room.x, ((ah - card_h) / 2).max(room.y), room.w, card_h);
     let in_ = ui_sheet_inner(card, true);
     let frame = Rect::new(in_.x + (in_.w - w - 2 * air) / 2, in_.y, w + 2 * air, h + 2 * air);
     let area = Rect::new(frame.x + air, frame.y + air, w, h);
@@ -350,13 +378,20 @@ fn render(b: &mut InkBox, r: Rect) {
     p.strokes = b.page.strokes.iter().filter(|s| meets(s)).map(|s| translated(s, spot, DPI * b.k)).collect();
     page_render(&mut b.ink, &p, r, DPI * b.k);
 }
-/// Part d of the area on the screen's canvas: the ink, and over it the rule a line is written on, which no eraser takes.
+/// Part d of the area on the screen's canvas: the ink, and over it the rule a line is written on, which no eraser takes. It is
+/// quieter than the ink, and as much higher than the page's as the letters are to stand over that one.
 fn lay(b: &InkBox, c: &mut Canvas, d: Rect) {
     let at = Rect::new(b.area.x + d.x, b.area.y + d.y, d.w, d.h);
     canvas_blit(c, &b.ink, d, at.x, at.y);
     if b.target.what == InkFor::Line {
-        let rule = Rect::new(b.area.x, b.area.y + (HAND_RULE as f32 * b.k) as i32, b.area.w, ui_stroke(ui_px(3.0)));
-        canvas_fill(c, rect_intersect(rule, at), 0);
+        let rule = rect_intersect(Rect::new(b.area.x, b.area.y + ((HAND_RULE - HAND_LIFT) as f32 * b.k) as i32, b.area.w, ui_stroke(ui_px(2.0))), at);
+        // (under the ink: what is written on it stays black)
+        let gray = ui_gray(GUI_GRAY_MUTED);
+        for y in rule.y..rule.y + rule.h {
+            for px in &mut c.px[(y * c.stride + rule.x) as usize..(y * c.stride + rule.x + rule.w) as usize] {
+                *px = (*px).min(gray);
+            }
+        }
     }
 }
 /// Puts part d of the area on the screen.
@@ -512,6 +547,7 @@ fn lift(b: &mut InkBox, a: &App) {
     stroke_ends(b);
     let Some(mut l) = b.live.take() else { return };
     ink_lifted();
+    b.edits += (l.n > 0 || !l.gone.is_empty()) as u32;
     if l.n > 0 {
         history_push_add_last(&mut b.hist, &b.page, l.n);
     }
@@ -614,7 +650,9 @@ pub fn inkbox_event(b: &mut InkBox, a: &mut App, ev: &InEvent) -> InkResult {
 }
 
 fn down(b: &mut InkBox, a: &mut App, ev: &InEvent, pen: bool) -> InkResult {
-    let on_area = rect_contains(b.area, ev.x as i32, ev.y as i32);
+    let on = hits_find(&b.hits, ev.x, ev.y).copied();
+    // (a stroke may begin beside the area and go into it: what is not a button is there to write from)
+    let on_area = rect_contains(b.area, ev.x as i32, ev.y as i32) || (pen && on.is_none());
     if !pen && (on_area || ev.value & TOUCH_F_BROAD != 0 || b.pen.holds(now_ms())) {
         return InkResult::None;
     }
@@ -628,7 +666,7 @@ fn down(b: &mut InkBox, a: &mut App, ev: &InEvent, pen: bool) -> InkResult {
     }
     press_begin(&mut b.press, ev.x, ev.y, ev.t_ms);
     b.press_pen = pen;
-    if let Some(&h) = hits_find(&b.hits, ev.x, ev.y).filter(|h| works(b, h.id)) {
+    if let Some(h) = on.filter(|h| works(b, h.id)) {
         app_press_feedback(a, h.r);
         b.pressed = Some(h.r);
     }
@@ -648,6 +686,7 @@ fn tap(b: &mut InkBox, a: &mut App) -> InkResult {
         return InkResult::None;
     }
     let mut d = RECT_EMPTY;
+    b.edits += matches!(h.id, H_UNDO | H_CLEAR) as u32;
     match h.id {
         H_UNDO => {
             history_undo(&mut b.hist, &mut b.page, &mut d);
@@ -725,7 +764,7 @@ mod tests {
     }
     fn opened(a: &mut App, t: InkTarget, ink: Option<&Group>) -> InkBox {
         let mut b = InkBox::default();
-        inkbox_open(&mut b, &a.settings, t, ink);
+        inkbox_open(&mut b, &a.settings, t, ink, None);
         inkbox_draw(&mut b, a);
         b
     }
@@ -758,6 +797,13 @@ mod tests {
     fn same(p: &[Box<Stroke>], q: &[Box<Stroke>]) -> bool {
         let bits = |s: &Stroke| s.pts.iter().map(|p| [p.x.to_bits(), p.y.to_bits(), p.pressure.to_bits(), p.t_ms]).collect::<Vec<_>>();
         p.len() == q.len() && p.iter().zip(q).all(|(p, q)| (p.tool, p.seed, p.ext, bits(p)) == (q.tool, q.seed, q.ext, bits(q)))
+    }
+
+    /// Whether two drawings are one to the eye: an edge a part of a px elsewhere, and none that is not in both.
+    fn like(p: &Canvas, q: &Canvas) -> bool {
+        let dark = |c: &Canvas, x: i32, y: i32| c.px[(y * c.stride + x) as usize] < 128;
+        let near = |c: &Canvas, x: i32, y: i32| (-1..=1).any(|dy| (-1..=1).any(|dx| (0..c.w).contains(&(x + dx)) && (0..c.h).contains(&(y + dy)) && dark(c, x + dx, y + dy)));
+        (p.w, p.h) == (q.w, q.h) && (0..p.h).all(|y| (0..p.w).all(|x| (!dark(p, x, y) || near(q, x, y)) && (!dark(q, x, y) || near(p, x, y))))
     }
 
     /// What the pen drew is, pixel for pixel, what its strokes draw again, however the pens' edges are drawn.
@@ -816,10 +862,11 @@ mod tests {
         let mut a = app(1860, 2480, 300.0);
         a.settings.eraser_mode = 1;
         let mut b = opened(&mut a, InkTarget::line(), None);
-        let y = b.area.y + (HAND_RULE as f32 * b.k) as i32;
-        let rule = |b: &InkBox, a: &App| (b.area.x..b.area.x + b.area.w).all(|x| a.screen.px[(y * a.screen.stride + x) as usize] == 0);
+        let y = b.area.y + ((HAND_RULE - HAND_LIFT) as f32 * b.k) as i32;
+        let rule = |b: &InkBox, a: &App| (b.area.x..b.area.x + b.area.w).all(|x| a.screen.px[(y * a.screen.stride + x) as usize] <= GUI_GRAY_MUTED);
         assert!(rule(&b, &a));
-        let tail = |x: f32| [(x, 50.0), (x, HAND_RULE as f32), (x, HAND_RULE as f32 + 16.0)];
+        let on = (HAND_RULE - HAND_LIFT) as f32;
+        let tail = |x: f32| [(x, 50.0), (x, on), (x, on + 24.0)];
         write(&mut b, &mut a, &tail(200.0));
         write(&mut b, &mut a, &tail(300.0));
         write_with(&mut b, &mut a, &tail(300.0), true);
@@ -838,9 +885,17 @@ mod tests {
         let on = (head.y..head.y + head.h).find(|y| (head.x..head.x + 400).all(|x| dark(x, *y))).expect("the rule");
         // (the letter's middle, 4 px in from the page's edge: over the rule and under it)
         assert!([-20, -4, 12].iter().all(|d| dark(head.x + 204, on + d)) && !dark(head.x + 304, on + 12));
+        // a letter that ends on the box's rule is clear of the page's
+        let mut b = opened(&mut a, InkTarget::line(), None);
+        write(&mut b, &mut a, &[(400.0, 40.0), (400.0, (HAND_RULE - HAND_LIFT) as f32)]);
+        let parts = crate::profilefile::ProfileParts { line: inkbox_ink(&b), ..Default::default() };
+        let v = crate::profileview::View { parts: &parts, ..v };
+        crate::profileview::profile_draw(&mut c, &v);
+        let dark = |x: i32, y: i32| c.px[(y * c.stride + x) as usize] < 128;
+        assert!(dark(head.x + 404, on - 12) && !dark(head.x + 404, on - 2), "it stands in its rule");
     }
 
-    /// What it keeps it opens again, to the bit, in place, through the profile's own files.
+    /// What it keeps it opens again, in place, through the profile's own files.
     #[test]
     fn it_opens_what_it_kept() {
         root("inkbox-again");
@@ -862,9 +917,16 @@ mod tests {
                 _ => parts.note,
             }
             .unwrap();
-            let again = opened(&mut a, t, Some(&kept));
-            assert!(same(&again.page.strokes, &b.page.strokes) && again.had, "{part:?}");
-            assert!(again.ink.px == b.ink.px, "{part:?}");
+            let mut again = opened(&mut a, t, Some(&kept));
+            assert!(same(&again.page.strokes, &kept.strokes) && again.had && inkbox_edits(&again) == 0, "{part:?}");
+            assert!(like(&again.ink, &b.ink), "{part:?}");
+            // (and what was left in it before it was used comes before what the page has, whose ink it still takes away)
+            let had = again.page.strokes.clone();
+            write(&mut again, &mut a, &wave(t.w, 60.0));
+            let left = inkbox_ink(&again).unwrap();
+            let mut b = InkBox::default();
+            inkbox_open(&mut b, &a.settings, t, None, Some(&left));
+            assert!(same(&b.page.strokes, &left.strokes) && b.page.strokes.len() == had.len() + 1 && !b.had, "{part:?}");
         }
     }
 
@@ -907,6 +969,79 @@ mod tests {
         write(&mut b, &mut a, &[(50.0, 40.0)]);
         let n = b.page.strokes.len();
         assert_eq!((n, b.page.strokes[0].pts.len()), (1, 1), "a dot is a stroke");
+    }
+
+    /// A stroke may begin beside the area, on whichever side, and goes on in it as one that came back does; one that comes down on
+    /// a button presses that, and one that never gets there is nothing.
+    #[test]
+    fn a_stroke_begins_beside_the_area() {
+        let mut a = app(1860, 2480, 300.0);
+        let (w, h) = (620.0, 376.0);
+        for (from, to, edge) in [((-20.0, 100.0), (60.0, 100.0), (0.0, 100.0)), ((640.0, 100.0), (560.0, 100.0), (w, 100.0)), ((300.0, -14.0), (300.0, 60.0), (300.0, 0.0)), ((300.0, 390.0), (300.0, 300.0), (300.0, h))] {
+            let mut b = opened(&mut a, InkTarget::note(620), None);
+            write(&mut b, &mut a, &[from, to, (300.0, 200.0)]);
+            assert_eq!(b.page.strokes.len(), 1, "{from:?}");
+            let p = &b.page.strokes[0].pts;
+            assert_eq!((p.len(), p[0].x.round(), p[0].y.round()), (3, edge.0, edge.1), "{from:?}");
+            tap_on(&mut b, &mut a, "undo", true);
+            assert!(b.page.strokes.is_empty());
+            write(&mut b, &mut a, &[from, (from.0 - 0.1, from.1 - 0.1)]);
+            assert!(b.page.strokes.is_empty() && !works(&b, H_UNDO));
+            write(&mut b, &mut a, &[to, (300.0, 200.0)]);
+            let (x, y) = inkbox_point(&b, "clear").unwrap();
+            inkbox_event(&mut b, &mut a, &ev(InType::PenDown, (x, y), 0.5));
+            assert!(!inkbox_busy(&b));
+            inkbox_event(&mut b, &mut a, &ev(InType::PenUp, (x, y), 0.0));
+            assert!(b.page.strokes.is_empty(), "Clear");
+        }
+    }
+
+    /// A pen's few hundred points a second are not all kept: a page of writing goes on for as long as somebody writes one, and
+    /// looks as it was written. What a pen does while it stands is kept as well.
+    #[test]
+    fn what_is_kept_has_no_more_points_than_its_lines_need() {
+        for tool in [TOOL_BALLPOINT, TOOL_FOUNTAIN, TOOL_INK_PEN, TOOL_CALLIGRAPHY] {
+            let mut a = app(1860, 2480, 300.0);
+            a.settings.current_tool = tool;
+            let mut b = opened(&mut a, InkTarget::note(932), None);
+            // (letters 40 px high, three a second, the hand never quite still)
+            let at = |i: i32| {
+                let t = i as f32 / 350.0;
+                let turn = t * 3.0 * std::f32::consts::TAU;
+                (20.0 + 90.0 * t + 14.0 * turn.sin() + 0.05 * (i % 3) as f32, 80.0 + 20.0 * turn.cos() + 0.04 * (i % 5) as f32)
+            };
+            let n = 350 * 9;
+            let mut e = ev(InType::PenDown, (0.0, 0.0), 0.5);
+            for i in 0..n {
+                let (x, y) = at(i);
+                let t_ms = 1000 + (i as f32 / 0.35) as u32;
+                e = InEvent { type_: if i == 0 { InType::PenDown } else { InType::PenMove }, x: b.area.x as f32 + x * b.k, y: b.area.y as f32 + y * b.k, pressure: 0.45 + 0.2 * (i as f32 / 50.0).sin(), t_ms, k_ms: t_ms, ..e };
+                inkbox_event(&mut b, &mut a, &e);
+            }
+            // (and it stands for a second at the end)
+            for i in 0..350 {
+                let t_ms = e.t_ms + (i as f32 / 0.35) as u32;
+                inkbox_event(&mut b, &mut a, &InEvent { t_ms, k_ms: t_ms, ..e });
+            }
+            inkbox_event(&mut b, &mut a, &InEvent { type_: InType::PenUp, ..e });
+            let all = b.page.strokes[0].pts.len();
+            let g = inkbox_ink(&b).unwrap();
+            let kept = &g.strokes[0].pts;
+            assert!(all > 3000 && kept.len() * 5 < all, "{tool:?}: {} of {all}", kept.len());
+            assert_eq!((kept[0], kept.last()), (b.page.strokes[0].pts[0], b.page.strokes[0].pts.last()));
+            // (a page may hold a hundred times this)
+            let (bytes, cost) = inkbox_weight(&b);
+            assert!(bytes * 90 < crate::profilefile::PROFILE_MAX_BYTES && cost < crate::profilefile::PROFILE_COST_MAX / 20.0, "{tool:?}: {bytes} {cost}");
+            let shown = |strokes: Vec<Box<Stroke>>| {
+                let mut c = Canvas::default();
+                canvas_init(&mut c, g.w, g.h);
+                let mut p = page_new(g.w, g.h, PAPER_BLANK);
+                p.strokes = strokes;
+                page_render(&mut c, &p, Rect::new(0, 0, g.w, g.h), DPI);
+                c
+            };
+            assert!(like(&shown(g.strokes.clone()), &shown(b.page.strokes.clone())), "{tool:?}");
+        }
     }
 
     /// Only the pen draws; a hand laid down while it does changes nothing, and the hand that holds it presses no button.

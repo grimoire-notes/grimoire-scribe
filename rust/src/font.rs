@@ -1912,6 +1912,14 @@ pub fn font_steps(f: FontFace) -> bool {
     })
 }
 
+/// Whether a word in bold looks other than one in the regular face: not in a theme drawn in one weight.
+pub fn font_has_bold() -> bool {
+    with(|st| {
+        let (regular, bold) = (face_of(st, FontFace::Regular), face_of(st, FontFace::Bold));
+        bold.ttf != regular.ttf || bold.embolden
+    })
+}
+
 /// The size a text asked for at px is really drawn at: px, but in a pixel font of #628 the one its whole blocks come
 /// to, which may be a good deal smaller or larger.
 pub fn font_drawn_px(f: FontFace, px: f32) -> f32 {

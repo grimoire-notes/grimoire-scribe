@@ -17,6 +17,7 @@ use crate::prelude::*;
 use crate::profilefile::*;
 use crate::profilelayout::*;
 use crate::theme::{Grays, Relief, Strokes};
+use std::rc::Rc;
 
 /// The page's papers, by their ids in profile.ini; the first is the one a page has until another is chosen.
 pub const PAPERS: [&str; 4] = ["blank", "dots", "ruled", "graph"];
@@ -57,6 +58,8 @@ pub struct PageDrawn {
     /// where the page asks its owner for something, by the block it is in: the empty plate, "Your name", a block that says
     /// what to choose
     pub asks: Vec<(String, Rect)>,
+    /// how high the capitals of a heading stand over its base line, HEAD_BASE down its block
+    pub caps: i32,
 }
 pub const MASTHEAD: &str = "masthead";
 
@@ -245,6 +248,8 @@ const AIR: i32 = 16;
 const BETWEEN: i32 = 40;
 /// A heading's line in its row, which the line under the owner's hand keeps to where the two stand side by side.
 const RULE: i32 = 48;
+/// And the line its letters stand on.
+pub const HEAD_BASE: i32 = 34;
 /// Under a heading's row, before what the block holds.
 const UNDER: i32 = 16;
 
@@ -316,7 +321,11 @@ fn page(c: &mut Canvas, v: &View) -> PageDrawn {
     canvas_fill(c, sheet, 255);
     let (there, solved) = plan(v);
     let mut d = Draw { c, v, words: Vec::new(), pictures: Vec::new(), asks: Vec::new(), body: body_px(), caption: spec().page_caption };
-    let mut out = PageDrawn { left_off: solved.left_off.iter().map(|i| there[*i].word.to_string()).collect(), ..PageDrawn::default() };
+    let mut out = PageDrawn {
+        left_off: solved.left_off.iter().map(|i| there[*i].word.to_string()).collect(),
+        caps: capital(FontFace::Caps, spec().page_caption),
+        ..PageDrawn::default()
+    };
     d.masthead(solved.masthead, solved.stacked);
     out.blocks.push((MASTHEAD.to_string(), solved.masthead));
     for (i, r) in solved.places {
@@ -386,8 +395,52 @@ fn ink_size(g: &Group, k: f32) -> (i32, i32) {
     (((g.w as f32 * k) as i32).max(1), ((g.h as f32 * k) as i32).max(1))
 }
 
+/// The ink drawn last, by all it was drawn from: a page is drawn again after every change of it, and most change none of its
+/// ink. As many as a page and its sheets have, the ones not asked for the longest at the head.
+const INKS_MAX: usize = 24;
+thread_local!(static INKS: std::cell::RefCell<Vec<(u64, Rc<Canvas>)>> = const { std::cell::RefCell::new(Vec::new()) });
+/// The screen goes: so do they.
+pub fn ink_pictures_forget() {
+    INKS.with(|inks| inks.borrow_mut().clear());
+}
+/// All that an ink drawing's pixels come from, as a number.
+fn ink_key(g: &Group, scale: f32, w: i32, h: i32) -> u64 {
+    let mut key = 0xcbf2_9ce4_8422_2325u64;
+    let mut put = |v: u32| key = (key.rotate_left(5) ^ v as u64).wrapping_mul(0x517c_c1b7_2722_0a95);
+    [g.w as u32, g.h as u32, scale.to_bits(), w as u32, h as u32, ink_edges() as u32, gray_ink() as u32].into_iter().for_each(&mut put);
+    for s in &g.strokes {
+        [s.tool.0 as u32, s.seed, u32::from_le_bytes([s.ext[0], s.ext[1], s.ext[2], 0]), s.pts.len() as u32].into_iter().for_each(&mut put);
+        (0..ToolParams::COUNT).for_each(|i| put(s.params.get(i).to_bits()));
+        for p in &s.pts {
+            [p.x, p.y, p.pressure, p.tilt_x, p.tilt_y].into_iter().for_each(|v| put(v.to_bits()));
+            put(p.t_ms);
+        }
+    }
+    key
+}
 /// An ink drawing as a picture `scale` times its own size, no larger than w by h.
-fn ink_picture(g: &Group, scale: f32, w: i32, h: i32) -> Option<Canvas> {
+fn ink_picture(g: &Group, scale: f32, w: i32, h: i32) -> Option<Rc<Canvas>> {
+    let key = ink_key(g, scale, w, h);
+    let had = INKS.with(|inks| {
+        let mut inks = inks.borrow_mut();
+        let at = inks.iter().position(|i| i.0 == key)?;
+        let i = inks.remove(at);
+        inks.push(i);
+        inks.last().map(|i| i.1.clone())
+    });
+    had.or_else(|| {
+        let made = Rc::new(ink_drawn(g, scale, w, h)?);
+        INKS.with(|inks| {
+            let mut inks = inks.borrow_mut();
+            if inks.len() == INKS_MAX {
+                inks.remove(0);
+            }
+            inks.push((key, made.clone()));
+        });
+        Some(made)
+    })
+}
+fn ink_drawn(g: &Group, scale: f32, w: i32, h: i32) -> Option<Canvas> {
     // (a page of the largest screens at most, or it is no drawing of ours)
     if g.w <= 0 || g.h <= 0 || g.w as i64 * g.h as i64 > 8 << 20 || w <= 0 || h <= 0 {
         return None;
@@ -439,9 +492,9 @@ pub fn art_shown(c: &mut Canvas, r: Rect, art: &Art) {
     }
 }
 thread_local!(static FACE: std::cell::RefCell<Option<(i32, Option<Canvas>)>> = const { std::cell::RefCell::new(None) });
-/// The owner's picture in r, a square, for the button that opens the page. False: there is none, and nothing is drawn. It is
-/// read and drawn once, and then again only after another one was kept.
-pub fn profile_face(c: &mut Canvas, r: Rect) -> bool {
+/// The owner's picture in r, a square, for the button that opens the page, over what `under` draws. False: there is none, and
+/// nothing is drawn. It is read and drawn once, and then again only after another one was kept.
+pub fn profile_face(c: &mut Canvas, r: Rect, under: impl FnOnce(&mut Canvas)) -> bool {
     FACE.with(|face| {
         let mut face = face.borrow_mut();
         if face.as_ref().is_none_or(|(side, _)| *side != r.w) {
@@ -457,7 +510,8 @@ pub fn profile_face(c: &mut Canvas, r: Rect) -> bool {
             *face = Some((r.w, made));
         }
         let Some((_, Some(small))) = face.as_ref() else { return false };
-        canvas_blit(c, small, Rect::new(0, 0, small.w, small.h), r.x, r.y);
+        under(c);
+        lay_ink(c, small, r.x, r.y);
         true
     })
 }
@@ -497,9 +551,11 @@ fn lay_ink(c: &mut Canvas, ink: &Canvas, x: i32, y: i32) {
     }
 }
 
-/// The room the line by hand has: this much over its rule, which it is written on, and under it what a tail needs and the
-/// typed line leaves; and the narrowest it is in any layout, where a line of its own size fits in all of them.
+/// The room the line by hand has: this much over its rule, and under it what a tail needs and the typed line leaves; and the
+/// narrowest it is in any layout, where a line of its own size fits in all of them. The line it is written on is HAND_LIFT over
+/// the rule, so that the letters stand clear of it.
 pub const HAND_RULE: i32 = 84;
+pub const HAND_LIFT: i32 = 8;
 pub const HAND_H: i32 = HAND_RULE + 20;
 pub const HAND_W: i32 = 612;
 /// The side of the picture's inside at its largest.
@@ -515,6 +571,17 @@ fn white_before(f: FontFace, px: f32, t: &str) -> i32 {
     }
     font_draw(&mut c, f, px, 0, asc, &first, 0);
     (0..c.w).find(|x| (0..c.h).any(|y| c.px[(y * c.stride + x) as usize] < 128)).unwrap_or(0)
+}
+
+/// How high a capital is.
+fn capital(f: FontFace, px: f32) -> i32 {
+    let (asc, w) = (font_ascent(f, px), font_measure(f, px, "H"));
+    let mut c = Canvas::default();
+    if canvas_init(&mut c, w.max(1), asc.max(1)) != 0 {
+        return 0;
+    }
+    font_draw(&mut c, f, px, 0, asc, "H", 0);
+    asc - (0..c.h).find(|y| (0..c.w).any(|x| c.px[(y * c.stride + x) as usize] < 128)).unwrap_or(asc)
 }
 
 impl Draw<'_> {
@@ -545,7 +612,7 @@ impl Draw<'_> {
         let apart = 4;
         let wide = |px: f32| font_measure(f, px, &name) + apart * name.chars().count() as i32;
         let px = if wide(self.caption) <= r.w { self.caption } else { ui_small_size() };
-        let base = r.y + 34;
+        let base = r.y + HEAD_BASE;
         if wide(px) > r.w {
             font_draw_left(self.c, f, px, Rect::new(r.x, base - font_ascent(f, px), r.w, self.line_h(px)), &name, 0);
         } else {
@@ -750,10 +817,16 @@ impl Draw<'_> {
     /// Where the stickers go, over the paper and the frames, each on the place it was put, and their pictures. A page moves its
     /// words when its layout, its theme or its numbers change, so a place is looked at each time: where something may not be
     /// covered, the sticker slides along that margin to the nearest free place, and where there is none it is not drawn.
-    fn stickers(&self, out: &mut PageDrawn) -> Vec<Canvas> {
+    fn stickers(&self, out: &mut PageDrawn) -> Vec<Rc<Canvas>> {
         let mut inks = Vec::new();
         for s in &self.v.profile.stickers {
-            let Some(Some(g)) = self.v.parts.stickers.get(s.n - 1) else { continue };
+            let Some(Some(g)) = self.v.parts.stickers.get(s.n - 1) else {
+                // (a newer version's is on its page: nobody else's to give away)
+                if !self.v.parts.unread.contains(&(Part::Sticker(s.n - 1), StickerErr::NewerPen)) {
+                    out.lost.push(s.n);
+                }
+                continue;
+            };
             let base = if s.at == SHEET { Some(Rect::new(0, 0, PAGE_W, PAGE_H)) } else { out.blocks.iter().find(|(w, _)| *w == s.at).map(|(_, r)| *r) };
             let Some((base, p)) = base.and_then(|b| Some((b, ink_picture(g, s.scale as f32 / 100.0, STICKER_SIDE, STICKER_SIDE)?))) else {
                 out.lost.push(s.n);
@@ -1237,6 +1310,7 @@ pub(crate) mod tests {
             note: Some(ink(600, 300)),
             works: [Some(Art::Ink(ink(900, 900))), Some(Art::Pixels(PixGrid { w: 16, h: 16, cells: vec![9; 256] })), Some(Art::Ink(ink(1300, 400)))],
             stickers: std::array::from_fn(|i| (i < 2).then(|| ink(110, 110))),
+            ..ProfileParts::default()
         };
         (p, parts)
     }
@@ -1611,7 +1685,35 @@ pub(crate) mod tests {
         assert_eq!(d.stickers[1].1.y + d.stickers[1].1.h, PAGE_H);
         p.stickers = vec![StickerPlace::new(1, "guestbook", Corner::TopLeft, 0, 0, 100), StickerPlace::new(5, SHEET, Corner::TopLeft, 900, 900, 100)];
         let d = at(&p);
-        assert_eq!((d.stickers, d.lost), (vec![], vec![1]));
+        assert_eq!((d.stickers, d.lost), (vec![], vec![1, 5]));
+    }
+
+    /// Drawn again after a change that is none of its ink's, the page takes the ink as it was drawn: the same page, and no
+    /// brush is moved. Other ink, or the same at another size, is drawn.
+    #[test]
+    fn ink_that_did_not_change_is_not_drawn_again() {
+        let (mut p, mut parts) = full();
+        ink_pictures_forget();
+        let inks = || INKS.with(|i| i.borrow().iter().map(|i| i.1.clone()).collect::<Vec<_>>());
+        draw(&p, &parts, false);
+        let was = inks();
+        assert!(was.len() >= 5, "{}", was.len());
+        p.paper = "graph".into();
+        let again = draw(&p, &parts, false).0;
+        assert!(inks().len() == was.len() && inks().iter().all(|i| was.iter().any(|w| Rc::ptr_eq(i, w))));
+        ink_pictures_forget();
+        assert!(draw(&p, &parts, false).0.px == again.px);
+        // (one point of one stroke)
+        let was = inks();
+        parts.note.as_mut().unwrap().strokes[0].pts[1].y -= 40.0;
+        let other = draw(&p, &parts, false).0;
+        assert_eq!(inks().iter().filter(|i| !was.iter().any(|w| Rc::ptr_eq(i, w))).count(), 1);
+        ink_pictures_forget();
+        assert!(draw(&p, &parts, false).0.px == other.px && other.px != again.px);
+        for w in 0..100 {
+            ink_picture(parts.note.as_ref().unwrap(), 1.0, 100 + w, 300);
+        }
+        assert_eq!(inks().len(), INKS_MAX);
     }
 
     // A theme and a font this version lacks, and a drawing too large to be one: the page is drawn all the same.

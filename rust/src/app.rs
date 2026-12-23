@@ -962,7 +962,7 @@ fn activity_due(told: Option<u32>, now: u32) -> bool {
 fn hid_changed(a: &mut App, ev: &InEvent) {
     let attach = ev.type_ == InType::HidAttach;
     a.hid_changes = a.hid_changes.wrapping_add(1);
-    if a.asleep || editor_busy(a) || !hidkeys_due(&mut a.hid_toast_at[if attach { 0 } else { 1 }], now_ms(), 30000,
+    if a.asleep || hand_busy(a) || !hidkeys_due(&mut a.hid_toast_at[if attach { 0 } else { 1 }], now_ms(), 30000,
         ) {
         return;
     }

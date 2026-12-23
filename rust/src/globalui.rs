@@ -955,13 +955,14 @@ pub fn gui_popup(
     title: &str,
     items: &[GuiPopupItem<'_>],
 ) -> Vec<Rect> {
-    popup(c, screen, anchor, title, items, spec().label_fit == LabelFit::Together)
+    popup(c, screen, anchor, title, items, spec().label_fit == LabelFit::Together, false)
 }
-/// The same as wide as its longest label needs, so that every label has one size in any theme.
+/// The same as wide as its longest label needs, so that every label has one size in any theme; and under its anchor, from its
+/// left edge on, over it only where there is no room under it.
 pub fn gui_popup_even(c: &mut Canvas, screen: Rect, anchor: Rect, title: &str, items: &[GuiPopupItem<'_>]) -> Vec<Rect> {
-    popup(c, screen, anchor, title, items, true)
+    popup(c, screen, anchor, title, items, true, true)
 }
-fn popup(c: &mut Canvas, screen: Rect, anchor: Rect, title: &str, items: &[GuiPopupItem<'_>], even: bool) -> Vec<Rect> {
+fn popup(c: &mut Canvas, screen: Rect, anchor: Rect, title: &str, items: &[GuiPopupItem<'_>], even: bool, under: bool) -> Vec<Rect> {
     let pad = ui_px(16.0);
     let row_h = ui_px(84.0);
     let row_gap = ui_px(4.0);
@@ -979,7 +980,14 @@ fn popup(c: &mut Canvas, screen: Rect, anchor: Rect, title: &str, items: &[GuiPo
         .min(screen.w - 2 * ui_px(18.0));
     let n = items.len() as i32;
     let h = 2 * pad + title_h + n * row_h + (n - 1).max(0) * row_gap;
-    let card = popup_place(screen, anchor, w, h);
+    let mut card = popup_place(screen, anchor, w, h);
+    if under {
+        let (m, low) = (ui_px(24.0), anchor.y + anchor.h + ui_px(18.0));
+        card.x = anchor.x.min(screen.x + screen.w - m - w).max(screen.x + m);
+        if low + h <= screen.y + screen.h - m {
+            card.y = low;
+        }
+    }
     ui_panel(c, card, gui_radius(), ui_px(4.0));
     if !title.is_empty() {
         // (over the rows' icons where dots run along the panel's left)

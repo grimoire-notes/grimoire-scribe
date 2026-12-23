@@ -404,7 +404,11 @@ fn others(names: &[String]) -> u64 {
 }
 /// Whether this part's file of `bytes` leaves the folder no larger than it may be, once the one there has gone.
 pub(crate) fn part_fits(part: Part, bytes: usize) -> bool {
-    others(&part_names(part)) + bytes as u64 <= PROFILE_MAX_BYTES as u64
+    bytes <= part_room(part)
+}
+/// How many bytes this part's file may have beside the others.
+pub(crate) fn part_room(part: Part) -> usize {
+    (PROFILE_MAX_BYTES as u64).saturating_sub(others(&part_names(part))) as usize
 }
 
 /// Whether `bytes` at `name` leave the folder no larger than a profile may be.
@@ -536,6 +540,8 @@ pub enum Art {
 /// drawing, is None: the page draws without it.
 #[derive(Clone, Debug, Default)]
 pub struct ProfileParts {
+    /// the ones whose file is there and cannot be shown, and why
+    pub unread: Vec<(Part, StickerErr)>,
     pub picture: Option<Art>,
     /// the line written by hand
     pub line: Option<Group>,
@@ -551,6 +557,57 @@ pub fn group_at(g: &Group, spot: Spot) -> Vec<Box<Stroke>> {
     lasso_placed_strokes(&g, spot, 300.0)
 }
 
+/// How far a line that is kept may be from the one that was written, in its own px, and by how much (degrees) its pen's tilt.
+const THIN_PX: f32 = 0.25;
+const THIN_TILT: f32 = 2.0;
+/// The most points in a row that are left out, and the longest without one (ms): under the 250 that a pen whose ink pools
+/// where it stands counts between two points at the most (brush.rs POOL_GAP_MOST_MS).
+const THIN_RUN: usize = 64;
+const THIN_MS: i64 = 200;
+
+/// Ink for the page, without the points that say nothing: a pen's are a few hundred a second, and where the ones between two
+/// others are on the way from one to the other, as hard and as tilted, the line is the same without them. Pixel art is cell by
+/// cell, and the Spray is what the time makes it: they stay as they are.
+pub fn ink_thinned(mut g: Group) -> Group {
+    for s in &mut g.strokes {
+        let tool = stroke_render_tool(s);
+        if s.pts.len() < 3 || tool == TOOL_SPRAY || brush_cells(tool, stroke_tip(s)) {
+            continue;
+        }
+        // (so much of the pressure is half a px of the line's width)
+        let hard = (0.5 / mm_to_px(s.params.size_max_mm, 300.0).max(1.0)).clamp(0.004, 0.03);
+        s.pts = thinned(&s.pts, hard);
+    }
+    g
+}
+fn thinned(pts: &[PenSample], hard: f32) -> Vec<PenSample> {
+    let (mut kept, mut from) = (vec![pts[0]], 0);
+    while from + 1 < pts.len() {
+        let mut to = from + 1;
+        while to + 1 < pts.len() && to - from < THIN_RUN && (pts[to + 1].t_ms as i64 - pts[from].t_ms as i64).abs() <= THIN_MS && on_the_way(&pts[from..=to + 1], hard) {
+            to += 1;
+        }
+        kept.push(pts[to]);
+        from = to;
+    }
+    kept
+}
+/// Whether the points between the first and the last of these are on the way from one to the other, one after another.
+fn on_the_way(pts: &[PenSample], hard: f32) -> bool {
+    let (a, b) = (&pts[0], &pts[pts.len() - 1]);
+    let (dx, dy) = (b.x - a.x, b.y - a.y);
+    let long = (dx * dx + dy * dy).sqrt();
+    let mut last = 0.0;
+    pts[1..pts.len() - 1].iter().all(|p| {
+        let t = if long > 0.0 { (((p.x - a.x) * dx + (p.y - a.y) * dy) / (long * long)).clamp(0.0, 1.0) } else { 0.0 };
+        let (ox, oy) = (p.x - lerpf(a.x, b.x, t), p.y - lerpf(a.y, b.y, t));
+        let like = |a: f32, b: f32, p: f32, most: f32| (p - lerpf(a, b, t)).abs() <= most;
+        let on = ox * ox + oy * oy <= THIN_PX * THIN_PX && (last - t) * long <= THIN_PX;
+        last = t.max(last);
+        on && like(a.pressure, b.pressure, p.pressure, hard) && like(a.tilt_x, b.tilt_x, p.tilt_x, THIN_TILT) && like(a.tilt_y, b.tilt_y, p.tilt_y, THIN_TILT)
+    })
+}
+
 /// What drawing this ink costs, as a page of its own.
 pub(crate) fn ink_cost(g: &Group) -> f64 {
     page_cost_with(&page_new(g.w, g.h, PAPER_BLANK), &g.strokes, 300.0)
@@ -564,27 +621,61 @@ pub fn profile_parts() -> ProfileParts {
         left -= b.len();
         Some(b)
     };
+    let mut unread = Vec::new();
     // (a sticker's file, and held to all that one is, its size, its strokes, its work to draw; then to what is left)
     let mut budget = PROFILE_COST_MAX;
-    let mut drawing = |b: Vec<u8>| match sticker_parse(&b).map(|g| (ink_cost(&g), g)) {
-        Ok((cost, g)) if cost <= budget => {
-            budget -= cost;
-            Some(g)
-        }
-        r => {
-            qlog!("profile: a drawing left out: %s", sticker_err_name(r.err().unwrap_or(StickerErr::TooLarge)));
-            None
-        }
+    let mut drawing = |part: Part, b: Option<Vec<u8>>| {
+        let Some(b) = b else {
+            if part_names(part).iter().any(|name| std::fs::symlink_metadata(file(name)).is_ok()) {
+                unread.push((part, StickerErr::NotRead));
+            }
+            return None;
+        };
+        let no = match sticker_parse(&b).map(|g| (ink_cost(&g), g)) {
+            Ok((cost, g)) if cost <= budget => {
+                budget -= cost;
+                return Some(g);
+            }
+            r => r.err().unwrap_or(StickerErr::TooLarge),
+        };
+        qlog!("profile: a drawing left out: %s", sticker_err_name(no));
+        unread.push((part, no));
+        None
     };
-    let mut ink = |stem: &str| drawing(read(format!("{stem}.qpg"))?);
-    let (line, note) = (ink("line"), ink("note"));
-    let stickers = std::array::from_fn(|i| ink(&format!("sticker-{}", i + 1)));
-    let mut art = |stem: &str| {
+    let mut ink = |part: Part| drawing(part, read(format!("{}.qpg", part.stem())));
+    let (line, note) = (ink(Part::Line), ink(Part::Note));
+    let stickers = std::array::from_fn(|i| ink(Part::Sticker(i)));
+    let mut art = |part: Part| {
         // (the pixels first: a picture is written in one form, and the other goes after it)
-        let pixels = read(format!("{stem}.txt")).and_then(|b| pixel_draft_parse(&b)).map(Art::Pixels);
-        pixels.or_else(|| Some(Art::Ink(drawing(read(format!("{stem}.qpg"))?)?)))
+        let pixels = read(format!("{}.txt", part.stem())).and_then(|b| pixel_draft_parse(&b)).map(Art::Pixels);
+        pixels.or_else(|| drawing(part, read(format!("{}.qpg", part.stem()))).map(Art::Ink))
     };
-    ProfileParts { picture: art("picture"), works: std::array::from_fn(|i| art(&format!("work-{}", i + 1))), line, note, stickers }
+    let (picture, works) = (art(Part::Picture), std::array::from_fn(|i| art(Part::Work(i))));
+    ProfileParts { unread, picture, line, note, works, stickers }
+}
+
+// ---- what is left in a box ----
+
+fn draft_name(part: Part) -> String {
+    format!("{}-draft.qpg", part.stem())
+}
+/// The ink that was left in the box for this part before it was used; None where there is none, or none that reads.
+pub fn profile_draft(part: Part) -> Option<Group> {
+    sticker_parse(&read_file_max(&file(&draft_name(part)), STICKER_MAX_BYTES)?).ok()
+}
+/// Keeps it, or with None takes it away. (It is no part of the page, and takes none of its room.)
+pub fn profile_draft_save(part: Part, ink: Option<&Group>) {
+    let kept = match ink.map(sticker_bytes) {
+        None => {
+            _ = std::fs::remove_file(file(&draft_name(part)));
+            return;
+        }
+        Some(Ok(b)) => write(&draft_name(part), &b).is_ok(),
+        Some(Err(_)) => false,
+    };
+    if !kept {
+        qlog!("profile: what is in the box could not be kept");
+    }
 }
 
 /// The owner's picture alone, for the button that opens the page.
@@ -644,7 +735,11 @@ pub(crate) fn part_put(part: Part, kept: &PartFile) -> Result<(), ProfileErr> {
     }
     let names = part_names(part);
     if let Some((k, data)) = kept {
-        fits(&names[*k], data.len())?;
+        // (the other form of it goes)
+        if !part_fits(part, data.len()) {
+            qlog!("profile: a part of %d bytes is more than it may hold: not written", data.len() as i32);
+            return Err(ProfileErr::TooLarge);
+        }
         write(&names[*k], data)?;
     }
     for (_, name) in names.iter().enumerate().filter(|(i, _)| kept.as_ref().is_none_or(|(k, _)| k != i)) {
@@ -706,6 +801,48 @@ pub(crate) mod tests {
             stickers: vec![StickerPlace::new(1, SHEET, Corner::TopRight, -120, 80, 100), StickerPlace::new(4, "ledger", Corner::BottomLeft, 0, -30, 75)],
             ..Profile::default()
         }
+    }
+
+    /// A file of ink with a stroke of a tool this version does not have.
+    pub(crate) fn newer_ink() -> Vec<u8> {
+        let mut b = sticker_bytes(&drawing(20)).unwrap();
+        // (the first stroke's tool, after the header's 20 bytes)
+        b[20] = 200;
+        assert_eq!(sticker_parse(&b).err(), Some(StickerErr::NewerPen));
+        b
+    }
+
+    /// A part whose file is there and does not show is known, with why; one that is not there is not.
+    #[test]
+    fn a_part_that_cannot_be_shown_is_known() {
+        let r = root("unread");
+        put("note.qpg", &newer_ink());
+        put("work-2.qpg", b"rubbish");
+        put("picture.txt", b"rubbish");
+        put("work-1.txt", &pixel_draft_bytes(&PixGrid::new(16, 16)));
+        put("sticker-4.qpg", &sticker_bytes(&drawing(20)).unwrap());
+        let p = profile_parts();
+        let mut no = p.unread.clone();
+        no.sort_by_key(|(part, _)| part.stem());
+        assert_eq!(no, [(Part::Note, StickerErr::NewerPen), (Part::Picture, StickerErr::NotRead), (Part::Work(1), StickerErr::NotRead)]);
+        assert!(p.note.is_none() && p.works[0].is_some() && p.stickers[3].is_some());
+        std::fs::remove_dir_all(r).unwrap();
+    }
+
+    /// What is left in a box waits in a file of its own beside the part, which takes none of the page's room.
+    #[test]
+    fn what_is_left_in_a_box_is_no_part_of_the_page() {
+        let r = root("box");
+        assert!(profile_draft(Part::Note).is_none());
+        profile_draft_save(Part::Note, None);
+        assert!(names().is_empty());
+        profile_draft_save(Part::Note, Some(&drawing(20)));
+        assert_eq!((names(), profile_draft(Part::Note).map(|g| g.strokes.len())), (vec!["note-draft.qpg".to_string()], Some(1)));
+        assert!(profile_draft(Part::Line).is_none() && profile_parts().note.is_none() && profile_parts().unread.is_empty());
+        assert_eq!(part_room(Part::Line), PROFILE_MAX_BYTES);
+        profile_draft_save(Part::Note, None);
+        assert!(names().is_empty() && profile_draft(Part::Note).is_none());
+        std::fs::remove_dir_all(r).unwrap();
     }
 
     #[test]

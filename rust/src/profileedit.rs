@@ -89,18 +89,44 @@ impl ProfileSteps {
     }
 
     /// Takes the last change back, and says which parts' files are other ones now. None: there is none. On an error the step
-    /// is still there.
-    pub fn undo(&mut self, p: &mut Profile) -> Result<Option<Vec<Part>>, ProfileErr> {
+    /// is still there, but for one that would bring back more than the page has room for now, with its `parts` (TooLarge):
+    /// that one is passed over, and the one before it is the next.
+    pub fn undo(&mut self, p: &mut Profile, parts: &ProfileParts) -> Result<Option<Vec<Part>>, ProfileErr> {
         let Some(s) = self.steps.pop_back() else { return Ok(None) };
         let files: Vec<_> = s.files.iter().map(|(part, f)| (*part, f.clone())).collect();
-        match write(p, files, |p| s.was.clone().put(p)) {
+        let done = if files.iter().all(|(part, f)| room_again(*part, f, parts)) { write(p, files, |p| s.was.clone().put(p)) } else { Err(ProfileErr::TooLarge) };
+        match done {
             Ok(done) => Ok(Some(done.unwrap_or_default().into_iter().map(|(part, _)| part).collect())),
             Err(e) => {
-                self.steps.push_back(s);
+                if e == ProfileErr::TooLarge { self.pass_over(p, &s.files) } else { self.steps.push_back(s) }
                 Err(e)
             }
         }
     }
+    /// These parts stay as they are now: so do a work's title and a sticker's place in the steps before, down to the one that
+    /// has another file for the part.
+    fn pass_over(&mut self, p: &Profile, files: &[(Part, PartFile)]) {
+        for (part, _) in files {
+            for s in self.steps.iter_mut().rev() {
+                if s.files.iter().any(|(q, _)| q == part) {
+                    break;
+                }
+                match *part {
+                    Part::Work(i) => s.was.works[i] = p.works[i].clone(),
+                    Part::Sticker(i) => {
+                        s.was.stickers.retain(|t| t.n != i + 1);
+                        s.was.stickers.extend(p.stickers.iter().find(|t| t.n == i + 1).cloned());
+                    }
+                    _ => {}
+                }
+            }
+        }
+    }
+}
+/// Whether there is room for a part's file once more, among the others and in what drawing them together may cost.
+fn room_again(part: Part, f: &PartFile, parts: &ProfileParts) -> bool {
+    let Some((_, b)) = f else { return true };
+    part_fits(part, b.len()) && sticker_parse(b).map_or(true, |g| ink_cost(&g) + parts_cost(parts, part) <= PROFILE_COST_MAX)
 }
 
 fn keep(p: &mut Profile, parts: &[(Part, Option<&Art>)], f: impl FnOnce(&mut Profile)) -> Result<Option<Vec<(Part, PartFile)>>, ProfileErr> {
@@ -332,17 +358,20 @@ pub fn sticker_home(page: &PageDrawn, size: (i32, i32)) -> Option<(i32, i32)> {
     free(&page.pictures).or_else(|| free(&[]))
 }
 
-/// A number for one more sticker: the first with no line, also not one this version cannot read. None: eight are on the page.
-pub fn sticker_free(p: &Profile) -> Option<usize> {
+/// A number for one more sticker: the first with no line, also not one this version cannot read, or, with none, that of one
+/// that is not on the page as it was drawn, for its owner cannot take that off. None: eight are on the page.
+pub fn sticker_free(p: &Profile, page: &PageDrawn) -> Option<usize> {
     let line = |n: usize| p.stickers.iter().any(|s| s.n == n) || p.other.iter().any(|l| l.starts_with(&format!("sticker-{n}=")));
-    (1..=PROFILE_STICKERS).find(|n| !line(*n))
+    (1..=PROFILE_STICKERS).find(|n| !line(*n)).or_else(|| page.lost.first().copied())
 }
-/// Sticker n put on the page at its home, of a middle size. Its ink is written with it (Part::Sticker(n - 1)).
+/// Sticker n put on the page at its home, of a middle size, in place of one that had the number. Its ink is written with it
+/// (Part::Sticker(n - 1)).
 pub fn sticker_add(p: &mut Profile, page: &PageDrawn, n: usize, g: &Group) -> bool {
     let scale = sticker_scales(g)[2];
     let Some((x, y)) = sticker_home(page, sticker_size(g, scale)) else { return false };
     let mut s = StickerPlace::new(n, SHEET, Corner::TopLeft, 0, 0, scale);
     sticker_put(&mut s, page, x, y);
+    sticker_take_off(p, n);
     p.stickers.push(s);
     true
 }
@@ -424,7 +453,7 @@ pub fn art_fits(part: Part, art: &Art, parts: &ProfileParts) -> Result<(), ArtNo
     if part_fits(part, bytes.len()) { Ok(()) } else { Err(ArtNo::PageFile) }
 }
 /// What drawing the page's ink costs without this part of it.
-fn parts_cost(parts: &ProfileParts, but: Part) -> f64 {
+pub(crate) fn parts_cost(parts: &ProfileParts, but: Part) -> f64 {
     let ink = |a: &Option<Art>| match a {
         Some(Art::Ink(g)) => ink_cost(g),
         _ => 0.0,
@@ -442,9 +471,15 @@ pub fn work_title(notebook: &str, page: i32) -> String {
     let left = PROFILE_TITLE_MAX.saturating_sub(title("").chars().count());
     profile_text(&title(&profile_text(notebook, left)), PROFILE_TITLE_MAX)
 }
-/// The first place with no work in it, of the PROFILE_WORKS there are.
-pub fn work_free(parts: &ProfileParts) -> Option<usize> {
-    parts.works.iter().position(Option::is_none)
+/// Whether this part's file is there and cannot be shown here.
+pub fn part_unread(parts: &ProfileParts, part: Part) -> Option<StickerErr> {
+    parts.unread.iter().find(|(p, _)| *p == part).map(|(_, e)| *e)
+}
+/// A place for one more work, of the PROFILE_WORKS there are: the first with neither a file nor a title, or else the first
+/// with no file. One whose file cannot be shown is taken.
+pub fn work_free(p: &Profile, parts: &ProfileParts) -> Option<usize> {
+    let free = |i: &usize| parts.works[*i].is_none() && part_unread(parts, Part::Work(*i)).is_none();
+    (0..PROFILE_WORKS).filter(free).min_by_key(|i| !p.works[*i].is_empty())
 }
 
 #[cfg(test)]
@@ -522,7 +557,7 @@ mod tests {
             5 => steps.change(p, &[], |p| set_paper(p, d.one(&["blank", "dots", "ruled", "graph", "squares"]))),
             6 => steps.change(p, &[], |p| _ = ledger_show(p, d.one(&LEDGER_LINES), d.roll(2) == 0)),
             7 => steps.change(p, &[], |p| start_over(p, parts, |p| page_of(p, parts))),
-            8 => match sticker_free(p) {
+            8 => match sticker_free(p, &PageDrawn::default()) {
                 Some(n) => {
                     let page = page_of(p, parts);
                     steps.change(p, &[(Part::Sticker(n - 1), Some(&art))], |p| _ = sticker_add(p, &page, n, &g))
@@ -585,7 +620,7 @@ mod tests {
                         break;
                     }
                 }
-                while steps.undo(&mut p).unwrap().is_some() {}
+                while steps.undo(&mut p, &profile_parts()).unwrap().is_some() {}
                 assert_eq!((&p, files()), (&was, there.clone()));
             }
         }
@@ -606,7 +641,7 @@ mod tests {
         assert_eq!(steps.change(&mut p, &[], |p| p.line = "Notes and maps.".into()), Ok(true));
         p.numbers = Some(Numbers { strokes: 9, ..Numbers::default() });
         let mut n = 0;
-        while steps.undo(&mut p).unwrap().is_some() {
+        while steps.undo(&mut p, &profile_parts()).unwrap().is_some() {
             n += 1;
         }
         assert_eq!((n, p.paper.as_str(), p.name.as_str(), p.line.as_str()), (32, PAPERS[1 + 7 % 3], "Wren Halloway", "Notes and maps."));
@@ -625,13 +660,13 @@ mod tests {
             assert!(!steps.can_undo(), "{part:?}: made on its own sheet");
             let kept = part_file(part);
             assert_eq!(steps.change(&mut p, &[(part, None)], |_| {}), Ok(true));
-            assert_eq!((steps.undo(&mut p), part_file(part)), (Ok(Some(vec![part])), kept), "{part:?}");
+            assert_eq!((steps.undo(&mut p, &profile_parts()), part_file(part)), (Ok(Some(vec![part])), kept), "{part:?}");
             // taken off, then made again: the step that would bring the first back is gone, another one is not
             steps.change(&mut p, &[], |p| set_layout(p, "board")).unwrap();
             steps.change(&mut p, &[(part, None)], |_| {}).unwrap();
             steps.change(&mut p, &[(part, Some(&two))], |_| {}).unwrap();
             let made = part_file(part);
-            assert_eq!((steps.undo(&mut p), part_file(part), page_layout(&p.layout).id), (Ok(Some(vec![])), made, "two"), "{part:?}");
+            assert_eq!((steps.undo(&mut p, &profile_parts()), part_file(part), page_layout(&p.layout).id), (Ok(Some(vec![])), made, "two"), "{part:?}");
             assert!(!steps.can_undo());
         }
     }
@@ -666,12 +701,12 @@ mod tests {
         let ini = format!("{}/profile.ini", profile_dir());
         std::fs::remove_file(&ini).unwrap();
         std::fs::create_dir_all(format!("{ini}/x")).unwrap();
-        assert_eq!(steps.undo(&mut p), Err(ProfileErr::Write));
+        assert_eq!(steps.undo(&mut p, &profile_parts()), Err(ProfileErr::Write));
         assert_eq!((&p, part_file(Part::Work(0))), (&was, part_bytes(Some(&two)).unwrap()));
         std::fs::remove_dir_all(&ini).unwrap();
-        assert_eq!(steps.undo(&mut p), Ok(Some(vec![Part::Work(0)])));
+        assert_eq!(steps.undo(&mut p, &profile_parts()), Ok(Some(vec![Part::Work(0)])));
         assert_eq!((p.works[0].as_str(), part_file(Part::Work(0))), ("Moth study", part_bytes(Some(&one)).unwrap()));
-        assert_eq!(steps.undo(&mut p), Ok(Some(vec![Part::Work(0)])));
+        assert_eq!(steps.undo(&mut p, &profile_parts()), Ok(Some(vec![Part::Work(0)])));
         assert_eq!((p.works[0].as_str(), part_file(Part::Work(0))), ("", None));
     }
 
@@ -860,12 +895,12 @@ mod tests {
         let mut p = Profile { other: vec!["sticker-2=sheet middle 1 1 100".into()], ..Profile::default() };
         let page = PageDrawn::default();
         for n in [1, 3, 4, 5, 6, 7, 8] {
-            assert_eq!(sticker_free(&p), Some(n));
+            assert_eq!(sticker_free(&p, &PageDrawn::default()), Some(n));
             assert!(sticker_add(&mut p, &page, n, &ink(60.0)));
         }
-        assert_eq!(sticker_free(&p), None);
+        assert_eq!(sticker_free(&p, &PageDrawn::default()), None);
         sticker_take_off(&mut p, 5);
-        assert_eq!(sticker_free(&p), Some(5));
+        assert_eq!(sticker_free(&p, &PageDrawn::default()), Some(5));
     }
 
     /// Start over puts the stickers where new ones go, each clear of the others, in the first page's arrangement.
@@ -881,9 +916,91 @@ mod tests {
         p.stickers.push(StickerPlace::new(4, "shelf", Corner::TopLeft, 1, 2, 100));
         start_over(&mut p, &parts, |p| page_of(p, &parts));
         let page = page_of(&p, &parts);
-        assert_eq!((page.stickers.len(), page.lost.len(), p.layout.as_str()), (3, 0, ""));
+        assert_eq!((page.stickers.len(), &page.lost[..], p.layout.as_str()), (3, &[4][..], ""));
         assert!(page.stickers.iter().all(|s| s.1.x > PAGE_W / 2));
         assert_eq!((p.stickers[0].scale, &p.stickers[3]), (80, &StickerPlace::new(4, "shelf", Corner::TopLeft, 1, 2, 100)));
+    }
+
+    /// An Undo that would bring back what there is no room for any more is passed over, and says so once: the ones before it
+    /// still work, and put no title and no sticker's place where another work and none now are.
+    #[test]
+    fn a_step_there_is_no_room_for_is_passed_over() {
+        // (parts near the most there may be: one stroke dense enough that two of them do not fit)
+        let big = |seed: f32| {
+            let mut s = Vec::new();
+            for y in 0..3 {
+                s.push(stroke(&(0..11_000).map(|i| (100.0 + (i % 400) as f32 * 2.0, 100.0 + seed + y as f32 * 40.0 + (i % 7) as f32)).collect::<Vec<_>>(), TOOL_BALLPOINT));
+            }
+            Art::Ink(sticker_group(&lasso_lift(&sheet(1860, 2480, s), &[0, 1, 2], Vec::new(), 300.0), 300.0).unwrap())
+        };
+        root("edit-passed");
+        let (one, two, small) = (big(0.0), big(9.0), Art::Ink(ink(90.0)));
+        let len = |a: &Art| part_bytes(Some(a)).unwrap().unwrap().1.len();
+        assert!(len(&one) + len(&two) > PROFILE_MAX_BYTES && len(&one) < PROFILE_MAX_BYTES);
+        let (mut p, mut steps) = (Profile::default(), ProfileSteps::default());
+        let page = page_of(&p, &ProfileParts::default());
+        let Art::Ink(star) = &small else { unreachable!() };
+        steps.change(&mut p, &[(Part::Sticker(0), Some(&one))], |p| _ = sticker_add(p, &page, 1, star)).unwrap();
+        steps.change(&mut p, &[], |p| set_layout(p, "board")).unwrap();
+        steps.change(&mut p, &[(Part::Sticker(0), None)], |p| sticker_take_off(p, 1)).unwrap();
+        steps.change(&mut p, &[(Part::Work(0), Some(&two))], |p| p.works[0] = "Harbor".into()).unwrap();
+        steps.change(&mut p, &[], |p| set_paper(p, "dots")).unwrap();
+        steps.change(&mut p, &[(Part::Work(0), Some(&small))], |p| p.works[0] = "Moth study".into()).unwrap();
+        steps.change(&mut p, &[(Part::Note, Some(&one))], |_| {}).unwrap();
+        // the large work, with the note there now: not again
+        assert_eq!(steps.undo(&mut p, &profile_parts()), Err(ProfileErr::TooLarge));
+        assert_eq!((p.works[0].as_str(), paper_now(&p)), ("Moth study", "dots"));
+        // the paper, and the title of the work there is with it
+        assert_eq!(steps.undo(&mut p, &profile_parts()), Ok(Some(vec![])));
+        assert_eq!((p.works[0].as_str(), paper_now(&p)), ("Moth study", "blank"));
+        assert_eq!(steps.undo(&mut p, &profile_parts()), Ok(Some(vec![Part::Work(0)])));
+        assert!(p.works[0].is_empty() && profile_parts().works[0].is_none());
+        // the sticker: not again, and no step before has a place for one that has no ink
+        assert_eq!(steps.undo(&mut p, &profile_parts()), Err(ProfileErr::TooLarge));
+        assert_eq!(steps.undo(&mut p, &profile_parts()), Ok(Some(vec![])));
+        assert_eq!((page_layout(&p.layout).id, p.stickers.len()), ("two", 0));
+        assert_eq!((steps.undo(&mut p, &profile_parts()).is_ok(), steps.can_undo(), profile_load()), (true, false, p));
+        // what drawing it costs is room too
+        let mut full = ProfileParts { note: Some(ink(600.0)), ..ProfileParts::default() };
+        let f = part_bytes(Some(&small)).unwrap();
+        assert!(room_again(Part::Work(1), &f, &full));
+        let g = full.note.as_mut().unwrap();
+        let line = g.strokes[0].clone();
+        while ink_cost(g) < PROFILE_COST_MAX * 0.9999 {
+            g.strokes.extend(std::iter::repeat_n(line.clone(), 400));
+        }
+        assert!(!room_again(Part::Work(1), &f, &full) && room_again(Part::Note, &f, &full) && room_again(Part::Work(1), &None, &full));
+    }
+
+    /// With all eight taken, a new sticker has the place of one that is nowhere on the page, and Undo gives it back.
+    #[test]
+    fn a_sticker_that_is_nowhere_gives_its_place() {
+        root("edit-lost");
+        let (g, art) = (ink(60.0), Art::Ink(ink(60.0)));
+        let (mut p, mut steps) = (Profile::default(), ProfileSteps::default());
+        for n in 1..=PROFILE_STICKERS {
+            let page = page_of(&p, &profile_parts());
+            let at = sticker_free(&p, &page).unwrap();
+            steps.change(&mut p, &[(Part::Sticker(at - 1), Some(&art))], |p| assert!(sticker_add(p, &page, at, &g))).unwrap();
+            assert_eq!(at, n);
+        }
+        let page = page_of(&p, &profile_parts());
+        assert_eq!((page.stickers.len(), sticker_free(&p, &page)), (8, None));
+        // the third goes with a block that is taken off
+        p.stickers[2] = StickerPlace::new(3, "note", Corner::TopLeft, 0, 0, 100);
+        profile_save(&mut p).unwrap();
+        let was = p.clone();
+        let page = page_of(&p, &profile_parts());
+        assert_eq!((&page.lost[..], sticker_free(&p, &page)), (&[3][..], Some(3)));
+        assert!(steps.change(&mut p, &[(Part::Sticker(2), Some(&Art::Ink(ink(90.0))))], |p| _ = sticker_add(p, &page, 3, &g)).unwrap());
+        let now = page_of(&p, &profile_parts());
+        assert_eq!((now.stickers.len(), now.lost.len(), p.stickers.len()), (8, 0, 8));
+        assert_eq!(steps.undo(&mut p, &profile_parts()), Ok(Some(vec![Part::Sticker(2)])));
+        assert_eq!(p, was);
+        // one of a newer version is on the page there: it is not given away
+        std::fs::write(format!("{}/sticker-3.qpg", profile_dir()), crate::profilefile::tests::newer_ink()).unwrap();
+        let page = page_of(&p, &profile_parts());
+        assert_eq!((page.stickers.len(), sticker_free(&p, &page)), (7, None));
     }
 
     // ---- a work ----
@@ -1022,8 +1139,18 @@ mod tests {
         let t = work_title(&"Observations ".repeat(8), 1204);
         assert!(t.chars().count() <= PROFILE_TITLE_MAX && t.ends_with(", page 1204"), "{t}");
         let mut parts = ProfileParts::default();
-        assert_eq!(work_free(&parts), Some(0));
+        assert_eq!(work_free(&Profile::default(), &parts), Some(0));
         parts.works = std::array::from_fn(|i| (i != 1).then(|| Art::Pixels(PixGrid::new(16, 16))));
-        assert_eq!(work_free(&parts), Some(1));
+        assert_eq!(work_free(&Profile::default(), &parts), Some(1));
+        // (a place with a title waits for its picture, one with a file that is not shown has one)
+        let titled = Profile { works: ["Moth study".into(), String::new(), String::new()], ..Profile::default() };
+        let mut parts = ProfileParts::default();
+        assert_eq!(work_free(&titled, &parts), Some(1));
+        parts.unread = vec![(Part::Work(1), StickerErr::NewerPen)];
+        assert_eq!((work_free(&titled, &parts), part_unread(&parts, Part::Work(1))), (Some(2), Some(StickerErr::NewerPen)));
+        parts.works[2] = Some(Art::Pixels(PixGrid::new(16, 16)));
+        assert_eq!(work_free(&titled, &parts), Some(0));
+        parts.unread.push((Part::Work(0), StickerErr::NotRead));
+        assert_eq!(work_free(&titled, &parts), None);
     }
 }

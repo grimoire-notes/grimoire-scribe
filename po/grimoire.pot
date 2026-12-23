@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Grimoire 2.5.0-beta.0\n"
 "Report-Msgid-Bugs-To: https://github.com/ganten1998/grimoire-scribe/issues\n"
-"POT-Creation-Date: 2026-12-23 05:36-0600\n"
+"POT-Creation-Date: 2026-12-23 06:53-0600\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -286,6 +286,7 @@ msgstr ""
 msgid "Tool picker"
 msgstr ""
 
+#. TRANSLATORS: over the four small pictures of papers on the profile page's sheet Layout.
 #: rust/src/actions.rs rust/src/library.rs rust/src/profilesheets.rs
 msgid "Paper"
 msgstr ""
@@ -2189,8 +2190,8 @@ msgstr ""
 msgid "Save"
 msgstr ""
 
-#. TRANSLATORS: a button at the foot of the profile page's sheet Layout, and the answer that does it (about 480 px at 44 px):
-#. the page is laid out again as it first was. What was written, drawn and chosen stays.
+#. TRANSLATORS: plain words at the foot of the profile page's sheet Layout, and the answer that does it (about 480 px at 44
+#. px): the page is laid out again as it first was. What was written, drawn and chosen stays.
 #: rust/src/calibrate.rs rust/src/layoutbuild.rs rust/src/profilesheets.rs
 msgid "Start over"
 msgstr ""
@@ -5389,7 +5390,7 @@ msgstr ""
 
 #. TRANSLATORS: the title of the sheet in which one draws one's own picture for the profile page. About 1500 px at 64
 #. px.
-#: rust/src/inkbox.rs
+#: rust/src/inkbox.rs rust/src/pixelart.rs
 msgctxt "profile"
 msgid "Your picture"
 msgstr ""
@@ -10624,6 +10625,13 @@ msgid ""
 "A newer version of Grimoire made this page, so it can't be changed here."
 msgstr ""
 
+#. TRANSLATORS: a toast: Use it was tapped under an area one draws in for the profile page, and there is more ink in it than the
+#. page has room for. Up to two lines of about 1700 px at 44 px in bold.
+#: rust/src/profile.rs
+msgid ""
+"There is more ink here than the page has room for. Erase a little of it."
+msgstr ""
+
 #. TRANSLATORS: a toast: a drawing chosen for the profile page has more ink than the page may have. Up to two lines of about
 #. 1700 px at 44 px in bold.
 #: rust/src/profile.rs
@@ -10646,6 +10654,17 @@ msgstr ""
 #. where. As a button about 500 px at 44 px in bold; as a title as long as "Profile".
 #: rust/src/profile.rs
 msgid "Arrange"
+msgstr ""
+
+#. TRANSLATORS: in the header of the profile page while it is arranged, small, after the title "Arrange" (about 900 px at
+#. 34 px; it is left out where it does not fit): each part of the page opens at a tap.
+#: rust/src/profile.rs
+msgid "Tap what you want to change."
+msgstr ""
+
+#. TRANSLATORS: in the same place while a sticker on the page is picked.
+#: rust/src/profile.rs
+msgid "Drag it, or tap where it goes."
 msgstr ""
 
 #. TRANSLATORS: the three buttons under the profile page while it is arranged, side by side, each with about 500 px at
@@ -10675,6 +10694,18 @@ msgstr ""
 msgid "Take off"
 msgstr ""
 
+#. TRANSLATORS: a toast: Undo would bring back a drawing that was taken off the profile page, and there is no room for it
+#. beside what is there now.
+#: rust/src/profile.rs
+msgid "There is no room for it any more."
+msgstr ""
+
+#. TRANSLATORS: a toast: a sticker was chosen for the profile page and there is no place on it free of words, or one that was
+#. there has none any more.
+#: rust/src/profile.rs
+msgid "No room for a sticker."
+msgstr ""
+
 #. TRANSLATORS: a toast on the profile page, where Stamps is tapped to be changed: the marks are earned, not chosen.
 #: rust/src/profile.rs
 msgid "Stamps come by themselves."
@@ -10690,9 +10721,15 @@ msgstr ""
 msgid "Not over another sticker."
 msgstr ""
 
-#. TRANSLATORS: a toast: a sticker was chosen for the profile page and there is no place on it free of words.
+#. TRANSLATORS: a toast: a line, a note or a picture of the profile page was drawn in a newer version of Grimoire, with a
+#. pen this one does not have, and is to be changed. Up to two lines of about 1700 px at 44 px in bold.
 #: rust/src/profile.rs
-msgid "No room for a sticker."
+msgid "A newer version of Grimoire drew this, so it can't be changed here."
+msgstr ""
+
+#. TRANSLATORS: a toast while one draws in an area for the profile page: not much more ink goes in it.
+#: rust/src/profile.rs
+msgid "There is little room left for more ink."
 msgstr ""
 
 #. TRANSLATORS: over the field with the owner's name on the sheet You.
@@ -10745,6 +10782,13 @@ msgstr ""
 msgid "Open the editor"
 msgstr ""
 
+#. TRANSLATORS: before the three numbers 16, 32 and 64 on the sheet You (about 160 px at 34 px): how many cells a new
+#. picture in pixels has each way.
+#: rust/src/profilesheets.rs
+msgctxt "profile"
+msgid "Cells"
+msgstr ""
+
 #. TRANSLATORS: a button under that one, as wide: the profile page has no picture any more.
 #: rust/src/profilesheets.rs
 msgid "Take it off"
@@ -10771,11 +10815,6 @@ msgstr ""
 #. TRANSLATORS: in the empty field for the typed line on the sheet You (600 px at 34 to 44 px), in gray.
 #: rust/src/profilesheets.rs
 msgid "A few words, if you like"
-msgstr ""
-
-#. TRANSLATORS: over the three small pictures of layouts on the profile page's sheet Layout.
-#: rust/src/profilesheets.rs
-msgid "Blocks"
 msgstr ""
 
 #. TRANSLATORS: a layout of the profile page, under a small picture of it (250 px at 31 px, one line or two).
@@ -10834,8 +10873,8 @@ msgstr ""
 msgid "A note in ink"
 msgstr ""
 
-#. TRANSLATORS: at the end of a block's row on the same sheet, in place of its button Add (300 px at 34 px, one line or
-#. two): it is on the page; or the layout has no room for it.
+#. TRANSLATORS: at the end of a block's row on the same sheet, in place of its button Add (about 300 px at 34 px): it is
+#. on the page; or the layout has no room for it.
 #: rust/src/profilesheets.rs
 msgid "On the page"
 msgstr ""
@@ -10855,7 +10894,13 @@ msgstr ""
 msgid "Change"
 msgstr ""
 
-#. TRANSLATORS: the button under the works on the profile page's sheet Featured artwork: one more (about 700 px at 44 px).
+#. TRANSLATORS: on the profile page's sheet Featured artwork, under the title of a work whose file is damaged or was drawn
+#. by a newer version of Grimoire, in place of its button Change (380 px at 34 px, one line or two).
+#: rust/src/profilesheets.rs
+msgid "It can't be shown here."
+msgstr ""
+
+#. TRANSLATORS: a button at the foot of the profile page's sheet Featured artwork: one more (about 700 px at 44 px).
 #: rust/src/profilesheets.rs
 msgid "Add a work"
 msgstr ""
