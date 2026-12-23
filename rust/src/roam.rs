@@ -1412,6 +1412,71 @@ mod tests {
         let _ = std::fs::remove_dir_all(&r);
     }
 
+    /// A note written again in one step of the storage's clock, at one size: its file says the same both times, and
+    /// the second is found. Once it has settled it is read once more, which finds nothing new, so the cache is not
+    /// written for it; and the same for a note saved here (filestamp.rs, #660).
+    #[test]
+    fn a_note_written_again_in_the_same_second_is_found() {
+        use crate::filestamp::tests_clock::Clock;
+        let r = root("second");
+        let note = |t: &str| format!(":PROPERTIES:\n:ID: N\n:END:\n#+title: {t}\n");
+        let pass = || {
+            roam_revalidate();
+            let before = crate::roamindex::roamindex_reads();
+            while roam_step() {}
+            crate::roamindex::roamindex_reads() - before
+        };
+        let clock = Clock::in_steps(2);
+        for t in ["One", "Two", "Six", "Ten"] {
+            std::fs::write(r.join("notes/n.org"), note(t)).unwrap();
+            assert_eq!(pass(), 1);
+            assert_eq!(roam_title_of("N").as_deref(), Some(t));
+        }
+        roam_note_saved("n.org", &note("Ten"));
+        assert!(roam_flush());
+        let file = || std::fs::metadata(r.join("roam-index.ini")).unwrap().modified().unwrap();
+        let (written, gen) = (file(), roam_generation());
+        clock.set_later(5);
+        assert_eq!([pass(), pass(), pass()], [1, 0, 0]);
+        assert_eq!((file(), roam_generation()), (written, gen));
+        // a restart: the cache as it was written knows the note was not settled, so it is read once more
+        crate::roamindex::roamindex_forget();
+        assert_eq!(roam_title_of("N").as_deref(), Some("Ten"));
+        while roam_step() {}
+        assert_eq!([pass(), pass()], [0, 0]);
+        let _ = std::fs::remove_dir_all(&r);
+    }
+
+    /// The same of a notebook's links to notes: links.ini written again in one step of the storage's clock, at one size,
+    /// with the time it has then or each with one old time.
+    #[test]
+    fn a_notebooks_links_to_notes_written_again_in_the_same_second_are_found() {
+        use crate::filestamp::tests_clock::Clock;
+        let r = root("second-book");
+        let mut nb = crate::store::NotebookInfo::default();
+        assert_eq!(crate::store::store_create("A", "", crate::paper::PAPER_BLANK, &mut nb), 0);
+        let path = r.join(format!("notebooks/{}/links.ini", nb.id.as_str()));
+        let _clock = Clock::in_steps(2);
+        for time in Clock::times() {
+            let (mut was, mut alike) = (0, 0);
+            for k in 0..6 {
+                std::fs::write(&path, format!("link.{}=00000001,id:N{k}\n", nb.page_ids[0])).unwrap();
+                if let Some(t) = time {
+                    std::fs::File::options().write(true).open(&path).unwrap().set_modified(t).unwrap();
+                }
+                let now = crate::backlinks::backlinks_stamp(nb.id.as_str());
+                alike += (now == was) as i32;
+                was = now;
+                roam_revalidate();
+                while roam_step() {}
+                let (_, books) = crate::roamindex::roamindex_snapshot();
+                assert_eq!(books.iter().map(|b| &b.pages[..]).collect::<Vec<_>>(), [&[(nb.page_ids[0], format!("N{k}"))][..]], "{time:?}");
+            }
+            assert!(alike >= 3, "the times moved on under the test: {alike} of 5 alike");
+        }
+        let _ = std::fs::remove_dir_all(&r);
+    }
+
     #[test]
     fn an_empty_notes_folder_answers_nothing_and_writes_no_cache() {
         let r = root("empty");

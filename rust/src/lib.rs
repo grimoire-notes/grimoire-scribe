@@ -79,6 +79,7 @@ pub use util as common;
 
 // ---- wave 2: the model ----
 pub mod annotate;
+pub mod filestamp; // the number a cache tells a changed file by, the same after a restart (Rust only, 2.5, issue #660)
 pub mod backlinks; // which pages of other notebooks link here: root/backlinks.ini, a cache (Rust only, 2.0.0-beta.2)
 pub mod libindex; // every notebook's pages, names and links for the Graph of all notebooks: root/graph-index.ini (Rust only, 2.0.0-beta.2)
 pub mod inkledger; // what the library's ink adds up to: root/ink-ledger.ini, a cache, and BgKind::InkLedger (Rust only, 2.5, issue #625)

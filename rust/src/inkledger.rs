@@ -34,6 +34,7 @@
 //! (`inkledger_totals`). Nothing starts it but `inkledger_refresh`, which a screen that shows the numbers calls. It
 //! works INKLEDGER_SLICE_MS at a time, writes what it has, and is queued again behind whatever ranks higher.
 
+use crate::filestamp::stamp_holds;
 use crate::prelude::*;
 
 /// The version of the file, and of what it says: a change of the format or of how a page is judged takes the next
@@ -101,7 +102,7 @@ pub struct PageInk {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct LedgerPage {
     pub pid: u32,
-    /// its file's stamp when it was read (backlinks.rs's; 0 for a page with no file: nothing written on it yet)
+    /// its file's stamp when it was read (filestamp.rs; 0 for a page with no file: nothing written on it yet)
     pub stamp: u64,
     /// it was listed in erased.txt when it was read, so its strokes were judged
     pub judged: bool,
@@ -477,7 +478,7 @@ pub fn inkledger_run(l: &mut Ledger, slice_ms: u32, keep_on: &mut dyn FnMut() ->
             // (a page listed since it was read may hide ink that was counted)
             if let Ok(i) = known {
                 let e = &book.pages[i];
-                if e.stamp == stamp && (e.judged || stamp == 0 || !listed(pid)) {
+                if stamp_holds(e.stamp, stamp) && (e.judged || stamp == 0 || !listed(pid)) {
                     continue;
                 }
             }
@@ -774,6 +775,54 @@ mod tests {
         inkledger_refresh();
         assert_eq!(queued(), (0, 16));
         crate::bgjob::bg_test_hold(false);
+    }
+
+    // Two pages of one size written in one step of the storage's clock, one over the other: the file says the same both
+    // times. A pass that read the first reads the second, and once the file has settled no pass reads it again, nor
+    // does the first one after a restart.
+    #[test]
+    fn a_page_written_again_in_the_same_second_is_read_again() {
+        use crate::filestamp::tests_clock::Clock;
+        let base = std::env::var("GRIMOIRE_TEST_TMP").map(std::path::PathBuf::from).unwrap_or_else(|_| std::env::temp_dir());
+        let r = base.join(format!("grimoire-inkledger-second-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&r);
+        assert_eq!(store_init(r.to_str().unwrap()), 0);
+        let mut nb = NotebookInfo::default();
+        assert_eq!(store_create("A", "", PAPER_BLANK, &mut nb), 0);
+        // (one stroke of 20 points, `mm` long)
+        let write = |mm: u32| {
+            let mut prm = ToolParams::default();
+            tool_params_default(TOOL_PENCIL, &mut prm);
+            let mut s = stroke_new(TOOL_PENCIL, &prm, 1);
+            for i in 0..20 {
+                let x = 100.0 + i as f32 * mm as f32 * store_dpi() / 25.4 / 19.0;
+                s.pts.push(PenSample { x, y: 300.0, pressure: 0.5, t_ms: i * 7, ..Default::default() });
+            }
+            s.bbox = Rect { x: 90, y: 290, w: 1000, h: 20 };
+            let mut p = page_new(1860, 2480, PAPER_BLANK);
+            p.strokes.push(s);
+            assert_eq!(store_save_page(&nb, 0, &p), 0);
+            backlinks_file_stamp(nb.id.as_str(), &format!("p{}.qpg", nb.page_ids[0]))
+        };
+        let clock = Clock::in_steps(2);
+        let mut l = Ledger::default();
+        let (mut was, mut alike) = (0, 0);
+        for mm in [10, 20, 30, 40, 50, 60] {
+            let now = write(mm);
+            alike += (now == was) as i32;
+            was = now;
+            assert_eq!(inkledger_run(&mut l, 600_000, &mut || true).read, 1);
+            let got = inkledger_sum(&l).mm as u32;
+            assert!(got == mm || got + 1 == mm, "{got} of {mm} mm");
+        }
+        assert!(alike >= 3, "the times moved on under the test, or the pages are of other sizes: {alike} of 5 alike");
+        clock.set_later(5);
+        assert_eq!(inkledger_run(&mut l, 600_000, &mut || true).read, 1);
+        for _ in 0..2 {
+            assert_eq!(inkledger_run(&mut l, 600_000, &mut || true).read, 0);
+            l = inkledger_parse(inkledger_text(&l).as_bytes()).unwrap();
+        }
+        let _ = std::fs::remove_dir_all(&r);
     }
 
     // By hand, on a copy of a library (GRIMOIRE_LEDGER_ROOT): how long a pass takes and the memory it needs, what it

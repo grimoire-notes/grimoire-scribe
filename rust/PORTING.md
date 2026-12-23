@@ -266,6 +266,9 @@ keys `status_on`, `status_size` and `status_corner` (docs/FORMAT.md), the action
 `status.*` probes, and `editor_page_in_front` and `editor_control_at` (it shows on the notebook page only).
 The C tree has none of these; `make c-check` cannot run tests/scenarios/y_status_*.qs.
 
+`filestamp.rs` (the stamp the caches of the data root and the handwriting texts tell a changed file by, 2.5, issue
+#660) is Rust only.
+
 `backlinks.rs` (the backlinks cache, root/backlinks.ini, 2.0.0-beta.2) is Rust only too, with what reaches
 it: `nav_load_links`, `nav_target_state` and the call to `backlinks_note_saved` at the end of a successful
 `nav_save_links` in nav.rs (src/nav.c has none of them: the C tree never writes backlinks.ini, and a

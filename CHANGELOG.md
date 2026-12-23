@@ -245,6 +245,10 @@
   that strike words out or underline them, are not read as writing. A recognizer is data, never code: it asks for no
   permission, and with none installed nothing is read. The text is kept in each notebook's folder, `.ink-index`
   (docs/FORMAT.md).
+- **After a restart, what Grimoire knows of your pages stays known** (#660). The links between notebooks, the Graph's
+  index, the notes' index, the ink's totals and the handwriting read for Find were kept under file numbers that the
+  Kindle's storage makes up as it goes, so a restart could have all of it read again. They now go by each file's size
+  and times. After this update each file is read once more, in the background; then only what changes is.
 - New texts: Find's "No page names or handwriting match.", the Store's tag "Recognizer" and the question before one is
   uninstalled; Spanish has them, Polish and Japanese show them in English until their translator's text comes.
 - **Link to Napture: the first session after pairing** (#621). A computer's first session right after pairing could be

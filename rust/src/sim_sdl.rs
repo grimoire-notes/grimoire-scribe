@@ -4570,6 +4570,7 @@ mod tests {
     fn the_library_index_probes_follow_its_check() {
         fresh();
         let base = std::env::var("GRIMOIRE_TEST_TMP").map(std::path::PathBuf::from).unwrap_or_else(|_| std::env::temp_dir());
+        let _settled = crate::filestamp::tests_clock::Clock::later(5); // (the notebooks were made a while ago)
         let root = base.join(format!("sim-libindex-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         assert_eq!(store_init(root.to_str().unwrap()), 0);

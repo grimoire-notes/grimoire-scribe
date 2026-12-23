@@ -1130,9 +1130,10 @@ book=<notebook id>,<links.ini stamp, 16 hex>
 page=<page id>\t<node id>
 ```
 
-Lines after a `file=` line are that note's; after a `book=` line, that notebook's links to nodes (read from its
-`links.ini`). It holds at most 4000 files, 20000 nodes, 50000 links and 20000 notebook links to nodes. It is
-written atomically and only when it changed.
+The stamps are those of the note and of the notebook's `links.ini` when they were read (Stamps, below, under the
+caches of the data root). Lines after a `file=` line are that note's; after a `book=` line, that notebook's links to
+nodes (read from its `links.ini`). It holds at most 4000 files, 20000 nodes, 50000 links and 20000 notebook links to
+nodes. It is written atomically and only when it changed.
 
 `root/grimacs.ini` is Grimacs's own state, at most 64 KiB, written atomically when it changes:
 
@@ -3234,6 +3235,34 @@ closed. It keeps an atomic replacement of graph.ini from invalidating the writer
 The Graph's anchors (2.0.0-beta.2: other notebooks' pages linked to or from this notebook, boxed beside
 the plot) are never in graph.ini and never layout nodes: they change no position and no `gen`.
 
+### Stamps: how a cache tells a changed file (2.5, issue #660)
+
+`backlinks.ini`, `graph-index.ini`, `roam-index.ini`, `ink-ledger.ini` and the page texts in `.ink-index/` each keep
+what a file said beside the file's **stamp** when it was read, and read it again when its stamp is another
+(filestamp.rs). A stamp is 64 bits, written as hex digits: 0 for no file, else a hash of the file's size, the time it
+was last written and the time it was last changed (both to the nanosecond, as far as the storage keeps them), its last
+two bits replaced as below.
+
+- **A stamp is the same after a restart.** It holds neither the inode nor the device's number, which it held until
+  2.5: the Kindle's storage hands out inode numbers of its own as files are looked at, and a device is numbered as it
+  is mounted.
+- **The last bit but one is 1, and the last bit is 1 when the file had settled**: when both times were more than 2
+  seconds from the clock as the stamp was made. Until then another write of the same size could leave the same times (a
+  storage's clock moves in steps: 10 ms on the Kindle, 2 s on FAT), so a stamp that ends in 0 holds for nothing: the
+  file is read once more at the next check, whatever its stamp is then, and its stamp then ends in 1. This is so of a
+  file Grimoire has just written, and of one just put in place with an old time of its own (a copy put back). The
+  indexes (the first three) are not written again when that is all that changed in them.
+- A file whose times are ahead of the clock by more than 2 seconds (the clock was set back) has settled.
+- Not told apart: a file written again at the same size in the very step of the clock it was first written in, after
+  the clock was set back to it.
+- Not told apart where the storage keeps no change time of its own (FAT, ExFAT): a file replaced by another of the same
+  size that was given the same time. What a cache says of it stays old until it is next written.
+- On FAT a file's times can be finer until the storage is mounted again than after: a file written since the last time
+  is then read once more.
+
+A cache an older version wrote still reads; none of its stamps holds, so each file is read once more and the cache is
+written with stamps of this kind. An older version that finds a cache of 2.5 does the same with its own.
+
 ### Backlinks cache: backlinks.ini (2.0.0-beta.2)
 
 `root/backlinks.ini` says which pages of each notebook link to pages of other notebooks: every
@@ -3249,8 +3278,8 @@ to=1,B,2
 src=C,0000000000000001
 ```
 
-`src=<notebook id>,<stamp>` starts a notebook's lines: the stamp is 1 to 16 hex digits, a hash of its
-`links.ini`'s inode, size and times when it was read (an odd number; a notebook with no links to other
+`src=<notebook id>,<stamp>` starts a notebook's lines: the stamp of its `links.ini` when it was read (Stamps,
+above: 1 to 16 hex digits; a notebook with no links to other
 notebooks keeps its `src` line so its file is not read again). A stamp of 0, with no `to` lines,
 is a notebook left out because the cache already holds 40000 links: every check reads it again, and
 a check runs again as soon as another notebook's links make room for it. Each `to=<page id>,<notebook id>,<page
@@ -3293,7 +3322,7 @@ link=8,index
 ```
 
 `nb=<notebook id>,<stamp>,<stamp>,<stamp>` starts a notebook's lines: the stamps of its `notebook.ini`,
-`nav.ini` and `links.ini` when they were read (as backlinks.ini's, 1 to 16 hex digits; 0 for a file that is
+`nav.ini` and `links.ini` when they were read (Stamps, above: 1 to 16 hex digits; 0 for a file that is
 not there). Then its name, folder, `omit=1` when its `notebook.ini` says `graph=0` (no line otherwise), page order, its named pages (`pname=<page id>,<name>`, the name the rest
 of the line) and its links (`link=<page id>,<target>`, targets as `links.ini` writes them; links from pages
 not in `pages`, and targets this version does not know, left out). `nb=<id>,0,0,0` alone is a notebook whose
@@ -3369,7 +3398,7 @@ pg=3,77aa66bb55cc44dd,-,-,0,0
 | `at=<notebook id>,<page id>` | only while a pass is under way: the next run goes on at that page |
 | `notes=<files>,<bytes>` | the typed notes: the text files in `notes/` that hold anything (`.md`, `.txt`, `.org`, to 7 folders deep; no `README.txt`, no name starting with `.` or `#`, no link followed) and their sizes together |
 | `nb=<notebook id>` | the pages after it are that notebook's; notebooks sorted by id |
-| `pg=<page id>,<stamp>,<listed>,<kind>,<mm>,<ms>[,<pen>:<strokes>...]` | one page, sorted by page id: its file's stamp when it was read (as in `backlinks.ini`; 0 for no file); `e` when it was listed in `erased.txt` then, else `-`; what it is for; the length of its pens' strokes; how long the pen was down for them (a stroke of over 10 minutes counts as 0); and its strokes by pen (0 to 12, the numbers of `brush.rs`'s tools: a page file's tool ids, then 10 the Ink pen, 11 the Spray, 12 the Shader; a pen with none is left out) |
+| `pg=<page id>,<stamp>,<listed>,<kind>,<mm>,<ms>[,<pen>:<strokes>...]` | one page, sorted by page id: its file's stamp when it was read (Stamps, above; 0 for no file); `e` when it was listed in `erased.txt` then, else `-`; what it is for; the length of its pens' strokes; how long the pen was down for them (a stroke of over 10 minutes counts as 0); and its strokes by pen (0 to 12, the numbers of `brush.rs`'s tools: a page file's tool ids, then 10 the Ink pen, 11 the Spray, 12 the Shader; a pen with none is left out) |
 
 - **A stroke** is one stroke of a pen that shows, white ink too. Not counted: the precise eraser's, floor and layer
   markers, strokes off the page, and pixel art's cell strokes. A stroke erased entirely does not show: on a page listed
@@ -3381,9 +3410,9 @@ pg=3,77aa66bb55cc44dd,-,-,0,0
   in strokes at most 100 mm wide and 12 mm tall (highlighting and white ink aside); else `d` a drawing; `-` no ink shows.
   Typed notes count as one page for every 1200 bytes begun, all of them together.
 - **Kept current** by `BgKind::InkLedger`, a background job behind every other kind (it takes turns with handwriting's
-  reading, a slice each), which only such a screen asks for. A page is read again when its stamp changed, or when it is
-  listed in `erased.txt` and was not when it was read (the editor writes a page before it lists it). A run works about 4
-  seconds, writes the file if anything changed, and is queued again while pages are left. A page or a notebook that does
+  reading, a slice each), which only such a screen asks for. A page is read again when its stamp does not
+  hold, or when it is listed in `erased.txt` and was not when it was read (the editor writes a page before it lists it).
+  A run works about 4 seconds, writes the file if anything changed, and is queued again while pages are left. A page or a notebook that does
   not read keeps its lines; one that is gone loses them at the pass's end.
 - A line of any other kind, lines out of order, a page or a notebook twice, or a file over 4 MiB make the file not
   read. It is read only when it is a plain file.
@@ -3464,12 +3493,13 @@ page into the notebook's `.ink-index/p<page ID>.txt`, as UTF-8 lines:
 
 ```text
 grimoire-ink-text 1
-page <inode>:<size>:<mtime>:<mtime_nsec>
+page <the page file's stamp, 16 hex digits>
 reader <recognizer id> <version> <first 16 hex of its digest> <feature spec> <reading>
 <x0> <y0> <x1> <y1>\t<the line's text>
 ```
 
-the second line the page file's identity when it was read, the third the recognizer that read it and the number
+the second line the page file's stamp when it was read (Stamps, above; `<inode>:<size>:<mtime>:<mtime_nsec>` in a
+text from before it, which is read again), the third the recognizer that read it and the number
 of the rules the page was read by (`READING` in hwrindex.rs, 2; a text without one is from before they were
 counted), then one line per line of writing the page reader found (tools/hwr/pagereader.py,
 rust/src/hwrpage.rs), top to bottom, with its box in page pixels. The writing is the ink a hand writes letters
@@ -3482,6 +3512,7 @@ dropped when Grimoire ends and goes on from the pages read at the next start. It
 not read first, then those written on since they were read, the last written last. Before it reads a page it writes
 the page's text with ` begun` after the third line's last number and the lines the text had: a page whose text
 still says so ended the job, or was being read when the job was stopped, and is read again after all others. A
+page saved a moment ago is given up to 2 seconds to settle before it is read (Stamps, above), so that its text holds. A
 notebook whose folder does not take the file is left for another run, and a run that read no page is not followed by
 another. An `.ink-index` that is a link, or no folder, is neither written nor emptied. Find (the editor's Find sheet)
 offers the lines that have what is typed, capitals and marks ignored, after the page names that have it. The
