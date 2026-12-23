@@ -149,7 +149,7 @@ fn draw_rows(np: &NodePick, f: &FindSheet, a: &mut App) {
     let ts = ui_text_size();
     for (i, row) in np.rows.iter().enumerate().take(f.n) {
         let r = row_rect(f, i);
-        ui_box(c, r, u(16.0), 0, u(3.0));
+        ui_row_end_box(c, r, u(16.0), u(3.0), i + 1 == f.n);
         let r = ui_room(r);
         let text = Rect { x: r.x + u(30.0), y: r.y, w: r.w - u(60.0), h: r.h };
         match row {

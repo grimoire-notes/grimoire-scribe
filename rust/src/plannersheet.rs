@@ -569,6 +569,7 @@ pub fn plannersheet_draw(s: &mut PlannerSheet, a: &mut App) -> Rect {
     hits_clear(&mut s.hits);
     let g = geo(a);
     s.rect = g.card;
+    crate::globalui::gui_shared_sheet_ground(a, s.rect);
     let c = &mut a.screen;
     // TRANSLATORS: the title of the sheet that makes a dated planner (a notebook of year, month, week and day pages
     // whose tabs are links); also the Home's + menu row that opens it.

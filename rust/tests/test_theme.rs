@@ -226,8 +226,59 @@ fn kit_menus(s: &mut Sheet) {
     }
 }
 
+/// The lines of the lists, what says that one of them is chosen, and the boxes that hold other boxes.
+fn lists(s: &mut Sheet) {
+    let c = &mut s.c;
+    let h = ui_px(118.0);
+    for (k, st) in STYLES.into_iter().enumerate() {
+        let x = 20 + k as i32 * 360;
+        ui_row_box(c, Rect::new(x, 20, 340, h), st);
+        ui_row_state_box(c, Rect::new(x, 180, 340, h), ui_px(16.0), st, ui_px(3.0));
+        let ink = ui_row_pick_box(c, Rect::new(x, 340, 340, h), ui_px(16.0), k % 2 == 1, ui_px(7.0), ui_px(3.0));
+        ui_icon_plate(c, Rect::new(x + 20, 350, h - 20, h - 20), ui_px(12.0), ui_px(2.0));
+        s.told.push(ink as i32);
+        ui_row(c, Rect::new(x, 500, 340, h), &Row { style: st, ..Row::new(IconKind::Gear, LONG) }.note());
+        ui_row(c, Rect::new(x, 660, 340, h), &Row { style: st, ..Row::new(IconKind::Gear, "Exit") }.button());
+    }
+    let rows: Vec<Rect> = (0..4).map(|i| Rect::new(20, 820 + i * (h + 16), 400, h)).collect();
+    ui_row_well(c, &rows, Some(1));
+    for (i, r) in rows.iter().enumerate() {
+        ui_row_face(c, *r, &Row { style: if i == 1 { ButtonStyle::Selected } else { ButtonStyle::Plain }, ..Row::new(IconKind::Paper, "Pens") });
+    }
+    ui_row_end_box(c, Rect::new(460, 820, 400, h), ui_px(16.0), ui_px(3.0), false);
+    ui_row_end_box(c, Rect::new(460, 980, 400, h), ui_px(16.0), ui_px(3.0), true);
+    let picture = Rect::new(900, 820, 200, 260);
+    ui_picture_frame(c, picture, 0, 0, ui_px(2.0));
+    ui_picture_ticked(c, picture);
+    for (k, picked) in [false, true].into_iter().enumerate() {
+        let r = Rect::new(1120, 820 + 100 * k as i32, 300, 60);
+        let ink = ui_caption(c, r, picked, 90);
+        ui_text(c, FontFace::Regular, ui_small_size(), ui_small_size(), r, "Dot grid", 1, true, ink);
+    }
+    let bare = Rect::new(460, 1140, 400, 200);
+    ui_panel_bare(c, bare, ui_px(24.0), ui_px(6.0));
+    ui_foot_bar(c, Rect::new(900, 1180, 500, 130), ui_px(12.0), ui_px(2.0));
+    ui_part_rule(c, 900, 1400, 1140, ui_px(3.0));
+    let tray = Rect::new(20, 1420, 140, 460);
+    let inside = ui_tray(c, tray, ui_px(22.0), ui_px(2.0), 60);
+    ui_tray_break(c, inside, Rect::new(34, 1560, 112, 28), 1570, ui_px(3.0), 160);
+    ui_tray_break(c, inside, Rect::new(34, 1700, 112, 14), 1706, ui_px(3.0), 160);
+    let well = ui_tray_well(c, Rect::new(28, 1600, 124, 60), 6, ui_px(10.0), 0, ui_px(2.0));
+    let plot = Rect::new(200, 1420, 300, 300);
+    canvas_rect_outline(c, plot, ui_px(3.0), 0);
+    ui_divider(c, plot.x, plot.x + plot.w, plot.y + 150, 1, 200);
+    ui_plot_frame(c, plot, ui_px(3.0));
+    ui_cut_over(c, Rect::new(540, 1420, 500, 80), true, |c| font_draw_left(c, FontFace::Bold, ui_text_size(), Rect::new(540, 1420, 500, 80), "Gone", ui_gray(170)));
+    let asked = ui_sheet_question(c, Rect::new(540, 1540, 860, 124), "Discard it?");
+    let told = [well.x, well.y, well.w, well.h, ui_tray_well_room(124, 6), asked as i32, ui_plot_marks(plot, plot.x + plot.w) as i32];
+    s.told.extend(told);
+    s.rect(ui_foot_box(Rect::new(0, H - 170, 100, 160), H));
+    s.rect(ui_sample_room(plot));
+    s.say(ui_choices_px(FontFace::Bold, ui_text_size(), ui_small_size(), &[("Area", 200), ("Whole strokes", 200)]).to_bits() as i32);
+}
+
 type Scene = (&'static str, fn(&mut Sheet));
-const SCENES: [Scene; 10] = [
+const SCENES: [Scene; 11] = [
     ("frames", frames),
     ("rules", rules),
     ("measures", measures),
@@ -238,6 +289,7 @@ const SCENES: [Scene; 10] = [
     ("kit buttons", kit_buttons),
     ("kit tiles", kit_tiles),
     ("kit menus", kit_menus),
+    ("lists", lists),
 ];
 
 /// A scene drawn from nothing: the CRC-32 of its pixels and of what it was told.
@@ -266,10 +318,12 @@ const K_CRC: [[[u32; SCENES.len()]; 2]; DENSITIES.len()] = [
         [
             0x22ad495a, 0xfdb76152, 0x91d53196, 0xa459c349, 0x0615f029,
             0xc4b25464, 0x5f05458d, 0x26ca6ba8, 0x3c4e9d21, 0x1bf4b30c,
+            0x1bea2878,
         ],
         [
             0xcbeb648e, 0x521d87b3, 0xd51c4c52, 0x38b964ce, 0x60b4f779,
             0x2d54a245, 0xe1ba8f52, 0x242cfe92, 0x4fee9bc5, 0xea0c60de,
+            0xbdf8a699,
         ],
     ],
     [
@@ -277,10 +331,12 @@ const K_CRC: [[[u32; SCENES.len()]; 2]; DENSITIES.len()] = [
         [
             0x784be161, 0x610dafbe, 0xe84d812d, 0x6485f941, 0x5fafdc92,
             0xb813ce8e, 0x6fc7278b, 0x52f61bae, 0x6e1a4b38, 0xa789f15a,
+            0x0de72bbf,
         ],
         [
             0x8f20ae73, 0xfd04835d, 0xe1c50d21, 0xfd3752d7, 0x36150ec5,
             0x6eff722b, 0x2286ec96, 0xf6b0fece, 0x2f1dad22, 0x7ffd05d0,
+            0x3a2e290a,
         ],
     ],
     [
@@ -288,10 +344,12 @@ const K_CRC: [[[u32; SCENES.len()]; 2]; DENSITIES.len()] = [
         [
             0x75c88046, 0xff5c1e9f, 0x0150b131, 0x4784403e, 0x5fd2a920,
             0x67599723, 0x6ea28dcd, 0x79770cdf, 0x556ef28d, 0x29746e2c,
+            0xa3697316,
         ],
         [
             0x47b43914, 0x0c42c490, 0x4587e5b9, 0x70b5327e, 0x7c1de4b9,
             0xcff20e4b, 0x13ff7c0a, 0x12fe70d5, 0x5d805787, 0xf2cb4662,
+            0x03dd65ca,
         ],
     ],
 ];
@@ -380,11 +438,78 @@ fn retro_is_black_and_white() {
     }
 }
 
+// A label of a script the face has not: its glyphs come from the smooth face it borrows them from, and have no gray edge
+// either, while another theme with the same pixel face keeps them.
+#[test]
+fn a_borrowed_glyph_is_black_and_white_in_retro() {
+    let label = |s: &mut Sheet| {
+        ui_button(&mut s.c, Rect::new(20, 20, 700, 110), IconKind::None, "\u{8a2d}\u{5b9a}\u{3092}\u{958b}\u{304f}", ButtonStyle::Plain);
+        ui_text(&mut s.c, FontFace::Regular, ui_small_size(), ui_small_size(), Rect::new(20, 200, 900, 60), "\u{65e5}\u{672c}\u{8a9e} \u{16a0}", 1, false, 0);
+    };
+    for dpi in DENSITIES {
+        let c = in_retro(dpi, label);
+        assert_eq!(grays(&c), [], "{dpi} dpi");
+        assert!(c.px.iter().filter(|&&p| p == 0).count() > 3000, "{dpi} dpi: nothing was drawn");
+    }
+}
+
+/// A sheet's content is where it is in Gothic: the heavy edge and the shade take their room out of the inset.
+#[test]
+fn a_sheets_content_does_not_move_in_retro() {
+    for dpi in DENSITIES {
+        for card in [Rect::new(30, 40, 1200, 1500), Rect::new(0, 78, 1404, 1700), Rect::new(211, 300, 640, 333)] {
+            for titled in [true, false] {
+                ui_init(dpi);
+                ui_set_theme(UiTheme::Gothic);
+                let gothic = ui_sheet_inner(card, titled);
+                ui_set_theme(UiTheme::Retro);
+                assert_eq!(ui_sheet_inner(card, titled), gothic, "{card:?}, titled {titled}, {dpi} dpi");
+                let face = ui_sheet_room(card);
+                assert!(rect_contains_rect(rect_inflate(face, -4 * ui_unit()), gothic), "{card:?}: on the sheet's edge, {dpi} dpi");
+            }
+        }
+    }
+    ui_init(300.0);
+    ui_set_theme(UiTheme::Gothic);
+}
+
+/// What a package draws as disabled leaves what stands beside it as it is: a text with no width of its own has a rect
+/// that runs to the body's edge.
+#[test]
+fn a_packages_disabled_text_cuts_only_itself() {
+    use grimoire::kithost::{kit_render, KitCmd};
+    const DISABLED: i32 = 2 << 4;
+    let body = Rect::new(0, 0, W, H);
+    let button = Rect::new(820, 40, 340, 110);
+    assert_eq!(font_init(), 0);
+    for theme in UiTheme::ALL {
+        ui_init(300.0);
+        ui_set_theme(theme);
+        let mut c = Canvas::default();
+        assert_eq!(canvas_init(&mut c, W, H), 0);
+        canvas_fill(&mut c, body, 255);
+        let mut texts = Vec::new();
+        kit_render(&mut c, body, body, KitCmd::Button(button, "Ready".into(), String::new(), 0), &mut texts);
+        canvas_fill(&mut c, Rect::new(20, 300, 700, 100), 0);
+        let before = c.px.clone();
+        for (y, cmd) in [
+            (40, KitCmd::Text(Rect::new(20, 40, W - 20, 110), "Not now".into(), 0, DISABLED)),
+            (300, KitCmd::Lines(Rect::new(740, 300, W - 740, 100), vec!["Not now".into()], 0, DISABLED, false)),
+        ] {
+            kit_render(&mut c, body, body, cmd, &mut texts);
+            let same = |r: Rect| (r.y..r.y + r.h).all(|y| (r.x..r.x + r.w).all(|x| c.px[(y * c.stride + x) as usize] == before[(y * c.stride + x) as usize]));
+            assert!(same(button) && same(Rect::new(20, 300, 700, 100)), "{theme:?}: the text at {y} changed what stands beside it");
+        }
+        assert!(c.px != before, "{theme:?}: no text was drawn");
+    }
+    ui_set_theme(UiTheme::Gothic);
+}
+
 type Shape = (&'static str, fn(&mut Canvas, Rect));
 /// How many of the first of SHAPES may be as small as an icon.
 const SMALL: usize = 17;
 /// Every element that has a line, an edge, a dot or a pattern, with no text and no icon in it, drawn in a rect.
-const SHAPES: [Shape; 50] = [
+const SHAPES: [Shape; 57] = [
     ("a box", |c, r| ui_box(c, r, 16, 0, 3)),
     ("a primary box", |c, r| ui_box(c, r, 16, 0, 6)),
     ("a picked box", |c, r| ui_box(c, r, 16, 0, 9)),
@@ -440,6 +565,13 @@ const SHAPES: [Shape; 50] = [
         ui_seat(c, inside, control, 8);
     }),
     ("text on the desk", |c, r| gui_ground_text(c, r, FontFace::Bold, 44.0, "")),
+    ("a list's line", |c, r| ui_row_box(c, r, ButtonStyle::Plain)),
+    ("a panel with controls to its edges", |c, r| ui_panel_bare(c, r, 24, 6)),
+    ("a foot's bar", |c, r| ui_foot_bar(c, r, 12, 2)),
+    ("a categories' well", |c, r| ui_row_well(c, &[Rect { h: r.h / 2 - 8, ..r }, Rect { y: r.y + r.h / 2, h: r.h / 2, ..r }], Some(0))),
+    ("the groups of a tray", |c, r| ui_tray_break(c, r, Rect { h: 28, ..r }, r.y + 4, 3, 160)),
+    ("a tray's well", |c, r| _ = ui_tray_well(c, r, 6, 10, 0, 2)),
+    ("the line of a screen's controls", |c, r| ui_part_rule(c, r.x, r.x + r.w, r.y + 20, 3)),
 ];
 /// The middle of r.
 fn middle(r: Rect) -> (f32, f32) {

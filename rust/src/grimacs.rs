@@ -20,7 +20,7 @@
 //!   over a buffer's edits without a yes (grimacscmd.rs).
 
 use crate::fsview::StoragePath;
-use crate::globalui::{gui_ground_on, gui_page_panel_over, gui_page_panel_wide};
+use crate::globalui::{gui_ground_clear, gui_ground_on, gui_page_panel_over, gui_page_panel_wide};
 use crate::grimacscmd as cmd;
 use crate::grimacsdash::{dash_draw, dash_draw_item, dash_layout, DASH_ITEMS};
 use crate::grimacsinit::Found;
@@ -489,11 +489,12 @@ pub fn grimacs_frame(aw: i32, ah: i32, bottom: i32) -> GrimacsFrame {
     GrimacsFrame { body, mode, echo, head }
 }
 
-/// The panel all of it is on in a theme with a desk (globalui.rs, gui_ground_on): the page's, down past the echo row,
-/// which stands lower than the margin; the whole screen where there is no room for a header.
+/// The panel all of it is on in a theme with a desk (globalui.rs, gui_ground_on): the page's, but on past the screen's
+/// foot, as the echo row stands where the panel's lower edge would be; the whole screen where there is no room for a
+/// header.
 fn page_panel(aw: i32, ah: i32, head: bool) -> Rect {
     if head {
-        gui_page_panel_over(aw, ah - 3 * ui_unit())
+        gui_page_panel_over(aw, ah + 4 * ui_unit())
     } else {
         gui_page_panel_wide(aw, ah, false)
     }
@@ -723,7 +724,7 @@ pub(crate) fn paint_body(a: &mut App, full: bool, follow: bool) {
         // TRANSLATORS: the line over a capture buffer in Grimacs (org-capture's own words): C-c C-c and C-c C-k are
         // keys (keep them). One line of about 1700 px at 44 px in the fixed face.
         let msg = tr("Capture buffer. Finish ‘C-c C-c’, abort ‘C-c C-k’.");
-        font_draw_left(&mut a.screen, FontFace::Fixed, ui_text_size() * 0.85, r, msg, ui_gray(0x50));
+        font_draw_left(&mut a.screen, ui_mono(false), ui_text_size() * 0.85, r, msg, ui_gray(0x50));
     }
     let rects = paint_doc(a, full, follow, false);
     if full {
@@ -773,7 +774,7 @@ pub(crate) fn draw_mode(a: &mut App) -> Rect {
     let text = mode_now(a);
     canvas_fill(&mut a.screen, r, 0);
     let px = ui_text_size();
-    font_draw_left_name(&mut a.screen, FontFace::Fixed, px, Rect::new(r.x + ui_px(12.0), r.y, r.w - ui_px(24.0), r.h), &text, 255);
+    font_draw_left_name(&mut a.screen, ui_mono(false), px, Rect::new(r.x + ui_px(12.0), r.y, r.w - ui_px(24.0), r.h), &text, 255);
     st(a).mode_drawn = text;
     r
 }
@@ -781,8 +782,9 @@ pub(crate) fn draw_mode(a: &mut App) -> Rect {
 /// The echo row drawn: the chips, then the echo text; or the minibuffer's line while a paired keyboard's
 /// minibuffer is up. Returns its rect.
 pub(crate) fn draw_echo(a: &mut App) -> Rect {
-    let r = st(a).frame.echo;
-    canvas_fill(&mut a.screen, r, 255);
+    let (r, head) = (st(a).frame.echo, st(a).frame.head);
+    let panel = page_panel(a.w, a.h, head);
+    gui_ground_on(&mut a.screen, panel, r);
     // (the chips' hits as drawn now, never one more set of them each time the row is drawn again)
     hits_drop(st(a), H_CHIP);
     if st(a).mini.open && !st(a).mini.touch {
@@ -806,7 +808,7 @@ pub(crate) fn draw_echo(a: &mut App) -> Rect {
     st(a).chips = labels;
     let echo = st(a).echo.clone();
     let line = echo.lines().next().unwrap_or("");
-    font_draw_left_name(&mut a.screen, FontFace::Fixed, ui_text_size(), Rect::new(x + ui_px(12.0), r.y, (r.x + r.w - x - ui_px(12.0)).max(0), r.h), line, 0);
+    font_draw_left_name(&mut a.screen, ui_mono(false), ui_text_size(), Rect::new(x + ui_px(12.0), r.y, (r.x + r.w - x - ui_px(12.0)).max(0), r.h), line, 0);
     let s = st(a);
     for (cr, i) in chips {
         hits_add(&mut s.hits, cr, H_CHIP, i);
@@ -937,6 +939,9 @@ fn draw_wk(a: &mut App) {
     let nrows = wk.rows.len().div_ceil(cols).max(1) as i32;
     let h = ui_px(28.0) + ui_px(104.0) + nrows * rh + ui_px(40.0);
     let title = format!("{}-", wk.prefix);
+    // (in a theme with a desk the strip under the sheet is the page's own, with nothing left of the echo row's chips)
+    let panel = page_panel(aw, ah, st(a).frame.head);
+    gui_ground_clear(&mut a.screen, panel, Rect::new(0, ah - h, aw, h));
     let content = crate::globalui::gui_slide_up(&mut a.screen, aw, ah, h, &title);
     let cw = content.w / cols as i32;
     let px = ui_text_size();
@@ -944,10 +949,10 @@ fn draw_wk(a: &mut App) {
     for (i, row) in wk.rows.iter().enumerate() {
         let (cx, cy) = ((i / nrows as usize) as i32, (i % nrows as usize) as i32);
         let r = Rect::new(content.x + cx * cw, content.y + cy * rh, cw - ui_px(12.0), rh);
-        let kw = font_measure(FontFace::FixedBold, px, &row.key);
-        font_draw_left_name(&mut a.screen, FontFace::FixedBold, px, Rect::new(r.x, r.y, kw, r.h), &row.key, 0);
+        let kw = font_measure(ui_mono(true), px, &row.key);
+        font_draw_left_name(&mut a.screen, ui_mono(true), px, Rect::new(r.x, r.y, kw, r.h), &row.key, 0);
         let rest = format!(" → {}", row.desc);
-        font_draw_left_name(&mut a.screen, FontFace::Fixed, px, Rect::new(r.x + kw, r.y, (r.w - kw).max(0), r.h), &rest, if row.group { ui_gray(0x50) } else { 0 });
+        font_draw_left_name(&mut a.screen, ui_mono(false), px, Rect::new(r.x + kw, r.y, (r.w - kw).max(0), r.h), &rest, if row.group { ui_gray(0x50) } else { 0 });
         rects.push(r);
     }
     let area = Rect::new(content.x - ui_px(40.0), ah - h - ui_px(40.0), content.w + ui_px(80.0), h + ui_px(40.0));

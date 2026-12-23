@@ -834,7 +834,7 @@ pub(super) fn sel_draw(a: &mut App, r: Rect) {
             .map(|&(br, b)| ui_button_text_px(br, btn_label(b), ButtonStyle::Plain))
             .fold(f32::MAX, f32::min);
         let c = &mut a.screen;
-        ui_panel(c, bar, ui_px(24.0), ui_px(6.0));
+        ui_panel_bare(c, bar, ui_px(24.0), ui_px(6.0));
         for (k, (br, b)) in btns.iter().enumerate() {
             let mut label = btn_label(*b).to_string();
             if *b == SelBtn::Copy && nlinks > 0 {

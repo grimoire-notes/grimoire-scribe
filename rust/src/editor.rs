@@ -1565,6 +1565,8 @@ fn draw_panel(a: &mut App) {
     let mut x = p.x + ui_px(14.0);
     // (a column's width: the one column's panel less 14 px each side; two columns stand 14 px apart)
     let w = panel_w() - ui_px(28.0);
+    // (a column's buttons with the margin on both sides of them, for what parts two groups)
+    let column = |x: i32| rect_intersect(inside, Rect { x: x - ui_px(14.0), w: w + ui_px(28.0), ..inside });
     // Header: grip (drag) + collapse.
     let grip = Rect { x: p.x, y: p.y, w: p.w - ui_px(62.0), h: head_h() ,
     };
@@ -1573,7 +1575,9 @@ fn draw_panel(a: &mut App) {
     ui_icon(c, IconKind::Grip, Rect { x: p.x + ui_px(10.0), y: p.y + sc(14.0), w: ui_px(52.0), h: sc(52.0) ,
         }, 0,
     );
-    ui_icon(c, IconKind::Collapse, col, 0);
+    // (a unit clear of the tray's edge, where that is wide)
+    let back = (col.x + col.w + ui_unit() - inside.x - inside.w).max(0);
+    ui_icon(c, IconKind::Collapse, Rect { x: col.x - back, ..col }, 0);
     hits_add(&mut s.hits, grip, P_GRIP, 0);
     hits_add(&mut s.hits, rect_inflate(col, ui_px(10.0)), P_COLLAPSE, 0);
     s.panel_cells.extend([grip, rect_inflate(col, ui_px(10.0))]);
@@ -1657,7 +1661,7 @@ fn draw_panel(a: &mut App) {
     hits_add(&mut s.hits, pen, P_PENSET, 0);
     s.panel_cells.push(pen);
     y += btn_h() + gap();
-    ui_tray_break(c, x, w, y + div_h() / 2 - ui_px(6.0), ui_px(3.0), 160);
+    ui_tray_break(c, column(x), Rect::new(x, y - gap(), w, gap() + div_h()), y + div_h() / 2 - ui_px(6.0), ui_px(3.0), 160);
     y += div_h();
     let h = if s.open { s.cur_hist() } else { None };
     let cu = h.is_some_and(|i| history_can_undo(&s.hist[i].h));
@@ -1696,7 +1700,7 @@ fn draw_panel(a: &mut App) {
         x = p.x + panel_col2_dx();
         y = top;
     } else {
-        ui_tray_break(c, x, w, y + div_h() / 2 - ui_px(6.0), ui_px(3.0), 160);
+        ui_tray_break(c, column(x), Rect::new(x, y - gap(), w, gap() + div_h()), y + div_h() / 2 - ui_px(6.0), ui_px(3.0), 160);
         y += div_h();
     }
     let rp = Rect { x, y, w, h: btn_h() ,
@@ -1710,9 +1714,9 @@ fn draw_panel(a: &mut App) {
     y += btn_h() + gap();
     // (a page the Links bar is looking at shows its own number)
     let lab = panel_page_label(if s.peek.active { s.peek.index } else { s.index } + 1, s.nb.npages(), g_fit());
-    let lr = Rect { x: x - ui_px(6.0), y, w: panel_chip_w(), h: label_h() ,
+    let lr = Rect { x: x - panel_chip_out(), y, w: panel_chip_w(), h: label_h() ,
     };
-    ui_well(c, lr, ui_px(10.0), 0, ui_px(2.0)); // a tappable chip: opens Pages
+    let chip = ui_tray_well(c, lr, panel_chip_out(), ui_px(10.0), 0, ui_px(2.0)); // a tappable chip: opens Pages
     font_draw_centered(c, FontFace::Bold, panel_chip_px(g_fit()), lr, &lab, 0,
     );
     hits_add(&mut s.hits, lr, P_PAGES, 0);
@@ -1732,7 +1736,7 @@ fn draw_panel(a: &mut App) {
     hits_add(&mut s.hits, rl, P_LINKS, 0);
     s.panel_cells.push(rl);
     y += btn_h() + gap();
-    ui_tray_break(c, x, w, y + div_h() / 2 - ui_px(6.0), ui_px(3.0), 160);
+    ui_tray_break(c, column(x), Rect::new(x, y - gap(), w, gap() + div_h()), y + div_h() / 2 - ui_px(6.0), ui_px(3.0), 160);
     y += div_h();
     // Widgets, Paper, Settings and Library (icons only, like the rest of the panel).
     let rest: [(IconKind, i32); 4] = [
@@ -1751,7 +1755,7 @@ fn draw_panel(a: &mut App) {
     }
     // (the first two are the header's grip and its fold: they have no box)
     for &r in &s.panel_cells[2..] {
-        ui_seat(c, inside, r, gap());
+        ui_seat(c, inside, if r == lr { chip } else { r }, gap());
     }
 }
 
@@ -2145,7 +2149,7 @@ fn draw_paper_sheet(a: &mut App) {
         );
         // (Custom music... and Custom layout... as in New notebook, which says their room.)
         let label = if layout { tr("Custom layout...") } else if custom { tr("Custom music...") } else { paper_label(k) };
-        paper_tile_label(c, tr_, gap_, label, sel);
+        paper_tile_label(c, tr_, ui_px(10.0), gap_, label, sel);
         hits_add(
             &mut s.modal_hits,
             Rect { x: tr_.x, y: tr_.y, w: g.tw, h: g.th + ui_px(90.0) ,
@@ -2767,6 +2771,10 @@ fn blit_view(a: &mut App, r: Rect) {
             let paper = s.paper.px.as_deref().filter(|_| s.paper.w == pc.w && s.paper.h == pc.h).map(|p| (&p[..], s.paper.stride));
             blit_solid_edges(screen, pc, paper, s.zoom, s.ox, s.oy, r);
         }
+    }
+    let pc = &s.page_canvas;
+    if pc.w > 0 && pc.h > 0 && s.zoom > 0.0 {
+        draw_page_edge(screen, view_foot(pc, s.zoom, s.ox, s.oy), top, r);
     }
 }
 
@@ -3470,6 +3478,38 @@ fn desk_row(row: &mut [u8], x0: i32, y: i32) {
             }
         }
     }
+}
+
+/// The edge of the page on the desk, over r of the screen: `foot` is where the page is on it, and a side has an edge
+/// where the desk beside it shows some of itself past one. A theme whose chrome lies on a desk of dots has a black line
+/// there, two units wide or a little more: it ends on the dots' grid, so that no dot is cut. On the plain desk of
+/// alternate pixels the page's white is edge enough.
+fn draw_page_edge(screen: &mut Canvas, foot: Rect, top: i32, r: Rect) {
+    match spec().ground {
+        Ground::Paper => {}
+        Ground::Dots => {
+            let u = ui_unit();
+            let (x1, y1) = (foot.x + foot.w, foot.y + foot.h);
+            let before = |at: i32, start: i32| if at - start >= 4 * u { (at - 2 * u).div_euclid(u) * u } else { at };
+            let past = |at: i32, end: i32| if end - at >= 4 * u { -(-at - 2 * u).div_euclid(u) * u } else { at };
+            let (l, t) = (before(foot.x, 0), before(foot.y, top));
+            let (e, b) = (past(x1, screen.w), past(y1, screen.h));
+            for side in [
+                Rect::new(l, t, e - l, foot.y - t),
+                Rect::new(l, y1, e - l, b - y1),
+                Rect::new(l, foot.y, foot.x - l, foot.h),
+                Rect::new(x1, foot.y, e - x1, foot.h),
+            ] {
+                canvas_fill(screen, rect_intersect(side, r), 0);
+            }
+        }
+    }
+}
+
+/// Where a view of a page canvas pc is on the screen.
+fn view_foot(pc: &Canvas, zoom: f32, ox: f32, oy: f32) -> Rect {
+    let ((x0, x1), (y0, y1)) = (view_span(zoom, ox, pc.w), view_span(zoom, oy, pc.h));
+    Rect::new(x0, y0, x1 - x0, y1 - y0)
 }
 
 /// The desk (desk_px) over r of the screen (within its clip, as canvas_fill).
@@ -4216,7 +4256,7 @@ fn draw_widget_frame(a: &mut App, i: usize) {
     let Some(f) = s.widgets.frames.get_mut(i) else { return };
     let r = f.rect();
     let title = f.title_rect();
-    ui_box(c, r, ui_px(18.0), 0, ui_px(3.0));
+    ui_panel_bare(c, r, ui_px(18.0), ui_px(3.0));
     if f.layout.minimized {
         let icon = Rect { x: r.x + (r.w - ui_px(48.0)) / 2, y: r.y + (r.h - ui_px(48.0)) / 2, w: ui_px(48.0), h: ui_px(48.0) };
         ui_icon(c, f.def.icon, icon, 0);
@@ -4615,6 +4655,9 @@ fn compose(a: &mut App, r: Rect) {
                 blit_solid_edges(screen, pc, Some((paper, s.paper.stride)), zoom, ox, oy, r);
             }
         }
+        if pc.w > 0 && pc.h > 0 && zoom > 0.0 {
+            draw_page_edge(screen, view_foot(pc, zoom, ox, oy), top, r);
+        }
     } else if view_identity(a) {
         let App { screen, ed, .. } = a;
         canvas_blit(screen, &ed.as_deref().unwrap().page_canvas, r, r.x, r.y);
@@ -4679,7 +4722,8 @@ pub fn editor_status_groups(a: &App) -> crate::globalui::StatusGroups {
     let mut groups = crate::globalui::gui_status_groups_layout(a.w, panel, lw, rw);
     let popups = editor_bar_popups(a);
     for b in [&mut groups.left, &mut groups.right] {
-        if popups.iter().any(|p| rect_overlaps(*p, *b)) {
+        let reach = crate::globalui::gui_status_group_reach(a.w, *b);
+        if popups.iter().any(|p| rect_overlaps(*p, reach)) {
             *b = RECT_EMPTY;
         }
     }

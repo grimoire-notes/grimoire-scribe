@@ -822,7 +822,7 @@ pub fn pagesview_draw(v: &mut PagesView, a: &mut App, nb: &NotebookInfo, nav: &N
     let y = ah - ui_px(170.0);
     a.toast_floor = y; // keep a Copy page notice above the bottom controls when Pages reopens
     let c = &mut a.screen;
-    ui_hline(c, x0, x1, y, ui_px(3.0), 0);
+    ui_part_rule(c, x0, x1, y, ui_px(3.0));
     let pr = Rect { x: m, y: y + ui_px(15.0), w: ui_px(220.0), h: ui_px(140.0) };
     let nr = Rect { x: aw - m - ui_px(220.0), y: y + ui_px(15.0), w: ui_px(220.0), h: ui_px(140.0) };
     let screen = if v.index_tab { v.index_screen } else { v.screen };
@@ -1031,7 +1031,7 @@ fn draw_footer(v:&mut PagesView,a:&mut App,screens:i32,k:i32,all:bool,undo:Optio
     let (aw,ah)=(a.w,a.h);
     let y=ah-ui_px(170.0);
     let c=&mut a.screen;
-    gui_ground_on(c,index_panel(aw,ah),Rect::new(0,y,aw,ah-y));let (x0,x1)=gui_page_span(aw,index_panel(aw,ah));ui_hline(c,x0,x1,y,ui_px(3.0),0);
+    gui_ground_on(c,index_panel(aw,ah),Rect::new(0,y,aw,ah-y));let (x0,x1)=gui_page_span(aw,index_panel(aw,ah));ui_part_rule(c,x0,x1,y,ui_px(3.0));
     v.hits.h.retain(|h|h.r.y<y);
     let side=ui_px(120.0);let wide=ui_px(260.0);let gap=ui_px(12.0);
     // (no arrows since 2.0.0-rc.12: one finger flicked sideways, or the page-turn action, turns the screen)
@@ -1055,7 +1055,7 @@ fn draw_footer(v:&mut PagesView,a:&mut App,screens:i32,k:i32,all:bool,undo:Optio
         let enabled=match id{PG_PREV=>v.screen>0,PG_NEXT=>v.screen<screens-1,PG_COPY=>k==1,PG_MOVE|PG_COPY_TO|PG_DELETE=>k>0,_=>true};
         let r=Rect::new(x,y+ui_px(15.0),w,ui_px(140.0));x+=w+gap;
         let (icon,label)=match id {PG_PREV=>(IconKind::Prev,""),PG_NEW=>(IconKind::Plus,""),PG_COPY=>(IconKind::Copy,""),PG_MOVE=>(IconKind::Grip,""),PG_UNDO_MOVE|PG_UNDO_ADD=>(IconKind::Undo,""),PG_REDO=>(IconKind::Redo,""),PG_COPY_TO=>(IconKind::Notebook,""),PG_NEXT=>(IconKind::Next,""),PG_MULTI=>(IconKind::None,tr("Multi-select")),PG_ALL=>(IconKind::None,if all{tr("Select none")}else{tr("Select all")}),PG_DELETE=>(IconKind::Trash,""),_=>(IconKind::Search,"")};
-        ui_button(c,r,icon,label,if !enabled{ButtonStyle::Disabled}else if id==PG_MULTI&&v.multi_select{ButtonStyle::Selected}else{ButtonStyle::Plain});
+        ui_button(c,ui_foot_box(r,ah),icon,label,if !enabled{ButtonStyle::Disabled}else if id==PG_MULTI&&v.multi_select{ButtonStyle::Selected}else{ButtonStyle::Plain});
         if enabled {hits_add(&mut v.hits,r,id,0);}
     }
 }
@@ -1085,8 +1085,7 @@ fn draw_tile(v:&mut PagesView,a:&mut App,nb:&NotebookInfo,nav:&Nav,slot:i32,i:i3
     }
     ui_picture_frame(&mut a.screen,image,0,0,ui_px(2.0));
     if !v.picking && v.sel.get(i as usize)==Some(&true) {
-        let inner=rect_inflate(image,-ui_px(7.0));
-        ui_frame(&mut a.screen,inner,0,0,false,ui_px(4.0));
+        ui_picture_ticked(&mut a.screen,image);
     }
     let name=nav_name(nav,pid);
     let mut label=if name.is_empty(){format!("{}",i+1)}else{format!("{} · {}",i+1,name)};
@@ -1221,7 +1220,7 @@ fn draw_context(v:&mut PagesView,a:&mut App,nb:&NotebookInfo,nav:&Nav,page:i32) 
         let enabled=nb.page_ids.get(page as usize).is_some() && (id!=PG_CONTEXT_RENAME || nav.writable);
         let st=if enabled{ButtonStyle::Plain}else{ButtonStyle::Disabled};
         let fg=ui_ink(st);
-        ui_state_box(&mut a.screen,r,ui_px(16.0),st,ui_px(3.0));
+        ui_row_state_box(&mut a.screen,r,ui_px(16.0),st,ui_px(3.0));
         let b=ui_room(r);
         if icon!=IconKind::None {
             ui_icon(&mut a.screen,icon,Rect::new(b.x+ui_px(20.0),b.y+ui_px(15.0),b.h-ui_px(30.0),b.h-ui_px(30.0)),fg);

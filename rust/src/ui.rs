@@ -10,7 +10,7 @@
 use crate::pixelicons::{pixel_icon, pixel_icon_hollow, pixel_picture, PIXEL_SHAPES, PIXEL_SHAPES_OFF};
 use crate::prelude::*;
 use crate::relief::*;
-use crate::theme::{Checkbox, Corners, Edge, Grays, Ground, HairRule, Icons, LightEdge, Relief, Rule, Shade, SheetTitle, SliderShape, Strokes};
+use crate::theme::{Checkbox, Corners, Edge, Grays, Ground, HairRule, Icons, LabelFit, LightEdge, Mono, Relief, RowShape, Rule, Shade, SheetTitle, SliderShape, Strokes};
 use std::cell::Cell;
 
 // ui.c: widgets, in the theme in use: each asks its row (theme.rs, spec) for the shape and the measures it
@@ -198,12 +198,42 @@ pub fn ui_box(c: &mut Canvas, r: Rect, radius: i32, gray: u8, t: i32) {
     }
 }
 
+/// The white plate an icon stands on in a line of a list, in a line t wide: a box, but a line alone where the list has no
+/// boxes of its own (theme.rs, RowShape::Ruled): it is no button.
+pub fn ui_icon_plate(c: &mut Canvas, r: Rect, radius: i32, t: i32) {
+    match spec().rows {
+        RowShape::Card => ui_box(c, r, radius, 0, t),
+        RowShape::Ruled => flat_box(c, r, radius, 0, ui_unit()),
+    }
+}
+
 /// A box that stands over a screen: a popup, a held thing's card, the editor's toolbar. As `ui_box`, with one line
 /// round it in a theme with relief however thick `t` is.
 pub fn ui_panel(c: &mut Canvas, r: Rect, radius: i32, t: i32) {
     match spec().relief {
         Relief::Flat => flat_box(c, r, radius, 0, t),
         Relief::Bevel => relief_raised(c, r, 1, 2, spec().light_edge),
+    }
+}
+
+/// The same for a panel whose controls stand near its edges (the selection's bar, a widget's window), and so with no dots
+/// inside it.
+pub fn ui_panel_bare(c: &mut Canvas, r: Rect, radius: i32, t: i32) {
+    match spec().relief {
+        Relief::Flat => flat_box(c, r, radius, 0, t),
+        Relief::Bevel => relief_raised(c, r, 1, 2, LightEdge::Bare),
+    }
+}
+
+/// The bar of controls r at a screen's foot, one line t wide round it, or in a theme with relief white with a groove over
+/// it, from the end of the gap above: the controls in it have edges enough.
+pub fn ui_foot_bar(c: &mut Canvas, r: Rect, radius: i32, t: i32) {
+    match spec().relief {
+        Relief::Flat => flat_box(c, r, radius, 0, t),
+        Relief::Bevel => {
+            canvas_fill(c, r, 255);
+            relief_groove(c, r.x, r.x + r.w, r.y - 2 * ui_unit());
+        }
     }
 }
 
@@ -249,6 +279,37 @@ pub fn ui_picture_frame(c: &mut Canvas, r: Rect, radius: i32, gray: u8, t: i32) 
             }
         }
         Relief::Flat | Relief::Bevel => {}
+    }
+}
+
+/// The mark of a picture r that is ticked among others, over its frame: a second line inside it, or in a theme with relief
+/// a plain frame of three units with two of white inside it, and a check on black in the corner.
+pub fn ui_picture_ticked(c: &mut Canvas, r: Rect) {
+    match spec().relief {
+        Relief::Flat => ui_frame(c, rect_inflate(r, -ui_px(7.0)), 0, 0, false, ui_px(4.0)),
+        Relief::Bevel => {
+            let u = ui_unit();
+            canvas_rect_outline(c, rect_inflate(r, -3 * u), 2 * u, 255);
+            canvas_rect_outline(c, r, 3 * u, 0);
+            let side = (17 * u).min(r.w / 2).min(r.h / 2);
+            let mark = Rect::new(r.x + r.w - side, r.y, side, side);
+            canvas_fill(c, Rect::new(mark.x - 2 * u, mark.y, mark.w + 2 * u, mark.h + 2 * u), 255);
+            canvas_fill(c, mark, 0);
+            ui_icon(c, IconKind::Check, rect_inflate(mark, -2 * u), 255);
+            canvas_rect_outline(c, r, 3 * u, 0);
+        }
+    }
+}
+
+/// The caption r of a picture, the picked one of a set or not, before its text is drawn, and the ink of that: in a theme
+/// with relief the picked one's is a black bar under its frame, white on it.
+pub fn ui_caption(c: &mut Canvas, r: Rect, picked: bool, gray: u8) -> u8 {
+    match spec().relief {
+        Relief::Bevel if picked => {
+            canvas_fill(c, r, 0);
+            255
+        }
+        Relief::Flat | Relief::Bevel => ui_gray(gray),
     }
 }
 
@@ -314,11 +375,53 @@ pub fn ui_seat(c: &mut Canvas, inside: Rect, r: Rect, gap: i32) {
     }
 }
 
-/// What parts two groups of a tray's controls: a light line at y from x, w px wide, or the desk between them alone.
-pub fn ui_tray_break(c: &mut Canvas, x: i32, w: i32, y: i32, t: i32, gray: u8) {
+/// What parts two groups of a tray's controls, in `space`, the place between the two: a light line at y, or on a desk
+/// white from side to side of the column (`inside`), with a groove across its middle, or the groove's line alone where there
+/// is no room for the groove.
+pub fn ui_tray_break(c: &mut Canvas, inside: Rect, space: Rect, y: i32, t: i32, gray: u8) {
     match spec().ground {
-        Ground::Paper => ui_divider(c, x, x + w, y, t, gray),
-        Ground::Dots => {}
+        Ground::Paper => ui_divider(c, space.x, space.x + space.w, y, t, gray),
+        Ground::Dots => {
+            canvas_fill(c, Rect::new(inside.x, space.y, inside.w, space.h), 255);
+            let (u, x1) = (ui_unit(), space.x + space.w);
+            if space.h >= relief_groove_h() + 2 * u {
+                relief_groove(c, space.x, x1, space.y + (space.h - relief_groove_h()) / 2);
+            } else {
+                canvas_fill(c, Rect::new(space.x, space.y + (space.h - u) / 2, space.w, u), 0);
+            }
+        }
+    }
+}
+
+/// The well among a tray's buttons that says a value, `out` px wider than they are on each side: on a desk as wide as
+/// they are, and shallow, so that the value has the room. Returns the box it drew.
+pub fn ui_tray_well(c: &mut Canvas, r: Rect, out: i32, radius: i32, gray: u8, t: i32) -> Rect {
+    match spec().ground {
+        Ground::Paper => {
+            ui_well(c, r, radius, gray, t);
+            r
+        }
+        Ground::Dots => {
+            let at = Rect::new(r.x + out, r.y, r.w - 2 * out, r.h);
+            relief_well(c, at, 1, LightEdge::Bare, 255);
+            at
+        }
+    }
+}
+/// How wide the value in it may be.
+pub fn ui_tray_well_room(w: i32, out: i32) -> i32 {
+    match spec().ground {
+        Ground::Paper => w,
+        Ground::Dots => w - 2 * out - 4 * ui_unit(),
+    }
+}
+
+/// The box of a button at the screen's foot, of the place r it is tapped in: in a theme with relief it ends where a
+/// keyboard docked there ends (keyboard.rs), so that none of its heavy edge shows under the keys.
+pub fn ui_foot_box(r: Rect, screen_h: i32) -> Rect {
+    match spec().relief {
+        Relief::Flat => r,
+        Relief::Bevel => Rect { h: r.h.min(screen_h - crate::keyboard::keyboard_foot() - r.y), ..r },
     }
 }
 
@@ -629,6 +732,18 @@ pub fn ui_dim(c: &mut Canvas, r: Rect) {
     }
 }
 
+/// The face of the chrome's text in columns, regular or bold (theme.rs, Mono).
+pub fn ui_mono(bold: bool) -> FontFace {
+    match spec().mono {
+        Mono::Text if font_is_even(FontFace::Regular) => {
+            if bold { FontFace::Bold } else { FontFace::Regular }
+        }
+        Mono::Fixed | Mono::Text => {
+            if bold { FontFace::FixedBold } else { FontFace::Fixed }
+        }
+    }
+}
+
 /// The ink of a control's text and icon in the state `st` (a disabled one's ends with `ui_cut`).
 pub fn ui_ink(st: ButtonStyle) -> u8 {
     match st {
@@ -711,6 +826,15 @@ pub fn ui_rule(c: &mut Canvas, x0: i32, x1: i32, y: i32, t: i32, gray: u8) {
             canvas_hline(c, x0, x1, y + t + ui_px(5.0), ui_px(2.0), gray);
         }
         Rule::Etched => relief_groove(c, x0, x1, y),
+    }
+}
+
+/// A line t wide at y that parts a screen's controls from what is on it: under tabs, over a row of buttons. A groove, its
+/// foot where the line is, in a theme whose rules are.
+pub fn ui_part_rule(c: &mut Canvas, x0: i32, x1: i32, y: i32, t: i32) {
+    match spec().rule {
+        Rule::Single | Rule::ThickOverThin => canvas_hline(c, x0, x1, y, t, 0),
+        Rule::Etched => relief_groove(c, x0, x1, y - 2 * ui_unit()),
     }
 }
 
@@ -1119,7 +1243,8 @@ pub fn ui_button_hollow(c: &mut Canvas, r: Rect, icon: IconKind, st: ButtonStyle
 /// The size ui_button draws a label alone at in r (the small size where it takes two lines), and
 /// such a button with its label at px instead (one line at px, else two): a grid of buttons draws
 /// every label at the smallest size any of them needs, rather than each at its own. (A label that in a pixel font
-/// goes on its two lines only a whole step under the small size, font_label_px, needs that.)
+/// goes on its two lines only a whole step under the small size, font_label_px, needs that; and where a list's labels
+/// keep one size, one that two lines at the usual size hold needs no other.)
 pub fn ui_button_text_px(r: Rect, label: &str, st: ButtonStyle) -> f32 {
     if label.is_empty() {
         return 0.0;
@@ -1129,7 +1254,9 @@ pub fn ui_button_text_px(r: Rect, label: &str, st: ButtonStyle) -> f32 {
     let min = ts.min(ui_small_size());
     let w = r.w - label_edges(r.w, r.h, st);
     let s = font_fit_px(FontFace::Caps, ts, min, label, w);
-    if s > 0.0 {
+    if s < ts && two_lines_at(FontFace::Caps, ts, Rect { w, h: in_h, ..r }, label, 2) {
+        ts
+    } else if s > 0.0 {
         s
     } else {
         font_label_px(FontFace::Caps, min, label, w, text_lines(FontFace::Caps, min, in_h, 2))
@@ -1207,6 +1334,119 @@ pub fn ui_card(c: &mut Canvas, r: Rect, st: ButtonStyle) {
     }
 }
 
+/// The box of one line of a list, all of it inside r: a card (`ui_card`), or in a theme that rules its lists
+/// (theme.rs, RowShape::Ruled) the page's white over a line of dots, and black for the chosen one. What the line holds
+/// stands where a card would have it, in its `ui_room`.
+pub fn ui_row_box(c: &mut Canvas, r: Rect, st: ButtonStyle) {
+    if !ruled_row(c, r, st) {
+        ui_card(c, r, st);
+    }
+}
+
+/// The same for a list whose lines are boxes as buttons are (`ui_state_box`): a menu's.
+pub fn ui_row_state_box(c: &mut Canvas, r: Rect, radius: i32, st: ButtonStyle, t: i32) {
+    if !ruled_row(c, r, st) {
+        ui_state_box(c, r, radius, st, t);
+    }
+}
+
+/// The same for a plain line of a popup's list that ends at the popup's own edge: the `last` of them has no line of dots
+/// under it, which would run along that edge.
+pub fn ui_row_end_box(c: &mut Canvas, r: Rect, radius: i32, t: i32, last: bool) {
+    match spec().rows {
+        RowShape::Ruled if last => canvas_fill(c, r, 255),
+        RowShape::Card | RowShape::Ruled => ui_row_state_box(c, r, radius, ButtonStyle::Plain, t),
+    }
+}
+
+/// The same for one of several that may be picked, in a line t wide that is `thick` for a picked one; a theme that rules
+/// its lists has that one black. Returns the ink of what stands in it.
+pub fn ui_row_pick_box(c: &mut Canvas, r: Rect, radius: i32, picked: bool, thick: i32, t: i32) -> u8 {
+    let st = if picked { ButtonStyle::Selected } else { ButtonStyle::Plain };
+    if ruled_row(c, r, st) {
+        return ui_ink(st);
+    }
+    ui_box(c, r, radius, 0, if picked { thick } else { t });
+    0
+}
+
+// A line of a list in a theme that rules its lists; false where it is a box: in one that does not, and the main one of
+// a set.
+fn ruled_row(c: &mut Canvas, r: Rect, st: ButtonStyle) -> bool {
+    match (spec().rows, st) {
+        (RowShape::Card, _) | (RowShape::Ruled, ButtonStyle::Primary) => return false,
+        (RowShape::Ruled, ButtonStyle::Selected) => canvas_fill(c, r, 0),
+        (RowShape::Ruled, ButtonStyle::Plain | ButtonStyle::Disabled) => {
+            let u = ui_unit();
+            canvas_fill(c, r, 255);
+            dots_across(c, r.x, r.x + r.w, r.y + r.h - u, 0);
+        }
+    }
+    true
+}
+
+/// The size of a label that a list draws smaller than its other labels: the small size, or the text's own where the
+/// labels of a list keep one size.
+pub fn ui_row_small_size() -> f32 {
+    match spec().label_fit {
+        LabelFit::Each => ui_small_size(),
+        LabelFit::Together => ui_text_size(),
+    }
+}
+
+/// Whether a list's lines have no boxes of their own.
+pub fn ui_lists_are_ruled() -> bool {
+    match spec().rows {
+        RowShape::Card => false,
+        RowShape::Ruled => true,
+    }
+}
+
+/// The box of a line that says something and does nothing: a card, or nothing at all in a theme that rules its lists. Its
+/// text is as the page's there, and gray on a card.
+pub fn ui_note_box(c: &mut Canvas, r: Rect, st: ButtonStyle) -> ButtonStyle {
+    match spec().rows {
+        RowShape::Card => {
+            ui_card(c, r, st);
+            st
+        }
+        RowShape::Ruled => {
+            canvas_fill(c, r, 255);
+            ButtonStyle::Plain
+        }
+    }
+}
+
+/// The boxes of a list that is one choice (Settings' categories), `rows` from top to bottom and `on` the chosen one: a
+/// card each, or in a theme that rules its lists one well round them all, lines of dots between them and the chosen one
+/// black out to the well's edges. What each holds is `ui_row_face`'s.
+pub fn ui_row_well(c: &mut Canvas, rows: &[Rect], on: Option<usize>) {
+    match spec().rows {
+        RowShape::Card => {
+            for (i, r) in rows.iter().enumerate() {
+                ui_card(c, *r, if on == Some(i) { ButtonStyle::Selected } else { ButtonStyle::Plain });
+            }
+        }
+        RowShape::Ruled => {
+            let u = ui_unit();
+            let all = rows.iter().fold(RECT_EMPTY, |a, r| rect_union(a, *r));
+            if rect_is_empty(all) {
+                return;
+            }
+            relief_well(c, all, 2, spec().light_edge, 255);
+            for (i, p) in rows.windows(2).enumerate() {
+                if on != Some(i) && on != Some(i + 1) {
+                    let (a, b) = (p[0].y + p[0].h, p[1].y);
+                    dots_across(c, all.x + 4 * u, all.x + all.w - 3 * u, a + (b - a - u) / 2, 0);
+                }
+            }
+            if let Some(r) = on.and_then(|i| rows.get(i)) {
+                canvas_fill(c, *r, 0);
+            }
+        }
+    }
+}
+
 /// Settings' switch, at the right end of its card: a track with the knob at the side its state is on,
 /// as Updates' branch has it and every on/off row in Settings.
 pub fn ui_switch(c: &mut Canvas, r: Rect, on: bool) {
@@ -1216,14 +1456,18 @@ pub fn ui_switch(c: &mut Canvas, r: Rect, on: bool) {
     let track = Rect::new(r.x + r.w - ui_px(30.0) - sw_w, r.y + (r.h - sw_h) / 2, sw_w, sw_h);
     match spec().relief {
         Relief::Bevel => {
-            // A well, black when on, with a raised knob in it a unit clear of its edges.
+            // A well with a raised knob in it a unit clear of its edges; when on, black, and the knob a white square as large.
             let u = ui_unit();
             let track = Rect::new(track.x, track.y, track.w / u * u, track.h / u * u);
             let heavy = if relief_fits(track) { 2 } else { 1 };
             relief_well(c, track, heavy, LightEdge::Bare, if on { 0 } else { 255 });
             let kw = track.h - (heavy + 4) * u;
-            let y = track.y + (heavy + 2) * u;
-            relief_knob(c, Rect::new(if on { track.x + track.w - 2 * u - kw } else { track.x + (heavy + 2) * u }, y, kw, kw), 1, 1);
+            let y = track.y + (track.h - kw) / 2 / u * u;
+            if on {
+                canvas_fill(c, Rect::new(track.x + track.w - (y - track.y) - kw, y, kw, kw), 255);
+            } else {
+                relief_knob(c, Rect::new(track.x + (heavy + 2) * u, track.y + (heavy + 2) * u, kw, kw), 1, 1);
+            }
             return;
         }
         Relief::Flat => {}
@@ -1251,20 +1495,34 @@ pub struct Row<'a> {
     pub switch: Option<bool>,
     /// true: the label holds a name from the device (ui_text_name's rules).
     pub name: bool,
+    /// What the row is, where a theme draws the two apart.
+    pub kind: RowKind,
+}
+
+/// What a `Row` is beside a line of its list.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum RowKind {
+    /// one of the list
+    #[default]
+    Line,
+    /// a button that has a row's shape: Settings' Exit
+    Button,
+    /// it says something and does nothing: why a list is empty
+    Note,
 }
 
 impl<'a> Row<'a> {
     /// A row that opens a page or a sheet.
     pub const fn new(icon: IconKind, label: &'a str) -> Row<'a> {
-        Row { icon, label, style: ButtonStyle::Plain, font: FontFace::Regular, switch: None, name: false }
+        Row { icon, label, style: ButtonStyle::Plain, font: FontFace::Regular, switch: None, name: false, kind: RowKind::Line }
     }
     /// An on/off row, its switch at the right end.
     pub const fn toggled(icon: IconKind, label: &'a str, on: bool) -> Row<'a> {
-        Row { icon, label, style: ButtonStyle::Plain, font: FontFace::Regular, switch: Some(on), name: false }
+        Row { icon, label, style: ButtonStyle::Plain, font: FontFace::Regular, switch: Some(on), name: false, kind: RowKind::Line }
     }
     /// The row in use in a list of choices (a filled card, white on black).
     pub const fn selected(icon: IconKind, label: &'a str) -> Row<'a> {
-        Row { icon, label, style: ButtonStyle::Selected, font: FontFace::Regular, switch: None, name: false }
+        Row { icon, label, style: ButtonStyle::Selected, font: FontFace::Regular, switch: None, name: false, kind: RowKind::Line }
     }
     pub const fn bold(mut self) -> Row<'a> {
         self.font = FontFace::Bold;
@@ -1274,9 +1532,20 @@ impl<'a> Row<'a> {
         self.name = true;
         self
     }
+    /// A button with a row's shape.
+    pub const fn button(mut self) -> Row<'a> {
+        self.kind = RowKind::Button;
+        self
+    }
+    /// A row that says something and does nothing.
+    pub const fn note(mut self) -> Row<'a> {
+        self.style = ButtonStyle::Disabled;
+        self.kind = RowKind::Note;
+        self
+    }
 }
 
-/// The one row every list draws: the card, its icon, its label, and the switch of an on/off row.
+/// The one row every list draws: its box, its icon, its label, and the switch of an on/off row.
 /// The label takes the room left between the icon and the switch and follows its rules (ui_text):
 /// one line at the text size, a smaller size, or two lines before a translation is ever cut short.
 pub fn ui_row(c: &mut Canvas, r: Rect, row: &Row) {
@@ -1289,11 +1558,25 @@ pub fn ui_row_app_icon(c: &mut Canvas, r: Rect, row: &Row, icon: &AppIcon) {
     ui_row_with(c, r, row, Some(icon));
 }
 
+/// What a row holds, on a box that is drawn already (`ui_row_well`).
+pub fn ui_row_face(c: &mut Canvas, r: Rect, row: &Row) {
+    row_face(c, r, row, None);
+}
+
 fn ui_row_with(c: &mut Canvas, r: Rect, row: &Row, app_icon: Option<&AppIcon>) {
     if r.w <= 0 || r.h <= 0 {
         return;
     }
-    ui_card(c, r, row.style);
+    let mut row = *row;
+    match row.kind {
+        RowKind::Line => ui_row_box(c, r, row.style),
+        RowKind::Button => ui_card(c, r, row.style),
+        RowKind::Note => row.style = ui_note_box(c, r, row.style),
+    }
+    row_face(c, r, &row, app_icon);
+}
+
+fn row_face(c: &mut Canvas, r: Rect, row: &Row, app_icon: Option<&AppIcon>) {
     let (card, r) = (r, ui_room(r));
     let fg = ui_ink(row.style);
     let isz = ui_row_icon();
@@ -1598,18 +1881,12 @@ pub fn ui_slider_drag_to(s: &mut Slider, drag: &mut SliderDrag, x: f32, y: f32, 
 /// what a sheet's edges and title take, for a sheet sized to what it holds (about.rs).
 pub fn ui_sheet_inner(card: Rect, titled: bool) -> Rect {
     let t = spec();
-    // (the shade at a sheet's right and bottom and the heavy edge beside it take more than the edge across from them)
-    let shift = match t.sheet_shade {
-        Shade::Bare => 0,
-        Shade::Checker => 2 * ui_unit(),
-    };
-    let r = if titled {
+    if titled {
         let th = ui_px(t.sheet_title_h);
         rect_inflate(Rect { y: card.y + th, h: card.h - th, ..card }, -ui_px(t.sheet_inset))
     } else {
         rect_inflate(card, -ui_px(t.sheet_bare_inset))
-    };
-    Rect { x: r.x - shift, y: r.y - shift, ..r }
+    }
 }
 
 /// How deep a sheet's shade is, in units.
@@ -1832,7 +2109,8 @@ fn text_lines(f: FontFace, px: f32, h: i32, max_lines: i32) -> i32 {
 /// has only whole steps, 44 px to 34 px being the one that counts); else on up to max_lines lines
 /// at min_px, as many as r's height holds; only then cut short (which the overflow hook hears of).
 /// Centered both ways, or left-aligned and centered vertically. Text that fits is drawn exactly as
-/// font_draw_centered or font_draw_left draws it.
+/// font_draw_centered or font_draw_left draws it. Where a list's labels keep one size (theme.rs, LabelFit), a text that
+/// two lines at px hold has those before it comes down.
 pub fn ui_text(c: &mut Canvas, f: FontFace, mut px: f32, mut min_px: f32, r: Rect, text: &str, max_lines: i32, center: bool, gray: u8,
 ) {
     if min_px > px {
@@ -1840,7 +2118,10 @@ pub fn ui_text(c: &mut Canvas, f: FontFace, mut px: f32, mut min_px: f32, r: Rec
     }
     if font_measure(f, px, text) > r.w {
         let s = font_fit_px(f, px, min_px, text, r.w);
-        if s > 0.0 {
+        if two_lines_at(f, px, r, text, max_lines) {
+            font_draw_wrapped(c, f, px, r, text, 2, 0, center, gray);
+            return;
+        } else if s > 0.0 {
             px = s;
         } else {
             font_draw_wrapped(c, f, min_px, r, text, text_lines(f, min_px, r.h, max_lines), 0, center, gray);
@@ -1853,17 +2134,91 @@ pub fn ui_text(c: &mut Canvas, f: FontFace, mut px: f32, mut min_px: f32, r: Rec
         font_draw_left(c, f, px, r, text, gray);
     }
 }
+/// Whether a text too long for one line at px takes a second at the same size rather than a size down: where r has two
+/// units free above the two and below them, so that they stand clear of a box's edge.
+fn two_lines_at(f: FontFace, px: f32, r: Rect, text: &str, max_lines: i32) -> bool {
+    match spec().label_fit {
+        LabelFit::Each => false,
+        LabelFit::Together => {
+            text_lines(f, px, r.h - 4 * ui_unit(), max_lines) >= 2 && font_wrap_lines(f, px, text, r.w, None) == 2 && font_label_px(f, px, text, r.w, 2) == px
+        }
+    }
+}
 /// The same adaptive sizing for arbitrary notebook/folder names. Their final ellipsis is
 /// intentional, as in font_draw_left_name, rather than a translation-fit error.
 pub fn ui_text_name(c:&mut Canvas,f:FontFace,px:f32,min_px:f32,r:Rect,text:&str,max_lines:i32,gray:u8) {
     let min_px=min_px.min(px);
     let size=font_fit_px(f,px,min_px,text,r.w);
-    if size>0.0 {font_draw_left_name(c,f,size,r,text,gray);}
+    if size<px && two_lines_at(f,px,r,text,max_lines) {font_draw_wrapped_name(c,f,px,r,text,2,gray);}
+    else if size>0.0 {font_draw_left_name(c,f,size,r,text,gray);}
     else {
         let lh=(font_ascent(f,min_px)+font_descent(f,min_px)).max(1);
         font_draw_wrapped_name(c,f,min_px,r,text,max_lines.min((r.h/lh).max(1)),gray);
     }
 }
+/// The size, from px down to min_px, of the labels of choices side by side, each with the width it has: px, for each of
+/// them to come down by itself, or where they keep one size the least that any of them needs.
+pub fn ui_choices_px(f: FontFace, px: f32, min_px: f32, labels: &[(&str, i32)]) -> f32 {
+    match spec().label_fit {
+        LabelFit::Each => px,
+        LabelFit::Together => labels.iter().map(|&(text, w)| font_fit_px(f, px, min_px, text, w)).fold(px, |least, s| if s > 0.0 { least.min(s) } else { min_px }),
+    }
+}
+
+/// Over the text and the icon of a control that does nothing now when `off`, and the text and icon alone: `draw` draws
+/// them in r, and what a theme without grays cuts of them (`ui_cut`) has what was there before.
+pub fn ui_cut_over(c: &mut Canvas, r: Rect, off: bool, draw: impl FnOnce(&mut Canvas)) {
+    match spec().grays {
+        Grays::Cut if off => relief_cut_over(c, r, draw),
+        Grays::Shown | Grays::Cut => draw(c),
+    }
+}
+
+/// Whether a mark across a plot g at x is told from the plot's own line: always where the marks are gray; within two
+/// units of the line it only thickens it.
+pub fn ui_plot_marks(g: Rect, x: i32) -> bool {
+    match spec().hair_rule {
+        HairRule::Gray => true,
+        HairRule::Dotted => x >= g.x + 2 * ui_unit() && x <= g.x + g.w - 3 * ui_unit(),
+    }
+}
+/// The line round a plot g, t px wide, once more over its grid: a dotted rule lies on white, which takes a piece of the
+/// line at each of its ends.
+pub fn ui_plot_frame(c: &mut Canvas, g: Rect, t: i32) {
+    match spec().hair_rule {
+        HairRule::Gray => {}
+        HairRule::Dotted => canvas_rect_outline(c, g, ui_stroke(t), 0),
+    }
+}
+
+/// The part of a sample's place r (`ui_sample_edge`) that a sample larger than it may reach: a unit clear of the
+/// control's own edge in a theme that draws no line round it.
+pub fn ui_sample_room(r: Rect) -> Rect {
+    match spec().grays {
+        Grays::Shown => r,
+        Grays::Cut => rect_inflate(r, -ui_unit()),
+    }
+}
+
+/// A sheet's question in the slot r above its answers, where a theme's titles stand over a groove: the same, if it has
+/// one line's room. False, and nothing drawn, in the others.
+pub fn ui_sheet_question(c: &mut Canvas, r: Rect, text: &str) -> bool {
+    let t = spec();
+    match t.sheet_title {
+        SheetTitle::Centred | SheetTitle::Left => false,
+        SheetTitle::CentredEtched => {
+            let px = font_fit_px(t.sheet_title_face, ui_title_size() * t.sheet_title_size, ui_title_size(), text, r.w);
+            if px <= 0.0 {
+                return false;
+            }
+            let y = r.y + r.h - relief_groove_h();
+            font_draw_centered(c, t.sheet_title_face, px, Rect::new(r.x, r.y, r.w, y - r.y - ui_unit()), text, 0);
+            relief_groove(c, r.x, r.x + r.w, y);
+            true
+        }
+    }
+}
+
 /// The width a box needs for its text: the text at px with pad on each side, kept within
 /// [min_w, max_w], for a chip or a button that grows with its label instead of cutting it.
 pub fn ui_text_box_w(f: FontFace, px: f32, text: &str, pad: i32, min_w: i32, max_w: i32) -> i32 {

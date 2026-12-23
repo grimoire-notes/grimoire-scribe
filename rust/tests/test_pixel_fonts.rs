@@ -452,7 +452,7 @@ fn the_blocks_of_a_size() {
 }
 
 // A pixel font of the owner's own is drawn in whole blocks, whatever its units: its text pure black and pure white,
-// every advance whole blocks, its line too; the icon that is on no grid is smooth, at the size of those blocks.
+// every advance whole blocks, its line too; the icon that is on no grid is smooth, or in Retro black and white, at the size of those blocks.
 fn a_pixel_font_of_the_owners_own_is_drawn_in_blocks() {
     let text = "The quick brown fox 0123456789 {x} [y] WAVE";
     for theme in UiTheme::ALL {
@@ -478,9 +478,10 @@ fn a_pixel_font_of_the_owners_own_is_drawn_in_blocks() {
                     }
                 }
             }
-            // the icon: smooth, as high as it is at the size of the blocks, on whole blocks of advance
+            // the icon: smooth (in Retro black and white), as high as it is at the size of the blocks, on whole blocks of
+            // advance
             let (c, w) = drawn(FontFace::Regular, px, &PIXEL_ICON.to_string());
-            check!(c.px.iter().any(|&v| v != 0 && v != 255) && w == PIXEL_ICON_ADVANCE * k);
+            check!(pure(&c) == (theme == UiTheme::Retro) && w == PIXEL_ICON_ADVANCE * k);
             let ink: Vec<i32> = (0..c.h).filter(|y| c.px[(y * c.stride) as usize..][..c.w as usize].iter().any(|&v| v < 255)).collect();
             check!((ink.len() as f32 - (PIXEL_ICON_HIGH * PIXEL_ROWS * k) as f32 / UPEM as f32).abs() <= 2.0);
             // between letters it leaves them where they are
@@ -726,7 +727,7 @@ fn a_label_is_measured_at_the_size_it_is_drawn_at() {
     check!(font_measure(FontFace::Regular, ls, caption) <= tile.w && font_measure(FontFace::Bold, ls, caption) > tile.w + gap);
     for selected in [false, true] {
         let mut c = canvas();
-        paper_tile_label(&mut c, tile, gap, caption, selected);
+        paper_tile_label(&mut c, tile, ui_px(10.0), gap, caption, selected);
         let (top, bottom, left, right) = ink(&c);
         // (two lines of 33 px, 40 apart, for the bold; the regular has the one it fits on)
         check!((bottom - top > 50) == selected && left >= tile.x && right < tile.x + tile.w);

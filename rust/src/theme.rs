@@ -154,6 +154,16 @@ pub enum Edge {
     Carved,
 }
 
+/// A line of a list: a setting, a file, a choice of a menu (ui.rs, `ui_row_box`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RowShape {
+    /// a card of its own
+    Card,
+    /// no box: white over a line of dots, and black when it is the chosen one. What is pressed (a button, a question's
+    /// answers) and what holds a value still has its box, and a list that is one choice is one well (`ui_row_well`)
+    Ruled,
+}
+
 /// The ends of a control as wide as its words: a chip, a field.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Ends {
@@ -272,6 +282,26 @@ pub enum LongTitle {
     Shrinks,
 }
 
+/// The face of the chrome's text in columns: the notes' editor's lines, code in a note, a font file's name (ui.rs,
+/// `ui_mono`). A page's own labels are in Terminess in every theme.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Mono {
+    /// Terminess, whatever the font
+    Fixed,
+    /// the text's own, drawn as the rest of the text is, where its letters are all as wide; Terminess where they are not
+    Text,
+}
+
+/// What the labels of a list, a menu or a row of choices do when some of them are too long for their place.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LabelFit {
+    /// each takes the size it needs by itself: a size down is hardly seen
+    Each,
+    /// they stay one size: a long one takes a second line where its row is high enough, and choices side by side are all
+    /// as small as the longest needs (a pixel font's sizes are whole steps, and one of them in a list is a fault)
+    Together,
+}
+
 /// How the share pages set their text.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ShareType {
@@ -327,6 +357,8 @@ pub struct ThemeSpec {
     pub button_edge: Edge,
     /// how much higher than at the bottom of a button the label under an icon stands
     pub button_label_lift: f32,
+    /// a line of a list
+    pub rows: RowShape,
     /// the corners of a card of Settings (`ui_card`), and what a package's own frames have (the kit's RADIUS)
     pub card_corner: f32,
     /// the corners of the kit's surfaces (`gui_radius`): the Library's and the Store's cards, an app's square, a popup
@@ -335,6 +367,8 @@ pub struct ThemeSpec {
     pub surface_edge: Edge,
     /// the corners of a name's tag on the map
     pub name_tag_corner: f32,
+    /// the size of every text of the status bar, on the medium bar
+    pub status_text: f32,
     /// the corners of the status bar's battery, in the drawing's own pixels (it is 34 of them high)
     pub battery_corner: i32,
 
@@ -343,6 +377,8 @@ pub struct ThemeSpec {
     pub kit_button: KitButton,
     /// a button with an icon alone: a header's
     pub icon_button: IconButton,
+    /// how much of the inside of a low control its label's line takes: a chip's, and a button's with its icon beside it
+    pub label_fill: f32,
     /// a filter's chip: the home's, the Store's
     pub chip_ends: Ends,
     /// a text field
@@ -419,6 +455,10 @@ pub struct ThemeSpec {
     pub card_name: FontFace,
     /// the face of a count under a paged list, and of the Store's tags
     pub count_face: FontFace,
+    /// the face of text in columns
+    pub mono: Mono,
+    /// how a list's labels come down in size
+    pub label_fit: LabelFit,
 
     // the share pages (httpd.rs)
     /// how the pages set their text: their fonts, and the rules of web/studio.css and web/live.css for them
@@ -442,14 +482,17 @@ const GOTHIC: ThemeSpec = ThemeSpec {
     button_corner: 16.0,
     button_edge: Edge::Carved,
     button_label_lift: 6.0, // (clear of the line inside)
+    rows: RowShape::Card,
     card_corner: 16.0,
     surface_corner: 16.0,
     surface_edge: Edge::Carved,
     name_tag_corner: 10.0,
+    status_text: 38.0,
     battery_corner: 5,
 
     kit_button: KitButton::Framed,
     icon_button: IconButton::Framed,
+    label_fill: 0.46,
     chip_ends: Ends::Corner(14.0),
     field_ends: Ends::Corner(14.0),
     field_outline: 0,
@@ -490,6 +533,8 @@ const GOTHIC: ThemeSpec = ThemeSpec {
     // (its overprinted bold turns a name in capitals into a solid black bar)
     card_name: FontFace::Regular,
     count_face: FontFace::Fixed,
+    mono: Mono::Fixed,
+    label_fit: LabelFit::Each,
 
     share_type: ShareType::Pixel,
 };
@@ -511,14 +556,17 @@ const CLASSIC: ThemeSpec = ThemeSpec {
     button_corner: 22.0,
     button_edge: Edge::Plain,
     button_label_lift: 0.0,
+    rows: RowShape::Card,
     card_corner: 22.0,
     surface_corner: 24.0,
     surface_edge: Edge::Plain,
     name_tag_corner: 14.0,
+    status_text: 38.0,
     battery_corner: 10,
 
     kit_button: KitButton::Pill,
     icon_button: IconButton::Card,
+    label_fill: 0.46,
     chip_ends: Ends::Half,
     field_ends: Ends::Half,
     field_outline: GUI_GRAY_RULE,
@@ -558,6 +606,8 @@ const CLASSIC: ThemeSpec = ThemeSpec {
     long_title: LongTitle::Shrinks,
     card_name: FontFace::Bold,
     count_face: FontFace::Fixed,
+    mono: Mono::Fixed,
+    label_fit: LabelFit::Each,
 
     share_type: ShareType::Family,
 };
@@ -580,14 +630,17 @@ const RETRO: ThemeSpec = ThemeSpec {
     button_corner: 0.0,
     button_edge: Edge::Plain,
     button_label_lift: 0.0,
+    rows: RowShape::Ruled,
     card_corner: 0.0,
     surface_corner: 0.0,
     surface_edge: Edge::Plain,
     name_tag_corner: 0.0,
+    status_text: 40.0, // (three of the screen's pixels for one of Cozette's on the small bar too)
     battery_corner: 0,
 
     kit_button: KitButton::Block,
     icon_button: IconButton::Framed,
+    label_fill: 0.72, // (its capitals are eight of its line's thirteen pixels high: three of the screen's for one)
     chip_ends: Ends::Corner(0.0),
     field_ends: Ends::Corner(0.0),
     field_outline: 0,
@@ -627,6 +680,8 @@ const RETRO: ThemeSpec = ThemeSpec {
     long_title: LongTitle::Shrinks,
     card_name: FontFace::Regular,
     count_face: FontFace::Regular,
+    mono: Mono::Text,
+    label_fit: LabelFit::Together,
 
     share_type: ShareType::Family, // (Cozette is one of font.rs's families, or the one chosen)
 };

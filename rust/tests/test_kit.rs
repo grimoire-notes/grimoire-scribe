@@ -220,8 +220,8 @@ fn role(r: i32) -> (FontFace, f32) {
         2 => (FontFace::Bold, ui_text_size()),
         3 => (FontFace::Bold, ui_small_size()),
         4 => (FontFace::Title, ui_title_size()),
-        5 => (FontFace::Fixed, ui_text_size()),
-        6 => (FontFace::Fixed, ui_small_size()),
+        5 => (ui_mono(false), ui_text_size()),
+        6 => (ui_mono(false), ui_small_size()),
         7 => (FontFace::Title, ui_title_size() * if ui_theme() == UiTheme::Classic { 1.1 } else { 1.75 }),
         _ => (FontFace::Regular, ui_text_size()),
     }
@@ -755,7 +755,7 @@ fn each_call_takes_its_charge_from_the_calls_budget_the_same_in_both_hosts() {
         near(charged(host, &h("line"), line(0.0, 100.0, 400.0, 100.0, 4.0, 0), line(-500.0, -500.0, -400.0, -500.0, 4.0, 0), &letters), 7 * (16 + 404 * 2), "a level line 4 wide");
         // (the pager: two buttons of three frames and an icon each, and its count)
         let arrow = 3 * frame(130, 90, 32) + 90 * 90 * 2;
-        let count = drawn_text_charge(3, ui_small_size(), FontFace::Fixed);
+        let count = drawn_text_charge(3, ui_small_size(), ui_mono(false));
         near(charged(host, &h("pager"), call("pager", &[1, 2, 0, 0, 1000, 1, 3]), call("pager", &[1, 2, 0, 0, 1000, 0, 1]), &letters), 2 * arrow + count, "a pager");
     }
     let _ = std::fs::remove_dir_all(&root);

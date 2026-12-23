@@ -231,8 +231,9 @@
 - **A third style: Retro** (#638). Settings > Display > Style goes on from Classic to Retro and round again, and so
   does the theme shortcut. It is black and white alone: square buttons and sheets with a heavy edge at the bottom and
   right and a dotted light one at the top and left, fields and pictures set into the page, a checker shade beside a
-  sheet, and a dotted desk round the page and behind the clock. Its icons are pictures of 13 by 13 pixels. What is
-  chosen is black, what cannot be used is cut by a checker instead of gray. Its text is Cozette until you pick another
+  sheet, and a dotted desk round the page and behind the clock. A line of a list is flat over a line of dots, so what
+  is raised is a button. Its icons are pictures of 13 by 13 pixels. What is chosen is black, what cannot be used has a
+  dotted outline and is cut by a checker instead of gray. Its text is Cozette until you pick another
   font for it in Settings > Font, which each style keeps for itself (`font_retro=` and `font_retro_bold=` in
   settings.ini). Buttons, rows and text stand where they do in the other two styles. Covers, previews and your pages
   keep their grays. The share pages follow it with the same font. Apps and widgets get it as THEME 2 (docs/KIT.md). An

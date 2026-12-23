@@ -148,7 +148,8 @@ fn templates_sheet_rect(a: &App, new_notebook: bool, g: &mut PaperGrid) -> (Rect
 /// would break a word, or take more than two, in the face it is drawn in (a tile narrower than its labels were made
 /// for, a longer word in another language, or the bold's wider lines: #361), they take the tile and the gap beside it
 /// less PAPER_LABEL_CLEAR, centred on the tile: two such labels side by side keep that much apart.
-pub fn paper_tile_label(c: &mut Canvas, tile: Rect, gap: i32, label: &str, selected: bool) {
+/// The picked tile's label is `ui_caption`'s, under a frame that stands `edge` px out of the tile.
+pub fn paper_tile_label(c: &mut Canvas, tile: Rect, edge: i32, gap: i32, label: &str, selected: bool) {
     let tr = tile;
     let lf = if selected { FontFace::Bold } else { FontFace::Regular };
     let ls = ui_small_size() * 0.9;
@@ -157,6 +158,7 @@ pub fn paper_tile_label(c: &mut Canvas, tile: Rect, gap: i32, label: &str, selec
     let too_wide = || font_steps(lf) && font_measure(lf, ls, label) > tr.w + gap;
     if font_measure(FontFace::Regular, ls, label) > tr.w || too_wide() {
         let w = if label_wraps_whole(lf, ls, label, tr.w) { tr.w } else { tr.w.max(tr.w + gap - ui_px(PAPER_LABEL_CLEAR)) };
+        let ink = tile_caption(c, tr, edge, w, selected);
         font_draw_wrapped(
             c,
             lf,
@@ -166,11 +168,18 @@ pub fn paper_tile_label(c: &mut Canvas, tile: Rect, gap: i32, label: &str, selec
             2,
             ui_px(40.0),
             true,
-            0,
+            ink,
         );
     } else {
-        font_draw_centered(c, lf, ls, Rect { x: tr.x - gap / 2, y: tr.y + tr.h + ui_px(16.0), w: tr.w + gap, h: ui_px(64.0) }, label, 0);
+        let ink = tile_caption(c, tr, edge, font_measure(lf, ls, label) + 4 * ui_unit(), selected);
+        font_draw_centered(c, lf, ls, Rect { x: tr.x - gap / 2, y: tr.y + tr.h + ui_px(16.0), w: tr.w + gap, h: ui_px(64.0) }, label, ink);
     }
+}
+// Under the tile tr, the room of a label w px wide (`ui_caption`): as wide as the frame of the picked one, which stands
+// `edge` px out of the tile, or as the label where it is wider. Returns the label's ink.
+fn tile_caption(c: &mut Canvas, tr: Rect, edge: i32, w: i32, selected: bool) -> u8 {
+    let w = w.max(tr.w + 2 * edge);
+    ui_caption(c, Rect { x: tr.x + (tr.w - w) / 2, y: tr.y + tr.h, w, h: ui_px(88.0) }, selected, 0)
 }
 /// Whether a tile's label in face f at px goes on two lines w wide at most without breaking a word, as
 /// font_draw_wrapped breaks it. Japanese breaks between its characters by rule: of a word with them, only the part
@@ -469,18 +478,19 @@ fn tile_name(c: &mut Canvas, tr: Rect, name: &str, page: u32, selected: bool) {
     let px = ui_small_size() * 0.9;
     let mut lr = Rect { x: tr.x, y: tr.y + tr.h + ui_px(16.0), w: tr.w, h: ui_px(64.0) };
     let w = font_measure(f, px, name);
+    let ink = tile_caption(c, tr, ui_px(10.0), 0, selected);
     if w < lr.w {
         lr = Rect { x: lr.x + (lr.w - w) / 2, y: lr.y, w: w + 1, h: lr.h };
     } else if page > 0 {
         let suffix = pdf_page_suffix(page);
         let sw = font_measure(f, px, &suffix);
         if let Some(base) = name.strip_suffix(suffix.as_str()).filter(|_| sw < lr.w / 2) {
-            font_draw_left_name(c, f, px, Rect { w: lr.w - sw, ..lr }, base, 0);
-            font_draw_left(c, f, px, Rect { x: lr.x + lr.w - sw, w: sw + 1, ..lr }, &suffix, 0);
+            font_draw_left_name(c, f, px, Rect { w: lr.w - sw, ..lr }, base, ink);
+            font_draw_left(c, f, px, Rect { x: lr.x + lr.w - sw, w: sw + 1, ..lr }, &suffix, ink);
             return;
         }
     }
-    font_draw_left_name(c, f, px, lr, name, 0);
+    font_draw_left_name(c, f, px, lr, name, ink);
 }
 
 // The From a file... tile (#146): a blank page with Files' sign, or the hourglass while a copy it asked for runs.
@@ -501,7 +511,7 @@ fn draw_from_file(s: &mut TplSheet, c: &mut Canvas, r: Rect, gap: i32) {
     // TRANSLATORS: (also) the last tile of the Templates and Photos sheets, under its picture (a tile of about 250
     // px, on two lines if need be): it opens the file picker to copy a picture from anywhere on the Kindle into
     // grimoire/templates or grimoire/photos.
-    paper_tile_label(c, r, gap, tr("From a file..."), false);
+    paper_tile_label(c, r, 0, gap, tr("From a file..."), false);
     if !s.copying {
         hits_add(&mut s.hits, Rect { x: r.x, y: r.y, w: r.w, h: r.h + ui_px(90.0) }, TS_HIT_FROM_FILE, 0);
     }
@@ -521,7 +531,7 @@ fn draw_from_notebook(s: &mut TplSheet, c: &mut Canvas, r: Rect, gap: i32) {
     // TRANSLATORS: (also) the tile after From a file... on the Templates sheet, under its picture (a tile of about
     // 250 px, on two lines if need be): it opens a pick of a notebook and one of its pages, to use that page as the
     // open page's template.
-    paper_tile_label(c, r, gap, tr("From a notebook..."), false);
+    paper_tile_label(c, r, 0, gap, tr("From a notebook..."), false);
     hits_add(&mut s.hits, Rect { x: r.x, y: r.y, w: r.w, h: r.h + ui_px(90.0) }, TS_HIT_FROM_NOTEBOOK, 0);
 }
 
@@ -619,6 +629,7 @@ pub fn tplsheet_draw(s: &mut TplSheet, a: &mut App) -> Rect {
     let mut g = PaperGrid::default();
     let (rect, grid_ty) = templates_sheet_rect(a, s.nb.is_none(), &mut g);
     s.rect = rect;
+    crate::globalui::gui_shared_sheet_ground(a, s.rect);
     let c = &mut a.screen;
     // TRANSLATORS: the title of the sheet of templates (pictures copied into grimoire/templates, to
     // write on as paper), which More papers... opens (1560 px at 64 px).

@@ -239,7 +239,7 @@ fn draw_rows(f: &FindSheet, a: &mut App) {
         let r = row_rect(f, i);
         let row = &f.rows[i];
         if row.page >= 0 {
-            ui_box(c, r, u(16.0), 0, u(3.0));
+            ui_row_end_box(c, r, u(16.0), u(3.0), i + 1 == f.n);
             let r = ui_room(r);
             let col = u(150.0);
             let text = Rect { x: r.x + u(30.0), y: r.y, w: r.w - u(30.0) - col - u(14.0), h: r.h };

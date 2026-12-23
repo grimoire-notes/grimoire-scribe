@@ -162,7 +162,7 @@ A text is given a role, never a pixel size or a face. The role picks the theme's
 | 2 | LABEL | bold, 44 (Settings' category titles) |
 | 3 | CAPTION | bold, 34 |
 | 4 | TITLE | the title face, 64 |
-| 5 | MONO | fixed, 44 |
+| 5 | MONO | fixed, 44 (in Retro the text's own face where its letters are all as wide, as in its own font) |
 | 6 | MONO_SMALL | fixed, 34 |
 | 7 | DISPLAY | a screen's title: Gothic's blackletter at 112, Classic's title face at 70, Retro's at 112 |
 
@@ -170,7 +170,8 @@ A role outside 0 to 7 is BODY.
 
 `flags`: bits 0 and 1 the alignment (0 left, 1 centred, 2 right; 3 is left); bit 2 (4) WRAP; bit 3 (8) FIT; bits 4
 and 5 the tone (0 ink, 1 muted, 2 disabled, 3 paper 255, for text on a filled element): muted and disabled are
-GRAY_MUTED and GRAY_DISABLED, and in Retro, which has no grays, black, a disabled one cut by a checker of white.
+GRAY_MUTED and GRAY_DISABLED, and in Retro, which has no grays, black, a disabled one cut by a checker of white (small
+text, whose strokes are too thin to be cut, stays whole).
 
 - A text is one line, vertically centred in its rectangle, and cut short with `...` when it is wider than its
   room, as Grimoire's labels are. A right-aligned text too wide for its room is drawn as a left-aligned one is.

@@ -353,6 +353,7 @@ fn draw_sample(a: &mut App, q: &QuickSize, t: ToolKind, well: Rect, i: usize, pa
     if t == TOOL_ERASER {
         let r = width * dpi / 25.4 / 2.0;
         let (cx, cy) = ((well.x + well.w / 2) as f32, (well.y + well.h / 2) as f32);
+        screen.clip = rect_intersect(saved, ui_sample_room(well));
         canvas_disc_aa(screen, cx, cy, r, 0, 1.0);
         canvas_disc_aa(screen, cx, cy, (r - u(4.0) as f32).max(0.0), 255, 1.0);
         screen.clip = saved;

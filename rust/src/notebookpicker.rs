@@ -114,7 +114,7 @@ impl NotebookPicker {
                     else if k-up<dirs.len(){(store_folder_leaf(dirs[k-up]).to_string(),IconKind::Folder,3,(k-up) as i32)}
                     else {let ix=books[k-up-dirs.len()];(self.books[ix].name.as_str().to_string(),IconKind::Notebook,4,ix as i32)};
                 let r=Rect::new(u(50.0),u(220.0)+(k%per) as i32*row,w-u(100.0),row-u(12.0));
-                ui_box(&mut a.screen,r,u(12.0),0,u(3.0));let b=ui_room(r);
+                ui_row_state_box(&mut a.screen,r,u(12.0),ButtonStyle::Plain,u(3.0));let b=ui_room(r);
                 ui_icon(&mut a.screen,icon,Rect::new(b.x+u(20.0),b.y+u(20.0),u(90.0),b.h-u(40.0)),0);
                 font_draw_left_name(&mut a.screen,FontFace::Regular,ui_text_size(),Rect::new(b.x+u(140.0),b.y,b.w-u(170.0),b.h),&label,0);hits_add(&mut self.hits,r,id,arg);
             }

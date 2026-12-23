@@ -232,6 +232,7 @@ pub fn musicbuild_draw(b: &mut MusicBuild, a: &mut App) -> Rect {
     let rh = g.rh;
     let mx = fit(b, a);
     let dpi = a.dpi;
+    crate::globalui::gui_shared_sheet_ground(a, b.rect);
     let c = &mut a.screen;
     // TRANSLATORS: the title of the sheet that builds a music paper from parts.
     let in_ = ui_sheet(c, b.rect, tr("Custom music"));
@@ -266,7 +267,7 @@ pub fn musicbuild_draw(b: &mut MusicBuild, a: &mut App) -> Rect {
             y += rh; // (the C's loop step, `continue` included)
             continue;
         }
-        ui_panel(c, row, ui_px(12.0), ui_px(3.0));
+        ui_panel_bare(c, row, ui_px(12.0), ui_px(3.0));
         let bs = row.h - 2 * pad;
         font_draw_left(c, FontFace::Regular, lpx, Rect { x: row.x + ui_px(24.0), y: row.y, w: label_w, h: row.h }, &label(i), 0);
         let mut bx = row.x + row.w - pad - bs;

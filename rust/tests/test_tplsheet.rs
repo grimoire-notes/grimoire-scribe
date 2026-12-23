@@ -487,7 +487,7 @@ fn labels_keep_to_their_tiles() {
                     for sel in 0..2 {
                         let all = Rect { x: 0, y: 0, w: c.w, h: c.h };
                         canvas_fill(&mut c, all, 255);
-                        paper_tile_label(&mut c, tr_, gap, label, sel != 0);
+                        paper_tile_label(&mut c, tr_, ui_px(10.0), gap, label, sel != 0);
                         let (mut x0, mut x1) = (0, 0);
                         let room = if sel != 0 { gap / 2 } else { ui_px(2.0) };
                         ink_columns(&c, Rect { x: 0, y: tr_.y + tr_.h, w: c.w, h: c.h - tr_.y - tr_.h }, &mut x0, &mut x1);

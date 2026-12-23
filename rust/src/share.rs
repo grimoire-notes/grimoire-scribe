@@ -632,7 +632,7 @@ fn draw_wifi(a: &mut App) {
         }
     };
     let status = Rect::new(in_.x, in_.y, in_.w, ui_px(170.0));
-    crate::library::settings_card(&mut a.screen, status, ButtonStyle::Plain);
+    ui_note_box(&mut a.screen, status, ButtonStyle::Plain);
     let isz = ui_px(70.0);
     let icon = Rect::new(
         status.x + crate::library::settings_pad(),
@@ -664,7 +664,7 @@ fn draw_wifi(a: &mut App) {
         in_.w,
         ui_px(280.0),
     );
-    crate::library::settings_card(&mut a.screen, help, ButtonStyle::Plain);
+    ui_note_box(&mut a.screen, help, ButtonStyle::Plain);
     for (i, line) in [
         tr("Connects to saved networks."),
         tr("Add new networks in Kindle settings or KOReader."),

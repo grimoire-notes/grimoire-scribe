@@ -5445,11 +5445,14 @@ and the screens' own files.
   stands for).
 - **No screen draws a box, a line or a gray of its own.** A box is `ui_box`, `ui_well`, `ui_panel` or `ui_tick_box`, a
   picture's frame `ui_picture_frame`, a line `ui_hline`, `ui_vline`, `ui_divider` or `ui_dash_rect`, and each takes the
-  corner and the line it has in Gothic and Classic, so a call reads as it draws there. Every gray of the chrome goes
-  through `ui_gray(gray, over)`: the gray itself, or in a theme without grays (`Grays::Cut`) black over a white ground
-  and white over a black one. What says "disabled" goes through `ui_dim` (a rect drawn, then dimmed) or `ui_cut`, which
-  is nothing where the gray says it. A gray that is part of a picture, a sample of ink or a package's own drawing is
-  the caller's and stays as it is (`ui_frame_own_gray`).
+  corner and the line it has in Gothic and Classic, so a call reads as it draws there. A line of a list is `ui_row`, or
+  `ui_row_box`, `ui_row_state_box` or `ui_row_pick_box` where the screen draws what is in it, and `ui_note_box` where it
+  only says something. Every gray of the chrome goes through `ui_gray(gray)`: the gray itself, or in a theme without
+  grays (`Grays::Cut`) black for one darker than `TINT` (204) and white for the rest. It does not know what it is drawn
+  on: on a black element the ink is the caller's to give, `ui_ink` of the element's state. What says "disabled" goes
+  through `ui_dim` (a rect drawn, then dimmed), `ui_cut` or, where other things may stand in the rect, `ui_cut_over`,
+  which are nothing where the gray says it. A gray that is part of a picture, a sample of ink or a package's own drawing
+  is the caller's and stays as it is (`ui_frame_own_gray`).
 - **Nothing else asks which theme it is.** rust/tests/test_theme.rs reads the sources (`nobody_else_asks_which_theme_it_is`)
   and fails on a theme's name, a theme compared, a `match` on one and a table by theme outside theme.rs. What may name
   one is listed there with its reason: the fonts' tables, settings.ini's lines for Classic's font, the Style row's words,
@@ -5490,21 +5493,41 @@ Grimoire reads a `theme=` it does not know as Gothic and keeps the line until th
 (Forward compatibility).
 
 **The relief (`Relief::Bevel`, #638).** Its measures are whole units: `ui_unit()` is the design pixel, 4 px at 300 dpi and
-the nearest whole number of pixels elsewhere, 2 at least (3 at 212, 4 at 331), and `ui_units(n)` is n of them. Every
-edge, dot and pattern of relief.rs is on that measure and black or white; nothing in it is anti-aliased.
+the nearest whole number of pixels elsewhere, 2 at least (3 at 212, 4 at 331), and `ui_units(px)` is `px` of the screen's
+pixels rounded up to whole ones. Every edge, dot and pattern of relief.rs is on that measure and black or white; nothing
+in it is anti-aliased.
 
 - Raised: a line round it, a heavier solid edge at the bottom and the right, a dotted line inside the top and the left
-  (`light_edge`). A well is the reverse. A box under 14 units on a side has the line alone (`relief_fits`).
+  (`light_edge`). A well is the reverse. A box under 13 units on a side has the line alone (`relief_fits`).
 - A sheet or a question has three units at the bottom and the right and, inside the rect it is given, a checker shade
-  beside it (`sheet_shade`); `ui_sheet_room` is what is left for its content.
+  beside it (`sheet_shade`); `ui_sheet_room` is the panel without it. Both take their room out of the sheet's inset:
+  `ui_sheet_inner`, where its content goes, is the same as Gothic's. A sheet nearly as wide and as high as the page lies
+  on the desk alone (`gui_sheet_ground`): the page would show only as torn strips beside it.
+- One box in another has one relief between them. A panel whose controls stand within three units of its edge has no dots
+  (`ui_panel_bare`: the selection's bar, a widget's window), and the bar of controls at a screen's foot is white under a
+  groove (`ui_foot_bar`).
 - The relief is drawn inside the rect the element has in every theme, so no layout and no tap rect moves for it. What
   lies centred in such a box is centred in its face: `ui_room` of a raised box, `ui_well_room` of a well, `ui_text_room`
   for text that starts at the left. A box made as wide as its text is `ui_box_w` wide, which adds the heavy edge.
-- Chosen is a black face with white on it, in `ui_state_box` with every other state of an element. `ui_focus_frame` is the
-  frame of a focus past a white gap.
+- Chosen is a black face with white on it, in `ui_state_box` with every other state of an element; a chosen picture keeps
+  its white field and has its caption on black (`ui_caption`), and a chosen page a black tick box in its corner
+  (`ui_picture_ticked`). `ui_focus_frame` is the frame of a focus past a white gap, and nothing else looks like it.
+- Disabled is a dotted outline round text and an icon cut by a checker. Strokes no wider than the checker's squares, small
+  text, are left whole: cut they would be dust.
 - `light_edge`, `sheet_shade` and `ground` are a field each, so the dots, the shade or the desk goes with one value.
 - What a box holds keeps a unit clear of its dots: an icon by `ui_icon_within`, a control by `ui_within`, a label as wide
   as its button by moving to what is free at the button's right.
+
+**Lists and text sizes.** `rows` says what a line of a list is: a card, or in a theme that rules its lists
+(`RowShape::Ruled`) flat, with a line of dots under it and black where it is chosen, so that what is raised is a button.
+The menu of a question keeps its boxes, for they are its answers. Settings' categories are one well with dots between them
+(`ui_row_well`). `label_fit` says what a label too long for its row does: comes down in size by itself, or, where a size
+down is a whole step of a pixel font, takes a second line at the list's size where the two stand clear of the box
+(`ui_text`), and choices side by side are
+as small as the longest needs (`ui_choices_px`). `label_fill` is how much of a low button's height its label may take, and
+`status_text` the size of the status bar's text. `mono` is the face of the chrome's text in columns (`ui_mono`): the fixed
+face, or the text's own where its letters are all as wide, as in Retro's Cozette. What a pixel font borrows for a script it
+does not have (Japanese) is drawn without gray edges in a theme without grays.
 
 **Icons and slopes.** `icons` says what an icon is: a glyph of the icon font, smooth at its edges, or a picture of 13 by 13
 pixels (`Icons::Picture`, pixelicons.rs). The pictures are data, `#` for ink and `.` for none, one for each `IconKind`;
@@ -5528,21 +5551,24 @@ on a screen `aw` by `ah`. A screen uses it so:
    (`gui_page_span`), and what a screen draws out to its own edges is clipped to it (`gui_page_inside`);
 4. a screen whose panel is another says so with `gui_ground_on(c, panel, r)`: `gui_page_panel_over` for one whose page
    ends elsewhere than over the margin (Files' pager stands on the desk under it, its count in a well,
-   `gui_ground_text`; Pen feel's and Grimacs' last row is lower than a page's), `gui_page_panel_wide` for one whose content goes past the margins (the Graph, the List, the Pages
-   and the lists a link is chosen from);
+   `gui_ground_text`; Pen feel's last row is lower than a page's, and Grimacs' echo row lies where the panel's lower edge
+   would be, so that its panel runs on past the screen's foot), `gui_page_panel_wide` for one whose content goes past the
+   margins (the Graph, the List, the Pages and the lists a link is chosen from): of that panel there is only the upper
+   edge, under the status bar;
 5. it does not call it for a notebook's page, a reader over the whole screen or an app's own surface: those are white
    in every theme. An app's surface has the desk above it alone, behind the status bar, down to `gui_status_foot`.
 
 The status bar draws its own strip and puts the time and the battery each in a well there. A notebook's bar lies on the
 page, with no well; where the page is not under it (a page held sideways, or a small one, with the desk beside it) each
 group has its well too, and one that lies across the page's edge has white in place of the dots. The desk beside a page
-is the screens' own (`desk_px`, by `ground`): the dots of the theme's desk, or the fine dither of a theme with none.
+is the screens' own (`desk_px`, by `ground`): the dots of the theme's desk, or the fine dither of a theme with none. On the
+dots the page has a black line round it, out to the dots' grid (`draw_page_edge`), so that none of them is cut.
 
 The editor's toolbar is a piece of the desk with the controls raised on it (`ui_tray`). Where it stands at an edge of the
 screen it has no line there and a line two units wide on the side of the page; where it floats, a line all round, the
 right and the bottom two units wide. Its handle is on white over a line. Each control is drawn, then given its place by
-`ui_seat`, which puts white round it, and two groups are parted by the desk alone (`ui_tray_break`). The quick settings
-come down as `ui_drawer`.
+`ui_seat`, which puts white round it, and two groups are parted by a groove on white (`ui_tray_break`); the page's number
+is in a shallow well as wide as the buttons (`ui_tray_well`). The quick settings come down as `ui_drawer`.
 
 What holds the ground is a drawing compared with another: `screen.fresh` (docs/SIM.md) draws the screen whole in a copy of
 the app and says where the screen, as its parts were drawn again, differs. tests/scenarios/z_retro_1_home, z_retro_2_notebook

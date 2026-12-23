@@ -188,9 +188,9 @@ fn draw_drow(m: &mut DispMenu, a: &mut App, kind: &DRowKind, outer: Rect) {
     // A card's content keeps a card's padding from its border (the switch keeps its own at the right).
     let pad = crate::library::settings_pad();
     let inner = Rect::new(outer.x + pad, outer.y + ui_px(10.0), outer.w - 2 * pad, outer.h - ui_px(20.0));
-    // Every control of either sheet is one of Settings' cards (a note is not a control).
+    // Every control of either sheet is one of Settings' rows (a note is not a control).
     if !matches!(kind, DRowKind::Note(_)) {
-        crate::library::settings_card(&mut a.screen, outer, ButtonStyle::Plain);
+        ui_row_box(&mut a.screen, outer, ButtonStyle::Plain);
     }
     match kind {
         DRowKind::Slider(id) => {
@@ -239,7 +239,7 @@ fn draw_drow(m: &mut DispMenu, a: &mut App, kind: &DRowKind, outer: Rect) {
             let isz = inner.h * 3 / 4;
             let icon = Rect::new(inner.x, inner.y + (inner.h - isz) / 2, isz, isz);
             ui_icon(&mut a.screen, IconKind::Clock, icon, 0);
-            ui_text(&mut a.screen, FontFace::Regular, ui_small_size(), ui_small_size(), Rect::new(inner.x + isz + ui_px(20.0), inner.y, inner.w - isz - ui_px(20.0), inner.h), label, 2, false, 0);
+            ui_text(&mut a.screen, FontFace::Regular, ui_row_small_size(), ui_small_size(), Rect::new(inner.x + isz + ui_px(20.0), inner.y, inner.w - isz - ui_px(20.0), inner.h), label, 2, false, 0);
             hits_add(&mut m.hits, inner, *id, 0);
         }
     }

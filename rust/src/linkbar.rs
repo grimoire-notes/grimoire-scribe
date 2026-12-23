@@ -606,12 +606,13 @@ pub fn linkbar_entry_broken(lb: &mut LinkBar, i: i32) -> bool {
 // A chip: the entry's name, and at the right where it goes and how many links (no number: the page's link
 // areas have none to match).
 fn draw_chip(c: &mut Canvas, r: Rect, e: &LbEntry, label: &str, named: bool, selected: bool, broken: bool) {
+    let mut ink = 0;
     if broken {
         // A link to a page or notebook that was deleted: a dashed frame, and its label says so.
         ui_frame(c, r, u(16.0), 255, true, 0);
         ui_dash_rect(c, rect_inflate(r, -u(2.0)), if selected { u(8.0) } else { u(4.0) }, u(18.0), u(12.0), 0);
     } else {
-        ui_box(c, r, u(16.0), 0, if selected { u(8.0) } else { u(3.0) });
+        ink = ui_row_pick_box(c, r, u(16.0), selected, u(8.0), u(3.0));
     }
     let r = ui_room(r);
     let col_w = u(150.0);
@@ -620,28 +621,28 @@ fn draw_chip(c: &mut Canvas, r: Rect, e: &LbEntry, label: &str, named: bool, sel
     if e.page == NAV_TO_INDEX {
         // The Notebook icon and "The Index".
         let ih = u(56.0);
-        ui_icon(c, IconKind::Notebook, Rect { x: name.x, y: r.y + (r.h - ih) / 2, w: ih, h: ih }, 0);
-        font_draw_left(c, FontFace::Regular, ts, Rect { x: name.x + ih + u(10.0), y: name.y, w: name.w - ih - u(10.0), h: name.h }, tr("The Index"), 0);
+        ui_icon(c, IconKind::Notebook, Rect { x: name.x, y: r.y + (r.h - ih) / 2, w: ih, h: ih }, ink);
+        font_draw_left(c, FontFace::Regular, ts, Rect { x: name.x + ih + u(10.0), y: name.y, w: name.w - ih - u(10.0), h: name.h }, tr("The Index"), ink);
     } else if nav_external_target(e.target.as_str()).is_some() || linkbar_is_node(e.target.as_str()) {
-        font_draw_left_name(c,FontFace::Bold,ts,name,label,0);
+        font_draw_left_name(c,FontFace::Bold,ts,name,label,ink);
         if broken {
             ui_dim(c, name);
         }
     } else if e.page < 0 {
         // A page that is not here: 50% dithered.
         // TRANSLATORS: a chip of the Links bar whose link goes to a page that is gone (about 700 px at 44 px).
-        font_draw_left(c, FontFace::Regular, ts, name, tr("Page not here"), 0);
+        font_draw_left(c, FontFace::Regular, ts, name, tr("Page not here"), ink);
         ui_dim(c, name);
     } else if !named {
-        font_draw_left(c, FontFace::Regular, ts, name, label, 0); // (not named: its number, regular)
+        font_draw_left(c, FontFace::Regular, ts, name, label, ink); // (not named: its number, regular)
     } else {
-        font_draw_left_name(c, FontFace::Bold, ts, name, label, 0);
+        font_draw_left_name(c, FontFace::Bold, ts, name, label, ink);
     }
-    chip_column(c, r, e.page, e.count);
+    chip_column(c, r, e.page, e.count, ink);
 }
 
 // A chip's right column: "p. 3", and under it "x2" when two links go there.
-fn chip_column(c: &mut Canvas, r: Rect, page: i32, count: i32) {
+fn chip_column(c: &mut Canvas, r: Rect, page: i32, count: i32, ink: u8) {
     let col_w = u(150.0);
     let col = Rect { x: r.x + r.w - col_w - u(8.0), y: r.y, w: col_w, h: r.h };
     let mut lines: Vec<String> = Vec::new();
@@ -659,14 +660,14 @@ fn chip_column(c: &mut Canvas, r: Rect, page: i32, count: i32) {
     let lh = u(46.0);
     let top = col.y + (col.h - lh * lines.len() as i32) / 2;
     for (k, l) in lines.iter().enumerate() {
-        font_draw_centered(c, FontFace::Regular, ui_small_size(), Rect { x: col.x, y: top + k as i32 * lh, w: col.w, h: lh }, l, 0);
+        font_draw_centered(c, FontFace::Regular, ui_small_size(), Rect { x: col.x, y: top + k as i32 * lh, w: col.w, h: lh }, l, ink);
     }
 }
 
 // The "From the PDF (%d)" chip: the page's document links, which a tap opens as chips of their own.
 // Custom layout (#493): "From the planner (%d)" in a planner.
 fn draw_docs_chip(c: &mut Canvas, r: Rect, n: i32, planner: bool) {
-    ui_box(c, r, u(16.0), 0, u(3.0));
+    ui_row_state_box(c, r, u(16.0), ButtonStyle::Plain, u(3.0));
     let r = ui_room(r);
     let col_w = u(60.0);
     let name = Rect { x: r.x + u(18.0), y: r.y, w: r.w - u(18.0) - col_w - u(14.0), h: r.h };
@@ -684,18 +685,18 @@ fn draw_docs_chip(c: &mut Canvas, r: Rect, n: i32, planner: bool) {
 // A Linked from chip: "Linked from" small over the page's name, its number here at the right (none for another
 // notebook's page), and "x2" when two of its links come here.
 fn draw_from_chip(c: &mut Canvas, r: Rect, f: &LbFrom, selected: bool) {
-    ui_box(c, r, u(16.0), 0, if selected { u(8.0) } else { u(3.0) });
+    let ink = ui_row_pick_box(c, r, u(16.0), selected, u(8.0), u(3.0));
     let r = ui_room(r);
     let col_w = u(150.0);
     let x = r.x + u(18.0);
     let w = r.w - u(18.0) - col_w - u(14.0);
     // TRANSLATORS: the caption over a Links bar chip for a page whose links come TO the open page (in this
     // notebook or another), in small type over that page's name (about 600 px at 34 px).
-    font_draw_left(c, FontFace::Regular, ui_small_size(), Rect::new(x, r.y + u(6.0), w, u(48.0)), tr("Linked from"), 0);
+    font_draw_left(c, FontFace::Regular, ui_small_size(), Rect::new(x, r.y + u(6.0), w, u(48.0)), tr("Linked from"), ink);
     let name = Rect::new(x, r.y + u(50.0), w, r.h - u(56.0));
     let face = if f.named { FontFace::Bold } else { FontFace::Regular };
-    font_draw_left_name(c, face, ui_text_size(), name, &f.label, 0);
-    chip_column(c, r, f.page, f.count);
+    font_draw_left_name(c, face, ui_text_size(), name, &f.label, ink);
+    chip_column(c, r, f.page, f.count, ink);
 }
 
 /// Draws the bar into a.screen and registers its hits; returns its card (its rect). `peek` is the page number
@@ -1182,7 +1183,7 @@ fn pick_label(foreign: &mut Vec<(FixedStr<NAV_TARGET_LEN>, NavTarget)>, nb: &Not
 // A chip of Link to...: an icon in its left slot (the Check on the current target), its label, and the page's
 // number at the right.
 fn draw_pick_chip(c: &mut Canvas, r: Rect, p: &LbPick, label: &str, named: bool, current: bool) {
-    ui_box(c, r, u(16.0), 0, if current { u(8.0) } else { u(3.0) });
+    let ink = ui_row_pick_box(c, r, u(16.0), current, u(8.0), u(3.0));
     let r = ui_room(r);
     let d = u(64.0);
     let slot = Rect { x: r.x + u(18.0), y: r.y + (r.h - d) / 2, w: d, h: d };
@@ -1198,19 +1199,19 @@ fn draw_pick_chip(c: &mut Canvas, r: Rect, p: &LbPick, label: &str, named: bool,
         }
     };
     if icon != IconKind::None {
-        ui_icon(c, icon, slot, 0);
+        ui_icon(c, icon, slot, ink);
     }
     let col_w = u(150.0);
     let name = Rect { x: r.x + u(96.0), y: r.y, w: r.w - u(96.0) - col_w - u(14.0), h: r.h };
     let ts = ui_text_size();
     if named {
-        font_draw_left_name(c, FontFace::Bold, ts, name, label, 0);
+        font_draw_left_name(c, FontFace::Bold, ts, name, label, ink);
     } else {
-        font_draw_left(c, FontFace::Regular, ts, name, label, 0);
+        font_draw_left(c, FontFace::Regular, ts, name, label, ink);
     }
     if p.page >= 0 {
         let col = Rect { x: r.x + r.w - col_w - u(8.0), y: r.y, w: col_w, h: r.h };
-        font_draw_centered(c, FontFace::Regular, ui_small_size(), col, &cformat!(c_("bar", "p. %d"), p.page + 1), 0);
+        font_draw_centered(c, FontFace::Regular, ui_small_size(), col, &cformat!(c_("bar", "p. %d"), p.page + 1), ink);
     }
 }
 

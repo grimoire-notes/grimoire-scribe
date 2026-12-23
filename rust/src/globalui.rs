@@ -20,7 +20,7 @@ use crate::appicon::AppIcon;
 use crate::status::{battery_from_sysfs, Battery, STATUS_SIZES};
 use std::cell::{Cell, RefCell};
 use crate::relief::{dots_across, relief_arrow_down, relief_fits, relief_groove, relief_groove_h, relief_knob, relief_raised, relief_well};
-use crate::theme::{Bullet, Corners, Edge, Ends, Grabber, Ground, HairRule, IconButton, KitButton, LightEdge, LongTitle, Relief, Rule, SectionBreak};
+use crate::theme::{Bullet, Corners, Edge, Ends, Grabber, Ground, HairRule, IconButton, KitButton, LabelFit, LightEdge, LongTitle, Relief, Rule, SectionBreak};
 use crate::ui::{
     ui_box, ui_button, ui_card, ui_cut, ui_dot, ui_frame, ui_frame_corner, ui_gray, ui_ground, ui_icon, ui_ink, ui_ornament, ui_panel, ui_room,
     ui_rule, ui_slider_draw, ui_small_size, ui_state_box, ui_text, ui_text_size, ui_title_size, ui_unit, ui_well, ui_well_room,
@@ -148,10 +148,10 @@ pub fn gui_sheet_top() -> i32 {
 }
 
 /// The size of every text in the status bar, the time's (#337, the owner: "all text in status bar same size"): the
-/// time, the date and the battery's percent, 38 px on the medium bar, scaled with the bar's size. Only the time is
+/// time, the date and the battery's percent, the theme's on the medium bar, scaled with the bar's size. Only the time is
 /// bold.
 fn status_text_px() -> i32 {
-    ui_px(38.0 * status_scale())
+    ui_px(spec().status_text * status_scale())
 }
 
 /// The header under the status bar: its title and its round action buttons.
@@ -184,10 +184,17 @@ pub fn gui_page_panel_over(aw: i32, foot: i32) -> Rect {
 }
 
 /// The panel of a screen whose content goes out past the margins (the Graph, the List and the Pages): from side to side
-/// of the screen and down to its foot, from under the status bar, or from the screen's top where it has no `bar`.
+/// of the screen and down to its foot, from under the status bar, or from the screen's top where it has no `bar`. Its
+/// controls stand too near the screen's edges for lines beside them, so an edge of it on the screen's own is not drawn:
+/// it has its top one, and with no `bar` none.
 pub fn gui_page_panel_wide(aw: i32, ah: i32, bar: bool) -> Rect {
     let top = if bar { page_panel_top() } else { 0 };
     Rect::new(0, top, aw, ah - top)
+}
+
+/// Whether a page's panel is a wide one (`gui_page_panel_wide`).
+fn wide_panel(panel: Rect) -> bool {
+    panel.x <= 0
 }
 
 /// The last of the desk's units that starts over the status bar's foot.
@@ -196,12 +203,14 @@ fn page_panel_top() -> i32 {
 }
 
 /// Where a screen whose page is on `panel` may draw: on paper all of `full`, the screen or what of it the page has, on a
-/// desk what of it is inside the panel's edge. What a screen draws out to its own edges (the Graph's dots and lines) is
+/// desk what of it is inside the panel's edges. What a screen draws out to its own edges (the Graph's dots and lines) is
 /// clipped to it.
 pub fn gui_page_inside(full: Rect, panel: Rect) -> Rect {
+    let u = ui_unit();
     match spec().ground {
         Ground::Paper => full,
-        Ground::Dots => rect_intersect(full, rect_inflate(panel, -4 * ui_unit())),
+        Ground::Dots if wide_panel(panel) => rect_intersect(full, Rect::new(panel.x, panel.y + 4 * u, panel.w, panel.h - 4 * u)),
+        Ground::Dots => rect_intersect(full, rect_inflate(panel, -4 * u)),
     }
 }
 
@@ -225,8 +234,19 @@ pub fn gui_ground_on(c: &mut Canvas, panel: Rect, r: Rect) {
         Ground::Dots => {
             let clip = c.clip;
             c.clip = rect_intersect(clip, r);
-            if !rect_is_empty(c.clip) {
-                ui_ground(c, r);
+            for part in rect_subtract(c.clip, &[panel]) {
+                ui_ground(c, part);
+            }
+            if wide_panel(panel) {
+                let u = ui_unit();
+                canvas_fill(c, panel, 255);
+                if panel.y > 0 {
+                    canvas_fill(c, Rect { h: u, ..panel }, 0);
+                    if spec().light_edge == LightEdge::Dotted {
+                        dots_across(c, panel.x, panel.x + panel.w, panel.y + 2 * u, 0);
+                    }
+                }
+            } else {
                 relief_raised(c, panel, 1, 2, spec().light_edge);
             }
             c.clip = clip;
@@ -234,9 +254,42 @@ pub fn gui_ground_on(c: &mut Canvas, panel: Rect, r: Rect) {
     }
 }
 
+/// What a sheet in `card` leaves of the page behind it, before it is drawn, on a screen aw by ah whose chrome is on the
+/// ground: where that is a strip too narrow to be read at each side and little over and under it, in a theme with a desk
+/// the plain desk in place of the page, down from the status bar. (Not for a sheet over a notebook's page.)
+pub fn gui_sheet_ground(c: &mut Canvas, aw: i32, ah: i32, card: Rect) {
+    match spec().ground {
+        Ground::Paper => {}
+        Ground::Dots => {
+            let (page, strip) = (gui_page_panel(aw, ah), 20 * ui_unit());
+            let beside = |a: i32, b: i32| (a - b).abs() < strip;
+            if beside(card.x, page.x) && beside(card.x + card.w, page.x + page.w) && card.h * 3 >= page.h * 2 {
+                ui_ground(c, Rect::new(0, page.y, aw, ah - page.y));
+            }
+        }
+    }
+}
+
+/// `gui_ground_on` for a part of a screen that a theme on paper leaves as it is: what shows past the edges of something
+/// that is about to be drawn over it.
+pub fn gui_ground_clear(c: &mut Canvas, panel: Rect, r: Rect) {
+    match spec().ground {
+        Ground::Paper => {}
+        Ground::Dots => gui_ground_on(c, panel, r),
+    }
+}
+
 /// `gui_ground_on` for a screen aw by ah whose page is on `gui_page_panel`, as a screen with a header's is.
 pub fn gui_ground(c: &mut Canvas, aw: i32, ah: i32, r: Rect) {
     gui_ground_on(c, gui_page_panel(aw, ah), r);
+}
+
+/// The same for a sheet the Library and the editor both open: over the Library's screens alone.
+pub fn gui_shared_sheet_ground(a: &mut App, card: Rect) {
+    if a.scr == ScreenId::Library {
+        let (aw, ah) = (a.w, a.h);
+        gui_sheet_ground(&mut a.screen, aw, ah, card);
+    }
 }
 
 /// The rule over a pager that `gui_page_panel_over` leaves on the desk, its top at y: where the panel ends, whose foot
@@ -407,7 +460,7 @@ fn pill_button(c: &mut Canvas, r: Rect, icon: IconKind, label: &str, st: ButtonS
     let pad = ui_px(22.0);
     let has_label = !label.is_empty();
     let inner_h = r.h - 2 * ui_px(8.0);
-    let ts = ui_text_size().min(inner_h as f32 * 0.46);
+    let ts = ui_text_size().min(inner_h as f32 * spec().label_fill);
     if icon != IconKind::None && has_label {
         let isz = (inner_h.min(ui_px(70.0))).max(ui_px(30.0));
         ui_icon(c, icon, Rect::new(r.x + pad, r.y + (r.h - isz) / 2, isz, isz), fg);
@@ -496,7 +549,7 @@ pub fn gui_chip(c: &mut Canvas, r: Rect, label: &str, selected: bool) {
     ui_text(
         c,
         FontFace::Bold,
-        ui_text_size().min((r.h - ui_px(16.0)) as f32 * 0.46),
+        ui_text_size().min((r.h - ui_px(16.0)) as f32 * spec().label_fill),
         ui_small_size(),
         rect_inflate(ui_room(r), -ui_px(18.0)),
         label,
@@ -545,6 +598,8 @@ pub fn gui_text_field(c: &mut Canvas, r: Rect, icon: IconKind, text: &str, hint:
 pub fn gui_select(c: &mut Canvas, r: Rect, caption: &str, value: &str) {
     let rad = gui_ends(spec().select_ends, r.h);
     ui_well(c, r, rad, GUI_GRAY_RULE, ui_px(3.0));
+    // (its line is the one the raised chips beside it have theirs on)
+    let line_r = ui_room(r);
     let r = ui_well_room(r);
     let pad = ui_px(24.0);
     let cs = ui_px(44.0);
@@ -559,7 +614,7 @@ pub fn gui_select(c: &mut Canvas, r: Rect, caption: &str, value: &str) {
     // lines needed one more row of room than the chips beside them have.
     // A caption and value that do not fit even at the small size (a longer language) leave the
     // caption out: the value alone is what the select says, and nothing is cut short.
-    let px = ui_text_size().min((r.h - ui_px(20.0)) as f32 * 0.52);
+    let px = ui_text_size().min((r.h - ui_px(20.0)) as f32 * spec().label_fill.max(0.52));
     let mut line = String::new();
     if caption.is_empty() {
         line.push_str(value);
@@ -570,7 +625,7 @@ pub fn gui_select(c: &mut Canvas, r: Rect, caption: &str, value: &str) {
             line.push_str(value);
         }
     }
-    ui_text(c, FontFace::Bold, px, ui_small_size(), Rect::new(tx, r.y, tw, r.h), &line, 1, false, 0);
+    ui_text(c, FontFace::Bold, px, ui_small_size(), Rect::new(tx, line_r.y, tw, line_r.h), &line, 1, false, 0);
 }
 
 /// The radius `gui_fab` gives ui_frame: Gothic's carved square (its corners cut by 18 + 18 / 4 px), Classic's
@@ -906,7 +961,12 @@ pub fn gui_popup(
         .map(|it| font_measure(FontFace::Bold, ui_text_size(), it.label))
         .max()
         .unwrap_or(0);
-    let w = (label_w + icon_w + 2 * pad)
+    // (the longest label keeps the others' size where they keep one: with the rows' own margins it has the room)
+    let own = match spec().label_fit {
+        LabelFit::Each => 0,
+        LabelFit::Together => 2 * pad,
+    };
+    let w = (label_w + icon_w + 2 * pad + own)
         .max(ui_px(440.0))
         .min(screen.w - 2 * ui_px(18.0));
     let n = items.len() as i32;
@@ -1033,7 +1093,7 @@ pub fn gui_sheet_row(c: &mut Canvas, r: Rect, icon: IconKind, label: &str, selec
         ui_frame(c, r, rad, 0, true, 0);
         ui_frame(c, r, rad, if disabled { GUI_GRAY_DISABLED } else { 0 }, false, ui_px(3.0));
     } else {
-        ui_box(c, r, rad, if disabled { GUI_GRAY_DISABLED } else { 0 }, ui_px(3.0));
+        ui_row_state_box(c, r, rad, if disabled { ButtonStyle::Disabled } else { ButtonStyle::Plain }, ui_px(3.0));
     }
     let (row, r) = (r, ui_room(r));
     let pad = ui_px(26.0);
@@ -1374,22 +1434,29 @@ pub fn gui_status_foot(c: &mut Canvas, aw: i32) {
 }
 
 /// The well of a group of the status bar that takes w px from x, on a screen aw wide: as wide as the group and as far
-/// round it as the page's panel is from the page's margin, so that the first one's edge stands over the panel's, a
-/// unit under the screen's edge and two over the panel, and out to the desk's whole units. Returns the rows its items are
-/// centred in.
+/// round it as the page's panel is from the page's margin, so that the first one's edge stands over the panel's, two
+/// units under the screen's edge and three over the panel, and out to the desk's whole units. It is low, so its heavy edge
+/// is two units and it has no dots. Returns the rows its items are centred in.
 fn status_well(c: &mut Canvas, aw: i32, x: i32, w: i32) -> (i32, i32) {
+    let u = ui_unit();
     let r = status_well_rect(aw, x, w);
-    relief_well(c, r, if relief_fits(r) { 2 } else { 1 }, spec().light_edge, 255);
-    let inner = ui_well_room(r);
-    (inner.y, inner.h)
+    relief_well(c, r, 1, LightEdge::Bare, 255);
+    (r.y + 2 * u, r.h - 3 * u)
 }
 
 fn status_well_rect(aw: i32, x: i32, w: i32) -> Rect {
     let u = ui_unit();
-    let p = gui_page_panel(aw, 0);
-    let room = gui_margin() - p.x;
+    let room = status_well_room();
     let (x0, x1) = ((x - room).div_euclid(u) * u, -(-(x + w + room)).div_euclid(u) * u);
-    Rect::new(x0, u, x1 - x0, p.y - 3 * u)
+    Rect::new(x0, 2 * u, x1 - x0, gui_page_panel(aw, 0).y - 5 * u)
+}
+
+/// How far a group's well goes past its items at each end; 0 in a theme without wells there.
+fn status_well_room() -> i32 {
+    match spec().ground {
+        Ground::Paper => 0,
+        Ground::Dots => gui_margin() - gui_page_panel(gui_margin(), 0).x,
+    }
 }
 
 /// What a group of the notebook's bar takes of a screen aw wide in its box b: the box, and in a theme with a desk its
@@ -1524,7 +1591,7 @@ impl StatusGroups {
 /// that group steps aside along the bar, gui_gap clear of it: the time and the date to its right, Wi-Fi, Bluetooth
 /// and the battery to its left (and clear of the time and the date). A group the bar has no room for is left out (its
 /// box empty), so the toolbar never cuts one. With the toolbar nowhere near either group both stand where every
-/// screen's bar has them.
+/// screen's bar has them. In a theme with wells each group is as wide as its well.
 pub fn gui_status_groups_layout(aw: i32, panel: Rect, lw: i32, rw: i32) -> StatusGroups {
     let h = gui_status_h();
     let m = gui_margin();
@@ -1533,12 +1600,16 @@ pub fn gui_status_groups_layout(aw: i32, panel: Rect, lw: i32, rw: i32) -> Statu
         left: if lw > 0 { Rect::new(m, 0, lw, h) } else { RECT_EMPTY },
         right: if rw > 0 { Rect::new(aw - m - rw, 0, rw, h) } else { RECT_EMPTY },
     };
-    // (the toolbar's columns widened by the gap, in the bar's rows: what a group keeps clear of)
-    let near = |r: Rect| Rect::new(r.x - g, 0, r.w + 2 * g, h);
+    // (the toolbar's columns widened by the gap, in the bar's rows: what a group keeps clear of; its own well's end with
+    // it, and beside the other group that one's too)
+    let near = |r: Rect, wells: i32| {
+        let g = g + wells * status_well_room();
+        Rect::new(r.x - g, 0, r.w + 2 * g, h)
+    };
     if rect_is_empty(panel) || !rect_overlaps(panel, Rect::new(0, 0, aw, h)) {
         return home;
     }
-    let tb = near(panel);
+    let tb = near(panel, 1);
     if home.boxes().iter().all(|b| !rect_overlaps(tb, *b)) {
         return home;
     }
@@ -1551,7 +1622,7 @@ pub fn gui_status_groups_layout(aw: i32, panel: Rect, lw: i32, rw: i32) -> Statu
     };
     let mut keep = vec![tb];
     if !rect_is_empty(left) {
-        keep.push(near(left));
+        keep.push(near(left, 2));
     }
     let right = if rect_is_empty(home.right) {
         RECT_EMPTY
@@ -2005,7 +2076,7 @@ mod tests {
     }
 
     // The status bar is white, its items on it (#337: the plain bar), and all its text is one
-    // size, the time's (the owner: "all text in status bar same size"): 38 px on the medium bar, scaled with the size,
+    // size, the time's (the owner: "all text in status bar same size"): 38 px on the medium bar (Retro's 40), scaled with the size,
     // the time bold, the date and the battery's percent regular. At every size, in both themes, 1860 and 2480 wide,
     // with a battery at 87%, Bluetooth off and Wi-Fi on: the bar's top and bottom rows white across, nothing drawn
     // under it; the time's, the date's and the percent's digits stand on the same rows (as tall as each other, a pixel
@@ -2027,7 +2098,9 @@ mod tests {
                 let (h, m) = (gui_status_h(), gui_margin());
                 let u = |v: f32| ui_px(v * status_scale());
                 let px = status_text_px();
-                assert_eq!(px, [35, 38, 45][size as usize], "{theme:?} size {size}");
+                // (Retro's a little larger, so that its font is as many whole blocks as the medium bar's)
+                let sizes = if theme == UiTheme::Retro { [37, 40, 47] } else { [35, 38, 45] };
+                assert_eq!(px, sizes[size as usize], "{theme:?} size {size}");
                 for aw in [1860, 2480] {
                     let at_ = format!("{theme:?} size {size} {aw}");
                     let mut c = Canvas::default();
@@ -2037,13 +2110,13 @@ mod tests {
                     let at = |x: i32, y: i32| c.px[(y * c.stride + x) as usize];
                     if theme == UiTheme::Retro {
                         // (its strip is the desk, and the two groups stand in wells on it: the first one's line runs
-                        // a unit under the screen's edge, over the page panel's edge and as far past the time and the
-                        // date as it begins before them; the text in it black)
+                        // two units under the screen's edge, from over the page panel's edge and as far past the time
+                        // and the date as it begins before them; the text in it black)
                         let (u1, x0) = (ui_unit(), gui_page_panel(aw, 300).x);
                         assert!((0..aw).all(|x| at(x, h) == 130 && matches!(at(x, 0), 0 | 255)), "{at_}");
-                        let end = (x0..aw).find(|&x| at(x, u1) != 0).unwrap();
+                        let end = (x0..aw).find(|&x| at(x, 2 * u1) != 0).unwrap();
                         let text = font_measure(FontFace::Bold, px as f32, "10:21") + u(2.0) + u(18.0) + font_measure(FontFace::Regular, px as f32, "Nov 27");
-                        assert!(at(x0 - 1, u1) == 255 && (end - (m + text) - (m - x0)).abs() <= u1, "{at_}: the well from {x0} to {end}");
+                        assert!(at(x0 - 1, 2 * u1) == 255 && (end - (m + text) - (m - x0)).abs() <= u1, "{at_}: the well from {x0} to {end}");
                         let ink = ink_rows(&c, Rect::new(m, 5 * u1, text, h - 11 * u1)).expect("the time and the date");
                         assert!((ink.0 + ink.1 - (h - 1)).abs() <= h / 4, "{at_}: in its middle, {ink:?} of {h}");
                         canvas_free(&mut c);

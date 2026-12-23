@@ -2356,7 +2356,7 @@ fn draw_papers(b: &mut LayoutBuild, a: &mut App, g: &Geo) {
         let selected = kind == cur;
         ui_picture_frame(c, t, 0, 0, if selected { px(7.0) } else { px(2.0) });
         let label = if paper_is_custom(kind) { your_music().to_string() } else { paper_label(kind).to_string() };
-        paper_tile_label(c, t, tg.gap, &label, selected);
+        paper_tile_label(c, t, 0, tg.gap, &label, selected);
         let hit = Rect::new(t.x, t.y, t.w, t.h + px(TILE_LABEL));
         spot(b, hit, paper_kind_name(kind), Act::PickPaper(kind.0));
     }
@@ -2466,7 +2466,7 @@ fn draw_backs(b: &mut LayoutBuild, a: &mut App, g: &Geo) {
         }
         let selected = p == cur;
         ui_picture_frame(c, t, 0, 0, if selected { px(7.0) } else { px(2.0) });
-        paper_tile_label(c, t, tg.gap, &back_label(p), selected);
+        paper_tile_label(c, t, 0, tg.gap, &back_label(p), selected);
         spot(b, Rect::new(t.x, t.y, t.w, t.h + px(TILE_LABEL)), format!("layout.back.{}", back_value(p)), Act::PickBack(back_value(p)));
     }
     let page = b.sub_page;
@@ -2658,9 +2658,10 @@ fn draw_chooser(b: &mut LayoutBuild, a: &mut App, g: &Geo) {
             }
             if b.sub_mine {
                 let lr = Rect::new(t.x - tg.gap / 2 + px(8.0), t.y + t.h + px(8.0), t.w + tg.gap - px(16.0), px(80.0));
-                font_draw_wrapped_name(c, if chosen { FontFace::Bold } else { FontFace::Regular }, ui_small_size() * 0.9, lr, &label, 2, 0);
+                let ink = ui_caption(c, Rect { y: t.y + t.h, ..lr }, chosen, 0);
+                font_draw_wrapped_name(c, if chosen { FontFace::Bold } else { FontFace::Regular }, ui_small_size() * 0.9, lr, &label, 2, ink);
             } else {
-                paper_tile_label(c, t, tg.gap, &label, false);
+                paper_tile_label(c, t, 0, tg.gap, &label, false);
             }
             spot(b, Rect::new(t.x, t.y, t.w, t.h + px(TILE_LABEL)), name, Act::SubTile(i));
         }
@@ -2706,7 +2707,9 @@ fn draw_ask(b: &mut LayoutBuild, a: &mut App, g: &Geo) {
             let tr_ = Rect::new(in_.x, in_.y, in_.w, 2 * line);
             let lines = clampi(font_wrap_lines(FontFace::Bold, ui_text_size(), &text, tr_.w, None), 1, 2);
             let ty = tr_.y + (tr_.h - lines * line) / 2;
-            if b.ask == Ask::Delete {
+            if ui_sheet_question(c, tr_, &text) {
+                // (a title over its groove)
+            } else if b.ask == Ask::Delete {
                 font_draw_wrapped_name(c, FontFace::Bold, ui_text_size(), Rect::new(tr_.x, ty, tr_.w, lines * line), &text, 2, 0);
             } else {
                 font_draw_wrapped(c, FontFace::Bold, ui_text_size(), Rect::new(tr_.x, ty, tr_.w, lines * line), &text, 2, line, true, 0);
@@ -2966,6 +2969,7 @@ pub fn layoutbuild_draw(b: &mut LayoutBuild, a: &mut App) -> Rect {
     b.mode = g.mode;
     // TRANSLATORS: the title of the sheet that composes a page from regions (each a paper, a heading, a checklist,
     // a calendar...), opened from the Custom layout tile of the paper pickers.
+    crate::globalui::gui_shared_sheet_ground(a, b.rect);
     ui_sheet(&mut a.screen, b.rect, tr("Custom layout"));
     draw_name(b, a, &g);
     if b.newer {

@@ -151,10 +151,12 @@ fn draw_graph(a: &mut App) {
     let cx = g.x + (p.pressure_ceiling * g.w as f32) as i32;
     let mut y = g.y;
     while y < g.y + g.h {
-        canvas_vline(c, fx, y, y + ui_px(12.0), ui_stroke(ui_px(3.0)), ui_gray(120));
-        canvas_vline(c, cx, y, y + ui_px(12.0), ui_stroke(ui_px(3.0)), ui_gray(120));
+        for x in [fx, cx].into_iter().filter(|&x| ui_plot_marks(g, x)) {
+            canvas_vline(c, x, y, y + ui_px(12.0), ui_stroke(ui_px(3.0)), ui_gray(120));
+        }
         y += ui_px(24.0);
     }
+    ui_plot_frame(c, g, ui_px(3.0));
     let curve: Vec<(f32, f32)> = (0..=64)
         .map(|i| {
             let x = i as f32 / 64.0;
@@ -646,7 +648,7 @@ fn draw_all(a: &mut App) {
     let mut y;
     if lay.fit == PenFit::Roomy {
         y = st(a).readout.y + st(a).readout.h + ui_px(30.0);
-        ui_hline(&mut a.screen, m, aw - m, y, ui_px(3.0), 0);
+        ui_part_rule(&mut a.screen, m, aw - m, y, ui_px(3.0));
         y += ui_px(16.0);
         let avail = ah - y - ui_px(190.0); // (the foot: Reset tool, as Settings' pages leave it)
         let mut count = 0;
@@ -770,13 +772,15 @@ fn draw_all(a: &mut App) {
     // dark segment, and a rule separates each from the next.
     let strip = Rect { x: row.x + name_w, y: row.y, w: row.w - name_w, h: row.h };
     let segs = crate::library::settings_strip(c, strip, MODES.len() as i32, eraser_mode);
+    let labels: Vec<_> = MODES.iter().zip(&segs).map(|(name, r)| (c_("eraser", name), r.w - ui_px(32.0))).collect();
+    let px = ui_choices_px(FontFace::Caps, ui_text_size(), ui_small_size(), &labels);
     for i in 0..MODES.len() as i32 {
         let r = segs[i as usize];
         let on = eraser_mode == i;
         ui_text(
             c,
             FontFace::Caps,
-            ui_text_size(),
+            px,
             ui_small_size(),
             rect_inflate(r, -ui_px(16.0)),
             c_("eraser", MODES[i as usize]),

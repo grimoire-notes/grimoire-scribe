@@ -5,14 +5,16 @@
 //!
 //! These functions only draw: which of them a control calls is the row's to say, and ui.rs and globalui.rs ask it.
 //!
-//!     raised              well                a sheet
-//!     ##############      ##############      ##############
-//!     # . . . . . ##      ##############      # . . . . . ###
-//!     #.          ##      ##           #      #.          ### %
-//!     #           ##      ##          .#      #           ### %
-//!     #.          ##      ##           #      #.          ### %
-//!     ##############      ## . . . . . #      ############### %
-//!     ##############      ##############        % % % % % % % %
+//! ```text
+//! raised              well                a sheet
+//! ##############      ##############      ##############
+//! # . . . . . ##      ##############      # . . . . . ###
+//! #.          ##      ##           #      #.          ### %
+//! #           ##      ##          .#      #           ### %
+//! #.          ##      ##           #      #.          ### %
+//! ##############      ## . . . . . #      ############### %
+//! ##############      ##############        % % % % % % % %
+//! ```
 
 use crate::prelude::*;
 use crate::theme::LightEdge;
@@ -71,12 +73,17 @@ pub fn relief_raised(c: &mut Canvas, r: Rect, line: i32, heavy: i32, light: Ligh
     }
 }
 
-/// `relief_raised` with no dots, at any size: the knob of a slider or a switch.
+/// `relief_raised` with no dots, at any size: the knob of a slider or a switch, and with no `heavy` edge a white box in
+/// its line alone.
 pub fn relief_knob(c: &mut Canvas, r: Rect, line: i32, heavy: i32) {
     let u = ui_unit();
     let (l, d) = (line * u, (line + heavy) * u);
-    canvas_fill(c, r, 0);
-    canvas_fill(c, Rect::new(r.x + l, r.y + l, r.w - l - d, r.h - l - d), 255);
+    let face = Rect::new(r.x + l, r.y + l, (r.w - l - d).max(0), (r.h - l - d).max(0));
+    // (the face once and its edges round it: a screen's page is one of these)
+    for part in rect_subtract(r, &[face]) {
+        canvas_fill(c, part, 0);
+    }
+    canvas_fill(c, face, 255);
 }
 
 /// A box set into the page: `relief_raised` turned round, the heavy edge at the top and the left, the dots inside the
@@ -144,17 +151,56 @@ pub fn relief_arrow_down(c: &mut Canvas, r: Rect) {
     }
 }
 
-/// White over every other square of r in a checker, on a grid fixed to the screen: what is black under it is left as
-/// half of it, a control that does nothing now. The one pattern finer than a unit, half of one: the strokes it cuts are a
-/// unit wide or less and stand anywhere on the grid, and squares as wide as they are would take some of them whole.
+/// White over every other square of what is black in r, a checker on a grid fixed to the screen: half of it is left, a
+/// control that does nothing now. The one pattern finer than a unit, half of one: the strokes it cuts are a unit wide or
+/// less and stand anywhere on the grid, and squares as wide as they are would take some of them whole. A stroke no wider
+/// than those squares themselves (small text) would be left as dust, and stays whole.
 pub fn relief_cut(c: &mut Canvas, r: Rect) {
-    let u = ((ui_unit() + 1) / 2).max(1);
+    cut(c, r, None);
+}
+
+/// The same for what `draw` draws in r alone: each square it takes has what was there before, so that a control beside it,
+/// or a black ground under it, is none the worse.
+pub fn relief_cut_over(c: &mut Canvas, r: Rect, draw: impl FnOnce(&mut Canvas)) {
     let part = rect_intersect(r, c.clip);
-    for y in part.y..part.y + part.h {
-        for x in part.x..part.x + part.w {
-            if (x / u + y / u) % 2 != 0 {
-                c.px[(y * c.stride + x) as usize] = 255;
+    let before: Vec<u8> = (part.y..part.y + part.h).flat_map(|y| c.px[(y * c.stride + part.x) as usize..][..part.w as usize].iter().copied()).collect();
+    draw(c);
+    cut(c, r, Some(&before));
+}
+
+/// `relief_cut`'s squares over what is black in r, or what is there now and was not `before` (r's part inside the clip, row
+/// by row), which is put back in them.
+fn cut(c: &mut Canvas, r: Rect, before: Option<&[u8]>) {
+    let s = ((ui_unit() + 1) / 2).max(1);
+    let part = rect_intersect(r, c.clip);
+    if rect_is_empty(part) {
+        return;
+    }
+    let (w, h, n) = (part.w as usize, part.h as usize, s as usize);
+    let at = |x: usize, y: usize| (part.y as usize + y) * c.stride as usize + part.x as usize + x;
+    let ink: Vec<bool> = (0..w * h)
+        .map(|i| {
+            let p = c.px[at(i % w, i / w)];
+            before.map_or(p < 128, |b| b[i] != p)
+        })
+        .collect();
+    // (what is wider than a square both ways: in a block of ink one pixel more on a side)
+    let mut wide = vec![false; w * h];
+    for y in 0..h.saturating_sub(n) {
+        let mut run = 0;
+        for x in 0..w {
+            run = if (y..=y + n).all(|j| ink[j * w + x]) { run + 1 } else { 0 };
+            if run > n {
+                for j in y..=y + n {
+                    wide[j * w + x - n..=j * w + x].fill(true);
+                }
             }
+        }
+    }
+    for (i, _) in wide.iter().enumerate().filter(|(_, w)| **w) {
+        let (x, y) = (part.x + (i % w) as i32, part.y + (i / w) as i32);
+        if (x / s + y / s) % 2 != 0 {
+            c.px[(y * c.stride + x) as usize] = before.map_or(255, |b| b[i]);
         }
     }
 }
@@ -321,13 +367,11 @@ fn pattern(c: &mut Canvas, r: Rect, from: (i32, i32), on: impl Fn(i32, i32) -> b
     if rect_is_empty(part) {
         return;
     }
-    canvas_fill(c, part, 255);
-    let unit = |v: i32, from: i32| (v - from).div_euclid(u);
-    for uy in unit(part.y, from.1)..=unit(part.y + part.h - 1, from.1) {
-        for ux in unit(part.x, from.0)..=unit(part.x + part.w - 1, from.0) {
-            if on(ux.rem_euclid(4), uy.rem_euclid(4)) {
-                canvas_fill(c, rect_intersect(Rect::new(from.0 + ux * u, from.1 + uy * u, u, u), part), 0);
-            }
-        }
+    let unit = |v: i32, from: i32| (v - from).div_euclid(u).rem_euclid(4);
+    // (four rows of units there are, each made once and laid down on every row of pixels it has)
+    let rows: [Vec<u8>; 4] = std::array::from_fn(|uy| (part.x..part.x + part.w).map(|x| if on(unit(x, from.0), uy as i32) { 0 } else { 255 }).collect());
+    for y in part.y..part.y + part.h {
+        let i = (y * c.stride + part.x) as usize;
+        c.px[i..i + part.w as usize].copy_from_slice(&rows[unit(y, from.1) as usize]);
     }
 }

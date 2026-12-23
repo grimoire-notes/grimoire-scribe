@@ -735,9 +735,14 @@ fn modal_rect(screen: Rect, dock_y: i32) -> Rect {
 }
 
 // The count pad (page 4) has a row more than the others: its - and +.
+/// How far above the screen's foot the modal docked there ends.
+pub fn keyboard_foot() -> i32 {
+    ui_px(20.0)
+}
+
 fn modal_rect_page(screen: Rect, dock_y: i32, page: i32) -> Rect {
     let h = ui_px(170.0) + 5 * ui_px(150.0) + ui_px(60.0) + if page == 4 { ui_px(170.0) } else { 0 };
-    let y = if dock_y > 0 { screen.y + dock_y } else { screen.y + screen.h - h - ui_px(20.0) };
+    let y = if dock_y > 0 { screen.y + dock_y } else { screen.y + screen.h - h - keyboard_foot() };
     Rect { x: screen.x + ui_px(20.0), y, w: screen.w - ui_px(40.0), h }
 }
 

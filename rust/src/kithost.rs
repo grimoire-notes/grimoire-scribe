@@ -214,8 +214,8 @@ pub fn role_face(role: i32) -> (FontFace, f32) {
         ROLE_LABEL => (FontFace::Bold, ui_text_size()),
         ROLE_CAPTION => (FontFace::Bold, ui_small_size()),
         ROLE_TITLE => (FontFace::Title, ui_title_size()),
-        ROLE_MONO => (FontFace::Fixed, ui_text_size()),
-        ROLE_MONO_SMALL => (FontFace::Fixed, ui_small_size()),
+        ROLE_MONO => (ui_mono(false), ui_text_size()),
+        ROLE_MONO_SMALL => (ui_mono(false), ui_small_size()),
         ROLE_DISPLAY => (FontFace::Title, gui_page_title_px()),
         _ => (FontFace::Regular, ui_text_size()),
     }
@@ -463,17 +463,12 @@ fn render(c: &mut Canvas, body: Rect, clip: Rect, cmd: KitCmd, texts: &mut Vec<S
     let at = |r: Rect| on_screen(body, r.x, r.y, r.w, r.h);
     match cmd {
         KitCmd::Text(r, text, role, flags) => {
-            draw_text(c, at(r), &text, role, flags);
-            if (flags >> 4) & 3 == TONE_DISABLED {
-                ui_cut(c, at(r));
-            }
+            // (its rect may run to the body's edge, over what stands beside the text)
+            ui_cut_over(c, at(r), (flags >> 4) & 3 == TONE_DISABLED, |c| draw_text(c, at(r), &text, role, flags));
             texts.push(text);
         }
         KitCmd::Lines(r, lines, role, flags, wrapped) => {
-            draw_lines(c, at(r), &lines, role, flags, wrapped);
-            if (flags >> 4) & 3 == TONE_DISABLED {
-                ui_cut(c, at(r));
-            }
+            ui_cut_over(c, at(r), (flags >> 4) & 3 == TONE_DISABLED, |c| draw_lines(c, at(r), &lines, role, flags, wrapped));
             texts.push(lines.join(" "));
         }
         KitCmd::Button(r, label, icon, style) => {
@@ -523,10 +518,7 @@ fn render(c: &mut Canvas, body: Rect, clip: Rect, cmd: KitCmd, texts: &mut Vec<S
             ui_rule(c, r.x, r.x + r.w, r.y, ui_line(), 0);
         }
         KitCmd::Icon(r, name, tone) => {
-            ui_icon(c, widget_icon(&name), at(r), tone_gray(tone));
-            if tone == TONE_DISABLED {
-                ui_cut(c, at(r));
-            }
+            ui_cut_over(c, at(r), tone == TONE_DISABLED, |c| ui_icon(c, widget_icon(&name), at(r), tone_gray(tone)));
         }
         KitCmd::Fill(r, gray) => canvas_fill(c, at(r), gray),
         KitCmd::Frame(r, gray, filled, t) => ui_frame_own_gray(c, at(r), ui_card_radius(), gray, filled, t),

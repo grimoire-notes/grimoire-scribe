@@ -1166,6 +1166,20 @@ fn blit_solid(c: &mut Canvas, bmp: &[u8], w: i32, h: i32, gx: i32, gy: i32, gray
     }
 }
 
+/// The same for a smooth bitmap: ink where it covers half a pixel or more, and nothing where it covers less.
+fn blit_cut(c: &mut Canvas, bmp: &[u8], w: i32, h: i32, gx: i32, gy: i32, gray: u8) {
+    let gr = rect_intersect(Rect { x: gx, y: gy, w, h }, c.clip);
+    for yy in gr.y..gr.y + gr.h {
+        let src = ((yy - gy) * w + gr.x - gx) as usize;
+        let dst = (yy * c.stride + gr.x) as usize;
+        for (d, &a) in c.px[dst..dst + gr.w as usize].iter_mut().zip(&bmp[src..src + gr.w as usize]) {
+            if a >= 128 {
+                *d = gray;
+            }
+        }
+    }
+}
+
 /// Letters the overprint would turn into others: sharp s (U+00DF) closes into a B, the notch
 /// between its stem and its bowls being all that tells them apart, and o slash (U+00F8, U+00D8)
 /// fills its counter around the slash until it reads as a theta. They keep every one-pixel gap, in
@@ -1371,7 +1385,7 @@ fn pick_face(st: &mut State, m: FaceMap, px: f32, fpx: f32, cp: u32) -> Pick {
         ttf = m.fallback;
         gpx = px;
     }
-    // (Terminess and DotGothic16 are drawn smooth)
+    // (Terminess and DotGothic16 are drawn smooth: `layout` cuts their edges where a theme has no grays)
     if find_glyph_index(&st.font[ttf], cp) != 0 {
         return Pick { ttf, px: gpx, k: 0, has: true };
     }
@@ -1541,6 +1555,8 @@ fn layout(
     let smooth_bold = (1.0f32).max((fpx / 34.0).round_ties_even() as i64 as f32) as i32;
     let block_bold = pixel_k(st, m.ttf, fpx);
     let face_bold = if block_bold != 0 { block_bold } else { smooth_bold };
+    // (what a pixel font of #628 borrows has no grays at its edges either, in a theme whose chrome has none)
+    let cut = block_bold != 0 && m.ttf >= TTF_COZETTE && crate::theme::spec().grays == crate::theme::Grays::Cut;
     let mut pen = x as f32;
     let mut prev = 0u32;
     let mut prev_ttf: i32 = -1;
@@ -1622,7 +1638,7 @@ fn layout(
                 let gx = pen.round_ties_even() as i32 + g.xoff;
                 let gy = baseline + g.yoff;
                 // (the pixel fonts of #628: pure black and white)
-                let put = if g.blocks && ttf >= TTF_COZETTE { blit_solid } else { blit };
+                let put = if g.blocks && ttf >= TTF_COZETTE { blit_solid } else if cut { blit_cut } else { blit };
                 if bb {
                     put(cv, &g.bold, g.w + bold, g.h, gx, gy, gray);
                 } else {
@@ -1674,6 +1690,14 @@ pub fn font_face_has_glyph(f: FontFace, cp: u32) -> bool {
     with(|st| {
         let ttf = face_of(st, f).ttf;
         st.ready && face_has(st, ttf, cp)
+    })
+}
+
+/// Whether every letter of the face (as the current theme maps it) is as wide as the next, as text in columns needs.
+pub fn font_is_even(f: FontFace) -> bool {
+    with(|st| {
+        let ttf = face_of(st, f).ttf;
+        st.ready && face_advance(st, ttf, 'i' as u32) == face_advance(st, ttf, 'M' as u32)
     })
 }
 

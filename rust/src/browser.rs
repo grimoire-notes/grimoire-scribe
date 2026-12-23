@@ -4100,10 +4100,10 @@ impl Browser {
         let picked = boxed && self.is_selected(row);
         let more = !selecting && self.has_card(i);
         gui_ground_on(c, page_panel(c.w, c.h), Rect::new(r.x - u(4.0), r.y - u(4.0), r.w + u(8.0), r.h + u(8.0)));
-        ui_box(c, r, u(12.0), 0, if picked { u(9.0) } else { u(3.0) });
+        let bright = ui_row_pick_box(c, r, u(12.0), picked, u(9.0), u(3.0));
         let r = ui_room(r);
         // (a file Grimoire cannot use, and a link, greyed: Show all lists them so the folder is seen whole)
-        let ink = if matches!(row.kind, RowKind::Other | RowKind::Link) { ui_gray(110) } else { 0 };
+        let ink = if !picked && matches!(row.kind, RowKind::Other | RowKind::Link) { ui_gray(110) } else { bright };
         ui_icon(c, Self::row_icon(row), Rect::new(r.x + u(20.0), r.y + u(20.0), u(90.0), r.h - u(40.0)), ink);
         let right = if more || boxed { u(150.0) } else { u(30.0) };
         let tx = r.x + u(140.0);
@@ -4117,7 +4117,7 @@ impl Browser {
             (Rect::new(tx, r.y + u(10.0), tw, r.h * 55 / 100), Rect::new(tx, r.y + r.h * 55 / 100, tw, r.h * 40 / 100))
         };
         if matches!(row.kind, RowKind::Place | RowKind::Look | RowKind::ShowCard) {
-            font_draw_left(c, FontFace::Bold, ui_text_size(), name_r, &label, 0);
+            font_draw_left(c, FontFace::Bold, ui_text_size(), name_r, &label, bright);
         } else {
             font_draw_left_name(c, FontFace::Bold, ui_text_size(), name_r, &label, ink);
         }
@@ -4128,12 +4128,12 @@ impl Browser {
                 // right of the row under its name (about 260 px at 34 px).
                 let t = tr("has notes");
                 let w = (font_measure(FontFace::Bold, ui_small_size(), t) + u(20.0)).min(sub_r.w / 2);
-                font_draw_left(c, FontFace::Bold, ui_small_size(), Rect::new(sub_r.x + sub_r.w - w, sub_r.y, w, sub_r.h), t, 0);
+                font_draw_left(c, FontFace::Bold, ui_small_size(), Rect::new(sub_r.x + sub_r.w - w, sub_r.y, w, sub_r.h), t, bright);
                 sw = sub_r.w - w - u(20.0);
             }
             let r2 = Rect::new(sub_r.x, sub_r.y, sw, sub_r.h);
             if row.kind == RowKind::Place || row.kind == RowKind::Dir {
-                font_draw_left_name(c, FontFace::Regular, ui_small_size(), r2, &sub, 0);
+                font_draw_left_name(c, FontFace::Regular, ui_small_size(), r2, &sub, bright);
             } else {
                 font_draw_left(c, FontFace::Regular, ui_small_size(), r2, &sub, ink);
             }
@@ -4339,7 +4339,8 @@ impl Browser {
             // (a picture's copy is the task's action in the picture pick, a font's in the font pick; in Files neither
             // of a picture's two is first, and a font's one is a row as the others)
             let primary = matches!(*id, B_CARD_IMPORT | B_CARD_PICTURES | B_CARD_NOTEBOOK | B_CARD_RESTORE) || (self.pick() && matches!(*id, B_CARD_TEMPLATE | B_CARD_PHOTO | B_CARD_FONT));
-            ui_box(c, r, u(16.0), 0, if primary { u(6.0) } else { u(3.0) });
+            let st = if primary { ButtonStyle::Primary } else { ButtonStyle::Plain };
+            ui_row_state_box(c, r, u(16.0), st, if primary { u(6.0) } else { u(3.0) });
             let b = ui_room(r);
             let isz = b.h - u(30.0);
             ui_icon(c, *icon, Rect::new(b.x + u(20.0), b.y + u(15.0), isz, isz), 0);

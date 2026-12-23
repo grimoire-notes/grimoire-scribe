@@ -608,9 +608,9 @@ fn insert(b: &mut TextBuf, s: &str, max: usize) -> bool {
 /// caret's x.
 pub fn mini_line_layout(r: Rect, m: &Mini) -> (i32, i32, i32) {
     let px = ui_text_size();
-    let x = r.x + font_measure(FontFace::FixedBold, px, &m.prompt);
+    let x = r.x + font_measure(ui_mono(true), px, &m.prompt);
     let t = m.input.text();
-    let caret = font_measure(FontFace::Fixed, px, &t[..m.input.caret()]);
+    let caret = font_measure(ui_mono(false), px, &t[..m.input.caret()]);
     let room = (r.x + r.w - ui_px(24.0) - x).max(0);
     let left = x - (caret - room).max(0);
     (x, left, left + caret)
@@ -621,17 +621,17 @@ pub fn mini_line_layout(r: Rect, m: &Mini) -> (i32, i32, i32) {
 pub fn mini_draw_line(c: &mut Canvas, r: Rect, m: &Mini) {
     canvas_fill(c, r, 255);
     let px = ui_text_size();
-    let (asc, desc) = (font_ascent(FontFace::Fixed, px), font_descent(FontFace::Fixed, px));
+    let (asc, desc) = (font_ascent(ui_mono(false), px), font_descent(ui_mono(false), px));
     let base = r.y + (r.h - asc - desc) / 2 + asc;
     canvas_set_clip(c, r);
-    font_draw(c, FontFace::FixedBold, px, r.x, base, &m.prompt, 0);
+    font_draw(c, ui_mono(true), px, r.x, base, &m.prompt, 0);
     let (x, left, cx) = mini_line_layout(r, m);
     canvas_set_clip(c, Rect::new(x, r.y, (r.x + r.w - x).max(0), r.h));
     let t = m.input.text();
     // (a file prompt's text before a restart in the marker gray: file-name-shadow-mode)
     let shadow = m.path.as_ref().map_or(0, |p| p.shadow.min(t.len()));
-    let x2 = left + font_draw(c, FontFace::Fixed, px, left, base, &t[..shadow], ui_gray(0x80));
-    font_draw(c, FontFace::Fixed, px, x2, base, &t[shadow..], 0);
+    let x2 = left + font_draw(c, ui_mono(false), px, left, base, &t[..shadow], ui_gray(0x80));
+    font_draw(c, ui_mono(false), px, x2, base, &t[shadow..], 0);
     canvas_fill(c, Rect::new(cx, base - asc, ui_px(4.0).max(2), asc + desc), 0);
     canvas_reset_clip(c);
     if m.path.as_ref().is_some_and(|p| p.prompt_sel) && !m.shown.is_empty() {
@@ -655,16 +655,16 @@ pub fn mini_draw_rows(c: &mut Canvas, r: Rect, m: &Mini, max: usize, row_h: i32)
         let row = Rect::new(r.x, r.y + ui_px(8.0) + k as i32 * row_h, r.w, row_h);
         let text = mini_row_text(m, i).unwrap_or_default();
         let lead = if k == 0 { format!("{} ", mini_count(m)) } else { String::new() };
-        let lw = if lead.is_empty() { 0 } else { font_measure(FontFace::Fixed, px, &lead) };
+        let lw = if lead.is_empty() { 0 } else { font_measure(ui_mono(false), px, &lead) };
         if !lead.is_empty() {
-            font_draw_left_name(c, FontFace::Fixed, px, Rect::new(row.x + pad, row.y, lw, row.h), &lead, ui_gray(0x50));
+            font_draw_left_name(c, ui_mono(false), px, Rect::new(row.x + pad, row.y, lw, row.h), &lead, ui_gray(0x50));
         }
         let note = (i < m.shown.len()).then(|| m.cands[m.shown[i]].note.as_str()).unwrap_or("");
-        let nw = if note.is_empty() { 0 } else { font_measure(FontFace::Fixed, px, note) + pad };
+        let nw = if note.is_empty() { 0 } else { font_measure(ui_mono(false), px, note) + pad };
         let tr_ = Rect::new(row.x + pad + lw, row.y, (row.w - 2 * pad - lw - nw).max(0), row.h);
-        font_draw_left_name(c, FontFace::Fixed, px, tr_, &text, 0);
+        font_draw_left_name(c, ui_mono(false), px, tr_, &text, 0);
         if !note.is_empty() {
-            font_draw_left_name(c, FontFace::Fixed, px, Rect::new(row.x + row.w - pad - nw + pad, row.y, nw - pad, row.h), note, ui_gray(0x70));
+            font_draw_left_name(c, ui_mono(false), px, Rect::new(row.x + row.w - pad - nw + pad, row.y, nw - pad, row.h), note, ui_gray(0x70));
         }
         if i == m.sel && !m.path.as_ref().is_some_and(|p| p.prompt_sel) {
             canvas_invert(c, row);

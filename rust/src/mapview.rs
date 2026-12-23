@@ -1897,7 +1897,7 @@ fn render(v: &mut MapView, c: &mut Canvas, nav: &Nav) {
         }
     }
     let panel=Rect::new(u(20.0),v.h-u(150.0),v.w-u(40.0),u(130.0));
-    ui_panel(c,panel,u(12.0),u(2.0));
+    ui_foot_bar(c,panel,u(12.0),u(2.0));
     // The view shown now, "View: All" or "View: Adjacent": a tap switches to the other, fitted, after a pan or
     // pinch too.
     let text=cformat!(tr("View: %s"),view_word(v.mode));
@@ -5382,7 +5382,7 @@ pub fn index_navigation(c:&mut Canvas,w:i32,selected:usize)->[Rect;4] {
         tabs[i+1]=Rect::new(first+i as i32*(width+gap),top+u(20.0),width,u(150.0));
         ui_button(c,tabs[i+1],IconKind::None,text,if i==selected{ButtonStyle::Selected}else{ButtonStyle::Plain});
     }
-    let (x0,x1)=gui_page_span(w,index_panel(w,c.h));ui_hline(c,x0,x1,top+u(190.0),u(3.0),0);tabs
+    let (x0,x1)=gui_page_span(w,index_panel(w,c.h));ui_part_rule(c,x0,x1,top+u(190.0),u(3.0));tabs
 }
 /// The Graph's bar when it was opened from the Library (no notebook open): Back, and the Graph tab alone, as
 /// wide as index_navigation's (there is no List or Pages to go to).
@@ -5392,7 +5392,7 @@ pub fn graph_navigation(c:&mut Canvas,w:i32)->[Rect;2] {
     ui_button(c,back,IconKind::Back,"",ButtonStyle::Plain);
     let tab=Rect::new(first,top+u(20.0),width,u(150.0));
     ui_button(c,tab,IconKind::None,tr("Graph"),ButtonStyle::Selected);
-    let (x0,x1)=gui_page_span(w,index_panel(w,c.h));ui_hline(c,x0,x1,top+u(190.0),u(3.0),0);[back,tab]
+    let (x0,x1)=gui_page_span(w,index_panel(w,c.h));ui_part_rule(c,x0,x1,top+u(190.0),u(3.0));[back,tab]
 }
 fn render_list(v:&mut MapView,c:&mut Canvas,nav:&Nav) {
     let tabs=index_navigation(c,v.w,1);
@@ -5478,7 +5478,6 @@ fn anchor_arrow(out:bool,inc:bool)->&'static str {
     match (out,inc) {(true,true)=>"←→ ",(true,false)=>"→ ",_=>"← "}
 }
 
-// Every other dark pixel of r cleared: drawn as off (the Links bar dims a gone page's chip the same way).
 #[cfg(test)]
 mod notes_tests {
     use super::*;
