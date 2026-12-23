@@ -534,8 +534,9 @@ impl Draw<'_> {
     // ---- the paper ----
 
     /// The paper: far lighter than what stands on it, and never under a word or a picture. It keeps off each block as one box
-    /// (dots or lines between a list's words would be noise), and its lines end where one meets another, so that none hangs
-    /// in the air.
+    /// (dots or lines between a list's words would be noise) and out of the air beside it: a dot there stands behind a number
+    /// as a full stop does, and a column of them between two blocks is a line nobody drew. Its lines end where one meets
+    /// another, so that none hangs in the air.
     fn paper(&mut self, page: &PageDrawn) {
         let id = self.v.profile.paper.as_str();
         if !PAPERS[1..].contains(&id) {
@@ -546,7 +547,7 @@ impl Draw<'_> {
         const TOP: i32 = ROW / 2;
         let holds = page.blocks.iter().map(|(_, b)| {
             let h = self.words.iter().chain(&self.pictures).filter(|r| rect_overlaps(**r, *b)).fold(RECT_EMPTY, |h, r| rect_union(h, *r));
-            Rect::new(h.x - 28, h.y - 24, h.w + 56, h.h + 48)
+            Rect::new(h.x - 44, h.y - 24, h.w + 88, h.h + 48)
         });
         // (a theme without grays has the same paper in black, its lines in dots)
         let cut = spec().grays == Grays::Cut;
@@ -955,7 +956,9 @@ fn shelf_draw(d: &mut Draw, r: Rect) {
         let h = w * high / 100 / 4 * 4;
         let b = Rect::new(r.x + k as i32 * (cell + 32), foot - h, w, h);
         d.cover(b, band);
-        d.label(Rect::new(b.x, foot + 12, cell + 20, 88), title, d.caption, 2, 0, true);
+        // (24 px from the next title; a long word may come nearer)
+        let near = ui_wraps_whole(FontFace::Regular, d.caption, title, cell + 8);
+        d.label(Rect::new(b.x, foot + 12, cell + if near { 8 } else { 20 }, 88), title, d.caption, 2, 0, true);
     }
 }
 

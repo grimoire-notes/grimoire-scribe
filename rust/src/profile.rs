@@ -29,9 +29,7 @@ impl Shown {
     fn fit(room: Rect) -> Shown {
         let k = (room.w as f32 / PAGE_W as f32).min(room.h as f32 / PAGE_H as f32).clamp(0.0, 1.0);
         let (w, h) = if k >= 1.0 { (PAGE_W, PAGE_H) } else { ((PAGE_W as f32 * k) as i32, (PAGE_H as f32 * k) as i32) };
-        // (on whole units, so that a theme drawn in them stays on its grid)
-        let at = |lo: i32, room: i32, size: i32| (lo + (room - size) / 2) / 4 * 4;
-        Shown { r: Rect::new(at(room.x, room.w, w), at(room.y, room.h, h), w, h) }
+        Shown { r: Rect::new(room.x + (room.w - w) / 2, room.y + (room.h - h) / 2, w, h) }
     }
     /// The page's own place for one on the screen; None off the page.
     fn page(&self, x: f32, y: f32) -> Option<(i32, i32)> {
@@ -228,8 +226,9 @@ fn draw_all(a: &mut App) {
     hits_clear(&mut s.hits);
     hits_add(&mut s.hits, page.back, H_BACK, 0);
     hits_add(&mut s.hits, page.close, H_CLOSE, 0);
-    let top = page.content.y;
-    s.shown = Shown::fit(Rect::new(page.content.x, top, page.content.w, ah - top - 24));
+    // (clear of the edge a theme's window has at the foot)
+    let room = page.content;
+    s.shown = Shown::fit(Rect { h: room.h - ui_px(20.0), ..room });
     draw_page(c, s);
 }
 

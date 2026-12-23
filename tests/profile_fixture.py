@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """A made-up owner's library and profile page (docs/DESIGN.md, The profile page; issue #659), for the page's scenario and
-its pictures (tests/profile_pictures.sh).
+its pictures (tests/profile_pictures.py).
 
 Plants, in the data root given:
 - 37 notebooks from March 2025 on with 1,212 pages of ink and 128,400 strokes, and typed notes beside them, so that the
@@ -298,7 +298,7 @@ def sticker(name, side):
 # The page's blocks in an order that suits each layout, and where the stickers were put on it.
 PAGES = {
     'two': ('ledger stamps featured shelf note', ['masthead tl 15 20 100', 'featured tr -10 210 100', 'shelf br -40 -330 100', 'sheet br -170 -190 100']),
-    'board': ('ledger stamps featured shelf note', ['masthead tl 15 20 100', 'masthead tr -190 110 100', 'shelf br 30 -330 100', 'note tr -350 330 100']),
+    'board': ('ledger stamps featured shelf note', ['masthead tl 15 20 100', 'masthead tr -190 110 100', 'note tr -420 330 100', 'sheet br -170 -190 100']),
     'column': ('ledger stamps featured shelf', ['masthead tl 15 20 100', 'masthead tr -190 110 100', 'shelf br -480 -270 100', 'featured br -230 -330 100']),
 }
 KINDS = (803, 290, 0, 119, 105)
