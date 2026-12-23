@@ -12,6 +12,7 @@
 //! (httpd.rs keeps the browsers that paired). Share's code is never on a stream: Live view's card takes Share's
 //! place while Live view is on.
 
+use crate::globalui::gui_ground;
 use crate::prelude::*;
 
 const H_DONE: i32 = 1;
@@ -117,7 +118,7 @@ fn draw_line(c: &mut Canvas, f: FontFace, px: f32, r: Rect, s: &str, gray: u8) -
             r.w
         );
     }
-    font_draw_centered(c, f, px, r, s, gray);
+    font_draw_centered(c, f, px, r, s, ui_gray(gray));
     r.y + r.h
 }
 
@@ -207,7 +208,7 @@ fn draw_counter(a: &mut App) {
             viewers
         );
     }
-    canvas_fill(&mut a.screen, counter, 255);
+    gui_ground(&mut a.screen, a.w, a.h, counter);
     draw_line(
         &mut a.screen,
         FontFace::Regular,
@@ -631,7 +632,7 @@ fn draw_wifi(a: &mut App) {
         }
     };
     let status = Rect::new(in_.x, in_.y, in_.w, ui_px(170.0));
-    crate::library::settings_card(&mut a.screen, status, ButtonStyle::Plain);
+    ui_note_box(&mut a.screen, status, ButtonStyle::Plain);
     let isz = ui_px(70.0);
     let icon = Rect::new(
         status.x + crate::library::settings_pad(),
@@ -663,7 +664,7 @@ fn draw_wifi(a: &mut App) {
         in_.w,
         ui_px(280.0),
     );
-    crate::library::settings_card(&mut a.screen, help, ButtonStyle::Plain);
+    ui_note_box(&mut a.screen, help, ButtonStyle::Plain);
     for (i, line) in [
         tr("Connects to saved networks."),
         tr("Add new networks in Kindle settings or KOReader."),
@@ -943,10 +944,11 @@ fn draw_ask(a: &mut App) {
     let mut hits = HitList::default();
     for (i, (id, icon, label)) in rows.iter().enumerate() {
         let r = Rect::new(inner.x, inner.y + ch + i as i32 * (rh + gap), inner.w, rh);
-        ui_frame(c, r, ui_px(16.0), 255, true, 0);
-        ui_frame(c, r, ui_px(16.0), 0, false, if *id == H_ASK_IMPORT { ui_px(6.0) } else { ui_px(3.0) });
-        ui_icon(c, *icon, Rect::new(r.x + ui_px(20.0), r.y + ui_px(15.0), rh - ui_px(30.0), rh - ui_px(30.0)), 0);
-        font_draw_left(c, FontFace::Bold, ui_text_size(), Rect::new(r.x + rh + ui_px(10.0), r.y, r.w - rh - ui_px(30.0), r.h), label, 0);
+        ui_box(c, r, ui_px(16.0), 0, if *id == H_ASK_IMPORT { ui_px(6.0) } else { ui_px(3.0) });
+        let b = ui_room(r);
+        let side = b.h - ui_px(30.0);
+        ui_icon(c, *icon, Rect::new(b.x + ui_px(20.0), b.y + ui_px(15.0), side, side), 0);
+        font_draw_left(c, FontFace::Bold, ui_text_size(), Rect::new(b.x + rh + ui_px(10.0), b.y, b.w - rh - ui_px(30.0), b.h), label, 0);
         hits_add(&mut hits, r, *id, 0);
     }
     if let Some(k) = s(a).ask.as_mut() {

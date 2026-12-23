@@ -206,7 +206,7 @@ fn tile_name(c: &mut Canvas, tr: Rect, name: &str) {
 // not read, a picture for one too large to draw.
 fn tile_sign(c: &mut Canvas, tr: Rect, icon: IconKind) {
     let s = tr.w / 4;
-    ui_icon(c, icon, Rect { x: tr.x + (tr.w - s) / 2, y: tr.y + (tr.h - s) / 2, w: s, h: s }, 170);
+    ui_icon(c, icon, Rect { x: tr.x + (tr.w - s) / 2, y: tr.y + (tr.h - s) / 2, w: s, h: s }, ui_gray(170));
 }
 
 // The tile of list entry k in rect tr, and its hit.
@@ -222,7 +222,7 @@ fn draw_tile(s: &mut StickerSheet, c: &mut Canvas, k: usize, tr: Rect) {
         Preview::Failed(_) => tile_sign(c, tr, IconKind::Ban),
     }
     let chosen = s.edit && s.chosen.contains(&s.list[k].file);
-    ui_frame(c, tr, ui_px(12.0), 0, false, if chosen { ui_px(9.0) } else { ui_px(3.0) });
+    ui_picture_frame(c, tr, ui_px(12.0), 0, if chosen { ui_px(9.0) } else { ui_px(3.0) });
     if chosen {
         // (a check in the corner too: a chosen tile reads as chosen without its neighbours to compare with)
         let m = ui_px(64.0);

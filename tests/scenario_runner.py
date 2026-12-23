@@ -528,9 +528,11 @@ def shard_select(files, shards, index, times):
 # ---- the languages (make l10n-check) ----
 
 # The Classic fonts besides Terminess (rust/src/font.rs's FONT_FAMILIES, by settings.ini id), the fonts Gothic can
-# have chosen instead of its own faces (#618: every family), and the languages every screen is checked in each of.
+# have chosen instead of its own faces (#618: every family), Retro's besides Cozette (#638), and the languages every
+# screen is checked in each of.
 CLASSIC_FONTS = ('atkinson', 'noto-sans', 'literata', 'cozette', 'creep2')
 GOTHIC_FONTS = ('terminess',) + CLASSIC_FONTS
+RETRO_FONTS = tuple(f for f in GOTHIC_FONTS if f != 'cozette')
 FONT_LANGS = ('en', 'es')
 
 
@@ -544,13 +546,16 @@ def themes():
 
 def l10n_styles():
     """The styles the languages are checked in, and the settings.ini lines each runs with: every theme with no font
-    chosen (Gothic in its own faces, Classic in Terminess, its default font), then Classic in each other font of
-    Settings > Font (2.1, the Rust build's) and Gothic in each font chosen for it (#618)."""
+    chosen (Gothic in its own faces, Classic in Terminess and Retro in Cozette, their default fonts), then Classic in
+    each other font of Settings > Font (2.1, the Rust build's), and Gothic (#618) and Retro (#638) in each font chosen
+    for it."""
     inis = {t: [f'theme={t}'] for t in themes()}
     for font in CLASSIC_FONTS:
         inis[f'classic-{font}'] = ['theme=classic', f'font={font}']
     for font in GOTHIC_FONTS:
         inis[f'gothic-{font}'] = ['theme=gothic', f'font_gothic={font}']
+    for font in RETRO_FONTS:
+        inis[f'retro-{font}'] = ['theme=retro', f'font_retro={font}']
     return inis
 
 
@@ -631,9 +636,11 @@ def l10n(args, hooks):
             t.copies = copies
     if not args.skip_rust_only:
         # Settings > Font (2.1) in every language and in each font, Terminess too: its Font row, and the sheet
-        # with each family tapped. On a fixture storage root, so its heading names grimoire/fonts as on the Kindle.
+        # with each family tapped; the same of Retro's (#638), whose sheet has the same rows. On a fixture storage
+        # root, so its heading names grimoire/fonts as on the Kindle.
         for lang in langs:
-            for style in ['classic'] + [f'classic-{f}' for f in CLASSIC_FONTS]:
+            for style in (['classic'] + [f'classic-{f}' for f in CLASSIC_FONTS]
+                          + ['retro'] + [f'retro-{f}' for f in RETRO_FONTS]):
                 n = f'fonts-{lang}-{style}'
                 t = task(n, 'tests/l10n/fonts.qs', f'{b}/scen/l10n/{n}',
                          [('GRIMOIRE_LANG', lang), ('GRIMOIRE_CHECK_FIT', '1')], inis[style], 4.0)

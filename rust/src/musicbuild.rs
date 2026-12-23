@@ -232,6 +232,7 @@ pub fn musicbuild_draw(b: &mut MusicBuild, a: &mut App) -> Rect {
     let rh = g.rh;
     let mx = fit(b, a);
     let dpi = a.dpi;
+    crate::globalui::gui_shared_sheet_ground(a, b.rect);
     let c = &mut a.screen;
     // TRANSLATORS: the title of the sheet that builds a music paper from parts.
     let in_ = ui_sheet(c, b.rect, tr("Custom music"));
@@ -261,19 +262,19 @@ pub fn musicbuild_draw(b: &mut MusicBuild, a: &mut App) -> Rect {
         let row = Rect { x: in_.x, y: y + pad / 2, w: lw, h: rh - pad };
         if i >= b.m.n {
             if i == b.m.n {
-                font_draw_left(c, FontFace::Regular, ui_small_size(), rect_inflate(row, -ui_px(20.0)), tr("(add a part below)"), 150);
+                font_draw_left(c, FontFace::Regular, ui_small_size(), rect_inflate(row, -ui_px(20.0)), tr("(add a part below)"), ui_gray(150));
             }
             y += rh; // (the C's loop step, `continue` included)
             continue;
         }
-        ui_frame(c, row, ui_px(12.0), 0, false, ui_px(3.0));
+        ui_panel_bare(c, row, ui_px(12.0), ui_px(3.0));
         let bs = row.h - 2 * pad;
         font_draw_left(c, FontFace::Regular, lpx, Rect { x: row.x + ui_px(24.0), y: row.y, w: label_w, h: row.h }, &label(i), 0);
         let mut bx = row.x + row.w - pad - bs;
         let btn = [(B_REMOVE, IconKind::Close, b.m.n > 1), (B_DOWN, IconKind::Down, i + 1 < b.m.n), (B_UP, IconKind::Up, i > 0)];
         for (id, ic, ok) in btn {
             let br = Rect { x: bx, y: row.y + pad, w: bs, h: bs };
-            ui_button(c, br, ic, "", if ok { ButtonStyle::Plain } else { ButtonStyle::Disabled });
+            ui_button(c, ui_within(row, br), ic, "", if ok { ButtonStyle::Plain } else { ButtonStyle::Disabled });
             if ok {
                 hits_add(&mut b.hits, rect_inflate(br, pad / 2), id, i);
             }
@@ -379,7 +380,7 @@ pub fn musicbuild_draw(b: &mut MusicBuild, a: &mut App) -> Rect {
     if let Some(p) = preview(b, dpi) {
         canvas_blit_fit(c, p, pv);
     }
-    ui_frame(c, rect_inflate(pv, ui_px(3.0)), ui_px(8.0), 0, false, ui_px(3.0));
+    ui_frame(c, rect_inflate(pv, ui_stroke(ui_px(3.0))), ui_px(8.0), 0, false, ui_px(3.0));
     let (cancel, done) = if g.short {
         let bw2 = (col.w - ui_px(30.0)) / 2;
         (Rect { x: col.x, y: col.y + col.h - bh, w: bw2, h: bh }, Rect { x: col.x + col.w - bw2, y: col.y + col.h - bh, w: bw2, h: bh })

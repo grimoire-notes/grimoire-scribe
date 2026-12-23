@@ -1,10 +1,10 @@
-# make l10n-check runs this in every language, in Classic with each font of Settings > Font (Terminess,
-# Atkinson Hyperlegible Next, Noto Sans, Literata, Cozette, creep2), with GRIMOIRE_CHECK_FIT=1: Settings' Display category with
-# its Font row (the new Settings menu, #115), then the Font sheet with each family tapped (applied at once:
-# the sample and the sheet are drawn in it), upright and sideways, and Back, which keeps the font tapped.
+# make l10n-check runs this in every language, in Classic and in Retro (#638), the themes whose default font is one of
+# the families, with each font of Settings > Font (Terminess, Atkinson Hyperlegible Next, Noto Sans, Literata, Cozette,
+# creep2), with GRIMOIRE_CHECK_FIT=1: Settings' Display category with its Font row (the new Settings menu, #115), then
+# the Font sheet with each family tapped (applied at once: the sample and the sheet are drawn in it), upright and
+# sideways, and Back, which keeps the font tapped.
 # (2.1, Rust only)
 wait 100
-expect settings.theme is classic
 tap library settings
 wait 50
 expect library.sheet is settings

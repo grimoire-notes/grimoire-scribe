@@ -735,9 +735,14 @@ fn modal_rect(screen: Rect, dock_y: i32) -> Rect {
 }
 
 // The count pad (page 4) has a row more than the others: its - and +.
+/// How far above the screen's foot the modal docked there ends.
+pub fn keyboard_foot() -> i32 {
+    ui_px(20.0)
+}
+
 fn modal_rect_page(screen: Rect, dock_y: i32, page: i32) -> Rect {
     let h = ui_px(170.0) + 5 * ui_px(150.0) + ui_px(60.0) + if page == 4 { ui_px(170.0) } else { 0 };
-    let y = if dock_y > 0 { screen.y + dock_y } else { screen.y + screen.h - h - ui_px(20.0) };
+    let y = if dock_y > 0 { screen.y + dock_y } else { screen.y + screen.h - h - keyboard_foot() };
     Rect { x: screen.x + ui_px(20.0), y, w: screen.w - ui_px(40.0), h }
 }
 
@@ -1329,7 +1334,7 @@ fn key_label<'a>(kb: &Keyboard, code: u32, ch: &'a mut [u8; 8]) -> &'a str {
 // 2026-11-04), any other text in the regular face a little larger. keyboard_draw and a tap on the text
 // (caret_at_x) both lay it out by this.
 fn text_line(kb: &Keyboard) -> (Rect, FontFace, f32) {
-    let f = field_rect(kb.area, kb.page);
+    let f = ui_well_room(field_rect(kb.area, kb.page));
     let ts = ui_text_size();
     let title = kb.title.as_str();
     let tw = if !title.is_empty() { font_measure(FontFace::Bold, ts, title) + ui_px(30.0) } else { 0 };
@@ -1426,11 +1431,10 @@ pub fn keyboard_draw(kb: &mut Keyboard, c: &mut Canvas, screen: Rect) -> Rect {
     G_DRAWS.with(|g| g.set(g.get().wrapping_add(1)));
     let area = modal_rect_page(screen, kb.dock_y, kb.page);
     kb.area = area;
-    ui_frame(c, area, ui_px(24.0), 255, true, 0);
-    ui_frame(c, area, ui_px(24.0), 0, false, ui_px(6.0));
+    ui_panel(c, area, ui_px(24.0), ui_px(6.0));
     let f = field_rect(area, kb.page);
-    ui_frame(c, f, ui_px(12.0), 255, true, 0);
-    ui_frame(c, f, ui_px(12.0), 0, false, ui_px(3.0));
+    ui_well(c, f, ui_px(12.0), 0, ui_px(3.0));
+    let f = ui_well_room(f);
     let ts = ui_text_size();
     let title = kb.title.as_str();
     let (tr, face, size) = text_line(kb);
@@ -1472,7 +1476,7 @@ pub fn keyboard_draw(kb: &mut Keyboard, c: &mut Canvas, screen: Rect) -> Rect {
         // After the text, the caret as it always was, 4 px on; between two characters a thinner one in the space
         // before the second (a character's advance ends a few pixels past its ink), so it never cuts a letter.
         let bar = if kb.caret.min(kb.text.len()) >= end {
-            Rect { x: x_of(kb.caret) + ui_px(4.0), y: f.y + ui_px(24.0), w: ui_px(5.0), h: f.h - ui_px(48.0) }
+            Rect { x: x_of(kb.caret) + ui_px(4.0), y: f.y + ui_px(24.0), w: ui_stroke(ui_px(5.0)), h: f.h - ui_px(48.0) }
         } else {
             Rect { x: x_of(kb.caret) - ui_px(3.0), y: f.y + ui_px(24.0), w: ui_px(3.0), h: f.h - ui_px(48.0) }
         };
@@ -1504,25 +1508,25 @@ pub fn keyboard_draw(kb: &mut Keyboard, c: &mut Canvas, screen: Rect) -> Rect {
         } else {
             ButtonStyle::Plain
         };
-        ui_frame(c, key.r, ui_px(12.0), if st == ButtonStyle::Selected { 0 } else { 255 }, true, 0);
-        ui_frame(c, key.r, ui_px(12.0), 0, false, if st == ButtonStyle::Primary { ui_px(6.0) } else { ui_px(3.0) });
-        let fg = if st == ButtonStyle::Selected { 255 } else { 0 };
+        ui_state_box(c, key.r, ui_px(12.0), st, if st == ButtonStyle::Primary { ui_px(6.0) } else { ui_px(3.0) });
+        let fg = ui_ink(st);
+        let face = ui_room(key.r);
         let icon = line_icon(key.code);
         if icon != IconKind::None {
-            ui_icon(c, icon, rect_inflate(key.r, -ui_px(16.0)), fg);
+            ui_icon(c, icon, rect_inflate(face, -ui_px(16.0)), fg);
             continue;
         }
         let mut ks = if utf8_count(lab) > 1 { ui_text_size() } else { ui_title_size() };
         // A named key's word wider than its key, as on a screen narrower than the 1860 px the keys are sized for
         // (1404 x 1872 in Spanish: "Cancelar"), is drawn smaller until it fits, down to the small text size, rather
         // than cut short.
-        let room = key.r.w - ui_px(20.0);
+        let room = face.w - ui_px(20.0);
         while utf8_count(lab) > 1 && ks > ui_small_size() && font_measure(FontFace::Bold, ks, lab) > room {
             ks -= 1.0;
         }
-        font_draw_centered(c, FontFace::Bold, ks, key.r, lab, fg);
+        font_draw_centered(c, FontFace::Bold, ks, face, lab, fg);
         if key.code == KB_KEY_SHIFT && kb.shift == KbShift::Caps {
-            caps_bar(c, key.r, ks, lab);
+            caps_bar(c, face, ks, lab);
         }
     }
     area
@@ -2680,7 +2684,8 @@ mod tests {
                 let (bw, bh) = (bar.2 - bar.0 + 1, bar.3 - bar.1 + 1);
                 assert_eq!(bh, ui_px(12.0), "{th:?} {}x{}: a bar", screen.w, screen.h);
                 assert!(bw >= ui_px(60.0) && bw < r.w - ui_px(30.0), "{th:?}: as wide as the label, inside the key: {bw}");
-                assert!((bar.0 + bar.2 + 1 - (2 * r.x + r.w)).abs() <= 1, "{th:?}: centered under the label");
+                let room = ui_room(r);
+                assert!((bar.0 + bar.2 + 1 - (2 * room.x + room.w)).abs() <= 1, "{th:?}: centered under the label");
                 assert!(bar.1 > label_bottom && bar.3 < r.y + r.h - ui_px(10.0), "{th:?}: under the label, in the key");
                 let ink = (r.y..r.y + r.h).flat_map(|y| (r.x..r.x + r.w).map(move |x| (x, y))).filter(|&(x, y)| px(&caps, x, y) < 128).count();
                 assert!(ink * 2 > (r.w * r.h) as usize, "{th:?}: caps on is still the black key");

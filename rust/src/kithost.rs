@@ -188,9 +188,9 @@ pub fn kit_metric(id: i32, body: (i32, i32), status_bar_h: i32) -> i32 {
         M_BODY_H => body.1,
         M_GRAY_INK => 0,
         M_GRAY_PAPER => 255,
-        M_GRAY_MUTED => GUI_GRAY_MUTED as i32,
-        M_GRAY_DISABLED => GUI_GRAY_DISABLED as i32,
-        M_GRAY_RULE => GUI_GRAY_RULE as i32,
+        M_GRAY_MUTED => ui_gray(GUI_GRAY_MUTED) as i32,
+        M_GRAY_DISABLED => ui_gray(GUI_GRAY_DISABLED) as i32,
+        M_GRAY_RULE => ui_gray(GUI_GRAY_RULE) as i32,
         M_KEYS_FAST => 1,
         _ => -1,
     }
@@ -214,8 +214,8 @@ pub fn role_face(role: i32) -> (FontFace, f32) {
         ROLE_LABEL => (FontFace::Bold, ui_text_size()),
         ROLE_CAPTION => (FontFace::Bold, ui_small_size()),
         ROLE_TITLE => (FontFace::Title, ui_title_size()),
-        ROLE_MONO => (FontFace::Fixed, ui_text_size()),
-        ROLE_MONO_SMALL => (FontFace::Fixed, ui_small_size()),
+        ROLE_MONO => (ui_mono(false), ui_text_size()),
+        ROLE_MONO_SMALL => (ui_mono(false), ui_small_size()),
         ROLE_DISPLAY => (FontFace::Title, gui_page_title_px()),
         _ => (FontFace::Regular, ui_text_size()),
     }
@@ -230,11 +230,15 @@ pub const FLAG_ALIGN: i32 = 3;
 pub const FLAG_WRAP: i32 = 4;
 pub const FLAG_FIT: i32 = 8;
 
-/// The gray of a tone (a text's flags >> 4, an icon's tone): ink, muted, disabled or paper; ink for another.
+/// The tone of what does nothing now.
+const TONE_DISABLED: i32 = 2;
+
+/// The gray of a tone (a text's flags >> 4, an icon's tone), as the theme in use draws it: ink, muted, disabled or paper;
+/// ink for another.
 fn tone_gray(tone: i32) -> u8 {
     match tone {
-        1 => GUI_GRAY_MUTED,
-        2 => GUI_GRAY_DISABLED,
+        1 => ui_gray(GUI_GRAY_MUTED),
+        TONE_DISABLED => ui_gray(GUI_GRAY_DISABLED),
         3 => 255,
         _ => 0,
     }
@@ -412,7 +416,7 @@ pub enum KitCmd {
     Checkbox(Rect, String, bool),
     Card(Rect, i32),
     Divider(Rect),
-    Icon(Rect, String, u8),
+    Icon(Rect, String, i32),
     Fill(Rect, u8),
     /// gray, filled, thickness
     Frame(Rect, u8, bool, i32),
@@ -459,11 +463,12 @@ fn render(c: &mut Canvas, body: Rect, clip: Rect, cmd: KitCmd, texts: &mut Vec<S
     let at = |r: Rect| on_screen(body, r.x, r.y, r.w, r.h);
     match cmd {
         KitCmd::Text(r, text, role, flags) => {
-            draw_text(c, at(r), &text, role, flags);
+            // (its rect may run to the body's edge, over what stands beside the text)
+            ui_cut_over(c, at(r), (flags >> 4) & 3 == TONE_DISABLED, |c| draw_text(c, at(r), &text, role, flags));
             texts.push(text);
         }
         KitCmd::Lines(r, lines, role, flags, wrapped) => {
-            draw_lines(c, at(r), &lines, role, flags, wrapped);
+            ui_cut_over(c, at(r), (flags >> 4) & 3 == TONE_DISABLED, |c| draw_lines(c, at(r), &lines, role, flags, wrapped));
             texts.push(lines.join(" "));
         }
         KitCmd::Button(r, label, icon, style) => {
@@ -512,9 +517,11 @@ fn render(c: &mut Canvas, body: Rect, clip: Rect, cmd: KitCmd, texts: &mut Vec<S
             let r = at(r);
             ui_rule(c, r.x, r.x + r.w, r.y, ui_line(), 0);
         }
-        KitCmd::Icon(r, name, gray) => ui_icon(c, widget_icon(&name), at(r), gray),
+        KitCmd::Icon(r, name, tone) => {
+            ui_cut_over(c, at(r), tone == TONE_DISABLED, |c| ui_icon(c, widget_icon(&name), at(r), tone_gray(tone)));
+        }
         KitCmd::Fill(r, gray) => canvas_fill(c, at(r), gray),
-        KitCmd::Frame(r, gray, filled, t) => ui_frame(c, at(r), ui_card_radius(), gray, filled, t),
+        KitCmd::Frame(r, gray, filled, t) => ui_frame_own_gray(c, at(r), ui_card_radius(), gray, filled, t),
         KitCmd::Line(x0, y0, x1, y1, width, gray) => {
             if let Some((x0, y0, x1, y1)) = line_in_reach(body, x0, y0, x1, y1) {
                 canvas_line_aa(c, body.x as f32 + x0, body.y as f32 + y0, body.x as f32 + x1, body.y as f32 + y1, width, gray);
@@ -1292,6 +1299,15 @@ pub fn button_need_w(h: i32, icon: bool, label: &str) -> i32 {
             let isz = if icon { inner_h.min(ui_px(70.0)).max(ui_px(30.0)) + ui_px(18.0) } else { 0 };
             font_measure(FontFace::Bold, ts, label) + isz + 2 * ui_px(22.0)
         }
+        KitButton::Block if label.is_empty() => 0,
+        KitButton::Block => {
+            // (the pill's insides, in the room its heavy edge leaves)
+            let edge = 2 * ui_unit();
+            let inner_h = h - edge - 2 * ui_px(8.0);
+            let ts = ui_text_size().min(inner_h as f32 * 0.46);
+            let isz = if icon { inner_h.min(ui_px(70.0)).max(ui_px(30.0)) + ui_px(18.0) } else { 0 };
+            font_measure(FontFace::Bold, ts, label) + isz + 2 * ui_px(22.0) + edge
+        }
     };
     need.max(h)
 }
@@ -1442,7 +1458,7 @@ fn icon(cx: &mut dyn Call, [x, y, w, h, np, nl, tone]: [i32; 7]) -> Res<()> {
     let r = Rect::new(x, y, or(w, ui_row_icon()), or(h, ui_row_icon()));
     let body = cx.host().kit_body();
     cx.charge(icon_in(body, r, 1))?;
-    cx.host().kit_push(Some(KitCmd::Icon(r, name, tone_gray(tone))), None);
+    cx.host().kit_push(Some(KitCmd::Icon(r, name, tone)), None);
     Ok(())
 }
 

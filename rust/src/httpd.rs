@@ -4858,7 +4858,16 @@ mod tests {
     fn a_pages_head_is_the_themes() {
         let was = i18n_current();
         i18n_set("en");
-        const STYLES: [(UiTheme, usize); 5] = [(UiTheme::Gothic, 0), (UiTheme::Classic, 0), (UiTheme::Classic, 1), (UiTheme::Classic, 2), (UiTheme::Classic, 3)];
+        // (Retro's is Classic's with the same font chosen: both set a page in a family)
+        const STYLES: [(UiTheme, usize); 7] = [
+            (UiTheme::Gothic, 0),
+            (UiTheme::Classic, 0),
+            (UiTheme::Classic, 1),
+            (UiTheme::Classic, 2),
+            (UiTheme::Classic, 3),
+            (UiTheme::Classic, 4),
+            (UiTheme::Retro, 4),
+        ];
         let heads = STYLES.map(|(theme, font)| {
             with(|s| (s.theme, s.font) = (theme, font));
             let mut b = Buf::default();
@@ -4870,7 +4879,8 @@ mod tests {
         });
         with(|s| (s.theme, s.font) = (UiTheme::Gothic, 0));
         i18n_set(was);
-        assert_eq!(heads, [0x0c0f0496, 0xeba1bf39, 0x2851e3ae, 0xcb13d4c5, 0x8abe8c95], "{heads:#010x?}");
+        assert_eq!(heads[..5], [0x0c0f0496, 0xeba1bf39, 0x2851e3ae, 0xcb13d4c5, 0x8abe8c95], "{heads:#010x?}");
+        assert_eq!(heads[6], heads[5], "{heads:#010x?}");
     }
 
     #[test]

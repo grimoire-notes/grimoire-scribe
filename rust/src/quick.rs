@@ -116,12 +116,7 @@ fn quick_draw(a: &mut App) {
     }
     hits_add(&mut hits, lay.bright, Q_BRIGHT, 0);
     hits_add(&mut hits, lay.warm, Q_WARM, 0);
-    canvas_fill(&mut a.screen, lay.rect, 255);
-    canvas_fill(
-        &mut a.screen,
-        Rect::new(lay.rect.x, lay.rect.y + lay.rect.h - ui_px(2.0), lay.rect.w, ui_px(2.0)),
-        0,
-    );
+    ui_drawer(&mut a.screen, lay.rect, ui_px(2.0));
     crate::globalui::gui_page_title(&mut a.screen, lay.title, tr("Quick settings"));
     crate::globalui::gui_icon_button(&mut a.screen, lay.close, IconKind::Close, ButtonStyle::Plain);
     let labels = [tr("Settings"), tr("Rotation lock"), tr("Auto brightness")];

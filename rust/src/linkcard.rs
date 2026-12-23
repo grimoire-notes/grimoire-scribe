@@ -396,14 +396,17 @@ fn draw_row(c: &mut LinkCard, s: &mut Canvas, k: usize, r: Rect) {
     let on = c.enabled[k];
     let st = if on { ButtonStyle::Plain } else { ButtonStyle::Disabled };
     ui_button(s, r, IconKind::None, "", st);
-    let fg = if on { 0 } else { 170 };
+    let fg = ui_ink(st);
+    let face = r;
+    let r = ui_room(r);
     let d = u(64.0);
     ui_icon(s, row_icon(c.rows[k]), Rect { x: r.x + u(28.0), y: r.y + (r.h - d) / 2, w: d, h: d }, fg);
     let lr = Rect { x: r.x + u(120.0), y: r.y, w: r.w - u(120.0) - u(20.0), h: r.h };
     // (a long translation takes a smaller size on one line, down to the small one, then two lines)
     ui_text(s, FontFace::Regular, ui_text_size(), ui_small_size(), lr, &c.labels[k], 2, false, fg);
+    ui_cut_face(s, face, st);
     if on {
-        hits_add(&mut c.hits, r, LC_ROW, k as i32);
+        hits_add(&mut c.hits, face, LC_ROW, k as i32);
     }
 }
 
@@ -434,8 +437,7 @@ pub fn linkcard_draw(c: &mut LinkCard, a: &mut App, _nb: &NotebookInfo, _nav: &N
     let card = c.rect;
     let negative = a.settings.invert; // (inverted on the panel: the code's dark modules on light, as the Share screen's)
     let s = &mut a.screen;
-    ui_frame(s, card, u(24.0), 255, true, 0);
-    ui_frame(s, card, u(24.0), 0, false, u(6.0));
+    ui_panel(s, card, u(24.0), u(6.0));
     let inn = Rect { x: card.x + u(24.0), y: card.y + u(24.0), w: card.w - 2 * u(24.0), h: card.h - 2 * u(24.0) };
     if !c.web.is_empty() {
         draw_web(c, s, inn, negative);

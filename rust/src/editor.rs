@@ -11,6 +11,8 @@ use crate::browser::{Browser, BrowserResult, FilesPrefs, PickSpec};
 use crate::globalui::gui_status_h;
 use crate::kithost::{kit_keep, KitEvent};
 use crate::prelude::*;
+use crate::relief::relief_desk_dot;
+use crate::theme::{spec, Ground};
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
@@ -1534,9 +1536,9 @@ fn draw_panel(a: &mut App) {
     s.white_mark = false;
     s.tool_button_shows = TB_NONE;
     if s.collapsed {
-        ui_frame(c, p, ui_px(22.0), 255, true, 0);
         // (the floating clock's outline: the toolbar and the clock match, issue #194)
-        ui_frame(c, p, ui_px(22.0), 0, false, ui_px(2.0));
+        ui_panel(c, p, ui_px(22.0), ui_px(2.0));
+        let p = ui_room(p);
         let mut ir = rect_inflate(p, -ui_px(20.0));
         ir.h -= ui_px(12.0);
         if sel_mode_shown(s) {
@@ -1555,15 +1557,16 @@ fn draw_panel(a: &mut App) {
             },
             0,
         );
-        hits_add(&mut s.hits, p, P_EXPAND, 0);
+        hits_add(&mut s.hits, s.panel, P_EXPAND, 0);
         return;
     }
-    ui_frame(c, p, ui_px(22.0), 255, true, 0);
     // (the floating clock's outline: the toolbar and the clock match, issue #194)
-    ui_frame(c, p, ui_px(22.0), 0, false, ui_px(2.0));
+    let inside = ui_tray(c, p, ui_px(22.0), ui_px(2.0), head_h() - ui_px(4.0));
     let mut x = p.x + ui_px(14.0);
     // (a column's width: the one column's panel less 14 px each side; two columns stand 14 px apart)
     let w = panel_w() - ui_px(28.0);
+    // (a column's buttons with the margin on both sides of them, for what parts two groups)
+    let column = |x: i32| rect_intersect(inside, Rect { x: x - ui_px(14.0), w: w + ui_px(28.0), ..inside });
     // Header: grip (drag) + collapse.
     let grip = Rect { x: p.x, y: p.y, w: p.w - ui_px(62.0), h: head_h() ,
     };
@@ -1572,13 +1575,14 @@ fn draw_panel(a: &mut App) {
     ui_icon(c, IconKind::Grip, Rect { x: p.x + ui_px(10.0), y: p.y + sc(14.0), w: ui_px(52.0), h: sc(52.0) ,
         }, 0,
     );
-    ui_icon(c, IconKind::Collapse, col, 0);
+    // (a unit clear of the tray's edge, where that is wide)
+    let back = (col.x + col.w + ui_unit() - inside.x - inside.w).max(0);
+    ui_icon(c, IconKind::Collapse, Rect { x: col.x - back, ..col }, 0);
     hits_add(&mut s.hits, grip, P_GRIP, 0);
     hits_add(&mut s.hits, rect_inflate(col, ui_px(10.0)), P_COLLAPSE, 0);
     s.panel_cells.extend([grip, rect_inflate(col, ui_px(10.0))]);
     let mut y = p.y + head_h();
-    canvas_hline(c, p.x + ui_px(6.0), p.x + p.w - ui_px(6.0), y - ui_px(4.0), ui_px(3.0), 0,
-    );
+    ui_hline(c, p.x + ui_px(6.0), p.x + p.w - ui_px(6.0), y - ui_px(4.0), ui_px(3.0), 0);
     y += gap();
     let top = y; // (the second column's, with two)
     // The drawing tool (tap: the picker), the pens pinned under it, and the eraser. When the
@@ -1604,13 +1608,13 @@ fn draw_panel(a: &mut App) {
     }
     // A small corner mark says "more tools here" (the grid says it by itself).
     if !dt_pinned || selecting {
-        canvas_disc_aa(
+        let room = ui_room(rt);
+        ui_dot(
             c,
-            (rt.x + rt.w - ui_px(16.0)) as f32,
-            (rt.y + rt.h - ui_px(16.0)) as f32,
+            (room.x + room.w - ui_px(16.0)) as f32,
+            (room.y + room.h - ui_px(16.0)) as f32,
             ui_px(7.0) as f32,
             if dt_sel || selecting { 255 } else { 0 },
-            1.0,
         );
     }
     hits_add(&mut s.hits, rt, P_TOOLPICK, 0);
@@ -1648,8 +1652,7 @@ fn draw_panel(a: &mut App) {
     let shapes = Rect { x, y, w, h:btn_h() };
     ui_button(c, shapes, IconKind::None, "", ButtonStyle::Plain);
     let icon = Rect { x:x+ui_px(24.0), y:y+ui_px(16.0), w:w-ui_px(48.0), h:btn_h()-ui_px(32.0) };
-    font_draw_icon(c, FontFace::Regular, if st.shapes {0xF0831} else {0xF0832}, icon, 0);
-    if !st.shapes { canvas_slash(c, icon, ui_px(4.0)); }
+    ui_shapes_icon(c, icon, st.shapes);
     hits_add(&mut s.hits, shapes, P_SHAPES, 0);
     s.panel_cells.push(shapes);
     y += btn_h() + gap();
@@ -1658,7 +1661,7 @@ fn draw_panel(a: &mut App) {
     hits_add(&mut s.hits, pen, P_PENSET, 0);
     s.panel_cells.push(pen);
     y += btn_h() + gap();
-    canvas_hline(c, x, x + w, y + div_h() / 2 - ui_px(6.0), ui_px(3.0), 160);
+    ui_tray_break(c, column(x), Rect::new(x, y - gap(), w, gap() + div_h()), y + div_h() / 2 - ui_px(6.0), ui_px(3.0), 160);
     y += div_h();
     let h = if s.open { s.cur_hist() } else { None };
     let cu = h.is_some_and(|i| history_can_undo(&s.hist[i].h));
@@ -1697,7 +1700,7 @@ fn draw_panel(a: &mut App) {
         x = p.x + panel_col2_dx();
         y = top;
     } else {
-        canvas_hline(c, x, x + w, y + div_h() / 2 - ui_px(6.0), ui_px(3.0), 160);
+        ui_tray_break(c, column(x), Rect::new(x, y - gap(), w, gap() + div_h()), y + div_h() / 2 - ui_px(6.0), ui_px(3.0), 160);
         y += div_h();
     }
     let rp = Rect { x, y, w, h: btn_h() ,
@@ -1711,9 +1714,9 @@ fn draw_panel(a: &mut App) {
     y += btn_h() + gap();
     // (a page the Links bar is looking at shows its own number)
     let lab = panel_page_label(if s.peek.active { s.peek.index } else { s.index } + 1, s.nb.npages(), g_fit());
-    let lr = Rect { x: x - ui_px(6.0), y, w: panel_chip_w(), h: label_h() ,
+    let lr = Rect { x: x - panel_chip_out(), y, w: panel_chip_w(), h: label_h() ,
     };
-    ui_frame(c, lr, ui_px(10.0), 0, false, ui_px(2.0)); // a tappable chip: opens Pages
+    let chip = ui_tray_well(c, lr, panel_chip_out(), ui_px(10.0), 0, ui_px(2.0)); // a tappable chip: opens Pages
     font_draw_centered(c, FontFace::Bold, panel_chip_px(g_fit()), lr, &lab, 0,
     );
     hits_add(&mut s.hits, lr, P_PAGES, 0);
@@ -1733,7 +1736,7 @@ fn draw_panel(a: &mut App) {
     hits_add(&mut s.hits, rl, P_LINKS, 0);
     s.panel_cells.push(rl);
     y += btn_h() + gap();
-    canvas_hline(c, x, x + w, y + div_h() / 2 - ui_px(6.0), ui_px(3.0), 160);
+    ui_tray_break(c, column(x), Rect::new(x, y - gap(), w, gap() + div_h()), y + div_h() / 2 - ui_px(6.0), ui_px(3.0), 160);
     y += div_h();
     // Widgets, Paper, Settings and Library (icons only, like the rest of the panel).
     let rest: [(IconKind, i32); 4] = [
@@ -1749,6 +1752,10 @@ fn draw_panel(a: &mut App) {
         hits_add(&mut s.hits, r, id, 0);
         s.panel_cells.push(r);
         y += btn_h() + gap();
+    }
+    // (the first two are the header's grip and its fold: they have no box)
+    for &r in &s.panel_cells[2..] {
+        ui_seat(c, inside, if r == lr { chip } else { r }, gap());
     }
 }
 
@@ -2133,17 +2140,16 @@ fn draw_paper_sheet(a: &mut App) {
             canvas_blit_fit(c, pv, tr_);
         }
         let sel = if layout { page_layout } else if custom { page_custom } else { page_k == Some(k) };
-        ui_frame(
+        ui_picture_frame(
             c,
             rect_inflate(tr_, if sel { ui_px(10.0) } else { 0 }),
             ui_px(12.0),
             0,
-            false,
             if sel { ui_px(9.0) } else { ui_px(3.0) },
         );
         // (Custom music... and Custom layout... as in New notebook, which says their room.)
         let label = if layout { tr("Custom layout...") } else if custom { tr("Custom music...") } else { paper_label(k) };
-        paper_tile_label(c, tr_, gap_, label, sel);
+        paper_tile_label(c, tr_, ui_px(10.0), gap_, label, sel);
         hits_add(
             &mut s.modal_hits,
             Rect { x: tr_.x, y: tr_.y, w: g.tw, h: g.th + ui_px(90.0) ,
@@ -2765,6 +2771,10 @@ fn blit_view(a: &mut App, r: Rect) {
             let paper = s.paper.px.as_deref().filter(|_| s.paper.w == pc.w && s.paper.h == pc.h).map(|p| (&p[..], s.paper.stride));
             blit_solid_edges(screen, pc, paper, s.zoom, s.ox, s.oy, r);
         }
+    }
+    let pc = &s.page_canvas;
+    if pc.w > 0 && pc.h > 0 && s.zoom > 0.0 {
+        draw_page_edge(screen, view_foot(pc, s.zoom, s.ox, s.oy), top, r);
     }
 }
 
@@ -3434,9 +3444,14 @@ fn blit_hrow(
 /// Black and white come out the same under every waveform, so no refresh leaves a strip of another shade, and none
 /// flashes for it. The finest regular pattern at that level: one period of 2 pixels, no texture of its own to see at
 /// 300 dpi. Fixed to the screen, not the page, so it holds still while the page pans or a pinch scales it, and a
-/// rect drawn again fits the desk around it.
+/// rect drawn again fits the desk around it. A theme whose chrome lies on a desk of dots (theme.rs, Ground::Dots)
+/// has that one here too, black and white and fixed to the screen like the other.
 pub fn desk_px(x: i32, y: i32) -> u8 {
-    if (x | y) & 1 == 0 {
+    let dot = match spec().ground {
+        Ground::Paper => (x | y) & 1 == 0,
+        Ground::Dots => relief_desk_dot(x.div_euclid(ui_unit()), y.div_euclid(ui_unit())),
+    };
+    if dot {
         0
     } else {
         255
@@ -3446,11 +3461,55 @@ pub fn desk_px(x: i32, y: i32) -> u8 {
 /// The desk (desk_px) along `row`, the screen's row y from column x0.
 fn desk_row(row: &mut [u8], x0: i32, y: i32) {
     row.fill(255);
-    if y & 1 == 0 {
-        for p in row.iter_mut().skip((x0 & 1) as usize).step_by(2) {
-            *p = 0;
+    match spec().ground {
+        Ground::Paper => {
+            if y & 1 == 0 {
+                for p in row.iter_mut().skip((x0 & 1) as usize).step_by(2) {
+                    *p = 0;
+                }
+            }
+        }
+        Ground::Dots => {
+            let u = ui_unit();
+            let (cy, end) = (y.div_euclid(u), x0 + row.len() as i32);
+            for cx in (x0.div_euclid(u)..=end.div_euclid(u)).filter(|&cx| relief_desk_dot(cx, cy)) {
+                let (a, b) = ((cx * u).max(x0) - x0, (cx * u + u).min(end) - x0);
+                row[a.min(b) as usize..b as usize].fill(0);
+            }
         }
     }
+}
+
+/// The edge of the page on the desk, over r of the screen: `foot` is where the page is on it, and a side has an edge
+/// where the desk beside it shows some of itself past one. A theme whose chrome lies on a desk of dots has a black line
+/// there, two units wide or a little more: it ends on the dots' grid, so that no dot is cut. On the plain desk of
+/// alternate pixels the page's white is edge enough.
+fn draw_page_edge(screen: &mut Canvas, foot: Rect, top: i32, r: Rect) {
+    match spec().ground {
+        Ground::Paper => {}
+        Ground::Dots => {
+            let u = ui_unit();
+            let (x1, y1) = (foot.x + foot.w, foot.y + foot.h);
+            let before = |at: i32, start: i32| if at - start >= 4 * u { (at - 2 * u).div_euclid(u) * u } else { at };
+            let past = |at: i32, end: i32| if end - at >= 4 * u { -(-at - 2 * u).div_euclid(u) * u } else { at };
+            let (l, t) = (before(foot.x, 0), before(foot.y, top));
+            let (e, b) = (past(x1, screen.w), past(y1, screen.h));
+            for side in [
+                Rect::new(l, t, e - l, foot.y - t),
+                Rect::new(l, y1, e - l, b - y1),
+                Rect::new(l, foot.y, foot.x - l, foot.h),
+                Rect::new(x1, foot.y, e - x1, foot.h),
+            ] {
+                canvas_fill(screen, rect_intersect(side, r), 0);
+            }
+        }
+    }
+}
+
+/// Where a view of a page canvas pc is on the screen.
+fn view_foot(pc: &Canvas, zoom: f32, ox: f32, oy: f32) -> Rect {
+    let ((x0, x1), (y0, y1)) = (view_span(zoom, ox, pc.w), view_span(zoom, oy, pc.h));
+    Rect::new(x0, y0, x1 - x0, y1 - y0)
 }
 
 /// The desk (desk_px) over r of the screen (within its clip, as canvas_fill).
@@ -3926,8 +3985,7 @@ fn draw_tools(a: &mut App) {
     x = clampi(x, ui_px(10.0), aw - w - ui_px(10.0));
     let y = clampi(s.tools_y, ui_px(10.0), ah - h - ui_px(10.0));
     s.tools_rect = Rect { x, y, w, h };
-    ui_frame(c, s.tools_rect, ui_px(22.0), 255, true, 0);
-    ui_frame(c, s.tools_rect, ui_px(22.0), 0, false, ui_px(6.0));
+    ui_panel(c, s.tools_rect, ui_px(22.0), ui_px(6.0));
     // The title row: at its right Pin, which turns the grid into the choice of the pens pinned to
     // the panel, and there Done, which turns it back. Its width holds either word.
     // TRANSLATORS: the tool picker's button at the top right that starts choosing the pens pinned
@@ -3949,11 +4007,12 @@ fn draw_tools(a: &mut App) {
     };
     ui_button(c, hb, IconKind::None, "", if s.pin_mode { ButtonStyle::Primary } else { ButtonStyle::Plain },
     );
+    let hh_in = ui_room(hb).h;
+    let icon_at = |b: Rect| ui_icon_within(b, Rect { x: b.x + ui_px(14.0), y: b.y + (hh_in - hi) / 2, w: hi, h: hi });
     ui_icon(
         c,
         if s.pin_mode { IconKind::Check } else { IconKind::Pin },
-        Rect { x: hb.x + ui_px(14.0), y: hb.y + (hh - hi) / 2, w: hi, h: hi ,
-        },
+        icon_at(hb),
         0,
     );
     ui_text(
@@ -3961,7 +4020,7 @@ fn draw_tools(a: &mut App) {
         FontFace::Caps,
         hs,
         hs,
-        Rect { x: hb.x + lx, y: hb.y, w: hb.w - lx - pad, h: hh ,
+        Rect { x: hb.x + lx, y: hb.y, w: hb.w - lx - pad, h: hh_in ,
         },
         if s.pin_mode { done } else { pin },
         1,
@@ -3978,8 +4037,8 @@ fn draw_tools(a: &mut App) {
         let sw = clampi(lx + font_measure(FontFace::Caps, hs, sel) + pad, ui_px(210.0), w / 3);
         let sb = Rect { x: hb.x - ui_px(16.0) - sw, y: hb.y, w: sw, h: hh };
         ui_button(c, sb, IconKind::None, "", ButtonStyle::Plain);
-        ui_icon(c, IconKind::Lasso, Rect { x: sb.x + ui_px(14.0), y: sb.y + (hh - hi) / 2, w: hi, h: hi }, 0);
-        ui_text(c, FontFace::Caps, hs, hs, Rect { x: sb.x + lx, y: sb.y, w: sb.w - lx - pad, h: hh }, sel, 1, true, 0);
+        ui_icon(c, IconKind::Lasso, icon_at(sb), 0);
+        ui_text(c, FontFace::Caps, hs, hs, Rect { x: sb.x + lx, y: sb.y, w: sb.w - lx - pad, h: hh_in }, sel, 1, true, 0);
         hits_add(&mut s.tools_hits, sb, P_PICK_SELECT, 0);
         // Stickers (issue #403), left of Select: the Stickers sheet, the saved selections to place on the page.
         // TRANSLATORS: the tool picker's button left of Select that opens the Stickers sheet (selections saved with
@@ -3989,8 +4048,8 @@ fn draw_tools(a: &mut App) {
         let kw = clampi(lx + font_measure(FontFace::Caps, hs, stk) + pad, ui_px(210.0), w / 4);
         let kb = Rect { x: sb.x - ui_px(16.0) - kw, y: hb.y, w: kw, h: hh };
         ui_button(c, kb, IconKind::None, "", ButtonStyle::Plain);
-        ui_icon(c, IconKind::Image, Rect { x: kb.x + ui_px(14.0), y: kb.y + (hh - hi) / 2, w: hi, h: hi }, 0);
-        ui_text(c, FontFace::Caps, hs, hs, Rect { x: kb.x + lx, y: kb.y, w: kb.w - lx - pad, h: hh }, stk, 1, true, 0);
+        ui_icon(c, IconKind::Image, icon_at(kb), 0);
+        ui_text(c, FontFace::Caps, hs, hs, Rect { x: kb.x + lx, y: kb.y, w: kb.w - lx - pad, h: hh_in }, stk, 1, true, 0);
         hits_add(&mut s.tools_hits, kb, P_PICK_STICKERS, 0);
         title_end = kb.x;
     }
@@ -4153,8 +4212,7 @@ fn draw_widgets_popup(a: &mut App) {
     x = clampi(x, ui_px(10.0), (a.w - w - ui_px(10.0)).max(ui_px(10.0)));
     let y = clampi(s.widgets_y, ui_px(10.0), (a.h - h - ui_px(10.0)).max(ui_px(10.0)));
     s.widgets_rect = Rect { x, y, w, h };
-    ui_frame(c, s.widgets_rect, ui_px(22.0), 255, true, 0);
-    ui_frame(c, s.widgets_rect, ui_px(22.0), 0, false, ui_px(6.0));
+    ui_panel(c, s.widgets_rect, ui_px(22.0), ui_px(6.0));
     // TRANSLATORS: the widget popup's title, beside the toolbar's Widgets button.
     ui_text(c, FontFace::Bold, ui_text_size(), ui_small_size(), Rect { x: x + pad, y, w: w - 2 * pad, h: header }, tr("Widgets"), 2, false, 0);
     let mut ry = y + header;
@@ -4198,15 +4256,14 @@ fn draw_widget_frame(a: &mut App, i: usize) {
     let Some(f) = s.widgets.frames.get_mut(i) else { return };
     let r = f.rect();
     let title = f.title_rect();
-    ui_frame(c, r, ui_px(18.0), 255, true, 0);
-    ui_frame(c, r, ui_px(18.0), 0, false, ui_px(3.0));
+    ui_panel_bare(c, r, ui_px(18.0), ui_px(3.0));
     if f.layout.minimized {
         let icon = Rect { x: r.x + (r.w - ui_px(48.0)) / 2, y: r.y + (r.h - ui_px(48.0)) / 2, w: ui_px(48.0), h: ui_px(48.0) };
         ui_icon(c, f.def.icon, icon, 0);
         return;
     }
     // The title bar: icon, title, minimize, close.
-    canvas_hline(c, r.x + ui_px(8.0), r.x + r.w - ui_px(8.0), title.y + title.h - ui_px(2.0), ui_px(2.0), 0);
+    ui_hline(c, r.x + ui_px(8.0), r.x + r.w - ui_px(8.0), title.y + title.h - ui_px(2.0), ui_px(2.0), 0);
     let icon = Rect { x: r.x + ui_px(12.0), y: r.y + ui_px(10.0), w: ui_px(44.0), h: ui_px(44.0) };
     ui_icon(c, f.def.icon, icon, 0);
     let cr = f.close_rect();
@@ -4247,7 +4304,7 @@ fn draw_widget_frame(a: &mut App, i: usize) {
     }
     if f.def.resizable {
         let gr = f.resize_rect();
-        ui_icon(c, IconKind::Expand, Rect::new(gr.x + ui_px(18.0), gr.y + ui_px(18.0), gr.w - ui_px(36.0), gr.h - ui_px(36.0)), 150);
+        ui_icon(c, IconKind::Expand, Rect::new(gr.x + ui_px(18.0), gr.y + ui_px(18.0), gr.w - ui_px(36.0), gr.h - ui_px(36.0)), ui_gray(150));
     }
 }
 
@@ -4291,8 +4348,7 @@ fn draw_shape_menu(a: &mut App) {
     x=clampi(x,ui_px(10.0),aw-w-ui_px(10.0));
     let y=clampi(s.tools_y,ui_px(10.0),ah-h-ui_px(10.0));
     s.tools_rect=Rect{x,y,w,h};
-    ui_frame(c,s.tools_rect,ui_px(22.0),255,true,0);
-    ui_frame(c,s.tools_rect,ui_px(22.0),0,false,ui_px(6.0));
+    ui_panel(c,s.tools_rect,ui_px(22.0),ui_px(6.0));
     font_draw_left(c,spec().sheet_title_face,ui_title_size(),Rect{x:x+ui_px(30.0),y:y+ui_px(15.0),w:w-ui_px(60.0),h:ui_px(85.0)},tr("Smart shapes"),0);
     for (i,(id,label)) in rows.into_iter().enumerate() {
         let r=Rect{x:x+ui_px(30.0),y:y+ui_px(110.0)+i as i32*(rh+g),w:w-ui_px(60.0),h:rh};
@@ -4599,6 +4655,9 @@ fn compose(a: &mut App, r: Rect) {
                 blit_solid_edges(screen, pc, Some((paper, s.paper.stride)), zoom, ox, oy, r);
             }
         }
+        if pc.w > 0 && pc.h > 0 && zoom > 0.0 {
+            draw_page_edge(screen, view_foot(pc, zoom, ox, oy), top, r);
+        }
     } else if view_identity(a) {
         let App { screen, ed, .. } = a;
         canvas_blit(screen, &ed.as_deref().unwrap().page_canvas, r, r.x, r.y);
@@ -4639,9 +4698,10 @@ fn compose(a: &mut App, r: Rect) {
         // a refresh of the groups where they moved, or of anything joined with them, would show that.
         let groups = editor_status_groups(a);
         let above = editor_bar_above(a);
+        let page = page_on_screen(a);
         let clip = a.screen.clip;
         canvas_set_clip(&mut a.screen, rect_intersect(clip, r));
-        crate::globalui::gui_status_bar_transparent(&mut a.screen, a.w, status_bar_time(whole), &above, &groups);
+        crate::globalui::gui_status_bar_transparent(&mut a.screen, a.w, status_bar_time(whole), &above, &groups, page);
         a.screen.clip = clip;
         if whole {
             ed(a).bar_drawn = Some(groups);
@@ -4662,7 +4722,8 @@ pub fn editor_status_groups(a: &App) -> crate::globalui::StatusGroups {
     let mut groups = crate::globalui::gui_status_groups_layout(a.w, panel, lw, rw);
     let popups = editor_bar_popups(a);
     for b in [&mut groups.left, &mut groups.right] {
-        if popups.iter().any(|p| rect_overlaps(*p, *b)) {
+        let reach = crate::globalui::gui_status_group_reach(a.w, *b);
+        if popups.iter().any(|p| rect_overlaps(*p, reach)) {
             *b = RECT_EMPTY;
         }
     }
@@ -4725,7 +4786,8 @@ pub fn editor_bar_heal(a: &mut App) -> Rect {
     }
     let r = (0..2)
         .filter(|&k| drawn.boxes()[k] != now.boxes()[k])
-        .fold(RECT_EMPTY, |u, k| rect_union(u, rect_union(drawn.boxes()[k], now.boxes()[k])));
+        .flat_map(|k| [drawn.boxes()[k], now.boxes()[k]])
+        .fold(RECT_EMPTY, |u, b| rect_union(u, crate::globalui::gui_status_group_reach(a.w, b)));
     if !rect_is_empty(r) {
         // (within r alone: a menu over it, as the tool picker, would otherwise draw itself whole again, its blended
         // edges over themselves outside r, which this refresh does not send)
@@ -8925,8 +8987,7 @@ fn draw_strip(a: &mut App, r: Rect) {
         let clip = a.screen.clip;
         canvas_set_clip(&mut a.screen, r);
         let c = &mut a.screen;
-        ui_frame(c, strip, ui_px(24.0), 255, true, 0);
-        ui_frame(c, strip, ui_px(24.0), 0, false, ui_px(6.0));
+        ui_panel(c, strip, ui_px(24.0), ui_px(6.0));
         let cancel = strip_cancel(strip);
         let tx = strip.x + ui_px(32.0);
         let text = Rect { x: tx, y: strip.y, w: cancel.x - ui_px(32.0) - tx, h: strip.h ,
@@ -9194,8 +9255,7 @@ fn draw_heavy_note(a: &mut App, r: Rect) {
     }
     let clip = a.screen.clip;
     canvas_set_clip(&mut a.screen, r);
-    canvas_fill(&mut a.screen, card, 255);
-    canvas_rect_outline(&mut a.screen, card, ui_px(3.0), 0);
+    ui_box(&mut a.screen, card, 0, 0, ui_px(3.0));
     let pad = ui_px(24.0);
     let title = Rect { x: card.x + pad, y: card.y + pad, w: card.w - 2 * pad, h: ui_px(56.0) };
     font_draw_wrapped(&mut a.screen, FontFace::Bold, ui_px(44.0) as f32, title, tr(if held { K_HELD_TITLE } else { K_HEAVY_TITLE }), 1, 0, true, 0);
@@ -20689,6 +20749,37 @@ mod tests {
         }
     }
 
+    // Where the chrome lies on a desk of dots, the desk round a page is that one: a row of it drawn from any column, and
+    // a rect, are what the chrome's ground has there.
+    #[test]
+    fn the_desk_is_the_chromes_where_that_is_a_desk() {
+        for dpi in [300.0, 212.0, 331.0] {
+            assert_eq!(font_init(), 0);
+            ui_init(dpi);
+            ui_in_theme(UiTheme::Retro, || {
+                let (mut want, mut got) = (Canvas::default(), Canvas::default());
+                assert_eq!((canvas_init(&mut want, 97, 61), canvas_init(&mut got, 97, 61)), (0, 0));
+                ui_ground(&mut want, Rect::new(0, 0, 97, 61));
+                desk_fill(&mut got, Rect::new(0, 0, 97, 61));
+                assert!(want.px == got.px, "{dpi}");
+                got.px.fill(9);
+                for (x0, w) in [(0, 13), (13, 0), (13, 1), (14, 83)] {
+                    for y in 0..61 {
+                        let at = (y * got.stride + x0) as usize;
+                        desk_row(&mut got.px[at..at + w], x0, y);
+                    }
+                }
+                for y in 0..61 {
+                    for x in 0..97 {
+                        let at = (y * got.stride + x) as usize;
+                        assert_eq!((got.px[at], desk_px(x, y)), (want.px[at], want.px[at]), "{x},{y} at {dpi}");
+                    }
+                }
+            });
+        }
+        ui_init(300.0);
+    }
+
     #[test]
     fn the_desk_is_black_and_white_fixed_to_the_screen() {
         // The desk (issue #430): one black pixel at the even column of an even row in each 2x2 cell, the rest white,
@@ -26298,7 +26389,7 @@ mod layout_host_tests {
         let screen = Rect::new(0, 0, 1860, 2480);
         for l in 0..i18n_language_count() {
             i18n_set(i18n_language_code(l).unwrap());
-            for (th, fam) in [(UiTheme::Gothic, 0), (UiTheme::Classic, 0), (UiTheme::Classic, 1), (UiTheme::Classic, 2), (UiTheme::Classic, 3)] {
+            for (th, fam) in [(UiTheme::Gothic, 0), (UiTheme::Classic, 0), (UiTheme::Classic, 1), (UiTheme::Classic, 2), (UiTheme::Classic, 3), (UiTheme::Retro, 4)] {
                 ui_set_theme(th);
                 font_set_family(fam);
                 for n in [1, 2, 2000] {

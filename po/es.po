@@ -10871,6 +10871,10 @@ msgid "Style (Classic)"
 msgstr "Estilo (Clásico)"
 
 #: rust/src/settingsmenu.rs
+msgid "Style (Retro)"
+msgstr ""
+
+#: rust/src/settingsmenu.rs
 msgid "Display: brightness, warmth"
 msgstr "Pantalla: brillo, calidez"
 

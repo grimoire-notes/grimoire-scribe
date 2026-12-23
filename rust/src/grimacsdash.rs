@@ -182,7 +182,7 @@ pub fn dash_layout(area: Rect) -> DashLayout {
     let need = fixed + 6 * gap;
     let y0 = area.y + ((area.h - need) / 2).max(0);
     let cx = area.x + area.w / 2;
-    let col = font_measure(FontFace::Fixed, px, "M").max(1);
+    let col = font_measure(ui_mono(false), px, "M").max(1);
     let iw = (((LABEL_COLS + 17) as i32) * col).min(area.w);
     let ix = cx - iw / 2;
     let banner = Rect::new(cx - bw / 2, y0, bw, bh);
@@ -218,12 +218,12 @@ pub fn dash_draw_item(c: &mut Canvas, r: Rect, i: usize, selected: bool) {
     canvas_fill(c, r, 255);
     let px = dash_px();
     let (label, keys) = dash_item(i);
-    let col = font_measure(FontFace::Fixed, px, "M").max(1);
-    let lw = font_measure(FontFace::FixedBold, px, label).max(LABEL_COLS as i32 * col);
+    let col = font_measure(ui_mono(false), px, "M").max(1);
+    let lw = font_measure(ui_mono(true), px, label).max(LABEL_COLS as i32 * col);
     let pad = col / 2;
-    font_draw_left(c, FontFace::FixedBold, px, Rect::new(r.x + pad, r.y, lw, r.h), label, 0);
+    font_draw_left(c, ui_mono(true), px, Rect::new(r.x + pad, r.y, lw, r.h), label, 0);
     let kx = r.x + pad + lw + col;
-    font_draw_left(c, FontFace::Fixed, px, Rect::new(kx, r.y, (r.x + r.w - kx).max(0), r.h), keys, 0x50);
+    font_draw_left(c, ui_mono(false), px, Rect::new(kx, r.y, (r.x + r.w - kx).max(0), r.h), keys, ui_gray(0x50));
     if selected {
         canvas_invert(c, r);
     }
@@ -243,7 +243,7 @@ pub fn dash_draw(c: &mut Canvas, area: Rect, sel: Option<usize>, info: &str) -> 
     for i in 0..DASH_ITEMS {
         dash_draw_item(c, l.items[i], i, sel == Some(i));
     }
-    font_draw_centered(c, FontFace::Fixed, px * 0.8, l.info, info, 0x70);
+    font_draw_centered(c, ui_mono(false), px * 0.8, l.info, info, ui_gray(0x70));
     font_with_icon_side_max(l.footer.w, || font_draw_icon(c, FontFace::Regular, FEATHER, l.footer, 0));
     c.clip = outer;
     l
@@ -324,11 +324,11 @@ mod tests {
                 let px = dash_px();
                 for i in 0..DASH_ITEMS {
                     let (label, keys) = dash_item(i);
-                    let col = font_measure(FontFace::Fixed, px, "M");
-                    let need = col / 2 + font_measure(FontFace::FixedBold, px, label).max(30 * col) + col + font_measure(FontFace::Fixed, px, keys);
+                    let col = font_measure(ui_mono(false), px, "M");
+                    let need = col / 2 + font_measure(ui_mono(true), px, label).max(30 * col) + col + font_measure(ui_mono(false), px, keys);
                     assert!(need <= l.items[i].w, "{what}: item {i} needs {need} of {}", l.items[i].w);
                 }
-                assert!(font_measure(FontFace::Fixed, px * 0.8, &dash_info(12, 0.042)) <= l.info.w, "{what}");
+                assert!(font_measure(ui_mono(false), px * 0.8, &dash_info(12, 0.042)) <= l.info.w, "{what}");
             }
         }
         ui_set_theme(was);

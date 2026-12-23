@@ -188,7 +188,7 @@ fn labels(p: &mut Probe) {
                     for sel in 0..2 {
                         let all = Rect { x: 0, y: 0, w: c.w, h: c.h };
                         canvas_fill(&mut c, all, 255);
-                        paper_tile_label(&mut c, tr_, gap, label, sel != 0);
+                        paper_tile_label(&mut c, tr_, ui_px(10.0), gap, label, sel != 0);
                         let x = canvas_hash(&c);
                         h = fnv_u32(h, x as u32);
                         h = fnv_u32(h, (x >> 32) as u32);

@@ -1800,6 +1800,7 @@ fn every_forked_child_wipes_the_links_secrets_or_execs() {
     // (the file under rust/src, the function holding the fork, how many forks it holds, what its child does: each
     // a function and what its code holds)
     let sites: &[(&str, &str, usize, &[(&str, &str)])] = &[
+        ("app.rs", "fn screen_fresh_aside(", 1, &[("fn screen_fresh_aside(", "if pid == 0 { crate::link::wipe_in_child(crate::link::Keep::Nothing);")]),
         ("bgjob.rs", "pub fn bg_detach_rest(", 1, &[("pub fn bg_detach_rest(", "child_caps_apply(")]),
         ("bgjob.rs", "fn start_job(", 1, &[("fn start_job(", "child_caps_apply(")]),
         ("live.rs", "fn take_viewer(", 1, &[("fn take_viewer(", "child_caps_apply(")]),

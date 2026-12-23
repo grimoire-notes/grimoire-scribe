@@ -50,7 +50,7 @@
 //! and held to this host's limits. An element of the kit given an id of 0 or more is a hit region; a drawing
 //! pass's hit regions are the runner's names for the app's controls (`apphost_control_point`).
 
-use crate::globalui::{gui_app_tile, gui_chip, gui_fab, gui_select, gui_status_bar, gui_status_h, gui_surface, gui_text_field};
+use crate::globalui::{gui_app_tile, gui_chip, gui_fab, gui_select, gui_status_bar, gui_status_foot, gui_status_h, gui_surface, gui_text_field};
 use crate::kithost::{
     drawn_text_charge, icon_charge, kit_keep_into, kit_link, kit_missing_import, kit_render, label_charge, KitCmd, KitEvent, KitHost,
     KitInput, KitKept, EV_KEY, EV_SETTINGS, KIT_EVENT,
@@ -709,6 +709,9 @@ pub fn apphost_launch(a: &mut App, id: &str) -> bool {
             crate::library::library_app_launched(a);
             a.app_view.last_draw = Some(now_ms());
             let App { screen: c, app_view, .. } = a;
+            if app_view.status_bar {
+                gui_status_foot(c, c.w); // (under the bar the Library drew, which stays)
+            }
             app_view.draw(c, app_view.body);
             // (a first drawing pass that stopped the module: the app is not left open with nothing drawn)
             if apphost_failed(a) {
@@ -769,6 +772,7 @@ pub fn apphost_draw(a: &mut App) {
     canvas_fill(c, Rect::new(0, 0, aw, ah), 255);
     if app_view.status_bar {
         gui_status_bar(c, aw, sys_wall_clock());
+        gui_status_foot(c, aw);
     }
     if !rect_is_empty(body) {
         app_view.body = body;
@@ -2629,6 +2633,8 @@ mod tests {
         let most = i32::MAX;
         for theme in UiTheme::ALL {
             ui_set_theme(theme);
+            // (an icon that is a picture in whole pixels is no glyph: it is drawn at any size, and stb is not asked)
+            let glyphs = theme.spec().icons == crate::theme::Icons::Glyph;
             // An icon by itself, and a letter at a place: drawn by the host at its own greatest sizes, and not
             // at all once those are aside.
             for side in [6000, 12_000, 58_000, 90_000, 100_000, 120_000, 133_000, most] {
@@ -2636,7 +2642,7 @@ mod tests {
                 let args = [0, 4, 930 - side / 2, 1200 - side / 2, side, side, 0];
                 assert!(inked(&pass("icon", &args, b"gear", false).0) > 100_000, "{theme:?}: the host draws the icon of a square of {side} px at its own greatest size");
                 let (c, asked) = pass("icon", &args, b"gear", true);
-                assert_eq!((inked(&c), asked), (0, 0), "{theme:?}: an icon in a square of {side} px");
+                assert_eq!((if glyphs { inked(&c) } else { 0 }, asked), (0, 0), "{theme:?}: an icon in a square of {side} px");
             }
             for px_milli in [8_192_000, 20_000_000, 100_000_000, 150_000_000, 1_000_000_000, most] {
                 for face in 0..6 {
@@ -2651,7 +2657,7 @@ mod tests {
                 }
             }
             // The kit's elements that draw an icon as large as they are, far larger than the body: each is the
-            // element with no icon, pixel for pixel, and no bitmap is asked for its icon.
+            // element with no icon, pixel for pixel, where icons are glyphs, and no bitmap is asked for its icon.
             for (import, with_icon, without) in [
                 ("fab", vec![-49_000, -49_000, 100_000, 100_000, 0, 4], None),
                 ("button", vec![-49_000, -49_000, 100_000, 100_000, 0, 0, 0, 4, 0], Some(vec![-49_000, -49_000, 100_000, 100_000, 0, 0, 0, 0, 0])),
@@ -2659,7 +2665,7 @@ mod tests {
             ] {
                 let (c, asked) = pass(import, &with_icon, b"gear", true);
                 assert_eq!(asked, 0, "{theme:?}: {import} {with_icon:?}");
-                if let Some(without) = without {
+                if let Some(without) = without.filter(|_| glyphs) {
                     assert!(c.px == pass(import, &without, b"gear", true).0.px, "{theme:?}: {import} {with_icon:?} is the element with no icon");
                 }
             }

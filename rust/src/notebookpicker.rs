@@ -1,6 +1,7 @@
 //! A link destination browser. Selecting a notebook never replaces the editor's unsaved origin.
 //! Copy to notebook... uses it too (start_copy): then the open notebook is not listed, and a page tile
 //! (the copies go before it) or At the end says where the pages go.
+use crate::globalui::{gui_ground_on, gui_page_panel_wide};
 use crate::prelude::*;
 
 #[derive(Default)]
@@ -59,7 +60,7 @@ impl NotebookPicker {
     pub fn draw(&mut self,a:&mut App) {
         hits_clear(&mut self.hits);
         let w=a.w;let h=a.h;let u=ui_px;
-        canvas_fill(&mut a.screen,Rect::new(0,0,w,h),255);
+        gui_ground_on(&mut a.screen,gui_page_panel_wide(w,h,false),Rect::new(0,0,w,h));
         let back=Rect::new(u(30.0),u(20.0),u(150.0),u(150.0));
         ui_button(&mut a.screen,back,IconKind::Back,"",ButtonStyle::Plain);
         hits_add(&mut self.hits,back,1,0);
@@ -113,9 +114,9 @@ impl NotebookPicker {
                     else if k-up<dirs.len(){(store_folder_leaf(dirs[k-up]).to_string(),IconKind::Folder,3,(k-up) as i32)}
                     else {let ix=books[k-up-dirs.len()];(self.books[ix].name.as_str().to_string(),IconKind::Notebook,4,ix as i32)};
                 let r=Rect::new(u(50.0),u(220.0)+(k%per) as i32*row,w-u(100.0),row-u(12.0));
-                ui_frame(&mut a.screen,r,u(12.0),0,false,u(3.0));
-                ui_icon(&mut a.screen,icon,Rect::new(r.x+u(20.0),r.y+u(20.0),u(90.0),r.h-u(40.0)),0);
-                font_draw_left_name(&mut a.screen,FontFace::Regular,ui_text_size(),Rect::new(r.x+u(140.0),r.y,r.w-u(170.0),r.h),&label,0);hits_add(&mut self.hits,r,id,arg);
+                ui_row_state_box(&mut a.screen,r,u(12.0),ButtonStyle::Plain,u(3.0));let b=ui_room(r);
+                ui_icon(&mut a.screen,icon,Rect::new(b.x+u(20.0),b.y+u(20.0),u(90.0),b.h-u(40.0)),0);
+                font_draw_left_name(&mut a.screen,FontFace::Regular,ui_text_size(),Rect::new(b.x+u(140.0),b.y,b.w-u(170.0),b.h),&label,0);hits_add(&mut self.hits,r,id,arg);
             }
         }
         let bottom=h-u(170.0);
@@ -144,13 +145,13 @@ impl NotebookPicker {
             if only.is_some_and(|o|!o.contains(&nb.page_ids[i])) {continue;}
             let n=(i-first) as i32;let r=Rect::new(gap+n%cols*(cw+gap),u(220.0)+n/cols*ch,cw,u(235.0));
             let cell=Rect::new(r.x,r.y,r.w,ch-u(15.0));
-            if only.is_some() {canvas_fill(&mut a.screen,cell,255);}
+            if only.is_some() {gui_ground_on(&mut a.screen,gui_page_panel_wide(w,h,false),cell);}
             match self.cache.tile(nb,nb.page_ids[i],&mut self.previews,rect_contains_rect(a.screen.clip,r)) {
                 Tile::Preview(thumb)=>canvas_blit_fit(&mut a.screen,thumb,r),
                 Tile::Loading=>ui_tile_loading(&mut a.screen,r),
                 Tile::Number=>font_draw_centered(&mut a.screen,FontFace::Bold,ui_title_size(),r,&(i+1).to_string(),0),
             }
-            ui_frame(&mut a.screen,r,u(8.0),0,false,u(3.0));
+            ui_picture_frame(&mut a.screen,r,u(8.0),0,u(3.0));
             let name=nav_name(&self.nav,nb.page_ids[i]);
             let label=if name.is_empty(){cformat!(tr("Page %d"),i as i32+1)}else{format!("{} · {}",i+1,name)};
             font_draw_left_name(&mut a.screen,FontFace::Regular,ui_small_size(),Rect::new(r.x,r.y+r.h+u(12.0),r.w,u(65.0)),&label,0);

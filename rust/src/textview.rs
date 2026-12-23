@@ -146,11 +146,10 @@ fn box_char_w(px: f32) -> i32 {
     font_measure(FontFace::Regular, px, "[ ]") / 3
 }
 
-/// A part's face: code in the fixed face (Terminess, whatever the font), bold where what holds it is.
+/// A part's face: code in the face of columns (`ui_mono`), bold where what holds it is.
 fn face_of(bold: bool, code: bool) -> FontFace {
     match (code, bold) {
-        (true, true) => FontFace::FixedBold,
-        (true, false) => FontFace::Fixed,
+        (true, _) => ui_mono(bold),
         (false, true) => FontFace::Bold,
         (false, false) => FontFace::Regular,
     }

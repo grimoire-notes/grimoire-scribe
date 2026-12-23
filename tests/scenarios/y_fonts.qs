@@ -145,6 +145,9 @@ tap library settings.cat.1
 wait 50
 tap library theme
 wait 100
+expect settings.theme is retro
+tap library theme
+wait 100
 expect settings.theme is gothic
 expect library.ui_has.font is 1
 expect font is theme

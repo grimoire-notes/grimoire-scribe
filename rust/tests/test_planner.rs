@@ -465,7 +465,7 @@ fn links_bar_label() {
     ui_init(300.0);
     check!(font_init() == 0);
     // (test_i18n.rs's styles: each theme, and Classic in each font family)
-    let styles = [(UiTheme::Gothic, 0), (UiTheme::Classic, 0), (UiTheme::Classic, 1), (UiTheme::Classic, 2), (UiTheme::Classic, 3), (UiTheme::Classic, 4), (UiTheme::Classic, 5)];
+    let styles = [(UiTheme::Gothic, 0), (UiTheme::Classic, 0), (UiTheme::Classic, 1), (UiTheme::Classic, 2), (UiTheme::Classic, 3), (UiTheme::Classic, 4), (UiTheme::Classic, 5), (UiTheme::Retro, 4)];
     for l in 0..i18n_language_count() {
         i18n_set(i18n_language_code(l).unwrap());
         for (th, fam) in styles {

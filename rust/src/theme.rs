@@ -16,7 +16,7 @@
 
 use crate::globalui::GUI_GRAY_RULE;
 use crate::prelude::*;
-use crate::settingsmenu::{STYLE_CLASSIC, STYLE_GOTHIC};
+use crate::settingsmenu::{STYLE_CLASSIC, STYLE_GOTHIC, STYLE_RETRO};
 use std::cell::Cell;
 
 #[repr(i32)]
@@ -25,13 +25,15 @@ pub enum UiTheme {
     #[default]
     Gothic = 0,  // THEME_GOTHIC
     Classic = 1,  // THEME_CLASSIC
+    /// the Rust build's own (2.5, issue #638)
+    Retro = 2,
 }
 impl UiTheme {
     /// the themes (what is kept for each, a font of its own among them, is an array of this many: #618)
-    pub const COUNT: usize = 2;
+    pub const COUNT: usize = 3;
     /// every theme, each at its own number: the order Settings' Style row and the theme shortcut go through them in
-    pub const ALL: [UiTheme; UiTheme::COUNT] = [UiTheme::Gothic, UiTheme::Classic];
-    /// settings.ini's theme value (0 gothic, 1 classic) as the theme; anything else is Gothic
+    pub const ALL: [UiTheme; UiTheme::COUNT] = [UiTheme::Gothic, UiTheme::Classic, UiTheme::Retro];
+    /// settings.ini's theme value (0 gothic, 1 classic, 2 retro) as the theme; anything else is Gothic
     pub fn from_index(i: i32) -> UiTheme {
         UiTheme::ALL.into_iter().find(|&t| t as i32 == i).unwrap_or_default()
     }
@@ -57,6 +59,7 @@ const _: () = {
         let at = match UiTheme::ALL[i] {
             UiTheme::Gothic => 0,
             UiTheme::Classic => 1,
+            UiTheme::Retro => 2,
         };
         assert!(at == i && UiTheme::ALL[i] as usize == i, "UiTheme::ALL is in the order of the themes' numbers");
         i += 1;
@@ -71,6 +74,75 @@ pub enum Corners {
     /// cut off at 45 degrees
     Cut,
     Round,
+    /// none: a box is its rectangle, its lines whole units (`ui_unit`)
+    Square,
+}
+
+/// How a box stands out of what is under it: a card, a row, a button, a field, a sheet.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Relief {
+    /// it does not: one line round it
+    Flat,
+    /// a panel lifted off it: a line one unit wide, and a heavy black edge at the bottom and the right. What is set
+    /// into it, a field or a value, has the heavy edge at the top and the left (ui.rs, `ui_box` and `ui_well`)
+    Bevel,
+}
+
+/// The edge of a `Relief::Bevel` that the light falls on: a raised box's top and left, a well's bottom and right.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LightEdge {
+    /// not drawn
+    Bare,
+    /// a line of dots along the inside of it, one unit in every two
+    Dotted,
+}
+
+/// What a sheet casts on the screen behind it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Shade {
+    /// nothing
+    Bare,
+    /// a band beside its bottom and its right, black and white in a checker of one unit (ui.rs, `ui_sheet_box`)
+    Checker,
+}
+
+/// What a screen's chrome lies on (globalui.rs, `gui_ground`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Ground {
+    /// white, as a page is
+    Paper,
+    /// white with a dot in every eighth square unit; the page is a raised panel on it, and the status bar's items are
+    /// in wells
+    Dots,
+}
+
+/// The grays of the chrome: muted text, a light line, a control that does nothing now (ui.rs, `ui_gray`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Grays {
+    /// as they are
+    Shown,
+    /// none: text and lines are black, a tint is white, and a control that does nothing now is black cut by a checker
+    /// in an outline of dots
+    Cut,
+}
+
+/// The icons (ui.rs, `ui_icon`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Icons {
+    /// the icon font's glyphs, smooth at their edges
+    Glyph,
+    /// pictures of 13 by 13 pixels, each a whole number of the screen's (pixelicons.rs)
+    Picture,
+}
+
+/// What the chrome draws that is no box and no letter: a line at a slope, a disc, a folder's picture (ui.rs, `ui_poly`,
+/// `ui_disc`, `ui_whole`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Strokes {
+    /// smooth at its edges
+    Smooth,
+    /// squares of one unit, black or white
+    Whole,
 }
 
 /// What a box has beside its outline.
@@ -80,6 +152,16 @@ pub enum Edge {
     Plain,
     /// a thinner line inside it, as a carved panel has
     Carved,
+}
+
+/// A line of a list: a setting, a file, a choice of a menu (ui.rs, `ui_row_box`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RowShape {
+    /// a card of its own
+    Card,
+    /// no box: white over a line of dots, and black when it is the chosen one. What is pressed (a button, a question's
+    /// answers) and what holds a value still has its box, and a list that is one choice is one well (`ui_row_well`)
+    Ruled,
 }
 
 /// The ends of a control as wide as its words: a chip, a field.
@@ -96,6 +178,8 @@ pub enum Ends {
 pub enum Bullet {
     Lozenge,
     Disc,
+    /// a square of whole units
+    Block,
 }
 
 /// A checkbox.
@@ -103,7 +187,7 @@ pub enum Bullet {
 pub enum Checkbox {
     /// a lozenge, a smaller one filled inside it when ticked
     Lozenge,
-    /// a square, black with a check when ticked
+    /// a square, black with a check when ticked (`ui_tick_box`: set into the page where a box has relief)
     Square,
 }
 
@@ -114,6 +198,8 @@ pub enum SliderShape {
     Groove,
     /// a round gray track, black up to a round knob
     Track,
+    /// a square bar, black up to a raised square knob
+    Bar,
 }
 
 /// A rule across a page.
@@ -123,6 +209,17 @@ pub enum Rule {
     Single,
     /// a thick line over a thin one, as a printer's rule
     ThickOverThin,
+    /// a groove cut into the page: a line of one unit over a line of dots
+    Etched,
+}
+
+/// The light rule: under a table's head row, between two rows (`gui_hair_rule`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HairRule {
+    /// a thin gray line
+    Gray,
+    /// a line of dots, one unit in every two
+    Dotted,
 }
 
 /// The mark between a page's two main parts.
@@ -132,6 +229,8 @@ pub enum SectionBreak {
     Ornament,
     /// one thin gray line
     Line,
+    /// a groove cut into the page, as `Rule::Etched`
+    Etched,
 }
 
 /// Where a sheet has its title.
@@ -141,6 +240,8 @@ pub enum SheetTitle {
     Centred,
     /// at the left
     Left,
+    /// in the middle and larger (`sheet_title_size`), over a groove (`Rule::Etched`)
+    CentredEtched,
 }
 
 /// The mark at the top of a sheet that slides up.
@@ -148,6 +249,8 @@ pub enum SheetTitle {
 pub enum Grabber {
     Lozenge,
     Bar,
+    /// a short groove
+    Etched,
 }
 
 /// A button of the kit with a label (globalui.rs, `gui_button`).
@@ -157,6 +260,8 @@ pub enum KitButton {
     Framed,
     /// a pill, its label beside its icon
     Pill,
+    /// ui.rs's box for a button (`ui_state_box`), its label beside its icon
+    Block,
 }
 
 /// A button of the kit with an icon alone (globalui.rs, `gui_icon_button`).
@@ -175,6 +280,26 @@ pub enum LongTitle {
     Cut,
     /// shrinks to the small size, as any text does
     Shrinks,
+}
+
+/// The face of the chrome's text in columns: the notes' editor's lines, code in a note, a font file's name (ui.rs,
+/// `ui_mono`). A page's own labels are in Terminess in every theme.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Mono {
+    /// Terminess, whatever the font
+    Fixed,
+    /// the text's own, drawn as the rest of the text is, where its letters are all as wide; Terminess where they are not
+    Text,
+}
+
+/// What the labels of a list, a menu or a row of choices do when some of them are too long for their place.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LabelFit {
+    /// each takes the size it needs by itself: a size down is hardly seen
+    Each,
+    /// they stay one size: a long one takes a second line where its row is high enough, and choices side by side are all
+    /// as small as the longest needs (a pixel font's sizes are whole steps, and one of them in a list is a fault)
+    Together,
 }
 
 /// How the share pages set their text.
@@ -212,12 +337,28 @@ pub struct ThemeSpec {
     // boxes
     /// the corners of every framed box, and of a chip's and a toast's ends
     pub corners: Corners,
+    /// how a box stands out of the page
+    pub relief: Relief,
+    /// the edge of it that the light falls on
+    pub light_edge: LightEdge,
+    /// what a sheet casts beside it
+    pub sheet_shade: Shade,
+    /// what the chrome lies on: the status bar's strip, and round a page
+    pub ground: Ground,
+    /// what the chrome's grays are drawn as
+    pub grays: Grays,
+    /// what the icons are
+    pub icons: Icons,
+    /// the lines at a slope, the discs and the folders' pictures
+    pub strokes: Strokes,
     /// a button's corners (`ui_button`)
     pub button_corner: f32,
     /// a button's inside, where it is large enough for a line there, and a name's tag on the map, drawn as a button is
     pub button_edge: Edge,
     /// how much higher than at the bottom of a button the label under an icon stands
     pub button_label_lift: f32,
+    /// a line of a list
+    pub rows: RowShape,
     /// the corners of a card of Settings (`ui_card`), and what a package's own frames have (the kit's RADIUS)
     pub card_corner: f32,
     /// the corners of the kit's surfaces (`gui_radius`): the Library's and the Store's cards, an app's square, a popup
@@ -226,6 +367,8 @@ pub struct ThemeSpec {
     pub surface_edge: Edge,
     /// the corners of a name's tag on the map
     pub name_tag_corner: f32,
+    /// the size of every text of the status bar, on the medium bar
+    pub status_text: f32,
     /// the corners of the status bar's battery, in the drawing's own pixels (it is 34 of them high)
     pub battery_corner: i32,
 
@@ -234,6 +377,8 @@ pub struct ThemeSpec {
     pub kit_button: KitButton,
     /// a button with an icon alone: a header's
     pub icon_button: IconButton,
+    /// how much of the inside of a low control its label's line takes: a chip's, and a button's with its icon beside it
+    pub label_fill: f32,
     /// a filter's chip: the home's, the Store's
     pub chip_ends: Ends,
     /// a text field
@@ -262,6 +407,8 @@ pub struct ThemeSpec {
     pub slider: SliderShape,
     /// a rule across a page (`ui_rule`): under the Pages view's header, a page's title rule and foot rule
     pub rule: Rule,
+    /// the light rule
+    pub hair_rule: HairRule,
     /// the weight of a page's title rule and foot rule (the thick line's, where there are two)
     pub page_rule: f32,
     /// between the home's apps and its notebooks
@@ -278,6 +425,8 @@ pub struct ThemeSpec {
     pub sheet_title: SheetTitle,
     /// the face of a sheet's title, and of the Smart shapes menu's
     pub sheet_title_face: FontFace,
+    /// its size, in sheets' title sizes, where it has the room; the title size where it has not
+    pub sheet_title_size: f32,
     /// from a sheet's edge to what it holds, under a title
     pub sheet_inset: f32,
     /// the same in a sheet with no title: a question
@@ -304,6 +453,12 @@ pub struct ThemeSpec {
     pub long_title: LongTitle,
     /// the face of a name under a card in the Library, and of the chosen one under a tile of Templates
     pub card_name: FontFace,
+    /// the face of a count under a paged list, and of the Store's tags
+    pub count_face: FontFace,
+    /// the face of text in columns
+    pub mono: Mono,
+    /// how a list's labels come down in size
+    pub label_fit: LabelFit,
 
     // the share pages (httpd.rs)
     /// how the pages set their text: their fonts, and the rules of web/studio.css and web/live.css for them
@@ -317,17 +472,27 @@ const GOTHIC: ThemeSpec = ThemeSpec {
     kit_number: 0,
 
     corners: Corners::Cut,
+    relief: Relief::Flat,
+    light_edge: LightEdge::Bare,
+    sheet_shade: Shade::Bare,
+    ground: Ground::Paper,
+    grays: Grays::Shown,
+    icons: Icons::Glyph,
+    strokes: Strokes::Smooth,
     button_corner: 16.0,
     button_edge: Edge::Carved,
     button_label_lift: 6.0, // (clear of the line inside)
+    rows: RowShape::Card,
     card_corner: 16.0,
     surface_corner: 16.0,
     surface_edge: Edge::Carved,
     name_tag_corner: 10.0,
+    status_text: 38.0,
     battery_corner: 5,
 
     kit_button: KitButton::Framed,
     icon_button: IconButton::Framed,
+    label_fill: 0.46,
     chip_ends: Ends::Corner(14.0),
     field_ends: Ends::Corner(14.0),
     field_outline: 0,
@@ -343,6 +508,7 @@ const GOTHIC: ThemeSpec = ThemeSpec {
     checkbox: Checkbox::Lozenge,
     slider: SliderShape::Groove,
     rule: Rule::ThickOverThin,
+    hair_rule: HairRule::Gray,
     page_rule: 4.0,
     section_break: SectionBreak::Ornament,
 
@@ -351,6 +517,7 @@ const GOTHIC: ThemeSpec = ThemeSpec {
     sheet_title_h: 130.0,
     sheet_title: SheetTitle::Centred,
     sheet_title_face: FontFace::Title,
+    sheet_title_size: 1.0,
     sheet_inset: 40.0,
     sheet_bare_inset: 44.0,
     sheet_button_top: 24.0,
@@ -365,6 +532,9 @@ const GOTHIC: ThemeSpec = ThemeSpec {
     long_title: LongTitle::Cut,
     // (its overprinted bold turns a name in capitals into a solid black bar)
     card_name: FontFace::Regular,
+    count_face: FontFace::Fixed,
+    mono: Mono::Fixed,
+    label_fit: LabelFit::Each,
 
     share_type: ShareType::Pixel,
 };
@@ -376,17 +546,27 @@ const CLASSIC: ThemeSpec = ThemeSpec {
     kit_number: 1,
 
     corners: Corners::Round,
+    relief: Relief::Flat,
+    light_edge: LightEdge::Bare,
+    sheet_shade: Shade::Bare,
+    ground: Ground::Paper,
+    grays: Grays::Shown,
+    icons: Icons::Glyph,
+    strokes: Strokes::Smooth,
     button_corner: 22.0,
     button_edge: Edge::Plain,
     button_label_lift: 0.0,
+    rows: RowShape::Card,
     card_corner: 22.0,
     surface_corner: 24.0,
     surface_edge: Edge::Plain,
     name_tag_corner: 14.0,
+    status_text: 38.0,
     battery_corner: 10,
 
     kit_button: KitButton::Pill,
     icon_button: IconButton::Card,
+    label_fill: 0.46,
     chip_ends: Ends::Half,
     field_ends: Ends::Half,
     field_outline: GUI_GRAY_RULE,
@@ -402,6 +582,7 @@ const CLASSIC: ThemeSpec = ThemeSpec {
     checkbox: Checkbox::Square,
     slider: SliderShape::Track,
     rule: Rule::Single,
+    hair_rule: HairRule::Gray,
     page_rule: 3.0,
     section_break: SectionBreak::Line,
 
@@ -410,6 +591,7 @@ const CLASSIC: ThemeSpec = ThemeSpec {
     sheet_title_h: 120.0,
     sheet_title: SheetTitle::Left,
     sheet_title_face: FontFace::Bold,
+    sheet_title_size: 1.0,
     sheet_inset: 36.0,
     sheet_bare_inset: 36.0,
     sheet_button_top: 16.0,
@@ -423,12 +605,89 @@ const CLASSIC: ThemeSpec = ThemeSpec {
     page_title: 1.1,
     long_title: LongTitle::Shrinks,
     card_name: FontFace::Bold,
+    count_face: FontFace::Fixed,
+    mono: Mono::Fixed,
+    label_fit: LabelFit::Each,
 
     share_type: ShareType::Family,
 };
 
+/// Square panels in black and white alone, drawn in whole pixels as large as `ui_unit`: raised by a heavy edge at the
+/// bottom and the right, wells for what they hold, a desk of dots under them, pixel type.
+const RETRO: ThemeSpec = ThemeSpec {
+    id: "retro",
+    style_row: STYLE_RETRO,
+    kit_number: 2,
+
+    corners: Corners::Square,
+    relief: Relief::Bevel,
+    light_edge: LightEdge::Dotted,
+    sheet_shade: Shade::Checker,
+    ground: Ground::Dots,
+    grays: Grays::Cut,
+    icons: Icons::Picture,
+    strokes: Strokes::Whole,
+    button_corner: 0.0,
+    button_edge: Edge::Plain,
+    button_label_lift: 0.0,
+    rows: RowShape::Ruled,
+    card_corner: 0.0,
+    surface_corner: 0.0,
+    surface_edge: Edge::Plain,
+    name_tag_corner: 0.0,
+    status_text: 40.0, // (three of the screen's pixels for one of Cozette's on the small bar too)
+    battery_corner: 0,
+
+    kit_button: KitButton::Block,
+    icon_button: IconButton::Framed,
+    label_fill: 0.72, // (its capitals are eight of its line's thirteen pixels high: three of the screen's for one)
+    chip_ends: Ends::Corner(0.0),
+    field_ends: Ends::Corner(0.0),
+    field_outline: 0,
+    select_ends: Ends::Corner(0.0),
+    tag_ends: Ends::Corner(0.0),
+    fab_corner: 0.0,
+    fab_edge: Edge::Plain,
+    popup_row_corner: 0.0,
+    slide_row_corner: 0.0,
+    tooltip_corner: 0.0,
+
+    bullet: Bullet::Block,
+    checkbox: Checkbox::Square,
+    slider: SliderShape::Bar,
+    rule: Rule::Etched,
+    hair_rule: HairRule::Dotted,
+    page_rule: 4.0,
+    section_break: SectionBreak::Etched,
+
+    sheet_corner: 0.0,
+    sheet_edge: Edge::Plain,
+    sheet_title_h: 130.0,
+    sheet_title: SheetTitle::CentredEtched,
+    sheet_title_face: FontFace::Title,
+    sheet_title_size: 1.4,
+    sheet_inset: 40.0,
+    sheet_bare_inset: 44.0,
+    sheet_button_top: 20.0,
+    sheet_button_side: 52.0, // (clear of the shade and the heavy edge)
+    slide_edge: Edge::Plain,
+    slide_grabber: Grabber::Etched,
+    slide_title: 1.0,
+    toast_edge: Edge::Plain,
+    toast_inset: 30.0,
+
+    page_title: 1.75,
+    long_title: LongTitle::Shrinks,
+    card_name: FontFace::Regular,
+    count_face: FontFace::Regular,
+    mono: Mono::Text,
+    label_fit: LabelFit::Together,
+
+    share_type: ShareType::Family, // (Cozette is one of font.rs's families, or the one chosen)
+};
+
 /// The rows, by UiTheme.
-static THEMES: [ThemeSpec; UiTheme::COUNT] = [GOTHIC, CLASSIC];
+static THEMES: [ThemeSpec; UiTheme::COUNT] = [GOTHIC, CLASSIC, RETRO];
 
 // ---- the theme in use ----
 
@@ -474,9 +733,11 @@ pub fn ui_in_theme<R>(theme: UiTheme, f: impl FnOnce() -> R) -> R {
 
 /// Tests: what `draw` draws on a white canvas of w by h px in each theme, at 300, 212 and 331 dpi, as CRC-32s
 /// ([density][theme]): the private pieces of a screen that ask the theme, held to values recorded before the themes
-/// were rows of a table (rust/tests/test_theme.rs does the same for ui.rs's and globalui.rs's elements).
+/// were rows of a table (rust/tests/test_theme.rs does the same for ui.rs's and globalui.rs's elements). What comes back
+/// is for the caller's own table, which has the two themes of that time; the theme after them is held here, as `name`, to
+/// rust/tests/theme_values/retro.rs.
 #[cfg(test)]
-pub(crate) fn theme_crcs(w: i32, h: i32, draw: impl Fn(&mut Canvas)) -> [[u32; UiTheme::COUNT]; 3] {
+pub(crate) fn theme_crcs(name: &str, w: i32, h: i32, draw: impl Fn(&mut Canvas)) -> [[u32; 2]; 3] {
     assert_eq!(font_init(), 0);
     let was = ui_theme();
     let crcs = [300.0, 212.0, 331.0].map(|dpi| {
@@ -502,8 +763,13 @@ pub(crate) fn theme_crcs(w: i32, h: i32, draw: impl Fn(&mut Canvas)) -> [[u32; U
     });
     ui_init(300.0);
     ui_set_theme(was);
-    crcs
+    values::retro_holds(name, crcs.map(|c| c[UiTheme::Retro as usize]));
+    crcs.map(|c| [c[UiTheme::Gothic as usize], c[UiTheme::Classic as usize]])
 }
+
+#[cfg(test)]
+#[path = "../tests/theme_values/retro.rs"]
+mod values;
 
 #[cfg(test)]
 mod tests {
@@ -670,9 +936,9 @@ mod tests {
     // The themes' numbers, names and order: settings.ini has the names, packages the kit's numbers.
     #[test]
     fn each_theme_has_a_number_and_names_of_its_own() {
-        assert_eq!((UiTheme::Gothic as i32, UiTheme::Classic as i32), (0, 1));
-        assert_eq!(UiTheme::ALL.map(|t| t.spec().id), ["gothic", "classic"]);
-        assert_eq!(UiTheme::ALL.map(|t| t.spec().kit_number), [0, 1]);
+        assert_eq!((UiTheme::Gothic as i32, UiTheme::Classic as i32, UiTheme::Retro as i32), (0, 1, 2));
+        assert_eq!(UiTheme::ALL.map(|t| t.spec().id), ["gothic", "classic", "retro"]);
+        assert_eq!(UiTheme::ALL.map(|t| t.spec().kit_number), [0, 1, 2]);
         for (i, t) in UiTheme::ALL.into_iter().enumerate() {
             assert_eq!(UiTheme::from_index(i as i32), t);
             assert_eq!(UiTheme::from_id(t.spec().id.as_bytes()), Some(t));
@@ -686,7 +952,7 @@ mod tests {
         }
         assert_eq!((UiTheme::from_id(b""), UiTheme::from_id(b"Gothic"), UiTheme::from_id(b"neon")), (None, None, None));
         // the next one, and round again: every theme once
-        assert_eq!((UiTheme::Gothic.next(), UiTheme::Classic.next()), (UiTheme::Classic, UiTheme::Gothic));
+        assert_eq!(UiTheme::ALL.map(UiTheme::next), [UiTheme::Classic, UiTheme::Retro, UiTheme::Gothic]);
         let mut seen = vec![UiTheme::default()];
         while seen.last().unwrap().next() != seen[0] {
             seen.push(seen.last().unwrap().next());

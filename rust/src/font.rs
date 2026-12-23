@@ -23,7 +23,8 @@ use std::cell::RefCell;
 /// faces, Jersey 10 for text and labels (overprinted one design pixel for bold, except where
 /// that would fill in an accent or turn a letter into another), Jacquard 24 (pixel blackletter)
 /// for titles; or the family the Font sheet picked for it in text, bold and caps (#618), the
-/// titles still Jacquard 24. FIXED faces are Terminess in every theme and with every font: paper
+/// titles still Jacquard 24. Retro (#638): Cozette, or the family picked for it, its Regular for text,
+/// titles and caps. FIXED faces are Terminess in every theme and with every font: paper
 /// labels, the clock.
 #[repr(i32)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -123,6 +124,9 @@ pub struct FontFamily {
     pub kit: i32,
 }
 
+/// Cozette's scale (FontFamily::scale), which a theme that has it for its own faces draws it at too.
+const COZETTE_SCALE: f32 = 0.91;
+
 /// The families, Terminess first (the default; settings.ini font=terminess). The share pages serve the
 /// one in use (httpd.rs), and only in Classic: Gothic's look is its pixel faces.
 pub const FONT_FAMILIES: [FontFamily; 6] = [
@@ -189,7 +193,7 @@ pub const FONT_FAMILIES: [FontFamily; 6] = [
         short: "Cozette",
         regular: TTF_COZETTE,
         bold: None,
-        scale: 0.91,
+        scale: COZETTE_SCALE,
         web: "cozette.ttf",
         web_bold: None,
         css_generic: "monospace",
@@ -621,11 +625,24 @@ fn own_glyph(st: &mut State, ttf: usize, px: f32, k: i32, cp: u32) -> (i32, Vec<
 
 // ---- faces ----
 
-/// A theme's faces (#618): its own, which draw while no font is chosen for it, and which of them a font
+/// What a font chosen for a theme draws of one of its faces.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Takes {
+    /// nothing: the theme keeps the face for itself
+    Not,
+    /// in its Regular
+    Regular,
+    /// in its Bold, or its Regular overprinted where it has none
+    Bold,
+    /// in its Bold, or its Regular as it is where it has none
+    BoldFile,
+}
+
+/// A theme's faces (#618): its own, which draw while no font is chosen for it, and what of them a font
 /// chosen for it takes (a family's, or one of the owner's own). FIXED faces are Terminess in every theme.
 struct ThemeFaces {
     own: [FaceMap; FontFace::COUNT],
-    takes: [bool; FontFace::COUNT],
+    takes: [Takes; FontFace::COUNT],
 }
 
 /// The themes' faces, by UiTheme: a theme more is a table more here, and a pair of lines more in settings.ini
@@ -642,7 +659,7 @@ const THEME_FACES: [ThemeFaces; UiTheme::COUNT] = [
             fm(TTF_TERM, 1.0, false),      // FONT_FIXED
             fm(TTF_TERM_BOLD, 1.0, false), // FONT_FIXED_BOLD
         ],
-        takes: [true, true, false, true, false, false],
+        takes: [Takes::Regular, Takes::Bold, Takes::Not, Takes::Bold, Takes::Not, Takes::Not],
     },
     // Classic: Terminess, its family 0 (the classic faces of every version before 2.1). A chosen font takes the
     // text, bold, title and caps faces.
@@ -655,7 +672,20 @@ const THEME_FACES: [ThemeFaces; UiTheme::COUNT] = [
             fm(TTF_TERM, 1.0, false),    // FONT_FIXED
             fm_bold(TTF_TERM_BOLD, 1.0), // FONT_FIXED_BOLD
         ],
-        takes: [true, true, true, true, false, false],
+        takes: [Takes::Regular, Takes::Bold, Takes::Bold, Takes::Bold, Takes::Not, Takes::Not],
+    },
+    // Retro (#638): Cozette in one weight, its bold faces too: a heading is larger, and the chosen one of a set is black.
+    // A chosen font takes the text, bold, title and caps faces, the bold one in its Bold where it has one.
+    ThemeFaces {
+        own: [
+            fm(TTF_COZETTE, COZETTE_SCALE, false), // FONT_REGULAR
+            fm(TTF_COZETTE, COZETTE_SCALE, false), // FONT_BOLD
+            fm(TTF_COZETTE, COZETTE_SCALE, false), // FONT_TITLE
+            fm(TTF_COZETTE, COZETTE_SCALE, false), // FONT_CAPS
+            fm(TTF_TERM, 1.0, false),              // FONT_FIXED
+            fm_bold(TTF_TERM_BOLD, 1.0),           // FONT_FIXED_BOLD
+        ],
+        takes: [Takes::Regular, Takes::BoldFile, Takes::Regular, Takes::Regular, Takes::Not, Takes::Not],
     },
 ];
 
@@ -670,7 +700,7 @@ fn map_faces(st: &mut State) {
             Some(b) => fm_bold(b, f.scale),
             None => FaceMap { fallback_too: false, ..fm(f.regular, f.scale, true) },
         };
-        (fm(f.regular, f.scale, false), bold)
+        (fm(f.regular, f.scale, false), bold, f.bold.is_some())
     });
     // A font of the owner's own takes the family's place: its bold face where it has one, else its regular
     // overprinted. What it lacks comes from Terminess, glyph by glyph. The font in use draws the theme it was
@@ -679,13 +709,16 @@ fn map_faces(st: &mut State) {
         if st.own_pick == 1 || st.own_for == st.theme {
             let reg = if st.own_pick == 0 { TTF_OWN } else { TTF_TRY };
             let bold = if m.bold_face { fm_bold(reg + 1, m.scale) } else { fm(reg, m.scale, true) };
-            chosen = Some((fm(reg, m.scale, false), bold));
+            chosen = Some((fm(reg, m.scale, false), bold, m.bold_face));
         }
     }
-    if let Some((regular, bold)) = chosen {
+    if let Some((regular, bold, has_bold)) = chosen {
         for (i, face) in map.iter_mut().enumerate() {
-            if t.takes[i] {
-                *face = if i == FontFace::Regular as usize { regular } else { bold };
+            match t.takes[i] {
+                Takes::Not => {}
+                Takes::Regular => *face = regular,
+                Takes::Bold => *face = bold,
+                Takes::BoldFile => *face = if has_bold { bold } else { regular },
             }
         }
     }
@@ -846,7 +879,7 @@ pub fn font_with_choice<R>(family: Option<usize>, f: impl FnOnce() -> R) -> R {
 /// The face that shows a chosen font at a title's size, in the theme in use: its title face, or its bold where the
 /// theme keeps its titles for itself (Gothic's blackletter). For the Font sheet, which shows the font.
 pub fn font_chosen_title() -> FontFace {
-    with(|st| if THEME_FACES[st.theme].takes[FontFace::Title as usize] { FontFace::Title } else { FontFace::Bold })
+    with(|st| if THEME_FACES[st.theme].takes[FontFace::Title as usize] == Takes::Not { FontFace::Bold } else { FontFace::Title })
 }
 
 /// font_with_choice in a family.
@@ -1133,6 +1166,20 @@ fn blit_solid(c: &mut Canvas, bmp: &[u8], w: i32, h: i32, gx: i32, gy: i32, gray
     }
 }
 
+/// The same for a smooth bitmap: ink where it covers half a pixel or more, and nothing where it covers less.
+fn blit_cut(c: &mut Canvas, bmp: &[u8], w: i32, h: i32, gx: i32, gy: i32, gray: u8) {
+    let gr = rect_intersect(Rect { x: gx, y: gy, w, h }, c.clip);
+    for yy in gr.y..gr.y + gr.h {
+        let src = ((yy - gy) * w + gr.x - gx) as usize;
+        let dst = (yy * c.stride + gr.x) as usize;
+        for (d, &a) in c.px[dst..dst + gr.w as usize].iter_mut().zip(&bmp[src..src + gr.w as usize]) {
+            if a >= 128 {
+                *d = gray;
+            }
+        }
+    }
+}
+
 /// Letters the overprint would turn into others: sharp s (U+00DF) closes into a B, the notch
 /// between its stem and its bowls being all that tells them apart, and o slash (U+00F8, U+00D8)
 /// fills its counter around the slash until it reads as a theta. They keep every one-pixel gap, in
@@ -1338,7 +1385,7 @@ fn pick_face(st: &mut State, m: FaceMap, px: f32, fpx: f32, cp: u32) -> Pick {
         ttf = m.fallback;
         gpx = px;
     }
-    // (Terminess and DotGothic16 are drawn smooth)
+    // (Terminess and DotGothic16 are drawn smooth: `layout` cuts their edges where a theme has no grays)
     if find_glyph_index(&st.font[ttf], cp) != 0 {
         return Pick { ttf, px: gpx, k: 0, has: true };
     }
@@ -1508,6 +1555,8 @@ fn layout(
     let smooth_bold = (1.0f32).max((fpx / 34.0).round_ties_even() as i64 as f32) as i32;
     let block_bold = pixel_k(st, m.ttf, fpx);
     let face_bold = if block_bold != 0 { block_bold } else { smooth_bold };
+    // (what a pixel font of #628 borrows has no grays at its edges either, in a theme whose chrome has none)
+    let cut = block_bold != 0 && m.ttf >= TTF_COZETTE && crate::theme::spec().grays == crate::theme::Grays::Cut;
     let mut pen = x as f32;
     let mut prev = 0u32;
     let mut prev_ttf: i32 = -1;
@@ -1589,7 +1638,7 @@ fn layout(
                 let gx = pen.round_ties_even() as i32 + g.xoff;
                 let gy = baseline + g.yoff;
                 // (the pixel fonts of #628: pure black and white)
-                let put = if g.blocks && ttf >= TTF_COZETTE { blit_solid } else { blit };
+                let put = if g.blocks && ttf >= TTF_COZETTE { blit_solid } else if cut { blit_cut } else { blit };
                 if bb {
                     put(cv, &g.bold, g.w + bold, g.h, gx, gy, gray);
                 } else {
@@ -1641,6 +1690,14 @@ pub fn font_face_has_glyph(f: FontFace, cp: u32) -> bool {
     with(|st| {
         let ttf = face_of(st, f).ttf;
         st.ready && face_has(st, ttf, cp)
+    })
+}
+
+/// Whether every letter of the face (as the current theme maps it) is as wide as the next, as text in columns needs.
+pub fn font_is_even(f: FontFace) -> bool {
+    with(|st| {
+        let ttf = face_of(st, f).ttf;
+        st.ready && face_advance(st, ttf, 'i' as u32) == face_advance(st, ttf, 'M' as u32)
     })
 }
 
@@ -2317,20 +2374,24 @@ pub fn font_with_icon_side_max<R>(side: i32, f: impl FnOnce() -> R) -> R {
     r
 }
 
+/// The part of r an icon is drawn in: no larger than the caller's largest, in the middle of r (font_with_icon_side_max).
+pub fn font_icon_room(r: Rect) -> Rect {
+    let side = with(|st| st.icon_side_max);
+    if r.w > side || r.h > side {
+        let (w, h) = (r.w.min(side), r.h.min(side));
+        Rect { x: r.x + (r.w - w) / 2, y: r.y + (r.h - h) / 2, w, h }
+    } else {
+        r
+    }
+}
+
 /// Draws one glyph (e.g. a Nerd Font icon code point) scaled so its ink box fits r, centered.
 pub fn font_draw_icon(c: &mut Canvas, f: FontFace, cp: u32, r: Rect, gray: u8) {
     if !with(|st| st.ready) || rect_is_empty(r) {
         return;
     }
-    // (no larger than the caller's largest, in the middle of r: font_with_icon_side_max)
-    let side = with(|st| st.icon_side_max);
-    let r = if r.w > side || r.h > side {
-        let (w, h) = (r.w.min(side), r.h.min(side));
-        Rect { x: r.x + (r.w - w) / 2, y: r.y + (r.h - h) / 2, w, h }
-    } else {
-        r
-    };
-    // Icons are Terminess Nerd Font glyphs in every theme.
+    let r = font_icon_room(r);
+    // The icon font is Terminess Nerd Font in every theme that draws glyphs (theme.rs, Icons).
     let ttf = if f == FontFace::Bold || f == FontFace::FixedBold { TTF_TERM_BOLD } else { TTF_TERM };
     with(|st| {
         let fi = &st.font[ttf];
@@ -2992,7 +3053,7 @@ mod tests {
             .flat_map(|wd| [wd.clone(), format!("a {wd} b c"), format!("one two {wd}  {wd} three"), format!(" {wd} ")])
             .chain(["Wide, no margin".to_string(), "x".to_string(), String::new()])
             .collect();
-        let looks = [(UiTheme::Gothic, 0), (UiTheme::Classic, 0), (UiTheme::Classic, 1), (UiTheme::Classic, 2), (UiTheme::Classic, 3)];
+        let looks = [(UiTheme::Gothic, 0), (UiTheme::Classic, 0), (UiTheme::Classic, 1), (UiTheme::Classic, 2), (UiTheme::Classic, 3), (UiTheme::Retro, 4)];
         let faces = [(FontFace::Regular, 34.0), (FontFace::Bold, 44.0), (FontFace::Title, 70.0), (FontFace::Fixed, 34.0), (FontFace::Caps, 30.0)];
         let mut cases = 0;
         for (theme, family) in looks {
@@ -3014,7 +3075,7 @@ mod tests {
                 }
             }
         }
-        assert_eq!(cases, 5 * 5 * 39 * 10);
+        assert_eq!(cases, looks.len() * 5 * 39 * 10);
         font_set_family(0);
         ui_set_theme(UiTheme::Classic);
     }

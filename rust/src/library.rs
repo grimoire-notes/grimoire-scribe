@@ -3,14 +3,14 @@
 
 use crate::prelude::*;
 use crate::appicon::AppIcon;
-use crate::globalui::{gui_app_h, gui_app_show_all, gui_app_square, gui_app_square_side, gui_button, gui_chip, gui_chip_h, gui_fab, gui_foot_rule, gui_gap, gui_hair_rule, gui_hair_rule_h, gui_head_h, gui_header, gui_icon_button, gui_margin, gui_page_title, gui_page_title_chosen, gui_popup, gui_radius, gui_row_h, gui_row_min_h, gui_section_break, gui_section_break_half, gui_select, gui_select_h, gui_sheet_top, gui_status_bar, gui_status_h, gui_title_rule, gui_title_rule_h, gui_top_button_h, GuiFabShape, GuiPopupItem};
+use crate::globalui::{gui_app_h, gui_app_show_all, gui_app_square, gui_app_square_side, gui_button, gui_chip, gui_chip_h, gui_fab, gui_foot_rule, gui_gap, gui_ground, gui_ground_on, gui_hair_rule, gui_hair_rule_h, gui_head_h, gui_header, gui_icon_button, gui_margin, gui_page_panel, gui_page_panel_over, gui_page_span, gui_page_title, gui_page_title_chosen, gui_popup, gui_radius, gui_row_h, gui_row_min_h, gui_section_break, gui_section_break_half, gui_select, gui_select_h, gui_sheet_ground, gui_sheet_top, gui_status_bar, gui_status_h, gui_title_rule, gui_title_rule_h, gui_top_button_h, GuiFabShape, GuiPopupItem};
 use crate::settingsmenu;
 use crate::ui::{ui_row, ui_row_page, ui_row_pager, Row as UiRow};
 use crate::browser::{BrowseMode, Browser, BrowserResult, FilesPrefs, PickSpec};
 use crate::fsview::{FsErr, StoragePath};
 use crate::home::{home_folder_there, Home};
 use crate::templates::Template;
-use crate::theme::Corners;
+use crate::theme::{Corners, Grays, Relief};
 
 #[repr(i32)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -2430,7 +2430,9 @@ fn draw_folder_face(c: &mut Canvas, s: &mut LibraryState, tb: Rect, path: &str, 
         canvas_blit_fit(c, pv, rect_inflate(tb, -ui_px(3.0)));
         c.clip = saved;
     } else {
-        draw_folder_art(c, &look.icon, rect_inflate(tb, -inset));
+        let art = rect_inflate(tb, -inset);
+        draw_folder_art(c, &look.icon, art);
+        ui_whole(c, art);
     }
 }
 
@@ -2439,7 +2441,7 @@ fn draw_folder_face(c: &mut Canvas, s: &mut LibraryState, tb: Rect, path: &str, 
 /// (#332; the picture was held to the rectangle), then the 4 px outline.
 fn card_frame(c: &mut Canvas, tb: Rect) {
     ui_frame_outside(c, tb, gui_radius(), 255);
-    ui_frame(c, tb, gui_radius(), 0, false, ui_px(4.0));
+    ui_picture_frame(c, tb, gui_radius(), 0, ui_px(4.0));
 }
 
 fn draw_card(c: &mut Canvas, s: &mut LibraryState, dpi: f32, r: Rect, idx: usize) {
@@ -2501,10 +2503,15 @@ fn draw_card(c: &mut Canvas, s: &mut LibraryState, dpi: f32, r: Rect, idx: usize
     ui_text_name(c, spec().card_name, ui_text_size()*0.88, ui_small_size(), tr_, title, 2, 0);
     let lr = Rect::new(r.x, tr_.y + tr_.h, r.w - more - ui_px(10.0), ui_px(40.0));
     let mut ls = ui_small_size();
+    let least = match spec().label_fit {
+        crate::theme::LabelFit::Each => ls * 0.8,
+        crate::theme::LabelFit::Together => ls,
+    };
     if font_measure(FontFace::Regular, ls, &line2) > lr.w {
         // Too long for the card (sideways in Classic, or in a longer language): a size smaller by
-        // up to a fifth where the face has one (Classic's), else the date without its time.
-        let fs = font_fit_px(FontFace::Regular, ls, ls * 0.8, &line2, lr.w);
+        // up to a fifth where the face has one (Classic's) and the cards need not keep one size, else
+        // the date without its time.
+        let fs = font_fit_px(FontFace::Regular, ls, least, &line2, lr.w);
         if fs > 0.0 {
             ls = fs;
         } else if !it.is_folder {
@@ -2521,7 +2528,7 @@ fn draw_card(c: &mut Canvas, s: &mut LibraryState, dpi: f32, r: Rect, idx: usize
             // Still too long (the narrower card of a screen smaller than the Scribe's): the smaller size, else
             // the date alone.
             if font_measure(FontFace::Regular, ls, &line2) > lr.w {
-                let fs = font_fit_px(FontFace::Regular, ls, ls * 0.8, &line2, lr.w);
+                let fs = font_fit_px(FontFace::Regular, ls, least, &line2, lr.w);
                 if fs > 0.0 {
                     ls = fs;
                 } else {
@@ -2530,7 +2537,7 @@ fn draw_card(c: &mut Canvas, s: &mut LibraryState, dpi: f32, r: Rect, idx: usize
             }
         }
     }
-    font_draw_left(c, FontFace::Regular, ls, lr, &line2, 60);
+    font_draw_left(c, FontFace::Regular, ls, lr, &line2, ui_gray(60));
     let mr = Rect::new(r.x + r.w - more, r.y + th + ui_px(20.0), more, ui_px(110.0));
     ui_button(c, mr, IconKind::More, "", ButtonStyle::Plain);
     hits_add(&mut s.hits, tb, H_CARD, idx as i32);
@@ -2544,7 +2551,7 @@ fn draw_files_card(c: &mut Canvas, s: &mut LibraryState, r: Rect, idx: usize) {
     let tb = Rect::new(r.x, r.y, r.w, th);
     ui_frame(c, tb, gui_radius(), 255, true, 0);
     ui_icon(c, IconKind::Files, rect_inflate(tb, -r.w / 5), 0);
-    ui_frame(c, tb, gui_radius(), 0, false, ui_px(4.0));
+    ui_picture_frame(c, tb, gui_radius(), 0, ui_px(4.0));
     let more = ui_px(110.0);
     let tr_ = Rect::new(r.x, r.y + th + ui_px(14.0), r.w - more - ui_px(10.0), ui_px(96.0));
     ui_text_name(c, spec().card_name, ui_text_size() * 0.88, ui_small_size(), tr_, tr("Files"), 2, 0);
@@ -2553,7 +2560,7 @@ fn draw_files_card(c: &mut Canvas, s: &mut LibraryState, r: Rect, idx: usize) {
         let ls = ui_small_size();
         let fs = if font_measure(FontFace::Regular, ls, &line) > lr.w { font_fit_px(FontFace::Regular, ls, ls * 0.8, &line, lr.w) } else { ls };
         if fs > 0.0 {
-            font_draw_left(c, FontFace::Regular, fs, lr, &line, 60);
+            font_draw_left(c, FontFace::Regular, fs, lr, &line, ui_gray(60));
         }
     }
     let mr = Rect::new(r.x + r.w - more, r.y + th + ui_px(20.0), more, ui_px(110.0));
@@ -2578,6 +2585,7 @@ fn draw_folder_look(a: &mut App) {
     let card = sheet_rect(aw, ah, ui_px(120.0) + ui_px(70.0) + FOLDER_ICON_ROWS * row_h + nav_h + ui_px(250.0));
     // TRANSLATORS: the sheet a folder's menu opens (a row of 1470 px at 44 px in bold, Icon & picture...), where
     // its card gets an icon or a picture: its title, about 1400 px at 56 px.
+    gui_sheet_ground(c, aw, ah, card);
     let in_ = ui_sheet(c, card, tr("Folder icon"));
     let mut label = String::new();
     let mut line = String::new();
@@ -2600,10 +2608,14 @@ fn draw_folder_look(a: &mut App) {
             tw,
         );
         canvas_fill(c, tile, 255);
-        (def.art)(c, rect_inflate(tile, -ui_px(30.0)));
+        let art = rect_inflate(tile, -ui_px(30.0));
+        (def.art)(c, art);
+        ui_whole(c, art);
         let sel = def.name == current;
-        ui_frame(c, rect_inflate(tile, if sel { ui_px(8.0) } else { 0 }), ui_px(12.0), 0, false, if sel { ui_px(9.0) } else { ui_px(3.0) });
-        font_draw_centered(c, FontFace::Regular, ui_small_size(), Rect::new(tile.x, tile.y + tw, tile.w, label_h), def.name, 60);
+        ui_picture_frame(c, rect_inflate(tile, if sel { ui_px(8.0) } else { 0 }), ui_px(12.0), 0, if sel { ui_px(9.0) } else { ui_px(3.0) });
+        let cap = Rect::new(tile.x, tile.y + tw, tile.w, label_h);
+        let ink = ui_caption(c, cap, sel, 60);
+        font_draw_centered(c, FontFace::Regular, ui_small_size(), cap, def.name, ink);
         hits_add(&mut s.hits, Rect::new(tile.x, tile.y, tile.w, tw + label_h), H_LOOK_ICON, (first + k) as i32);
     }
     let mut pic_line = String::new();
@@ -2615,7 +2627,7 @@ fn draw_folder_look(a: &mut App) {
         csnprintf!(&mut pic_line, 320, tr("Picture: %s"), &s.look_picture);
     }
     let py = gy + FOLDER_ICON_ROWS * row_h;
-    font_draw_left(c, FontFace::Regular, ui_small_size(), Rect::new(in_.x, py, in_.w - ui_px(520.0), nav_h), &pic_line, 60);
+    font_draw_left(c, FontFace::Regular, ui_small_size(), Rect::new(in_.x, py, in_.w - ui_px(520.0), nav_h), &pic_line, ui_gray(60));
     if pages > 1 {
         let next = Rect::new(in_.x + in_.w - ui_px(110.0), py + (nav_h - ui_px(70.0)) / 2, ui_px(110.0), ui_px(70.0));
         let prev = Rect::new(next.x - ui_px(130.0), next.y, ui_px(110.0), ui_px(70.0));
@@ -2626,7 +2638,7 @@ fn draw_folder_look(a: &mut App) {
         hits_add(&mut s.hits, next, H_LOOK_ICON_PAGE, 1);
         let mut pl = String::new();
         csnprintf!(&mut pl, 96, "%d / %d", s.look_icon_page + 1, pages);
-        font_draw_centered(c, FontFace::Regular, ui_small_size(), page, &pl, 60);
+        font_draw_centered(c, FontFace::Regular, ui_small_size(), page, &pl, ui_gray(60));
     }
     let bh = ui_px(140.0);
     let by = in_.y + in_.h - bh;
@@ -2670,6 +2682,7 @@ fn draw_folder_picture(a: &mut App) {
     let card = sheet_rect(aw, ah, ui_px(120.0) + ui_px(70.0) + FOLDER_PHOTO_ROWS * row_h + ui_px(170.0) + ui_px(140.0));
     // TRANSLATORS: the sheet the folder icon sheet's Picture... button opens: the pictures in grimoire/photos/ its
     // card can show (about 1400 px at 56 px).
+    gui_sheet_ground(c, aw, ah, card);
     let in_ = ui_sheet(c, card, tr("Folder picture"));
     let pages = ((s.look_photos.len() + FOLDER_PHOTO_PER - 1) / FOLDER_PHOTO_PER).max(1) as i32;
     s.look_photo_page = clampi(s.look_photo_page, 0, pages - 1);
@@ -2687,7 +2700,7 @@ fn draw_folder_picture(a: &mut App) {
     if s.look_photos.is_empty() {
         // TRANSLATORS: the folder picture sheet, with no picture there: where its pictures are copied in.
         let none = crate::pdfimport::with_own_folder(tr("No pictures in grimoire/photos."), "photos");
-        font_draw_centered(c, FontFace::Regular, ui_text_size(), Rect::new(in_.x, top, in_.w, row_h), &none, 60);
+        font_draw_centered(c, FontFace::Regular, ui_text_size(), Rect::new(in_.x, top, in_.w, row_h), &none, ui_gray(60));
     }
     for k in 0..FOLDER_PHOTO_PER {
         let i = first + k;
@@ -2705,16 +2718,18 @@ fn draw_folder_picture(a: &mut App) {
             c.clip = saved;
             drawn = true;
         } else if t.bad {
-            ui_icon(c, IconKind::Ban, rect_inflate(tile, -tile.w / 3), 60);
+            ui_icon(c, IconKind::Ban, rect_inflate(tile, -tile.w / 3), ui_gray(60));
         } else {
             ui_tile_loading(c, rect_inflate(tile, -ui_px(3.0)));
         }
         let name = photo_file_name(t).to_string();
         let sel = !want.is_empty() && name == want;
-        ui_frame(c, rect_inflate(tile, if sel { ui_px(8.0) } else { 0 }), ui_px(12.0), 0, false, if sel { ui_px(9.0) } else { ui_px(3.0) });
+        ui_picture_frame(c, rect_inflate(tile, if sel { ui_px(8.0) } else { 0 }), ui_px(12.0), 0, if sel { ui_px(9.0) } else { ui_px(3.0) });
         let mut label = String::new();
         let short = ui_name_label(&name, &mut label, 40);
-        font_draw_centered(c, FontFace::Regular, ui_small_size(), Rect::new(tile.x, tile.y + th, tile.w, label_h), short, 60);
+        let cap = Rect::new(tile.x, tile.y + th, tile.w, label_h);
+        let ink = ui_caption(c, cap, sel, 60);
+        font_draw_centered(c, FontFace::Regular, ui_small_size(), cap, short, ink);
         if drawn {
             hits_add(&mut s.hits, Rect::new(tile.x, tile.y, tile.w, th + label_h), H_LOOK_PHOTO, i as i32);
         }
@@ -2813,7 +2828,7 @@ fn draw_base(a: &mut App) {
     let App { screen: c, lib, .. } = a;
     let s = lib.as_deref_mut().unwrap();
     hits_clear(&mut s.hits);
-    canvas_fill(c, Rect::new(0, 0, aw, ah), 255);
+    gui_ground(c, aw, ah, Rect::new(0, 0, aw, ah));
 
     // The status bar (2.3, issue #209): time and date, Wi-Fi and Bluetooth, the battery. The minute it
     // is drawn with is the one library_tick compares: a tick draws the home again only once the
@@ -2850,9 +2865,9 @@ fn draw_base(a: &mut App) {
     // app row and the sorting line, the light rule between the sorting line and the cards, and the foot rule over the
     // pager and the + button, each in the paper between two parts (the bands above draw_base). The title and foot
     // rules run from the screen's left edge to its right (#337, the owner: "The outer ones at least need to go all
-    // the way across the screen"), closing the page across its whole width; the two inner marks run from margin to
-    // margin, the section break's lozenge on the screen's centre.
-    let (ex0, ex1) = (0, aw);
+    // the way across the screen"), closing the page across its whole width (on a desk across its panel); the two inner
+    // marks run from margin to margin, the section break's lozenge on the screen's centre.
+    let (ex0, ex1) = gui_page_span(aw, gui_page_panel(aw, ah));
     let (rx0, rx1) = (m, aw - m);
     // (the section break is drawn after the row, centred under its lowest name: section_break_cy)
     gui_title_rule(c, ex0, ex1, title_rule_y());
@@ -2921,7 +2936,7 @@ fn draw_base(a: &mut App) {
             // TRANSLATORS: under the empty Library (or folder): the + button makes one.
             tr("Tap + to start one.")
         };
-        font_draw_centered(c, FontFace::Regular, ui_text_size(), er, hint, 60);
+        font_draw_centered(c, FontFace::Regular, ui_text_size(), er, hint, ui_gray(60));
     }
     for i in 0..pp {
         let idx = s.page * pp + i;
@@ -3052,6 +3067,7 @@ fn draw_new(a: &mut App) {
     let s = lib.as_deref_mut().unwrap();
     let NewLayout { card, g, ty, gap, side } = new_notebook_layout(aw, ah);
     // TRANSLATORS: the title of the sheet that makes a notebook, and its heading over the papers.
+    gui_sheet_ground(c, aw, ah, card);
     let in_ = ui_sheet(c, card, tr("New notebook"));
     if side.is_none() {
         font_draw_left(
@@ -3110,12 +3126,11 @@ fn draw_new(a: &mut App) {
         }
         let sel = if custom { new_custom } else { !tpl && s.new_paper == k };
         let sel = if layout { new_lyt } else { sel && !new_lyt }; // Custom layout (#493)
-        ui_frame(
+        ui_picture_frame(
             c,
             rect_inflate(tr_, if sel { ui_px(10.0) } else { 0 }),
             ui_px(12.0),
             0,
-            false,
             if sel { ui_px(9.0) } else { ui_px(3.0) },
         );
         let mut label = paper_label(k);
@@ -3133,7 +3148,7 @@ fn draw_new(a: &mut App) {
         }
         // (A label wider than its tile goes on two lines under it, as most do sideways: labels side
         // by side never run into each other.)
-        paper_tile_label(c, tr_, gap, label, sel);
+        paper_tile_label(c, tr_, ui_px(10.0), gap, label, sel);
         hits_add(
             &mut s.hits,
             Rect::new(tr_.x, tr_.y, tr_.w, g.th + ui_px(90.0)),
@@ -3188,7 +3203,7 @@ fn draw_new(a: &mut App) {
         }
     );
     if side.is_some() {
-        font_draw_wrapped(c, FontFace::Regular, ui_text_size(), Rect::new(in_x, in_y, in_w, ui_px(120.0)), &line, 2, 0, false, 60);
+        font_draw_wrapped(c, FontFace::Regular, ui_text_size(), Rect::new(in_x, in_y, in_w, ui_px(120.0)), &line, 2, 0, false, ui_gray(60));
     } else {
         font_draw_left(
             c,
@@ -3196,7 +3211,7 @@ fn draw_new(a: &mut App) {
             ui_text_size(),
             Rect::new(in_x, in_y, in_w, ui_px(80.0)),
             &line,
-            60,
+            ui_gray(60),
         );
     }
     // Landscape (issue #357): the notebook's pages wider than tall, its long side across; selected while it is on, as
@@ -5026,12 +5041,29 @@ pub(crate) fn settings_strip(c: &mut Canvas, r: Rect, n: i32, on: i32) -> Vec<Re
         let x = r.x + i * w;
         Rect { x, y: r.y, w: if i == n - 1 { r.x + r.w - x } else { w }, h: r.h }
     };
+    // The card first where it is drawn whole, its right and bottom edges heavier than a line; over the picked segment
+    // where it is an outline alone.
+    let room = ui_room(r);
+    match spec().relief {
+        Relief::Flat => {}
+        Relief::Bevel => {
+            settings_card(c, r, ButtonStyle::Plain);
+            if (0..n).contains(&on) {
+                canvas_fill(c, rect_intersect(seg(on), room), 0);
+            }
+            for i in 1..n {
+                ui_vline(c, r.x + i * w, r.y, room.y + room.h, ui_px(3.0), 0);
+            }
+            return (0..n).map(seg).collect();
+        }
+    }
     if (0..n).contains(&on) {
         let s = seg(on);
         // (its corners at the strip's ends reach under the card's outline, so that no white is left between the two:
         // round ones of 16 px do, under cut corners of 20 and under round ones of 22)
         let rad = match spec().corners {
             Corners::Cut | Corners::Round => ui_px(16.0),
+            Corners::Square => 0,
         };
         if n == 1 {
             canvas_round_rect(c, s, rad, 0, true, 0);
@@ -5057,12 +5089,11 @@ pub(crate) use crate::ui::ui_switch as settings_switch;
 /// Draw one package update: its Store icon, name, old-to-new version, kind, and Update button.
 /// Returns the button's rect (the caller adds its hit when nothing else is installing).
 fn draw_package_update_row(c: &mut Canvas, store: &PackageStoreUi, r: Rect, u: &PackageUpdate, busy: bool, active: bool) -> Rect {
-    ui_card(c, r, ButtonStyle::Plain);
+    ui_row_box(c, r, ButtonStyle::Plain);
     let pad = ui_px(22.0);
     let isz = ui_px(96.0);
     let icon_r = Rect::new(r.x + pad, r.y + (r.h - isz) / 2, isz, isz);
-    ui_frame(c, icon_r, gui_radius(), 255, true, 0);
-    ui_frame(c, icon_r, gui_radius(), 0, false, ui_px(2.0));
+    ui_icon_plate(c, icon_r, gui_radius(), ui_px(2.0));
     if let Some(image) = crate::packagestore::update_icon(store, &u.package.id) {
         canvas_blit_fit(c, image, rect_inflate(icon_r, -ui_px(10.0)));
     } else {
@@ -5078,7 +5109,7 @@ fn draw_package_update_row(c: &mut Canvas, store: &PackageStoreUi, r: Rect, u: &
     csnprintf!(&mut ver, 220, "%s → %s", &u.installed_version, &u.package.version);
     font_draw_left(c, FontFace::Bold, ui_small_size(), Rect::new(tx, r.y + ui_px(68.0), tw, ui_px(32.0)), &ver, 0);
     let kind = if u.package.kind == "app" { tr("App update") } else { tr("Widget update") };
-    font_draw_left(c, FontFace::Regular, ui_small_size(), Rect::new(tx, r.y + ui_px(102.0), tw, ui_px(30.0)), kind, 90);
+    font_draw_left(c, FontFace::Regular, ui_small_size(), Rect::new(tx, r.y + ui_px(102.0), tw, ui_px(30.0)), kind, ui_gray(90));
     let label = if active { tr("Updating...") } else { tr("Update") };
     gui_button(c, br, IconKind::Download, label, if busy { ButtonStyle::Disabled } else { ButtonStyle::Plain });
     br
@@ -5123,10 +5154,9 @@ fn draw_release_card(c: &mut Canvas, top: Rect, r: &Release, opens: bool) -> (i3
         h = h.max(side + 2 * pad);
     }
     let card = Rect::new(top.x, top.y, top.w, h);
-    ui_card(c, card, ButtonStyle::Plain);
+    ui_row_box(c, card, ButtonStyle::Plain);
     let icon_r = Rect::new(card.x + pad, card.y + (base_h - isz) / 2, isz, isz);
-    ui_frame(c, icon_r, gui_radius(), 255, true, 0);
-    ui_frame(c, icon_r, gui_radius(), 0, false, ui_px(2.0));
+    ui_icon_plate(c, icon_r, gui_radius(), ui_px(2.0));
     ui_icon(c, IconKind::Castle, rect_inflate(icon_r, -ui_px(16.0)), 0);
     font_draw_left(c, FontFace::Bold, ui_text_size(), Rect::new(tx, card.y + ui_px(20.0), tw, ui_px(42.0)), tr("Grimoire"), 0);
     let mut line = String::new();
@@ -5135,7 +5165,7 @@ fn draw_release_card(c: &mut Canvas, top: Rect, r: &Release, opens: bool) -> (i3
     csnprintf!(&mut line, 300, tr("Grimoire %s is available."), &r.version);
     ui_text(c, FontFace::Regular, small, small, Rect::new(tx, card.y + ui_px(66.0), tw, detail_h), &line, 1, false, 0);
     if notes_n > 0 {
-        font_draw_wrapped_name(c, FontFace::Regular, small, Rect::new(tx, notes_y, tw, notes_n * lh), &notes, notes_n, 90);
+        font_draw_wrapped_name(c, FontFace::Regular, small, Rect::new(tx, notes_y, tw, notes_n * lh), &notes, notes_n, ui_gray(90));
     }
     if opens {
         let br = Rect::new(card.x + card.w - pad - bw, card.y + (base_h - bh) / 2, bw, bh);
@@ -5146,7 +5176,7 @@ fn draw_release_card(c: &mut Canvas, top: Rect, r: &Release, opens: bool) -> (i3
         return (h, RECT_EMPTY, None);
     }
     font_draw_wrapped_name(c, FontFace::Regular, small, Rect::new(tx, addr_y, tw, addr_n * lh), &r.page, addr_n, 0);
-    ui_text(c, FontFace::Regular, small, small, Rect::new(tx, scan_y, tw, scan_n * lh), scan, scan_n, false, 90);
+    ui_text(c, FontFace::Regular, small, small, Rect::new(tx, scan_y, tw, scan_n * lh), scan, scan_n, false, ui_gray(90));
     let sym = crate::qr::ui_qr(c, Rect::new(card.x + card.w - pad - side, card.y + pad, side, side), &r.page, false);
     (h, sym, None)
 }
@@ -5195,11 +5225,10 @@ fn draw_updates(a: &mut App) {
     } else {
         let sys_h = ui_px(154.0);
         let sys_r = Rect::new(in_.x, y, in_.w, sys_h);
-        ui_card(c, sys_r, ButtonStyle::Plain);
+        ui_row_box(c, sys_r, ButtonStyle::Plain);
         let isz = ui_px(96.0);
         let icon_r = Rect::new(sys_r.x + pad, sys_r.y + (sys_h - isz) / 2, isz, isz);
-        ui_frame(c, icon_r, gui_radius(), 255, true, 0);
-        ui_frame(c, icon_r, gui_radius(), 0, false, ui_px(2.0));
+        ui_icon_plate(c, icon_r, gui_radius(), ui_px(2.0));
         ui_icon(c, IconKind::Castle, rect_inflate(icon_r, -ui_px(16.0)), 0);
         let bw = ui_px(250.0);
         let bh = ui_px(76.0);
@@ -5263,7 +5292,7 @@ fn draw_updates(a: &mut App) {
         let tx = icon_r.x + icon_r.w + ui_px(20.0);
         let tw = (br.x - ui_px(18.0) - tx).max(0);
         font_draw_left(c, FontFace::Bold, ui_text_size(), Rect::new(tx, sys_r.y + ui_px(20.0), tw, ui_px(42.0)), tr("Grimoire"), 0);
-        ui_text(c, FontFace::Regular, ui_small_size(), ui_small_size(), Rect::new(tx, sys_r.y + ui_px(66.0), tw, sys_h - ui_px(80.0)), &detail, 2, false, 90);
+        ui_text(c, FontFace::Regular, ui_small_size(), ui_small_size(), Rect::new(tx, sys_r.y + ui_px(66.0), tw, sys_h - ui_px(80.0)), &detail, 2, false, ui_gray(90));
         if !action.is_empty() {
             gui_button(c, br, action_icon, action, action_style);
             if action_style != ButtonStyle::Disabled {
@@ -5279,7 +5308,7 @@ fn draw_updates(a: &mut App) {
 
     // ---- Update branch ----
     let row = Rect::new(in_.x, y, in_.w, branch_h);
-    ui_card(c, row, ButtonStyle::Plain);
+    ui_row_box(c, row, ButtonStyle::Plain);
     // TRANSLATORS: Settings > Updates, the row whose switch picks the branch updates come from.
     font_draw_left(c, FontFace::Regular, ui_text_size(), Rect::new(row.x + ui_px(28.0), row.y, row.w - ui_px(56.0), row.h), tr("Update branch"), 0);
     settings_switch(c, row, preview);
@@ -5299,8 +5328,7 @@ fn draw_updates(a: &mut App) {
         let label = updates.len().to_string();
         let badge_w = (font_measure(FontFace::Bold, ui_small_size(), &label) + ui_px(34.0)).max(ui_px(48.0));
         let badge = Rect::new(in_.x + in_.w - badge_w, y + ui_px(8.0), badge_w, ui_px(38.0));
-        ui_frame(c, badge, badge.h / 2, 255, true, 0);
-        ui_frame(c, badge, badge.h / 2, 0, false, ui_px(2.0));
+        ui_box(c, badge, badge.h / 2, 0, ui_px(2.0));
         font_draw_centered(c, FontFace::Bold, ui_small_size() * 0.85, badge, &label, 0);
     }
     y += pkg_head_h;
@@ -5320,7 +5348,7 @@ fn draw_updates(a: &mut App) {
     if !status.is_empty() {
         let sr = Rect::new(in_.x, y, in_.w, status_h);
         let text_w = if retry { (sr.w - ui_px(220.0)).max(0) } else { sr.w };
-        ui_text(c, FontFace::Regular, ui_small_size(), ui_small_size(), Rect::new(sr.x, sr.y, text_w, sr.h), message_shown(&status), 2, false, if store.update_error.is_empty() { 100 } else { 0 });
+        ui_text(c, FontFace::Regular, ui_small_size(), ui_small_size(), Rect::new(sr.x, sr.y, text_w, sr.h), message_shown(&status), 2, false, if store.update_error.is_empty() { ui_gray(100) } else { 0 });
         if retry {
             let rb = Rect::new(sr.x + sr.w - ui_px(190.0), sr.y + (sr.h - ui_px(62.0)) / 2, ui_px(190.0), ui_px(62.0));
             gui_button(c, rb, IconKind::Update, tr("Retry"), ButtonStyle::Plain);
@@ -5386,6 +5414,9 @@ fn draw_settings_menu(a: &mut App, title: &str, rows: &[MenuRow]) {
         let mut rr = UiRow::new(row.icon, &row.label);
         rr.style = row.st;
         rr.name = row.name;
+        if row.id == H_NONE && row.st == ButtonStyle::Disabled {
+            rr = rr.note();
+        }
         ui_row(c, *r, &rr);
         if row.st != ButtonStyle::Disabled {
             hits_add(&mut s.hits, *r, row.id, row.arg);
@@ -5415,63 +5446,43 @@ fn draw_menu(a: &mut App, title: &str, rows: &[MenuRow]) -> Vec<Rect> {
     if n * (rh + gap) > room {
         gap = clampi(room / n - rh, ui_px(10.0), gap);
     }
-    let card = sheet_rect(a.w, a.h, ui_px(120.0) + ui_px(72.0) + n * (rh + gap));
+    let (aw, ah) = (a.w, a.h);
+    let card = sheet_rect(aw, ah, ui_px(120.0) + ui_px(72.0) + n * (rh + gap));
     let App { screen: c, lib, .. } = a;
     let s = lib.as_deref_mut().unwrap();
+    gui_sheet_ground(c, aw, ah, card);
     let in_ = ui_sheet(c, card, title);
     let mut rects = Vec::with_capacity(rows.len());
+    // (a question's rows are its buttons)
+    let asks = rows.iter().any(|row| row.st == ButtonStyle::Primary);
     for (i, row) in rows.iter().enumerate() {
         let r = Rect::new(in_.x, in_.y + i as i32 * (rh + gap), in_.w, rh);
         rects.push(r);
-        ui_frame(
-            c,
-            r,
-            ui_px(16.0),
-            if row.st == ButtonStyle::Selected {
-                0
-            } else {
-                255
-            },
-            true,
-            0,
-        );
-        ui_frame(
-            c,
-            r,
-            ui_px(16.0),
-            if row.st == ButtonStyle::Disabled {
-                170
-            } else {
-                0
-            },
-            false,
-            if row.st == ButtonStyle::Primary {
-                ui_px(6.0)
-            } else {
-                ui_px(3.0)
-            },
-        );
-        let fg: u8 = if row.st == ButtonStyle::Selected {
-            255
-        } else if row.st == ButtonStyle::Disabled {
-            170
-        } else {
-            0
-        };
+        let line = if row.st == ButtonStyle::Primary { ui_px(6.0) } else { ui_px(3.0) };
+        // (one that says something and does nothing has no box where the menu's lines have none)
+        let note = row.id == H_NONE && row.st == ButtonStyle::Disabled && ui_lists_are_ruled();
+        let st = if note { ButtonStyle::Plain } else { row.st };
+        if asks {
+            ui_state_box(c, r, ui_px(16.0), st, line);
+        } else if !note {
+            ui_row_state_box(c, r, ui_px(16.0), st, line);
+        }
+        let fg = ui_ink(st);
+        let b = ui_room(r);
         if row.icon != IconKind::None {
             ui_icon(
                 c,
                 row.icon,
                 Rect::new(
-                    r.x + ui_px(20.0),
-                    r.y + ui_px(15.0),
-                    rh - ui_px(30.0),
-                    rh - ui_px(30.0),
+                    b.x + ui_px(20.0),
+                    b.y + ui_px(15.0),
+                    b.h - ui_px(30.0),
+                    b.h - ui_px(30.0),
                 ),
                 fg,
             );
         }
-        let text_rect = Rect::new(r.x + rh + ui_px(10.0), r.y, r.w - rh - ui_px(30.0), r.h);
+        let text_rect = Rect::new(b.x + rh + ui_px(10.0), b.y, b.w - rh - ui_px(30.0), b.h);
         if row.name {
             ui_text_name(c, FontFace::Bold, ui_text_size(), ui_small_size(), text_rect, &row.label, 2, fg);
         } else if row.id == H_NONE && row.st == ButtonStyle::Disabled {
@@ -5479,6 +5490,7 @@ fn draw_menu(a: &mut App, title: &str, rows: &[MenuRow]) -> Vec<Rect> {
         } else {
             font_draw_left(c, FontFace::Bold, ui_text_size(), text_rect, &row.label, fg);
         }
+        ui_cut_face(c, r, st);
         if row.st != ButtonStyle::Disabled {
             hits_add(&mut s.hits, r, row.id, row.arg);
         }
@@ -5682,6 +5694,19 @@ fn wifi_bars(signal: i32, signal_max: i32) -> i32 {
 
 /// A lock drawn from its shackle and body: the icon font's lock glyph is not in every face.
 fn draw_wifi_lock(c: &mut Canvas, r: Rect, fg: u8, bg: u8) {
+    match spec().corners {
+        Corners::Cut | Corners::Round => {}
+        Corners::Square => {
+            // (the same lock in whole units, seven wide and seven high at r's left foot)
+            let u = ui_unit();
+            let at = |x: i32, y: i32, w: i32, h: i32| Rect::new(r.x + x * u, r.y + r.h - 7 * u + y * u, w * u, h * u);
+            canvas_fill(c, at(1, 0, 5, 3), fg);
+            canvas_fill(c, at(2, 1, 3, 2), bg);
+            canvas_fill(c, at(0, 3, 7, 4), fg);
+            canvas_fill(c, at(3, 4, 1, 2), bg);
+            return;
+        }
+    }
     let shackle = Rect::new(r.x + ui_px(7.0), r.y + ui_px(2.0), r.w - ui_px(14.0), r.h - ui_px(12.0));
     canvas_round_rect(c, shackle, ui_px(8.0), fg, false, ui_px(3.0));
     let body = Rect::new(r.x + ui_px(2.0), r.y + ui_px(14.0), r.w - ui_px(4.0), r.h - ui_px(16.0));
@@ -5702,14 +5727,21 @@ fn draw_wifi_icon(c: &mut Canvas, r: Rect, signal: Option<(i32, i32)>, secure: b
     for (i, h) in heights.iter().enumerate() {
         let x = r.x + ui_px(5.0) + i as i32 * (bw + gap);
         let bar = Rect::new(x, base - *h, bw, *h);
-        let gray = if (i as i32) < lit {
-            fg
-        } else if fg == 0 {
-            165
-        } else {
-            95
-        };
-        ui_frame(c, bar, ui_px(3.0), gray, true, 0);
+        let on = (i as i32) < lit;
+        match spec().grays {
+            Grays::Shown => {
+                let gray = if on {
+                    fg
+                } else if fg == 0 {
+                    165
+                } else {
+                    95
+                };
+                ui_frame(c, bar, ui_px(3.0), gray, true, 0);
+            }
+            // (one that is not lit is its outline)
+            Grays::Cut => ui_frame(c, bar, 0, fg, on, ui_px(3.0)),
+        }
     }
     if secure {
         let lr = Rect::new(
@@ -5787,19 +5819,13 @@ fn draw_wifi_row(c: &mut Canvas, hits: &mut HitList, r: Rect, row: &WifiRow) {
     } else {
         ButtonStyle::Disabled
     };
-    let fg: u8 = if row.current {
-        255
-    } else if row.enabled {
-        0
-    } else {
-        170
-    };
+    let fg = ui_ink(st);
     let card_bg: u8 = if row.current { 0 } else { 255 };
-    settings_card(c, r, st);
+    ui_row_box(c, r, st);
     // The connected card is filled black: a white rule inside its edge sets it apart without
     // changing the white bars of its signal.
     if row.current {
-        ui_frame(c, rect_inflate(r, -ui_px(7.0)), ui_px(10.0), 255, false, ui_px(4.0));
+        ui_frame(c, rect_inflate(r, -ui_stroke(ui_px(7.0))), ui_px(10.0), 255, false, ui_px(4.0));
     }
     // (before the trash, so the trash is the hit over the row it sits in)
     if row.enabled && row.id != H_NONE {
@@ -5857,10 +5883,13 @@ fn draw_wifi_row(c: &mut Canvas, hits: &mut HitList, r: Rect, row: &WifiRow) {
             card_bg,
         );
     }
+    if row.trash.is_none() {
+        ui_cut_face(c, r, st);
+    }
 }
 
 fn draw_wifi_message(c: &mut Canvas, r: Rect, text: &str) {
-    settings_card(c, r, ButtonStyle::Disabled);
+    let st = ui_note_box(c, r, ButtonStyle::Disabled);
     ui_text(
         c,
         FontFace::Regular,
@@ -5870,8 +5899,9 @@ fn draw_wifi_message(c: &mut Canvas, r: Rect, text: &str) {
         text,
         2,
         false,
-        170,
+        ui_ink(st),
     );
+    ui_cut_face(c, r, st);
 }
 
 /// One row's height: nine rows' worth of the list, within the touch and density bounds, so a
@@ -6797,7 +6827,7 @@ fn draw_bind_row(
 ) {
     let selected = learning;
     // (a submenu's rows are Settings' cards: the row being learned is filled, the rest outlined)
-    settings_card(c, r, if selected { ButtonStyle::Selected } else { ButtonStyle::Plain });
+    ui_row_box(c, r, if selected { ButtonStyle::Selected } else { ButtonStyle::Plain });
     let fg = if selected { 255 } else { 0 };
     let pad = settings_pad();
     let mut text_x = r.x + pad;
@@ -6833,7 +6863,7 @@ fn draw_bind_row(
 
 fn draw_shape_thumb(c: &mut Canvas, r: Rect, g: &FsGesture) {
     canvas_fill(c, r, 255);
-    canvas_rect_outline(c, r, ui_px(2.0), 0);
+    canvas_rect_outline(c, r, ui_stroke(ui_px(2.0)), 0);
     if g.n == 0 {
         return;
     }
@@ -6843,21 +6873,10 @@ fn draw_shape_thumb(c: &mut Canvas, r: Rect, g: &FsGesture) {
     let side_x = (r.w - 2 * pad).max(1);
     let side_y = (r.h - 2 * pad).max(1);
     let sample = &g.samples[fs_medoid(g).min(g.n - 1)];
-    for i in 1..FS_N {
-        let x0 = r.x + pad + sample.xy[(i - 1) * 2] as i32 * side_x / 255;
-        let y0 = r.y + pad + sample.xy[(i - 1) * 2 + 1] as i32 * side_y / 255;
-        let x1 = r.x + pad + sample.xy[i * 2] as i32 * side_x / 255;
-        let y1 = r.y + pad + sample.xy[i * 2 + 1] as i32 * side_y / 255;
-        canvas_line_aa(
-            c,
-            x0 as f32,
-            y0 as f32,
-            x1 as f32,
-            y1 as f32,
-            ui_px(3.0) as f32,
-            0,
-        );
-    }
+    let pts: Vec<(f32, f32)> = (0..FS_N)
+        .map(|i| ((r.x + pad + sample.xy[i * 2] as i32 * side_x / 255) as f32, (r.y + pad + sample.xy[i * 2 + 1] as i32 * side_y / 255) as f32))
+        .collect();
+    ui_poly(c, &pts, ui_px(3.0) as f32, 0);
     let clip = rect_intersect(r, c.clip);
     for y in clip.y..clip.y + clip.h {
         for x in clip.x..clip.x + clip.w {
@@ -7029,7 +7048,7 @@ fn draw_record_card(a: &mut App) {
         for i in 0..3 {
             let r = Rect::new(slots_x + i as i32 * (slot + slot_gap), slots_y, slot, slot);
             canvas_fill(screen, r, 255);
-            canvas_dash_rect(screen, r, ui_px(3.0), ui_px(12.0), ui_px(9.0), ui_px(2.0));
+            ui_dash_rect(screen, r, ui_px(3.0), ui_px(12.0), ui_px(9.0), ui_px(2.0));
             let mut number = String::new();
             csnprintf!(&mut number, 8, "%d", i as i32 + 1);
             font_draw_centered(
@@ -7038,7 +7057,7 @@ fn draw_record_card(a: &mut App) {
                 ui_px(34.0) as f32,
                 r,
                 &number,
-                120,
+                ui_gray(120),
             );
             if i < nsamples {
                 let mut g = FsGesture::default();
@@ -7184,7 +7203,9 @@ pub(crate) fn settings_page(
     back: bool,
     footer: bool,
 ) -> SettingsPage {
-    canvas_fill(c, Rect::new(0, 0, aw, ah), 255);
+    // (a control in the strip at the foot is lower than a page's margin, and the panel goes down past it)
+    let panel = if footer { gui_page_panel_over(aw, ah - 3 * ui_unit()) } else { gui_page_panel(aw, ah) };
+    gui_ground_on(c, panel, Rect::new(0, 0, aw, ah));
     // Every page carries the app's chrome: the one status bar and header the home uses.
     let pad = gui_margin();
     let (head, actions) = gui_header(c, aw, title, back, &[(IconKind::Close, 0)]);
@@ -7337,6 +7358,7 @@ fn draw_settings(a: &mut App) {
         }
     }
     s.settings_cat_page = cat_page.page;
+    ui_row_well(c, &cat_page.rows, (active as usize).checked_sub(cat_page.first));
     for (i, cat) in cats.iter().enumerate().skip(cat_page.first).take(cat_page.rows.len()) {
         let r = cat_page.rows[i - cat_page.first];
         let row = UiRow::new(cat.icon, tr(cat.title)).bold();
@@ -7344,7 +7366,7 @@ fn draw_settings(a: &mut App) {
             style: if i as i32 == active { ButtonStyle::Selected } else { ButtonStyle::Plain },
             ..row
         };
-        ui_row(c, r, &row);
+        ui_row_face(c, r, &row);
         hits_add(&mut s.hits, r, H_SET_CAT, i as i32);
     }
     ui_row_pager(c, &cat_page);
@@ -7355,7 +7377,7 @@ fn draw_settings(a: &mut App) {
         hits_add(&mut s.hits, cat_page.next, H_SET_CAT_PAGE, 1);
     }
     let exit = Rect::new(pad, content_bottom - exit_h, side_w, exit_h);
-    ui_row(c, exit, &UiRow::new(IconKind::Exit, tr("Exit")));
+    ui_row(c, exit, &UiRow::new(IconKind::Exit, tr("Exit")).button());
     hits_add(&mut s.hits, exit, H_SETTINGS_EXIT, 0);
     let cat = &cats[active as usize];
     let content_x = pad + side_w + ui_px(48.0);
@@ -7594,8 +7616,10 @@ fn draw_font_preview(c: &mut Canvas, r: Rect, p: &Canvas, on: bool) {
 fn draw_font_own_row(c: &mut Canvas, r: Rect, f: &mut crate::userfonts::UserFont, on: bool, applied: bool) {
     crate::userfonts::userfont_resolve(f);
     let usable = f.usable();
-    let fg: u8 = if on { 255 } else if usable { 0 } else { 110 };
-    settings_card(c, r, if on { ButtonStyle::Selected } else if usable { ButtonStyle::Plain } else { ButtonStyle::Disabled });
+    let fg: u8 = if on { 255 } else if usable { 0 } else { ui_gray(110) };
+    let st = if on { ButtonStyle::Selected } else if usable { ButtonStyle::Plain } else { ButtonStyle::Disabled };
+    ui_row_box(c, r, st);
+    let (face, r) = (r, ui_room(r));
     let mark = r.h - ui_px(30.0);
     let x = r.x + settings_pad();
     // (the check mark's room is the row's own while it has none)
@@ -7613,25 +7637,26 @@ fn draw_font_own_row(c: &mut Canvas, r: Rect, f: &mut crate::userfonts::UserFont
         None => false,
     };
     if !drawn {
-        font_draw_left_name(c, FontFace::FixedBold, ui_text_size(), top, &base, fg);
+        font_draw_left_name(c, ui_mono(true), ui_text_size(), top, &base, fg);
     }
-    let nw = if note.is_empty() { 0 } else { font_measure(FontFace::Fixed, ui_small_size(), &note) };
+    let nw = if note.is_empty() { 0 } else { font_measure(ui_mono(false), ui_small_size(), &note) };
     if usable {
         // The file's own name, cut short as names are, then the note at the row's right. In a narrow row
         // (sideways, two abreast) the name keeps three tenths of the line and the note is set smaller to fit.
         let gap = if nw > 0 { ui_px(30.0) } else { 0 };
         let room = (w - nw - gap).max(w * 3 / 10).min(w);
-        font_draw_left_name(c, FontFace::Fixed, ui_small_size(), Rect::new(x, bottom.y, room, bottom.h), &file, fg);
+        font_draw_left_name(c, ui_mono(false), ui_small_size(), Rect::new(x, bottom.y, room, bottom.h), &file, fg);
         if nw > 0 {
             let nr = (w - room - gap).max(0).min(nw);
-            ui_text(c, FontFace::Fixed, ui_small_size(), ui_small_size() * 0.7, Rect::new(x + w - nr, bottom.y, nr, bottom.h), &note, 1, false, fg);
+            ui_text(c, ui_mono(false), ui_small_size(), ui_small_size() * 0.7, Rect::new(x + w - nr, bottom.y, nr, bottom.h), &note, 1, false, fg);
         }
     } else {
-        font_draw_left(c, FontFace::Fixed, ui_small_size(), bottom, &note, fg);
+        font_draw_left(c, ui_mono(false), ui_small_size(), bottom, &note, fg);
     }
     if applied {
         ui_icon(c, IconKind::Check, Rect::new(r.x + r.w - ui_px(25.0) - mark, r.y + ui_px(15.0), mark, mark), fg);
     }
+    ui_cut_face(c, face, st);
 }
 
 /// Settings > Font (2.1; in every theme, each its own choice, since #618): on top a sample of the font
@@ -7692,7 +7717,7 @@ fn draw_font_sheet_in(a: &mut App, applied: Option<Option<usize>>) {
     hits_add(&mut s.hits, page.close, H_FONT_DONE, 0);
     let in_ = page.content;
     let sample = Rect::new(in_.x, in_.y, in_.w, sample_h);
-    ui_frame(c, sample, ui_px(16.0), 0, false, ui_px(3.0));
+    ui_well(c, sample, ui_px(16.0), 0, ui_px(3.0));
     let tx = sample.x + pad;
     let tw = sample.w - 2 * pad;
     // TRANSLATORS: the Font sheet's sample sentence, drawn in each font at 44 px, at most two lines of
@@ -7739,7 +7764,7 @@ fn draw_font_sheet_in(a: &mut App, applied: Option<Option<usize>>) {
                 if let Some(p) = crate::userfonts::userfont_preview(f) {
                     draw_font_preview(c, Rect::new(tx, sample.y + ui_px(16.0), tw, ui_px(124.0)), p, false);
                 }
-                font_draw_left_name(c, FontFace::Fixed, ui_small_size(), Rect::new(tx, sample.y + ui_px(230.0), tw, ui_px(56.0)), &base, 0);
+                font_draw_left_name(c, ui_mono(false), ui_small_size(), Rect::new(tx, sample.y + ui_px(230.0), tw, ui_px(56.0)), &base, 0);
             }
         }
         None => {
@@ -7782,16 +7807,17 @@ fn draw_font_sheet_in(a: &mut App, applied: Option<Option<usize>>) {
         let r = cell_of(i, y, bh);
         let on = own_pick.is_none() && choice == pick;
         let fg: u8 = if on { 255 } else { 0 };
-        settings_card(c, r, if on { ButtonStyle::Selected } else { ButtonStyle::Plain });
-        let mark = bh - ui_px(30.0);
+        ui_row_box(c, r, if on { ButtonStyle::Selected } else { ButtonStyle::Plain });
+        let (face, r) = (r, ui_room(r));
+        let mark = r.h - ui_px(30.0);
         let name = choice.map_or_else(font_theme_own_words, |f| FONT_FAMILIES[f].name);
         font_with_choice(choice, || {
-            font_draw_left(c, FontFace::Bold, ui_text_size(), Rect::new(r.x + settings_pad(), r.y, r.w - 2 * settings_pad() - mark, bh), name, fg);
+            font_draw_left(c, FontFace::Bold, ui_text_size(), Rect::new(r.x + settings_pad(), r.y, r.w - 2 * settings_pad() - mark, r.h), name, fg);
         });
         if applied == Some(choice) {
             ui_icon(c, IconKind::Check, Rect::new(r.x + r.w - ui_px(25.0) - mark, r.y + ui_px(15.0), mark, mark), fg);
         }
-        hits_add(&mut s.hits, r, H_FONT_PICK, choice.map_or(-1, |f| f as i32));
+        hits_add(&mut s.hits, face, H_FONT_PICK, choice.map_or(-1, |f| f as i32));
     }
     y += built_rows * (bh + gap);
     // The owner's own: the heading names the folder, with the pages' arrows at its right when the fonts
@@ -7811,7 +7837,7 @@ fn draw_font_sheet_in(a: &mut App, applied: Option<Option<usize>>) {
         ui_button(c, prev, IconKind::Prev, "", if page > 0 { ButtonStyle::Plain } else { ButtonStyle::Disabled });
         ui_button(c, next, IconKind::Next, "", if page + 1 < pages { ButtonStyle::Plain } else { ButtonStyle::Disabled });
         let count = format!("{}/{}", page + 1, pages);
-        font_draw_centered(c, FontFace::Fixed, ui_small_size(), Rect::new(prev.x + bw, prev.y, next.x - prev.x - bw, bh2), &count, 0);
+        font_draw_centered(c, spec().count_face, ui_small_size(), Rect::new(prev.x + bw, prev.y, next.x - prev.x - bw, bh2), &count, 0);
         if page > 0 {
             hits_add(&mut s.hits, prev, H_FONT_PAGE, -1);
         }
@@ -7846,14 +7872,17 @@ fn draw_font_sheet_in(a: &mut App, applied: Option<Option<usize>>) {
     if let Some(k) = place.filter(|_| add) {
         let r = cell(k, y);
         let busy = s.font_copying;
-        let fg: u8 = if busy { 110 } else { 0 };
-        settings_card(c, r, if busy { ButtonStyle::Disabled } else { ButtonStyle::Plain });
+        let fg: u8 = if busy { ui_gray(110) } else { 0 };
+        let st = if busy { ButtonStyle::Disabled } else { ButtonStyle::Plain };
+        settings_card(c, r, st);
+        let (face, r) = (r, ui_room(r));
         let isz = rh - ui_px(50.0);
-        ui_icon(c, if busy { IconKind::Hourglass } else { IconKind::Plus }, Rect::new(r.x + settings_pad(), r.y + (rh - isz) / 2, isz, isz), fg);
+        ui_icon(c, if busy { IconKind::Hourglass } else { IconKind::Plus }, Rect::new(r.x + settings_pad(), r.y + (r.h - isz) / 2, isz, isz), fg);
         let tx = r.x + settings_pad() + isz + settings_gap();
-        font_draw_left(c, FontFace::Bold, ui_text_size(), Rect::new(tx, r.y, r.x + r.w - settings_pad() - tx, rh), tr("Add a font..."), fg);
+        font_draw_left(c, FontFace::Bold, ui_text_size(), Rect::new(tx, r.y, r.x + r.w - settings_pad() - tx, r.h), tr("Add a font..."), fg);
+        ui_cut_face(c, face, st);
         if !busy {
-            hits_add(&mut s.hits, r, H_FONT_ADD, 0);
+            hits_add(&mut s.hits, face, H_FONT_ADD, 0);
         }
     }
 }
@@ -8140,7 +8169,7 @@ fn draw_apps(a: &mut App) {
     let apps = home_apps(&a.settings);
     let App { screen: c, lib, .. } = a;
     let s = lib.as_deref_mut().unwrap();
-    canvas_fill(c, Rect::new(0, 0, aw, ah), 255);
+    gui_ground(c, aw, ah, Rect::new(0, 0, aw, ah));
     let (_, actions) = gui_header(c, aw, tr("Apps"), false, &[(IconKind::Close, H_APPS_CLOSE)]);
     hits_add(&mut s.hits, actions[0].0, H_APPS_CLOSE, 0);
     let m = margin();
@@ -9329,7 +9358,7 @@ fn draw_device(a: &mut App) {
             // The bar runs the page's full width; the fill inside it is rounded as the bar is, so
             // the progress ends in a pill rather than a square corner.
             let bar = Rect::new(in_.x, y + ui_px(95.0), in_.w, ui_px(72.0));
-            ui_frame(c, bar, bar.h / 2, 0, false, ui_px(3.0));
+            ui_well(c, bar, bar.h / 2, 0, ui_px(3.0));
             let inner = rect_inflate(bar, -ui_px(10.0));
             let filled = if total > 0 { (inner.w as u64 * used / total) as i32 } else { 0 };
             if filled > 0 {
@@ -9416,14 +9445,14 @@ fn draw_pick_cards(a: &mut App, title: &str, rows: &[(String, i32, bool)], pick:
         let col = k as i32 / per;
         let ri = k as i32 % per;
         let r = Rect::new(in_.x + col * (cw + gap), in_.y + ri * (rh + gap), cw, rh);
-        settings_card(c, r, if *selected { ButtonStyle::Selected } else { ButtonStyle::Plain });
+        ui_row_box(c, r, if *selected { ButtonStyle::Selected } else { ButtonStyle::Plain });
         let fg: u8 = if *selected { 255 } else { 0 };
         ui_text(
             c,
             FontFace::Regular,
             ui_text_size(),
             ui_small_size(),
-            rect_inflate(r, -ui_px(16.0)),
+            ui_text_room(r, ui_px(16.0)),
             label,
             2,
             false,
@@ -13144,7 +13173,7 @@ fn card_probe(a: &mut App, key: &str, out: &mut String, cap: usize) -> i32 {
 /// and height; `mark_ends` each mark's name, first column and the column past its last (#337: the title and foot rules
 /// from 0 to the screen's width, the two inner marks from margin to margin); `marks_in_hits` how many of the screen's
 /// hits cross a mark where it is drawn (a hit is what a press's fast refresh sends); `foot_axis` the centre rows of the + button, the two page arrows and the page line; `fab` the + button's
-/// rect and its shape as ui_frame draws it (`cut` and the corners' cut in Gothic, `round` and the radius in Classic).
+/// rect and its shape as ui_frame draws it (`cut` and the corners' cut in Gothic, `round` and the radius in Classic, `square` in Retro).
 fn home_probe(s: &LibraryState, key: &str) -> Option<String> {
     let h = &s.home;
     let rect = |r: Rect| format!("{} {} {} {}", r.x, r.y, r.w, r.h);
@@ -13180,6 +13209,7 @@ fn home_probe(s: &LibraryState, key: &str) -> Option<String> {
             let shape = match h.fab_shape {
                 GuiFabShape::Cut(k) => format!("cut {k}"),
                 GuiFabShape::Round(k) => format!("round {k}"),
+                GuiFabShape::Square => "square".to_string(),
                 GuiFabShape::None => "none".to_string(),
             };
             format!("{} {shape}", rect(h.fab))
@@ -14445,7 +14475,8 @@ mod tests {
                 // The header's band is a plain header's: nothing drawn beside the title.
                 let (w, h) = (a.w, gui_status_h() + gui_head_h());
                 let mut plain = Canvas::default();
-                assert_eq!(canvas_init(&mut plain, w, h), 0);
+                // (as high as the screen: Retro's header draws its band of the page's panel, which goes to the foot)
+                assert_eq!(canvas_init(&mut plain, w, a.h), 0);
                 canvas_fill(&mut plain, Rect::new(0, 0, w, h), 255);
                 gui_header(&mut plain, w, title, !folder.is_empty(), &[(IconKind::Search, H_SEARCH), (IconKind::Gear, H_SETTINGS)]);
                 let row = |c: &Canvas, y: i32| (y * c.stride) as usize..(y * c.stride + w) as usize;
@@ -14575,9 +14606,11 @@ mod tests {
                                 assert!(hit.h == sq.h + crate::globalui::gui_app_label_gap() + crate::globalui::gui_app_label_line_h() || hit.h == apps_h(), "{at} {i}: one line or two: {hit:?}");
                                 // (the launcher's column: its step centred on the square, from its top to its room's foot)
                                 let col = Rect::new(sq.x + (sq.w - step) / 2, sq.y, step, apps_h());
+                                // (as much of it as is inside the page's panel, whose edge is in the margin)
+                                let col = crate::globalui::gui_page_inside(rect_intersect(col, Rect::new(0, 0, w, h)), gui_page_panel(w, h));
                                 let mut outside = Vec::new();
                                 for y in col.y..col.y + col.h {
-                                    for x in col.x.max(0)..(col.x + col.w).min(w) {
+                                    for x in col.x..col.x + col.w {
                                         if a.screen.px[(y * a.screen.stride + x) as usize] < 255 && !rect_contains(hit, x, y) {
                                             outside.push((x, y));
                                         }
@@ -14642,7 +14675,7 @@ mod tests {
     #[cfg(all(target_arch = "aarch64", target_os = "macos"))] // (the machine the values were recorded on)
     #[test]
     fn a_strip_draws_what_it_drew() {
-        let crcs = crate::theme::theme_crcs(1000, 700, |c| {
+        let crcs = crate::theme::theme_crcs("a strip of segments", 1000, 700, |c| {
             for (k, (n, on)) in [(8, 0), (8, 3), (8, 7), (3, -1)].into_iter().enumerate() {
                 settings_strip(c, Rect::new(20, 20 + 170 * k as i32, 960, ui_px(118.0)), n, on);
             }
@@ -14686,7 +14719,12 @@ mod tests {
                     let buttons_end = gui_status_h() + (gui_head_h() + gui_top_button_h()) / 2;
                     let (over, under) = (title_rule_y() - buttons_end, apps_top() - title_rule_y() - gui_title_rule_h());
                     assert!((over - under).abs() <= 1, "{at}: the title rule {over} {under}");
-                    assert_eq!(over.min(under), if theme == UiTheme::Gothic { ui_px(32.0) } else { ui_px(36.0) }, "{at}");
+                    let paper = match theme {
+                        UiTheme::Gothic => 32.0,
+                        UiTheme::Classic => 36.0,
+                        UiTheme::Retro => 31.0,
+                    };
+                    assert_eq!(over.min(under), ui_px(paper), "{at}");
                     let fab = fab_rect(w, h);
                     assert_eq!(fab.y - (foot_rule_y(w, h) + gui_title_rule_h()), ui_px(40.0), "{at}: 40 px over the + button");
                     assert_eq!(probe(&mut a, "home.marks_in_hits"), "0", "{at}: {}", probe(&mut a, "home.marks"));
@@ -14694,18 +14732,20 @@ mod tests {
                     assert_eq!(marks.iter().map(|m| m.0).collect::<Vec<_>>(), ["title", "break", "light", "foot"], "{at}");
                     assert!(marks.windows(2).all(|p| p[0].1 + p[0].2 < p[1].1), "{at}: top to bottom: {marks:?}");
                     // The title rule and the foot rule run from the screen's left edge to its right (#337), drawn
-                    // there to the first and the last column; the section break and the light rule from margin to
-                    // margin, paper beside them.
+                    // there to the first and the last column, or as far as the page's panel has room for them; the
+                    // section break and the light rule from margin to margin, paper beside them.
                     let mg = margin();
                     let ends: Vec<(i32, i32)> = marks.iter().map(|k| (k.3, k.4)).collect();
-                    assert_eq!(ends, [(0, w), (mg, w - mg), (mg, w - mg), (0, w)], "{at}");
+                    let (x0, x1) = crate::globalui::gui_page_span(w, gui_page_panel(w, h));
+                    assert_eq!(ends, [(x0, x1), (mg, w - mg), (mg, w - mg), (x0, x1)], "{at}");
                     let px = |x: i32, y: i32| a.screen.px[(y * a.screen.stride + x) as usize];
                     for k in [&marks[0], &marks[3]] {
                         let y = (k.1..k.1 + k.2).find(|&y| px(w / 2, y) == 0).unwrap_or(-1);
-                        assert!(y >= 0 && px(0, y) == 0 && px(w - 1, y) == 0, "{at}: {} at row {y}", k.0);
+                        assert!(y >= 0 && px(x0, y) == 0 && px(x1 - 1, y) == 0, "{at}: {} at row {y}", k.0);
                     }
                     let light = marks[2].1;
-                    assert_eq!((px(mg - 1, light), px(mg, light), px(w - mg, light)), (255, 136, 255), "{at}: the light rule");
+                    let gray = if theme == UiTheme::Retro { 0 } else { 136 }; // (its first dot)
+                    assert_eq!((px(mg - 1, light), px(mg, light), px(w - mg, light)), (255, gray, 255), "{at}: the light rule");
                     // The section break has as much paper over it, to the foot of the row's lowest name, as under it,
                     // to the chips, whether the names take one line or two.
                     let lines = lib(&mut a).home.label_lines.iter().copied().max().unwrap_or(1);
@@ -15031,7 +15071,8 @@ mod tests {
                     }
                 }
             }
-            assert!(outside > w * h - tb.w * tb.h, "{theme:?}: the corners were counted");
+            // (Retro's are square: none of them is outside)
+            assert_eq!(outside > w * h - tb.w * tb.h, theme != UiTheme::Retro, "{theme:?}: the corners were counted");
             let mid = ((tb.y + tb.h / 2) * card.stride + tb.x + tb.w / 2) as usize;
             assert_eq!(card.px[mid], 0, "{theme:?}");
             canvas_free(&mut card);

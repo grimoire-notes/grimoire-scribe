@@ -302,20 +302,19 @@ pub fn pixel_entry_label() -> &'static str {
 }
 
 /// Where the Stickers sheet (card: its rect; title: its title as drawn) puts New pixel art in its header, as tall as
-/// its Edit and in the same band: in the room the title leaves (Gothic centres the title: at the header's left; Classic
-/// sets it at the left: right of it, its right edge at `right` (Edit's left, or the card's right with no Edit)). Empty
+/// its Edit and in the same band: in the room the title leaves (Gothic and Retro centre the title: at the header's left;
+/// Classic sets it at the left: right of it, its right edge at `right` (Edit's left, or the card's right with no Edit)). Empty
 /// when that room is narrower than the button can shrink to.
 pub fn pixel_entry_rect(card: Rect, title: &str, right: i32) -> Rect {
     let t = spec();
     let (th, top, side) = (ui_px(t.sheet_title_h), ui_px(t.sheet_button_top), ui_px(t.sheet_button_side));
     let h = th - 2 * top + ui_px(4.0);
     let gap = ui_px(24.0);
-    let tw = font_measure(t.sheet_title_face, ui_title_size(), title);
     let (x0, x1) = match t.sheet_title {
-        SheetTitle::Centred => (card.x + side, card.x + ui_px(80.0) + (card.w - ui_px(160.0) - tw) / 2 - gap),
+        SheetTitle::Centred | SheetTitle::CentredEtched => (card.x + side, ui_sheet_title_span(card, title).0 - gap),
         SheetTitle::Left => {
             let end = if right < card.x + card.w { right - gap } else { card.x + card.w - side };
-            (card.x + ui_px(40.0) + tw + gap, end)
+            (ui_sheet_title_span(card, title).1 + gap, end)
         }
     };
     let room = x1 - x0;
@@ -324,7 +323,7 @@ pub fn pixel_entry_rect(card: Rect, title: &str, right: i32) -> Rect {
     }
     let w = ui_px(300.0).max(ui_button_need_w(h, IconKind::None, pixel_entry_label(), ButtonStyle::Plain)).min(room);
     let x = match t.sheet_title {
-        SheetTitle::Centred => x0,
+        SheetTitle::Centred | SheetTitle::CentredEtched => x0,
         SheetTitle::Left => x1 - w,
     };
     Rect { x, y: card.y + top, w, h }
@@ -1321,8 +1320,8 @@ mod tests {
     #[test]
     fn the_editor_and_its_header_button_keep_their_places() {
         i18n_apply("en");
-        let crcs = [Card::None, Card::Custom(24, 40), Card::Lose(8, 8)].map(|card| {
-            crate::theme::theme_crcs(1860, 2480, |c| {
+        let crcs = [("the pixel editor", Card::None), ("the pixel editor's size", Card::Custom(24, 40)), ("the pixel editor's question", Card::Lose(8, 8))].map(|(name, card)| {
+            crate::theme::theme_crcs(name, 1860, 2480, |c| {
                 let mut a = App { w: c.w, h: c.h, ..Default::default() };
                 std::mem::swap(&mut a.screen, c);
                 let mut p = PixelEd { swatch: 15, card, ..Default::default() };
@@ -1331,7 +1330,7 @@ mod tests {
             })
         });
         assert_eq!(crcs, [[[0x4626a67e, 0x3329f5b2], [0xe0ab6b6b, 0xb1c4791a], [0xa2f9cca6, 0x8a5f99b9]], [[0x3a06f409, 0x1f99dbf4], [0xfd0729b2, 0x9627dc77], [0xb7de14a1, 0x8f04f0b8]], [[0xaea68cb8, 0x32d45bb4], [0xe45ceec2, 0x886ede1c], [0x86bcefa4, 0xeecc8987]]], "{crcs:#010x?}");
-        let crcs = crate::theme::theme_crcs(1600, 1000, |c| {
+        let crcs = crate::theme::theme_crcs("New pixel art's place", 1600, 1000, |c| {
             for (k, (w, title, right)) in [(1560, "Stickers", 1560), (1560, "Stickers (12)", 1200), (900, "Stickers (12)", 700), (700, "Stickers (500)", 400)].into_iter().enumerate() {
                 let card = Rect::new(10, 10 + 240 * k as i32, w, 900);
                 canvas_fill(c, pixel_entry_rect(card, title, 10 + right), 50 * k as u8);

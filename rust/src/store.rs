@@ -86,9 +86,9 @@ pub struct SavedPen {
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct ThemeFont {
     /// The family, an index of font.rs's FONT_FAMILIES (the line's value: terminess, atkinson, noto-sans,
-    /// literata, cozette or creep2; Classic's since 2.1), None for the theme's own faces (Gothic's with no line; Classic always
-    /// names one, Terminess by default). Also what draws while the font of the owner's own below does not: the
-    /// theme's default (THEME_FONTS).
+    /// literata, cozette or creep2; Classic's since 2.1), None for the theme's own faces (Gothic's with no line;
+    /// Classic always names one, Terminess by default, and Retro, Cozette). Also what draws while the font of the
+    /// owner's own below does not: the theme's default (THEME_FONTS).
     pub family: Option<usize>,
     /// One of the owner's own fonts (file:<path>, 2.1.0-beta.2): its path under grimoire/fonts, "" for a
     /// family. userfonts.rs loads it.
@@ -109,12 +109,15 @@ pub struct ThemeFontKeys {
 
 /// Each theme's font lines, by UiTheme. Classic's are 2.1's font= and font_bold=, always written, Terminess by
 /// default; Gothic's came with 2.5, written only while it has a font chosen (an older Grimoire keeps them as
-/// lines it does not know, and draws Gothic in its pixel faces as it always did). A theme more is a pair of
-/// lines more here, and its faces in font.rs (THEME_FACES).
+/// lines it does not know, and draws Gothic in its pixel faces as it always did), and so did Retro's, Cozette by
+/// default, written only while it has another. A theme more is a pair of lines more here, and its faces in font.rs
+/// (THEME_FACES).
 pub const THEME_FONTS: [ThemeFontKeys; UiTheme::COUNT] = [
     ThemeFontKeys { font: "font_gothic", bold: "font_gothic_bold", default: None },
     ThemeFontKeys { font: "font", bold: "font_bold", default: Some(0) },
+    ThemeFontKeys { font: "font_retro", bold: "font_retro_bold", default: Some(4) },
 ];
+const _: () = assert!(matches!(FONT_FAMILIES[4].id.as_bytes(), b"cozette"), "Retro's default font is Cozette");
 
 /// The theme in use's font (settings.ini's theme=).
 pub fn settings_theme_font(s: &Settings) -> &ThemeFont {
@@ -163,7 +166,7 @@ pub struct Settings {
     pub sleep_mode: i32,
     /// sleep after this long without input (0 = never)
     pub sleep_minutes: i32,
-    /// UiTheme: 0 gothic, 1 classic (settings.ini: theme=gothic|classic)
+    /// UiTheme: 0 gothic, 1 classic, 2 retro (settings.ini: theme=gothic|classic|retro)
     pub theme: i32,
     /// Each theme's font, by UiTheme (#618; settings.ini's lines THEME_FONTS names: Classic's font= and
     /// font_bold= of 2.1, Gothic's font_gothic= and font_gothic_bold=). `settings_theme_font` is the theme in
@@ -5855,7 +5858,7 @@ fn settings_cb(s: &mut Settings, k: &[u8], v: &[u8]) -> bool {
         return false; // a tool (or group) this version does not have
     }
     // Each theme's font and its Bold file (THEME_FONTS: Classic's font= and font_bold=, Gothic's font_gothic= and
-    // font_gothic_bold=, #618)
+    // font_gothic_bold=, #618, Retro's font_retro= and font_retro_bold=, #638)
     for (t, keys) in THEME_FONTS.iter().enumerate() {
         if k == keys.font.as_bytes() {
             theme_font_line(&mut s.fonts[t], keys, v);
@@ -6650,13 +6653,13 @@ pub fn settings_language(out: &mut String, cap: usize) {
 }
 
 /// A theme's font lines (THEME_FONTS): the font, a family's id or file:<path> for one of the owner's own (a value
-/// this build does not have goes back as it was, keep_value), a line a theme with no default (Gothic) has only
-/// while a font is chosen for it; then its Bold file, a line only a file that names one has (or had: a value not
-/// used goes back as it was).
-fn theme_font_put(b: &mut Vec<u8>, f: &ThemeFont, keys: &ThemeFontKeys) {
+/// this build does not have goes back as it was, keep_value), a line that is `always` there (Classic's) or only while
+/// another font than the theme's default is chosen; then its Bold file, a line only a file that names one has (or had:
+/// a value not used goes back as it was).
+fn theme_font_put(b: &mut Vec<u8>, f: &ThemeFont, keys: &ThemeFontKeys, always: bool) {
     let kept = |k: &str| with(|st| st.g_kept.iter().any(|e| e.key == k));
     let v = theme_font_value(f, keys);
-    if !v.is_empty() || kept(keys.font) {
+    if always || v != keys.default.map_or("", |i| FONT_FAMILIES[i].id) || kept(keys.font) {
         put(b, keys.font, &v);
     }
     if !f.bold.is_empty() {
@@ -6847,7 +6850,7 @@ pub fn settings_save(s: &Settings) -> i32 {
     put_int(&mut b, "shape_corner", s.shape_corner);
     // 2.1: Classic's font and its Bold file (theme_font_put).
     let classic = UiTheme::Classic as usize;
-    theme_font_put(&mut b, &s.fonts[classic], &THEME_FONTS[classic]);
+    theme_font_put(&mut b, &s.fonts[classic], &THEME_FONTS[classic], true);
     // 2.2: Files. Each line only away from its default, or when the file's value was one this build does not
     // have (it goes back as it was).
     let named = |names: &[&'static str], i: i32| names[clampi(i, 0, names.len() as i32 - 1) as usize];
@@ -6899,10 +6902,10 @@ pub fn settings_save(s: &Settings) -> i32 {
     put_unless_default(&mut b, "highlighter_tip", tip, HIGHLIGHTER_TIP_NAMES[0]);
     // 2.4: Link to Napture (link.rs), a line only when it is on: a new key goes after the older ones.
     put_unless_default(&mut b, "link_on", if s.link_on { "1" } else { "0" }, "0");
-    // 2.5: every other theme's font and its Bold file (#618: Gothic's font_gothic= and font_gothic_bold=), lines
-    // only while a font is chosen for it.
+    // 2.5: every other theme's font and its Bold file (#618: Gothic's font_gothic= and font_gothic_bold=; #638:
+    // Retro's font_retro= and font_retro_bold=), lines only while another than its default is chosen for it.
     for (t, keys) in THEME_FONTS.iter().enumerate().filter(|&(t, _)| t != classic) {
-        theme_font_put(&mut b, &s.fonts[t], keys);
+        theme_font_put(&mut b, &s.fonts[t], keys, false);
     }
     // Lines this build does not know, as they were; but a pen.panel or touch.panel this build could
     // not read goes once the calibration's panel is recorded (written above in its place).

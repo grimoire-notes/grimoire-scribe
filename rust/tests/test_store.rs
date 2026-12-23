@@ -1106,6 +1106,27 @@ fn theme_font_keys() {
     check!(settings_theme_font(&s).family == Some(1));
     settings_theme_font_mut(&mut s).family = Some(2);
     check!(s.fonts[classic].family == Some(2) && s.fonts[gothic].family.is_none());
+    // Retro's (#638): a family by default as Classic's is, but no line while it is that one, as Gothic has none
+    let retro = UiTheme::Retro as usize;
+    check!(THEME_FONTS[retro].font == "font_retro" && THEME_FONTS[retro].bold == "font_retro_bold");
+    let default = THEME_FONTS[retro].default;
+    let any_retro_line = |p: &str| read_file(p).is_some_and(|t| find(&t, "\nfont_retro").is_some());
+    check!(default.is_some_and(|f| FONT_FAMILIES[f].id == "cozette"));
+    check!(write_file_atomic(&path, b"theme=retro\nfont=atkinson\nfont_gothic=literata\n") == 0);
+    check!(settings_load(&mut s) == 0 && s.theme == retro as i32 && settings_theme_font(&s).family == default);
+    check!(settings_save(&s) == 0 && has_pins_line(&path, "theme=retro") && !any_retro_line(&path));
+    for (i, f) in FONT_FAMILIES.iter().enumerate() {
+        check!(write_file_atomic(&path, format!("font_retro={}\nfont=literata\n", f.id).as_bytes()) == 0);
+        check!(settings_load(&mut s) == 0 && s.fonts[retro].family == Some(i) && s.fonts[classic].family == Some(3));
+        check!(settings_save(&s) == 0 && has_pins_line(&path, &format!("font_retro={}", f.id)) == (Some(i) != default));
+    }
+    check!(write_file_atomic(&path, b"font_retro=file:Mine.ttf\nfont_retro_bold=file:Mine-Bold.ttf\n") == 0);
+    check!(settings_load(&mut s) == 0 && s.fonts[retro].file.as_str() == "Mine.ttf" && s.fonts[retro].bold.as_str() == "Mine-Bold.ttf");
+    check!(s.fonts[retro].family == default);
+    check!(settings_save(&s) == 0 && has_pins_line(&path, "font_retro=file:Mine.ttf") && has_pins_line(&path, "font_retro_bold=file:Mine-Bold.ttf"));
+    check!(write_file_atomic(&path, b"font_retro=comic-sans\n") == 0);
+    check!(settings_load(&mut s) == 0 && s.fonts[retro].family == default && settings_kept("font_retro").as_deref() == Some(&b"comic-sans"[..]));
+    check!(settings_save(&s) == 0 && has_pins_line(&path, "font_retro=comic-sans"));
     unlink(&path);
 }
 

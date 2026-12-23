@@ -40,7 +40,7 @@ A desktop simulator (SDL3) and an SDL-free headless script runner exist for deve
 | common.h / util.c | Rect math, mm_to_px, clampf, time, logging, string helpers, dates (in the language in use) | - |
 | i18n.h/.c | the language in use, lookups in the embedded catalogs (po/*.mo) with English fallback, plural rules, the language list (see Languages) | common |
 | canvas.h/.c | 8-bit gray canvas, clip, fill, AA lines/discs, ink deposit, blit, downsample | common |
-| font.h/.c | stb_truetype text from embedded fonts; faces by role (regular, bold, title, caps, fixed) mapped per theme: Classic = its font (`FONT_FAMILIES`, Rust only, 2.1: Terminess Nerd Font Mono by default, cut down to Terminus's text and the Material Design icons the app draws, `assets/terminess-keep.txt`; or Atkinson Hyperlegible Next, Noto Sans or Literata, or the pixel fonts Cozette and creep2 (#628), settings.ini `font=`: the family's Regular for text, its Bold for bold, titles and caps, each drawn at its own scale), Gothic = pixel faces Jersey 10 (text, labels; bold = overprinted one design pixel, sparing accents: see Text and the keyboard) and Jacquard 24 titles, drawn one bitmap pixel per design pixel and blown up to whole k x k blocks (no smoothing), or (#618) a font chosen for Gothic in its text, bold and caps, the titles still Jacquard 24 (`THEME_FACES`; each theme keeps its own choice, settings.ini `font_gothic=`); FIXED faces (paper labels) are Terminess in both, so pages never change with the theme. DotGothic16 is the Japanese fallback for kana and kanji in both themes | canvas |
+| font.h/.c | stb_truetype text from embedded fonts; faces by role (regular, bold, title, caps, fixed) mapped per theme: Classic = its font (`FONT_FAMILIES`, Rust only, 2.1: Terminess Nerd Font Mono by default, cut down to Terminus's text and the Material Design icons the app draws, `assets/terminess-keep.txt`; or Atkinson Hyperlegible Next, Noto Sans or Literata, or the pixel fonts Cozette and creep2 (#628), settings.ini `font=`: the family's Regular for text, its Bold for bold, titles and caps, each drawn at its own scale), Gothic = pixel faces Jersey 10 (text, labels; bold = overprinted one design pixel, sparing accents: see Text and the keyboard) and Jacquard 24 titles, drawn one bitmap pixel per design pixel and blown up to whole k x k blocks (no smoothing), or (#618) a font chosen for Gothic in its text, bold and caps, the titles still Jacquard 24 (`THEME_FACES`; each theme keeps its own choice, settings.ini `font_gothic=`), Retro (#638) = Cozette Regular for all four, or the font chosen for it (`font_retro=`); FIXED faces (paper labels) are Terminess in every theme, so pages never change with it. DotGothic16 is the Japanese fallback for kana and kanji in every theme | canvas |
 | paper.h/.c | page backgrounds (rules, staves); a kind it does not know draws blank ("Newer paper") | canvas |
 | brush.h/.c | tool params, pressure/tilt mapping, deterministic dab renderer, smoother | canvas |
 | page.h/.c | Stroke, Page, hit-test, page render, thumbnail | brush, paper |
@@ -49,6 +49,8 @@ A desktop simulator (SDL3) and an SDL-free headless script runner exist for deve
 | power.h/.c | the power key (press, release, 4 s hold) and the power service's state, as pure logic | input |
 | fbcheck.h/.c | framebuffer readback at 8 and 32 bpp, refresh health, the dpi choice (pure) | - |
 | theme.rs | (the Rust build only) the themes, each one row of a table: `UiTheme`, `ThemeSpec`, the theme in use, drawing in a given one (The themes, below) | font |
+| relief.rs | (the Rust build only) the shapes of a theme that draws in relief, all in whole units of black and white: raised, well, knob, dotted outline, groove, shade, the cut of a disabled thing, the desk (The themes, below) | ui, theme |
+| pixelicons.rs | (the Rust build only) the icons as pictures of 13 by 13 pixels, one for each `IconKind`, drawn at whole pixels of the screen (`Icons::Picture`, The themes, below) | relief, ui |
 | ui.h/.c | widgets (button, slider, sheet, toast, hit lists) in the theme in use; `ui_frame` draws any box in the theme's shape (rounded, or cut corners via `canvas_chamfer_rect`), plus gothic ornaments (rules, arch frieze, quatrefoil); icons are Terminess Nerd Font glyphs | canvas, font |
 | keyboard.h/.c | on-screen keyboard modal (rename / name a notebook): UTF-8, a letters page, a symbols page and an accents page | ui |
 | qr.h/.c | QR codes as whole-pixel modules (the Share screen's address), with third_party/qrcodegen | canvas |
@@ -668,15 +670,17 @@ draws them. White ink and the precise eraser make them.
   chosen for each theme (`font_set_theme_family`, None for the theme's own faces) and the theme the custom
   font in use was loaded for, which it draws alone; `THEME_FACES` is each theme's own faces and the faces a
   chosen font takes: Classic's text, bold, title and caps, Gothic's text, bold and caps (its titles stay
-  Jacquard 24). FIXED faces and icons stay Terminess in every theme. The family's scale and Terminess for
+  Jacquard 24), Retro's text, bold, title and caps, the bold only where the font has a Bold file (`Takes::BoldFile`:
+  one overprinted beside Cozette's one weight would be the only smear on the screen). FIXED faces and icons stay Terminess in every theme. The family's scale and Terminess for
   missing glyphs are as in Classic; a font of the owner's own takes its bold face or the overprint as there.
   Gothic with no font chosen is its pixel faces, byte for byte (test_font.rs's tables). settings.ini keeps a
   pair of lines a theme (store.rs `THEME_FONTS`, `Settings::fonts`): Classic's `font=` and `font_bold=` as
   in 2.1, Gothic's `font_gothic=` and `font_gothic_bold=`, written only while Gothic has a font chosen, so an
-  update changes no one's screen and an older Grimoire keeps them as lines it does not know. `userfonts_apply`
+  update changes no one's screen and an older Grimoire keeps them as lines it does not know, and Retro's (#638)
+  `font_retro=` and `font_retro_bold=`, whose default is a family as Classic's is: Cozette. `userfonts_apply`
   sets every theme's family and loads the theme in use's own font (or lets one go): a style switch applies
   that style's choice at once, and a font both themes chose follows the switch without loading again. What
-  asks whether a font is in use counts either theme's: Files' "Font in use." and a rename taking the setting
+  asks whether a font is in use counts every theme's: Files' "Font in use." and a rename taking the setting
   along (`fonts_named`, two a theme). A further theme is one more pair in `THEME_FONTS` and one more table in
   `THEME_FACES` (The themes, below). The share pages keep Gothic's pixel look whatever font Gothic has (BACKLOG.md).
 - Settings > Font (library.rs, `Modal::Font`, 2.1; a page of the new Settings menu since #115): Settings'
@@ -5439,6 +5443,16 @@ and the screens' own files.
   every value named and no `_`, so a new value does not compile until each place that draws the thing has answered.
   Numbers that belong to the shape and not to the theme stay in the match (a lozenge is drawn larger than the disc it
   stands for).
+- **No screen draws a box, a line or a gray of its own.** A box is `ui_box`, `ui_well`, `ui_panel` or `ui_tick_box`, a
+  picture's frame `ui_picture_frame`, a line `ui_hline`, `ui_vline`, `ui_divider` or `ui_dash_rect`, and each takes the
+  corner and the line it has in Gothic and Classic, so a call reads as it draws there. A line of a list is `ui_row`, or
+  `ui_row_box`, `ui_row_state_box` or `ui_row_pick_box` where the screen draws what is in it, and `ui_note_box` where it
+  only says something. Every gray of the chrome goes through `ui_gray(gray)`: the gray itself, or in a theme without
+  grays (`Grays::Cut`) black for one darker than `TINT` (204) and white for the rest. It does not know what it is drawn
+  on: on a black element the ink is the caller's to give, `ui_ink` of the element's state. What says "disabled" goes
+  through `ui_dim` (a rect drawn, then dimmed), `ui_cut` or, where other things may stand in the rect, `ui_cut_over`,
+  which are nothing where the gray says it. A gray that is part of a picture, a sample of ink or a package's own drawing
+  is the caller's and stays as it is (`ui_frame_own_gray`).
 - **Nothing else asks which theme it is.** rust/tests/test_theme.rs reads the sources (`nobody_else_asks_which_theme_it_is`)
   and fails on a theme's name, a theme compared, a `match` on one and a table by theme outside theme.rs. What may name
   one is listed there with its reason: the fonts' tables, settings.ini's lines for Classic's font, the Style row's words,
@@ -5463,9 +5477,11 @@ A theme more is:
 5. its number in docs/KIT.md, where packages' authors read it: THEME's row, and FONT's 5 if its own faces are no family;
 6. its line wherever a test has one for each theme (a theme and a font, a theme and its sizes), and its values in
    test_theme.rs, recorded once it is meant to look so;
-7. its tap in tests/scenarios/y_all_screens.qs, which goes round the themes once, and its Font sheet in every language
-   (tests/scenario_runner.py, `fonts-`: tests/l10n/fonts.qs for a theme that always names a family, fonts-gothic.qs for one
-   with faces of its own), with a style for each font it can have chosen (`l10n_styles`).
+7. its tap in tests/scenarios/y_all_screens.qs, which goes round the themes once, and one more in the scenarios that go
+   from Classic back to Gothic (y_fonts, y_fonts_gothic, y_fonts_own_1_sheet, z_home_ruled, and v_actions_screen's key),
+   and its Font sheet in every language (tests/scenario_runner.py, `fonts-`: tests/l10n/fonts.qs for a theme that always
+   names a family, fonts-gothic.qs for one with faces of its own), with a style for each font it can have chosen
+   (`l10n_styles`).
 
 The compiler stops at 1 to 4 until they are there, and test_theme.rs at a `ShareType` with no rules and at 5 to 7; nothing
 stops at the Font sheet's lines of 7. Every test that goes through the themes goes through `UiTheme::ALL`
@@ -5476,6 +5492,89 @@ Settings' Style row and the theme shortcut go to the next theme in `ALL` and rou
 Grimoire reads a `theme=` it does not know as Gothic and keeps the line until the style is changed
 (Forward compatibility).
 
+**The relief (`Relief::Bevel`, #638).** Its measures are whole units: `ui_unit()` is the design pixel, 4 px at 300 dpi and
+the nearest whole number of pixels elsewhere, 2 at least (3 at 212, 4 at 331), and `ui_units(px)` is `px` of the screen's
+pixels rounded up to whole ones. Every edge, dot and pattern of relief.rs is on that measure and black or white; nothing
+in it is anti-aliased.
+
+- Raised: a line round it, a heavier solid edge at the bottom and the right, a dotted line inside the top and the left
+  (`light_edge`). A well is the reverse. A box under 13 units on a side has the line alone (`relief_fits`).
+- A sheet or a question has three units at the bottom and the right and, inside the rect it is given, a checker shade
+  beside it (`sheet_shade`); `ui_sheet_room` is the panel without it. Both take their room out of the sheet's inset:
+  `ui_sheet_inner`, where its content goes, is the same as Gothic's. A sheet nearly as wide and as high as the page lies
+  on the desk alone (`gui_sheet_ground`): the page would show only as torn strips beside it.
+- One box in another has one relief between them. A panel whose controls stand within three units of its edge has no dots
+  (`ui_panel_bare`: the selection's bar, a widget's window), and the bar of controls at a screen's foot is white under a
+  groove (`ui_foot_bar`).
+- The relief is drawn inside the rect the element has in every theme, so no layout and no tap rect moves for it. What
+  lies centred in such a box is centred in its face: `ui_room` of a raised box, `ui_well_room` of a well, `ui_text_room`
+  for text that starts at the left. A box made as wide as its text is `ui_box_w` wide, which adds the heavy edge.
+- Chosen is a black face with white on it, in `ui_state_box` with every other state of an element; a chosen picture keeps
+  its white field and has its caption on black (`ui_caption`), and a chosen page a black tick box in its corner
+  (`ui_picture_ticked`). `ui_focus_frame` is the frame of a focus past a white gap, and nothing else looks like it.
+- Disabled is a dotted outline round text and an icon cut by a checker. Strokes no wider than the checker's squares, small
+  text, are left whole: cut they would be dust.
+- `light_edge`, `sheet_shade` and `ground` are a field each, so the dots, the shade or the desk goes with one value.
+- What a box holds keeps a unit clear of its dots: an icon by `ui_icon_within`, a control by `ui_within`, a label as wide
+  as its button by moving to what is free at the button's right.
+
+**Lists and text sizes.** `rows` says what a line of a list is: a card, or in a theme that rules its lists
+(`RowShape::Ruled`) flat, with a line of dots under it and black where it is chosen, so that what is raised is a button.
+The menu of a question keeps its boxes, for they are its answers. Settings' categories are one well with dots between them
+(`ui_row_well`). `label_fit` says what a label too long for its row does: comes down in size by itself, or, where a size
+down is a whole step of a pixel font, takes a second line at the list's size where the two stand clear of the box
+(`ui_text`), and choices side by side are
+as small as the longest needs (`ui_choices_px`). `label_fill` is how much of a low button's height its label may take, and
+`status_text` the size of the status bar's text. `mono` is the face of the chrome's text in columns (`ui_mono`): the fixed
+face, or the text's own where its letters are all as wide, as in Retro's Cozette. What a pixel font borrows for a script it
+does not have (Japanese) is drawn without gray edges in a theme without grays.
+
+**Icons and slopes.** `icons` says what an icon is: a glyph of the icon font, smooth at its edges, or a picture of 13 by 13
+pixels (`Icons::Picture`, pixelicons.rs). The pictures are data, `#` for ink and `.` for none, one for each `IconKind`;
+`ui_icon` draws one at the largest whole number of the screen's pixels per pixel of it that fits the rect, in its middle,
+and `ui_icon_hollow` the same with its outline alone. An icon more needs its picture there: a test fails without one. An
+app's own icon and the logo are pictures of their own and stay what they are. `strokes` says the same of what the chrome
+draws at a slope or round: `ui_poly`, `ui_dash_poly`, `ui_disc`, `ui_ring`, `ui_graph_dot`, `ui_lozenge` and, for a
+folder's picture given as outlines, `ui_whole` draw it smooth or in squares of one unit. A page's ink, its paper and its
+layout blocks are no chrome and never go through them.
+
+**The ground.** What a screen's chrome lies on is the theme's too (`ground`): white paper, or a desk, dots on a grid fixed
+to the screen with the screen's page on it as a panel. `gui_ground(c, aw, ah, r)` (globalui.rs) draws the part `r` of it,
+on a screen `aw` by `ah`. A screen uses it so:
+
+1. where it would clear its whole canvas to white, it calls `gui_ground` with the whole rect, before its header;
+2. where it clears a part to draw that again (a list scrolled, a row changed), it calls it with that part. The dots
+   join what stands round the part, as their grid is the screen's and not the part's. A part cleared to white with
+   `canvas_fill` is right only inside the panel's edge;
+3. it lays out as in the other themes: the panel's edge and the strip of desk outside it (`gui_page_panel`) are within
+   `gui_margin` and under the status bar. A rule that runs from edge to edge of the screen ends inside the panel
+   (`gui_page_span`), and what a screen draws out to its own edges is clipped to it (`gui_page_inside`);
+4. a screen whose panel is another says so with `gui_ground_on(c, panel, r)`: `gui_page_panel_over` for one whose page
+   ends elsewhere than over the margin (Files' pager stands on the desk under it, its count in a well,
+   `gui_ground_text`; Pen feel's last row is lower than a page's, and Grimacs' echo row lies where the panel's lower edge
+   would be, so that its panel runs on past the screen's foot), `gui_page_panel_wide` for one whose content goes past the
+   margins (the Graph, the List, the Pages and the lists a link is chosen from): of that panel there is only the upper
+   edge, under the status bar;
+5. it does not call it for a notebook's page, a reader over the whole screen or an app's own surface: those are white
+   in every theme. An app's surface has the desk above it alone, behind the status bar, down to `gui_status_foot`.
+
+The status bar draws its own strip and puts the time and the battery each in a well there. A notebook's bar lies on the
+page, with no well; where the page is not under it (a page held sideways, or a small one, with the desk beside it) each
+group has its well too, and one that lies across the page's edge has white in place of the dots. The desk beside a page
+is the screens' own (`desk_px`, by `ground`): the dots of the theme's desk, or the fine dither of a theme with none. On the
+dots the page has a black line round it, out to the dots' grid (`draw_page_edge`), so that none of them is cut.
+
+The editor's toolbar is a piece of the desk with the controls raised on it (`ui_tray`). Where it stands at an edge of the
+screen it has no line there and a line two units wide on the side of the page; where it floats, a line all round, the
+right and the bottom two units wide. Its handle is on white over a line. Each control is drawn, then given its place by
+`ui_seat`, which puts white round it, and two groups are parted by a groove on white (`ui_tray_break`); the page's number
+is in a shallow well as wide as the buttons (`ui_tray_well`). The quick settings come down as `ui_drawer`.
+
+What holds the ground is a drawing compared with another: `screen.fresh` (docs/SIM.md) draws the screen whole in a copy of
+the app and says where the screen, as its parts were drawn again, differs. tests/scenarios/z_retro_1_home, z_retro_2_notebook
+and z_retro_3_files ask it after a toast that goes, a menu that closes, a page turned, the bar's minute and the keyboard's
+coming and going, on each screen.
+
 `ui_in_theme(theme, f)` runs `f`, which draws, with that theme's row and its own faces, whatever theme and font are in
 use, for a page that is drawn as its owner has it; no screen does so yet. After it the theme, every theme's family and
 the owner's font with its sample are as they were, also after a panic (`FontsInUse`, put back as a guard is dropped).
@@ -5484,7 +5583,10 @@ It nests. It loads no font, and the glyph cache keeps what it has: its keys are 
 What holds the looks: test_theme.rs draws every element of ui.rs and globalui.rs that asks the row, in each theme at
 300, 212 and 331 dpi, against CRC-32s; the private pieces of the screens (the notes' dots, a tile's name, the Store's
 tags, the map's tags, the pixel editor, the Custom layout sheet, the top of a share page) have the same beside them
-(`theme::theme_crcs`). The values were recorded on the code before the table.
+(`theme::theme_crcs`). The values were recorded on the code before the table. A theme later than those two has all its
+values in one file, rust/tests/theme_values/ and its name, read by both (docs/TESTING.md says how it is filled); while the
+file is empty the tests print the values and hold nothing. Retro is held besides by what it is made of: every pixel of
+every element black or white, every run of them whole units, and the desk the same whatever part of it is drawn.
 
 ## Shared building blocks (2.1, lane L0)
 

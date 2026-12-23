@@ -440,7 +440,7 @@ fn accents_in_every_face() {
 
 // A key with one character shows it at the title size, whatever its length in UTF-8 bytes; a
 // key with a word ("abc", "shift") at the text size. Inside its frame, each key holds exactly
-// what font_draw_centered draws at that size, in both styles.
+// what font_draw_centered draws at that size, in every style.
 fn one_character_keys_at_title_size() {
     // page, code, label, word
     const K: [(i32, u32, &str, bool); 15] = [
@@ -481,7 +481,9 @@ fn one_character_keys_at_title_size() {
                 continue;
             }
             canvas_fill(&mut want, Rect { x: 0, y: 0, w: r.w, h: r.h }, 255);
-            font_draw_centered(&mut want, FontFace::Bold, if word { ui_text_size() } else { ui_title_size() }, Rect { x: 0, y: 0, w: r.w, h: r.h }, label, 0);
+            // (centred in what Retro's heavy edges at the right and the bottom leave)
+            let heavy = if th == UiTheme::Retro { 8 } else { 0 };
+            font_draw_centered(&mut want, FontFace::Bold, if word { ui_text_size() } else { ui_title_size() }, Rect { x: 0, y: 0, w: r.w - heavy, h: r.h - heavy }, label, 0);
             let mut differ = 0;
             G_C.with(|c| {
                 let c = c.borrow();

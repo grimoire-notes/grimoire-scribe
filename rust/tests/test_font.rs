@@ -10,6 +10,8 @@
 // (the C's index loops, kept: rust/src/lib.rs says why)
 #![allow(clippy::needless_range_loop)]
 mod testlib;
+#[path = "theme_values/retro.rs"]
+mod values;
 
 use grimoire::prelude::*;
 use testlib::*;
@@ -266,6 +268,12 @@ fn ascii_unchanged() {
     for theme in UiTheme::ALL {
         ui_set_theme(theme);
         for face in FACES {
+            if theme == UiTheme::Retro {
+                // (its values are with the rest of Retro's, one for all of a face: theme_values/retro.rs)
+                let all: Vec<u8> = (0..NSIZES).flat_map(|z| (0..STR_COUNT).map(move |s| (z, s))).flat_map(|(z, s)| render_crc(&table, &ascii, face, K_SIZES[z], s).to_le_bytes()).collect();
+                values::retro_holds(&format!("text, {face:?}"), [crc_add(&table, 0, &all), 0, 0]);
+                continue;
+            }
             for z in 0..NSIZES {
                 for s in 0..STR_COUNT {
                     let crc = if pinned(theme, face, s) { render_crc(&table, &ascii, face, K_SIZES[z], s) } else { 0 };
@@ -871,12 +879,13 @@ fn inverted_exclamation_is_not_an_i() {
                 }
                 ok &= lowered && low >= base && low < base + font_descent(f, px);
             } else {
-                ok &= low < base; // as the font has it: standing on the baseline
+                // as the font has it: standing on the baseline, or in Cozette hanging from it
+                ok &= low < base + if theme == UiTheme::Retro { font_descent(f, px) } else { 0 };
             }
             if !ok {
                 eprintln!(
                     "  {} face {} at {:.1} px: {}, lowest ink {} (baseline {})",
-                    if theme == UiTheme::Gothic { "gothic" } else { "classic" },
+                    theme.spec().id,
                     f as i32,
                     px,
                     if same { "drawn as an i" } else { "not an i" },
