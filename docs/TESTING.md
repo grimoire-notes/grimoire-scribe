@@ -4343,17 +4343,16 @@ panel's part that differs from the whole. pixelicons.rs's tests hold a picture t
 z_retro_2_notebook and z_retro_3_files go round the screens in it and compare what each shows, after every part it draws
 again, with the same screen drawn whole (`screen.fresh`): a screen's new menu, list or toast belongs in one of them.
 
-**Its recorded values are one file, rust/tests/theme_values/retro.rs.** `RETRO` there is empty until the look is approved:
-the tests that hold a theme to CRC-32s then print Retro's as lines of that table and hold nothing. To record them, on
-an Apple silicon Mac:
+**Its recorded values are one file, rust/tests/theme_values/retro.rs**, one line for each element, private piece and face
+of text the tests hold to CRC-32s. To record them again after a wanted change of the look, on an Apple silicon Mac:
 
 ```
 GRIMOIRE_GOLDEN_PRINT=1 cargo test --features sim --lib --test test_theme --test test_font --test test_pixel_fonts \
     -- --nocapture --test-threads=1 2>&1 | grep -o '("[^"]*", \[0x[0-9a-f]*, 0x[0-9a-f]*, 0x[0-9a-f]*\]),' | sort -u
 ```
 
-and put the lines in the table. From then on an element whose line is not there, or is another, fails, and Gothic's and
-Classic's values never move for it: theirs are in the tests as before.
+and put the lines in the table, in the order that prints them. An element whose line is not there, or is another, fails,
+and Gothic's and Classic's values never move for it: theirs are in the tests as before.
 
 y_all_screens goes through it once, and `make l10n-check`'s `retro` and `retro-*` runs draw every screen in it, in Cozette and
 in English and Spanish in each other font. tests/share_check.sh lays the share pages out in it.
