@@ -674,6 +674,61 @@ pub fn ui_lozenge(c: &mut Canvas, cx: f32, cy: f32, r: f32, gray: u8) {
     }
 }
 
+/// How far apart the dots of a leader are, in dots.
+const LEADER_PITCH: i32 = 4;
+
+/// The dots that lead from a word to its number on one line, from x0 to x1 on the baseline `base`. One is a unit wide in
+/// every theme (4 px at 300 dpi: a panel shows a dot of two as a gray speck) with three of white after it, on a grid
+/// fixed to the canvas, so that the dots of one line stand under those of the line above. None that does not fit whole,
+/// and none at all where there would be fewer than three: they lead nowhere.
+pub fn ui_leader(c: &mut Canvas, x0: i32, x1: i32, base: i32) {
+    let u = ui_unit();
+    let pitch = LEADER_PITCH * u;
+    let first = (x0 + pitch - 1).div_euclid(pitch) * pitch;
+    if first + 2 * pitch + u > x1 {
+        return;
+    }
+    for x in (first..=x1 - u).step_by(pitch as usize) {
+        canvas_fill(c, Rect::new(x, base - u, u, u), 0);
+    }
+}
+
+/// The sides of a seal and of the picture in it, in cells.
+pub const SEAL_CELLS: i32 = 25;
+pub const SEAL_PICTURE: usize = 13;
+
+/// The picture in a seal, a mark that was earned: its rows, `#` for black.
+pub type Seal = [&'static str; SEAL_PICTURE];
+
+/// The side of the seal drawn in a box of `side` px: whole cells of whole pixels.
+pub fn ui_seal_side(side: i32) -> i32 {
+    (side / SEAL_CELLS).max(1) * SEAL_CELLS
+}
+
+/// The seal in the middle of r, its picture in a round line two cells wide, at the largest whole number of pixels a cell
+/// that fits r. It is a stamp pressed on the page: black and white, the same in every theme, and always round, so that it
+/// is never taken for a picture's frame. (Where a cell is a unit, at 100 px on a screen of 300 dpi, it is in whole units.)
+/// What is under it stays outside its line.
+pub fn ui_seal(c: &mut Canvas, r: Rect, seal: &Seal) {
+    let side = ui_seal_side(r.w.min(r.h));
+    let cell = side / SEAL_CELLS;
+    let (x, y) = (r.x + (r.w - side) / 2, r.y + (r.h - side) / 2);
+    let mid = SEAL_CELLS / 2;
+    for (reach, gray) in [(mid, 0), (mid - 2, 255)] {
+        for j in -reach..=reach {
+            // (as relief.rs draws a disc: the cells whose middle is within half of one of its edge)
+            let half = (0..=reach).rev().find(|i| 4 * (i * i + j * j) <= (2 * reach + 1) * (2 * reach + 1)).unwrap_or(0);
+            canvas_fill(c, Rect::new(x + (mid - half) * cell, y + (mid + j) * cell, (2 * half + 1) * cell, cell), gray);
+        }
+    }
+    let from = mid - SEAL_PICTURE as i32 / 2;
+    for (j, row) in seal.iter().enumerate() {
+        for (i, _) in row.bytes().enumerate().filter(|(_, b)| *b == b'#') {
+            canvas_fill(c, Rect::new(x + (from + i as i32) * cell, y + (from + j as i32) * cell, cell, cell), 0);
+        }
+    }
+}
+
 /// Makes what stands in r, drawn smooth in black and white, a picture in the theme's own strokes: nothing to do where
 /// they are smooth. For a picture given as outlines, a folder's.
 pub fn ui_whole(c: &mut Canvas, r: Rect) {

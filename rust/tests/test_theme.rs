@@ -277,8 +277,33 @@ fn lists(s: &mut Sheet) {
     s.say(ui_choices_px(FontFace::Bold, ui_text_size(), ui_small_size(), &[("Area", 200), ("Whole strokes", 200)]).to_bits() as i32);
 }
 
+/// Two pictures for a seal, one of a few lines and one that fills its square to the corners.
+const SEALS: [Seal; 2] = [
+    [
+        ".............", "......#......", ".....###.....", "....#.#.#....", "...#..#..#...", "..#...#...#..", ".###########.",
+        "..#...#...#..", "...#..#..#...", "....#.#.#....", ".....###.....", "......#......", ".............",
+    ],
+    [
+        "#############", "#...........#", "#.#########.#", "#.#.......#.#", "#.#.#####.#.#", "#.#.#...#.#.#", "#.#.#.#.#.#.#",
+        "#.#.#...#.#.#", "#.#.#####.#.#", "#.#.......#.#", "#.#########.#", "#...........#", "#############",
+    ],
+];
+
+/// What a page of things kept shows them with (#659): the leaders of its lists and the seals of what was earned.
+fn leaders_and_seals(s: &mut Sheet) {
+    for (k, (x0, x1)) in [(20, 1400), (333, 1187), (700, 742), (700, 760)].into_iter().enumerate() {
+        ui_leader(&mut s.c, x0, x1, 100 + 60 * k as i32);
+    }
+    for (k, side) in [100, 135, 60, 25].into_iter().enumerate() {
+        for (j, seal) in SEALS.iter().enumerate() {
+            ui_seal(&mut s.c, Rect::new(40 + 300 * k as i32, 400 + 300 * j as i32, side + 40, side), seal);
+        }
+        s.say(ui_seal_side(side));
+    }
+}
+
 type Scene = (&'static str, fn(&mut Sheet));
-const SCENES: [Scene; 11] = [
+const SCENES: [Scene; 12] = [
     ("frames", frames),
     ("rules", rules),
     ("measures", measures),
@@ -290,6 +315,7 @@ const SCENES: [Scene; 11] = [
     ("kit tiles", kit_tiles),
     ("kit menus", kit_menus),
     ("lists", lists),
+    ("leaders and seals", leaders_and_seals),
 ];
 
 /// A scene drawn from nothing: the CRC-32 of its pixels and of what it was told.
@@ -310,20 +336,20 @@ fn crc_of(scene: fn(&mut Sheet)) -> u32 {
     crc
 }
 
-/// Recorded on 65ab28c9 (macOS, arm64): by density, then theme, then scene; the two themes of that time. Retro's are in
-/// theme_values/retro.rs.
+/// Recorded on 65ab28c9 (macOS, arm64): by density, then theme, then scene; the two themes of that time. The last scene is
+/// newer than they are (#659). Retro's are in theme_values/retro.rs.
 const K_CRC: [[[u32; SCENES.len()]; 2]; DENSITIES.len()] = [
     [
         // 300 dpi: Gothic, Classic
         [
             0x22ad495a, 0xfdb76152, 0x91d53196, 0xa459c349, 0x0615f029,
             0xc4b25464, 0x5f05458d, 0x26ca6ba8, 0x3c4e9d21, 0x1bf4b30c,
-            0x1bea2878,
+            0x1bea2878, 0x4abd8496,
         ],
         [
             0xcbeb648e, 0x521d87b3, 0xd51c4c52, 0x38b964ce, 0x60b4f779,
             0x2d54a245, 0xe1ba8f52, 0x242cfe92, 0x4fee9bc5, 0xea0c60de,
-            0xbdf8a699,
+            0xbdf8a699, 0x4abd8496,
         ],
     ],
     [
@@ -331,12 +357,12 @@ const K_CRC: [[[u32; SCENES.len()]; 2]; DENSITIES.len()] = [
         [
             0x784be161, 0x610dafbe, 0xe84d812d, 0x6485f941, 0x5fafdc92,
             0xb813ce8e, 0x6fc7278b, 0x52f61bae, 0x6e1a4b38, 0xa789f15a,
-            0x0de72bbf,
+            0x0de72bbf, 0x77f33b15,
         ],
         [
             0x8f20ae73, 0xfd04835d, 0xe1c50d21, 0xfd3752d7, 0x36150ec5,
             0x6eff722b, 0x2286ec96, 0xf6b0fece, 0x2f1dad22, 0x7ffd05d0,
-            0x3a2e290a,
+            0x3a2e290a, 0x77f33b15,
         ],
     ],
     [
@@ -344,12 +370,12 @@ const K_CRC: [[[u32; SCENES.len()]; 2]; DENSITIES.len()] = [
         [
             0x75c88046, 0xff5c1e9f, 0x0150b131, 0x4784403e, 0x5fd2a920,
             0x67599723, 0x6ea28dcd, 0x79770cdf, 0x556ef28d, 0x29746e2c,
-            0xa3697316,
+            0xa3697316, 0x4abd8496,
         ],
         [
             0x47b43914, 0x0c42c490, 0x4587e5b9, 0x70b5327e, 0x7c1de4b9,
             0xcff20e4b, 0x13ff7c0a, 0x12fe70d5, 0x5d805787, 0xf2cb4662,
-            0x03dd65ca,
+            0x03dd65ca, 0x4abd8496,
         ],
     ],
 ];
@@ -453,6 +479,44 @@ fn a_borrowed_glyph_is_black_and_white_in_retro() {
     }
 }
 
+// A leader and a seal are one drawing in every theme (#659): a stamp pressed on a page is no part of its look. The dots
+// of two lines stand under each other wherever each starts, and a leader too short to lead is none.
+#[test]
+fn a_leader_and_a_seal_are_the_same_in_every_theme() {
+    let drawn = |theme: UiTheme, draw: &dyn Fn(&mut Canvas)| {
+        ui_set_theme(theme);
+        let mut c = Canvas::default();
+        assert_eq!(canvas_init(&mut c, 400, 240), 0);
+        canvas_fill(&mut c, Rect::new(0, 0, 400, 240), 255);
+        draw(&mut c);
+        c
+    };
+    assert_eq!(font_init(), 0);
+    ui_init(300.0);
+    for t in UiTheme::ALL {
+        for (k, seal) in SEALS.iter().enumerate() {
+            let of = |t| drawn(t, &|c| ui_seal(c, Rect::new(20, 20, 120, 120), seal));
+            let c = of(t);
+            assert!(c.px == of(UiTheme::Gothic).px && grays(&c).is_empty(), "{t:?}, seal {k}");
+            // four pixels a cell, a unit, in a seal of 100 px; a line of two cells, white inside it, and nothing at its corner
+            let black = |x: i32, y: i32| c.px[((30 + y) * c.stride + 30 + x) as usize] == 0;
+            assert!((0..100).all(|y| (0..100).all(|x| black(x, y) == black(x / 4 * 4, y / 4 * 4))), "{t:?}, seal {k}");
+            assert!(black(50, 0) && black(50, 4) && !black(50, 8) && black(0, 50) && !black(0, 0), "{t:?}, seal {k}: its line");
+        }
+        let c = drawn(t, &|c| {
+            ui_leader(c, 20, 380, 60);
+            ui_leader(c, 73, 341, 120);
+            ui_leader(c, 100, 133, 180);
+        });
+        let dots = |y: i32| (0..400).filter(|&x| c.px[((y - 1) * c.stride + x) as usize] == 0).collect::<Vec<_>>();
+        let (long, short) = (dots(60), dots(120));
+        assert!(long.len() > short.len() && short.iter().all(|x| long.contains(x)), "{t:?}: the dots of two lines");
+        assert!(long[0] >= 20 && long[long.len() - 1] < 380 && short[0] >= 73 && short[short.len() - 1] < 341, "{t:?}");
+        assert!(dots(180).is_empty(), "{t:?}: a leader that leads nowhere");
+    }
+    ui_set_theme(UiTheme::Gothic);
+}
+
 /// A sheet's content is where it is in Gothic: the heavy edge and the shade take their room out of the inset.
 #[test]
 fn a_sheets_content_does_not_move_in_retro() {
@@ -509,7 +573,7 @@ type Shape = (&'static str, fn(&mut Canvas, Rect));
 /// How many of the first of SHAPES may be as small as an icon.
 const SMALL: usize = 17;
 /// Every element that has a line, an edge, a dot or a pattern, with no text and no icon in it, drawn in a rect.
-const SHAPES: [Shape; 57] = [
+const SHAPES: [Shape; 58] = [
     ("a box", |c, r| ui_box(c, r, 16, 0, 3)),
     ("a primary box", |c, r| ui_box(c, r, 16, 0, 6)),
     ("a picked box", |c, r| ui_box(c, r, 16, 0, 9)),
@@ -572,6 +636,7 @@ const SHAPES: [Shape; 57] = [
     ("the groups of a tray", |c, r| ui_tray_break(c, r, Rect { h: 28, ..r }, r.y + 4, 3, 160)),
     ("a tray's well", |c, r| _ = ui_tray_well(c, r, 6, 10, 0, 2)),
     ("the line of a screen's controls", |c, r| ui_part_rule(c, r.x, r.x + r.w, r.y + 20, 3)),
+    ("a leader", |c, r| ui_leader(c, r.x, r.x + r.w, r.y + 40)),
 ];
 /// The middle of r.
 fn middle(r: Rect) -> (f32, f32) {
