@@ -261,19 +261,19 @@ fn draw_page(c: &mut Canvas, s: &ProfileState) {
 }
 
 pub fn profile_tick(a: &mut App, _now: u32) {
-    if !st(a).counting || bg_pending(BgKind::InkLedger, "") {
+    // (a control held down keeps its look, and the page waits for the lift: what is new is then refreshed as itself)
+    let s = st(a);
+    if !s.counting || s.pressed.is_some() || bg_pending(BgKind::InkLedger, "") {
         return;
     }
     // the count has ended: the ledger read once more
-    let s = st(a);
     let unknown = s.profile.numbers.is_none();
     s.counting = false;
     if !take_count(s) && !unknown {
         return;
     }
     let new = compose(s);
-    if rect_is_empty(new) || s.pressed.is_some() {
-        // (a control held down keeps its look: what is new is drawn as it is let go)
+    if rect_is_empty(new) {
         return;
     }
     let r = s.shown.screen(new);
