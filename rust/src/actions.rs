@@ -1659,6 +1659,8 @@ pub fn app_place(a: &App) -> u8 {
         ScreenId::Text => PL_LIBRARY,
         // (Grimacs, likewise: its keys are its own, grimacs_key)
         ScreenId::Grimacs => PL_LIBRARY,
+        // (the profile page: Back alone acts on it)
+        ScreenId::Profile => PL_LIBRARY,
         ScreenId::Penset => PL_PENFEEL,
         ScreenId::Editor if crate::library::library_settings_active(a) => PL_PAGE,
         ScreenId::Editor => crate::editor::editor_place(a),

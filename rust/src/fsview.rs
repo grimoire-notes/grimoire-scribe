@@ -53,7 +53,7 @@ pub const FS_FREE_LOW: u64 = 200 << 20;
 const SYSTEM: [&[u8]; 9] =
     [b"system", b"extensions", b"koreader", b"mrpackages", b"usbnet", b"libkh", b"linkss", b"linkfonts", b"kindle_hid_passthrough"];
 /// Grimoire's folders that are its own business, never listed or entered.
-const OWN_REFUSED: [&[u8]; 4] = [b"app", b"notebooks", b"bluetooth", b".cache"];
+const OWN_REFUSED: [&[u8]; 5] = [b"app", b"notebooks", b"bluetooth", b".cache", b"profile"];
 /// Grimoire's folders a pick never offers from (a mirror PDF, a trashed notebook).
 const OWN_NOT_PICKED: [&[u8]; 2] = [b"PDFs", b"trash"];
 /// Grimoire's folders that hold the user's files (writes go only to what is inside them). The sticker library (2.4,

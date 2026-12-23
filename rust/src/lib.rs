@@ -184,6 +184,10 @@ pub mod live_keys;
 pub mod pagesview;
 pub mod panel; // header only
 pub mod pensettings;
+pub mod profile; // the Profile screen: the page shown, and the ink counted into it (issue #659, Rust only)
+pub mod profilefile; // the owner's profile as it is kept: root/profile/ (issue #659, Rust only)
+pub mod profilelayout; // the profile page's three layouts, and where its blocks go in one (issue #659, Rust only)
+pub mod profileview; // the profile page drawn: its table of blocks, the marks and their seals (issue #659, Rust only)
 pub mod settingsmenu; // Settings' categories and rows as data (Rust only)
 pub mod share;
 pub mod status; // not a port: the clock and battery corner, Rust only (2.0.0-beta.5)
@@ -322,7 +326,7 @@ pub mod prelude {
     pub use crate::templates::*;
     pub use crate::touchgest::*;
     pub use crate::tplsheet::*;
-    pub use crate::theme::{spec, ui_in_theme, ui_set_theme, ui_theme, UiTheme};
+    pub use crate::theme::{spec, ui_in_look, ui_in_theme, ui_set_theme, ui_theme, UiTheme};
     pub use crate::ui::*;
     pub use crate::update::*;
     pub use crate::wifi::*;

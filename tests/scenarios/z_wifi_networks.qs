@@ -14,7 +14,7 @@ wait 100
 expect library.sheet is settings
 shot 01-settings
 # Settings' General category holds Wi-Fi (the branch's settings menu, not the old bottom row).
-expect library.ui_at.1000.630 is wifi
+expect library.ui_at.1000.770 is wifi
 rotate 1
 wait 200
 shot 01-settings-sideways

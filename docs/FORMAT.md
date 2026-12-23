@@ -73,6 +73,7 @@ root/photos/                            photos the owner copies in, each to be a
 root/fonts/                             font files the owner copies in, for Classic's text (2.1.0-beta.2; Your own fonts)
 root/stickers/<Name>.qpg                selections Save sticker saved, placed again from the Stickers sheet (2.4, issue #403; Stickers)
 root/.default-stickers                  the record that the stickers that come with Grimoire were written into stickers/ (2.4, issue #470; Stickers)
+root/profile/                           the owner's profile page: profile.ini, the page's pictures and ink, and local.ini, this device's own (2.5, issue #659; The profile)
 root/pixel-draft.txt                    the pixel editor's piece, kept between its openings and across restarts (2.4; Pixel art draft)
 root/notes/                             text notes, plain .md files Files' New text note makes (2.4; Text notes)
 root/notes/**/*.org, root/notes/**/*.md Grimacs's notes: org-roam's .org and md-roam's .md files, a node each that has an id (2.5, issue #492; Grimacs)
@@ -2080,6 +2081,80 @@ W H
   16,543 bytes) or not a plain file, and the editor opens on an empty 32 x 32 grid, as with no file; its next write
   replaces it.
 
+## The profile: `root/profile/` (2.5, issue #659)
+
+The owner's profile page (Settings > Profile), whole: what it shows is in this folder, as copies, and nothing it shows is
+looked up anywhere else, so a work deleted from its notebook or a sticker deleted from the library is still on the page.
+The folder is a folder of Grimoire's own (Files does not list it); it is part of no export and no share zip, and nothing
+in it is ever written to the log but counts and sizes. rust/src/profilefile.rs reads and writes it.
+
+```
+root/profile/profile.ini                the page: its texts, look, blocks, marks and numbers (below)
+root/profile/local.ini                  which notebook each cover on the shelf stands for; this device's alone, never sent
+root/profile/picture.txt                the picture, in the pixel draft's format (Pixel art draft), or
+root/profile/picture.qpg                  as a drawing, in a sticker's (Stickers)
+root/profile/line.qpg                   the line written by hand, a sticker's format
+root/profile/note.qpg                   the note, a sticker's format
+root/profile/work-1.qpg ... work-3.qpg  the works shown, a sticker's format, or work-<n>.txt in the pixel draft's
+root/profile/sticker-1.qpg ... sticker-8.qpg   the stickers laid on the page
+root/profile/<file>.damaged-<time>      a text that did not read, kept aside; never read
+```
+
+All of it together is at most 1 MiB (1,048,576 bytes), `profile.ini` at most 64 KiB of it and `local.ini` 4 KiB. A write
+that would pass any of these is refused, and what was there stays as it was. Only files with these names count: another
+one in the folder, a `.damaged-` one or a `.tmp` of a write that was cut short takes none of the room. A part that does not
+fit when the folder is read (they are read in the order `line`, `note`, the stickers, `picture`, the works) is left out, and
+so is one that does not read, and a drawing with which the page's ink would take more than a quarter of the work that
+drawing one page of a notebook may (page.rs `PAGE_COST_MAX`). Each file is written atomically. A picture has one form:
+writing one removes the other, and where both are there `.txt` is read.
+
+`profile.ini` is UTF-8 text, a line `key=value` each, the first one `v=1`. A line that is not there says "none". Words (ids)
+are at most 32 lowercase letters, digits and `-`.
+
+| key | value |
+|---|---|
+| `v` | 1, the version, always the first line |
+| `name` | the name, at most 24 characters (characters, not bytes) |
+| `line` | the typed line, at most 60 characters |
+| `theme`, `font` | the page's own look: `theme` as in `settings.ini` (`gothic`, `classic`, `retro`), `font` one of the font ids there but never a file. Not there until the owner chooses a look for the page: until then it has the device's |
+| `layout` | `two` (Two columns, also when the line is absent), `board` or `column` |
+| `paper` | `blank` (also when absent), `dots`, `ruled` or `graph` |
+| `block` | one line a block, in their order on the page: its word (`ledger`, `stamps`, `featured`, `shelf`, `note`), then a space and the choices made for it, as that block writes them (none has any yet). No such line at all: `ledger`, `stamps`, `shelf`. A single `block=` with nothing after it: none, the masthead alone |
+| `hide` | the ledger's lines left out, by id, with spaces between: `tool`, `strokes`, `pages`, `notebooks`, `mostly`, `since` |
+| `work-1` ... `work-3` | the title under a work, at most 60 characters |
+| `cover-1` ... `cover-4` | the title on a cover, at most 60 characters. A place with no title is empty |
+| `sticker-1` ... `sticker-8` | where the sticker of that file lies: a block's word or `sheet`; the corner of it that is nearest (`tl`, `tr`, `bl`, `br`); how far the sticker's middle is from that corner to the right and down, in hundredths of a row (56 px at 300 dpi), -10000 to 10000; its size in percent of the ink's own, 5 to 400 |
+| `stamp` | one line a mark that was earned, in the order they came: its id, and the month `YYYY-MM` where it is known. A mark that was already true when Grimoire first counted has no month. Once here it is never taken out |
+| `since` | the month `YYYY-MM` of the oldest notebook ever seen; it moves earlier and never later |
+| `strokes`, `pages`, `notebooks` | the numbers as last counted (Ink ledger), so that the page has them as it opens |
+| `pen` | the tool with the most strokes, by its id (Registry); no line where there is no ink |
+| `kinds` | the pages by what their ink is for: notes, drawing, marked up, pixel art, typed |
+
+The marks' ids: `first-notebook`, `pages-100`, `pages-1000`, `drawings`, `pixel-art`, `marked-up`, `typed-note`,
+`kilometer`, `every-pen`.
+
+Texts are cleaned as they are read and as they are written: characters that draw as nothing or turn the text's direction
+go, a control character is a space, and no space is at either end.
+
+`local.ini` has `v=1` and `cover-1=<notebook id>` to `cover-4`. While the notebook is there its cover has the name it has
+today; one that is gone leaves its place empty. A cover with no line here keeps its title from `profile.ini`.
+
+**Newer and damaged files.** A line whose key this version does not know is written back as it was, after the lines it
+knows, and so is one of `theme`, `font`, `layout`, `paper`, `block` and `stamp` whose id is not written as one here is
+(`Later_one`). A block's, a mark's or a sticker's word it has nothing to draw for stays in its place, and so do the words of
+`hide` and what follows a block's word, a mark's month and a sticker's size. At most 64 blocks, 64 marks and 64 words of
+`hide` are read; what is after them is lost when the file is written. A file whose first line says `v=2` or more is read for the lines known here and never written over. One that does not
+read (no `v=` line, not UTF-8, too long, a link, a folder) is moved to `<file>.damaged-<time>` before another is written,
+which happens when the page is set up again, never by a look at it.
+
+**What a look at the page writes.** Opening it starts the count of the ink (Ink ledger). When the count has ended, and
+once as the page opens, `strokes`, `pages`, `notebooks`, `pen` and `kinds` are written as they are then, `since` where an
+older notebook is there than before, and a `stamp` for each mark earned since. A mark whose rule already held when the ink
+was counted for the first time has no month, `first-notebook` neither; where that one is earned later its month is
+`since`'s, and moves with it. Nothing takes a mark away or moves `since` later. A notebook's `created` before 2022 or later
+than tomorrow was a clock that was wrong, and does not count; a mark earned while the clock says a month before 2022, or
+before `since`, has no month.
+
 ## `widgets.ini` (2.2, issue #200)
 
 The editor's open widgets, one line each: an installed package's id (`com.example.timer`). A line
@@ -3195,6 +3270,7 @@ What 2.4 and the versions before it do with Grimacs's data (2.5, issue #492):
 | `#<name>#` auto-save files in `notes/` | not text notes to them: never opened or changed |
 | `roam-index.ini`, `grimacs.ini` | never read or written |
 | `ink-ledger.ini` (issue #625, a cache; not Grimacs's) | never read or written; a page they write has another stamp, and is read again |
+| `root/profile/` (issue #659; not Grimacs's) | never read or written; 2.2 to 2.4's Files list it as a folder of the storage, with nothing in it they rename or delete |
 | the notes' positions in the Graph of all notebooks (`pos._roam.<page id>` in `graph-all.ini`) | dropped when their Graph saves: a cache, made again |
 | `graph-index.ini`, `backlinks.ini` | unchanged: nothing of the notes is written there |
 

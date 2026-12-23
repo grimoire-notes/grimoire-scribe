@@ -20,6 +20,8 @@ use std::cell::Cell;
 
 thread_local! {
     static G_SCALE: Cell<f32> = const { Cell::new(1.0) };
+    /// the density the scale is of (`ui_dpi`)
+    static G_DPI: Cell<f32> = const { Cell::new(300.0) };
 }
 
 #[repr(i32)]
@@ -588,7 +590,7 @@ pub fn ui_sample_edge(c: &mut Canvas, r: Rect, t: i32, gray: u8) {
     }
 }
 
-/// A box in dashes, as canvas_dash_rect: a link whose page is gone, a place that takes nothing.
+/// A box in dashes, as canvas_dash_rect: a link whose page is gone, a place that takes nothing, one that waits for something.
 pub fn ui_dash_rect(c: &mut Canvas, r: Rect, t: i32, on: i32, off: i32, halo: i32) {
     canvas_dash_rect(c, r, ui_stroke(t), ui_stroke(on), ui_stroke(off), halo);
 }
@@ -669,6 +671,61 @@ pub fn ui_lozenge(c: &mut Canvas, cx: f32, cy: f32, r: f32, gray: u8) {
     match spec().strokes {
         Strokes::Smooth => canvas_lozenge(c, cx, cy, r, gray),
         Strokes::Whole => cells_lozenge(c, cx, cy, r, gray),
+    }
+}
+
+/// How far apart the dots of a leader are, in dots.
+const LEADER_PITCH: i32 = 4;
+
+/// The dots that lead from a word to its number on one line, from x0 to x1 on the baseline `base`. One is a unit wide in
+/// every theme (4 px at 300 dpi: a panel shows a dot of two as a gray speck) with three of white after it, on a grid
+/// fixed to the canvas, so that the dots of one line stand under those of the line above. None that does not fit whole,
+/// and none at all where there would be fewer than three: they lead nowhere.
+pub fn ui_leader(c: &mut Canvas, x0: i32, x1: i32, base: i32) {
+    let u = ui_unit();
+    let pitch = LEADER_PITCH * u;
+    let first = (x0 + pitch - 1).div_euclid(pitch) * pitch;
+    if first + 2 * pitch + u > x1 {
+        return;
+    }
+    for x in (first..=x1 - u).step_by(pitch as usize) {
+        canvas_fill(c, Rect::new(x, base - u, u, u), 0);
+    }
+}
+
+/// The sides of a seal and of the picture in it, in cells.
+pub const SEAL_CELLS: i32 = 25;
+pub const SEAL_PICTURE: usize = 13;
+
+/// The picture in a seal, a mark that was earned: its rows, `#` for black.
+pub type Seal = [&'static str; SEAL_PICTURE];
+
+/// The side of the seal drawn in a box of `side` px: whole cells of whole pixels.
+pub fn ui_seal_side(side: i32) -> i32 {
+    (side / SEAL_CELLS).max(1) * SEAL_CELLS
+}
+
+/// The seal in the middle of r, its picture in a round line two cells wide, at the largest whole number of pixels a cell
+/// that fits r. It is a stamp pressed on the page: black and white, the same in every theme, and always round, so that it
+/// is never taken for a picture's frame. (Where a cell is a unit, at 100 px on a screen of 300 dpi, it is in whole units.)
+/// What is under it stays outside its line.
+pub fn ui_seal(c: &mut Canvas, r: Rect, seal: &Seal) {
+    let side = ui_seal_side(r.w.min(r.h));
+    let cell = side / SEAL_CELLS;
+    let (x, y) = (r.x + (r.w - side) / 2, r.y + (r.h - side) / 2);
+    let mid = SEAL_CELLS / 2;
+    for (reach, gray) in [(mid, 0), (mid - 2, 255)] {
+        for j in -reach..=reach {
+            // (as relief.rs draws a disc: the cells whose middle is within half of one of its edge)
+            let half = (0..=reach).rev().find(|i| 4 * (i * i + j * j) <= (2 * reach + 1) * (2 * reach + 1)).unwrap_or(0);
+            canvas_fill(c, Rect::new(x + (mid - half) * cell, y + (mid + j) * cell, (2 * half + 1) * cell, cell), gray);
+        }
+    }
+    let from = mid - SEAL_PICTURE as i32 / 2;
+    for (j, row) in seal.iter().enumerate() {
+        for (i, _) in row.bytes().enumerate().filter(|(_, b)| *b == b'#') {
+            canvas_fill(c, Rect::new(x + (from + i as i32) * cell, y + (from + j as i32) * cell, cell, cell), 0);
+        }
     }
 }
 
@@ -872,7 +929,13 @@ pub fn ui_emblem(c: &mut Canvas, cx: f32, cy: f32, r: f32, ink: u8, bg: u8) {
 }
 
 pub fn ui_init(dpi: f32) {
-    G_SCALE.set(if dpi > 50.0 { dpi / 300.0 } else { 1.0 });
+    let dpi = if dpi > 50.0 { dpi } else { 300.0 };
+    G_DPI.set(dpi);
+    G_SCALE.set(dpi / 300.0);
+}
+/// The density in use: what `ui_init` was last given, 300 where that was none.
+pub fn ui_dpi() -> f32 {
+    G_DPI.get()
 }
 /// scales a 300-dpi pixel size to the current dpi
 pub fn ui_px(px_at_300dpi: f32) -> i32 {

@@ -1,4 +1,5 @@
-//! theme.rs: the themes, each one row of a table (`ThemeSpec`, issue #627), and drawing in a given one (`ui_in_theme`).
+//! theme.rs: the themes, each one row of a table (`ThemeSpec`, issue #627), and drawing in a given one (`ui_in_theme`)
+//! or in a whole given look (`ui_in_look`, issue #659).
 //!
 //! A row is data. A measure in it is a number of pixels at 300 dpi, turned into the screen's where it is used
 //! (`ui_px`). Where the themes draw a thing in another shape, the row holds a value of a small enum named for the
@@ -459,6 +460,10 @@ pub struct ThemeSpec {
     pub mono: Mono,
     /// how a list's labels come down in size
     pub label_fit: LabelFit,
+    /// the size of the profile page's text, and of the names under what it shows: the pixel faces draw in whole steps, so
+    /// what reads alike is another number in each
+    pub page_body: f32,
+    pub page_caption: f32,
 
     // the share pages (httpd.rs)
     /// how the pages set their text: their fonts, and the rules of web/studio.css and web/live.css for them
@@ -535,6 +540,8 @@ const GOTHIC: ThemeSpec = ThemeSpec {
     count_face: FontFace::Fixed,
     mono: Mono::Fixed,
     label_fit: LabelFit::Each,
+    page_body: 40.0, // (two of the screen's pixels for one of Jersey 10's: at 44 it is three)
+    page_caption: 34.0,
 
     share_type: ShareType::Pixel,
 };
@@ -608,6 +615,8 @@ const CLASSIC: ThemeSpec = ThemeSpec {
     count_face: FontFace::Fixed,
     mono: Mono::Fixed,
     label_fit: LabelFit::Each,
+    page_body: 44.0,
+    page_caption: 34.0,
 
     share_type: ShareType::Family,
 };
@@ -682,6 +691,8 @@ const RETRO: ThemeSpec = ThemeSpec {
     count_face: FontFace::Regular,
     mono: Mono::Text,
     label_fit: LabelFit::Together,
+    page_body: 44.0,
+    page_caption: 40.0,
 
     share_type: ShareType::Family, // (Cozette is one of font.rs's families, or the one chosen)
 };
@@ -712,22 +723,37 @@ pub fn spec() -> &'static ThemeSpec {
 /// font chosen for it. What was in use is in use again after it, also when `f` panics (a release build ends there), and
 /// one may be run inside another. Nothing is loaded for it, and nothing leaves the glyph cache but what a full cache drops.
 ///
-/// It is for a page drawn as its owner has it, over screens in the theme of whoever looks at it (no screen does so
-/// yet). `f` draws: a family set in it is taken back with the rest, but a font file set or let go in it
-/// (`font_set_own`, `font_set_sample`) is not.
+/// `f` draws: a family set in it is taken back with the rest, but a font file set or let go in it (`font_set_own`,
+/// `font_set_sample`) is not. A page drawn as its owner has it, with the font they chose and at a density of its own, is
+/// `ui_in_look`'s.
 pub fn ui_in_theme<R>(theme: UiTheme, f: impl FnOnce() -> R) -> R {
+    ui_in_look(theme, None, ui_dpi(), f)
+}
+
+/// `f` run in a whole look: `theme`'s row, its text in `family` (font.rs FONT_FAMILIES; None, or one this device does not
+/// have, is the theme's own) and the measures of a screen of `dpi`. It is for a page that looks as its owner has it on
+/// whatever device and in whatever theme it is looked at, and it keeps ui_in_theme's word: what was in use is in use again
+/// after it, after a panic too, it nests, and it loads nothing.
+///
+/// The rooms in a box, the heights of a rule and every length come from the look, so what is drawn in one must be laid
+/// out in the same one, and what is not the page's (a header, a button, a toast) is drawn outside it.
+pub fn ui_in_look<R>(theme: UiTheme, family: Option<usize>, dpi: f32, f: impl FnOnce() -> R) -> R {
     // (put back as it is dropped: at the end, or as a panic goes past)
     struct Before {
         theme: UiTheme,
         fonts: FontsInUse,
+        dpi: f32,
     }
     impl Drop for Before {
         fn drop(&mut self) {
             G_THEME.set(self.theme);
             font_use_again(self.fonts);
+            ui_init(self.dpi);
         }
     }
-    let _before = Before { theme: G_THEME.replace(theme), fonts: font_use_theme(theme, THEME_FONTS[theme as usize].default) };
+    let family = family.filter(|&k| k < FONT_FAMILIES.len()).or(THEME_FONTS[theme as usize].default);
+    let _before = Before { theme: G_THEME.replace(theme), fonts: font_use_theme(theme, family), dpi: ui_dpi() };
+    ui_init(dpi);
     f()
 }
 
@@ -914,6 +940,94 @@ mod tests {
             nothing_chosen();
         }
         ui_set_theme(UiTheme::Gothic);
+    }
+
+    // A drawing in a given look is the one a device makes that has this theme, this font and this density set in the usual
+    // way, whatever is in use; a family it does not have is the theme's own; and what was in use is in use after it, one
+    // inside another, and after a panic in it.
+    #[test]
+    fn a_drawing_in_a_given_look_leaves_the_one_in_use_alone() {
+        ui_init(300.0);
+        assert_eq!(font_init(), 0);
+        nothing_chosen();
+        // (every theme, its own font and one of another, at a page's density and at one that rounds)
+        let looks = UiTheme::ALL.iter().flat_map(|&t| [None, Some(1)].into_iter().flat_map(move |f| [300.0, 212.0].map(|dpi| (t, f, dpi)))).collect::<Vec<_>>();
+        let usual = looks.iter().map(|&(t, f, dpi)| {
+            nothing_chosen();
+            if f.is_some() {
+                font_set_theme_family(t, f);
+            }
+            ui_init(dpi);
+            ui_set_theme(t);
+            drawing()
+        });
+        let usual = usual.collect::<Vec<_>>();
+        nothing_chosen();
+        assert!(usual[0] != usual[1], "the drawing shows its density");
+        assert!(usual[4] != usual[6], "and its font");
+
+        let state = || (in_use(), ui_dpi(), ui_px(1000.0), ui_text_size());
+        for (t, family, dpi) in [(UiTheme::Retro, None, 300.0), (UiTheme::Classic, Some(2), 227.0), (UiTheme::Gothic, Some(4), 331.0)] {
+            nothing_chosen();
+            ui_init(dpi);
+            ui_set_theme(t);
+            if family.is_some() {
+                font_set_theme_family(t, family);
+            }
+            let before = state();
+            for (k, &(lt, lf, ld)) in looks.iter().enumerate() {
+                assert!(ui_in_look(lt, lf, ld, drawing) == usual[k], "{:?} over {t:?}", looks[k]);
+                assert!(state() == before, "in use after {:?}", looks[k]);
+                if lf.is_none() {
+                    // a font this device lacks
+                    assert!(ui_in_look(lt, Some(FONT_FAMILIES.len()), ld, drawing) == usual[k], "{:?}", looks[k]);
+                    assert!(ui_in_look(lt, Some(usize::MAX), ld, ui_theme) == lt);
+                }
+                // another inside it, which panics, and the outer one goes on in its own
+                let (nt, nf, nd) = looks[(k + 5) % looks.len()];
+                let r = catch_unwind(AssertUnwindSafe(|| {
+                    ui_in_look(lt, lf, ld, || {
+                        let r = catch_unwind(AssertUnwindSafe(|| {
+                            ui_in_look(nt, nf, nd, || {
+                                assert!(drawing() == usual[(k + 5) % looks.len()]);
+                                resume_unwind(Box::new(1))
+                            })
+                        }));
+                        assert!(r.is_err() && drawing() == usual[k], "{:?}: after a panic inside another", looks[k]);
+                        // a theme's look keeps the density it is used at
+                        assert_eq!(ui_in_theme(nt, ui_dpi), ld);
+                        resume_unwind(Box::new(2))
+                    })
+                }));
+                assert_eq!(r.unwrap_err().downcast_ref::<i32>(), Some(&2), "the panic goes on");
+                assert!(state() == before, "in use after a panic in {:?}", looks[k]);
+            }
+        }
+        ui_init(300.0);
+        nothing_chosen();
+        ui_set_theme(UiTheme::Gothic);
+    }
+
+    // The profile page's two sizes: no text of it is under the small size, a caption is no larger than the text, and in a
+    // pixel face each is a whole step that stays where it is a pixel or two away, so no rounding moves it to another.
+    #[test]
+    fn the_pages_text_sizes_are_whole_steps() {
+        ui_init(300.0);
+        assert_eq!(font_init(), 0);
+        nothing_chosen();
+        for t in UiTheme::ALL {
+            ui_in_theme(t, || {
+                let (body, caption) = (spec().page_body, spec().page_caption);
+                assert!(caption >= ui_small_size() && body >= caption && body <= ui_text_size(), "{t:?}");
+                for px in [body, caption] {
+                    let w = |px: f32| font_measure(FontFace::Regular, px, "Hamburg 12 aeiou");
+                    assert!(w(px) > 0);
+                    if spec().grays == Grays::Cut || spec().share_type == ShareType::Pixel {
+                        assert!([-1.0, 1.0].iter().all(|d| w(px + d) == w(px)), "{t:?} at {px}");
+                    }
+                }
+            });
+        }
     }
 
     // With the fonts up and no settings read yet, each theme draws as it does with nothing chosen (THEME_FONTS).

@@ -25,6 +25,7 @@ pub const RETRO: &[(&str, [u32; 3])] = &[
     ("kit buttons", [0x27844bd0, 0x48162d78, 0x2deeaa32]),
     ("kit menus", [0x33bbec4f, 0x1596fd40, 0x5e9c623f]),
     ("kit tiles", [0x33c2a556, 0x339e7ea6, 0xde9d6417]),
+    ("leaders and seals", [0x4abd8496, 0x77f33b15, 0x4abd8496]),
     ("lists", [0xab8f9cd6, 0x20a67675, 0x83fc1901]),
     ("measures", [0xa0ed1458, 0x0c9996dc, 0xe28392e6]),
     ("New pixel art's place", [0x0c12eec8, 0x4687e8fd, 0xfe629333]),

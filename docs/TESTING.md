@@ -4371,6 +4371,34 @@ Not yet run on a device. On a Kindle Scribe:
    Literata in Retro, and the other two as they were?
 5. **An app and a widget** you have installed: do their buttons, sheets and text draw in the style, with nothing cut?
 
+## 2.5, the profile page (issue #659): its tests, its pictures and device checks
+
+What holds it: the tests in profilefile.rs, profilelayout.rs, profileview.rs and profile.rs (`cargo test --features sim --lib
+profile`), tests/test_fsview.rs for the folder, z_profile_1_page.qs (a page with everything on it, the count behind it,
+sideways, back) and z_profile_2_first.qs (the page of a new owner, whose ink is counted while a finger is on Back),
+z_page_management.qs (the page opened from a notebook's Settings, and its X), y_all_screens, and `make l10n-check`'s
+`profile-two-*` and `profile-column-*` (every block and every mark, in each language and style).
+
+**Its pictures** are made by the program from a made-up owner: `make headless`, then
+
+```
+python3 -I tests/profile_pictures.py OUT [NAME...]
+```
+
+makes 17 of them in OUT: each layout in each style, the first page in each, the 57 px text to compare, a 1404x1872 screen and
+one held sideways. After a change of the drawing look at all of them at full size: a page can pass every test and be ugly.
+
+Not yet run on a device. On a Kindle Scribe:
+
+1. **The first time**: Settings, the first row, Profile. Does the page come at once, with "Counting..." where numbers will be?
+   Leave it before they come and open it again: does the count go on? When they come, does only that part change, with
+   no flash? How long did it take, and for how many pages (the log has both)?
+2. **The second time**: are the numbers there at once, and is what was written since in them after a moment?
+3. **Its look**: in each of the three styles, is every line sharp, are the dots of the ledger even and black, and is the
+   smallest text readable at arm's length?
+4. **Sideways, and on a smaller screen**: is the whole page there, each line as thick as the next and its text still readable?
+5. **Writing during a count**: open the page in a large library, go back at once and write. Is the ink as quick as ever?
+
 ## 2.5, Custom layouts and planners (issue #493): device checks
 
 Not yet run on a device. The Mac's tests cover the model, drawing, storage, the builder's fit on 1404 x 1872, 1860 x

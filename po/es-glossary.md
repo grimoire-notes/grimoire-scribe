@@ -252,6 +252,21 @@ require abbreviating *Actualizaciones*. Record-card refusal lines are tested in 
 | From a notebook... (Templates) | **Desde un cuaderno...** | As *Desde un archivo...*. |
 | Trash; Empty trash (chip, question); its entries; for good | **Papelera**; **Vaciar papelera**, *¿Vaciar la papelera?*; **elementos**; **para siempre** | The toast says *espacio liberado: %s*, so no verb has to agree with a size. |
 
+## The profile page (2.5, issue #659)
+
+One page about its owner, drawn at one size: a line of the ledger has 620 px for its label, its dots and its value, and a
+mark's name 288 px, about sixteen letters in the widest face.
+
+| English | Spanish | Alternatives, notes |
+| --- | --- | --- |
+| Profile | **Perfil** | |
+| Ledger | **Cuentas** | *Libro de cuentas* is the thing itself, longer than a heading wants; *Registro* reads as signing up. |
+| Favorite tool (a line of the ledger, a pen's name its value) | **Más usada** | *Herramienta favorita* leaves no room for *Marcador fino* beside it. Feminine for *herramienta*. |
+| Mostly: writing, marked up, drawing, pixel art, typing | **Sobre todo**: **escritura**, **anotación**, **dibujo**, **pixel art**, **texto** | |
+| Stamps; First notebook, First markup, Every pen, Kilometer of ink | **Sellos**; **Primer cuaderno**, **Primer apunte**, **Cada herramienta**, **Un km de tinta** | *Primera anotación* is a letter too long. *Herramienta* for a pen, as in Tool Settings. |
+| Shelf; Featured; A note | **Estante**; **Destacado**; **Una nota** | *Destacado* as in the Store. |
+| the thousands' mark (128,400) | a no-break space (*128 400*) | The comma and the point each mean the decimals in some Spanish-speaking countries; the space in none. |
+
 ## Grimacs (2.5, issue #492)
 
 Emacs's own names stay as they are, never translated: command names (*org-roam-node-find*, *recover-this-file*), key

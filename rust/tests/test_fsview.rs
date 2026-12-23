@@ -88,6 +88,8 @@ fn zones_by_name_in_any_case() {
         (b"grimoire/app", false, FsZone::Refused),
         (b"grimoire/.cache", false, FsZone::Refused),
         (b"grimoire/bluetooth", false, FsZone::Refused),
+        (b"grimoire/profile", false, FsZone::Refused),
+        (b"grimoire/Profile/profile.ini", false, FsZone::Refused),
         (b"grimoire/PDFs/School/x.pdf", false, FsZone::ReadOnly),
         (b"grimoire/PDFs/School/x.pdf", true, FsZone::Refused),
         (b"grimoire/pdfs", true, FsZone::Refused),

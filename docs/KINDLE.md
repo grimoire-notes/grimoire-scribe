@@ -1474,6 +1474,13 @@ Calibrate pen and touch (the owner's order of 2026-11-04), and its bottom row KO
 Gestures, Updates and Done. Shortcuts holds Enable shortcuts, each keyboard's or controller's own shortcuts,
 Buttons... and Reload shortcuts.ini; Pair holds Bluetooth controller and Pair a controller...
 (docs/SHORTCUTS.md). Until 2.0.0-beta.2 both were one Controller sheet behind the bottom row's button.
+Settings > General > Profile, its first row, opens one page about you: a picture, your name, what your ink adds up to
+(strokes, pages, notebooks, the pen you use most, how your pages divide into notes and drawings), the marks you have
+earned and a shelf of notebooks. Grimoire counts your ink when you open the page, and only then: the first time it says
+"Counting..." until the numbers are there, which takes longer the more you have written, and you may leave the page
+meanwhile. Afterwards it opens with the numbers of last time and brings them up to date. A mark you earned stays, also when
+you delete the notebook it came from. What the page holds is in `grimoire/profile/` on this device and goes nowhere: it is
+in no export, no share and no log. In this version the page is shown but cannot be set up on the device yet.
 With Enable shortcuts on, a paired keyboard types into whichever of Grimoire's keyboards is open (a name, Find, a
 page number, a password, a search): its letters, digits, punctuation and Space as the keys do (the US layout, with
 Shift), Backspace deletes, Enter is Done and Esc is Cancel; with none open its keys do what they did.

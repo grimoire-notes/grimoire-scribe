@@ -81,6 +81,8 @@ pub enum Label {
     Style,
     Font,
     Language,
+    /// The profile page, with the name on it (2.5, issue #659).
+    Profile,
     SideButton,
     Eraser,
     Mirror,
@@ -97,6 +99,8 @@ pub enum Label {
 /// What a row does. `library::setting_hit` maps it to the hit id that `act` already handles.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SettingId {
+    /// Settings > General > Profile (issue #659): the profile page (profile.rs)
+    Profile,
     Display,
     Theme,
     DarkMode,
@@ -293,7 +297,7 @@ pub const DISPLAY_NO_LIGHT: &str = n_("Display");
 /// The Settings page, category by category and row by row. Keep this table in the order the
 /// page shows; the layout never hardcodes a category or a row.
 // TRANSLATORS: Settings' categories, down the left of its page, each with its icon: General's
-// (language, updates, Wi-Fi, Kindle notebooks), Display's (front light, theme, dark mode, font, rotation, zoom), Sleep &
+// (your profile page, language, updates, Wi-Fi, Kindle notebooks), Display's (front light, theme, dark mode, font, rotation, zoom), Sleep &
 // Clock's (sleep screen, timer, clock), the Pen's (tool settings, its button, the eraser, calibration, ink edges, gray
 // ink),
 // Controls'
@@ -301,6 +305,8 @@ pub const DISPLAY_NO_LIGHT: &str = n_("Display");
 // darker lines in imported PDFs).
 pub static CATEGORIES: &[Category] = &[
     Category::new(n_("General"), IconKind::Gear, &[
+        // (its label, with the name on the page: library.rs's Label::Profile)
+        Item::value(IconKind::Rename, Label::Profile, SettingId::Profile),
         Item::value(IconKind::Language, Label::Language, SettingId::Language),
         Item::open(IconKind::Update, n_("Updates"), SettingId::Updates).when(Show::Updates),
         // TRANSLATORS: (Settings) the row that opens the Wi-Fi submenu: the radio and the Kindle's
@@ -425,6 +431,7 @@ mod tests {
         assert_eq!(
             ids(0),
             vec![
+                SettingId::Profile,
                 SettingId::Language,
                 SettingId::Updates,
                 SettingId::Wifi,
@@ -440,28 +447,28 @@ mod tests {
         assert_eq!(ids(3), vec![SettingId::PenFeel, SettingId::SideButton, SettingId::EraserMode, SettingId::Calibration, SettingId::InkEdges, SettingId::GrayInk]);
         assert_eq!(ids(4), vec![SettingId::Shortcuts, SettingId::Pair, SettingId::Gestures, SettingId::GrimacsKeyboard]);
         assert_eq!(ids(5), vec![SettingId::KOReader, SettingId::Mirror, SettingId::AboutDevice, SettingId::DarkerLines, SettingId::Developer]);
-        assert_eq!(CATEGORIES.iter().map(|c| c.items.len()).sum::<usize>(), 31);
+        assert_eq!(CATEGORIES.iter().map(|c| c.items.len()).sum::<usize>(), 32);
         // (Developer mode, last of System: an on/off row, off unless settings.ini says developer=1)
         assert_eq!(text(5, 4), "Developer mode: install from repositories");
         assert!(matches!(CATEGORIES[5].items[4].check, Check::Developer));
 
         assert_eq!(text(2, 0), "Sleep settings");
         assert_eq!(text(2, 1), "Status bar");
-        assert_eq!(text(0, 2), "Wi-Fi");
-        assert!(matches!(CATEGORIES[0].items[3].label, Label::Link));
-        assert_eq!(text(0, 4), "Pair a computer");
-        assert_eq!(text(0, 5), "Paired computers");
-        assert_eq!(text(0, 6), "Import Kindle notebooks");
+        assert_eq!(text(0, 3), "Wi-Fi");
+        assert!(matches!(CATEGORIES[0].items[4].label, Label::Link));
+        assert_eq!(text(0, 5), "Pair a computer");
+        assert_eq!(text(0, 6), "Paired computers");
+        assert_eq!(text(0, 7), "Import Kindle notebooks");
         // (the link's three rows go with the platform's link: a port that does not keep the network up hides them)
-        for j in 3..6 {
+        for j in 4..7 {
             assert!(matches!(CATEGORIES[0].items[j].show, Show::Link));
         }
         assert!(!Show::Link.visible(Services::without("link")) && Show::Link.visible(Services::ALL));
         assert_eq!(text(5, 0), "KOReader");
         assert_eq!(text(5, 2), "About: device and storage");
         assert!(matches!(CATEGORIES[1].items[0].label, Label::Display));
-        assert!(matches!(CATEGORIES[0].items[1].show, Show::Updates));
-        assert!(matches!(CATEGORIES[0].items[2].show, Show::Wifi));
+        assert!(matches!(CATEGORIES[0].items[2].show, Show::Updates));
+        assert!(matches!(CATEGORIES[0].items[3].show, Show::Wifi));
         assert!(matches!(CATEGORIES[3].items[3].show, Show::Calibration));
         assert!(matches!(CATEGORIES[4].items[1].show, Show::Pairing));
         assert!(matches!(CATEGORIES[5].items[0].show, Show::KOReader));
@@ -485,7 +492,8 @@ mod tests {
         assert!(matches!(CATEGORIES[1].items[5].check, Check::PinchZoom));
         assert!(matches!(CATEGORIES[3].items[1].label, Label::SideButton));
         assert!(matches!(CATEGORIES[3].items[2].label, Label::Eraser));
-        assert!(matches!(CATEGORIES[0].items[0].label, Label::Language));
+        assert!(matches!(CATEGORIES[0].items[0].label, Label::Profile));
+        assert!(matches!(CATEGORIES[0].items[1].label, Label::Language));
         assert!(matches!(CATEGORIES[5].items[1].label, Label::Mirror));
         assert!(matches!(CATEGORIES[5].items[1].check, Check::MirrorPdf));
         assert!(matches!(CATEGORIES[5].items[3].label, Label::DarkerLines));

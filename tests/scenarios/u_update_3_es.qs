@@ -11,8 +11,8 @@ tap library settings
 wait 200
 tap library settings.cat.0
 wait 100
-expect library.ui_at.1233.505 is updates
-tap 1233 505
+expect library.ui_at.1233.639 is updates
+tap 1233 639
 wait 200
 shot 01-updates
 waitfor library.update is newer 9.0.0-beta.9

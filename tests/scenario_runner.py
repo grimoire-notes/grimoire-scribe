@@ -732,6 +732,15 @@ def l10n(args, hooks):
                 t = task(n, 'tests/l10n/grimacs.qs', f'{b}/scen/l10n/{n}',
                          [('GRIMOIRE_LANG', lang), ('GRIMOIRE_CHECK_FIT', '1')], inis[style], 5.0)
                 t.generate = g['generate']
+        # The profile page (2.5, issue #659) with every block and mark there is, in every language and style: the narrow
+        # column of the ledger, and the layout with room for all the marks' names.
+        for lang in langs:
+            for style in styles_for(lang):
+                for layout in ('two', 'column'):
+                    n = f'profile-{layout}-{lang}-{style}'
+                    t = task(n, 'tests/l10n/profile.qs', f'{b}/scen/l10n/{n}',
+                             [('GRIMOIRE_LANG', lang), ('GRIMOIRE_CHECK_FIT', '1'), ('GRIMOIRE_BG_DELAY_MS', '1500')], inis[style], 1.0)
+                    t.generate = f'tests/profile_fixture.py --every --layout {layout}'
     for t in tasks:
         t.serial = t.name in args.serial
     run_all(tasks, args, hooks)

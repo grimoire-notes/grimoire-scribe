@@ -285,8 +285,13 @@ notebook.ini write in store.rs, `libindex_note_gone` in `store_delete`, `libinde
 read again at the next check by its three stamps.
 
 The ink ledger (2.5, issue #625, docs/FORMAT.md Ink ledger) is Rust only too: `inkledger.rs` (root/ink-ledger.ini:
-what each page's ink adds up to), `BgKind::InkLedger` in bgjob.rs and `compact_listed_pages` in bgwork_compact.rs. No
-screen shows it yet: a screen that does calls `inkledger_refresh` as it opens and draws `inkledger_totals`.
+what each page's ink adds up to), `BgKind::InkLedger` in bgjob.rs and `compact_listed_pages` in bgwork_compact.rs. The profile
+page shows it: it calls `inkledger_refresh` as it opens and reads `inkledger_totals`.
+
+The profile page (2.5, issue #659, docs/DESIGN.md, The profile page) is Rust only: `profile.rs` (`ScreenId::Profile`, 7;
+SCR_COUNT 8 here), `profileview.rs`, `profilelayout.rs`, `profilefile.rs` (root/profile/), `ui_leader` and `ui_seal` in ui.rs,
+`ui_in_look` in theme.rs, Settings' Profile row, the `profile.*` probes. The C tree's Files would list the folder
+root/profile/ as any folder; it reads nothing in it.
 
 Text notes (2.4, issue #405) are Rust only too: `textedit.rs`, `notemd.rs` and `textnote.rs`, `ScreenId::Text`
 (SCR_COUNT is 6 here), Files' text rows, its Notes place and New text note button (browser.rs), `notes` in

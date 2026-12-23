@@ -28,7 +28,9 @@ makes the page previews job's drawing of a dense page (a page file of 512 KB or 
 milliseconds longer, as a Kindle
 takes seconds, and `GRIMOIRE_SIM_CORES` stands for the number of cores the background jobs see (under 3:
 no second job process beside the first). `GRIMOIRE_LEDGER_SLICE_MS` is how long one run of the ink ledger reads pages
-(4000 without it; 0: one page a run, tests/test_inkledger.rs). `GRIMOIRE_SIM_BACKLINKS_STEP_MS` (headless runner only) makes
+(4000 without it; 0: one page a run, tests/test_inkledger.rs; 1 in z_profile_*.qs, so that "Counting..." can be seen).
+`GRIMOIRE_SIM_PAGE_BODY=PX` (30 to 60) is the size of the profile page's text in place of its theme's, for a picture to
+compare with (tests/profile_pictures.py). `GRIMOIRE_SIM_BACKLINKS_STEP_MS` (headless runner only) makes
 each idle tick of the backlinks cache's check take that many milliseconds longer (a tick with no check
 under way is not slowed), as a loaded runner reads the notebooks slower:
 tests/scenarios/z_links_3_bar_learns.qs runs with 60, so its check of 120 notebooks takes over 11 s
@@ -574,6 +576,9 @@ the Covers view `files.row.N` and `files.item.NAME` tap a tile (it has no `...`)
 | `textnote.undo`, `textnote.redo` | how many steps undo, and redo, can take now (0 for a note just opened, and for a read-only one) |
 | `textnote.find`, `textnote.find.count` | 1 while the find line (Ctrl+F) is up, else 0; the match it selected, its number from 1 and how many there are (`2/5`), `0/0` before a match and when there is none |
 | `textnote.links`, `textnote.line.N.shown`, `textnote.line.N.links`, `textnote.line.N.todo`, `textnote.line.N.underline`, `textnote.line.N.strike` | (2.5, issue #492) how many links' parts are on the screen; visual line N as drawn (a link's target collapsed to its scheme and `…` while the caret is off its line); its paragraph's links, TODO keywords, underlined and struck parts, each joined by `\|`. `textnote.line.N.style` adds `h7`, `h8`, `partial` (a `[-]` box), `title` (`#+title:`), `keyword`, `drawer`, `comment` and `table` (docs/GRIMACS.md section 3.5) |
+| `profile.blocks`, `profile.left_off` | the profile page (2.5, issue #659, Rust only; tests/scenarios/z_profile_*.qs): the blocks on it by their words in profile.ini, `masthead` first, and the ones there was no room for |
+| `profile.ledger`, `profile.stamps` | the ledger's lines as they read, a `|` between two; the marks earned, by their ids, each with its month where it has one |
+| `profile.counting`, `profile.rect`, `profile.at.X.Y` | `1` while the count the page started runs; where the page is on the screen (`x y w h`: smaller than 1760 x 2016 where it does not fit); what is at a point of the screen: `back`, `close`, a block's word, `page` between the blocks, or empty off the page |
 | `grimacs.open`, `grimacs.from` | (2.5, issue #492; docs/GRIMACS.md section 2.8) `1` while Grimacs is open (in front, or left for a page or the Graph it opened), else `0`; where its Back returns: `library`, `apps`, `page`, `graph` or `files` |
 | `grimacs.buffer`, `grimacs.buffers`, `grimacs.buffer.list`, `grimacs.file` | the buffer shown (`*dashboard*`, a file's name), how many file buffers there are, every buffer's name joined by `\|`, and the shown file's path relative to Notes |
 | `grimacs.text`, `grimacs.disk`, `grimacs.disk.bytes`, `grimacs.caret`, `grimacs.selection`, `grimacs.mark`, `grimacs.lines` | the buffer's text, its file as it is on the storage now and that file's size (`-` when there is none); the caret (a byte offset), the text selected, `1` while the mark is set; how many visual lines. Text is written as `textnote.text` is |
@@ -643,7 +648,7 @@ shows what the app holds.
 | `keyboard.clipboard` | what the keyboard's Cut or Copy took last (`keyboard_clipboard`: typed text, never the lasso's ink), empty before the first (the runner answers this one too; 2.1.0-beta.2) |
 | `link.opened` | the last address the app handed the simulated system to open (`sys_open_link`, with `GRIMOIRE_SIM_OPENS_LINKS=1`), empty before the first (the runner answers this one) |
 | `clipboard.system` | the simulated system clipboard's text (`GRIMOIRE_SIM_CLIPBOARD`, which Grimacs's kills replace), empty when there is none (the runner answers this one) |
-| `screen` | `library`, `editor`, `penset` (pen feel), `calib`, `share` or `text` (a text note, 2.4) |
+| `screen` | `library`, `editor`, `penset` (pen feel), `calib`, `share`, `text` (a text note, 2.4) or `profile` (the profile page, 2.5) |
 | `toast` | the toast showing, empty if none |
 | `toast.rect` | where the visible toast is, `x y w h` in screen pixels, empty if none |
 | `notice` | the staying notice on the panel (`app_notice`, 2.1: a job's progress drawn in the toast's place until its user clears it), empty if none; a toast goes over it for its time and it comes back after |
