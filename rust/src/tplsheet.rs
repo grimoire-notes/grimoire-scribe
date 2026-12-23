@@ -143,7 +143,8 @@ fn templates_sheet_rect(a: &App, new_notebook: bool, g: &mut PaperGrid) -> (Rect
 /// A paper tile's label, under the tile (tile: its rect; gap: the grid's): on one line, centred,
 /// or on two lines no wider than the tile when it is wider than the tile (a break after a comma
 /// preferred: "Narrow," over "no margin"), so that labels side by side never run into each other.
-/// In bold for the selected tile, on as many lines as it has in regular. Where two lines no wider than the tile
+/// In bold for the selected tile, on as many lines as it has in regular (or two, where a pixel font's bold needs them).
+/// Where two lines no wider than the tile
 /// would break a word, or take more than two, in the face it is drawn in (a tile narrower than its labels were made
 /// for, a longer word in another language, or the bold's wider lines: #361), they take the tile and the gap beside it
 /// less PAPER_LABEL_CLEAR, centred on the tile: two such labels side by side keep that much apart.
@@ -151,8 +152,10 @@ pub fn paper_tile_label(c: &mut Canvas, tile: Rect, gap: i32, label: &str, selec
     let tr = tile;
     let lf = if selected { FontFace::Bold } else { FontFace::Regular };
     let ls = ui_small_size() * 0.9;
-    // By its regular width, so that a label keeps its lines when its tile is selected (in bold).
-    if font_measure(FontFace::Regular, ls, label) > tr.w {
+    // By its regular width, so that a label keeps its lines when its tile is selected (in bold). But a pixel font's bold
+    // is a whole design pixel a letter wider (#628, font_steps): one too wide for the one line's room takes two.
+    let too_wide = || font_steps(lf) && font_measure(lf, ls, label) > tr.w + gap;
+    if font_measure(FontFace::Regular, ls, label) > tr.w || too_wide() {
         let w = if label_wraps_whole(lf, ls, label, tr.w) { tr.w } else { tr.w.max(tr.w + gap - ui_px(PAPER_LABEL_CLEAR)) };
         font_draw_wrapped(
             c,

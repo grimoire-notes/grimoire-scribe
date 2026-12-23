@@ -572,17 +572,19 @@ pub fn gui_app_h() -> i32 {
 /// too wide too, two lines at the small size, broken at a space or between two CJK characters. Returns the size and
 /// the lines. A name that two lines do not hold either (a word wider than `w`, or a third line) is broken or cut
 /// short by font_draw_wrapped, which tells the fit check (GRIMOIRE_CHECK_FIT, make l10n-check) as it does of any
-/// text cut short.
+/// text cut short. (A pixel font's sizes are whole steps, #628: the smaller one counts by the size it is drawn at,
+/// and a name whose word only the step under the small size holds is set at that, on the lines it takes there.)
 pub fn gui_app_label_fit(label: &str, w: i32) -> (f32, i32) {
     let px = ui_small_size();
     if font_measure(FontFace::Bold, px, label) <= w {
         return (px, 1);
     }
     let fs = font_fit_px(FontFace::Bold, px, px * 0.8, label, w);
-    if fs > 0.0 {
+    if fs > 0.0 && font_drawn_px(FontFace::Bold, fs) >= font_drawn_px(FontFace::Bold, px) * 0.8 {
         return (fs, 1);
     }
-    (px, 2)
+    let ws = font_label_px(FontFace::Bold, px, label, w, 2);
+    (ws, if ws < px && font_measure(FontFace::Bold, ws, label) <= w { 1 } else { 2 })
 }
 
 /// An app's name under its square `sq`, centred in `label_w` (the row's step, so a long name may reach into the

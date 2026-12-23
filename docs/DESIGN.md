@@ -40,7 +40,7 @@ A desktop simulator (SDL3) and an SDL-free headless script runner exist for deve
 | common.h / util.c | Rect math, mm_to_px, clampf, time, logging, string helpers, dates (in the language in use) | - |
 | i18n.h/.c | the language in use, lookups in the embedded catalogs (po/*.mo) with English fallback, plural rules, the language list (see Languages) | common |
 | canvas.h/.c | 8-bit gray canvas, clip, fill, AA lines/discs, ink deposit, blit, downsample | common |
-| font.h/.c | stb_truetype text from embedded fonts; faces by role (regular, bold, title, caps, fixed) mapped per theme: Classic = its font (`FONT_FAMILIES`, Rust only, 2.1: Terminess Nerd Font Mono by default, cut down to Terminus's text and the Material Design icons the app draws, `assets/terminess-keep.txt`; or Atkinson Hyperlegible Next, Noto Sans or Literata, settings.ini `font=`: the family's Regular for text, its Bold for bold, titles and caps, each drawn at its own scale), Gothic = pixel faces Jersey 10 (text, labels; bold = overprinted one design pixel, sparing accents: see Text and the keyboard) and Jacquard 24 titles, drawn one bitmap pixel per design pixel and blown up to whole k x k blocks (no smoothing), or (#618) a font chosen for Gothic in its text, bold and caps, the titles still Jacquard 24 (`THEME_FACES`; each theme keeps its own choice, settings.ini `font_gothic=`); FIXED faces (paper labels) are Terminess in both, so pages never change with the theme. DotGothic16 is the Japanese fallback for kana and kanji in both themes | canvas |
+| font.h/.c | stb_truetype text from embedded fonts; faces by role (regular, bold, title, caps, fixed) mapped per theme: Classic = its font (`FONT_FAMILIES`, Rust only, 2.1: Terminess Nerd Font Mono by default, cut down to Terminus's text and the Material Design icons the app draws, `assets/terminess-keep.txt`; or Atkinson Hyperlegible Next, Noto Sans or Literata, or the pixel fonts Cozette and creep2 (#628), settings.ini `font=`: the family's Regular for text, its Bold for bold, titles and caps, each drawn at its own scale), Gothic = pixel faces Jersey 10 (text, labels; bold = overprinted one design pixel, sparing accents: see Text and the keyboard) and Jacquard 24 titles, drawn one bitmap pixel per design pixel and blown up to whole k x k blocks (no smoothing), or (#618) a font chosen for Gothic in its text, bold and caps, the titles still Jacquard 24 (`THEME_FACES`; each theme keeps its own choice, settings.ini `font_gothic=`); FIXED faces (paper labels) are Terminess in both, so pages never change with the theme. DotGothic16 is the Japanese fallback for kana and kanji in both themes | canvas |
 | paper.h/.c | page backgrounds (rules, staves); a kind it does not know draws blank ("Newer paper") | canvas |
 | brush.h/.c | tool params, pressure/tilt mapping, deterministic dab renderer, smoother | canvas |
 | page.h/.c | Stroke, Page, hit-test, page render, thumbnail | brush, paper |
@@ -624,6 +624,44 @@ draws them. White ink and the precise eraser make them.
   icon of that size is not drawn. A screen's text and icons are far under it. The files are
   static Regular and Bold instances of Google Fonts' variable fonts, cut to Latin, Latin-1, Latin
   Extended-A and General Punctuation (238 KB for the six: `assets/README.md`).
+- The pixel fonts (#628, Rust only). Cozette (a cell of 6 x 13 design pixels) and creep2 (5 x 11) are the last two
+  families of `FONT_FAMILIES`: their projects' bitmaps traced into outlines on a grid of 100 font units
+  (tools/fonts_pixel.py), drawn as Gothic's pixel faces are, one bitmap pixel a design pixel and then blown up to
+  whole k x k blocks (`K_UNIT`, `pixel_k`, `blow_up`). Their text is pure black and white (`blit_solid`: `blit`, which
+  mixes edges, leaves black text at 1 of 255, and the faces that drew before keep that). Neither has a Bold file:
+  their bold is the regular overprinted one design pixel to the right with the care for accents Gothic's has
+  (`pixel_bold`), and the share pages declare no bold face, so the browser makes one. Their letters are so narrow that
+  the gaps inside them are one design pixel wide, and the overprint would close them (Cozette's m a black block): in
+  these two and in a pixel font of the owner's own, ASCII too (`bold_is_made`), a gap of one design pixel between two
+  strokes that stands at the same place in two rows or more stays, moved one design pixel right, as every such gap does
+  in the few letters of `bold_keeps_gaps` (sharp s, o slash) in every pixel face. A gap a single row high, as beside a
+  step of a diagonal, closes. That changes 31 characters of Cozette (among them M N V W m v w 0 & @ #) and 21 of
+  creep2 (B K N 4 & @). A glyph borrowed from
+  Terminess Bold is not overprinted again (`FaceMap.fallback_too`: in Gothic's own faces it always has been).
+  Each scale makes the small letters as tall as Terminess's (0.42 of the line), and k is the whole number nearest
+  that; at 300 dpi:
+
+  | | small text (34 px) | body text (44 px) | a sheet's title (64 px) | Classic's page title (70.4 px) |
+  |---|---|---|---|---|
+  | Cozette, scale 0.91: blocks, line, small letters | 2, 26 px, 12 px | 3, 39 px, 18 px | 4, 52 px, 24 px | 5, 65 px, 30 px |
+  | creep2, scale 0.925 | 3, 33 px, 15 px | 4, 44 px, 20 px | 5, 55 px, 25 px | 6, 66 px, 30 px |
+  | Terminess: line, small letters | 34 px, 14.3 px | 44 px, 18.5 px | 64 px, 26.9 px | 70.4 px, 29.6 px |
+
+  A larger k for the title alone would fit too (Cozette at 0.93, creep2 at 1.0), further from Terminess's letters.
+  With small text in Cozette at 3 (a scale from 0.956 on; measured at 1.0) 17 labels of the screens are cut short in
+  English and Spanish, with body text in creep2 at 5 (from 1.125 on; measured at 1.13) 12. At the sizes above Cozette
+  cuts none, and creep2 four ("Narrow, no margin"; in Spanish "Fino, sin margen", "Copiar 3 páginas a un
+  cuaderno..." and "Para cambiar uno, mantenlo pulsado en la página."), for which all of creep2's text would have to
+  go a step down. So a label that a pixel font of #628 would cut short, or break a word of, is drawn one whole step
+  smaller when that shows it whole and is at least 0.6 of the size asked (font.rs, `step_down`, `label_px`): in
+  `font_draw_left`, `font_draw_centered` and `font_draw_wrapped`, never for a name, which "..." shortens by design,
+  and never in a face that is no pixel font of #628. Whoever measures a label before it is drawn, or draws several at
+  one size, asks for that size (`font_label_px`): a row of buttons (`ui_button_text_px`: all take the step one of them
+  needs), an app's name on the home (`gui_app_label_fit`, which goes on two lines rather than to a size that is drawn
+  far smaller: `font_drawn_px`), the share screen's own check of its lines. A paper's caption takes two lines where its
+  bold is too wide for one (`paper_tile_label`). The app kit's text keeps the role's size at every alignment
+  (docs/KIT.md), but for FIT, which is the label rule. The app kit's FONT number is the family's own (`FontFamily.kit`:
+  6 and 7), not its place in the list, as 4 and 5 were taken.
 - A font for every theme (#618, Rust only). Each theme keeps a choice of its own: a family, a font of the
   owner's own, or (a theme whose own faces are no family: Gothic) its own faces. font.rs holds the family
   chosen for each theme (`font_set_theme_family`, None for the theme's own faces) and the theme the custom
@@ -1115,7 +1153,7 @@ announcements: goingToScreenSaver draws the sleep screen, outOfScreenSaver is th
   it) and tests/l10n/templates.qs (the Templates sheet with templates in it, its `# copy:` line
   honoured) in each language and style; the styles include Classic in each other font of Settings >
   Font (`classic-atkinson`, `classic-noto-sans`, `classic-literata`) and Gothic with each font chosen for
-  it (`gothic-terminess`, `gothic-atkinson`, `gothic-noto-sans`, `gothic-literata`, #618) in English and
+  it (`gothic-terminess`, `gothic-atkinson`, `gothic-noto-sans`, `gothic-literata`, #618), and both in Cozette and creep2 (#628), in English and
   Spanish, and tests/l10n/fonts.qs and fonts-gothic.qs show the Font sheet in every language and every font. docs/TRANSLATING.md and
   docs/SIM.md have the rest.
 - Dependencies: HDRS holds the Makefile, VERSION and third_party/qrcodegen/qrcodegen.h besides
@@ -1133,7 +1171,7 @@ announcements: goingToScreenSaver draws the sleep screen, outOfScreenSaver is th
 - `make kindle` (zig cc -target arm-linux-musleabihf, static) -> build/kindle/grimoire
 - `make package` -> build/dist/Grimoire.zip. The licenses in its app/licenses: the GPL; the font
   licenses, which follow FONTS and FONTS_CLASSIC in the Makefile (each embedded font needs an
-  assets/<family>-OFL-1.1.txt whose family begins the font's file name); every
+  assets/<family>-OFL-1.1.txt, or <family>-MIT.txt, whose family begins the font's file name); every
   third_party/<dir>/LICENSE* or COPYING* as <dir>-LICENSE.txt and CREDITS* as <dir>-CREDITS.txt;
   the stb headers' license, extracted once into stb-LICENSE.txt; musl's COPYRIGHT, from `zig env`'s
   lib_dir; zig's LICENSE, found beside that lib_dir, as zig-compiler-rt-LICENSE.txt (zig cc links
@@ -1142,7 +1180,7 @@ announcements: goingToScreenSaver draws the sleep screen, outOfScreenSaver is th
   dfa-LICENSE.txt, each the head of its source (cutef8/utf8.c, cutef8/dfa.c) and its entry in
   FBInk's CREDITS, the only text the tree has for them. The recipe fails when it cannot find zig's
   LICENSE or musl's COPYRIGHT, or one of those notices. A vendored directory with no license file,
-  a font without its OFL text, or a missing notice fails package-check, and so does a change to
+  a font without its license text, or a missing notice fails package-check, and so does a change to
   FBINK_SRC until its notice is added. package-check also holds the size guard (the owner's
   decision D23, raised for 2.1.0-beta.2, for 2.2, on main after 2.2 for the Kindle binary, for 2.4, and for the zip
   and then the Kindle binary in the 2.5 wave): the Kindle binary under 18 MB (18,000,000 bytes) and the zip under
@@ -1257,12 +1295,13 @@ announcements: goingToScreenSaver draws the sleep screen, outOfScreenSaver is th
    Kindle's style (served from the binary, cached a year) and the language in use (Languages
    above): in Classic the font in use (Settings > Font; its Regular and Bold
    as 'Grimoire Text', the browser's serif, sans-serif or monospace after it, and Terminess as 'Grimoire
-   Mono' for the studio's command line). The server takes the style and the font as it starts, and again
+   Mono' for the studio's command line, and before the browser's own for the letters Cozette or creep2 lacks).
+   The server takes the style and the font as it starts, and again
    when either changes while it runs (Live view keeps it up across screens: the style row, the theme
    shortcut and a tap on a font in the Font sheet call `httpd_restyle`), so the next page a browser loads is in them;
    a page already open keeps its own until it loads again. The fonts' licenses go with them (Rust only): `/font/licenses.txt`
    holds the texts (Terminess's OFL, its Material Design icons' notice and the Apache License, the Gothic
-   fonts' and the Classic fonts' OFL), each font's answer names it in a `Link: rel="license"` header, and
+   fonts' and the Classic fonts' OFL, Cozette's and creep2's MIT License), each font's answer names it in a `Link: rel="license"` header, and
    the pages' style says where it is;
    every page is rendered at its notebook's page size (`store_read_page`), whichever Kindle
    renders it, and `X-Page-Size` says that size. The
@@ -3530,6 +3569,38 @@ its bytes.** Four parts keep it (`fontcheck.rs`, `userfonts.rs`, `font.rs`):
   the room it takes today. A custom font has no kerning (skrifa has no kerning API). Bold is `font_bold=`
   when it names a file, else the font's weight axis, else the Bold file of its family in the same folder, else
   overprint.
+- **A pixel font's grid** (#628). A font drawn in squares looks blurred and uneven at any size that gives a square no
+  whole number of screen pixels, so the check looks for one and font.rs draws by it. The check collects the points
+  of the outlines of A to Z, a to z and 0 to 9, which it reads anyway (`GridMarks`), and looks for the pitch: the font units
+  a design pixel takes, which need not be whole. There is one only if every side of those letters is horizontal or
+  vertical, every point is a whole number of pitches from the origin (give or take a unit, or 2% of the pitch, for a
+  font tool's rounding), the line is 6 to 64 pitches high, and the font has no weight axis; of several, the largest. (The
+  room for a pitch that all the points sit on may be a fraction of a step of the search, when a tool rounded every
+  coordinate down: it is worked out from the points at each step. And where a unit is about a design pixel, a side
+  that goes a unit across is a slanted one: no grid.)
+  One rule more: some side of a letter is one pitch long. Without it any font whose coordinates share a divisor has
+  a grid finer than its letters (a font of bars 100 and 140 units wide sits on 20, and a pixel font with one letter
+  half a pixel off on half its own), and would be drawn in blocks that are no pixels of its design. The pitch goes into the
+  verdict (`pitch=`), which is trusted no more than its other numbers: `sane()` holds it to the same 6 to 64.
+  Text is then drawn at `grid_blocks`' whole number of screen pixels a design pixel, the nearest to the size asked
+  that keeps the line within the check's 8 to 160 px, so every advance and the line are whole blocks. Where even one
+  screen pixel a design pixel would make the line more than a third too high (a font of 48 rows in small text) it is
+  drawn smooth, as before. So it is where whole blocks are too wide: a cell of 8 x 16, 9 x 18, 11 x 22 or 12 x 24 has
+  letters a tenth wider than Terminess's for their line, and at one of the text sizes the nearest whole number makes the
+  labels of the screens too long whatever the scale, and the one under it a text too small to read. The check then
+  settles the tallest line its strings fit at (`most_pm`, `most=` in the verdict: a line taller than that takes one
+  block fewer, and under 0.6 of the size asked the text is smooth, `Grid::blocks`), and the scale that leaves the fewest
+  of the three sizes smooth. At 300 dpi 8 x 16 and 9 x 18 are smooth in small text and in blocks of 2 and 3 in body
+  text and titles; 11 x 22 and 12 x 24 are in blocks of 1 in small text, smooth in body text and in blocks of 2 in
+  titles. A font whose strings fit has no such bound (`most=0`).
+  A glyph is looked at once, when it is made: on the grid, it is drawn at one pixel a design pixel
+  and blown up by the code of the embedded pixel faces; off it, as an icon patched into the font is, it is drawn smooth at
+  the size of the blocks (`rasterize_blocks`). Kana and kanji keep the size and the drawing they have in any font
+  of the owner's own. A Bold file counts only if its line has as many design pixels as the regular's
+  (`FaceFacts::takes_bold`); else, as with none, bold is the overprint by one design pixel. The strings that settle
+  the scale are measured at the whole sizes small text, body text and titles will be drawn at (`TEXT_SIZES`).
+  The caps are the same: the outline's, the 160 px, the greatest glyph and the cache's bytes, in which a bold bitmap
+  counts as its regular does. The Font sheet's preview is as tall as the blocks need (`preview_line`).
 - **The crash guard** (`grimoire/.font-inuse`): a font's mark is armed before its first use in a session and
   taken away by the first present after a custom face drew a glyph (`userfonts_screen_drawn`, called at the end
   of `app_flush`). An armed mark found at a start is a strike: one, and that start does not load the font; the

@@ -40,9 +40,14 @@ shot 04-page-2
 rotate 1
 wait 100
 expect library.sheet is font
-shot 05-page-2-sideways
-# (sideways a page holds twelve rows on the new Settings page, #115: all of them, from the first)
-shot 06-page-1-sideways
+# (sideways a page holds ten rows, two abreast under the six built-in ones, #628: turned, the sheet shows the
+# first, which holds the row that was on top)
+shot 05-page-1-sideways
+tap library font.next
+wait 50
+shot 06-page-2-sideways
+tap library font.prev
+wait 50
 tap library font.file:GrimoireTest-Regular.ttf
 wait 50
 expect library.font.sample is own

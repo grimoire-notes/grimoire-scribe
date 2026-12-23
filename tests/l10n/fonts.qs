@@ -1,5 +1,5 @@
 # make l10n-check runs this in every language, in Classic with each font of Settings > Font (Terminess,
-# Atkinson Hyperlegible Next, Noto Sans, Literata), with GRIMOIRE_CHECK_FIT=1: Settings' Display category with
+# Atkinson Hyperlegible Next, Noto Sans, Literata, Cozette, creep2), with GRIMOIRE_CHECK_FIT=1: Settings' Display category with
 # its Font row (the new Settings menu, #115), then the Font sheet with each family tapped (applied at once:
 # the sample and the sheet are drawn in it), upright and sideways, and Back, which keeps the font tapped.
 # (2.1, Rust only)
@@ -31,20 +31,34 @@ shot 05-font-noto-sans-sideways
 tap library font.literata
 wait 50
 shot 06-font-literata-sideways
+tap library font.cozette
+wait 50
+shot 07-font-cozette-sideways
+tap library font.creep2
+wait 50
+expect library.font.pick is creep2
+shot 08-font-creep2-sideways
 rotate 0
 wait 100
 expect library.sheet is font
-shot 07-font-literata
+shot 09-font-creep2
+tap library font.cozette
+wait 50
+expect library.font.pick is cozette
+shot 10-font-cozette
+tap library font.literata
+wait 50
+shot 11-font-literata
 tap library font.noto-sans
 wait 50
-shot 08-font-noto-sans
+shot 12-font-noto-sans
 tap library font.atkinson
 wait 50
-shot 09-font-atkinson
+shot 13-font-atkinson
 tap library font.terminess
 wait 50
 expect library.font.pick is terminess
-shot 10-font-terminess
+shot 14-font-terminess
 tap library font.cancel
 wait 50
 expect library.sheet is settings

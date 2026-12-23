@@ -215,6 +215,19 @@
   and a rename carries the setting along. The choice is `font_gothic=` (and `font_gothic_bold=`) in settings.ini,
   written only once Gothic has a font, so nothing changes until one is picked; older versions keep the lines and draw
   Gothic's own faces. The share pages keep Gothic's pixel look for now.
+- **Two pixel fonts, and pixel fonts of your own drawn sharp** (#628). Settings > Font offers Cozette and creep2, for
+  either style. Both are drawn as they were designed, each of their pixels a square of whole screen pixels, so text is
+  pure black on white with no gray edges: at 300 dpi small text, body text and titles are 2, 3 and 4 screen pixels a
+  design pixel in Cozette and 3, 4 and 5 in creep2. Their bold is the regular printed twice, a design pixel apart, with
+  the gaps inside a letter (between the stems of an m) kept open. Few
+  of creep2's letters go past Western European ones: Polish letters, for one, come from Terminess, on the share pages
+  too. A label that is too
+  long in one of them is drawn a whole size smaller instead of cut short. A font of your own that is a pixel font (its
+  letters and digits drawn in squares of one size) is now found out by the check and drawn the same way; an icon in it
+  that is not on its grid stays smooth, and so does its text at a size where whole squares would be too wide for the
+  screens. Your fonts are checked once more after the update. The values in settings.ini
+  are `cozette` and `creep2`; older versions keep the line and draw Terminess (in Gothic its own faces). Both fonts are
+  under the MIT License, whose texts are in the package and on the share pages.
 - **Find searches handwriting** (#595). With a recognizer installed (a new kind of package, beside widgets and apps),
   Grimoire reads the ink of every notebook's pages into text, on the device and in the background, and reads a page
   again when it changes. Find then offers the lines of handwriting that have what is typed, each with its page, after
