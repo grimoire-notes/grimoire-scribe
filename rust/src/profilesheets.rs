@@ -621,14 +621,14 @@ pub(crate) fn draw_question(s: &mut ProfileState, c: &mut Canvas) {
     let inside = ui_sheet(c, s.pop, "");
     // TRANSLATORS: asked before the profile page is laid out again as it first was (two lines of 980 px at 44 px in bold); under
     // it "Keep it" and "Start over".
-    let text = tr("Put the page back as it started?");
+    let text = tr("Put the layout back as it started?");
     let (bw, bh, line) = ((inside.w - gap()) / 2, ui_px(130.0), ui_px(62.0));
     let room = Rect { h: inside.h - bh - ui_px(20.0), ..inside };
     let lines = clampi(font_wrap_lines(FontFace::Bold, ui_text_size(), text, room.w, None), 1, 2);
     font_draw_wrapped(c, FontFace::Bold, ui_text_size(), Rect { y: room.y + (room.h - lines * line) / 2, h: lines * line, ..room }, text, 2, line, true, 0);
     hits_clear(&mut s.hits);
     let y = inside.y + inside.h - bh;
-    // TRANSLATORS: the answer to "Put the page back as it started?" that changes nothing (about 480 px at 44 px).
+    // TRANSLATORS: the answer to "Put the layout back as it started?" that changes nothing (about 480 px at 44 px).
     button(c, &mut s.hits, Rect::new(inside.x, y, bw, bh), c_("profile", "Keep it"), ButtonStyle::Plain, S_KEEP, 0);
     button(c, &mut s.hits, Rect::new(inside.x + inside.w - bw, y, bw, bh), tr("Start over"), ButtonStyle::Primary, S_OVER, 0);
 }

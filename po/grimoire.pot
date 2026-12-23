@@ -10908,10 +10908,10 @@ msgstr ""
 #. TRANSLATORS: asked before the profile page is laid out again as it first was (two lines of 980 px at 44 px in bold); under
 #. it "Keep it" and "Start over".
 #: rust/src/profilesheets.rs
-msgid "Put the page back as it started?"
+msgid "Put the layout back as it started?"
 msgstr ""
 
-#. TRANSLATORS: the answer to "Put the page back as it started?" that changes nothing (about 480 px at 44 px).
+#. TRANSLATORS: the answer to "Put the layout back as it started?" that changes nothing (about 480 px at 44 px).
 #: rust/src/profilesheets.rs
 msgctxt "profile"
 msgid "Keep it"
