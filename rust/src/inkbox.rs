@@ -701,6 +701,7 @@ mod tests {
     use super::*;
     use crate::liveink::ink_live_now;
     use crate::profilefile::{profile_part_save, profile_parts, tests::root, Art, Part};
+    use crate::profilelayout::{PAGE_H, PAGE_W};
 
     const SCREENS: [(i32, i32, f32); 5] = [(1860, 2480, 300.0), (2480, 1860, 300.0), (1404, 1872, 300.0), (1872, 1404, 300.0), (1404, 1872, 227.0)];
 
@@ -1045,15 +1046,17 @@ mod tests {
             for (w, h, dpi) in SCREENS {
                 let mut a = app(w, h, dpi);
                 ui_set_theme(theme);
-                for t in [InkTarget::line(), InkTarget::note(620), InkTarget::note(1632), InkTarget::picture()] {
+                for t in [InkTarget::line(), InkTarget::note(620), InkTarget::note(776), InkTarget::note(932), InkTarget::note(1632), InkTarget::picture()] {
                     let mut b = opened(&mut a, t, None);
                     let at = format!("{theme:?} {w}x{h} at {dpi}: {t:?}, {:?}", b.area);
                     let (card, frame, area, k, row) = places(&b, w, h);
                     assert!(rect_contains_rect(Rect::new(0, 0, w, h), card) && rect_contains_rect(card, frame) && rect_contains_rect(frame, area) && rect_contains_rect(card, row), "{at}");
                     assert!(row.y >= frame.y + frame.h, "{at}");
-                    if t.w < 1000 {
-                        assert!(k >= 1.5, "{at}: {k}");
-                    }
+                    // (half as large again as on the page's own canvas, where the screen is wide enough; a note over the whole page
+                    // is written about as large as that screen shows the page)
+                    let shown = (w as f32 / PAGE_W as f32).min(h as f32 / PAGE_H as f32).min(1.0);
+                    let least = if t.w < 800 || (t.w < 1000 && w >= PAGE_W) { 1.5 } else { shown * 0.9 };
+                    assert!(k >= least, "{at}: {k}");
                     assert_eq!(b.hits.h.len(), 5, "{at}");
                     write(&mut b, &mut a, &wave(t.w, 40.0));
                     assert!(inkbox_ink(&b).is_some(), "{at}");

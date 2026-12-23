@@ -6233,7 +6233,8 @@ while the pen is down; what the fast refreshes left is sent once more in grays w
 the buttons that changed go with that, not before. The strokes are kept in the target's px, 300 to the inch, and drawn `k`
 times larger by drawing them at `k` times the density: that is a page at that zoom, so the ink on the screen is the ink
 that is kept, and a pen's line has its own width where it will be seen. `k` is what the screen has room for, 3 at the most: 1.5 and
-more on every screen but for the widest note. Smoothing is done in the screen's px, so the hand feels a page's. A stroke that
+more for the line, the picture and a note in half the page's width; on a screen of 1404 px upright a note in the wide column has
+1.3, and one across the page is written about as large as the screen shows the page. Smoothing is done in the screen's px, so the hand feels a page's. A stroke that
 leaves the area ends at its edge; a contact is one step of Undo. The pen is the notebook's last one if it is a pen of ink
 (`brush_ink_solid`), as it is set there, else the Fineliner. Erasing is the notebook's: precise, or whole strokes. The host
 calls `inkbox_finish` before a sleep, a turn or a close: the stroke under way is then kept as far as it went.
