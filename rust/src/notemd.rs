@@ -350,6 +350,58 @@ pub fn md_line_after(s: &str, open: Carry) -> MdLine {
     m
 }
 
+/// The slanted parts of a line read as `m`: each the place of its opening `*` or `_` and of its closing one. The text
+/// notes' look has none (this module's head); typed text on a page draws them (pagetextdraw.rs). A marker is one `*` or
+/// `_` beside no word's letter or digit outside and no white space inside, neither in the line's own marker, nor in a
+/// code part, nor one of a `**`, nor in `skip` (a link's target, an address: in order). An opening one is closed by the
+/// next like it.
+pub fn md_italic(s: &str, m: &MdLine, skip: &[(usize, usize)]) -> Vec<(usize, usize)> {
+    if !matches!(m.block, Block::Plain | Block::Heading(_) | Block::Item | Block::Task(_)) {
+        return Vec::new();
+    }
+    let b = s.as_bytes();
+    let mut taken: Vec<(usize, usize)> = m.code.iter().map(|&(o, n, c)| (o, c + n)).collect();
+    taken.extend(m.bold.iter().flat_map(|&(o, c)| [(o, o + 2), (c, c + 2)]));
+    taken.extend_from_slice(skip);
+    taken.sort_unstable();
+    let word = |c: Option<char>| c.is_some_and(char::is_alphanumeric);
+    let space = |c: Option<char>| c.is_none_or(char::is_whitespace);
+    let mut out = Vec::new();
+    let mut open: [Option<usize>; 2] = [None; 2];
+    let (mut at, mut t) = (m.marker_end, 0);
+    while at < b.len() {
+        while taken.get(t).is_some_and(|&(_, e)| e <= at) {
+            t += 1;
+        }
+        if let Some(&(_, e)) = taken.get(t).filter(|&&(o, _)| o <= at) {
+            at = e;
+            continue;
+        }
+        let k = match b[at] {
+            b'*' => 0,
+            b'_' => 1,
+            _ => {
+                at += 1;
+                continue;
+            }
+        };
+        // (what is beside it, past the markers of a bold part)
+        let before = s[..at].trim_end_matches('*').chars().next_back().filter(|_| at > m.marker_end);
+        let after = s[at + 1..].trim_start_matches('*').chars().next();
+        let (l, r) = (s[..at].chars().next_back().filter(|_| at > m.marker_end), s[at + 1..].chars().next());
+        match open[k] {
+            Some(o) if !space(l) && !word(after) && at > o + 1 => {
+                out.push((o, at));
+                open = [None; 2];
+            }
+            _ if !space(r) && !word(before) => open[k] = Some(at),
+            _ => {}
+        }
+        at += 1;
+    }
+    out
+}
+
 impl MdLine {
     /// The line's parts in order, from its start to its end (len): the leading white space plain, the marker, a task's
     /// box, the text, each bold part's `**` markers and its bold text, each code part's backticks (markers) and its
@@ -625,6 +677,30 @@ pub fn md_emphasis(text: &str, anchor: usize, caret: usize, mark: &'static str) 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn slanted_parts() {
+        let of = |s: &str| -> Vec<String> {
+            let m = md_line(s);
+            let links: Vec<(usize, usize)> = crate::notelink::links_in_line(s, crate::textview::Dialect::Md).iter().map(|l| l.target).collect();
+            md_italic(s, &m, &links).iter().map(|&(o, c)| s[o + 1..c].to_string()).collect()
+        };
+        assert_eq!(of("a *b c* d _e_."), ["b c", "e"]);
+        assert_eq!(of("*b*"), ["b"]);
+        assert_eq!(of("(*b*)"), ["b"]);
+        assert_eq!(of("- *b* c"), ["b"]);
+        // nothing inside a word, beside white space, or alone
+        assert!(of("snake_case_name 3*4*5 a * b * c *open").is_empty());
+        assert!(of("** x ** __ *").is_empty());
+        // neither in code, nor in a link's target, nor in an address
+        assert!(of("`*a*` https://a.example/_b_").is_empty());
+        assert_eq!(of("[_w_](x_y_z.md)"), ["_w_".trim_matches('_')]);
+        // with bold: around it, inside it, and both at once
+        assert_eq!(of("*a **b** c*"), ["a **b** c"]);
+        assert_eq!(of("**a *b* c**"), ["b"]);
+        assert_eq!(of("***a***"), ["a**"]);
+        assert_eq!(md_line("***a***").bold, [(0, 4)]);
+    }
 
     #[test]
     fn headings_need_a_space_and_at_most_six_hashes() {

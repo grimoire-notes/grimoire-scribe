@@ -14,7 +14,7 @@ use crate::assets::{
     FONT_TERMINESS_REGULAR,
 };
 use crate::ffi_stb::*;
-use crate::fontcheck::{Grid, Outliner, SafeFace, FONT_CJK_EM, FONT_PX_MAX, FONT_PX_MIN};
+use crate::fontcheck::{rasterize, Bitmap, Grid, Outliner, SafeFace, UnitBox, FONT_CJK_EM, FONT_PX_MAX, FONT_PX_MIN};
 use crate::prelude::*;
 use std::cell::RefCell;
 
@@ -2411,6 +2411,321 @@ pub fn font_draw_icon(c: &mut Canvas, f: FontFace, cp: u32, r: Rect, gray: u8) {
         }
         blit(c, &g.bmp, g.w, g.h, r.x + (r.w - g.w) / 2, r.y + (r.h - g.h) / 2, gray);
     });
+}
+
+// ---- typed text on a page (issue #405) ----
+//
+// A page's text is drawn in the faces its boxes name (pagetext.rs TEXT_FACES), never the theme's: a page looks the same
+// under every theme and font, on every device and in every export. Sizes are ems. A line is measured in units of a
+// PAGE_EM-th of the em, straight from the face's own advances, so where it breaks does not depend on the scale it is
+// drawn at; each glyph is then put on the whole pixel nearest its place.
+
+/// Units an em is measured in.
+pub const PAGE_EM: i32 = 10_000;
+/// How far a page's slanted letters lean: 12 degrees, dx for each px up.
+const PAGE_SLANT: f32 = 0.212_556_56;
+/// What the page glyphs kept (their bitmaps) hold at most; past it they are all made again as they are drawn.
+const PAGE_GLYPHS_MAX: usize = 2 << 20;
+
+/// The look of a run of page text: its face (a FONT_FAMILIES index), bold or not, slanted or not.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub struct PageFace {
+    pub family: usize,
+    pub bold: bool,
+    pub slant: bool,
+}
+
+/// A face's measures, in units: above and below the baseline, a small letter's height and a capital's.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct PageMetrics {
+    pub ascent: i32,
+    pub descent: i32,
+    pub x_height: i32,
+    pub cap: i32,
+}
+
+// What draws a character of page text: its face, and whether it is printed twice for the weight (a pixel face's bold).
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum PagePick {
+    Glyph { ttf: usize, heavy: bool },
+    Space(usize),
+    Nothing,
+    Box,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+struct PageGlyphKey {
+    ttf: u8,
+    heavy: bool,
+    slant: bool,
+    /// the em in px, its bits
+    em: u32,
+    cp: u32,
+}
+
+#[derive(Default)]
+struct PageFonts {
+    upem: [i32; TTF_COUNT],
+    advance: std::collections::HashMap<(u8, u32), i32>,
+    kern: std::collections::HashMap<(u8, u32, u32), i32>,
+    glyphs: std::collections::HashMap<PageGlyphKey, Bitmap>,
+    bytes: usize,
+}
+
+thread_local! {
+    static PAGE_FONTS: RefCell<PageFonts> = RefCell::new(PageFonts::default());
+}
+
+/// Units per em of an embedded face: its `head` table's (at byte 18; stb's scale for an em of one pixel, turned round).
+fn upem_of(fi: &stbtt_fontinfo) -> i32 {
+    // SAFETY: fi was filled by stbtt_InitFont.
+    let s = unsafe { stbtt_ScaleForMappingEmToPixels(fi, 1.0) };
+    (1.0 / s).round().clamp(16.0, 16_384.0) as i32
+}
+
+/// cp's outline in the face's font units, slanted if asked, and its box. None: it has no ink.
+fn page_outline(fi: &stbtt_fontinfo, cp: u32, slant: bool) -> Option<(Vec<stbtt_vertex>, UnitBox)> {
+    let mut p: *mut stbtt_vertex = std::ptr::null_mut();
+    // SAFETY: fi was filled by stbtt_InitFont; p is our local.
+    let n = unsafe { stbtt_GetCodepointShape(fi, cp as i32, &mut p) };
+    if p.is_null() {
+        return None;
+    }
+    // SAFETY: on success stb returns n vertices it allocated.
+    let mut v = if n > 0 { unsafe { std::slice::from_raw_parts(p, n as usize) }.to_vec() } else { Vec::new() };
+    // SAFETY: p came from stbtt_GetCodepointShape and is not used again.
+    unsafe { stbtt_FreeShape(fi, p) };
+    if v.is_empty() {
+        return None;
+    }
+    let lean = |x: i16, y: i16| (x as f32 + y as f32 * PAGE_SLANT).round() as i16;
+    let mut b = UnitBox { x0: i32::MAX, y0: i32::MAX, x1: i32::MIN, y1: i32::MIN };
+    let mut grow = |x: i16, y: i16| {
+        b = UnitBox { x0: b.x0.min(x as i32), y0: b.y0.min(y as i32), x1: b.x1.max(x as i32), y1: b.y1.max(y as i32) };
+    };
+    for q in v.iter_mut() {
+        if slant {
+            (q.x, q.cx, q.cx1) = (lean(q.x, q.y), lean(q.cx, q.cy), lean(q.cx1, q.cy1));
+        }
+        grow(q.x, q.y);
+        if q.kind == STBTT_VCURVE || q.kind == STBTT_VCUBIC {
+            grow(q.cx, q.cy);
+        }
+        if q.kind == STBTT_VCUBIC {
+            grow(q.cx1, q.cy1);
+        }
+    }
+    Some((v, b))
+}
+
+/// The screen pixels a design pixel of a pixel face takes at an em of `em` px; 0: the face is drawn smooth (an outline
+/// face, or one so small that a design pixel is no whole one: a page's miniature).
+fn page_k(ttf: usize, upem: i32, em: f32) -> i32 {
+    let px = em * K_UNIT[ttf] as f32 / upem.max(1) as f32;
+    if K_UNIT[ttf] == 0 || px < 0.75 {
+        0
+    } else {
+        (px.round_ties_even() as i32).max(1)
+    }
+}
+
+fn page_glyph(st: &State, upem: i32, key: PageGlyphKey) -> Bitmap {
+    let ttf = key.ttf as usize;
+    let em = f32::from_bits(key.em);
+    let none = Bitmap { px: Vec::new(), w: 0, h: 0, xoff: 0, yoff: 0 };
+    let k = page_k(ttf, upem, em);
+    if k == 0 {
+        let scale = em / upem.max(1) as f32;
+        let Some((mut v, b)) = page_outline(&st.font[ttf], key.cp, key.slant) else { return none };
+        let Some(g) = rasterize(&mut v, b, scale) else { return none };
+        if !key.heavy {
+            return g;
+        }
+        // (a pixel face's bold drawn small: printed twice, a design pixel apart)
+        let by = ((K_UNIT[ttf] as f32 * scale).round() as i32).max(1);
+        let w = g.w + by;
+        let mut px = vec![0u8; w as usize * g.h as usize];
+        for y in 0..g.h {
+            for x in 0..g.w {
+                let a = g.px[(y * g.w + x) as usize];
+                for to in [x, x + by] {
+                    let d = &mut px[(y * w + to) as usize];
+                    *d = (*d).max(a);
+                }
+            }
+        }
+        return Bitmap { px, w, ..g };
+    }
+    let (bmp, w, h, xoff, yoff) = make_pixel_glyph(st, ttf, k, key.cp);
+    let mut g = Glyph { used: true, face: key.ttf, size4: -k, cp: key.cp, w, h, xoff, yoff, advance: 0, blocks: true, bmp, bold: Vec::new() };
+    let mut out = if key.heavy && pixel_bold(&mut g) {
+        Bitmap { px: g.bold, w: g.w + k, h: g.h, xoff, yoff }
+    } else {
+        Bitmap { px: g.bmp, w: g.w, h: g.h, xoff, yoff }
+    };
+    if key.slant && out.w > 0 && out.h > 0 {
+        // Each row of design pixels moved whole screen pixels by its height over the baseline: the edges stay sharp.
+        let by: Vec<i32> = (0..out.h / k).map(|r| (-(out.yoff + r * k + k / 2) as f32 * PAGE_SLANT).round() as i32).collect();
+        let (lo, hi) = (by.iter().copied().min().unwrap_or(0), by.iter().copied().max().unwrap_or(0));
+        let w = out.w + hi - lo;
+        let mut px = vec![0u8; w as usize * out.h as usize];
+        for y in 0..out.h {
+            let to = (y * w + by[(y / k) as usize] - lo) as usize;
+            px[to..to + out.w as usize].copy_from_slice(&out.px[(y * out.w) as usize..((y + 1) * out.w) as usize]);
+        }
+        out = Bitmap { px, w, xoff: out.xoff + lo, ..out };
+    }
+    out
+}
+
+fn page_pick(st: &mut State, f: PageFace, cp: u32) -> PagePick {
+    let fam = &FONT_FAMILIES[f.family.min(FONT_FAMILIES.len() - 1)];
+    let own = if f.bold { fam.bold.unwrap_or(fam.regular) } else { fam.regular };
+    if find_glyph_index(&st.font[own], cp) != 0 {
+        return PagePick::Glyph { ttf: own, heavy: f.bold && fam.bold.is_none() };
+    }
+    for ttf in [if f.bold { TTF_TERM_BOLD } else { TTF_TERM }, TTF_JP] {
+        if find_glyph_index(&st.font[ttf], cp) != 0 {
+            return PagePick::Glyph { ttf, heavy: false };
+        }
+    }
+    match missing_as(cp) {
+        Missing::Space => PagePick::Space(own),
+        Missing::Nothing => PagePick::Nothing,
+        Missing::Box => PagePick::Box,
+    }
+}
+
+/// Walks page text: each character's place from the start and its advance, in units, with what draws it. Two letters of
+/// one face beside each other are kerned; white space and what follows it never is, so the widths of a line's words
+/// add up to the line's.
+fn page_walk(text: &str, f: PageFace, mut each: impl FnMut(&State, &mut PageFonts, i32, i32, PagePick, u32)) -> i32 {
+    if with(|st| !st.ready) && font_init() != 0 {
+        return 0;
+    }
+    PAGE_FONTS.with(|pf| {
+        let pf = &mut *pf.borrow_mut();
+        with(|st| {
+            if pf.upem[0] == 0 {
+                pf.upem = std::array::from_fn(|i| upem_of(&st.font[i]));
+            }
+            let (mut at, mut prev) = (0i32, None);
+            for c in text.chars() {
+                let mut cp = c as u32;
+                let mut pick = page_pick(st, f, cp);
+                if let PagePick::Space(ttf) = pick {
+                    (cp, pick) = (0x20, PagePick::Glyph { ttf, heavy: false });
+                }
+                let w = match pick {
+                    PagePick::Nothing => {
+                        continue;
+                    }
+                    PagePick::Glyph { ttf, heavy } => {
+                        let upem = pf.upem[ttf] as i64;
+                        let units = |v: i32| ((v as i64 * PAGE_EM as i64 + upem / 2).div_euclid(upem)) as i32;
+                        let word = !c.is_whitespace();
+                        if let Some((p, was)) = prev.filter(|_| word) {
+                            if was == ttf && K_UNIT[ttf] == 0 {
+                                let k = *pf.kern.entry((ttf as u8, p, cp)).or_insert_with(|| kern_advance(&st.font[ttf], p, cp));
+                                at += units(k);
+                            }
+                        }
+                        prev = word.then_some((cp, ttf));
+                        let a = *pf.advance.entry((ttf as u8, cp)).or_insert_with(|| hmetrics(&st.font[ttf], cp).0);
+                        units(a) + if heavy { units(K_UNIT[ttf]) } else { 0 }
+                    }
+                    _ => {
+                        prev = None;
+                        PAGE_EM / 2
+                    }
+                };
+                each(st, pf, at, w, pick, cp);
+                at += w;
+            }
+            at
+        })
+    })
+}
+
+/// The width of page text, in units.
+pub fn font_page_width(f: PageFace, text: &str) -> i32 {
+    page_walk(text, f, |_, _, _, _, _, _| {})
+}
+
+/// A face's measures (an x and an H of it measured), in units.
+pub fn font_page_metrics(family: usize) -> PageMetrics {
+    let f = PageFace { family, ..Default::default() };
+    let mut m = PageMetrics::default();
+    page_walk("xH", f, |st, pf, _, _, pick, cp| {
+        let PagePick::Glyph { ttf, .. } = pick else { return };
+        let units = |v: i32| (v as i64 * PAGE_EM as i64 / pf.upem[ttf] as i64) as i32;
+        let top = codepoint_box(&st.font[ttf], cp).map_or(0, |b| units(b.3));
+        if cp == 'x' as u32 {
+            m.x_height = top;
+        } else {
+            m.cap = top;
+        }
+        let (a, d, _) = vmetrics(&st.font[ttf]);
+        (m.ascent, m.descent) = (units(a), units(-d));
+    });
+    m
+}
+
+/// A size near `em` px at which a pixel face's design pixels are whole screen pixels, so its letters stand as evenly as
+/// they were drawn; `em` itself for any other face.
+pub fn font_page_whole_em(family: usize, em: f32) -> f32 {
+    let ttf = FONT_FAMILIES[family.min(FONT_FAMILIES.len() - 1)].regular;
+    if K_UNIT[ttf] == 0 {
+        return em;
+    }
+    let upem = with(|st| if st.ready { upem_of(&st.font[ttf]) } else { 0 });
+    match page_k(ttf, upem, em) {
+        0 => em,
+        k => k as f32 * upem as f32 / K_UNIT[ttf] as f32,
+    }
+}
+
+/// Draws page text on c, its letters `em` px large, from x (px, any fraction) along the baseline. Each pixel becomes the
+/// darker of what it is and the letter's own on white, so text drawn again over itself, or over ink drawn over it since,
+/// is what it was. Its width in units.
+#[allow(clippy::too_many_arguments)]
+pub fn font_page_draw(c: &mut Canvas, f: PageFace, em: f32, x: f64, baseline: i32, text: &str, gray: u8) -> i32 {
+    let per = em as f64 / PAGE_EM as f64;
+    page_walk(text, f, |st, pf, at, w, pick, cp| {
+        let gx = (x + at as f64 * per).round() as i32;
+        let reach = (em * 2.5) as i32 + 4;
+        if gx > c.clip.x + c.clip.w + reach || gx + ((w as f64 * per) as i32) < c.clip.x - reach {
+            return;
+        }
+        match pick {
+            PagePick::Glyph { ttf, heavy } => {
+                let key = PageGlyphKey { ttf: ttf as u8, heavy, slant: f.slant, em: em.to_bits(), cp };
+                if !pf.glyphs.contains_key(&key) {
+                    if pf.bytes > PAGE_GLYPHS_MAX {
+                        pf.glyphs.clear();
+                        pf.bytes = 0;
+                    }
+                    let g = page_glyph(st, pf.upem[ttf], key);
+                    pf.bytes += g.px.len() + 64;
+                    pf.glyphs.insert(key, g);
+                }
+                let g = &pf.glyphs[&key];
+                canvas_darken(c, &g.px, g.w, g.h, gx + g.xoff, baseline + g.yoff, gray);
+            }
+            PagePick::Box => {
+                // (as missing_box draws it, in half an em)
+                let side = |v: f32| (em * v).round().max(1.0) as i32;
+                let (r, t) = (Rect { x: gx + side(0.08), y: baseline - side(0.62), w: side(0.34), h: side(0.62) }, side(0.04));
+                let px = vec![255u8; (r.w * r.h) as usize];
+                for (x, y, w, h) in [(0, 0, r.w, t), (0, r.h - t, r.w, t), (0, 0, t, r.h), (r.w - t, 0, t, r.h)] {
+                    if w <= r.w && h <= r.h {
+                        canvas_darken(c, &px[..(w * h) as usize], w, h, r.x + x, r.y + y, gray);
+                    }
+                }
+            }
+            _ => {}
+        }
+    })
 }
 
 #[cfg(test)]
