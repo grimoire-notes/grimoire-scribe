@@ -531,6 +531,15 @@ const MONTHS_SHORT: [&str; 12] = [
     nc_("month", "Nov"),
     nc_("month", "Dec"),
 ];
+/// Month m (1 to 12) by its name in the language in use, full or short.
+pub fn month_label(m: u32, short: bool) -> &'static str {
+    let i = (m.clamp(1, 12) - 1) as usize;
+    if short {
+        c_("month", MONTHS_SHORT[i])
+    } else {
+        c_("month name", MONTHS[i])
+    }
+}
 const WEEKDAYS: [&str; 7] = [
     // TRANSLATORS: the weekdays' full names, Monday first, as a Custom layout prints them on a dated page ("Monday 4
     // January 2027"); baked into the layout when it is made. In the language's own capitals (lowercase in Spanish).

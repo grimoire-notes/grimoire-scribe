@@ -148,8 +148,8 @@ pub struct Profile {
     pub covers: [String; PROFILE_COVERS],
     pub stickers: Vec<StickerPlace>,
     /// the lines with a key this version does not know
-    other: Vec<String>,
-    keep: Keep,
+    pub(crate) other: Vec<String>,
+    pub(crate) keep: Keep,
 }
 
 /// What writing profile.ini has to mind of the file that is there.
@@ -401,8 +401,8 @@ pub fn profile_save(p: &mut Profile) -> Result<(), ProfileErr> {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ProfileLocal {
     pub covers: [String; PROFILE_COVERS],
-    other: Vec<String>,
-    keep: Keep,
+    pub(crate) other: Vec<String>,
+    pub(crate) keep: Keep,
 }
 
 pub fn profile_local_load() -> ProfileLocal {
