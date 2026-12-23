@@ -1,7 +1,7 @@
 //! profile.rs: the Profile screen (issue #659; docs/DESIGN.md, The profile page), opened by the first row of Settings: the
 //! page as profileview.rs draws it, in its owner's look, under the header of the look in use here.
 //!
-//! - The page is drawn once, on a canvas of its own (1760 by 2016 px at 300 dpi), and shown from it: 1:1 in the middle
+//! - The page is drawn once, on a canvas of its own (1760 by 2016 px at 300 dpi), and shown from it: 1:1 under the header
 //!   where the screen has the room, whole and smaller where it does not. A place on the screen is a place on the page
 //!   through the same scale (`Shown`).
 //! - Opening it starts the count of the ink (inkledger.rs), which nothing else does, and shows the numbers of the last one
@@ -24,12 +24,19 @@ const H_CLOSE: i32 = 2;
 pub struct Shown {
     pub r: Rect,
 }
+/// The most there is over the page: it stands as near its header where a screen has room to spare as it does with buttons at
+/// its foot, so that it stays where it is known when it has some.
+const OVER: f32 = 26.0;
 impl Shown {
-    /// The page in the room there is: its own size, or the largest that goes in whole.
+    /// The page in the room there is: its own size, or the largest that goes in whole; in the middle from side to side. A
+    /// size at which the page's units of four pixels are whole pixels here is taken where it is hardly smaller: each line is
+    /// then as thick as the next.
     fn fit(room: Rect) -> Shown {
         let k = (room.w as f32 / PAGE_W as f32).min(room.h as f32 / PAGE_H as f32).clamp(0.0, 1.0);
+        let whole = (k * 4.0).floor() / 4.0;
+        let k = if whole >= 0.95 * k { whole } else { k };
         let (w, h) = if k >= 1.0 { (PAGE_W, PAGE_H) } else { ((PAGE_W as f32 * k) as i32, (PAGE_H as f32 * k) as i32) };
-        Shown { r: Rect::new(room.x + (room.w - w) / 2, room.y + (room.h - h) / 2, w, h) }
+        Shown { r: Rect::new(room.x + (room.w - w) / 2, room.y + ((room.h - h) / 2).min(ui_px(OVER)), w, h) }
     }
     /// The page's own place for one on the screen; None off the page.
     fn page(&self, x: f32, y: f32) -> Option<(i32, i32)> {
@@ -99,7 +106,6 @@ pub fn profile_enter(a: &mut App) {
         inkledger_refresh();
         s.counting = bg_pending(BgKind::InkLedger, "");
         take_count(s);
-        compose(s);
     }
     st(a).pressed = None;
     draw_all(a);
@@ -211,7 +217,7 @@ fn compose(s: &mut ProfileState) -> Rect {
         qlog!("profile: no memory for the page");
         return RECT_EMPTY;
     }
-    s.drawn = profile_draw(&mut c, &View { profile: &s.profile, parts: &s.parts, covers: &s.covers, counting: s.counting, books: Some(s.books.0), visitor: false });
+    s.drawn = profile_draw(&mut c, &View { profile: &s.profile, parts: &s.parts, covers: &s.covers, counting: s.counting, books: Some(s.books.0), visitor: false, shown_w: s.shown.r.w });
     qlog!("profile: the page drawn in %u ms (%d blocks, %d left off)", now_ms().wrapping_sub(t0), s.drawn.blocks.len() as i32, s.drawn.left_off.len() as i32);
     let new = if s.page.px.is_empty() { Rect::new(0, 0, PAGE_W, PAGE_H) } else { changed(&s.page, &c) };
     s.page = c;
@@ -238,8 +244,12 @@ fn draw_all(a: &mut App) {
     hits_add(&mut s.hits, page.back, H_BACK, 0);
     hits_add(&mut s.hits, page.close, H_CLOSE, 0);
     // (clear of the edge a theme's window has at the foot)
-    let room = page.content;
+    let (room, was) = (page.content, s.shown.r.w);
     s.shown = Shown::fit(Rect { h: room.h - ui_px(20.0), ..room });
+    // (drawn as the page opens, and once more where a turn has made it another size: its lines are drawn for the one it has)
+    if s.page.px.is_empty() || was != s.shown.r.w {
+        compose(s);
+    }
     draw_page(c, s);
 }
 
@@ -337,7 +347,7 @@ pub fn profile_probe(a: &mut App, key: &str, out: &mut String, cap: usize) -> i3
     let text = match key {
         "blocks" => s.drawn.blocks.iter().map(|b| b.0.as_str()).collect::<Vec<_>>().join(" "),
         "left_off" => s.drawn.left_off.join(" "),
-        "ledger" => profile_ledger_text(&View { profile: &s.profile, parts: &s.parts, covers: &s.covers, counting: s.counting, books: Some(s.books.0), visitor: false }),
+        "ledger" => profile_ledger_text(&View { profile: &s.profile, parts: &s.parts, covers: &s.covers, counting: s.counting, books: Some(s.books.0), visitor: false, shown_w: s.shown.r.w }),
         "stamps" => s.profile.stamps.iter().map(|e| e.month.map_or(e.id.clone(), |m| format!("{} {:04}-{:02}", e.id, m.y, m.m))).collect::<Vec<_>>().join(", "),
         "counting" => (s.counting as i32).to_string(),
         "rect" => format!("{} {} {} {}", s.shown.r.x, s.shown.r.y, s.shown.r.w, s.shown.r.h),
@@ -479,12 +489,17 @@ mod tests {
     #[test]
     fn the_page_fits_every_screen() {
         for (room, size) in [
-            (Rect::new(50, 258, 1760, 2198), (PAGE_W, PAGE_H)),
-            (Rect::new(50, 258, 1820, 2278), (PAGE_W, PAGE_H)),
-            (Rect::new(40, 200, 1324, 1648), (1324, 1516)),
-            (Rect::new(50, 250, 2380, 1586), (1384, 1586)),
+            (Rect::new(50, 222, 1760, 2202), (PAGE_W, PAGE_H)),
+            (Rect::new(50, 222, 1820, 2282), (PAGE_W, PAGE_H)),
+            (Rect::new(40, 200, 1324, 1648), (1320, 1512)),
+            (Rect::new(50, 250, 2380, 1586), (1320, 1512)),
+            (Rect::new(50, 250, 2460, 1642), (1433, 1642)),
+            (Rect::new(40, 200, 1792, 1126), (983, 1126)),
         ] {
             let s = Shown::fit(room);
+            // (buttons at the foot, 134 px, do not move it where there is room for them)
+            let with_buttons = Shown::fit(Rect { h: room.h - 134, ..room });
+            assert!(with_buttons == s || size.0 < PAGE_W, "{room:?}");
             assert!((s.r.w - size.0).abs() <= 1 && (s.r.h - size.1).abs() <= 1, "{:?}", s.r);
             assert!(rect_contains_rect(rect_inflate(room, 4), s.r), "{:?} in {room:?}", s.r);
             assert_eq!(s.page(s.r.x as f32, s.r.y as f32), Some((0, 0)));

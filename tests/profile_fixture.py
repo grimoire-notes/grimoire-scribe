@@ -249,20 +249,9 @@ def garden():
     return parts
 
 
-def signature():
-    """The name's first part in one go, and a line under it."""
-    w, h = 470, 84
-    up = [(8, 22), (20, 14), (27, 30), (33, 62), (44, 50), (56, 24), (62, 44), (68, 63), (82, 44), (96, 14), (108, 10), (110, 18),
-          (104, 30), (112, 52), (126, 50), (134, 34), (142, 32), (142, 40), (142, 58), (152, 62), (166, 50), (178, 36), (172, 30), (163, 40),
-          (166, 58), (180, 60), (196, 44), (203, 34), (206, 48), (204, 62), (214, 42), (226, 34), (231, 46), (232, 60), (246, 60), (268, 46),
-          (300, 38), (340, 44)]
-    line = [(86, 78), (170, 74), (270, 74), (380, 70), (452, 62)]
-    out = []
-    for pts, mm in ((up, 0.46), (line, 0.34)):
-        at = smooth([(x * 1.0, y * 1.0) for x, y in pts], 8)
-        n = len(at)
-        out.append(stroke(BALLPOINT, [(x, y, 0.45 + 0.4 * abs(math.sin(9 * k / n))) for k, (x, y) in enumerate(at)], (mm * 0.7, mm * 1.25)))
-    return ink(w, h, out)
+def line_by_hand():
+    """A few words, their feet at the drawing's foot, which the page lays on a line."""
+    return ink(612, 68, handwriting(4, 64, 'Drawn in all weathers.', 30, 0.38))
 
 
 def note():
@@ -297,7 +286,7 @@ def sticker(name, side):
 
 # The page's blocks in an order that suits each layout, and where the stickers were put on it.
 PAGES = {
-    'two': ('ledger stamps featured shelf note', ['masthead tl 15 20 100', 'featured tr -10 210 100', 'shelf br -40 -330 100', 'sheet br -170 -190 100']),
+    'two': ('ledger stamps featured shelf note', ['masthead tl 15 20 100', 'featured tr -10 210 100', 'note tr -230 330 100', 'sheet br -170 -190 100']),
     'board': ('ledger stamps featured shelf note', ['masthead tl 15 20 100', 'masthead tr -190 110 100', 'note tr -420 330 100', 'sheet br -170 -190 100']),
     'column': ('ledger stamps featured shelf', ['masthead tl 15 20 100', 'masthead tr -190 110 100', 'shelf br -480 -270 100', 'featured br -230 -330 100']),
 }
@@ -326,7 +315,7 @@ def profile(root, layout, theme, paper):
     write(f'{at}/profile.ini', ('\n'.join(lines) + '\n').encode())
     write(f'{at}/local.ini', ('v=1\n' + ''.join(f'cover-{i + 1}={book_id(i)}\n' for i in range(4))).encode())
     write(f'{at}/picture.txt', picture())
-    write(f'{at}/line.qpg', signature())
+    write(f'{at}/line.qpg', line_by_hand())
     write(f'{at}/note.qpg', note())
     # (the works as large as a selection on a page is, their lines a pen's)
     write(f'{at}/work-1.qpg', ink(900, 900, drawing(900, 900, MOTH, 0.62)))

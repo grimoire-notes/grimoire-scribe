@@ -46,11 +46,13 @@ pub fn page_layout(id: &str) -> &'static PageLayout {
     LAYOUTS.iter().find(|l| l.id == id).unwrap_or(&LAYOUTS[0])
 }
 
-/// How many rows a block needs, at least and at best.
+/// How many rows a block needs, at least and at best, and how many it gives up at a time: one of seals gives up a line of
+/// them, for with a row less it would show no more than with that line gone.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Need {
     pub least: i32,
     pub want: i32,
+    pub step: i32,
 }
 
 /// The page laid out, in the canvas's pixels.
@@ -99,16 +101,18 @@ fn plan(l: &PageLayout) -> Plan {
 }
 
 /// The rows each of these gets one under another in `room`, a gap between two: what each wants, or where that is too much
-/// a row less at a time for the one with the most to spare (the last of several alike). None: not even their least fits.
+/// a row less at a time for the one with the most to spare (the last of several alike). One that gives up more rows at once
+/// does so only where the others have too few to give. None: not even their least fits.
 fn fit(needs: &[Need], room: i32) -> Option<Vec<i32>> {
-    let gaps = GAP * (needs.len() as i32 - 1).max(0);
     let mut rows: Vec<i32> = needs.iter().map(|n| n.want.max(n.least)).collect();
-    while rows.iter().sum::<i32>() + gaps > room {
-        let (i, spare) = rows.iter().zip(needs).map(|(r, n)| r - n.least).enumerate().max_by_key(|(_, spare)| *spare)?;
-        if spare <= 0 {
-            return None;
-        }
-        rows[i] -= 1;
+    let mut over = rows.iter().sum::<i32>() + GAP * (needs.len() as i32 - 1).max(0) - room;
+    while over > 0 {
+        let spare = |i: usize| rows[i] - needs[i].least;
+        let single: i32 = (0..needs.len()).filter(|i| needs[*i].step == 1).map(spare).sum();
+        let gives = |i: &usize| spare(*i) >= needs[*i].step && (needs[*i].step == 1) == (single >= over);
+        let i = (0..needs.len()).filter(gives).max_by_key(|i| spare(*i))?;
+        rows[i] -= needs[i].step;
+        over -= needs[i].step;
     }
     Some(rows)
 }
@@ -142,7 +146,8 @@ pub fn page_solve(l: &PageLayout, n: usize, need: impl Fn(usize, i32) -> Need) -
                 .iter()
                 .map(|line| {
                     let each = |f: fn(Need) -> i32| line.iter().enumerate().map(|(k, b)| f(need(*b, place(line, k).1))).max().unwrap_or(0);
-                    Need { least: each(|n| n.least), want: each(|n| n.want) }
+                    // (beside another a tile's rows are not its own to give)
+                    Need { least: each(|n| n.least), want: each(|n| n.want), step: if line.len() == 1 { each(|n| n.step) } else { 1 } }
                 })
                 .collect();
             fit(&needs, PAGE_ROWS - under).map(|rows| {
@@ -197,7 +202,7 @@ mod tests {
     use super::*;
 
     fn solve(id: &str, needs: &[(i32, i32)]) -> Solved {
-        page_solve(page_layout(id), needs.len(), |i, _| Need { least: needs[i].0, want: needs[i].1 })
+        page_solve(page_layout(id), needs.len(), |i, _| Need { least: needs[i].0, want: needs[i].1, step: 1 })
     }
     /// Each block's first row and its rows, and whether it is in the page's left part.
     fn rows(s: &Solved) -> Vec<(usize, i32, i32, bool)> {
@@ -248,6 +253,25 @@ mod tests {
         assert_eq!(solve("board", &[]).places, []);
     }
 
+    // One that gives rows up by the line keeps them while the others can give, and then gives a line, no part of one.
+    #[test]
+    fn a_block_of_lines_gives_up_a_whole_line() {
+        let high = |needs: &[(i32, i32, i32)]| {
+            let s = page_solve(page_layout("column"), needs.len(), |i, _| Need { least: needs[i].0, want: needs[i].1, step: needs[i].2 });
+            (rows(&s).iter().map(|r| r.2).collect::<Vec<_>>(), s.left_off.len())
+        };
+        // (28 rows under the masthead, three gaps: four too many, of which the others have three)
+        assert_eq!(high(&[(4, 5, 1), (5, 9, 4), (6, 8, 1), (7, 7, 1)]), (vec![5, 5, 8, 7], 0));
+        assert_eq!(high(&[(4, 5, 1), (5, 9, 4), (6, 7, 1), (7, 7, 1)]), (vec![5, 5, 7, 7], 0));
+        assert_eq!(high(&[(4, 6, 1), (5, 9, 4), (6, 8, 1), (4, 5, 1)]), (vec![5, 9, 7, 4], 0));
+        // (more than a line and the others' rows together)
+        assert_eq!(high(&[(4, 8, 1), (5, 13, 4), (6, 8, 1), (7, 7, 1)]), (vec![6, 5, 7, 7], 0));
+        assert_eq!(high(&[(8, 8, 1), (5, 9, 4), (6, 6, 1), (7, 7, 1)]), (vec![8, 9, 6], 1));
+        // (and a tile that has the board's width to itself)
+        let s = page_solve(page_layout("board"), 3, |i, _| if i < 2 { Need { least: 19, want: 20, step: 1 } } else { Need { least: 5, want: 9, step: 4 } });
+        assert_eq!(rows(&s).iter().map(|r| r.2).collect::<Vec<_>>(), [20, 20, 5]);
+    }
+
     // Whatever blocks there are: each has its least at the least, inside the page, on the rows, clear of the next by a row or
     // the gutter, in order; and every one is placed or named.
     #[test]
@@ -258,9 +282,9 @@ mod tests {
             lo + ((seed >> 8) % (hi - lo + 1) as u32) as i32
         };
         for _ in 0..3000 {
-            let needs: Vec<(i32, i32)> = (0..any(0, 12)).map(|_| (any(1, 12), any(0, 6))).map(|(least, more)| (least, least + more)).collect();
+            let needs: Vec<Need> = (0..any(0, 12)).map(|_| (any(1, 12), any(0, 6), any(1, 4))).map(|(least, more, step)| Need { least, want: least + more / step * step, step }).collect();
             for l in &LAYOUTS {
-                let s = solve(l.id, &needs);
+                let s = page_solve(l, needs.len(), |i, _| needs[i]);
                 let mut seen: Vec<usize> = s.places.iter().map(|p| p.0).chain(s.left_off.iter().copied()).collect();
                 assert!(s.places.windows(2).all(|p| p[0].0 < p[1].0), "{}: {needs:?}", l.id);
                 seen.sort_unstable();
@@ -273,7 +297,7 @@ mod tests {
                     let air = Rect { w: r.w + GUTTER - 1, h: r.h + ROW - 1, ..*r };
                     assert!(all[i + 1..].iter().all(|o| !rect_overlaps(air, *o) || o.y < r.y && !rect_overlaps(*r, *o)), "{}: {needs:?} {all:?}", l.id);
                 }
-                assert!(s.places.iter().all(|(b, r)| r.h >= needs[*b].0 * ROW));
+                assert!(s.places.iter().all(|(b, r)| r.h >= needs[*b].least * ROW));
             }
         }
     }

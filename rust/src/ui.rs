@@ -590,7 +590,7 @@ pub fn ui_sample_edge(c: &mut Canvas, r: Rect, t: i32, gray: u8) {
     }
 }
 
-/// A box in dashes, as canvas_dash_rect: a link whose page is gone, a place that takes nothing.
+/// A box in dashes, as canvas_dash_rect: a link whose page is gone, a place that takes nothing, one that waits for something.
 pub fn ui_dash_rect(c: &mut Canvas, r: Rect, t: i32, on: i32, off: i32, halo: i32) {
     canvas_dash_rect(c, r, ui_stroke(t), ui_stroke(on), ui_stroke(off), halo);
 }

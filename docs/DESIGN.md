@@ -6073,7 +6073,7 @@ scenarios z_layout_*, z_layout_host_* and z_planner_*.
 One page about the notebook's owner, set as a title page is: a picture, a name, a line by hand, what their ink adds up to,
 marks earned, notebooks on a shelf. The first row of Settings opens it, named by the owner's name once there is one. So far
 the page is shown and nothing on it can be changed there: what it holds is what profile.ini says, and before there is one
-the page a new owner has: an empty plate, "Your name", Ledger, Stamps and Shelf.
+the page a new owner has: a plate in dashes, "Your name", Ledger, Stamps and Shelf.
 
 **What it is not** is as much a rule as what it is, for whatever is added to it: nothing counts up to something, nothing is
 compared with anybody or with last month, no mark is shown that was not earned, no block that is empty is shown to anybody
@@ -6091,10 +6091,16 @@ Four files, each of which can be read without the others:
 - **profile.rs** is the screen: the header, Back, the count, the refresh.
 
 **One canvas.** The page is always 1760 by 2016 px at 300 dpi, drawn whole and kept, and the screen shows that canvas: 1:1
-in the middle where there is room (1860x2480, 1920x2560), and smaller as a whole where there is not (held sideways, a
+under the header where there is room (1860x2480, 1920x2560), and smaller as a whole where there is not (held sideways, a
 1404x1872 screen), by `canvas_downsample_keep_lines`, never arranged anew. A place on the screen is a place on the page
 through that one scale (`Shown`), which every control on the page has to go through. Showing somebody else's page, a page
 as a picture and a page on another screen are the same drawing.
+
+What a screen has over is under the page, not half of it above: buttons will stand there, and a page that moved up as they
+came would be another page. Where it is shown smaller it takes three quarters, a half, a size at which the units of four
+pixels it is drawn in are whole pixels, if that is hardly less than there is room for; its lines are then a unit thick, not
+half of one, so that none comes out thinner than the next, and its quiet words are black (`View::shown_w`). It is drawn
+again for that when a turn changes its size, and at no other time.
 
 **One function, inside its owner's look.** Layout and drawing are one call inside `ui_in_look(theme, font, 300 dpi)` (The
 themes, above): the page has the theme and font in its file whatever the device uses, and the device's own while the file
@@ -6111,10 +6117,21 @@ in whole rows between, a row of air under each. A layout is text, read by `plan`
 | `column` | `masthead across` / `columns 100` / `most 5` | one under another, five blocks at the most |
 
 `page_solve` asks each block how many rows it wants and needs at least at a width. Columns are filled in the page's order and
-broken where they end most evenly; where the room is short, the block with the most to spare gives up a row at a time.
+broken where they end most evenly; where the room is short, the block with the most to spare gives up a row at a time. A
+block made of lines higher than a row, the stamps, gives up a whole line (`Need::step`), and only where the others have too
+little: with a row less it would show no more, and leave a hole.
 A block that has no room at its least is left off, the last first, and named in `PageDrawn.left_off`: nothing is ever drawn cut.
 The rows a block asks for come from what it holds and never from the size of a theme's letters, so a page is arranged
 alike in every look (`a_page_is_one_page_in_every_look`); only the ledger counts letters, and those by one width for all.
+
+A heading's line is 48 px down its first row, everywhere, and the rule the owner writes on is on the same rows: two blocks that
+begin on one row have one line across the page.
+
+**The masthead.** The picture's inside is 384 px a side over the name, 256 beside it, which 16, 32 or 64 cells fill in whole
+pixels; a theme with relief has its well's lines round that, none of them on the picture, and in one drawn in units the
+cells are whole units too. The name begins where everything under it does: the white that a large letter keeps before
+itself is taken off. The typed line is as near the page's text as it goes on one line, down to a caption, and on two where
+that is not enough.
 
 **A block** is a row of `BLOCKS`: its word in profile.ini, its heading, its least and most rows, how many it fills at a width,
 what it says to its owner while it is empty, and its drawing. Nothing else in the program knows it. A block more is a row
@@ -6122,12 +6139,14 @@ there, a function that measures, a function that draws, its word in docs/FORMAT.
 
 - **Ledger**: at most six lines, a word, dots (`ui_leader`) and its number; "Mostly" says the three kinds of page there are the
   most of, with their shares. All its lines are one size (`ledger_set`): where one does not fit at the text's, the whole
-  ledger is set at the captions' size, and only then does a long name go on two lines.
+  ledger is set at the captions' size, and only then does a long name go on two lines. A row for that is reckoned by the
+  number of its letters, with the leader and its air, and the shares have two rows always.
 - **Stamps**: the marks earned, each a seal (`ui_seal`: 25 cells across, two of them the line round it, a picture of 13 by 13
   in it, black and white and round in every theme), its name and its month. They are in the order they were earned; where
   there are more than fit, the last ones.
 - **Featured**: one to three works in the theme's picture frame, their titles under them.
-- **Shelf**: one to four plain covers with a band, on a line. No preview: a page of a notebook is never on this page unless its
+- **Shelf**: one to four plain covers with a band, on a line, spread from one end of the heading's line to the other but no
+  further apart than 272 px; a title keeps 40 px from the next, as all things side by side do. No preview: a page of a notebook is never on this page unless its
   owner put it there as a work. The titles are the ones the notebooks have today.
 - **A note**: handwriting, as large as the block is wide.
 
@@ -6135,26 +6154,32 @@ there, a function that measures, a function that draws, its word in docs/FORMAT.
 in Classic, 44 and 40 in Retro. The pixel faces draw in whole steps, so what reads alike is another number in each. The
 simulator can set another (`GRIMOIRE_SIM_PAGE_BODY`, docs/SIM.md) for a picture to judge by; there is no setting for it.
 
-**Paper and stickers** lie between the page and its words. Paper (dots, ruled, graph) stays out of every block and 44 px beside
-it: in the narrower air a single column of dots would stand behind the numbers as full stops. It is light gray, and black
-dots in a theme without grays. A sticker is put at a block's corner, so that it goes where the block goes, has the white
-edge of a paper sticker, and never covers a word: it slides up to six rows along to the nearest free place, and is
-not drawn where there is none.
+**Paper and stickers** lie between the page and its words. Paper (dots, ruled, graph) is the open field under the last block of
+each column, three rows of it or none, and nowhere between blocks: a row of dots there is a line that nobody drew, and a
+column of them beside the ledger is a full stop behind each number. It is light gray, and black dots in a theme without
+grays. A sticker is put at a block's corner, so that it goes where the block goes, has the white edge of a paper sticker,
+and never covers a word: it slides up to six rows along to the nearest free place, begins at the sheet's edge where it was
+put over it, and is not drawn where there is no place.
 
 **The numbers** are the ink ledger's (docs/FORMAT.md, Ink ledger), and this page is the only thing that has it counted:
 `inkledger_refresh` runs as the page opens, never as Grimoire starts. The page opens at once with the numbers it had
 when it was last open; the first time, with "Counting..." in their place. `inkledger_totals` is read as the page opens and
 once when the count has ended, never in a drawing; then the page is drawn again and the part that differs is refreshed,
-once, with no flash and nothing that moves meanwhile. How many notebooks there are is known without a count.
+once, with no flash and nothing that moves meanwhile. While a button is held down the page waits: it is drawn after the
+lift, or the press would be drawn away and the numbers never sent. How many notebooks there are is known without a count.
 
 **The marks** are earned by rules in profile.rs (`earned`), one for each mark in profileview.rs's `MARKS`, looked at when the count
 ends. Each says something that was done once. A mark is kept with its month in profile.ini and never taken back, whatever is
-deleted later; one that held already when the ink was counted for the first time has no month, for nobody knows it. "First
-drawings" waits for five pages that count as drawings, because a page's kind is an estimate.
+deleted later; one that held already when the ink was counted for the first time has no month, for nobody knows it, and
+neither has one that was earned while the clock was wrong (before 2022, or before the oldest notebook). "First notebook",
+where it is earned later, has the month the ledger says Since, and moves with it. "First drawings" waits for five pages that
+count as drawings, because a page's kind is an estimate.
 
 **What it costs.** Memory: the page's canvas, 3.5 MB, and its ink, both given back when the page is left. Reading: the
-profile's own files, the list of the notebooks and the ledger's one file, as the page opens. Nothing at all while it is
-not open, but the name on Settings' row, which is read once.
+profile's own files, the list of the notebooks and the ledger's one file, as the page opens. Drawing: all its ink together may
+take a quarter of the work one page of a notebook may (`PROFILE_COST_MAX`), for it is drawn while its reader waits; a
+drawing that would pass it is left out, and whoever lets one be picked has to say so there. Nothing at all while the page
+is not open, but the name on Settings' row, which is read once.
 
 **Tests**: each file's own (`cargo test --features sim --lib profile`), among them that no layout cuts or overlaps anything
 with any order and number of blocks, that a page is arranged alike in every look, that no sticker covers a word and that

@@ -4374,7 +4374,8 @@ Not yet run on a device. On a Kindle Scribe:
 
 What holds it: the tests in profilefile.rs, profilelayout.rs, profileview.rs and profile.rs (`cargo test --features sim --lib
 profile`), tests/test_fsview.rs for the folder, z_profile_1_page.qs (a page with everything on it, the count behind it,
-sideways, back) and z_profile_2_first.qs (the page of a new owner), y_all_screens, and `make l10n-check`'s
+sideways, back) and z_profile_2_first.qs (the page of a new owner, whose ink is counted while a finger is on Back),
+z_page_management.qs (the page opened from a notebook's Settings, and its X), y_all_screens, and `make l10n-check`'s
 `profile-two-*` and `profile-column-*` (every block and every mark, in each language and style).
 
 **Its pictures** are made by the program from a made-up owner: `make headless`, then
@@ -4394,7 +4395,7 @@ Not yet run on a device. On a Kindle Scribe:
 2. **The second time**: are the numbers there at once, and is what was written since in them after a moment?
 3. **Its look**: in each of the three styles, is every line sharp, are the dots of the ledger even and black, and is the
    smallest text readable at arm's length?
-4. **Sideways, and on a smaller screen**: is the whole page there, its lines unbroken and its text still readable?
+4. **Sideways, and on a smaller screen**: is the whole page there, each line as thick as the next and its text still readable?
 5. **Writing during a count**: open the page in a large library, go back at once and write. Is the ink as quick as ever?
 
 ## 2.5, Custom layouts and planners (issue #493): device checks
