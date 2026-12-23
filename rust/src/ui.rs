@@ -140,11 +140,23 @@ pub enum UiTheme {
     Gothic = 0,  // THEME_GOTHIC
     Classic = 1,  // THEME_CLASSIC
 }
-/// also switches the fonts
+impl UiTheme {
+    /// the themes (what is kept for each, a font of its own among them, is an array of this many: #618)
+    pub const COUNT: usize = 2;
+    /// settings.ini's theme value (0 gothic, 1 classic) as the theme; anything else is Gothic
+    pub fn from_index(i: i32) -> UiTheme {
+        if i == UiTheme::Classic as i32 {
+            UiTheme::Classic
+        } else {
+            UiTheme::Gothic
+        }
+    }
+}
+/// also switches the fonts (to the theme's own, or the font chosen for it)
 pub fn ui_set_theme(t: UiTheme) {
     let theme = if t == UiTheme::Classic { UiTheme::Classic } else { UiTheme::Gothic };
     G_THEME.set(theme);
-    font_set_gothic(theme == UiTheme::Gothic);
+    font_set_theme(theme);
 }
 pub fn ui_theme() -> UiTheme {
     G_THEME.get()

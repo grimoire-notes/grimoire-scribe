@@ -4282,6 +4282,30 @@ Each item is a question; only what the owner reports is a result.
 4. **The start screen on small screens**: with five items, does the start screen still fit sideways and on the
    smallest display, with nothing cut off?
 
+## 2.5, a font for every theme (issue #618): device checks
+
+Not yet run on a device. `font.rs`'s tests (Gothic with each family and with a font of the owner's own: text, bold
+and caps change, titles and fixed faces do not), `test_store.rs`'s `theme_font_keys` (the keys read, written and
+kept as older versions read them), `browser.rs`'s font tests (a font chosen for the other theme is in use), the
+scenarios y_fonts_gothic and z_fonts_gothic_kept, and `make l10n-check`'s `gothic-*` and `fonts-*-gothic*` runs
+(Gothic in each family, English and Spanish, upright and sideways) cover the logic on the Mac, with Gothic and
+Classic's screens without a font chosen unchanged (test_font.rs, test_golden.rs). On a Kindle Scribe:
+
+1. **The row in Gothic**: Settings > Display shows "Font: Theme's own". Tap it: the sheet's first row, Theme's own,
+   is drawn in Gothic's pixel faces and checked. Tap Atkinson: does every screen come back in it at once, with the
+   titles (the Library's, a sheet's) still blackletter? On the Font sheet alone the title and the sample's name
+   follow the font tapped, in Gothic and in Classic, for a font of your own too. Are the pixel faces' sizes and Atkinson's comparable, and
+   is anything cut or crowded in Gothic that is not in Classic in the same font (the Library's cards, the toolbar's
+   sheets, the keyboard's keys)?
+2. **Each theme its own**: with Atkinson in Gothic and Noto Sans in Classic, switch the style in Settings (and with
+   the shortcut, if one is set): does each switch redraw in that style's font with one Full refresh, and does a
+   restart keep both?
+3. **Your own font in Gothic**: pick a font of your own for Gothic. Does Gothic draw in it, its bold the Bold file
+   (or the overprint), and Classic keep its own choice? Then in Files > Fonts, delete that file: "Font in use."
+   Rename it: does Settings still show it in Gothic?
+4. **Back to Theme's own**: tap Theme's own: Gothic is its pixel faces again, as before the update, and settings.ini
+   has no `font_gothic=` line.
+
 ## 2.5, Custom layouts and planners (issue #493): device checks
 
 Not yet run on a device. The Mac's tests cover the model, drawing, storage, the builder's fit on 1404 x 1872, 1860 x

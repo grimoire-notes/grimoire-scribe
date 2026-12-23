@@ -4,7 +4,8 @@
 //! family the Font sheet offers (settings.ini font=). Or in a font of the owner's own (2.1.0-beta.2,
 //! font=file:...): a file of grimoire/fonts that passed the check, which stb never opens: skrifa reads
 //! it and stb's rasterizer draws the outlines (fontcheck.rs's SafeFace), glyph by glyph, with Terminess
-//! for whatever it lacks.
+//! for whatever it lacks. Since #618 every theme has a choice of its own (THEME_FACES; Gothic's is
+//! settings.ini font_gothic=), its own faces until one is chosen.
 
 use crate::assets::{
     FONT_ATKINSON_BOLD, FONT_ATKINSON_REGULAR, FONT_DOTGOTHIC16, FONT_JACQUARD24, FONT_JERSEY10, FONT_LITERATA_BOLD,
@@ -19,8 +20,9 @@ use std::cell::RefCell;
 /// sheet picked (its Regular for text, its Bold for bold, titles and caps). Gothic: pixel
 /// faces, Jersey 10 for text and labels (overprinted one design pixel for bold, except where
 /// that would fill in an accent or turn a letter into another), Jacquard 24 (pixel blackletter)
-/// for titles. FIXED faces are Terminess in every theme and with every font: paper labels, the
-/// clock.
+/// for titles; or the family the Font sheet picked for it in text, bold and caps (#618), the
+/// titles still Jacquard 24. FIXED faces are Terminess in every theme and with every font: paper
+/// labels, the clock.
 #[repr(i32)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum FontFace {
@@ -82,8 +84,8 @@ fn ttf_data(ttf: usize) -> &'static [u8] {
     }
 }
 
-/// A family Classic's text can be drawn in (2.1): Terminess, the default, or one the Font sheet
-/// offers beside it. Font names are never translated.
+/// A family a theme's text can be drawn in (Classic's since 2.1, every theme's since #618): Terminess,
+/// Classic's default, or one the Font sheet offers beside it. Font names are never translated.
 #[derive(Clone, Copy, Debug)]
 pub struct FontFamily {
     /// settings.ini's font= value
@@ -272,9 +274,10 @@ struct State {
     font: [Box<stbtt_fontinfo>; TTF_COUNT],
     ready: bool,
     map: [FaceMap; FontFace::COUNT],
-    gothic: bool,
-    /// the Classic family (FONT_FAMILIES)
-    family: usize,
+    /// the theme in use (UiTheme as a number: THEME_FACES)
+    theme: usize,
+    /// the family chosen for each theme (FONT_FAMILIES), None for the theme's own faces (#618)
+    family: [Option<usize>; UiTheme::COUNT],
     cache: Vec<Glyph>,
     cache_used: i32,
     /// the bytes of the bitmaps in the cache
@@ -284,9 +287,12 @@ struct State {
     own: [Option<SafeFace>; OWN_SLOTS],
     /// how each of the two maps (None: there is none)
     own_map: [Option<OwnMap>; 2],
-    /// which of the two Classic's text is drawn in: 0 the font in use, 1 the sample
+    /// the theme the custom font in use was set for: it draws that theme's text alone (another theme keeps its
+    /// own choice, #618)
+    own_for: usize,
+    /// which of the two the theme's text is drawn in: 0 the font in use, 1 the sample
     own_pick: usize,
-    /// Classic's text in the family whatever custom font there is (the Font sheet's built-in rows and its
+    /// the theme's text in its family whatever custom font there is (the Font sheet's built-in rows and its
     /// own words)
     own_off: bool,
     /// glyphs of custom faces drawn so far (the crash guard waits for a screen with some)
@@ -306,14 +312,16 @@ impl State {
             font: std::array::from_fn(|_| Box::new(stbtt_fontinfo::default())),
             ready: false,
             map: [fm(0, 0.0, false); FontFace::COUNT],
-            gothic: false,
-            family: 0,
+            theme: UiTheme::Classic as usize,
+            // (Classic's own faces are Terminess, its family 0, which it always names: store.rs THEME_FONTS)
+            family: std::array::from_fn(|t| (t == UiTheme::Classic as usize).then_some(0)),
             cache: (0..CACHE_SLOTS).map(|_| Glyph::default()).collect(),
             cache_used: 0,
             cache_bytes: 0,
             overflow: None,
             own: std::array::from_fn(|_| None),
             own_map: [None; 2],
+            own_for: UiTheme::Classic as usize,
             own_pick: 0,
             own_off: false,
             own_drawn: 0,
@@ -504,12 +512,12 @@ fn own_px(st: &State, ttf: usize, px: f32, fpx: f32, cp: u32) -> Option<f32> {
     (FONT_PX_MIN..=FONT_PX_MAX).contains(&g).then_some(g)
 }
 
-/// Whether the custom font in use draws cp in Classic's text (a name's letters count as drawable then).
+/// Whether the custom font in use draws cp in the theme's text (a name's letters count as drawable then).
 fn own_text_has(st: &mut State, cp: u32) -> bool {
     // (the Bold face draws most of the chrome: a Bold file that lacks the letter would show the missing-glyph
     // box where the regular has it, so both must have it)
     let Some(m) = st.own_map[0] else { return false };
-    !st.gothic && !st.own_off && face_has(st, TTF_OWN, cp) && (!m.bold_face || face_has(st, TTF_OWN + 1, cp))
+    st.own_for == st.theme && !st.own_off && face_has(st, TTF_OWN, cp) && (!m.bold_face || face_has(st, TTF_OWN + 1, cp))
 }
 
 /// Tests (the simulator's build): GRIMOIRE_FONT_TEST_DRAW_CRASH ends the app at the first glyph a custom
@@ -545,37 +553,70 @@ fn own_glyph(st: &mut State, ttf: usize, px: f32, cp: u32) -> (i32, Vec<u8>, i32
 
 // ---- faces ----
 
-fn map_faces(st: &mut State, gothic: bool) {
-    // Classic: the family's Regular for text, its Bold for bold, titles and caps (Terminess's are the
-    // classic faces of every version before 2.1); FIXED always Terminess.
-    let f = &FONT_FAMILIES[st.family];
-    let mut classic: [FaceMap; FontFace::COUNT] = [
-        fm(f.regular, f.scale, false), // FONT_REGULAR
-        fm_bold(f.bold, f.scale),      // FONT_BOLD
-        fm_bold(f.bold, f.scale),      // FONT_TITLE
-        fm_bold(f.bold, f.scale),      // FONT_CAPS
-        fm(TTF_TERM, 1.0, false),      // FONT_FIXED
-        fm_bold(TTF_TERM_BOLD, 1.0),   // FONT_FIXED_BOLD
-    ];
-    // A font of the owner's own takes the family's place in the four text faces: its bold face where it
-    // has one, else its regular overprinted. What it lacks comes from Terminess, glyph by glyph.
+/// A theme's faces (#618): its own, which draw while no font is chosen for it, and which of them a font
+/// chosen for it takes (a family's, or one of the owner's own). FIXED faces are Terminess in every theme.
+struct ThemeFaces {
+    own: [FaceMap; FontFace::COUNT],
+    takes: [bool; FontFace::COUNT],
+}
+
+/// The themes' faces, by UiTheme: a theme more is a table more here, and a pair of lines more in settings.ini
+/// (store.rs THEME_FONTS).
+const THEME_FACES: [ThemeFaces; UiTheme::COUNT] = [
+    // Gothic: Jersey 10 for text and labels (overprinted one design pixel for bold), Jacquard 24 (pixel
+    // blackletter) for titles. A chosen font takes the text, bold and caps faces; titles stay blackletter.
+    ThemeFaces {
+        own: [
+            fm(TTF_JERSEY, 1.15, false),   // FONT_REGULAR
+            fm(TTF_JERSEY, 1.15, true),    // FONT_BOLD
+            fm(TTF_JACQUARD, 1.1, false),  // FONT_TITLE
+            fm(TTF_JERSEY, 1.15, true),    // FONT_CAPS
+            fm(TTF_TERM, 1.0, false),      // FONT_FIXED
+            fm(TTF_TERM_BOLD, 1.0, false), // FONT_FIXED_BOLD
+        ],
+        takes: [true, true, false, true, false, false],
+    },
+    // Classic: Terminess, its family 0 (the classic faces of every version before 2.1). A chosen font takes the
+    // text, bold, title and caps faces.
+    ThemeFaces {
+        own: [
+            fm(TTF_TERM, 1.0, false),    // FONT_REGULAR
+            fm_bold(TTF_TERM_BOLD, 1.0), // FONT_BOLD
+            fm_bold(TTF_TERM_BOLD, 1.0), // FONT_TITLE
+            fm_bold(TTF_TERM_BOLD, 1.0), // FONT_CAPS
+            fm(TTF_TERM, 1.0, false),    // FONT_FIXED
+            fm_bold(TTF_TERM_BOLD, 1.0), // FONT_FIXED_BOLD
+        ],
+        takes: [true, true, true, true, false, false],
+    },
+];
+
+fn map_faces(st: &mut State) {
+    let t = &THEME_FACES[st.theme];
+    let mut map = t.own;
+    // The family chosen for the theme: its Regular for text, its Bold for the bold faces it takes.
+    let mut chosen = st.family[st.theme].map(|i| {
+        let f = &FONT_FAMILIES[i];
+        (fm(f.regular, f.scale, false), fm_bold(f.bold, f.scale))
+    });
+    // A font of the owner's own takes the family's place: its bold face where it has one, else its regular
+    // overprinted. What it lacks comes from Terminess, glyph by glyph. The font in use draws the theme it was
+    // set for alone; the Font sheet's sample, the theme in use.
     if let (false, Some(m)) = (st.own_off, st.own_map[st.own_pick]) {
-        let reg = if st.own_pick == 0 { TTF_OWN } else { TTF_TRY };
-        let bold = if m.bold_face { fm_bold(reg + 1, m.scale) } else { fm(reg, m.scale, true) };
-        classic[FontFace::Regular as usize] = fm(reg, m.scale, false);
-        classic[FontFace::Bold as usize] = bold;
-        classic[FontFace::Title as usize] = bold;
-        classic[FontFace::Caps as usize] = bold;
+        if st.own_pick == 1 || st.own_for == st.theme {
+            let reg = if st.own_pick == 0 { TTF_OWN } else { TTF_TRY };
+            let bold = if m.bold_face { fm_bold(reg + 1, m.scale) } else { fm(reg, m.scale, true) };
+            chosen = Some((fm(reg, m.scale, false), bold));
+        }
     }
-    const GOTH: [FaceMap; FontFace::COUNT] = [
-        fm(TTF_JERSEY, 1.15, false),   // FONT_REGULAR
-        fm(TTF_JERSEY, 1.15, true),    // FONT_BOLD
-        fm(TTF_JACQUARD, 1.1, false),  // FONT_TITLE
-        fm(TTF_JERSEY, 1.15, true),    // FONT_CAPS
-        fm(TTF_TERM, 1.0, false),      // FONT_FIXED
-        fm(TTF_TERM_BOLD, 1.0, false), // FONT_FIXED_BOLD
-    ];
-    st.map = if gothic { GOTH } else { classic };
+    if let Some((regular, bold)) = chosen {
+        for (i, face) in map.iter_mut().enumerate() {
+            if t.takes[i] {
+                *face = if i == FontFace::Regular as usize { regular } else { bold };
+            }
+        }
+    }
+    st.map = map;
 }
 
 /// Pixel faces: how many screen pixels one design pixel becomes at a requested line height.
@@ -610,8 +651,7 @@ pub fn font_init() -> i32 {
                 return Some(i);
             }
         }
-        let gothic = st.gothic;
-        map_faces(st, gothic);
+        map_faces(st);
         st.ready = true;
         None
     });
@@ -624,44 +664,73 @@ pub fn font_init() -> i32 {
     }
 }
 
-pub fn font_set_gothic(gothic: bool) {
+/// The theme in use's faces from now on (ui_set_theme): its own, or the font chosen for it (#618).
+pub fn font_set_theme(theme: UiTheme) {
     with(|st| {
-        st.gothic = gothic;
-        map_faces(st, gothic);
+        st.theme = (theme as usize).min(UiTheme::COUNT - 1);
+        map_faces(st);
     });
+}
+
+/// font_set_theme by a flag: Gothic, or Classic.
+pub fn font_set_gothic(gothic: bool) {
+    font_set_theme(if gothic { UiTheme::Gothic } else { UiTheme::Classic });
 }
 
 pub fn font_gothic() -> bool {
-    with(|st| st.gothic)
+    with(|st| st.theme == UiTheme::Gothic as usize)
 }
 
-/// Classic's text from now on in FONT_FAMILIES[family] (one past the list: Terminess). Gothic keeps
-/// its pixel faces whatever the family; FIXED faces and icons are Terminess in every family. Nothing
-/// cached is lost: the glyph cache keys each glyph by its file.
-pub fn font_set_family(family: usize) {
+/// A theme's text from now on in FONT_FAMILIES[family] (#618; one past the list: Terminess), or None in the
+/// theme's own faces (Classic's are Terminess). The title and FIXED faces each theme keeps whatever the family
+/// (THEME_FACES), and icons are Terminess in every one. Nothing cached is lost: the glyph cache keys each glyph
+/// by its file.
+pub fn font_set_theme_family(theme: UiTheme, family: Option<usize>) {
     with(|st| {
-        st.family = if family < FONT_FAMILIES.len() { family } else { 0 };
-        let gothic = st.gothic;
-        map_faces(st, gothic);
+        st.family[(theme as usize).min(UiTheme::COUNT - 1)] = family.map(|f| if f < FONT_FAMILIES.len() { f } else { 0 });
+        map_faces(st);
     });
+}
+
+/// The family chosen for a theme (FONT_FAMILIES), None while its own faces draw.
+pub fn font_theme_family(theme: UiTheme) -> Option<usize> {
+    with(|st| st.family[(theme as usize).min(UiTheme::COUNT - 1)])
+}
+
+/// Classic's text from now on in FONT_FAMILIES[family] (one past the list: Terminess): font_set_theme_family
+/// for Classic. Gothic keeps its own choice whatever Classic's family.
+pub fn font_set_family(family: usize) {
+    font_set_theme_family(UiTheme::Classic, Some(family));
 }
 
 /// The Classic family in use (FONT_FAMILIES).
 pub fn font_family() -> usize {
-    with(|st| st.family)
+    font_theme_family(UiTheme::Classic).unwrap_or(0)
 }
 
-/// f run with Classic's text in another family, the one in use again after it: the Font sheet draws
-/// each family's row, and the sample of the one highlighted, in that family. The family itself: a custom
-/// font in use is set aside for the run, so the sheet's own words can be drawn in Terminess whatever font
-/// was picked (a pick that went wrong can always be undone).
-pub fn font_with_family<R>(family: usize, f: impl FnOnce() -> R) -> R {
-    let (was, was_off) = with(|st| (st.family, std::mem::replace(&mut st.own_off, true)));
-    font_set_family(family);
+/// f run with the theme in use's text in another family (None: in the theme's own faces), the one in use
+/// again after it: the Font sheet draws each family's row, and the sample of the one highlighted, in that
+/// family. The family itself: a custom font in use is set aside for the run, so the sheet's own words can be
+/// drawn in the theme's own faces whatever font was picked (a pick that went wrong can always be undone).
+pub fn font_with_choice<R>(family: Option<usize>, f: impl FnOnce() -> R) -> R {
+    let theme = with(|st| UiTheme::from_index(st.theme as i32));
+    let (was, was_off) = with(|st| (st.family[st.theme], std::mem::replace(&mut st.own_off, true)));
+    font_set_theme_family(theme, family);
     let r = f();
     with(|st| st.own_off = was_off);
-    font_set_family(was);
+    font_set_theme_family(theme, was);
     r
+}
+
+/// The face that shows a chosen font at a title's size, in the theme in use: its title face, or its bold where the
+/// theme keeps its titles for itself (Gothic's blackletter). For the Font sheet, which shows the font.
+pub fn font_chosen_title() -> FontFace {
+    with(|st| if THEME_FACES[st.theme].takes[FontFace::Title as usize] { FontFace::Title } else { FontFace::Bold })
+}
+
+/// font_with_choice in a family.
+pub fn font_with_family<R>(family: usize, f: impl FnOnce() -> R) -> R {
+    font_with_choice(Some(family), f)
 }
 
 fn set_own_slot(st: &mut State, which: usize, f: Option<OwnFont>) {
@@ -677,26 +746,42 @@ fn set_own_slot(st: &mut State, which: usize, f: Option<OwnFont>) {
     st.own_map[which] = map;
     // (a slot's number names another font now: nothing cached for it holds)
     cache_flush(st);
-    let gothic = st.gothic;
-    map_faces(st, gothic);
+    map_faces(st);
 }
 
-/// Classic's text from now on in a font of the owner's own (None: in the family again). It passed the
-/// check: userfonts.rs loads it. Gothic keeps its pixel faces; FIXED faces and icons stay Terminess.
+/// The theme in use's text from now on in a font of the owner's own (None: in its family again). It passed
+/// the check: userfonts.rs loads it. It is that theme's: another theme keeps its own choice (#618), and the
+/// faces a theme keeps (Gothic's titles, the FIXED faces, icons) stay as they are.
 pub fn font_set_own(f: Option<OwnFont>) {
     with(|st| {
         st.own_sets += 1;
+        st.own_for = st.theme;
         set_own_slot(st, 0, f)
     });
 }
 
-/// A number for what Classic's text is drawn in now, for anything that keeps a layout it measured: the
-/// family (FONT_FAMILIES), or past them a number of its own for each custom font set.
-pub fn font_look() -> usize {
-    with(|st| if st.own_map[0].is_some() && !st.own_off { FONT_FAMILIES.len() + st.own_sets } else { st.family })
+/// The custom font in use stays, now for the theme in use (both themes chose it: a switch loads nothing).
+pub fn font_own_follow_theme() {
+    with(|st| {
+        st.own_for = st.theme;
+        map_faces(st);
+    });
 }
 
-/// Whether a custom font is in use for Classic's text.
+/// A number for what the theme in use's text is drawn in now, for anything that keeps a layout it measured
+/// (with the theme): the family (FONT_FAMILIES), one past them for the theme's own faces, or past that a number
+/// of its own for each custom font set.
+pub fn font_look() -> usize {
+    with(|st| {
+        if st.own_map[0].is_some() && st.own_for == st.theme && !st.own_off {
+            FONT_FAMILIES.len() + st.own_sets
+        } else {
+            st.family[st.theme].unwrap_or(FONT_FAMILIES.len())
+        }
+    })
+}
+
+/// Whether a custom font is in use (for the theme it was set for: in the app, the theme in use).
 pub fn font_own() -> bool {
     with(|st| st.own_map[0].is_some())
 }
@@ -707,23 +792,21 @@ pub fn font_set_sample(f: Option<OwnFont>) {
     with(|st| set_own_slot(st, 1, f));
 }
 
-/// f run with Classic's text in a font of the owner's own: the sample (font_set_sample), or the font in use
-/// (inside font_with_family, which sets it aside); what drew before draws again after it.
+/// f run with the theme in use's text in a font of the owner's own: the sample (font_set_sample), or the font
+/// in use (inside font_with_family, which sets it aside); what drew before draws again after it.
 pub fn font_with_own<R>(sample: bool, f: impl FnOnce() -> R) -> R {
     let (was_pick, was_off) = with(|st| {
         let was = (st.own_pick, st.own_off);
         st.own_pick = sample as usize;
         st.own_off = false;
-        let gothic = st.gothic;
-        map_faces(st, gothic);
+        map_faces(st);
         was
     });
     let r = f();
     with(|st| {
         st.own_pick = was_pick;
         st.own_off = was_off;
-        let gothic = st.gothic;
-        map_faces(st, gothic);
+        map_faces(st);
     });
     r
 }
@@ -2873,6 +2956,124 @@ mod tests {
         font_set_sample(None);
         font_set_own(None);
         assert_eq!(font_measure(FontFace::Regular, 44.0, "Hamburg"), term);
+    }
+
+    // A text drawn in a face, with its advance and line: what a face's pixels are, for comparing two looks.
+    fn face_shot(f: FontFace, px: f32, text: &str) -> (Vec<u8>, i32, i32, i32) {
+        let mut c = Canvas::default();
+        canvas_init(&mut c, 900, 220);
+        let w = font_draw(&mut c, f, px, 40, 150, text, 0);
+        (c.px, w, font_ascent(f, px), font_descent(f, px))
+    }
+    const ALL_FACES: [FontFace; FontFace::COUNT] =
+        [FontFace::Regular, FontFace::Bold, FontFace::Title, FontFace::Caps, FontFace::Fixed, FontFace::FixedBold];
+
+    // Each theme keeps a font of its own (#618). Gothic with a family chosen draws its text, bold and caps faces
+    // in it, exactly as Classic draws that family's Regular and Bold; its titles stay Jacquard 24 and its FIXED
+    // faces Terminess. Classic's family is untouched by Gothic's, and Gothic's by Classic's; each theme comes
+    // back to its own choice when it is switched to, and to its own faces when the choice is taken away.
+    #[test]
+    fn gothic_draws_its_text_in_the_family_chosen_for_it_and_keeps_its_titles() {
+        up();
+        ui_set_theme(UiTheme::Gothic);
+        assert_eq!(font_theme_family(UiTheme::Gothic), None);
+        let own: Vec<_> = ALL_FACES.iter().map(|&f| face_shot(f, 44.0, "Hamburg Ag")).collect();
+        let own_look = font_look();
+        for (i, fam) in FONT_FAMILIES.iter().enumerate() {
+            // Classic's, in the family: what Gothic's text faces must draw
+            ui_set_theme(UiTheme::Classic);
+            let classic: Vec<_> = font_with_family(i, || ALL_FACES.iter().map(|&f| face_shot(f, 44.0, "Hamburg Ag")).collect());
+            ui_set_theme(UiTheme::Gothic);
+            font_set_theme_family(UiTheme::Gothic, Some(i));
+            assert_eq!(font_theme_family(UiTheme::Gothic), Some(i));
+            assert_eq!(font_family(), 0, "{}: Classic's family stays", fam.id);
+            assert_eq!(font_look(), i);
+            for (k, &f) in ALL_FACES.iter().enumerate() {
+                let shot = face_shot(f, 44.0, "Hamburg Ag");
+                match f {
+                    FontFace::Regular | FontFace::Bold | FontFace::Caps => {
+                        assert!(shot == classic[k], "{}: {f:?} draws in the family", fam.id);
+                        if i > 0 {
+                            assert!(shot != own[k], "{}: {f:?} is no longer Gothic's own", fam.id);
+                        }
+                    }
+                    _ => assert!(shot == own[k], "{}: {f:?} stays Gothic's", fam.id),
+                }
+            }
+            // the theme switch: each theme draws its own choice
+            font_set_family(3 - i);
+            ui_set_theme(UiTheme::Classic);
+            assert!(face_shot(FontFace::Regular, 44.0, "Ag") == font_with_family(3 - i, || face_shot(FontFace::Regular, 44.0, "Ag")));
+            ui_set_theme(UiTheme::Gothic);
+            assert!(face_shot(FontFace::Regular, 44.0, "Hamburg Ag") == classic[0], "{}: Gothic's again after the switch", fam.id);
+            font_set_family(0);
+        }
+        // a family past the list is Terminess; none is the theme's own faces again, byte for byte
+        font_set_theme_family(UiTheme::Gothic, Some(99));
+        assert_eq!(font_theme_family(UiTheme::Gothic), Some(0));
+        font_set_theme_family(UiTheme::Gothic, None);
+        assert_eq!(font_look(), own_look);
+        for (k, &f) in ALL_FACES.iter().enumerate() {
+            assert!(face_shot(f, 44.0, "Hamburg Ag") == own[k], "{f:?}: Gothic's own again");
+        }
+        // the Font sheet's rows: a family, or the theme's own, drawn in them and put back after
+        let atk = font_family_find(b"atkinson").unwrap();
+        font_set_theme_family(UiTheme::Gothic, Some(atk));
+        assert!(font_with_choice(None, || face_shot(FontFace::Regular, 44.0, "Hamburg Ag")) == own[0]);
+        assert_eq!(font_theme_family(UiTheme::Gothic), Some(atk));
+        font_set_theme_family(UiTheme::Gothic, None);
+        ui_set_theme(UiTheme::Classic);
+    }
+
+    // A font of the owner's own chosen for Gothic takes its text, bold and caps faces, its titles and FIXED faces
+    // as they were; it is Gothic's alone, so Classic switched to draws its own choice, and the font draws again
+    // when Gothic is switched back to. Both themes naming it, it follows the switch with nothing loaded again.
+    #[test]
+    fn a_custom_font_chosen_for_gothic_draws_gothics_text_alone() {
+        use crate::fontcheck::*;
+        use std::rc::Rc;
+        up();
+        let noto = font_family_find(b"noto-sans").unwrap();
+        let own = |bold: bool| {
+            let data = Rc::new(font_family_file(noto, bold).to_vec());
+            let mut facts = facts_in_process(&data).unwrap();
+            facts.scale_pm = (FONT_FAMILIES[noto].scale * 1000.0).round() as i32;
+            SafeFace::new(data, Rc::new(facts), false).unwrap()
+        };
+        ui_set_theme(UiTheme::Gothic);
+        let gothic: Vec<_> = ALL_FACES.iter().map(|&f| face_shot(f, 44.0, "A")).collect();
+        ui_set_theme(UiTheme::Classic);
+        let classic = face_shot(FontFace::Regular, 44.0, "A");
+        ui_set_theme(UiTheme::Gothic);
+        font_set_own(Some(OwnFont { regular: own(false), bold: Some(own(true)) }));
+        for (k, &f) in ALL_FACES.iter().enumerate() {
+            let shot = face_shot(f, 44.0, "A");
+            match f {
+                // (one letter: a custom font has no kerning, the bundled file has)
+                FontFace::Regular | FontFace::Bold | FontFace::Caps => {
+                    let theirs = font_with_family(noto, || face_shot(f, 44.0, "A"));
+                    assert!(shot == theirs, "{f:?}: in the font");
+                    assert!(shot != gothic[k], "{f:?}");
+                }
+                _ => assert!(shot == gothic[k], "{f:?}: stays Gothic's"),
+            }
+        }
+        assert!(font_look() > FONT_FAMILIES.len());
+        // Classic keeps its choice (Terminess); Gothic has the font again after the switch
+        ui_set_theme(UiTheme::Classic);
+        assert!(face_shot(FontFace::Regular, 44.0, "A") == classic);
+        assert!(font_look() <= FONT_FAMILIES.len());
+        ui_set_theme(UiTheme::Gothic);
+        assert!(face_shot(FontFace::Regular, 44.0, "A") != gothic[0]);
+        // both themes naming it: it follows the switch
+        ui_set_theme(UiTheme::Classic);
+        font_own_follow_theme();
+        assert!(face_shot(FontFace::Regular, 44.0, "A") == font_with_family(noto, || face_shot(FontFace::Regular, 44.0, "A")));
+        font_set_own(None);
+        assert!(face_shot(FontFace::Regular, 44.0, "A") == classic);
+        ui_set_theme(UiTheme::Gothic);
+        assert!(face_shot(FontFace::Regular, 44.0, "A") == gothic[0]);
+        ui_set_theme(UiTheme::Classic);
     }
 
     // The glyph cache has a byte cap beside its slots: big glyphs flush it before it grows past it, and text

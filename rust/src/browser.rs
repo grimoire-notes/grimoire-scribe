@@ -691,10 +691,11 @@ pub struct Browser {
     /// a tick; begun once (a trash that cannot be read gives no sizes), and again after each write
     sizes: Option<TrashSizes>,
     sizes_tried: bool,
-    /// the fonts Settings names (issue #144): Classic's own font and its Bold file, each a path under grimoire/fonts
-    /// as settings.ini keeps it ("" for none). The host's, noted before a card acts: Delete refuses such a file (and
-    /// a folder that holds one), and Rename takes the names along
-    pub fonts_named: [String; 2],
+    /// the fonts Settings names (issue #144): each theme's own font and its Bold file (#618: two a theme, in
+    /// UiTheme's order), each a path under grimoire/fonts as settings.ini keeps it ("" for none). The host's,
+    /// noted before a card acts: Delete refuses such a file (and a folder that holds one), and Rename takes the
+    /// names along
+    pub fonts_named: Vec<String>,
     /// a rename inside grimoire/fonts just done: the item's path under that folder before and after, for the host
     /// (`font_follows`: what its check found goes with it, and Settings has `fonts_named` as it is now)
     font_renamed: Option<(String, String)>,
@@ -2415,8 +2416,8 @@ impl Browser {
         None
     }
 
-    /// Whether the item is a font Settings names (Classic's own font, or its Bold file), or the folder that holds
-    /// one: not deleted ("Font in use."), since Settings would be left naming a file that is gone.
+    /// Whether the item is a font Settings names (a theme's own font, or its Bold file: either theme's, #618), or the
+    /// folder that holds one: not deleted ("Font in use."), since Settings would be left naming a file that is gone.
     fn font_in_use(&self, p: &StoragePath, stat: &FsStat) -> bool {
         self.fonts_named.iter().any(|rel| self.font_part(p, stat, rel).is_some())
     }
@@ -3385,10 +3386,16 @@ impl Browser {
     fn font_follows(&mut self, a: &mut App) {
         let Some((old, new)) = self.font_renamed.take() else { return };
         crate::userfonts::userfonts_renamed(&old, &new);
-        let [font, bold] = &self.fonts_named;
-        if a.settings.font_file.as_str() != font || a.settings.font_bold.as_str() != bold {
-            a.settings.font_file.set(font);
-            a.settings.font_bold.set(bold);
+        let mut changed = false;
+        for (f, pair) in a.settings.fonts.iter_mut().zip(self.fonts_named.chunks(2)) {
+            let [font, bold] = pair else { continue };
+            if f.file.as_str() != font || f.bold.as_str() != bold {
+                f.file.set(font);
+                f.bold.set(bold);
+                changed = true;
+            }
+        }
+        if changed {
             settings_save(&a.settings);
             crate::userfonts::userfonts_apply(a);
         }
@@ -3403,9 +3410,9 @@ impl Browser {
         settings_save(&a.settings);
     }
 
-    /// The fonts Settings names, noted before a card or the rename keyboard acts (`fonts_named`).
+    /// The fonts Settings names, every theme's, noted before a card or the rename keyboard acts (`fonts_named`).
     fn note_fonts(&mut self, a: &App) {
-        self.fonts_named = [a.settings.font_file.as_str().to_string(), a.settings.font_bold.as_str().to_string()];
+        self.fonts_named = a.settings.fonts.iter().flat_map(|f| [f.file.as_str().to_string(), f.bold.as_str().to_string()]).collect();
     }
 
     /// Delete on the open card: the item checked again and not held; then the card asks, as the Library asks before a
@@ -6552,8 +6559,8 @@ mod tests {
         assert_eq!(card_named(&mut p, "Book.pdf").1, ["Import as notebook", "Cancel"]);
     }
 
-    // The font in use (issue #144). Settings names Classic's own font, and its Bold file, by their paths under
-    // grimoire/fonts. Delete of such a file, or of the folder that holds one, is refused ("Font in use.") before its
+    // The font in use (issue #144). Settings names each theme's own font, and its Bold file, by their paths under
+    // grimoire/fonts (two a theme since #618: a font chosen for the theme not in use counts as much). Delete of such a file, or of the folder that holds one, is refused ("Font in use.") before its
     // question and at the question's Delete, and nothing is moved; another font is deleted as any file. Rename
     // takes the names along: the font's own file, its Bold file, and the folder they are in each leave
     // `fonts_named` with the new path, and say what was renamed for the host. A new name that would make a path
@@ -6574,7 +6581,7 @@ mod tests {
         i18n_set("en");
         let mut b = Browser::default();
         assert!(b.open(PickSpec::place(), FilesPrefs { card: true, ..Default::default() }));
-        b.fonts_named = ["Mine.ttf".to_string(), "Mine-Bold.ttf".to_string()];
+        b.fonts_named = vec!["Mine.ttf".to_string(), "Mine-Bold.ttf".to_string()];
         assert!(b.go(sp("grimoire/fonts")));
         let in_use = Err(("Font in use.".to_string(), Then::Nothing));
         for name in ["Mine.ttf", "Mine-Bold.ttf"] {
@@ -6603,7 +6610,7 @@ mod tests {
         b.open_card(row_of(&b, "Yours.ttf"));
         assert_eq!(b.delete_ask(), in_use);
         // a font in a folder: the folder that holds it is not deleted, and renamed it takes both names along
-        b.fonts_named = ["Fam/In.ttf".to_string(), "Fam/In-Bold.ttf".to_string()];
+        b.fonts_named = vec!["Fam/In.ttf".to_string(), "Fam/In-Bold.ttf".to_string()];
         b.open_card(row_of(&b, "Fam"));
         assert_eq!(b.delete_ask(), in_use, "the folder holds the font in use");
         assert_eq!(b.rename_begin(), Ok(b"Fam".to_vec()));
@@ -6621,16 +6628,32 @@ mod tests {
         assert!(b.go(sp("grimoire/fonts")));
         let deep = format!("{}.ttf", "D".repeat(120));
         std::fs::write(format!("{f}/Family/{deep}"), b"a font of a long name").unwrap();
-        b.fonts_named = [format!("Family/{deep}"), String::new()];
+        b.fonts_named = vec![format!("Family/{deep}"), String::new()];
         b.open_card(row_of(&b, "Family"));
         assert_eq!(b.rename_begin(), Ok(b"Family".to_vec()));
         assert_eq!(b.rename_to(long.as_bytes()), Err(("Name too long.".to_string(), Then::Keyboard)));
         assert_eq!(names(&f), ["Family", "Yours-Bold.ttf", "Yours.ttf"]);
         assert!(b.font_renamed.is_none());
+        // a font chosen for the other theme (#618): Gothic's pair first, Classic's after; refused, and renamed it
+        // takes that theme's name along
+        b.fonts_named = vec!["Yours.ttf".to_string(), String::new(), String::new(), String::new()];
+        b.open_card(row_of(&b, "Yours.ttf"));
+        assert_eq!(b.delete_ask(), in_use, "the font of the theme not in use");
+        assert_eq!(b.rename_begin(), Ok(b"Yours.ttf".to_vec()));
+        assert!(b.rename_to(b"Theirs.ttf").is_ok());
+        assert_eq!(b.fonts_named, ["Theirs.ttf", "", "", ""]);
+        assert_eq!(b.font_renamed.take(), Some(("Yours.ttf".to_string(), "Theirs.ttf".to_string())));
+        b.fonts_named = vec![String::new(), String::new(), "Theirs.ttf".to_string(), String::new()];
+        b.open_card(row_of(&b, "Theirs.ttf"));
+        assert_eq!(b.delete_ask(), in_use, "Classic's, Gothic in use");
+        assert_eq!(b.rename_begin(), Ok(b"Theirs.ttf".to_vec()));
+        assert!(b.rename_to(b"Yours.ttf").is_ok());
+        assert_eq!(b.fonts_named, ["", "", "Yours.ttf", ""]);
+        b.font_renamed = None;
         // a file elsewhere of a font's name is no font in use
         std::fs::create_dir_all(format!("{base}/grimoire/templates")).unwrap();
         std::fs::write(format!("{base}/grimoire/templates/Yours.ttf"), b"not in fonts").unwrap();
-        b.fonts_named = ["Yours.ttf".to_string(), String::new()];
+        b.fonts_named = vec!["Yours.ttf".to_string(), String::new()];
         b.prefs.show = 1;
         assert!(b.go(sp("grimoire/templates")));
         b.open_card(row_of(&b, "Yours.ttf"));
@@ -8207,7 +8230,7 @@ mod tests {
         bg_queue(BgKind::ImportFolder, None, Some("grimoire/photos/Album"), 0.0, false);
         std::fs::write(format!("{ph}/c.new"), b"another picture").unwrap();
         std::fs::rename(format!("{ph}/c.new"), format!("{ph}/c.jpg")).unwrap();
-        b.fonts_named = ["Trip/Mine.ttf".to_string(), String::new()];
+        b.fonts_named = vec!["Trip/Mine.ttf".to_string(), String::new()];
         std::fs::create_dir_all(format!("{base}/grimoire/fonts/Trip")).unwrap();
         std::fs::write(format!("{base}/grimoire/fonts/Trip/Mine.ttf"), b"ttf").unwrap();
         // (a font in use in this folder's terms: Trip here is not grimoire/fonts/Trip, so it goes)

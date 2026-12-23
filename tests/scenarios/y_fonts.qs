@@ -3,8 +3,8 @@
 # settings: shortcuts_enabled=1
 # settings: status_size=1
 # env: GRIMOIRE_CHECK_FIT=1
-# Settings > Font (2.1, Classic only; the Font row of Settings' Display category since the new Settings
-# menu, #115): the row opens the Font sheet with the font in use highlighted; a tap on a family applies it at
+# Settings > Font (2.1, Classic's; Gothic's is y_fonts_gothic, #618; the Font row of Settings' Display category
+# since the new Settings menu, #115): the row opens the Font sheet with the font in use highlighted; a tap on a family applies it at
 # once and saves it (settings.font follows), and the screen comes back in it with a Full refresh, as a style
 # change does; the sheet's Back (and Esc) goes back to Settings keeping the font that was tapped; its X
 # closes all of Settings, the font kept. z_fonts_kept starts again from what this run saved: the last font
@@ -118,7 +118,7 @@ wait 50
 expect library.sheet is none
 expect font is atkinson
 expect settings.font is atkinson
-# Gothic has no Font row, and keeps its own faces; the font stays picked for Classic
+# Gothic has a Font row of its own (#618) and keeps its own faces: the font picked is Classic's alone
 tap library settings
 wait 50
 tap library settings.cat.1
@@ -126,13 +126,16 @@ wait 50
 tap library theme
 wait 100
 expect settings.theme is gothic
-expect library.ui_has.font is 0
+expect library.ui_has.font is 1
+expect font is theme
 expect settings.font is atkinson
+expect settings.font_gothic is
 shot 09-settings-gothic
 tap library theme
 wait 100
 expect settings.theme is classic
 expect library.ui_has.font is 1
+expect font is atkinson
 # Literata for z_fonts_kept: tapped, then Back; from here on no file can be written, so the font z_fonts_kept
 # starts in was saved by the tap
 tap library font

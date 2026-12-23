@@ -40,7 +40,7 @@ A desktop simulator (SDL3) and an SDL-free headless script runner exist for deve
 | common.h / util.c | Rect math, mm_to_px, clampf, time, logging, string helpers, dates (in the language in use) | - |
 | i18n.h/.c | the language in use, lookups in the embedded catalogs (po/*.mo) with English fallback, plural rules, the language list (see Languages) | common |
 | canvas.h/.c | 8-bit gray canvas, clip, fill, AA lines/discs, ink deposit, blit, downsample | common |
-| font.h/.c | stb_truetype text from embedded fonts; faces by role (regular, bold, title, caps, fixed) mapped per theme: Classic = its font (`FONT_FAMILIES`, Rust only, 2.1: Terminess Nerd Font Mono by default, cut down to Terminus's text and the Material Design icons the app draws, `assets/terminess-keep.txt`; or Atkinson Hyperlegible Next, Noto Sans or Literata, settings.ini `font=`: the family's Regular for text, its Bold for bold, titles and caps, each drawn at its own scale), Gothic = pixel faces Jersey 10 (text, labels; bold = overprinted one design pixel, sparing accents: see Text and the keyboard) and Jacquard 24 titles, drawn one bitmap pixel per design pixel and blown up to whole k x k blocks (no smoothing); FIXED faces (paper labels) are Terminess in both, so pages never change with the theme. DotGothic16 is the Japanese fallback for kana and kanji in both themes | canvas |
+| font.h/.c | stb_truetype text from embedded fonts; faces by role (regular, bold, title, caps, fixed) mapped per theme: Classic = its font (`FONT_FAMILIES`, Rust only, 2.1: Terminess Nerd Font Mono by default, cut down to Terminus's text and the Material Design icons the app draws, `assets/terminess-keep.txt`; or Atkinson Hyperlegible Next, Noto Sans or Literata, settings.ini `font=`: the family's Regular for text, its Bold for bold, titles and caps, each drawn at its own scale), Gothic = pixel faces Jersey 10 (text, labels; bold = overprinted one design pixel, sparing accents: see Text and the keyboard) and Jacquard 24 titles, drawn one bitmap pixel per design pixel and blown up to whole k x k blocks (no smoothing), or (#618) a font chosen for Gothic in its text, bold and caps, the titles still Jacquard 24 (`THEME_FACES`; each theme keeps its own choice, settings.ini `font_gothic=`); FIXED faces (paper labels) are Terminess in both, so pages never change with the theme. DotGothic16 is the Japanese fallback for kana and kanji in both themes | canvas |
 | paper.h/.c | page backgrounds (rules, staves); a kind it does not know draws blank ("Newer paper") | canvas |
 | brush.h/.c | tool params, pressure/tilt mapping, deterministic dab renderer, smoother | canvas |
 | page.h/.c | Stroke, Page, hit-test, page render, thumbnail | brush, paper |
@@ -608,7 +608,7 @@ draws them. White ink and the precise eraser make them.
   settings.ini id, its name (never translated), the short name Settings' chip shows, its Regular and
   Bold files, its scale and its share-page file names. Terminess is first and the default, at scale 1;
   `font_set_family` maps Classic's faces to another family (Regular for text, Bold for bold, titles and
-  caps; FIXED and FIXED_BOLD stay Terminess, as do the icons), and Gothic's map never changes. A size is
+  caps; FIXED and FIXED_BOLD stay Terminess, as do the icons). A size is
   a line height (ascent to descent), and each family puts a different share of its line into its
   letters, so each is drawn bigger than asked by its scale: Atkinson Hyperlegible Next 1.10 and Noto Sans
   1.065 match Terminess's x-height (0.42 of the line), Literata 1.15 is the largest at which every screen
@@ -624,20 +624,42 @@ draws them. White ink and the precise eraser make them.
   icon of that size is not drawn. A screen's text and icons are far under it. The files are
   static Regular and Bold instances of Google Fonts' variable fonts, cut to Latin, Latin-1, Latin
   Extended-A and General Punctuation (238 KB for the six: `assets/README.md`).
-- Settings > Font (library.rs, `Modal::Font`, 2.1; a page of the new Settings menu since #115): in Classic
-  Settings' Display category has a Font row, "Font: Terminess" (the family's short name, or the family name
-  of one of the owner's own fonts); Gothic has no such row (`Show::ClassicOnly`). The row opens the Font
+- A font for every theme (#618, Rust only). Each theme keeps a choice of its own: a family, a font of the
+  owner's own, or (a theme whose own faces are no family: Gothic) its own faces. font.rs holds the family
+  chosen for each theme (`font_set_theme_family`, None for the theme's own faces) and the theme the custom
+  font in use was loaded for, which it draws alone; `THEME_FACES` is each theme's own faces and the faces a
+  chosen font takes: Classic's text, bold, title and caps, Gothic's text, bold and caps (its titles stay
+  Jacquard 24). FIXED faces and icons stay Terminess in every theme. The family's scale and Terminess for
+  missing glyphs are as in Classic; a font of the owner's own takes its bold face or the overprint as there.
+  Gothic with no font chosen is its pixel faces, byte for byte (test_font.rs's tables). settings.ini keeps a
+  pair of lines a theme (store.rs `THEME_FONTS`, `Settings::fonts`): Classic's `font=` and `font_bold=` as
+  in 2.1, Gothic's `font_gothic=` and `font_gothic_bold=`, written only while Gothic has a font chosen, so an
+  update changes no one's screen and an older Grimoire keeps them as lines it does not know. `userfonts_apply`
+  sets every theme's family and loads the theme in use's own font (or lets one go): a style switch applies
+  that style's choice at once, and a font both themes chose follows the switch without loading again. What
+  asks whether a font is in use counts either theme's: Files' "Font in use." and a rename taking the setting
+  along (`fonts_named`, two a theme). A third theme is one more pair in `THEME_FONTS` and one more table in
+  `THEME_FACES`. The share pages keep Gothic's pixel look whatever font Gothic has (BACKLOG.md).
+- Settings > Font (library.rs, `Modal::Font`, 2.1; a page of the new Settings menu since #115): Settings'
+  Display category has a Font row, "Font: Terminess" (the family's short name, or the family name
+  of one of the owner's own fonts); Gothic has it too since #618 (`Show::ClassicOnly` before), "Font: Theme's
+  own" while its own faces draw. The sheet works on the theme in use: in Gothic its first row is "Theme's own",
+  drawn in Gothic's faces (`font_builtin_rows`), and a tap saves `font_gothic=`. The sheet's title and the
+  sample's name are in the font highlighted in every theme (`gui_page_title_chosen`; in the bold face where a
+  theme keeps its titles, `font_chosen_title`), a font of the owner's own included once it is loaded; the rest
+  of the sheet keeps the theme's default under one of those, so a font that went wrong can be taken back. The row opens the Font
   sheet, a Settings page with Back at its top left and the X at its top right: a sample card (the
   highlighted font's name at the title size, a translated sentence at the text size, digits and accents at
   the small size, all drawn in it), then a row for each family drawn in itself and a check on the one in
   use. The sheet's own words stay in the font in use (in Terminess while that is one of the owner's own,
   2.1.0-beta.2: Your own fonts, which also adds the headings Built in and Your fonts, the rows of
   grimoire/fonts and their pages). A tap on a font applies it at once (`font_apply_pick`): it saves
-  `font=` (and `font=file:` for one of the owner's own, or takes such a line away when a family is
-  tapped, also the family that shows while that font does not draw), restyles the share pages and redraws
+  the theme's line, `font=` in Classic (and `font=file:` for one of the owner's own, or takes such a line away
+  when a family is tapped, also the family that shows while that font does not draw), restyles the share pages and redraws
   with a Full refresh, as a style change does. Back and Esc return to Settings and the X closes all of
   Settings (`close_settings`), each keeping the font tapped, as Language keeps a language picked.
-  `font_with_family` draws a family's row and sample and puts the font in use back.
+  `font_with_family` (`font_with_choice`, for the theme's own faces too) draws a family's row and sample and
+  puts the font in use back.
 - The keyboard's text is UTF-8 and its keys carry code points (`KB_KEY_*` below 32 for the named
   keys, `KB_KEY_FLICK` + row for the kana pad's own keys). There are four pages of characters,
   letters, symbols, accents and kana (`Keyboard.page`); the first three have `-`, `'` and `.`
@@ -1092,8 +1114,9 @@ announcements: goingToScreenSaver draws the sleep screen, outOfScreenSaver is th
   the sheet is wide) in each language, then tests/l10n/hosted.qs (the top bar as KOReader opens
   it) and tests/l10n/templates.qs (the Templates sheet with templates in it, its `# copy:` line
   honoured) in each language and style; the styles include Classic in each other font of Settings >
-  Font (`classic-atkinson`, `classic-noto-sans`, `classic-literata`) in English and Spanish, and
-  tests/l10n/fonts.qs shows the Font sheet in every language and every font. docs/TRANSLATING.md and
+  Font (`classic-atkinson`, `classic-noto-sans`, `classic-literata`) and Gothic with each font chosen for
+  it (`gothic-terminess`, `gothic-atkinson`, `gothic-noto-sans`, `gothic-literata`, #618) in English and
+  Spanish, and tests/l10n/fonts.qs and fonts-gothic.qs show the Font sheet in every language and every font. docs/TRANSLATING.md and
   docs/SIM.md have the rest.
 - Dependencies: HDRS holds the Makefile, VERSION and third_party/qrcodegen/qrcodegen.h besides
   src/*.h, so a change of flags rebuilds every program (FBInk's objects follow only their own

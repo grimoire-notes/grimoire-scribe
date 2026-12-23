@@ -1696,17 +1696,19 @@ fn vm_rss_kb() -> i32 {
 /// What userfonts_apply came to.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Applied {
-    /// no custom font is asked for (or Gothic shows): the family draws
+    /// no custom font is asked for in the theme in use: the family, or the theme's own faces, draw
     None,
     /// the custom font is in use
     Own,
-    /// it is asked for and not usable now: Terminess draws, and the setting stays
+    /// it is asked for and not usable now: the theme's default draws (Classic's Terminess, Gothic's own
+    /// faces), and the setting stays
     Fallback(LoadErr),
 }
 
-/// Makes Classic's text what settings.ini asks: the custom font of font=file:..., loaded if it passed its
-/// check (and armed in the guard), else the family. Gothic never loads one. At startup, when the style or the
-/// font changes, and when a check ends. True when what draws the text changed (the screen wants a redraw).
+/// Makes the text what settings.ini asks (#618: each theme its own, `Settings::fonts`): every theme's family,
+/// and for the theme in use the custom font of its file:... line, loaded if it passed its check (and armed in
+/// the guard), else its family. At startup, when the style or the font changes, and when a check ends. True
+/// when what draws the text changed (the screen wants a redraw).
 pub fn userfonts_apply(a: &mut App) -> bool {
     let was = with(|st| st.in_use.clone());
     let r = apply(a);
@@ -1717,8 +1719,12 @@ pub fn userfonts_apply(a: &mut App) -> bool {
 }
 
 fn apply(a: &mut App) -> Applied {
-    let rel = a.settings.font_file.as_str().to_string();
-    if rel.is_empty() || a.settings.theme != UiTheme::Classic as i32 {
+    for (t, f) in a.settings.fonts.iter().enumerate() {
+        font_set_theme_family(UiTheme::from_index(t as i32), f.family);
+    }
+    let tf = *settings_theme_font(&a.settings);
+    let rel = tf.file.as_str().to_string();
+    if rel.is_empty() {
         if font_own() {
             font_set_own(None);
         }
@@ -1729,11 +1735,13 @@ fn apply(a: &mut App) -> Applied {
         guard_disarm_keys(&keys);
         return Applied::None;
     }
-    // The same file as the one in use: nothing to do.
+    // The same file as the one in use: nothing to load (also after a switch to a theme that chose it too: it
+    // follows the switch).
     if font_own() {
         if let (Some(st), Some(sp)) = (storage(), StoragePath::new(rel.as_bytes())) {
             if let Ok(s) = st.stat(&sp, false) {
                 if with(|x| x.in_use.as_ref().is_some_and(|(r, k)| *r == rel && *k == key_of(&rel, s.size, s.mtime))) {
+                    font_own_follow_theme();
                     return Applied::Own;
                 }
             }
@@ -1750,13 +1758,13 @@ fn apply(a: &mut App) -> Applied {
         k
     });
     guard_disarm_keys(&keys);
-    match load_font(&rel, a.settings.font_bold.as_str(), a.dpi, 0) {
+    match load_font(&rel, tf.bold.as_str(), a.dpi, 0) {
         Ok((font, keys, _)) => {
             let name = match font.regular.facts().family.as_str() {
                 "" => rel.rsplit('/').next().unwrap_or("").rsplit_once('.').map_or(rel.as_str(), |n| n.0).to_string(),
                 family => family.to_string(),
             };
-            font_set_family(0);
+            // (for the theme in use: another theme keeps its own choice)
             font_set_own(Some(font));
             with(|st| {
                 st.in_use = Some((rel, keys[0]));
@@ -1768,7 +1776,7 @@ fn apply(a: &mut App) -> Applied {
         }
         Err(e) => {
             if with(|st| st.said.replace(e)) != Some(e) {
-                qlog!("font: your font is not used (%s): Terminess", load_err_name(e));
+                qlog!("font: your font is not used (%s): %s", load_err_name(e), if tf.family.is_some() { "Terminess" } else { "the theme's own faces" });
             }
             Applied::Fallback(e)
         }
@@ -1814,6 +1822,12 @@ pub fn userfonts_sample(a: &mut App, rel: Option<&str>) -> bool {
 /// Whether the custom font in use is the one at `rel`.
 pub fn userfonts_in_use(rel: &str) -> bool {
     font_own() && with(|st| st.in_use.as_ref().is_some_and(|(r, _)| r == rel))
+}
+
+/// The font at `rel` said to be the one in use (font_set_own), as if it had been loaded from the folder.
+#[cfg(test)]
+pub fn userfonts_test_in_use(rel: Option<&str>) {
+    with(|st| st.in_use = rel.map(|r| (r.to_string(), Default::default())));
 }
 
 /// The family name of the custom font in use (None while a family draws): Settings' chip shows it.

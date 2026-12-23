@@ -206,6 +206,15 @@
   Grimoire answer -1. Where the panel's small fast refreshes are quicker than its large ones, an app's fast frame
   whose changes lie far apart (two pieces moving at opposite ends of the screen) is refreshed in up to four parts,
   each a refresh of its own, instead of one refresh of the box around them all. Nothing changes on the Kindle.
+- **A font for Gothic too** (#618). Settings > Display > Font is in Gothic as well as Classic, and each style keeps a
+  font of its own. In Gothic the sheet's first row, Theme's own, is Gothic's pixel faces, as before; Terminess,
+  Atkinson Hyperlegible Next, Noto Sans, Literata or one of your own fonts draw Gothic's text, bold and capitals,
+  while its titles stay blackletter and paper labels and icons stay Terminess. On the Font sheet itself, in either
+  style, the title and the sample's name are in the font picked, one of your own included. Switching the style applies that
+  style's font at once. A font chosen for either style counts as in use: Files refuses to delete it ("Font in use.")
+  and a rename carries the setting along. The choice is `font_gothic=` (and `font_gothic_bold=`) in settings.ini,
+  written only once Gothic has a font, so nothing changes until one is picked; older versions keep the lines and draw
+  Gothic's own faces. The share pages keep Gothic's pixel look for now.
 - **Find searches handwriting** (#595). With a recognizer installed (a new kind of package, beside widgets and apps),
   Grimoire reads the ink of every notebook's pages into text, on the device and in the background, and reads a page
   again when it changes. Find then offers the lines of handwriting that have what is typed, each with its page, after
