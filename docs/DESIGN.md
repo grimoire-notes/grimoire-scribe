@@ -64,7 +64,8 @@ A desktop simulator (SDL3) and an SDL-free headless script runner exist for deve
 | editor.h/.c | the notebook editor, live ink, eraser, floating panel, page nav, autosave, read-only pages | app, page, history, store |
 | pensettings.h/.c | per-tool sensitivity screen: sliders, curve graph, live readout, test pad | app, brush, ui |
 | calibrate.h/.c, calib_fit.h/.c | pen + touch calibration (tap crosshairs); the fit, and scaling a calibration to another panel (`calib_to_panel`) | app, input |
-| profile.rs, profileview.rs, profilelayout.rs, profilefile.rs | (the Rust build only) the profile page: its screen, the page drawn with its blocks, where they go, its file (The profile page, below) | app, inkledger, store, ui, theme |
+| profile.rs, profileview.rs, profilelayout.rs, profilefile.rs, profileedit.rs | (the Rust build only) the profile page: its screen, the page drawn with its blocks, where they go, its file, the changes made to it (The profile page, below) | app, inkledger, store, ui, theme |
+| inkbox.rs, liveink.rs | (the Rust build only) ink in a box: a sheet to write or draw in, and what it shares with the editor's live ink (The profile page, below) | app, page, history, ui |
 | display.h + display_fbink.c | Kindle e-ink output through FBInk, the screen guard's readback, refresh health, live ink and the color panel's wait | FBInk, fbcheck |
 | input.h + input_evdev.c | Kindle pen/touch/power evdev input, EVIOCGRAB, calibration mapping, the power service watcher | linux, power, pensync |
 | pensync.h/.c | the pen after the kernel dropped its events (the tail's frames in order, never the present position first) and samples' kernel times, as pure logic | - |
@@ -3260,7 +3261,9 @@ strokes), the ballpoint's tip variant 1. No new tool id, no pixel pen on the pag
   selection of cell strokes of different sizes refuses the handles with a toast (no one scale keeps both on the grid).
 - The editor (pixelart.rs `PixelEd`, the editor's `pix`): a sheet over the whole screen, hosted as the From a file...
   picker is (`with_modal` in compose, the event, the tick, the probes), so there is no new screen and no leaving the
-  editor. Upright: the title row with the grid's size, the size chips (16, 32, 64, Custom) with Undo, Redo and New,
+  editor. A host gives it every event, every tick and Back (`pixel_event`, `pixel_host_tick`, `pixel_go_back`), and does what its last
+  buttons ask (`PxResult`); it knows no host. Made for the profile's picture (`pixel_open_picture`, The profile page, below) it is the
+  same editor with other last buttons. Upright: the title row with the grid's size, the size chips (16, 32, 64, Custom) with Undo, Redo and New,
   the grid as large as fits, the tools (Pencil, Eraser, Fill, Picker), the 16 swatches (white first, black last, the
   eraser separate) and Close, Save sticker, Place. Sideways: the grid at the left, the rest in a column at the right.
   It fits 1860 x 2480 and 1404 x 1872 both ways. The pencil paints a cell for each sample and walks the cells between
@@ -6201,6 +6204,39 @@ column of them beside the ledger is a full stop behind each number. It is light 
 grays. A sticker is put at a block's corner, so that it goes where the block goes, has the white edge of a paper sticker,
 and never covers a word: it slides up to six rows along to the nearest free place, begins at the sheet's edge where it was
 put over it, and is not drawn where there is no place.
+
+A sticker is up to 336 px a side, its white edge outside that, and one that is asked for larger than its ink was drawn has its
+strokes drawn larger, not its pixels.
+
+**Changing it** (issue #662) is in parts that need no screen, each tested by itself:
+
+- **profileedit.rs**: every change is a function of the `Profile`: a block to another's place, off, on again; a layout, a paper, a
+  line of the ledger; a sticker's place and size. `ProfileSteps::change` makes one, writes what is different, and leaves the
+  page and its files as they were where that fails; 32 of them can be taken back. A step holds what is arranged (the layout,
+  the paper, the blocks, the lines hidden, the works and the stickers) and the bytes of the files it replaced, so an Undo
+  touches neither a name typed since nor the numbers. A sticker's place is counted from the nearest corner of a block or of the
+  sheet and rounded away from nought, so that it is read back to the same pixel; `sticker_may_lie` refuses one on a word. Its
+  five sizes (60 to 180 percent) are of a middle size, so that each is another size on the page for ink of any size.
+- **A work** is asked about before it is written (`art_fits`): each limit has its own answer (`ArtNo`), its file, its work to draw,
+  the page's together, the folder's room. `work_of_page` lifts what shows of a page's ink as the lasso would.
+- **inkbox.rs**: ink in a box, a sheet with an area to write or draw in, for the line by hand, the note and a drawn picture. It is
+  below, with what it shares with the notebook's page.
+- **The pixel editor** (Pixel art, above) has a target, `PixTarget`: for the picture it has square grids alone, a draft of its own in the
+  profile's folder, and Use as picture in the place of Save sticker and Place.
+- **The keyboard** can be opened with a limit in characters (`keyboard_open_limited`), which it shows at its line's end ("31 of 60"),
+  and gives a text cleaned as the profile keeps it (`keyboard_limited_text`). One without a limit is what it was.
+
+**Ink in a box** feels as a page does because it goes a page's way: liveink.rs holds what the editor and the box both do. The
+panel is put in its mode for ink at the pen's down (`ink_live`) and out of it at the lift (`ink_lifted`); a sample is smoothed and stored
+as a page stores it (`ink_sample`); the brush puts it on the canvas and its box alone is refreshed, Fast, with nothing else sent
+while the pen is down; what the fast refreshes left is sent once more in grays when the pen rests (`ink_paused`, `ink_settle`), and
+the buttons that changed go with that, not before. The strokes are kept in the target's px, 300 to the inch, and drawn `k`
+times larger by drawing them at `k` times the density: that is a page at that zoom, so the ink on the screen is the ink
+that is kept, and a pen's line has its own width where it will be seen. `k` is what the screen has room for, 3 at the most: 1.5 and
+more on every screen but for the widest note. Smoothing is done in the screen's px, so the hand feels a page's. A stroke that
+leaves the area ends at its edge; a contact is one step of Undo. The pen is the notebook's last one if it is a pen of ink
+(`brush_ink_solid`), as it is set there, else the Fineliner. Erasing is the notebook's: precise, or whole strokes. The host
+calls `inkbox_finish` before a sleep, a turn or a close: the stroke under way is then kept as far as it went.
 
 **The numbers** are the ink ledger's (docs/FORMAT.md, Ink ledger), and this page is the only thing that has it counted:
 `inkledger_refresh` runs as the page opens, never as Grimoire starts. The page opens at once with the numbers it had

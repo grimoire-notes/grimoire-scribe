@@ -2097,16 +2097,24 @@ root/profile/line.qpg                   the line written by hand, a sticker's fo
 root/profile/note.qpg                   the note, a sticker's format
 root/profile/work-1.qpg ... work-3.qpg  the works shown, a sticker's format, or work-<n>.txt in the pixel draft's
 root/profile/sticker-1.qpg ... sticker-8.qpg   the stickers laid on the page
+root/profile/picture-draft.txt          a picture being made in the pixel editor and not used yet, in the pixel draft's
+                                          format; gone once it is used. Not a part of the page
 root/profile/<file>.damaged-<time>      a text that did not read, kept aside; never read
 ```
 
 All of it together is at most 1 MiB (1,048,576 bytes), `profile.ini` at most 64 KiB of it and `local.ini` 4 KiB. A write
 that would pass any of these is refused, and what was there stays as it was. Only files with these names count: another
-one in the folder, a `.damaged-` one or a `.tmp` of a write that was cut short takes none of the room. A part that does not
+one in the folder, `picture-draft.txt`, a `.damaged-` one or a `.tmp` of a write that was cut short takes none of the room. A part that does not
 fit when the folder is read (they are read in the order `line`, `note`, the stickers, `picture`, the works) is left out, and
 so is one that does not read, and a drawing with which the page's ink would take more than a quarter of the work that
 drawing one page of a notebook may (page.rs `PAGE_COST_MAX`). Each file is written atomically. A picture has one form:
 writing one removes the other, and where both are there `.txt` is read.
+
+The drawings are in px at 300 to the inch, the page's density, whatever they were made on. What is written for the page in its
+own sheet has the size of its place there: `line.qpg` 612 by 80, `picture.qpg` 384 by 384, `note.qpg` as wide as the note's
+block was, and as high as the rows its ink fills (152 px for four rows, 56 more for each, 376 at the most). A work is cut
+to the box of its ink. Any other size is read too, and shown no larger than it is (a sticker apart). A work copied from a page
+of a notebook has what its ink shows, as the page is drawn, and nothing of the page's paper, its document or its photo.
 
 `profile.ini` is UTF-8 text, a line `key=value` each, the first one `v=1`. A line that is not there says "none". Words (ids)
 are at most 32 lowercase letters, digits and `-`.
@@ -2120,10 +2128,11 @@ are at most 32 lowercase letters, digits and `-`.
 | `layout` | `two` (Two columns, also when the line is absent), `board` or `column` |
 | `paper` | `blank` (also when absent), `dots`, `ruled` or `graph` |
 | `block` | one line a block, in their order on the page: its word (`ledger`, `stamps`, `featured`, `shelf`, `note`), then a space and the choices made for it, as that block writes them (none has any yet). No such line at all: `ledger`, `stamps`, `shelf`. A single `block=` with nothing after it: none, the masthead alone |
+| `off` | one line a block that was taken off the page and had choices made for it: its word, and the choices as in `block`. Put back, the block has them again, and the line goes |
 | `hide` | the ledger's lines left out, by id, with spaces between: `tool`, `strokes`, `pages`, `notebooks`, `mostly`, `since` |
 | `work-1` ... `work-3` | the title under a work, at most 60 characters |
 | `cover-1` ... `cover-4` | the title on a cover, at most 60 characters. A place with no title is empty |
-| `sticker-1` ... `sticker-8` | where the sticker of that file lies: a block's word or `sheet`; the corner of it that is nearest (`tl`, `tr`, `bl`, `br`); how far the sticker's middle is from that corner to the right and down, in hundredths of a row (56 px at 300 dpi), -10000 to 10000; its size in percent of the ink's own, 5 to 400 |
+| `sticker-1` ... `sticker-8` | where the sticker of that file lies: a block's word or `sheet`; the corner of it that is nearest (`tl`, `tr`, `bl`, `br`); how far the sticker's middle is from that corner to the right and down, in hundredths of a row (56 px at 300 dpi), -10000 to 10000; its size in percent of the ink's own, 5 to 400 (no side is drawn longer than 336 px) |
 | `stamp` | one line a mark that was earned, in the order they came: its id, and the month `YYYY-MM` where it is known. A mark that was already true when Grimoire first counted has no month. Once here it is never taken out |
 | `since` | the month `YYYY-MM` of the oldest notebook ever seen; it moves earlier and never later |
 | `strokes`, `pages`, `notebooks` | the numbers as last counted (Ink ledger), so that the page has them as it opens |
@@ -2140,12 +2149,16 @@ go, a control character is a space, and no space is at either end.
 today; one that is gone leaves its place empty. A cover with no line here keeps its title from `profile.ini`.
 
 **Newer and damaged files.** A line whose key this version does not know is written back as it was, after the lines it
-knows, and so is one of `theme`, `font`, `layout`, `paper`, `block` and `stamp` whose id is not written as one here is
+knows, and so is one of `theme`, `font`, `layout`, `paper`, `block`, `off` and `stamp` whose id is not written as one here is
 (`Later_one`). A block's, a mark's or a sticker's word it has nothing to draw for stays in its place, and so do the words of
-`hide` and what follows a block's word, a mark's month and a sticker's size. At most 64 blocks, 64 marks and 64 words of
+`hide` and what follows a block's word, a mark's month and a sticker's size. At most 64 blocks, 64 blocks taken off, 64 marks and 64 words of
 `hide` are read; what is after them is lost when the file is written. A file whose first line says `v=2` or more is read for the lines known here and never written over. One that does not
 read (no `v=` line, not UTF-8, too long, a link, a folder) is moved to `<file>.damaged-<time>` before another is written,
 which happens when the page is set up again, never by a look at it.
+
+**What a change writes.** Each is written as it is made: the parts it replaces first, then `profile.ini`, and only what is
+different. Where a write fails, the parts written before it are put back. Taking a block off removes its `block` line and
+no file. A sticker taken off, or a work, takes its file with it. The steps back are not kept: they are the open screen's.
 
 **What a look at the page writes.** Opening it starts the count of the ink (Ink ledger). When the count has ended, and
 once as the page opens, `strokes`, `pages`, `notebooks`, `pen` and `kinds` are written as they are then, `since` where an
