@@ -83,6 +83,8 @@ struct Expect {
 const GOT_CAP: usize = 512;
 // The script's lines, as fgets reads them into char line[512].
 const LINE_CAP: usize = 512;
+/// A script's line: a page's typed text is one (`pagetext`).
+const SCRIPT_LINE_CAP: usize = 4096;
 
 /// sim_sdl.c's file-level statics (PORTING.md, Global state).
 struct State {
@@ -927,7 +929,7 @@ impl State {
             return Some(line);
         }
         if let Some(line)=self.replay_lines.pop_front(){return Some(line);}
-        let line = fgets(self.script.as_mut()?, LINE_CAP)?;
+        let line = fgets(self.script.as_mut()?, SCRIPT_LINE_CAP)?;
         self.line_no += 1;
         Some(line)
     }
@@ -2261,6 +2263,8 @@ enum Step {
     Grimacs(FixedStr<96>, bool),
     LibraryContact(FixedStr<96>,InType),
     Strokes(FixedStr<512>,usize,u32,usize),
+    /// `pagetext VERB ARGS :: TEXT`: typed text put on the open page (editor_text_script, #405), and the batch ends
+    PageText(String),
     /// `upload MODE FILE`: a browser's send from the Share page (sim_upload), started where the App says the port
     Upload(String, String),
 }
@@ -2855,6 +2859,13 @@ fn script_step_in(st: &mut State) -> Step {
             let mut name = FixedStr::<32>::new();
             name.set_bytes(b);
             return Step::Action(name);
+        } else if a == b"pagetext" {
+            if st.qh != st.qt {
+                st.unread = Some(line.clone());
+                st.line_no -= 1;
+                return Step::Batch;
+            }
+            return Step::PageText(String::from_utf8_lossy(s[a.len()..].trim_ascii()).into_owned());
         } else if a == b"tool" {
             // `tool NAME`: as `action tool:NAME`, for every tool this build knows (the strokes older notebooks hold)
             if st.qh != st.qt {
@@ -3186,6 +3197,15 @@ fn script_step(mut a: Option<&mut App>) {
                 });
                 with(|st| if ok.is_none() {
                     err(&bformat("expect failed (line %d): no action %s\n", &[B::D(st.line_no), B::S(name.as_bytes())]));
+                    st.expect_total += 1;
+                    st.expect_failed += 1;
+                });
+                break;
+            }
+            Step::PageText(line) => {
+                let ok = a.as_deref_mut().is_some_and(|a| crate::editor::editor_text_script(a, &line));
+                with(|st| if !ok {
+                    err(&bformat("expect failed (line %d): pagetext %s\n", &[B::D(st.line_no), B::S(line.as_bytes())]));
                     st.expect_total += 1;
                     st.expect_failed += 1;
                 });
