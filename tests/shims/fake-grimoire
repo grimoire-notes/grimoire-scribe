@@ -6,6 +6,10 @@
 #   slow              the first frame after 3 s, then a beat every 2 s; exits after about 7 s
 #   hang              never beats (no first frame)
 #   stale             beats once, then never again
+#   cable             draws and beats, turns Live view over the USB cable on as Grimoire does (app/usbnet.sh up), and
+#                     dies without a word (SIGKILL)
+#   cable-exit        the same with a computer on the cable (its rules in the firewall), but exits as Grimoire does: a
+#                     last app/usbnet.sh down is under way, and nobody waits for it
 #   update            draws and beats as normal, then does what Settings > Updates' Update now does
 #                     once the download is verified: writes the package and its one-package feed to
 #                     grimoire/.cache/update/ (unless FAKE_NO_PACKAGE=1), asks for the update (the
@@ -60,6 +64,22 @@ if [ "${FAKE_MODE:-}" = update ]; then
     fi
     echo preview >"${GRIMOIRE_UPDATE_REQUEST:?}"
 fi
+case "${FAKE_MODE:-}" in cable*)
+    GRIMOIRE_USB_MAC="02:11:22:33:44:55 06:66:77:88:99:aa" sh "${GRIMOIRE_USB_SCRIPT:?}" up 8765 "$$" >"$SHIM_STATE/cable"
+    sed 's/^/grimoire cable /' "$SHIM_STATE/cable" >>"$SHIM_LOG"
+    [ "$FAKE_MODE" = cable ] && kill -KILL $$
+    echo 1 >"$GRIMOIRE_SYSROOT/sys/class/net/usb1/carrier"
+    n=0
+    until grep -q 'usb1 -p udp' "$SHIM_STATE/iptables" || [ $n -gt 100 ]; do
+        sleep 0.1
+        n=$((n + 1))
+    done
+    echo "grimoire cable rules=$(grep -c usb1 "$SHIM_STATE/iptables")" >>"$SHIM_LOG"
+    sh "$GRIMOIRE_USB_SCRIPT" down </dev/null >/dev/null 2>&1 &
+    echo "grimoire exits" >>"$SHIM_LOG"
+    exit 0
+    ;;
+esac
 sleep 0.3
 echo "grimoire exits" >>"$SHIM_LOG"
 exit 0

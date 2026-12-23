@@ -500,8 +500,9 @@ pub fn linkui_free(a: &mut App) {
     canvas_free(&mut a.linkui.under);
 }
 
-/// Whether a PDF's question may come up now: no contact down, no input for QUIET_MS, no other sheet of the app's up.
-fn quiet(a: &App, now: u32) -> bool {
+/// Whether a PDF's question may come up now (and what waits for the storage be written: app.rs, cable_tick): no contact
+/// down, no input for QUIET_MS, no other sheet of the app's up.
+pub(crate) fn quiet(a: &App, now: u32) -> bool {
     lifted(a) && now.wrapping_sub(a.last_input) as i32 >= QUIET_MS as i32
 }
 

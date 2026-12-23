@@ -148,6 +148,9 @@ pub struct Settings {
     /// Settings > Share over Wi-Fi > Trusted network (issue #422): Share answers every browser on the network
     /// without a pairing code, as before 2.4. Off by default: each new browser pairs once.
     pub share_trusted: bool,
+    /// The Live view card's USB cable switch (issue #644): Live view reaches the computer on the Kindle's USB port
+    /// over the cable too (usbnet.rs). On by default.
+    pub live_usb: bool,
     /// Settings > System > Developer mode (issue #426): installs from a repository (the Package Store's Install
     /// from GitHub, the Packages page's Install from repository...) and from `packages/import/` are offered. Off by
     /// default.
@@ -5466,6 +5469,7 @@ pub fn settings_default(s: &mut Settings) {
     s.http_port = 8765;
     s.link_on = false;
     s.share_trusted = false;
+    s.live_usb = true;
     s.developer = false;
     s.grimacs_keyboard = false;
     s.language.set("auto");
@@ -5861,6 +5865,7 @@ fn settings_cb(s: &mut Settings, k: &[u8], v: &[u8]) -> bool {
         b"link_on" => s.link_on = keep_bool("link_on", v),
         b"passcode_told" => s.passcode_told = keep_bool("passcode_told", v),
         b"share_trusted" => s.share_trusted = keep_bool("share_trusted", v),
+        b"live_usb" => s.live_usb = keep_bool("live_usb", v),
         b"developer" => s.developer = keep_bool("developer", v),
         b"grimacs_keyboard" => s.grimacs_keyboard = keep_bool("grimacs_keyboard", v),
         b"language" => {
@@ -6829,6 +6834,8 @@ pub fn settings_save(s: &Settings) -> i32 {
     put_unless_default(&mut b, "highlighter_tip", tip, HIGHLIGHTER_TIP_NAMES[0]);
     // 2.4: Link to Napture (link.rs), a line only when it is on: a new key goes after the older ones.
     put_unless_default(&mut b, "link_on", if s.link_on { "1" } else { "0" }, "0");
+    // 2.5: Live view over the USB cable (#644), a line only when it is off.
+    put_unless_default(&mut b, "live_usb", if s.live_usb { "1" } else { "0" }, "1");
     // Lines this build does not know, as they were; but a pen.panel or touch.panel this build could
     // not read goes once the calibration's panel is recorded (written above in its place).
     let unknown = with(|st| st.g_set_unknown.clone());

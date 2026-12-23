@@ -24,6 +24,10 @@
   passed that check for exactly its bytes.
 - **Live view and Share are plain HTTP**, only while their screen is open, and only on your local
   network. Pairing decides who is answered, but does not encrypt. Use them on a network you trust.
+- **Live view also answers over the USB cable** (since 2.5), with the same pairing code, while the
+  USB cable switch on its card is on, as it is at first. The computer on the cable may then reach
+  whatever else the Kindle serves too, KOReader's SSH server for one: turn the switch off before
+  you plug the Kindle into a computer you do not trust.
 - **Link to Napture is off by default.** Turned on (Settings > Link to Napture), it keeps the
   Kindle's share server up so that a computer you paired through Napture can read your notebooks.
   A computer can pair only while Settings > Pair a computer is open on the Kindle, and only once you

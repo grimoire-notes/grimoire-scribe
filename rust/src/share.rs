@@ -6,6 +6,8 @@
 //! The same screen is Live view's pairing card (share_open_live, live.h): the address of /live, a
 //! QR code that pairs a phone at once, and a one-use code a computer types. While it is up nothing
 //! is streamed (the code must not show on a stream), and it closes by itself once a browser pairs.
+//! With the computer on the Kindle's USB cable (usbnet.rs, issue #644) the cable's address comes first,
+//! on a line of its own, and a switch turns the cable's use off; the QR code stays Wi-Fi's.
 //!
 //! Share pairs browsers too (issue #422), unless Settings > Share over Wi-Fi trusts the network: its QR code
 //! pairs the phone that scans it, and a computer types the code under the address the first time it connects
@@ -23,13 +25,14 @@ const H_WIFI_ON: i32 = 6;
 const H_WIFI_OFF: i32 = 7;
 const H_WIFI_CHECK: i32 = 8;
 const H_WIFI_DONE: i32 = 9;
+const H_USB: i32 = 10;
 /// the question a PDF sent from the Share page asks (issue #175): its two rows
 const H_ASK_IMPORT: i32 = 120;
 const H_ASK_CANCEL: i32 = 121;
 /// addresses listed: the first in big type, each other one on a small line
 const MAX_SHOWN: usize = 3;
-/// the code or the icon, the text, the counter, Done, Retry
-const MAX_PARTS: usize = 6;
+/// the code or the icon, the text, the counter, the cable's switch, Stop or Live view, Retry, Wi-Fi
+const MAX_PARTS: usize = 7;
 
 /// A part of the screen and where draw() put it, for check_layout.
 #[derive(Clone, Copy)]
@@ -64,6 +67,16 @@ pub struct ShareState {
     pairings: i32,
     /// live_viewers() as last drawn
     viewers: i32,
+    /// the USB cable as last drawn (usbnet.rs), and whether its address is the only one there is
+    cable: UsbNet,
+    cable_only: bool,
+    /// the "share: layout:" lines check_layout logged in the last draw (the probe share.layout)
+    misplaced: i32,
+    /// the lines over the code as last drawn, top down, the digits of the code, and the lines under it (the probes
+    /// share.text, share.digits and share.help): never the code
+    said: Vec<String>,
+    digits: usize,
+    help: Vec<String>,
     /// the question a PDF sent from the Share page asks, while the server waits for its answer (issue #175)
     ask: Option<Ask>,
 }
@@ -137,9 +150,11 @@ fn placed(a: &mut App, what: &'static str, r: Rect) {
 
 fn check_layout(a: &mut App, in_: Rect) {
     let parts = s(a).parts.clone();
+    let mut misplaced = 0;
     for i in 0..parts.len() {
         let p = &parts[i];
         if !rect_contains_rect(in_, p.r) {
+            misplaced += 1;
             qlog!(
                 "share: layout: %s (%d,%d %dx%d) runs out of the card (%d,%d %dx%d)",
                 p.what,
@@ -155,6 +170,7 @@ fn check_layout(a: &mut App, in_: Rect) {
         }
         for q in &parts[i + 1..] {
             if rect_overlaps(p.r, q.r) {
+                misplaced += 1;
                 qlog!(
                     "share: layout: %s (%d,%d %dx%d) runs into %s (%d,%d %dx%d)",
                     p.what,
@@ -171,6 +187,7 @@ fn check_layout(a: &mut App, in_: Rect) {
             }
         }
     }
+    s(a).misplaced = misplaced;
 }
 
 fn draw_counter(a: &mut App) {
@@ -242,6 +259,88 @@ fn code_shown(code: &str, out: &mut String, cap: usize) {
     }
 }
 
+/// The USB cable as Live view's card shows it: Off with the switch, else what it does, or waits for from the start.
+fn cable_now(a: &mut App) -> UsbNet {
+    if !s(a).live || !a.settings.live_usb || !usbnet_available() {
+        return UsbNet::Off;
+    }
+    match usbnet_shown() {
+        UsbNet::Off => UsbNet::Waiting,
+        cable => cable,
+    }
+}
+/// The Kindle's own address on the USB cable, while a computer is on it and Live view's card is up.
+fn cable_address(a: &mut App) -> Option<FixedStr<16>> {
+    match s(a).cable {
+        UsbNet::Connected(ip) => Some(ip),
+        _ => None,
+    }
+}
+/// ... for the line over Wi-Fi's address (with no other address the cable's takes the big type itself).
+fn cable_line(a: &mut App) -> Option<FixedStr<16>> {
+    if s(a).cable_only {
+        return None;
+    }
+    cable_address(a)
+}
+/// That line: what a computer on the cable opens.
+fn cable_text(a: &mut App, ip: FixedStr<16>) -> String {
+    let mut own = String::new();
+    url_of(a, &NetAddr { ip, ..NetAddr::default() }, &mut own, 64);
+    // TRANSLATORS: Live view's pairing card, its first line while a computer is on the Kindle's USB cable: %s is the
+    // address to open there ("http://192.168.15.244:8765/live"). 1640 px at 44 px upright, 1578 sideways.
+    cformat!(tr("By cable, on this computer: %s"), &own)
+}
+/// The addresses the screen shows, Wi-Fi first (net_ipv4_list), without the cable's own: it has its own line.
+fn addresses(ad: &mut [NetAddr; MAX_SHOWN]) -> i32 {
+    let mut all = [NetAddr::default(); MAX_SHOWN + 2];
+    let n = net_ipv4_list(&mut all).max(0) as usize;
+    let mut m = 0;
+    for x in all[..n].iter().filter(|x| !usbnet_owns(x.ifname.as_str())).take(MAX_SHOWN) {
+        ad[m] = *x;
+        m += 1;
+    }
+    m as i32
+}
+
+/// The cable's switch as its row says it: nothing while it is off, else what it waits for, or why it is not there.
+fn cable_note(cable: UsbNet) -> &'static str {
+    match cable {
+        UsbNet::Off => "",
+        // TRANSLATORS: Live view's pairing card, the USB cable's row, beside its switch (400 px at 34 px sideways, two
+        // lines at most): no computer is on the Kindle's USB cable yet. Keep it short, like the next six.
+        UsbNet::Waiting => tr("Plug the Kindle into the computer."),
+        // TRANSLATORS: the same row: a computer is on the cable, and the connection is being made (up to 15 seconds).
+        UsbNet::Connecting => tr("Connecting to the computer…"),
+        // TRANSLATORS: the same row: Live view can be opened over the cable now (its address is above).
+        UsbNet::Connected(_) => tr("The computer is connected."),
+        // TRANSLATORS: the same row: something else (the Kindle's own file transfer, another program) has the port.
+        UsbNet::Refused(UsbWhy::Busy) => tr("The USB port is in use."),
+        // TRANSLATORS: the same row: a USB network that Grimoire did not make (KOReader's or KUAL's USBNetwork) is on.
+        UsbNet::Refused(UsbWhy::OtherNetwork) => tr("Another USB network is on already."),
+        // TRANSLATORS: the same row: the Kindle's system has not the parts this needs.
+        UsbNet::Refused(UsbWhy::Unsupported) => tr("This Kindle cannot do it."),
+        // TRANSLATORS: the same row; grimoire.log is a file's name.
+        UsbNet::Refused(UsbWhy::Failed) => tr("It could not start (see grimoire.log)."),
+    }
+}
+
+/// The cable's switch, a row of the card: its name, what the cable does now, the switch.
+fn draw_cable(a: &mut App, r: Rect, cable: UsbNet) {
+    let on = a.settings.live_usb;
+    let note = cable_note(cable);
+    // TRANSLATORS: Live view's pairing card: a switch. Live view reaches the computer over the Kindle's USB cable too.
+    // Keep it short (200 px at 44 px).
+    let label = tr("USB cable");
+    crate::ui::ui_row(&mut a.screen, r, &crate::ui::Row::toggled(IconKind::None, label, on));
+    let pad = crate::library::settings_pad();
+    let x = r.x + pad + font_measure(FontFace::Regular, ui_text_size(), label) + pad;
+    let room = Rect::new(x, r.y, r.x + r.w - pad - ui_px(170.0) - x, r.h);
+    ui_text(&mut a.screen, FontFace::Regular, ui_small_size(), ui_small_size(), room, note, 2, false, 60);
+    hits_add(&mut s(a).hits, r, H_USB, 0);
+    placed(a, "the cable's switch", r);
+}
+
 // Live view's help, under its code.
 const K_LIVE_HELP: [&str; 2] = [
     // TRANSLATORS: Live view's pairing card, under the code: a line each, 1578 px at 34 px
@@ -250,6 +349,10 @@ const K_LIVE_HELP: [&str; 2] = [
     n_("The computer sees what this screen shows, not the code."),
 ];
 const N_LIVE_HELP: usize = K_LIVE_HELP.len();
+// ... and its first line with a computer on the USB cable.
+// TRANSLATORS: Live view's pairing card, under the code, while a computer is on the Kindle's USB cable (1578 px at 34 px
+// sideways, 1640 upright): in place of "Same Wi-Fi network only. The code works once."
+const K_CABLE_HELP: &str = n_("Same Wi-Fi network, or this cable. The code works once.");
 
 /// Whether the screen shows a pairing code (and its QR code pairs): Live view's card, and Share while it asks
 /// browsers to pair (Settings > Share over Wi-Fi, issue #422).
@@ -267,9 +370,30 @@ fn help_lines(a: &mut App) -> usize {
     }
 }
 
-// How many addresses the text lists: with a code, room for one "Also:" line.
+/// The help line `i` as the screen has it now.
+fn help_line(a: &mut App, i: usize) -> &'static str {
+    tr(if i == 0 && cable_address(a).is_some() { K_CABLE_HELP } else { K_LIVE_HELP[i] })
+}
+
+/// The width the text's one-line parts need at the smallest size they take: sideways the code beside them gives way.
+fn text_need(a: &mut App, url: &str) -> i32 {
+    let mut need = font_measure(FontFace::Bold, ui_text_size(), url);
+    if let Some(ip) = cable_line(a) {
+        need = need.max(font_measure(FontFace::Bold, ui_small_size(), &cable_text(a, ip)));
+    }
+    if pairing(a) {
+        for i in 0..help_lines(a) {
+            need = need.max(font_measure(FontFace::Regular, ui_small_size(), help_line(a, i)));
+        }
+    }
+    need
+}
+
+// How many addresses the text lists: with a code, room for one "Also:" line, which the cable's line takes.
 fn listed(a: &mut App, n: i32) -> i32 {
-    if pairing(a) && n > 2 {
+    if cable_line(a).is_some() {
+        1
+    } else if pairing(a) && n > 2 {
         2
     } else {
         n
@@ -280,9 +404,11 @@ fn listed(a: &mut App, n: i32) -> i32 {
 // Live view: the code and its help in place of the help).
 fn text_height(a: &mut App, n: i32) -> i32 {
     let listed = listed(a, n);
+    let cable = if cable_line(a).is_some() { ui_px(90.0) } else { 0 };
     if pairing(a) {
         let help = help_lines(a) as i32;
-        return ui_px(110.0)
+        return cable
+            + ui_px(110.0)
             + ui_px(150.0)
             + (listed - 1) * ui_px(70.0)
             + ui_px(30.0)
@@ -309,11 +435,25 @@ fn draw_text(
     let mut y = y;
     let mut other = String::new();
     let mut text = String::new();
+    let mut said = Vec::new();
+    // The computer on the USB cable first, on one line: the shortest way to this screen from where it is.
+    if let Some(ip) = cable_line(a) {
+        text = cable_text(a, ip);
+        let r = Rect { x, y, w, h: ui_px(64.0) };
+        draw_line_fit(&mut a.screen, FontFace::Bold, ui_text_size(), ui_small_size(), r, &text, 0);
+        said.push(text.clone());
+        y += ui_px(90.0);
+    }
     // TRANSLATORS: over the Share screen's address (1640 px at 44 px upright, 1578 sideways beside
     // the QR code), with its QR code, or without one (no Wi-Fi address).
     let mut caption = tr("Scan with your phone, or open this in a browser:");
     if !qr {
         caption = tr("On your computer, open this in a browser:");
+    }
+    if s(a).cable_only {
+        // TRANSLATORS: the same place on Live view's pairing card, when the computer on the Kindle's USB cable is the
+        // only way to it (no Wi-Fi): the address to open there is under it, in big type.
+        caption = tr("By cable, on this computer:");
     }
     // The caption and the address take a smaller size where their column is too narrow for them (sideways on
     // a screen smaller than the Scribe's, beside the code; a longer language's caption): the caption down to
@@ -326,6 +466,7 @@ fn draw_text(
         (2 * (font_ascent(f, small) + font_descent(f, small))).max(ui_px(80.0))
     };
     ui_text(&mut a.screen, f, px, small, Rect { x, y, w, h: cap_h }, caption, 2, true, 0);
+    said.extend([caption.to_string(), url.to_string()]);
     y += ui_px(110.0) + cap_h - ui_px(80.0);
     draw_line_fit(
         &mut a.screen,
@@ -365,8 +506,10 @@ fn draw_text(
             &text,
             0,
         );
+        said.push(text.clone());
         y += ui_px(70.0);
     }
+    s(a).said = said;
     y += ui_px(30.0);
     let mut end = y;
     if pairing(a) {
@@ -401,8 +544,10 @@ fn draw_text(
             &shown,
             0,
         );
+        s(a).digits = shown.bytes().filter(u8::is_ascii_digit).count();
         y += ui_px(170.0);
         for i in 0..help_lines(a) {
+            let help = help_line(a, i);
             end = draw_line(
                 &mut a.screen,
                 FontFace::Regular,
@@ -413,9 +558,10 @@ fn draw_text(
                     w,
                     h: ui_px(64.0),
                 },
-                tr(K_LIVE_HELP[i]),
+                help,
                 60,
             );
+            s(a).help.push(help.to_string());
             y += ui_px(70.0);
         }
         return end;
@@ -506,6 +652,7 @@ fn draw_addresses(a: &mut App, in_: Rect, ad: &[NetAddr], n: i32) {
     let text_h = text_height(a, n);
     let bottom = counter.y - ui_px(30.0);
     let negative = a.settings.invert; // inverted on the panel: dark modules on light
+    let no_code = if s(a).cable_only { IconKind::Live } else { IconKind::Share };
     if a.w <= a.h {
         let mut y = in_.y + ui_px(360.0);
         if qn != 0 {
@@ -533,7 +680,7 @@ fn draw_addresses(a: &mut App, in_: Rect, ad: &[NetAddr], n: i32) {
                 w: ui_px(260.0),
                 h: ui_px(260.0),
             };
-            ui_icon(&mut a.screen, IconKind::Share, icon, 0);
+            ui_icon(&mut a.screen, no_code, icon, 0);
             placed(a, "the icon", icon);
         }
         let end = draw_text(a, in_.x, in_.w, y, &url, ad, n, qn > 0);
@@ -550,7 +697,11 @@ fn draw_addresses(a: &mut App, in_: Rect, ad: &[NetAddr], n: i32) {
         return;
     }
     let lx = in_.x + ui_px(30.0);
-    let room = (bottom - top).min(in_.w * 45 / 100);
+    // (on a screen smaller than the Scribe's the code gives up some of its size, a third of the width at least left to it,
+    // before a line of the text is cut)
+    let need = text_need(a, &url) + ui_px(4.0);
+    let beside = (in_.x + in_.w - lx - ui_px(60.0) - need).max(in_.w / 3);
+    let room = (bottom - top).min(in_.w * 45 / 100).min(beside);
     let side = if qn != 0 {
         qr_side(qn, qn_data, qr_target, room)
     } else {
@@ -579,7 +730,7 @@ fn draw_addresses(a: &mut App, in_: Rect, ad: &[NetAddr], n: i32) {
             w: left,
             h: left,
         };
-        ui_icon(&mut a.screen, IconKind::Share, icon, 0);
+        ui_icon(&mut a.screen, no_code, icon, 0);
         placed(a, "the icon", icon);
     }
     let st = s(a);
@@ -743,8 +894,34 @@ fn draw(a: &mut App) {
     let bh = ui_px(150.0);
     let gap = crate::library::settings_gap();
     let by = in_.y + in_.h - bh;
+    let cable = cable_now(a);
     let mut ad = [NetAddr::default(); MAX_SHOWN];
-    let n = if started { net_ipv4_list(&mut ad) } else { 0 };
+    let mut n = if started { addresses(&mut ad) } else { 0 };
+    s(a).cable = if started { cable } else { UsbNet::Off };
+    let cable_ip = cable_address(a).filter(|_| n == 0);
+    s(a).cable_only = cable_ip.is_some();
+    if let Some(ip) = cable_ip {
+        ad[0] = NetAddr { ip, ifname: FixedStr::from_str("usb") };
+        n = 1;
+    }
+    // Live view's card has the cable's switch, on a build that has the cable (a Kindle): over its actions, or sideways,
+    // where the height is what is short, on the foot's left half beside them.
+    let mut foot = Rect::new(in_.x, by, in_.w, bh);
+    let (mut switch, mut cable_h) = (RECT_EMPTY, 0);
+    if live && usbnet_available() {
+        if a.w <= a.h {
+            cable_h = ui_px(130.0) + gap;
+            switch = Rect::new(in_.x, by - cable_h, in_.w, cable_h - gap);
+        } else {
+            let half = (in_.w - gap) / 2;
+            switch = Rect::new(in_.x, by, half, bh);
+            foot = Rect::new(in_.x + in_.w - half, by, half, bh);
+        }
+    }
+    // (what draw_text draws, if it is called)
+    s(a).said.clear();
+    s(a).help.clear();
+    s(a).digits = 0;
     let has_code = n > 0 && phone_reachable(ad[0].ifname.as_str());
     let hero_h = if n == 0 {
         ui_px(760.0)
@@ -763,7 +940,7 @@ fn draw(a: &mut App) {
     let hero_in = rect_inflate(hero, -crate::library::settings_pad());
     s(a).counter = Rect {
         x: hero_in.x,
-        y: by - gap - ui_px(80.0),
+        y: by - gap - cable_h - ui_px(80.0),
         w: hero_in.w,
         h: ui_px(80.0),
     };
@@ -853,6 +1030,9 @@ fn draw(a: &mut App) {
         let counter = s(a).counter;
         placed(a, "the counter", counter);
     }
+    if !rect_is_empty(switch) {
+        draw_cable(a, switch, cable);
+    }
     // The actions are Settings cards too: the primary one, Wi-Fi, and Retry or Stop beside it.
     let mut actions: Vec<(i32, IconKind, &'static str)> = Vec::new();
     if live {
@@ -867,6 +1047,10 @@ fn draw(a: &mut App) {
         // is on).
         actions.push((H_LIVE, IconKind::Live, tr("Live view")));
     } else {
+        if started && usbnet_available() {
+            // (without Wi-Fi Live view still reaches the computer on the USB cable)
+            actions.push((H_LIVE, IconKind::Live, tr("Live view")));
+        }
         // TRANSLATORS: starts the share server again.
         actions.push((H_RETRY, IconKind::None, tr("Retry")));
     }
@@ -875,11 +1059,11 @@ fn draw(a: &mut App) {
     }
     let nacts = actions.len() as i32;
     let bw = if nacts > 0 {
-        ((in_.w - gap * (nacts - 1)) / nacts).min(ui_px(520.0))
+        ((foot.w - gap * (nacts - 1)) / nacts).min(ui_px(520.0))
     } else {
         0
     };
-    let ax = in_.x + (in_.w - (nacts * bw + (nacts - 1) * gap)) / 2;
+    let ax = foot.x + (foot.w - (nacts * bw + (nacts - 1) * gap)) / 2;
     for (i, (id, icon, label)) in actions.into_iter().enumerate() {
         let r = Rect::new(ax + i as i32 * (bw + gap), by, bw, bh);
         ui_button(&mut a.screen, r, icon, label, ButtonStyle::Plain);
@@ -1288,6 +1472,12 @@ pub fn share_event(a: &mut App, ev: &InEvent) {
         // (the X closes it completely, to where it was opened from even after the All apps page: apps_return)
         crate::library::library_take_apps_return(a);
         app_switch(a, back);
+    } else if h.id == H_USB {
+        // (cable_tick, app.rs, takes the cable up or down from here on)
+        a.settings.live_usb = !a.settings.live_usb;
+        settings_save(&a.settings);
+        draw(a);
+        app_invalidate_all(a, RefreshMode::Ui);
     } else if h.id == H_LIVE {
         live_view_open(a);
     } else if h.id == H_STOP {
@@ -1367,9 +1557,9 @@ pub fn share_tick(a: &mut App, now: u32) {
     }
     if wifi_available() && now.wrapping_sub(s(a).address_check_at) > 2000 {
         s(a).address_check_at = now;
-        let mut addresses = Vec::new();
-        net_ipv4_addrs(&mut addresses, MAX_SHOWN as i32);
-        let key = addresses.join(",");
+        let mut ad = [NetAddr::default(); MAX_SHOWN];
+        let n = addresses(&mut ad) as usize;
+        let key = ad[..n].iter().map(|x| x.ip.as_str()).collect::<Vec<_>>().join(",");
         if key != s(a).address_key {
             s(a).address_key = key;
             draw(a);
@@ -1399,6 +1589,12 @@ pub fn share_tick(a: &mut App, now: u32) {
         }
         if stale || s(a).code.as_str() != pair_code() {
             s(a).code.set(&pair_code());
+            draw(a);
+            app_invalidate_all(a, RefreshMode::Ui);
+            return;
+        }
+        // A computer came onto the USB cable, got its address or left, or the port went back to its owner.
+        if s(a).started && cable_now(a) != s(a).cable {
             draw(a);
             app_invalidate_all(a, RefreshMode::Ui);
             return;
@@ -1459,6 +1655,7 @@ pub fn share_control_point(a: &App, name: &str) -> Option<(f32, f32)> {
         "done" => H_DONE,
         "live" => H_LIVE,
         "stop" => H_STOP,
+        "usb" => H_USB,
         "retry" => H_RETRY,
         _ => return None,
     };
@@ -1476,7 +1673,9 @@ pub fn share_wifi_open(a: &App) -> bool {
 
 /// The headless runner's checks (app_probe's "share." keys): "ask", the question's title as drawn ("" with none);
 /// "code", the send's code under it as drawn ("Code 4821", "" with none); "upload", where the server's upload is
-/// (none, receiving or asking).
+/// (none, receiving or asking); "cable" and "cable.note", the USB cable on Live view's card; "text", the lines over
+/// the pairing code as drawn; "digits", how many the code has as drawn; "help", the lines under it; "layout", how many
+/// parts of the screen are misplaced.
 pub fn share_probe(a: &App, key: &str, out: &mut String, cap: usize) -> i32 {
     match key {
         "ask" => {
@@ -1492,6 +1691,30 @@ pub fn share_probe(a: &App, key: &str, out: &mut String, cap: usize) -> i32 {
         "pairing" => {
             let on = a.scr == ScreenId::Share && a.share.as_ref().is_some_and(|st| st.live || !a.settings.share_trusted);
             csnprintf!(out, cap, "%d", on as i32);
+        }
+        // Live view's card: the cable's address as it shows it ("" without one), and what its switch's row says
+        "cable" => {
+            let ip = a.share.as_ref().map(|st| st.cable).and_then(|c| if let UsbNet::Connected(ip) = c { Some(ip) } else { None });
+            csnprintf!(out, cap, "%s", ip.as_ref().map_or("", |ip| ip.as_str()));
+        }
+        // the parts of the screen as last drawn that ran out of it or into each other (check_layout)
+        "layout" => {
+            csnprintf!(out, cap, "%d", a.share.as_ref().map_or(0, |st| st.misplaced));
+        }
+        // the lines over the pairing code as drawn, top down, without the port (each test run has its own)
+        "text" => {
+            let t = a.share.as_ref().map_or(String::new(), |st| st.said.join(" | "));
+            csnprintf!(out, cap, "%s", &t.replace(&format!(":{}/", a.settings.http_port), "/"));
+        }
+        // (the code's length, never the code)
+        "digits" => {
+            csnprintf!(out, cap, "%d", a.share.as_ref().map_or(0, |st| st.digits as i32));
+        }
+        "help" => {
+            csnprintf!(out, cap, "%s", &a.share.as_ref().map_or(String::new(), |st| st.help.join(" | ")));
+        }
+        "cable.note" => {
+            csnprintf!(out, cap, "%s", a.share.as_ref().map_or("", |st| cable_note(st.cable)));
         }
         "paired" => {
             csnprintf!(out, cap, "%d", httpd_share_browsers().len() as i32);

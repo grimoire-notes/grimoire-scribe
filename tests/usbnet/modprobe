@@ -1,0 +1,7 @@
+#!/bin/sh
+# modprobe for kindle/app/usbnet.sh's tests: the module and what it stands on are loaded. FAKE_NO_MODULE names one the
+# kernel has not.
+. "${0%/*}/fake.lib"
+fake modprobe "$@"
+[ "$1" != "${FAKE_NO_MODULE:-}" ] || exit 1
+/bin/mkdir -p "$MODULES/u_ether" "$MODULES/$1"

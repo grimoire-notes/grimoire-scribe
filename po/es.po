@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Grimoire 1.0.0-beta\n"
 "Report-Msgid-Bugs-To: https://github.com/ganten1998/grimoire-scribe/issues\n"
-"POT-Creation-Date: 2026-12-21 20:11-0600\n"
+"POT-Creation-Date: 2026-12-22 14:01-0600\n"
 "PO-Revision-Date: 2026-10-20 08:02-0500\n"
 "Last-Translator: draft\n"
 "Language-Team: Spanish\n"
@@ -10948,6 +10948,55 @@ msgid_plural "%d computers watching"
 msgstr[0] "%d ordenador mirando"
 msgstr[1] "%d ordenadores mirando"
 
+#. TRANSLATORS: Live view's pairing card, its first line while a computer is on the Kindle's USB cable: %s is the
+#. address to open there ("http://192.168.15.244:8765/live"). 1640 px at 44 px upright, 1578 sideways.
+#: rust/src/share.rs
+#, c-format
+msgid "By cable, on this computer: %s"
+msgstr "Por cable, en este ordenador: %s"
+
+#. TRANSLATORS: Live view's pairing card, the USB cable's row, beside its switch (400 px at 34 px sideways, two
+#. lines at most): no computer is on the Kindle's USB cable yet. Keep it short, like the next six.
+#: rust/src/share.rs
+msgid "Plug the Kindle into the computer."
+msgstr "Conecta el Kindle al ordenador."
+
+#. TRANSLATORS: the same row: a computer is on the cable, and the connection is being made (up to 15 seconds).
+#: rust/src/share.rs
+msgid "Connecting to the computer…"
+msgstr "Conectando con el ordenador…"
+
+#. TRANSLATORS: the same row: Live view can be opened over the cable now (its address is above).
+#: rust/src/share.rs
+msgid "The computer is connected."
+msgstr "El ordenador está conectado."
+
+#. TRANSLATORS: the same row: something else (the Kindle's own file transfer, another program) has the port.
+#: rust/src/share.rs
+msgid "The USB port is in use."
+msgstr "El puerto USB está en uso."
+
+#. TRANSLATORS: the same row: a USB network that Grimoire did not make (KOReader's or KUAL's USBNetwork) is on.
+#: rust/src/share.rs
+msgid "Another USB network is on already."
+msgstr "Ya hay otra red USB activa."
+
+#. TRANSLATORS: the same row: the Kindle's system has not the parts this needs.
+#: rust/src/share.rs
+msgid "This Kindle cannot do it."
+msgstr "Este Kindle no puede hacerlo."
+
+#. TRANSLATORS: the same row; grimoire.log is a file's name.
+#: rust/src/share.rs
+msgid "It could not start (see grimoire.log)."
+msgstr "No se pudo iniciar (mira grimoire.log)."
+
+#. TRANSLATORS: Live view's pairing card: a switch. Live view reaches the computer over the Kindle's USB cable too.
+#. Keep it short (200 px at 44 px).
+#: rust/src/share.rs
+msgid "USB cable"
+msgstr "Cable USB"
+
 #. TRANSLATORS: Live view's pairing card, under the code: a line each, 1578 px at 34 px
 #. sideways (beside the QR code), 1640 upright.
 #: rust/src/share.rs
@@ -10958,6 +11007,12 @@ msgstr "Solo en la misma red Wi-Fi. El código sirve una vez."
 msgid "The computer sees what this screen shows, not the code."
 msgstr "El ordenador ve lo que muestra esta pantalla, no el código."
 
+#. TRANSLATORS: Live view's pairing card, under the code, while a computer is on the Kindle's USB cable (1578 px at 34 px
+#. sideways, 1640 upright): in place of "Same Wi-Fi network only. The code works once."
+#: rust/src/share.rs
+msgid "Same Wi-Fi network, or this cable. The code works once."
+msgstr "En la misma red Wi-Fi o por este cable. El código sirve una vez."
+
 #. TRANSLATORS: over the Share screen's address (1640 px at 44 px upright, 1578 sideways beside
 #. the QR code), with its QR code, or without one (no Wi-Fi address).
 #: rust/src/share.rs
@@ -10967,6 +11022,12 @@ msgstr "Escanea el código con tu teléfono o abre esto en un navegador:"
 #: rust/src/share.rs
 msgid "On your computer, open this in a browser:"
 msgstr "En tu computadora, abre esto en un navegador:"
+
+#. TRANSLATORS: the same place on Live view's pairing card, when the computer on the Kindle's USB cable is the
+#. only way to it (no Wi-Fi): the address to open there is under it, in big type.
+#: rust/src/share.rs
+msgid "By cable, on this computer:"
+msgstr "Por cable, en este ordenador:"
 
 #: rust/src/share.rs
 #, c-format

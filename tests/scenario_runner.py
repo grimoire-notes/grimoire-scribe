@@ -688,6 +688,21 @@ def l10n(args, hooks):
                      [('GRIMOIRE_LANG', lang), ('GRIMOIRE_CHECK_FIT', '1'),
                       ('GRIMOIRE_WIFI_SCRIPT', os.path.abspath('tests/fixtures/wifi/helper.sh'))],
                      inis[style] + ['shortcuts_enabled=1'], 6.0)
+        # Live view's card with the USB cable (issue #644), on the smallest screen: a computer on the cable beside
+        # Wi-Fi, then every note its switch's row can carry; and the card without Wi-Fi, with no address and with the
+        # cable's alone. In every language and style.
+        for lang in langs:
+            for style in styles_for(lang):
+                for case, cable, addrs, weight in (
+                        ('live-usb', 'connected,waiting,connecting,busy,usbnet,unsupported,failed',
+                         'wlan0=192.168.100.200,usb1=192.168.15.244', 6.0),
+                        ('live-usb-only', 'waiting,connected', 'usb1=192.168.15.244', 3.0)):
+                    n = f'{case}-{lang}-{style}'
+                    task(n, f'tests/l10n/{case}.qs', f'{b}/scen/l10n/{n}',
+                         [('GRIMOIRE_LANG', lang), ('GRIMOIRE_CHECK_FIT', '1'), ('GRIMOIRE_SIM_SIZE', '1404x1872'),
+                          ('GRIMOIRE_WIFI_SCRIPT', os.path.abspath('tests/fixtures/wifi/helper.sh')),
+                          ('GRIMOIRE_USB_SCRIPT', os.path.abspath('tests/fixtures/usb/helper.sh')),
+                          ('FAKE_USB', cable), ('GRIMOIRE_SIM_ADDRS', addrs)], inis[style], weight)
         # Grimacs (2.5, issue #492) from its fixture, in every language and style: the editor's node picker, the
         # start screen, which-key, the minibuffer, a buffer, *org-roam*, a capture and the Graph's note card.
         g = header('tests/l10n/grimacs.qs')

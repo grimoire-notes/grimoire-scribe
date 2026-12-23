@@ -215,6 +215,17 @@
   (docs/FORMAT.md).
 - New texts: Find's "No page names or handwriting match.", the Store's tag "Recognizer" and the question before one is
   uninstalled; Spanish has them, Polish and Japanese show them in English until their translator's text comes.
+- **Live view over the USB cable** (#644). While Live view is on, a computer on the Kindle's USB cable gets an address
+  of its own to open it at, shown first on the card ("By cable, on this computer: ..."), without Wi-Fi too. The cable
+  shares the air with nothing, so it is quicker and steadier. The Kindle is a network adapter for the computer only
+  meanwhile: the port goes back when Live view stops, the Kindle sleeps or Grimoire ends in any way, and a port that
+  something else uses is left alone, with the reason on the card. The computer's own way to the internet stays as it
+  was. The USB cable switch on the card turns it off (on at first). Share now offers Live view without Wi-Fi as well.
+  The way it works was tried by hand on a Kindle Scribe with a Mac; this build has not been tried on a Kindle yet, and
+  nothing with Windows or Linux (docs/KINDLE.md, Live view over the USB cable, which also says what else a computer on
+  the cable may reach).
+- New texts: Live view's USB cable row, what it says, the cable's address line and "Same Wi-Fi network, or this cable.
+  The code works once."; Spanish has them, Polish and Japanese show them in English until their translator's text comes.
 - **Link to Napture: the first session after pairing** (#621). A computer's first session right after pairing could be
   dropped before it was confirmed, so its first try failed. The log also names the code of each pairing or session step
   the device refuses, never a key or a number.

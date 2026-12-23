@@ -1336,6 +1336,31 @@ fn the_spray_pattern_is_kept_by_name() {
     unlink(&path);
 }
 
+// Live view over the USB cable (2.5, issue #644): on by default and then no line; off, settings.ini live_usb=0 after
+// every older key. A value of a newer version's is used as on or off, and goes back as it was until the switch is used.
+fn live_usb_key() {
+    let path = format!("{}/settings.ini", store_root());
+    let saved = |s: &Settings| {
+        check!(settings_save(s) == 0);
+        String::from_utf8_lossy(&read_file(&path).unwrap_or_default()).into_owned()
+    };
+    let mut s = Settings::default();
+    check!(write_file_atomic(&path, b"settings_version=6\n") == 0 && settings_load(&mut s) == 0 && s.live_usb);
+    check!(!saved(&s).contains("live_usb"));
+    s.live_usb = false;
+    let t = saved(&s);
+    let (at, older) = (t.find("\nlive_usb=0\n"), t.find("\nrecent_apps="));
+    check!(at.is_some() && at > older);
+    check!(settings_load(&mut s) == 0 && !s.live_usb);
+    s.live_usb = true;
+    check!(!saved(&s).contains("live_usb=0"));
+    check!(write_file_atomic(&path, b"settings_version=6\nlive_usb=2\n") == 0 && settings_load(&mut s) == 0 && s.live_usb);
+    check!(saved(&s).contains("\nlive_usb=2\n"));
+    s.live_usb = false;
+    check!(saved(&s).contains("\nlive_usb=0\n"));
+    unlink(&path);
+}
+
 // Link to Napture (2.4): settings.ini link_on=1 only while it is on, after every older key (a version that reads the
 // file's head as it was written finds it unchanged); off, no line, even where the file had link_on=0.
 fn link_on_key() {
@@ -2111,6 +2136,7 @@ fn test_store() {
     run!(the_spray_pattern_is_kept_by_name);
     run!(the_highlighters_tip_is_kept);
     run!(link_on_key);
+    run!(live_usb_key);
     run!(version_5_moves_run_once);
     run!(the_fineliner_moves_at_every_load);
     run!(whatsnew_due_after_every_update);

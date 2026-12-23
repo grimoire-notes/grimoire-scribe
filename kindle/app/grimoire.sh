@@ -272,6 +272,9 @@ kindle_locked() {
 
 restore() {
     [ "$RESTORED" = yes ] && return
+    # Once begun it runs to its end: a second signal (a closed SSH session's HUP) would end the launcher here, with
+    # volumd and the Kindle UI paused until a restart.
+    trap '' INT TERM HUP
     RESTORED=yes
     if [ -n "$HOSTED" ]; then
         log "handing the screen back to KOReader"
@@ -279,6 +282,13 @@ restore() {
         log "restoring the Kindle UI"
     fi
     rm -f "$RUNNING"
+    # Live view over the USB cable, should Grimoire have left it up: the port is free again before the
+    # Kindle's USB service (or KOReader, which has it paused) goes on. With nothing up it does nothing.
+    # Before the firewall's rules below: it waits for a run Grimoire started as it left, which takes the
+    # cable's rules away, and two iptables at once fail.
+    if [ -f "$DIR/usbnet.sh" ]; then
+        GRIMOIRE_ROOT="$ROOT" sh "$DIR/usbnet.sh" stop-owned >/dev/null 2>>"$LOG"
+    fi
     if [ "$IPTABLES_ADDED" = yes ]; then
         iptables -D INPUT -i wlan0 -p tcp --dport "$PORT" -j ACCEPT 2>/dev/null
     fi
@@ -520,7 +530,7 @@ fi
 UPDATE_SCRIPT=$DIR/update.sh
 if [ "${GRIMOIRE_DEV:-}" = 1 ]; then UPDATE_SCRIPT=""; fi
 GRIMOIRE_AWESOME_STOPPED="$APP_AWESOME" GRIMOIRE_PILLOW_DISABLED="$APP_PILLOW" GRIMOIRE_PASSCODE="$PASSCODE_NOTE" GRIMOIRE_HOST="$HOSTED" \
-    GRIMOIRE_ANNOTATE="$ANNOTATE" GRIMOIRE_BOOK="$BOOK" GRIMOIRE_ROOT="$ROOT" GRIMOIRE_WIFI_SCRIPT="$DIR/wifi.sh" GRIMOIRE_BT_SCRIPT="$DIR/bluetooth.sh" \
+    GRIMOIRE_ANNOTATE="$ANNOTATE" GRIMOIRE_BOOK="$BOOK" GRIMOIRE_ROOT="$ROOT" GRIMOIRE_WIFI_SCRIPT="$DIR/wifi.sh" GRIMOIRE_BT_SCRIPT="$DIR/bluetooth.sh" GRIMOIRE_USB_SCRIPT="$DIR/usbnet.sh" \
     GRIMOIRE_UPDATE_SCRIPT="$UPDATE_SCRIPT" GRIMOIRE_UPDATE_REQUEST="$TMP/grimoire-update" \
     "$DIR/grimoire" >>"$LOG" 2>&1 &
 QPID=$!

@@ -41,16 +41,16 @@ wait_until() {  # wait_until TENTHS COMMAND...: polls the command until it succe
 }
 
 # Every script parses, with each shell at hand.
-for f in kindle/Grimoire.sh kindle/app/grimoire.sh kindle/app/bluetooth.sh kindle/app/wifi.sh kindle/app/update.sh "kindle/Grimoire - reset pen calibration.sh" \
+for f in kindle/Grimoire.sh kindle/app/grimoire.sh kindle/app/bluetooth.sh kindle/app/wifi.sh kindle/app/usbnet.sh kindle/app/update.sh "kindle/Grimoire - reset pen calibration.sh" \
     kindle/kpm/*.sh tools/kindle-dev tools/kindle-dev-ssh tools/kindle-dev-lib.sh tests/launcher_check.sh tests/package_check.sh \
-    tests/koplugin_check.sh tests/kindle_dev_check.sh tests/shims/*; do
+    tests/koplugin_check.sh tests/kindle_dev_check.sh tests/shims/* tests/usbnet/*; do
     check "sh -n $f" sh -n "$f"
     if command -v dash >/dev/null 2>&1; then check "dash -n $f" dash -n "$f"; fi
 done
 if command -v shellcheck >/dev/null 2>&1; then
-    check "shellcheck" shellcheck -s sh -S warning kindle/Grimoire.sh kindle/app/grimoire.sh kindle/app/bluetooth.sh kindle/app/wifi.sh kindle/app/update.sh \
+    check "shellcheck" shellcheck -s sh -S warning kindle/Grimoire.sh kindle/app/grimoire.sh kindle/app/bluetooth.sh kindle/app/wifi.sh kindle/app/usbnet.sh kindle/app/update.sh \
         "kindle/Grimoire - reset pen calibration.sh" kindle/kpm/*.sh tests/launcher_check.sh tests/package_check.sh \
-        tests/koplugin_check.sh tests/shims/*
+        tests/koplugin_check.sh tests/shims/* tests/usbnet/*
 else
     echo "skip shellcheck (not installed)"
 fi
@@ -868,6 +868,72 @@ suite() {
     check "$l: logged" has "$LOGF" "Grimoire.sh: not starting: --hosted is for KOReader's Grimoire plugin, inside KOReader."
     check "$l: on stderr" has "$T/stderr" "Grimoire: not starting: --hosted is for KOReader's Grimoire plugin"
     check "$l: nothing started" sh -c '! grep -qE "setsid|^grimoire |lipc-set-prop" "$1"' sh "$SHIM_LOG"
+
+    # Live view over the USB cable is up when Grimoire dies (tests/usbnet stands in for the kernel and its tools):
+    # the launcher frees the port before volumd goes on, and before KOReader has the Kindle again. The watcher
+    # app/usbnet.sh leaves running would do it too, a moment later: here it looks once in 5 s, too late.
+    cable_kindle() {  # the kernel's part, with volumd paused
+        G=$T/sys/sys/kernel/config/usb_gadget
+        mkdir -p "$T/sys/sys/class/udc/udc.0" "$T/sys/sys/class/net/wlan0" "$T/sys/sys/module" "$G/mtpgadget" "$T/sys/proc/77"
+        echo >"$G/mtpgadget/UDC"
+        echo "77 (volumd) T 1 77 77 0 -1" >"$T/sys/proc/77/stat"
+        echo 77 >"$SHIM_STATE/pidof/volumd"
+    }
+    for host in "" koreader; do
+        if [ -n "$host" ]; then
+            hosted_tree cable-hosted
+            l="$s cable, hosted"
+        else
+            tree cable
+            sh "$DOC" --unpack-only
+            fake
+            : >"$SHIM_LOG"
+            l="$s cable"
+        fi
+        cable_kindle
+        if [ -n "$host" ]; then
+            ko_paused FAKE_MODE=cable GRIMOIRE_USB_TICK=5 PATH="$REPO/tests/usbnet:$PATH" fake-koreader \
+                sh "$APP/grimoire.sh" --hosted koreader 2>"$T/stderr"
+        else
+            env FAKE_MODE=cable GRIMOIRE_WD_TICK=0.2 GRIMOIRE_USB_TICK=5 PATH="$REPO/tests/usbnet:$PATH" sh "$APP/grimoire.sh" 2>"$T/stderr"
+        fi
+        check "$l: Grimoire had it up" has "$SHIM_LOG" "grimoire cable state=up"
+        check "$l: the launcher took it down" [ ! -e "$G/grimoire" ]
+        check "$l: no module of it is left" sh -c '[ -z "$(ls "$1")" ]' sh "$T/sys/sys/module"
+        check "$l: nothing of it is left in memory" sh -c '! ls "$1" | grep -q usbnet' sh "$GRIMOIRE_TMP"
+        check "$l: no watcher runs on" sh -c '! ps -axo command | grep -v grep | grep -qF "$1/grimoire-usbnet"' sh "$GRIMOIRE_TMP"
+        if [ -n "$host" ]; then check "$l: volumd is KOReader's to wake" lacks "$SHIM_LOG" "killall -CONT volumd"
+        else check "$l: the port is free before volumd goes on" has "$SHIM_LOG" "killall -CONT volumd (USB port free)"
+        fi
+    done
+    # A normal exit, with a computer on the cable: Grimoire's own last "down" and the launcher both have rules to take
+    # out of the firewall, with an iptables that takes a second and fails beside another one.
+    tree cable-exit
+    sh "$DOC" --unpack-only
+    fake
+    cable_kindle
+    l="$s cable, exit"
+    env FAKE_MODE=cable-exit FAKE_SLOW=iptables GRIMOIRE_WD_TICK=0.2 GRIMOIRE_USB_TICK=0.2 PATH="$REPO/tests/usbnet:$PATH" sh "$APP/grimoire.sh" 2>"$T/stderr"
+    check "$l: the cable's rules were in the firewall" has "$SHIM_LOG" "grimoire cable rules=2"
+    check "$l: no rule is left in the firewall" sh -c '[ ! -s "$1" ]' sh "$SHIM_STATE/iptables"
+    check "$l: no two iptables at once" lacks "$SHIM_LOG" "(busy)"
+    check "$l: the cable's rules go first" in_order "grimoire exits" "iptables -D INPUT -i usb1 -p udp" "iptables -D INPUT -i wlan0 -p tcp"
+    check "$l: the port is free before volumd goes on" has "$SHIM_LOG" "killall -CONT volumd (USB port free)"
+    # A signal (a closed SSH session) while the launcher gives the port back: the rest of the restore still runs.
+    tree cable-signal
+    sh "$DOC" --unpack-only
+    fake
+    cable_kindle
+    l="$s cable, a signal in the restore"
+    env FAKE_MODE=cable FAKE_SLOW=rmmod GRIMOIRE_WD_TICK=0.2 GRIMOIRE_USB_TICK=5 PATH="$REPO/tests/usbnet:$PATH" sh "$APP/grimoire.sh" 2>"$T/stderr" &
+    p=$!
+    check "$l: the port is being given back" wait_until 200 has "$SHIM_LOG" "rmmod usb_f_rndis"
+    kill -HUP "$p"
+    kill -TERM "$p"
+    wait "$p"
+    check "$l: volumd goes on, the port free" has "$SHIM_LOG" "killall -CONT volumd (USB port free)"
+    check "$l: awesome goes on" has "$SHIM_LOG" "killall -CONT awesome"
+    check "$l: pillow is on again" has "$SHIM_LOG" "lipc-set-prop com.lab126.pillow disableEnablePillow enable"
 
     # KOReader's Grimoire plugin: a start from the Library installs it into KOReader once, keeps it
     # up to date, and never brings back one the user deleted.

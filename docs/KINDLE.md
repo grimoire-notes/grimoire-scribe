@@ -366,7 +366,8 @@ the log, and preventScreenSaver 1 while Grimoire starts, putting KOReader's own 
 end. It stops the status jobs while Grimoire runs (the KOReader that KPM installs leaves the 5.17+
 status bar running) and starts them again. It never touches the screen dump, pillow, the home
 booklet, volumd, lab126_gui or the passcode: a `stop-framework` file is ignored (`the
-stop-framework flag does not apply inside KOReader, which paused the Kindle UI itself`). It skips
+stop-framework flag does not apply inside KOReader, which paused the Kindle UI itself`). (Live view over the USB
+cable takes the USB port only while volumd is paused, and gives it back before the launcher ends: below.) It skips
 the settle wait and runs Grimoire in the foreground with `GRIMOIRE_HOST=koreader`: Exit reads Back
 to KOReader, and sleep mode 2 shows the page. Exit statuses: 0 Grimoire ran, 1 another Grimoire is
 running, 3 refused.
@@ -1171,6 +1172,9 @@ checks above. Synthetic tests cannot establish real-hand acceptance or accidenta
   pen on average over 32 contact frames)` says how its axes lie on the pen's, or
   `input: the raw digitizer's place is N px from the pen's at best (...): Live view shows no
   hovering pen` that they did not match, and the hover dot then only shows where the pen lifted.
+- **Live view over the USB cable** logs what it does with the port as `usbnet.sh: ...` lines (Live view over the USB
+  cable, below, lists them) and, from the app, `usb: the helper was ended (it took too long)` when a run of the
+  helper had to be stopped. No line holds an address or the adapter's hardware addresses.
 - **Drawing while watching a computer**: pair Live view, then choose Monitor mode (M). It fits the
   page and fades the rail of controls until the pointer moves or keyboard focus reaches it. The browser draws
   quick pressure-sensitive ink from pen samples, in the pen's own shade (the highlighter gray and
@@ -1311,7 +1315,8 @@ How Grimoire uses that:
   plus `preventScreenSaver` (the Device Passcode stays on: The Device Passcode, above), and opens
   the share port (8765, or `http_port` from settings.ini) on wlan0 only. That is why the Share
   screen's QR code holds the wlan0 address, and USBNetwork addresses are listed under it but not
-  encoded.
+  encoded. While Live view is on over the USB cable, `kindle/app/usbnet.sh` opens the same port on the cable's
+  interface (Live view over the USB cable, below).
 - kindlemodding.org: on hdnext jailbreaks KUAL "is now obsolete and does not work"; scriptlets
   and KPM replace it.
 
@@ -1594,6 +1599,87 @@ stalls. Status polling is limited to the visible Wi-Fi dialog or sheet, and stop
 switching off or 45 seconds; Retry checks again. Physical airplane-mode transitions remain a device
 acceptance check.
 
+## Live view over the USB cable
+
+Since 2.5 (issue #644) a computer on the Kindle's USB port can watch Live view through the cable. The cable does not
+share the air with other networks and devices, so it is quicker and steadier than Wi-Fi: on one Scribe and one Mac,
+measured at the same time, half of the pings came back within 0.9 ms (the slowest in 1.7 ms) over the cable and within
+4.1 ms (the slowest in 113 ms) over 5 GHz Wi-Fi. It needs nothing installed on a Mac. That, and the times on this page,
+are from a trial by hand of the way it works; the build itself has not been tried on a Kindle yet (docs/TESTING.md has the
+checks). Windows and Linux have not been tried.
+
+**To use it:** open Grimoire (from the Library or from KOReader), turn on Library > Share > Live view, and plug the
+Kindle into the computer with a cable that carries data. After some 5 to 15 seconds the card's first line reads "By
+cable, on this computer: http://192.168.15.244:8765/live". Type that address in the computer's browser, then the
+card's code. The Wi-Fi address and the QR code (for a phone, which is not on the cable) stay as they are, and Live view
+works over both at once. Without Wi-Fi the card shows the cable's address alone, with the code.
+
+**The switch.** USB cable, on the Live view card, is on at first (`live_usb` in settings.ini). Off, the port is left
+alone; the change acts at once. The line beside it says how it stands:
+
+| The card says | What it means |
+|---|---|
+| Plug the Kindle into the computer. | the port is ready; no computer is on it (or the cable only charges) |
+| Connecting to the computer... | a computer is on the cable and has not taken its address yet |
+| The computer is connected. | the cable's address is on the card |
+| The USB port is in use. | something else has the port, or the Kindle's own USB service is not paused; it is left to it |
+| Another USB network is on already. | USBNetwork or the like: its address is listed on the card as before, and Grimoire touches nothing of it |
+| This Kindle cannot do it. | the kernel has not the parts (configfs, RNDIS, ECM) |
+| It could not start (see grimoire.log). | anything else; the log says what |
+
+A refusal stands until the switch, or Live view, has been off and on.
+
+**What it changes, and for how long.** Only while Live view is on, the switch is on and the Kindle is awake:
+
+- the USB port is a network adapter for the computer. The Kindle does not show there as a drive or a media device
+  meanwhile (it does not while Grimoire or KOReader is open anyway: both pause its USB service, volumd);
+- the Kindle is 192.168.15.244 on the cable and the computer gets 192.168.15.200 (192.168.16.x when the Kindle's Wi-Fi
+  is in 192.168.15.x). The computer is given no router and no DNS server, so its own way to the internet stays as it
+  was;
+- Grimoire opens two ports in the firewall on the cable's interface: its own and the computer's request for an address
+  (UDP 67). It opens nothing else there, and closes nothing: whatever else the Kindle serves, KOReader's SSH server for
+  one, the computer on the cable can reach too where the Kindle's own firewall lets it. On the Scribe with firmware 5.20.3
+  its rules let everything in on `usb0` (the interface of a computer that picks RNDIS, as Windows should), and with
+  Grimoire opened from KOReader they may let everything in on both. Turn the switch off before you plug the Kindle into
+  a computer you do not trust.
+
+It all goes when Live view stops (Stop, ten minutes with nobody watching, the end of Grimoire), when the switch goes
+off, and some 2 seconds after the Kindle falls asleep; after the wake it comes back by itself. Unplugged and plugged in
+again, the computer gets its address again. The pairing, the code and what a paired browser may do are Live view's own,
+the same over the cable as over Wi-Fi.
+
+**How it works.** `app/usbnet.sh` does it: `up PORT [PID]`, `down`, `status` and `stop-owned`. Grimoire runs it as a
+child with a limit on every run, never on the thread that draws. `up` refuses while any gadget is on the port, while
+volumd runs unpaused, beside another `usb` interface and without the kernel's parts. It then loads `usb_f_rndis` and
+`usb_f_ecm` (noting which modules were not there before), makes a gadget of its own, `grimoire`, in configfs with two
+configurations, RNDIS first (with the descriptors that give Windows its driver) and ECM second (macOS and Linux), and
+leaves a watcher running. The watcher gives the interface with a computer on it its address, runs the Kindle's own
+`udhcpd` for one lease of 5 minutes (started again should it die), and opens the firewall there; it takes them back when
+the computer goes. It undoes everything when volumd wakes or when Grimoire is no longer there; should the watcher itself
+be ended, Grimoire notices and runs `down`. `down` undoes it in the other order, at any moment, and removes only the
+modules `up` loaded. The launcher runs `stop-owned` as it leaves, from the Library and from KOReader alike, before it
+closes its own holes in the firewall and before volumd goes on: a crash or a kill gives the port back too, and once the
+launcher has begun to put things back a signal does not stop it half-way. `down` waits for a tool that hangs for 10
+seconds at most, and takes the port back first of all.
+
+The state is in `/tmp/grimoire-usbnet`, in memory. Nothing is written to the system partition, and there is no service,
+no boot setting and no module setting: a restart of the Kindle leaves nothing of it. The adapter's two hardware
+addresses are locally administered ones, made at random once and kept in `/var/local/grimoire/<16 hex digits>/usb/mac`
+(each data folder has its own), so that the computer knows the adapter again; they are not derived from the serial
+number or from the Wi-Fi's address, and no log names them.
+
+**Its lines in grimoire.log**: `usbnet.sh: the USB port is a network adapter for a computer now (RNDIS usb0, ECM usb1)`,
+`a computer is on the cable (usb1)`, `the computer has its address`, `the computer is off the cable`, `the USB port is as
+it was`; `no USB network: <why>` for a refusal; `the Kindle's USB service woke: giving the port back` and `Grimoire is
+gone: giving the port back` when the watcher ended it; `undoing what an earlier run left` at a start after a crash. Worth
+a report: `the firewall's rule for tcp 8765 on usb1 did not go, or was not there`, and `the adapter could not be taken
+apart (the port is free)`, whose rest the next start or the launcher's end tries to remove again. From the app itself:
+`usb: the helper did not start`.
+
+**When the computer does not connect**: try another cable first (many carry power only: the card then stays at "Plug the
+Kindle into the computer."). If the card says "The USB port is in use.", close Grimoire, unplug the cable, and open it
+again. An address that the browser cannot open while the card shows it is worth a report, with the computer's system and
+grimoire.log.
 
 ## Developing on the device
 

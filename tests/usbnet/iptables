@@ -1,0 +1,28 @@
+#!/bin/sh
+# iptables for kindle/app/usbnet.sh's tests: the INPUT chain is a file, a rule a line ($SHIM_STATE/iptables). One at a
+# time, as the Kindle's may be: beside another one at work ($SHIM_STATE/xtables.lock names its pid) it changes nothing
+# and ends with status 4.
+. "${0%/*}/fake.lib"
+f=${SHIM_STATE:?}/iptables
+lock=$SHIM_STATE/xtables.lock
+if ! ln -s "$$" "$lock" 2>/dev/null; then
+    if kill -0 "$(readlink "$lock")" 2>/dev/null; then
+        echo "iptables $* (busy)" >>"${SHIM_LOG:?}"
+        exit 4
+    fi
+    ln -sf "$$" "$lock"
+fi
+trap 'rm -f "$lock"' EXIT
+fake iptables "$@"
+[ -e "$f" ] || : >"$f"
+verb=$1
+shift 2
+case "$verb" in
+-I) { echo "$*"; cat "$f"; } >"$f.new" ;;
+-A) { cat "$f"; echo "$*"; } >"$f.new" ;;
+-D)
+    grep -qxF -- "$*" "$f" || exit 1
+    awk -v r="$*" '$0 == r && !done { done = 1; next } { print }' "$f" >"$f.new"
+    ;;
+esac
+mv "$f.new" "$f"

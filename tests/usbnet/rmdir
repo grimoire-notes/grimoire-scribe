@@ -1,0 +1,32 @@
+#!/bin/sh
+# rmdir for kindle/app/usbnet.sh's tests: a configfs folder goes with its attributes, and is refused while something
+# the script made is still in it, while a configuration links a function, and while its gadget is on the port.
+# FAKE_STUCK names a folder of the gadget that never goes.
+. "${0%/*}/fake.lib"
+fake rmdir "$@"
+d=$1
+[ -d "$d" ] || exit 1
+case "$d" in *"/${FAKE_STUCK:-none}") exit 1 ;; esac
+g=${d%%/usb_gadget/*}/usb_gadget/$(echo "${d##*/usb_gadget/}" | cut -d/ -f1)
+case "$d" in
+*"/usb_gadget/"*) ;;
+*) exec /bin/rmdir "$d" ;;
+esac
+bound=$(cat "$g/UDC" 2>/dev/null)
+holds() { for x in "$@"; do if [ -e "$x" ] || [ -L "$x" ]; then return 0; fi; done; return 1; }
+case "$d" in
+*"/strings/"*) ;;
+*"/functions/"*)
+    holds "$g"/configs/*/"${d##*/}" && exit 1
+    [ -z "$bound" ] || exit 1
+    /bin/rm -rf "${NET:?}/$(cat "$d/ifname")" "$SHIM_STATE/addr/$(cat "$d/ifname")"
+    ;;
+*"/configs/"*)
+    holds "$d"/*.* "$d"/strings/* "$g/os_desc/${d##*/}" && exit 1
+    ;;
+*)
+    [ -z "$bound" ] || exit 1
+    holds "$d"/configs/* "$d"/functions/* "$d"/strings/* "$d"/os_desc/c.* && exit 1
+    ;;
+esac
+/bin/rm -rf "$d"

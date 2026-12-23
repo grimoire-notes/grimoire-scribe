@@ -72,7 +72,7 @@ beside `make host-checks` (on ports apart), so `make -j15 check` took 4 min 41 s
 | unit (host, sim) | macOS | `make test-host`, `make test-sim`: the two halves of `make test` |
 | scenarios (1 to 6) | macOS | `make scenarios SCEN_SHARD=N/6`: whole `# root:` chains, balanced by the timing table (a big tree's root goes with each part); the selftest with shard 1 |
 | l10n | macOS | `make l10n-check L10N_SKIP=en-gothic` (a shard made that run) |
-| host-checks | macOS | b_library and s_shape_1_record, then `make host-checks`: the late-timer scenarios, the pages cache, mirror cleanup, the share server, Live view, Bluetooth, the exporter |
+| host-checks | macOS | b_library and s_shape_1_record, then `make host-checks`: the late-timer scenarios, the pages cache, mirror cleanup, the share server, Live view, Bluetooth, the USB cable's helper (`make usbnet-check`), the exporter |
 | package | macOS | `make package-contents-check launcher-check dev-check kpm-check kopatch-check wifi-check usb-stage-check runner-check dist` (the Kindle build, the zip and its launchers, KPM, the KOReader patches, the scenario runner's own tests); on pushes to main and releases also `make repro-check` (two clean builds) and the release files |
 | gate | Linux | The one required check: every job above passed (docs-only: the docs job did); it also runs, and fails, in a cancelled run |
 | publish | Linux | Releases only, after gate |
@@ -4281,6 +4281,54 @@ Each item is a question; only what the owner reports is a result.
 3. **Back**: from a note, does C-h t and then q come back to the note, with the caret where it was?
 4. **The start screen on small screens**: with five items, does the start screen still fit sideways and on the
    smallest display, with nothing cut off?
+
+## 2.5, Live view over the USB cable (issue #644): device checks
+
+The parts this stands on were tried by hand on a Kindle Scribe 2024 (firmware 5.20.3, kernel 4.9.77) with a Mac: the
+two-configuration adapter, the address from the Kindle's `udhcpd`, and the port given back. The helper, the launcher's
+part, the card and the switch have not been run on a device yet, and nothing has been tried with Windows, Linux or
+another Kindle. The Mac's tests: tests/test_usbnet_sh.py (`make usbnet-check`: the helper against a kernel made of
+files, under sh and dash, killed at every step of `up` and `down`), the launcher check's "cable" cases,
+rust/tests/test_live_usb.rs, usbnet.rs's unit tests, the scenarios live_3_usb_cable and live_4_usb_only, and the card in
+every language and style on 1404 x 1872 (tests/l10n/live-usb.qs, and live-usb-only.qs without Wi-Fi). Each item is a question; only what the owner reports is
+a result. grimoire.log has the `usbnet.sh:` lines docs/KINDLE.md lists.
+
+1. **From KOReader, the cable in already**: Grimoire opened from KOReader's menu, Library > Share > Live view. Does the
+   card's first line come to "By cable, on this computer: http://192.168.15.244:8765/live" within some 15 seconds, the
+   Wi-Fi address and the QR code still under it? Does the address open on the Mac, and does the code pair?
+2. **The Mac's own network**: does the Mac stay on the internet meanwhile, with no question about the new adapter?
+3. **Drawing**: is the stroke in the browser as quick as hoped, over a few minutes, with no stop?
+4. **Unplugged and in again** with Live view on: does the card say "Plug the Kindle into the computer.", then show the
+   address again, and does the page on the Mac go on without a new code?
+5. **Stop**: does the adapter leave the Mac within some 2 seconds? After Grimoire and KOReader are closed, does the
+   Kindle show on the computer as it did before (its files, as with a cable plugged in on the home screen)?
+6. **From the Library, the cable in already**: Grimoire opened from the Library with the cable in the computer. Does the
+   cable come up, or does the row say "The USB port is in use."? (The Kindle's own USB service may still have the port
+   then.) And with the cable put in only after Live view is on?
+7. **Sleep and wake** with Live view on: does the Mac lose the adapter some 2 seconds after the Kindle sleeps, get it
+   back after the wake, and does the page go on by itself? Does the battery last through a night asleep as before?
+8. **The switch**: off with Live view on, does the adapter go at once, and Live view go on over Wi-Fi? On again, does it
+   come back? Is it still off after a restart of Grimoire when it was left off?
+9. **No Wi-Fi**: with Wi-Fi off, does Share offer Live view, and does the card show the cable's address in big type with
+   the code under it?
+10. **A charger**: with only a charger in the port, does it charge, and does the row stay at "Plug the Kindle into the
+    computer."? On the computer's cable with Live view on, does the battery charge too?
+11. **SSH and keep-alive in KOReader** both on: do both still work over Wi-Fi while the cable is up and after it is
+    down?
+12. **Killed**: with Live view on over the cable, `kill -9` of Grimoire over SSH. Does the adapter leave the Mac within
+    some 3 seconds, and does the log say "Grimoire is gone: giving the port back" or "the USB port is as it was"?
+13. **Windows and Linux**: does the adapter appear with no driver installed (Windows: a "Remote NDIS" adapter), does the
+    computer get 192.168.15.200, does its internet stay as it was, and does the address open?
+14. **Another Kindle or an older firmware**: does the row say "This Kindle cannot do it." where the kernel has not the
+    parts, with nothing else changed?
+15. **The firewall afterwards**: with a computer on the cable, `iptables -S INPUT` over SSH before Live view, while it is
+    on and after Grimoire is closed the normal way, five times. Does the last list equal the first each time (no line
+    with `usb0`, `usb1`, 8765 or 47823 more), and has grimoire.log no "did not go" line?
+16. **What else the cable reaches**: with KOReader's SSH server on, does its port answer at 192.168.15.244 too, with
+    Grimoire opened from KOReader and from the Library? (docs/KINDLE.md says that it may.)
+17. **Longer than the lease**: does the computer keep its address, and the page go on, for more than 10 minutes?
+18. **The first time**: the adapter's addresses are written down some 2 seconds after the last touch. After a restart of
+    Grimoire, does the computer take the Kindle for the same adapter (on a Mac, one entry in the network settings)?
 
 ## 2.5, Custom layouts and planners (issue #493): device checks
 

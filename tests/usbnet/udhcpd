@@ -1,0 +1,15 @@
+#!/bin/sh
+# udhcpd for kindle/app/usbnet.sh's tests: runs until it is ended (FAKE_UDHCPD_STUBBORN=1: only by KILL), writes no pid
+# file, and on USR1 writes its leases: the date alone, or a lease too once $SHIM_STATE/lease is there. While
+# $SHIM_STATE/no-server is there it ends at once.
+. "${0%/*}/fake.lib"
+fake udhcpd "$@"
+[ ! -e "${SHIM_STATE:?}/no-server" ] || exit 1
+leases=$(sed -n 's/^lease_file //p' "$2")
+write() {
+    printf '%08d' 0 >"$leases"
+    if [ -e "${SHIM_STATE:?}/lease" ]; then printf '%036d' 0 >>"$leases"; fi
+}
+if [ -n "${FAKE_UDHCPD_STUBBORN:-}" ]; then trap '' TERM; else trap 'exit 0' TERM; fi
+trap write USR1
+while :; do sleep 0.05; done

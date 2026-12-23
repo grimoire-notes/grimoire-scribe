@@ -72,6 +72,7 @@ pub mod shortcuts;
 pub mod shortcut_profiles; // per-device shortcuts: root/shortcuts/<device>.ini (Rust only, 2.0.0-beta.2)
 pub mod touchgest; // the touch recognizer: contact frames in, touch, pinch and gesture events out
 pub mod update;
+pub mod usbnet;
 pub mod wifi;
 pub mod wpa; // WPA/WPA2's PSK from a passphrase and a name, so add needs no wpa_passphrase
 pub mod util; // common.h (util.c)
@@ -320,6 +321,7 @@ pub mod prelude {
     pub use crate::tplsheet::*;
     pub use crate::ui::*;
     pub use crate::update::*;
+    pub use crate::usbnet::*;
     pub use crate::wifi::*;
     pub use crate::widgets::*;
     pub use crate::widgetwasm::*;
