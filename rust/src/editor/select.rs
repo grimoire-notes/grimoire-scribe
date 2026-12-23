@@ -1203,7 +1203,7 @@ fn lasso_begin_at(s: &mut EditorState, px: f32, py: f32, finger: bool, t: u32, d
     s.sel.visible.borrow_mut().clear();
     s.sel.halo_found.set(0);
     let pid = s.open_pid();
-    let links: Vec<NavLink> = s.nav.links.iter().filter(|l| l.pid == pid).copied().collect();
+    let links: Vec<NavLink> = s.nav.links.iter().filter(|l| l.pid == pid && l.typed.is_none()).copied().collect();
     s.sel.live = match s.open_page() {
         Some(p) if !s.sel.pts.is_empty() => {
             let mut lv = LassoLive::new(p, &links, dpi, (px, py));
@@ -1854,7 +1854,7 @@ fn lasso_done(a: &mut App) {
     s.sel.finger = false;
     let pid = s.open_pid();
     let lasso = Lasso::new(&pts);
-    let page_links: Vec<NavLink> = s.nav.links.iter().filter(|l| l.pid == pid).copied().collect();
+    let page_links: Vec<NavLink> = s.nav.links.iter().filter(|l| l.pid == pid && l.typed.is_none()).copied().collect();
     let t0 = now_ms();
     let mut reused = false;
     let exact = s.sel.exact || s.sel.area;
@@ -1998,7 +1998,7 @@ fn sel_mode_toggle(a: &mut App) {
     if s.sel.state == SelState::Selected && !s.sel.kept.is_empty() && sel_indices(s).is_some() {
         let pts = std::mem::take(&mut s.sel.kept);
         let pid = s.open_pid();
-        let page_links: Vec<NavLink> = s.nav.links.iter().filter(|l| l.pid == pid).copied().collect();
+        let page_links: Vec<NavLink> = s.nav.links.iter().filter(|l| l.pid == pid && l.typed.is_none()).copied().collect();
         let plan = match (Lasso::new(&pts), s.open_page()) {
             (Some(l), Some(p)) => Some(judge(p, &page_links, &l, lasso_enclosed(p, &l, dpi), now, dpi)),
             _ => None,
@@ -2856,6 +2856,7 @@ fn sel_place_from(a: &mut App, spot: Spot, turn: Turn, from: Rect, base: Option<
     if n_added < want {
         draw_page(a, placed.drawn); // (a stroke the page could not take is not left on screen)
     }
+    text_redraw_under(a, n_added);
     let s = ed(a);
     let link = (!records.is_empty()).then(|| LinkEdit { pid, records });
     let (hh, page) = hist_page(&mut s.hist, ih, ip);
@@ -3449,6 +3450,7 @@ pub(super) fn sel_paste_group(a: &mut App, g: Group, at: Option<(i32, i32)>) -> 
     if n_added < want {
         draw_page(a, dirty); // (a stroke the page could not take is not left on screen)
     }
+    text_redraw_under(a, n_added);
     let s = ed(a);
     let records: Vec<(Option<LinkRec>, Option<LinkRec>)> = new_links.iter().map(|m| (None, Some(link_rec(m)))).collect();
     let link = (!records.is_empty()).then(|| LinkEdit { pid, records });

@@ -35,7 +35,10 @@ const LINK_BOX_MIN_MM: f32 = 5.0;
 // The lasso keeps at most this many points: past it every other point goes and the spacing a new point
 // needs doubles, so a long scribble around an area costs a bounded memory and compose.
 mod select;
+mod text;
 use select::*;
+pub use text::editor_text_script;
+use text::*;
 use std::collections::HashSet;
 
 const LASSO_MAX: usize = 4096;
@@ -654,6 +657,13 @@ pub struct EditorState {
     links_dirty: bool,
     /// page ids tried this session (migrated, dormant only, read-only, or unreadable): never tried twice
     migrate_done: Vec<u32>,
+    /// the open page's typed text changed since its links were made in the Nav (editor/text.rs text_links_make)
+    text_stale: bool,
+    /// typed links changed in the Nav: links.ini is written with the page's next save
+    text_links: bool,
+    /// the visit to the page's typed text under way (editor/text.rs): ended by text_leave before anything else changes
+    /// the page or leaves it
+    text_visit: Option<Box<TextVisit>>,
     /// when the next links.ini flush may be tried (a pause after a migration, or 2 s after a failed save)
     links_try_at: u32,
     /// "link areas left for a later save" was logged (once per notebook opened)
@@ -1420,6 +1430,8 @@ impl EditorState {
     // show all its strokes, so its ink box could be wrong) or links.ini cannot be written. Tried
     // whatever it had: a link drawn on it later this session is never migrated behind its back.
     fn migrate_entry(&mut self, e: usize) {
+        // (its typed links too, as its text has them now: another version, a copy, or a page deleted since)
+        text_links_of(self, e);
         let pid = self.hist[e].page_id;
         if self.migrate_done.binary_search(&pid).is_ok() || !self.nav.links_writable {
             return;
@@ -1686,7 +1698,7 @@ fn draw_panel(a: &mut App) {
     y += btn_h() + gap();
     let rc = Rect { x, y, w, h: btn_h() ,
     }; // clear the page right away (no confirmation)
-    let can_clear = s.open_page().is_some_and(|p| !p.strokes.is_empty())
+    let can_clear = s.open_page().is_some_and(|p| !p.strokes.is_empty() || p.text.is_some())
         || (s.open && nav_links_of(&s.nav,s.open_pid(),&mut 0)>0);
     ui_button(c, rc, IconKind::Broom, "", if can_clear { ButtonStyle::Plain } else { ButtonStyle::Disabled },
     );
@@ -1830,6 +1842,9 @@ pub fn editor_panel_point(a: &mut App, name: &str) -> Option<(f32, f32)> {
     let s = a.ed.as_deref()?;
     if a.scr != ScreenId::Editor || !s.open {
         return None;
+    }
+    if let Some(n) = name.strip_prefix("text.") {
+        return text_point(a, n);
     }
     // The picture pick over the page (#146): files.* as the Library's; the sheet's From a file... tile and Back
     if let Some(n)=name.strip_prefix("files.") {return s.files.open.then(||s.files.point(n)).flatten();}
@@ -5139,6 +5154,7 @@ fn autosave(a: &mut App) -> bool {
 /// The page is being left (a page turn or jump, the notebook closing): save_page, and the kept drawing of a dense
 /// page made now whatever the idle window says, so its first revisit reads it back.
 fn save_page_leaving(a: &mut App) -> bool {
+    text_leave(a);
     save_page_for(a, Some(CacheSave::Leave))
 }
 
@@ -5153,6 +5169,7 @@ fn save_page_for(a: &mut App, caches: Option<CacheSave>) -> bool {
     if !s.open {
         return true;
     }
+    text_links_make(s);
     if s.page_dirty {
         // A read-only page (from a newer Grimoire) is never written: its file stays as it is.
         let failed = match s.open_page() {
@@ -5170,7 +5187,9 @@ fn save_page_for(a: &mut App, caches: Option<CacheSave>) -> bool {
         s.caches_pending = true;
         s.page_dirty = false;
         s.info_dirty = true;
+        text_links_save(a);
     }
+    let s = ed(a);
     if let Some(why) = caches {
         save_page_caches(s, now_ms(), why);
     }
@@ -5451,8 +5470,9 @@ fn draw_page_in(a: &mut App, r: Rect, mask: Option<Rc<TileMask>>) {
 // drew it first, and read back the drawing kept of the file as it was before the change: the old ink came back on
 // the cleared page, the old paper under a new one, and the idle save kept that picture under the new file's stamp,
 // with the Pages preview and the Library card made from it (2.0.0 to 2.0.1).
+// (Nor while a box of text is typed in: it is drawn with its markers.)
 fn page_is_its_file(s: &EditorState) -> bool {
-    !s.page_dirty
+    !s.page_dirty && !s.open_page().is_some_and(page_text_editing)
 }
 
 // A drawing 2.0.0 or 2.0.1 kept of the open page, current for its file or not, goes as the page is drawn whole from
@@ -5499,7 +5519,7 @@ fn render_page_full(a: &mut App) {
         retire_kept_before(s);
         // A page that took this long, as it is on disk (nothing unsaved), keeps its drawing at once:
         // the next open is quick even if it is only read, never written.
-        if s.full_ms.1 >= store_keep_render_ms() && !s.page_dirty && !s.picture_missing && s.page_ix().is_some() && !heavy {
+        if s.full_ms.1 >= store_keep_render_ms() && page_is_its_file(s) && !s.picture_missing && s.page_ix().is_some() && !heavy {
             let layered = s.open_page().is_some_and(page_layered);
             store_save_page_render(&s.nb, pid, &s.page_canvas, layered);
         }
@@ -6332,6 +6352,7 @@ fn draw_sample(a: &mut App, ev: &InEvent) {
         for pt in &s.cur.as_ref().unwrap().pts[preview.raw_n..] {
             dirty = rect_union(dirty, brush_add(&mut s.bs, &mut s.page_canvas, pt));
         }
+        text_over(s, dirty, dpi);
         s.sh.anchor = (ev.x,ev.y); s.sh.anchor_k = in_sample_ms(ev); s.sh.still_fired = false;
         s.sh.last_kind = ShapeKind::None;
         if shape_log {qlog!("shape: moved on");}
@@ -6343,6 +6364,7 @@ fn draw_sample(a: &mut App, ev: &InEvent) {
     }
     let d = brush_add(&mut s.bs, &mut s.page_canvas, &p);
     if !rect_is_empty(d) {
+        text_over(s, d, dpi);
         show(a, d, RefreshMode::Fast);
     }
 }
@@ -6412,6 +6434,7 @@ fn shape_hold_tick(a: &mut App, now: u32) {
         if i & 7 == 0 { work_pump(); }
     }
     sym_snap_draw(s, dpi);
+    text_over(s, region, dpi);
     s.sh.last_kind = r.kind;
     s.sh.preview = Some(ShapePreview { saved, region, raw_n, stroke });
     shape_report(logging,"hold",&r,prm.burst,prm.zoom,elapsed,now_ms().wrapping_sub(render_started));
@@ -6630,6 +6653,7 @@ fn sym_draw(s: &mut EditorState, k: usize, max: usize, dpi: f32, until: Option<(
     let Some(cur) = s.cur.as_deref() else { return };
     let c = &mut s.sym.copies[k];
     let end = cur.pts.len().min(c.drawn.saturating_add(max));
+    let mut over = RECT_EMPTY;
     for i in c.drawn..end {
         let q = symmetry_sample(&cur.pts[i], c.turn, pw, ph);
         let had = c.stroke.pts.len();
@@ -6638,12 +6662,14 @@ fn sym_draw(s: &mut EditorState, k: usize, max: usize, dpi: f32, until: Option<(
             let d = brush_add(&mut c.bs, &mut s.page_canvas, &q);
             c.reach = rect_union(c.reach, d);
             c.owed = rect_union(c.owed, d);
+            over = rect_union(over, d);
         }
         c.drawn = i + 1;
         if until.is_some_and(|(t, us)| t.elapsed().as_micros() >= us) {
             break;
         }
     }
+    text_over(s, over, dpi);
 }
 
 /// What copy k drew since its last refresh, on the page, put on the panel in a fast refresh of its own (nothing when
@@ -6741,6 +6767,10 @@ fn sym_snap_draw(s: &mut EditorState, dpi: f32) {
                 work_pump();
             }
         }
+    }
+    let drawn: Vec<Rect> = s.sym.copies.iter().filter_map(|c| c.snap.as_ref().map(|n| n.region)).collect();
+    for r in drawn {
+        text_over(s, r, dpi);
     }
 }
 
@@ -6993,12 +7023,15 @@ fn draw_end_stroke(a: &mut App) -> (Vec<Rect>, Vec<Rect>) {
             let r = rect_union(n.region, n.stroke.bbox);
             (n.stroke, r, c.owed, true)
         }
-        None => (c.stroke, c.reach, c.owed, c.bs.restored),
+        None => {
+            let changed = c.bs.restored && !(stroke_is_erase(&c.stroke) && text_unmarked(s, c.reach));
+            (c.stroke, c.reach, c.owed, changed)
+        }
     }).collect();
     // An erase stroke that changed no pixel of the page (over blank paper, or ink the eraser had taken already):
     // not kept, and no undo step that would do nothing (a white copy that did is kept, in a step of its own copies).
-    // Its fast frames still settle with the rest.
-    let first = !erase || s.bs.restored;
+    // Its fast frames still settle with the rest. (Typed text is no ink: an eraser over it alone changes nothing.)
+    let first = !erase || (s.bs.restored && !text_unmarked(s, rect_inflate(st.bbox, 2)));
     if !first && copies.is_empty() {
         stroke_free(st);
         return (Vec::new(), Vec::new());
@@ -7084,6 +7117,9 @@ fn draw_end_stroke(a: &mut App) -> (Vec<Rect>, Vec<Rect>) {
             let (sr, z) = (page_to_screen(a, bbox), ed_ref(a).zoom as f64);
             du_wear_add(&mut a.du_wear, sr, (area * z * z) as i64, now_ms());
         }
+    }
+    if kept {
+        text_redraw_under(a, kept_n); // (on the panel with the settle)
     }
     if !boxes.is_empty() {
         // The copies drawn live in turns with the stroke, what the page canvas holds where two of them met drawn
@@ -7412,14 +7448,15 @@ fn erase_end_sweep(a: &mut App) {
     s.snap = Vec::new();
 }
 
-/// Clears the open page (its ink and its links), one undo step: true when it did. A read-only page, an
+/// Clears the open page (its ink, its typed text and its links), one undo step: true when it did. A read-only page, an
 /// empty one or links that cannot be saved leave it as it was (false).
 fn clear_page(a: &mut App) -> bool {
     if refuse_readonly(a) {
         return false;
     }
+    text_leave(a);
     // (an empty page stays as it is: nothing to clear, no step, no toast)
-    if ed(a).open_page().is_none_or(|p| p.strokes.is_empty())
+    if ed(a).open_page().is_none_or(|p| p.strokes.is_empty() && p.text.is_none())
         && nav_links_of(&ed_ref(a).nav,ed_ref(a).open_pid(),&mut 0)==0 {
         return false;
     }
@@ -7805,6 +7842,7 @@ fn pb_input(a: &mut App, ev: &InEvent) -> bool {
 }
 
 fn undo_redo(a: &mut App, undo: bool) {
+    text_leave(a);
     settle_now(a);
     sel_deselect(a);
     if refuse_readonly(a) {
@@ -7815,10 +7853,11 @@ fn undo_redo(a: &mut App, undo: bool) {
     let Some(ip) = s.page_ix() else { return };
     let kind = if undo { history_undo_kind(&s.hist[h].h) } else { history_redo_kind(&s.hist[h].h) };
     let has_links=if undo {s.hist[h].h.undo.last()}else{s.hist[h].h.redo.last()}.is_some_and(|step|step.link.is_some());
-    if kind == Some(ActKind::Link) || has_links {
+    if kind == Some(ActKind::Link) || (has_links && kind != Some(ActKind::Text)) {
         undo_redo_link(a, h, ip, undo);
         return;
     }
+    let has_text = if undo { s.hist[h].h.undo.last() } else { s.hist[h].h.redo.last() }.is_some_and(|step| step.text.is_some());
     let s = ed(a);
     let mut d = RECT_EMPTY;
     let (hh, page) = hist_page(&mut s.hist, h, ip);
@@ -7827,6 +7866,14 @@ fn undo_redo(a: &mut App, undo: bool) {
     }
     if undo {
         say_undo(a, h);
+    }
+    if has_text {
+        // (typed text: its links go back with it, and are written with the page)
+        let s = ed(a);
+        text_links_undone(s, h, undo);
+        s.text_stale = true;
+        text_links_make(s);
+        bar_rebuild(a);
     }
     ed(a).boxes.stale = true;
     // The step's own pixels swapped back where it kept them (history.rs Patch): a copy of what it
@@ -7874,7 +7921,7 @@ fn pages_show(a: &mut App) {
 // The open page's tile from its canvas, so the view shows it at once (its saved preview is made in the
 // background). Not for a page that did not save, nor one drawn only in part.
 fn pages_seed_open(s: &mut EditorState) {
-    if s.page_dirty || s.page_ix().is_none() || s.page_canvas.w != s.pgw || s.page_canvas.h != s.pgh {
+    if !page_is_its_file(s) || s.page_ix().is_none() || s.page_canvas.w != s.pgw || s.page_canvas.h != s.pgh {
         return;
     }
     let pid = s.open_pid();
@@ -8865,6 +8912,7 @@ fn rec_link(pid: u32, r: &LinkRec) -> NavLink {
 /// areas no longer wait for a save, and every page with a legacy link may be tried again (idle ticks).
 fn migration_reset(s: &mut EditorState) {
     s.links_dirty = false;
+    s.text_stale = true; // (typed links not written yet are made again with the page's next save)
     s.migrate_done.clear(); // (its room stays: migrate_room)
     s.boxes.stale = true;
 }
@@ -9823,21 +9871,7 @@ fn link_retarget(a: &mut App, target: &str, new_page: i32) {
         }
         return;
     }
-    s.boxes.stale = true;
-    let mut records = Vec::new();
-    let room = records.try_reserve_exact(seeds.len()).is_ok();
-    let mut ok = true;
-    for &seed in &seeds {
-        let Some(old) = nav_link_get(&s.nav, pid, seed) else { continue ;
-        };
-        ok &= nav_link_set(&mut s.nav, pid, seed, target) == 0; // (its area stays)
-        if let (Some(new), true) = (nav_link_get(&s.nav, pid, seed), room) {
-            records.push((Some(link_rec(&old)), Some(link_rec(&new))));
-        }
-    }
-    if !ok || nav_save_links(s.nb.id.as_str(), &mut s.nav, &s.nb) != 0 {
-        nav_load(s.nb.id.as_str(), &mut s.nav);
-        migration_reset(s);
+    if !links_change(a, pid, &seeds, Some(target)) {
         lm_close(a, u);
         app_toast(a, tr("Couldn't save link."), 3000);
         if from_bar {
@@ -9845,12 +9879,8 @@ fn link_retarget(a: &mut App, target: &str, new_page: i32) {
         }
         return;
     }
+    let s = ed(a);
     recent_push(s, target);
-    if let Some(h) = s.cur_hist() {
-        history_push_link(&mut s.hist[h].h, LinkEdit { pid, records });
-    }
-    s.links_dirty = false;
-    s.changed = true;
     let to = nav_link_page(&NavLink { target: FixedStr::from_str(target), ..Default::default() }, &s.nb,
     );
     let msg = pick_msg(s, target, to, new_page);
@@ -9999,6 +10029,7 @@ fn undo_redo_link(a: &mut App, ih: usize, ip: usize, undo: bool) {
         return;
     }
     let mut ok = true;
+    s.text_stale = true; // (a Clear's typed text is there again, or gone)
     if let Some(e) = history_moved_link(&s.hist[ih].h, undo) {
         let pid = e.pid;
         for (b, af) in &e.records {
@@ -10346,7 +10377,16 @@ fn slot_link(a: &mut App, area: Rect) {
 // links to pages win over a web link's area wherever they reach.
 fn link_follow(a: &mut App, x: f32, y: f32) {
     let mut l = NavLink::default();
-    if !link_under(a, x, y, &mut l) {
+    // Typed text lies over everything: words that are a link are followed before anything under or near them, from
+    // links.ini where they are mirrored there (as any link of the user's, below), else from the text.
+    let typed = text_link_under(a, x, y, false).or_else(|| if link_under(a, x, y, &mut l) { None } else { text_link_under(a, x, y, true) });
+    let mirror = typed.as_ref().and_then(|t| text_link_mirror(ed_ref(a), t.0));
+    if let Some(m) = mirror {
+        l = m;
+    } else if let Some((_, to, rects)) = typed {
+        text_link_follow(a, &to, &rects);
+        return;
+    } else if !link_under(a, x, y, &mut l) {
         if let Some(d) = doc_link_under(a, x, y) {
             follow_target(a, &format!("p{}", d.target));
             return;
@@ -10513,11 +10553,16 @@ fn card_set_doc(a: &mut App, i: i32) -> bool {
 /// The card of web link l on the open page (2.2), shown at a finger's tap on it: its border around the link's exact
 /// box by DU strips, then the card beside it by GL16 (as a held link's), with the address, its QR code and Done.
 fn card_show_web(a: &mut App, l: &WebLink) {
-    link_off(a);
-    let pid = ed_ref(a).open_pid();
     let Some(page) = ed_ref(a).open_page() else { return };
     let boxes: Vec<Rect> = weblinks_box(l, page).into_iter().collect();
-    with_card(a, |c, _a, _nb, _nav| linkcard_set_web(c, pid, l.seed, &l.address));
+    card_show_address(a, l.seed, &l.address, boxes);
+}
+
+/// The same for an address of any link on the open page, `boxes` where it is (page px): one typed there has no seed (0).
+fn card_show_address(a: &mut App, seed: u32, address: &str, boxes: Vec<Rect>) {
+    link_off(a);
+    let pid = ed_ref(a).open_pid();
+    with_card(a, |c, _a, _nb, _nav| linkcard_set_web(c, pid, seed, address));
     let s = ed(a);
     s.card.boxes = boxes;
     s.card.border = true;
@@ -10839,35 +10884,15 @@ fn card_redraw(a: &mut App) {
 }
 
 /// Delete link (8.9): the card's links go, one undo step that brings them all back; the ink drawn around them
-/// (a visible border the owner drew) stays.
+/// (a visible border the owner drew) stays, and the words of a typed one.
 fn card_delete(a: &mut App) {
-    let s = ed(a);
-    let pid = s.card.pid;
-    let seeds = s.card.seeds.clone();
-    let mut records = Vec::new();
-    let room = records.try_reserve_exact(seeds.len()).is_ok();
-    for &seed in &seeds {
-        if let Some(old) = nav_link_get(&s.nav, pid, seed) {
-            if room {
-                records.push((Some(link_rec(&old)), None));
-            }
-            nav_link_remove(&mut s.nav, pid, seed);
-        }
-    }
-    s.boxes.stale = true;
-    if nav_save_links(s.nb.id.as_str(), &mut s.nav, &s.nb) != 0 {
-        nav_load(s.nb.id.as_str(), &mut s.nav);
-        migration_reset(s);
+    let (pid, seeds) = (ed(a).card.pid, ed(a).card.seeds.clone());
+    if !links_change(a, pid, &seeds, None) {
         card_close(a);
         app_toast(a, tr("Couldn't save link."), 3000);
         return;
     }
-    if let Some(h) = s.cur_hist() {
-        history_push_link(&mut s.hist[h].h, LinkEdit { pid, records });
-    }
-    s.links_dirty = false; // (the save wrote every migrated area too)
-    s.changed = true;
-    s.panel_stale = true;
+    ed(a).panel_stale = true;
     card_close(a);
     repaint_panel(a, RefreshMode::Ui); // (Undo, which brings them back, is enabled now; no toast)
     bar_rebuild(a);
@@ -13841,12 +13866,19 @@ fn apply_paper(a: &mut App, k: PaperKind) {
     if refuse_readonly(a) {
         return;
     }
+    text_leave(a);
+    let dpi = a.dpi;
     let s = ed(a);
-    let old = s.open_page().unwrap().paper;
+    let p = s.open_page_mut().unwrap();
+    let (old, boxes) = (p.paper, page_text(p).to_vec());
+    p.paper = k;
+    page_text_follow_paper(p, dpi); // (typed text lies on the new paper's lines, or stays where a layout had it)
+    let text = text_edit(&boxes, page_text(p));
+    s.text_stale = true;
     if let Some(hi) = s.cur_hist() {
-        history_push_paper(&mut s.hist[hi].h, old, k);
+        history_push_paper_text(&mut s.hist[hi].h, old, k, text);
     }
-    s.open_page_mut().unwrap().paper = k;
+    text_links_make(s);
     mark_changed(s); // (before it is drawn: page_is_its_file)
     render_page_full(a);
     compose_all(a, RefreshMode::Full);
@@ -13903,6 +13935,7 @@ fn apply_layout(a: &mut App, doc: &LytDoc, vars: Option<&LytVars>, all: bool) {
     if refuse_readonly(a) {
         return;
     }
+    text_leave(a);
     let s = ed(a);
     let Some(id) = lyt_claim(s.nb.id.as_str(), doc) else {
         app_toast(a, tr("Couldn't save page. Is the storage full?"), 5000);
@@ -13922,6 +13955,7 @@ fn apply_layout(a: &mut App, doc: &LytDoc, vars: Option<&LytVars>, all: bool) {
         }
     }
     let kept = (p.paper, p.tail.clone());
+    let boxes = page_text(p).to_vec();
     let p = s.open_page_mut().unwrap();
     if !lyt_page_set(p, id, role, doc, vars) {
         // (a chunk past its cap: the page as it was)
@@ -13931,9 +13965,13 @@ fn apply_layout(a: &mut App, doc: &LytDoc, vars: Option<&LytVars>, all: bool) {
     }
     let changed = lyt_page_key(s.open_page().unwrap()) != before;
     if changed {
+        // (boxes of typed text bound to its regions went where those are now: lyt_page_set)
+        let text = text_edit(&boxes, page_text(s.open_page().unwrap()));
+        s.text_stale = true;
         if let Some(hi) = s.cur_hist() {
-            history_push_paper(&mut s.hist[hi].h, undo_to, new);
+            history_push_paper_text(&mut s.hist[hi].h, undo_to, new, text);
         }
+        text_links_make(s);
         mark_changed(s); // (before it is drawn: page_is_its_file)
         render_page_full(a);
         compose_all(a, RefreshMode::Full);
@@ -14014,7 +14052,7 @@ fn layout_apply_others(
         if p.readonly || p.heavy || !paper_is_layout(p.paper) {
             continue;
         }
-        let (kept, before) = ((p.paper, p.tail.clone()), lyt_page_key(p));
+        let (kept, before) = ((p.paper, p.tail.clone(), p.text.clone()), lyt_page_key(p));
         let role = paper_layout_role(p.paper);
         let set = lyt_page_set(p, id, role, doc, None);
         if set && lyt_page_key(p) == before {
@@ -14022,13 +14060,17 @@ fn layout_apply_others(
         }
         if !set || store_save_page(nb, index, p) != 0 {
             // (memory and disk stay one page: the one they were)
-            (p.paper, p.tail) = kept;
+            (p.paper, p.tail, p.text) = kept;
             failed = true;
             continue;
         }
         let vars = lyt_of_page(p).map(|(_, v)| v).unwrap_or_default();
         pages.push((pid, shared.clone(), vars));
         saved.push(pid);
+        // (typed text went where its regions are now: its links with it)
+        if !typed_links_make(&mut s.nav, Some(&s.dl), &s.nb, p, pid, store_dpi()).changes.is_empty() {
+            s.links_migrated();
+        }
     }
     let s = ed(a);
     cache_free(s); // (the Links bar's peeks of them)
@@ -14938,7 +14980,7 @@ pub fn editor_control_at(a: &App, x: f32, y: f32) -> bool {
         return doc_link_under(a, x, y).is_some();
     }
     let mut l = NavLink::default();
-    link_under(a, x, y, &mut l) || doc_link_under(a, x, y).is_some() || web_link_under(a, x, y).is_some() || slot_under(a, x, y).is_some()
+    link_under(a, x, y, &mut l) || text_link_under(a, x, y, true).is_some() || doc_link_under(a, x, y).is_some() || web_link_under(a, x, y).is_some() || slot_under(a, x, y).is_some()
 }
 
 /// Whether the finger lift being handled was a tap in the corner, which the clock took (status.rs
@@ -16994,6 +17036,10 @@ pub fn editor_probe(a: &mut App, key: &str, out: &mut String, cap: usize) -> i32
             csnprintf!(out, cap, "%s", v.as_str());
             return 0;
         }
+    }
+    if let Some(k) = key.strip_prefix("pagetext.") {
+        csnprintf!(out, cap, "%s", a.ed.is_some().then(|| text_probe(a, k)).flatten().unwrap_or_default().as_str());
+        return 0;
     }
     // The picture pick over the page (#146): the Library's files.* keys, of the editor's picker
     if let Some(k)=key.strip_prefix("files.") {

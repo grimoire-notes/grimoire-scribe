@@ -246,7 +246,8 @@ pub fn linkcard_set(c: &mut LinkCard, pid: u32, seeds: &[u32], nb: &NotebookInfo
             tr("Change where it goes...")
         };
         add(c, CardRow::Retarget, true, retarget.to_string());
-        if !many {
+        // (a typed link's area is its words')
+        if !many && l.is_none_or(|l| l.typed.is_none()) {
             // TRANSLATORS: a row of the long-press card of a link: draw a new area for it with the pen (about 700 px
             // at 44 px).
             add(c, CardRow::Redraw, true, tr("Redraw the area").to_string());
