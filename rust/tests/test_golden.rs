@@ -287,7 +287,9 @@ const K_LATER_PAPERS: [(&str, u32); 4] = [
 // dashed, corners and ornate frames and the tabs' own words); the twelve samples before draw as they did (their
 // goldens unchanged). layout-int is unreleased: previews and cards redraw once at its release, as before. Then
 // (0x2319_3c28_d7df_69c4 before) a quatrefoil or rosette that would cross a region kept white is left out whole.
-const K_RENDER_FINGERPRINT: u64 = 0x09c8_2eb5_90b7_34d0;
+// Then typed text (issue #405; 0x09c8_2eb5_90b7_34d0 before): a sample of it in every face (pagetextdraw.rs
+// page_text_fingerprint) is hashed last; everything before it draws as it did.
+const K_RENDER_FINGERPRINT: u64 = 0xf84a_59f8_3d89_a1b6;
 
 fn crc32_bytes(crc: u32, p: &[u8]) -> u32 {
     static CRC_TABLE: OnceLock<[u32; 256]> = OnceLock::new();

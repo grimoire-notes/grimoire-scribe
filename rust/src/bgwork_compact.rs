@@ -379,7 +379,7 @@ fn replace_if_same(dir: &str, path: &str, was: &[u8], data: &[u8]) -> i32 {
 // stroke (a newer version's colour, layer or flags, or a tip variant this version lacks; one it
 // knows is fine), an erase stroke whose texture this version
 // lacks (drawn here as the round tip), chunks after the strokes (but a Custom layout's `lout` chunk this
-// version reads: layoutstore.rs lyt_tail_known), or a paper it does not know (drawn here blank). The
+// version reads, and typed text: layoutstore.rs lyt_tail_known), or a paper it does not know (drawn here blank). The
 // version that wrote it may draw the page otherwise, so how it looks here cannot tell what may be left
 // out of it.
 fn holds_newer_data(p: &Page) -> bool {

@@ -2560,12 +2560,13 @@ pub fn lyt_divider_at(g: &LytGeom, x: i32, y: i32, slop: i32) -> Option<usize> {
 
 /// what a layout page's paper drawing depends on: 0 for a page whose paper is not a layout (paper_is_layout false);
 /// else FNV-1a 64 (the lyt_key basis) over the value's 4 LE bytes, p.nb's bytes, and p.tail whole (it holds the
-/// `lout` chunk: layout and bindings). Never 0 for a layout page (0 maps to 1). The editor's paper cache key
-/// (1.4); cheap: no parse.
+/// `lout` chunk: layout and bindings) but for the typed text's chunk, which draws no paper. Never 0 for a layout page
+/// (0 maps to 1). The editor's paper cache key (1.4); cheap: no parse.
 pub fn lyt_page_key(p: &Page) -> u64 {
     if !paper_is_layout(p.paper) {
         return 0;
     }
-    let h = fnv(fnv(fnv(FNV_BASIS, &p.paper.0.to_le_bytes()), p.nb.as_bytes()), &p.tail);
+    let (a, b) = tail_chunk(&p.tail, TEXT_TAG).unwrap_or((p.tail.len(), p.tail.len()));
+    let h = fnv(fnv(fnv(fnv(FNV_BASIS, &p.paper.0.to_le_bytes()), p.nb.as_bytes()), &p.tail[..a]), &p.tail[b..]);
     h.max(1)
 }

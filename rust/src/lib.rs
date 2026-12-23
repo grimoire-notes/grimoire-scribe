@@ -114,6 +114,8 @@ pub mod pdflinks; // document links from any source: validation, seeds, fills, t
 pub mod weblinks; // weblinks.ini: a document's web links, shown as a card with a QR code (2.2, issue #174)
 pub mod notebookpicker;
 pub mod page;
+pub mod pagetext; // typed text on a page: its boxes and their chunk (2.5, issue #405)
+pub mod pagetextdraw; // typed text laid out and drawn (2.5, issue #405)
 pub mod paper;
 pub mod store;
 pub mod templates; // templates.h's surface (bodies in bgwork_template.rs)
@@ -341,6 +343,8 @@ pub mod prelude {
     pub use crate::calendar::*;
     pub use crate::layout::*;
     pub use crate::layoutstore::*;
+    pub use crate::pagetext::*;
+    pub use crate::pagetextdraw::*;
     pub use crate::layoutpresets::*;
     pub use crate::layoutdraw::*;
     pub use crate::layoutbuild::*;

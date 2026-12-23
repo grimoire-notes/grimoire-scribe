@@ -3713,6 +3713,7 @@ fn scale_page(p: &mut Page, w: i32, h: i32) {
             stroke_append(s, &q, dpi);
         }
     }
+    page_text_scale(p, sx, sy); // (typed text goes with the ink)
     p.w = w;
     p.h = h;
 }
@@ -4223,20 +4224,29 @@ pub fn page_serialize(p: &Page, out: &mut Vec<u8>) -> i32 {
     }
     // The chunks that followed the strokes, as they were read; but the user layers' `layr` as the page has it now
     // (layr_data), in the place the chunk had among them (after them for a new one), and gone once no layer is hidden or
-    // named. No other chunk is written by this version.
-    match p.layers.as_deref() {
-        None => w.extend_from_slice(&p.tail),
-        Some(_) => {
-            let (a, b) = tail_layr_span(&p.tail).unwrap_or((p.tail.len(), p.tail.len()));
-            w.extend_from_slice(&p.tail[..a]);
-            if let Some(d) = layr_data(p) {
-                w.extend_from_slice(LAYR_TAG);
-                w_u32(&mut w, d.len() as u32);
-                w.extend_from_slice(&d);
-            }
-            w.extend_from_slice(&p.tail[b..]);
-        }
+    // named; and the typed text's `TEXT` (pagetext.rs) the same way, gone with the page's last box. No other chunk is
+    // written by this version.
+    let end = (p.tail.len(), p.tail.len());
+    let mut own: Vec<((usize, usize), &[u8; 4], Option<Vec<u8>>)> = Vec::new();
+    if p.layers.is_some() {
+        own.push((tail_layr_span(&p.tail).unwrap_or(end), LAYR_TAG, layr_data(p)));
     }
+    let text_at = tail_chunk(&p.tail, TEXT_TAG);
+    if p.text.is_some() || text_at.is_some() {
+        own.push((text_at.unwrap_or(end), TEXT_TAG, p.text.as_ref().map(|t| text_chunk(t.boxes()))));
+    }
+    own.sort_by_key(|o| o.0);
+    let mut at = 0;
+    for ((a, b), tag, data) in own {
+        w.extend_from_slice(&p.tail[at..a]);
+        if let Some(d) = data {
+            w.extend_from_slice(tag);
+            w_u32(&mut w, d.len() as u32);
+            w.extend_from_slice(&d);
+        }
+        at = b;
+    }
+    w.extend_from_slice(&p.tail[at..]);
     *out = w;
     0
 }
@@ -4440,10 +4450,11 @@ fn tag_char(c: u8, first: bool) -> bool {
 }
 
 /// The chunks after the last stroke, to the end of the file: u32 tag (four ASCII letters or digits,
-/// the first a letter), u32 length, the bytes. This version knows no chunk. One whose tag starts
-/// with a lowercase letter is safe to copy: carried, written back as it was. One starting with an
-/// uppercase letter is critical, and like bytes that are not chunks, makes the page read-only.
-/// The whole tail is kept either way. Returns why the page is read-only, or None.
+/// the first a letter), u32 length, the bytes. One whose tag starts with a lowercase letter is safe
+/// to copy: carried, written back as it was. One starting with an uppercase letter is critical, and
+/// like bytes that are not chunks, makes the page read-only, but `TEXT` where this version reads all
+/// of it (the page's typed text, pagetext.rs). The whole tail is kept either way. Returns why the
+/// page is read-only, or None.
 fn read_tail(r: &mut R, p: &mut Page) -> Option<String> {
     if r.pos >= r.n {
         return None;
@@ -4471,7 +4482,16 @@ fn read_tail(r: &mut R, p: &mut Page) -> Option<String> {
         if clen as usize > r.n - r.pos - 8 {
             return Some("a chunk longer than the file".to_string());
         }
-        if c[0].is_ascii_uppercase() {
+        if &c[..4] == TEXT_TAG {
+            if p.text.is_some() {
+                return Some("typed text twice".to_string());
+            }
+            let t = text_read(&c[8..8 + clen as usize]);
+            p.text = t.text.map(Box::new);
+            if let Some(why) = t.readonly {
+                return Some(why.to_string());
+            }
+        } else if c[0].is_ascii_uppercase() {
             // (the tag is four ASCII letters or digits: tag_char)
             return Some(cformat!(
                 "a chunk this version does not know (%.4s)",
@@ -4687,6 +4707,7 @@ pub fn page_heavy_check(p: &mut Page, dpi: f32, quiet: bool) -> bool {
         return false;
     }
     p.strokes = Vec::new();
+    p.text = None;
     p.readonly = true;
     p.heavy = true;
     if !quiet {

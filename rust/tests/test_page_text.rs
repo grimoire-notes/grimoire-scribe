@@ -1,0 +1,334 @@
+// Not a port of a C test: typed text on pages (pagetext.rs, pagetextdraw.rs, docs/FORMAT.md "Typed text", issue #405) in
+// page files and drawings. The boxes' own rules and the layout are tested in those modules.
+//
+// - A page without boxes is written byte for byte as before: over the fixtures' page files and a page made here.
+// - A page with boxes is read back as written, its chunk in its place among the others; one that does not read, or is of
+//   a later version, leaves the page read-only with its bytes kept.
+// - The pictures (ignored: GRIMOIRE_TEXT_PICTURES=<folder>) and the time a page's text adds to its drawing (ignored).
+mod testlib;
+use grimoire::prelude::*;
+use testlib::*;
+
+const DPI: f32 = 300.0;
+const W: i32 = 1860;
+const H: i32 = 2480;
+const FULL: Rect = Rect { x: 0, y: 0, w: W, h: H };
+
+fn mm(v: f32) -> i32 {
+    (v * DPI / 25.4 * T16 as f32).round() as i32
+}
+
+fn boxed(x: f32, y: f32, w: f32, size: f32, text: &str) -> TextBox {
+    TextBox { x: mm(x), y: mm(y), w: mm(w), size: mm(size) as u32, text: text.to_string(), ..Default::default() }
+}
+
+fn put(p: &mut Page, b: TextBox) {
+    page_text_set(p, b, DPI).expect("a box");
+}
+
+fn bytes_of(p: &Page) -> Vec<u8> {
+    let mut v = Vec::new();
+    assert_eq!(page_serialize(p, &mut v), 0);
+    v
+}
+
+fn parsed(d: &[u8]) -> Box<Page> {
+    let mut p: Option<Box<Page>> = None;
+    assert_eq!(page_deserialize_quiet(d, &mut p), 0, "the page opens");
+    p.unwrap()
+}
+
+fn line(p: &mut Page, t: ToolKind, pts: &[(f32, f32)]) {
+    let mut prm = ToolParams::default();
+    tool_params_default(t, &mut prm);
+    let mut s = stroke_new(t, &prm, 0x405);
+    let mut ms = 0;
+    for w in pts.windows(2) {
+        let n = ((w[1].0 - w[0].0).hypot(w[1].1 - w[0].1) / 6.0).ceil().max(1.0) as i32;
+        for k in 0..=n {
+            let f = k as f32 / n as f32;
+            ms += 4;
+            stroke_append(&mut s, &PenSample { x: w[0].0 + (w[1].0 - w[0].0) * f, y: w[0].1 + (w[1].1 - w[0].1) * f, pressure: 0.5, t_ms: ms, ..Default::default() }, DPI);
+        }
+    }
+    page_add(p, s);
+}
+
+fn a_page_without_boxes_is_as_before() {
+    let mut seen = 0;
+    for dir in ["tests/fixtures", "tests/beta_format", "tests/nbkfix"] {
+        for f in walk(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(dir)) {
+            if f.extension().is_none_or(|e| e != "qpg") {
+                continue;
+            }
+            let d = std::fs::read(&f).unwrap();
+            let mut p: Option<Box<Page>> = None;
+            if page_deserialize_quiet(&d, &mut p) != 0 {
+                continue;
+            }
+            let p = p.unwrap();
+            if p.readonly {
+                continue;
+            }
+            check!(p.text.is_none());
+            let once = bytes_of(&p);
+            check!(!once.windows(4).any(|w| w == TEXT_TAG));
+            // (the oldest fixtures are of an earlier page version, which every save writes as this one's: as its next
+            // save is)
+            check!(bytes_of(&parsed(&once)) == once);
+            seen += 1;
+        }
+    }
+    check!(seen > 0);
+    let mut p = page_new(W, H, PAPER_MEDIUM);
+    line(&mut p, TOOL_FINELINER, &[(100.0, 100.0), (900.0, 300.0)]);
+    p.tail = [b"note".as_slice(), &3u32.to_le_bytes(), b"abc"].concat();
+    let before = bytes_of(&p);
+    put(&mut p, boxed(10.0, 10.0, 80.0, 4.2, "words"));
+    check!(bytes_of(&p) != before);
+    check!(page_text_remove(&mut p, 1).is_some());
+    check!(bytes_of(&p) == before);
+}
+
+fn walk(dir: std::path::PathBuf) -> Vec<std::path::PathBuf> {
+    let mut out = Vec::new();
+    for e in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+        let p = e.path();
+        if p.is_dir() {
+            out.extend(walk(p));
+        } else {
+            out.push(p);
+        }
+    }
+    out.sort();
+    out
+}
+
+fn a_page_with_boxes_reads_back() {
+    let mut p = page_new(W, H, PAPER_MEDIUM);
+    line(&mut p, TOOL_FINELINER, &[(100.0, 100.0), (900.0, 300.0)]);
+    put(&mut p, TextBox { flags: TEXT_ON_RULES, ..boxed(30.0, 25.0, 100.0, 4.2, "# One\n- two") });
+    put(&mut p, TextBox { face: 1, align: TEXT_RIGHT, ..boxed(30.0, 90.0, 100.0, 6.0, "three") });
+    let d = bytes_of(&p);
+    let q = parsed(&d);
+    check!(!q.readonly && page_text(&q) == page_text(&p));
+    check!(bytes_of(&q) == d);
+    // among other chunks: in its place, and the others as they were
+    let chunk = |tag: &[u8; 4], d: &[u8]| [tag.as_slice(), &(d.len() as u32).to_le_bytes(), d].concat();
+    let ink = bytes_of(&{
+        let mut i = page_new(W, H, PAPER_MEDIUM);
+        line(&mut i, TOOL_FINELINER, &[(100.0, 100.0), (900.0, 300.0)]);
+        *i
+    });
+    let t = text_chunk(page_text(&p));
+    let whole = [ink.clone(), chunk(b"aaaa", b"1"), chunk(TEXT_TAG, &t), chunk(b"bbbb", b"22")].concat();
+    let mut q = parsed(&whole);
+    check!(!q.readonly && page_text(&q).len() == 2 && bytes_of(&q) == whole);
+    check!(page_text_remove(&mut q, 1).is_some() && page_text_remove(&mut q, 2).is_some());
+    check!(bytes_of(&q) == [ink.clone(), chunk(b"aaaa", b"1"), chunk(b"bbbb", b"22")].concat());
+    // one that does not read: read-only, its bytes kept, nothing drawn of it
+    for bad in [chunk(TEXT_TAG, &t[..t.len() - 1]), chunk(TEXT_TAG, b""), chunk(TEXT_TAG, &[&[2u8], &t[1..]].concat())] {
+        let q = parsed(&[ink.clone(), bad.clone()].concat());
+        check!(q.readonly && q.text.is_none() && q.strokes.len() == 1 && q.tail == bad);
+    }
+    let twice = parsed(&[ink.clone(), chunk(TEXT_TAG, &t), chunk(TEXT_TAG, &t)].concat());
+    check!(twice.readonly);
+    // one with a face of a later version: read-only, drawn
+    let mut later = t.clone();
+    later[32] = 77;
+    let q = parsed(&[ink, chunk(TEXT_TAG, &later)].concat());
+    check!(q.readonly && page_text(&q).len() == 2);
+    let mut q = q;
+    check!(page_text_put(&mut q, boxed(1.0, 1.0, 50.0, 4.0, "no")) == Err(TextRefused::ReadOnly));
+}
+
+#[test]
+fn test_page_text() {
+    check!(font_init() == 0);
+    run!(a_page_without_boxes_is_as_before);
+    run!(a_page_with_boxes_reads_back);
+    run!(boxes_in_a_layout);
+    done();
+}
+
+fn drawn(p: &Page) -> Canvas {
+    let mut c = Canvas::default();
+    assert_eq!(canvas_init(&mut c, p.w, p.h), 0);
+    page_render(&mut c, p, Rect { x: 0, y: 0, w: p.w, h: p.h }, DPI);
+    c
+}
+
+fn save(p: &Page, name: &str) {
+    let c = drawn(p);
+    let path = std::ffi::CString::new(format!("{}/{name}.png", std::env::var("GRIMOIRE_TEXT_PICTURES").unwrap())).unwrap();
+    // SAFETY: stbi_write_png reads c.h rows of c.w bytes at c.stride from c.px, which holds them, and writes the
+    // NUL-terminated path we own.
+    unsafe {
+        grimoire::ffi_stb::stbi_write_png(path.as_ptr(), c.w, c.h, 1, c.px.as_ptr() as *const libc::c_void, c.stride);
+    }
+}
+
+const LIST: &str = "# Reading list
+- The tide tables, *second* edition
+- **Rope and canvas**, all of it, and the notes at the back that say which knots hold when they are wet and which do not
+  - chapter 4 again
+  - the plates
+1. A short history of lamps
+2. Harbours of the north
+10. The keeper's year
+
+## To do
+- [x] Return the atlas
+- [ ] Ask about the [chart room](grimoire:n:a1:p2) key, jumping quickly past
+- [ ] Copy `tide.csv` to the [[Tide tables]] note
+
+---
+Plain words after a rule, gjpqy \u{c0}\u{c9}.
+```
+for x in 1..4:
+    print(x)
+```
+Done.";
+
+#[test]
+#[ignore]
+fn faces_pictures() {
+    font_init();
+    for (i, _) in TEXT_FACES.iter().enumerate() {
+        for (paper, name, flags) in [(PAPER_MEDIUM, "ruled", TEXT_ON_RULES), (PAPER_BLANK, "blank", 0)] {
+            let mut p = page_new(W, H, paper);
+            put(&mut p, TextBox { face: i as u16, flags, ..boxed(28.0, 12.0, 120.0, 4.2, LIST) });
+            save(&p, &format!("face-{i}-{name}"));
+        }
+    }
+    let mut p = page_new(W, H, PAPER_BLANK);
+    put(&mut p, boxed(28.0, 12.0, 120.0, 4.2, LIST));
+    page_text_set_editing(&mut p, Some((1, 0)));
+    save(&p, "editing");
+}
+
+/// A planner's day in a Custom layout: a dated heading, a line to write on, a schedule, a numbered checklist and ruled
+/// paper with a margin.
+const DAY: &str = "grimoire-layout 1\nroot=1\ntop=800\nside=700\nbottom=700\nn.1=down\nn.1.kids=2,7,3,4\nn.1.gap=300\nn.1.sizes=1200,900,*3,*2\n\
+n.2=heading\nn.2.text={date}\nn.2.size=l\nn.2.rule=1\nn.7=heading\nn.7.text=Today:\nn.7.line=1\nn.7.size=m\n\
+n.3=across\nn.3.kids=5,6\nn.3.gap=500\nn.5=schedule\nn.5.from=8\nn.5.to=18\nn.5.step=60\nn.5.clock=24\n\
+n.6=checklist\nn.6.rows=9\nn.6.box=square\nn.6.pitch=800\nn.4=paper\nn.4.kind=5\nn.4.margin=1\nn.4.caption=Notes\nn.4.frame=thin\n";
+
+fn day_page() -> Box<Page> {
+    let mut p = page_new(W, H, PAPER_BLANK);
+    let doc = lyt_parse(DAY.as_bytes()).ok().expect("the day's layout");
+    let vars = lyt_vars_parse(b"date=2027-01-04\nunit=day\n").unwrap();
+    assert!(lyt_page_set(&mut p, 7, LYT_ROLE_FIXED, &doc, Some(&vars)));
+    p
+}
+
+/// The middle of the region of node `node`, page px.
+fn middle(p: &Page, node: u16) -> (i32, i32) {
+    let (doc, vars) = lyt_of_page(p).unwrap();
+    let r = lyt_solve(&doc, &vars, p.w, p.h, DPI).boxes.iter().find(|b| b.node == node).unwrap().content;
+    (r.x + r.w / 2, r.y + r.h / 2)
+}
+
+fn start(p: &mut Page, node: u16, text: &str) {
+    let (x, y) = middle(p, node);
+    let b = page_text_new_box(p, x, y, DPI);
+    assert_eq!(b.region, node);
+    put(p, TextBox { text: text.to_string(), ..b });
+}
+
+fn filled_day() -> Box<Page> {
+    let mut p = day_page();
+    start(&mut p, 7, "Quay repairs, and the *late* ferry");
+    start(&mut p, 5, "Open the office\n\nWalk the north pier\nCall the [chandler](https://a.example)\n\n**Lunch**, with the pilots\n\nMinutes for the [harbour board](grimoire:n:a1:p2)");
+    start(&mut p, 6, "Tar for the ladder\nNew bulbs, two\nLetter to the ferry\nTide tables to print\nKeys back to the office\nGrease");
+    start(&mut p, 4, "# Board meeting\nThe crane is due in the spring; the **east** steps are to be closed until then.\n- lamps: `12 V`, not 24\n- ask about the gate");
+    p
+}
+
+#[test]
+#[ignore]
+fn layout_pictures() {
+    font_init();
+    save(&filled_day(), "day");
+    let mut p = day_page();
+    for n in [7, 5, 6, 4] {
+        start(&mut p, n, &"More words than this place has the room for, so they go on. ".repeat(30));
+    }
+    save(&p, "day-full");
+    for (name, paper, x, y) in [("seyes", PAPER_SEYES, 700, 330), ("cornell", PAPER_CORNELL, 720, 330), ("narrow", PAPER_NARROW, 340, 300), ("wide", PAPER_WIDE, 340, 300), ("graph", PAPER_GRID, 340, 300)] {
+        let mut p = page_new(W, H, paper);
+        let b = page_text_new_box(&p, x, y, DPI);
+        put(&mut p, TextBox { text: LIST.to_string(), ..b });
+        save(&p, &format!("paper-{name}"));
+    }
+}
+
+fn boxes_in_a_layout() {
+    let p = filled_day();
+    let (doc, vars) = lyt_of_page(&p).unwrap();
+    let g = lyt_solve(&doc, &vars, p.w, p.h, DPI);
+    let mut paper = Canvas::default();
+    canvas_init(&mut paper, p.w, p.h);
+    page_paper_render(&mut paper, &p, FULL, DPI);
+    for b in page_text(&p) {
+        let content = g.boxes.iter().find(|r| r.node == b.region).unwrap().content;
+        check!(rect_contains_rect(content, b.rect()) && b.on_rules());
+        let d = page_text_layout(&p, b.id, DPI).unwrap();
+        check!(!d.more());
+        for l in d.lines() {
+            // (its line is drawn there: something dark 0.8 mm under its baseline, across the text)
+            let y = l.baseline + 9;
+            let dark = |y: i32| (l.x0..l.x1.max(l.x0 + 20)).filter(|&x| paper.px[(y * paper.stride + x) as usize] < 250).count() as i32;
+            check!((y - 2..=y + 2).any(|y| dark(y) >= (l.x1 - l.x0) / 2));
+        }
+    }
+    // the layout changed: the boxes go with their regions, and one whose region is gone stays, bound to none
+    let mut q = p;
+    let was: Vec<TextBox> = page_text(&q).to_vec();
+    let other = DAY.replace("n.3.kids=5,6", "n.3.kids=6").replace("top=800", "top=2000");
+    let cut = other.find("n.5=schedule").unwrap();
+    let other = format!("{}{}", &other[..cut], &other[other.find("n.6=checklist").unwrap()..]);
+    let doc = lyt_parse(other.as_bytes()).ok().expect("the other layout");
+    check!(lyt_page_set(&mut q, 8, LYT_ROLE_FIXED, &doc, None));
+    let now = page_text(&q);
+    check!(now.len() == was.len() && now.iter().zip(&was).all(|(a, b)| a.id == b.id && a.text == b.text && a.size == b.size));
+    check!(now[1].region == 0 && now[1].rect() == was[1].rect());
+    check!(now[2].region == 6 && now[2].rect().w > was[2].rect().w && now[2].rect().y > was[2].rect().y);
+    // and that page reads back as it is
+    let d = bytes_of(&q);
+    check!(page_text(&parsed(&d)) == page_text(&q));
+}
+
+/// What a page of 40 lines of text adds to page_render: the whole page drawn with it and without, the layouts kept and
+/// made anew.
+#[test]
+#[ignore]
+fn text_time() {
+    font_init();
+    let words = "The harbour wall was finished in the spring, and the boats\n".repeat(40);
+    let mut p = page_new(W, H, PAPER_NARROW);
+    line(&mut p, TOOL_FINELINER, &[(100.0, 100.0), (900.0, 300.0)]);
+    let mut c = Canvas::default();
+    canvas_init(&mut c, W, H);
+    let mut best = |p: &mut Page, touch: bool| {
+        let mut t = f64::MAX;
+        for k in 0..15 {
+            if touch {
+                // (another width: laid out anew)
+                let mut b = page_text(p)[0].clone();
+                b.w += k + 1;
+                page_text_put(p, b).unwrap();
+            }
+            let a = std::time::Instant::now();
+            page_render(&mut c, p, FULL, DPI);
+            t = t.min(a.elapsed().as_secs_f64() * 1000.0);
+        }
+        t
+    };
+    let bare = best(&mut p, false);
+    put(&mut p, boxed(28.0, 8.0, 120.0, 3.6, &words));
+    let n = page_text_layout(&p, 1, DPI).unwrap().lines().len();
+    let kept = best(&mut p, false);
+    let anew = best(&mut p, true);
+    eprintln!("page {bare:.2} ms, with {n} lines {kept:.2} ms (+{:.2}), laid out anew {anew:.2} ms (+{:.2})", kept - bare, anew - bare);
+}
