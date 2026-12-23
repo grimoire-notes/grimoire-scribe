@@ -4,9 +4,8 @@ The owner's design decisions for Grimoire, in their own words, newest first with
 owner's time (US Central). A change that
 touches one of these follows it, or asks the owner first. Grimacs and Muertris come first, as the owner asked.
 
-Quotes are verbatim, typos included. Square brackets mark the only edits: names of other games, products and
-devices studied for a design are never named in public text, so a bracket says what stood there. Each entry says
-what the decision set, and where it lives.
+Quotes are the owner's words, shortened and edited in places. Each entry says what the decision set, and where it
+lives.
 
 ## The guiding words (2026-12-17)
 
@@ -14,14 +13,14 @@ what the decision set, and where it lives.
 > people to fall in love with having handwritten notes and text files side-by-side, then having the zettel-kasten
 > visuals as the candy. A few more things - does the desktop app have a landscape mode? If not, it needs one with a
 > keybind. Next, for Muertris - something is just off even on the last desktop build with latest version of
-> Muertris, on 70 DAS (something I can definitely manage on other platforms like [another game's platform] (not to
-> be named outside this chat), I still get accidental repeats to the other side, there has to be some way to get
-> this to work. Think of it like a [falling-block game] player - The game's visuals are already secondary. A good
-> player sees a spot for a specific piece's shape in their stack, then presses a sequence of inputs to get that
-> specific spot in a specific orientation in their stack. What happens between A (seeing the spot) and B (the spot
-> being occupied as envisioned) doesn't really matter, as long as that sequence can be quickly and RELIABLY be
-> reproduced by a skilled or even novice player. Add a designer feedback section that quotes this prompt and any
-> other design decisions I have explicitly made on Grimoire (Muertris and Grimacs especially).
+> Muertris, on 70 DAS (something I can definitely manage on other platforms), I still get accidental repeats to the
+> other side, there has to be some way to get this to work. Think of it like a falling-block player - The game's
+> visuals are already secondary. A good player sees a spot for a specific piece's shape in their stack, then presses
+> a sequence of inputs to get that specific spot in a specific orientation in their stack. What happens between A
+> (seeing the spot) and B (the spot being occupied as envisioned) doesn't really matter, as long as that sequence
+> can be quickly and RELIABLY be reproduced by a skilled or even novice player. Add a designer feedback section that
+> quotes this prompt and any other design decisions I have explicitly made on Grimoire (Muertris and Grimacs
+> especially).
 
 Set: Grimacs issues #572 to #585 (umbrella #572); a key's own time for apps (#586) and Muertris 0.3.6, so a sequence
 of keys plays the same however busy the device was; a landscape mode for the desktop app, on a key; frame-counted
@@ -199,8 +198,7 @@ refresh has shown, so the ghost is never seen half drawn (#567).
 **2026-12-16, handling defaults and an arcade style.**
 
 > Next set the default DAS 70ms and the default ARR instant. Also take a look at if buffering a direction before
-> piece spawn should affect placement (inspo [three other games, not named] (include a [an arcade series] control
-> style while you're at it.)
+> piece spawn should affect placement (include an Arcade control style while you're at it.)
 
 Set: DAS 70 ms and ARR 0 by default; a direction held before entry moves the piece at entry; the Arcade control
 style (0.3.4).
@@ -271,7 +269,7 @@ Set: one short centred column of menu buttons; mode names in the game's own pixe
 > while i test, redo the UI - the skulls under the line or whatever are weird, and any toggle is highlighted black
 > over the switches drawn, making them obscured. Next, make the main menu centered on the page - it doesn't need to
 > be top bound. Since we have back buttons already, ESC shouldn't escape all the way to the Main grim menu, it should
-> activate the back key. Next the 100ms screen pace is better, but not good enough for semi-real [falling-block]
+> activate the back key. Next the 100ms screen pace is better, but not good enough for semi-real falling-block
 > play, esp if we planned multiplayer. Additionally there should be a default skin which differentiates the colors
 > with approximate grayscale equivalents - or just make them colored in case of a color port down the line.
 
@@ -280,10 +278,10 @@ Set: Esc is Back in the app; a key is drawn at once; the Tones skin (its own pal
 
 **2026-12-12, the game.**
 
-> Continue and finish muertris - the inspiration (unspoken) is [another game, not named], so it should have modes,
-> and minimal graphics + pleasing sound if any at all. It must also have standard competitive [falling-block]
-> toggles in settings. DAS, ARR, ghost piece on or not, so forth, and it must be compatible with basic competitive
-> [falling-block] commands on the keyboard the user is connected to, on both platforms.
+> Continue and finish muertris - it should have modes, and minimal graphics + pleasing sound if any at all. It must
+> also have standard competitive falling-block toggles in settings. DAS, ARR, ghost piece on or not, so forth, and
+> it must be compatible with basic competitive falling-block commands on the keyboard the user is connected to, on
+> both platforms.
 
 > muertris is fine
 
@@ -293,7 +291,7 @@ Set: eight modes, the handling settings, a Grimoire app package for every device
 
 > an app which more or less uses its [Grimoire's] aesthetic/design philosophy, and reuses grimoire's controller
 > connectivity/bluetooth and anything else that would help it -- Muertris -- same package handling and update
-> system, a [falling-block] clone that is meant to play as good and as fluid as we can get it on an actual scribe
+> system, a falling-block game that is meant to play as good and as fluid as we can get it on an actual scribe
 > screen (careful about refreshes and when to do them and knowledgeable about limitations. Needs counter and non
 > counterclockwise rotation, hold, soft drop, hard drop, and adjustable visuals and das arr etc values within
 > reason.
@@ -371,7 +369,7 @@ a controller; Back returns where it came from.
 
 **2026-11-30, the Ink pen.**
 
-> new tool is "Ink Pen" just like the ink pen in [the device's own notes app] ... just need the overall feel, then it
+> new tool is "Ink Pen" just like the ink pen in the device's own notes app ... just need the overall feel, then it
 > should replace the fineliner's spot and also become the default tool (it already lines up as fineliner is middle
 > in the tool picker)
 

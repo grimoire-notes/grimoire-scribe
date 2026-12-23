@@ -2466,14 +2466,15 @@ assignment is advertised. `status-mode` remains a compatibility alias for the co
 ## Links between notebooks: backlinks, anchors, broken links (2.0.0-beta.2)
 
 What links INTO a notebook is spread over every other notebook's `links.ini`, so `backlinks.rs` keeps
-it turned around in `root/backlinks.ini` (docs/FORMAT.md, Backlinks cache): a cache, rebuilt by stamps.
+it turned around in `root/backlinks.ini` (docs/FORMAT.md, Backlinks cache): a cache, kept current by stamps
+(Stamps, below).
 A save of `links.ini` (nav_save_links) updates its notebook in memory at once; opening a notebook asks
 for a check of every notebook, which the editor's idle ticks do a few stamps at a time with at most one
 `links.ini` read a tick (512 KiB at most), so the page is never held up; the file itself is read on the first
 idle tick, never by a draw (a query sees what is in memory). Other notebooks' page names, for the Linked
 from rows and the anchors, come from `backlinks_book`: their `notebook.ini` and `nav.ini` only (never their
 `links.ini`), kept between builds for the 16 most recently used and read again only when one of the two
-files changed. The Links bar lists Linked from
+files changed (or was put there within the last 2 seconds). The Links bar lists Linked from
 after the page's own entries (its own notebook's sources from the open Nav, always current, then the
 cache's); a bar that is up is built again only when its rows changed. A Linked from row has no hold: a
 long press on it is its tap. The Graph boxes other notebooks'
@@ -2484,6 +2485,46 @@ notebook was deleted (`nav_target_state`: a notebook folder that is not there is
 `notebook.ini` does not read is only unavailable) is broken: dashed wherever it shows, and a tap opens
 its link's card, which leads with what is gone. Following a link into another notebook pushes the
 origin's page, view (zoom and offset, for its screen size) and back list; Back restores all three.
+
+## Stamps: how a cache knows a changed file (2.5, issue #660)
+
+Five caches keep what files said and check each file with one stat: `filestamp.rs` makes the stamp of all of them
+(docs/FORMAT.md, Stamps). None of them is data. What a stamp decides is only whether a file is read again:
+
+| cache | a stamp that does not hold costs | a wrong "unchanged" would show, until the file is next written |
+|---|---|---|
+| `backlinks.ini` (`backlinks_step`) | one `links.ini` read, one a tick | a link missing from another page's Linked from rows and the Graph's anchors, or one that is gone still there |
+| `graph-index.ini` (`libindex_step`) | one notebook's `notebook.ini`, `nav.ini` and `links.ini` read, one notebook a tick | the Graph with a notebook's old pages, names, folder and links, or a notebook left out of it still in it |
+| `roam-index.ini` (`roam_step`) | one note read and parsed, alone in its step; or one `links.ini` | a note's old title, tags, TODOs and links in node-find, the backlinks and the Graph |
+| `ink-ledger.ini` (`inkledger_run`) | one page read and added up, and drawn to judge it when it is in `erased.txt`; the whole library is seconds to minutes in the background child | the library's totals off by that page |
+| `.ink-index/` (`BgKind::ReadInk`) | one page's handwriting read, seconds each; the whole library is the longest of all | Find offering words the page no longer has, and not the new ones |
+
+(`backlinks_book` keeps other notebooks' names by the same stamps, in memory only.)
+
+- **It outlives a restart.** Until 2.5 a stamp hashed the file's device and inode numbers too. The Kindle's `/mnt/us` is
+  a FUSE file system that numbers inodes itself: of 40 page files none had the number it has on the disk under it. So
+  no cache could count on its stamps after a restart, and each could be built again. The storage does keep a file's size
+  and its times: files ten weeks old still gave the time they were written to the nanosecond (it moves in steps of
+  10 ms), and a change time within a second of it. A restart of the Kindle has not been watched yet (docs/TESTING.md,
+  issue #660).
+- **What takes the inode's place.** The inode told a small file written twice within a step of the storage's clock at
+  one size, a write being a new file renamed into place. Now a file last written or last changed within 2 seconds of the
+  clock has a stamp that holds for nothing, so it is read once more, once it is older. That also finds a file written
+  over in place, which has the inode it had. The change time is asked as well because a file put back from a copy may
+  bring an old time of its own. One case the inode told is lost: where the storage keeps no change time (FAT, ExFAT), a
+  file replaced by another of the same size and the same time (docs/FORMAT.md, Stamps). The Kindle's keeps one.
+- **What it costs.** A check of files that did not change makes the calls it made before: one stat a file, no file
+  opened. A notebook or a note just saved is read once more at the next check, in one tick of its own. The index is not
+  written for that, so what was saved last can be read once more after a restart too. The handwriting job gives a page
+  saved a moment ago up to 2 seconds to settle before it reads it: read at once, the page would be read twice, for
+  seconds.
+- **Not on these stamps yet**: the previews, kept drawings, cards and the PDF's page records, which still hold the
+  inode (docs/BACKLOG.md, "Kept drawings and previews").
+
+Measured on a Mac with a library made for it (50 notebooks of 20 pages, 100 notes) on disk images of four kinds of
+file system (APFS, HFS+, FAT32, ExFAT), each mounted again with another device number; the numbers are APFS's, in
+system calls: a check of the four root caches with nothing changed 2,025 before and after this change; the first one
+after mounting again 11,848 before (every file read) and 2,050 after (none).
 
 ## Links without ink and the long-press card (2.0.0-beta.6, Index phase 2)
 

@@ -94,6 +94,19 @@ fn set_age(p: &Path, age_s: u64) {
     std::fs::File::options().write(true).open(p).unwrap().set_modified(when).unwrap();
 }
 
+/// On this thread and until it is dropped, every note as written a while ago: one written this moment is read again by
+/// the next pass whatever its file says (filestamp.rs).
+struct Settled;
+fn settled() -> Settled {
+    grimoire::filestamp::filestamp_later_for_tests(5);
+    Settled
+}
+impl Drop for Settled {
+    fn drop(&mut self) {
+        grimoire::filestamp::filestamp_later_for_tests(0);
+    }
+}
+
 fn node<'a>(p: &'a roamfile::Parsed, id: &str) -> &'a RoamNode {
     p.nodes.iter().find(|n| n.id == id).unwrap_or_else(|| panic!("no node {id} in {:?}", p.nodes))
 }
@@ -658,6 +671,7 @@ fn the_fixture_notes_are_indexed_and_never_changed() {
 #[test]
 fn the_cache_reads_back_what_it_wrote_and_a_bad_one_is_built_again() {
     let r = fixture_root("cache");
+    let _settled = settled();
     assert!(roam_sync_now(30_000));
     let (files, books) = roamindex_snapshot();
     let path = r.join("roam-index.ini");
@@ -670,6 +684,7 @@ fn the_cache_reads_back_what_it_wrote_and_a_bad_one_is_built_again() {
     // a new thread's state: the cache read once, then no note read when nothing changed
     let root_s = r.to_str().unwrap().to_string();
     let (reads, same) = std::thread::spawn(move || {
+        let _settled = settled();
         store_init(&root_s);
         let n = roam_node(&id("A")).map(|n| n.title);
         let before = roamindex_reads();
@@ -698,6 +713,7 @@ fn the_cache_reads_back_what_it_wrote_and_a_bad_one_is_built_again() {
         std::fs::write(&path, &bad).unwrap();
         let root_s = r.to_str().unwrap().to_string();
         let ok = std::thread::spawn(move || {
+            let _settled = settled();
             store_init(&root_s);
             roam_sync_now(30_000) && roam_title_of(&id("B")).as_deref() == Some("Standing waves")
         })
@@ -732,6 +748,7 @@ fn a_step_reads_one_file_and_finds_what_changed() {
     std::fs::create_dir_all(notes.join(".git")).unwrap();
     std::fs::write(notes.join("big.org"), vec![b'x'; 256 * 1024 + 1]).unwrap();
     std::os::unix::fs::symlink("top.org", notes.join("link.org")).unwrap();
+    let _settled = settled();
     // the first step loads (no cache: the top of notes read at once), then one file read per step at most
     assert_eq!(roam_title_of("TOP").as_deref(), Some("Top"));
     assert_eq!(roam_title_of("S1"), None);

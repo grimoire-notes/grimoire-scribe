@@ -11,7 +11,7 @@
 //! ```
 //!
 //! `src=<notebook id>,<stamp>` names a notebook and the stamp of its links.ini when it was read (16 hex
-//! digits: the file's identity, size and times hashed); each `to=<page id>,<notebook id>,<page id>` line
+//! digits: filestamp.rs); each `to=<page id>,<notebook id>,<page id>` line
 //! after it is one of that notebook's pages with a link to a page of another notebook, once per pair of
 //! pages. It is a cache, never data: deleting it, or a file that does not read, loses nothing, and a
 //! version that does not know it never reads it.
@@ -20,7 +20,8 @@
 //! lines in memory at once (backlinks_note_saved), with the stamp of the file just written. And on the
 //! editor's idle ticks (backlinks_step) every notebook's links.ini is checked against its stamp, a few a
 //! tick, and one that changed (another version, a copy, a notebook deleted or brought back) is read again,
-//! one a tick: the editor is never held up for more than one links.ini (512 KiB at most). A notebook not
+//! one a tick: the editor is never held up for more than one links.ini (512 KiB at most). So is one just
+//! saved, once: its stamp was made too soon to hold (filestamp.rs). A notebook not
 //! there any more loses its lines once a check of every notebook ends. The file is written after such a
 //! check, or as a notebook closes, only when what it holds changed. The file itself is read on the first
 //! idle tick: a query (a draw) only ever sees what is in memory. A notebook left out at BL_LINKS_MAX is
@@ -34,6 +35,7 @@
 //! backlinks_sim_step_ms_set). Its state is per thread (the store's root is), and starts again when the
 //! root changes (the tests' roots).
 
+use crate::filestamp::{stamp_holds, stamp_only_settled};
 use crate::prelude::*;
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -140,33 +142,23 @@ fn with<R>(f: impl FnOnce(&mut Backlinks) -> R) -> R {
     })
 }
 
-/// links.ini's stamp now: 0 when there is none, else a number that changes whenever it is written
-/// again (a write is a new file renamed into place: its inode, size and times).
+/// links.ini's stamp now (filestamp.rs): 0 when there is none.
 pub fn backlinks_stamp(id: &str) -> u64 {
     file_stamp(id, "links.ini")
 }
 
-/// The stamp of file `file` in notebook id's folder (0 when it is not there): what backlinks.ini and the
-/// Graph of all notebooks' index (libindex) tell a changed file by.
+/// The stamp of file `file` in notebook id's folder (0 when it is not there): what backlinks.ini, the
+/// Graph of all notebooks' index (libindex) and the ink ledger tell a changed file by, with stamp_holds.
 pub fn backlinks_file_stamp(id: &str, file: &str) -> u64 {
     file_stamp(id, file)
 }
 
 fn file_stamp(id: &str, file: &str) -> u64 {
-    use std::os::unix::fs::MetadataExt;
     let mut dir = String::new();
     if store_notebook_dir(id, &mut dir, 600) != 0 {
         return 0;
     }
-    let Ok(st) = std::fs::symlink_metadata(format!("{dir}/{file}")) else { return 0 };
-    let v = [st.dev(), st.ino(), st.size(), st.mtime() as u64, st.mtime_nsec() as u64, st.ctime() as u64];
-    let mut h: u64 = 1469598103934665603; // FNV-1a
-    for x in v {
-        for b in (0..64).step_by(8) {
-            h = (h ^ ((x >> b) & 0xFF)).wrapping_mul(1099511628211);
-        }
-    }
-    h | 1
+    crate::filestamp::file_stamp(&format!("{dir}/{file}"))
 }
 
 /// A notebook's links to pages of other notebooks: one per pair of pages, sorted. Links from pages
@@ -229,8 +221,9 @@ fn put_in(b: &mut Backlinks, id: &str, stamp: u64, links: Vec<BlLink>) {
                 b.dirty = true;
             }
             if s.stamp != stamp {
+                // (a notebook saved and read again since, which said the same: no write for that alone)
+                b.dirty |= !stamp_only_settled(s.stamp, stamp);
                 s.stamp = stamp;
-                b.dirty = true;
             }
         }
         Err(i) => {
@@ -452,7 +445,7 @@ pub fn backlinks_step() -> bool {
                 }
                 continue;
             }
-            if known == Some(stamp) {
+            if known.is_some_and(|k| stamp_holds(k, stamp)) {
                 continue;
             }
             reread(b, id.as_str(), stamp);
@@ -520,13 +513,14 @@ pub fn backlinks_partial() -> bool {
 
 /// Another notebook's notebook.ini and page names, as the Links bar's Linked from rows and the Graph's
 /// anchors label its pages; None when its notebook.ini does not read. Kept between calls (the most recently
-/// used BL_BOOKS_MAX) and read again only when notebook.ini or nav.ini changed: two stats, not its files.
+/// used BL_BOOKS_MAX) and read again only when notebook.ini or nav.ini changed, or was only just written
+/// (filestamp.rs): two stats, not its files.
 pub fn backlinks_book(id: &str) -> Option<Rc<BlBook>> {
     let stamps = (file_stamp(id, "notebook.ini"), file_stamp(id, "nav.ini"));
     let hit = with(|b| {
         b.clock += 1;
         let clock = b.clock;
-        let s = b.books.iter_mut().find(|s| s.id == id && s.stamps == stamps && stamps.0 != 0)?;
+        let s = b.books.iter_mut().find(|s| s.id == id && stamps.0 != 0 && stamp_holds(s.stamps.0, stamps.0) && stamp_holds(s.stamps.1, stamps.1))?;
         s.used = clock;
         Some(s.book.clone())
     });
@@ -629,6 +623,7 @@ pub fn backlinks_for_page(nb: &NotebookInfo, nav: &Nav, pid: u32) -> Vec<BlFrom>
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::filestamp::tests_clock::Clock;
 
     fn root(tag: &str) -> std::path::PathBuf {
         let r = std::env::temp_dir().join(format!("grimoire-backlinks-{tag}-{}", std::process::id()));
@@ -738,6 +733,59 @@ mod tests {
         let _ = std::fs::remove_dir_all(&other);
     }
 
+    // Another program writes links.ini twice in one step of the storage's clock, at one size: the file says the same
+    // both times, and the second is found all the same, also when each is given one old time. A file touched once it has
+    // settled is found by its stamp.
+    #[test]
+    fn a_links_ini_written_again_in_the_same_second_is_found() {
+        let r = root("second");
+        let (a, b) = (book("A", 1), book("B", 9));
+        let clock = Clock::in_steps(2);
+        let write = |k: usize, time: Option<std::time::SystemTime>| {
+            let line = format!("link.{}=00000001,n:{}:p{}\n", a.page_ids[0], b.id.as_str(), b.page_ids[k]);
+            let path = r.join(format!("notebooks/{}/links.ini", a.id.as_str()));
+            std::fs::write(&path, line).unwrap();
+            if let Some(t) = time {
+                std::fs::File::options().write(true).open(&path).unwrap().set_modified(t).unwrap();
+            }
+            backlinks_stamp(a.id.as_str())
+        };
+        let known = || (0..9).filter(|&k| !backlinks_to(b.id.as_str(), b.page_ids[k]).is_empty()).collect::<Vec<_>>();
+        for time in Clock::times() {
+            let (mut was, mut alike) = (0, 0);
+            for k in [0, 1, 2, 3, 4, 5] {
+                let now = write(k, time);
+                alike += (now == was) as i32;
+                was = now;
+                backlinks_revalidate();
+                settle();
+                assert_eq!(known(), [k], "{time:?}");
+            }
+            assert!(alike >= 3, "the times moved on under the test: {alike} of 5 alike");
+        }
+        // It settles: read once more, which finds nothing new, so the cache is not written for it.
+        clock.set_later(5);
+        let file = || std::fs::metadata(r.join("backlinks.ini")).unwrap().modified().unwrap();
+        let written = file();
+        backlinks_revalidate();
+        settle();
+        let kept = with(|bl| bl.sources.iter().find(|s| s.id == a.id).unwrap().stamp);
+        assert!(stamp_holds(kept, backlinks_stamp(a.id.as_str())));
+        assert_eq!((known(), file()), (vec![5], written));
+        // Touched later, and written with the clock set back an hour: two other times, each found.
+        for (k, at) in [(6, 3600), (7, -3600)] {
+            write(k, None);
+            let f = std::fs::File::options().write(true).open(r.join(format!("notebooks/{}/links.ini", a.id.as_str()))).unwrap();
+            let when = std::time::SystemTime::now();
+            let by = std::time::Duration::from_secs(3600);
+            f.set_modified(if at > 0 { when + by } else { when - by }).unwrap();
+            backlinks_revalidate();
+            settle();
+            assert_eq!(known(), [k]);
+        }
+        let _ = std::fs::remove_dir_all(&r);
+    }
+
     #[test]
     fn a_cache_that_does_not_read_is_built_again() {
         assert!(backlinks_parse(b"to=1,B,2\n").is_none(), "a to line before any src");
@@ -801,6 +849,7 @@ mod tests {
     #[test]
     fn a_notebook_left_out_is_taken_in_once_another_makes_room() {
         let r = root("room");
+        let _settled = Clock::later(5); // (or Z would be read again: its links are put here, not in its file)
         let (q, y, z) = (book("Q", 1), book("Y", 1), book("Z", 1));
         let line = format!("link.{}=00000001,n:{}:p{}\n", q.page_ids[0], y.id.as_str(), y.page_ids[0]);
         std::fs::write(r.join(format!("notebooks/{}/links.ini", q.id.as_str())), &line).unwrap();
@@ -836,6 +885,7 @@ mod tests {
     #[test]
     fn another_notebooks_names_are_read_once_and_again_only_when_they_change() {
         let r = root("books");
+        let clock = Clock::later(5); // (its files have settled)
         let b = book("B", 2);
         // links.ini that does not read (past its 512 KiB): a names-only read never looks at it.
         std::fs::write(r.join(format!("notebooks/{}/links.ini", b.id.as_str())), "# x\n".repeat(200_000)).unwrap();
@@ -860,6 +910,17 @@ mod tests {
         assert_eq!(nav_name(&backlinks_book(b.id.as_str()).unwrap().names, b.page_ids[1]), "Other");
         assert!(backlinks_book(b.id.as_str()).is_some());
         assert_eq!(backlinks_books_read() - read, 2);
+        // Written this moment, a file could be written again and say the same: read each time, until it has settled.
+        clock.set_later(0);
+        for _ in 0..3 {
+            assert!(backlinks_book(b.id.as_str()).is_some());
+        }
+        assert_eq!(backlinks_books_read() - read, 5);
+        clock.set_later(5);
+        for _ in 0..3 {
+            assert!(backlinks_book(b.id.as_str()).is_some());
+        }
+        assert_eq!(backlinks_books_read() - read, 6);
         // A notebook that is gone has no book.
         assert_eq!(store_delete(b.id.as_str()), 0);
         assert!(backlinks_book(b.id.as_str()).is_none());

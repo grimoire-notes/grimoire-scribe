@@ -453,6 +453,8 @@ fn bench_size(n: usize) -> (Vec<(&'static str, Cell)>, Corpus) {
     let mut out: Vec<(&'static str, Cell)> = Vec::new();
     let mut put = |name: &'static str, mut v: Vec<f64>, refresh: String| out.push((name, Cell { mac: median(&mut v), refresh }));
 
+    // (the notes were made this moment: a pass over them is timed as one over notes of any other day)
+    let _settled = crate::filestamp::tests_clock::Clock::later(5);
     // the index: cold (no cache), its slowest step; loaded warm; a pass with nothing changed, with one note changed
     let (mut cold, mut cold_worst, mut steps) = (Vec::new(), Vec::new(), 0);
     for _ in 0..COLD_RUNS {

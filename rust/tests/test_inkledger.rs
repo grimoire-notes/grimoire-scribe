@@ -589,6 +589,8 @@ fn the_ledger_waits_for_everything_else() {
 fn test_inkledger() {
     let _ = std::fs::remove_dir_all(root());
     check!(store_init(&root()) == 0);
+    // (every page as written a while ago: one written this moment is read again by the next pass whatever its file says)
+    grimoire::filestamp::filestamp_later_for_tests(5);
     run!(a_stroke_counts_exactly_when_leaving_it_out_would_show);
     run!(what_is_no_stroke_of_a_pen_is_not_counted);
     run!(a_page_is_what_most_of_its_ink_is_for);
