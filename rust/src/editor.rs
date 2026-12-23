@@ -8854,13 +8854,11 @@ fn pages_copy_to(a: &mut App, id: &str, at: i32, pids: &[u32]) {
 
 /// A link as an undo step keeps it (history.rs stays free of the Nav).
 fn link_rec(l: &NavLink) -> LinkRec {
-    LinkRec { seed: l.seed, target: l.target, area: l.area, has_area: l.has_area, outline:l.outline,
-    }
+    LinkRec { seed: l.seed, target: l.target, area: l.area, has_area: l.has_area, outline: l.outline, typed: l.typed }
 }
 /// The link a step's record puts back on page pid.
 fn rec_link(pid: u32, r: &LinkRec) -> NavLink {
-    NavLink { pid, seed: r.seed, target: r.target, area: r.area, has_area: r.has_area, outline:r.outline,
-    }
+    NavLink { pid, seed: r.seed, target: r.target, area: r.area, has_area: r.has_area, outline: r.outline, typed: r.typed }
 }
 
 /// After a nav_load rollback (a failed link save): the links in memory are the file's again, so migrated
@@ -17396,6 +17394,7 @@ pub fn editor_probe(a: &mut App, key: &str, out: &mut String, cap: usize) -> i32
             Some(ActKind::Link) => "link",
             Some(ActKind::Replace) => "replace",
             Some(ActKind::Lasso) => "lasso",
+            Some(ActKind::Text) => "text",
             None => "",
         };
         csnprintf!(out, cap, "%s", name);

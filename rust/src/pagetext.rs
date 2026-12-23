@@ -320,6 +320,60 @@ pub fn page_text_replace(p: &mut Page, boxes: Vec<TextBox>) {
     p.text = (!boxes.is_empty()).then(|| Box::new(PageText::made(boxes)));
 }
 
+/// One box as a change found it and left it: its place among the page's, and it (None: the page had, or has, no such
+/// box).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BoxEdit {
+    pub before: Option<(usize, TextBox)>,
+    pub after: Option<(usize, TextBox)>,
+}
+
+impl BoxEdit {
+    pub fn id(&self) -> u32 {
+        self.before.as_ref().or(self.after.as_ref()).map_or(0, |b| b.1.id)
+    }
+}
+
+/// What an undo step keeps of a change to a page's boxes: those it changed.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct TextStep {
+    pub boxes: Vec<BoxEdit>,
+}
+
+impl TextStep {
+    /// Its size in memory, about.
+    pub fn bytes(&self) -> usize {
+        self.boxes.iter().flat_map(|b| [&b.before, &b.after]).flatten().map(|b| b.1.bytes()).sum()
+    }
+}
+
+/// What changed from the boxes `before` to those `after`: None when nothing did.
+pub fn text_edit(before: &[TextBox], after: &[TextBox]) -> Option<TextStep> {
+    let find = |v: &[TextBox], id: u32| v.iter().position(|b| b.id == id).map(|i| (i, v[i].clone()));
+    let mut boxes: Vec<BoxEdit> = Vec::new();
+    for b in before.iter().chain(after.iter()) {
+        if boxes.iter().any(|e| e.id() == b.id) {
+            continue;
+        }
+        let e = BoxEdit { before: find(before, b.id), after: find(after, b.id) };
+        if e.before.as_ref().map(|b| &b.1) != e.after.as_ref().map(|b| &b.1) {
+            boxes.push(e);
+        }
+    }
+    (!boxes.is_empty()).then_some(TextStep { boxes })
+}
+
+/// The boxes of a change put back as they were (`undo`) or as they were left.
+pub fn page_text_apply(p: &mut Page, e: &TextStep, undo: bool) {
+    let mut boxes: Vec<TextBox> = page_text(p).iter().filter(|b| !e.boxes.iter().any(|c| c.id() == b.id)).cloned().collect();
+    let mut back: Vec<&(usize, TextBox)> = e.boxes.iter().filter_map(|c| if undo { c.before.as_ref() } else { c.after.as_ref() }).collect();
+    back.sort_by_key(|b| b.0);
+    for (i, b) in back {
+        boxes.insert((*i).min(boxes.len()), b.clone());
+    }
+    page_text_replace(p, boxes);
+}
+
 /// The box typed in now, drawn with its markers from its line `first` on (None: no box is). A page drawn so is never
 /// kept as the page's own drawing (page_text_editing).
 pub fn page_text_set_editing(p: &mut Page, editing: Option<(u32, usize)>) {
@@ -580,6 +634,35 @@ mod tests {
         p.readonly = true;
         assert_eq!(page_text_put(&mut p, a_box(1, "no")), Err(TextRefused::ReadOnly));
         assert!(page_text_remove(&mut p, 1).is_none());
+    }
+
+    #[test]
+    fn a_change_is_taken_back_and_made_again() {
+        let mut p = page_new(1860, 2480, PAPER_BLANK);
+        for t in ["one", "two", "three", "four"] {
+            page_text_put(&mut p, a_box(0, t)).unwrap();
+        }
+        let was = page_text(&p).to_vec();
+        assert_eq!(text_edit(&was, &was), None);
+        // the second goes, the third changes, one is new
+        page_text_remove(&mut p, 2);
+        page_text_put(&mut p, a_box(3, "three, longer")).unwrap();
+        page_text_put(&mut p, a_box(0, "five")).unwrap();
+        let is = page_text(&p).to_vec();
+        let e = text_edit(&was, &is).unwrap();
+        assert_eq!(e.boxes.iter().map(BoxEdit::id).collect::<Vec<_>>(), [2, 3, 5]);
+        for _ in 0..2 {
+            page_text_apply(&mut p, &e, true);
+            assert_eq!(page_text(&p), was);
+            page_text_apply(&mut p, &e, false);
+            assert_eq!(page_text(&p), is);
+        }
+        // a cleared page has no boxes, and gets every one back
+        let e = text_edit(&is, &[]).unwrap();
+        page_text_apply(&mut p, &e, false);
+        assert!(p.text.is_none());
+        page_text_apply(&mut p, &e, true);
+        assert_eq!(page_text(&p), is);
     }
 
     #[test]

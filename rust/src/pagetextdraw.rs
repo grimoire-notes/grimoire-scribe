@@ -529,8 +529,14 @@ thread_local! {
 /// Box i of page p laid out, as it is drawn (kept: the same box again costs a look).
 fn layout_at(p: &Page, i: usize, dpi: f32) -> Option<Rc<TextBoxLayout>> {
     let t = p.text.as_deref()?;
+    let id = t.boxes().get(i)?.id;
+    layout_as(p, i, t.editing().filter(|e| e.0 == id).map(|e| e.1), dpi)
+}
+
+/// The same with its markers, from line `first` on, or as it is read (None).
+fn layout_as(p: &Page, i: usize, first: Option<usize>, dpi: f32) -> Option<Rc<TextBoxLayout>> {
+    let t = p.text.as_deref()?;
     let b = t.boxes().get(i)?;
-    let first = t.editing().filter(|e| e.0 == b.id).map(|e| e.1);
     let paper = if b.on_rules() { (p.paper.0, lyt_page_key(p)) } else { (0, 0) };
     let key = Key { text: t.box_key(i), paper, page: (p.w, p.h, dpi.to_bits()), first };
     let hit = LAYOUTS.with(|l| {
@@ -561,6 +567,11 @@ pub fn page_text_layout(p: &Page, id: u32, dpi: f32) -> Option<Rc<TextBoxLayout>
     layout_at(p, page_text(p).iter().position(|b| b.id == id)?, dpi)
 }
 
+/// Box `id` as it is read, though it is being typed in: where its links are when the typing is done.
+pub fn page_text_layout_plain(p: &Page, id: u32, dpi: f32) -> Option<Rc<TextBoxLayout>> {
+    layout_as(p, page_text(p).iter().position(|b| b.id == id)?, None, dpi)
+}
+
 /// The box drawn at (x, y), the uppermost: its rectangle, or a line of it, is there.
 pub fn page_text_at(p: &Page, x: i32, y: i32, dpi: f32) -> Option<u32> {
     (0..page_text(p).len()).rev().find_map(|i| {
@@ -574,6 +585,11 @@ pub fn page_text_at(p: &Page, x: i32, y: i32, dpi: f32) -> Option<u32> {
 /// Everything the page's text draws on is in it (empty: no text).
 pub fn page_text_bounds(p: &Page, dpi: f32) -> Rect {
     (0..page_text(p).len()).filter_map(|i| layout_at(p, i, dpi)).fold(RECT_EMPTY, |r, d| rect_union(r, d.bounds))
+}
+
+/// The same for the boxes `ids` alone.
+pub fn page_text_bounds_of(p: &Page, ids: &[u32], dpi: f32) -> Rect {
+    ids.iter().filter_map(|&id| page_text_layout(p, id, dpi)).fold(RECT_EMPTY, |r, d| rect_union(r, d.bounds))
 }
 
 /// Puts a box on the page (pagetext.rs page_text_put), and gives one that grows with its text the height the text has.
@@ -623,25 +639,34 @@ pub fn page_text_new_box(p: &Page, x: i32, y: i32, dpi: f32) -> TextBox {
     b
 }
 
-/// The boxes bound to a region of the page's layout put where that region is now; one whose region is gone stays where
-/// it is, bound to none (after the layout changed, or the page's size did). Whether any changed.
-pub fn page_text_follow_layout(p: &mut Page, dpi: f32) -> bool {
-    if page_text(p).iter().all(|b| b.region == 0) {
+/// The page's boxes on the paper it has now (after its paper, its layout or its size changed): one bound to a region of
+/// a layout goes where that region is, and stays where it is, bound to none, when the region is gone; one that grows
+/// with its text has the height its lines take on these rules. Whether any changed.
+pub fn page_text_follow_paper(p: &mut Page, dpi: f32) -> bool {
+    if page_text(p).is_empty() {
         return false;
     }
-    let found = lyt_of_page(p);
-    let mut boxes = page_text(p).to_vec();
-    for b in boxes.iter_mut().filter(|b| b.region != 0) {
-        match found.as_ref().and_then(|(doc, vars)| lyt_text_place(doc, vars, p.w, p.h, dpi, b.region, b.cell)) {
-            Some(t) => b.set_rect(t.rect),
-            None => (b.region, b.cell) = (0, 0),
+    let was = page_text(p).to_vec();
+    let mut boxes = was.clone();
+    if boxes.iter().any(|b| b.region != 0) {
+        let found = lyt_of_page(p);
+        for b in boxes.iter_mut().filter(|b| b.region != 0) {
+            match found.as_ref().and_then(|(doc, vars)| lyt_text_place(doc, vars, p.w, p.h, dpi, b.region, b.cell)) {
+                Some(t) => b.set_rect(t.rect),
+                None => (b.region, b.cell) = (0, 0),
+            }
+        }
+        page_text_replace(p, boxes.clone());
+    }
+    for b in boxes.iter_mut().filter(|b| b.region == 0 && !b.fixed_h()) {
+        if let Some(d) = page_text_layout_plain(p, b.id, dpi) {
+            b.h = d.height * T16;
         }
     }
-    let changed = boxes != page_text(p);
-    if changed {
+    if boxes != page_text(p) {
         page_text_replace(p, boxes);
     }
-    changed
+    page_text(p) != was
 }
 
 /// What drawing the page's text costs, in page_cost's measure (page.rs): its letters' pixels, and a share for each byte

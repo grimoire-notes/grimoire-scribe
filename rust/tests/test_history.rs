@@ -214,6 +214,78 @@ fn steps_in_words() {
     check!(words(&h) == "a page clear (1 stroke)");
 }
 
+fn text_box(id: u32, text: &str) -> TextBox {
+    TextBox { id, x: 100 * T16, y: 100 * T16, w: 600 * T16, h: 80 * T16, text: text.to_string(), ..Default::default() }
+}
+fn retext(p: &mut Page, h: &mut History, boxes: Vec<TextBox>, links: Option<LinkEdit>) {
+    let was = page_text(p).to_vec();
+    page_text_replace(p, boxes);
+    if let Some(e) = text_edit(&was, page_text(p)) {
+        history_push_text(h, e, links);
+    }
+}
+
+// Typed text (issue #405): a step puts its boxes back as they were, with the ink steps among them; a paper change and a
+// page clear take theirs along.
+fn typed_text_steps() {
+    let mut p = page_new(1000, 1000, PAPER_BLANK);
+    let mut h = fresh();
+    let mut dirty = RECT_EMPTY;
+    let words = |h: &History| history_step_words(h.undo.last().unwrap());
+    retext(&mut p, &mut h, vec![text_box(1, "Milk")], Some(made(4, 0x51, "p2")));
+    check!(words(&h) == "a change to typed text" && history_undo_kind(&h) == Some(ActKind::Text));
+    page_add(&mut p, dot(100.0, 100.0));
+    history_push_add(&mut h, 0, &p.strokes[0]);
+    retext(&mut p, &mut h, vec![text_box(2, "Tea"), text_box(1, "Milk and bread")], None);
+    check!(words(&h) == "a change to typed text in 2 boxes");
+    let all = page_text(&p).to_vec();
+    // nothing changed: no step
+    let n = h.undo.len();
+    retext(&mut p, &mut h, all.clone(), None);
+    check!(h.undo.len() == n);
+    check!(history_undo(&mut h, &mut p, &mut dirty) && page_text(&p) == [text_box(1, "Milk")] && !rect_is_empty(dirty));
+    check!(history_undo(&mut h, &mut p, &mut dirty) && p.strokes.is_empty() && page_text(&p).len() == 1);
+    check!(history_undo(&mut h, &mut p, &mut dirty) && p.text.is_none());
+    check!(history_moved_link(&h, true).is_some_and(|e| e.records[0].1.unwrap().seed == 0x51));
+    for _ in 0..3 {
+        check!(history_redo(&mut h, &mut p, &mut dirty));
+    }
+    check!(page_text(&p) == all && p.strokes.len() == 1);
+    // a clear, back and again
+    history_push_clear(&mut h, &mut p);
+    check!(p.text.is_none() && p.strokes.is_empty());
+    check!(history_undo(&mut h, &mut p, &mut dirty) && page_text(&p) == all && p.strokes.len() == 1);
+    check!(history_redo(&mut h, &mut p, &mut dirty) && p.text.is_none() && p.strokes.is_empty());
+    check!(history_undo(&mut h, &mut p, &mut dirty));
+    // a paper change that moved a box
+    let was = page_text(&p).to_vec();
+    let mut moved = was.clone();
+    moved[0].y += 40 * T16;
+    page_text_replace(&mut p, moved.clone());
+    history_push_paper_text(&mut h, PAPER_BLANK, PAPER_NARROW, text_edit(&was, &moved));
+    p.paper = PAPER_NARROW;
+    check!(history_undo(&mut h, &mut p, &mut dirty) && p.paper == PAPER_BLANK && page_text(&p) == was);
+    check!(history_redo(&mut h, &mut p, &mut dirty) && p.paper == PAPER_NARROW && page_text(&p) == moved);
+}
+
+// The text kept for undo is bounded: the oldest steps go, the newest never does.
+fn typed_text_is_bounded() {
+    let mut p = page_new(1000, 1000, PAPER_BLANK);
+    let mut h = fresh();
+    let long = |c: &str| c.repeat(TEXT_BOX_BYTES_MAX - 1);
+    for k in 0..200 {
+        retext(&mut p, &mut h, vec![text_box(1, &long(if k % 2 == 0 { "a" } else { "b" }))], None);
+    }
+    let kept: usize = h.undo.iter().map(|a| a.text.as_ref().unwrap().bytes()).sum();
+    check!(kept <= TEXT_STEPS_MAX && kept > TEXT_STEPS_MAX / 2 && h.undo.len() < 70);
+    let mut dirty = RECT_EMPTY;
+    let mut n = 0;
+    while history_undo(&mut h, &mut p, &mut dirty) {
+        n += 1;
+    }
+    check!(n > 50 && page_text(&p).len() == 1); // (the first steps are gone: the box was there before)
+}
+
 #[test]
 fn test_history() {
     run!(ink_steps_unchanged);
@@ -223,5 +295,7 @@ fn test_history() {
     run!(group_is_one_step);
     run!(eviction);
     run!(drops_and_pushes);
+    run!(typed_text_steps);
+    run!(typed_text_is_bounded);
     done();
 }

@@ -148,6 +148,7 @@ fn test_page_text() {
     run!(a_page_without_boxes_is_as_before);
     run!(a_page_with_boxes_reads_back);
     run!(boxes_in_a_layout);
+    run!(pages_with_text_are_copied);
     done();
 }
 
@@ -292,11 +293,61 @@ fn boxes_in_a_layout() {
     check!(lyt_page_set(&mut q, 8, LYT_ROLE_FIXED, &doc, None));
     let now = page_text(&q);
     check!(now.len() == was.len() && now.iter().zip(&was).all(|(a, b)| a.id == b.id && a.text == b.text && a.size == b.size));
-    check!(now[1].region == 0 && now[1].rect() == was[1].rect());
+    // (as tall as its text from now on)
+    check!(now[1].region == 0 && (now[1].x, now[1].y, now[1].w) == (was[1].x, was[1].y, was[1].w) && now[1].h > 0 && now[1].h < was[1].h);
     check!(now[2].region == 6 && now[2].rect().w > was[2].rect().w && now[2].rect().y > was[2].rect().y);
     // and that page reads back as it is
     let d = bytes_of(&q);
     check!(page_text(&parsed(&d)) == page_text(&q));
+}
+
+// Pages with typed text in notebooks: copied within one, copied to another (a link between two pages copied together goes
+// to the other copy, any other where it went), their links in links.ini, and compacted with their boxes.
+fn pages_with_text_are_copied() {
+    let root = format!("{}/pagetext-{}", tl_tmp(), std::process::id());
+    let _ = std::fs::remove_dir_all(&root);
+    let (mut a, mut b) = (NotebookInfo::default(), NotebookInfo::default());
+    check!(store_init(&root) == 0);
+    check!(store_create("Harbour", "", PAPER_MEDIUM_NM, &mut a) == 0 && store_create("Lanterns", "", PAPER_BLANK, &mut b) == 0);
+    check!(store_add_page(&mut a, 1, PAPER_MEDIUM_NM) == 0 && store_add_page(&mut a, 2, PAPER_BLANK) == 0);
+    let id = a.id.as_str().to_string();
+    let pids = a.page_ids.clone();
+    let (mut w, mut h) = (0, 0);
+    store_notebook_page_size(&a, &mut w, &mut h);
+    let mut p = page_new(w, h, PAPER_MEDIUM_NM);
+    let text = format!("[here](grimoire:n:{id}:p{}), [there](grimoire:n:{id}:p{}), [[Waves]]", pids[1], pids[2]);
+    put(&mut p, boxed(12.0, 40.0, 120.0, 4.2, &text));
+    line(&mut p, TOOL_BALLPOINT, &[(300.0, 1500.0), (900.0, 1500.0)]);
+    check!(store_save_page(&a, 0, &p) == 0);
+    let mut nav = Nav::default();
+    nav_init(&mut nav);
+    check!(nav_load(&id, &mut nav) == 0);
+    check!(typed_links_make(&mut nav, None, &a, &p, pids[0], DPI).changes.len() == 2);
+    check!(nav_save_links(&id, &mut nav, &a) == 0);
+    // within the notebook: the file as it is
+    let file = |n: &NotebookInfo, pid: u32| read_file(&format!("{root}/notebooks/{}/p{pid}.qpg", n.id.as_str())).unwrap();
+    check!(store_duplicate_page(&mut a, 0, 1) == 0);
+    check!(a.page_ids.len() == 4 && file(&a, a.page_ids[1]) == file(&a, pids[0]));
+    // to the other notebook with the first page it links to, not the second
+    let mut out = Vec::new();
+    check!(store_copy_pages_to(&a, &pids[..2], &mut b, 1, &mut out) == 0);
+    let bid = b.id.as_str().to_string();
+    let mut q: Option<Box<Page>> = None;
+    check!(store_load_page(&b, 1, w, h, &mut q) == 0);
+    let q = q.unwrap();
+    check!(page_text(&q)[0].text == format!("[here](grimoire:n:{bid}:p{}), [there](grimoire:n:{id}:p{}), [[Waves]]", out[1].to, pids[2]));
+    check!(q.strokes.len() == 1 && !q.readonly);
+    let mut res = NavCopyResult::default();
+    check!(nav_copy_pages_across(&nav, &id, &out, &b, 1.0, 1.0, &mut res) == 0);
+    let mut nb = Nav::default();
+    nav_init(&mut nb);
+    check!(nav_load(&bid, &mut nb) == 0);
+    let links: Vec<(TypedLink, String)> = nb.links.iter().filter(|l| l.pid == out[0].to).map(|l| (l.typed.unwrap(), l.target.as_str().to_string())).collect();
+    let has = |nth: u32, t: String| links.contains(&(TypedLink { text_box: 1, nth }, t));
+    check!(links.len() == 2 && has(0, format!("p{}", out[1].to)) && has(1, format!("n:{id}:p{}", pids[2])));
+    // and what the text says of the copy is what was copied: nothing to make again
+    check!(typed_links_make(&mut nb, None, &b, &q, out[0].to, DPI).changes.is_empty());
+    let _ = std::fs::remove_dir_all(&root);
 }
 
 /// What a page of 40 lines of text adds to page_render: the whole page drawn with it and without, the layouts kept and

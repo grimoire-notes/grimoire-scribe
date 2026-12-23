@@ -116,6 +116,7 @@ pub mod notebookpicker;
 pub mod page;
 pub mod pagetext; // typed text on a page: its boxes and their chunk (2.5, issue #405)
 pub mod pagetextdraw; // typed text laid out and drawn (2.5, issue #405)
+pub mod pagetextlink; // the links typed on pages, mirrored in links.ini (Rust only, issue #405)
 pub mod paper;
 pub mod store;
 pub mod templates; // templates.h's surface (bodies in bgwork_template.rs)
@@ -345,6 +346,7 @@ pub mod prelude {
     pub use crate::layoutstore::*;
     pub use crate::pagetext::*;
     pub use crate::pagetextdraw::*;
+    pub use crate::pagetextlink::*;
     pub use crate::layoutpresets::*;
     pub use crate::layoutdraw::*;
     pub use crate::layoutbuild::*;

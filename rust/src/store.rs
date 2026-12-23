@@ -3512,7 +3512,8 @@ fn copied_picture_key(src_ix: &BgIndex, src_id: &str, pic: u32, data: Option<&[u
 /// would need a new id is refused. A page on a Custom layout takes its layout into dst's layouts/ the
 /// same way (layoutstore.rs lyt_copy_across: claimed there by its content, the copy's value and `lout`
 /// chunk pointed at dst's id, the page then written from what was read; a read-only page that would
-/// need that is refused, and a layout file the copy wrote goes with it on a failure). Then dst's
+/// need that is refused, and a layout file the copy wrote goes with it on a failure). A page with typed
+/// text whose links go to pages copied with it has those links sent to the copies (issue #405). Then dst's
 /// bg/index.ini and bg/pages.ini, and last its notebook.ini, which lists the copies. 0 with `out`
 /// (one PageCopy per page, in order) and dst updated; -1 with dst as it was and no page file left
 /// behind.
@@ -3537,6 +3538,7 @@ pub fn store_copy_pages_to(src: &NotebookInfo, pids: &[u32], dst: &mut NotebookI
     let mut written: Vec<String> = Vec::new(); // page files and pictures this copy made, for a failure
     let mut papers: Vec<PaperKind> = Vec::new();
     let mut next = dst.next_page_id;
+    let mut typed: Vec<usize> = Vec::new(); // the copies whose typed text links to a page copied with them
     // (a failure takes back every file this copy wrote, and says nothing was copied)
     macro_rules! bail {
         () => {{
@@ -3668,7 +3670,25 @@ pub fn store_copy_pages_to(src: &NotebookInfo, pids: &[u32], dst: &mut NotebookI
         written.push(copy);
         next = to + 1;
         papers.push(paper);
+        if !pg.readonly && page_text_links_among(&pg, src.id.as_str(), pids) {
+            typed.push(out.len());
+        }
         out.push(PageCopy { from: pid, to, erased });
+    }
+    // Typed text names the page a link goes to, so between pages copied together it names the copies, as a link in
+    // links.ini does (nav_copy_pages_across): those pages are written again now that every copy has its id.
+    let copies: Vec<(u32, u32)> = out.iter().map(|c| (c.from, c.to)).collect();
+    for k in typed {
+        work_pump();
+        let path = cformat!("%s/notebooks/%s/p%u.qpg", &g_root(), &dst.id, out[k].to);
+        let mut p: Option<Box<Page>> = None;
+        if page_deserialize(&read_file_max(&path, PAGE_FILE_MAX).unwrap_or_default(), &mut p) != 0 {
+            bail!();
+        }
+        let Some(mut pg) = p else { bail!() };
+        if page_text_links_to_copies(&mut pg, src.id.as_str(), dst.id.as_str(), &copies) && write_page_at(&path, &pg) != 0 {
+            bail!();
+        }
     }
     let new_ids: Vec<u32> = out.iter().map(|c| c.to).collect();
     if ix_changed && bgindex_save(&dst_bg, &dst_ix) != 0 {
@@ -3716,6 +3736,7 @@ fn scale_page(p: &mut Page, w: i32, h: i32) {
     page_text_scale(p, sx, sy); // (typed text goes with the ink)
     p.w = w;
     p.h = h;
+    page_text_follow_paper(p, dpi); // (a layout's regions are placed in mm, not scaled)
 }
 
 /// The page at w x h, the notebook's page size (store_notebook_page_size): a page file of another

@@ -534,7 +534,7 @@ pub fn lyt_page_set(p: &mut Page, id: u32, role: i32, doc: &LytDoc, vars: Option
     }
     p.tail = tail;
     p.paper = paper_layout(role, id);
-    page_text_follow_layout(p, store_dpi());
+    page_text_follow_paper(p, store_dpi());
     true
 }
 
