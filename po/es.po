@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Grimoire 1.0.0-beta\n"
 "Report-Msgid-Bugs-To: https://github.com/ganten1998/grimoire-scribe/issues\n"
-"POT-Creation-Date: 2026-12-21 20:11-0600\n"
+"POT-Creation-Date: 2026-12-22 22:44-0600\n"
 "PO-Revision-Date: 2026-10-20 08:02-0500\n"
 "Last-Translator: draft\n"
 "Language-Team: Spanish\n"
@@ -516,7 +516,6 @@ msgstr "Lo que hacen dos dedos hacia arriba"
 
 #. TRANSLATORS: (the keyboard shortcuts lists, about 1100 px at 44 px in bold) Ctrl+N in the Library: the
 #. New notebook sheet, as the top bar's New button.
-#. TRANSLATORS: the title of the sheet that makes a notebook, and its heading over the papers.
 #: rust/src/actions.rs rust/src/library.rs
 msgid "New notebook"
 msgstr "Cuaderno nuevo"
@@ -6335,8 +6334,6 @@ msgctxt "layout tab"
 msgid "Page"
 msgstr "Página"
 
-#. TRANSLATORS: the title of the sheet that composes a page from regions (each a paper, a heading, a checklist,
-#. a calendar...), opened from the Custom layout tile of the paper pickers.
 #: rust/src/layoutbuild.rs
 msgid "Custom layout"
 msgstr "Diseño a medida"
@@ -7219,8 +7216,6 @@ msgid_plural "%d pages, %s"
 msgstr[0] "%d página, %s"
 msgstr[1] "%d páginas, %s"
 
-#. TRANSLATORS: the sheet a folder's menu opens (a row of 1470 px at 44 px in bold, Icon & picture...), where
-#. its card gets an icon or a picture: its title, about 1400 px at 56 px.
 #: rust/src/library.rs
 msgid "Folder icon"
 msgstr "Icono de la carpeta"
@@ -7250,8 +7245,6 @@ msgstr "Imagen: %s"
 msgid "Picture..."
 msgstr "Imagen..."
 
-#. TRANSLATORS: the sheet the folder icon sheet's Picture... button opens: the pictures in grimoire/photos/ its
-#. card can show (about 1400 px at 56 px).
 #: rust/src/library.rs
 msgid "Folder picture"
 msgstr "Imagen de la carpeta"
@@ -8226,12 +8219,25 @@ msgid "Exit"
 msgstr "Salir"
 
 #. TRANSLATORS: (Settings) the row that opens the Font sheet, with the font in use by its short name,
-#. never translated ("Terminess", "Atkinson", "Noto Sans", "Literata"; one of your own fonts by its
+#. never translated ("Terminess", "Atkinson", "Noto Sans", "Literata", "Cozette", "creep2"; one of your own fonts by its
 #. family's name, cut short if it is long), or in Gothic with no font chosen the sheet's "Theme's own".
 #: rust/src/library.rs
 #, c-format
 msgid "Font: %s"
 msgstr "Fuente: %s"
+
+#. TRANSLATORS: the title of the profile page's screen (Settings > Profile): one page about its owner, which they set up:
+#. a picture, a name, what their ink adds up to, marks earned, notebooks chosen.
+#: rust/src/library.rs rust/src/profile.rs
+msgid "Profile"
+msgstr "Perfil"
+
+#. TRANSLATORS: Settings' first row, which opens the profile page, with the name its owner gave it
+#. ("Profile: Wren Halloway"; at most 24 letters).
+#: rust/src/library.rs
+#, c-format
+msgid "Profile: %s"
+msgstr "Perfil: %s"
 
 #. TRANSLATORS: a row of Settings, with the choice: "Automatic (English)", or a language's name.
 #: rust/src/library.rs
@@ -10703,6 +10709,207 @@ msgstr "Elige un diseño"
 #: rust/src/plannersheet.rs
 msgid "Tap a tab with your finger to go there."
 msgstr "Toca una pestaña con el dedo para ir allí."
+
+#. TRANSLATORS: the marks on the profile page, each under a small round seal, a month under it ("Mar 2025"). Something
+#. the owner did once and keeps; plain words, no praise. 288 px at 34 to 40 px on one line: 16 letters at the most.
+#: rust/src/profileview.rs
+msgctxt "mark"
+msgid "First notebook"
+msgstr "Primer cuaderno"
+
+#: rust/src/profileview.rs
+msgctxt "mark"
+msgid "A hundred pages"
+msgstr "Cien páginas"
+
+#: rust/src/profileview.rs
+msgctxt "mark"
+msgid "A thousand pages"
+msgstr "Mil páginas"
+
+#. TRANSLATORS: as "First notebook": five pages of drawings, more or less (the count is an estimate).
+#: rust/src/profileview.rs
+msgctxt "mark"
+msgid "First drawings"
+msgstr "Primeros dibujos"
+
+#: rust/src/profileview.rs
+msgctxt "mark"
+msgid "First pixel art"
+msgstr "Primer pixel art"
+
+#. TRANSLATORS: as "First notebook": the first page of a document (a PDF, a book) that was written on.
+#: rust/src/profileview.rs
+msgctxt "mark"
+msgid "First markup"
+msgstr "Primer apunte"
+
+#: rust/src/profileview.rs
+msgctxt "mark"
+msgid "First typed note"
+msgstr "Primera nota"
+
+#. TRANSLATORS: as "First notebook": all the ink ever written, laid end to end, is a kilometer long.
+#: rust/src/profileview.rs
+msgctxt "mark"
+msgid "Kilometer of ink"
+msgstr "Un km de tinta"
+
+#. TRANSLATORS: as "First notebook": every pen in the tool picker has been used.
+#: rust/src/profileview.rs
+msgctxt "mark"
+msgid "Every pen"
+msgstr "Cada herramienta"
+
+#. TRANSLATORS: the headings of the profile page's blocks, drawn in capitals over a line. This one is over the list
+#. of what the ink adds up to (strokes, pages, notebooks): a book of accounts. About 20 letters.
+#: rust/src/profileview.rs
+msgctxt "profile"
+msgid "Ledger"
+msgstr "Cuentas"
+
+#. TRANSLATORS: a heading of the profile page: the marks earned (First notebook, A hundred pages), each a seal like a
+#. stamp in a passport.
+#: rust/src/profileview.rs
+msgctxt "profile"
+msgid "Stamps"
+msgstr "Sellos"
+
+#. TRANSLATORS: under "Stamps" on one's own profile page while no mark was earned yet.
+#: rust/src/profileview.rs
+msgctxt "profile"
+msgid "None yet."
+msgstr "Aún ninguno."
+
+#. TRANSLATORS: a heading of the profile page: one to three pages or drawings the owner chose to show.
+#: rust/src/profileview.rs
+msgctxt "profile"
+msgid "Featured"
+msgstr "Destacado"
+
+#. TRANSLATORS: under "Featured" on one's own profile page while nothing is chosen. 620 px at 34 to 40 px, two lines.
+#: rust/src/profileview.rs
+msgctxt "profile"
+msgid "Choose a page or a drawing."
+msgstr "Elige una página o un dibujo."
+
+#. TRANSLATORS: a heading of the profile page: a bookshelf, one to four notebooks shown as plain covers with titles.
+#: rust/src/profileview.rs
+msgctxt "profile"
+msgid "Shelf"
+msgstr "Estante"
+
+#. TRANSLATORS: under "Shelf" on one's own profile page while no notebook is chosen. 620 px at 34 to 40 px, two lines.
+#: rust/src/profileview.rs
+msgctxt "profile"
+msgid "Choose notebooks to show."
+msgstr "Elige cuadernos para mostrar."
+
+#. TRANSLATORS: a heading of the profile page: a few lines of the owner's handwriting.
+#: rust/src/profileview.rs
+msgctxt "profile"
+msgid "A note"
+msgstr "Una nota"
+
+#. TRANSLATORS: under "A note" on one's own profile page while it is empty. 620 px at 34 to 40 px, two lines.
+#: rust/src/profileview.rs
+msgctxt "profile"
+msgid "Write a few lines."
+msgstr "Escribe unas líneas."
+
+#. TRANSLATORS: what stands between the thousands of a number ("128,400"): a comma, a point or a (no-break) space.
+#: rust/src/profileview.rs
+msgctxt "thousands"
+msgid ","
+msgstr " "
+
+#. TRANSLATORS: a month and its year on the profile page, "March 2025" or "Mar 2025": %s the month's name, %d the year.
+#. "%2$d %1$s" puts the year first.
+#: rust/src/profileview.rs
+#, c-format
+msgctxt "month and year"
+msgid "%s %d"
+msgstr "%s %d"
+
+#. TRANSLATORS: in the place of the name on one's own profile page while none is typed. 620 px, one line.
+#: rust/src/profileview.rs
+msgctxt "profile"
+msgid "Your name"
+msgstr "Tu nombre"
+
+#. TRANSLATORS: in the place of a number on the profile page while the pages are being counted for the first time.
+#: rust/src/profileview.rs
+msgctxt "profile"
+msgid "Counting..."
+msgstr "Contando..."
+
+#: rust/src/profileview.rs
+msgctxt "ledger"
+msgid "Favorite tool"
+msgstr "Más usada"
+
+#. TRANSLATORS: a line of the profile page's Ledger: how many strokes of a pen, all pages together ("128,400").
+#: rust/src/profileview.rs
+msgctxt "ledger"
+msgid "Strokes"
+msgstr "Trazos"
+
+#. TRANSLATORS: a line of the profile page's Ledger: how many pages have ink on them ("1,212").
+#: rust/src/profileview.rs
+msgctxt "ledger"
+msgid "Pages"
+msgstr "Páginas"
+
+#: rust/src/profileview.rs
+msgctxt "ledger"
+msgid "Notebooks"
+msgstr "Cuadernos"
+
+#. TRANSLATORS: a line of the profile page's Ledger, what the pages are mostly for: "Mostly ... writing 61, drawing 22".
+#: rust/src/profileview.rs
+msgctxt "ledger"
+msgid "Mostly"
+msgstr "Sobre todo"
+
+#. TRANSLATORS: a line of the profile page's Ledger, the month the oldest notebook was made: "Since ... March 2025".
+#: rust/src/profileview.rs
+msgctxt "ledger"
+msgid "Since"
+msgstr "Desde"
+
+#. TRANSLATORS: what the pages are mostly for, on the profile page: %d is a share in percent, without its sign, and
+#. several stand on a line with commas between: "writing 61, drawing 22, pixel art 9". Lowercase.
+#: rust/src/profileview.rs
+#, c-format
+msgctxt "ledger"
+msgid "writing %d"
+msgstr "escritura %d"
+
+#: rust/src/profileview.rs
+#, c-format
+msgctxt "ledger"
+msgid "drawing %d"
+msgstr "dibujo %d"
+
+#. TRANSLATORS: as "writing %d": pages of documents (a PDF, a book) that were written on.
+#: rust/src/profileview.rs
+#, c-format
+msgctxt "ledger"
+msgid "marked up %d"
+msgstr "anotación %d"
+
+#: rust/src/profileview.rs
+#, c-format
+msgctxt "ledger"
+msgid "pixel art %d"
+msgstr "pixel art %d"
+
+#. TRANSLATORS: as "writing %d": notes typed on a keyboard, counted as pages.
+#: rust/src/profileview.rs
+#, c-format
+msgctxt "ledger"
+msgid "typing %d"
+msgstr "texto %d"
 
 #: rust/src/quick.rs
 msgid "Quick settings"

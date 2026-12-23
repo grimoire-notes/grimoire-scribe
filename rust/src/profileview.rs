@@ -748,78 +748,94 @@ fn ledger_columns(n: usize, w: i32) -> Vec<(std::ops::Range<usize>, i32, i32)> {
     vec![(0..half, 0, cw), (half..n, w - cw, cw)]
 }
 
-/// A line each, and one more for the longest value.
+/// The ledger set in type for columns `w` wide: its size, and each line's value in one line or two.
+struct Set {
+    px: f32,
+    values: Vec<Vec<String>>,
+}
+
+/// The value of `f` at `px` beside its label, with a leader of three dots and their air between them, and what does not go
+/// there on a line under it: whole shares of the pages, or the words of a name (`two`). None where that does not hold it;
+/// the smallest shares may go.
+fn ledger_line(f: &Fact, px: f32, w: i32, two: bool) -> Option<Vec<String>> {
+    let width = |t: &str| font_measure(FontFace::Regular, px, t);
+    let room = w - width(f.label) - 2 * AIR - 40;
+    let shares = f.value.len() > 1;
+    let (parts, with, end) = if shares { (f.value.iter().map(String::as_str).collect::<Vec<_>>(), ", ", ",") } else { (f.value[0].split(' ').collect(), " ", "") };
+    let all = parts.join(with);
+    if width(&all) <= room {
+        return Some(vec![all]);
+    }
+    if !shares && !two {
+        return None;
+    }
+    let n = (1..parts.len()).rev().find(|n| width(&(parts[..*n].join(with) + end)) <= room)?;
+    let m = (n + 1..=parts.len()).rev().find(|m| width(&parts[n..*m].join(with)) <= w).filter(|m| shares || *m == parts.len())?;
+    Some(vec![parts[..n].join(with) + end, parts[n..m].join(with)])
+}
+
+/// All of it at one size: the page's text, or the captions', whichever has a pen's name whole beside its label; then with the
+/// name on two lines, and last the smallest there is.
+fn ledger_set(f: &[Fact], w: i32, body: f32, caption: f32) -> Set {
+    let small = ui_small_size();
+    let set = |px: f32, two: bool| f.iter().map(|f| ledger_line(f, px, w, two)).collect::<Option<Vec<_>>>().map(|values| Set { px, values });
+    let any = || Set { px: small, values: f.iter().map(|f| ledger_line(f, small, w, true).unwrap_or_else(|| vec![f.value[0].clone()])).collect() };
+    set(body, false).or_else(|| set(caption, false)).or_else(|| set(body, true)).unwrap_or_else(any)
+}
+
+/// The rows it is given: a line each, one more for the shares, and one for a name with too many letters to stand beside its
+/// label. By their number, not their width: the page is arranged alike in every look, with its stickers where they were put.
 fn ledger_rows(v: &View, w: i32) -> i32 {
     let f = facts(v);
-    if f.is_empty() {
-        return 0;
-    }
-    let lines = |r: std::ops::Range<usize>| f[r].iter().map(|f| f.value.len().clamp(1, 2) as i32).sum::<i32>();
-    1 + ledger_columns(f.len(), w).into_iter().map(|c| lines(c.0)).max().unwrap_or(0)
+    let lines = |f: &Fact, w: i32| 1 + (f.value.len() > 1 || (f.label.chars().count() + f.value[0].chars().count()) as i32 * LETTER > w) as i32;
+    let most = ledger_columns(f.len(), w).into_iter().map(|c| f[c.0].iter().map(|f| lines(f, c.2)).sum::<i32>()).max().unwrap_or(0);
+    if most == 0 { 0 } else { 1 + most }
 }
+/// A letter's width as the ledger's rows are counted, the widest face's at the page's size.
+const LETTER: i32 = 20;
 
 fn ledger_draw(d: &mut Draw, r: Rect) {
     let f = facts(d.v);
-    for (lines, x, w) in ledger_columns(f.len(), r.w) {
-        // (the rows there are beyond one a line go to the values that would take two)
+    let columns = ledger_columns(f.len(), r.w);
+    let set = ledger_set(&f, columns[0].2, d.body, d.caption);
+    for (lines, x, w) in columns {
+        // (with fewer rows than it takes, the smallest shares go first)
         let mut spare = r.h / ROW - 1 - lines.len() as i32;
         let mut y = r.y + ROW;
-        for f in f[lines].iter().take((r.h / ROW - 1).max(0) as usize) {
-            let two = spare > 0 && f.value.len() > 1;
-            let used = d.fact(Rect::new(r.x + x, y, w, ROW), f, two);
-            spare -= used - 1;
-            y += used * ROW;
+        for (f, value) in f[lines.clone()].iter().zip(&set.values[lines]).take((r.h / ROW - 1).max(0) as usize) {
+            let two = value.len() > 1 && spare > 0;
+            d.fact(Rect::new(r.x + x, y, w, ROW), f, if two { value } else { &value[..1] }, set.px);
+            spare -= two as i32;
+            y += (1 + two as i32) * ROW;
         }
     }
 }
 
 impl Draw<'_> {
-    /// A line of the ledger in r, a row high: the label, the leader, the value at the right, and where it is too long and
-    /// there is room for it (`two`) the rest of it under that. The rows it took.
-    fn fact(&mut self, r: Rect, f: &Fact, two: bool) -> i32 {
+    /// A line of the ledger in r, a row high: the label, the leader, the value at the right, and what is left of the value on
+    /// the row under it.
+    fn fact(&mut self, r: Rect, f: &Fact, value: &[String], px: f32) {
         let face = FontFace::Regular;
-        let join = |v: &[String]| v.join(", ");
-        // (three dots and the air at both ends: a leader shorter than that is none)
-        let room = |px: f32| r.w - font_measure(face, px, f.label) - 2 * AIR - 40;
-        // as large as the page's text where the value goes on the lines it has so, else a size down
-        let split = |px: f32| {
-            let fits = |v: &[String], w: i32| font_measure(face, px, &(join(v) + if v.len() < f.value.len() { "," } else { "" })) <= w;
-            let first = (1..=f.value.len()).rev().find(|n| fits(&f.value[..*n], room(px)))?;
-            match first {
-                n if n == f.value.len() => Some((n, n)),
-                n if two => (n + 1..=f.value.len()).rev().find(|m| font_measure(face, px, &join(&f.value[n..*m])) <= r.w).map(|m| (n, m)),
-                n => Some((n, n)),
-            }
-        };
-        let (body, small) = (self.body, ui_small_size());
-        let (px, (first, last)) = match (split(body), split(small)) {
-            // (a size down only where it brings a whole value, and what does not go at either is the smallest shares)
-            (Some(s), _) if s.1 == f.value.len() || f.value.len() > 1 => (body, s),
-            (_, Some(s)) => (small, s),
-            _ => (small, (1, 1)),
-        };
         let (asc, desc) = (font_ascent(face, px), font_descent(face, px));
         let base = |row: i32| r.y + row * ROW + (ROW - asc - desc) / 2 + asc;
+        let label = font_measure(face, px, f.label);
         font_draw(self.c, face, px, r.x, base(0), f.label, 0);
         let gray = if f.known { 0 } else { ui_gray(96) };
-        let line = |d: &mut Self, row: i32, text: &str| {
-            let w = font_measure(face, px, text).min(r.w);
+        for (k, text) in value.iter().enumerate() {
+            let k = k as i32;
+            let w = font_measure(face, px, text).min(if k == 0 { r.w - label - AIR } else { r.w });
             let x = r.x + r.w - w;
             // (drawn as a label is: what is cut is heard of)
-            font_draw_left(d.c, face, px, Rect::new(x, base(row) - asc, w, asc + desc), text, gray);
-            x
-        };
-        let more = if last > first { "," } else { "" };
-        let x = line(self, 0, &(join(&f.value[..first]) + more));
-        ui_leader(self.c, r.x + font_measure(face, px, f.label) + AIR, x - AIR, base(0));
-        // (the whole line is its words: a sticker on its dots would part the label from its number)
-        self.word(r.x, r.y, r.w, ROW);
-        if last > first {
-            let x = line(self, 1, &join(&f.value[first..last]));
-            self.word(x, r.y + ROW, r.x + r.w - x, ROW);
-            return 2;
+            let end = value.len() == 1 || k > 0;
+            font_draw_left(self.c, face, px, Rect::new(x, base(k) - asc, w, asc + desc), if end { text.trim_end_matches(',') } else { text }, gray);
+            // (the whole line is its words: a sticker on its dots would part the label from its number)
+            if k == 0 {
+                ui_leader(self.c, r.x + label + AIR, x - AIR, base(0));
+                self.word(r.x, r.y, r.w, ROW);
+            } else {
+                self.word(x, r.y + k * ROW, w, ROW);
+            }
         }
-        1
     }
 }
 
@@ -830,7 +846,7 @@ const SEAL_SIDE: i32 = 100;
 const SEAL_PITCH: i32 = 4 * ROW;
 /// The narrowest a mark is, its name under it, and what is between two.
 const SEAL_CELL: i32 = 288;
-const SEAL_BETWEEN: i32 = 24;
+const SEAL_BETWEEN: i32 = 20;
 
 /// The marks that were earned and are known here, in the order they came.
 fn marks(v: &View) -> Vec<(&'static Mark, Option<Month>)> {
@@ -857,10 +873,21 @@ fn stamps_draw(d: &mut Draw, r: Rect) {
         ui_seal(d.c, Rect::new(x, y, SEAL_SIDE, SEAL_SIDE), &mark.seal);
         d.word(x, y, SEAL_SIDE, SEAL_SIDE);
         let under = Rect::new(x, y + SEAL_SIDE + 4, cell, ROW);
-        let h = d.label(under, c_("mark", mark.name), d.caption, 1, 0, false);
+        d.under_seal(under, c_("mark", mark.name), 0);
         if let Some(m) = month {
-            d.label(Rect { y: under.y + h, ..under }, &month_text(*m, true), d.caption, 1, ui_gray(96), false);
+            d.under_seal(Rect { y: under.y + d.line_h(d.caption), ..under }, &month_text(*m, true), ui_gray(96));
         }
+    }
+}
+
+impl Draw<'_> {
+    /// A mark's name, or its month: one line at the captions' size, all of them alike. A name too long for that is cut, and
+    /// the fit check (docs/SIM.md) hears of it: a shorter one is wanted, not a smaller one.
+    fn under_seal(&mut self, r: Rect, text: &str, gray: u8) {
+        let f = FontFace::Regular;
+        let h = self.line_h(self.caption);
+        font_draw_left(self.c, f, self.caption, Rect { h, ..r }, text, gray);
+        self.word(r.x, r.y, font_measure(f, self.caption, text).min(r.w), h);
     }
 }
 

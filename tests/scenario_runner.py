@@ -739,7 +739,7 @@ def l10n(args, hooks):
                 for layout in ('two', 'column'):
                     n = f'profile-{layout}-{lang}-{style}'
                     t = task(n, 'tests/l10n/profile.qs', f'{b}/scen/l10n/{n}',
-                             [('GRIMOIRE_LANG', lang), ('GRIMOIRE_CHECK_FIT', '1'), ('GRIMOIRE_BG_DELAY_MS', '3000')], inis[style], 1.0)
+                             [('GRIMOIRE_LANG', lang), ('GRIMOIRE_CHECK_FIT', '1'), ('GRIMOIRE_BG_DELAY_MS', '1500')], inis[style], 1.0)
                     t.generate = f'tests/profile_fixture.py --every --layout {layout}'
     for t in tasks:
         t.serial = t.name in args.serial
