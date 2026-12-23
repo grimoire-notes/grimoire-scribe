@@ -289,9 +289,9 @@ what each page's ink adds up to), `BgKind::InkLedger` in bgjob.rs and `compact_l
 page shows it: it calls `inkledger_refresh` as it opens and reads `inkledger_totals`.
 
 The profile page (2.5, issue #659, docs/DESIGN.md, The profile page) is Rust only: `profile.rs` (`ScreenId::Profile`, 7;
-SCR_COUNT 8 here), `profileview.rs`, `profilelayout.rs`, `profilefile.rs` (root/profile/), and for changing it (issue #662) `profileedit.rs`, `inkbox.rs`,
+SCR_COUNT 8 here), `profileview.rs`, `profilelayout.rs`, `profilefile.rs` (root/profile/), and for changing it (issue #662) `profilesheets.rs`, `profileedit.rs`, `inkbox.rs`,
 `liveink.rs` (the editor's live ink calls, moved out of editor.rs), the pixel editor's `PixTarget` and `keyboard_open_limited`, `ui_leader` and `ui_seal` in ui.rs,
-`ui_in_look` in theme.rs, Settings' Profile row, the `profile.*` probes. The C tree's Files would list the folder
+`ui_in_look` in theme.rs, Settings' Profile row, the owner's picture in the home's header (library.rs `profile_door`), the `profile.*` probes. The C tree's Files would list the folder
 root/profile/ as any folder; it reads nothing in it.
 
 Text notes (2.4, issue #405) are Rust only too: `textedit.rs`, `notemd.rs` and `textnote.rs`, `ScreenId::Text`

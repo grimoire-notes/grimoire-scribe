@@ -74,6 +74,17 @@ ways, the Graph's Notes island). Not run on a Scribe yet: the device checks are 
   and SPC f s); `jk`-style insert-state keys of plain letters; describe-function. Its 43 new texts show in English in
   Polish and Japanese until they are translated.
 
+## The profile page (2.5, issues #659 and #662): what waits
+
+Built (Rust only; docs/DESIGN.md, The profile page): the page, and Arrange, where it is set up. Not run on a device yet:
+docs/TESTING.md's "2.5, the profile page". Waiting:
+
+- **The page's own theme and font**: its file has a place for both and the page is drawn in them; nothing on the screen sets them.
+- **Ink in a box has no draft**: a line, a note or a picture being written is lost when Grimoire is stopped with the box open (a
+  sleep and a turn keep it). The pixel editor has one.
+- **A tail longer than 20 px** of the page under the line's rule is cut there, for the typed line begins under it.
+- **Arrange by a keyboard's or a controller's shortcuts**: Back works at every depth; Undo's shortcut does nothing here yet.
+
 ## Custom layouts and planners (2.5, issue #493): what waits, and what is for the owner
 
 Built on branch layout-int (Rust only; docs/DESIGN.md, Custom layouts and planners; docs/FORMAT.md, Page layouts):

@@ -64,7 +64,7 @@ A desktop simulator (SDL3) and an SDL-free headless script runner exist for deve
 | editor.h/.c | the notebook editor, live ink, eraser, floating panel, page nav, autosave, read-only pages | app, page, history, store |
 | pensettings.h/.c | per-tool sensitivity screen: sliders, curve graph, live readout, test pad | app, brush, ui |
 | calibrate.h/.c, calib_fit.h/.c | pen + touch calibration (tap crosshairs); the fit, and scaling a calibration to another panel (`calib_to_panel`) | app, input |
-| profile.rs, profileview.rs, profilelayout.rs, profilefile.rs, profileedit.rs | (the Rust build only) the profile page: its screen, the page drawn with its blocks, where they go, its file, the changes made to it (The profile page, below) | app, inkledger, store, ui, theme |
+| profile.rs, profilesheets.rs, profileview.rs, profilelayout.rs, profilefile.rs, profileedit.rs | (the Rust build only) the profile page: its screen, as it is looked at and as it is arranged, the sheets over it, the page drawn with its blocks, where they go, its file, the changes made to it (The profile page, below) | app, inkledger, store, ui, theme, inkbox, pixelart, stickersheet, notebookpicker |
 | inkbox.rs, liveink.rs | (the Rust build only) ink in a box: a sheet to write or draw in, and what it shares with the editor's live ink (The profile page, below) | app, page, history, ui |
 | display.h + display_fbink.c | Kindle e-ink output through FBInk, the screen guard's readback, refresh health, live ink and the color panel's wait | FBInk, fbcheck |
 | input.h + input_evdev.c | Kindle pen/touch/power evdev input, EVIOCGRAB, calibration mapping, the power service watcher | linux, power, pensync |
@@ -6112,19 +6112,20 @@ against its links, relink, today), the builder's fit and gesture tests in `layou
 memory and on disk and on a planner, erasing on two planner day pages), `test_doclinks.rs` (a planner's PDF), and the
 scenarios z_layout_*, z_layout_host_* and z_planner_*.
 
-## The profile page (2.5, issue #659; Rust only)
+## The profile page (2.5, issues #659 and #662; Rust only)
 
 One page about the notebook's owner, set as a title page is: a picture, a name, a line by hand, what their ink adds up to,
-marks earned, notebooks on a shelf. The first row of Settings opens it, named by the owner's name once there is one. So far
-the page is shown and nothing on it can be changed there: what it holds is what profile.ini says, and before there is one
-the page a new owner has: a plate in dashes, "Your name", Ledger, Stamps and Shelf.
+marks earned, notebooks on a shelf. The first row of Settings opens it, named by the owner's name once there is one; and once
+there is a name or a picture, the home's header has the picture itself as a button left of Search (`profile_door`; a card
+while there is only a name), on the home's top level and not in a folder, with nothing else moved by it. A new owner has a
+page too: a plate in dashes, "Your name", Ledger, Stamps and Shelf. What they do with it is Arrange, below.
 
 **What it is not** is as much a rule as what it is, for whatever is added to it: nothing counts up to something, nothing is
 compared with anybody or with last month, no mark is shown that was not earned, no block that is empty is shown to anybody
 but the owner, no number asks to be made larger. The page has no frame but its own and its pictures', and two sizes of text
 under the name (a third, smaller, only where a language's words need it), and nothing on it moves.
 
-Four files, each of which can be read without the others:
+These files, each of which can be read without the others:
 
 - **profilefile.rs** reads and writes the folder `root/profile/` (docs/FORMAT.md, The profile). It treats every file as a
   stranger's, since a page will come from another device: every length and count has a limit, every text is cleaned, a
@@ -6132,7 +6133,7 @@ Four files, each of which can be read without the others:
   is kept. Works, stickers and lines are copies, so the page never needs the notebook they came from.
 - **profilelayout.rs** says where blocks go. It knows rows and pixels and no block, theme or font.
 - **profileview.rs** draws: `profile_draw(canvas, &View) -> PageDrawn` and the table of the blocks.
-- **profile.rs** is the screen: the header, Back, the count, the refresh.
+- **profile.rs** is the screen: the header and the buttons, Arrange, the count, the refresh; **profilesheets.rs** the sheets over it.
 
 **One canvas.** The page is always 1760 by 2016 px at 300 dpi, drawn whole and kept, and the screen shows that canvas: 1:1
 under the header where there is room (1860x2480, 1920x2560), and smaller as a whole where there is not (held sideways, a
@@ -6140,8 +6141,8 @@ under the header where there is room (1860x2480, 1920x2560), and smaller as a wh
 through that one scale (`Shown`), which every control on the page has to go through. Showing somebody else's page, a page
 as a picture and a page on another screen are the same drawing.
 
-What a screen has over is under the page, not half of it above: buttons will stand there, and a page that moved up as they
-came would be another page. Where it is shown smaller it takes three quarters, a half, a size at which the units of four
+What a screen has over is under the page, not half of it above: the buttons stand there. On a screen held sideways they stand
+beside the page, and on a small one upright they are a lower row, so that the page is as large as it can be (`Places`). Where it is shown smaller it takes three quarters, a half, a size at which the units of four
 pixels it is drawn in are whole pixels, if that is hardly less than there is room for; its lines are then a unit thick, not
 half of one, so that none comes out thinner than the next, and its quiet words are black (`View::shown_w`). It is drawn
 again for that when a turn changes its size, and at no other time.
@@ -6174,7 +6175,8 @@ begin on one row have one line across the page.
 **The masthead.** The picture's inside is 384 px a side over the name, 256 beside it, which 16, 32 or 64 cells fill in whole
 pixels; a theme with relief has its well's lines round that, none of them on the picture, and in one drawn in units the
 cells are whole units too. The name begins where everything under it does: the white that a large letter keeps before
-itself is taken off. The typed line is as near the page's text as it goes on one line, down to a caption, and on two where
+itself is taken off. The line by hand is written on a rule, 84 px of it over that and 20 under it for the tails of its
+letters, which end before the typed line begins. The typed line is as near the page's text as it goes on one line, down to a caption, and on two where
 that is not enough.
 
 **A block** is a row of `BLOCKS`: its word in profile.ini, its heading, its least and most rows, how many it fills at a width,
@@ -6208,7 +6210,43 @@ put over it, and is not drawn where there is no place.
 A sticker is up to 336 px a side, its white edge outside that, and one that is asked for larger than its ink was drawn has its
 strokes drawn larger, not its pixels.
 
-**Changing it** (issue #662) is in parts that need no screen, each tested by itself:
+**Arrange** (issue #662) is where the owner makes it theirs, and it is the same screen: the button under the page changes the
+header to Arrange, Undo and Done and the button to Layout, Add and Stickers, and the page itself, drawn by the same call at
+the same place, does not move by a pixel. Everything is kept as it is made. There is nothing to save and nothing to throw
+away: Done and Back say the same.
+
+- **What is on the page for it** is drawn by the screen over the page, in the viewer's look and never on the page's canvas:
+  left of each block's heading a grip and at its right end an x. They are about 20 px and have 118 px for a finger whatever
+  size the page is shown at, and where two come nearer than that each has its half (`mark_targets`). A tap on a block or on
+  the masthead opens its sheet. While the page is only looked at none of this is there, and what answers a tap is what asks
+  for something (`PageDrawn::asks`: the empty plate, "Your name", "Choose notebooks to show."), which opens the sheet that fills it.
+- **A block moves by two taps**: its grip, then where it goes; the row says so meanwhile, with Cancel. Dragged by its grip it does
+  the same at the lift, and only an outline follows. It takes the place of the block it is put on, or of the nearest one
+  where it is put on paper. The masthead stays where it is.
+- **The x** takes a block off, with what it holds and its choices kept for when **Add** puts it back. Add lists every block there is:
+  On the page, a button, or No room.
+- **Layout** draws the three layouts as this page would be in each (`profile_places`), says under one which block it has no room for,
+  and has the four papers and Start over, which puts back the layout, the paper, the blocks' order and the stickers' places
+  and asks first. It never touches what was written, drawn or chosen.
+- **You** (the masthead) has the picture, the name and the two lines. The picture is made of pixels or drawn: the pixel editor
+  opens with the one there is, and with another number of cells on an empty grid, the old one an Undo away and on the page until Use as picture.
+- **Featured artwork** takes a work from Stickers or from a page of a notebook, each picked where it is always picked
+  (`stickersheet_open_to_pick`, `NotebookPicker::start_ink`); **Notebook shelf** is the library with four ticks, the ones on the shelf
+  first; **Ledger** is its lines, ticked. **A note** opens the ink box, and Stamps say that they come by themselves.
+- **A sticker** chosen lies at the nearest free place to the middle of the page's edge, picked; then it is dragged, or a tap says
+  where it goes, and the row has its five sizes and Take off. Put on a word or on another sticker it is back where it was, and a toast says why.
+- **Undo** takes back what was arranged, 32 steps for as long as the page is open, and also a picture, a line or a note that was
+  taken off, for which there is no other way back. What was typed or written anew is changed where it was made.
+- **What a hand does.** The contact that came first has the screen to its lift. The hand that holds the pen moves nothing on the page: a
+  finger there does nothing while the pen is at the glass or was a second ago, and the buttons take it always.
+  After Arrange, Done and a question a second tap at one place is none on what has come there (`app_ask`).
+- **What goes to the panel.** After each contact the screen is drawn whole and the box of what is different is refreshed, once, as the
+  app's other sheets are; a drag refreshes its outline's four sides, fast, and its lift cleans what they went over.
+- **A turn, a sleep, a write that fails.** Both leave every state, sheet and box as it is, the stroke under way kept. What cannot be
+  written is not on the page either: the toast says so, and a box, a keyboard or the pixel editor stays open with what is in
+  it. A page that a newer version wrote is shown, and Arrange says why it stays as it is.
+
+**The parts of it that need no screen** are tested by themselves:
 
 - **profileedit.rs**: every change is a function of the `Profile`: a block to another's place, off, on again; a layout, a paper, a
   line of the ledger; a sticker's place and size. `ProfileSteps::change` makes one, writes what is different, and leaves the
@@ -6232,7 +6270,7 @@ as a page stores it (`ink_sample`); the brush puts it on the canvas and its box 
 while the pen is down; what the fast refreshes left is sent once more in grays when the pen rests (`ink_paused`, `ink_settle`), and
 the buttons that changed go with that, not before. The strokes are kept in the target's px, 300 to the inch, and drawn `k`
 times larger by drawing them at `k` times the density: that is a page at that zoom, so the ink on the screen is the ink
-that is kept, and a pen's line has its own width where it will be seen. `k` is what the screen has room for, 3 at the most: 1.5 and
+that is kept, and a pen's line has its own width where it will be seen. The rule a line is written on is laid over the area as it is shown and is no part of the ink, so an eraser leaves it. `k` is what the screen has room for, 3 at the most: 1.5 and
 more for the line, the picture and a note in half the page's width; on a screen of 1404 px upright a note in the wide column has
 1.3, and one across the page is written about as large as the screen shows the page. Smoothing is done in the screen's px, so the hand feels a page's. A stroke that
 leaves the area ends at its edge; a contact is one step of Undo. The pen is the notebook's last one if it is a pen of ink
@@ -6261,8 +6299,11 @@ is not open, but the name on Settings' row, which is read once.
 
 **Tests**: each file's own (`cargo test --features sim --lib profile`), among them that no layout cuts or overlaps anything
 with any order and number of blocks, that a page is arranged alike in every look, that no sticker covers a word and that
-a look at the page writes over no file that did not read or that a newer version wrote; tests/scenarios/z_profile_1_page.qs and z_profile_2_first.qs; the language runs
+a look at the page writes over no file that did not read or that a newer version wrote; tests/scenarios/z_profile_*.qs, where 3 to 9 do by taps and strokes what a person does (a first page from nothing, moving, works,
+stickers, a full storage, a turn on every sheet, the next day); `every_sheet_fits_every_screen`, which draws every state and
+sheet in every language, theme and size; the language runs
 `profile-two-*` and `profile-column-*`, a page with every block, every mark and the longest pen's name. The notebooks and
 the page they show are made by tests/profile_fixture.py, and tests/profile_pictures.py makes the page's pictures from them,
-in every layout and theme: a change of the drawing is looked at there before it is called done.
+in every layout and theme, and with `--arranging` those of Arrange and its sheets: a change of the drawing is looked at
+there before it is called done.
 

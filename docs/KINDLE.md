@@ -1480,7 +1480,12 @@ earned and a shelf of notebooks. Grimoire counts your ink when you open the page
 "Counting..." until the numbers are there, which takes longer the more you have written, and you may leave the page
 meanwhile. Afterwards it opens with the numbers of last time and brings them up to date. A mark you earned stays, also when
 you delete the notebook it came from. What the page holds is in `grimoire/profile/` on this device and goes nowhere: it is
-in no export, no share and no log. In this version the page is shown but cannot be set up on the device yet.
+in no export, no share and no log. Arrange, under the page, is where you make it yours. Tap your picture's place for your name, your picture (in pixels, or
+drawn with the pen), a line in your own hand and a typed one. Tap a block for what it shows: drawings from Stickers or from a page of a notebook, up to four notebooks,
+the ledger's lines, a note written with the pen. The dots beside a heading pick its block up, and the next tap says where it
+goes; the x takes it off, and Add puts it back as it was. Layout has three ways to lay the page out and four papers;
+Stickers lays one of yours on the page, to be moved, sized and taken off. Everything is kept as you make it, Undo takes it
+back, and Done or Back leaves. Once there is a name or a picture, the Library's header has your picture beside Search: it opens the page.
 With Enable shortcuts on, a paired keyboard types into whichever of Grimoire's keyboards is open (a name, Find, a
 page number, a password, a search): its letters, digits, punctuation and Space as the keys do (the US layout, with
 Shift), Backspace deletes, Enter is Done and Esc is Cancel; with none open its keys do what they did.

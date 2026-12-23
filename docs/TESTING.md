@@ -4371,11 +4371,14 @@ Not yet run on a device. On a Kindle Scribe:
    Literata in Retro, and the other two as they were?
 5. **An app and a widget** you have installed: do their buttons, sheets and text draw in the style, with nothing cut?
 
-## 2.5, the profile page (issue #659): its tests, its pictures and device checks
+## 2.5, the profile page (issues #659 and #662): its tests, its pictures and device checks
 
-What holds it: the tests in profilefile.rs, profilelayout.rs, profileview.rs and profile.rs (`cargo test --features sim --lib
-profile`), tests/test_fsview.rs for the folder, z_profile_1_page.qs (a page with everything on it, the count behind it,
+What holds it: the tests in profilefile.rs, profilelayout.rs, profileview.rs, profileedit.rs, inkbox.rs and profile.rs
+(`cargo test --features sim --lib profile inkbox`), tests/test_fsview.rs for the folder, z_profile_1_page.qs (a page with everything on it, the count behind it,
 sideways, back) and z_profile_2_first.qs (the page of a new owner, whose ink is counted while a finger is on Back),
+z_profile_3 to z_profile_9 (Arrange, by taps and strokes: a first page from nothing to its picture on the home, moving, taking off
+and undoing, works and stickers, a full storage and parts that do not read, a newer version's page, a turn and a sleep on
+every sheet, the next day),
 z_page_management.qs (the page opened from a notebook's Settings, and its X), y_all_screens, and `make l10n-check`'s
 `profile-two-*` and `profile-column-*` (every block and every mark, in each language and style).
 
@@ -4386,7 +4389,8 @@ python3 -I tests/profile_pictures.py OUT [NAME...]
 ```
 
 makes 17 of them in OUT: each layout in each style, the first page in each, the 57 px text to compare, a 1404x1872 screen and
-one held sideways. After a change of the drawing look at all of them at full size: a page can pass every test and be ugly.
+one held sideways; with `--arranging` before OUT, 23 more: Arrange, each of its sheets and boxes and the home with the picture
+in its header. After a change of the drawing look at all of them at full size: a page can pass every test and be ugly.
 
 Not yet run on a device. On a Kindle Scribe:
 
@@ -4398,6 +4402,36 @@ Not yet run on a device. On a Kindle Scribe:
    smallest text readable at arm's length?
 4. **Sideways, and on a smaller screen**: is the whole page there, each line as thick as the next and its text still readable?
 5. **Writing during a count**: open the page in a large library, go back at once and write. Is the ink as quick as ever?
+
+Arrange, not yet run on a device either. On a Kindle Scribe and on a Supernote, with somebody who has not seen it where that can be:
+
+1. **The feel of ink in the box**, above all the rest: Arrange, a tap on the picture's place, Write it, and write a line; then the same
+   words on a notebook's page. Is it the same: as near the pen's tip, as quick, as dark, the pressure alike? Write fast, with loops
+   and dots, for half a minute, with the hand on the glass. Is a stroke ever late, broken or missing, does the hand leave a mark or
+   press a button, and does the screen flash while the pen is down? When the pen rests, does the line turn from the fast
+   black to its own gray edges once, and only there? On the Supernote: does the ink that the system draws under the pen lie on
+   the ink that stays, in the box as on a page, and is none of it outside the box?
+2. **Erasing in the box** with Erase, with the pen's eraser end and with its button: is it the notebook's eraser, and does the rule
+   under the line stay? Undo, Clear, Undo.
+3. **On the rule**: write a word with a g and a y on it. Is it on the page as it was in the box, its tails whole or ending cleanly
+   above the typed line?
+4. **The note and a drawn picture**, the same as the line. Shade part of the picture. Is a long note still quick at its end?
+5. **A first page**, with the clock running: name, picture, line, three notebooks, a sticker, Done. Two minutes? Where did a tap do
+   something else than it looked like, and what was looked for and not found?
+6. **The dots and the x beside a heading**: does a finger hit the one that was meant, also on a page shown smaller? Two
+   that are side by side (Layout, Board)?
+7. **A drag**, of a block by its dots and of a sticker, by finger and by pen: does the outline keep up well enough to aim, and is
+   the way it went clean after the lift, with no flash?
+8. **The hand on the page**: arrange with the pen, the hand resting on the glass. Does it pick up or move anything? Then use a finger
+   at once: is the second it waits felt as a fault?
+9. **After each tap**: does only what changed refresh, and is there a flash anywhere but where the app has one after thirty? Is the
+   page still where it was, to the eye, when Arrange begins and ends?
+10. **The pixel picture**: the editor opened from You, sixteen cells, Use as picture. Is the home's button that picture, and is it
+    still something to look at at that size with 32 and with 64 cells?
+11. **Turn and sleep** with the box open and half a word in it, with a block picked up, with a sheet open: is all of it there
+    afterward? Hold the power button with a stroke under way.
+12. **A large library**: the shelf's list, and a notebook of hundreds of pages in Featured artwork, A notebook page: how long until
+    the pages are there, and is a dense page's drawing refused in words or shown soon enough?
 
 ## 2.5, Custom layouts and planners (issue #493): device checks
 
