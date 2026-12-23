@@ -9560,10 +9560,18 @@ fn close_settings(a: &mut App, mode: RefreshMode) {
     redraw(a, mode);
 }
 
-/// Pen feel's X: Settings must not reopen behind the screen it came from (its Back still does).
+/// The X of a screen Settings opened (Pen feel, the profile page), before it goes: Settings is not there behind it, neither
+/// over the Library, where it would reopen, nor over the notebook that hosts it (its Back still goes to it).
 pub(crate) fn settings_skip_reopen(a: &mut App) {
-    if let Some(s) = a.lib.as_deref_mut() {
-        s.reopen_settings = false;
+    let Some(s) = a.lib.as_deref_mut() else { return };
+    s.reopen_settings = false;
+    if std::mem::take(&mut s.settings_return_editor) {
+        s.modal = Modal::None;
+        let changed = s.settings_editor_fit != a.settings.landscape_fit;
+        library_leave(a);
+        if changed {
+            editor_fit_changed(a, false); // (the notebook is laid out as it comes in front)
+        }
     }
 }
 

@@ -129,6 +129,23 @@ tap 125 95
 expect screen is editor
 expect editor.settings.sheet is settings
 expect editor.screen_composed is 1
+# The X of a screen Settings opened closes Settings too: the notebook is there, and takes ink.
+tap library pen-feel
+expect screen is penset
+tap 1762 147
+expect screen is editor
+expect editor.modal is none
+expect editor.screen_composed is 1
+tap panel settings
+tap library settings.cat.0
+tap library profile
+expect screen is profile
+tap 1762 147
+expect screen is editor
+expect editor.modal is none
+expect editor.screen_composed is 1
+tap panel settings
+expect editor.settings.sheet is settings
 rotate 1
 wait 300
 expect editor.modal is settings
