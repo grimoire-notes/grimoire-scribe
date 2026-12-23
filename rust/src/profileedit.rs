@@ -3,8 +3,9 @@
 //!
 //! - A change is kept as it is made. `ProfileSteps::change` makes it, writes what is different and nothing else, and leaves
 //!   everything as it was when that cannot be written. A profile of a newer version is changed by nothing here.
-//! - A step holds what was arranged before it, and the files it replaced, as bytes; not the name, the lines, the shelf, the
-//!   numbers or the marks, which an Undo of the page leaves as they are now.
+//! - A step holds what was arranged before it, and the files it replaced or took away, as bytes: a picture, a line by hand or a
+//!   note taken off comes back with one. The name, the typed line, the shelf, the numbers and the marks are in none: an Undo of
+//!   the page leaves them as they are now.
 //! - What this version does not know is carried through all of it: a block it cannot draw keeps its place among the others, and
 //!   its line; so do the words of `hide` and the ends of the lines of stickers.
 

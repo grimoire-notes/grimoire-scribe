@@ -113,7 +113,7 @@ impl Places {
         if aw > ah {
             let page = Shown::fit(room(ui_px(56.0)));
             let x = page.r.x + page.r.w + ui_px(44.0);
-            let w = (aw - pad - x).min(ui_px(420.0));
+            let w = (aw - pad - x).min(ui_px(560.0));
             if w >= ui_px(260.0) {
                 return Places { page, foot: Rect::new(x, page.r.y, w, page.r.h), beside: true };
             }

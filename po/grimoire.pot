@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Grimoire 2.5.0-beta.0\n"
 "Report-Msgid-Bugs-To: https://github.com/ganten1998/grimoire-scribe/issues\n"
-"POT-Creation-Date: 2026-12-23 05:03-0600\n"
+"POT-Creation-Date: 2026-12-23 05:36-0600\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -2026,7 +2026,7 @@ msgid "Folder"
 msgstr ""
 
 #: rust/src/browser.rs rust/src/layoutbuild.rs rust/src/library.rs
-#: rust/src/profile.rs rust/src/stickersheet.rs
+#: rust/src/stickersheet.rs
 msgctxt "keyboard"
 msgid "Name"
 msgstr ""
@@ -10695,6 +10695,12 @@ msgstr ""
 msgid "No room for a sticker."
 msgstr ""
 
+#. TRANSLATORS: over the field with the owner's name on the sheet You.
+#: rust/src/profile.rs rust/src/profilesheets.rs
+msgctxt "you"
+msgid "Name"
+msgstr ""
+
 #. TRANSLATORS: over the field with the typed line under the name on the profile page, on the sheet You, and the keyboard's
 #. title while it is typed.
 #: rust/src/profile.rs rust/src/profilesheets.rs
@@ -10719,33 +10725,29 @@ msgid "You"
 msgstr ""
 
 #. TRANSLATORS: how the picture on the profile page is made, two halves of one switch on the sheet You: of pixels, in the
-#. pixel editor, or drawn with the pen. 155 px each at 34 to 44 px sideways, 330 upright.
+#. pixel editor (155 px at 34 to 44 px sideways, 330 upright).
 #: rust/src/profilesheets.rs
 msgid "Pixels"
 msgstr ""
 
+#. TRANSLATORS: the other half of that switch, as wide: the picture is drawn with the pen.
 #: rust/src/profilesheets.rs
 msgid "Draw"
 msgstr ""
 
-#. TRANSLATORS: buttons on the sheet You, each under the other (310 px at 34 to 44 px sideways, 700 upright): the pixel editor
-#. opens with the picture; the box to draw it in opens; the page has no picture any more.
+#. TRANSLATORS: a button on the sheet You (310 px at 34 to 44 px sideways, 700 upright): the box to draw the picture in opens.
 #: rust/src/profilesheets.rs
 msgid "Draw it"
 msgstr ""
 
+#. TRANSLATORS: a button on the sheet You (310 px at 34 to 44 px sideways, 700 upright): the pixel editor opens with the picture.
 #: rust/src/profilesheets.rs
 msgid "Open the editor"
 msgstr ""
 
+#. TRANSLATORS: a button under that one, as wide: the profile page has no picture any more.
 #: rust/src/profilesheets.rs
 msgid "Take it off"
-msgstr ""
-
-#. TRANSLATORS: over the field with the owner's name on the sheet You.
-#: rust/src/profilesheets.rs
-msgctxt "you"
-msgid "Name"
 msgstr ""
 
 #. TRANSLATORS: in the empty field for the name on the sheet You (700 px at 44 px), in gray.
@@ -10761,6 +10763,7 @@ msgstr ""
 msgid "Write again"
 msgstr ""
 
+#. TRANSLATORS: the same button while there is no line by hand yet.
 #: rust/src/profilesheets.rs
 msgid "Write it"
 msgstr ""
@@ -10775,17 +10778,18 @@ msgstr ""
 msgid "Blocks"
 msgstr ""
 
-#. TRANSLATORS: the three layouts of the profile page, each under a small picture of it (250 px at 31 px, one line or
-#. two): two columns; blocks side by side in rows, as cards on a board; one under another.
+#. TRANSLATORS: a layout of the profile page, under a small picture of it (250 px at 31 px, one line or two).
 #: rust/src/profilesheets.rs
 msgid "Two columns"
 msgstr ""
 
+#. TRANSLATORS: a layout of the profile page, as wide: its blocks side by side in rows, as cards on a board.
 #: rust/src/profilesheets.rs
 msgctxt "layout"
 msgid "Board"
 msgstr ""
 
+#. TRANSLATORS: a layout of the profile page, as wide: its blocks one under another.
 #: rust/src/profilesheets.rs
 msgctxt "layout"
 msgid "Column"

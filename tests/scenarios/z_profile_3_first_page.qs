@@ -98,7 +98,7 @@ wait 100
 tap profile kb.a
 tap profile kb.cancel
 wait 100
-expect profile.line is 
+expect profile.line is
 expect profile.sheet is you
 shot 06-you-done
 tap profile sheet.done

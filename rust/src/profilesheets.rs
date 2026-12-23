@@ -187,11 +187,24 @@ fn draw_you(s: &ProfileState, c: &mut Canvas, hits: &mut HitList, card: &mut Rec
     let (x, w) = (at.x + plate + gap(), (across - plate - gap()).min(ui_px(700.0)));
     let (row_h, between) = (ui_px(84.0), ui_px(16.0));
     let row = |i: i32| Rect::new(x, at.y + i * (row_h + between), w, row_h);
-    // TRANSLATORS: how the picture on the profile page is made, two halves of one switch on the sheet You: of pixels, in the
-    // pixel editor, or drawn with the pen. 155 px each at 34 to 44 px sideways, 330 upright.
-    let kinds = [tr("Pixels"), tr("Draw")];
+    let kinds = [
+        // TRANSLATORS: how the picture on the profile page is made, two halves of one switch on the sheet You: of pixels, in the
+        // pixel editor (155 px at 34 to 44 px sideways, 330 upright).
+        tr("Pixels"),
+        // TRANSLATORS: the other half of that switch, as wide: the picture is drawn with the pen.
+        tr("Draw"),
+    ];
+    let make = if s.draws {
+        // TRANSLATORS: a button on the sheet You (310 px at 34 to 44 px sideways, 700 upright): the box to draw the picture in opens.
+        tr("Draw it")
+    } else {
+        // TRANSLATORS: a button on the sheet You (310 px at 34 to 44 px sideways, 700 upright): the pixel editor opens with the picture.
+        tr("Open the editor")
+    };
+    // (the switch's words as large as the button's under it)
+    let size = ui_button_text_px(row(2), make, ButtonStyle::Plain).clamp(ui_small_size(), ui_text_size());
     for (i, r) in crate::library::settings_strip(c, row(0), 2, s.draws as i32).into_iter().enumerate() {
-        ui_text(c, FontFace::Bold, ui_text_size(), ui_small_size(), rect_inflate(ui_room(r), -ui_px(8.0)), kinds[i], 1, true, if (i == 1) == s.draws { 255 } else { 0 });
+        ui_text(c, FontFace::Bold, size, ui_small_size(), rect_inflate(ui_room(r), -ui_px(8.0)), kinds[i], 1, true, if (i == 1) == s.draws { 255 } else { 0 });
         hits_add(hits, r, S_KIND, i as i32);
     }
     if !s.draws {
@@ -202,11 +215,9 @@ fn draw_you(s: &ProfileState, c: &mut Canvas, hits: &mut HitList, card: &mut Rec
             hits_add(hits, r, S_CELLS, n);
         }
     }
-    // TRANSLATORS: buttons on the sheet You, each under the other (310 px at 34 to 44 px sideways, 700 upright): the pixel editor
-    // opens with the picture; the box to draw it in opens; the page has no picture any more.
-    let make = if s.draws { tr("Draw it") } else { tr("Open the editor") };
     button(c, hits, row(if s.draws { 1 } else { 2 }), make, ButtonStyle::Plain, S_MAKE, 0);
     if s.parts.picture.is_some() {
+        // TRANSLATORS: a button under that one, as wide: the profile page has no picture any more.
         button(c, hits, row(3), tr("Take it off"), ButtonStyle::Plain, S_PICTURE_OFF, 0);
     }
 
@@ -230,9 +241,14 @@ fn draw_you(s: &ProfileState, c: &mut Canvas, hits: &mut HitList, card: &mut Rec
     let k = (room.w as f32 / HAND_W as f32).min(room.h as f32 / HAND_H as f32).min(1.0);
     ui_hline(c, room.x, room.x + room.w, room.y + room.h - ((HAND_H - HAND_RULE) as f32 * k) as i32, ui_px(2.0), 0);
     hits_add(hits, strip, S_HAND, 0);
-    // TRANSLATORS: the button beside the line by hand on the sheet You: a box to write it in opens, with what is there. 220 px at
-    // 34 to 44 px sideways, 400 upright, one line or two.
-    let write = if s.parts.line.is_some() { tr("Write again") } else { tr("Write it") };
+    let write = if s.parts.line.is_some() {
+        // TRANSLATORS: the button beside the line by hand on the sheet You: a box to write it in opens, with what is there. 220 px at
+        // 34 to 44 px sideways, 400 upright, one line or two.
+        tr("Write again")
+    } else {
+        // TRANSLATORS: the same button while there is no line by hand yet.
+        tr("Write it")
+    };
     let bx = strip.x + strip.w + gap();
     button(c, hits, Rect::new(bx, y, (x + w - bx).min(ui_px(400.0)), box_h), write, ButtonStyle::Plain, S_HAND, 0);
     y += box_h + gap();
@@ -277,18 +293,21 @@ fn draw_layout(s: &ProfileState, c: &mut Canvas, hits: &mut HitList, card: &mut 
         let v = View { profile: &p, ..view };
         layout_picture(c, r, &profile_places(&v));
         let name = match l.id {
-            // TRANSLATORS: the three layouts of the profile page, each under a small picture of it (250 px at 31 px, one line or
-            // two): two columns; blocks side by side in rows, as cards on a board; one under another.
+            // TRANSLATORS: a layout of the profile page, under a small picture of it (250 px at 31 px, one line or two).
             "two" => tr("Two columns"),
+            // TRANSLATORS: a layout of the profile page, as wide: its blocks side by side in rows, as cards on a board.
             "board" => c_("layout", "Board"),
+            // TRANSLATORS: a layout of the profile page, as wide: its blocks one under another.
             _ => c_("layout", "Column"),
         };
         framed(c, hits, r, name, l.id == now, S_LAYOUT, i);
         if let Some(text) = no_room(&profile_left_off(&v)) {
             let w = tw + between - ui_px(16.0);
             // (under the name, which has one line or two)
-            let under = if font_measure(FontFace::Regular, ui_small_size() * 0.9, name) > tw { label } else { ui_px(80.0) };
-            font_draw_wrapped(c, FontFace::Regular, ui_small_size() * 0.9, Rect::new(r.x + (tw - w) / 2, r.y + th + under, w, note), &text, 3, ui_px(37.0), true, 0);
+            let (px, line) = (ui_small_size() * 0.9, ui_px(37.0));
+            let under = if font_measure(FontFace::Regular, px, name) > tw { label } else { ui_px(76.0) };
+            let h = font_wrap_lines(FontFace::Regular, px, &text, w, None).clamp(1, 3) * line;
+            font_draw_wrapped(c, FontFace::Regular, px, Rect::new(r.x + (tw - w) / 2, r.y + th + under, w, h), &text, 3, line, true, 0);
         }
     }
     let (x, y) = if wide { (inside.x + 3 * (tw + between) + 2 * gap(), inside.y) } else { (inside.x, inside.y + part + note + gap()) };
