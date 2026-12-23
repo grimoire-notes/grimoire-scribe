@@ -397,6 +397,12 @@ fn set_aside(name: &str) -> Result<(), ProfileErr> {
     }
 }
 
+/// Whether profile.ini is one to write in without being asked: not a newer version's, nor one that does not read, which
+/// somebody may still want to mend; that one gives way when its owner sets the page up again.
+pub fn profile_own(p: &Profile) -> bool {
+    p.keep == Keep::No
+}
+
 /// Writes profile.ini. Never over a newer version's, and one that does not read is set aside first; `p` is this
 /// version's from then on.
 pub fn profile_save(p: &mut Profile) -> Result<(), ProfileErr> {
@@ -557,11 +563,11 @@ pub fn profile_part_save(part: Part, art: Option<&Art>) -> Result<(), ProfileErr
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     /// A data root of its own, the profile's folder not made yet.
-    fn root(name: &str) -> String {
+    pub(crate) fn root(name: &str) -> String {
         let base = std::env::var("GRIMOIRE_TEST_TMP").map(std::path::PathBuf::from).unwrap_or_else(|_| std::env::temp_dir());
         let r = base.join(format!("profile-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&r);

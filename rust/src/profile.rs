@@ -178,14 +178,17 @@ fn count_in(p: &mut Profile, books: (u64, Option<Month>), ink: Option<&InkTotals
     *p != was
 }
 
-/// The ledger read once, and what it says put into the profile and kept. True when the page has something new to show.
+/// The ledger read once, and what it says put into the profile and kept, but for a file that is not to be written over
+/// unasked. True when the page has something new to show.
 fn take_count(s: &mut ProfileState) -> bool {
     // (what a count under way has so far is no number to show)
     let ink = inkledger_totals().filter(|t| !t.partial);
     let d = calendar_today();
     if count_in(&mut s.profile, s.books, ink.as_ref(), Month { y: d.y, m: d.m }) {
-        if let Err(e) = profile_save(&mut s.profile) {
-            qlog!("profile: not kept (%s)", match e { ProfileErr::Newer => "a newer version's", ProfileErr::TooLarge => "too large", ProfileErr::Write => "a write failed" });
+        if profile_own(&s.profile) {
+            if let Err(e) = profile_save(&mut s.profile) {
+                qlog!("profile: not kept (%s)", if e == ProfileErr::TooLarge { "too large" } else { "a write failed" });
+            }
         }
         return true;
     }
@@ -381,6 +384,28 @@ mod tests {
         assert!(count_in(&mut p, (1, Some(at(2027, 5))), Some(&InkTotals::default()), at(2027, 6)));
         assert_eq!((p.stamps.len(), p.since, p.numbers.as_ref().map(|n| (n.pages, n.notebooks, n.pen))), (5, Some(at(2025, 3)), Some((0, 1, None))));
         assert!(count_in(&mut p, (1, Some(at(2024, 11))), None, at(2027, 6)) && p.since == Some(at(2024, 11)));
+    }
+
+    // Looking at the page writes what was counted, but never over a file that does not read or that a newer version wrote.
+    #[test]
+    fn a_look_at_the_page_costs_no_file() {
+        crate::profilefile::tests::root("look");
+        let at = format!("{}/profile.ini", profile_dir());
+        let look = || {
+            let mut s = ProfileState { profile: profile_load(), books: (3, Some(at_month())), ..ProfileState::default() };
+            assert!(take_count(&mut s) && !s.profile.stamps.is_empty());
+        };
+        look();
+        assert!(std::fs::read_to_string(&at).unwrap().contains("stamp=first-notebook 2025-03"));
+        for kept in [&b"\xff\xfe not a profile"[..], b"v=2\nname=Wren\n"] {
+            std::fs::write(&at, kept).unwrap();
+            look();
+            assert_eq!(std::fs::read(&at).unwrap(), kept);
+            assert_eq!(std::fs::read_dir(profile_dir()).unwrap().count(), 1);
+        }
+    }
+    fn at_month() -> Month {
+        at(2025, 3)
     }
 
     // Each mark that can be shown can be earned, and none by a library with nothing in it.

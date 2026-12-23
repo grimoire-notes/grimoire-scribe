@@ -2138,8 +2138,15 @@ today; one that is gone leaves its place empty. A cover with no line here keeps 
 **Newer and damaged files.** A line whose key this version does not know is written back as it was, after the lines it
 knows; so is a block's, a mark's or a sticker's word it has nothing to draw for, in its place, and what follows a sticker's
 size. A file whose first line says `v=2` or more is read for the lines known here and never written over. One that does not
-read (no `v=` line, not UTF-8, too long, a link, a folder) is moved to `<file>.damaged-<time>` before another is written;
-opening the page alone moves and writes nothing.
+read (no `v=` line, not UTF-8, too long, a link, a folder) is moved to `<file>.damaged-<time>` before another is written,
+which happens when the page is set up again, never by a look at it.
+
+**What a look at the page writes.** Opening it starts the count of the ink (Ink ledger). When the count has ended, and
+once as the page opens, `strokes`, `pages`, `notebooks`, `pen` and `kinds` are written as they are then, `since` where an
+older notebook is there than before, and a `stamp` for each mark earned since. A mark whose rule already held when the ink
+was counted for the first time has no month, but for `first-notebook`, whose month is `since`'s; nothing takes a mark away
+or moves `since` later. A notebook's `created` before 2022 or later than tomorrow was a clock that was wrong, and does not
+count.
 
 ## `widgets.ini` (2.2, issue #200)
 
