@@ -64,6 +64,7 @@ A desktop simulator (SDL3) and an SDL-free headless script runner exist for deve
 | editor.h/.c | the notebook editor, live ink, eraser, floating panel, page nav, autosave, read-only pages | app, page, history, store |
 | pensettings.h/.c | per-tool sensitivity screen: sliders, curve graph, live readout, test pad | app, brush, ui |
 | calibrate.h/.c, calib_fit.h/.c | pen + touch calibration (tap crosshairs); the fit, and scaling a calibration to another panel (`calib_to_panel`) | app, input |
+| profile.rs, profileview.rs, profilelayout.rs, profilefile.rs | (the Rust build only) the profile page: its screen, the page drawn with its blocks, where they go, its file (The profile page, below) | app, inkledger, store, ui, theme |
 | display.h + display_fbink.c | Kindle e-ink output through FBInk, the screen guard's readback, refresh health, live ink and the color panel's wait | FBInk, fbcheck |
 | input.h + input_evdev.c | Kindle pen/touch/power evdev input, EVIOCGRAB, calibration mapping, the power service watcher | linux, power, pensync |
 | pensync.h/.c | the pen after the kernel dropped its events (the tail's frames in order, never the present position first) and samples' kernel times, as pure logic | - |
@@ -6066,3 +6067,99 @@ against its links, relink, today), the builder's fit and gesture tests in `layou
 `plannersheet.rs`, the host's in editor.rs and library.rs (the 6 x 3 tiles, Use layout as one undo step, All pages in
 memory and on disk and on a planner, erasing on two planner day pages), `test_doclinks.rs` (a planner's PDF), and the
 scenarios z_layout_*, z_layout_host_* and z_planner_*.
+
+## The profile page (2.5, issue #659; Rust only)
+
+One page about the notebook's owner, set as a title page is: a picture, a name, a line by hand, what their ink adds up to,
+marks earned, notebooks on a shelf. The first row of Settings opens it, named by the owner's name once there is one. So far
+the page is shown and nothing on it can be changed there: what it holds is what profile.ini says, and before there is one
+the page a new owner has: an empty plate, "Your name", Ledger, Stamps and Shelf.
+
+**What it is not** is as much a rule as what it is, for whatever is added to it: nothing counts up to something, nothing is
+compared with anybody or with last month, no mark is shown that was not earned, no block that is empty is shown to anybody
+but the owner, no number asks to be made larger. The page has no frame but its own and its pictures', and two sizes of text
+under the name (a third, smaller, only where a language's words need it), and nothing on it moves.
+
+Four files, each of which can be read without the others:
+
+- **profilefile.rs** reads and writes the folder `root/profile/` (docs/FORMAT.md, The profile). It treats every file as a
+  stranger's, since a page will come from another device: every length and count has a limit, every text is cleaned, a
+  picture is a drawing in a sticker's format or a grid of cells, never a file format of images. What a newer version wrote
+  is kept. Works, stickers and lines are copies, so the page never needs the notebook they came from.
+- **profilelayout.rs** says where blocks go. It knows rows and pixels and no block, theme or font.
+- **profileview.rs** draws: `profile_draw(canvas, &View) -> PageDrawn` and the table of the blocks.
+- **profile.rs** is the screen: the header, Back, the count, the refresh.
+
+**One canvas.** The page is always 1760 by 2016 px at 300 dpi, drawn whole and kept, and the screen shows that canvas: 1:1
+in the middle where there is room (1860x2480, 1920x2560), and smaller as a whole where there is not (held sideways, a
+1404x1872 screen), by `canvas_downsample_keep_lines`, never arranged anew. A place on the screen is a place on the page
+through that one scale (`Shown`), which every control on the page has to go through. Showing somebody else's page, a page
+as a picture and a page on another screen are the same drawing.
+
+**One function, inside its owner's look.** Layout and drawing are one call inside `ui_in_look(theme, font, 300 dpi)` (The
+themes, above): the page has the theme and font in its file whatever the device uses, and the device's own while the file
+names none. The header, its buttons and the feedback of a press are the viewer's. A font file somebody added is not a font
+another device has: such a page is in its theme's own font.
+
+**Rows.** The page is 36 rows of 56 px (14 of the units Retro draws in): a row of margin at the head and at the foot, blocks
+in whole rows between, a row of air under each. A layout is text, read by `plan`:
+
+| id | its text | what it is |
+|---|---|---|
+| `two` | `masthead stacked` / `columns 40 60` | the picture over the name at the head of the narrow column; the first a page has |
+| `board` | `masthead across` / `tiles 50 50` | the picture beside the name, then rows of two; the last alone has the whole width |
+| `column` | `masthead across` / `columns 100` / `most 5` | one under another, five blocks at the most |
+
+`page_solve` asks each block how many rows it wants and needs at least at a width. Columns are filled in the page's order and
+broken where they end most evenly; where the room is short, the block with the most to spare gives up a row at a time.
+A block that has no room at its least is left off, the last first, and named in `PageDrawn.left_off`: nothing is ever drawn cut.
+The rows a block asks for come from what it holds and never from the size of a theme's letters, so a page is arranged
+alike in every look (`a_page_is_one_page_in_every_look`); only the ledger counts letters, and those by one width for all.
+
+**A block** is a row of `BLOCKS`: its word in profile.ini, its heading, its least and most rows, how many it fills at a width,
+what it says to its owner while it is empty, and its drawing. Nothing else in the program knows it. A block more is a row
+there, a function that measures, a function that draws, its word in docs/FORMAT.md and its strings in po/.
+
+- **Ledger**: at most six lines, a word, dots (`ui_leader`) and its number; "Mostly" says the three kinds of page there are the
+  most of, with their shares. All its lines are one size (`ledger_set`): where one does not fit at the text's, the whole
+  ledger is set at the captions' size, and only then does a long name go on two lines.
+- **Stamps**: the marks earned, each a seal (`ui_seal`: 25 cells across, two of them the line round it, a picture of 13 by 13
+  in it, black and white and round in every theme), its name and its month. They are in the order they were earned; where
+  there are more than fit, the last ones.
+- **Featured**: one to three works in the theme's picture frame, their titles under them.
+- **Shelf**: one to four plain covers with a band, on a line. No preview: a page of a notebook is never on this page unless its
+  owner put it there as a work. The titles are the ones the notebooks have today.
+- **A note**: handwriting, as large as the block is wide.
+
+**Type.** A theme says how large the page's text is (`page_body`, `page_caption` in its row): 40 and 34 px in Gothic, 44 and 34
+in Classic, 44 and 40 in Retro. The pixel faces draw in whole steps, so what reads alike is another number in each. The
+simulator can set another (`GRIMOIRE_SIM_PAGE_BODY`, docs/SIM.md) for a picture to judge by; there is no setting for it.
+
+**Paper and stickers** lie between the page and its words. Paper (dots, ruled, graph) stays out of every block and 44 px beside
+it: in the narrower air a single column of dots would stand behind the numbers as full stops. It is light gray, and black
+dots in a theme without grays. A sticker is put at a block's corner, so that it goes where the block goes, has the white
+edge of a paper sticker, and never covers a word: it slides up to six rows along to the nearest free place, and is
+not drawn where there is none.
+
+**The numbers** are the ink ledger's (docs/FORMAT.md, Ink ledger), and this page is the only thing that has it counted:
+`inkledger_refresh` runs as the page opens, never as Grimoire starts. The page opens at once with the numbers it had
+when it was last open; the first time, with "Counting..." in their place. `inkledger_totals` is read as the page opens and
+once when the count has ended, never in a drawing; then the page is drawn again and the part that differs is refreshed,
+once, with no flash and nothing that moves meanwhile. How many notebooks there are is known without a count.
+
+**The marks** are earned by rules in profile.rs (`earned`), one for each mark in profileview.rs's `MARKS`, looked at when the count
+ends. Each says something that was done once. A mark is kept with its month in profile.ini and never taken back, whatever is
+deleted later; one that held already when the ink was counted for the first time has no month, for nobody knows it. "First
+drawings" waits for five pages that count as drawings, because a page's kind is an estimate.
+
+**What it costs.** Memory: the page's canvas, 3.5 MB, and its ink, both given back when the page is left. Reading: the
+profile's own files, the list of the notebooks and the ledger's one file, as the page opens. Nothing at all while it is
+not open, but the name on Settings' row, which is read once.
+
+**Tests**: each file's own (`cargo test --features sim --lib profile`), among them that no layout cuts or overlaps anything
+with any order and number of blocks, that a page is arranged alike in every look, that no sticker covers a word and that
+no file but the page's own is touched; tests/scenarios/z_profile_1_page.qs and z_profile_2_first.qs; the language runs
+`profile-two-*` and `profile-column-*`, a page with every block, every mark and the longest pen's name. The notebooks and
+the page they show are made by tests/profile_fixture.py, and tests/profile_pictures.py makes the page's pictures from them,
+in every layout and theme: a change of the drawing is looked at there before it is called done.
+
