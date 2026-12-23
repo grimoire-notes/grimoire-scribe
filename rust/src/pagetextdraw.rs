@@ -770,7 +770,12 @@ impl TextBoxLayout {
         font_page_draw(&mut k, self.sh.face(look), em, x - (x0 - gap) as f64, 1 - down, &p[a..b], 0);
         let inked: Vec<bool> = (0..k.w).map(|x| (0..k.h).any(|y| k.px[(y * k.stride + x) as usize] < 160)).collect();
         let clear = |x: i32| !inked[x as usize..(x + 2 * gap + 1).min(k.w) as usize].contains(&true);
-        let row: Vec<u8> = (0..r.w).map(|x| if clear(x) { 255 } else { 0 }).collect();
+        let mut row: Vec<u8> = (0..r.w).map(|x| if clear(x) { 255 } else { 0 }).collect();
+        // (a bit of line left beside such a letter reads as a speck of ink: none that short, unless it is all there is)
+        let short = self.em_px(l, 12) as usize;
+        if row.chunk_by(|a, b| a == b).any(|run| run[0] != 0 && run.len() > short) {
+            row.chunk_by_mut(|a, b| a == b).filter(|run| run.len() <= short).for_each(|run| run.fill(0));
+        }
         for i in 0..t {
             canvas_darken(c, &row, r.w, 1, r.x, r.y + i, 0);
         }
@@ -1020,5 +1025,18 @@ mod tests {
         // a link over two lines has a rectangle on each
         let d = of(a_box(&format!("{} [these words go over the end of the line and on](https://a.example)", "word ".repeat(8))));
         assert_eq!(d.links()[0].rects.len(), 2);
+    }
+
+    #[test]
+    fn a_links_line_leaves_no_specks() {
+        // the line under the words' last px, below the baseline: there after an l, and no bit of it after a g
+        for (word, ends) in [("sail", true), ("sailing", false)] {
+            let p = page_of(PAPER_BLANK, a_box(&format!("[{word}](https://a.example)")));
+            let (d, c) = (page_text_layout(&p, 1, DPI).unwrap(), drawn_page(&p));
+            let (r, base) = (d.links()[0].rects[0], d.lines()[0].baseline);
+            let dark = |x: i32| (base + 1..base + 12).any(|y| c.px[(y * c.stride + x) as usize] < 128);
+            assert!(dark(r.x + 3), "{word}");
+            assert_eq!((r.x + r.w - 2..r.x + r.w + 1).any(dark), ends, "{word}");
+        }
     }
 }

@@ -1810,6 +1810,7 @@ pub fn page_render_fingerprint_with(ink: u64, paper: &dyn Fn(&mut Canvas, PaperK
     if ink == 0 {
         return 0;
     }
+    font_init(); // (papers' labels and text are drawn in the faces: the same whether or not something drew text before)
     let mut c = Canvas::default();
     let mut fp = ink;
     for k in paper_every_drawing() {
