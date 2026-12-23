@@ -44,6 +44,7 @@ A desktop simulator (SDL3) and an SDL-free headless script runner exist for deve
 | paper.h/.c | page backgrounds (rules, staves); a kind it does not know draws blank ("Newer paper") | canvas |
 | brush.h/.c | tool params, pressure/tilt mapping, deterministic dab renderer, smoother | canvas |
 | page.h/.c | Stroke, Page, hit-test, page render, thumbnail | brush, paper |
+| pagetext.rs, pagetextdraw.rs, pagetextlink.rs, editor/text.rs | (the Rust build only) typed text on pages: its boxes and chunk; laid out and drawn; its links in links.ini; changed, undone and saved in the editor (Typed text on pages) | page, textedit, notemd, notelink, nav |
 | history.h/.c | per-page undo/redo with stroke ownership | page |
 | store.h/.c | notebooks on disk, page files (docs/FORMAT.md), settings ini, thumbnails | page, brush |
 | power.h/.c | the power key (press, release, 4 s hold) and the power service's state, as pure logic | input |
@@ -4811,6 +4812,56 @@ the layout, no screen), `notemd.rs` reads a line as markdown, `textnote.rs` is t
   Grimoire and at every shutdown (`app_shutdown`). A save that fails is tried again every 10 s, said once; Back on
   a note that cannot be written says so once and leaves at a second Back within a minute. The path is the one the
   walk read; the rename replaces whatever stands at the name rather than writing through it.
+
+## Typed text on pages (2.5, issue #405; Rust only)
+
+A page holds boxes of typed text over its ink (docs/FORMAT.md, Typed text: the chunk `TEXT`). The words are markdown, as
+a text note's are, and the page shows them set: `pagetext.rs` keeps the boxes, `pagetextdraw.rs` lays them out and
+draws them, `pagetextlink.rs` keeps their links in `links.ini`, and `editor/text.rs` changes, undoes and saves them.
+The rulings (the owner, 2026-12-07): the text is above all ink, erasers and white ink never touch it, and the chunk is
+critical, so an older version shows the page without the words and leaves its file alone.
+
+- **One layout.** `page_text_layout` answers everything about where a box's text is: its lines, the caret's place
+  for a byte and the byte for a place, the task boxes and each link's rectangles. The drawing draws exactly that, so a
+  tap meets what is seen. It is textedit.rs's layout (`TextLayout`, the text notes'), measured in units of a
+  10,000th of the em with the faces' unhinted widths: a line breaks by the box's width over its letters' size alone, the same on
+  every device and in every export. Layouts are kept by the box and what is under it, so a page drawn in tiles lays its
+  text out once.
+- **Set, not pasted on.** A box on the paper's rules has its baselines 0.8 mm over them, every line on one (a heading, or
+  letters too tall for one rule, take two); off the rules the pitch is 1.35 em. A list's words hang beside its bullet,
+  number or box; a bullet is at the middle of the small letters. Bold is the face's own bold, drawn heavier where it has
+  none; the slant is the regular face leaned 12 degrees; code is Terminess in every box. A link's line stops short of the letters that go
+  through it. In the box being typed in (`page_text_set_editing`) the marks show in the lighter gray; no
+  file, kept drawing or preview is made from that look (`page_is_its_file`).
+- **Drawn last.** `page_render_span` draws the text after the last stroke of the last layer, clipped to its region, so
+  tiles, previews, cards, exports, the sleep picture and Live view have it with no code of their own. It only darkens
+  (`canvas_darken`: each pixel the darker of itself and the ink), so it can be drawn over what is there again. The pen
+  uses that: whatever a stroke draws live, the text over it is put back before it is shown (`text_over`), and at the
+  lift the tiles where the stroke and a box meet are drawn again as a fresh page is (`text_redraw_under`: a letter's gray
+  edge over ink laid on it is a little darker than over ink laid under it). An eraser over text alone changed nothing, and is no
+  stroke and no undo step (`text_unmarked`). Compaction judges the ink without the text (`page_droppable`).
+- **Papers and layouts.** `paper_text_rules` says where a paper's rules are, `lyt_text_place` where a region's are and
+  how far the text is inside it. A box started in a region is bound to it and fills it. After any change of paper, layout or page
+  size `page_text_follow_paper` puts the bound boxes where their regions are, lets go of those whose region is gone, and
+  gives each box that grows with its text the height it takes on the new rules. That is part of the paper's undo step.
+- **Links.** The text is the truth. `typed_links_make` compares a page's text with its typed links in the `Nav` and
+  makes them what the text says, keeping the seed of each that is still there; the page's save writes `links.ini`
+  right after it (`text_links_save`). A page is also looked at when it is first read in a session. Everything that shows,
+  counts, follows or exports links then has the typed ones. A tap asks the text first (`text_link_under`), so a
+  link with no line in `links.ini` (a title, a file, a web address, one past the caps) is followed too. The Links bar
+  and the long-press card change a typed link through `links_change`: another target is written into the words'
+  link, and a deleted one leaves its words. The card offers no Redraw area for it: the area is the words'.
+- **Undo.** A change to the text is a visit (`TextVisit`): `text_begin`, changes drawn as they are made
+  (`text_put`, `text_take`, `text_editing`), `text_end`, which is one step (`ActKind::Text`) with the boxes that changed
+  as they were and are, and the links with them. A visit is ended before the page is left, undone, cleared or
+  given another paper (`text_leave`). A page's steps hold at most 2 MiB of text (`TEXT_STEPS_MAX`); past it the
+  oldest steps go. Clear page takes the boxes with the ink, one step.
+- **Copies.** Copy page and Copy to notebook carry the chunk with the file. In another notebook the text's links still name the notebook they
+  named, but one between two pages copied together goes to the other copy (`page_text_links_to_copies`), as a
+  drawn one does. The lasso and its clipboard carry ink only, and leave typed links where they are.
+
+For scenarios the headless runner has `pagetext new|box|set|take|edit|draft` (`editor_text_script`) and the keys
+`editor.pagetext.*` (`text_probe`), and `tap panel text.<box>.link.<n>` taps a link's words.
 
 ## Grimacs (2.5, issue #492; Rust only)
 

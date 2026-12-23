@@ -465,6 +465,8 @@ zip, a `grimoire-pull` copy or an older version.
   readable: Page layouts) is no newer data, and a page on a Custom layout it knows is compacted like any
   other: its paper value and its chunks are written back byte for byte, and it draws as it did. A tail
   with any other chunk, or a `lout` chunk of a later version, is left as it is.
+- From 2.5 on, a `TEXT` chunk this version reads whole (Typed text) is no newer data either, and is written back byte
+  for byte. The page is judged by its ink alone, drawn without the text: ink under a letter is never taken for erased.
 - A page with floors (Scoped erase strokes, 2.0.0-beta.2) has ext[1] != 0, so every version, 2.0.0-beta.2
   included for now, leaves it as it is (teaching compaction floors is in docs/BACKLOG.md). A move or cut
   lists the source page when the original erase strokes stay behind there.
@@ -706,6 +708,7 @@ the value and writes it back (version 2).
 | `CLIP` | critical | the clipboard's source and its carried links; only in `root/clipboard.qpg`, never in a notebook's page | 2.0.0-beta.2 |
 | `layr` | safe | user layers' eyes, names and opacity, keyed by floor (User layers) | 2.4 |
 | `lout` | safe | the page's Custom layout and its bindings (its date, its planner unit) (Page layouts) | 2.5 |
+| `TEXT` | critical | the page's typed text: its boxes (Typed text) | 2.5 |
 
 ### Frozen invariants
 
@@ -724,6 +727,7 @@ the value and writes it back (version 2).
 - From 2.0.0-beta.2: the floor rule and the floor marker's shape (Scoped erase strokes and floor markers).
 - From 2.4: which marker opens a user layer, the landing marker's meaning and `layr` version 1's layout
   (User layers).
+- From 2.5: `TEXT` version 1's layout, its face numbers, and what a box's flags and align mean (Typed text).
 - A page with no new data is written byte for byte as 1.0.0-beta writes it.
 - The limits of `settings.ini` and `notebook.ini` given in their own sections below.
 
@@ -1924,6 +1928,26 @@ outline as any link. Its outline line is simplified to at most 255 bytes, and a 
 most 12 KiB of `link.`, `area.` and `outline.` lines (line ends counted): past that a new one is refused, so every
 older 2.x build can still carry them as unknown lines (below).
 
+From 2.5 (issue #405) a link may be one typed in the page's text (Typed text). It is a link as any other, its area the
+rectangle its words take on the page (with an outline when they run over lines), and one more line follows its own:
+`text.<page id>=<seed>,<box id>,<n>`, decimal: the box's id, and which of the box's links it is, from 0
+(`text.12=0a1b2c3d,3,0`). Such lines are attached to their links after the whole file is read, as area lines are: the last
+for a link wins, one with no link is left out of the next save, one that does not parse is carried as an unknown line.
+
+- The text is the truth. The link, its target, area and `text.` line are made again from it whenever the text, its box
+  or the page's size changes, in the same save as the page, and looked at again when the page is first read in a
+  session (an older version may have changed one, a page it goes to may be gone). A link keeps its seed while its
+  words stay a link, wherever they go in the text. A link drawn by hand is never touched by any of this.
+- A link the text sends to a page of this notebook is written as `p<page id>`, as a drawn one is, though the text names
+  the notebook. A typed link to a page that was deleted stays, as a link to `n:<this notebook>:p<page id>`, so it is
+  shown as broken and can be sent elsewhere; one drawn by hand goes with the page it went to, as before.
+- Not every link of the text has one: a title (`[[Title]]`), a file or a web address is no target of `links.ini`, and
+  neither is a link whose words are past the box's end. Past 64 links on a page or 4000 in the notebook, or
+  past 14 KiB of `text.` lines and note links together, the rest are left out. All of them work from the text.
+- An older 2.x build carries `text.` lines as unknown lines (14 KiB is within its 16) and follows, draws in its Links
+  bar and exports the link as any other. A link it sends elsewhere or deletes there is put back as the text has it when
+  the page is next read here: that build shows the page read-only and cannot change its words.
+
 Unknown lines are carried in order, up to 255 bytes each and 16 KiB together, as `nav.ini`'s are,
 and a file that does not read (the same rules) disables adding and changing links and is never
 overwritten; the section names go on working. The file is read and written up to 512 KiB (from
@@ -2853,6 +2877,85 @@ does, and a planner's document links are the PDF's link annotations and its page
 The renderer's fingerprint includes every block's sample drawing, so page previews, Library cards and kept drawings
 made before 2.5 are drawn again once after the update.
 
+## Typed text: the `TEXT` chunk (2.5, issue #405)
+
+A page may hold boxes of typed text. They are drawn above all its ink, every layer's too, and no eraser and no white ink
+touches them. They are one critical chunk, `TEXT`: a version that does not know it shows the page's ink without the
+words and never writes the page. A page without a box has no chunk, and its file is byte for byte what it was before
+typed text.
+
+**The chunk's data**, version 1, every number little endian:
+
+| size | field |
+|---|---|
+| 1 | version: 1 |
+| 1 | flags: 0 |
+| 2 | u16 count of boxes, 1 to 64 |
+| | then each box, in the order they are drawn: |
+| 4 | u32 length of what follows of this box |
+| 4 | u32 id, not 0, no other box's on the page |
+| 16 | i32 x, y, w, h: the box, in page pixels times 16 |
+| 4 | u32 size: the em of its letters, page pixels times 16, 4 to 512 px |
+| 2 | u16 face (below) |
+| 1 | align: 0 left, 1 center, 2 right |
+| 1 | flags: bit 0 its lines lie on the paper's rules; bit 1 its height was set by hand (else it is as tall as its lines) |
+| 2 | u16 region: the node of the page's Custom layout it fills (Page layouts), 0 for none |
+| 2 | u16 cell: which of the region's repeats, 0 to 1023 |
+| 4 | u32 n, 1 to 16,384 |
+| n | its text, UTF-8, lines ended by `\n`, markdown (below) |
+| the rest | what a later version adds after the text: kept with the box and written back |
+
+The whole is at most 128 KiB. x and y lie from -10,000 to 30,000 px and w and h up to 20,000 px (w at least one). A box
+is never empty: one whose text is taken away is taken off the page, and the last takes the chunk with it. An id is a
+new number for each box a page gets (one more than the page's largest).
+
+**Read strictly.** A chunk that does not read as above (cut short, bytes left over, an id twice, a value out of its
+range, text that is not UTF-8), or two of them, leaves the page read-only with its bytes as they are, never damaged. So
+does one of a later version, or with a flag, an align or a face this version does not know; what of it is known is
+drawn (an unknown face as face 0).
+
+**Faces** (append-only: a number keeps its face for good, and a new face takes the next one):
+
+| face | | face | |
+|---|---|---|---|
+| 0 | Atkinson Hyperlegible | 3 | creep2 |
+| 1 | Literata | 4 | Terminess, the fixed face: code's in every box |
+| 2 | Cozette | 5 | Noto Sans |
+
+A face is the page's, never the theme's or the reader's font: a page draws the same everywhere. A letter its face lacks
+is drawn from the built-in faces that have it.
+
+**The text** is the markdown of the text notes (`root/notes/`): `#` headings, `- ` lists, `1. ` numbered ones,
+`- [ ]` tasks, `---` rules, fences, and in a line `**bold**`, `_italic_` or `*italic*`, `` `code` `` and the links of
+Grimacs's Markdown (`[words](target)`, `[[Title]]`, `[[id:...][words]]`). The page shows it without its marks. Where a line
+breaks depends on the box's width over its letters' size and on nothing else (both measured in the face's own units), so
+a box breaks the same at every scale.
+
+**Scaled** with the ink: where a page's points are scaled to another page size (Page size), each box's x, y, w, h and size
+are scaled by the same factors (its size by the width's), then rounded to the unit. A box bound to a region goes where that region is at
+the new size.
+
+**On a Custom layout** a box whose region is not 0 fills that region's cell, 1.5 mm inside it (a checklist's right of
+its boxes). When the page gets another layout it goes where the region of that number is; with none there it stays
+where it was, and its region and cell become 0.
+
+**Links.** A link in the text whose target `links.ini` can hold is kept there too, as a link like any other (Links, the
+`text.` lines). The text is what counts: those lines are made again from it.
+
+**What each version shows.**
+
+| reader | a page with typed text | its links |
+|---|---|---|
+| 2.5 on (from the build after 2.5.0-beta.0) | the text over the ink, editable; compacted | followed from the text, and in `links.ini` with the rest |
+| 1.0.0-beta.2 to 2.5.0-beta.0 | read-only: its ink, without the words, and "This page was made by a newer version, and will be viewed as read-only."; the file is never written there, so back here nothing is lost. Copy page and Copy to notebook copy the file byte for byte (versions that have them) | a link the text has in `links.ini` is followed there by its area (2.0.0-beta.6 on; the `text.` line is carried) |
+| 1.0.0-beta and 1.0.0-rc.1 | its ink; the chunk is passed over, and a re-save drops it: the words are gone for good | none |
+
+The words of a page moved back to an older version are not shown by it, on the page, in its previews or in its PDF; an
+older version's Library card of page 1 is drawn without them. Its page previews, Library cards and kept drawings are
+that version's own (another fingerprint) and are drawn again on the way back. The renderer's fingerprint has a sample of typed
+text in it from this version on (every look, in every face, on rules and off them), so they are drawn again once after
+the update too.
+
 ## Folder icons and pictures: `root/folder-looks.ini`
 
 A folder's card in the Library can show an icon of its own instead of the plain folder, and a picture from
@@ -2986,6 +3089,8 @@ other name as an entry it does not know (not restorable).
   `white`, `panel_tools`, `before_eraser` and `shortcuts_enabled` are such keys: what a version
   does without them is in their own sections.) Neither file may grow past 1 MiB (1,048,576 bytes)
   in any version: from 2.2.0 on a longer one is not read (their sections).
+- Typed text (2.5, issue #405): a critical chunk of the page (`TEXT`), and a `text.` line in `links.ini` for each of
+  its links there. Nothing of it goes anywhere else.
 - Grimacs's data (2.5): the notes themselves, in org-roam's and md-roam's own formats; files of its own in the data
   root that no older version reads (`roam-index.ini`, a cache, and `grimacs.ini`); and a page's link to a note as a
   `links.ini` target older 2.x builds carry byte for byte, within a budget that keeps them under those builds'
@@ -3430,6 +3535,13 @@ made parallel (both pairs: a parallelogram, one pair: a trapezium), and a parall
 retain rectangular bounds plus the optional bounded outline in links.ini; snapping never changes
 QPG data.
 
+
+What 2.5.0-beta.0 and the versions before it do with typed text (2.5, issue #405):
+
+| new data (2.5, after 2.5.0-beta.0) | 2.5.0-beta.0 and older |
+|---|---|
+| a page's `TEXT` chunk | the page opens read-only from 1.0.0-beta.2 on: its ink without the words, never written (Typed text has what each shows). 1.0.0-beta and rc.1 pass over it and drop it on a re-save |
+| `text.` lines in `links.ini` | carried byte for byte as unknown lines (2.0.0-beta.5 on), within their 16 KiB; the links themselves are ordinary ones and work |
 
 ## Disposable page previews: `.page-previews/`
 
