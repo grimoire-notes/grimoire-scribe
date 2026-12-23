@@ -2134,15 +2134,31 @@ pub fn ui_text(c: &mut Canvas, f: FontFace, mut px: f32, mut min_px: f32, r: Rec
         font_draw_left(c, f, px, r, text, gray);
     }
 }
-/// Whether a text too long for one line at px takes a second at the same size rather than a size down: where r has two
-/// units free above the two and below them, so that they stand clear of a box's edge.
+/// Whether a text too long for one line at px takes a second at the same size rather than a size down: where no word of it
+/// is cut, and r has two units free above the two and below them, so that they stand clear of a box's edge.
 fn two_lines_at(f: FontFace, px: f32, r: Rect, text: &str, max_lines: i32) -> bool {
     match spec().label_fit {
         LabelFit::Each => false,
         LabelFit::Together => {
-            text_lines(f, px, r.h - 4 * ui_unit(), max_lines) >= 2 && font_wrap_lines(f, px, text, r.w, None) == 2 && font_label_px(f, px, text, r.w, 2) == px
+            text_lines(f, px, r.h - 4 * ui_unit(), max_lines) >= 2 && ui_wraps_whole(f, px, text, r.w) && font_label_px(f, px, text, r.w, 2) == px
         }
     }
+}
+/// Whether a label in face f at px goes on two lines w wide at most without breaking a word, as
+/// font_draw_wrapped breaks it. Japanese breaks between its characters by rule: of a word with them, only the part
+/// after its last one must stay whole, and a closing mark must not go alone on the second line ("中罫（余白なし" over
+/// "）", which the lines break between any two of its characters).
+pub fn ui_wraps_whole(f: FontFace, px: f32, label: &str, w: i32) -> bool {
+    if let Some(last) = label.chars().last().filter(|&ch| "）」』】〕〉》、。".contains(ch)) {
+        if font_measure(f, px, &label[..label.len() - last.len_utf8()]) <= w {
+            return false;
+        }
+    }
+    font_wrap_lines(f, px, label, w, None) <= 2
+        && label.split(' ').all(|word| {
+            let tail = word.char_indices().filter(|&(_, ch)| crate::font::cjk(ch as u32)).last().map_or(word, |(i, ch)| &word[i + ch.len_utf8()..]);
+            font_measure(f, px, tail) <= w
+        })
 }
 /// The same adaptive sizing for arbitrary notebook/folder names. Their final ellipsis is
 /// intentional, as in font_draw_left_name, rather than a translation-fit error.
