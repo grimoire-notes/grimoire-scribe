@@ -104,7 +104,7 @@ pub enum Corner {
     BottomLeft,
     BottomRight,
 }
-const CORNERS: [(&str, Corner); 4] =
+pub const CORNERS: [(&str, Corner); 4] =
     [("tl", Corner::TopLeft), ("tr", Corner::TopRight), ("bl", Corner::BottomLeft), ("br", Corner::BottomRight)];
 
 /// Where a sticker lies: its middle, `dx` and `dy` hundredths of a row from a corner of a block or of the sheet, so that it
@@ -146,6 +146,8 @@ pub struct Profile {
     pub paper: String,
     /// the blocks in order, the masthead not among them: it is always there. None while they were never chosen
     pub blocks: Option<Vec<BlockLine>>,
+    /// the blocks that were taken off, for the choices made for each: it has them again when it is put back
+    pub off: Vec<BlockLine>,
     /// the ledger's numbers left out, by their ids
     pub hide: Vec<String>,
     /// the marks earned, in the order they came
@@ -234,9 +236,9 @@ fn parse(b: &[u8]) -> Option<Profile> {
     for l in lines {
         let (key, v) = l.split_once('=').unwrap_or((l, ""));
         // (a value that is an id, or begins with one. One written as none of ours is a later version's: the line is kept)
-        let (first, rest) = if matches!(key, "block" | "stamp") { v.split_once(' ').unwrap_or((v, "")) } else { (v, "") };
+        let (first, rest) = if matches!(key, "block" | "off" | "stamp") { v.split_once(' ').unwrap_or((v, "")) } else { (v, "") };
         let (id, rest) = (word(first), rest.trim());
-        if id.is_none() && !v.trim().is_empty() && ["theme", "font", "layout", "paper", "block", "stamp"].contains(&key) {
+        if id.is_none() && !v.trim().is_empty() && ["theme", "font", "layout", "paper", "block", "off", "stamp"].contains(&key) {
             p.other.push(l.to_string());
         }
         match key {
@@ -251,6 +253,11 @@ fn parse(b: &[u8]) -> Option<Profile> {
                 let blocks = p.blocks.get_or_insert_default();
                 if let Some(word) = id.filter(|w| blocks.len() < LINES_MAX && blocks.iter().all(|b| b.word != *w)) {
                     blocks.push(BlockLine { word, choices: rest.to_string() });
+                }
+            }
+            "off" => {
+                if let Some(word) = id.filter(|w| p.off.len() < LINES_MAX && p.off.iter().all(|b| b.word != *w)) {
+                    p.off.push(BlockLine { word, choices: rest.to_string() });
                 }
             }
             "hide" => p.hide = v.split(' ').filter(|w| !w.is_empty()).take(LINES_MAX).map(str::to_string).collect(),
@@ -286,7 +293,7 @@ fn parse(b: &[u8]) -> Option<Profile> {
 }
 
 /// profile.ini as p is written: what is empty has no line, and what this version does not know comes last, as it was.
-fn text(p: &Profile) -> String {
+pub(crate) fn text(p: &Profile) -> String {
     let mut out = format!("v={VERSION}\n");
     let mut line = |key: &str, v: &str| {
         if !v.is_empty() {
@@ -303,6 +310,9 @@ fn text(p: &Profile) -> String {
     }
     if p.blocks.as_ref().is_some_and(Vec::is_empty) {
         line("block", " ");
+    }
+    for b in &p.off {
+        line("off", format!("{} {}", b.word, b.choices).trim_end());
     }
     line("hide", &p.hide.join(" "));
     for (stem, titles) in [("work", &p.works[..]), ("cover", &p.covers[..])] {
@@ -383,15 +393,23 @@ fn ours(name: &str) -> bool {
     name == INI || name == LOCAL || stem.is_some_and(|s| ["picture", "line", "note"].contains(&s) || place(s, "work", PROFILE_WORKS).or(place(s, "sticker", PROFILE_STICKERS)).is_some())
 }
 
-/// Whether `bytes` at `name` leave the folder no larger than a profile may be.
-fn fits(name: &str, bytes: usize) -> Result<(), ProfileErr> {
-    let others: u64 = std::fs::read_dir(profile_dir())
+/// How many bytes the profile's files have together, but for the ones named.
+fn others(names: &[String]) -> u64 {
+    std::fs::read_dir(profile_dir())
         .into_iter()
         .flat_map(|dir| dir.flatten())
-        .filter(|e| e.file_name() != name && e.file_name().to_str().is_some_and(ours))
+        .filter(|e| e.file_name().to_str().is_some_and(|n| ours(n) && names.iter().all(|o| o != n)))
         .filter_map(|e| e.metadata().ok().filter(|m| m.is_file()).map(|m| m.len()))
-        .sum();
-    if others + bytes as u64 > PROFILE_MAX_BYTES as u64 {
+        .sum()
+}
+/// Whether this part's file of `bytes` leaves the folder no larger than it may be, once the one there has gone.
+pub(crate) fn part_fits(part: Part, bytes: usize) -> bool {
+    others(&part_names(part)) + bytes as u64 <= PROFILE_MAX_BYTES as u64
+}
+
+/// Whether `bytes` at `name` leave the folder no larger than a profile may be.
+fn fits(name: &str, bytes: usize) -> Result<(), ProfileErr> {
+    if others(&[name.to_string()]) + bytes as u64 > PROFILE_MAX_BYTES as u64 {
         qlog!("profile: %d bytes more than it may hold: not written", bytes as i32);
         return Err(ProfileErr::TooLarge);
     }
@@ -435,6 +453,11 @@ fn set_aside(name: &str) -> Result<(), ProfileErr> {
             Ok(())
         }
     }
+}
+
+/// Whether the profile may be written at all: not one of a newer version.
+pub fn profile_writable(p: &Profile) -> bool {
+    p.keep != Keep::Newer
 }
 
 /// Whether profile.ini is one to write in without being asked: not a newer version's, nor one that does not read, which
@@ -521,8 +544,15 @@ pub struct ProfileParts {
     pub stickers: [Option<Group>; PROFILE_STICKERS],
 }
 
+/// The strokes of g at another place and size, their widths with them.
+pub fn group_at(g: &Group, spot: Spot) -> Vec<Box<Stroke>> {
+    let mut g = g.clone();
+    lasso_scale_widths(&mut g, spot.scale);
+    lasso_placed_strokes(&g, spot, 300.0)
+}
+
 /// What drawing this ink costs, as a page of its own.
-fn ink_cost(g: &Group) -> f64 {
+pub(crate) fn ink_cost(g: &Group) -> f64 {
     page_cost_with(&page_new(g.w, g.h, PAPER_BLANK), &g.strokes, 300.0)
 }
 
@@ -579,16 +609,31 @@ impl Part {
     }
 }
 
-/// Keeps a copy of `art` as this part of the page, in place of the one there, or with None takes it away.
-pub fn profile_part_save(part: Part, art: Option<&Art>) -> Result<(), ProfileErr> {
-    let stem = part.stem();
-    let names = [format!("{stem}.txt"), format!("{stem}.qpg")];
-    let kept = match art {
+/// A part's file as it is kept: which of the two forms, and its bytes; None where there is none. (Bytes, not what they
+/// say: one this version does not read goes back as it was too.)
+pub(crate) type PartFile = Option<(usize, Vec<u8>)>;
+fn part_names(part: Part) -> [String; 2] {
+    ["txt", "qpg"].map(|form| format!("{}.{form}", part.stem()))
+}
+pub(crate) fn part_file(part: Part) -> PartFile {
+    part_names(part).iter().enumerate().find_map(|(k, name)| Some((k, read_file_max(&file(name), PROFILE_MAX_BYTES)?)))
+}
+/// `art` as its file is written.
+pub(crate) fn part_bytes(art: Option<&Art>) -> Result<PartFile, ProfileErr> {
+    Ok(match art {
         Some(Art::Pixels(g)) => Some((0, pixel_draft_bytes(g))),
         Some(Art::Ink(g)) => Some((1, sticker_bytes(g).map_err(|_| ProfileErr::TooLarge)?)),
         None => None,
-    };
-    if let Some((k, data)) = &kept {
+    })
+}
+
+/// Keeps a copy of `art` as this part of the page, in place of the one there, or with None takes it away.
+pub fn profile_part_save(part: Part, art: Option<&Art>) -> Result<(), ProfileErr> {
+    part_put(part, &part_bytes(art)?)
+}
+pub(crate) fn part_put(part: Part, kept: &PartFile) -> Result<(), ProfileErr> {
+    let names = part_names(part);
+    if let Some((k, data)) = kept {
         fits(&names[*k], data.len())?;
         write(&names[*k], data)?;
     }

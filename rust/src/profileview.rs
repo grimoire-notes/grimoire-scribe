@@ -24,6 +24,7 @@ pub const PAPERS: [&str; 4] = ["blank", "dots", "ruled", "graph"];
 pub const FIRST_BLOCKS: [&str; 3] = ["ledger", "stamps", "shelf"];
 
 /// What is drawn: the profile, its pictures, and who looks.
+#[derive(Clone, Copy)]
 pub struct View<'a> {
     pub profile: &'a Profile,
     pub parts: &'a ProfileParts,
@@ -48,6 +49,8 @@ pub struct PageDrawn {
     pub left_off: Vec<String>,
     /// where words, numbers, marks and handwriting are: nothing may lie on them
     pub words: Vec<Rect>,
+    /// frames with their pictures
+    pub pictures: Vec<Rect>,
     /// the stickers, by their files' numbers, and the ones that found no free place
     pub stickers: Vec<(usize, Rect)>,
     pub lost: Vec<usize>,
@@ -221,8 +224,8 @@ static BLOCKS: [Block; 5] = [
         word: "note",
         // TRANSLATORS: a heading of the profile page: a few lines of the owner's handwriting.
         name: nc_("profile", "A note"),
-        least: 4,
-        most: 8,
+        least: *NOTE_ROWS.start(),
+        most: *NOTE_ROWS.end(),
         step: 1,
         rows: note_rows,
         // TRANSLATORS: under "A note" on one's own profile page while it is empty. 620 px at 34 to 40 px, two lines.
@@ -269,16 +272,14 @@ fn body_px() -> f32 {
     spec().page_body
 }
 
-/// The page, in the look in use.
-fn page(c: &mut Canvas, v: &View) -> PageDrawn {
-    let sheet = Rect::new(0, 0, PAGE_W, PAGE_H);
-    canvas_fill(c, sheet, 255);
+/// Where the page's blocks go in its layout: the ones that are there, and their places.
+fn plan(v: &View) -> (Vec<&'static Block>, Solved) {
     // the blocks that are there, in the page's order: known here, and with something to show or to say to this reader
     let words: Vec<&str> = match &v.profile.blocks {
         Some(b) => b.iter().map(|b| b.word.as_str()).collect(),
         None => FIRST_BLOCKS.to_vec(),
     };
-    let there: Vec<&Block> = words.iter().filter_map(|w| block(w)).filter(|b| (b.rows)(v, PAGE_W) > 0 || !v.visitor && !b.empty.is_empty()).collect();
+    let there: Vec<&'static Block> = words.iter().filter_map(|w| block(w)).filter(|b| (b.rows)(v, PAGE_W) > 0 || !v.visitor && !b.empty.is_empty()).collect();
     let solved = page_solve(page_layout(&v.profile.layout), there.len(), |i, w| {
         let b = there[i];
         match (b.rows)(v, w) {
@@ -288,6 +289,23 @@ fn page(c: &mut Canvas, v: &View) -> PageDrawn {
             n => Need { least: b.least.min(n), want: n.min(b.most), step: b.step },
         }
     });
+    (there, solved)
+}
+/// The words of the blocks the page has no room for, without drawing it.
+pub fn profile_left_off(v: &View) -> Vec<String> {
+    let (there, solved) = plan(v);
+    solved.left_off.iter().map(|i| there[*i].word.to_string()).collect()
+}
+/// The blocks a page can have, by their words, each with its heading: what there is to add to it.
+pub fn profile_blocks() -> impl Iterator<Item = (&'static str, &'static str)> {
+    BLOCKS.iter().map(|b| (b.word, c_("profile", b.name)))
+}
+
+/// The page, in the look in use.
+fn page(c: &mut Canvas, v: &View) -> PageDrawn {
+    let sheet = Rect::new(0, 0, PAGE_W, PAGE_H);
+    canvas_fill(c, sheet, 255);
+    let (there, solved) = plan(v);
     let mut d = Draw { c, v, words: Vec::new(), pictures: Vec::new(), body: body_px(), caption: spec().page_caption };
     let mut out = PageDrawn { left_off: solved.left_off.iter().map(|i| there[*i].word.to_string()).collect(), ..PageDrawn::default() };
     d.masthead(solved.masthead, solved.stacked);
@@ -309,7 +327,7 @@ fn page(c: &mut Canvas, v: &View) -> PageDrawn {
     for (ink, (_, r)) in stickers.iter().zip(&out.stickers) {
         lay_sticker(d.c, ink, *r);
     }
-    out.words = d.words;
+    (out.words, out.pictures) = (d.words, d.pictures);
     out
 }
 
@@ -347,26 +365,37 @@ fn rows_of(px: i32) -> i32 {
     (ROW + UNDER + px + ROW - 1) / ROW
 }
 
-/// An ink drawing as a picture no larger than w by h, never larger than it was drawn.
+/// The size of an ink drawing on the page, `scale` times its own or as much smaller as w by h is.
+fn ink_scale(g: &Group, scale: f32, w: i32, h: i32) -> f32 {
+    (w as f32 / g.w.max(1) as f32).min(h as f32 / g.h.max(1) as f32).min(scale)
+}
+fn ink_size(g: &Group, k: f32) -> (i32, i32) {
+    (((g.w as f32 * k) as i32).max(1), ((g.h as f32 * k) as i32).max(1))
+}
+
+/// An ink drawing as a picture `scale` times its own size, no larger than w by h.
 fn ink_picture(g: &Group, scale: f32, w: i32, h: i32) -> Option<Canvas> {
     // (a page of the largest screens at most, or it is no drawing of ours)
     if g.w <= 0 || g.h <= 0 || g.w as i64 * g.h as i64 > 8 << 20 || w <= 0 || h <= 0 {
         return None;
     }
-    let mut p = page_new(g.w, g.h, PAPER_BLANK);
-    p.strokes = g.strokes.clone();
+    let k = ink_scale(g, scale, w, h);
+    // (its strokes were drawn at the page's density, which is this one. Larger, they are drawn larger; smaller, it is the
+    // picture that is made smaller, so that a thin line stays)
+    let (fw, fh) = if k > 1.0 { ink_size(g, k) } else { (g.w, g.h) };
+    let mut p = page_new(fw, fh, PAPER_BLANK);
+    p.strokes = if k > 1.0 { group_at(g, Spot { dx: 0.0, dy: 0.0, scale: k }) } else { g.strokes.clone() };
     let mut full = Canvas::default();
-    if canvas_init(&mut full, g.w, g.h) != 0 {
+    if canvas_init(&mut full, fw, fh) != 0 {
         return None;
     }
-    // (its strokes were drawn at the page's density, which is this one)
-    page_render(&mut full, &p, Rect::new(0, 0, g.w, g.h), 300.0);
-    let k = (w as f32 / g.w as f32).min(h as f32 / g.h as f32).min(scale).min(1.0);
+    page_render(&mut full, &p, Rect::new(0, 0, fw, fh), 300.0);
     if k >= 1.0 {
         return Some(full);
     }
     let mut small = Canvas::default();
-    if canvas_init(&mut small, ((g.w as f32 * k) as i32).max(1), ((g.h as f32 * k) as i32).max(1)) != 0 {
+    let (sw, sh) = ink_size(g, k);
+    if canvas_init(&mut small, sw, sh) != 0 {
         return None;
     }
     canvas_downsample_keep_lines(&mut small, &full, 0.6);
@@ -393,8 +422,13 @@ fn lay_ink(c: &mut Canvas, ink: &Canvas, x: i32, y: i32) {
     }
 }
 
-/// The tallest the line by hand is drawn.
-const HAND_H: i32 = 80;
+/// The tallest the line by hand is drawn, and the narrowest room it has in any layout, where a line of its own size fits in
+/// all of them; it stands RULE_UNDER px over its rule.
+pub const HAND_H: i32 = 80;
+pub const HAND_W: i32 = 612;
+pub const RULE_UNDER: i32 = 4;
+/// The side of the picture's inside at its largest.
+pub const PICTURE_SIDE: i32 = 384;
 
 /// The white the first letter of `t` keeps before it.
 fn white_before(f: FontFace, px: f32, t: &str) -> i32 {
@@ -513,7 +547,7 @@ impl Draw<'_> {
         let v = self.v;
         // the picture's side, and its inside's, which 16, 32 or 64 cells fill whole (in a theme that is drawn in units the
         // largest of them stands in the middle, in whole units)
-        let (plain, inner) = if stacked { (400, 384) } else { (280, 256) };
+        let (plain, inner) = if stacked { (400, PICTURE_SIDE) } else { (280, 256) };
         // (a well has two lines at its head and its left and three at its foot and its right: all of them are round the
         // picture and none is on it, with one more of white)
         let (side, air) = if spec().relief == Relief::Bevel { (inner + 7 * ui_unit(), 3 * ui_unit()) } else { (plain, (plain - inner) / 2) };
@@ -561,8 +595,8 @@ impl Draw<'_> {
             // (stacked it is on the heading's line of a block beside it; across, further from the name, down to the plate's foot)
             let rule = y + if stacked { 84 } else { 104 };
             if let Some(p) = hand.and_then(|g| ink_picture(g, 1.0, w - 8, HAND_H)) {
-                lay_ink(self.c, &p, x + 4, rule - 4 - p.h);
-                self.word(x + 4, rule - 4 - p.h, p.w, p.h);
+                lay_ink(self.c, &p, x + 4, rule - RULE_UNDER - p.h);
+                self.word(x + 4, rule - RULE_UNDER - p.h, p.w, p.h);
             }
             ui_hline(self.c, x, x + w, rule, self.line(), 0);
             self.pictures.push(Rect::new(x, rule, w, 4));
@@ -654,22 +688,11 @@ impl Draw<'_> {
                 out.lost.push(s.n);
                 continue;
             };
-            let right = matches!(s.corner, Corner::TopRight | Corner::BottomRight);
-            let foot = matches!(s.corner, Corner::BottomLeft | Corner::BottomRight);
-            let x = base.x + if right { base.w } else { 0 } + s.dx * ROW / 100;
-            let y = base.y + if foot { base.h } else { 0 } + s.dy * ROW / 100;
+            let (x, y) = corner_at(base, s.corner);
+            let (x, y) = (x + s.dx * ROW / 100, y + s.dy * ROW / 100);
             // (with the white round it)
-            let (w, h) = (p.w + 2 * STICKER_EDGE, p.h + 2 * STICKER_EDGE);
-            // (and wholly on the sheet: one put a little over its edge begins at it)
-            let sheet = Rect::new(0, 0, PAGE_W, PAGE_H);
-            let (x, y) = (x.min(PAGE_W - (w + 1) / 2).max(w / 2), y.min(PAGE_H - (h + 1) / 2).max(h / 2));
-            let free = |x: i32, y: i32| {
-                let r = Rect::new(x - w / 2, y - h / 2, w, h);
-                let clear = |o: &Rect| !rect_overlaps(*o, r);
-                (rect_contains_rect(sheet, r) && self.words.iter().all(clear) && out.stickers.iter().all(|(_, o)| clear(o))).then_some(r)
-            };
-            let slide = (0..=STICKER_SLIDE).step_by(8).find_map(|d| [(d, 0), (-d, 0), (0, d), (0, -d)].into_iter().find_map(|(dx, dy)| free(x + dx, y + dy)));
-            match slide {
+            let size = (p.w + 2 * STICKER_EDGE, p.h + 2 * STICKER_EDGE);
+            match sticker_lies(&self.words, &out.stickers, size, x, y) {
                 Some(r) => {
                     inks.push(p);
                     out.stickers.push((s.n, r));
@@ -685,9 +708,37 @@ impl Draw<'_> {
 const PAPER_LEAST: i32 = 3;
 
 /// A sticker's longest side on the page, the white round it, and how far it may slide from where it was put.
-const STICKER_SIDE: i32 = 336;
+pub const STICKER_SIDE: i32 = 336;
 const STICKER_EDGE: i32 = 10;
 const STICKER_SLIDE: i32 = 6 * ROW;
+
+/// Where a corner of r is.
+pub fn corner_at(r: Rect, c: Corner) -> (i32, i32) {
+    let right = matches!(c, Corner::TopRight | Corner::BottomRight);
+    let foot = matches!(c, Corner::BottomLeft | Corner::BottomRight);
+    (r.x + if right { r.w } else { 0 }, r.y + if foot { r.h } else { 0 })
+}
+/// How much of the page a sticker takes at `scale` percent of its ink's size, the white round it with it.
+pub fn sticker_size(g: &Group, scale: i32) -> (i32, i32) {
+    let (w, h) = ink_size(g, ink_scale(g, scale as f32 / 100.0, STICKER_SIDE, STICKER_SIDE));
+    (w + 2 * STICKER_EDGE, h + 2 * STICKER_EDGE)
+}
+/// Where one of this size lies with its middle at (x, y), wholly on the sheet: one put a little over its edge begins at it.
+pub fn sticker_rect((w, h): (i32, i32), x: i32, y: i32) -> Rect {
+    let (x, y) = (x.min(PAGE_W - (w + 1) / 2).max(w / 2), y.min(PAGE_H - (h + 1) / 2).max(h / 2));
+    Rect::new(x - w / 2, y - h / 2, w, h)
+}
+/// Where it comes to lie: there, or as near as it can slide to where it is on no word and on no other sticker.
+pub fn sticker_lies(words: &[Rect], others: &[(usize, Rect)], size: (i32, i32), x: i32, y: i32) -> Option<Rect> {
+    let sheet = Rect::new(0, 0, PAGE_W, PAGE_H);
+    let at = sticker_rect(size, x, y);
+    let free = |(dx, dy): (i32, i32)| {
+        let r = Rect { x: at.x + dx, y: at.y + dy, ..at };
+        let clear = |o: &Rect| !rect_overlaps(*o, r);
+        (rect_contains_rect(sheet, r) && words.iter().all(clear) && others.iter().all(|(_, o)| clear(o))).then_some(r)
+    };
+    (0..=STICKER_SLIDE).step_by(8).find_map(|d| [(d, 0), (-d, 0), (0, d), (0, -d)].into_iter().find_map(free))
+}
 
 /// Lays a sticker in r: its ink on a piece of white cut round it, STICKER_EDGE px wide, and whole inside its outline, as a
 /// paper sticker is, so that what is under it does not show through.
@@ -731,6 +782,9 @@ struct Fact {
     /// false: words in the place of a number that is still to come
     known: bool,
 }
+
+/// The ledger's lines, by their ids in profile.ini, in their order.
+pub const LEDGER_LINES: [&str; 6] = ["tool", "strokes", "pages", "notebooks", "mostly", "since"];
 
 /// The lines there are to show, in their order: what the owner hid is left out, and what is not known, unless it is being
 /// counted for the first time.
@@ -1040,8 +1094,15 @@ impl Draw<'_> {
 
 // ---- the note ----
 
+/// The rows a note takes on the page, its heading's among them.
+pub const NOTE_ROWS: std::ops::RangeInclusive<i32> = 4..=8;
+/// The room its ink has in a block of so many rows.
+pub fn note_room(rows: i32) -> i32 {
+    (rows - 1) * ROW - UNDER
+}
+
 fn note_rows(v: &View, w: i32) -> i32 {
-    v.parts.note.as_ref().map_or(0, |g| rows_of(ink_height(g, w)).max(4))
+    v.parts.note.as_ref().map_or(0, |g| rows_of(ink_height(g, w)).max(*NOTE_ROWS.start()))
 }
 
 /// The handwriting, as it was written, or smaller where the block is.
