@@ -1251,6 +1251,14 @@ Jacquard 24, and a switch applies the theme's choice at once (docs/DESIGN.md, A 
 - **"Theme's own"** is the first row's wording on the Gothic sheet and on Settings' row ("Font: Theme's own"),
   for the owner to confirm (Spanish "Propia del estilo").
 
+**Each theme one row of a table (2.5, #627): built.** theme.rs, and drawing in a given theme (docs/DESIGN.md, The
+themes). No screen changed. Left:
+
+- **`ui_in_theme` has no caller yet**: it waits for a page that is drawn as its owner has it.
+- **The pixel editor's question before a smaller grid** wraps its text to a width 8 px wider in Gothic than the card's
+  inside (`pixelart.rs`, `Card::Lose`: twice `sheet_inset`, where a card with no title has `sheet_bare_inset`). Kept as it
+  was, since no screen was to change; it can show only where a line's last word ends in those 8 px.
+
 **Pixel fonts (2.5, #628): built.** Cozette and creep2 in Settings > Font, and a pixel font of one's own drawn in whole
 blocks (docs/DESIGN.md, Text and the keyboard, and Your own fonts). Left:
 

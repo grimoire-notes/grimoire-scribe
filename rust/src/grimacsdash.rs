@@ -308,7 +308,7 @@ mod tests {
         assert_eq!(font_init(), 0);
         ui_init(300.0);
         let was = ui_theme();
-        for theme in [UiTheme::Gothic, UiTheme::Classic] {
+        for theme in UiTheme::ALL {
             ui_set_theme(theme);
             for (w, h) in [(1860, 2480), (2480, 1860), (1920, 2560), (2560, 1920), (1404, 1872), (1872, 1404)] {
                 let f = crate::grimacs::grimacs_frame(w, h, h);

@@ -334,6 +334,13 @@ fonts for the family and `httpd_restyle` (the style and font changed while the s
 the l10n runner's `classic-<font>` styles and tests/l10n/fonts.qs. The C tree draws Classic in Terminess and
 keeps a `font=` line as one it does not know; `make c-check` runs as before.
 
+The themes' table (2.5, docs/DESIGN.md, The themes) is Rust only: `theme.rs` holds `UiTheme`, `ui_theme` and
+`ui_set_theme`, which are ui.c's in the C tree, and a row a theme (`ThemeSpec`) that ui.rs, globalui.rs and the screens
+read where the C asks `gothic()`; `ui_in_theme`, font.rs's `font_use_theme` and `font_use_again`; `httpd_acquire` and
+`httpd_restyle` take the theme where src/httpd.c's take a yes or no, and in both the class of a page's body says how it
+sets its text (pixel, family), since both serve the stylesheets in web/. ui.c's `ui_frieze` draws in Gothic alone,
+ui.rs's in any theme (the Library cover is its one user). `font_set_gothic` and `font_gothic` are the C's alone.
+
 Your own fonts (2.1.0-beta.2, docs/DESIGN.md, Your own fonts) are Rust only: `fontcheck.rs` (the safe face:
 skrifa's outlines under the caps, drawn by `stbtt_Rasterize`, which ffi_stb.rs declares with `stbtt_vertex`
 and `stbtt__bitmap`; the font worker, `WorkKind::Font`; the writer's `check_font`; the verdict file),

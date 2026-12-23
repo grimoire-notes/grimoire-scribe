@@ -645,7 +645,7 @@ fn leaving_share_keeps_nothing_and_the_token_goes_with_it() {
     let tok = page_token();
     let body = pdf(8000);
     // Live view keeps the server while Share goes: the question ends, its browser is told
-    check!(httpd_acquire(HTTPD_LIVE, port(), 300.0, true) == 0);
+    check!(httpd_acquire(HTTPD_LIVE, port(), 300.0, UiTheme::Gothic) == 0);
     let s = upload(&head(Some(&tok), Some("left.pdf"), body.len(), ""), &body);
     check!(question().is_some());
     httpd_release(HTTPD_SHARE);
@@ -655,7 +655,7 @@ fn leaving_share_keeps_nothing_and_the_token_goes_with_it() {
     let r = refused_reply(upload(&head(Some(&tok), Some("closed.pdf"), body.len(), ""), &body));
     check!(r.status() == "HTTP/1.0 403 Forbidden" && r.text() == "share is closed\n");
     // a body under way when Share goes
-    check!(httpd_acquire(HTTPD_SHARE, port(), 300.0, true) == 0);
+    check!(httpd_acquire(HTTPD_SHARE, port(), 300.0, UiTheme::Gothic) == 0);
     let tok2 = page_token();
     check!(tok2.len() == 32 && tok2 != tok);
     let mut s = upload(&head(Some(&tok2), Some("half.pdf"), body.len(), ""), &body[..3000]);
@@ -664,7 +664,7 @@ fn leaving_share_keeps_nothing_and_the_token_goes_with_it() {
     check!(nothing_kept(&names));
     drop(s);
     // Share again: the old page's token is refused, the new page's is taken
-    check!(httpd_acquire(HTTPD_SHARE, port(), 300.0, true) == 0);
+    check!(httpd_acquire(HTTPD_SHARE, port(), 300.0, UiTheme::Gothic) == 0);
     httpd_release(HTTPD_LIVE);
     let r = refused_reply(upload(&head(Some(&tok2), Some("old.pdf"), body.len(), ""), &body));
     check!(r.status() == "HTTP/1.0 401 Unauthorized");
@@ -676,7 +676,7 @@ fn leaving_share_keeps_nothing_and_the_token_goes_with_it() {
     httpd_stop();
     check!(nothing_kept(&names));
     check!(outcome(s) == "200 share is closed");
-    check!(httpd_acquire(HTTPD_SHARE, port(), 300.0, true) == 0);
+    check!(httpd_acquire(HTTPD_SHARE, port(), 300.0, UiTheme::Gothic) == 0);
     // sleep (the Share screen's) ends it the same way
     let s = upload(&head(Some(&page_token()), Some("asleep.pdf"), body.len(), ""), &body);
     check!(question().is_some());
@@ -901,7 +901,7 @@ fn test_share_upload() {
     let _ = PORT.set(free_port());
     let log = format!("{}/upload-{}/captured.log", tl_tmp(), std::process::id());
     log_capture(&log);
-    check!(httpd_acquire(HTTPD_SHARE, port(), 300.0, true) == 0);
+    check!(httpd_acquire(HTTPD_SHARE, port(), 300.0, UiTheme::Gothic) == 0);
     httpd_share_pairing(false); // (a trusted network but where a case pairs: a_browser_sends_once_it_has_paired)
     run!(the_page_offers_to_send_with_a_token_of_its_own);
     // (the cases below send again at once after a send ends: no quiet time for them)

@@ -465,7 +465,7 @@ pub fn pdf_page_suffix(page: u32) -> String {
 // names are (the fit check does not hear of a name, which is the owner's). A PDF's page (#172) keeps its number in
 // view: the file's name is cut short before it.
 fn tile_name(c: &mut Canvas, tr: Rect, name: &str, page: u32, selected: bool) {
-    let f = if selected && ui_theme() != UiTheme::Gothic { FontFace::Bold } else { FontFace::Regular }; // (as the cards' names)
+    let f = if selected { spec().card_name } else { FontFace::Regular }; // (as the cards' names)
     let px = ui_small_size() * 0.9;
     let mut lr = Rect { x: tr.x, y: tr.y + tr.h + ui_px(16.0), w: tr.w, h: ui_px(64.0) };
     let w = font_measure(f, px, name);
@@ -929,4 +929,24 @@ pub fn tplsheet_point(s: &TplSheet, name: &str) -> Option<(f32, f32)> {
     };
     let h = s.hits.h.iter().find(|h| h.id == id).filter(|_| s.open)?;
     Some(((h.r.x + h.r.w / 2) as f32, (h.r.y + h.r.h / 2) as f32))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // A template's name under its tile, chosen and not, whole and cut short, in both themes (recorded on 65ab28c9).
+    #[cfg(all(target_arch = "aarch64", target_os = "macos"))] // (the machine the values were recorded on)
+    #[test]
+    fn a_tiles_name_is_in_the_cards_names_face() {
+        let crcs = crate::theme::theme_crcs(900, 700, |c| {
+            for (k, chosen) in [false, true].into_iter().enumerate() {
+                let x = 20 + 440 * k as i32;
+                tile_name(c, Rect::new(x, 20, 400, 60), "Planner", 0, chosen);
+                tile_name(c, Rect::new(x, 220, 400, 60), "A planner with a name too long for its tile", 0, chosen);
+                tile_name(c, Rect::new(x, 420, 400, 60), &format!("A planner of many pages{}", pdf_page_suffix(12)), 12, chosen);
+            }
+        });
+        assert_eq!(crcs, [[0xf2ceba5d, 0x8d7d8c8a], [0xc7095732, 0x6d34faa3], [0x4fdc63da, 0x4e4890e2]], "{crcs:#010x?}");
+    }
 }

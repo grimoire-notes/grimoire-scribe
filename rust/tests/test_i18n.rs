@@ -10,7 +10,7 @@ use grimoire::prelude::*;
 use std::cell::RefCell;
 use testlib::*;
 
-const THEMES: [UiTheme; 2] = [UiTheme::Gothic, UiTheme::Classic];
+const THEMES: [UiTheme; UiTheme::COUNT] = UiTheme::ALL;
 /// The styles text must fit in: Gothic, and Classic in each font of Settings > Font (2.1; FONT_FAMILIES,
 /// Terminess first). The fit checks below run in each.
 const STYLES: [(UiTheme, usize); 7] =

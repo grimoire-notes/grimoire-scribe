@@ -5894,16 +5894,10 @@ fn settings_cb(s: &mut Settings, k: &[u8], v: &[u8]) -> bool {
         b"invert" => s.invert = keep_bool("invert", v),
         b"pinch_zoom" => s.pinch_zoom = keep_bool("pinch_zoom", v),
         b"theme" => {
-            s.theme = if v == b"classic" { 1 } else { 0 };
-            keep_value(
-                "theme",
-                v,
-                if s.theme == 1 || v == b"gothic" {
-                    None
-                } else {
-                    Some("gothic")
-                },
-            );
+            let named = UiTheme::from_id(v);
+            let theme = named.unwrap_or_default();
+            s.theme = theme as i32;
+            keep_value("theme", v, if named.is_some() { None } else { Some(theme.spec().id) });
         }
         b"shortcuts_enabled" => s.shortcuts_enabled = keep_bool("shortcuts_enabled", v),
         b"controller" => s.controller = keep_bool("controller", v),
@@ -6769,11 +6763,7 @@ pub fn settings_save(s: &Settings) -> i32 {
     put(&mut b, "panel_tools", &t);
     put_int(&mut b, "before_eraser", s.before_eraser);
     put(&mut b, "music_layout", &cformat!("%u", s.music_layout.0));
-    put(
-        &mut b,
-        "theme",
-        if s.theme == 1 { "classic" } else { "gothic" },
-    );
+    put(&mut b, "theme", UiTheme::from_index(s.theme).spec().id);
     // A newer version's settings_version stays as it is: its own upgrades have already run.
     put_int(
         &mut b,

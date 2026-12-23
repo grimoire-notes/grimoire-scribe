@@ -176,7 +176,7 @@ fn make_books() {
 }
 
 fn serving(owner: u32) {
-    check!(httpd_acquire(owner, port(), 300.0, true) == 0);
+    check!(httpd_acquire(owner, port(), 300.0, UiTheme::Gothic) == 0);
 }
 
 // ---- the routes ----
@@ -211,7 +211,7 @@ fn the_index_lists_every_notebook_in_its_folder() {
     check!(has(&t, "window.GRIMOIRE_DOWNLOAD_WORDS=[\"Preparing PDF...\",\"Preparing PDF: {done} / {total} pages\""));
     check!(t.ends_with("</script></body></html>"));
     // the Gothic style's fonts (the next test asks for the Classic ones), and where their licenses are
-    check!(has(&t, "/font/jacquard24.ttf?v=") && has(&t, "/font/jersey10.ttf?v=") && has(&t, "<body class=gothic>"));
+    check!(has(&t, "/font/jacquard24.ttf?v=") && has(&t, "/font/jersey10.ttf?v=") && has(&t, "<body class=pixel>"));
     check!(has(&t, "<style>/* The fonts' licenses: /font/licenses.txt */@font-face{"));
     check!(page_body(&get("/index.html")) == page_body(&r) && get("/index.html").body != r.body);
 
@@ -375,7 +375,7 @@ fn the_classic_style_has_its_own_fonts() {
     let r = get("/");
     check!(r.status() == "HTTP/1.0 200 OK");
     let t = r.text();
-    check!(has(&t, "/font/terminess.ttf?v=") && has(&t, "/font/terminess-bold.ttf?v=") && has(&t, "<body class=classic>"));
+    check!(has(&t, "/font/terminess.ttf?v=") && has(&t, "/font/terminess-bold.ttf?v=") && has(&t, "<body class=family>"));
     check!(has(&t, "<style>/* The fonts' licenses: /font/licenses.txt */@font-face{"));
     check!(!has(&t, "jacquard24") && !has(&t, "literata"));
     check!(has(&t, "body{font-family:'Grimoire Text','Terminess Nerd Font',ui-monospace,Menlo,monospace;"));
@@ -385,7 +385,7 @@ fn the_classic_style_has_its_own_fonts() {
 // sans-serif after it, and Terminess only for the studio's command line ('Grimoire Mono').
 fn the_classic_style_follows_the_font() {
     let t = get("/").text();
-    check!(has(&t, "/font/literata.ttf?v=") && has(&t, "/font/literata-bold.ttf?v=") && has(&t, "<body class=classic>"));
+    check!(has(&t, "/font/literata.ttf?v=") && has(&t, "/font/literata-bold.ttf?v=") && has(&t, "<body class=family>"));
     check!(has(&t, "body{font-family:'Grimoire Text',serif;"));
     check!(has(&t, "font-family:'Grimoire Mono';src:url(/font/terminess.ttf?v=") && !has(&t, "terminess-bold"));
 }
@@ -394,7 +394,7 @@ fn the_classic_style_follows_the_font() {
 // the browser makes one; a bold declared with the regular's file would draw headings as thin as the text.
 fn the_classic_style_in_a_font_without_a_bold() {
     let t = get("/").text();
-    check!(has(&t, "/font/creep2.ttf?v=") && !has(&t, "creep2-bold") && has(&t, "<body class=classic>"));
+    check!(has(&t, "/font/creep2.ttf?v=") && !has(&t, "creep2-bold") && has(&t, "<body class=family>"));
     check!(t.matches("@font-face{font-family:'Grimoire Text'").count() == 1 && has(&t, "font-weight:400;font-display:swap}"));
     check!(!has(&t, "font-weight:700;font-display:swap}"));
     // (what it lacks, creep2 all of Polish's own letters, is Terminess's, from the file the page brings)
@@ -535,7 +535,7 @@ fn the_server_counts_what_it_answers() {
 
 fn a_second_owner_shares_the_server_and_the_last_one_stops_it() {
     check!(httpd_owners() == HTTPD_SHARE && httpd_running() && httpd_fd() >= 0);
-    check!(httpd_acquire(HTTPD_LIVE, port(), 300.0, true) == 0 && httpd_owners() == HTTPD_SHARE | HTTPD_LIVE);
+    check!(httpd_acquire(HTTPD_LIVE, port(), 300.0, UiTheme::Gothic) == 0 && httpd_owners() == HTTPD_SHARE | HTTPD_LIVE);
     httpd_release(HTTPD_SHARE);
     check!(httpd_owners() == HTTPD_LIVE && httpd_running());
     // only Live view keeps it: a download is refused, the fonts (and their licenses) and /live answer
@@ -752,11 +752,11 @@ fn the_listening_socket_is_the_servers() {
     httpd_stop();
     let l = TcpListener::bind(("0.0.0.0", free_port() as u16)).unwrap();
     let busy = l.local_addr().unwrap().port() as i32;
-    check!(httpd_acquire(HTTPD_SHARE, busy, 300.0, true) == -1);
+    check!(httpd_acquire(HTTPD_SHARE, busy, 300.0, UiTheme::Gothic) == -1);
     check!(!httpd_running() && httpd_owners() == 0 && httpd_fd() == -1);
     drop(l);
     // stopping closes the connections it had
-    check!(httpd_acquire(HTTPD_SHARE, port(), 300.0, true) == 0);
+    check!(httpd_acquire(HTTPD_SHARE, port(), 300.0, UiTheme::Gothic) == 0);
     let mut idle = TcpStream::connect(("127.0.0.1", port() as u16)).unwrap();
     for _ in 0..5 {
         httpd_poll();
@@ -889,29 +889,29 @@ fn test_httpd() {
     run!(the_server_counts_what_it_answers);
     // the Classic style: the server takes the pages' style when it starts
     httpd_stop();
-    check!(httpd_acquire(HTTPD_SHARE, port(), 300.0, false) == 0);
+    check!(httpd_acquire(HTTPD_SHARE, port(), 300.0, UiTheme::Classic) == 0);
     run!(the_classic_style_has_its_own_fonts);
     httpd_stop();
     // and its font, the one in use when it starts (2.1)
     font_set_family(font_family_find(b"literata").unwrap());
-    check!(httpd_acquire(HTTPD_SHARE, port(), 300.0, false) == 0);
+    check!(httpd_acquire(HTTPD_SHARE, port(), 300.0, UiTheme::Classic) == 0);
     font_set_family(0);
     run!(the_classic_style_follows_the_font);
     // a style or font changed while it runs (Live view keeps it up): httpd_restyle, and the next page
     // is in it
-    httpd_restyle(false);
+    httpd_restyle(UiTheme::Classic);
     run!(the_classic_style_has_its_own_fonts);
     font_set_family(font_family_find(b"literata").unwrap());
-    httpd_restyle(false);
+    httpd_restyle(UiTheme::Classic);
     font_set_family(0);
     run!(the_classic_style_follows_the_font);
     font_set_family(font_family_find(b"creep2").unwrap());
-    httpd_restyle(false);
+    httpd_restyle(UiTheme::Classic);
     font_set_family(0);
     run!(the_classic_style_in_a_font_without_a_bold);
-    httpd_restyle(true);
+    httpd_restyle(UiTheme::Gothic);
     let t = get("/").text();
-    check!(has(&t, "/font/jacquard24.ttf?v=") && has(&t, "<body class=gothic>") && !has(&t, "literata"));
+    check!(has(&t, "/font/jacquard24.ttf?v=") && has(&t, "<body class=pixel>") && !has(&t, "literata"));
     httpd_stop();
     serving(HTTPD_SHARE);
     run!(a_second_owner_shares_the_server_and_the_last_one_stops_it);

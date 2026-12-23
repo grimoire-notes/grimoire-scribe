@@ -477,7 +477,7 @@ check "Trusted network: no code on the screen, and the QR code is the address" \
     "! grep -q 'share: (simulator) the code is' $B/app-trusted.log && ! grep -q 'the code holds http://[^ ]*/pair' $B/app-trusted.log"
 stop_app
 # Made-up address lists (the simulator's GRIMOIRE_SIM_ADDRS): one, two and three addresses,
-# USBNetwork alone and none, in both styles and both orientations. The code holds the Wi-Fi address
+# USBNetwork alone and none, in every style and both orientations. The code holds the Wi-Fi address
 # whatever order the system lists the interfaces in, the others get a line each, over USBNetwork
 # alone there is no code, and with no address at all the screen asks for Wi-Fi. Shots for review
 # in build/shots/share_layouts/<style>-<case>/. On the Kindle the log names the interface and
@@ -486,7 +486,8 @@ L=$BUILD/shots/share_layouts
 rm -rf "$L" && mkdir -p "$L"
 # (The Add menu opens by name: the top bar moved with the global status bar.)
 printf 'wait 300\ntap library add\nwait 400\ntap library add.share\nwait 600\nshot portrait\nrotate 1\nwait 400\nshot landscape\nquit\n' > "$B/layout.qs"
-for theme in gothic classic; do
+# (every theme with a row in theme.rs, by its name in settings.ini)
+for theme in $(sed -n 's/^    id: "\(.*\)",$/\1/p' rust/src/theme.rs); do
     for spec in "one|wlan0=192.168.100.200" \
                 "two|wlan0=192.168.100.200,usb0=192.168.15.244" \
                 "three|usb0=192.168.15.244,eth0=10.0.0.5,wlan0=192.168.100.200" \

@@ -274,7 +274,8 @@ pub fn stickersheet_draw(s: &mut StickerSheet, a: &mut App) -> Rect {
     let in_ = ui_sheet(c, s.rect, &title);
     if !s.list.is_empty() {
         // Edit (Done in Edit) at the header's right, inside its band and the Gothic card's inner frame.
-        let (th, top, side) = if ui_theme() == UiTheme::Gothic { (ui_px(130.0), ui_px(24.0), ui_px(44.0)) } else { (ui_px(120.0), ui_px(16.0), ui_px(36.0)) };
+        let t = spec();
+        let (th, top, side) = (ui_px(t.sheet_title_h), ui_px(t.sheet_button_top), ui_px(t.sheet_button_side));
         let label = if s.edit {
             // TRANSLATORS: the Stickers sheet's button that leaves Edit, in its header (about 300 px at 44 px).
             tr("Done")

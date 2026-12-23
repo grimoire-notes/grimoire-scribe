@@ -10,6 +10,7 @@ use crate::browser::{BrowseMode, Browser, BrowserResult, FilesPrefs, PickSpec};
 use crate::fsview::{FsErr, StoragePath};
 use crate::home::{home_folder_there, Home};
 use crate::templates::Template;
+use crate::theme::Corners;
 
 #[repr(i32)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -2497,14 +2498,7 @@ fn draw_card(c: &mut Canvas, s: &mut LibraryState, dpi: f32, r: Rect, idx: usize
         r.w - more - ui_px(10.0),
         ui_px(96.0),
     );
-    // Gothic names use the pixel face's regular weight: its overprinted bold turns a name in
-    // capitals into a solid black bar.
-    let face = if ui_theme() == UiTheme::Gothic {
-        FontFace::Regular
-    } else {
-        FontFace::Bold
-    };
-    ui_text_name(c, face, ui_text_size()*0.88, ui_small_size(), tr_, title, 2, 0);
+    ui_text_name(c, spec().card_name, ui_text_size()*0.88, ui_small_size(), tr_, title, 2, 0);
     let lr = Rect::new(r.x, tr_.y + tr_.h, r.w - more - ui_px(10.0), ui_px(40.0));
     let mut ls = ui_small_size();
     if font_measure(FontFace::Regular, ls, &line2) > lr.w {
@@ -2553,8 +2547,7 @@ fn draw_files_card(c: &mut Canvas, s: &mut LibraryState, r: Rect, idx: usize) {
     ui_frame(c, tb, gui_radius(), 0, false, ui_px(4.0));
     let more = ui_px(110.0);
     let tr_ = Rect::new(r.x, r.y + th + ui_px(14.0), r.w - more - ui_px(10.0), ui_px(96.0));
-    let face = if ui_theme() == UiTheme::Gothic { FontFace::Regular } else { FontFace::Bold };
-    ui_text_name(c, face, ui_text_size() * 0.88, ui_small_size(), tr_, tr("Files"), 2, 0);
+    ui_text_name(c, spec().card_name, ui_text_size() * 0.88, ui_small_size(), tr_, tr("Files"), 2, 0);
     if let Some(line) = s.files_free.as_deref() {
         let lr = Rect::new(r.x, tr_.y + tr_.h, r.w - more - ui_px(10.0), ui_px(40.0));
         let ls = ui_small_size();
@@ -5035,7 +5028,11 @@ pub(crate) fn settings_strip(c: &mut Canvas, r: Rect, n: i32, on: i32) -> Vec<Re
     };
     if (0..n).contains(&on) {
         let s = seg(on);
-        let rad = ui_px(16.0);
+        // (its corners at the strip's ends reach under the card's outline, so that no white is left between the two:
+        // round ones of 16 px do, under cut corners of 20 and under round ones of 22)
+        let rad = match spec().corners {
+            Corners::Cut | Corners::Round => ui_px(16.0),
+        };
         if n == 1 {
             canvas_round_rect(c, s, rad, 0, true, 0);
         } else if on == 0 {
@@ -7220,8 +7217,8 @@ fn settings_cat_of(id: settingsmenu::SettingId) -> i32 {
 
 /// Whether Settings shows a row: its platform keeps what it does, and the link's rows only where the link can keep
 /// its keys (link::link_available).
-fn settings_item_shown(it: &settingsmenu::Item, classic: bool, services: Services) -> bool {
-    it.show.visible(classic, services) && (!matches!(it.show, settingsmenu::Show::Link) || crate::link::link_available() || cfg!(test))
+fn settings_item_shown(it: &settingsmenu::Item, services: Services) -> bool {
+    it.show.visible(services) && (!matches!(it.show, settingsmenu::Show::Link) || crate::link::link_available() || cfg!(test))
 }
 
 /// Maps a settings row to the hit id its action already handles: adding a row in settingsmenu.rs
@@ -7305,7 +7302,6 @@ fn draw_share_menu(a: &mut App) {
 /// settingsmenu.rs; this function only lays them out and maps each row to its action.
 fn draw_settings(a: &mut App) {
     let (aw, ah) = (a.w, a.h);
-    let classic = ui_theme() == UiTheme::Classic;
     let App {
         screen: c,
         lib,
@@ -7378,7 +7374,7 @@ fn draw_settings(a: &mut App) {
     let shown: Vec<&settingsmenu::Item> = cat
         .items
         .iter()
-        .filter(|it| settings_item_shown(it, classic, services))
+        .filter(|it| settings_item_shown(it, services))
         .collect();
     let list_area = Rect::new(content_x, list_top, content_w, content_bottom - list_top - ui_px(20.0));
     let list = ui_row_page(list_area, shown.len(), s.settings_rows_page, gui_row_h(), gui_row_min_h());
@@ -7396,11 +7392,7 @@ fn draw_settings(a: &mut App) {
                     settingsmenu::DISPLAY_NO_LIGHT
                 })
             }
-            settingsmenu::Label::Style => tr(if classic {
-                settingsmenu::STYLE_CLASSIC
-            } else {
-                settingsmenu::STYLE_GOTHIC
-            }),
+            settingsmenu::Label::Style => tr(spec().style_row),
             settingsmenu::Label::Font => {
                 label_buf.clear();
                 // (one of the owner's own fonts by its family's name, cut short as a name is; the theme's own
@@ -7915,7 +7907,7 @@ fn font_apply_pick(a: &mut App) -> bool {
         // owner's own that could not be loaded just now (too little memory free, or its file changed).
         app_toast(a, tr("Couldn't use that font."), 3000);
     }
-    httpd_restyle(ui_theme() == UiTheme::Gothic); // (the share pages, if Live view is on)
+    httpd_restyle(ui_theme()); // (the share pages, if Live view is on)
     settings_save(&a.settings);
     true
 }
@@ -8021,7 +8013,7 @@ pub fn library_fonts_checked(a: &mut App, changed: bool) {
         font_notice(a);
     }
     if changed {
-        httpd_restyle(ui_theme() == UiTheme::Gothic);
+        httpd_restyle(ui_theme());
         redraw(a, RefreshMode::Full);
     } else if lib(a).modal == Modal::Font && !lib(a).files.open {
         // (not while the font pick is over the sheet: its rows are drawn when the pick closes)
@@ -10568,18 +10560,7 @@ fn act(a: &mut App, h: &Hit) {
             redraw(a, RefreshMode::Ui);
         }
         H_SET_THEME => {
-            a.settings.theme = if a.settings.theme == UiTheme::Classic as i32 {
-                UiTheme::Gothic as i32
-            } else {
-                UiTheme::Classic as i32
-            };
-            ui_set_theme(if a.settings.theme == UiTheme::Classic as i32 {
-                UiTheme::Classic
-            } else {
-                UiTheme::Gothic
-            });
-            crate::userfonts::userfonts_apply(a); // (the theme's own choice of font, #618)
-            httpd_restyle(ui_theme() == UiTheme::Gothic);
+            crate::app::app_next_theme(a);
             settings_save(&a.settings);
             redraw(a, RefreshMode::Full);
         }
@@ -12355,7 +12336,7 @@ pub fn library_enter(a: &mut App) {
         // The font settings.ini asks for, if its check ended while a notebook was open: from now on (never in
         // the middle of a page).
         if crate::userfonts::userfonts_waiting() && crate::userfonts::userfonts_apply(a) {
-            httpd_restyle(ui_theme() == UiTheme::Gothic);
+            httpd_restyle(ui_theme());
         }
     }
     let s = lib(a);
@@ -14433,7 +14414,7 @@ mod tests {
         assert_eq!(lib(&mut a).modal, Modal::About);
         let note = lib(&mut a).about_note;
         close_modal(&mut a);
-        for theme in [UiTheme::Gothic, UiTheme::Classic] {
+        for theme in UiTheme::ALL {
             ui_set_theme(theme);
             for (folder, title, header) in [("", "Library", "title search settings"), ("School", "School", "back title search settings")] {
                 lib(&mut a).cur_folder.set(folder);
@@ -14562,7 +14543,7 @@ mod tests {
             i18n_set(lang);
             for size in 0..crate::status::STATUS_SIZES {
                 crate::globalui::gui_status_style(size, false);
-                for theme in [UiTheme::Gothic, UiTheme::Classic] {
+                for theme in UiTheme::ALL {
                     ui_set_theme(theme);
                     for (w, h) in [(1860, 2480), (2480, 1860)] {
                         a.w = w;
@@ -14625,6 +14606,50 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
     }
 
+    // The dark segment of a strip (Pen feel's tools, its eraser's choices) reaches the strip's outline at its ends, in
+    // every theme: from the outline's first black pixel on, a row of it has no white.
+    #[test]
+    fn a_strips_picked_end_leaves_no_white_inside_its_outline() {
+        assert_eq!(font_init(), 0);
+        let was = ui_theme();
+        for dpi in [300.0, 212.0, 331.0] {
+            ui_init(dpi);
+            for theme in UiTheme::ALL {
+                ui_set_theme(theme);
+                for (n, on) in [(8, 0), (8, 7), (3, 0), (3, 2), (1, 0)] {
+                    let mut c = Canvas::default();
+                    assert_eq!(canvas_init(&mut c, 1000, 200), 0);
+                    canvas_fill(&mut c, Rect::new(0, 0, 1000, 200), 255);
+                    let r = Rect::new(20, 30, 960, ui_px(118.0));
+                    let s = settings_strip(&mut c, r, n, on)[on as usize];
+                    for y in r.y..r.y + r.h {
+                        let row: Vec<u8> = (s.x..s.x + s.w).map(|x| c.px[(y * c.stride + x) as usize]).collect();
+                        // (from the end that is the strip's; both, where the segment is the whole strip)
+                        let ends = [on == 0, on == n - 1];
+                        let from = if ends[0] { row.iter().position(|&p| p == 0).unwrap() } else { 0 };
+                        let to = if ends[1] { row.iter().rposition(|&p| p == 0).unwrap() } else { row.len() - 1 };
+                        assert!(row[from..=to].iter().all(|&p| p == 0), "{theme:?}, {dpi} dpi, segment {on} of {n}: white in row {}", y - r.y);
+                    }
+                    canvas_free(&mut c);
+                }
+            }
+        }
+        ui_init(300.0);
+        ui_set_theme(was);
+    }
+
+    // The same strip at three densities, in both themes (recorded on 65ab28c9).
+    #[cfg(all(target_arch = "aarch64", target_os = "macos"))] // (the machine the values were recorded on)
+    #[test]
+    fn a_strip_draws_what_it_drew() {
+        let crcs = crate::theme::theme_crcs(1000, 700, |c| {
+            for (k, (n, on)) in [(8, 0), (8, 3), (8, 7), (3, -1)].into_iter().enumerate() {
+                settings_strip(c, Rect::new(20, 20 + 170 * k as i32, 960, ui_px(118.0)), n, on);
+            }
+        });
+        assert_eq!(crcs, [[0x098e79ff, 0xdceb0566], [0x5eba1391, 0xb0b714e7], [0x3d6c8fca, 0x140ee426]], "{crcs:#010x?}");
+    }
+
     // The home's bands at every status bar size, upright and sideways, in both themes, in English and in Polish (whose
     // Show All takes two lines in Gothic) (#332): the title rule has as much paper over it as under it, and so has the
     // section break between the row's lowest name and the chips; the foot rule leaves 40 px of paper over the + button,
@@ -14649,7 +14674,7 @@ mod tests {
         for (size, lang) in (0..crate::status::STATUS_SIZES).flat_map(|n| [(n, "en"), (n, "pl")]) {
             crate::globalui::gui_status_style(size, false);
             i18n_set(lang);
-            for theme in [UiTheme::Gothic, UiTheme::Classic] {
+            for theme in UiTheme::ALL {
                 ui_set_theme(theme);
                 for (w, h) in [(1860, 2480), (2480, 1860), (1986, 2648), (2648, 1986)] {
                     a.w = w;
@@ -14983,7 +15008,7 @@ mod tests {
     #[test]
     fn a_cards_picture_is_clipped_to_the_cards_corners() {
         ui_init(300.0);
-        for theme in [UiTheme::Gothic, UiTheme::Classic] {
+        for theme in UiTheme::ALL {
             ui_set_theme(theme);
             let tb = Rect::new(20, 30, 402, 536);
             let (w, h) = (tb.x * 2 + tb.w, tb.y * 2 + tb.h);
@@ -16858,7 +16883,7 @@ mod tests {
             let foot = top + gui_head_h();
             [part(a, Rect::new(x, top, 500 * u, gui_head_h())), part(a, Rect::new(gui_margin() + ui_px(24.0), foot + ui_px(16.0), 700 * u, ui_px(90.0))), part(a, Rect::new(gui_margin(), foot + ui_px(300.0), 500 * u, ui_px(60.0)))]
         };
-        for theme in [UiTheme::Classic, UiTheme::Gothic] {
+        for theme in UiTheme::ALL {
             ui_set_theme(theme);
             font_set_own(None);
             let s = lib(&mut a);
@@ -17010,7 +17035,7 @@ mod tests {
         let mut lower = 0;
         for size in 0..crate::status::STATUS_SIZES {
             crate::globalui::gui_status_style(size, false);
-            for theme in [UiTheme::Gothic, UiTheme::Classic] {
+            for theme in UiTheme::ALL {
                 ui_set_theme(theme);
                 a.settings.theme = theme as i32;
                 for (w, h) in [(1404, 1872), (1872, 1404), (1860, 2480), (2480, 1860), (1920, 2560), (2560, 1920)] {
@@ -17171,7 +17196,7 @@ mod tests {
         font_set_overflow_hook(Some(|text, need, have| panic!("{text:?} needs {need}px, has {have}px")));
         for language in ["en", "es"] {
             i18n_set(language);
-            for theme in [UiTheme::Gothic, UiTheme::Classic] {
+            for theme in UiTheme::ALL {
                 ui_set_theme(theme);
                 for (w, h) in [(1860, 2480), (2480, 1860)] {
                     let mut a = App { w, h, dpi: 300.0, ..Default::default() };
@@ -17197,7 +17222,7 @@ mod tests {
     #[test]
     fn buttons_rows_have_separate_reachable_touch_targets() {
         assert_eq!(font_init(), 0);
-        for theme in [UiTheme::Gothic, UiTheme::Classic] {
+        for theme in UiTheme::ALL {
             ui_set_theme(theme);
             for (w, h, dpi) in [(1860, 2480, 300.0), (1986, 2648, 320.0)] {
                 ui_init(dpi);
@@ -17286,7 +17311,7 @@ mod tests {
             .position(|c| c.items.iter().any(|it| it.id == settingsmenu::SettingId::Wifi))
             .expect("the Wi-Fi row's category") as i32;
         for lang in ["en", "es", "ja"] {
-            for theme in [UiTheme::Gothic, UiTheme::Classic] {
+            for theme in UiTheme::ALL {
                 for (w, h) in [(1860, 2480), (2480, 1860)] {
                     ui_init(300.0);
                     ui_set_theme(theme);
@@ -17325,7 +17350,7 @@ mod tests {
         assert_eq!(store_init(root.to_str().unwrap()), 0);
         assert_eq!(font_init(), 0);
         i18n_set("en");
-        for theme in [UiTheme::Gothic, UiTheme::Classic] {
+        for theme in UiTheme::ALL {
             for (w, h) in [(1860, 2480), (2480, 1860)] {
                 ui_init(300.0);
                 ui_set_theme(theme);
@@ -17337,7 +17362,7 @@ mod tests {
                     let want: Vec<i32> = cat
                         .items
                         .iter()
-                        .filter(|it| settings_item_shown(it, theme == UiTheme::Classic, sys_services()))
+                        .filter(|it| settings_item_shown(it, sys_services()))
                         .map(|it| setting_hit(it.id))
                         .collect();
                     let mut got: Vec<i32> = Vec::new();

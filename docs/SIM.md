@@ -1099,11 +1099,11 @@ default place covers it, so z_planner_2_tabs moves the panel with `# settings: p
   depend on the language. Its shots, `build/shots/l10n/<lang>-<style>/` (01-library-empty to
   65-music-landscape), show translators every screen in context. `make scenarios` runs it too, in
   English and Gothic.
-- The styles are Gothic and Classic (in Terminess, its default font), and in English and Spanish
-  Classic in each other font of Settings > Font too (2.1, the Rust build): `classic-atkinson`,
+- The styles are every theme in rust/src/theme.rs, Gothic and Classic (in Terminess, its default font), and in
+  English and Spanish Classic in each other font of Settings > Font too (2.1, the Rust build): `classic-atkinson`,
   `classic-noto-sans` and `classic-literata` (settings.ini `theme=classic` and `font=`), for
   y_all_screens.qs, shapes, hosted, templates, the Index scenarios, z_wifi and z_wifi_networks. Japanese takes its
-  letters from DotGothic16 in every font, so it runs in Gothic and Classic only.
+  letters from DotGothic16 in every font, so it runs in each theme with no font chosen only.
 - tests/l10n/fonts.qs (Rust only), in every language and in Classic with each font, Terminess too:
   Settings' Display category with its Font row, then the Font sheet with each family tapped (applied at
   once: the sheet is drawn in it), sideways then upright, and Back (shots in

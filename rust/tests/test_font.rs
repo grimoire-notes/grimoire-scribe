@@ -263,7 +263,7 @@ fn ascii_unchanged() {
     if print {
         println!("static K_CRC: [u32; NCRC] = [");
     }
-    for theme in [UiTheme::Gothic, UiTheme::Classic] {
+    for theme in UiTheme::ALL {
         ui_set_theme(theme);
         for face in FACES {
             for z in 0..NSIZES {
@@ -839,7 +839,7 @@ fn inverted_exclamation_is_not_an_i() {
         (FontFace::Fixed, 44.0),
         (FontFace::FixedBold, 44.0),
     ];
-    for theme in [UiTheme::Gothic, UiTheme::Classic] {
+    for theme in UiTheme::ALL {
         ui_set_theme(theme);
         for z in 0..K.len() {
             let (f, px) = K[z];

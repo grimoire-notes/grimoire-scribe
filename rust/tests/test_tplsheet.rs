@@ -467,9 +467,7 @@ fn labels_keep_to_their_tiles() {
     let mut wrapped = 0;
     for l in 0..i18n_language_count() {
         check!(i18n_set(i18n_language_code(l).unwrap()));
-        for look in 0..6 {
-            let (th, family) = (look % 2, ["", "cozette", "creep2"][look / 2]);
-            let theme = if th != 0 { UiTheme::Classic } else { UiTheme::Gothic };
+        for (theme, family) in UiTheme::ALL.into_iter().flat_map(|t| ["", "cozette", "creep2"].map(|f| (t, f))) {
             ui_set_theme(theme);
             font_set_theme_family(theme, font_family_find(family.as_bytes()));
             font_set_overflow_hook(if family.is_empty() { None } else { Some(cut) });
@@ -498,7 +496,7 @@ fn labels_keep_to_their_tiles() {
                             eprintln!(
                                 "  ({}, {} {}, a {} px tile{}: \"{}\" inked from {} to {})",
                                 i18n_language_code(l).unwrap(),
-                                if th != 0 { "classic" } else { "gothic" },
+                                theme.spec().id,
                                 family,
                                 tr_.w,
                                 if sel != 0 { ", bold" } else { "" },
@@ -542,8 +540,8 @@ fn empty_state_paragraphs() {
     tplsheet_close(&mut s);
     for l in 0..i18n_language_count() {
         check!(i18n_set(i18n_language_code(l).unwrap()));
-        for th in 0..2 {
-            ui_set_theme(if th != 0 { UiTheme::Classic } else { UiTheme::Gothic });
+        for theme in UiTheme::ALL {
+            ui_set_theme(theme);
             for turn in 0..2 {
                 screen(&mut a, if turn != 0 { 2480 } else { 1860 }, if turn != 0 { 1860 } else { 2480 });
                 canvas_fill(&mut a.screen, Rect { x: 0, y: 0, w: a.w, h: a.h }, 255);
@@ -590,7 +588,7 @@ fn empty_state_paragraphs() {
                     let mut msg = format!(
                         "  ({}, {}, {}: {} bands, gaps",
                         i18n_language_code(l).unwrap(),
-                        if th != 0 { "classic" } else { "gothic" },
+                        theme.spec().id,
                         if turn != 0 { "sideways" } else { "upright" },
                         bands
                     );

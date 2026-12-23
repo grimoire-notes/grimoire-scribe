@@ -57,7 +57,7 @@ fn an_ordinary_font_draws_as_before() {
     for (what, font) in ordinary() {
         font_set_theme(UiTheme::Classic);
         font_set_own(Some(font));
-        for theme in [UiTheme::Classic, UiTheme::Gothic] {
+        for theme in UiTheme::ALL {
             font_set_theme(theme);
             font_own_follow_theme();
             let (mut c, mut w) = (0u32, 0i64);
@@ -88,16 +88,16 @@ fn an_ordinary_font_draws_as_before() {
 }
 
 const ORDINARY: [(u32, i64); 10] = [
-    (0xC4D79342, 158795), // overprint, Classic
     (0x132BE7EC, 158222), // overprint, Gothic
-    (0xA6EE35B4, 154466), // a Bold file, Classic
+    (0xC4D79342, 158795), // overprint, Classic
     (0x7E2F98D9, 155336), // a Bold file, Gothic
-    (0x37301220, 154388), // a weight axis, Classic
+    (0xA6EE35B4, 154466), // a Bold file, Classic
     (0xEFF1BF4D, 155258), // a weight axis, Gothic
-    (0xD7F16079, 158468), // CFF, Classic
+    (0x37301220, 154388), // a weight axis, Classic
     (0x496FCDA9, 157978), // CFF, Gothic
-    (0x4B59B635, 148364), // Literata, Classic
+    (0xD7F16079, 158468), // CFF, Classic
     (0xEEDD7BF8, 150387), // Literata, Gothic
+    (0x4B59B635, 148364), // Literata, Classic
 ];
 
 // ---- the two pixel families ----
@@ -183,7 +183,7 @@ const LINE: &str = "Quick {brown} fox, 0123456789: \u{bf}Se\u{f1}or \u{dc}ber? \
 fn a_line_is_black_and_white() {
     for id in ["cozette", "creep2"] {
         let fam = font_family_find(id.as_bytes()).unwrap();
-        for theme in [UiTheme::Classic, UiTheme::Gothic] {
+        for theme in UiTheme::ALL {
             ui_set_theme(theme);
             font_set_theme_family(theme, Some(fam));
             for f in [FontFace::Regular, FontFace::Bold, FontFace::Caps] {
@@ -196,7 +196,7 @@ fn a_line_is_black_and_white() {
                     check!(k >= 1 && w == LINE.chars().count() as i32 * cell * k);
                 }
             }
-            font_set_theme_family(theme, if theme == UiTheme::Classic { Some(0) } else { None });
+            font_set_theme_family(theme, grimoire::store::THEME_FONTS[theme as usize].default);
         }
     }
     ui_set_theme(UiTheme::Classic);
@@ -345,7 +345,7 @@ fn the_kits_font_numbers() {
     let of = || kit_metric(M_FONT, (1000, 1000), 0);
     let want = [("terminess", 0), ("atkinson", 1), ("noto-sans", 2), ("literata", 3), ("cozette", 6), ("creep2", 7)];
     check!(want.len() == FONT_FAMILIES.len());
-    for theme in [UiTheme::Classic, UiTheme::Gothic] {
+    for theme in UiTheme::ALL {
         ui_set_theme(theme);
         for (id, n) in want {
             font_set_theme_family(theme, font_family_find(id.as_bytes()));
@@ -354,11 +354,12 @@ fn the_kits_font_numbers() {
         font_set_own(Some(OwnFont { regular: face(ttf(&test_font_pixel("Regular", 400)), false), bold: None }));
         check!(of() == 4);
         font_set_own(None);
-        font_set_theme_family(theme, if theme == UiTheme::Classic { Some(0) } else { None });
+        // (nothing chosen: the family it starts with, or its own faces)
+        let start = grimoire::store::THEME_FONTS[theme as usize].default;
+        font_set_theme_family(theme, start);
+        check!(of() == start.map_or(5, |f| FONT_FAMILIES[f].kit));
     }
-    check!(of() == 5);
     ui_set_theme(UiTheme::Classic);
-    check!(of() == 0);
 }
 
 // ---- a pixel font of the owner's own ----
@@ -446,7 +447,7 @@ fn the_blocks_of_a_size() {
 // every advance whole blocks, its line too; the icon that is on no grid is smooth, at the size of those blocks.
 fn a_pixel_font_of_the_owners_own_is_drawn_in_blocks() {
     let text = "The quick brown fox 0123456789 {x} [y] WAVE";
-    for theme in [UiTheme::Classic, UiTheme::Gothic] {
+    for theme in UiTheme::ALL {
         ui_set_theme(theme);
         font_set_own(Some(OwnFont { regular: face(ttf(&test_font_pixel("Regular", 400)), false), bold: None }));
         for px in [12.0, 27.0, 34.0, 44.0, 64.0, 70.4, 120.0] {

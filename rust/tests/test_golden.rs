@@ -413,16 +413,17 @@ fn papers() {
     let full = Rect { x: 0, y: 0, w: W, h: H };
     // (Seyes at the layout's own millimetres, as with no panel: K_LATER_PAPERS)
     paper_set_panel_ppi(0.0, DPI);
-    for gothic in 0..2 {
-        // Paper labels and clefs come from Terminess in both themes: the theme never shows on a page.
-        font_set_gothic(gothic != 0);
+    for theme in UiTheme::ALL {
+        // Paper labels and clefs come from Terminess in every theme: the theme never shows on a page.
+        font_set_theme(theme);
+        let first = theme == UiTheme::ALL[0];
         // (every fixed kind: those 1.0.0-beta knows, then K_LATER_PAPERS; a kind added later has no value
         // recorded, and fails until it has one)
         for k in 0..PAPER_COUNT {
             canvas_fill(&mut c, full, 0);
             paper_render(&mut c, PaperKind(k as u32), full, DPI);
             let key = cformat!("paper %d", k);
-            if gothic == 0 || !g_print() {
+            if first || !g_print() {
                 golden(&key, crc_canvas(&c));
             }
         }
@@ -432,18 +433,18 @@ fn papers() {
             canvas_fill(&mut c, full, 0);
             paper_render(&mut c, PaperKind(*stored), full, DPI);
             let key = cformat!("custom music %d", i as i32);
-            if gothic == 0 || !g_print() {
+            if first || !g_print() {
                 golden(&key, crc_canvas(&c));
             }
         }
     }
-    font_set_gothic(false);
+    font_set_theme(UiTheme::Classic);
     canvas_free(&mut c);
 }
 
 fn renderers_fingerprint() {
     paper_set_panel_ppi(0.0, DPI);
-    font_set_gothic(false);
+    font_set_theme(UiTheme::Classic);
     let fp = page_render_fingerprint();
     if g_print() {
         println!("    // K_RENDER_FINGERPRINT: 0x{fp:016x}");

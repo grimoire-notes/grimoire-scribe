@@ -12,6 +12,7 @@
 //! and the work is kept as a draft (lyt_draft_set) at most every DRAFT_MS from the tick.
 
 use crate::prelude::*;
+use crate::theme::SheetTitle;
 
 // ---- sizes (px at 300 dpi) and timings ----
 
@@ -324,10 +325,6 @@ fn card(a: &App) -> Rect {
     Rect { x: m, y: top, w: (a.w - 2 * m).max(0), h: (a.h - top - m).max(0) }
 }
 
-fn gothic() -> bool {
-    ui_theme() == UiTheme::Gothic
-}
-
 #[derive(Clone, Debug, Default)]
 struct Geo {
     mode: Mode,
@@ -513,14 +510,14 @@ fn fit_page(b: &LayoutBuild, w: i32, h: i32) -> (i32, i32) {
 // The name's chip at the title's right, where the title leaves room for one (empty where it does not).
 fn name_chip(card: Rect) -> Rect {
     let title = tr("Custom layout");
-    let tw = font_measure(if gothic() { FontFace::Title } else { FontFace::Bold }, ui_title_size(), title);
-    let (y, h, left, right) = if gothic() {
-        let th = px(130.0);
-        let cx = card.x + card.w / 2;
-        (card.y + px(20.0), th - px(36.0), cx + tw / 2 + px(30.0), card.x + card.w - px(64.0))
-    } else {
-        let th = px(120.0);
-        (card.y + px(14.0), th - px(28.0), card.x + px(40.0) + tw + px(30.0), card.x + card.w - px(40.0))
+    let tw = font_measure(spec().sheet_title_face, ui_title_size(), title);
+    let th = px(spec().sheet_title_h);
+    let (y, h, left, right) = match spec().sheet_title {
+        SheetTitle::Centred => {
+            let cx = card.x + card.w / 2;
+            (card.y + px(20.0), th - px(36.0), cx + tw / 2 + px(30.0), card.x + card.w - px(64.0))
+        }
+        SheetTitle::Left => (card.y + px(14.0), th - px(28.0), card.x + px(40.0) + tw + px(30.0), card.x + card.w - px(40.0)),
     };
     let w = (right - left).min(px(560.0));
     if w < px(240.0) || h < px(72.0) {
@@ -2675,7 +2672,7 @@ fn ask_card(g: &Geo, lines: i32, buttons: i32, stacked: bool) -> (Rect, Rect) {
     let line = px(62.0);
     let bh = px(BAR_H);
     let gap = px(GAP);
-    let inset = if gothic() { px(44.0) } else { px(36.0) };
+    let inset = px(spec().sheet_bare_inset);
     let bts = if stacked { buttons * bh + (buttons - 1) * gap } else { bh };
     let h = 2 * inset + lines * line + px(30.0) + bts;
     let q = Rect::new(card.x + (card.w - w) / 2, card.y + (card.h - h) / 2, w, h);
@@ -4639,6 +4636,26 @@ mod tests {
         }
     }
 
+    // Where the name's chip stands beside the title, and the question cards, in both themes: each rect filled
+    // (recorded on 65ab28c9).
+    #[cfg(all(target_arch = "aarch64", target_os = "macos"))] // (the machine the values were recorded on)
+    #[test]
+    fn the_names_chip_and_the_question_card_keep_their_places() {
+        i18n_set("en");
+        let crcs = crate::theme::theme_crcs(1500, 1900, |c| {
+            for (k, w) in [1460, 1100, 700].into_iter().enumerate() {
+                canvas_fill(c, name_chip(Rect::new(10, 20 + 200 * k as i32, w, 1200)), 60 * k as u8);
+            }
+            let g = Geo { card: Rect::new(10, 620, 1480, 1270), ..Default::default() };
+            for (k, (lines, buttons, stacked)) in [(2, 2, false), (1, 3, true)].into_iter().enumerate() {
+                let (q, in_) = ask_card(&g, lines, buttons, stacked);
+                canvas_fill(c, q, 200 - 90 * k as u8);
+                canvas_fill(c, in_, 150 - 90 * k as u8);
+            }
+        });
+        assert_eq!(crcs, [[0xe13b5b4d, 0x10c959c2], [0xafbbff9f, 0xc03e5e77], [0x7803532f, 0x0eb4a401]], "{crcs:#010x?}");
+    }
+
     fn app(w: i32, h: i32) -> App {
         let mut a = App { w, h, dpi: 300.0, ..Default::default() };
         assert_eq!(canvas_init(&mut a.screen, w, h), 0);
@@ -4778,7 +4795,7 @@ mod tests {
         font_set_overflow_hook(Some(hear_cut));
         for lang in ["en", "es", "ja", "pl"] {
             i18n_set(lang);
-            for theme in [UiTheme::Gothic, UiTheme::Classic] {
+            for theme in UiTheme::ALL {
                 ui_set_theme(theme);
                 for size in 0..STATUS_SIZES {
                     gui_status_style(size, false);
@@ -5452,7 +5469,7 @@ mod tests {
         setup();
         for lang in ["en", "es", "ja", "pl"] {
             i18n_set(lang);
-            for theme in [UiTheme::Gothic, UiTheme::Classic] {
+            for theme in UiTheme::ALL {
                 ui_set_theme(theme);
                 for (w, h) in [(1404, 1872), (1860, 2480)] {
                     let room = ui_toast_room(Rect::new(0, 0, w, h));

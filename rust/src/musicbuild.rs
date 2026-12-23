@@ -561,7 +561,7 @@ mod tests {
         font_set_overflow_hook(Some(hear_cut));
         for lang in ["en", "es", "ja", "pl"] {
             i18n_set(lang);
-            for theme in [UiTheme::Gothic, UiTheme::Classic] {
+            for theme in UiTheme::ALL {
                 ui_set_theme(theme);
                 for size in 0..STATUS_SIZES {
                     gui_status_style(size, false);
@@ -617,7 +617,7 @@ mod tests {
     fn custom_music_keeps_its_layout_on_the_scribes_screens() {
         assert_eq!(font_init(), 0);
         ui_init(300.0);
-        for theme in [UiTheme::Gothic, UiTheme::Classic] {
+        for theme in UiTheme::ALL {
             ui_set_theme(theme);
             for size in 0..STATUS_SIZES {
                 gui_status_style(size, false);

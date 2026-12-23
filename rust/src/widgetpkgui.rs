@@ -1683,7 +1683,7 @@ mod tests {
             a.pkg.open = true;
             a.pkg.view = PkgView::Error;
             a.pkg.error = error.to_string();
-            let pages = [UiTheme::Gothic, UiTheme::Classic].map(|theme| {
+            let pages = UiTheme::ALL.map(|theme| {
                 ui_set_theme(theme);
                 packages_ui_draw(a);
                 a.screen.px.clone()

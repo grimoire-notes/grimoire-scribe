@@ -1045,7 +1045,7 @@ fn an_apps_hit_regions_are_those_of_its_last_drawing_pass() {
 fn wrapped_text_centres_its_block_and_cuts_its_last_line_short_and_a_right_text_too_wide_is_drawn_as_left() {
     let root = fresh_root("textrules");
     for host in HOSTS {
-        for theme in [UiTheme::Gothic, UiTheme::Classic] {
+        for theme in UiTheme::ALL {
             ui_set_theme(theme);
             let lh = line_of(0);
             let (f, px) = role(0);
@@ -1351,7 +1351,7 @@ fn a_packages_text_is_not_reported_to_the_translations_fit_check() {
         K::Select(-1, 0, 780, 200, 0, long, long),
         K::Checkbox(-1, 0, 880, 200, 0, long, 0),
     ];
-    for theme in [UiTheme::Gothic, UiTheme::Classic] {
+    for theme in UiTheme::ALL {
         ui_set_theme(theme);
         for host in HOSTS {
             let mut rt = loaded(&format!("test.kit.fit.{}.{}", tag(host), look(theme)), &pass(host, &cmds));
@@ -1398,7 +1398,7 @@ fn kit_lines_breaks_at_the_texts_own_lines_and_between_words_and_a_long_word_bet
     let root = fresh_root("lines");
     let (f, px) = (FontFace::Regular, 44.0);
     let w = 400;
-    for theme in [UiTheme::Gothic, UiTheme::Classic] {
+    for theme in UiTheme::ALL {
         ui_set_theme(theme);
         let lines = kit_lines(f, px, "one two three four five six seven eight nine ten\nshort\n\nlast", w);
         assert!(lines.iter().all(|l| font_measure(f, px, l) <= w), "{lines:?}");

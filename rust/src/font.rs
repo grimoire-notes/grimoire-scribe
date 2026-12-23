@@ -379,8 +379,8 @@ impl State {
             ready: false,
             map: [fm(0, 0.0, false); FontFace::COUNT],
             theme: UiTheme::Classic as usize,
-            // (Classic's own faces are Terminess, its family 0, which it always names: store.rs THEME_FONTS)
-            family: std::array::from_fn(|t| (t == UiTheme::Classic as usize).then_some(0)),
+            // (what each draws in with nothing chosen: its own faces, or a family it always names)
+            family: std::array::from_fn(|t| THEME_FONTS[t].default),
             cache: (0..CACHE_SLOTS).map(|_| Glyph::default()).collect(),
             cache_used: 0,
             cache_bytes: 0,
@@ -769,13 +769,37 @@ pub fn font_set_theme(theme: UiTheme) {
     });
 }
 
-/// font_set_theme by a flag: Gothic, or Classic.
-pub fn font_set_gothic(gothic: bool) {
-    font_set_theme(if gothic { UiTheme::Gothic } else { UiTheme::Classic });
+/// What decides the text's faces: the theme, the family of each, and whether and where a font of the owner's own
+/// draws. font_use_theme gives it as it was, for font_use_again.
+#[derive(Clone, Copy)]
+pub struct FontsInUse {
+    theme: usize,
+    family: [Option<usize>; UiTheme::COUNT],
+    own_for: usize,
+    own_pick: usize,
+    own_off: bool,
 }
 
-pub fn font_gothic() -> bool {
-    with(|st| st.theme == UiTheme::Gothic as usize)
+/// The faces of `theme` from now on, in `family` (None: its own) whatever is chosen for it, any font of the owner's
+/// own set aside: theme.rs ui_in_theme. What was in use, for font_use_again. Nothing is loaded and nothing cached is
+/// lost: the glyph cache keys each glyph by its file, and the owner's fonts stay where they are.
+pub fn font_use_theme(theme: UiTheme, family: Option<usize>) -> FontsInUse {
+    with(|st| {
+        let was = FontsInUse { theme: st.theme, family: st.family, own_for: st.own_for, own_pick: st.own_pick, own_off: st.own_off };
+        st.theme = theme as usize;
+        st.family[st.theme] = family;
+        st.own_off = true;
+        map_faces(st);
+        was
+    })
+}
+
+/// The faces that were in use before font_use_theme.
+pub fn font_use_again(was: FontsInUse) {
+    with(|st| {
+        FontsInUse { theme: st.theme, family: st.family, own_for: st.own_for, own_pick: st.own_pick, own_off: st.own_off } = was;
+        map_faces(st);
+    });
 }
 
 /// A theme's text from now on in FONT_FAMILIES[family] (#618; one past the list: Terminess), or None in the
@@ -2752,7 +2776,7 @@ mod tests {
             }
         }
         // A text that is fitted to a rectangle at such a height draws nothing, in either theme.
-        for theme in [UiTheme::Gothic, UiTheme::Classic] {
+        for theme in UiTheme::ALL {
             ui_set_theme(theme);
             for px in far {
                 c.px.fill(255);
@@ -3359,6 +3383,29 @@ mod tests {
         ui_set_theme(UiTheme::Classic);
     }
 
+    // Another theme's faces used for a moment (font_use_theme, theme.rs ui_in_theme) load nothing and drop nothing: the
+    // glyphs cached before are there after it, beside the ones it drew, and it draws them again from there.
+    #[test]
+    fn a_theme_used_for_a_moment_keeps_the_glyph_cache() {
+        up();
+        let kept = || with(|st| (st.cache_used, st.cache_bytes, st.own_sets));
+        ui_set_theme(UiTheme::Classic);
+        let line = face_shot(FontFace::Regular, 44.0, "Moment");
+        let before = kept();
+        let was = font_use_theme(UiTheme::Gothic, None);
+        assert_eq!(kept(), before, "nothing goes as it starts");
+        let theirs = face_shot(FontFace::Regular, 44.0, "Moment");
+        let both = kept();
+        assert!(theirs != line && both.0 > before.0 && both.1 > before.1 && both.2 == before.2);
+        font_use_again(was);
+        assert_eq!(kept(), both, "nor as it ends");
+        assert!(face_shot(FontFace::Regular, 44.0, "Moment") == line);
+        let was = font_use_theme(UiTheme::Gothic, None);
+        assert!(face_shot(FontFace::Regular, 44.0, "Moment") == theirs);
+        font_use_again(was);
+        assert_eq!(kept(), both, "every glyph came from the cache");
+    }
+
     // The glyph cache has a byte cap beside its slots: big glyphs flush it before it grows past it, and text
     // draws the same after a flush.
     #[test]
@@ -3542,7 +3589,7 @@ mod tests {
         for cp in [0x323, 0xfe0f, 0xe0067, 0x7, 0x1f468, 0x1f469, 0x1f467, 0x1f3f3, 0x1f308, 0x1f3f4] {
             assert!(!font_has_glyph(FontFace::Regular, cp), "U+{cp:04X}");
         }
-        for theme in [UiTheme::Classic, UiTheme::Gothic] {
+        for theme in UiTheme::ALL {
             ui_set_theme(theme);
             for f in [FontFace::Regular, FontFace::Bold, FontFace::Title] {
                 let shot = |text: &str| {

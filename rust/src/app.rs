@@ -814,7 +814,7 @@ pub fn app_init(a: &mut App, w: i32, h: i32, dpi: f32) -> i32 {
     if font_init() != 0 {
         return -1;
     }
-    ui_set_theme(if a.settings.theme == UiTheme::Classic as i32 { UiTheme::Classic } else { UiTheme::Gothic });
+    ui_set_theme(UiTheme::from_index(a.settings.theme));
     // Each theme's family, and the theme's font of the owner's own (font=file:..., font_gothic=file:...), if it
     // passed its check and the crash guard lets it in: before the first screen is drawn, so that screen is the
     // one the guard waits for.
@@ -1980,7 +1980,7 @@ fn live_stream_start(a: &mut App) -> bool {
     }
     let mut ok = live_start(a.w, a.h) == 0;
     if ok
-        && httpd_acquire(HTTPD_LIVE, a.settings.http_port, a.dpi, ui_theme() == UiTheme::Gothic) != 0
+        && httpd_acquire(HTTPD_LIVE, a.settings.http_port, a.dpi, ui_theme()) != 0
     {
         live_stop();
         ok = false;
@@ -2692,7 +2692,7 @@ fn link_tick(a: &mut App, now: u32) {
 
     if active {
         if httpd_owners() & HTTPD_LINK == 0 && crate::link::server_due(now) {
-            if httpd_acquire(HTTPD_LINK, a.settings.http_port, a.dpi, ui_theme() == UiTheme::Gothic) == 0 {
+            if httpd_acquire(HTTPD_LINK, a.settings.http_port, a.dpi, ui_theme()) == 0 {
                 app_watch_server(a);
                 qlog!("link: server up on port %d", a.settings.http_port);
             }
@@ -3740,7 +3740,7 @@ pub fn app_probe(a: &mut App, key: &str, out: &mut String, cap: usize) -> i32 {
             csnprintf!(out, cap, "%s", "");
         }
     } else if key == "settings.theme" {
-        csnprintf!(out, cap, "%s", if st.theme == UiTheme::Classic as i32 { "classic" } else { "gothic" });
+        csnprintf!(out, cap, "%s", UiTheme::from_index(st.theme).spec().id);
     } else if let Some((t, keys)) = THEME_FONTS.iter().enumerate().find(|(_, k)| key.strip_prefix("settings.") == Some(k.font)) {
         // Each theme's font line (#618): settings.font, settings.font_gothic ("" for the theme's own faces; the
         // default for a font this version does not have: settings.kept.<key> has the file's value)
@@ -4565,6 +4565,16 @@ pub fn app_relayout(a: &mut App) {
     app_redraw_mode(a, RefreshMode::Full);
 }
 
+/// The next theme (UiTheme::next) is in use from now on, with the font chosen for it (#618), and the share pages are in
+/// it, if Live view is on: Settings' Style row and the theme shortcut. The caller saves the settings and draws again.
+pub fn app_next_theme(a: &mut App) {
+    let theme = UiTheme::from_index(a.settings.theme).next();
+    a.settings.theme = theme as i32;
+    ui_set_theme(theme);
+    crate::userfonts::userfonts_apply(a);
+    httpd_restyle(theme);
+}
+
 /// Save and use the power-button sleep transition, including the current sleep-screen policy.
 pub fn app_request_sleep(a: &mut App) {
     if a.asleep {
@@ -4665,10 +4675,7 @@ pub fn app_global_action(a: &mut App, action: i32, src: ActionSrc) -> bool {
             msg.push_str(if a.settings.pinch_zoom { tr("Pinch zoom on.") } else { tr("Pinch zoom off.") });
         }
         SHORTCUT_THEME => {
-            a.settings.theme = if a.settings.theme == UiTheme::Classic as i32 { UiTheme::Gothic as i32 } else { UiTheme::Classic as i32 };
-            ui_set_theme(if a.settings.theme == UiTheme::Classic as i32 { UiTheme::Classic } else { UiTheme::Gothic });
-            crate::userfonts::userfonts_apply(a); // (the theme's own choice of font, #618)
-            httpd_restyle(ui_theme() == UiTheme::Gothic); // (the share pages, if Live view is on)
+            app_next_theme(a);
             relayout = true;
         }
         SHORTCUT_SIDE_BUTTON => {

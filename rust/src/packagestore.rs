@@ -13,7 +13,7 @@
 //! until then, and when the worker refuses it or none can be had, a card or a page shows what it
 //! shows for a picture that is missing.
 
-use crate::globalui::{gui_button, gui_button_h, gui_button_row, gui_chip, gui_chip_h, gui_chip_w, gui_gap, gui_header, gui_icon_button, gui_margin, gui_radius};
+use crate::globalui::{gui_button, gui_button_h, gui_button_row, gui_chip, gui_chip_h, gui_chip_w, gui_ends, gui_gap, gui_header, gui_icon_button, gui_margin, gui_radius};
 use crate::pkgpics::{picture_cached, picture_request, Ask, Cached, PicForm, PicSrc};
 use crate::prelude::*;
 use crate::sha256::sha256_of;
@@ -2939,7 +2939,7 @@ fn kind_word(p: &StorePackage) -> &'static str {
 }
 
 fn draw_tag(c: &mut Canvas, r: Rect, text: &str, selected: bool) {
-    let rad = if ui_theme() == UiTheme::Gothic { ui_px(10.0) } else { r.h / 2 };
+    let rad = gui_ends(spec().tag_ends, r.h);
     ui_frame(c, r, rad, if selected { 0 } else { 255 }, true, 0);
     ui_frame(c, r, rad, if selected { 0 } else { 150 }, false, ui_px(2.0));
     font_draw_centered(c, FontFace::Fixed, ui_small_size() * 0.82, r, text, if selected { 255 } else { 80 });
@@ -3916,6 +3916,19 @@ pub fn store_control_point(ui: &PackageStoreUi, name: &str) -> Option<(f32, f32)
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // A tag of the Store, chosen and not, in both themes (recorded on 65ab28c9).
+    #[cfg(all(target_arch = "aarch64", target_os = "macos"))] // (the machine the values were recorded on)
+    #[test]
+    fn a_tag_has_the_themes_ends() {
+        let crcs = crate::theme::theme_crcs(700, 300, |c| {
+            for (k, chosen) in [false, true].into_iter().enumerate() {
+                draw_tag(c, Rect::new(20, 20 + 130 * k as i32, 300, ui_px(52.0)), "Widget", chosen);
+                draw_tag(c, Rect::new(360, 20 + 130 * k as i32, 300, ui_px(80.0)), "App", chosen);
+            }
+        });
+        assert_eq!(crcs, [[0xa718b537, 0x8872810a], [0xf52ca196, 0xd0d87581], [0x22723aa2, 0x1ed02366]], "{crcs:#010x?}");
+    }
 
     fn catalog() -> &'static [u8] {
         br#"{
