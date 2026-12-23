@@ -14780,7 +14780,18 @@ mod tests {
                     assert_eq!(canvas_init(&mut c, 1000, 200), 0);
                     canvas_fill(&mut c, Rect::new(0, 0, 1000, 200), 255);
                     let r = Rect::new(20, 30, 960, ui_px(118.0));
+                    settings_strip(&mut c, r, n, -1);
+                    let none = c.px.clone();
+                    canvas_fill(&mut c, Rect::new(0, 0, 1000, 200), 255);
                     let s = settings_strip(&mut c, r, n, on)[on as usize];
+                    // (and nothing outside it: the strip is as wide in every row as with none picked)
+                    for y in r.y..r.y + r.h {
+                        let ends = |px: &[u8]| {
+                            let row = &px[(y * c.stride) as usize..][..1000];
+                            (row.iter().position(|&p| p < 255), row.iter().rposition(|&p| p < 255))
+                        };
+                        assert_eq!(ends(&c.px), ends(&none), "{theme:?}, {dpi} dpi, segment {on} of {n}: outside the outline in row {}", y - r.y);
+                    }
                     for y in r.y..r.y + r.h {
                         let row: Vec<u8> = (s.x..s.x + s.w).map(|x| c.px[(y * c.stride + x) as usize]).collect();
                         // (from the end that is the strip's; both, where the segment is the whole strip)
@@ -14797,7 +14808,7 @@ mod tests {
         ui_set_theme(was);
     }
 
-    // The same strip at three densities, in both themes (recorded on 65ab28c9).
+    // The same strip at three densities, in both themes (recorded with the picked end in the card's own corners, #662).
     #[cfg(all(target_arch = "aarch64", target_os = "macos"))] // (the machine the values were recorded on)
     #[test]
     fn a_strip_draws_what_it_drew() {
@@ -14806,7 +14817,7 @@ mod tests {
                 settings_strip(c, Rect::new(20, 20 + 170 * k as i32, 960, ui_px(118.0)), n, on);
             }
         });
-        assert_eq!(crcs, [[0x098e79ff, 0xdceb0566], [0x5eba1391, 0xb0b714e7], [0x3d6c8fca, 0x140ee426]], "{crcs:#010x?}");
+        assert_eq!(crcs, [[0xbae025b0, 0xa85b4ebd], [0xbdafbe63, 0xfcb8e2bf], [0xb3a25126, 0x86abb48a]], "{crcs:#010x?}");
     }
 
     // The home's bands at every status bar size, upright and sideways, in both themes, in English and in Polish (whose
