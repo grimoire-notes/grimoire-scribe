@@ -31,13 +31,15 @@ pub struct View<'a> {
     pub covers: &'a [String; PROFILE_COVERS],
     /// the first count is running: there are no numbers yet
     pub counting: bool,
+    /// how many notebooks there are, known before anything is counted
+    pub books: Option<u64>,
     /// somebody else's look at it: a block with nothing in it is not there
     pub visitor: bool,
 }
 
 /// What came of it, in the canvas's pixels.
 #[derive(Clone, Debug, Default, PartialEq)]
-pub struct Drawn {
+pub struct PageDrawn {
     /// the masthead (MASTHEAD) and the blocks by their words, in the page's order
     pub blocks: Vec<(String, Rect)>,
     /// the blocks there was no room for
@@ -241,7 +243,7 @@ struct Draw<'a> {
 }
 
 /// Draws the page on c, which is PAGE_W by PAGE_H, in its owner's look, and says where everything came to lie.
-pub fn profile_draw(c: &mut Canvas, v: &View) -> Drawn {
+pub fn profile_draw(c: &mut Canvas, v: &View) -> PageDrawn {
     let (theme, family) = profile_look(v.profile);
     ui_in_look(theme, family, 300.0, || page(c, v))
 }
@@ -257,7 +259,7 @@ fn body_px() -> f32 {
 }
 
 /// The page, in the look in use.
-fn page(c: &mut Canvas, v: &View) -> Drawn {
+fn page(c: &mut Canvas, v: &View) -> PageDrawn {
     let sheet = Rect::new(0, 0, PAGE_W, PAGE_H);
     canvas_fill(c, sheet, 255);
     // the blocks that are there, in the page's order: known here, and with something to show or to say to this reader
@@ -276,7 +278,7 @@ fn page(c: &mut Canvas, v: &View) -> Drawn {
         }
     });
     let mut d = Draw { c, v, words: Vec::new(), pictures: Vec::new(), body: body_px(), caption: spec().page_caption };
-    let mut out = Drawn { left_off: solved.left_off.iter().map(|i| there[*i].word.to_string()).collect(), ..Drawn::default() };
+    let mut out = PageDrawn { left_off: solved.left_off.iter().map(|i| there[*i].word.to_string()).collect(), ..PageDrawn::default() };
     d.masthead(solved.masthead, solved.stacked);
     out.blocks.push((MASTHEAD.to_string(), solved.masthead));
     for (i, r) in solved.places {
@@ -534,7 +536,7 @@ impl Draw<'_> {
     /// The paper: far lighter than what stands on it, and never under a word or a picture. It keeps off each block as one box
     /// (dots or lines between a list's words would be noise), and its lines end where one meets another, so that none hangs
     /// in the air.
-    fn paper(&mut self, page: &Drawn) {
+    fn paper(&mut self, page: &PageDrawn) {
         let id = self.v.profile.paper.as_str();
         if !PAPERS[1..].contains(&id) {
             return;
@@ -592,7 +594,7 @@ impl Draw<'_> {
     /// Where the stickers go, over the paper and the frames, each on the place it was put, and their pictures. A page moves its
     /// words when its layout, its theme or its numbers change, so a place is looked at each time: where something may not be
     /// covered, the sticker slides along that margin to the nearest free place, and where there is none it is not drawn.
-    fn stickers(&self, out: &mut Drawn) -> Vec<Canvas> {
+    fn stickers(&self, out: &mut PageDrawn) -> Vec<Canvas> {
         let mut inks = Vec::new();
         for s in &self.v.profile.stickers {
             let Some(Some(g)) = self.v.parts.stickers.get(s.n - 1) else { continue };
@@ -670,6 +672,8 @@ fn lay_sticker(c: &mut Canvas, ink: &Canvas, r: Rect) {
 struct Fact {
     label: &'static str,
     value: Vec<String>,
+    /// false: words in the place of a number that is still to come
+    known: bool,
 }
 
 /// The lines there are to show, in their order: what the owner hid is left out, and what is not known, unless it is being
@@ -678,7 +682,8 @@ fn facts(v: &View) -> Vec<Fact> {
     let p = v.profile;
     let n = p.numbers.as_ref();
     // TRANSLATORS: in the place of a number on the profile page while the pages are being counted for the first time.
-    let wait = || v.counting.then(|| vec![c_("profile", "Counting...").to_string()]);
+    let counting = c_("profile", "Counting...");
+    let wait = || v.counting.then(|| vec![counting.to_string()]);
     let count = |f: fn(&Numbers) -> u64| n.map(|n| vec![count_text(f(n))]).or_else(wait);
     let tool = match n {
         Some(n) => n.pen.filter(|t| (0..TOOL_COUNT as i32).contains(t)).map(|t| vec![tool_label(ToolKind(t)).to_string()]),
@@ -700,14 +705,22 @@ fn facts(v: &View) -> Vec<Fact> {
         ("strokes", c_("ledger", "Strokes"), count(|n| n.strokes)),
         // TRANSLATORS: a line of the profile page's Ledger: how many pages have ink on them ("1,212").
         ("pages", c_("ledger", "Pages"), count(|n| n.pages)),
-        ("notebooks", c_("ledger", "Notebooks"), count(|n| n.notebooks)),
+        ("notebooks", c_("ledger", "Notebooks"), n.map(|n| n.notebooks).or(v.books).map(|n| vec![count_text(n)])),
         // TRANSLATORS: a line of the profile page's Ledger, what the pages are mostly for: "Mostly ... writing 61, drawing 22".
         ("mostly", c_("ledger", "Mostly"), mostly),
         // TRANSLATORS: a line of the profile page's Ledger, the month the oldest notebook was made: "Since ... March 2025".
         ("since", c_("ledger", "Since"), p.since.map(|m| vec![month_text(m, false)])),
     ];
-    let shown = |(id, label, value): (&str, &'static str, Option<Vec<String>>)| Some(Fact { label, value: value.filter(|_| !p.hide.iter().any(|h| h == id))? });
+    let shown = |(id, label, value): (&str, &'static str, Option<Vec<String>>)| {
+        let value = value.filter(|_| !p.hide.iter().any(|h| h == id))?;
+        Some(Fact { label, known: value[0] != counting, value })
+    };
     lines.into_iter().filter_map(shown).collect()
+}
+
+/// The ledger as it reads, a | between its lines: for the probes.
+pub fn profile_ledger_text(v: &View) -> String {
+    facts(v).into_iter().map(|f| format!("{}: {}", f.label, f.value.join(", "))).collect::<Vec<_>>().join(" | ")
 }
 
 /// What the ink of a page is for, with its share of the pages.
@@ -788,11 +801,12 @@ impl Draw<'_> {
         let (asc, desc) = (font_ascent(face, px), font_descent(face, px));
         let base = |row: i32| r.y + row * ROW + (ROW - asc - desc) / 2 + asc;
         font_draw(self.c, face, px, r.x, base(0), f.label, 0);
+        let gray = if f.known { 0 } else { ui_gray(96) };
         let line = |d: &mut Self, row: i32, text: &str| {
             let w = font_measure(face, px, text).min(r.w);
             let x = r.x + r.w - w;
             // (drawn as a label is: what is cut is heard of)
-            font_draw_left(d.c, face, px, Rect::new(x, base(row) - asc, w, asc + desc), text, 0);
+            font_draw_left(d.c, face, px, Rect::new(x, base(row) - asc, w, asc + desc), text, gray);
             x
         };
         let more = if last > first { "," } else { "" };
@@ -990,14 +1004,14 @@ mod tests {
         };
         (p, parts)
     }
-    fn draw(p: &Profile, parts: &ProfileParts, visitor: bool) -> (Canvas, Drawn) {
+    fn draw(p: &Profile, parts: &ProfileParts, visitor: bool) -> (Canvas, PageDrawn) {
         assert_eq!(font_init(), 0);
         let mut c = Canvas::default();
         assert_eq!(canvas_init(&mut c, PAGE_W, PAGE_H), 0);
-        let d = profile_draw(&mut c, &View { profile: p, parts, covers: &p.covers, counting: false, visitor });
+        let d = profile_draw(&mut c, &View { profile: p, parts, covers: &p.covers, counting: false, books: None, visitor });
         (c, d)
     }
-    fn words_of(d: &Drawn) -> Vec<&str> {
+    fn words_of(d: &PageDrawn) -> Vec<&str> {
         d.blocks.iter().map(|b| b.0.as_str()).collect()
     }
     fn dark(c: &Canvas, r: Rect) -> bool {
@@ -1011,7 +1025,7 @@ mod tests {
         let (mut p, parts) = full();
         for l in &LAYOUTS {
             p.layout = l.id.into();
-            let mut first: Option<Drawn> = None;
+            let mut first: Option<PageDrawn> = None;
             for theme in UiTheme::ALL {
                 p.theme = theme.spec().id.into();
                 let (c, d) = draw(&p, &parts, false);
@@ -1087,7 +1101,7 @@ mod tests {
     fn the_ledger_says_what_is_known() {
         let (mut p, parts) = full();
         let lines = |p: &Profile, counting: bool| {
-            let v = View { profile: p, parts: &parts, covers: &p.covers, counting, visitor: false };
+            let v = View { profile: p, parts: &parts, covers: &p.covers, counting, books: Some(12), visitor: false };
             facts(&v).into_iter().map(|f| format!("{}: {}", f.label, f.value.join(", "))).collect::<Vec<_>>()
         };
         let known = [
@@ -1099,8 +1113,9 @@ mod tests {
         p.hide = vec!["strokes".into(), "mostly".into(), "stars".into()];
         assert_eq!(lines(&p, false).len(), 4);
         p.numbers = None;
-        assert_eq!(lines(&p, false), ["Since: September 2025"]);
-        assert_eq!(lines(&p, true), ["Favorite tool: Counting...", "Pages: Counting...", "Notebooks: Counting...", "Since: September 2025"]);
+        assert_eq!(lines(&p, false), ["Notebooks: 12", "Since: September 2025"]);
+        // (how many notebooks there are is known before their ink is counted)
+        assert_eq!(lines(&p, true), ["Favorite tool: Counting...", "Pages: Counting...", "Notebooks: 12", "Since: September 2025"]);
         // a library with no ink in it has no pen of its own and is for nothing yet
         p = Profile { numbers: Some(Numbers::default()), ..Profile::default() };
         assert_eq!(lines(&p, false), ["Strokes: 0", "Pages: 0", "Notebooks: 0"]);

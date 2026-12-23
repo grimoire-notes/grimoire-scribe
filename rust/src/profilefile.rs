@@ -154,7 +154,7 @@ pub struct Profile {
 
 /// What writing profile.ini has to mind of the file that is there.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-enum Keep {
+pub(crate) enum Keep {
     /// nothing: this version's, or none
     #[default]
     No,
@@ -325,9 +325,24 @@ fn read_text(name: &str, cap: usize) -> (Option<Vec<u8>>, bool) {
     (b, there)
 }
 
+thread_local!(static NAME: std::cell::RefCell<Option<String>> = const { std::cell::RefCell::new(None) });
+/// The name on the page, for a row that shows it each time it is drawn: the file is read once, and the name is then the one
+/// last read or written.
+pub fn profile_name() -> String {
+    if let Some(name) = NAME.with(|n| n.borrow().clone()) {
+        return name;
+    }
+    profile_load().name
+}
+
 /// The profile as it is kept. With none there, or one that does not read, a first one: empty, to be filled. Looking
 /// changes nothing on the storage.
 pub fn profile_load() -> Profile {
+    let p = load();
+    NAME.with(|n| *n.borrow_mut() = Some(p.name.clone()));
+    p
+}
+fn load() -> Profile {
     let (b, there) = read_text(INI, PROFILE_INI_MAX);
     match b.as_deref().and_then(parse) {
         Some(p) => {
@@ -391,7 +406,9 @@ pub fn profile_save(p: &mut Profile) -> Result<(), ProfileErr> {
         Keep::No => {}
     }
     p.keep = Keep::No;
-    write(INI, text(p).as_bytes())
+    write(INI, text(p).as_bytes())?;
+    NAME.with(|n| *n.borrow_mut() = Some(p.name.clone()));
+    Ok(())
 }
 
 // ---- what stays on this device ----

@@ -135,6 +135,8 @@ const H_NEW_RENAME: i32 = 13;
 const H_NEW_CREATE: i32 = 14;
 const H_CANCEL: i32 = 15;
 const H_SET_PENS: i32 = 16;
+/// Settings > General's Profile (issue #659): the profile page's screen (profile.rs).
+const H_SET_PROFILE: i32 = 641;
 const H_SET_CALIB: i32 = 17;
 const H_SET_MIRROR: i32 = 18;
 const H_SET_SIDE: i32 = 19;
@@ -7247,6 +7249,7 @@ fn settings_item_shown(it: &settingsmenu::Item, services: Services) -> bool {
 fn setting_hit(id: settingsmenu::SettingId) -> i32 {
     use settingsmenu::SettingId::*;
     match id {
+        Profile => H_SET_PROFILE,
         Display => H_SET_DISPLAY,
         SleepSettings => H_SET_SLEEP,
         ClockSettings => H_SET_CLOCK,
@@ -7427,6 +7430,16 @@ fn draw_settings(a: &mut App) {
                 csnprintf!(&mut label_buf, 96, tr("Font: %s"), own_name.as_deref().unwrap_or(chosen));
                 &label_buf
             }
+            settingsmenu::Label::Profile => match crate::profilefile::profile_name() {
+                name if name.is_empty() => tr("Profile"),
+                name => {
+                    label_buf.clear();
+                    // TRANSLATORS: Settings' first row, which opens the profile page, with the name its owner gave it
+                    // ("Profile: Wren Halloway"; at most 24 letters).
+                    csnprintf!(&mut label_buf, 160, tr("Profile: %s"), name.as_str());
+                    &label_buf
+                }
+            },
             settingsmenu::Label::Language => {
                 let picked = language_picked_settings(settings);
                 lang_buf.clear();
@@ -10561,6 +10574,14 @@ fn act(a: &mut App, h: &Hit) {
             let tool = a.settings.current_tool;
             pensettings_open(a, tool);
         }
+        H_SET_PROFILE => {
+            let from_settings = lib(a).modal == Modal::Settings && !lib(a).settings_return_editor;
+            lib(a).reopen_settings = from_settings;
+            if !lib(a).settings_return_editor {
+                lib(a).modal = Modal::None;
+            }
+            crate::profile::profile_open(a);
+        }
         H_SET_CALIB => {
             let from_settings = lib(a).modal == Modal::Settings && !lib(a).settings_return_editor;
             lib(a).reopen_settings = from_settings;
@@ -13657,7 +13678,7 @@ pub fn library_probe(a: &mut App, key: &str, out: &mut String, cap: usize) -> i3
                 H_LOOK_ICON_PAGE => if hit.arg < 0 { "folder-look.prev" } else { "folder-look.next" },
                 H_LOOK_DONE => "folder-look.done",
                 H_MOVE_TOP=>"move.top",H_MOVE_TO=>"move.to.",H_MOVE_NEW=>"move.new",H_MOVE_PREV=>"move.prev",H_MOVE_NEXT=>"move.next",
-                H_SET_PENS => "pen-feel", H_SET_CALIB => "calibrate", H_SET_DISPLAY => "display",
+                H_SET_PROFILE => "profile", H_SET_PENS => "pen-feel", H_SET_CALIB => "calibrate", H_SET_DISPLAY => "display",
                 H_SET_SLEEP => "sleep-clock", H_SET_CLOCK => "status-bar",
                 H_KOREADER => "ko", H_SHORTCUTS => "shortcuts", H_PAIR_MENU => "pair-menu", H_GESTURES => "gestures",
                 H_SHARE_MENU => "share-menu", H_SHARE_TRUST => "share.trusted", H_SHARE_FORGET => "share.forget",

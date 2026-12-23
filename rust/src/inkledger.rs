@@ -587,10 +587,14 @@ pub fn inkledger_sum(l: &Ledger) -> InkTotals {
 }
 
 impl InkTotals {
-    /// The pen that made the most strokes that show (the first in ToolKind's order of two alike); None with no ink.
+    /// The pen that made the most strokes that show (the first in ToolKind's order of two alike); None with no ink. The
+    /// Shader is the Highlighter's other tip, one button in the picker, and counts as it; a pen the picker no longer has is
+    /// itself.
     pub fn favourite(&self) -> Option<ToolKind> {
-        let most = *self.pens.iter().max()?;
-        (most > 0).then(|| ToolKind(self.pens.iter().position(|n| *n == most).unwrap_or(0) as i32))
+        let mut by = [0u64; TOOL_COUNT];
+        self.pens.iter().enumerate().for_each(|(t, n)| by[picker_tool(ToolKind(t as i32)).0 as usize] += n);
+        let most = *by.iter().max()?;
+        (most > 0).then(|| ToolKind(by.iter().position(|n| *n == most).unwrap_or(0) as i32))
     }
 
     /// What the ink went into, the most first, each with its share of the pages in percent; the shares add up to 100
@@ -753,10 +757,13 @@ mod tests {
         let mut t = InkTotals::default();
         assert_eq!(t.favourite(), None);
         t.pens[TOOL_MARKER.0 as usize] = 4;
-        t.pens[TOOL_SHADER.0 as usize] = 5;
-        assert_eq!(t.favourite(), Some(TOOL_SHADER));
-        t.pens[TOOL_MARKER.0 as usize] = 5;
+        t.pens[TOOL_FINELINER.0 as usize] = 5;
+        assert_eq!(t.favourite(), Some(TOOL_FINELINER));
+        t.pens[TOOL_MARKER.0 as usize] = 6;
         assert_eq!(t.favourite(), Some(TOOL_MARKER));
+        // (the Highlighter's two tips together)
+        (t.pens[TOOL_SHADER.0 as usize], t.pens[TOOL_HIGHLIGHTER.0 as usize]) = (4, 3);
+        assert_eq!(t.favourite(), Some(TOOL_HIGHLIGHTER));
     }
 
     // A full queue takes no ledger, and a ledger in a queue that fills is the first to go: no other job is lost to it.

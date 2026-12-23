@@ -584,6 +584,25 @@ shot 09-status-bar
 tap library display.back
 wait 50
 expect library.sheet is settings
+# The profile page as it is before anything is set up on it (tests/l10n/profile.qs draws a full one).
+tap library settings.cat.0
+wait 50
+expect library.ui_at.1233.371 is profile
+tap library profile
+wait 100
+expect screen is profile
+expect profile.blocks is masthead ledger stamps shelf
+waitfor profile.counting is 0
+shot 09b-profile
+rotate 1
+wait 100
+shot 09b-profile-sideways
+expect screen is profile
+rotate 0
+wait 100
+tap 100 140
+wait 100
+expect library.sheet is settings
 # Pen feel: every tab (the pad drawn on in the pencil's and the calligraphy pen's: the live readout),
 # Reset tool.
 tap library settings.cat.3

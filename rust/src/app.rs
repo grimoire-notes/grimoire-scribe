@@ -13,10 +13,11 @@ pub enum ScreenId {
     Share = 4,  // SCR_SHARE
     Text = 5,  // a text note (textnote.rs, Rust only, #405)
     Grimacs = 6,  // Grimacs (grimacs.rs, Rust only, #492)
+    Profile = 7,  // the profile page (profile.rs, Rust only, #659)
 }
 impl ScreenId {
     /// SCR_COUNT
-    pub const COUNT: usize = 7;
+    pub const COUNT: usize = 8;
 }
 
 /// Screen modules keep their own state; each allocates it in its *_init (library.rs, editor.rs,
@@ -28,6 +29,7 @@ pub use crate::pensettings::PenSetState;
 pub use crate::share::ShareState;
 pub use crate::textnote::TextNoteState;
 pub use crate::grimacs::GrimacsState;
+pub use crate::profile::ProfileState;
 
 /// The one App of a process (mainloop.rs owns it, boxed). There is no global pointer to it: what the
 /// C reaches through one (app_probe's g_probe_app, live_hover's g_live_app) is passed or mirrored
@@ -170,6 +172,8 @@ pub struct App {
     pub tn: Option<Box<TextNoteState>>,
     /// Grimacs (grimacs.rs)
     pub gm: Option<Box<GrimacsState>>,
+    /// the profile page (profile.rs)
+    pub profile: Option<Box<ProfileState>>,
     /// The power button press being followed (its release decides which fallback it needs).
     /// 0 none
     pub power_down_at: u32,
@@ -233,6 +237,7 @@ pub use crate::pensettings::{
 pub use crate::share::{share_enter, share_event, share_free, share_init, share_leave, share_tick};
 pub use crate::textnote::{textnote_enter, textnote_event, textnote_free, textnote_init, textnote_leave, textnote_tick};
 pub use crate::grimacs::{grimacs_enter, grimacs_event, grimacs_free, grimacs_init, grimacs_leave, grimacs_tick};
+pub use crate::profile::{profile_enter, profile_event, profile_free, profile_init, profile_leave, profile_tick};
 
 // Cross-screen entry points: the screens' (documented at their definitions), and app.c's own.
 pub use crate::calibrate::calibrate_open;
@@ -399,6 +404,8 @@ static K_SCREENS: [ScreenOps; ScreenId::COUNT] = [
     ScreenOps { init: textnote_init, free_: textnote_free, enter: textnote_enter, leave: textnote_leave, event: textnote_event, tick: textnote_tick },
     // Grimacs (Rust only)
     ScreenOps { init: grimacs_init, free_: grimacs_free, enter: grimacs_enter, leave: grimacs_leave, event: grimacs_event, tick: grimacs_tick },
+    // the profile page (Rust only)
+    ScreenOps { init: profile_init, free_: profile_free, enter: profile_enter, leave: profile_leave, event: profile_event, tick: profile_tick },
 ];
 
 fn ops(s: ScreenId) -> &'static ScreenOps {
@@ -1092,6 +1099,14 @@ fn app_shortcut_action(a: &mut App, action: i32, src: ActionSrc) -> bool {
     if a.scr == ScreenId::Share {
         // (only Esc acts there: back to where Share was opened from)
         return action == SHORTCUT_BACK && crate::share::share_back(a);
+    }
+    if a.scr == ScreenId::Profile {
+        // (nothing on it to do yet: Back leaves it, and Close menu)
+        if matches!(action, SHORTCUT_BACK | SHORTCUT_CLOSE_MENU) {
+            crate::profile::profile_back(a);
+            return true;
+        }
+        return false;
     }
     if a.scr == ScreenId::Text {
         // (a text note: Back leaves it, as its Esc does; no other shortcut acts over the note)
@@ -3421,7 +3436,7 @@ fn screen_fresh_aside(a: &mut App) -> String {
 /// all. 0 and the value in out, -1 for an unknown key. (The C finds the App through g_probe_app; the
 /// runner passes it here: sim_sdl.rs's probe point is handed the App by mainloop.rs.)
 pub fn app_probe(a: &mut App, key: &str, out: &mut String, cap: usize) -> i32 {
-    const K_NAMES: [&str; ScreenId::COUNT] = ["library", "editor", "penset", "calib", "share", "text", "grimacs"];
+    const K_NAMES: [&str; ScreenId::COUNT] = ["library", "editor", "penset", "calib", "share", "text", "grimacs", "profile"];
     if cap == 0 {
         return -1;
     }
@@ -3494,6 +3509,9 @@ pub fn app_probe(a: &mut App, key: &str, out: &mut String, cap: usize) -> i32 {
     }
     if let Some(k) = key.strip_prefix("penset.") {
         return pensettings_probe(a, k, out, cap);
+    }
+    if let Some(k) = key.strip_prefix("profile.") {
+        return crate::profile::profile_probe(a, k, out, cap);
     }
     // The sticker library (issue #403): stickers.count from the folder on any screen, the Stickers sheet's keys from
     // the editor's.
