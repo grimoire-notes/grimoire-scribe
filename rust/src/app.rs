@@ -1012,6 +1012,11 @@ pub fn app_shortcuts_load(a: &mut App) {
     a.shortcut_profiles = shortcut_profiles_load(&shortcut_profiles_dir());
 }
 
+/// A stroke, a drag or a pinch is under way that a turn, a sleep or a repaint would break off.
+fn hand_busy(a: &App) -> bool {
+    (a.scr == ScreenId::Editor && editor_busy(a)) || crate::profile::profile_busy(a)
+}
+
 /// The open on-screen keyboard's area, None when no keyboard is open.
 pub fn app_keyboard_area(a: &App) -> Option<Rect> {
     match a.scr {
@@ -1019,6 +1024,7 @@ pub fn app_keyboard_area(a: &App) -> Option<Rect> {
         ScreenId::Editor => crate::editor::editor_keyboard_area(a),
         ScreenId::Text => crate::textnote::textnote_keyboard_area(a),
         ScreenId::Grimacs => crate::grimacs::grimacs_keyboard_area(a),
+        ScreenId::Profile => crate::profile::profile_keyboard_area(a),
         _ => None,
     }
 }
@@ -1068,7 +1074,7 @@ pub const APP_LEAVE_ACTIONS: [i32; 2] = [SHORTCUT_BACK, SHORTCUT_HOME];
 /// Shared keyboard/controller/Live view dispatch. Callers own enablement, wake gating and
 /// press/release identity; the editor owns modal/stroke guards. Status actions work on every screen.
 /// While an app is open only the shortcuts that leave it act (APP_LEAVE_ACTIONS).
-fn app_shortcut_action(a: &mut App, action: i32, src: ActionSrc) -> bool {
+pub(crate) fn app_shortcut_action(a: &mut App, action: i32, src: ActionSrc) -> bool {
     if crate::apphost::apphost_open(a) {
         if !APP_LEAVE_ACTIONS.contains(&action) {
             return false;
@@ -1101,7 +1107,7 @@ fn app_shortcut_action(a: &mut App, action: i32, src: ActionSrc) -> bool {
         return action == SHORTCUT_BACK && crate::share::share_back(a);
     }
     if a.scr == ScreenId::Profile {
-        // (nothing on it to do yet: Back leaves it, and Close menu)
+        // (Back closes what is in front, a sheet, Arrange, and then the page; Close menu does the same)
         if matches!(action, SHORTCUT_BACK | SHORTCUT_CLOSE_MENU) {
             crate::profile::profile_back(a);
             return true;
@@ -1356,6 +1362,9 @@ fn app_event_screens(a: &mut App, ev: &InEvent) {
         if a.scr == ScreenId::Grimacs {
             crate::grimacs::grimacs_save_all(a);
         }
+        if a.scr == ScreenId::Profile {
+            crate::profile::profile_suspend(a);
+        }
         // It replaces the press before it: a fallback that one left waiting must not go off while
         // this key is down (a sleep request in the middle of a hold: press, see nothing, then hold).
         // Its own release arms whatever it needs.
@@ -1422,6 +1431,9 @@ fn app_event_screens(a: &mut App, ev: &InEvent) {
             }
             if a.scr == ScreenId::Grimacs && !crate::grimacs::grimacs_save_all(a) {
                 qlog!("wake: could not save every Grimacs buffer; keeping them in memory");
+            }
+            if a.scr == ScreenId::Profile {
+                crate::profile::profile_suspend(a);
             }
         }
         app_wake(a);
@@ -2107,6 +2119,9 @@ fn app_sleep(a: &mut App) {
     }
     if a.scr == ScreenId::Share {
         share_sleep(a);
+    }
+    if a.scr == ScreenId::Profile {
+        crate::profile::profile_suspend(a);
     }
     let mode = sleep_mode(a);
     // (the sleep screen drawn, then settings.ini's: they differ under the native PIN, hosted by
@@ -2807,7 +2822,7 @@ fn app_tick_screens(a: &mut App, now: u32) {
             }
         }
     }
-    if a.wake_redraw_at != 0 && now.wrapping_sub(a.wake_redraw_at) as i32 >= 0 && !(a.scr == ScreenId::Editor && editor_busy(a)) {
+    if a.wake_redraw_at != 0 && now.wrapping_sub(a.wake_redraw_at) as i32 >= 0 && !hand_busy(a) {
         a.wake_redraw_at = 0;
         app_invalidate_all(a, RefreshMode::Ui); // the screen is already right: just push it again
     }
@@ -2818,7 +2833,7 @@ fn app_tick_screens(a: &mut App, now: u32) {
         && a.settings.sleep_minutes > 0
         && sys_services().sleep
         && now.wrapping_sub(a.last_input) as i32 >= a.settings.sleep_minutes.wrapping_mul(sleep_minute_ms())
-        && !(a.scr == ScreenId::Editor && editor_busy(a))
+        && !hand_busy(a)
         && a.scr != ScreenId::Share
         && link_viewers_let_sleep(a, now)
     {
@@ -2831,7 +2846,7 @@ fn app_tick_screens(a: &mut App, now: u32) {
     if a.settings.rotation_lock != 0 {
         a.pending_rotation = -1;
     }
-    if a.pending_rotation >= 0 && a.pending_rotation != a.rotation && !(a.scr == ScreenId::Editor && editor_busy(a)) {
+    if a.pending_rotation >= 0 && a.pending_rotation != a.rotation && !hand_busy(a) {
         let r = a.pending_rotation;
         a.pending_rotation = -1;
         app_set_rotation(a, r);

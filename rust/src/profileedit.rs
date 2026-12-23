@@ -44,6 +44,8 @@ impl Arranged {
 struct Step {
     was: Arranged,
     files: Vec<(Part, PartFile)>,
+    /// it is not the files alone
+    arranged: bool,
 }
 
 /// The changes made since the page was opened to be arranged, the last one at the end.
@@ -57,15 +59,28 @@ impl ProfileSteps {
     pub fn change(&mut self, p: &mut Profile, parts: &[(Part, Option<&Art>)], f: impl FnOnce(&mut Profile)) -> Result<bool, ProfileErr> {
         let was = Arranged::of(p);
         let Some(files) = keep(p, parts, f)? else { return Ok(false) };
-        // (what no step holds is no step: a name typed, the line written)
-        let files: Vec<_> = files.into_iter().filter(|(part, _)| matches!(part, Part::Work(_) | Part::Sticker(_))).collect();
-        if was != Arranged::of(p) || !files.is_empty() {
+        // (what no step holds is no step: a name typed, the line written. But the picture, the line or the note taken away is
+        // one, for there is no sheet left to take it back on)
+        let gone = |part: Part| parts.iter().any(|(q, art)| *q == part && art.is_none());
+        let (files, written): (Vec<_>, Vec<_>) = files.into_iter().partition(|(part, _)| matches!(part, Part::Work(_) | Part::Sticker(_)) || gone(*part));
+        for (part, _) in &written {
+            self.forget(*part);
+        }
+        let arranged = was != Arranged::of(p);
+        if arranged || !files.is_empty() {
             if self.steps.len() == PROFILE_STEPS {
                 self.steps.pop_front();
             }
-            self.steps.push_back(Step { was, files });
+            self.steps.push_back(Step { was, files, arranged });
         }
         Ok(true)
+    }
+    /// A part was made anew on its own sheet: no step puts an older one over it.
+    fn forget(&mut self, part: Part) {
+        for s in &mut self.steps {
+            s.files.retain(|(p, _)| *p != part);
+        }
+        self.steps.retain(|s| s.arranged || !s.files.is_empty());
     }
 
     pub fn can_undo(&self) -> bool {
@@ -85,11 +100,6 @@ impl ProfileSteps {
             }
         }
     }
-}
-
-/// Changes p and keeps it, with no step to take it back by: a change of a sheet that has its own.
-pub fn profile_change(p: &mut Profile, parts: &[(Part, Option<&Art>)], f: impl FnOnce(&mut Profile)) -> Result<bool, ProfileErr> {
-    Ok(keep(p, parts, f)?.is_some())
 }
 
 fn keep(p: &mut Profile, parts: &[(Part, Option<&Art>)], f: impl FnOnce(&mut Profile)) -> Result<Option<Vec<(Part, PartFile)>>, ProfileErr> {
@@ -181,13 +191,6 @@ pub fn block_has_room(v: &View, word: &str) -> bool {
     let mut p = v.profile.clone();
     block_add(&mut p, word);
     profile_left_off(&View { profile: &p, ..*v }).len() <= profile_left_off(v).len()
-}
-
-/// Which blocks another layout would leave off that this one does not.
-pub fn layout_leaves_off(v: &View, layout: &str) -> Vec<String> {
-    let (mut p, now) = (v.profile.clone(), profile_left_off(v));
-    set_layout(&mut p, layout);
-    profile_left_off(&View { profile: &p, ..*v }).into_iter().filter(|w| !now.contains(w)).collect()
 }
 
 /// One of LAYOUTS. The one a page has without having chosen is no change.
@@ -596,9 +599,9 @@ mod tests {
             assert_eq!(steps.change(&mut p, &[], |p| set_paper(p, PAPERS[1 + i % 3])), Ok(true));
         }
         assert_eq!(steps.change(&mut p, &[], |p| set_paper(p, PAPERS[1])), Ok(false), "it has that one");
-        assert_eq!(profile_change(&mut p, &[], |p| p.name = "Wren Halloway".into()), Ok(true));
-        assert_eq!(profile_change(&mut p, &[], |p| p.name = "Wren Halloway".into()), Ok(false));
-        // (through the steps too: a name is no step)
+        // (a name is no step, and neither is a line)
+        assert_eq!(steps.change(&mut p, &[], |p| p.name = "Wren Halloway".into()), Ok(true));
+        assert_eq!(steps.change(&mut p, &[], |p| p.name = "Wren Halloway".into()), Ok(false));
         assert_eq!(steps.change(&mut p, &[], |p| p.line = "Notes and maps.".into()), Ok(true));
         p.numbers = Some(Numbers { strokes: 9, ..Numbers::default() });
         let mut n = 0;
@@ -607,6 +610,29 @@ mod tests {
         }
         assert_eq!((n, p.paper.as_str(), p.name.as_str(), p.line.as_str()), (32, PAPERS[1 + 7 % 3], "Wren Halloway", "Notes and maps."));
         assert_eq!((steps.can_undo(), profile_load()), (false, p));
+    }
+
+    /// What was taken away with one tap comes back with one. What was made anew on its own sheet is not undone from the page,
+    /// and no older step puts another over it.
+    #[test]
+    fn a_picture_taken_off_comes_back_and_a_new_one_stays() {
+        root("edit-parts");
+        let (mut p, mut steps) = (profile_load(), ProfileSteps::default());
+        let (one, two) = (Art::Ink(ink(80.0)), Art::Ink(ink(160.0)));
+        for part in [Part::Picture, Part::Line, Part::Note] {
+            assert_eq!(steps.change(&mut p, &[(part, Some(&one))], |_| {}), Ok(true));
+            assert!(!steps.can_undo(), "{part:?}: made on its own sheet");
+            let kept = part_file(part);
+            assert_eq!(steps.change(&mut p, &[(part, None)], |_| {}), Ok(true));
+            assert_eq!((steps.undo(&mut p), part_file(part)), (Ok(Some(vec![part])), kept), "{part:?}");
+            // taken off, then made again: the step that would bring the first back is gone, another one is not
+            steps.change(&mut p, &[], |p| set_layout(p, "board")).unwrap();
+            steps.change(&mut p, &[(part, None)], |_| {}).unwrap();
+            steps.change(&mut p, &[(part, Some(&two))], |_| {}).unwrap();
+            let made = part_file(part);
+            assert_eq!((steps.undo(&mut p), part_file(part), page_layout(&p.layout).id), (Ok(Some(vec![])), made, "two"), "{part:?}");
+            assert!(!steps.can_undo());
+        }
     }
 
     #[test]
@@ -618,7 +644,7 @@ mod tests {
         let (was, mut steps, art) = (p.clone(), ProfileSteps::default(), Art::Ink(ink(80.0)));
         assert_eq!(steps.change(&mut p, &[], |p| block_take_off(p, "ledger")), Err(ProfileErr::Newer));
         assert_eq!(steps.change(&mut p, &[(Part::Picture, Some(&art))], |_| {}), Err(ProfileErr::Newer));
-        assert_eq!(profile_change(&mut p, &[(Part::Note, Some(&art))], |p| p.name.clear()), Err(ProfileErr::Newer));
+        assert_eq!(steps.change(&mut p, &[(Part::Note, Some(&art))], |p| p.name.clear()), Err(ProfileErr::Newer));
         assert_eq!((&p, files(), steps.can_undo()), (&was, there, false));
     }
 
@@ -718,7 +744,7 @@ mod tests {
         assert_eq!(lines.len(), LEDGER_LINES.len());
     }
 
-    /// What a layout has no room for is said before it is taken, and is what the page then leaves off.
+    /// What a layout has no room for is known before it is taken, and is what the page then leaves off.
     #[test]
     fn a_page_says_what_it_has_room_for() {
         let all = ProfileParts { note: Some(ink(600.0)), works: [Some(Art::Ink(ink(400.0))), None, None], ..ProfileParts::default() };
@@ -749,8 +775,7 @@ mod tests {
             for l in &LAYOUTS {
                 let mut q = p.clone();
                 set_layout(&mut q, l.id);
-                let off = layout_leaves_off(&shown, l.id);
-                assert_eq!(off, left(&q).into_iter().filter(|w| !left(&p).contains(w)).collect::<Vec<_>>());
+                assert_eq!(profile_left_off(&View { profile: &q, ..shown }), left(&q));
             }
         }
     }

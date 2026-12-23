@@ -14,7 +14,7 @@
 
 use crate::prelude::*;
 use crate::profilefile::group_at;
-use crate::profileview::{note_room, HAND_H, HAND_W, NOTE_ROWS, PICTURE_SIDE, RULE_UNDER};
+use crate::profileview::{note_room, HAND_H, HAND_RULE, HAND_W, NOTE_ROWS, PICTURE_SIDE};
 
 /// What the ink is for: what the sheet is called, and where in the area ink of another size stands.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -267,14 +267,12 @@ fn places(b: &InkBox, aw: i32, ah: i32) -> (Rect, Rect, Rect, f32, Rect) {
     let inset = ah - probe.y - probe.h;
     let room_w = probe.w - 2 * air;
     let room_h = ah - top - side - probe.y - 2 * air - gap - bh - inset;
-    // (a line has its rule under it, and white under that: it is not the frame)
-    let rule = if t.what == InkFor::Line { RULE_UNDER + 12 } else { 0 };
-    let k = (room_w as f32 / t.w.max(1) as f32).min(room_h as f32 / (t.h + rule).max(1) as f32).clamp(0.1, K_MOST);
-    let (w, h, rule) = ((t.w as f32 * k) as i32, (t.h as f32 * k) as i32, (rule as f32 * k).ceil() as i32);
-    let card_h = probe.y + 2 * air + h + rule + gap + bh + inset;
+    let k = (room_w as f32 / t.w.max(1) as f32).min(room_h as f32 / t.h.max(1) as f32).clamp(0.1, K_MOST);
+    let (w, h) = ((t.w as f32 * k) as i32, (t.h as f32 * k) as i32);
+    let card_h = probe.y + 2 * air + h + gap + bh + inset;
     let card = Rect::new(side, ((ah - card_h) / 2).max(top), aw - 2 * side, card_h);
     let in_ = ui_sheet_inner(card, true);
-    let frame = Rect::new(in_.x + (in_.w - w - 2 * air) / 2, in_.y, w + 2 * air, h + rule + 2 * air);
+    let frame = Rect::new(in_.x + (in_.w - w - 2 * air) / 2, in_.y, w + 2 * air, h + 2 * air);
     let area = Rect::new(frame.x + air, frame.y + air, w, h);
     (card, frame, area, k, Rect::new(in_.x, frame.y + frame.h + gap, in_.w, bh))
 }
@@ -296,10 +294,7 @@ pub fn inkbox_draw(b: &mut InkBox, a: &mut App) -> Rect {
         let whole = whole(b);
         render(b, whole);
     }
-    canvas_blit(c, &b.ink, whole(b), area.x, area.y);
-    if b.target.what == InkFor::Line {
-        ui_hline(c, area.x, area.x + area.w, area.y + area.h + (RULE_UNDER as f32 * k) as i32, ui_px(3.0), 0);
-    }
+    lay(b, c, whole(b));
     hits_clear(&mut b.hits);
     b.looks = None;
     draw_row(b, c);
@@ -355,13 +350,22 @@ fn render(b: &mut InkBox, r: Rect) {
     p.strokes = b.page.strokes.iter().filter(|s| meets(s)).map(|s| translated(s, spot, DPI * b.k)).collect();
     page_render(&mut b.ink, &p, r, DPI * b.k);
 }
+/// Part d of the area on the screen's canvas: the ink, and over it the rule a line is written on, which no eraser takes.
+fn lay(b: &InkBox, c: &mut Canvas, d: Rect) {
+    let at = Rect::new(b.area.x + d.x, b.area.y + d.y, d.w, d.h);
+    canvas_blit(c, &b.ink, d, at.x, at.y);
+    if b.target.what == InkFor::Line {
+        let rule = Rect::new(b.area.x, b.area.y + (HAND_RULE as f32 * b.k) as i32, b.area.w, ui_stroke(ui_px(3.0)));
+        canvas_fill(c, rect_intersect(rule, at), 0);
+    }
+}
 /// Puts part d of the area on the screen.
 fn show(b: &InkBox, a: &mut App, d: Rect, mode: RefreshMode) {
     let d = rect_intersect(d, whole(b));
     if rect_is_empty(d) {
         return;
     }
-    canvas_blit(&mut a.screen, &b.ink, d, b.area.x + d.x, b.area.y + d.y);
+    lay(b, &mut a.screen, d);
     app_invalidate(a, Rect::new(b.area.x + d.x, b.area.y + d.y, d.w, d.h), mode);
 }
 
@@ -805,6 +809,37 @@ mod tests {
         assert!((larger - b.k).abs() < 0.15 * b.k, "{larger} for {}", b.k);
     }
 
+    /// A line is written on its rule: its letters' feet are on it and their tails under it, in the box and on the page; and an
+    /// eraser that goes over the rule leaves it there.
+    #[test]
+    fn a_line_is_written_on_its_rule() {
+        let mut a = app(1860, 2480, 300.0);
+        a.settings.eraser_mode = 1;
+        let mut b = opened(&mut a, InkTarget::line(), None);
+        let y = b.area.y + (HAND_RULE as f32 * b.k) as i32;
+        let rule = |b: &InkBox, a: &App| (b.area.x..b.area.x + b.area.w).all(|x| a.screen.px[(y * a.screen.stride + x) as usize] == 0);
+        assert!(rule(&b, &a));
+        let tail = |x: f32| [(x, 50.0), (x, HAND_RULE as f32), (x, HAND_RULE as f32 + 16.0)];
+        write(&mut b, &mut a, &tail(200.0));
+        write(&mut b, &mut a, &tail(300.0));
+        write_with(&mut b, &mut a, &tail(300.0), true);
+        assert!(rule(&b, &a));
+        inkbox_draw(&mut b, &mut a);
+        assert!(rule(&b, &a));
+        let mut c = Canvas::default();
+        assert_eq!(canvas_init(&mut c, PAGE_W, PAGE_H), 0);
+        let (p, line) = (crate::profilefile::Profile::default(), inkbox_ink(&b));
+        assert_eq!(line.as_ref().map(|g| g.h), Some(HAND_H));
+        let parts = crate::profilefile::ProfileParts { line, ..Default::default() };
+        let v = crate::profileview::View { profile: &p, parts: &parts, covers: &p.covers, counting: false, books: Some(1), visitor: true, shown_w: PAGE_W };
+        let page = crate::profileview::profile_draw(&mut c, &v);
+        let head = page.blocks[0].1;
+        let dark = |x: i32, y: i32| c.px[(y * c.stride + x) as usize] < 128;
+        let on = (head.y..head.y + head.h).find(|y| (head.x..head.x + 400).all(|x| dark(x, *y))).expect("the rule");
+        // (the letter's middle, 4 px in from the page's edge: over the rule and under it)
+        assert!([-20, -4, 12].iter().all(|d| dark(head.x + 204, on + d)) && !dark(head.x + 304, on + 12));
+    }
+
     /// What it keeps it opens again, to the bit, in place, through the profile's own files.
     #[test]
     fn it_opens_what_it_kept() {
@@ -841,7 +876,7 @@ mod tests {
         write(&mut b, &mut a, &[(10.0, 10.0), (190.0, 50.0)]);
         let small = inkbox_ink(&b).unwrap();
         let first = |t: InkTarget, g: &Group| placed(g, t)[0].pts[0];
-        assert_eq!((first(InkTarget::line(), &small).x.round(), first(InkTarget::line(), &small).y.round()), (10.0, 30.0));
+        assert_eq!((first(InkTarget::line(), &small).x.round(), first(InkTarget::line(), &small).y.round()), (10.0, HAND_H as f32 - 50.0));
         assert_eq!(first(InkTarget::note(620), &small).y.round(), 10.0);
         assert_eq!((first(InkTarget::picture(), &small).x.round(), first(InkTarget::picture(), &small).y.round()), (102.0, 172.0));
         let half = InkTarget { what: InkFor::Note, w: 100, h: 300 };
@@ -860,8 +895,8 @@ mod tests {
         write(&mut b, &mut a, &[(50.0, 40.0), (100.0, 40.0), (100.0, 140.0), (200.0, 140.0), (200.0, 40.0), (300.0, 40.0)]);
         assert_eq!(b.page.strokes.len(), 2);
         let ends = |s: &Stroke| (s.pts[0], *s.pts.last().unwrap());
-        assert_eq!((ends(&b.page.strokes[0]).1.x, ends(&b.page.strokes[0]).1.y), (100.0, 80.0));
-        assert_eq!((ends(&b.page.strokes[1]).0.x, ends(&b.page.strokes[1]).0.y), (200.0, 80.0));
+        assert_eq!((ends(&b.page.strokes[0]).1.x, ends(&b.page.strokes[0]).1.y), (100.0, HAND_H as f32));
+        assert_eq!((ends(&b.page.strokes[1]).0.x, ends(&b.page.strokes[1]).0.y), (200.0, HAND_H as f32));
         for (i, (p, q)) in a.screen.px.iter().zip(&before).enumerate() {
             let at = (i as i32 % a.w, i as i32 / a.w);
             assert!(p == q || rect_contains(b.area, at.0, at.1), "{at:?}");

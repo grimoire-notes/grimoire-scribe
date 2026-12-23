@@ -587,6 +587,13 @@ pub fn profile_parts() -> ProfileParts {
     ProfileParts { picture: art("picture"), works: std::array::from_fn(|i| art(&format!("work-{}", i + 1))), line, note, stickers }
 }
 
+/// The owner's picture alone, for the button that opens the page.
+pub fn profile_picture() -> Option<Art> {
+    let read = |form: &str| read_file_max(&file(&format!("picture.{form}")), PROFILE_MAX_BYTES);
+    let pixels = read("txt").and_then(|b| pixel_draft_parse(&b)).map(Art::Pixels);
+    pixels.or_else(|| sticker_parse(&read("qpg")?).ok().filter(|g| ink_cost(g) <= PROFILE_COST_MAX).map(Art::Ink))
+}
+
 /// Which part of the page a picture is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Part {
@@ -632,6 +639,9 @@ pub fn profile_part_save(part: Part, art: Option<&Art>) -> Result<(), ProfileErr
     part_put(part, &part_bytes(art)?)
 }
 pub(crate) fn part_put(part: Part, kept: &PartFile) -> Result<(), ProfileErr> {
+    if part == Part::Picture {
+        crate::profileview::profile_face_forget();
+    }
     let names = part_names(part);
     if let Some((k, data)) = kept {
         fits(&names[*k], data.len())?;

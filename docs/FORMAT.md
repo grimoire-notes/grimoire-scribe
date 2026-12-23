@@ -2111,7 +2111,7 @@ drawing one page of a notebook may (page.rs `PAGE_COST_MAX`). Each file is writt
 writing one removes the other, and where both are there `.txt` is read.
 
 The drawings are in px at 300 to the inch, the page's density, whatever they were made on. What is written for the page in its
-own sheet has the size of its place there: `line.qpg` 612 by 80, `picture.qpg` 384 by 384, `note.qpg` as wide as the note's
+own sheet has the size of its place there: `line.qpg` 612 by 104, its rule 84 px down, `picture.qpg` 384 by 384, `note.qpg` as wide as the note's
 block was, and as high as the rows its ink fills (152 px for four rows, 56 more for each, 376 at the most). A work is cut
 to the box of its ink. Any other size is read too, and shown no larger than it is (a sticker apart). A work copied from a page
 of a notebook has what its ink shows, as the page is drawn, and nothing of the page's paper, its document or its photo.

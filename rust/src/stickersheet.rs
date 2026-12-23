@@ -109,6 +109,8 @@ pub struct StickerSheet {
     on_kb: bool,
     /// the row of buttons at the bottom, as last drawn (what a tile chosen refreshes with the tile)
     row: Rect,
+    /// opened to choose a sticker for something else than a page: New pixel art, which ends on a page, is not offered
+    picking: bool,
 }
 
 /// Opens it on the library as it is now, on its first page.
@@ -117,6 +119,12 @@ pub fn stickersheet_open(s: &mut StickerSheet) {
     let previews = vec![Preview::Waiting; list.len()];
     *s = StickerSheet { open: true, list, previews, picked: -1, pages: 1, ..Default::default() };
     qlog!("stickers: the sheet opened on %d stickers", s.list.len() as i32);
+}
+
+/// The same to choose one for something else than the open page.
+pub fn stickersheet_open_to_pick(s: &mut StickerSheet) {
+    stickersheet_open(s);
+    s.picking = true;
 }
 
 /// Closes it and lets go of its list and previews (also when it is closed already).
@@ -291,7 +299,7 @@ pub fn stickersheet_draw(s: &mut StickerSheet, a: &mut App) -> Rect {
         hits_add(&mut s.hits, er, SK_HIT_EDIT, 0);
     }
     // (New pixel art, issue #406: in the header's room beside the title, but in Edit)
-    if !s.edit {
+    if !s.edit && !s.picking {
         let right = s.hits.h.iter().find(|h| h.id == SK_HIT_EDIT).map_or(s.rect.x + s.rect.w, |h| h.r.x);
         let pr = pixel_entry_rect(s.rect, &title, right);
         if !rect_is_empty(pr) {

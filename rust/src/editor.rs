@@ -1811,7 +1811,7 @@ fn panel_name(h: &Hit) -> String {
 /// nothing). The hits go stale after a stroke until the settle, and a human tap settles first, so
 /// this does too.
 /// A keyboard's named key at its centre: .done, .del, .cancel, .dec, .inc, .shift, or a single character.
-fn kb_key_point(kb: &Keyboard, k: &str) -> Option<(f32, f32)> {
+pub(crate) fn kb_key_point(kb: &Keyboard, k: &str) -> Option<(f32, f32)> {
     if !kb.open {return None;}
     let code = match k {"done"=>KB_KEY_DONE,"del"=>KB_KEY_BKSP,"cancel"=>KB_KEY_CANCEL,"dec"=>KB_KEY_DEC,"inc"=>KB_KEY_INC,"shift"=>KB_KEY_SHIFT,c if c.chars().count()==1=>c.chars().next()? as u32,_=>return None};
     let mut r = RECT_EMPTY;

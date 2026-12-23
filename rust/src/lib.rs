@@ -190,6 +190,7 @@ pub mod profile; // the Profile screen: the page shown, and the ink counted into
 pub mod profileedit; // what the owner changes on the profile page, and the steps that take it back (issue #662, Rust only)
 pub mod profilefile; // the owner's profile as it is kept: root/profile/ (issue #659, Rust only)
 pub mod profilelayout; // the profile page's three layouts, and where its blocks go in one (issue #659, Rust only)
+pub(crate) mod profilesheets; // the sheets of the profile page: You, Layout, Add, and what its blocks show (issue #662, Rust only)
 pub mod profileview; // the profile page drawn: its table of blocks, the marks and their seals (issue #659, Rust only)
 pub mod settingsmenu; // Settings' categories and rows as data (Rust only)
 pub mod share;

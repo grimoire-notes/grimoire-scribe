@@ -54,6 +54,9 @@ pub struct PageDrawn {
     /// the stickers, by their files' numbers, and the ones that found no free place
     pub stickers: Vec<(usize, Rect)>,
     pub lost: Vec<usize>,
+    /// where the page asks its owner for something, by the block it is in: the empty plate, "Your name", a block that says
+    /// what to choose
+    pub asks: Vec<(String, Rect)>,
 }
 pub const MASTHEAD: &str = "masthead";
 
@@ -252,6 +255,7 @@ struct Draw<'a> {
     words: Vec<Rect>,
     /// frames and what is in them, which the paper stays out of too
     pictures: Vec<Rect>,
+    asks: Vec<(String, Rect)>,
     body: f32,
     caption: f32,
 }
@@ -296,6 +300,11 @@ pub fn profile_left_off(v: &View) -> Vec<String> {
     let (there, solved) = plan(v);
     solved.left_off.iter().map(|i| there[*i].word.to_string()).collect()
 }
+/// Where the masthead and the blocks go, without drawing them: a layout shown small.
+pub fn profile_places(v: &View) -> Vec<(&'static str, Rect)> {
+    let (there, solved) = plan(v);
+    [(MASTHEAD, solved.masthead)].into_iter().chain(solved.places.into_iter().map(|(i, r)| (there[i].word, r))).collect()
+}
 /// The blocks a page can have, by their words, each with its heading: what there is to add to it.
 pub fn profile_blocks() -> impl Iterator<Item = (&'static str, &'static str)> {
     BLOCKS.iter().map(|b| (b.word, c_("profile", b.name)))
@@ -306,7 +315,7 @@ fn page(c: &mut Canvas, v: &View) -> PageDrawn {
     let sheet = Rect::new(0, 0, PAGE_W, PAGE_H);
     canvas_fill(c, sheet, 255);
     let (there, solved) = plan(v);
-    let mut d = Draw { c, v, words: Vec::new(), pictures: Vec::new(), body: body_px(), caption: spec().page_caption };
+    let mut d = Draw { c, v, words: Vec::new(), pictures: Vec::new(), asks: Vec::new(), body: body_px(), caption: spec().page_caption };
     let mut out = PageDrawn { left_off: solved.left_off.iter().map(|i| there[*i].word.to_string()).collect(), ..PageDrawn::default() };
     d.masthead(solved.masthead, solved.stacked);
     out.blocks.push((MASTHEAD.to_string(), solved.masthead));
@@ -317,6 +326,10 @@ fn page(c: &mut Canvas, v: &View) -> PageDrawn {
             (b.draw)(&mut d, r);
         } else {
             d.quiet(r, c_("profile", b.empty));
+            // (the marks come by themselves: "None yet." asks for nothing)
+            if b.word != "stamps" {
+                d.asks.push((b.word.to_string(), r));
+            }
         }
         out.blocks.push((b.word.to_string(), r));
     }
@@ -327,7 +340,7 @@ fn page(c: &mut Canvas, v: &View) -> PageDrawn {
     for (ink, (_, r)) in stickers.iter().zip(&out.stickers) {
         lay_sticker(d.c, ink, *r);
     }
-    (out.words, out.pictures) = (d.words, d.pictures);
+    (out.words, out.pictures, out.asks) = (d.words, d.pictures, d.asks);
     out
 }
 
@@ -401,6 +414,68 @@ fn ink_picture(g: &Group, scale: f32, w: i32, h: i32) -> Option<Canvas> {
     canvas_downsample_keep_lines(&mut small, &full, 0.6);
     Some(small)
 }
+/// A drawing on a screen's own canvas, in the look in use there: in the middle of r, or at its left on its foot (a line of
+/// handwriting), at its size on the page where that goes, or smaller.
+pub fn ink_shown(c: &mut Canvas, r: Rect, g: &Group, line: bool) {
+    if let Some(p) = ink_picture(g, 1.0, r.w, r.h) {
+        let (x, y) = if line { (r.x, r.y + r.h - p.h) } else { (r.x + (r.w - p.w) / 2, r.y + (r.h - p.h) / 2) };
+        lay_ink(c, &p, x, y);
+    }
+}
+/// A picture of the page on a screen's own canvas, in the middle of r: every cell of its pixels as large as the next, or,
+/// where r has fewer px than it has cells, all of them made smaller together.
+pub fn art_shown(c: &mut Canvas, r: Rect, art: &Art) {
+    let g = match art {
+        Art::Ink(g) => return ink_shown(c, r, g, false),
+        Art::Pixels(g) => g,
+    };
+    if g.w <= r.w && g.h <= r.h {
+        return cells(c, r, g, 1);
+    }
+    let mut whole = Canvas::default();
+    if r.w > 0 && r.h > 0 && canvas_init(&mut whole, g.w, g.h) == 0 {
+        cells(&mut whole, Rect::new(0, 0, g.w, g.h), g, 1);
+        canvas_blit_fit(c, &whole, r);
+    }
+}
+thread_local!(static FACE: std::cell::RefCell<Option<(i32, Option<Canvas>)>> = const { std::cell::RefCell::new(None) });
+/// The owner's picture in r, a square, for the button that opens the page. False: there is none, and nothing is drawn. It is
+/// read and drawn once, and then again only after another one was kept.
+pub fn profile_face(c: &mut Canvas, r: Rect) -> bool {
+    FACE.with(|face| {
+        let mut face = face.borrow_mut();
+        if face.as_ref().is_none_or(|(side, _)| *side != r.w) {
+            let made = profile_picture().and_then(|art| {
+                let (mut small, all) = (Canvas::default(), Rect::new(0, 0, r.w, r.h));
+                if canvas_init(&mut small, r.w, r.h) != 0 {
+                    return None;
+                }
+                canvas_fill(&mut small, all, 255);
+                art_shown(&mut small, all, &art);
+                Some(small)
+            });
+            *face = Some((r.w, made));
+        }
+        let Some((_, Some(small))) = face.as_ref() else { return false };
+        canvas_blit(c, small, Rect::new(0, 0, small.w, small.h), r.x, r.y);
+        true
+    })
+}
+/// Another picture is kept, or none.
+pub(crate) fn profile_face_forget() {
+    FACE.with(|face| *face.borrow_mut() = None);
+}
+/// Pixels in the middle of r, at a whole number of the canvas's a cell, or of `unit` of them where there is room for one.
+fn cells(c: &mut Canvas, r: Rect, g: &PixGrid, unit: i32) {
+    let cell = (r.w / g.w).min(r.h / g.h).max(1);
+    let cell = if cell > unit { cell / unit * unit } else { cell };
+    let (x, y) = (r.x + (r.w - cell * g.w) / 2, r.y + (r.h - cell * g.h) / 2);
+    for (i, &v) in g.cells.iter().enumerate().filter(|(_, v)| **v != 0) {
+        let (gx, gy) = (i as i32 % g.w, i as i32 / g.w);
+        let gray = if v >= PIX_WHITE { 255 } else { 255 - 17 * v };
+        canvas_fill(c, Rect::new(x + gx * cell, y + gy * cell, cell, cell), gray);
+    }
+}
 /// The height an ink drawing has at a width no larger than w.
 fn ink_height(g: &Group, w: i32) -> i32 {
     if g.w <= w {
@@ -422,11 +497,11 @@ fn lay_ink(c: &mut Canvas, ink: &Canvas, x: i32, y: i32) {
     }
 }
 
-/// The tallest the line by hand is drawn, and the narrowest room it has in any layout, where a line of its own size fits in
-/// all of them; it stands RULE_UNDER px over its rule.
-pub const HAND_H: i32 = 80;
+/// The room the line by hand has: this much over its rule, which it is written on, and under it what a tail needs and the
+/// typed line leaves; and the narrowest it is in any layout, where a line of its own size fits in all of them.
+pub const HAND_RULE: i32 = 84;
+pub const HAND_H: i32 = HAND_RULE + 20;
 pub const HAND_W: i32 = 612;
-pub const RULE_UNDER: i32 = 4;
 /// The side of the picture's inside at its largest.
 pub const PICTURE_SIDE: i32 = 384;
 
@@ -515,16 +590,7 @@ impl Draw<'_> {
     /// `unit` of them where there is room for one, a drawing at its size or smaller.
     fn art(&mut self, r: Rect, art: &Art, unit: i32) {
         match art {
-            Art::Pixels(g) => {
-                let cell = (r.w / g.w).min(r.h / g.h).max(1);
-                let cell = if cell > unit { cell / unit * unit } else { cell };
-                let (x, y) = (r.x + (r.w - cell * g.w) / 2, r.y + (r.h - cell * g.h) / 2);
-                for (i, &v) in g.cells.iter().enumerate().filter(|(_, v)| **v != 0) {
-                    let (gx, gy) = (i as i32 % g.w, i as i32 / g.w);
-                    let gray = if v >= PIX_WHITE { 255 } else { 255 - 17 * v };
-                    canvas_fill(self.c, Rect::new(x + gx * cell, y + gy * cell, cell, cell), gray);
-                }
-            }
+            Art::Pixels(g) => cells(self.c, r, g, unit),
             Art::Ink(g) => {
                 if let Some(p) = ink_picture(g, 1.0, r.w, r.h) {
                     lay_ink(self.c, &p, r.x + (r.w - p.w) / 2, r.y + (r.h - p.h) / 2);
@@ -561,6 +627,7 @@ impl Draw<'_> {
             None if !v.visitor => {
                 ui_dash_rect(self.c, at, self.line(), 12, 9, 0);
                 self.pictures.push(at);
+                self.asks.push((MASTHEAD.to_string(), at));
                 true
             }
             None => false,
@@ -587,16 +654,20 @@ impl Draw<'_> {
             font_draw_left_name(self.c, f, px, Rect::new(x - white_before(f, px, name), y + 84 - asc, w, asc + desc), name, gray);
             // (a display face's own height has air over its capitals: the letters are from here to here)
             self.word(x, y + 4, font_measure(f, px, name).min(w), 100);
+            if !has_name {
+                self.asks.push((MASTHEAD.to_string(), Rect::new(x, y, w, 104)));
+            }
             y += 104;
         }
-        // the line by hand: what stands under its rule is the rule's own white, so a tail never crosses the typed line
+        // the line by hand: a tail goes under its rule, and ends before the typed line
         let hand = v.parts.line.as_ref();
         if hand.is_some() || !v.visitor {
             // (stacked it is on the heading's line of a block beside it; across, further from the name, down to the plate's foot)
             let rule = y + if stacked { 84 } else { 104 };
             if let Some(p) = hand.and_then(|g| ink_picture(g, 1.0, w - 8, HAND_H)) {
-                lay_ink(self.c, &p, x + 4, rule - RULE_UNDER - p.h);
-                self.word(x + 4, rule - RULE_UNDER - p.h, p.w, p.h);
+                let top = rule + HAND_H - HAND_RULE - p.h;
+                lay_ink(self.c, &p, x + 4, top);
+                self.word(x + 4, top, p.w, p.h);
             }
             ui_hline(self.c, x, x + w, rule, self.line(), 0);
             self.pictures.push(Rect::new(x, rule, w, 4));
@@ -786,6 +857,25 @@ struct Fact {
 /// The ledger's lines, by their ids in profile.ini, in their order.
 pub const LEDGER_LINES: [&str; 6] = ["tool", "strokes", "pages", "notebooks", "mostly", "since"];
 
+/// What a line of the ledger is called.
+pub fn ledger_label(id: &str) -> &'static str {
+    match id {
+        // TRANSLATORS: the lines of the profile page's Ledger, a label at the left, its value at the right and dots between: this
+        // one's value is a pen's name ("Mechanical pencil"), and both together have 620 px at 34 to 44 px, so a short label.
+        "tool" => c_("ledger", "Favorite tool"),
+        // TRANSLATORS: a line of the profile page's Ledger: how many strokes of a pen, all pages together ("128,400").
+        "strokes" => c_("ledger", "Strokes"),
+        // TRANSLATORS: a line of the profile page's Ledger: how many pages have ink on them ("1,212").
+        "pages" => c_("ledger", "Pages"),
+        "notebooks" => c_("ledger", "Notebooks"),
+        // TRANSLATORS: a line of the profile page's Ledger, what the pages are mostly for: "Mostly ... writing 61, drawing 22".
+        "mostly" => c_("ledger", "Mostly"),
+        // TRANSLATORS: a line of the profile page's Ledger, the month the oldest notebook was made: "Since ... March 2025".
+        "since" => c_("ledger", "Since"),
+        _ => "",
+    }
+}
+
 /// The lines there are to show, in their order: what the owner hid is left out, and what is not known, unless it is being
 /// counted for the first time.
 fn facts(v: &View) -> Vec<Fact> {
@@ -807,23 +897,17 @@ fn facts(v: &View) -> Vec<Fact> {
         }
         None => wait(),
     };
-    // TRANSLATORS: the lines of the profile page's Ledger, a label at the left, its value at the right and dots between: this
-    // one's value is a pen's name ("Mechanical pencil"), and both together have 620 px at 34 to 44 px, so a short label.
     let lines = [
-        ("tool", c_("ledger", "Favorite tool"), tool),
-        // TRANSLATORS: a line of the profile page's Ledger: how many strokes of a pen, all pages together ("128,400").
-        ("strokes", c_("ledger", "Strokes"), count(|n| n.strokes)),
-        // TRANSLATORS: a line of the profile page's Ledger: how many pages have ink on them ("1,212").
-        ("pages", c_("ledger", "Pages"), count(|n| n.pages)),
-        ("notebooks", c_("ledger", "Notebooks"), n.map(|n| n.notebooks).or(v.books).map(|n| vec![count_text(n)])),
-        // TRANSLATORS: a line of the profile page's Ledger, what the pages are mostly for: "Mostly ... writing 61, drawing 22".
-        ("mostly", c_("ledger", "Mostly"), mostly),
-        // TRANSLATORS: a line of the profile page's Ledger, the month the oldest notebook was made: "Since ... March 2025".
-        ("since", c_("ledger", "Since"), p.since.map(|m| vec![month_text(m, false)])),
+        ("tool", tool),
+        ("strokes", count(|n| n.strokes)),
+        ("pages", count(|n| n.pages)),
+        ("notebooks", n.map(|n| n.notebooks).or(v.books).map(|n| vec![count_text(n)])),
+        ("mostly", mostly),
+        ("since", p.since.map(|m| vec![month_text(m, false)])),
     ];
-    let shown = |(id, label, value): (&str, &'static str, Option<Vec<String>>)| {
+    let shown = |(id, value): (&str, Option<Vec<String>>)| {
         let value = value.filter(|_| !p.hide.iter().any(|h| h == id))?;
-        Some(Fact { label, known: value[0] != counting, value })
+        Some(Fact { label: ledger_label(id), known: value[0] != counting, value })
     };
     lines.into_iter().filter_map(shown).collect()
 }
@@ -1116,7 +1200,7 @@ fn note_draw(d: &mut Draw, r: Rect) {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     /// A stroke of ink from corner to corner of w by h, as a picture.
@@ -1133,7 +1217,7 @@ mod tests {
         Some(words.split(' ').filter(|w| !w.is_empty()).map(|w| BlockLine { word: w.into(), choices: String::new() }).collect())
     }
     /// A page with everything on it.
-    fn full() -> (Profile, ProfileParts) {
+    pub(crate) fn full() -> (Profile, ProfileParts) {
         let p = Profile {
             name: "Wren Halloway".into(),
             line: "Notes, maps and small machines.".into(),
@@ -1383,6 +1467,7 @@ mod tests {
         assert_eq!(words_of(&d), [MASTHEAD, "ledger"]);
         // (no plate, no name asked for, no rule to write on)
         assert!(!dark(&c, rect_inflate(d.blocks[0].1, -4)));
+        assert_eq!(d.asks, []);
 
         let (mut p, mut parts) = full();
         parts.works = Default::default();
@@ -1461,7 +1546,7 @@ mod tests {
         ui_in_look(UiTheme::Classic, None, 300.0, || {
             assert_eq!(ledger_set(&facts(&v), 620, body_px(), spec().page_caption).values[4].len(), 2);
             canvas_fill(&mut c, Rect::new(0, 0, 700, 800), 255);
-            let mut d = Draw { c: &mut c, v: &v, words: Vec::new(), pictures: Vec::new(), body: body_px(), caption: spec().page_caption };
+            let mut d = Draw { c: &mut c, v: &v, words: Vec::new(), pictures: Vec::new(), asks: Vec::new(), body: body_px(), caption: spec().page_caption };
             ledger_draw(&mut d, Rect::new(0, 0, 620, 7 * ROW));
             assert_eq!(d.words.len(), 6);
         });

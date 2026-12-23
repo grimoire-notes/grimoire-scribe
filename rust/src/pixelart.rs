@@ -503,14 +503,27 @@ pub fn pixel_open(p: &mut PixelEd) {
 /// smallest of its square grids that holds it, or, with neither, on an empty grid of `side` cells each way.
 pub fn pixel_open_picture(p: &mut PixelEd, now: Option<&PixGrid>, side: i32) {
     *p = PixelEd { started: true, swatch: 15, target: PixTarget::Picture, ..Default::default() };
-    let square = |g: &PixGrid| {
-        // (none of ours is larger than the largest: it is whole on a grid of its own side)
-        let long = g.w.max(g.h);
-        let side = PIX_SIZES.into_iter().find(|s| *s >= long).unwrap_or(long);
-        pix_resized(g, side, side)
-    };
-    p.grid = draft_read(p.target).or_else(|| now.cloned()).map_or_else(|| PixGrid::new(side, side), |g| square(&g));
+    p.grid = picture_there(now).unwrap_or_else(|| PixGrid::new(side, side));
     opened(p);
+}
+fn picture_there(now: Option<&PixGrid>) -> Option<PixGrid> {
+    let g = draft_read(PixTarget::Picture).or_else(|| now.cloned())?;
+    // (none of ours is larger than the largest: it is whole on a grid of its own side)
+    let long = g.w.max(g.h);
+    let side = PIX_SIZES.into_iter().find(|s| *s >= long).unwrap_or(long);
+    Some(pix_resized(&g, side, side))
+}
+
+/// Another picture in its place, on an empty grid of `side` cells each way. The one it opened on is an Undo away, and in its
+/// draft until something is painted.
+pub fn pixel_new_picture(p: &mut PixelEd, side: i32) {
+    let was = std::mem::replace(&mut p.grid, PixGrid::new(side, side));
+    push_undo(p, was);
+    p.dirty = false;
+}
+/// How many cells each way the picture is that it would open on: the piece that was left, or the picture there is.
+pub fn pixel_picture_side(now: Option<&PixGrid>) -> Option<i32> {
+    picture_there(now).map(|g| g.w)
 }
 
 fn opened(p: &mut PixelEd) {
@@ -1297,6 +1310,11 @@ fn tap(p: &mut PixelEd, a: &mut App) -> PxResult {
     PxResult::Ui(pixel_draw(p, a))
 }
 
+/// A gesture on the grid is under way.
+pub fn pixel_busy(p: &PixelEd) -> bool {
+    p.open && p.before.is_some()
+}
+
 /// From the host's tick while it is open: the rect to flash clean (RefreshMode::Clean) once the fast refreshes have
 /// paused (the editor's rule, du_wear_tick: with the pen near, SETTLE_NEAR_MS since the last; with it gone,
 /// SETTLE_LEFT_MS since then and since the last), never while a contact is down. None when nothing is due.
@@ -1542,6 +1560,33 @@ mod tests {
         assert_eq!((&q.grid, q.target), (&p.grid, PixTarget::Ink));
         pixel_draw(&mut q, &mut a);
         assert!(pixel_point(&q, "place").is_some() && pixel_point(&q, "use").is_none());
+    }
+
+    /// Another number of cells is another picture: an empty grid, with the one there was an Undo away, and nothing written
+    /// before something is painted on it.
+    #[test]
+    fn another_picture_starts_empty_and_loses_nothing() {
+        root("pixel-another");
+        let mut a = app(1860, 2480);
+        let was = cells(32, 32);
+        assert_eq!((pixel_picture_side(None), pixel_picture_side(Some(&was))), (None, Some(32)));
+        let mut p = PixelEd::default();
+        pixel_open_picture(&mut p, Some(&was), 16);
+        pixel_new_picture(&mut p, 16);
+        pixel_draw(&mut p, &mut a);
+        assert_eq!((p.grid.w, p.grid.h, p.grid.count()), (16, 16, 0));
+        pixel_close(&mut p);
+        assert_eq!(pixel_picture_side(Some(&was)), Some(32), "looked at and left: no draft");
+        pixel_open_picture(&mut p, Some(&was), 16);
+        pixel_new_picture(&mut p, 16);
+        pixel_draw(&mut p, &mut a);
+        tap_on(&mut p, &mut a, "undo");
+        assert_eq!(p.grid, was);
+        // painted on and left: it is what the editor opens on, and how many cells the sheet says
+        tap_on(&mut p, &mut a, "redo");
+        tap_on(&mut p, &mut a, "cell.3.3");
+        pixel_close(&mut p);
+        assert_eq!(pixel_picture_side(Some(&was)), Some(16));
     }
 
     #[test]

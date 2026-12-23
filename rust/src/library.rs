@@ -308,6 +308,8 @@ const H_SET_LINK: i32 = 324;
 /// Its two rows (2.4): Pair a computer (the card) and Paired computers (the list), both linkui.rs's sheets.
 const H_SET_LINK_PAIR: i32 = 325;
 const H_SET_LINK_PEERS: i32 = 326;
+/// The home's header: the profile page, once there is something of its owner on it
+const H_PROFILE: i32 = 327;
 // Settings > General's Import Kindle notebooks (2.3, issue #196): copies the Kindle's own notebooks from
 // .notebooks/ into import/ and queues them (bgwork_template.rs).
 const H_SET_KINDLE: i32 = 283;
@@ -2824,6 +2826,21 @@ fn folder_picture_copy_ended(a: &mut App) {
     redraw(a, RefreshMode::Ui);
 }
 
+/// The button that opens the profile page from the home, in r: its owner's picture as it is, or a card where there is only a
+/// name. False with neither: nobody has begun one, and the page is in Settings.
+fn profile_door(c: &mut Canvas, r: Rect) -> bool {
+    if crate::profileview::profile_face(c, r) {
+        ui_picture_frame(c, r, 0, 0, ui_px(3.0));
+        return true;
+    }
+    if crate::profilefile::profile_name().is_empty() {
+        return false;
+    }
+    gui_icon_button(c, r, IconKind::None, ButtonStyle::Plain);
+    ui_card_icon(c, rect_inflate(r, -ui_px(20.0)));
+    true
+}
+
 fn draw_base(a: &mut App) {
     let (aw, ah, dpi) = (a.w, a.h, a.dpi);
     let apps = home_apps(&a.settings);
@@ -2858,6 +2875,15 @@ fn draw_base(a: &mut App) {
         drawn.header.push(("back", head.back));
     }
     drawn.header.push(("title", head.title));
+    // (left of the others, which stay where they were: the owner's picture, or a card while there is only a name)
+    if top_level {
+        let near = actions[0].0;
+        let r = Rect::new(near.x - ui_px(12.0) - near.w, near.y, near.w, near.h);
+        if profile_door(c, r) {
+            hits_add(&mut s.hits, r, H_PROFILE, 0);
+            drawn.header.push(("profile", r));
+        }
+    }
     for (r, id) in actions {
         hits_add(&mut s.hits, r, id, 0);
         drawn.header.push((if id == H_SEARCH { "search" } else { "settings" }, r));
@@ -9156,6 +9182,10 @@ fn toast_floor(a: &App) -> i32 {
     } else {
         &s.hits
     };
+    toast_clear_of(a, l)
+}
+/// The top of the controls in `l` that a toast in its usual place would cover, for one to stay above; 0 where it covers none.
+pub(crate) fn toast_clear_of(a: &App, l: &HitList) -> i32 {
     // (A toast of two lines is taller: the band is as tall as the toast up now, else one line.)
     let t = ui_toast_rect(
         Rect::new(0, 0, a.w, a.h),
@@ -10582,6 +10612,7 @@ fn act(a: &mut App, h: &Hit) {
             let tool = a.settings.current_tool;
             pensettings_open(a, tool);
         }
+        H_PROFILE => crate::profile::profile_open(a),
         H_SET_PROFILE => {
             let from_settings = lib(a).modal == Modal::Settings && !lib(a).settings_return_editor;
             lib(a).reopen_settings = from_settings;
@@ -13721,6 +13752,7 @@ pub fn library_probe(a: &mut App, key: &str, out: &mut String, cap: usize) -> i3
                 H_APPS_PREV => "apps.prev", H_APPS_NEXT => "apps.next", H_APPS_MANAGE => "apps.manage",
                 H_APP => "app.", H_FILTER => "filter.", H_SORT => "sort", H_SORT_PICK => "sort.",
                 H_SEARCH => "search",
+                H_PROFILE => "profile",
                 H_PREV => "prev", H_NEXT => "next",
                 H_ABOUT_PREV => "about.prev", H_ABOUT_NEXT => "about.next",
                 H_ABOUT_ROW => "about.row.",
@@ -14527,6 +14559,72 @@ mod tests {
         library_free(&mut a);
         canvas_free(&mut a.screen);
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    // The profile page's button on the home (#662): left of Search once there is a name or a picture, a card for the one and
+    // the picture itself for the other, and nothing else of the home is moved by it. None in a folder, and none for someone
+    // who has begun no page.
+    #[test]
+    fn the_home_has_the_owners_picture_once_there_is_one() {
+        use crate::profilefile::{profile_load, profile_part_save, profile_save, Art, Part};
+        crate::profilefile::tests::root("home-door");
+        let mut nb = NotebookInfo::default();
+        assert_eq!(store_create("A", "School", PAPER_BLANK, &mut nb), 0);
+        let mut a = pen_record_app();
+        a.scr = ScreenId::Library;
+        settings_default(&mut a.settings);
+        lib(&mut a).modal = Modal::None;
+        let home = |a: &mut App, folder: &str| {
+            lib(a).cur_folder.set(folder);
+            reload(a);
+            redraw(a, RefreshMode::Ui);
+            let hits: Vec<(i32, i32, Rect)> = lib(a).hits.h.iter().filter(|h| h.id != H_PROFILE).map(|h| (h.id, h.arg, h.r)).collect();
+            (probe(a, "home.header"), hits, lib(a).hits.h.iter().find(|h| h.id == H_PROFILE).map(|h| h.r))
+        };
+        for theme in UiTheme::ALL {
+            ui_set_theme(theme);
+            for (w, h, dpi) in [(1860, 2480, 300.0), (2480, 1860, 300.0), (1404, 1872, 300.0), (1872, 1404, 227.0)] {
+                ui_init(dpi);
+                (a.w, a.h, a.dpi) = (w, h, dpi);
+                assert_eq!(canvas_init(&mut a.screen, w, h), 0);
+                let mut p = profile_load();
+                p.name.clear();
+                profile_save(&mut p).unwrap();
+                profile_part_save(Part::Picture, None).unwrap();
+                let (header, plain, door) = home(&mut a, "");
+                assert_eq!((header.as_str(), door), ("title search settings", None));
+                p.name = "Wren Halloway".into();
+                profile_save(&mut p).unwrap();
+                let (header, named, door) = home(&mut a, "");
+                let at = format!("{theme:?} {w}x{h}");
+                assert_eq!((header.as_str(), &named), ("title profile search settings", &plain), "{at}");
+                let search = named.iter().find(|h| h.0 == H_SEARCH).unwrap().2;
+                let r = door.unwrap();
+                assert!(r.w == search.w && r.h == search.h && r.y == search.y && r.x + r.w < search.x, "{at}: {r:?} beside {search:?}");
+                assert!(r.x > gui_margin() + font_measure(FontFace::Bold, ui_title_size(), tr("Library")), "{at}: on the title");
+                let shot = |a: &App| (r.y..r.y + r.h).flat_map(|y| (r.x..r.x + r.w).map(move |x| (x, y))).map(|(x, y)| a.screen.px[(y * a.screen.stride + x) as usize]).collect::<Vec<_>>();
+                let card = shot(&a);
+                let art = |v: u8| Art::Pixels(PixGrid { w: 16, h: 16, cells: vec![v; 256] });
+                profile_part_save(Part::Picture, Some(&art(15))).unwrap();
+                assert_eq!(home(&mut a, "").2, door, "{at}");
+                let dark = shot(&a);
+                // (another picture is another one here at once, and it is there without a name too)
+                profile_part_save(Part::Picture, Some(&art(3))).unwrap();
+                p.name.clear();
+                profile_save(&mut p).unwrap();
+                assert_eq!(home(&mut a, "").2, door, "{at}");
+                assert!(dark != card && shot(&a) != dark, "{at}");
+                assert_eq!(home(&mut a, "School").2, None, "{at}");
+            }
+        }
+        home(&mut a, "");
+        act(&mut a, &Hit { id: H_PROFILE, ..Default::default() });
+        assert_eq!(a.scr, ScreenId::Profile);
+        crate::profile::profile_back(&mut a);
+        assert_eq!(a.scr, ScreenId::Library);
+        ui_set_theme(UiTheme::Gothic);
+        ui_init(300.0);
+        library_free(&mut a);
     }
 
     // The home row's even squares (#332), for 1 to 12 apps, upright and sideways: as many apps as fit before Show

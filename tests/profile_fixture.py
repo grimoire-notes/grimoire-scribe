@@ -16,6 +16,8 @@ it. Deterministic. Usage: profile_fixture.py [options] ROOT
   --paper ID                  the page's paper (default dots)
   --library                   the notebooks alone, no profile: what the page is the first time it is opened
   --profile                   the profile alone, no notebooks (its numbers go at the first count)
+  --broken                    the profile with parts that do not read: its picture and its note cut short, a work's file gone
+  --newer                     the profile as a later version of Grimoire might write it: it is shown, and nothing changes it
   --every                     a profile of the page's own words, for the language runs (tests/l10n/profile.qs): every block and
                               nothing chosen for any, every mark there is, the pen with the longest name
 """
@@ -250,8 +252,8 @@ def garden():
 
 
 def line_by_hand():
-    """A few words, their feet at the drawing's foot, which the page lays on a line."""
-    return ink(612, 68, handwriting(4, 64, 'Drawn in all weathers.', 30, 0.38))
+    """A few words on their line, 84 px down, and under it the room for a tail."""
+    return ink(612, 104, handwriting(4, 80, 'Drawn in all weathers.', 30, 0.38))
 
 
 def note():
@@ -397,6 +399,17 @@ def main():
         library(root)
     if 'library' not in opts:
         profile(root, opts.get('layout', 'two'), opts.get('theme'), opts.get('paper', 'dots'))
+    at = f'{root}/profile'
+    if 'broken' in opts:
+        for name in ('picture.txt', 'note.qpg'):
+            with open(f'{at}/{name}', 'rb') as f:
+                half = f.read()
+            write(f'{at}/{name}', half[:len(half) // 2])
+        os.remove(f'{at}/work-2.txt' if os.path.exists(f'{at}/work-2.txt') else f'{at}/work-2.qpg')
+    if 'newer' in opts:
+        with open(f'{at}/profile.ini', 'rb') as f:
+            text = f.read()
+        write(f'{at}/profile.ini', text.replace(b'v=1\n', b'v=2\n', 1) + b'garden=roses 5\n')
 
 
 if __name__ == '__main__':
