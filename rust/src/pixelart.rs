@@ -1469,6 +1469,12 @@ mod tests {
     use crate::profilefile::{profile_dir, profile_part_save, profile_parts, tests::root, Art, Part};
 
     fn app(w: i32, h: i32) -> App {
+        #[cfg(feature = "sim")]
+        {
+            // (the simulator's panel, with no window and no script: a button pressed shows on it at once)
+            let (mut w, mut h) = (0, 0);
+            crate::sim_sdl::display_set_orientation(0, &mut w, &mut h);
+        }
         let mut a = App { w, h, dpi: 300.0, ..App::default() };
         ui_init(300.0);
         assert_eq!(canvas_init(&mut a.screen, w, h), 0);

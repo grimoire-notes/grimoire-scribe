@@ -705,6 +705,12 @@ mod tests {
     const SCREENS: [(i32, i32, f32); 5] = [(1860, 2480, 300.0), (2480, 1860, 300.0), (1404, 1872, 300.0), (1872, 1404, 300.0), (1404, 1872, 227.0)];
 
     fn app(w: i32, h: i32, dpi: f32) -> App {
+        #[cfg(feature = "sim")]
+        {
+            // (the simulator's panel, with no window and no script: a button pressed shows on it at once)
+            let (mut w, mut h) = (0, 0);
+            crate::sim_sdl::display_set_orientation(0, &mut w, &mut h);
+        }
         ui_init(dpi);
         let mut a = App { w, h, dpi, ..App::default() };
         settings_default(&mut a.settings);
