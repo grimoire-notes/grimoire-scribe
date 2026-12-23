@@ -3768,7 +3768,9 @@ mod tests {
         assert_eq!(v.foreign[0].here,vec![3,2]);
         assert_eq!(v.foreign[0].here_out,vec![true,false]);
         // B is looked at once for its two targets, and a build again reads nothing: no notebook.ini per target,
-        // and B's names are kept between builds (never its links.ini).
+        // and B's names are kept between builds (never its links.ini). (Once its files have settled: filestamp.rs.)
+        let _settled=crate::filestamp::tests_clock::Clock::later(5);
+        anchors_build(&mut v,&a);
         let (infos,books)=(store_info_reads(),backlinks_books_read());
         anchors_build(&mut v,&a);
         assert_eq!((store_info_reads()-infos,backlinks_books_read()-books),(0,0));

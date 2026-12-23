@@ -2809,9 +2809,10 @@ docs/KINDLE.md (How it fits in).
    (`stat -c '%d %i %s %Y' /mnt/us/grimoire/.probe/keep`) after a restart of the Kindle, and with Grimoire open
    for a minute (from SSH while it runs). The same line every time: a file left alone never reads as changed. The
    Scribe connects to a computer over MTP, so its storage stays mounted while a cable is in: a connection is no
-   separate case to ask about. A new device or inode number after the restart matters only to a listing kept
-   across it (none is); one that changes while Grimoire runs would make the screens refuse for no reason: send
-   the lines.
+   separate case to ask about. A new device or inode number after the restart matters only to what is kept
+   across it: no listing is, and the caches of the data root do without them (2.5, issue #660), but the page
+   previews, kept drawings and the PDF's page records still hold the inode (docs/BACKLOG.md); one that changes
+   while Grimoire runs would make the screens refuse for no reason: send the lines.
 
 Tidy: `cd /; rm -rf /mnt/us/grimoire/.probe`.
 
@@ -4414,3 +4415,22 @@ screen where noted):
     follows. A box drawn by hand over part of a tab before this version: does a tap anywhere on that tab follow it,
     never offering a second link? A planner's Index page, Custom layout..., Use layout: is its heading unchanged (no
     date added)?
+
+## 2.5, caches that outlive a restart (issue #660): device check
+
+Not run on a device. The Mac's tests: filestamp.rs's (another inode, a file written again in the same step of the
+clock, one put in place with an old time, one touched later, a clock set back), and those of each cache in
+backlinks.rs, libindex.rs, roam.rs, inkledger.rs and hwrindex.rs; and by hand, a library on disk images mounted again
+(docs/DESIGN.md, Stamps). What only the Kindle can tell is what its storage keeps over a restart. Over SSH:
+
+1. **The files**: `for f in /mnt/us/grimoire/notebooks/*/p*.qpg; do stat -c '%d %i %s %y %z' "$f"; done | head -40 >
+   /tmp/before`, copied to the computer (`/tmp` is emptied by a restart). Restart the Kindle, ask again before Grimoire
+   opens, and compare. The size and the two times are the same to the last digit: that is what the stamps rest on. The
+   first two numbers may differ (send them: they decide what docs/BACKLOG.md says of the previews). If the last time
+   differs, say so: the change time then has to leave the stamp.
+2. **The caches**: open a notebook and wait a minute, twice, with nothing written, and close it: the second time
+   `grimoire.log` has no new `libindex: N of M notebooks read again` line. Restart the Kindle and open the notebook
+   again: still no such line, or one that says 1 or 2 (what was saved last: the index does not write down that it has
+   been read since). With a recognizer installed, no `hwr: N page(s) read` line follows the start.
+3. **The first start after the update** has the lines once more, for every notebook and page: older stamps hold for
+   nothing.

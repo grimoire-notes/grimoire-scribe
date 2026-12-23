@@ -282,7 +282,7 @@ Each step builds and passes `cargo test` alone; each test is checked to fail wit
 2. **libindex.rs and graph-index.ini** (about 450 lines with tests). Parse and write, refusal of bad
    files, `libindex_step`, the `note_*` hooks, live overlay of the editor's notebook. Tests: build from
    nothing, one notebook changed (one read), a notebook deleted and restored, the 40000-link cap and a
-   left-out notebook, a corrupt file rebuilt, stamps after a save need no re-read, step work bounded
+   left-out notebook, a corrupt file rebuilt, a notebook saved is read once more and then not again (2.5, issue #660), step work bounded
    (one notebook read a tick).
 3. **graph_build_all and graph-all.ini** (about 300 lines). Keys with the collision rule (a test hook
    forces two equal keys), cross-notebook edges, Index badges, broken targets ignored, caps refused,

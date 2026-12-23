@@ -751,7 +751,8 @@ call the copy since issue #146 (each its own section, above).
 - **The Scribe's checks** (docs/TESTING.md, "2.2, Files' storage writes (issue #117): device checks"): whether the
   storage takes the no-replace rename (also for a name that differs in case only), whether a move into the trash
   is one rename for a file and a folder, and whether device and inode numbers stay the same across a restart and
-  while Grimoire runs. Not run yet (issue #100); due before the first screen that uses the writes ships.
+  while Grimoire runs. Not run yet (issue #100); due before the first screen that uses the writes ships. (The caches
+  of the data root no longer ask: issue #660.)
 
 ## nebuff's main and Clear page (2.1.0-beta.2, lane M, 2026-11-11): what waits
 
@@ -1525,12 +1526,18 @@ below; docs/DESIGN.md, The drag). Left open:
   lasso drag).
 - Found while diagnosing it, not part of the fix (for the owner to schedule):
   - **Kept drawings and previews were all retired by each update** (cached=0 for every page at the first
-    preview batch after a new build, on Nov 4 and 5), while the renderer's fingerprint stayed the same. A
-    hypothesis to check on the device: preview_stamp (store.rs) keys them on the page file's st_ino and
-    ctime; on vfat (/mnt/us) Linux makes inode numbers up when it reads the inode, so a remount or an evicted
-    inode changes them. Check with `stat -c '%i %Z'` on a page before and after a restart, its `.full.stamp`,
-    and `mount | grep /mnt/us`; if it holds, a stamp of size, mtime with nanoseconds and a hash of the file's
-    head and tail instead.
+    preview batch after a new build, on Nov 4 and 5), while the renderer's fingerprint stayed the same. The
+    likely cause: preview_stamp (store.rs) keys them on the page file's inode, and the Kindle's `/mnt/us` is a
+    FUSE file system that hands out inode numbers of its own (2026-12-22: of 40 page files none had the number
+    it has on the disk under it; that a restart changes them is not observed yet, docs/TESTING.md's check of
+    issue #660). The caches in the data root and the handwriting texts no longer hold it (issue #660, DESIGN.md,
+    "Stamps"). Still on it: previews, kept drawings and cards (preview_stamp, store_thumb_stamp, the previews'
+    `generation`) and the PDF's page records (pdfcache.rs). They cannot take filestamp.rs's rule as it is: a
+    drawing is kept right after its page is saved, so the 2 seconds would throw away the very drawings that are
+    slow to make. Instead, the inode can go where a file's time has parts of a second: the step there is 10 ms,
+    and no drawing is made and kept between two writes that near; where times are whole seconds it stays. That
+    draws every preview, card and kept drawing once more, as a new renderer does: best in a version whose
+    renderer changes anyway.
   - **A 9.2 s touch on the editor screen** (06:56:24 in his log) was opening his "2.0-b1 DEMO" notebook from
     the Graph, its open page drawn whole on the main loop with no kept drawing (the item above).
   - **The editor and the previews job drew the same dense page at once** (06:42, his Seyes p171, 1.48 MB, 5.4

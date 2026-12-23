@@ -5,7 +5,7 @@
 //!
 //! ```text
 //! grimoire-ink-text 1
-//! page <the page file: inode:size:mtime:mtime_nsec>
+//! page <the page file's stamp: filestamp.rs, 16 hex digits>
 //! reader <the recognizer: id version digest feature-spec> <READING>
 //! <x0> <y0> <x1> <y1>\t<a line's text>
 //! ...
@@ -19,6 +19,7 @@
 //! page it writes that its reading began (BEGUN, after READING, over the lines the text had), so a page that ends the
 //! child is read after the others the next time (`unread`).
 
+use crate::filestamp::{file_stamp, stamp_holds, stamp_settled, STAMP_NEAR_S};
 use crate::hwr::{features, Pt};
 use crate::hwrpage::{segment, writing_ink};
 use crate::hwrpkg::{recognizer_active, recognizer_load, Recognizer};
@@ -50,10 +51,29 @@ pub struct TextLine {
     pub text: String,
 }
 
-/// A page file's identity, as its text records it: what changes when the page is written.
-fn page_stamp(path: &str) -> Option<String> {
-    let st = std::fs::metadata(path).ok()?;
-    Some(format!("{}:{}:{}:{}", st.ino(), st.size(), st.mtime(), st.mtime_nsec()))
+/// A page file's stamp, None when there is no file.
+fn page_stamp(path: &str) -> Option<u64> {
+    Some(file_stamp(path)).filter(|&s| s != 0)
+}
+
+/// Whether the page a text says it is of (its `page` line) is the page file's at stamp `now`. (A text of before 2.5
+/// names the file another way: it is of none.)
+fn is_of(page: &str, now: u64) -> bool {
+    page.len() == 16 && u64::from_str_radix(page, 16).is_ok_and(|kept| stamp_holds(kept, now))
+}
+
+/// The stamp of a page about to be read, which takes seconds: one saved a moment ago (this job runs as a notebook is
+/// left) is given the time to settle first, or its text would hold for nothing and the page be read twice.
+fn settled_page_stamp(path: &str) -> Option<u64> {
+    let mut stamp = page_stamp(path)?;
+    for _ in 0..STAMP_NEAR_S * 10 {
+        if stamp_settled(stamp) {
+            break;
+        }
+        sleep_ms(100);
+        stamp = page_stamp(path)?;
+    }
+    Some(stamp)
 }
 
 /// Whether a page file can be read at all: false for one that is there and gives nothing (a storage error, or no
@@ -84,8 +104,8 @@ pub fn page_text_parse(data: &[u8]) -> Option<(String, String, Vec<TextLine>)> {
     Some((page, reader, out))
 }
 
-fn page_text_serialize(page: &str, reader: &str, lines: &[TextLine]) -> Vec<u8> {
-    let mut s = format!("{MAGIC}\npage {page}\nreader {reader}\n");
+fn page_text_serialize(page: u64, reader: &str, lines: &[TextLine]) -> Vec<u8> {
+    let mut s = format!("{MAGIC}\npage {page:016x}\nreader {reader}\n");
     for l in lines {
         let t: String = l.text.chars().map(|c| if c == '\n' || c == '\t' { ' ' } else { c }).collect();
         s.push_str(&format!("{} {} {} {}\t{t}\n", l.bbox[0], l.bbox[1], l.bbox[2], l.bbox[3]));
@@ -186,7 +206,7 @@ impl Book {
 
     /// Writes a page's text; false when it was not kept. (In the notebook's own folder only: one gone to the trash
     /// meanwhile is not made again.)
-    fn keep(&self, pid: u32, page: &str, reader: &str, lines: &[TextLine]) -> bool {
+    fn keep(&self, pid: u32, page: u64, reader: &str, lines: &[TextLine]) -> bool {
         let index = self.index();
         let _ = std::fs::create_dir(&index);
         std::fs::symlink_metadata(&index).is_ok_and(|m| m.is_dir())
@@ -217,7 +237,7 @@ fn unread(books: &[Book], stamp: &str) -> Vec<(usize, usize)> {
         for (i, &pid) in book.nb.page_ids.iter().enumerate() {
             let Some(page) = page_stamp(&book.page(pid)) else { continue };
             let (begun, changed) = match book.text(pid) {
-                Some((pg, rd, _)) if rd == stamp && pg == page => continue,
+                Some((pg, rd, _)) if rd == stamp && is_of(&pg, page) => continue,
                 Some((_, rd, _)) => (rd.strip_suffix(BEGUN) == Some(stamp), rd == stamp),
                 None => (false, false),
             };
@@ -285,7 +305,7 @@ fn read_ink(id: &str, slice: u32) -> i32 {
             return CODE_MORE;
         }
         let pid = book.nb.page_ids[i];
-        let Some(page) = page_stamp(&book.page(pid)) else { continue };
+        let Some(page) = settled_page_stamp(&book.page(pid)) else { continue };
         let mut p: Option<Box<Page>> = None;
         if store_read_page(&book.nb, i as i32, &mut p) != 0 {
             continue;
@@ -301,8 +321,8 @@ fn read_ink(id: &str, slice: u32) -> i32 {
         // ends this child has said so, and an index that takes no file says so before the page is read for nothing)
         let had = book.text(pid).map_or(Vec::new(), |t| t.2);
         // (erased ink at the dpi the strokes were read at, as compaction checks it: bgwork_compact.rs)
-        let kept = book.keep(pid, &page, &format!("{stamp}{BEGUN}"), &had)
-            && book.keep(pid, &page, &stamp, &read_page_text(&r, &reader, &p, store_dpi()));
+        let kept = book.keep(pid, page, &format!("{stamp}{BEGUN}"), &had)
+            && book.keep(pid, page, &stamp, &read_page_text(&r, &reader, &p, store_dpi()));
         if kept {
             read += 1;
         } else {
@@ -393,6 +413,7 @@ pub fn ink_text_search(nb: &NotebookInfo, query: &str, max: usize) -> Vec<TextHi
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::filestamp::tests_clock::Clock;
 
     #[test]
     fn a_page_text_reads_back_as_written() {
@@ -400,9 +421,12 @@ mod tests {
             TextLine { bbox: [10, 20, 300, 60], text: "Buy milk".into() },
             TextLine { bbox: [12, 80, 410, 130], text: "call the\tdentist".into() },
         ];
-        let data = page_text_serialize("1:2:3:4", "org.example.hwr 1.0.0 abcd 1", &lines);
+        let data = page_text_serialize(0x1b2c3d4e5f6071, "org.example.hwr 1.0.0 abcd 1", &lines);
         let (page, reader, back) = page_text_parse(&data).expect("reads");
-        assert_eq!((page.as_str(), reader.as_str()), ("1:2:3:4", "org.example.hwr 1.0.0 abcd 1"));
+        assert_eq!((page.as_str(), reader.as_str()), ("001b2c3d4e5f6071", "org.example.hwr 1.0.0 abcd 1"));
+        assert!(is_of(&page, 0x1b2c3d4e5f6071) && !is_of(&page, 0x1b2c3d4e5f6073));
+        assert!(!is_of("001b2c3d4e5f6070", 0x1b2c3d4e5f6070), "a page read before it had settled");
+        assert!(!is_of("4096:12288:1700000000:120000000", 0x1b2c3d4e5f6071), "a text of before 2.5");
         assert_eq!(back[0], lines[0]);
         assert_eq!(back[1].text, "call the dentist", "a tab in the text is a space");
         assert!(page_text_parse(b"grimoire-ink-text 2\npage a\nreader b\n").is_none(), "another format");
@@ -499,6 +523,7 @@ mod tests {
     #[test]
     fn a_run_that_keeps_nothing_is_not_queued_again() {
         let root = store("shut");
+        let _settled = Clock::later(5); // (nothing here waits for a page to settle)
         install_tiny();
         let (good, good_index) = book("Good", 2);
         long_ago(&good_index);
@@ -519,6 +544,7 @@ mod tests {
     #[test]
     fn a_page_written_on_does_not_hold_the_others_back() {
         let root = store("open");
+        let _settled = Clock::later(5); // (nothing here waits for a page to settle)
         install_tiny();
         let (other, other_index) = book("Other", 4);
         long_ago(&other_index);
@@ -555,12 +581,13 @@ mod tests {
     #[test]
     fn a_page_that_ended_its_reader_comes_last() {
         let root = store("ended");
+        let _settled = Clock::later(5); // (nothing here waits for a page to settle)
         install_tiny();
         let (nb, index) = book("Pages", 3);
         // (what the page had is found until it is read)
         let line = TextLine { bbox: [100, 270, 720, 330], text: "Call the Dentist".into() };
         std::fs::create_dir(&index).unwrap();
-        std::fs::write(format!("{index}/p{}.txt", nb.page_ids[0]), page_text_serialize("1:2:3:4", "before", &[line])).unwrap();
+        std::fs::write(format!("{index}/p{}.txt", nb.page_ids[0]), page_text_serialize(5, "before", &[line])).unwrap();
         killed();
         assert!(read_pages_of(&nb, &index).is_empty());
         assert_eq!(ink_text_search(&nb, "dentist", 5).len(), 1);
@@ -578,6 +605,7 @@ mod tests {
     #[test]
     fn pages_that_ended_their_readers_take_turns() {
         let root = store("turns");
+        let _settled = Clock::later(5); // (nothing here waits for a page to settle)
         install_tiny();
         let (nb, index) = book("Pages", 2);
         killed(); // (over the first)
@@ -599,6 +627,7 @@ mod tests {
             return;
         }
         let root = store("later");
+        let _settled = Clock::later(5); // (nothing here waits for a page to settle)
         install_tiny();
         let (nb, index) = book("Later", 3);
         let page = index.replace(INK_INDEX_DIR, &format!("p{}.qpg", nb.page_ids[1]));
@@ -611,10 +640,32 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
     }
 
+    // The job runs as a notebook is left, its last page saved a moment ago. That page is given the time to settle, so
+    // the text it is read into holds: the next run has nothing to read.
+    #[test]
+    fn a_page_just_saved_settles_and_is_read_once() {
+        let root = store("settles");
+        install_tiny();
+        let (nb, index) = book("Pages", 2);
+        let texts = || nb.page_ids.iter().map(|pid| std::fs::metadata(format!("{index}/p{pid}.txt")).unwrap().modified().unwrap()).collect::<Vec<_>>();
+        assert_eq!(read_ink("", 600_000), 0);
+        assert_eq!(read_pages_of(&nb, &index), [0, 1]);
+        let read = texts();
+        assert_eq!(read_ink("", 600_000), 0);
+        assert_eq!(texts(), read, "no page is read twice");
+        // A page written over at the same size, in the same step of the storage's clock as far as its times say: its
+        // text was read when no other write could share them, so the page has another time and is read again.
+        assert_eq!(store_save_page(&nb, 1, &two_lines()), 0);
+        assert_eq!(read_ink("", 600_000), 0);
+        assert!(texts()[0] == read[0] && texts()[1] != read[1]);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
     // An index that is a link to another folder is none of Grimoire's: nothing behind it is written or taken away.
     #[test]
     fn a_linked_index_is_left_alone() {
         let root = store("link");
+        let _settled = Clock::later(5); // (nothing here waits for a page to settle)
         install_tiny();
         let (nb, index) = book("Link", 1);
         let outside = root.join("outside");
@@ -634,6 +685,7 @@ mod tests {
     #[test]
     fn the_job_reads_what_changed_and_find_reads_it_back() {
         let root = store("reads");
+        let _settled = Clock::later(5); // (nothing here waits for a page to settle)
         let mut nb = NotebookInfo::default();
         assert_eq!(store_create("Test", "", PaperKind::default(), &mut nb), 0);
         assert_eq!(store_save_page(&nb, 0, &two_lines()), 0);
@@ -649,7 +701,7 @@ mod tests {
         let (page, reader, _) = page_text_parse(&first).unwrap();
         assert!(reader.starts_with("org.example.tiny 1.0.0 "));
         assert!(reader.ends_with(&format!(" {} {READING}", crate::hwr::SPEC_VERSION)));
-        assert_eq!(Some(page), page_stamp(&format!("{dir}/p{}.qpg", nb.page_ids[0])));
+        assert!(is_of(&page, page_stamp(&format!("{dir}/p{}.qpg", nb.page_ids[0])).unwrap()));
         let before = std::fs::metadata(&text).unwrap().modified().unwrap();
         assert_eq!(bg_read_ink(nb.id.as_str(), 300.0), 0);
         assert_eq!(std::fs::metadata(&text).unwrap().modified().unwrap(), before, "a current page is not read again");
@@ -657,14 +709,14 @@ mod tests {
         // a text Find reads (the tiny model's reading is nonsense; one written by hand stands for a real one)
         let line = TextLine { bbox: [100, 270, 720, 330], text: "Call the Dentist".into() };
         let stamp = page_stamp(&format!("{dir}/p{}.qpg", nb.page_ids[0])).unwrap();
-        write_file_atomic(&text, &page_text_serialize(&stamp, &reader, &[line.clone()]));
+        write_file_atomic(&text, &page_text_serialize(stamp, &reader, &[line.clone()]));
         assert_eq!(ink_text_search(&nb, "the dentist", 5), vec![TextHit { page: 0, line: line.clone() }]);
         assert!(ink_text_search(&nb, "doctor", 5).is_empty());
         assert_eq!(ink_text_lines(&nb).len(), 1);
 
         // a page read before the drawings were left out (a stamp with no READING) is read again, once
         let old = reader.strip_suffix(&format!(" {READING}")).unwrap();
-        write_file_atomic(&text, &page_text_serialize(&stamp, old, &[line.clone()]));
+        write_file_atomic(&text, &page_text_serialize(stamp, old, &[line.clone()]));
         assert_eq!(bg_read_ink(nb.id.as_str(), 300.0), 0);
         assert_eq!(std::fs::read(&text).unwrap(), first, "what it had is gone, the tiny model being sure of nothing");
         assert!(ink_text_search(&nb, "the dentist", 5).is_empty());
