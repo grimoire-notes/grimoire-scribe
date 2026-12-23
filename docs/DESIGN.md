@@ -6158,7 +6158,7 @@ not open, but the name on Settings' row, which is read once.
 
 **Tests**: each file's own (`cargo test --features sim --lib profile`), among them that no layout cuts or overlaps anything
 with any order and number of blocks, that a page is arranged alike in every look, that no sticker covers a word and that
-no file but the page's own is touched; tests/scenarios/z_profile_1_page.qs and z_profile_2_first.qs; the language runs
+a look at the page writes over no file that did not read or that a newer version wrote; tests/scenarios/z_profile_1_page.qs and z_profile_2_first.qs; the language runs
 `profile-two-*` and `profile-column-*`, a page with every block, every mark and the longest pen's name. The notebooks and
 the page they show are made by tests/profile_fixture.py, and tests/profile_pictures.py makes the page's pictures from them,
 in every layout and theme: a change of the drawing is looked at there before it is called done.
