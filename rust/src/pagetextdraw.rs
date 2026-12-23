@@ -15,7 +15,7 @@ use crate::notemd::{md_italic, md_line_after, Block, Carry};
 use crate::notelink::links_in_line;
 use crate::prelude::*;
 use crate::textedit::{Shaper, TextBuf, TextLayout};
-use crate::textview::Dialect;
+use crate::textkeys::{Dialect, EditFmt};
 use std::cell::RefCell;
 use std::rc::Rc;
 
@@ -89,6 +89,15 @@ pub struct ParaLook {
     parts: Vec<Part>,
     /// the links, each with what is shown of it (bytes of the paragraph)
     links: Vec<(usize, usize)>,
+}
+
+impl EditFmt for ParaLook {
+    fn in_list(&self) -> bool {
+        matches!(self.block, Block::Item | Block::Task(_) | Block::Partial)
+    }
+    fn leaves(&self) -> Carry {
+        self.carry
+    }
 }
 
 /// What measures a box's paragraphs.

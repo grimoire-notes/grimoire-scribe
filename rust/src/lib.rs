@@ -135,6 +135,7 @@ pub mod findsheet; // the Find sheet: go to a page by its number or name (Rust o
 pub mod textedit; // the multi-line text engine of text notes: buffer, caret, selection, layout (Rust only, #405)
 pub mod notemd; // basic markdown of text notes: headings, lists, tasks, bold (Rust only, #405)
 pub mod textnote; // the text note screen: a .md or .txt typed and read (Rust only, #405)
+pub mod textkeys; // the editing core text notes, Grimacs and a page's typed text share: what each key does (Rust only, #405)
 pub mod textview; // a text document's view and edit core, the text note's and Grimacs's buffers' (Rust only, Grimacs)
 pub mod notelink; // links in notes' text, Org and Markdown: parse, write, escape (Rust only, Grimacs)
 pub mod orgline; // Org lines: the classifier and edit helpers, beside notemd.rs (Rust only, Grimacs)

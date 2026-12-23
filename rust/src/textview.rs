@@ -17,8 +17,9 @@
 //!   whose pixels changed, returning the runs of them for the host to refresh on the fast waveform; the host asks
 //!   `textview_settle_due` on its ticks for the grayscale refresh that cleans them once typing pauses. Nothing here
 //!   refreshes the panel: the host does, as it holds the App.
-//! - Keys: `edit_key_of` reads a paired keyboard's key as an `EditKey`, and `textdoc_apply` does it (an undo step
-//!   each edit, textedit.rs's History), returning what it did; a save and Find are asks the host answers. In Org,
+//! - Keys (the editing core, textkeys.rs, which a page's typed text goes through too): `edit_key_of` reads a paired
+//!   keyboard's key as an `EditKey`, and `textdoc_apply` does it (an undo step each edit, textedit.rs's History),
+//!   returning what it did; a save and Find are asks the host answers. In Org,
 //!   Enter carries a list's marker on (a heading's line breaks plainly), Tab indents a list two spaces, Ctrl+B and
 //!   Ctrl+I put `*` and `/` pairs, and a box's toggle writes `X`.
 //! - Files: `textdoc_open` makes a document of a file's bytes, writable only when a save would give the same bytes
@@ -27,11 +28,13 @@
 //!   probes and taps read: the text note's `textnote.line.N.*` and `tap text line.N` go through them.
 
 use crate::notelink::{links_in_line, NoteLink};
-use crate::notemd::{md_emphasis, md_enter, md_indent_by, md_line_after, md_toggle, Block, Carry, Edits, Enter, Span, INDENT};
-use crate::orgline::{org_emphasis, org_enter, org_line_after, org_spans, org_toggle, ORG_INDENT};
+use crate::notemd::{md_line_after, md_toggle, Block, Carry, Span};
+use crate::orgline::{org_line_after, org_spans, org_toggle};
 use crate::orgpretty::{glyph_draw, glyph_w, lean, pretty_elems, pretty_looks, Pretty};
 use crate::prelude::*;
-use crate::textedit::{move_home_end, move_line, EditKind, History, LineRef, Sel, Shaper, TextBuf, TextLayout, TEXT_MAX};
+use crate::textedit::{EditKind, History, LineRef, Sel, Shaper, TextBuf, TextLayout, TEXT_MAX};
+use crate::textkeys::{carry_above, edit_act, edit_record, newline, para_around, EditFmt, EditParts};
+pub use crate::textkeys::{edit_key_of, Dialect, Did, EditKey};
 
 /// Typing paused this long: one grayscale refresh of what the fast ones drew (the keyboard's KB_SETTLE_MS).
 const SETTLE_MS: u32 = 900;
@@ -42,16 +45,6 @@ const MARKER_GRAY: u8 = 0x80;
 const DONE_GRAY: u8 = 0xDD;
 /// What a collapsed link target shows after its scheme.
 const ELLIPSIS: &str = "\u{2026}";
-
-/// How a document's text is read: Markdown (`.md`, `.txt`), or Org (`.org`); or Fixed, a generated text read as
-/// nothing but its characters, every line in the fixed face (Grimacs's dread listing, whose columns line up).
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum Dialect {
-    #[default]
-    Md,
-    Org,
-    Fixed,
-}
 
 /// `.org` in any ASCII case is Org; every other name is Md (`.md`, `.txt`).
 pub fn dialect_of(name: &str) -> Dialect {
@@ -97,6 +90,15 @@ struct ViewFmt {
     hidden: bool,
     /// a folded subtree's heading: what follows it is left out, and its last line ends in FOLD_DOTS
     dots: bool,
+}
+
+impl EditFmt for ViewFmt {
+    fn in_list(&self) -> bool {
+        matches!(self.block, Block::Item | Block::Task(_) | Block::Partial)
+    }
+    fn leaves(&self) -> Carry {
+        self.carry
+    }
 }
 
 /// What a folded heading's last line ends with (Emacs's org-ellipsis by default).
@@ -1365,278 +1367,28 @@ pub fn textview_page(d: &mut TextDoc, down: bool, caret: bool) -> bool {
     true
 }
 
-// ---- keys ----
-
-/// What a key does on a document.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum EditKey {
-    /// what keyboard_key_input says: a character, Backspace, Left, Right, Home, End (Shift: selecting), Ctrl with A,
-    /// C, X and V, Esc (Cancel) and Enter (Done, a line break here)
-    Kb(KbInput),
-    Up(bool),
-    Down(bool),
-    WordLeft(bool),
-    WordRight(bool),
-    DocStart(bool),
-    DocEnd(bool),
-    PageUp,
-    PageDown,
-    Tab,
-    Delete,
-    DeleteWordBack,
-    DeleteWordForward,
-    Save,
-    Undo,
-    Redo,
-    /// Shift+Tab: the lines touched one level out
-    Outdent,
-    /// Ctrl+B and Ctrl+I: the selection's `**` or `*` on or off
-    Bold,
-    Italic,
-    /// Ctrl+F: the find line
-    Find,
-}
-
-impl EditKey {
-    /// A held key acts again (hidkeys drops the kernel's repeat): what types, deletes, indents or moves the caret, and
-    /// undo and redo (as a desktop's do).
-    pub fn repeats(self) -> bool {
-        match self {
-            EditKey::Kb(k) => matches!(k, KbInput::Char(_) | KbInput::Backspace | KbInput::Left(_) | KbInput::Right(_) | KbInput::Done),
-            EditKey::Save | EditKey::DocStart(_) | EditKey::DocEnd(_) | EditKey::Bold | EditKey::Italic | EditKey::Find => false,
-            _ => true,
-        }
-    }
-}
-
-/// What a paired keyboard's key (Linux evdev code, KEYMOD_* bits) does on a document: keyboard_key_input's keys, and
-/// the document's own: Up and Down (103, 108), Page Up and Page Down (104, 109), Tab and Shift+Tab (15), Delete (111);
-/// Ctrl or Alt with Left and Right (105, 106) a word, and with Backspace and Delete (14, 111) a word (Meta too, as
-/// Cmd); Meta alone with Left and Right the visual line's start and end (Home's and End's), and with Up and Down the
-/// document's start and end; Ctrl (or Cmd) with Home and End (102, 107) the document's start and end, with S (31) a
-/// save, with Z (44) undo, with Shift and Z, or with Y (21), redo, with B (48) and I (23) bold and italic, with F (33)
-/// the find line. Ctrl and Alt together (AltGr on many layouts) is none of these. None for any other key, which goes
-/// on to the shortcuts.
-pub fn edit_key_of(code: i32, mods: u32) -> Option<EditKey> {
-    let has = |m: i32| mods & m as u32 != 0;
-    let (shift, ctrl, alt, meta) = (has(KEYMOD_SHIFT), has(KEYMOD_CTRL), has(KEYMOD_ALT), has(KEYMOD_META));
-    let plain = !ctrl && !alt && !meta;
-    // Ctrl or Cmd: the edit keys, as every keyboard of Grimoire's has them
-    let cmd = (ctrl || meta) && !alt;
-    // by word: Ctrl, or Alt as a Mac's Option (not both: AltGr), and Ctrl with Cmd as before
-    let word = (ctrl != alt && !meta) || (ctrl && meta && !alt);
-    // by line: Meta alone, as a Mac's Cmd
-    let line = meta && !ctrl && !alt;
-    Some(match code {
-        103 if plain => EditKey::Up(shift),
-        108 if plain => EditKey::Down(shift),
-        103 if line => EditKey::DocStart(shift),
-        108 if line => EditKey::DocEnd(shift),
-        104 if plain => EditKey::PageUp,
-        109 if plain => EditKey::PageDown,
-        15 if plain && !shift => EditKey::Tab,
-        15 if plain => EditKey::Outdent,
-        111 if word || line => EditKey::DeleteWordForward,
-        111 if plain => EditKey::Delete,
-        14 if word || line => EditKey::DeleteWordBack,
-        105 if line => EditKey::Kb(KbInput::Home(shift)),
-        106 if line => EditKey::Kb(KbInput::End(shift)),
-        105 if word => EditKey::WordLeft(shift),
-        106 if word => EditKey::WordRight(shift),
-        102 if cmd => EditKey::DocStart(shift),
-        107 if cmd => EditKey::DocEnd(shift),
-        31 if cmd => EditKey::Save,
-        44 if cmd && !shift => EditKey::Undo,
-        44 if cmd => EditKey::Redo,
-        21 if cmd && !shift => EditKey::Redo,
-        48 if cmd && !shift => EditKey::Bold,
-        23 if cmd && !shift => EditKey::Italic,
-        33 if cmd && !shift => EditKey::Find,
-        _ => return keyboard_key_input(code, mods).map(EditKey::Kb),
-    })
-}
-
-/// What an edit made by `key` from the caret and selection `before` is to undo: typing, a run of Backspace or of
-/// Delete (each with nothing selected), or a step of its own.
-fn edit_kind(key: EditKey, before: Sel) -> EditKind {
-    let none = before.caret == before.anchor;
-    match key {
-        EditKey::Kb(KbInput::Char(_)) => EditKind::Type,
-        EditKey::Kb(KbInput::Backspace) if none => EditKind::Back,
-        EditKey::Delete if none => EditKind::Forward,
-        _ => EditKind::Other,
-    }
-}
-
-// ---- editing ----
-
-/// The caret's paragraph: where it starts and ends in the text.
-fn para_around(text: &str, at: usize) -> (usize, usize) {
-    let s = text[..at].rfind('\n').map_or(0, |i| i + 1);
-    let e = text[at..].find('\n').map_or(text.len(), |i| at + i);
-    (s, e)
-}
-
-/// What the paragraph above the one that holds `at` leaves open (a code fence, the front matter, an Org block or
-/// drawer), the layout as the text is now: `top` (front_top) for the text's first paragraph.
-fn carry_above(lay: &TextLayout<ViewFmt>, at: usize, top: Carry) -> Carry {
-    match lay.para_of(at).checked_sub(1).and_then(|i| lay.paras.get(i)) {
-        Some(p) => p.fmt.carry,
-        None => top,
-    }
-}
-
-/// Enter: a line break at the caret (in place of a selection), a list's marker carried on to the new line, or on
-/// an empty item its marker taken away (ending the list); inside a code fence or an Org block (`open`, what the
-/// paragraph above the caret's leaves open) and on an Org heading a plain line break.
-fn newline(buf: &mut TextBuf, open: Carry, dialect: Dialect) -> bool {
-    if buf.has_selection() {
-        return buf.replace_selection("\n");
-    }
-    let at = buf.caret();
-    let (ps, pe) = para_around(buf.text(), at);
-    let line = &buf.text()[ps..pe];
-    let enter = if dialect == Dialect::Org { org_enter(line, at - ps, open) } else { md_enter(line, at - ps, open) };
-    match enter {
-        Enter::Plain => buf.replace_selection("\n"),
-        Enter::Continue(m) => buf.replace_selection(&format!("\n{m}")),
-        Enter::End => {
-            buf.set_caret(ps, false);
-            buf.set_caret(pe, true);
-            buf.replace_selection("")
-        }
-    }
-}
-
-/// Edits of notemd's (Tab, Shift+Tab, Ctrl+B, Ctrl+I: from the text's end to its start) made to buf, each a
-/// replacement of its own (one undo step together, History::record), and the selection they leave set. False, and
-/// nothing changed, when there are none or they would take the text past TEXT_MAX.
-fn apply_edits(buf: &mut TextBuf, e: Option<Edits>) -> bool {
-    let Some(e) = e else { return false };
-    let grow: i64 = e.edits.iter().map(|d| d.ins.len() as i64 - d.del as i64).sum();
-    if buf.text().len() as i64 + grow > TEXT_MAX as i64 {
-        return false;
-    }
-    for d in &e.edits {
-        buf.set_caret(d.at, false);
-        buf.set_caret(d.at + d.del, true);
-        buf.replace_selection(d.ins);
-    }
-    buf.set_sel(Sel { caret: e.caret, anchor: e.anchor, at_end: false });
-    true
-}
-
-/// What a key did; Save and Find are asks the host answers.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Did {
-    Nothing,
-    Edited,
-    Undone,
-    Moved,
-    Esc,
-    Save,
-    Find,
-}
+// ---- keys and editing ----
 
 /// textnote's apply and act, moved: the key at `t` (ms), an edit recorded as one undo step (History::record), and a
 /// move of the caret ends the step typing was making.
 pub fn textdoc_apply(d: &mut TextDoc, key: EditKey, t: u32) -> Did {
     let before = d.buf.sel();
     let did = act(d, key);
-    match did {
-        Did::Edited => d.hist.record(&mut d.buf, before, edit_kind(key, before), t),
-        Did::Moved => d.hist.seal(),
-        _ => {}
-    }
+    edit_record(&mut d.buf, &mut d.hist, before, key, did, t);
     did
 }
 
-/// What a key does to the document.
+/// What a key does to the document: Page Up and Page Down by what the view shows, any other key as the editing core
+/// has it (textkeys.rs edit_act).
 fn act(d: &mut TextDoc, key: EditKey) -> Did {
-    let edited = |changed: bool| if changed { Did::Edited } else { Did::Nothing };
-    let undone = |changed: bool| if changed { Did::Undone } else { Did::Nothing };
-    let moved = |changed: bool| if changed { Did::Moved } else { Did::Nothing };
     // (the layout as the text is now, for the moves by visual line)
     textview_sync(d);
-    match key {
-        EditKey::PageUp | EditKey::PageDown => return moved(textview_page(d, key == EditKey::PageDown, true)),
-        EditKey::Save => return Did::Save,
-        EditKey::Find => return Did::Find,
-        _ => {}
+    if matches!(key, EditKey::PageUp | EditKey::PageDown) {
+        return if textview_page(d, key == EditKey::PageDown, true) { Did::Moved } else { Did::Nothing };
     }
     let sh = shaper_of(d);
     let TextDoc { buf, hist, view: s, readonly, dialect, .. } = d;
-    let (ro, org) = (*readonly, *dialect == Dialect::Org);
-    // (a level of indent: Org's lists take two spaces, Markdown's four)
-    let unit = if org { ORG_INDENT } else { INDENT };
-    match key {
-        EditKey::Kb(KbInput::Cancel) => Did::Esc,
-        EditKey::Kb(KbInput::Char(c)) if !ro => edited(char::from_u32(c).is_some_and(|ch| buf.replace_selection(ch.encode_utf8(&mut [0u8; 4])))),
-        EditKey::Kb(KbInput::Backspace) if !ro => edited(buf.backspace()),
-        EditKey::Kb(KbInput::Done) if !ro => {
-            let open = carry_above(&s.lay, buf.selection().0, sh.top);
-            edited(newline(buf, open, *dialect))
-        }
-        EditKey::Tab if !ro => {
-            // (a list item, or lines selected: indented; anywhere else a level of indent typed)
-            let (anchor, caret) = (buf.anchor(), buf.caret());
-            let item = matches!(s.lay.paras[s.lay.para_of(caret)].fmt.block, Block::Item | Block::Task(_) | Block::Partial);
-            if anchor == caret && !item {
-                edited(buf.replace_selection(unit))
-            } else {
-                let e = md_indent_by(buf.text(), anchor, caret, false, unit);
-                edited(apply_edits(buf, e))
-            }
-        }
-        EditKey::Outdent if !ro => {
-            let e = md_indent_by(buf.text(), buf.anchor(), buf.caret(), true, unit);
-            edited(apply_edits(buf, e))
-        }
-        EditKey::Bold | EditKey::Italic if !ro => {
-            let bold = key == EditKey::Bold;
-            let e = if org { org_emphasis(buf.text(), buf.anchor(), buf.caret(), if bold { b'*' } else { b'/' }) } else { md_emphasis(buf.text(), buf.anchor(), buf.caret(), if bold { "**" } else { "*" }) };
-            edited(apply_edits(buf, e))
-        }
-        EditKey::Delete if !ro => edited(buf.delete_forward()),
-        EditKey::DeleteWordBack if !ro => edited(buf.delete_word(false)),
-        EditKey::DeleteWordForward if !ro => edited(buf.delete_word(true)),
-        EditKey::Undo if !ro => undone(hist.undo(buf)),
-        EditKey::Redo if !ro => undone(hist.redo(buf)),
-        EditKey::Kb(KbInput::Left(x)) => moved(buf.move_char(true, false, x)),
-        EditKey::Kb(KbInput::Right(x)) => moved(buf.move_char(false, false, x)),
-        EditKey::WordLeft(x) => moved(buf.move_char(true, true, x)),
-        EditKey::WordRight(x) => moved(buf.move_char(false, true, x)),
-        EditKey::DocStart(x) => moved(buf.move_doc(false, x)),
-        EditKey::DocEnd(x) => moved(buf.move_doc(true, x)),
-        EditKey::Kb(KbInput::Home(x)) => moved(move_home_end(buf, &s.lay, &sh, false, x)),
-        EditKey::Kb(KbInput::End(x)) => moved(move_home_end(buf, &s.lay, &sh, true, x)),
-        EditKey::Up(x) => moved(move_line(buf, &s.lay, &sh, false, x)),
-        EditKey::Down(x) => moved(move_line(buf, &s.lay, &sh, true, x)),
-        EditKey::Kb(KbInput::SelectAll) => {
-            let was = buf.selection();
-            buf.select_all();
-            moved(was != buf.selection())
-        }
-        EditKey::Kb(KbInput::Copy) => {
-            if buf.has_selection() {
-                keyboard_clipboard_set(buf.selected());
-            }
-            Did::Nothing
-        }
-        EditKey::Kb(KbInput::Cut) => {
-            if !buf.has_selection() {
-                return Did::Nothing;
-            }
-            keyboard_clipboard_set(buf.selected());
-            if ro {
-                Did::Nothing
-            } else {
-                edited(buf.replace_selection(""))
-            }
-        }
-        EditKey::Kb(KbInput::Paste) if !ro => edited(buf.replace_selection(&keyboard_clipboard())),
-        _ => Did::Nothing,
-    }
+    edit_act(EditParts { buf, hist, lay: &s.lay, sh: &sh, top: sh.top, readonly: *readonly, dialect: *dialect }, key)
 }
 
 /// A line typed on the on-screen keyboard put in at the caret with a line break after it (Enter's, a list's marker
@@ -1825,6 +1577,7 @@ pub fn textdoc_find(d: &mut TextDoc, query: &str, from: usize, back: bool) -> Op
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::textkeys::edit_kind;
 
     // The keys by word, by line and of undo: Ctrl or Alt by word (Shift selecting) and deleting a word; Meta (Cmd, a
     // PC's Windows key) to the visual line's ends as Home and End, and with Up and Down to the note's ends, as Ctrl
