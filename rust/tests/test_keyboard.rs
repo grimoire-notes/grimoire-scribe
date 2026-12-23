@@ -259,7 +259,7 @@ fn never_cut_inside_a_character() {
     for _ in 0..60 {
         press(&mut kb, 0xE9);
     }
-    check!(text(&kb).len() == 94 && valid_utf8(text(&kb)) && std::mem::size_of_val(&kb.text) == KB_TEXT_MAX);
+    check!(text(&kb).len() == 94 && valid_utf8(text(&kb)) && text(&kb).len() < KB_TEXT_MAX);
 }
 
 // The tail of a long name steps whole characters, so the field never starts with a broken

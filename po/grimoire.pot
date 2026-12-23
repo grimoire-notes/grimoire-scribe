@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Grimoire 2.5.0-beta.0\n"
 "Report-Msgid-Bugs-To: https://github.com/ganten1998/grimoire-scribe/issues\n"
-"POT-Creation-Date: 2026-12-22 22:48-0600\n"
+"POT-Creation-Date: 2026-12-23 06:53-0600\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -226,7 +226,7 @@ msgctxt "tool"
 msgid "Calligraphy pen"
 msgstr ""
 
-#: rust/src/actions.rs rust/src/layoutbuild.rs
+#: rust/src/actions.rs rust/src/inkbox.rs rust/src/layoutbuild.rs
 msgid "Undo"
 msgstr ""
 
@@ -286,7 +286,8 @@ msgstr ""
 msgid "Tool picker"
 msgstr ""
 
-#: rust/src/actions.rs rust/src/library.rs
+#. TRANSLATORS: over the four small pictures of papers on the profile page's sheet Layout.
+#: rust/src/actions.rs rust/src/library.rs rust/src/profilesheets.rs
 msgid "Paper"
 msgstr ""
 
@@ -1538,10 +1539,11 @@ msgstr ""
 #. the main one), or at 34 px, or two lines of that.
 #. TRANSLATORS: the pairing card's button that closes it and ends the pairing.
 #: rust/src/browser.rs rust/src/calibrate.rs rust/src/editor.rs
-#: rust/src/keyboard.rs rust/src/layoutbuild.rs rust/src/library.rs
-#: rust/src/linkbar.rs rust/src/linkui.rs rust/src/musicbuild.rs
-#: rust/src/packagestore.rs rust/src/pagesview.rs rust/src/pixelart.rs
-#: rust/src/plannersheet.rs rust/src/share.rs rust/src/stickersheet.rs
+#: rust/src/inkbox.rs rust/src/keyboard.rs rust/src/layoutbuild.rs
+#: rust/src/library.rs rust/src/linkbar.rs rust/src/linkui.rs
+#: rust/src/musicbuild.rs rust/src/packagestore.rs rust/src/pagesview.rs
+#: rust/src/pixelart.rs rust/src/plannersheet.rs rust/src/profile.rs
+#: rust/src/share.rs rust/src/stickersheet.rs
 msgid "Cancel"
 msgstr ""
 
@@ -1658,7 +1660,8 @@ msgstr ""
 msgid "Select"
 msgstr ""
 
-#: rust/src/browser.rs rust/src/httpd.rs
+#. TRANSLATORS: over the picture on the sheet You.
+#: rust/src/browser.rs rust/src/httpd.rs rust/src/profilesheets.rs
 msgid "Picture"
 msgstr ""
 
@@ -1963,7 +1966,8 @@ msgstr ""
 #. TRANSLATORS: the Stickers sheet's button that leaves Edit, in its header (about 300 px at 44 px).
 #: rust/src/browser.rs rust/src/editor.rs rust/src/i18n.rs rust/src/keyboard.rs
 #: rust/src/layoutbuild.rs rust/src/library.rs rust/src/linkcard.rs
-#: rust/src/linkui.rs rust/src/stickersheet.rs
+#: rust/src/linkui.rs rust/src/profile.rs rust/src/profilesheets.rs
+#: rust/src/stickersheet.rs
 msgid "Done"
 msgstr ""
 
@@ -2186,7 +2190,9 @@ msgstr ""
 msgid "Save"
 msgstr ""
 
-#: rust/src/calibrate.rs rust/src/layoutbuild.rs
+#. TRANSLATORS: plain words at the foot of the profile page's sheet Layout, and the answer that does it (about 480 px at 44
+#. px): the page is laid out again as it first was. What was written, drawn and chosen stays.
+#: rust/src/calibrate.rs rust/src/layoutbuild.rs rust/src/profilesheets.rs
 msgid "Start over"
 msgstr ""
 
@@ -2618,7 +2624,7 @@ msgstr ""
 msgid "%d%%"
 msgstr ""
 
-#: rust/src/editor.rs rust/src/library.rs
+#: rust/src/editor.rs rust/src/library.rs rust/src/profile.rs
 msgid "Couldn't save page. Is the storage full?"
 msgstr ""
 
@@ -3934,7 +3940,7 @@ msgstr ""
 
 #. TRANSLATORS: a page of a notebook as Grimacs names it when the page has no name: %s the notebook, %d the
 #. page's number. Also a new note's link back to the page. About 900 px at 44 px.
-#: rust/src/grimacscmd.rs
+#: rust/src/grimacscmd.rs rust/src/profileedit.rs
 #, c-format
 msgid "%s, page %d"
 msgstr ""
@@ -5236,11 +5242,13 @@ msgstr ""
 msgid "Fit width"
 msgstr ""
 
-#: rust/src/httpd.rs
+#. TRANSLATORS: under the profile page while one of its stickers is picked, four buttons side by side, each with
+#. about 380 px at 44 px in bold, on a small screen 260: the sticker's size, and taking it off the page.
+#: rust/src/httpd.rs rust/src/profile.rs
 msgid "Smaller"
 msgstr ""
 
-#: rust/src/httpd.rs
+#: rust/src/httpd.rs rust/src/profile.rs
 msgid "Larger"
 msgstr ""
 
@@ -5366,6 +5374,44 @@ msgstr ""
 msgid "use the address shown on the Kindle"
 msgstr ""
 
+#. TRANSLATORS: the title of the sheet in which one line is written by hand for one's own profile page: a signature, a
+#. motto. About 1500 px at 64 px.
+#. TRANSLATORS: over the line of handwriting under the name on the profile page, on the sheet You: a motto, a signature.
+#: rust/src/inkbox.rs rust/src/profilesheets.rs
+msgctxt "profile"
+msgid "A line by hand"
+msgstr ""
+
+#. TRANSLATORS: a heading of the profile page: a few lines of the owner's handwriting.
+#: rust/src/inkbox.rs rust/src/profileview.rs
+msgctxt "profile"
+msgid "A note"
+msgstr ""
+
+#. TRANSLATORS: the title of the sheet in which one draws one's own picture for the profile page. About 1500 px at 64
+#. px.
+#: rust/src/inkbox.rs rust/src/pixelart.rs
+msgctxt "profile"
+msgid "Your picture"
+msgstr ""
+
+#. TRANSLATORS: a button under an area one writes in with the pen: while it is on, the pen erases. Five buttons share a
+#. row, each 290 px wide at 44 px: Undo, Erase, Clear, Cancel, Use it.
+#: rust/src/inkbox.rs
+msgctxt "ink"
+msgid "Erase"
+msgstr ""
+
+#: rust/src/inkbox.rs rust/src/pensettings.rs
+msgid "Clear"
+msgstr ""
+
+#. TRANSLATORS: as Erase: closes the sheet and puts what was written on the profile page.
+#: rust/src/inkbox.rs
+msgctxt "ink"
+msgid "Use it"
+msgstr ""
+
 #. TRANSLATORS: the keyboard's named keys, in bold at 44 px: shift (250 px wide), delete
 #. (261), the space bar (355), and Cancel and Done (250).
 #: rust/src/keyboard.rs
@@ -5415,6 +5461,14 @@ msgstr ""
 #: rust/src/keyboard.rs
 msgctxt "key"
 msgid "space"
+msgstr ""
+
+#. TRANSLATORS: at the end of the line one types on the keyboard, how many characters it has, of the most it takes: "31 of
+#. 60" (about 200 px at 34 px).
+#. TRANSLATORS: the systems per page, of the most that fit (275 px at 44 px).
+#: rust/src/keyboard.rs rust/src/musicbuild.rs rust/src/profilesheets.rs
+#, c-format
+msgid "%d of %d"
 msgstr ""
 
 #. TRANSLATORS: how an embedded paper fills its region in a Custom layout: its lines stretched over the whole
@@ -7179,7 +7233,8 @@ msgstr ""
 msgid "This folder is empty"
 msgstr ""
 
-#: rust/src/library.rs
+#. TRANSLATORS: in place of the list of notebooks where there is none yet, and on the home (about 1100 px at 44 px).
+#: rust/src/library.rs rust/src/profilesheets.rs
 msgid "No notebooks yet"
 msgstr ""
 
@@ -9236,12 +9291,6 @@ msgstr ""
 msgid "Systems per page"
 msgstr ""
 
-#. TRANSLATORS: the systems per page, of the most that fit (275 px at 44 px).
-#: rust/src/musicbuild.rs
-#, c-format
-msgid "%d of %d"
-msgstr ""
-
 #. TRANSLATORS: the Custom music sheet's heading over ready-made layouts to start from (under the
 #. page preview, 600 px at 44 px); under it, the layouts' names are the papers' own (Grand staff,
 #. 4-string bass...).
@@ -9267,14 +9316,28 @@ msgstr ""
 msgid "From a notebook"
 msgstr ""
 
-#. TRANSLATORS: the line under the title of the pick From a notebook... opens (small text, nearly
-#. the screen's width): first while picking the notebook, then over its pages.
+#. TRANSLATORS: the title of the pick of a drawing to show on the profile page, while the notebook it is in is
+#. picked; and, in the choice before it, the one that is not Stickers.
+#: rust/src/notebookpicker.rs rust/src/profilesheets.rs
+msgid "A notebook page"
+msgstr ""
+
 #: rust/src/notebookpicker.rs
 msgid "Tap the page to use as this page's template."
 msgstr ""
 
 #: rust/src/notebookpicker.rs
 msgid "Pick the notebook whose page it takes."
+msgstr ""
+
+#. TRANSLATORS: the same line where a drawing for the profile page is picked: a copy of the page's ink is made,
+#. without the paper, the PDF or the photo under it.
+#: rust/src/notebookpicker.rs
+msgid "Tap the page to show. Its ink is copied, not its paper."
+msgstr ""
+
+#: rust/src/notebookpicker.rs
+msgid "Pick the notebook the drawing is in."
 msgstr ""
 
 #. TRANSLATORS: Copy to notebook...'s button over the picked notebook's pages (about 400 px,
@@ -10142,10 +10205,6 @@ msgstr ""
 msgid "Reset pad"
 msgstr ""
 
-#: rust/src/pensettings.rs
-msgid "Clear"
-msgstr ""
-
 #. TRANSLATORS: the title of the screen where each tool's pressure and tilt are tuned, with the
 #. tool's name.
 #: rust/src/pensettings.rs
@@ -10243,11 +10302,11 @@ msgctxt "pixel"
 msgid "Custom"
 msgstr ""
 
-#. TRANSLATORS: the pixel editor's buttons along its bottom (each about 560 px at 44 px, 500 px sideways): closes
-#. the editor (the piece is kept, as a draft, for its next opening).
+#. TRANSLATORS: the pixel editor's last button where the piece is one's own picture for the profile page, in the place of
+#. Place (about 850 px at 44 px, 500 px sideways): keeps the piece as that picture, and closes the editor.
 #: rust/src/pixelart.rs
 msgctxt "pixel"
-msgid "Close"
+msgid "Use as picture"
 msgstr ""
 
 #. TRANSLATORS: the pixel editor's: saves the piece into the sticker library (the Stickers sheet), as "Pixel art 1".
@@ -10260,6 +10319,13 @@ msgstr ""
 #: rust/src/pixelart.rs
 msgctxt "pixel"
 msgid "Place"
+msgstr ""
+
+#. TRANSLATORS: the pixel editor's buttons along its bottom (each about 560 px at 44 px, 500 px sideways): closes
+#. the editor (the piece is kept, as a draft, for its next opening).
+#: rust/src/pixelart.rs
+msgctxt "pixel"
+msgid "Close"
 msgstr ""
 
 #. TRANSLATORS: the title of the pixel editor's card for a Custom grid size (about 900 px at 64 px).
@@ -10552,6 +10618,315 @@ msgstr ""
 msgid "Tap a tab with your finger to go there."
 msgstr ""
 
+#. TRANSLATORS: a toast where someone wants to change their profile page and its file was written by a newer version of
+#. Grimoire: the page is shown and stays as it is. Up to two lines of about 1700 px at 44 px in bold.
+#: rust/src/profile.rs
+msgid ""
+"A newer version of Grimoire made this page, so it can't be changed here."
+msgstr ""
+
+#. TRANSLATORS: a toast: Use it was tapped under an area one draws in for the profile page, and there is more ink in it than the
+#. page has room for. Up to two lines of about 1700 px at 44 px in bold.
+#: rust/src/profile.rs
+msgid ""
+"There is more ink here than the page has room for. Erase a little of it."
+msgstr ""
+
+#. TRANSLATORS: a toast: a drawing chosen for the profile page has more ink than the page may have. Up to two lines of about
+#. 1700 px at 44 px in bold.
+#: rust/src/profile.rs
+msgid "This drawing is too heavy for the page. Choose a smaller part of it."
+msgstr ""
+
+#. TRANSLATORS: a toast: the notebook page tapped, to be shown on the profile page, has nothing drawn or typed on it.
+#: rust/src/profile.rs
+msgid "There is no ink on this page."
+msgstr ""
+
+#. TRANSLATORS: under a layout of the profile page that has not the room for all its blocks, and in a toast: %s is a block's
+#. heading ("A note"), or several with commas between. Three lines of 340 px at 31 px.
+#: rust/src/profile.rs
+#, c-format
+msgid "No room for %s."
+msgstr ""
+
+#. TRANSLATORS: the profile page's button, and the screen's title once it was tapped: its owner chooses what is on the page and
+#. where. As a button about 500 px at 44 px in bold; as a title as long as "Profile".
+#: rust/src/profile.rs
+msgid "Arrange"
+msgstr ""
+
+#. TRANSLATORS: in the header of the profile page while it is arranged, small, after the title "Arrange" (about 900 px at
+#. 34 px; it is left out where it does not fit): each part of the page opens at a tap.
+#: rust/src/profile.rs
+msgid "Tap what you want to change."
+msgstr ""
+
+#. TRANSLATORS: in the same place while a sticker on the page is picked.
+#: rust/src/profile.rs
+msgid "Drag it, or tap where it goes."
+msgstr ""
+
+#. TRANSLATORS: the three buttons under the profile page while it is arranged, side by side, each with about 500 px at
+#. 44 px in bold, on a small screen 340: how the page is laid out and its paper; what else there is to put on it; the
+#. app's stickers.
+#: rust/src/profile.rs rust/src/profilesheets.rs
+msgid "Layout"
+msgstr ""
+
+#: rust/src/profile.rs rust/src/profilesheets.rs
+msgid "Add"
+msgstr ""
+
+#. TRANSLATORS: the title of the Stickers sheet (saved selections to place on a page), which the tool picker's
+#. Stickers opens, while it has none (1560 px at 64 px).
+#: rust/src/profile.rs rust/src/profilesheets.rs rust/src/stickersheet.rs
+msgid "Stickers"
+msgstr ""
+
+#. TRANSLATORS: under the profile page while one of its blocks is picked up to be put somewhere else: the next tap on
+#. the page says where. One line of about 1100 px at 44 px, or three of 340.
+#: rust/src/profile.rs
+msgid "Tap where it goes."
+msgstr ""
+
+#: rust/src/profile.rs rust/src/profilesheets.rs
+msgid "Take off"
+msgstr ""
+
+#. TRANSLATORS: a toast: Undo would bring back a drawing that was taken off the profile page, and there is no room for it
+#. beside what is there now.
+#: rust/src/profile.rs
+msgid "There is no room for it any more."
+msgstr ""
+
+#. TRANSLATORS: a toast: a sticker was chosen for the profile page and there is no place on it free of words, or one that was
+#. there has none any more.
+#: rust/src/profile.rs
+msgid "No room for a sticker."
+msgstr ""
+
+#. TRANSLATORS: a toast on the profile page, where Stamps is tapped to be changed: the marks are earned, not chosen.
+#: rust/src/profile.rs
+msgid "Stamps come by themselves."
+msgstr ""
+
+#. TRANSLATORS: a toast: a sticker put on words of the profile page went back to where it was.
+#: rust/src/profile.rs
+msgid "Not over words."
+msgstr ""
+
+#. TRANSLATORS: the same where it was put on another sticker.
+#: rust/src/profile.rs
+msgid "Not over another sticker."
+msgstr ""
+
+#. TRANSLATORS: a toast: a line, a note or a picture of the profile page was drawn in a newer version of Grimoire, with a
+#. pen this one does not have, and is to be changed. Up to two lines of about 1700 px at 44 px in bold.
+#: rust/src/profile.rs
+msgid "A newer version of Grimoire drew this, so it can't be changed here."
+msgstr ""
+
+#. TRANSLATORS: a toast while one draws in an area for the profile page: not much more ink goes in it.
+#: rust/src/profile.rs
+msgid "There is little room left for more ink."
+msgstr ""
+
+#. TRANSLATORS: over the field with the owner's name on the sheet You.
+#: rust/src/profile.rs rust/src/profilesheets.rs
+msgctxt "you"
+msgid "Name"
+msgstr ""
+
+#. TRANSLATORS: over the field with the typed line under the name on the profile page, on the sheet You, and the keyboard's
+#. title while it is typed.
+#: rust/src/profile.rs rust/src/profilesheets.rs
+msgid "A typed line"
+msgstr ""
+
+#. TRANSLATORS: the keyboard's title while the title under a work on the profile page is typed (about 500 px at 44 px).
+#: rust/src/profile.rs
+msgctxt "keyboard"
+msgid "Title"
+msgstr ""
+
+#. TRANSLATORS: a toast: the profile page has as many stickers as it can have.
+#: rust/src/profile.rs
+msgid "Eight at most."
+msgstr ""
+
+#. TRANSLATORS: the title of the sheet with its owner's part of the profile page: a picture, a name, a line by hand, a typed
+#. line.
+#: rust/src/profilesheets.rs
+msgid "You"
+msgstr ""
+
+#. TRANSLATORS: how the picture on the profile page is made, two halves of one switch on the sheet You: of pixels, in the
+#. pixel editor (155 px at 34 to 44 px sideways, 330 upright).
+#: rust/src/profilesheets.rs
+msgid "Pixels"
+msgstr ""
+
+#. TRANSLATORS: the other half of that switch, as wide: the picture is drawn with the pen.
+#: rust/src/profilesheets.rs
+msgid "Draw"
+msgstr ""
+
+#. TRANSLATORS: a button on the sheet You (310 px at 34 to 44 px sideways, 700 upright): the box to draw the picture in opens.
+#: rust/src/profilesheets.rs
+msgid "Draw it"
+msgstr ""
+
+#. TRANSLATORS: a button on the sheet You (310 px at 34 to 44 px sideways, 700 upright): the pixel editor opens with the picture.
+#: rust/src/profilesheets.rs
+msgid "Open the editor"
+msgstr ""
+
+#. TRANSLATORS: before the three numbers 16, 32 and 64 on the sheet You (about 160 px at 34 px): how many cells a new
+#. picture in pixels has each way.
+#: rust/src/profilesheets.rs
+msgctxt "profile"
+msgid "Cells"
+msgstr ""
+
+#. TRANSLATORS: a button under that one, as wide: the profile page has no picture any more.
+#: rust/src/profilesheets.rs
+msgid "Take it off"
+msgstr ""
+
+#. TRANSLATORS: in the empty field for the name on the sheet You (700 px at 44 px), in gray.
+#. TRANSLATORS: in the place of the name on one's own profile page while none is typed. 620 px, one line.
+#: rust/src/profilesheets.rs rust/src/profileview.rs
+msgctxt "profile"
+msgid "Your name"
+msgstr ""
+
+#. TRANSLATORS: the button beside the line by hand on the sheet You: a box to write it in opens, with what is there. 220 px at
+#. 34 to 44 px sideways, 400 upright, one line or two.
+#: rust/src/profilesheets.rs
+msgid "Write again"
+msgstr ""
+
+#. TRANSLATORS: the same button while there is no line by hand yet.
+#: rust/src/profilesheets.rs
+msgid "Write it"
+msgstr ""
+
+#. TRANSLATORS: in the empty field for the typed line on the sheet You (600 px at 34 to 44 px), in gray.
+#: rust/src/profilesheets.rs
+msgid "A few words, if you like"
+msgstr ""
+
+#. TRANSLATORS: a layout of the profile page, under a small picture of it (250 px at 31 px, one line or two).
+#: rust/src/profilesheets.rs
+msgid "Two columns"
+msgstr ""
+
+#. TRANSLATORS: a layout of the profile page, as wide: its blocks side by side in rows, as cards on a board.
+#: rust/src/profilesheets.rs
+msgctxt "layout"
+msgid "Board"
+msgstr ""
+
+#. TRANSLATORS: a layout of the profile page, as wide: its blocks one under another.
+#: rust/src/profilesheets.rs
+msgctxt "layout"
+msgid "Column"
+msgstr ""
+
+#. TRANSLATORS: a paper of the profile page: lines across it, under its small picture (250 px at 31 px).
+#: rust/src/profilesheets.rs
+msgctxt "paper"
+msgid "Ruled"
+msgstr ""
+
+#. TRANSLATORS: the title of the sheet with the blocks the profile page can have, each with a button that puts it there.
+#: rust/src/profilesheets.rs
+msgid "Add to the page"
+msgstr ""
+
+#. TRANSLATORS: the blocks of the profile page, on the sheet that puts them there (about 700 px at 44 px). The page's
+#. own headings are shorter: Ledger, Stamps, Featured, Shelf, A note.
+#. TRANSLATORS: the headings of the profile page's blocks, drawn in capitals over a line. This one is over the list
+#. of what the ink adds up to (strokes, pages, notebooks): a book of accounts. About 20 letters.
+#: rust/src/profilesheets.rs rust/src/profileview.rs
+msgctxt "profile"
+msgid "Ledger"
+msgstr ""
+
+#. TRANSLATORS: a heading of the profile page: the marks earned (First notebook, A hundred pages), each a seal like a
+#. stamp in a passport.
+#: rust/src/profilesheets.rs rust/src/profileview.rs
+msgctxt "profile"
+msgid "Stamps"
+msgstr ""
+
+#: rust/src/profilesheets.rs
+msgid "Featured artwork"
+msgstr ""
+
+#: rust/src/profilesheets.rs
+msgid "Notebook shelf"
+msgstr ""
+
+#: rust/src/profilesheets.rs
+msgid "A note in ink"
+msgstr ""
+
+#. TRANSLATORS: at the end of a block's row on the same sheet, in place of its button Add (about 300 px at 34 px): it is
+#. on the page; or the layout has no room for it.
+#: rust/src/profilesheets.rs
+msgid "On the page"
+msgstr ""
+
+#: rust/src/profilesheets.rs
+msgid "No room"
+msgstr ""
+
+#. TRANSLATORS: in the empty field for the title under a work on the profile page (about 900 px at 44 px), in gray.
+#: rust/src/profilesheets.rs
+msgid "No title"
+msgstr ""
+
+#. TRANSLATORS: the two buttons of a work on the profile page's sheet Featured artwork (about 380 px at 44 px): another
+#. one in its place; none.
+#: rust/src/profilesheets.rs
+msgid "Change"
+msgstr ""
+
+#. TRANSLATORS: on the profile page's sheet Featured artwork, under the title of a work whose file is damaged or was drawn
+#. by a newer version of Grimoire, in place of its button Change (380 px at 34 px, one line or two).
+#: rust/src/profilesheets.rs
+msgid "It can't be shown here."
+msgstr ""
+
+#. TRANSLATORS: a button at the foot of the profile page's sheet Featured artwork: one more (about 700 px at 44 px).
+#: rust/src/profilesheets.rs
+msgid "Add a work"
+msgstr ""
+
+#. TRANSLATORS: asked before the profile page is laid out again as it first was (two lines of 980 px at 44 px in bold); under
+#. it "Keep it" and "Start over".
+#: rust/src/profilesheets.rs
+msgid "Put the layout back as it started?"
+msgstr ""
+
+#. TRANSLATORS: the answer to "Put the layout back as it started?" that changes nothing (about 480 px at 44 px).
+#: rust/src/profilesheets.rs
+msgctxt "profile"
+msgid "Keep it"
+msgstr ""
+
+#. TRANSLATORS: a toast: the last line of the profile page's Ledger cannot be left out too.
+#: rust/src/profilesheets.rs
+msgid "At least one line stays."
+msgstr ""
+
+#. TRANSLATORS: a toast: the shelf on the profile page holds four notebooks and another one was tapped.
+#: rust/src/profilesheets.rs
+msgid "Four at most."
+msgstr ""
+
 #. TRANSLATORS: the marks on the profile page, each under a small round seal, a month under it ("Mar 2025"). Something
 #. the owner did once and keeps; plain words, no praise. 288 px at 34 to 40 px on one line: 16 letters at the most.
 #: rust/src/profileview.rs
@@ -10603,20 +10978,6 @@ msgctxt "mark"
 msgid "Every pen"
 msgstr ""
 
-#. TRANSLATORS: the headings of the profile page's blocks, drawn in capitals over a line. This one is over the list
-#. of what the ink adds up to (strokes, pages, notebooks): a book of accounts. About 20 letters.
-#: rust/src/profileview.rs
-msgctxt "profile"
-msgid "Ledger"
-msgstr ""
-
-#. TRANSLATORS: a heading of the profile page: the marks earned (First notebook, A hundred pages), each a seal like a
-#. stamp in a passport.
-#: rust/src/profileview.rs
-msgctxt "profile"
-msgid "Stamps"
-msgstr ""
-
 #. TRANSLATORS: under "Stamps" on one's own profile page while no mark was earned yet.
 #: rust/src/profileview.rs
 msgctxt "profile"
@@ -10647,12 +11008,6 @@ msgctxt "profile"
 msgid "Choose notebooks to show."
 msgstr ""
 
-#. TRANSLATORS: a heading of the profile page: a few lines of the owner's handwriting.
-#: rust/src/profileview.rs
-msgctxt "profile"
-msgid "A note"
-msgstr ""
-
 #. TRANSLATORS: under "A note" on one's own profile page while it is empty. 620 px at 34 to 40 px, two lines.
 #: rust/src/profileview.rs
 msgctxt "profile"
@@ -10673,18 +11028,8 @@ msgctxt "month and year"
 msgid "%s %d"
 msgstr ""
 
-#. TRANSLATORS: in the place of the name on one's own profile page while none is typed. 620 px, one line.
-#: rust/src/profileview.rs
-msgctxt "profile"
-msgid "Your name"
-msgstr ""
-
-#. TRANSLATORS: in the place of a number on the profile page while the pages are being counted for the first time.
-#: rust/src/profileview.rs
-msgctxt "profile"
-msgid "Counting..."
-msgstr ""
-
+#. TRANSLATORS: the lines of the profile page's Ledger, a label at the left, its value at the right and dots between: this
+#. one's value is a pen's name ("Mechanical pencil"), and both together have 620 px at 34 to 44 px, so a short label.
 #: rust/src/profileview.rs
 msgctxt "ledger"
 msgid "Favorite tool"
@@ -10717,6 +11062,12 @@ msgstr ""
 #: rust/src/profileview.rs
 msgctxt "ledger"
 msgid "Since"
+msgstr ""
+
+#. TRANSLATORS: in the place of a number on the profile page while the pages are being counted for the first time.
+#: rust/src/profileview.rs
+msgctxt "profile"
+msgid "Counting..."
 msgstr ""
 
 #. TRANSLATORS: what the pages are mostly for, on the profile page: %d is a share in percent, without its sign, and
@@ -11150,12 +11501,6 @@ msgid ""
 "Draw something you will want again, select it with Select in the tool "
 "picker, then tap Save sticker under the selection. It waits here for any "
 "page."
-msgstr ""
-
-#. TRANSLATORS: the title of the Stickers sheet (saved selections to place on a page), which the tool picker's
-#. Stickers opens, while it has none (1560 px at 64 px).
-#: rust/src/stickersheet.rs
-msgid "Stickers"
 msgstr ""
 
 #. TRANSLATORS: the title of the Stickers sheet with how many stickers the library holds, %d from 1 to 500

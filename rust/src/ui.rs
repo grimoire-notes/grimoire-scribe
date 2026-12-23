@@ -7,7 +7,7 @@
 //! pixelicons.rs; type follows the theme.
 //! Text goes through i18n.h's _() and friends (included here for every screen).
 
-use crate::pixelicons::{pixel_icon, pixel_icon_hollow, pixel_picture, PIXEL_SHAPES, PIXEL_SHAPES_OFF};
+use crate::pixelicons::{pixel_icon, pixel_icon_hollow, pixel_picture, PIXEL_CARD, PIXEL_SHAPES, PIXEL_SHAPES_OFF};
 use crate::prelude::*;
 use crate::relief::*;
 use crate::theme::{Checkbox, Corners, Edge, Grays, Ground, HairRule, Icons, LabelFit, LightEdge, Mono, Relief, RowShape, Rule, Shade, SheetTitle, SliderShape, Strokes};
@@ -1101,6 +1101,25 @@ pub fn ui_shapes_icon(c: &mut Canvas, r: Rect, on: bool) {
             }
         }
         Icons::Picture => pixel_picture(c, if on { &PIXEL_SHAPES } else { &PIXEL_SHAPES_OFF }, r, 0),
+    }
+}
+/// The button of the profile page where its owner has no picture: a card with one on it and two lines. No glyph of the bundled
+/// fonts is one, so it is drawn.
+pub fn ui_card_icon(c: &mut Canvas, r: Rect) {
+    match spec().icons {
+        Icons::Glyph => {
+            let (w, h, t) = (r.w, r.w * 3 / 4, ui_px(5.0));
+            let card = Rect::new(r.x, r.y + (r.h - h) / 2, w, h);
+            canvas_round_rect(c, card, ui_px(7.0), 0, false, t);
+            let (side, gap) = (h / 2, t + ui_px(5.0));
+            let y = card.y + (h - side) / 2;
+            canvas_fill(c, Rect::new(card.x + gap, y, side, side), 0);
+            let x = card.x + gap + side + ui_px(6.0);
+            for y in [y, y + side - ui_px(4.0)] {
+                canvas_fill(c, Rect::new(x, y, card.x + w - gap - x, ui_px(4.0)), 0);
+            }
+        }
+        Icons::Picture => pixel_picture(c, &PIXEL_CARD, r, 0),
     }
 }
 /// A page tile whose preview is still being made (the Pages view's, a page picker's): an hourglass in

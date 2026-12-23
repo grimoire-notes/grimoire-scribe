@@ -1086,9 +1086,9 @@ fn apphost_pass(a: &mut App, mode: RefreshMode) -> Rect {
 /// refreshes waits, and what tells a pass the app asks for back to back from one after a rest.
 fn apphost_pause(a: &App) -> u32 {
     if crate::status::status_busy(a) {
-        crate::editor::SETTLE_NEAR_MS
+        SETTLE_NEAR_MS
     } else {
-        crate::editor::SETTLE_LEFT_MS
+        SETTLE_LEFT_MS
     }
 }
 

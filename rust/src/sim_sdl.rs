@@ -1722,6 +1722,12 @@ impl State {
         self.expect_total += 1;
         self.expect_failed += 1;
     }
+    /// A control a line taps by its name that is not there: a failed check too.
+    fn no_control(&mut self, kind: &str, name: &str) {
+        err(format!("expect failed (line {}): no {kind} control {name}\n", self.line_no).as_bytes());
+        self.expect_total += 1;
+        self.expect_failed += 1;
+    }
 }
 
 // "power.pokes": how many times the app told the simulated power service someone is here
@@ -2260,6 +2266,10 @@ enum Step {
     /// `tap grimacs NAME` / `pentap grimacs NAME`: a control of Grimacs's (grimacs_control_point, #492)
     Grimacs(FixedStr<96>, bool),
     LibraryContact(FixedStr<96>,InType),
+    /// `tap profile NAME` / `pentap profile NAME`, and `touch|pen down|move|up profile NAME`: a control of the profile page's
+    /// or a place on it (profile_point, #662)
+    Profile(FixedStr<96>, bool),
+    ProfileContact(FixedStr<96>, InType),
     Strokes(FixedStr<512>,usize,u32,usize),
     /// `upload MODE FILE`: a browser's send from the Share page (sim_upload), started where the App says the port
     Upload(String, String),
@@ -2501,6 +2511,16 @@ fn script_step_in(st: &mut State) -> Step {
                 return Step::Strokes(path,n,hold,from);
             }
             st.eraser = a == b"eraser";
+            if matches!(b, b"down" | b"move" | b"up") && sc.word(95) == Some(b"profile") {
+                if st.qh != st.qt {
+                    st.unread = Some(line.clone());
+                    st.line_no -= 1;
+                    return Step::Batch;
+                }
+                let mut name = FixedStr::new();
+                name.set_bytes(sc.word(95).unwrap_or(b""));
+                return Step::ProfileContact(name, match b { b"down" => InType::PenDown, b"move" => InType::PenMove, _ => InType::PenUp });
+            }
             let k = scan_floats(s, 2, &mut v);
             if b == b"down" {
                 st.pen_ev(InType::PenDown, v[0], v[1], if k > 2 { v[2] } else { 0.6 }, v[3], v[4], 0);
@@ -2772,11 +2792,12 @@ fn script_step_in(st: &mut State) -> Step {
             }
             st.side_event(second, b == b"on", now_ms());
         } else if a == b"touch" {
-            if sc.word(95)==Some(b"library") {
+            let on = sc.word(95);
+            if on == Some(b"library") || on == Some(b"profile") {
                 if st.qh!=st.qt {st.unread=Some(line.clone());st.line_no-=1;return Step::Batch;}
                 let mut name=FixedStr::new();name.set_bytes(sc.word(95).unwrap_or(b""));
                 let t=match b {b"down"=>InType::TouchDown,b"move"=>InType::TouchMove,_=>InType::TouchUp};
-                return Step::LibraryContact(name,t);
+                return if on == Some(b"library") { Step::LibraryContact(name, t) } else { Step::ProfileContact(name, t) };
             }
             scan_floats(s, 2, &mut v[..2]);
             let t = if b == b"down" {
@@ -2816,6 +2837,16 @@ fn script_step_in(st: &mut State) -> Step {
             if b==b"library" {
                 if st.qh!=st.qt {st.unread=Some(line.clone());st.line_no-=1;return Step::Batch;}
                 let mut name=FixedStr::new();name.set_bytes(sc.word(95).unwrap_or(b""));return Step::Library(name,a==b"pentap");
+            }
+            if b == b"profile" {
+                if st.qh != st.qt {
+                    st.unread = Some(line.clone());
+                    st.line_no -= 1;
+                    return Step::Batch;
+                }
+                let mut name = FixedStr::new();
+                name.set_bytes(sc.word(95).unwrap_or(b""));
+                return Step::Profile(name, a == b"pentap");
             }
             if b == b"map-node" {
                 if st.qh != st.qt {
@@ -3182,7 +3213,9 @@ fn script_step(mut a: Option<&mut App>) {
                     let action = shortcut_action(name.as_str());
                     // (in the Library, where no notebook takes it, as a key press there: library_shortcut, #492)
                     let library = |a: &mut App| a.scr == ScreenId::Library && crate::library::library_shortcut(a, action);
-                    (action >= 0 && (crate::editor::editor_shortcut(a, action) || library(a))).then_some(())
+                    // (and on the profile page, #662)
+                    let profile = |a: &mut App| a.scr == ScreenId::Profile && crate::app::app_shortcut_action(a, action, ActionSrc::Key);
+                    (action >= 0 && (crate::editor::editor_shortcut(a, action) || library(a) || profile(a))).then_some(())
                 });
                 with(|st| if ok.is_none() {
                     err(&bformat("expect failed (line %d): no action %s\n", &[B::D(st.line_no), B::S(name.as_bytes())]));
@@ -3276,6 +3309,24 @@ fn script_step(mut a: Option<&mut App>) {
                 with(|st|match at {Some((x,y))=>st.tap_events(x,y,pen),None=>{
                     err(format!("expect failed (line {}): no library control {}\n",st.line_no,name.as_str()).as_bytes());st.expect_total+=1;st.expect_failed+=1;
                 }});break;
+            }
+            Step::Profile(name, pen) => {
+                let at = a.as_deref().and_then(|a| crate::profile::profile_point(a, name.as_str()));
+                with(|st| match at {
+                    Some((x, y)) => st.tap_events(x, y, pen),
+                    None => st.no_control("profile", name.as_str()),
+                });
+                break;
+            }
+            Step::ProfileContact(name, t) => {
+                let at = a.as_deref().and_then(|a| crate::profile::profile_point(a, name.as_str()));
+                with(|st| match at {
+                    Some((x, y)) if matches!(t, InType::PenDown | InType::PenMove) => _ = st.pen_ev(t, x, y, 0.6, 0.0, 0.0, 0),
+                    Some((x, y)) if t == InType::PenUp => _ = st.pen_ev(t, x, y, 0.0, 0.0, 0.0, 0),
+                    Some((x, y)) => st.touch_ev(t, x, y),
+                    None => st.no_control("profile", name.as_str()),
+                });
+                break;
             }
             Step::MapNode(spec, pen) => {
                 let at = a.as_deref_mut().and_then(|a| crate::editor::editor_map_point(a, spec.as_str()));

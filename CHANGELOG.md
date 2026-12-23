@@ -257,8 +257,12 @@
 - **A profile page** (#659). Settings > General > Profile opens one page about you, set as a title page is: a picture, your
   name, what your ink adds up to (strokes, pages, notebooks, your favorite tool, what your pages are mostly for, since when),
   the marks you earned and a shelf of notebooks, in the style and font in use. The ink is counted when the page is opened,
-  never as Grimoire starts, and nothing of it leaves the device. The page is shown; setting it up on the device (name,
-  picture, layout, notebooks) is not in it yet.
+  never as Grimoire starts, and nothing of it leaves the device.
+- **Arrange your profile page** (#662). Arrange, under the page, lets you make it yours, with the pen or a finger: your name,
+  a picture in pixels or drawn, a line in your own hand, up to three drawings from Stickers or from a notebook's page, up to
+  four notebooks on the shelf, a note, and stickers laid where you like them. Move a block by the dots beside its heading, take
+  it off with the x, add it back; choose one of three layouts and four papers. Everything is kept as you make it, and Undo takes it
+  back. Your picture then stands in the Library's header, beside Search, and opens the page.
 - New texts: the profile page's; Spanish has them, Polish and Japanese show them in English until their translator's text
   comes.
 

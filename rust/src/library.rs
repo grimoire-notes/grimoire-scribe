@@ -308,6 +308,8 @@ const H_SET_LINK: i32 = 324;
 /// Its two rows (2.4): Pair a computer (the card) and Paired computers (the list), both linkui.rs's sheets.
 const H_SET_LINK_PAIR: i32 = 325;
 const H_SET_LINK_PEERS: i32 = 326;
+/// The home's header: the profile page, once there is something of its owner on it
+const H_PROFILE: i32 = 327;
 // Settings > General's Import Kindle notebooks (2.3, issue #196): copies the Kindle's own notebooks from
 // .notebooks/ into import/ and queues them (bgwork_template.rs).
 const H_SET_KINDLE: i32 = 283;
@@ -2824,6 +2826,22 @@ fn folder_picture_copy_ended(a: &mut App) {
     redraw(a, RefreshMode::Ui);
 }
 
+/// The button that opens the profile page from the home, in r, the box of the ones beside it: its owner's picture as it is in
+/// it, or a card where there is only a name. False with neither: nobody has begun one, and the page is in Settings.
+fn profile_door(c: &mut Canvas, r: Rect) -> bool {
+    let button = |c: &mut Canvas| gui_icon_button(c, r, IconKind::None, ButtonStyle::Plain);
+    // (64 px: a cell of the largest picture is one of them)
+    if crate::profileview::profile_face(c, rect_inflate(r, (ui_px(64.0) - r.w) / 2), button) {
+        return true;
+    }
+    if crate::profilefile::profile_name().is_empty() {
+        return false;
+    }
+    button(c);
+    ui_card_icon(c, rect_inflate(r, -ui_px(20.0)));
+    true
+}
+
 fn draw_base(a: &mut App) {
     let (aw, ah, dpi) = (a.w, a.h, a.dpi);
     let apps = home_apps(&a.settings);
@@ -2858,6 +2876,15 @@ fn draw_base(a: &mut App) {
         drawn.header.push(("back", head.back));
     }
     drawn.header.push(("title", head.title));
+    // (left of the others, which stay where they were: the owner's picture, or a card while there is only a name)
+    if top_level {
+        let near = actions[0].0;
+        let r = Rect::new(near.x - ui_px(12.0) - near.w, near.y, near.w, near.h);
+        if profile_door(c, r) {
+            hits_add(&mut s.hits, r, H_PROFILE, 0);
+            drawn.header.push(("profile", r));
+        }
+    }
     for (r, id) in actions {
         hits_add(&mut s.hits, r, id, 0);
         drawn.header.push((if id == H_SEARCH { "search" } else { "settings" }, r));
@@ -5060,24 +5087,11 @@ pub(crate) fn settings_strip(c: &mut Canvas, r: Rect, n: i32, on: i32) -> Vec<Re
         }
     }
     if (0..n).contains(&on) {
-        let s = seg(on);
-        // (its corners at the strip's ends reach under the card's outline, so that no white is left between the two:
-        // round ones of 16 px do, under cut corners of 20 and under round ones of 22)
-        let rad = match spec().corners {
-            Corners::Cut | Corners::Round => ui_px(16.0),
-            Corners::Square => 0,
-        };
-        if n == 1 {
-            canvas_round_rect(c, s, rad, 0, true, 0);
-        } else if on == 0 {
-            canvas_round_rect(c, s, rad, 0, true, 0);
-            canvas_fill(c, Rect { x: s.x + rad, y: s.y, w: s.w - rad, h: s.h }, 0);
-        } else if on == n - 1 {
-            canvas_fill(c, Rect { x: s.x, y: s.y, w: s.w - rad, h: s.h }, 0);
-            canvas_round_rect(c, s, rad, 0, true, 0);
-        } else {
-            canvas_fill(c, s, 0);
-        }
+        // (the whole card in black, as far as the picked segment goes: at the strip's ends it has the card's own corners)
+        let clip = c.clip;
+        canvas_set_clip(c, rect_intersect(clip, seg(on)));
+        settings_card(c, r, ButtonStyle::Selected);
+        canvas_set_clip(c, clip);
     }
     settings_card(c, r, ButtonStyle::Plain);
     for i in 1..n {
@@ -9156,6 +9170,10 @@ fn toast_floor(a: &App) -> i32 {
     } else {
         &s.hits
     };
+    toast_clear_of(a, l)
+}
+/// The top of the controls in `l` that a toast in its usual place would cover, for one to stay above; 0 where it covers none.
+pub(crate) fn toast_clear_of(a: &App, l: &HitList) -> i32 {
     // (A toast of two lines is taller: the band is as tall as the toast up now, else one line.)
     let t = ui_toast_rect(
         Rect::new(0, 0, a.w, a.h),
@@ -10582,6 +10600,7 @@ fn act(a: &mut App, h: &Hit) {
             let tool = a.settings.current_tool;
             pensettings_open(a, tool);
         }
+        H_PROFILE => crate::profile::profile_open(a),
         H_SET_PROFILE => {
             let from_settings = lib(a).modal == Modal::Settings && !lib(a).settings_return_editor;
             lib(a).reopen_settings = from_settings;
@@ -13721,6 +13740,7 @@ pub fn library_probe(a: &mut App, key: &str, out: &mut String, cap: usize) -> i3
                 H_APPS_PREV => "apps.prev", H_APPS_NEXT => "apps.next", H_APPS_MANAGE => "apps.manage",
                 H_APP => "app.", H_FILTER => "filter.", H_SORT => "sort", H_SORT_PICK => "sort.",
                 H_SEARCH => "search",
+                H_PROFILE => "profile",
                 H_PREV => "prev", H_NEXT => "next",
                 H_ABOUT_PREV => "about.prev", H_ABOUT_NEXT => "about.next",
                 H_ABOUT_ROW => "about.row.",
@@ -14529,6 +14549,83 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
     }
 
+    // The profile page's button on the home (#662): left of Search once there is a name or a picture, a card for the one and
+    // the picture itself for the other, and nothing else of the home is moved by it. None in a folder, and none for someone
+    // who has begun no page.
+    #[test]
+    fn the_home_has_the_owners_picture_once_there_is_one() {
+        use crate::profilefile::{profile_load, profile_part_save, profile_save, Art, Part};
+        crate::profilefile::tests::root("home-door");
+        let mut nb = NotebookInfo::default();
+        assert_eq!(store_create("A", "School", PAPER_BLANK, &mut nb), 0);
+        let mut a = pen_record_app();
+        a.scr = ScreenId::Library;
+        settings_default(&mut a.settings);
+        lib(&mut a).modal = Modal::None;
+        let home = |a: &mut App, folder: &str| {
+            lib(a).cur_folder.set(folder);
+            reload(a);
+            redraw(a, RefreshMode::Ui);
+            let hits: Vec<(i32, i32, Rect)> = lib(a).hits.h.iter().filter(|h| h.id != H_PROFILE).map(|h| (h.id, h.arg, h.r)).collect();
+            (probe(a, "home.header"), hits, lib(a).hits.h.iter().find(|h| h.id == H_PROFILE).map(|h| h.r))
+        };
+        for (lang, theme) in ["en", "es", "ja", "pl"].into_iter().flat_map(|l| UiTheme::ALL.map(|t| (l, t))) {
+            i18n_apply(lang);
+            ui_set_theme(theme);
+            for (w, h, dpi) in [(1860, 2480, 300.0), (2480, 1860, 300.0), (1404, 1872, 300.0), (1872, 1404, 300.0), (1404, 1872, 227.0), (1872, 1404, 227.0)] {
+                ui_init(dpi);
+                (a.w, a.h, a.dpi) = (w, h, dpi);
+                assert_eq!(canvas_init(&mut a.screen, w, h), 0);
+                let mut p = profile_load();
+                p.name.clear();
+                profile_save(&mut p).unwrap();
+                profile_part_save(Part::Picture, None).unwrap();
+                let (header, plain, door) = home(&mut a, "");
+                let without = a.screen.clone();
+                assert_eq!((header.as_str(), door), ("title search settings", None));
+                p.name = "Wren Halloway".into();
+                profile_save(&mut p).unwrap();
+                let (header, named, door) = home(&mut a, "");
+                let at = format!("{lang} {theme:?} {w}x{h} at {dpi}");
+                assert_eq!((header.as_str(), &named), ("title profile search settings", &plain), "{at}");
+                let search = named.iter().find(|h| h.0 == H_SEARCH).unwrap().2;
+                let r = door.unwrap();
+                assert!(r.w == search.w && r.h == search.h && r.y == search.y && r.x + r.w < search.x, "{at}: {r:?} beside {search:?}");
+                // (the title is drawn as it was without it, whole, and clear of the button)
+                let title = |c: &Canvas, y: i32| c.px[(y * c.stride) as usize..(y * c.stride + r.x) as usize].to_vec();
+                let mut end = 0;
+                for y in r.y..r.y + r.h {
+                    let row = title(&a.screen, y);
+                    assert_eq!(row, title(&without, y), "{at}: the title is another one");
+                    end = end.max(row.iter().rposition(|v| *v < 128).unwrap_or(0) as i32);
+                }
+                assert!(end > gui_margin() && end + ui_px(20.0) <= r.x, "{at}: the title ends at {end}, the button begins at {}", r.x);
+                let shot = |a: &App| (r.y..r.y + r.h).flat_map(|y| (r.x..r.x + r.w).map(move |x| (x, y))).map(|(x, y)| a.screen.px[(y * a.screen.stride + x) as usize]).collect::<Vec<_>>();
+                let card = shot(&a);
+                let art = |v: u8| Art::Pixels(PixGrid { w: 16, h: 16, cells: vec![v; 256] });
+                profile_part_save(Part::Picture, Some(&art(15))).unwrap();
+                assert_eq!(home(&mut a, "").2, door, "{at}");
+                let dark = shot(&a);
+                // (another picture is another one here at once, and it is there without a name too)
+                profile_part_save(Part::Picture, Some(&art(3))).unwrap();
+                p.name.clear();
+                profile_save(&mut p).unwrap();
+                assert_eq!(home(&mut a, "").2, door, "{at}");
+                assert!(dark != card && shot(&a) != dark, "{at}");
+                assert_eq!(home(&mut a, "School").2, None, "{at}");
+            }
+        }
+        home(&mut a, "");
+        act(&mut a, &Hit { id: H_PROFILE, ..Default::default() });
+        assert_eq!(a.scr, ScreenId::Profile);
+        crate::profile::profile_back(&mut a);
+        assert_eq!(a.scr, ScreenId::Library);
+        i18n_apply("en");
+        ui_set_theme(UiTheme::Gothic);
+        ui_init(300.0);
+        library_free(&mut a);
+    }
+
     // The home row's even squares (#332), for 1 to 12 apps, upright and sideways: as many apps as fit before Show
     // All, every square the same size and every step the same, the paper between two at least 40 px, the first at
     // the left margin and Show All, always the last, at the right margin (within the pixels whole steps leave), and
@@ -14683,7 +14780,18 @@ mod tests {
                     assert_eq!(canvas_init(&mut c, 1000, 200), 0);
                     canvas_fill(&mut c, Rect::new(0, 0, 1000, 200), 255);
                     let r = Rect::new(20, 30, 960, ui_px(118.0));
+                    settings_strip(&mut c, r, n, -1);
+                    let none = c.px.clone();
+                    canvas_fill(&mut c, Rect::new(0, 0, 1000, 200), 255);
                     let s = settings_strip(&mut c, r, n, on)[on as usize];
+                    // (and nothing outside it: the strip is as wide in every row as with none picked)
+                    for y in r.y..r.y + r.h {
+                        let ends = |px: &[u8]| {
+                            let row = &px[(y * c.stride) as usize..][..1000];
+                            (row.iter().position(|&p| p < 255), row.iter().rposition(|&p| p < 255))
+                        };
+                        assert_eq!(ends(&c.px), ends(&none), "{theme:?}, {dpi} dpi, segment {on} of {n}: outside the outline in row {}", y - r.y);
+                    }
                     for y in r.y..r.y + r.h {
                         let row: Vec<u8> = (s.x..s.x + s.w).map(|x| c.px[(y * c.stride + x) as usize]).collect();
                         // (from the end that is the strip's; both, where the segment is the whole strip)
@@ -14700,7 +14808,7 @@ mod tests {
         ui_set_theme(was);
     }
 
-    // The same strip at three densities, in both themes (recorded on 65ab28c9).
+    // The same strip at three densities, in both themes (recorded with the picked end in the card's own corners, #662).
     #[cfg(all(target_arch = "aarch64", target_os = "macos"))] // (the machine the values were recorded on)
     #[test]
     fn a_strip_draws_what_it_drew() {
@@ -14709,7 +14817,7 @@ mod tests {
                 settings_strip(c, Rect::new(20, 20 + 170 * k as i32, 960, ui_px(118.0)), n, on);
             }
         });
-        assert_eq!(crcs, [[0x098e79ff, 0xdceb0566], [0x5eba1391, 0xb0b714e7], [0x3d6c8fca, 0x140ee426]], "{crcs:#010x?}");
+        assert_eq!(crcs, [[0xbae025b0, 0xa85b4ebd], [0xbdafbe63, 0xfcb8e2bf], [0xb3a25126, 0x86abb48a]], "{crcs:#010x?}");
     }
 
     // The home's bands at every status bar size, upright and sideways, in both themes, in English and in Polish (whose

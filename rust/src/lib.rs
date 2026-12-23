@@ -179,14 +179,18 @@ pub mod relief; // square panels in whole units: raised boxes, wells, grooves, t
 pub mod savedpens; // saved pens: the pen in use under a name, in the tool picker and pinned (2.4, #397)
 pub mod stickersheet; // the Stickers sheet: the sticker library's tiles, a tap places one (2.4, issue #403)
 pub mod pixelart; // pixel art: the pixel editor over the page and its cell strokes (2.4, issue #406)
+pub mod inkbox; // ink in a box: a sheet with an area to write or draw in (issue #662, Rust only)
 pub mod live;
 pub mod live_keys;
+pub mod liveink; // a stroke under the pen, the same on a page and in an ink box (issue #662, Rust only)
 pub mod pagesview;
 pub mod panel; // header only
 pub mod pensettings;
 pub mod profile; // the Profile screen: the page shown, and the ink counted into it (issue #659, Rust only)
+pub mod profileedit; // what the owner changes on the profile page, and the steps that take it back (issue #662, Rust only)
 pub mod profilefile; // the owner's profile as it is kept: root/profile/ (issue #659, Rust only)
 pub mod profilelayout; // the profile page's three layouts, and where its blocks go in one (issue #659, Rust only)
+pub(crate) mod profilesheets; // the sheets of the profile page: You, Layout, Add, and what its blocks show (issue #662, Rust only)
 pub mod profileview; // the profile page drawn: its table of blocks, the marks and their seals (issue #659, Rust only)
 pub mod settingsmenu; // Settings' categories and rows as data (Rust only)
 pub mod share;
@@ -294,6 +298,7 @@ pub mod prelude {
     pub use crate::clipboard::*;
     pub use crate::stickers::*;
     pub use crate::linkoutline::*;
+    pub use crate::liveink::*;
     pub use crate::light::*;
     pub use crate::linkbar::*;
     pub use crate::linkcard::*;

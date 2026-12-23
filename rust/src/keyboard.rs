@@ -22,6 +22,8 @@
 use crate::prelude::*;
 
 pub const KB_TEXT_MAX: usize = 96;
+/// The room of a keyboard with a limit in characters (keyboard_open_limited): 63 of any script, four bytes each.
+pub const KB_TEXT_ROOM: usize = 256;
 
 #[repr(i32)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -112,7 +114,11 @@ pub struct Keyboard {
     /// a password: its text is drawn masked, never copied, and wiped when the keyboard closes
     pub secret: bool,
     pub title: FixedStr<64>,
-    pub text: FixedStr<KB_TEXT_MAX>,
+    /// (KB_TEXT_MAX bytes of it at the most, or with a `limit` all of them: text_cap)
+    pub text: FixedStr<KB_TEXT_ROOM>,
+    /// the most characters the text takes, how many it has shown at the line's end ("31 of 60"); 0: as many as go in
+    /// KB_TEXT_MAX bytes, and no count
+    pub limit: i32,
     /// the shift key's state (keyboard_open starts every keyboard with it off)
     pub shift: KbShift,
     /// the kana page in katakana (カ toggles it): the pad types カ キ ク, not か き く
@@ -388,8 +394,8 @@ fn change_last(kb: &mut Keyboard, f: fn(u32) -> u32) {
     }
     let mut enc = [0u8; 4];
     let n = utf8_put(ch, &mut enc);
-    if b.len() - (end - start) + n < KB_TEXT_MAX {
-        let mut buf = [0u8; KB_TEXT_MAX];
+    if b.len() - (end - start) + n < text_cap(kb) {
+        let mut buf = [0u8; KB_TEXT_ROOM];
         buf[..start].copy_from_slice(&b[..start]);
         buf[start..start + n].copy_from_slice(&enc[..n]);
         let tail = b.len() - end;
@@ -442,6 +448,19 @@ fn has_selection(kb: &Keyboard) -> bool {
     s < e
 }
 
+// The bytes the text may have, its NUL among them.
+fn text_cap(kb: &Keyboard) -> usize {
+    if kb.limit > 0 { KB_TEXT_ROOM } else { KB_TEXT_MAX }
+}
+// How many characters more it takes with its selection replaced: any number where there is no limit.
+fn chars_left(kb: &Keyboard) -> usize {
+    if kb.limit <= 0 {
+        return usize::MAX;
+    }
+    let (s, e) = keyboard_selection(kb);
+    (kb.limit as usize).saturating_sub(utf8_count(&kb.text.as_str()[..s]) + utf8_count(&kb.text.as_str()[e..]))
+}
+
 // The selection (or the caret, with none) replaced by ins when the result fits, the caret after it and nothing
 // selected; false, and the text as it was, when it would not fit.
 fn replace_selection(kb: &mut Keyboard, ins: &[u8]) -> bool {
@@ -449,10 +468,11 @@ fn replace_selection(kb: &mut Keyboard, ins: &[u8]) -> bool {
     let (s, e) = keyboard_selection(kb);
     let b = kb.text.as_bytes();
     let n = b.len() - (e - s) + ins.len();
-    if n >= KB_TEXT_MAX {
+    // (delete always fits, also in a text that was longer than its limit)
+    if n >= text_cap(kb) || (!ins.is_empty() && ins.iter().filter(|&&b| (b & 0xC0) != 0x80).count() > chars_left(kb)) {
         return false;
     }
-    let mut buf = [0u8; KB_TEXT_MAX];
+    let mut buf = [0u8; KB_TEXT_ROOM];
     buf[..s].copy_from_slice(&b[..s]);
     buf[s..s + ins.len()].copy_from_slice(ins);
     buf[s + ins.len()..n].copy_from_slice(&b[e..]);
@@ -545,8 +565,9 @@ fn paste(kb: &mut Keyboard) -> bool {
     }
     norm(kb);
     let (s, e) = keyboard_selection(kb);
-    let room = KB_TEXT_MAX - 1 - (kb.text.len() - (e - s));
-    let mut n = ins.len().min(room);
+    let room = text_cap(kb) - 1 - (kb.text.len() - (e - s));
+    let most = ins.iter().enumerate().filter(|(_, &b)| (b & 0xC0) != 0x80).nth(chars_left(kb)).map_or(ins.len(), |(i, _)| i);
+    let mut n = most.min(room);
     while n > 0 && n < ins.len() && (ins[n] & 0xC0) == 0x80 {
         n -= 1;
     }
@@ -666,9 +687,9 @@ fn utf8_count(s: &str) -> usize {
     s.bytes().filter(|&b| (b & 0xC0) != 0x80).count()
 }
 
-// Copies the valid characters of src into dst (cap bytes with the terminator), dropping control
+// Copies the valid characters of src into dst (cap bytes with the terminator, N at the most), dropping control
 // characters and broken UTF-8 and stopping before a character that would not fit.
-fn copy_text<const N: usize>(dst: &mut FixedStr<N>, src: &[u8]) {
+fn copy_text<const N: usize>(dst: &mut FixedStr<N>, src: &[u8], cap: usize) {
     let mut buf = [0u8; N];
     let mut n = 0usize;
     // (src is a C string: it ends at the first NUL)
@@ -679,7 +700,7 @@ fn copy_text<const N: usize>(dst: &mut FixedStr<N>, src: &[u8]) {
             continue;
         };
         if cp >= 32 && !(0x7F..0xA0).contains(&cp) {
-            if n + len >= N {
+            if n + len >= N.min(cap) {
                 break;
             }
             buf[n..n + len].copy_from_slice(&s[..len]);
@@ -1188,10 +1209,24 @@ pub fn keyboard_open(kb: &mut Keyboard, title: &str, initial: &[u8]) {
     kb.secret = false;
     kb.pressed_key = -1;
     kb.flick = 0;
-    copy_text(&mut kb.title, title.as_bytes());
-    copy_text(&mut kb.text, initial);
+    copy_text(&mut kb.title, title.as_bytes(), KB_TEXT_MAX);
+    copy_text(&mut kb.text, initial, KB_TEXT_MAX);
     kb.caret = kb.text.len(); // (after the name: typing goes on from its end, as it always has)
     kb.anchor = kb.caret;
+}
+
+/// The same keyboard for a text of at most `limit` characters (not bytes: 60 kana as well as 60 letters), 60 or fewer,
+/// with how many it has shown at the text line's end. Its text is read with keyboard_limited_text.
+pub fn keyboard_open_limited(kb: &mut Keyboard, title: &str, initial: &str, limit: usize) {
+    keyboard_open(kb, title, b"");
+    kb.limit = limit.min((KB_TEXT_ROOM - 1) / 4) as i32;
+    copy_text(&mut kb.text, crate::profilefile::profile_text(initial, kb.limit as usize).as_bytes(), KB_TEXT_ROOM);
+    kb.caret = kb.text.len();
+    kb.anchor = kb.caret;
+}
+/// What was typed on it, made fit to be kept and shown (profilefile.rs profile_text).
+pub fn keyboard_limited_text(kb: &Keyboard) -> String {
+    crate::profilefile::profile_text(kb.text.as_str(), kb.limit.max(0) as usize)
 }
 
 /// Selects the whole text, the caret at its start: typing replaces it. A notebook's name is opened this way
@@ -1337,10 +1372,25 @@ fn text_line(kb: &Keyboard) -> (Rect, FontFace, f32) {
     let f = ui_well_room(field_rect(kb.area, kb.page));
     let ts = ui_text_size();
     let title = kb.title.as_str();
-    let tw = if !title.is_empty() { font_measure(FontFace::Bold, ts, title) + ui_px(30.0) } else { 0 };
-    let tr = Rect { x: f.x + ui_px(24.0) + tw, y: f.y, w: f.w - ui_px(48.0) - tw, h: f.h };
+    let (title_px, after) = title_look(kb);
+    let tw = if !title.is_empty() { font_measure(FontFace::Bold, title_px, title) + after } else { 0 };
+    let count = count_shown(kb).map_or(0, |t| font_measure(FontFace::Regular, ui_small_size(), &t) + ui_px(24.0));
+    let tr = Rect { x: f.x + ui_px(24.0) + tw, y: f.y, w: f.w - ui_px(48.0) - tw - count, h: f.h };
     let (face, size) = if kb.page == 4 { (FontFace::Bold, ts) } else { (FontFace::Regular, ts * 1.1) };
     (tr, face, size)
+}
+
+// The size of the title before the text, and the room after it. Where bold looks as the text does, a title beside a count is
+// as small as that, and further from the text: else the two read as one.
+fn title_look(kb: &Keyboard) -> (f32, i32) {
+    if kb.limit > 0 && !font_has_bold() { (ui_small_size(), ui_px(40.0)) } else { (ui_text_size(), ui_px(30.0)) }
+}
+
+// How many characters the text has of the most it takes, for a keyboard with a limit.
+fn count_shown(kb: &Keyboard) -> Option<String> {
+    // TRANSLATORS: at the end of the line one types on the keyboard, how many characters it has, of the most it takes: "31 of
+    // 60" (about 200 px at 34 px).
+    (kb.limit > 0).then(|| cformat!(tr("%d of %d"), utf8_count(kb.text.as_str()) as i32, kb.limit))
 }
 
 // The last character boundary from `at` whose text from `at` fits in room: how much of the text the line shows.
@@ -1435,11 +1485,14 @@ pub fn keyboard_draw(kb: &mut Keyboard, c: &mut Canvas, screen: Rect) -> Rect {
     let f = field_rect(area, kb.page);
     ui_well(c, f, ui_px(12.0), 0, ui_px(3.0));
     let f = ui_well_room(f);
-    let ts = ui_text_size();
     let title = kb.title.as_str();
     let (tr, face, size) = text_line(kb);
     if !title.is_empty() {
-        font_draw_left(c, FontFace::Bold, ts, Rect { x: f.x + ui_px(24.0), y: f.y, w: tr.x - f.x - ui_px(24.0), h: f.h }, title, 0);
+        font_draw_left(c, FontFace::Bold, title_look(kb).0, Rect { x: f.x + ui_px(24.0), y: f.y, w: tr.x - f.x - ui_px(24.0), h: f.h }, title, 0);
+    }
+    if let Some(t) = count_shown(kb) {
+        let w = font_measure(FontFace::Regular, ui_small_size(), &t);
+        font_draw_left(c, FontFace::Regular, ui_small_size(), Rect { x: f.x + f.w - ui_px(24.0) - w, w: w + 1, ..f }, &t, ui_gray(96));
     }
     // The text from kb.scroll, as much as fits: the caret always in view (text_scroll), and with it at the end, as
     // it is while a name is typed, the text's tail, as it always was. A password is drawn as stars, one for each
@@ -3348,6 +3401,82 @@ mod tests {
             }
         }
         i18n_set("en");
+        ui_set_theme(UiTheme::Gothic);
+    }
+
+    fn limited(initial: &str, limit: usize) -> Keyboard {
+        let mut kb = Keyboard::default();
+        keyboard_open_limited(&mut kb, "Line", initial, limit);
+        kb.area = keyboard_area(&kb, Rect { x: 0, y: 0, w: 1860, h: 2480 });
+        kb
+    }
+
+    /// A keyboard with a limit counts characters, not bytes: sixty kana go in, and a sixty-first of anything does not,
+    /// typed or pasted. Any other keyboard has its room in bytes, and no count.
+    #[test]
+    fn a_limit_is_in_characters() {
+        let mut kb = limited("", 60);
+        assert_eq!(count_shown(&kb).as_deref(), Some("0 of 60"));
+        for _ in 0..70 {
+            input(&mut kb, KbInput::Char(0x3042));
+        }
+        assert_eq!((kb.text.as_str().chars().count(), kb.text.len()), (60, 180));
+        assert_eq!(count_shown(&kb).as_deref(), Some("60 of 60"));
+        assert_eq!(input(&mut kb, KbInput::Char('a' as u32)), KbResult::None, "full");
+        // (its modifier changes the last kana where it is, and a selection's room is there again)
+        press_code(&mut kb, KB_KEY_BKSP);
+        press_code(&mut kb, 0x304B);
+        press_code(&mut kb, KB_KEY_KANA_MOD);
+        assert!(kb.text.as_str().ends_with('\u{304C}') && kb.text.as_str().chars().count() == 60);
+        input(&mut kb, KbInput::SelectAll);
+        keyboard_clipboard_set(&"\u{1f600}".repeat(80));
+        assert_eq!(press_code(&mut kb, KB_KEY_PASTE), KbResult::Changed);
+        assert_eq!((kb.text.as_str().chars().count(), kb.text.len()), (60, 240));
+        input(&mut kb, KbInput::Left(false));
+        assert_eq!(press_code(&mut kb, KB_KEY_PASTE), KbResult::None, "nothing more goes in");
+        keyboard_clipboard_set("");
+        // what is there opens cut to the limit, and between two characters
+        assert_eq!(limited(&"\u{3042}b".repeat(20), 24).text.as_str(), "\u{3042}b".repeat(12));
+        let mut kb = opened("\u{3042}".repeat(60).as_bytes());
+        assert_eq!((kb.text.as_str().chars().count(), count_shown(&kb)), (31, None));
+        assert_eq!(input(&mut kb, KbInput::Char(0x3042)), KbResult::None);
+    }
+
+    /// What was typed is kept as the page takes it: no control, nothing that draws as nothing, no space at the ends.
+    #[test]
+    fn a_limited_text_is_cleaned() {
+        let mut kb = limited("  Ink\u{200b}\u{202e} on paper ", 60);
+        assert_eq!(kb.text.as_str(), "Ink on paper");
+        for c in [' ', ' ', '\u{200f}'] {
+            input(&mut kb, KbInput::Char(c as u32));
+        }
+        assert_eq!(keyboard_limited_text(&kb), "Ink on paper");
+        assert_eq!(limited("Wren Halloway of the North Shore", 24).text.as_str(), "Wren Halloway of the Nor");
+    }
+
+    /// The count stands at the line's end with the text clear of it, in every theme, on the narrowest screen too, and a tap on
+    /// the text still finds its character.
+    #[test]
+    fn the_count_stands_beside_the_line() {
+        assert_eq!(font_init(), 0);
+        for th in UiTheme::ALL {
+            ui_set_theme(th);
+            for (w, h) in [(1860, 2480), (1404, 1872)] {
+                let mut kb = limited(&"mw".repeat(30), 60);
+                let mut c = Canvas::default();
+                canvas_init(&mut c, w, h);
+                canvas_fill(&mut c, Rect { x: 0, y: 0, w, h }, 255);
+                keyboard_draw(&mut kb, &mut c, Rect { x: 0, y: 0, w, h });
+                let (tr, ..) = text_line(&kb);
+                let f = ui_well_room(field_rect(kb.area, 0));
+                let count = font_measure(FontFace::Regular, ui_small_size(), "60 of 60");
+                assert!(tr.x + tr.w + count <= f.x + f.w - ui_px(24.0) && tr.w > w / 4, "{th:?} {w}: {tr:?} in {f:?}");
+                // (the white between the two: nothing of the text is in it)
+                let gap = Rect { x: f.x + f.w - ui_px(24.0) - count - ui_px(12.0), y: f.y + ui_px(20.0), w: ui_px(8.0), h: f.h - ui_px(40.0) };
+                assert!((gap.y..gap.y + gap.h).all(|y| (gap.x..gap.x + gap.w).all(|x| c.px[(y * c.stride + x) as usize] == 255)), "{th:?} {w}");
+                assert_eq!(caret_at_x(&kb, (tr.x + tr.w + count) as f32), 60);
+            }
+        }
         ui_set_theme(UiTheme::Gothic);
     }
 }

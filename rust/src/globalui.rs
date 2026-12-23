@@ -341,6 +341,10 @@ pub fn gui_header(
     back: bool,
     actions: &[(IconKind, i32)],
 ) -> (GuiHeader, Vec<(Rect, i32)>) {
+    gui_header_beside(c, aw, title, back, actions, 0)
+}
+/// The same with `room` px left free at its right end, past its actions, for a control its caller draws there.
+pub fn gui_header_beside(c: &mut Canvas, aw: i32, title: &str, back: bool, actions: &[(IconKind, i32)], room: i32) -> (GuiHeader, Vec<(Rect, i32)>) {
     let m = gui_margin();
     let top = gui_status_h();
     let th = gui_head_h();
@@ -353,7 +357,7 @@ pub fn gui_header(
     // The title and every round button share one vertical axis: the buttons' centres are the title
     // band's centre, whichever theme and title size is in use.
     let by = top + (th - bh) / 2;
-    let mut rx = aw - m;
+    let mut rx = aw - m - room;
     let mut rects = Vec::with_capacity(actions.len());
     for &(icon, id) in actions.iter().rev() {
         let r = Rect::new(rx - bh, by, bh, bh);
@@ -951,6 +955,14 @@ pub fn gui_popup(
     title: &str,
     items: &[GuiPopupItem<'_>],
 ) -> Vec<Rect> {
+    popup(c, screen, anchor, title, items, spec().label_fit == LabelFit::Together, false)
+}
+/// The same as wide as its longest label needs, so that every label has one size in any theme; and under its anchor, from its
+/// left edge on, over it only where there is no room under it.
+pub fn gui_popup_even(c: &mut Canvas, screen: Rect, anchor: Rect, title: &str, items: &[GuiPopupItem<'_>]) -> Vec<Rect> {
+    popup(c, screen, anchor, title, items, true, true)
+}
+fn popup(c: &mut Canvas, screen: Rect, anchor: Rect, title: &str, items: &[GuiPopupItem<'_>], even: bool, under: bool) -> Vec<Rect> {
     let pad = ui_px(16.0);
     let row_h = ui_px(84.0);
     let row_gap = ui_px(4.0);
@@ -962,16 +974,20 @@ pub fn gui_popup(
         .max()
         .unwrap_or(0);
     // (the longest label keeps the others' size where they keep one: with the rows' own margins it has the room)
-    let own = match spec().label_fit {
-        LabelFit::Each => 0,
-        LabelFit::Together => 2 * pad,
-    };
+    let own = if even { 2 * pad } else { 0 };
     let w = (label_w + icon_w + 2 * pad + own)
         .max(ui_px(440.0))
         .min(screen.w - 2 * ui_px(18.0));
     let n = items.len() as i32;
     let h = 2 * pad + title_h + n * row_h + (n - 1).max(0) * row_gap;
-    let card = popup_place(screen, anchor, w, h);
+    let mut card = popup_place(screen, anchor, w, h);
+    if under {
+        let (m, low) = (ui_px(24.0), anchor.y + anchor.h + ui_px(18.0));
+        card.x = anchor.x.min(screen.x + screen.w - m - w).max(screen.x + m);
+        if low + h <= screen.y + screen.h - m {
+            card.y = low;
+        }
+    }
     ui_panel(c, card, gui_radius(), ui_px(4.0));
     if !title.is_empty() {
         // (over the rows' icons where dots run along the panel's left)

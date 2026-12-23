@@ -26,6 +26,8 @@ pub struct NotebookPicker {
     /// picking one of a notebook's pages as a page template (issue #195, the Templates sheet's From a
     /// notebook...): a tap on a page picks it
     pub pages: bool,
+    /// `pages`, for its ink: a work on the profile page
+    ink: bool,
 }
 /// What a tap said: nothing yet, Back from the top, a link target, or (copying) a notebook id and the
 /// page index the copies go before (its page count: at the end); (pages) a notebook id and the page
@@ -57,6 +59,14 @@ impl NotebookPicker {
         self.pages=true;
         true
     }
+    /// The same for a drawing to show on the profile page.
+    pub fn start_ink(&mut self)->bool {
+        if !self.start_pages("") {return false;}
+        self.ink=true;
+        true
+    }
+    /// The page picked was not one to use: still open over its notebook's pages.
+    pub fn again(&mut self) {self.open=true;}
     pub fn draw(&mut self,a:&mut App) {
         hits_clear(&mut self.hits);
         let w=a.w;let h=a.h;let u=ui_px;
@@ -69,6 +79,9 @@ impl NotebookPicker {
             // TRANSLATORS: the title of the pick the Templates sheet's From a notebook... tile opens (issue
             // #195), while the notebook whose page it takes is picked.
             title=tr("From a notebook").to_string();
+            // TRANSLATORS: the title of the pick of a drawing to show on the profile page, while the notebook it is in is
+            // picked; and, in the choice before it, the one that is not Stickers.
+            if self.ink {title=tr("A notebook page").to_string();}
         }
         let end_button=self.copying && self.selected.is_some();
         let tw=if end_button {w-u(250.0)-u(450.0)} else {w-u(250.0)};
@@ -76,7 +89,14 @@ impl NotebookPicker {
         if self.pages {
             // TRANSLATORS: the line under the title of the pick From a notebook... opens (small text, nearly
             // the screen's width): first while picking the notebook, then over its pages.
-            let hint=if self.selected.is_some() {tr("Tap the page to use as this page's template.")} else {tr("Pick the notebook whose page it takes.")};
+            let hint=match (self.ink,self.selected.is_some()) {
+                (false,true)=>tr("Tap the page to use as this page's template."),
+                (false,false)=>tr("Pick the notebook whose page it takes."),
+                // TRANSLATORS: the same line where a drawing for the profile page is picked: a copy of the page's ink is made,
+                // without the paper, the PDF or the photo under it.
+                (true,true)=>tr("Tap the page to show. Its ink is copied, not its paper."),
+                (true,false)=>tr("Pick the notebook the drawing is in."),
+            };
             font_draw_left(&mut a.screen,FontFace::Regular,ui_small_size(),Rect::new(u(50.0),u(165.0),w-u(100.0),u(55.0)),hint,0);
         }
         if self.copying {
@@ -186,6 +206,17 @@ impl NotebookPicker {
     }
     /// The previews generation its tiles were drawn at.
     pub fn previews_generation(&self)->u64 {self.cache.generation()}
+    /// Back, by a key or a controller: the notebooks again, then the folder over this one; false from the top, where it
+    /// closes.
+    pub fn back(&mut self,a:&mut App)->bool {
+        if self.selected.take().is_none() {
+            if self.folder.is_empty() {self.open=false;return false;}
+            self.folder=store_folder_parent(&self.folder).to_string();
+        }
+        self.screen=0;
+        self.draw(a);app_invalidate_all(a,RefreshMode::Ui);
+        true
+    }
     pub fn pointer(&mut self,a:&mut App,ph:i32,e:&InEvent)->NotebookPick {
         if ph==0 {press_begin(&mut self.press,e.x,e.y,e.t_ms);if let Some(hit)=hits_find(&self.hits,e.x,e.y){app_press_feedback(a,hit.r);}return NotebookPick::None;}
         press_move(&mut self.press,e.x,e.y);if ph!=2{return NotebookPick::None;}
@@ -212,5 +243,48 @@ impl NotebookPicker {
         else if let Some(n)=name.strip_prefix("book."){(4,self.books.iter().position(|b|b.id==n)? as i32)}
         else{return None};
         self.hits.h.iter().find(|h|h.id==id&&h.arg==arg).map(|h|((h.r.x+h.r.w/2)as f32,(h.r.y+h.r.h/2)as f32))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // The pick of a drawing for the profile page: Back goes from the pages to the notebooks, from a folder to the one over it,
+    // and from the top out; and a page that was no use leaves the notebook's pages open for another.
+    #[test]
+    fn a_drawing_is_picked_and_back_goes_one_step() {
+        crate::profilefile::tests::root("picker-ink");
+        assert_eq!(font_init(), 0);
+        ui_init(300.0);
+        let mut nb=NotebookInfo::default();
+        assert_eq!(store_create("Tide tables", "Coast", PAPER_BLANK, &mut nb), 0);
+        let mut a=App {w:1860,h:2480,dpi:300.0,..App::default()};
+        assert_eq!(canvas_init(&mut a.screen, a.w, a.h), 0);
+        #[cfg(feature="sim")]
+        {
+            let (mut w,mut h)=(0,0);
+            crate::sim_sdl::display_set_orientation(0,&mut w,&mut h);
+        }
+        let mut p=NotebookPicker::default();
+        assert!(p.start_ink() && p.ink && p.pages);
+        let tap=|p:&mut NotebookPicker,a:&mut App,name:&str| {
+            p.draw(a);
+            let (x,y)=p.point(name).unwrap_or_else(||panic!("no {name}"));
+            p.pointer(a,0,&InEvent {x,y,..InEvent::default()});
+            p.pointer(a,2,&InEvent {x,y,..InEvent::default()})
+        };
+        tap(&mut p,&mut a,"folder.Coast");
+        tap(&mut p,&mut a,&format!("book.{}",nb.id.as_str()));
+        assert!(p.selected.is_some());
+        let NotebookPick::Page(id,0)=tap(&mut p,&mut a,"page.1") else {panic!("no page")};
+        assert_eq!((id.as_str(),p.open),(nb.id.as_str(),false));
+        p.again();
+        assert!(p.open && p.selected.is_some());
+        assert!(p.back(&mut a) && p.selected.is_none() && p.folder=="Coast");
+        assert!(p.back(&mut a) && p.folder.is_empty() && p.open);
+        assert!(!p.back(&mut a) && !p.open);
+        // (what it says is its own, and the template's pick keeps its own)
+        assert!(p.start_pages("") && !p.ink);
     }
 }

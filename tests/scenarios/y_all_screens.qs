@@ -600,6 +600,51 @@ shot 09b-profile-sideways
 expect screen is profile
 rotate 0
 wait 100
+# (and while it is arranged: each of its sheets; tests/l10n/profile.qs has its boxes and pickers)
+tap profile arrange
+wait 600
+expect profile.state is arrange
+shot 09c-arrange
+tap profile masthead
+wait 100
+shot 09c-arrange-you
+rotate 1
+wait 100
+shot 09c-arrange-you-sideways
+rotate 0
+wait 100
+tap profile sheet.done
+wait 100
+tap profile layout
+wait 100
+shot 09c-arrange-layout
+tap profile sheet.done
+wait 100
+tap profile add
+wait 100
+shot 09c-arrange-add
+tap profile add.featured
+wait 100
+tap profile sheet.done
+wait 100
+tap profile featured
+wait 100
+shot 09c-arrange-featured
+tap profile sheet.done
+wait 100
+tap profile shelf
+wait 100
+shot 09c-arrange-shelf
+tap profile sheet.done
+wait 100
+tap profile ledger
+wait 100
+shot 09c-arrange-ledger
+tap profile sheet.done
+wait 100
+tap profile done
+wait 600
+expect profile.state is page
 tap 100 140
 wait 100
 expect library.sheet is settings

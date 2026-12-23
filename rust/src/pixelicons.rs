@@ -141,6 +141,24 @@ pub static PIXEL_SHAPES_OFF: PixelPicture = bits(&[
     "######...###.",
 ]);
 
+/// The profile page's, where its owner has no picture (ui.rs, `ui_card_icon`): a card with a picture on it and two lines.
+#[rustfmt::skip]
+pub static PIXEL_CARD: PixelPicture = bits(&[
+    ".............",
+    ".............",
+    "#############",
+    "#...........#",
+    "#.####......#",
+    "#.####.####.#",
+    "#.####......#",
+    "#.####.####.#",
+    "#...........#",
+    "#...........#",
+    "#############",
+    ".............",
+    ".............",
+]);
+
 #[rustfmt::skip]
 const DRAWN: [Drawn; IconKind::COUNT - 1] = [
     (IconKind::Pencil, [
