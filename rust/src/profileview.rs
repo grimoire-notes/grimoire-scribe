@@ -1017,7 +1017,7 @@ mod tests {
             line: "Notes, maps and small machines.".into(),
             paper: "dots".into(),
             blocks: all_blocks("ledger stamps featured shelf note"),
-            stamps: MARKS.iter().enumerate().map(|(i, m)| Earned { id: m.id.into(), month: Some(Month { y: 2026, m: i as u8 + 1 }) }).collect(),
+            stamps: MARKS.iter().enumerate().map(|(i, m)| Earned::new(m.id, Some(Month { y: 2026, m: i as u8 + 1 }))).collect(),
             since: Some(Month { y: 2025, m: 9 }),
             numbers: Some(Numbers { strokes: 1_128_400, pages: 11_212, notebooks: 137, pen: Some(TOOL_FINELINER.0), kinds: [739, 0, 267, 109, 97] }),
             works: ["Moth study".into(), "Harbour".into(), "The garden, mapped".into()],
@@ -1175,7 +1175,7 @@ mod tests {
         let shown = draw(&p, &parts, false).0;
         p.stamps.drain(..5);
         assert_eq!(draw(&p, &parts, false).0.px, shown.px);
-        p.stamps = vec![Earned { id: "walked-home".into(), month: None }, Earned { id: "every-pen".into(), month: None }];
+        p.stamps = vec![Earned::new("walked-home", None), Earned::new("every-pen", None)];
         assert_eq!(seals(&p), 1);
     }
 

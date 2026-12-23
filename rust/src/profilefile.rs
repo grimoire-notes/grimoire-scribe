@@ -20,6 +20,9 @@ pub const PROFILE_DIR: &str = "profile";
 pub const PROFILE_MAX_BYTES: usize = 1 << 20;
 pub const PROFILE_INI_MAX: usize = 64 << 10;
 const LOCAL_MAX: usize = 4 << 10;
+/// What drawing all the page's ink together may cost (page.rs page_cost): a quarter of what one page of a notebook may,
+/// for this one is drawn while its reader waits.
+pub const PROFILE_COST_MAX: f64 = PAGE_COST_MAX / 4.0;
 /// The version of profile.ini and local.ini, their first line.
 const VERSION: u32 = 1;
 
@@ -76,6 +79,13 @@ pub struct Numbers {
 pub struct Earned {
     pub id: String,
     pub month: Option<Month>,
+    /// what a later version wrote after these
+    rest: String,
+}
+impl Earned {
+    pub fn new(id: &str, month: Option<Month>) -> Earned {
+        Earned { id: id.to_string(), month, rest: String::new() }
+    }
 }
 
 /// A block of the page, by its word (profileview.rs BLOCKS has the ones this version draws), and after it the choices made
@@ -147,7 +157,7 @@ pub struct Profile {
     pub works: [String; PROFILE_WORKS],
     pub covers: [String; PROFILE_COVERS],
     pub stickers: Vec<StickerPlace>,
-    /// the lines with a key this version does not know
+    /// the lines with a key this version does not know, or with an id that none of its own is written like
     pub(crate) other: Vec<String>,
     pub(crate) keep: Keep,
 }
@@ -169,7 +179,7 @@ pub(crate) enum Keep {
 pub enum ProfileErr {
     /// the file there is a newer version's
     Newer,
-    /// the folder would hold more than PROFILE_MAX_BYTES
+    /// the folder would hold more than PROFILE_MAX_BYTES, or the text more than is read again
     TooLarge,
     /// the storage refused
     Write,
@@ -223,27 +233,32 @@ fn parse(b: &[u8]) -> Option<Profile> {
     let mut numbers = (Numbers::default(), false);
     for l in lines {
         let (key, v) = l.split_once('=').unwrap_or((l, ""));
-        let set = |to: &mut String| *to = word(v).unwrap_or_default();
+        // (a value that is an id, or begins with one. One written as none of ours is a later version's: the line is kept)
+        let (first, rest) = if matches!(key, "block" | "stamp") { v.split_once(' ').unwrap_or((v, "")) } else { (v, "") };
+        let (id, rest) = (word(first), rest.trim());
+        if id.is_none() && !v.trim().is_empty() && ["theme", "font", "layout", "paper", "block", "stamp"].contains(&key) {
+            p.other.push(l.to_string());
+        }
         match key {
             "name" => p.name = profile_text(v, PROFILE_NAME_MAX),
             "line" => p.line = profile_text(v, PROFILE_LINE_MAX),
-            "theme" => set(&mut p.theme),
-            "font" => set(&mut p.font),
-            "layout" => set(&mut p.layout),
-            "paper" => set(&mut p.paper),
+            "theme" => p.theme = id.unwrap_or(p.theme),
+            "font" => p.font = id.unwrap_or(p.font),
+            "layout" => p.layout = id.unwrap_or(p.layout),
+            "paper" => p.paper = id.unwrap_or(p.paper),
             // (an empty one is a page with its masthead alone)
             "block" => {
                 let blocks = p.blocks.get_or_insert_default();
-                let (w, choices) = v.split_once(' ').unwrap_or((v, ""));
-                if let Some(word) = word(w).filter(|w| blocks.len() < LINES_MAX && blocks.iter().all(|b| b.word != *w)) {
-                    blocks.push(BlockLine { word, choices: choices.trim().to_string() });
+                if let Some(word) = id.filter(|w| blocks.len() < LINES_MAX && blocks.iter().all(|b| b.word != *w)) {
+                    blocks.push(BlockLine { word, choices: rest.to_string() });
                 }
             }
-            "hide" => p.hide = v.split(' ').filter_map(word).take(LINES_MAX).collect(),
+            "hide" => p.hide = v.split(' ').filter(|w| !w.is_empty()).take(LINES_MAX).map(str::to_string).collect(),
             "stamp" => {
-                let (id, month) = v.split_once(' ').unwrap_or((v, ""));
-                if let Some(id) = word(id).filter(|id| p.stamps.len() < LINES_MAX && p.stamps.iter().all(|s| s.id != *id)) {
-                    p.stamps.push(Earned { id, month: Month::parse(month) });
+                let (first, after) = rest.split_once(' ').unwrap_or((rest, ""));
+                let month = Month::parse(first);
+                if let Some(id) = id.filter(|id| p.stamps.len() < LINES_MAX && p.stamps.iter().all(|s| s.id != *id)) {
+                    p.stamps.push(Earned { id, month, rest: if month.is_some() { after } else { rest }.to_string() });
                 }
             }
             "since" => p.since = Month::parse(v),
@@ -300,7 +315,8 @@ fn text(p: &Profile) -> String {
         line(&format!("sticker-{}", s.n), format!("{} {corner} {} {} {} {}", s.at, s.dx, s.dy, s.scale, s.rest).trim_end());
     }
     for s in &p.stamps {
-        line("stamp", format!("{} {}", s.id, s.month.map(Month::text).unwrap_or_default()).trim_end());
+        let words = [s.id.clone(), s.month.map(Month::text).unwrap_or_default(), s.rest.clone()];
+        line("stamp", &words.into_iter().filter(|w| !w.is_empty()).collect::<Vec<_>>().join(" "));
     }
     line("since", &p.since.map(Month::text).unwrap_or_default());
     if let Some(n) = &p.numbers {
@@ -360,29 +376,53 @@ fn load() -> Profile {
     }
 }
 
-/// How much the folder's plain files hold, less those at the names in `but`.
-fn folder_bytes(but: &[&str]) -> u64 {
-    let Ok(dir) = std::fs::read_dir(profile_dir()) else { return 0 };
-    dir.flatten()
-        .filter(|e| !but.iter().any(|n| e.file_name() == *n))
-        // (what was set aside is no part of the profile)
-        .filter(|e| !e.file_name().to_string_lossy().contains(".damaged-"))
-        .filter_map(|e| e.metadata().ok().filter(|m| m.is_file()).map(|m| m.len()))
-        .sum()
+/// Whether a file of the folder is one of the profile's, by its name. Another one, put there by hand or left by a write that
+/// was cut short, is none of its business: it takes none of its room.
+fn ours(name: &str) -> bool {
+    let stem = name.strip_suffix(".txt").or_else(|| name.strip_suffix(".qpg"));
+    name == INI || name == LOCAL || stem.is_some_and(|s| ["picture", "line", "note"].contains(&s) || place(s, "work", PROFILE_WORKS).or(place(s, "sticker", PROFILE_STICKERS)).is_some())
 }
 
-/// `data` at `name` in the folder, atomically, the folder made if it is not there; refused where it would make the
-/// folder larger than a profile may be.
-fn write(name: &str, data: &[u8]) -> Result<(), ProfileErr> {
-    if folder_bytes(&[name, &format!("{name}.tmp")]) + data.len() as u64 > PROFILE_MAX_BYTES as u64 {
-        qlog!("profile: %d bytes more than it may hold: not written", data.len() as i32);
+/// Whether `bytes` at `name` leave the folder no larger than a profile may be.
+fn fits(name: &str, bytes: usize) -> Result<(), ProfileErr> {
+    let others: u64 = std::fs::read_dir(profile_dir())
+        .into_iter()
+        .flat_map(|dir| dir.flatten())
+        .filter(|e| e.file_name() != name && e.file_name().to_str().is_some_and(ours))
+        .filter_map(|e| e.metadata().ok().filter(|m| m.is_file()).map(|m| m.len()))
+        .sum();
+    if others + bytes as u64 > PROFILE_MAX_BYTES as u64 {
+        qlog!("profile: %d bytes more than it may hold: not written", bytes as i32);
         return Err(ProfileErr::TooLarge);
     }
+    Ok(())
+}
+
+/// `data` at `name` in the folder, atomically, the folder made if it is not there. (`fits` was asked.)
+fn write(name: &str, data: &[u8]) -> Result<(), ProfileErr> {
     if mkdir_p(&profile_dir()) != 0 || write_file_atomic(&file(name), data) != 0 {
         qlog!("profile: could not be written");
         return Err(ProfileErr::Write);
     }
     Ok(())
+}
+
+/// One of the two texts written, at most the `cap` it is read back with: never over a newer version's, and what does not
+/// read is set aside first; the file is this version's from then on. What is refused leaves everything as it was.
+fn write_text(name: &str, cap: usize, keep: &mut Keep, t: &str) -> Result<(), ProfileErr> {
+    if *keep == Keep::Newer {
+        return Err(ProfileErr::Newer);
+    }
+    if t.len() > cap {
+        qlog!("profile: a text of %d bytes is longer than it is read: not written", t.len() as i32);
+        return Err(ProfileErr::TooLarge);
+    }
+    fits(name, t.len())?;
+    if *keep == Keep::Aside {
+        set_aside(name)?;
+    }
+    *keep = Keep::No;
+    write(name, t.as_bytes())
 }
 
 /// Moves what is at `name` out of the way, where it is kept and never read.
@@ -403,16 +443,10 @@ pub fn profile_own(p: &Profile) -> bool {
     p.keep == Keep::No
 }
 
-/// Writes profile.ini. Never over a newer version's, and one that does not read is set aside first; `p` is this
-/// version's from then on.
+/// Writes profile.ini (`write_text`).
 pub fn profile_save(p: &mut Profile) -> Result<(), ProfileErr> {
-    match p.keep {
-        Keep::Newer => return Err(ProfileErr::Newer),
-        Keep::Aside => set_aside(INI)?,
-        Keep::No => {}
-    }
-    p.keep = Keep::No;
-    write(INI, text(p).as_bytes())?;
+    let t = text(p);
+    write_text(INI, PROFILE_INI_MAX, &mut p.keep, &t)?;
     NAME.with(|n| *n.borrow_mut() = Some(p.name.clone()));
     Ok(())
 }
@@ -445,12 +479,6 @@ pub fn profile_local_load() -> ProfileLocal {
 }
 
 pub fn profile_local_save(l: &mut ProfileLocal) -> Result<(), ProfileErr> {
-    match l.keep {
-        Keep::Newer => return Err(ProfileErr::Newer),
-        Keep::Aside => set_aside(LOCAL)?,
-        Keep::No => {}
-    }
-    l.keep = Keep::No;
     let mut out = format!("v={VERSION}\n");
     for (i, id) in l.covers.iter().enumerate().filter(|(_, id)| !id.is_empty()) {
         out.push_str(&format!("cover-{}={id}\n", i + 1));
@@ -459,7 +487,7 @@ pub fn profile_local_save(l: &mut ProfileLocal) -> Result<(), ProfileErr> {
         out.push_str(t);
         out.push('\n');
     }
-    write(LOCAL, out.as_bytes())
+    write_text(LOCAL, LOCAL_MAX, &mut l.keep, &out)
 }
 
 /// The titles on the shelf as they are now: a notebook this device has lends its cover its name of today, and one that is
@@ -481,8 +509,8 @@ pub enum Art {
     Ink(Group),
 }
 
-/// The parts beside profile.ini. One that is not there, does not read or would pass the profile's size is None: the
-/// page draws without it.
+/// The parts beside profile.ini. One that is not there, does not read or would pass the profile's size, or its budget of
+/// drawing, is None: the page draws without it.
 #[derive(Clone, Debug, Default)]
 pub struct ProfileParts {
     pub picture: Option<Art>,
@@ -493,7 +521,12 @@ pub struct ProfileParts {
     pub stickers: [Option<Group>; PROFILE_STICKERS],
 }
 
-/// The parts, read in the page's order while they fit the profile's size together.
+/// What drawing this ink costs, as a page of its own.
+fn ink_cost(g: &Group) -> f64 {
+    page_cost_with(&page_new(g.w, g.h, PAPER_BLANK), &g.strokes, 300.0)
+}
+
+/// The parts, read in the page's order while they fit the profile's size together, and drawing them its budget.
 pub fn profile_parts() -> ProfileParts {
     let mut left = PROFILE_MAX_BYTES;
     let mut read = |name: String| {
@@ -501,20 +534,25 @@ pub fn profile_parts() -> ProfileParts {
         left -= b.len();
         Some(b)
     };
-    let mut ink = |stem: &str| {
-        // (a sticker's file, and held to all that one is: its size, its strokes, its work to draw)
-        let r = sticker_parse(&read(format!("{stem}.qpg"))?);
-        if let Err(e) = &r {
-            qlog!("profile: a drawing left out: %s", sticker_err_name(*e));
+    // (a sticker's file, and held to all that one is, its size, its strokes, its work to draw; then to what is left)
+    let mut budget = PROFILE_COST_MAX;
+    let mut drawing = |b: Vec<u8>| match sticker_parse(&b).map(|g| (ink_cost(&g), g)) {
+        Ok((cost, g)) if cost <= budget => {
+            budget -= cost;
+            Some(g)
         }
-        r.ok()
+        r => {
+            qlog!("profile: a drawing left out: %s", sticker_err_name(r.err().unwrap_or(StickerErr::TooLarge)));
+            None
+        }
     };
+    let mut ink = |stem: &str| drawing(read(format!("{stem}.qpg"))?);
     let (line, note) = (ink("line"), ink("note"));
     let stickers = std::array::from_fn(|i| ink(&format!("sticker-{}", i + 1)));
     let mut art = |stem: &str| {
         // (the pixels first: a picture is written in one form, and the other goes after it)
         let pixels = read(format!("{stem}.txt")).and_then(|b| pixel_draft_parse(&b)).map(Art::Pixels);
-        pixels.or_else(|| Some(Art::Ink(sticker_parse(&read(format!("{stem}.qpg"))?).ok()?)))
+        pixels.or_else(|| Some(Art::Ink(drawing(read(format!("{stem}.qpg"))?)?)))
     };
     ProfileParts { picture: art("picture"), works: std::array::from_fn(|i| art(&format!("work-{}", i + 1))), line, note, stickers }
 }
@@ -551,6 +589,7 @@ pub fn profile_part_save(part: Part, art: Option<&Art>) -> Result<(), ProfileErr
         None => None,
     };
     if let Some((k, data)) = &kept {
+        fits(&names[*k], data.len())?;
         write(&names[*k], data)?;
     }
     for (_, name) in names.iter().enumerate().filter(|(i, _)| kept.as_ref().is_none_or(|(k, _)| k != i)) {
@@ -602,8 +641,8 @@ pub(crate) mod tests {
             ]),
             hide: vec!["strokes".into(), "since".into()],
             stamps: vec![
-                Earned { id: "first-notebook".into(), month: Some(Month { y: 2025, m: 3 }) },
-                Earned { id: "pages-100".into(), month: None },
+                Earned::new("first-notebook", Some(Month { y: 2025, m: 3 })),
+                Earned::new("pages-100", None),
             ],
             since: Some(Month { y: 2025, m: 3 }),
             numbers: Some(Numbers { strokes: 128_400, pages: 1212, notebooks: 37, pen: Some(6), kinds: [739, 267, 0, 109, 97] }),
@@ -628,12 +667,15 @@ pub(crate) mod tests {
         }
     }
 
-    // What this version does not know goes back as it came: a line with a key of its own, and a word where one is expected.
+    // What this version does not know goes back as it came: a line with a key of its own, a word where one is expected, an id
+    // written as none of ours is, and what follows what is known.
     #[test]
     fn what_is_not_known_is_kept() {
-        let t = "v=1\nname=Ash\ntheme=neon\nlayout=spiral\nblock=guestbook marks 5\nblock=ledger\nstamp=walked-home 2027-01\nsticker-2=guestbook tl 5 5 100 turn 90\nguild=crest.qpg\nplain words\n";
+        let t = "v=1\nname=Ash\ntheme=neon\nlayout=spiral\nblock=guestbook marks 5\nblock=ledger\nstamp=walked-home 2027-01\nsticker-2=guestbook tl 5 5 100 turn 90\nguild=crest.qpg\nplain words\n\
+            hide=strokes Later_one\nfont=Terminess\nblock=guest_book marks\nstamp=first_words 2026-01\nstamp=pages-100 2026-09 gold\nstamp=drawings gold\n";
         let p = parse(t.as_bytes()).unwrap();
-        assert_eq!((p.theme.as_str(), p.layout.as_str()), ("neon", "spiral"));
+        assert_eq!((p.theme.as_str(), p.layout.as_str(), p.font.as_str()), ("neon", "spiral", ""));
+        assert_eq!(p.stamps.iter().map(|s| (s.id.as_str(), s.month.is_some())).collect::<Vec<_>>(), [("walked-home", true), ("pages-100", true), ("drawings", false)]);
         assert_eq!(p.blocks.as_ref().unwrap().iter().map(|b| b.word.as_str()).collect::<Vec<_>>(), ["guestbook", "ledger"]);
         let again = text(&p);
         for l in t.lines() {
@@ -728,6 +770,47 @@ pub(crate) mod tests {
         std::fs::remove_dir_all(r).unwrap();
     }
 
+    // What is written is read again: a text that would grow past what its reader takes stays as it was, one byte too many or
+    // none to spare, and so does a broken one that nothing is written in the place of.
+    #[test]
+    fn a_text_is_never_written_longer_than_it_is_read() {
+        let r = root("cap");
+        let kept = |max: usize| format!("v=1\nname=Wren\nguild={}\n", "x".repeat(max - "v=1\nname=Wren\nguild=\n".len()));
+        let full = kept(PROFILE_INI_MAX);
+        put(INI, full.as_bytes());
+        let mut p = profile_load();
+        assert_eq!((profile_save(&mut p), p.name.as_str()), (Ok(()), "Wren"));
+        p.stamps.push(Earned::new("pages-100", None));
+        assert_eq!(profile_save(&mut p), Err(ProfileErr::TooLarge));
+        assert_eq!((get(INI) == full, names().len(), profile_load().name.as_str()), (true, 1, "Wren"));
+        put(INI, b"rubbish");
+        p.keep = Keep::Aside;
+        assert_eq!((profile_save(&mut p), get(INI).as_str(), names().len()), (Err(ProfileErr::TooLarge), "rubbish", 1));
+
+        let full = kept(LOCAL_MAX);
+        put(LOCAL, full.as_bytes());
+        let mut l = profile_local_load();
+        l.covers[0] = "20260101-000000-aaaa".into();
+        assert_eq!((profile_local_save(&mut l), get(LOCAL) == full), (Err(ProfileErr::TooLarge), true));
+        std::fs::remove_dir_all(r).unwrap();
+    }
+
+    // Another file in the folder, or what a write that was cut short left there, takes none of the profile's room; the
+    // profile's own do, whatever is in them.
+    #[test]
+    fn what_is_not_the_profiles_does_not_stop_a_save() {
+        let r = root("others");
+        for other in ["photo.jpg", "note.qpg.tmp", "profile.ini.tmp", "work-4.qpg", "Note.qpg", "profile.ini.damaged-7"] {
+            put(other, &vec![0; PROFILE_MAX_BYTES]);
+        }
+        let mut p = sample();
+        assert_eq!(profile_save(&mut p), Ok(()));
+        assert_eq!(profile_part_save(Part::Line, Some(&Art::Ink(drawing(200)))), Ok(()));
+        put("sticker-8.qpg", &vec![0; PROFILE_MAX_BYTES]);
+        assert_eq!(profile_save(&mut p), Err(ProfileErr::TooLarge));
+        std::fs::remove_dir_all(r).unwrap();
+    }
+
     #[test]
     fn the_shelf_knows_its_notebooks_on_this_device_alone() {
         let r = root("local");
@@ -792,6 +875,33 @@ pub(crate) mod tests {
         put("work-3.txt", b"no pixels");
         let parts = profile_parts();
         assert!(parts.stickers[0].is_none() && parts.works[2].is_none());
+        std::fs::remove_dir_all(r).unwrap();
+    }
+    // The page is drawn while its reader waits: what would take too long together is left out, each part by itself, and a
+    // light one after a heavy one is there.
+    #[test]
+    fn the_parts_share_one_budget_of_drawing() {
+        let r = root("budget");
+        // broad charcoal back and forth: a few KB
+        let broad = |lines: i32| {
+            let mut p = ToolParams::default();
+            tool_params_default(TOOL_CHARCOAL, &mut p);
+            (p.size_min_mm, p.size_max_mm) = (12.0, 12.0);
+            let mut s = stroke_new(TOOL_CHARCOAL, &p, 3);
+            for k in 0..lines {
+                stroke_append(&mut s, &PenSample { x: if k % 2 == 0 { 100.0 } else { 1500.0 }, y: 100.0 + (k % 90) as f32 * 10.0, pressure: 1.0, ..PenSample::default() }, 300.0);
+            }
+            sticker_group(&Group { w: 1600, h: 1100, strokes: vec![s], ..Group::default() }, 300.0).unwrap()
+        };
+        let heavy = (4..).map(broad).find(|g| ink_cost(g) > PROFILE_COST_MAX * 0.35).unwrap();
+        assert!(ink_cost(&heavy) < PROFILE_COST_MAX * 0.5 && ink_cost(&drawing(200)) < PROFILE_COST_MAX / 100.0);
+        for part in [Part::Note, Part::Sticker(1), Part::Sticker(6), Part::Work(0)] {
+            assert_eq!(profile_part_save(part, Some(&Art::Ink(heavy.clone()))), Ok(()));
+        }
+        assert_eq!(profile_part_save(Part::Work(2), Some(&Art::Ink(drawing(200)))), Ok(()));
+        let p = profile_parts();
+        assert_eq!((p.note.is_some(), p.stickers.map(|s| s.is_some())[1..].to_vec()), (true, vec![true, false, false, false, false, false, false]));
+        assert_eq!(p.works.map(|w| w.is_some()), [false, false, true]);
         std::fs::remove_dir_all(r).unwrap();
     }
 }

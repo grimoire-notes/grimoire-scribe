@@ -2100,9 +2100,12 @@ root/profile/<file>.damaged-<time>      a text that did not read, kept aside; ne
 ```
 
 All of it together is at most 1 MiB (1,048,576 bytes), `profile.ini` at most 64 KiB of it and `local.ini` 4 KiB. A write
-that would pass it is refused; a part that does not fit when the folder is read (they are read in the order `line`,
-`note`, the stickers, `picture`, the works) is left out, and so is one that does not read. Each file is written atomically.
-A picture has one form: writing one removes the other, and where both are there `.txt` is read.
+that would pass any of these is refused, and what was there stays as it was. Only files with these names count: another
+one in the folder, a `.damaged-` one or a `.tmp` of a write that was cut short takes none of the room. A part that does not
+fit when the folder is read (they are read in the order `line`, `note`, the stickers, `picture`, the works) is left out, and
+so is one that does not read, and a drawing with which the page's ink would take more than a quarter of the work that
+drawing one page of a notebook may (page.rs `PAGE_COST_MAX`). Each file is written atomically. A picture has one form:
+writing one removes the other, and where both are there `.txt` is read.
 
 `profile.ini` is UTF-8 text, a line `key=value` each, the first one `v=1`. A line that is not there says "none". Words (ids)
 are at most 32 lowercase letters, digits and `-`.
@@ -2136,17 +2139,20 @@ go, a control character is a space, and no space is at either end.
 today; one that is gone leaves its place empty. A cover with no line here keeps its title from `profile.ini`.
 
 **Newer and damaged files.** A line whose key this version does not know is written back as it was, after the lines it
-knows; so is a block's, a mark's or a sticker's word it has nothing to draw for, in its place, and what follows a sticker's
-size. A file whose first line says `v=2` or more is read for the lines known here and never written over. One that does not
+knows, and so is one of `theme`, `font`, `layout`, `paper`, `block` and `stamp` whose id is not written as one here is
+(`Later_one`). A block's, a mark's or a sticker's word it has nothing to draw for stays in its place, and so do the words of
+`hide` and what follows a block's word, a mark's month and a sticker's size. At most 64 blocks, 64 marks and 64 words of
+`hide` are read; what is after them is lost when the file is written. A file whose first line says `v=2` or more is read for the lines known here and never written over. One that does not
 read (no `v=` line, not UTF-8, too long, a link, a folder) is moved to `<file>.damaged-<time>` before another is written,
 which happens when the page is set up again, never by a look at it.
 
 **What a look at the page writes.** Opening it starts the count of the ink (Ink ledger). When the count has ended, and
 once as the page opens, `strokes`, `pages`, `notebooks`, `pen` and `kinds` are written as they are then, `since` where an
 older notebook is there than before, and a `stamp` for each mark earned since. A mark whose rule already held when the ink
-was counted for the first time has no month, but for `first-notebook`, whose month is `since`'s; nothing takes a mark away
-or moves `since` later. A notebook's `created` before 2022 or later than tomorrow was a clock that was wrong, and does not
-count.
+was counted for the first time has no month, `first-notebook` neither; where that one is earned later its month is
+`since`'s, and moves with it. Nothing takes a mark away or moves `since` later. A notebook's `created` before 2022 or later
+than tomorrow was a clock that was wrong, and does not count; a mark earned while the clock says a month before 2022, or
+before `since`, has no month.
 
 ## `widgets.ini` (2.2, issue #200)
 

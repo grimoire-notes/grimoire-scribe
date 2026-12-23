@@ -113,15 +113,21 @@ pub fn profile_leave(a: &mut App) {
     }
 }
 
-/// The month the oldest of these notebooks was made, by the clock of the day: a time before Grimoire was, or still to come,
-/// was a clock that was wrong.
-fn oldest(created: impl Iterator<Item = i64>, now: i64) -> Option<Month> {
-    const FIRST: i64 = 1_640_995_200; // 2022-01-01
-    created.filter(|t| (FIRST..=now + 86_400).contains(t)).min().map(|t| {
-        let tm = local_tm(t);
-        Month { y: tm.tm_year + 1900, m: tm.tm_mon as u8 + 1 }
-    })
+/// A month a clock gave, or none from a clock that was wrong: before Grimoire was, or before `from`, the oldest notebook's.
+fn dated(m: Month, from: Option<Month>) -> Option<Month> {
+    Some(m).filter(|m| m.y >= 2022 && from.is_none_or(|f| *m >= f))
 }
+
+/// The month the oldest of these notebooks was made, by the clock of the day; a time still to come was a clock that was wrong.
+fn oldest(created: impl Iterator<Item = i64>, now: i64) -> Option<Month> {
+    let month = |t: i64| {
+        let tm = local_tm(t);
+        dated(Month { y: tm.tm_year + 1900, m: tm.tm_mon as u8 + 1 }, None)
+    };
+    created.filter(|t| (0..=now + 86_400).contains(t)).filter_map(month).min()
+}
+
+const FIRST_NOTEBOOK: &str = "first-notebook";
 
 /// What a mark is earned with.
 struct Count<'a> {
@@ -134,7 +140,7 @@ fn earned(id: &str, c: &Count) -> bool {
     let kind = |k: InkKind| c.ink.map_or(0, |t| INK_KINDS.iter().zip(t.pages).filter(|(x, _)| **x == k).map(|(_, n)| n as u64).sum());
     let pages = c.ink.map_or(0, ink_pages);
     match id {
-        "first-notebook" => c.books > 0,
+        FIRST_NOTEBOOK => c.books > 0,
         "pages-100" => pages >= 100,
         "pages-1000" => pages >= 1000,
         // (a page of small shading reads as writing and one of large letters as a drawing: one page may be taken for one)
@@ -154,20 +160,22 @@ fn ink_pages(t: &InkTotals) -> u64 {
 }
 
 /// Puts what was counted into the profile: the month of the first notebook, which only ever moves back, the numbers, and the
-/// marks earned since. A mark that was already earned when the ink was first counted has no month: nobody knows it. True
-/// when anything is new.
+/// marks earned since, with the month it is `today`. A mark that was already earned when the ink was first counted has no
+/// month, and neither has one earned while the clock is wrong: nobody knows it. True when anything is new.
 fn count_in(p: &mut Profile, books: (u64, Option<Month>), ink: Option<&InkTotals>, today: Month) -> bool {
     let was = p.clone();
     p.since = p.since.into_iter().chain(books.1).min();
-    let first = p.numbers.is_none();
+    let (since, first, today) = (p.since, p.numbers.is_none(), dated(today, p.since));
     for m in &MARKS {
         if p.stamps.iter().all(|s| s.id != m.id) && earned(m.id, &Count { books: books.0, ink }) {
-            let month = match m.id {
-                "first-notebook" => p.since,
-                _ => (!first).then_some(today),
-            };
-            p.stamps.push(Earned { id: m.id.to_string(), month });
+            // (the first notebook's month is known, whenever it was noticed)
+            let month = if m.id == FIRST_NOTEBOOK { since } else { today };
+            p.stamps.push(Earned::new(m.id, month.filter(|_| !first)));
         }
+    }
+    // (an older notebook has come, from a backup: the page says one thing, not two)
+    if let Some(s) = p.stamps.iter_mut().find(|s| s.id == FIRST_NOTEBOOK && since.is_some() && s.month > since) {
+        s.month = since;
     }
     if let Some(t) = ink {
         p.numbers = Some(Numbers { strokes: t.strokes, pages: ink_pages(t), notebooks: books.0, pen: t.favourite().map(|t| t.0), kinds: t.pages });
@@ -365,15 +373,15 @@ mod tests {
         p.stamps.iter().map(|s| (s.id.as_str(), s.month)).collect()
     }
 
-    // The first count finds what was long earned, and nobody knows since when; the first notebook alone has its month. What
-    // is earned later has the month of the day, and nothing earned is ever taken back.
+    // The first count finds what was long earned, and nobody knows since when. What is earned later has the month of the day,
+    // and nothing earned is ever taken back.
     #[test]
     fn marks_are_earned_once_and_kept() {
         let mut p = Profile::default();
         let books = (3, Some(at(2025, 3)));
         // (still counting: the notebooks are known, the ink is not)
         assert!(count_in(&mut p, books, None, at(2026, 12)));
-        assert_eq!((stamps(&p), p.since, p.numbers.is_none()), (vec![("first-notebook", Some(at(2025, 3)))], Some(at(2025, 3)), true));
+        assert_eq!((stamps(&p), p.since, p.numbers.is_none()), (vec![("first-notebook", None)], Some(at(2025, 3)), true));
         assert!(!count_in(&mut p, books, None, at(2027, 1)));
         assert!(count_in(&mut p, books, Some(&ink([120, 4, 0, 0, 2])), at(2027, 1)));
         assert_eq!(stamps(&p)[1..], [("pages-100", None), ("typed-note", None)]);
@@ -384,6 +392,38 @@ mod tests {
         assert!(count_in(&mut p, (1, Some(at(2027, 5))), Some(&InkTotals::default()), at(2027, 6)));
         assert_eq!((p.stamps.len(), p.since, p.numbers.as_ref().map(|n| (n.pages, n.notebooks, n.pen))), (5, Some(at(2025, 3)), Some((0, 1, None))));
         assert!(count_in(&mut p, (1, Some(at(2024, 11))), None, at(2027, 6)) && p.since == Some(at(2024, 11)));
+        // (it had no month, and an older notebook gives it none)
+        assert_eq!(stamps(&p)[0], ("first-notebook", None));
+    }
+
+    // Someone who opened the page before they had a notebook: its month is the notebook's, not the one it was noticed in, and
+    // the page's two lines about it never differ.
+    #[test]
+    fn the_first_notebook_has_the_month_the_page_says_since_when() {
+        let mut p = Profile::default();
+        count_in(&mut p, (0, None), Some(&InkTotals::default()), at(2026, 9));
+        assert_eq!(stamps(&p), []);
+        count_in(&mut p, (1, Some(at(2026, 10))), None, at(2026, 12));
+        assert_eq!((stamps(&p), p.since), (vec![("first-notebook", Some(at(2026, 10)))], Some(at(2026, 10))));
+        // an older one, put back from a backup; then all of them gone
+        count_in(&mut p, (2, Some(at(2025, 3))), None, at(2026, 12));
+        assert_eq!((stamps(&p), p.since), (vec![("first-notebook", Some(at(2025, 3)))], Some(at(2025, 3))));
+        count_in(&mut p, (0, None), None, at(2027, 1));
+        assert_eq!((stamps(&p), p.since), (vec![("first-notebook", Some(at(2025, 3)))], Some(at(2025, 3))));
+    }
+
+    // A clock that is wrong as a mark is earned, by years or by what is known here to be older, dates nothing.
+    #[test]
+    fn a_mark_has_no_month_of_a_clock_that_is_wrong() {
+        for wrong in [at(1970, 2), at(2021, 12), at(2024, 1)] {
+            let mut p = Profile::default();
+            let books = (3, Some(at(2025, 3)));
+            count_in(&mut p, books, Some(&ink([90, 0, 0, 0, 0])), at(2026, 1));
+            count_in(&mut p, books, Some(&ink([120, 5, 0, 0, 0])), wrong);
+            assert_eq!(stamps(&p)[1..], [("pages-100", None), ("drawings", None)], "{wrong:?}");
+            count_in(&mut p, books, Some(&ink([120, 5, 0, 1, 0])), at(2026, 2));
+            assert_eq!(stamps(&p)[3..], [("pixel-art", Some(at(2026, 2)))]);
+        }
     }
 
     // Looking at the page writes what was counted, but never over a file that does not read or that a newer version wrote.
@@ -396,7 +436,7 @@ mod tests {
             assert!(take_count(&mut s) && !s.profile.stamps.is_empty());
         };
         look();
-        assert!(std::fs::read_to_string(&at).unwrap().contains("stamp=first-notebook 2025-03"));
+        assert!(std::fs::read_to_string(&at).unwrap().contains("stamp=first-notebook\nsince=2025-03"));
         for kept in [&b"\xff\xfe not a profile"[..], b"v=2\nname=Wren\n"] {
             std::fs::write(&at, kept).unwrap();
             look();
