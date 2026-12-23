@@ -80,8 +80,8 @@ Built (Rust only; docs/DESIGN.md, The profile page): the page, and Arrange, wher
 docs/TESTING.md's "2.5, the profile page". Waiting:
 
 - **The page's own theme and font**: its file has a place for both and the page is drawn in them; nothing on the screen sets them.
-- **Ink in a box has no draft**: a line, a note or a picture being written is lost when Grimoire is stopped with the box open (a
-  sleep and a turn keep it). The pixel editor has one.
+- **Ink in a box is written as a draft when the device sleeps or turns and when the screen goes**: what was written since then is
+  lost when Grimoire is killed with the box open.
 - **A tail longer than 20 px** of the page under the line's rule is cut there, for the typed line begins under it.
 - **Arrange by a keyboard's or a controller's shortcuts**: Back works at every depth; Undo's shortcut does nothing here yet.
 

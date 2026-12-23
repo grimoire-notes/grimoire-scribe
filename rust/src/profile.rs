@@ -155,6 +155,10 @@ impl Places {
         }
         Places { head, page, foot: row(ui_px(120.0), ui_px(46.0)), beside: false }
     }
+    /// Where a sheet over it begins at the highest: on the page's own edge, or not far under the header.
+    pub(crate) fn top(&self) -> i32 {
+        self.page.r.y.min(self.head + ui_px(10.0))
+    }
     /// The places of n buttons, side by side or, beside the page, one under another down to its foot.
     fn buttons(&self, n: i32) -> Vec<Rect> {
         let (f, gap, h) = (self.foot, gui_gap(), ui_px(120.0));
@@ -640,7 +644,7 @@ fn draw_all(s: &mut ProfileState, a: &mut App) {
         Over::Ink(_) => {
             hits_clear(&mut s.hits);
             // (as wide as the page, or sideways as the screen; and under the header)
-            let (top, pad) = (s.at.head + ui_px(10.0), gui_margin());
+            let (top, pad) = (s.at.top(), gui_margin());
             let (x, w) = if s.at.beside { (pad, a.w - 2 * pad) } else { (s.at.page.r.x, s.at.page.r.w) };
             inkbox_room(&mut s.ink, Rect::new(x, top, w, a.h - top - ui_px(40.0)));
             inkbox_draw(&mut s.ink, a);

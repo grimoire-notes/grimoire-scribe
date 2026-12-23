@@ -93,7 +93,7 @@ fn done_h() -> i32 {
 /// Where a sheet h px high goes: as wide as the page it is about and over it, or on a screen held sideways as wide as the
 /// buttons beside the page leave it; and never over the header.
 fn sheet_place(at: &Places, aw: i32, ah: i32, h: i32) -> Rect {
-    let top = at.head + ui_px(10.0);
+    let top = at.top();
     let h = h.min(ah - top - ui_px(40.0));
     let (x, w) = if at.beside { (gui_margin(), at.foot.x - ui_px(44.0) - gui_margin()) } else { (at.page.r.x, at.page.r.w) };
     debug_assert!(x + w <= aw);

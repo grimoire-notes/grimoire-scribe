@@ -6,10 +6,10 @@ made-up owner of tests/profile_fixture.py:
   third theme's with its text at 57 px to compare, and the page on a screen of 1404x1872 and on one held sideways, where
   it is shown smaller;
   with --arranging (issue #662) the page while its owner arranges it, each of its sheets and boxes, and the Library with the
-  button that opens it, 01-... in the order they are met.
+  button that opens it, 01-... in the order they are met, in each theme; and from 20-... on in one, at 1404x1872 and sideways.
 
 Usage: make headless, then python3 -I tests/profile_pictures.py [--arranging] OUT [NAME...]; NAME (retro-two, first-gothic,
-06-add, ...) makes that one alone. Each run has a data root of its own in a temporary folder.
+04-add-gothic, ...) makes that one alone. Each run has a data root of its own in a temporary folder.
 """
 import importlib.util
 import os
@@ -74,7 +74,7 @@ def arranging():
         ('you-draw', on + tap('masthead', 'you.draw')),
         ('line-half-written', on + line),
         ('note-erasing', on + tap('note') + rubbed),
-        ('picture-drawn', on + tap('masthead', 'you.draw', 'you.make')),
+        ('picture-box', on + tap('masthead', 'you.draw', 'you.make')),
         ('typed-line', on + tap('masthead', 'you.line')),
         ('featured', on + tap('featured', 'work.2.off')),
         ('featured-from', on + tap('featured', 'work.2.off', 'work.add')),

@@ -2097,22 +2097,26 @@ root/profile/line.qpg                   the line written by hand, a sticker's fo
 root/profile/note.qpg                   the note, a sticker's format
 root/profile/work-1.qpg ... work-3.qpg  the works shown, a sticker's format, or work-<n>.txt in the pixel draft's
 root/profile/sticker-1.qpg ... sticker-8.qpg   the stickers laid on the page
-root/profile/picture-draft.txt          a picture being made in the pixel editor and not used yet, in the pixel draft's
-                                          format; gone once it is used. Not a part of the page
+root/profile/picture-draft-16.txt       a picture being made in the pixel editor and not used yet, in the pixel draft's format,
+                                          one for each number of cells it was begun with (`-32`, `-64`); gone once it is used
+root/profile/line-draft.qpg             what was written in the box for the line and neither used nor put away, a sticker's
+                                          format, and so `note-draft.qpg` and `picture-draft.qpg`. No draft is a part of the page
 root/profile/<file>.damaged-<time>      a text that did not read, kept aside; never read
 ```
 
 All of it together is at most 1 MiB (1,048,576 bytes), `profile.ini` at most 64 KiB of it and `local.ini` 4 KiB. A write
 that would pass any of these is refused, and what was there stays as it was. Only files with these names count: another
-one in the folder, `picture-draft.txt`, a `.damaged-` one or a `.tmp` of a write that was cut short takes none of the room. A part that does not
+one in the folder, a draft, a `.damaged-` one or a `.tmp` of a write that was cut short takes none of the room. A part that does not
 fit when the folder is read (they are read in the order `line`, `note`, the stickers, `picture`, the works) is left out, and
 so is one that does not read, and a drawing with which the page's ink would take more than a quarter of the work that
 drawing one page of a notebook may (page.rs `PAGE_COST_MAX`). Each file is written atomically. A picture has one form:
 writing one removes the other, and where both are there `.txt` is read.
 
 The drawings are in px at 300 to the inch, the page's density, whatever they were made on. What is written for the page in its
-own sheet has the size of its place there: `line.qpg` 612 by 104, its rule 84 px down, `picture.qpg` 384 by 384, `note.qpg` as wide as the note's
-block was, and as high as the rows its ink fills (152 px for four rows, 56 more for each, 376 at the most). A work is cut
+own sheet has the size of its place there: `line.qpg` 612 by 104, written on a line 76 px down (the page's rule is at 84),
+`picture.qpg` 384 by 384, `note.qpg` as wide as the note's
+block was, and as high as the rows its ink fills (152 px for four rows, 56 more for each, 376 at the most). Its strokes have
+the points their lines need and not each one the pen gave: a reader of a stroke's times finds gaps of up to 200 ms. A work is cut
 to the box of its ink. Any other size is read too, and shown no larger than it is (a sticker apart). A work copied from a page
 of a notebook has what its ink shows, as the page is drawn, and nothing of the page's paper, its document or its photo.
 
