@@ -470,6 +470,7 @@ fn extract_subtree_makes_the_heading_a_note_of_its_own() {
     assert_eq!(probe(&mut a, "echo"), "taken.org exists. Aborting");
     assert_eq!(raw_text(&mut a), src);
     mx(&mut a, "org-roam-extract-subtree");
+    let path = probe(&mut a, "mini.input"); // (asked for anew: its time may be a second later)
     key(&mut a, RET, 0);
     let new = std::fs::read_to_string(r.join("notes").join(&path)).unwrap();
     let id = new.lines().find_map(|l| l.strip_prefix(":ID:")).unwrap().trim().to_string();
