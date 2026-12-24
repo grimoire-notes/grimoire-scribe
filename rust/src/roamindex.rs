@@ -5,7 +5,7 @@
 //!
 //! ```text
 //! # Grimoire: notes' nodes and links for Grimacs (a cache: deleting it loses nothing)
-//! v=2
+//! v=3
 //! file=<stamp, 16 hex>,<mtime s>,<o|m>,<path relative to notes>
 //! node=<level>,<pos>,<id>\t<title>
 //! olp=<id>\t<ancestor>\t<ancestor>...
@@ -38,7 +38,7 @@
 use crate::filestamp::{file_stamp_of, stamp_holds, stamp_only_settled};
 use crate::prelude::*;
 use crate::roam::*;
-use crate::roamfile::{link_contexts, parse, FileLink, TextEntry};
+use crate::roamfile::{fallback_title, link_contexts, parse, FileLink, TextEntry};
 use crate::textedit::TEXT_MAX;
 use crate::textview::{dialect_of, Dialect};
 use std::cell::RefCell;
@@ -292,7 +292,7 @@ impl Sum {
 /// The cache's first lines.
 fn head_text(o: &mut String) {
     o.push_str(HEADER);
-    o.push_str("\nv=2\n");
+    o.push_str("\nv=3\n");
 }
 
 /// A note's lines in the cache.
@@ -383,7 +383,7 @@ impl Parser {
     fn line(&mut self, line: &[u8]) -> Option<()> {
         let line = std::str::from_utf8(line).ok()?;
         if self.head < 2 {
-            let want = if self.head == 0 { HEADER } else { "v=2" };
+            let want = if self.head == 0 { HEADER } else { "v=3" };
             self.head += 1;
             return (line == want).then_some(());
         }
@@ -1632,13 +1632,22 @@ pub fn ix_page_backlinks(nb: &str, pid: u32) -> Vec<RoamNode> {
         let mut seen = HashSet::new();
         let mut out = Vec::new();
         for f in &x.files {
+            let mut by_file = false;
             for l in f.links.iter().filter(|l| l.kind == b'p' && l.target == target) {
-                if let Some(src) = &l.src {
-                    if seen.insert(src.clone()) {
-                        if let Some(n) = node_of(x, src) {
-                            out.push(n);
+                match &l.src {
+                    Some(src) => {
+                        if seen.insert(src.clone()) {
+                            if let Some(n) = node_of(x, src) {
+                                out.push(n);
+                            }
                         }
                     }
+                    // (in no node: the file itself, once, with no id and its name as the title)
+                    None if !by_file => {
+                        by_file = true;
+                        out.push(RoamNode { title: fallback_title(&f.rel, f.dialect), file: f.rel.clone(), mtime: f.mtime, dialect: f.dialect, ..Default::default() });
+                    }
+                    None => {}
                 }
             }
         }
@@ -1652,6 +1661,11 @@ pub fn ix_todos() -> Vec<RoamTodo> {
 
 pub fn ix_files() -> Vec<(String, i64)> {
     query(|x| file_order(x).into_iter().map(|i| (x.files[i].rel.clone(), x.files[i].mtime)).collect())
+}
+
+/// The notes with no ID of their own (a heading in one may have one), newest first: linked to by their path.
+pub fn ix_unnamed() -> Vec<String> {
+    query(|x| file_order(x).into_iter().map(|i| &x.files[i]).filter(|f| !f.nodes.iter().any(|n| n.level == 0)).map(|f| f.rel.clone()).collect())
 }
 
 pub fn ix_graph() -> RoamGraph {

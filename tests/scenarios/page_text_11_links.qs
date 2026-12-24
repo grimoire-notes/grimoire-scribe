@@ -189,29 +189,95 @@ key 26 0
 keyup 26 0
 wait 300
 expect editor.nodepick is 1
+key 25 0
+keyup 25 0
+key 23 0
+keyup 23 0
+wait 100
+expect editor.nodepick.1 is Shore trips / The long pier
 key 1 0
 keyup 1 0
+wait 100
 wait 300
 expect editor.texttool.typing is 1
-expect editor.texttool.text has  and [[
+expect editor.texttool.text has  and [[pi
 key 14 0
 keyup 14 0
 key 14 0
 keyup 14 0
+wait 100
+# a page by its name, and a web address, from the same list
 key 14 0
 keyup 14 0
 key 14 0
 keyup 14 0
-key 14 0
-keyup 14 0
-key 14 0
-keyup 14 0
+wait 100
+key 26 0
+keyup 26 0
+key 26 0
+keyup 26 0
+key 25 0
+keyup 25 0
+key 23 0
+keyup 23 0
+wait 100
+wait 300
+key 28 0
+keyup 28 0
+wait 100
+wait 400
+expect editor.texttool.text has  and [Shore trips / The long pier](grimoire:n:B:p2)
+key 44 1
+keyup 44 1
+wait 100
+key 57 0
+keyup 57 0
+key 26 0
+keyup 26 0
+key 26 0
+keyup 26 0
+key 20 0
+keyup 20 0
+key 23 0
+keyup 23 0
+key 32 0
+keyup 32 0
+key 18 0
+keyup 18 0
+key 31 0
+keyup 31 0
+key 52 0
+keyup 52 0
+key 18 0
+keyup 18 0
+key 45 0
+keyup 45 0
+key 30 0
+keyup 30 0
+key 50 0
+keyup 50 0
+key 25 0
+keyup 25 0
+key 38 0
+keyup 38 0
+key 18 0
+keyup 18 0
+wait 100
+wait 300
+expect editor.nodepick.rows is 2
+expect editor.nodepick.1 is https://tides.example
+shot 05-address
+key 28 0
+keyup 28 0
+wait 100
+wait 400
+expect editor.texttool.text has https://tides.example
 # the box left: a hold opens the card, whatever the tool
 tap 1500 1900
 wait 300
 expect editor.texttool.typing is
-# (the note's is in links.ini, the web's is not)
-expect editor.pagetext.links is 2/1
+# (the note's is in links.ini, the webs' are not)
+expect editor.pagetext.links is 3/1
 expect editor.live_matches_render is 1
 shot 06-left
 # with the Text tool a finger's tap on a link types there

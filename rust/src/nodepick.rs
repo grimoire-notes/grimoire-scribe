@@ -1,20 +1,25 @@
-//! The editor's node picker, Link to... > Note... (Rust only, Grimacs, issue #492). Owned by lane L4.
+//! The list a link's place is picked in (Rust only, issues #492 and #405): the notes of Link to... > Note..., the files of
+//! its File..., and what `[[` offers in typed text, on a page and in a text note. The editor and the text note's screen
+//! (textnote.rs) host it, each with a FindSheet of its own for it.
 //!
-//! It finds the note of Grimacs's a new link goes to, or makes it. It takes the Find sheet's place (findsheet.rs):
-//! the editor's FindSheet in pick mode, its keyboard ("Link to a note"), card, hits and press. Above the keyboard (or
-//! under it when Link to... was docked at the top) are up to five rows (three sideways). They are the notes whose
-//! titles the text finds (roam_candidates, best first; nothing typed lists them all, newest first), and once
-//! something is typed that no title is, a last row "[Create] %s" that makes a note of that title from the page
-//! (Template::FromPage).
+//! It takes the Find sheet's place (findsheet.rs): a FindSheet in pick mode, its keyboard, card, hits and press. Above the
+//! keyboard (or under it when Link to... was docked at the top) are up to five rows (three sideways). They are the notes
+//! whose titles the text finds (roam_candidates, best first; nothing typed lists them all, newest first), and once
+//! something is typed that no title is, a last row "[Create] %s" that makes a note of that title. For `[[` (NpList::All)
+//! also the notes with no ID, by their files, and the named pages of every notebook, as the library's index has them
+//! already (libindex.rs: no notebook is read for it), and what is typed itself when it is a web address.
 //!
 //! A tap on a row, or the keyboard's Done on the first row, asks for it (FsResult::Go with the row's index, then
 //! nodepick_row). Cancel asks to close. Typing refreshes the text line, then the card, then the key, as in the Find
-//! sheet. Its functions never reach back into the editor's state (PORTING.md, Sheets and keyboards).
+//! sheet (findsheet_typed). The rows change only as something is typed, so none moves under a finger. Its functions never
+//! reach back into the host's state (PORTING.md, Sheets and keyboards).
 
+use crate::notelink::LinkTo;
 use crate::prelude::*;
-use crate::roam::{roam_candidates, CandidateKind};
-
-const NP_ROW: i32 = 1;
+use crate::roam::{roam_candidates, roam_node, roam_unnamed, CandidateKind};
+use crate::findsheet::{layout, row_rect};
+use crate::roamfile::fallback_title;
+use crate::textkeys::Dialect;
 
 /// A row of the picker: a note (its id and title), or Create with the title typed.
 #[derive(Clone, Debug, PartialEq)]
@@ -23,48 +28,85 @@ pub enum NpRow {
     Create(String),
     /// a file of the notes, by its path there: the list File... opens for a link of typed text (issue #405)
     File(String),
+    /// a named page of a notebook, "Notebook / Page"
+    Page { nb: String, pid: u32, label: String },
+    /// what is typed is a web address: that
+    Web(String),
+}
+
+impl NpRow {
+    /// Where a link to it goes and what the link is called with no words of its own; None for Create, whose note is not
+    /// there yet. A file is by its path in the notes.
+    pub fn link(&self) -> Option<(LinkTo, String)> {
+        Some(match self {
+            NpRow::Node { id, title } => (LinkTo::Node(id.clone()), title.clone()),
+            NpRow::File(rel) => (LinkTo::File(rel.clone(), None), file_title(rel)),
+            NpRow::Page { nb, pid, label } => (LinkTo::Page(nb.clone(), *pid), label.clone()),
+            NpRow::Web(u) => (LinkTo::Web(u.clone()), u.clone()),
+            NpRow::Create(_) => return None,
+        })
+    }
+}
+
+/// What a file of the notes is called: its name, with no ending.
+pub fn file_title(rel: &str) -> String {
+    let name = rel.rsplit('/').next().unwrap_or(rel);
+    fallback_title(name, Dialect::Md)
+}
+
+/// What the picker lists.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub enum NpList {
+    /// the notes
+    #[default]
+    Notes,
+    /// the notes' files
+    Files,
+    /// everything a link in text can go to; `here`: the note the link is in, not offered to itself, and `files`: whether
+    /// a link to a note by its file is followed from there
+    All { here: String, files: bool },
 }
 
 /// The picker's own state beside the FindSheet it is drawn in.
 #[derive(Clone, Debug, Default)]
 pub struct NodePick {
     pub open: bool,
-    /// it lists the notes' files, not the notes
-    files: bool,
+    list: NpList,
     pub rows: Vec<NpRow>,
     /// the contact in progress is the keyboard's
     on_keys: bool,
-    /// the most rows there is room for
+    /// the most rows there is room for (sheet_cap)
     max_rows: usize,
+    /// what the card of rows keeps under, where the screen has the room
+    top: i32,
 }
 
 fn u(v: f32) -> i32 {
     ui_px(v)
 }
 
-fn cap_of(a: &App) -> usize {
-    if a.w > a.h { 3 } else { FS_ROWS }
-}
-
-/// Opens the picker with an empty field in sheet `f`, its keyboard docked with its top at top_y (0: at the bottom),
-/// every note listed. The editor draws it (nodepick_draw) and refreshes it.
-pub fn nodepick_open(np: &mut NodePick, f: &mut FindSheet, a: &App, top_y: i32) {
+/// Opens the picker on `list` with an empty field in sheet `f`, its keyboard docked with its top at top_y (0: at the
+/// bottom), the card of rows no higher than `top`, everything listed. The host draws it (nodepick_draw) and refreshes it.
+pub fn nodepick_open(np: &mut NodePick, f: &mut FindSheet, a: &App, list: NpList, top_y: i32, top: i32) {
     findsheet_open_pick(f, a, top_y);
-    // TRANSLATORS: the title of the keyboard of the list of notes that Link to...'s Note... opens, in its text line
-    // (about 560 px at 44 px in bold): pick or make the note of Grimacs's a new link goes to.
-    f.kb.title.set_cut(tr("Link to a note"));
-    *np = NodePick { open: true, max_rows: cap_of(a), ..Default::default() };
+    f.kb.title.set_cut(match list {
+        // TRANSLATORS: the title of the keyboard of the list of notes that Link to...'s Note... opens, in its text line
+        // (about 560 px at 44 px in bold): pick or make the note of Grimacs's a new link goes to.
+        NpList::Notes => tr("Link to a note"),
+        // TRANSLATORS: the title of the keyboard of the list of files that Link to...'s File... opens, in its text line
+        // (about 560 px at 44 px in bold): pick the file of the notes a link typed on a page goes to.
+        NpList::Files => tr("Link to a file"),
+        // TRANSLATORS: also the title of the keyboard of the list that `[[` opens in typed text, in its text line (about
+        // 560 px at 44 px in bold): pick the note or the notebook page the link goes to.
+        NpList::All { .. } => tr("Add a link"),
+    });
+    *np = NodePick { open: true, list, max_rows: sheet_cap(a, top_y, top), top, ..Default::default() };
     nodepick_update(np, f);
 }
 
-/// The same for File...: the files of the notes, newest first, those whose path has what is typed.
-pub fn nodepick_open_files(np: &mut NodePick, f: &mut FindSheet, a: &App, top_y: i32) {
-    findsheet_open_pick(f, a, top_y);
-    // TRANSLATORS: the title of the keyboard of the list of files that Link to...'s File... opens, in its text line
-    // (about 560 px at 44 px in bold): pick the file of the notes a link typed on a page goes to.
-    f.kb.title.set_cut(tr("Link to a file"));
-    *np = NodePick { open: true, files: true, max_rows: cap_of(a), ..Default::default() };
-    nodepick_update(np, f);
+/// Whether `[[` has anything to offer: a note, a file of one or a named page.
+pub fn nodepick_any(list: &NpList) -> bool {
+    !rows_of(list, "", 1).is_empty()
 }
 
 fn file_rows(text: &str, max: usize) -> Vec<NpRow> {
@@ -72,7 +114,60 @@ fn file_rows(text: &str, max: usize) -> Vec<NpRow> {
     crate::roam::roam_files().into_iter().map(|(rel, _)| rel).filter(|rel| rel.to_lowercase().contains(&typed)).take(max).map(NpRow::File).collect()
 }
 
-/// The picker is gone (the sheet itself is the editor's to drop).
+/// What `text` finds, at most `max` rows: the notes; with `all` (a note's path and `files`, NpList::All) also the notes with
+/// no ID by their files and the named pages, the best first and in that order where they are as good, and the address
+/// `text` is; and last, when the text is no title, Create.
+fn found_rows(text: &str, all: Option<(&str, bool)>, max: usize) -> Vec<NpRow> {
+    let text = text.trim();
+    let blank = text.is_empty();
+    let typed = text.to_lowercase();
+    let mut found: Vec<(i32, u8, NpRow)> = Vec::new();
+    let mut exact = false;
+    for c in roam_candidates(text, all.is_some()) {
+        exact |= c.text.trim().to_lowercase() == typed;
+        found.push(match c.kind {
+            CandidateKind::Node { id, .. } => (c.score, 0, NpRow::Node { id, title: c.text }),
+            CandidateKind::Page { nb, pid } => (c.score, 2, NpRow::Page { nb, pid, label: c.text }),
+        });
+    }
+    let here = all.map_or("", |(here, _)| here);
+    if all.is_some_and(|(_, files)| files) {
+        for rel in roam_unnamed().into_iter().filter(|rel| rel != here) {
+            let name = file_title(&rel);
+            let score = if blank { 0 } else { i18n_name_match(&name, text).max(i18n_name_match(&rel, text)) };
+            if blank || score > 0 {
+                exact |= name.to_lowercase() == typed;
+                found.push((score, 1, NpRow::File(rel)));
+            }
+        }
+    }
+    found.sort_by_key(|&(score, kind, _)| (-score, kind));
+    let web = all.and_then(|_| weblinks_typed(text));
+    // (an address written out is no note's title)
+    let create = !blank && !exact && !(web.is_some() && text.contains("://"));
+    // (where there is room for one row only, it is what was found)
+    let max = max.max(1);
+    let room = max.saturating_sub(web.is_some() as usize + create as usize).max(1);
+    // (a note is not offered to itself)
+    let own = |r: &NpRow| matches!(r, NpRow::Node { id, .. } if !here.is_empty() && roam_node(id).is_some_and(|n| n.file == here));
+    let mut rows: Vec<NpRow> = found.into_iter().map(|(_, _, r)| r).filter(|r| !own(r)).take(room).collect();
+    rows.extend(web.map(NpRow::Web));
+    if create {
+        rows.push(NpRow::Create(text.to_string()));
+    }
+    rows.truncate(max);
+    rows
+}
+
+fn rows_of(list: &NpList, text: &str, max: usize) -> Vec<NpRow> {
+    match list {
+        NpList::Notes => found_rows(text, None, max),
+        NpList::Files => file_rows(text, max),
+        NpList::All { here, files } => found_rows(text, Some((here, *files)), max),
+    }
+}
+
+/// The picker is gone (the sheet itself is the host's to drop).
 pub fn nodepick_close(np: &mut NodePick) {
     *np = NodePick::default();
 }
@@ -89,58 +184,9 @@ fn row_label(r: &NpRow) -> String {
         // make a note with the title typed, %s (about 1300 px at 44 px).
         NpRow::Create(t) => cformat!(tr("[Create] %s"), t.as_str()),
         NpRow::File(rel) => rel.clone(),
+        NpRow::Page { label, .. } => label.clone(),
+        NpRow::Web(u) => u.clone(),
     }
-}
-
-/// The rows for what the field holds, from the notes now: candidates first, Create last when the text is no
-/// title. At most `max` rows.
-pub fn nodepick_rows(text: &str, max: usize) -> Vec<NpRow> {
-    let text = text.trim();
-    let max = max.max(1);
-    let cands = roam_candidates(text, false);
-    let exact = cands.iter().any(|c| c.text.trim().to_lowercase() == text.to_lowercase());
-    let create = !text.is_empty() && !exact;
-    let mut rows: Vec<NpRow> = cands
-        .into_iter()
-        .filter_map(|c| match c.kind {
-            CandidateKind::Node { id, .. } => Some(NpRow::Node { id, title: c.text }),
-            CandidateKind::Page { .. } => None,
-        })
-        .take(if create { max - 1 } else { max })
-        .collect();
-    if create {
-        rows.push(NpRow::Create(text.to_string()));
-    }
-    rows
-}
-
-// The card as the Find sheet lays it: rows 124 px tall with 16 px between and 16 px of padding, above the keyboard
-// (its bottom 12 px above, its top no higher than 8 px) or 16 px under a keyboard docked at the top.
-fn layout(f: &mut FindSheet) {
-    hits_clear(&mut f.hits);
-    if f.n == 0 {
-        f.rect = RECT_EMPTY;
-        return;
-    }
-    let (rh, gap, pad) = (u(124.0), u(16.0), u(16.0));
-    let h = 2 * pad + f.n as i32 * rh + (f.n as i32 - 1) * gap;
-    if f.kb.dock_y > 0 {
-        f.rect = Rect { x: f.kb.area.x, y: f.kb.area.y + f.kb.area.h + u(16.0), w: f.kb.area.w, h };
-    } else {
-        let bottom = f.kb.area.y - u(12.0);
-        let top = (bottom - h).max(u(8.0));
-        f.rect = Rect { x: f.kb.area.x, y: top, w: f.kb.area.w, h: bottom - top };
-    }
-    for i in 0..f.n {
-        let r = row_rect(f, i);
-        hits_add(&mut f.hits, r, NP_ROW, i as i32);
-    }
-}
-
-fn row_rect(f: &FindSheet, i: usize) -> Rect {
-    let (rh, gap, pad) = (u(124.0), u(16.0), u(16.0));
-    let y = f.rect.y + f.rect.h - pad - (f.n - i) as i32 * rh - (f.n - 1 - i) as i32 * gap;
-    Rect { x: f.rect.x + pad, y, w: f.rect.w - 2 * pad, h: rh }
 }
 
 /// The rows for what the field holds now, made again (the card moved by the layout); `f.rows_dirty` is the old and
@@ -148,10 +194,10 @@ fn row_rect(f: &FindSheet, i: usize) -> Rect {
 pub fn nodepick_update(np: &mut NodePick, f: &mut FindSheet) -> bool {
     let before = (np.rows.clone(), f.rect);
     let max = np.max_rows.min(FS_ROWS);
-    np.rows = if np.files { file_rows(f.kb.text.as_str(), max) } else { nodepick_rows(f.kb.text.as_str(), max) };
+    np.rows = rows_of(&np.list, f.kb.text.as_str(), max);
     f.n = np.rows.len();
     for (i, r) in np.rows.iter().enumerate() {
-        f.rows[i] = FindRow { page: i as i32, named: matches!(r, NpRow::Node { .. }), label: FixedStr::default(), ..Default::default() };
+        f.rows[i] = FindRow { page: i as i32, named: matches!(r, NpRow::Node { .. } | NpRow::Page { .. }), label: FixedStr::default(), ..Default::default() };
         f.rows[i].label.set_cut(&row_label(r));
     }
     layout(f);
@@ -160,7 +206,16 @@ pub fn nodepick_update(np: &mut NodePick, f: &mut FindSheet) -> bool {
     changed
 }
 
-// A row each: a note's title in bold, Create in the regular face.
+/// The top of the tallest card the picker can have over its keyboard now (`a` as it is turned): what a host keeps its own
+/// text above.
+pub fn nodepick_top(np: &NodePick, f: &FindSheet, a: &App) -> i32 {
+    let (rh, gap, pad) = (u(124.0), u(16.0), u(16.0));
+    let n = sheet_cap(a, f.kb.dock_y, np.top) as i32;
+    let kb = keyboard_modal_rect_docked(Rect { x: 0, y: 0, w: a.w, h: a.h }, f.kb.dock_y);
+    kb.y - u(12.0) - (2 * pad + n * rh + (n - 1) * gap)
+}
+
+// A row each: a note's title and a page's name in bold, a file, an address and Create in the regular face.
 fn draw_rows(np: &NodePick, f: &FindSheet, a: &mut App) {
     if f.n == 0 {
         return;
@@ -174,9 +229,9 @@ fn draw_rows(np: &NodePick, f: &FindSheet, a: &mut App) {
         let r = ui_room(r);
         let text = Rect { x: r.x + u(30.0), y: r.y, w: r.w - u(60.0), h: r.h };
         match row {
-            NpRow::Node { title, .. } => font_draw_left_name(c, FontFace::Bold, ts, text, title, 0),
+            NpRow::Node { title: name, .. } | NpRow::Page { label: name, .. } => font_draw_left_name(c, FontFace::Bold, ts, text, name, 0),
             NpRow::Create(_) => font_draw_left(c, FontFace::Regular, ts, text, &row_label(row), 0),
-            NpRow::File(rel) => font_draw_left_name(c, FontFace::Regular, ts, text, rel, 0),
+            NpRow::File(name) | NpRow::Web(name) => font_draw_left_name(c, FontFace::Regular, ts, text, name, 0),
         }
     }
 }
@@ -187,7 +242,7 @@ pub fn nodepick_draw(np: &mut NodePick, f: &mut FindSheet, a: &mut App, r: Rect)
     let screen = Rect { x: 0, y: 0, w: a.w, h: a.h };
     let kb_area = keyboard_modal_rect_docked(screen, f.kb.dock_y);
     // (a turn changes how many rows there is room for: the rows are made again for it)
-    let cap = cap_of(a);
+    let cap = sheet_cap(a, f.kb.dock_y, np.top);
     if cap != np.max_rows {
         np.max_rows = cap;
         f.kb.area = kb_area;
@@ -206,13 +261,6 @@ pub fn nodepick_draw(np: &mut NodePick, f: &mut FindSheet, a: &mut App, r: Rect)
         a.toast_floor = f.kb.area.y;
     }
     rect_union(f.rect, f.kb.area)
-}
-
-/// Draws the card alone, where typing changed it (the editor draws the page under it again first).
-pub fn nodepick_draw_rows(np: &NodePick, f: &mut FindSheet, a: &mut App) -> Rect {
-    layout(f);
-    draw_rows(np, f, a);
-    f.rect
 }
 
 /// A pen or finger on the picker (phase 0 down, 1 move, 2 up), as findsheet_pointer: the keyboard's contacts through
@@ -289,7 +337,7 @@ pub fn nodepick_cancel_press(np: &mut NodePick, f: &mut FindSheet, a: &mut App) 
     f.pressed.r
 }
 
-/// From the editor's tick while the picker is open, as findsheet_tick: a held delete's repeat makes the rows again
+/// From the host's tick while the picker is open, as findsheet_tick: a held delete's repeat makes the rows again
 /// (FsResult::Changed); once typing pauses, the keyboard's grayscale refresh with the card in it.
 pub fn nodepick_tick(np: &mut NodePick, f: &mut FindSheet, a: &mut App, now: u32) -> FsResult {
     if !np.open || !f.open || !f.kb.open {
@@ -351,22 +399,93 @@ mod tests {
             std::fs::write(root.join("notes").join(format!("2026120{i}120000-n.org")), text).unwrap();
         }
         // nothing typed: every note, no Create, at most five
-        let rows = nodepick_rows("", 5);
+        let rows = found_rows("", None, 5);
         assert_eq!(rows.len(), 5);
         assert!(rows.iter().all(|r| matches!(r, NpRow::Node { .. })));
         // a title typed exactly: no Create
-        let rows = nodepick_rows("waves", 5);
+        let rows = found_rows("waves", None, 5);
         assert!(matches!(&rows[0], NpRow::Node { title, .. } if title == "Waves"));
         assert!(!rows.iter().any(|r| matches!(r, NpRow::Create(_))));
         // a beginning typed: the notes it finds, then Create last, within three
-        let rows = nodepick_rows(" Wav ", 3);
+        let rows = found_rows(" Wav ", None, 3);
         assert_eq!(rows.len(), 3);
         assert_eq!(rows[2], NpRow::Create("Wav".into()));
-        let rows = nodepick_rows("Wav", 2);
+        let rows = found_rows("Wav", None, 2);
         assert_eq!(rows.len(), 2);
         assert_eq!(rows[1], NpRow::Create("Wav".into()));
+        assert!(matches!(found_rows("Wav", None, 1)[..], [NpRow::Node { .. }]), "one row: a note found, not Create");
         // nothing found: Create alone
-        assert_eq!(nodepick_rows("Moon", 5), vec![NpRow::Create("Moon".into())]);
+        assert_eq!(found_rows("Moon", None, 5), vec![NpRow::Create("Moon".into())]);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    // What `[[` lists: the notes, those with no ID by their files, the named pages; the note itself is not among them, and an
+    // address and Create have room kept.
+    #[test]
+    fn everything_a_link_can_go_to() {
+        let root = std::env::temp_dir().join(format!("grimoire-nodepick-all-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("notes/trips")).unwrap();
+        assert_eq!(store_init(root.to_str().unwrap()), 0);
+        let mut nb = NotebookInfo::default();
+        assert_eq!(store_create("Shore", "", PAPER_BLANK, &mut nb), 0);
+        std::fs::write(root.join(format!("notebooks/{}/nav.ini", nb.id.as_str())), format!("name.{}=Wave heights\n", nb.page_ids[0])).unwrap();
+        for (rel, text) in [
+            ("a.org", ":PROPERTIES:\n:ID:       AAAAAAAA-BBBB-4CCC-8DDD-000000000001\n:END:\n#+title: Waves\n"),
+            ("Log.md", "Nothing yet.\n"),
+            ("trips/Wave cave.md", "Mind the tide.\n"),
+            ("Waves.txt", "No note of the index.\n"),
+        ] {
+            std::fs::write(root.join("notes").join(rel), text).unwrap();
+        }
+        let page = NpRow::Page { nb: nb.id.as_str().to_string(), pid: nb.page_ids[0], label: "Shore / Wave heights".into() };
+        let node = NpRow::Node { id: "AAAAAAAA-BBBB-4CCC-8DDD-000000000001".into(), title: "Waves".into() };
+        let all = |here: &str, text: &str, max| rows_of(&NpList::All { here: here.into(), files: true }, text, max);
+        while libindex_step() {}
+        assert!(crate::roam::roam_sync_now(5000));
+        let rows = all("Log.md", "", 5);
+        assert_eq!(rows, [node.clone(), NpRow::File("trips/Wave cave.md".into()), page.clone()], "all but the note itself");
+        assert_eq!(all("a.org", "", 5).len(), 3, "a note with an ID is not offered to itself either");
+        assert!(!all("a.org", "", 5).contains(&node));
+        assert_eq!(rows_of(&NpList::All { here: String::new(), files: false }, "", 5), [node.clone(), page.clone()], "files only where they are followed");
+        let rows = all("Log.md", "wave", 5);
+        assert_eq!(rows.len(), 4);
+        assert!(rows[..3].contains(&node) && rows[..3].contains(&page) && rows[3] == NpRow::Create("wave".into()));
+        assert!(!all("Log.md", "wave cave", 5).contains(&NpRow::Create("wave cave".into())), "a file of that name is there");
+        // an address: a row of its own before Create, which an address written out does not get
+        assert_eq!(all("", "tides.example/wave", 5), [NpRow::Web("https://tides.example/wave".into()), NpRow::Create("tides.example/wave".into())]);
+        assert_eq!(all("", "http://tides.example", 5), [NpRow::Web("http://tides.example".into())]);
+        assert_eq!(rows_of(&NpList::Notes, "tides.example", 5), [NpRow::Create("tides.example".into())], "a drawn link goes to notes");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    // The first letter in a library of many notebooks costs no notebook read: the names come from the library's index, and
+    // what that has not read yet is simply not among the rows.
+    #[test]
+    fn a_large_library_is_not_read_for_the_first_letter() {
+        let root = std::env::temp_dir().join(format!("grimoire-nodepick-many-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("notes")).unwrap();
+        assert_eq!(store_init(root.to_str().unwrap()), 0);
+        const BOOKS: usize = 400;
+        for k in 0..BOOKS {
+            let dir = root.join(format!("notebooks/{k:04}"));
+            std::fs::create_dir_all(&dir).unwrap();
+            std::fs::write(dir.join("notebook.ini"), format!("name=Book {k}\nfolder=\npaper=4\ncreated=1\nmodified=1\nlast_page=0\nnext_page_id=6\npage_w=1860\npage_h=2480\npages=1,2,3,4,5\n")).unwrap();
+            std::fs::write(dir.join("nav.ini"), "name.1=Tides\nname.2=Wind\nname.3=Shells\nname.4=Boats\nname.5=Birds\n").unwrap();
+        }
+        let list = NpList::All { here: String::new(), files: true };
+        let from = std::time::Instant::now();
+        let cold = rows_of(&list, "t", 5);
+        let cold_ms = from.elapsed().as_secs_f32() * 1000.0;
+        assert_eq!((libindex_reads(), cold), (0, vec![NpRow::Create("t".into())]), "no notebook read for the rows");
+        while libindex_step() {}
+        assert_eq!(libindex_reads() as usize, BOOKS);
+        let from = std::time::Instant::now();
+        let warm = rows_of(&list, "t", 5);
+        println!("nodepick: {BOOKS} notebooks, {} named pages: the first letter {cold_ms:.1} ms before they are read, {:.1} ms after", BOOKS * 5, from.elapsed().as_secs_f32() * 1000.0);
+        assert_eq!(libindex_reads() as usize, BOOKS);
+        assert_eq!(warm.iter().filter(|r| matches!(r, NpRow::Page { label, .. } if label.ends_with("/ Tides"))).count(), 4);
         let _ = std::fs::remove_dir_all(&root);
     }
 }

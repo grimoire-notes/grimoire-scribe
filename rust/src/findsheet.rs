@@ -105,7 +105,7 @@ fn u(v: f32) -> i32 {
 
 /// Opens the sheet with an empty field: the letters page. The editor draws it (findsheet_draw) and refreshes it.
 pub fn findsheet_open(f: &mut FindSheet, a: &App) {
-    *f = FindSheet { open: true, max_rows: if a.w > a.h { 3 } else { FS_ROWS }, ..Default::default() };
+    *f = FindSheet { open: true, max_rows: sheet_cap(a, 0, u(8.0)), ..Default::default() };
     // TRANSLATORS: the title of the keyboard of the Find sheet, in its text line (about 560 px at 44 px in bold):
     // go to a page by typing its number or a name of the Index.
     keyboard_open(&mut f.kb, tr("Page number or name"), b"");
@@ -119,14 +119,37 @@ pub fn findsheet_open_pick(f: &mut FindSheet, a: &App, top_y: i32) {
     findsheet_open(f, a);
     f.mode = FindMode::Pick;
     keyboard_set_dock(&mut f.kb, top_y);
+    f.max_rows = sheet_cap(a, top_y, u(8.0));
     f.kb.area = keyboard_modal_rect_docked(Rect { x: 0, y: 0, w: a.w, h: a.h }, f.kb.dock_y);
     layout(f);
 }
 
+/// What typing on the sheet (or on the list in its place, nodepick.rs) changed, refreshed after the text line, which the
+/// keyboard's host has done: the card of rows (`rows`: the old and the new, drawn by `under`, which draws the host's screen
+/// there with the sheet on it), then the key, each its own fast refresh.
+pub fn findsheet_typed(a: &mut App, rows: Rect, key: Rect, under: impl FnOnce(&mut App, Rect)) {
+    if !rect_is_empty(rows) {
+        under(a, rows);
+        app_invalidate(a, rows, RefreshMode::Fast);
+        app_flush(a);
+    }
+    app_invalidate(a, key, RefreshMode::Fast);
+}
+
+/// How many rows the sheet has room for: five, sideways three, and fewer on a small screen, where the card would come over
+/// `top` (or run off the bottom, with the keyboard docked at the top at `dock_y`). One at least.
+pub fn sheet_cap(a: &App, dock_y: i32, top: i32) -> usize {
+    let (rh, gap, pad) = (u(124.0), u(16.0), u(16.0));
+    let kb = keyboard_modal_rect_docked(Rect { x: 0, y: 0, w: a.w, h: a.h }, dock_y);
+    let room = if dock_y > 0 { a.h - kb.y - kb.h - u(16.0) } else { kb.y - u(12.0) - top };
+    let most = if a.w > a.h { 3 } else { FS_ROWS };
+    clampi((room - 2 * pad + gap) / (rh + gap), 1, most as i32) as usize
+}
+
 // The card above the keyboard: its rows 124 px tall with 16 px between and 16 px of padding, the bottom 12 px
 // above the keyboard, its top never above 8 px from the screen's (the clock and battery is not shown while it is up).
-// Under a keyboard docked at the top, the card's top is 16 px below it.
-fn layout(f: &mut FindSheet) {
+// Under a keyboard docked at the top, the card's top is 16 px below it. nodepick.rs's list is laid out by it too.
+pub(crate) fn layout(f: &mut FindSheet) {
     hits_clear(&mut f.hits);
     if f.n == 0 {
         f.rect = RECT_EMPTY;
@@ -150,7 +173,7 @@ fn layout(f: &mut FindSheet) {
     }
 }
 
-fn row_rect(f: &FindSheet, i: usize) -> Rect {
+pub(crate) fn row_rect(f: &FindSheet, i: usize) -> Rect {
     let (rh, gap, pad) = (u(124.0), u(16.0), u(16.0));
     // (the last row sits on the card's bottom padding)
     let y = f.rect.y + f.rect.h - pad - (f.n - i) as i32 * rh - (f.n - 1 - i) as i32 * gap;
@@ -335,7 +358,7 @@ pub fn findsheet_draw(f: &mut FindSheet, a: &mut App, nb: &NotebookInfo, nav: &N
     let screen = Rect { x: 0, y: 0, w: a.w, h: a.h };
     let kb_area = keyboard_modal_rect_docked(screen, f.kb.dock_y);
     // (a turn changes how many rows there is room for: the rows are made again for it)
-    let cap = if a.w > a.h { 3 } else { FS_ROWS };
+    let cap = sheet_cap(a, f.kb.dock_y, u(8.0));
     if cap != f.max_rows {
         f.max_rows = cap;
         f.kb.area = kb_area;

@@ -4434,3 +4434,18 @@ backlinks.rs, libindex.rs, roam.rs, inkledger.rs and hwrindex.rs; and by hand, a
    been read since). With a recognizer installed, no `hwr: N page(s) read` line follows the start.
 3. **The first start after the update** has the lines once more, for every notebook and page: older stamps hold for
    nothing.
+
+## 2.5, links in text notes (issue #405): device check
+
+Not run on a device. The Mac's tests: the unit tests of notelink.rs, nodepick.rs, textedit.rs, wayback.rs, roam.rs and
+library.rs (`the_way_back_to_a_text_note_passes_over_what_is_gone`), rust/tests/test_roam.rs, and the `# rust-only`
+scenarios text_9_links, text_11_link_list to text_17_link_sideways, page_text_11_links and page_text_25_link_keyboard.
+
+1. **The list**: in a note, tap the keyboard button and type `[[` (its `#+=` page has the brackets). Does the list come in
+   the keyboard's place without a flash, and does the first letter show its rows as fast as Find's? With some hundred
+   notebooks, is a named page there at the first letter?
+2. **Ghosting**: pick a row, then open the list again and close it with Cancel. Is anything of the list left between the
+   lines after the refresh that follows?
+3. **The card**: hold a link with the finger, then with the pen. Does the card come at the same moment for both, and does a
+   short tap of the pen still only place the caret? Does a phone read the code of a web link?
+4. **Back**: from a note through two links and back twice: is each note at the place it was left?

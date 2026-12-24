@@ -280,6 +280,17 @@
   long reading can be cancelled, and one Undo brings the ink back.
 - **Text notes: keys for headings and lists** (#405). Ctrl+1, 2 and 3 make a line a heading, Ctrl+0 a plain line, Ctrl+L
   a list and Ctrl+Shift+L tasks, in `.md` and `.txt` notes, as on a page.
+- **Links in text notes** (#405). In a `.md`, `.txt` or `.org` note `[[` brings the list typed text on a page has, from a
+  paired keyboard or the one on the screen, and Ctrl+K links the words selected or the word at the caret: to a note, to
+  a named page of any notebook, to a web address, or to a new note made there. The list on a page has the named pages,
+  the notes without an ID and web addresses now too. Ctrl+K in a link, or a finger or the pen held on one, brings its
+  card: Open, Change where it goes... and Remove link. A web link shows its address and a code for a phone, on a device
+  that opens no web pages.
+- **Back returns to the text note** a link was followed from, at the same place, one step at a time through notes and pages
+  (it went to Files or to the Library before). A page's Linked from lists notes without an ID too, by their files.
+- Links to files whose names have spaces work in Markdown notes, written with `%20` as other programs write them.
+- On a small screen the rows of Find and of the list of notes no longer run off the top of the screen: there are as many
+  as fit.
 - New texts: the Text tool and its bar, the frame's Duplicate and Delete, Web address..., File..., Paste link, Remove
   link, two keys of the keyboard (enter, hide) and three toasts; Turn into text, its strip and three toasts; Find's
   "No page names or text match." and "Reading the pages..."; Spanish has them, Japanese and Polish show them in

@@ -47,6 +47,7 @@ A desktop simulator (SDL3) and an SDL-free headless script runner exist for deve
 | hwrselect.rs, editor/readtext.rs | (the Rust build only) handwriting the lasso took, read in the background and turned into typed text (Handwriting into text) | hwr, hwrindex, bgjob, pagetextdraw |
 | textfind.rs, editor/findbar.rs | (the Rust build only) the words typed on a notebook's pages, found; what was found framed on the page, with the bar for the next (Find finds typed words) | pagetext, findsheet, hwrindex |
 | pagetext.rs, pagetextdraw.rs, pagetextlink.rs, textkeys.rs, textseen.rs, editor/text.rs, texttool.rs, textbar.rs, textlink.rs, textframe.rs | (the Rust build only) typed text on pages: its boxes and chunk; laid out and drawn; its links in links.ini; what its links hide while it is typed in; changed, undone and saved in the editor (Typed text on pages) | page, textedit, notemd, notelink, nav |
+| nodepick.rs, textnote/link.rs, wayback.rs | (the Rust build only) the list a link's place is picked in, on a page and in a text note; a text note's links; where Back goes after a link (Text notes; Typed text on pages) | findsheet, linkcard, notelink, roam, libindex |
 | history.h/.c | per-page undo/redo with stroke ownership | page |
 | store.h/.c | notebooks on disk, page files (docs/FORMAT.md), settings ini, thumbnails | page, brush |
 | power.h/.c | the power key (press, release, 4 s hold) and the power service's state, as pure logic | input |
@@ -4803,6 +4804,24 @@ the layout, no screen), `notemd.rs` reads a line as markdown, `textnote.rs` is t
   (again at each next or previous). Esc or Cancel closes it, the match left selected. A read-only note is found in
   too. The note's lines and the keyboard's key refresh separately (`app_keyboard_pointer_split`), as the notebook's
   Find sheet does.
+- **Links** (2.5, issue #405; `textnote/link.rs`). `[[` typed where a link can be (not in code, a drawer or front
+  matter), or Ctrl+K, brings the list of places typed text on a page has, the same code (`nodepick.rs`, below); on the
+  on-screen keyboard's line `[[` puts the line in the note first, and the line is back, empty, once the list is gone. What
+  is picked is written as the note's kind has it: `[[id:..][Title]]` in an `.org` file, `[Title](id:..)` in a `.md` and in
+  a `.txt` one, which is read as Markdown too. Ctrl+K links the words selected (of several lines the first), else the word
+  at the caret. Create makes a note of the same kind with an ID and links to it. A note that has no ID is linked by its
+  path from the note's own folder; none is ever given an ID for it. One undo takes back the link and its `[[`
+  (`History::split_typed`, `join_since`); the list closed with nothing picked leaves the `[[` and what was typed behind
+  it. A note's targets show as they did before (docs/GRIMACS.md section 3.3).
+- **A link's card.** Ctrl+K in a link, or a finger or the pen held on one for 600 ms, brings the card a page has
+  (`linkcard.rs`): Open, Change where it goes... and Remove link; in a note that is only read, Open. It stands under its
+  link, or over it, and a line it meets is left out whole while it is up. A web link's card has its address and its code
+  for a phone, on a device that opens no web pages.
+- **The way back** (`wayback.rs`). A page or a note in Grimacs that a link opened holds where it was opened from: the
+  note with its caret, selection and first line, the page, or Grimacs's buffer, and that place holds its own. Back goes one
+  place at a time. The way is at most 16 places long; the oldest are forgotten. A place that is gone meanwhile (a note's
+  file, a page, a notebook, a buffer) is passed over without a word. The Library button, Files and a new start forget the
+  way.
 - **Refresh.** The screen keeps each visual line as drawn (its text, styles, caret and selection); a key draws again
   only the lines that differ, clearing each row before its glyphs (the font's blit is a lerp, not darken-only) and
   clipping to it, and refreshes each run of changed lines with one fast (DU) refresh of its own (`app_invalidate`
@@ -4896,6 +4915,15 @@ included (`lines_key_of`).
   links whole.
 - **Links.** Link to... is the drawn links' (`LinkMaking` with `typed`), with three chips more. The box is left while
   the place is chosen and typed in again after, so what was typed before and after are two steps of the page's undo.
+- **The list `[[` brings** (`nodepick.rs`, `NpList::All`) is one piece of code that the page and the text note host: it
+  has its rows, drawing, contacts, keys and ticks, and says what was picked. Its rows are the notes by title, the notes
+  with no ID by their files, the named pages of every notebook as "Notebook / Page", the address when what is typed is
+  one (the check of Link to...'s Web address...), and Create; the best match first. The rows change only as something is
+  typed. No notebook is read for them: the names are those the library's index holds (`libindex.rs`, one file), which
+  goes on reading on idle ticks, so a page named in a notebook not read yet is found a moment later. In a test with 400
+  notebooks and 2,000 named pages (`a_large_library_is_not_read_for_the_first_letter`) the rows of the first letter take
+  0.9 ms on a computer before the index has read them and 0.4 ms after; it is not measured on a Kindle. There are five
+  rows, three sideways, and fewer where a small screen has no room for them (`sheet_cap`, the Find sheet's too).
 - **The frame.** The visit is open as long as the frame is up, and the toolbar makes room for it. A drag moves the
   outline only; the text is drawn at the lift. `page_text_moved` says where a box dropped at a point goes: on the
   nearest rule, bound to the region it was dropped in if no other box fills that one, or bound to none.

@@ -5,9 +5,9 @@
 //! takes it away; all of it is read from the text and written to the text.
 
 use super::*;
-use crate::nodepick::{nodepick_open_files, NpRow};
-use crate::notelink::{link_text, links_in_line, LinkTo};
-use crate::notemd::{md_lines_are, md_toggle, md_word};
+use crate::nodepick::{nodepick_any, NpList, NpRow};
+use crate::notelink::{link_begun, link_piece, link_words, links_in_line, LinkTo};
+use crate::notemd::{md_lines_are, md_toggle};
 use crate::textkeys::Dialect;
 
 /// A link of a box's text that Link to... finds the place for.
@@ -21,46 +21,30 @@ pub(super) struct TypedPick {
     words: String,
     /// the box was typed in, with this anchor and caret, and is again after
     resume: Option<(usize, usize)>,
-    /// `[[` was typed: the list of notes came at once, and closing it goes back to the text
+    /// `[[` was typed: the list came at once (nodepick.rs), and closing it goes back to the text
     pub(super) notes: bool,
+    /// what was typed in that list when it was closed: it goes on in the text, behind the `[[`
+    pub(super) kept: String,
+}
+
+/// What `[[` offers on a page: a file's path is read from the notes folder itself.
+fn all_places() -> NpList {
+    NpList::All { here: String::new(), files: true }
 }
 
 // ---- the places ----
 
-/// What a place is called: a page's name in the Index or its number, a note's title, a file's name, an address.
+/// What a place is called: a page of this notebook by its name in the Index or its number, any other as typed_place says.
 fn place_name(a: &App, to: &LinkTo) -> String {
     let s = ed_ref(a);
-    match to {
-        LinkTo::Title(t) => t.clone(),
-        LinkTo::File(p, _) => p.rsplit('/').next().unwrap_or(p).trim_end_matches(".md").trim_end_matches(".org").to_string(),
-        _ => match typed_target(to, &s.nb) {
-            Some(t) if t == "index" => tr("The Index").to_string(),
-            Some(t) if linkbar_is_node(&t) => linkbar_node_label(&t),
-            Some(t) => match s.nb.page_ids.iter().position(|&p| t == format!("p{p}")) {
-                Some(i) => {
-                    let name = nav_name(&s.nav, s.nb.page_ids[i]);
-                    if name.is_empty() { cformat!(tr("Page %d"), i as i32 + 1) } else { name.to_string() }
-                }
-                None => nav_target_label(&t).unwrap_or_else(|| tr("Page not here").to_string()),
-            },
-            None => match to {
-                LinkTo::Web(u) => u.clone(),
-                _ => tr("Page not here").to_string(),
-            },
-        },
-    }
-}
-
-/// The link as the text has it. None: it would not read back as the same link.
-fn piece(to: &LinkTo, words: &str) -> Option<String> {
-    let whole = |t: &str| links_in_line(t, Dialect::Md).first().is_some_and(|l| (l.start, l.end) == (0, t.len()) && l.to == *to);
-    // (an address with no words of its own is written as it is)
-    if let LinkTo::Web(u) = to {
-        if words == u && whole(u) {
-            return Some(u.clone());
+    let here = typed_target(to, &s.nb).and_then(|t| s.nb.page_ids.iter().position(|&p| t == format!("p{p}")));
+    match here {
+        Some(i) => {
+            let name = nav_name(&s.nav, s.nb.page_ids[i]);
+            if name.is_empty() { cformat!(tr("Page %d"), i as i32 + 1) } else { name.to_string() }
         }
+        None => typed_place(to),
     }
-    Some(link_text(to, &words.replace('\n', " "), Dialect::Md)).filter(|t| whole(t))
 }
 
 /// A place in what was copied: a web address, or one link of a text.
@@ -85,15 +69,6 @@ fn copied() -> Option<(LinkTo, String)> {
     None
 }
 
-/// An address as it was typed, with `https://` where nothing says how it is reached. None: it is no address.
-fn address_of(typed: &str) -> Option<String> {
-    let t = typed.trim();
-    let whole = if t.contains("://") { t.to_string() } else { format!("https://{t}") };
-    // (a name with no dot is a word, not a host)
-    let host = whole.split("://").nth(1)?.split(['/', '?', '#', ':']).next()?;
-    (host.contains('.') && !host.ends_with('.') && weblinks_address_ok(whole.as_bytes())).then_some(whole)
-}
-
 // ---- Link to... ----
 
 /// The bar's Link, and Ctrl+K: the card of the link at the caret, or Link to... for what is selected (of several lines the
@@ -107,27 +82,17 @@ pub(super) fn typing_link_button(a: &mut App) {
         text_card(a, t);
         return;
     }
-    let at = if from < to {
-        let end = text[from..to].find('\n').map_or(to, |i| from + i);
-        let part = &text[from..end];
-        let lead = part.len() - part.trim_start().len();
-        (from + lead, (from + lead).max(end - (part.len() - part.trim_end().len())))
-    } else {
-        md_word(text, from).unwrap_or((from, from))
-    };
+    let at = link_words(text, from, to);
     let words = text[at.0..at.1].to_string();
     typing_pick(a, at, words, false);
 }
 
-/// `[[` was just typed where a link can be: the list of notes, for the link it begins. Whether it came (there is no note
-/// to link to, or the text is code).
+/// `[[` was just typed where a link can be: the list, for the link it begins. Whether it came (there is nothing to link to,
+/// or the text is code).
 pub(super) fn typing_brackets(a: &mut App) -> bool {
     let Some((_, buf)) = typing_box(a) else { return false };
     let (text, at) = (buf.text(), buf.caret());
-    if buf.anchor() != at || !text[..at].ends_with("[[") || text[..at].ends_with("[[[") || md_lines_are(text, at, at).is_none() {
-        return false;
-    }
-    if crate::roam::roam_candidates("", false).is_empty() {
+    if buf.anchor() != at || !link_begun(text, at) || md_lines_are(text, at, at).is_none() || !nodepick_any(&all_places()) {
         return false;
     }
     typing_pick(a, (at - 2, at), String::new(), true);
@@ -137,7 +102,7 @@ pub(super) fn typing_brackets(a: &mut App) -> bool {
 /// The box typed in is left for Link to..., which finds the place of the link that takes the place of `at`.
 fn typing_pick(a: &mut App, at: (usize, usize), words: String, notes: bool) {
     let Some((b, buf)) = typing_box(a) else { return };
-    let pick = TypedPick { b: TextBox { text: buf.text().to_string(), ..b.clone() }, at, words, resume: Some((buf.anchor(), buf.caret())), notes };
+    let pick = TypedPick { b: TextBox { text: buf.text().to_string(), ..b.clone() }, at, words, resume: Some((buf.anchor(), buf.caret())), notes, kept: String::new() };
     let (id, area) = (b.id, typing_area(a, at.0, at.1));
     text_leave(a);
     let area = area_left(a, id, at, area);
@@ -162,7 +127,7 @@ fn pick_open(a: &mut App, pick: TypedPick, area: Rect, current: &str) {
     let r = area_screen(ed_ref(a));
     if notes {
         ed(a).lt.top = linkbar_pick_docks_top(r.y + r.h / 2, a.h);
-        node_pick_open(a);
+        node_pick_open(a, all_places());
     } else {
         lt_open_for(a, r.y + r.h / 2, current, false);
     }
@@ -212,7 +177,7 @@ fn web_ask(a: &mut App) {
 
 /// Its Done.
 pub(super) fn web_done(a: &mut App, typed: &str) {
-    match address_of(typed) {
+    match weblinks_typed(typed) {
         Some(u) => {
             let s = ed(a);
             keyboard_close(&mut s.lm.kb);
@@ -229,23 +194,13 @@ pub(super) fn web_done(a: &mut App, typed: &str) {
 
 /// File...: the files of the notes, in the place of the list of notes.
 fn file_ask(a: &mut App) {
-    let dock = if ed_ref(a).lt.top { dock_top_y(a) } else { 0 };
-    let s = ed(a);
-    s.lt.hidden = true;
-    let lt_rect = s.lt.rect;
-    with_np(a, |np, f, a| nodepick_open_files(np, f, a, dock));
-    compose(a, lt_rect);
-    let r = find_draw(a, Rect { x: 0, y: 0, w: a.w, h: a.h });
-    app_invalidate(a, rect_union(r, lt_rect), RefreshMode::Ui);
+    node_pick_open(a, NpList::Files);
 }
 
-/// A row of the list of files.
-pub(super) fn file_picked(a: &mut App, row: &NpRow) {
-    if let NpRow::File(rel) = row {
-        let to = LinkTo::File(rel.clone(), None);
-        let name = place_name(a, &to);
-        text_linked(a, to, &name);
-    }
+/// A row of the list written as it is called there: a file of the notes, a web address, another notebook's page. Whether it
+/// was.
+pub(super) fn row_picked(a: &mut App, row: &NpRow) -> bool {
+    row.link().is_some_and(|(to, name)| text_linked(a, to, &name))
 }
 
 /// Link to... found a page, the Index or a note (links.ini's target) for typed text (editor.rs link_pick_as).
@@ -265,7 +220,7 @@ pub(super) fn text_picked(a: &mut App, target: &str, new_page: i32) {
 fn text_linked(a: &mut App, to: LinkTo, name: &str) -> bool {
     let Some(pick) = pick_done(a) else { return false };
     let words = if pick.words.trim().is_empty() { name } else { &pick.words };
-    let Some(link) = piece(&to, words) else {
+    let Some(link) = link_piece(&to, words, Dialect::Md) else {
         resume(a, pick, None);
         app_toast(a, tr("Couldn't save link."), 3000);
         return false;
@@ -297,12 +252,20 @@ pub(super) fn text_pick_cancel(a: &mut App) -> bool {
 
 /// The box left for Link to... typed in again, its caret where it was, or behind the link that came.
 fn resume(a: &mut App, pick: TypedPick, link: Option<&str>) {
-    let Some((anchor, caret)) = pick.resume else { return };
+    let Some((mut anchor, mut caret)) = pick.resume else { return };
     let mut b = pick.b;
     if ed_ref(a).open_page().is_none_or(|p| page_text_get(p, b.id).is_none()) {
         b.id = 0; // (nothing was typed in it yet)
     }
-    let at = pick.at;
+    let mut at = pick.at;
+    let mut link = link.map(str::to_string);
+    if pick.notes {
+        // (the `[[` goes in again, or the link in its place, so that one undo takes back all of it)
+        b.text.replace_range(at.0..at.1, "");
+        at.1 = at.0;
+        (anchor, caret) = (at.0, at.0);
+        link = link.or_else(|| Some(format!("[[{}", pick.kept)));
+    }
     if !typing_open(a, b, None) {
         return;
     }
@@ -311,7 +274,7 @@ fn resume(a: &mut App, pick: TypedPick, link: Option<&str>) {
         typing_do(a, |buf| {
             buf.set_caret(at.0, false);
             buf.set_caret(at.1, true);
-            buf.replace_selection(link)
+            buf.replace_selection(&link)
         });
     }
 }
@@ -391,7 +354,7 @@ pub(super) fn text_card_result(a: &mut App, t: TypedLink, row: CardRow) {
             let shown = l.at.desc.or(if matches!(l.at.to, LinkTo::Title(_)) { Some(l.at.target) } else { None });
             let words = shown.map_or(String::new(), |(x, y)| text[x..y].replace("\\[", "[").replace("\\]", "]"));
             let Some(b) = typing_box(a).map(|(b, _)| b).filter(|_| typing.is_some()).or_else(|| page_text_get(ed_ref(a).open_page()?, t.text_box)) else { return };
-            let pick = TypedPick { b: TextBox { text, ..b.clone() }, at: (l.at.start, l.at.end), words, resume: typing, notes: false };
+            let pick = TypedPick { b: TextBox { text, ..b.clone() }, at: (l.at.start, l.at.end), words, resume: typing, notes: false, kept: String::new() };
             let current = typed_target(&l.at.to, &ed_ref(a).nb).unwrap_or_default();
             text_leave(a);
             let area = area_left(a, t.text_box, pick.at, rects.iter().fold(RECT_EMPTY, |u, r| rect_union(u, *r)));
@@ -461,24 +424,6 @@ pub(super) fn text_task_tick(a: &mut App, (id, at): (u32, usize)) {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn an_address_as_it_is_typed() {
-        assert_eq!(address_of(" tides.example/table ").as_deref(), Some("https://tides.example/table"));
-        assert_eq!(address_of("http://tides.example").as_deref(), Some("http://tides.example"));
-        for bad in ["", "tides", "two words.example", "https://", "ftp://tides.example", "tides."] {
-            assert_eq!(address_of(bad), None, "{bad}");
-        }
-    }
-
-    #[test]
-    fn a_link_is_written_so_that_it_reads_back() {
-        let web = LinkTo::Web("https://tides.example/table".into());
-        assert_eq!(piece(&web, "https://tides.example/table").as_deref(), Some("https://tides.example/table"));
-        assert_eq!(piece(&web, "the table").as_deref(), Some("[the table](https://tides.example/table)"));
-        assert_eq!(piece(&LinkTo::Page("nb1".into(), 7), "Tides [high]").as_deref(), Some("[Tides \\[high\\]](grimoire:n:nb1:p7)"));
-        assert_eq!(piece(&LinkTo::Node("a-b".into()), "Waves").as_deref(), Some("[Waves](id:a-b)"));
-    }
 
     #[test]
     fn what_was_copied_that_can_be_linked_to() {

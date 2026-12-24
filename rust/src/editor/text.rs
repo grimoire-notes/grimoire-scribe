@@ -437,10 +437,10 @@ pub(super) fn text_link_follow(a: &mut App, to: &LinkTo, rects: &[Rect]) {
         LinkTo::File(path, search) => {
             // (a page is in no folder of the notes: a path is read from the notes folder itself)
             match crate::roam::roam_resolve_rel("", path) {
-                Some(r) => {
+                Some(r) if crate::roam::roam_there(&r) => {
                     open_node(a, &search.as_ref().map_or_else(|| format!("file:{r}"), |k| format!("file:{r}::{k}")));
                 }
-                None => app_toast(a, tr("Couldn't open that note."), 3000),
+                _ => app_toast(a, tr("Couldn't open that note."), 3000),
             }
         }
         LinkTo::Page(..) => app_toast(a, tr("Notebook or page no longer exists."), 3000),

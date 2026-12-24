@@ -370,12 +370,21 @@ markdown as typed, atomic saves, and line-by-line fast refreshes with a settle (
   need translating, so the words wait for the translators' next round.
 - **Not built (Phase 0's scope)**: italic (no built-in family has an italic face);
   relay typing from the on-screen keyboard (built for text on pages, below); the lasso on text; replace in a note (Find is
-  built, #453); exporting a note; links from a note; renaming a note from its screen (Files' card renames it);
-  a numbered list renumbered as items move; quotes; strikethrough and links styled; setext headings; Find from the
+  built, #453); exporting a note; renaming a note from its screen (Files' card renames it);
+  a numbered list renumbered as items move; quotes; strikethrough styled; setext headings; Find from the
   screen without a paired keyboard (Ctrl+F opens it).
 - **A note opened from a folder outside Grimoire's** is read only (the storage outside Grimoire's folders stays read
   only, D26; in documents, since 2.4, Files renames and deletes but never changes what a file holds). Editing the
   Kindle's own documents would need that rule changed.
+- **Links by path break** when the note they name is renamed or moved (a note with no ID is linked by its path: New
+  text note's are such notes): following one says "Couldn't open that note.". Links by ID hold. No repair is built.
+- **For the owner: should New text note give a new note an ID from the start?** Then every link to it would hold through a
+  rename and it would be a node in the Graph and in Grimacs, for four lines of front matter at its top that a person
+  sees. As built it stays an empty file with none.
+- **For the owner: a button for links.** Without a paired keyboard `[[` on the on-screen keyboard's line makes a link;
+  linking words that are there already takes Ctrl+K, and there is no button for it. A Link button in the note's header
+  would be one more there.
+- **Links in `.txt` notes are not in a page's Linked from**: the notes' index reads `.org` and `.md` files.
 - **Large notes**: a 256 KiB note in one paragraph is laid out whole after each edit in it (the layout is kept per
   paragraph); not timed on a Scribe. docs/TESTING.md has no device check for text notes yet.
 - **Spanish, Japanese and Polish** for the new texts: in English until they are translated.
@@ -386,11 +395,10 @@ Built: the boxes and their file format, the Text tool, its bar, links, task boxe
 and handwriting turned into text (docs/DESIGN.md, "Typed text on pages").
 
 - **Not built:** web links of the text in a PDF export (the export keeps pages' pictures and does not read a page that has
-  no line in `links.ini`; its words are in the PDF as drawn); Ctrl+K and `[[` in a text note (the list of notes is the
-  Find sheet with rows of its own, which the text note's screen would have to host: draw, contacts, keys and ticks); a
-  sticker with typed text.
-- **To measure on a device:** the first letter in Find in a notebook of some hundred pages (docs/DESIGN.md, "Find finds
-  typed words", has the numbers of a computer), and how long Turn into text takes for a page.
+  no line in `links.ini`; its words are in the PDF as drawn); a sticker with typed text.
+- **To measure on a device:** the first letter in Find in a notebook of some hundred pages and in the list `[[` brings in
+  a library of some hundred notebooks (docs/DESIGN.md, "Find finds typed words" and "The list `[[` brings", has the
+  numbers of a computer), and how long Turn into text takes for a page.
 - **Owner to confirm: Rotate and Flip leave typed text upright and in place** when it is selected with ink.
 - **Owner to confirm: a box dropped by the lasso is bound to no region**, also where it was dropped in one (moved by
   its own frame it is).

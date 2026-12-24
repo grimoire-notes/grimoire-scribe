@@ -130,7 +130,7 @@ While you type, a link shows its words only; put the caret in them to see and ch
 **Checkboxes**: tap one with a finger to check it, with any tool.
 
 **Links**: select words and tap **Link**, then choose a page, another notebook, a note, a web address, a file from your
-notes, or **Paste link**. Or type `[[` and pick a note. A finger's tap follows a link; with the Text tool on, hold it for
+notes, or **Paste link**. Or type `[[` and pick a note, a named page or a web address. A finger's tap follows a link; with the Text tool on, hold it for
 **Open**, **Change where it goes...** and **Remove link**.
 
 **Move and resize**: with the Text tool, hold the text until its frame shows, then drag. The handle on the right sets the
@@ -365,4 +365,12 @@ org-roam on a computer.
   `grimoire/notes`, then run `M-x org-roam-db-sync` in Grimacs. Back on the computer, copy them back and run the
   same command in Emacs. One direction at a time: the newer copy wins.
 
-Files also opens `.org` notes, styled as Org, and a finger's tap on a link in a text note follows it.
+Files also opens `.org` notes, styled as Org.
+
+**Links in a text note** (2.5): type `[[`, with a paired keyboard or the one on the screen, and pick a note, a named page
+of a notebook, a web address or **[Create]** for a new note; what you type next filters the list, and Esc or **Cancel**
+keeps what you typed. With a paired keyboard, Ctrl+K links the words you selected, or the word the caret is in. A finger's
+tap follows a link, and Back brings you to the note again, where you were. Hold a link, with a finger or the pen, for
+**Open**, **Change where it goes...** and **Remove link**. A web link shows its address and a code to scan with a phone.
+A link to a note without an ID (one made with Files' New text note) goes by its file's name: rename the note, and make
+the link again.

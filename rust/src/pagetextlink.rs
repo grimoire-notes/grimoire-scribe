@@ -31,6 +31,18 @@ pub fn typed_target(to: &LinkTo, nb: &NotebookInfo) -> Option<String> {
     (known && t.len() < NAV_TARGET_LEN).then_some(t)
 }
 
+/// What a place is called with no notebook open: a note's title, a file's name, a page by its notebook, an address.
+pub fn typed_place(to: &LinkTo) -> String {
+    match to {
+        LinkTo::Title(t) => t.clone(),
+        LinkTo::File(p, _) => crate::nodepick::file_title(p),
+        LinkTo::Node(id) => linkbar_node_label(id),
+        LinkTo::Page(nb, pid) => nav_notebook_target(nb, *pid).and_then(|t| nav_target_label(&t)).unwrap_or_else(|| tr("Page not here").to_string()),
+        LinkTo::Web(u) if u == INDEX => tr("The Index").to_string(),
+        LinkTo::Web(u) => u.clone(),
+    }
+}
+
 /// The same the other way: links.ini's target as a text of notebook `nb` has it.
 pub fn typed_to(target: &str, nb: &str) -> Option<LinkTo> {
     if target == "index" {

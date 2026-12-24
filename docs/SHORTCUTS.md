@@ -666,6 +666,7 @@ shortcut, with or without its on-screen keyboard up. These keys are fixed, not s
 | Ctrl+B, Ctrl+I | puts `**` (bold) or `*` (italic) around each line's part of the selection, or takes them away when every part has them already, the selection kept on the text; with nothing selected, a pair with the caret between (again at once: the empty pair goes) |
 | Ctrl+1, Ctrl+2, Ctrl+3 (2.5) | make each line the selection touches a heading of that level; Ctrl+0 plain lines again |
 | Ctrl+L, Ctrl+Shift+L (2.5) | make them a list, tasks; again plain lines |
+| Ctrl+K, `[[` (2.5) | link the words selected, or the word at the caret, to a note, a notebook's page or a web address picked from a list; `[[` typed brings the same list, and what is typed next filters it (Enter takes the first row, the arrows move in the line, Esc closes it and keeps what was typed). In a link Ctrl+K opens its card: Open, Change where it goes..., Remove link |
 | Ctrl+F | the find line: the on-screen keyboard up, holding the selection (one line of it) or what was found last |
 | Ctrl+S | writes the note now (it is written anyway a moment after typing stops, and on leaving) |
 | Esc | closes the on-screen keyboard (or the find line) when it is up, else leaves the note |

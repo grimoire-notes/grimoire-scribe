@@ -1275,6 +1275,46 @@ pub fn textview_line_of(d: &TextDoc, off: usize) -> usize {
     d.view.lay.line_of(off.min(d.buf.len()), d.buf.at_end && off == d.buf.caret())
 }
 
+/// Whether `link` in the place of from..to, with `lead` put in before it, would be drawn as a link there: not in code, in
+/// a keyword's line or a drawer.
+pub(crate) fn textview_takes_link(d: &mut TextDoc, from: usize, to: usize, lead: &str, link: &str) -> bool {
+    relayout(d);
+    let text = d.buf.text();
+    let ps = text[..from].rfind('\n').map_or(0, |i| i + 1);
+    let pe = text[to..].find('\n').map_or(text.len(), |i| to + i);
+    let k = d.view.lay.paras.partition_point(|p| p.start <= ps);
+    let prev = k.checked_sub(2).and_then(|k| d.view.lay.paras.get(k)).map(|p| &p.fmt);
+    let para = format!("{}{lead}{link}{}", &text[ps..from], &text[to..pe]);
+    let at = from - ps + lead.len();
+    shaper_of(d).shape(&para, None, prev).links.contains(&(at, at + link.len()))
+}
+
+/// Where the link that from..to touches starts, the first of several (a caret touches it at either end too).
+pub(crate) fn textview_link_touched(d: &mut TextDoc, from: usize, to: usize) -> Option<usize> {
+    relayout(d);
+    let touches = |a: usize, b: usize| if from == to { a <= from && from <= b } else { a < to && from < b };
+    let paras = d.view.lay.paras.iter().filter(|p| p.start <= to && from <= p.end);
+    paras.flat_map(|p| p.fmt.links.iter().map(move |&(a, b)| (p.start + a, p.start + b))).find(|&(a, b)| touches(a, b)).map(|(a, _)| a)
+}
+
+/// Where the lines on the screen that `r` meets are, whole ones: what a card over the text takes away, so that no
+/// line shows half.
+pub(crate) fn textview_lines_under(d: &TextDoc, r: Rect) -> Rect {
+    let body = d.view.body;
+    let (first, n) = textview_shown(d);
+    let rows = (first..first + n).filter_map(|g| textview_line(d, g)?.row).filter(|row| row.y < r.y + r.h && r.y < row.y + row.h);
+    rows.fold(RECT_EMPTY, |u, row| rect_union(u, Rect::new(body.x, row.y, body.w, row.h)))
+}
+
+/// Where the first line shown starts, and the text shown from the line `at` is in: a note come back to as it was left.
+pub(crate) fn textview_top(d: &TextDoc) -> usize {
+    textview_line(d, d.view.first).map_or(0, |l| l.start)
+}
+pub(crate) fn textview_show_from(d: &mut TextDoc, at: usize) {
+    relayout(d);
+    d.view.first = d.view.lay.line_of(at.min(d.buf.len()), false);
+}
+
 /// Grimacs's evil scrolls: the caret's visual line put at the top of the body (`at` 0, zt), its middle (1, zz) or
 /// its bottom (2, zb), as far as the text allows. The paint after it keeps the caret on the screen.
 pub fn textview_recenter(d: &mut TextDoc, at: u8) {

@@ -3707,8 +3707,9 @@ pub(crate) fn capture_page(a: &mut App, nb: &str, pid: u32) -> bool {
     let switch = a.scr != ScreenId::Grimacs || !st(a).open;
     if switch {
         crate::library::library_take_apps_return(a);
+        let way = crate::editor::editor_page_way(a);
         let s = st(a);
-        s.from = g::GrimacsFrom::Page { nb: id, pid };
+        s.from = g::GrimacsFrom::Page { nb: id, pid, way };
         s.open = true;
         if !s.ini_read {
             ini_load(a);

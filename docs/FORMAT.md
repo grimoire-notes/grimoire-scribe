@@ -1095,8 +1095,14 @@ when that name is taken), never over anything; a new note left empty is removed 
 among them), at most 256 KiB (262,144 bytes; a longer file is not opened), and writes one back only inside its
 folders for the user's files (`notes`, `import`, `templates`, `photos`, `fonts`): the Kindle's own folders, and a
 file that is not UTF-8, are read only. A note is written atomically (`<file>.tmp`, fsync, rename) a moment after
-typing stops and whenever the screen is left; a file read with CR LF line breaks is written back with CR LF. No
-other file goes with a note: nothing else in `notes/` is Grimoire's, and an older version leaves the folder alone
+typing stops and whenever the screen is left; a file read with CR LF line breaks is written back with CR LF. The links
+Grimoire writes in one (2.5): to a note with an ID `[Title](id:<ID>)`, to a notebook's page
+`[Notebook / Page](grimoire:n:<notebook>:p<page id>)`, to a note with no ID `[Name](<path from this note's folder>)`, and
+a web address as it is; in an `.org` file Org's `[[id:<ID>][Title]]`, `[[grimoire:..][..]]` and `[[file:<path>][Name]]`. In
+a Markdown path white space, parentheses that are not in pairs, and a `%` before two hexadecimal digits are
+written as `%20`, `%28`, `%29`, `%25` and the like, and any `%` with two such digits is read as its byte where the whole is then UTF-8
+with no control character. A path is not mended when the note it names is renamed or moved: that link then goes nowhere,
+which following it says; a link by ID holds. No other file goes with a note: nothing else in `notes/` is Grimoire's, and an older version leaves the folder alone
 (Files lists its files as other files).
 
 ### Grimacs: `root/notes/`, `roam-index.ini`, `grimacs.ini` (2.5, issue #492)
@@ -1121,7 +1127,7 @@ not read (a bad line, over 4 MiB, another `v=`) is built again from the notes.
 
 ```
 # Grimoire: notes' nodes and links for Grimacs (a cache: deleting it loses nothing)
-v=1
+v=3
 file=<stamp, 16 hex>,<mtime s>,<o|m>,<path relative to notes>
 node=<level>,<pos>,<id>\t<title>
 olp=<id>\t<ancestor>...
@@ -1136,7 +1142,8 @@ page=<page id>\t<node id>
 
 The stamps are those of the note and of the notebook's `links.ini` when they were read (Stamps, below, under the
 caches of the data root). Lines after a `file=` line are that note's; after a `book=` line, that notebook's links to
-nodes (read from its `links.ini`). It holds at most 4000 files, 20000 nodes, 50000 links and 20000 notebook links to
+nodes (read from its `links.ini`). A `link=` of a Markdown note with no ID has `-` for its source and is there for the
+notebook's pages it goes to, whose Linked from lists the note by its file (`v=3`); links in `.txt` files are not read. It holds at most 4000 files, 20000 nodes, 50000 links and 20000 notebook links to
 nodes. It is written atomically and only when it changed.
 
 `root/grimacs.ini` is Grimacs's own state, at most 64 KiB, written atomically when it changes:

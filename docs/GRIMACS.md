@@ -33,7 +33,7 @@ matches after them, and e-ink rules first: no flash except on entering, `C-l`, a
 | A page | following a link to a node (`id:`), from the page, the Links bar or the editor's Graph | that page |
 | A page | the action `capture-note` ("Capture note", Index): a new node whose body links back to the page | that page |
 | The Library's Graph | a note's dot, then Open | the Graph as it was |
-| A text note opened from Files | a link to a node (`id:`, `[[Title]]`, `roam:`); a `file:` link only from a note inside Notes | Files at that folder |
+| A text note opened from Files | a link to a node (`id:`, `[[Title]]`, `roam:`); a `file:` link only from a note inside Notes | the note, its caret and first line as they were (the note's own Back goes to Files at that folder) |
 
 Opening Grimacs from a launcher or the `grimacs` action shows the start screen. It is left by the header's Back
 (every buffer saved first), by C-x C-c (as Emacs's, section 2.3), and by evil mode's `:q`, each to where it was
@@ -723,15 +723,19 @@ on that line, and shown whole while it is, so it can be edited. A read-only text
 collapsed. Zero-width characters (U+200B, which Org's writer puts in a description that holds `]`, and the like)
 take no room.
 
+In a Markdown target a `%` with two hexadecimal digits is read as its byte (`Island%20map.md`), since such a target
+cannot hold a space (docs/FORMAT.md, Text notes).
+
 A finger's tap on a link in a text note follows it, the note saved first; a pen's tap puts the caret there, as
-anywhere else in the text:
+anywhere else in the text. Held on a link either brings its card. Links are typed there with `[[` and Ctrl+K
+(docs/DESIGN.md, Text notes):
 
 | Link | A finger's tap |
 |---|---|
 | `grimoire:n:<notebook>:p<page>` | opens the notebook at that page; "Notebook or page no longer exists." when it is gone |
-| `id:X`, `roam:<Title>`, `[[Title]]` | opens the node in Grimacs (Back returns to Files); "Couldn't open that note." when it cannot |
+| `id:X`, `roam:<Title>`, `[[Title]]` | opens the node in Grimacs (Back returns to the note); "Couldn't open that note." when it cannot |
 | `file:<path>[::search]`, a Markdown relative link | only from a note inside Notes, read from that note's folder and never out of Notes (roam_resolve_rel): opens it in Grimacs. From anywhere else, or to anywhere else, "Couldn't open that note." |
-| `http:`, `https:`, `mailto:` | opens in the computer's browser on the desktop app; on the Kindle "Web links open on your computer." |
+| `http:`, `https:`, `mailto:` | opens in the computer's browser on the desktop app; on the Kindle `http:` and `https:` show a card with the address and its code for a phone, and `mailto:` says "Web links open on your computer." |
 | any other scheme | "Couldn't open that note." |
 
 ### 3.4 Opening `.org` files
@@ -1172,7 +1176,7 @@ notebooks also starts a new pass of the node index over the notes' files.
   dread, the `s-` keys and the clipboard), `grimacs_24_init_starter` to `grimacs_29_init_reload` (the init file: the
   starter, a computer's `~/.grimacs.d`, `*Warnings*`, keys, commands and hooks, applying again), `grimacs_evil_1_keys`,
   `grimacs_evil_2_touch` (1404x1872, upright and sideways) and `grimacs_evil_3_leader_ex` (evil mode), `roam_1_index` (the
-  index), `text_8_org` and `text_9_links` (Org and links in text notes), `roam_page_1_link` to `roam_page_3` (pages
+  index), `text_8_org`, `text_9_links` and `text_11_link_list` to `text_17_link_sideways` (Org and links in text notes), `roam_page_1_link` to `roam_page_3` (pages
   and notes), `roam_graph_1` (the Graph), and end to end across all of them:
 
 | Scenario | What it follows |
@@ -1181,7 +1185,7 @@ notebooks also starts a new pass of the node index over the notes' files.
 | `grimacs_e2e_2` | a page's link to a note, tapped, opens Grimacs; Back returns to the page |
 | `grimacs_e2e_3` | `C-c n l` lists a note linking to the node under Backlinks and the page linking to it under Pages |
 | `grimacs_e2e_4` | the Graph's Notes island; a note's Open, then Back to the Graph; `C-c n g`, then the Graph's Back, and its gesture |
-| `grimacs_e2e_5` | a text note's `id:` link, opened from Files, opens Grimacs; Back returns to Files at that folder |
+| `grimacs_e2e_5` | a text note's `id:` link, opened from Files, opens Grimacs; Back returns to the note, and the note's Back to Files at that folder |
 | `grimacs_e2e_6` | `capture-note` on a page makes a note linking back to it, and the page lists it under Linked from |
 | `grimacs_e2e_7` | a text note outside Notes links to settings.ini and `/etc/passwd`: nothing opens or is written; a grimacs.ini whose lines leave Notes loads without them and its next write drops them |
 | `grimacs_e2e_8` | a buffer with edits whose file is replaced across sleep: the file is not written over, `#name#` holds the edits, and Grimacs asks on waking |

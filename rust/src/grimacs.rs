@@ -19,7 +19,6 @@
 //!   atomically. A file changed on disk behind a buffer is read again when the buffer is clean, and is never written
 //!   over a buffer's edits without a yes (grimacscmd.rs).
 
-use crate::fsview::StoragePath;
 use crate::globalui::{gui_ground_clear, gui_ground_on, gui_page_panel_over, gui_page_panel_wide};
 use crate::grimacscmd as cmd;
 use crate::grimacsdash::{dash_draw, dash_draw_item, dash_layout, DASH_ITEMS};
@@ -28,6 +27,7 @@ use crate::grimacskeys::{chord_held, chord_of, Cmd, WkRow};
 use crate::grimacsmini::*;
 use crate::prelude::*;
 use crate::textview::*;
+use crate::wayback::{GrimacsPlace, NotePlace, PageWay};
 
 /// The most buffers of files open at once: opening another kills the one shown least recently that is saved.
 pub const GRIMACS_BUFFERS_MAX: usize = 8;
@@ -60,7 +60,7 @@ const H_FOOTER: i32 = 12;
 pub(crate) const CHIPS: [&str; 4] = ["C-x", "C-c", "M-x", "C-g"];
 
 /// Where Grimacs was opened from, where its Back returns.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub enum GrimacsFrom {
     #[default]
     Library,
@@ -68,9 +68,12 @@ pub enum GrimacsFrom {
     Page {
         nb: FixedStr<STORE_ID_LEN>,
         pid: u32,
+        /// the page as it was left, and the ways back it had (wayback.rs), for when the editor holds it no more
+        way: Option<Box<PageWay>>,
     },
     Graph,
-    Files(Option<StoragePath>),
+    /// a text note (issue #405), as the link in it left it
+    Note(Box<NotePlace>),
 }
 
 /// What a buffer is.
@@ -2106,11 +2109,10 @@ pub(crate) fn grimacs_leave_now(a: &mut App) {
             crate::library::library_take_apps_return(a);
             app_switch(a, ScreenId::Library);
         }
-        GrimacsFrom::Page { nb, pid } => {
+        GrimacsFrom::Page { nb, pid, way } => {
             crate::library::library_take_apps_return(a);
-            crate::editor::editor_return_from_grimacs(a, nb.as_str(), pid);
-            if a.scr == ScreenId::Grimacs {
-                // (the notebook did not open: the Library rather than nowhere)
+            if !crate::editor::editor_return_from_grimacs(a, nb.as_str(), pid, way.map(|w| *w)) {
+                // (neither the page nor anything before it is there: the Library rather than nowhere)
                 app_switch(a, ScreenId::Library);
             }
         }
@@ -2119,10 +2121,9 @@ pub(crate) fn grimacs_leave_now(a: &mut App) {
             crate::library::library_return_to_graph(a);
             app_switch(a, ScreenId::Library);
         }
-        GrimacsFrom::Files(folder) => {
+        GrimacsFrom::Note(p) => {
             crate::library::library_take_apps_return(a);
-            crate::library::library_files_return(a, folder);
-            app_switch(a, ScreenId::Library);
+            crate::textnote::textnote_return(a, &p);
         }
     }
 }
@@ -2226,7 +2227,7 @@ pub fn grimacs_probe(a: &mut App, key: &str, out: &mut String, cap: usize) -> i3
             GrimacsFrom::Apps => "apps",
             GrimacsFrom::Page { .. } => "page",
             GrimacsFrom::Graph => "graph",
-            GrimacsFrom::Files(_) => "files",
+            GrimacsFrom::Note(_) => "note",
         }
         .to_string(),
         "buffer" => b.name.clone(),
@@ -2435,6 +2436,33 @@ pub fn grimacs_resume(a: &mut App) {
         let i = st(a).cur;
         cmd::check_disk(a, i, true);
     }
+}
+
+/// Grimacs as it is now, for the way back of a page a link in it opens.
+pub(crate) fn grimacs_place(a: &App) -> GrimacsPlace {
+    a.gm.as_deref().map_or(GrimacsPlace::default(), |s| GrimacsPlace { from: s.from.clone(), buffer: s.bufs.get(s.cur).map_or(String::new(), |b| b.name.clone()) })
+}
+
+/// Back from a notebook a link in Grimacs opened: the buffer the link was in in front again, and Grimacs's own Back as it
+/// was then. A buffer closed since, or whose note is gone, is passed over: that Back at once.
+pub(crate) fn grimacs_return(a: &mut App, p: GrimacsPlace) {
+    let s = st(a);
+    s.from = p.from;
+    let there = |b: &Buffer| b.kind != Kind::File || b.dirty || b.loc.rel().is_none_or(crate::roam::roam_there);
+    let at = buf_index(a, &p.buffer).filter(|&i| there(&st(a).bufs[i]));
+    let Some(i) = at else {
+        st(a).open = false;
+        grimacs_leave_now(a);
+        return;
+    };
+    let s = st(a);
+    if s.cur != i {
+        s.mark = false;
+        s.cur = i;
+        s.shown += 1;
+        s.bufs[i].shown = s.shown;
+    }
+    grimacs_resume(a);
 }
 
 #[cfg(test)]

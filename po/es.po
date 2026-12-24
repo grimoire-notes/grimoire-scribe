@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Grimoire 1.0.0-beta\n"
 "Report-Msgid-Bugs-To: https://github.com/ganten1998/grimoire-scribe/issues\n"
-"POT-Creation-Date: 2026-12-24 00:35-0600\n"
+"POT-Creation-Date: 2026-12-24 12:22-0600\n"
 "PO-Revision-Date: 2026-10-20 08:02-0500\n"
 "Last-Translator: draft\n"
 "Language-Team: Spanish\n"
@@ -724,8 +724,6 @@ msgstr "Nota de texto nueva"
 #. TRANSLATORS: (Buttons, Gestures and shortcuts lists, about 1100 px at 44 px in bold) in the Library and on a
 #. page: opens Grimacs, the notes' editor (on a page, the page saved first). Grimacs is its name: keep it as
 #. it is.
-#. TRANSLATORS: the name of the notes app (Grimacs), here after "Back to " on the Links bar's back chip of a
-#. notebook it opened (about 500 px at 44 px).
 #. TRANSLATORS: (the home row's and the All apps page's launcher, under its square, about 300 px at 36 px)
 #. Grimacs, the notes' editor. Grimacs is its name: keep it as it is.
 #: rust/src/actions.rs rust/src/editor.rs rust/src/library.rs
@@ -3389,7 +3387,7 @@ msgstr "Los enlaces al Índice se quedan en su cuaderno."
 
 #. TRANSLATORS: a toast when a link tapped in a text note goes to no note Grimoire can open (another
 #. folder, a note that is not there). One line of about 1000 px at 44 px.
-#: rust/src/editor/text.rs rust/src/textnote.rs
+#: rust/src/editor/text.rs rust/src/library.rs rust/src/textnote.rs
 msgid "Couldn't open that note."
 msgstr "No se pudo abrir esa nota."
 
@@ -3405,18 +3403,6 @@ msgstr "Los enlaces web se abren en tu ordenador."
 #: rust/src/editor/textframe.rs
 msgid "Duplicate"
 msgstr "Duplicar"
-
-#. TRANSLATORS: the notebook's Index (the list of named pages) as a place a link goes: a Links bar row, a
-#. Link to... chip (about 700 px at 44 px in bold upright, 600 sideways) and the long-press card's title.
-#: rust/src/editor/textlink.rs rust/src/linkbar.rs rust/src/linkcard.rs
-#: rust/src/mapview.rs
-msgid "The Index"
-msgstr "El índice"
-
-#. TRANSLATORS: a chip of the Links bar whose link goes to a page that is gone (about 700 px at 44 px).
-#: rust/src/editor/textlink.rs rust/src/linkbar.rs rust/src/linkcard.rs
-msgid "Page not here"
-msgstr "Página no disponible"
 
 #. TRANSLATORS: the title of the keyboard that asks for the web address a link typed on a page goes to (about 1500 px
 #. at 44 px).
@@ -8946,6 +8932,18 @@ msgstr "No se encontró la carpeta de inicio."
 msgid "Note not found"
 msgstr "No se encuentra la nota"
 
+#. TRANSLATORS: the notebook's Index (the list of named pages) as a place a link goes: a Links bar row, a
+#. Link to... chip (about 700 px at 44 px in bold upright, 600 sideways) and the long-press card's title.
+#: rust/src/linkbar.rs rust/src/linkcard.rs rust/src/mapview.rs
+#: rust/src/pagetextlink.rs
+msgid "The Index"
+msgstr "El índice"
+
+#. TRANSLATORS: a chip of the Links bar whose link goes to a page that is gone (about 700 px at 44 px).
+#: rust/src/linkbar.rs rust/src/linkcard.rs rust/src/pagetextlink.rs
+msgid "Page not here"
+msgstr "Página no disponible"
+
 #. TRANSLATORS: a chip of the Links bar, under the page's number in its right column: how many links go
 #. to that page (a multiplication sign and the count, "x2").
 #: rust/src/linkbar.rs rust/src/linkcard.rs
@@ -9506,6 +9504,14 @@ msgstr "Enlazar a una nota"
 msgid "Link to a file"
 msgstr "Enlazar un archivo"
 
+#. TRANSLATORS: also the title of the keyboard of the list that `[[` opens in typed text, in its text line (about
+#. 560 px at 44 px in bold): pick the note or the notebook page the link goes to.
+#. TRANSLATORS: the Index tab's bottom button, under its icon (290 px at 34 px): draw a
+#. link on the open page to another page (or to the Index).
+#: rust/src/nodepick.rs rust/src/pagesview.rs
+msgid "Add a link"
+msgstr "Añadir enlace"
+
 #. TRANSLATORS: the title of the pick the Templates sheet's From a notebook... tile opens (issue
 #. #195), while the notebook whose page it takes is picked.
 #: rust/src/notebookpicker.rs
@@ -10060,12 +10066,6 @@ msgstr "Índice (%d)"
 #: rust/src/pagesview.rs
 msgid "Go to page..."
 msgstr "Ir a la página..."
-
-#. TRANSLATORS: the Index tab's bottom button, under its icon (290 px at 34 px): draw a
-#. link on the open page to another page (or to the Index).
-#: rust/src/pagesview.rs
-msgid "Add a link"
-msgstr "Añadir enlace"
 
 #: rust/src/pagesview.rs
 msgid "Copy page"

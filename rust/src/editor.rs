@@ -13,6 +13,7 @@ use crate::kithost::{kit_keep, KitEvent};
 use crate::prelude::*;
 use crate::relief::relief_desk_dot;
 use crate::theme::{spec, Ground};
+use crate::wayback::{page_there, NotePlace, PageFrom, PageWay, WAY_MAX};
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
@@ -793,12 +794,10 @@ pub struct EditorState {
     copy_pids: Vec<u32>,
     /// the notebooks a link was followed out of, newest last: Back returns to each one's page and view
     notebook_back: Vec<NotebookBack>,
-    /// opened from the Graph the Library shows (2.0.0-beta.2): Back with nothing before it, and the Library
-    /// button, go back to that Graph (library_return_to_graph); kept across links into other notebooks
-    from_graph: bool,
-    /// opened from Grimacs (editor_open_from_grimacs, #492): Back with nothing before it, and the Library button,
-    /// go back to Grimacs (grimacs_resume); kept across links into other notebooks, as from_graph is
-    from_grimacs: bool,
+    /// what opened this notebook, where Back goes with nothing before it (wayback.rs): the Graph the Library shows
+    /// (2.0.0-beta.2; library_return_to_graph) or Grimacs (#492; grimacs_return), where the Library button goes back to as
+    /// well, or a text note (#405); kept across links into other notebooks
+    from: PageFrom,
     requested_page: Option<u32>,
     previews_checked: u32,
     // whether a previews batch of the notebook whose previews show was queued or running at the last tick
@@ -5747,6 +5746,16 @@ impl EditorState {
         Some((i, if name.is_empty() { cformat!(tr("Page %d"), i + 1) } else { name.to_string() },
         ))
     }
+    /// The open page as Back is to find it again.
+    fn left_here(&self) -> NotebookBack {
+        NotebookBack { id: self.nb.id, pid: self.open_pid(), zoom: self.zoom, ox: self.ox, oy: self.oy, view_w: self.view_w, view_h: self.view_h, back: self.back.clone() }
+    }
+    /// The notebooks at the end of `notebook_back` whose page is gone forgotten: the next step back is one that is there.
+    fn books_prune(&mut self) {
+        while self.notebook_back.last().is_some_and(|b| !page_there(b.id.as_str(), b.pid)) {
+            self.notebook_back.pop();
+        }
+    }
     /// The open page's id, 0 with none.
     fn open_pid(&self) -> u32 {
         if self.open && self.index >= 0 && self.index < self.nb.npages() {
@@ -5760,8 +5769,8 @@ impl EditorState {
 /// Where a link into another notebook was followed from (2.0.0-beta.2): the notebook, its page, the view
 /// on it (zoom and offset, for the screen size they were for) and its own back list, so Back returns to the
 /// same page at the same zoom, and that notebook's Back goes on where it left off.
-#[derive(Clone, Debug, Default)]
-struct NotebookBack {
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct NotebookBack {
     id: FixedStr<STORE_ID_LEN>,
     pid: u32,
     zoom: f32,
@@ -6046,8 +6055,7 @@ pub fn editor_open_notebook(a: &mut App, id: &str) {
     }
     let requested=ed(a).requested_page.take();
     ed(a).notebook_back.clear();
-    ed(a).from_graph = false;
-    ed(a).from_grimacs = false;
+    ed(a).from = PageFrom::Library;
     backlinks_revalidate(); // (another notebook may have changed its links since: checked on idle ticks)
     libindex_revalidate(); // (and the Graph of all notebooks' index, for any notebook's files)
     crate::roam::roam_revalidate(); // (and the notes' index, for the notes' titles and their links to pages)
@@ -6197,8 +6205,19 @@ pub fn editor_picture_made(a: &mut App) {
 }
 
 /// Notebook `nb` at page `pid` (0: where it was left), opened for Grimacs: Back with nothing before it, and the
-/// Library button, return to Grimacs (grimacs_resume, #492). False when it did not open.
+/// Library button, return to Grimacs (grimacs_return, #492). False when it did not open.
 pub fn editor_open_from_grimacs(a: &mut App, nb: &str, pid: u32) -> bool {
+    let place = crate::grimacs::grimacs_place(a);
+    open_from(a, nb, pid, PageFrom::Grimacs(Box::new(place)))
+}
+
+/// The same for a text note (#405): Back with nothing before it returns to the note at `place`. The Library button goes to
+/// the Library.
+pub(crate) fn editor_open_from_note(a: &mut App, nb: &str, pid: u32, place: NotePlace) -> bool {
+    open_from(a, nb, pid, PageFrom::Note(Box::new(place)))
+}
+
+fn open_from(a: &mut App, nb: &str, pid: u32, mut from: PageFrom) -> bool {
     if pid == 0 {
         editor_open_notebook(a, nb);
     } else {
@@ -6206,18 +6225,30 @@ pub fn editor_open_from_grimacs(a: &mut App, nb: &str, pid: u32) -> bool {
     }
     let open = a.scr == ScreenId::Editor && a.ed.as_deref().is_some_and(|s| s.open && s.nb.id.as_bytes() == nb.as_bytes());
     if open {
-        ed(a).from_grimacs = true;
+        from.cut(WAY_MAX);
+        ed(a).from = from;
     }
     open
 }
 
-/// Back from Grimacs to the page it was opened from (#492): as it was left (its view, its back list, and a Back
-/// to Grimacs or the Graph it had) when the editor still holds that notebook open, else opened at that page.
-pub fn editor_return_from_grimacs(a: &mut App, nb: &str, pid: u32) {
+/// The open page with the ways back it has, for Grimacs opened over it (GrimacsFrom::Page).
+pub(crate) fn editor_page_way(a: &App) -> Option<Box<PageWay>> {
+    let s = a.ed.as_deref().filter(|s| s.open)?;
+    let mut from = s.from.clone();
+    from.cut(WAY_MAX - 1);
+    Some(Box::new(PageWay { at: s.left_here(), books: s.notebook_back.clone(), from }))
+}
+
+/// Back from Grimacs to the page it was opened from (#492): as it was left (its view, its back list, and the Back it had)
+/// when the editor still holds that notebook open, else opened at that page as `way` has it. A page gone by then is passed
+/// over, for what was before it. False when nothing of that is there.
+pub(crate) fn editor_return_from_grimacs(a: &mut App, nb: &str, pid: u32, way: Option<PageWay>) -> bool {
     let held = a.ed.as_deref().is_some_and(|s| s.open && s.nb.id.as_bytes() == nb.as_bytes());
     if !held {
-        editor_open_notebook_at(a, nb, pid, false);
-        return;
+        let way = way.unwrap_or_else(|| PageWay { at: NotebookBack { id: FixedStr::from_str(nb), pid, ..Default::default() }, ..Default::default() });
+        let mut books = way.books;
+        books.push(way.at);
+        return books_back(a, &mut books, &way.from) || from_back(a, way.from);
     }
     if ed_ref(a).open_pid() != pid {
         if let Some(i) = ed_ref(a).nb.page_ids.iter().position(|&p| p == pid) {
@@ -6225,6 +6256,40 @@ pub fn editor_return_from_grimacs(a: &mut App, nb: &str, pid: u32) {
         }
     }
     app_switch(a, ScreenId::Editor);
+    true
+}
+
+/// The newest place of `books` that is still there opened, as it was left; those before it are its own back list, and
+/// `from` what opened the first. False when none is there.
+fn books_back(a: &mut App, books: &mut Vec<NotebookBack>, from: &PageFrom) -> bool {
+    while let Some(b) = books.pop() {
+        if !page_there(b.id.as_str(), b.pid) {
+            continue;
+        }
+        editor_open_notebook_at(a, b.id.as_str(), b.pid, false);
+        if a.scr != ScreenId::Editor || !ed_ref(a).open || ed_ref(a).nb.id != b.id {
+            return false;
+        }
+        ed(a).notebook_back = std::mem::take(books);
+        ed(a).from = from.clone();
+        view_as_left(a, b);
+        return true;
+    }
+    false
+}
+
+/// To what opened a notebook, the notebook closed already. False for the Library, which the caller goes to its own way.
+fn from_back(a: &mut App, from: PageFrom) -> bool {
+    match from {
+        PageFrom::Library => return false,
+        PageFrom::Graph => {
+            crate::library::library_return_to_graph(a);
+            app_switch(a, ScreenId::Library);
+        }
+        PageFrom::Grimacs(p) => crate::grimacs::grimacs_return(a, *p),
+        PageFrom::Note(p) => crate::textnote::textnote_return(a, &p),
+    }
+    true
 }
 
 pub fn editor_save_now(a: &mut App) -> bool {
@@ -9625,7 +9690,7 @@ fn lt_result(a: &mut App, r: LbResult, d: Rect) {
             };
             if p.kind == PickKind::Index {destination_open(a);}
             else if p.kind == PickKind::Node {
-                node_pick_open(a);
+                node_pick_open(a, crate::nodepick::NpList::Notes);
             } else if p.kind == PickKind::NewPage {
                 newpage_start(a);
             } else if matches!(p.kind, PickKind::Web | PickKind::File | PickKind::Paste) {
@@ -12120,13 +12185,15 @@ fn find_pick_open(a: &mut App) {
     app_invalidate(a, rect_union(r, lt_rect), RefreshMode::Ui);
 }
 
-// Link to...'s Note... (#492): the node picker in the Find sheet's place, docked as Link to...'s Search docks it.
-fn node_pick_open(a: &mut App) {
+// Link to...'s Note... (#492) and File..., and `[[` in typed text (#405): the list in the Find sheet's place, docked as
+// Link to...'s Search docks it.
+fn node_pick_open(a: &mut App, list: crate::nodepick::NpList) {
     let dock = if ed_ref(a).lt.top { dock_top_y(a) } else { 0 };
     let s = ed(a);
     s.lt.hidden = true;
     let lt_rect = s.lt.rect;
-    with_np(a, |np, f, a| crate::nodepick::nodepick_open(np, f, a, dock));
+    with_np(a, |np, f, a| crate::nodepick::nodepick_open(np, f, a, list, dock, ui_px(8.0)));
+    app_toast_dismiss(a);
     compose(a, lt_rect);
     let r = find_draw(a, Rect { x: 0, y: 0, w: a.w, h: a.h });
     app_invalidate(a, rect_union(r, lt_rect), RefreshMode::Ui);
@@ -12168,7 +12235,20 @@ fn node_target_ok(a: &mut App, t: &str) -> bool {
 fn node_pick_row(a: &mut App, row: crate::nodepick::NpRow) {
     use crate::nodepick::NpRow;
     match row {
-        NpRow::File(_) => file_picked(a, &row),
+        NpRow::File(_) | NpRow::Web(_) => {
+            row_picked(a, &row);
+        }
+        NpRow::Page { ref nb, pid, ref label } => {
+            let Some(t) = nav_notebook_target(nb, pid) else { return };
+            if *nb == ed_ref(a).nb.id.as_str() {
+                link_pick(a, &t); // (called as a page here is)
+                return;
+            }
+            recent_push(ed(a), &t);
+            if row_picked(a, &row) {
+                app_toast(a, &cformat!(tr("Linked to %s."), label.as_str()), 2500);
+            }
+        }
         NpRow::Node { id, title } => {
             let target = format!("id:{id}");
             if !node_target_ok(a, &target) {
@@ -12243,6 +12323,10 @@ fn find_close(a: &mut App) {
     let mut r = rect_union(s.find.rect, s.find.kb.area);
     let pick = s.find.mode == FindMode::Pick;
     let over_pv = s.pv.open && !s.pv.overlay;
+    if let Some(t) = s.lm.typed.as_mut().filter(|t| t.notes) {
+        // (what was typed there goes on in the text)
+        t.kept = s.find.kb.text.as_str().to_string();
+    }
     find_drop(s);
     if pick && s.lm.typed.as_ref().is_some_and(|t| t.notes) {
         // (`[[` opened the list with no Link to... under it)
@@ -12306,14 +12390,9 @@ fn find_result(a: &mut App, r: FsResult, d: Rect) {
         FsResult::Go(i) => find_go(a, i),
         FsResult::Close => find_close(a),
         FsResult::Changed => {
+            // (the page where the old card was, the new card on it)
             let rd = ed_ref(a).find.rows_dirty;
-            if !rect_is_empty(rd) {
-                // The rows changed: the page where the old card was, the new card on it, a refresh of its own.
-                compose(a, rd);
-                app_invalidate(a, rd, RefreshMode::Fast);
-                app_flush(a);
-            }
-            app_invalidate(a, d, RefreshMode::Fast);
+            findsheet_typed(a, rd, d, compose);
         }
         _ => app_invalidate(a, d, RefreshMode::Fast),
     }
@@ -12421,7 +12500,7 @@ fn bar_from_rows(s: &EditorState) -> Vec<LbFrom> {
             let page = s.nb.page_ids.iter().position(|&p| p == f.pid).map_or(-1, |i| i as i32);
             let name = nav_name(&s.nav, f.pid);
             let (label, named) = if name.is_empty() { (cformat!(tr("Page %d"), page + 1), false) } else { (name.to_string(), true) };
-            out.push(LbFrom { target: FixedStr::from_str(&format!("p{}", f.pid)), page, count: f.count, label, named });
+            out.push(LbFrom { target: format!("p{}", f.pid), page, count: f.count, label, named });
             continue;
         }
         if !books.iter().any(|(id, _)| *id == f.id) {
@@ -12436,7 +12515,7 @@ fn bar_from_rows(s: &EditorState) -> Vec<LbFrom> {
         let Some(target) = nav_notebook_target(f.id.as_str(), f.pid) else { continue };
         let name = nav_name(nav, f.pid);
         let page = if name.is_empty() { cformat!(tr("Page %d"), i as i32 + 1) } else { name.to_string() };
-        out.push(LbFrom { target: FixedStr::from_str(&target), page: -1, count: f.count, label: format!("{} / {}", nb.name.as_str(), page), named: true });
+        out.push(LbFrom { target: target.to_string(), page: -1, count: f.count, label: format!("{} / {}", nb.name.as_str(), page), named: true });
     }
     // Then the notes whose text links to this page (Grimacs, #492), each a row to the note.
     let room = LB_FROM_MAX.saturating_sub(out.len());
@@ -12448,20 +12527,22 @@ fn bar_from_rows(s: &EditorState) -> Vec<LbFrom> {
 }
 
 /// The Links bar's "Linked from" rows of notes (#492): one per note, to `id:<ID>`, its title the label, at most
-/// `room`; a note whose target does not fit a link's (NAV_TARGET_LEN) is left out.
+/// `room`; a note whose target does not fit a link's (NAV_TARGET_LEN) is left out. A note with no ID (issue #405) is its
+/// file, `file:<path>`, called by its name.
 fn node_from_rows(nodes: &[crate::roam::RoamNode], room: usize) -> Vec<LbFrom> {
     let mut out: Vec<LbFrom> = Vec::new();
     for n in nodes {
         if out.len() >= room || out.try_reserve(1).is_err() {
             break;
         }
-        let target = format!("id:{}", n.id);
-        if target.len() >= NAV_TARGET_LEN || nav_node_target(&target).is_none() || out.iter().any(|f| f.target.as_str() == target) {
+        let target = if n.id.is_empty() { format!("file:{}", n.file) } else { format!("id:{}", n.id) };
+        let long = !n.id.is_empty() && (target.len() >= NAV_TARGET_LEN || nav_node_target(&target).is_none());
+        if long || out.iter().any(|f| f.target == target) {
             continue;
         }
         // TRANSLATORS: a Links bar "Linked from" row of a note of Grimacs's with no title (about 700 px at 44 px).
         let label = if n.title.trim().is_empty() { tr("Note").to_string() } else { n.title.clone() };
-        out.push(LbFrom { target: FixedStr::from_str(&target), page: -1, count: 1, label, named: true });
+        out.push(LbFrom { target, page: -1, count: 1, label, named: true });
     }
     out
 }
@@ -12489,12 +12570,20 @@ fn bar_show(a: &mut App, count_open: bool) {
         if let Some(label)=nav_target_label(&nav_notebook_target(b.id.as_str(),b.pid).unwrap_or_default()) {
             lb.back_to.set_cut(&label);
         }
-    } else if s.from_graph {
-        lb.back_graph = true; // ("Back to Graph": the Library's, which opened this notebook)
-    } else if s.from_grimacs {
-        // TRANSLATORS: the name of the notes app (Grimacs), here after "Back to " on the Links bar's back chip of a
-        // notebook it opened (about 500 px at 44 px).
-        lb.back_to.set_cut(tr("Grimacs"));
+    } else {
+        match &s.from {
+            PageFrom::Library => {}
+            PageFrom::Graph => lb.back_graph = true, // ("Back to Graph": the Library's, which opened this notebook)
+            // TRANSLATORS: the name of the notes app (Grimacs), here after "Back to " on the Links bar's back chip of a
+            // notebook it opened (about 500 px at 44 px).
+            PageFrom::Grimacs(_) => {
+                lb.back_to.set_cut(tr("Grimacs"));
+            }
+            // (a text note, by its file's name)
+            PageFrom::Note(p) => {
+                lb.back_to.set_cut(p.path.rsplit('/').next().unwrap_or(&p.path));
+            }
+        }
     }
     let from = bar_from_rows(s);
     linkbar_set_from(&mut lb, from, backlinks_generation());
@@ -12790,12 +12879,8 @@ fn bar_back(a: &mut App) {
         app_invalidate(a, rect_union(area, bar), RefreshMode::Ui);
     } else if let Some((t, _)) = s.back_top() {
         peek_page(a, t, -1, true);
-    } else if !s.notebook_back.is_empty() {
-        return_to_notebook(a);
-    } else if s.from_graph {
-        back_to_graph(a);
-    } else if s.from_grimacs {
-        back_to_grimacs(a);
+    } else {
+        step_back(a);
     }
 }
 
@@ -12861,7 +12946,10 @@ fn bar_result(a: &mut App, r: LbResult, d: Rect) {
                 // (Back returns).
                 if f.page >= 0 {
                     if f.page != ed_ref(a).index {peek_page(a, f.page, i, false);}
-                } else {bar_stay(a);follow_target(a, f.target.as_str());}
+                } else if f.target.starts_with("file:") {
+                    bar_stay(a);
+                    open_node(a, &f.target);
+                } else {bar_stay(a);follow_target(a, &f.target);}
                 return;
             }
             let Some(e) = linkbar_entry(&ed_ref(a).lb, i).copied() else { return ;
@@ -13088,19 +13176,15 @@ fn panel_act(a: &mut App, h: Hit) {
             // (a toast left up from the page does not follow to the Library; one the Library raises as it opens,
             // its Graph's, stays)
             app_toast_dismiss(a);
-            // (a notebook Grimacs opened goes back to Grimacs, #492)
-            if ed_ref(a).from_grimacs {
-                back_to_grimacs(a);
-                return;
-            }
-            // (a notebook the Library's Graph opened goes back to that Graph: the Library as it was left)
-            let to_graph = ed_ref(a).from_graph;
+            // (a notebook Grimacs opened goes back to Grimacs, #492; one the Library's Graph opened to that Graph, the
+            // Library as it was left; one a link in a text note opened to the Library, and that note is forgotten)
             close_notebook(a);
-            ed(a).from_graph = false;
-            if to_graph {
-                crate::library::library_return_to_graph(a);
+            match std::mem::take(&mut ed(a).from) {
+                PageFrom::Library | PageFrom::Note(_) => app_switch(a, ScreenId::Library),
+                from => {
+                    from_back(a, from);
+                }
             }
-            app_switch(a, ScreenId::Library);
         }
         P_COLLAPSE => set_collapsed(a, true),
         P_EXPAND => set_collapsed(a, false),
@@ -13721,7 +13805,8 @@ fn editor_shortcut_in(a: &mut App, action: i32, x: f32, y: f32, src: ActionSrc) 
         SHORTCUT_GRIMACS => {
             let (nb, pid) = (ed(a).nb.id, ed(a).open_pid());
             editor_save_now(a);
-            crate::grimacs::grimacs_open(a, crate::grimacs::GrimacsFrom::Page { nb, pid });
+            let way = editor_page_way(a);
+            crate::grimacs::grimacs_open(a, crate::grimacs::GrimacsFrom::Page { nb, pid, way });
             return true;
         }
         // Capture note (#492): the page written, then a new note of Grimacs's that links back to it
@@ -13823,14 +13908,11 @@ fn editor_shortcut_in(a: &mut App, action: i32, x: f32, y: f32, src: ActionSrc) 
     } else if action == SHORTCUT_GO_BACK {
         ed(a).back_prune();
         ed(a).back_trim();
-        if ed_ref(a).back.is_empty() && !ed_ref(a).notebook_back.is_empty() {
-            return return_to_notebook(a);
-        }
-        if ed_ref(a).back.is_empty() && ed_ref(a).from_graph {
-            return back_to_graph(a);
-        }
-        if ed_ref(a).back.is_empty() && ed_ref(a).from_grimacs {
-            return back_to_grimacs(a);
+        if ed_ref(a).back.is_empty() {
+            ed(a).books_prune();
+            if !ed_ref(a).notebook_back.is_empty() || ed_ref(a).from != PageFrom::Library {
+                return step_back(a);
+            }
         }
         // Back to the page the last link, Find or Pages view left: the newest on the list that is still
         // in the notebook and is not the page on show, which is not pushed again.
@@ -17817,6 +17899,15 @@ pub fn editor_probe(a: &mut App, key: &str, out: &mut String, cap: usize) -> i32
     } else if key == "view" {
         // The view: its zoom (as editor.zoom) and the page point at the screen's top left, "1.00 0 0".
         csnprintf!(out, cap, "%.2f %.0f %.0f", s.zoom / s.zoom_default, s.ox, s.oy);
+    } else if key == "from" {
+        // what opened the notebook, where Back goes with nothing before it
+        let from = match &s.from {
+            PageFrom::Library => "library",
+            PageFrom::Graph => "graph",
+            PageFrom::Grimacs(_) => "grimacs",
+            PageFrom::Note(_) => "note",
+        };
+        csnprintf!(out, cap, "%s", if s.open { from } else { "" });
     } else if key == "notebook_back" {
         // How many notebooks Back returns through, and the newest one's id ("1 A"), "0" for none.
         match s.notebook_back.last() {
@@ -26135,12 +26226,16 @@ mod tests {
             node("20261201T090000", "Dated"),
         ];
         let rows = node_from_rows(&nodes, 8);
-        let want = |t: &str, label: &str| LbFrom { target: FixedStr::from_str(t), page: -1, count: 1, label: label.into(), named: true };
+        let want = |t: &str, label: &str| LbFrom { target: t.into(), page: -1, count: 1, label: label.into(), named: true };
         assert_eq!(rows, vec![
             want("id:F1E2D3C4-B5A6-4978-8695-A4B3C2D1E0F9", "Waves"),
             want("id:0A1B2C3D-4E5F-4A6B-8C7D-8E9FA0B1C2D3", tr("Note")),
             want("id:20261201T090000", "Dated"),
         ]);
+        // (a note with no ID: its file, once, however long its path)
+        let file = format!("{}/Tide log", "a".repeat(80));
+        let plain = RoamNode { title: file.clone(), file: format!("{file}.md"), ..Default::default() };
+        assert_eq!(node_from_rows(&[plain.clone(), plain], 8), vec![want(&format!("file:{file}.md"), &file)]);
         assert_eq!(node_from_rows(&nodes, 1).len(), 1);
         assert!(node_from_rows(&nodes, 0).is_empty() && node_from_rows(&[], 4).is_empty());
         // A row of a note is followed, never a page here (no page index).
@@ -26163,6 +26258,7 @@ mod tests {
         let mut a = opened(&nb);
         crate::grimacs::grimacs_init(&mut a);
         let grimacs = |a: &App| a.scr == ScreenId::Grimacs && a.gm.as_deref().is_some_and(|g| g.open);
+        let from_grimacs = |a: &App| matches!(ed_ref(a).from, PageFrom::Grimacs(_));
         let back = |a: &mut App| {
             app_switch(a, ScreenId::Grimacs);
             crate::grimacs::grimacs_resume(a);
@@ -26171,7 +26267,7 @@ mod tests {
         for way in 0..3 {
             back(&mut a);
             assert!(editor_open_from_grimacs(&mut a, nb.id.as_str(), nb.page_ids[0]));
-            assert!(a.scr == ScreenId::Editor && ed_ref(&a).from_grimacs);
+            assert!(a.scr == ScreenId::Editor && from_grimacs(&a));
             match way {
                 0 => assert!(editor_shortcut(&mut a, SHORTCUT_GO_BACK)),
                 1 => {
@@ -26182,26 +26278,26 @@ mod tests {
                 _ => panel_act(&mut a, Hit { id: P_LIBRARY, ..Default::default() }),
             }
             assert!(grimacs(&a), "way {way}");
-            assert!(!ed_ref(&a).open && !ed_ref(&a).from_grimacs);
+            assert!(!ed_ref(&a).open && !from_grimacs(&a));
         }
         // Across a link into another notebook it holds: Back returns to the first notebook, then to Grimacs.
         assert!(editor_open_from_grimacs(&mut a, nb.id.as_str(), 0));
         assert!(open_external_page(&mut a, other.id.as_str(), other.page_ids[0], true));
-        assert!(ed_ref(&a).from_grimacs && ed_ref(&a).nb.id == other.id);
+        assert!(from_grimacs(&a) && ed_ref(&a).nb.id == other.id);
         assert!(editor_shortcut(&mut a, SHORTCUT_GO_BACK));
-        assert!(a.scr == ScreenId::Editor && ed_ref(&a).nb.id == nb.id && ed_ref(&a).from_grimacs);
+        assert!(a.scr == ScreenId::Editor && ed_ref(&a).nb.id == nb.id && from_grimacs(&a));
         assert!(editor_shortcut(&mut a, SHORTCUT_GO_BACK));
         assert!(grimacs(&a));
         // Opened from the Library: Back is no way to Grimacs.
         app_switch(&mut a, ScreenId::Editor);
         editor_open_notebook(&mut a, nb.id.as_str());
-        assert!(!ed_ref(&a).from_grimacs);
+        assert!(!from_grimacs(&a));
         // Back from Grimacs to a page the editor still holds: that page as it was left, its view too.
         let (zoom, pid) = (ed_ref(&a).zoom, ed_ref(&a).open_pid());
         app_switch(&mut a, ScreenId::Grimacs);
         crate::grimacs::grimacs_resume(&mut a);
         assert!(ed_ref(&a).open, "the editor holds the notebook while Grimacs is in front");
-        editor_return_from_grimacs(&mut a, nb.id.as_str(), pid);
+        assert!(editor_return_from_grimacs(&mut a, nb.id.as_str(), pid, None));
         assert!(a.scr == ScreenId::Editor && ed_ref(&a).open && ed_ref(&a).open_pid() == pid && ed_ref(&a).zoom == zoom);
         editor_leave(&mut a);
         let _ = std::fs::remove_dir_all(root);
@@ -26252,20 +26348,29 @@ fn open_node(a: &mut App, target: &str) -> bool {
         return false;
     }
     let s = ed_ref(a);
-    let from = crate::grimacs::GrimacsFrom::Page { nb: s.nb.id, pid: s.open_pid() };
+    let from = crate::grimacs::GrimacsFrom::Page { nb: s.nb.id, pid: s.open_pid(), way: editor_page_way(a) };
     crate::grimacs::grimacs_open_target(a, target, from)
 }
 
-// Back to Grimacs from a notebook it opened: the page saved and the notebook closed, as the Library button does,
-// and Grimacs shown as it was left. False (staying) when the page could not be saved.
-fn back_to_grimacs(a: &mut App) -> bool {
+// Back with no page of this notebook before it: the page of the notebook a link was followed out of, one gone since passed
+// over, else what opened the first of them. False (staying) when the page could not be saved, or with nothing to go back to
+// but the Library.
+fn step_back(a: &mut App) -> bool {
+    let s = ed(a);
+    s.books_prune();
+    if !s.notebook_back.is_empty() {
+        return return_to_notebook(a);
+    }
+    if s.from == PageFrom::Library {
+        return false;
+    }
     app_flush(a);
     if !save_page(a) {
         return false;
     }
     close_notebook(a);
-    ed(a).from_grimacs = false;
-    crate::grimacs::grimacs_resume(a);
+    let from = std::mem::take(&mut ed(a).from);
+    from_back(a, from);
     app_toast(a, "", 0);
     true
 }
@@ -26277,8 +26382,12 @@ fn return_to_notebook(a:&mut App)->bool {
     let mut stack=ed_ref(a).notebook_back.clone();stack.pop();
     if !open_external_page(a,b.id.as_str(),b.pid,false) {return false;}
     ed(a).notebook_back=stack;
-    // The page as it was left: its notebook's own back list, and the view (zoom and offset) when the screen
-    // is the size it was for (a turn since rests the page as any open does).
+    view_as_left(a,b);
+    true
+}
+// The page as it was left: its notebook's own back list, and the view (zoom and offset) when the screen
+// is the size it was for (a turn since rests the page as any open does).
+fn view_as_left(a:&mut App,b:NotebookBack) {
     let s=ed(a);
     s.back=b.back;s.back_prune();
     if b.zoom>0.0 && b.view_w==s.view_w && b.view_h==s.view_h && (b.zoom,b.ox,b.oy)!=(s.zoom,s.ox,s.oy) {
@@ -26286,7 +26395,6 @@ fn return_to_notebook(a:&mut App)->bool {
         view_clamp(a);
         compose_all(a,RefreshMode::Full);
     }
-    true
 }
 fn open_external_page(a:&mut App,id:&str,pid:u32,push_origin:bool)->bool {
         let mut nb=NotebookInfo::default();
@@ -26298,12 +26406,11 @@ fn open_external_page(a:&mut App,id:&str,pid:u32,push_origin:bool)->bool {
         links_flush(a);if ed_ref(a).links_dirty {app_toast(a,tr("Couldn't save links."),3000);return false;}
         let i=nb.page_ids.iter().position(|&p|p==pid).unwrap();let mut checked=None;
         if store_read_page(&nb,i as i32,&mut checked)!=0 {app_toast(a,tr("Couldn't open page."),3000);return false;}drop(checked);
-        let s=ed_ref(a);
-        let origin=NotebookBack{id:s.nb.id,pid:s.open_pid(),zoom:s.zoom,ox:s.ox,oy:s.oy,view_w:s.view_w,view_h:s.view_h,back:s.back.clone()};
+        let origin=ed_ref(a).left_here();
         let mut back=std::mem::take(&mut ed(a).notebook_back);
         if push_origin {if back.len()>=32 {back.remove(0);}back.push(origin);}
-        let (from_graph,from_grimacs)=(ed_ref(a).from_graph,ed_ref(a).from_grimacs);
-        editor_open_notebook_at(a,id,pid,false);ed(a).notebook_back=back;ed(a).from_graph=from_graph;ed(a).from_grimacs=from_grimacs;
+        let from=std::mem::take(&mut ed(a).from);
+        editor_open_notebook_at(a,id,pid,false);ed(a).notebook_back=back;ed(a).from=from;
         ed_ref(a).open&&ed_ref(a).nb.id==id&&ed_ref(a).open_pid()==pid
 }
 
@@ -26312,24 +26419,8 @@ fn open_external_page(a:&mut App,id:&str,pid:u32,push_origin:bool)->bool {
 pub fn editor_open_from_graph(a: &mut App, id: &str, pid: u32) {
     editor_open_notebook_at(a, id, pid, false);
     if a.scr == ScreenId::Editor && ed_ref(a).open && ed_ref(a).nb.id == id {
-        ed(a).from_graph = true;
+        ed(a).from = PageFrom::Graph;
     }
-}
-
-// Back to the Library's Graph from a notebook it opened: the page saved and the notebook closed, as the
-// Library button does, and the Library shows the Graph as it was left. False (staying) when the page could
-// not be saved.
-fn back_to_graph(a: &mut App) -> bool {
-    app_flush(a);
-    if !save_page(a) {
-        return false;
-    }
-    close_notebook(a);
-    ed(a).from_graph = false;
-    crate::library::library_return_to_graph(a);
-    app_switch(a, ScreenId::Library);
-    app_toast(a, "", 0);
-    true
 }
 
 pub fn editor_settings_background(a:&mut App) {

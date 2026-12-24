@@ -145,8 +145,9 @@ pub struct LbEntry {
 /// or another (the backlinks cache).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct LbFrom {
-    /// where a tap goes: "p<page id>" here, "n:<notebook id>:p<page id>" in another notebook
-    pub target: FixedStr<NAV_TARGET_LEN>,
+    /// where a tap goes: "p<page id>" here, "n:<notebook id>:p<page id>" in another notebook, "id:<ID>" a note, and
+    /// "file:<path in Notes>" a note with no ID
+    pub target: String,
     /// the page's index here, -1 for another notebook's page
     pub page: i32,
     /// links from that page to the origin

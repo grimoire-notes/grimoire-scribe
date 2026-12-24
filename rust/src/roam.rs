@@ -214,6 +214,22 @@ pub fn roam_resolve_rel(dir: &str, path: &str) -> Option<String> {
     roam_rel_ok(&rel, true).then_some(rel)
 }
 
+/// What a link in a note of folder `dir` calls the note `rel` (both in roam_dir()'s terms), for roam_resolve_rel to find it
+/// again: `../` for each folder left, then those entered.
+pub fn roam_rel_from(dir: &str, rel: &str) -> String {
+    let from: Vec<&str> = dir.split('/').filter(|p| !p.is_empty()).collect();
+    let to: Vec<&str> = rel.split('/').collect();
+    let same = from.iter().zip(&to[..to.len() - 1]).take_while(|(a, b)| a == b).count();
+    let mut parts = vec![".."; from.len() - same];
+    parts.extend(&to[same..]);
+    parts.join("/")
+}
+
+/// Whether the note `rel` is there to open.
+pub fn roam_there(rel: &str) -> bool {
+    roam_abs_of(rel).is_some_and(|p| std::fs::symlink_metadata(p).is_ok())
+}
+
 /// `folder` (roam_dir() and the components of `dirs` under it) checked to be real directories, never links, and
 /// `name` in it absent or a regular file, never a link: the file's absolute path.
 fn checked_abs(dirs: &[&str], name: &str) -> Option<String> {
@@ -618,7 +634,8 @@ pub fn roam_reflinks(id: &str) -> Vec<Backlink> {
     roamindex::ix_reflinks(id)
 }
 
-/// The nodes that link to notebook `nb`'s page `pid`.
+/// The nodes that link to notebook `nb`'s page `pid`; for links in no node, their note's file, with no id and its path
+/// without the ending as the title.
 pub fn roam_page_backlinks(nb: &str, pid: u32) -> Vec<RoamNode> {
     roamindex::ix_page_backlinks(nb, pid)
 }
@@ -631,6 +648,11 @@ pub fn roam_todos() -> Vec<RoamTodo> {
 /// The notes the index holds, with their modification times (s), newest first.
 pub fn roam_files() -> Vec<(String, i64)> {
     roamindex::ix_files()
+}
+
+/// The notes with no ID of their own, newest first: what links to one names its file (issue #405).
+pub fn roam_unnamed() -> Vec<String> {
+    roamindex::ix_unnamed()
 }
 
 /// The nodes and their links for the Graph. Reads the cache file first if this thread never loaded it (one file);
@@ -976,6 +998,10 @@ mod tests {
         assert_eq!(roam_resolve_rel("posts", "../../x.org"), None);
         assert_eq!(roam_resolve_rel("", "../x.org"), None);
         assert_eq!(roam_resolve_rel("", "./x.org").as_deref(), Some("x.org"));
+        for (dir, rel, path) in [("", "b.org", "b.org"), ("", "posts/b.org", "posts/b.org"), ("posts", "b.org", "../b.org"), ("posts", "posts/b.org", "b.org"), ("posts/old", "posts/new/b.org", "../new/b.org"), ("a", "ab/b.org", "../ab/b.org")] {
+            assert_eq!(roam_rel_from(dir, rel), path);
+            assert_eq!(roam_resolve_rel(dir, path).as_deref(), Some(rel));
+        }
         assert_eq!(roam_resolve_rel("posts", "./x.org").as_deref(), Some("posts/x.org"));
         assert_eq!(roam_resolve_rel("posts", "x.org").as_deref(), Some("posts/x.org"));
         assert_eq!(roam_resolve_rel("a/b", "../../c/./d.md").as_deref(), Some("c/d.md"));

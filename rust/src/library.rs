@@ -15808,6 +15808,109 @@ mod tests {
     // A gesture bound to files or home (gestures.ini) acts while Files is up, as its key does: home leaves Files for
     // the Library's top, files goes to Files' root. And the Files card is no menu's notebook: a menu's target that
     // lands on it reads as none.
+    // Links followed from a text note (#405): Back from the page or from Grimacs is the note again, at its caret; a note, a
+    // notebook or a buffer's note gone meanwhile is passed over without a word, for what was before it.
+    #[cfg(feature = "sim")]
+    #[test]
+    fn the_way_back_to_a_text_note_passes_over_what_is_gone() {
+        let root = std::env::temp_dir().join(format!("grimoire-link-ways-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let notes = root.join("grimoire/notes");
+        std::fs::create_dir_all(&notes).unwrap();
+        std::env::set_var("GRIMOIRE_STORAGE", &root);
+        assert_eq!(store_init(root.join("grimoire").to_str().unwrap()), 0);
+        let mut nb = NotebookInfo::default();
+        assert_eq!(store_create("Shore", "", PAPER_BLANK, &mut nb), 0);
+        let (id, pid) = (nb.id.as_str().to_string(), nb.page_ids[0]);
+        let text = format!("[page](grimoire:n:{id}:p{pid}) and [note](b.md)\nThe end");
+        let put = |name: &str, text: &str| std::fs::write(notes.join(name), text).unwrap();
+        let gone = |name: &str| std::fs::remove_file(notes.join(name)).unwrap();
+        let mut a = pen_record_app();
+        crate::textnote::textnote_init(&mut a);
+        crate::editor::editor_init(&mut a);
+        crate::grimacs::grimacs_init(&mut a);
+        a.scr = ScreenId::Library;
+        settings_default(&mut a.settings);
+        lib(&mut a).modal = Modal::None;
+        reload(&mut a);
+        let open = |a: &mut App| {
+            put("a.md", &text);
+            put("b.md", "Boats\n");
+            let path = notes.join("a.md").to_str().unwrap().to_string();
+            assert!(crate::textnote::textnote_open(a, &path, StoragePath::new(b"grimoire/notes"), text.as_bytes(), true, false));
+            crate::textnote::textnote_key(a, &InEvent { type_: InType::Key, value: 107, key_mods: KEYMOD_CTRL as u32, ..Default::default() });
+        };
+        let follow = |a: &mut App, link: &str| {
+            let (x, y) = crate::textnote::textnote_control_point(a, link).unwrap();
+            let ev = |type_, t_ms| InEvent { type_, x, y, t_ms, ..Default::default() };
+            crate::textnote::textnote_event(a, &ev(InType::TouchDown, 1000));
+            crate::textnote::textnote_event(a, &ev(InType::TouchUp, 1050));
+        };
+        let note = |a: &mut App| {
+            let mut caret = String::new();
+            crate::textnote::textnote_probe(a, "caret", &mut caret, 20);
+            a.scr == ScreenId::Text && caret == text.len().to_string()
+        };
+        // Back at each screen of the way (the page's, or Grimacs's)
+        let back = |a: &mut App| match a.scr {
+            ScreenId::Editor => {
+                crate::editor::editor_shortcut(a, SHORTCUT_GO_BACK);
+            }
+            _ => crate::grimacs::grimacs_leave_now(a),
+        };
+        // there and back
+        open(&mut a);
+        follow(&mut a, "link.1");
+        assert_eq!(a.scr, ScreenId::Editor);
+        back(&mut a);
+        assert!(note(&mut a), "the note, its caret where it was");
+        follow(&mut a, "link.2");
+        assert_eq!(a.scr, ScreenId::Grimacs);
+        // on to the page, whose Back is that note in Grimacs, then this one
+        assert!(crate::editor::editor_open_from_grimacs(&mut a, &id, pid));
+        back(&mut a);
+        assert_eq!(a.scr, ScreenId::Grimacs);
+        back(&mut a);
+        assert!(note(&mut a));
+        // Grimacs's note gone: passed over
+        follow(&mut a, "link.2");
+        assert!(crate::editor::editor_open_from_grimacs(&mut a, &id, pid));
+        gone("b.md");
+        back(&mut a);
+        assert!(note(&mut a) && a.toast.as_str().is_empty(), "nothing said");
+        // a link to it now: told, and nothing left
+        follow(&mut a, "link.2");
+        assert!(note(&mut a) && a.toast.as_bytes() == tr("Couldn't open that note.").as_bytes());
+        app_toast_dismiss(&mut a);
+        // this note gone: Files at its folder
+        follow(&mut a, "link.1");
+        gone("a.md");
+        back(&mut a);
+        assert!(a.scr == ScreenId::Library && files_shown(&a) && a.toast.as_str().is_empty());
+        // the page gone behind Grimacs, the editor holding it no more: the note before it
+        open(&mut a);
+        follow(&mut a, "link.1");
+        let mut other = NotebookInfo::default();
+        assert_eq!(store_create("Another", "", PAPER_BLANK, &mut other), 0);
+        put("c.md", &format!("---\nid: 5B6C7D8E-9FA0-4B1C-8D2E-3F4A5B6C7D8E\n---\n[x](grimoire:n:{}:p1)\n", other.id.as_str()));
+        let way = crate::editor::editor_page_way(&a);
+        let from = crate::grimacs::GrimacsFrom::Page { nb: nb.id, pid, way };
+        assert!(crate::grimacs::grimacs_open_target(&mut a, "file:c.md", from));
+        assert!(crate::editor::editor_open_from_grimacs(&mut a, other.id.as_str(), 0));
+        assert_eq!(store_delete(&id), 0);
+        back(&mut a);
+        assert_eq!(a.scr, ScreenId::Grimacs, "the note the other page was opened from");
+        back(&mut a);
+        assert!(note(&mut a), "past the notebook that is gone");
+        crate::grimacs::grimacs_free(&mut a);
+        crate::editor::editor_free(&mut a);
+        crate::textnote::textnote_free(&mut a);
+        library_free(&mut a);
+        canvas_free(&mut a.screen);
+        std::env::remove_var("GRIMOIRE_STORAGE");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
     // The new-note action (2.4, no default key): from the Library, Files not up, a new text note in Grimoire's notes
     // folder, open in front, as Files' New text note makes one; Back from it goes to Files at that folder, where such
     // notes are listed (an empty one is let go of as it closes). From Files, the same. Under a sheet, nothing.

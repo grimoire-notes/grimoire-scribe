@@ -572,6 +572,25 @@ fn templates_write_their_exact_bytes() {
     let _ = std::fs::remove_dir_all(&r);
 }
 
+// A Markdown note with no ID is no node, but the notebook pages it links to list it, by its file (issue #405): from the
+// notes as read, from what a save told, and from the cache.
+#[test]
+fn a_note_with_no_id_is_listed_by_the_pages_it_links_to() {
+    let r = root("plainlinks");
+    std::fs::create_dir_all(r.join("notes/trips")).unwrap();
+    std::fs::write(r.join("notes/trips/Pier.md"), "See [one](grimoire:n:Shore:p2), [again](grimoire:n:Shore:p2) and [note](id:N1).\n```\n[code](grimoire:n:Shore:p3)\n```\n").unwrap();
+    std::fs::write(r.join("notes/n.org"), ":PROPERTIES:\n:ID: N1\n:END:\n#+title: Named\n").unwrap();
+    assert!(roam_sync_now(5000));
+    let from = |pid: u32| roam_page_backlinks("Shore", pid).into_iter().map(|n| (n.id, n.title, n.file)).collect::<Vec<_>>();
+    let pier = (String::new(), "trips/Pier".to_string(), "trips/Pier.md".to_string());
+    assert_eq!((from(2), from(3)), (vec![pier.clone()], vec![]));
+    assert!(roam_backlinks("N1").is_empty(), "a node's backlinks are nodes and pages, as in Emacs");
+    assert_eq!(roam_unnamed(), ["trips/Pier.md"]);
+    roam_note_saved("trips/Pier.md", "Now [three](grimoire:n:Shore:p3).\n");
+    assert_eq!((from(2), from(3)), (vec![], vec![pier]));
+    let _ = std::fs::remove_dir_all(&r);
+}
+
 #[test]
 fn a_daily_is_made_once_then_found() {
     let r = root("daily");
@@ -676,7 +695,7 @@ fn the_cache_reads_back_what_it_wrote_and_a_bad_one_is_built_again() {
     let (files, books) = roamindex_snapshot();
     let path = r.join("roam-index.ini");
     let text = std::fs::read(&path).unwrap();
-    assert!(text.starts_with(b"# Grimoire: notes' nodes and links for Grimacs (a cache: deleting it loses nothing)\nv=2\nfile="));
+    assert!(text.starts_with(b"# Grimoire: notes' nodes and links for Grimacs (a cache: deleting it loses nothing)\nv=3\nfile="));
     let end = String::from_utf8_lossy(&text[text.len() - 21..]).into_owned();
     assert!(end.starts_with("end=") && end.ends_with('\n') && end[4..20].bytes().all(|c| c.is_ascii_hexdigit()), "{end}");
     assert_eq!(roamindex_parse(&text), Some((files.clone(), books.clone())));
@@ -703,8 +722,8 @@ fn the_cache_reads_back_what_it_wrote_and_a_bad_one_is_built_again() {
         b
     };
     let cut = text[..text.len() - 1].to_vec();
-    let v1 = roamindex_resealed(&String::from_utf8(text.clone()).unwrap().replacen("v=2", "v=1", 1)).into_bytes();
-    let v3 = roamindex_resealed(&String::from_utf8(text.clone()).unwrap().replacen("v=2", "v=3", 1)).into_bytes();
+    let v1 = roamindex_resealed(&String::from_utf8(text.clone()).unwrap().replacen("v=3", "v=2", 1)).into_bytes();
+    let v3 = roamindex_resealed(&String::from_utf8(text.clone()).unwrap().replacen("v=3", "v=4", 1)).into_bytes();
     for bad in [b"garbage\n".to_vec(), torn, cut, v1, v3, {
         let mut b = text.clone();
         b.extend(std::iter::repeat_n(b'#', ROAM_INDEX_FILE_MAX));
