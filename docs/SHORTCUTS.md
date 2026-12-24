@@ -664,6 +664,8 @@ shortcut, with or without its on-screen keyboard up. These keys are fixed, not s
 | Ctrl+Z | undo: the text, the caret and the selection as they were before the last step |
 | Ctrl+Shift+Z, Ctrl+Y | redo |
 | Ctrl+B, Ctrl+I | puts `**` (bold) or `*` (italic) around each line's part of the selection, or takes them away when every part has them already, the selection kept on the text; with nothing selected, a pair with the caret between (again at once: the empty pair goes) |
+| Ctrl+1, Ctrl+2, Ctrl+3 (2.5) | make each line the selection touches a heading of that level; Ctrl+0 plain lines again |
+| Ctrl+L, Ctrl+Shift+L (2.5) | make them a list, tasks; again plain lines |
 | Ctrl+F | the find line: the on-screen keyboard up, holding the selection (one line of it) or what was found last |
 | Ctrl+S | writes the note now (it is written anyway a moment after typing stops, and on leaving) |
 | Esc | closes the on-screen keyboard (or the find line) when it is up, else leaves the note |
@@ -690,7 +692,8 @@ shortcuts, where only `back` acts on this screen.
 Undo takes back one step at a time, whatever made it: a key, the pen or a finger (a task's box checked), or the
 on-screen keyboard's line. A run of typing is one step a word: a pause of a second, a caret moved, or a word begun
 after a space starts the next. A run of Backspace, or of Delete, is one step; a paste, a cut, a selection typed over
-(with the word typed after it), Enter, Tab, Shift+Tab (over all the lines they touch), Ctrl+B, Ctrl+I and a word
+(with the word typed after it), Enter, Tab, Shift+Tab (over all the lines they touch), Ctrl+B, Ctrl+I, a key that makes
+headings or lists, and a word
 deleted are a step each. A new edit after an undo drops what
 redo could make again. Undo back to the text last written reads as saved, and nothing is written; undo away from it
 and the note is written again a moment later. The history is kept while the note is open, at most 1 MiB (the oldest
@@ -699,7 +702,7 @@ While a note is open the keyboard is read even with Enable shortcuts off, the se
 left (provisional: docs/BACKLOG.md).
 
 An `.org` note (2.5, issue #492) is read as Org: Enter continues a list item (`-`, `+`, `1.`) and is a plain line
-break on a heading or inside a block; Tab and Shift+Tab indent a list item by two spaces; Ctrl+B and Ctrl+I put
+break on a heading or inside a block; the keys that make headings and lists do nothing; Tab and Shift+Tab indent a list item by two spaces; Ctrl+B and Ctrl+I put
 `*` and `/` around the selection; a tap on a box writes `[X]`. A finger's tap on a link follows it (docs/GRIMACS.md
 section 3); a pen's tap places the caret.
 

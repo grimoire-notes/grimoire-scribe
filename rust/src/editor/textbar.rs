@@ -441,7 +441,7 @@ pub(super) fn typing_lines(a: &mut App, kind: LineKind) {
 }
 
 /// What a button makes of the text, one step of the text's own undo.
-fn typing_edits(a: &mut App, f: impl Fn(&str, usize, usize) -> Option<crate::notemd::Edits>) {
+pub(super) fn typing_edits(a: &mut App, f: impl Fn(&str, usize, usize) -> Option<crate::notemd::Edits>) {
     typing_do(a, |buf| {
         let e = f(buf.text(), buf.anchor(), buf.caret());
         apply_edits(buf, e)

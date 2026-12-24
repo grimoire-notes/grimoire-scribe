@@ -4866,7 +4866,8 @@ critical, so an older version shows the page without the words and leaves its fi
 ### The Text tool
 
 `editor/texttool.rs` is the tool, `textbar.rs` its bar, `textlink.rs` its links and task boxes and `textframe.rs` a box's
-frame. What a key does to the text is `textkeys.rs`, which the text note's view uses too (`textview.rs`).
+frame. What a key does to the text is `textkeys.rs`, which the text note's view uses too (`textview.rs`), the keys that make headings, lists and tasks
+included (`lines_key_of`).
 
 - **A mode over the pens**, as Select mode is: the pen in use stays what it was, and any pen, the eraser or Select mode
   lets the tool go. The eraser's end and the pen's button erase with it on.

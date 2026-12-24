@@ -556,9 +556,20 @@ pub enum LineKind {
 /// were: a marker takes another's place, a list item keeps its own as it gets a box. An empty line among several, a rule,
 /// and code and its fences stay as they are. The selection follows its text. None when nothing changes.
 pub fn md_set_lines(text: &str, anchor: usize, caret: usize, kind: LineKind) -> Option<Edits> {
+    md_set_lines_after(text, anchor, caret, kind, Carry::None)
+}
+
+/// md_set_lines as a key asks for it (textkeys.rs lines_key_of): a list or tasks asked for where every line is one
+/// already are taken away again. `top`: what the text's first line is read with (its front matter stays as it is).
+pub fn md_lines_key(text: &str, anchor: usize, caret: usize, kind: LineKind, top: Carry) -> Option<Edits> {
+    let again = matches!(kind, LineKind::Item | LineKind::Task) && md_lines_are(text, anchor, caret) == Some(kind);
+    md_set_lines_after(text, anchor, caret, if again { LineKind::Plain } else { kind }, top)
+}
+
+fn md_set_lines_after(text: &str, anchor: usize, caret: usize, kind: LineKind, top: Carry) -> Option<Edits> {
     let touched = lines_touched(text, anchor, caret);
     let (from, to) = (touched[0].0, touched[touched.len() - 1].0);
-    let (mut open, mut ls) = (Carry::None, 0);
+    let (mut open, mut ls) = (top, 0);
     let mut edits = Vec::new();
     for line in text.split('\n') {
         if ls > to {

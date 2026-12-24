@@ -4,7 +4,7 @@
 //! (textedit.rs TextBuf), the undo steps (History) and the layout with what measured it, whose paragraphs say (EditFmt)
 //! whether they are a list's and what they leave open below them.
 
-use crate::notemd::{md_emphasis, md_enter, md_indent_by, Carry, Edits, Enter, INDENT};
+use crate::notemd::{md_emphasis, md_enter, md_indent_by, Carry, Edits, Enter, LineKind, INDENT};
 use crate::orgline::{org_emphasis, org_enter, ORG_INDENT};
 use crate::prelude::*;
 use crate::textedit::{move_home_end, move_line, EditKind, History, Sel, Shaper, TextBuf, TextLayout, TEXT_MAX};
@@ -115,6 +115,23 @@ pub fn edit_key_of(code: i32, mods: u32) -> Option<EditKey> {
         23 if cmd && !shift => EditKey::Italic,
         33 if cmd && !shift => EditKey::Find,
         _ => return keyboard_key_input(code, mods).map(EditKey::Kb),
+    })
+}
+
+/// What a paired keyboard's key makes the lines at the caret, on a page's typed text and in a Markdown note: Ctrl (or
+/// Cmd) with 1, 2 and 3 (codes 2 to 4) a heading, with 0 (11) plain lines, with L (38) a list, with Shift and L tasks
+/// (each again: plain lines, notemd.rs md_lines_key).
+pub fn lines_key_of(code: i32, mods: u32) -> Option<LineKind> {
+    let has = |m: i32| mods & m as u32 != 0;
+    if !(has(KEYMOD_CTRL) || has(KEYMOD_META)) || has(KEYMOD_ALT) {
+        return None;
+    }
+    Some(match (code, has(KEYMOD_SHIFT)) {
+        (2..=4, false) => LineKind::Heading((code - 1) as u8),
+        (11, false) => LineKind::Plain,
+        (38, false) => LineKind::Item,
+        (38, true) => LineKind::Task,
+        _ => return None,
     })
 }
 

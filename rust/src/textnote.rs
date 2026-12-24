@@ -56,8 +56,9 @@ use crate::globalui::gui_ground;
 use crate::notelink::{link_at, link_target, LinkTo};
 use crate::prelude::*;
 use crate::textedit::{EditKind, History, Sel, TextBuf, TEXT_MAX};
+use crate::textkeys::lines_key_of;
 use crate::textview::{
-    dialect_of, edit_key_of, textdoc_apply, textdoc_bytes, textdoc_line_done, textdoc_open, textdoc_seek, textdoc_toggle_box, textview_boxes,
+    dialect_of, edit_key_of, textdoc_apply, textdoc_bytes, textdoc_line_done, textdoc_lines, textdoc_open, textdoc_seek, textdoc_toggle_box, textview_boxes,
     textview_caret_line, textview_forget, textview_hit, textview_line, textview_line_looks, textview_line_parts, textview_line_shown, textview_lines,
     textview_links, textview_page, textview_paint, textview_place, textview_settle_arm, textview_settle_due, textview_shown, textview_sync, Dialect, Did,
     EditKey, ReadOnlyWhy, Seek, TextDoc, ViewHit,
@@ -438,10 +439,17 @@ pub fn textnote_key(a: &mut App, ev: &InEvent) -> bool {
         find_key(a, ev);
         return true;
     }
+    let t = if ev.t_ms != 0 { ev.t_ms } else { now_ms() };
+    if let Some(kind) = lines_key_of(ev.value, ev.key_mods).filter(|_| st(a).doc.dialect == Dialect::Md) {
+        st(a).hold = None;
+        let did = textdoc_lines(&mut st(a).doc, kind, t);
+        after(a, did);
+        return true;
+    }
     let Some(key) = edit_key_of(ev.value, ev.key_mods) else { return false };
     // (a new key ends a hold, and a key that repeats starts its own)
     st(a).hold = key.repeats().then(|| Hold { code: ev.value, key, at: now_ms().wrapping_add(KB_HOLD_MS).max(1) });
-    let did = apply(a, key, if ev.t_ms != 0 { ev.t_ms } else { now_ms() });
+    let did = apply(a, key, t);
     if did == Did::Esc {
         st(a).hold = None;
         if st(a).kb.open {

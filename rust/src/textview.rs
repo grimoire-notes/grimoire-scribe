@@ -28,12 +28,12 @@
 //!   probes and taps read: the text note's `textnote.line.N.*` and `tap text line.N` go through them.
 
 use crate::notelink::{links_in_line, NoteLink};
-use crate::notemd::{md_line_after, md_toggle, Block, Carry, Span};
+use crate::notemd::{md_line_after, md_lines_key, md_toggle, Block, Carry, LineKind, Span};
 use crate::orgline::{org_line_after, org_spans, org_toggle};
 use crate::orgpretty::{glyph_draw, glyph_w, lean, pretty_elems, pretty_looks, Pretty};
 use crate::prelude::*;
 use crate::textedit::{EditKind, History, LineRef, Sel, Shaper, TextBuf, TextLayout, TEXT_MAX};
-use crate::textkeys::{carry_above, edit_act, edit_record, newline, para_around, EditFmt, EditParts};
+use crate::textkeys::{apply_edits, carry_above, edit_act, edit_record, newline, para_around, EditFmt, EditParts};
 pub use crate::textkeys::{edit_key_of, Dialect, Did, EditKey};
 
 /// Typing paused this long: one grayscale refresh of what the fast ones drew (the keyboard's KB_SETTLE_MS).
@@ -1391,6 +1391,21 @@ fn act(d: &mut TextDoc, key: EditKey) -> Did {
     edit_act(EditParts { buf, hist, lay: &s.lay, sh: &sh, top: sh.top, readonly: *readonly, dialect: *dialect }, key)
 }
 
+/// The lines at the caret or in the selection made `kind` (textkeys.rs lines_key_of), one undo step at `t`: Markdown's
+/// alone. Did::Nothing for a read-only document and where nothing changes.
+pub fn textdoc_lines(d: &mut TextDoc, kind: LineKind, t: u32) -> Did {
+    if d.readonly || d.dialect != Dialect::Md {
+        return Did::Nothing;
+    }
+    let before = d.buf.sel();
+    let e = md_lines_key(d.buf.text(), before.anchor, before.caret, kind, front_top(d.buf.text(), d.dialect));
+    if !apply_edits(&mut d.buf, e) {
+        return Did::Nothing;
+    }
+    d.hist.record(&mut d.buf, before, EditKind::Other, t);
+    Did::Edited
+}
+
 /// A line typed on the on-screen keyboard put in at the caret with a line break after it (Enter's, a list's marker
 /// carried on; the fence open above the line's paragraph read before it goes in), one undo step at `t`. False, with
 /// nothing done, for a read-only document.
@@ -1821,6 +1836,31 @@ mod tests {
         assert_eq!(dialect_of("Waves.ORG"), Dialect::Org);
         assert_eq!(dialect_of("x.org.md"), Dialect::Md);
         assert_eq!(dialect_of("org"), Dialect::Md);
+    }
+
+    // The keys that make lines of a Markdown note headings, lists and tasks (issue #405, the core of a page's typed text):
+    // one undo step each, front matter and code left as they are, an Org note and one opened read only untouched.
+    #[test]
+    fn a_key_makes_the_lines_a_heading_or_a_list() {
+        let mut d = TextDoc::new("---\ntitle: x\n---\nBuy\nmilk\n", Dialect::Md, false);
+        d.buf.set_caret(5, false);
+        assert_eq!(textdoc_lines(&mut d, LineKind::Heading(1), 1), Did::Nothing);
+        d.buf.set_caret(17, false);
+        d.buf.set_caret(24, true);
+        assert_eq!(textdoc_lines(&mut d, LineKind::Task, 2), Did::Edited);
+        assert_eq!(d.buf.text(), "---\ntitle: x\n---\n- [ ] Buy\n- [ ] milk\n");
+        // (again: plain lines)
+        assert_eq!(textdoc_lines(&mut d, LineKind::Task, 3), Did::Edited);
+        assert_eq!(d.buf.text(), "---\ntitle: x\n---\nBuy\nmilk\n");
+        assert_eq!(textdoc_lines(&mut d, LineKind::Heading(2), 4), Did::Edited);
+        assert_eq!(textdoc_lines(&mut d, LineKind::Heading(2), 5), Did::Nothing);
+        assert_eq!(textdoc_apply(&mut d, EditKey::Undo, 6), Did::Undone);
+        assert_eq!(textdoc_apply(&mut d, EditKey::Undo, 7), Did::Undone);
+        assert_eq!(d.buf.text(), "---\ntitle: x\n---\n- [ ] Buy\n- [ ] milk\n");
+        let mut org = TextDoc::new("Buy\n", Dialect::Org, false);
+        assert_eq!(textdoc_lines(&mut org, LineKind::Heading(1), 1), Did::Nothing);
+        let mut shut = TextDoc::new("Buy\n", Dialect::Md, true);
+        assert_eq!(textdoc_lines(&mut shut, LineKind::Item, 1), Did::Nothing);
     }
 
     // Edits made through the document: a replacement and several end to start are one undo step each, the caret kept

@@ -12,11 +12,10 @@
 //! A typed letter is one fast refresh of the lines it changed (page_text_lines_changed); a pause cleans them once.
 
 use super::*;
-use crate::notemd::Carry;
+use crate::notemd::{md_lines_key, Carry, LineKind};
 use crate::textedit::{History, TextBuf};
-use crate::textkeys::{edit_act, edit_key_of, edit_record, Dialect, Did, EditKey, EditParts};
+use crate::textkeys::{edit_act, edit_key_of, edit_record, lines_key_of, Dialect, Did, EditKey, EditParts};
 use crate::textseen::{empty_link_act, link_open, links_kept_whole, seen_act, LinkSpan};
-use crate::notemd::LineKind;
 use std::time::Instant;
 
 /// A pause in typing this long cleans what the fast refreshes left (textview.rs's).
@@ -671,7 +670,7 @@ pub(super) fn text_key(a: &mut App, ev: &InEvent) -> bool {
         ed(a).tt.hold = None;
         match did {
             BarKey::Button(b) => bar_act(a, b),
-            BarKey::Lines(k) => typing_lines(a, k),
+            BarKey::Lines(k) => typing_edits(a, |text, anchor, caret| md_lines_key(text, anchor, caret, k, Carry::None)),
         }
         return true;
     }
@@ -739,20 +738,12 @@ enum BarKey {
     Lines(LineKind),
 }
 
-/// Ctrl+K the link; Ctrl+1, 2 and 3 a heading, Ctrl+0 plain lines; Ctrl+L a list, Ctrl+Shift+L tasks.
+/// Ctrl+K the link, and what the lines are made (textkeys.rs lines_key_of).
 fn bar_key(code: i32, mods: u32) -> Option<BarKey> {
-    let has = |m: i32| mods & m as u32 != 0;
-    if !(has(KEYMOD_CTRL) || has(KEYMOD_META)) || has(KEYMOD_ALT) {
-        return None;
+    if code == 37 && mods & (KEYMOD_CTRL | KEYMOD_META) as u32 != 0 && mods & (KEYMOD_ALT | KEYMOD_SHIFT) as u32 == 0 {
+        return Some(BarKey::Button(TextBtn::Link));
     }
-    Some(match (code, has(KEYMOD_SHIFT)) {
-        (37, false) => BarKey::Button(TextBtn::Link),
-        (38, false) => BarKey::Button(TextBtn::List),
-        (38, true) => BarKey::Button(TextBtn::Task),
-        (11, false) => BarKey::Lines(LineKind::Plain),
-        (2..=4, false) => BarKey::Lines(LineKind::Heading((code - 1) as u8)),
-        _ => return None,
-    })
+    lines_key_of(code, mods).map(BarKey::Lines)
 }
 
 /// A key let go: its hold ends.
