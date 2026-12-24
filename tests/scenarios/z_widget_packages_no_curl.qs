@@ -1,5 +1,7 @@
 # settings: status_mode=1
 # rust-only
+# settings: developer=1
+# (Developer mode on: Install from repository... is offered only with it, issue #426)
 # env: GRIMOIRE_PACKAGE_STORE_OFFLINE=1 GRIMOIRE_SIM_DEVICE_NAME=Slate PATH=tests/no-curl:/usr/bin:/bin
 # A repository install where no curl can be started, on a platform whose device has a name of its own
 # (sys_device_name; i18n.rs, the device's name): the error view's text is looked up, so it names that device, and
