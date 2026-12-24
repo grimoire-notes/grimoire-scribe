@@ -271,6 +271,20 @@ impl Shaper for BoxShaper {
     }
 }
 
+/// The text a paragraph at a time as a page shows it: the parts of each that are read, bytes of the text, without
+/// marks, a list's bullet, a link's target, fences and rules.
+pub fn text_read_parts(text: &str) -> Vec<Vec<(usize, usize)>> {
+    let sh = BoxShaper { family: text_family(0), marks: false, open: None, em: 1.0, pitch: None };
+    let (mut out, mut prev, mut s) = (Vec::new(), None::<ParaLook>, 0);
+    for p in text.split('\n') {
+        let f = sh.format_at(p, s, prev.as_ref());
+        out.push(f.parts.iter().filter(|q| !sh.unseen(q.look)).map(|q| (s + q.start, s + q.end)).collect());
+        prev = Some(f);
+        s += p.len() + 1;
+    }
+    out
+}
+
 // ---- a box laid out ----
 
 /// A line of a box, in page px.

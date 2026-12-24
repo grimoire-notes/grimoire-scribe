@@ -4701,6 +4701,32 @@ fn page_parse_in(buf: &[u8], out: &mut Option<Box<Page>>, quiet: bool, pump: boo
     0
 }
 
+/// Where the strokes of a page file end and its chunks begin, none of them read: only their counts are. None for a file
+/// that is no page of a version this build reads.
+pub fn page_strokes_end(buf: &[u8]) -> Option<usize> {
+    let u16_at = |i: usize| Some(u16::from_le_bytes(buf.get(i..i + 2)?.try_into().ok()?));
+    let u32_at = |i: usize| Some(u32::from_le_bytes(buf.get(i..i + 4)?.try_into().ok()?));
+    if buf.get(..4)? != b"QPG1" {
+        return None;
+    }
+    // (version, paper, width, height; version 2 has the paper once more, in 32 bits)
+    let mut at = match u16_at(4)? {
+        1 => 16,
+        2 => 20,
+        _ => return None,
+    };
+    let strokes = u32_at(at)? as usize;
+    at += 4;
+    if strokes > PAGE_STROKES_MAX {
+        return None;
+    }
+    for _ in 0..strokes {
+        let points = u32_at(at + STROKE_HEADER_BYTES - 4)? as usize;
+        at = at.checked_add(STROKE_HEADER_BYTES)?.checked_add(points.checked_mul(POINT_BYTES)?)?;
+    }
+    (at <= buf.len()).then_some(at)
+}
+
 /// Page caps (docs/FORMAT.md, Pages too heavy to show), sized from real notebooks: the largest page file measured is
 /// 4.4 MB, the most strokes on a page 1,795, the most points 240,789 and the most in one stroke 12,934. A page past one is too heavy to
 /// show (Page.heavy), found out before anything is taken for it: the file's size before it is read, the strokes' and

@@ -34,12 +34,15 @@ const LINKS_FLUSH_MS: u32 = 2000;
 const LINK_BOX_MIN_MM: f32 = 5.0;
 // The lasso keeps at most this many points: past it every other point goes and the spacing a new point
 // needs doubles, so a long scribble around an area costs a bounded memory and compose.
+mod findbar;
 mod select;
 mod text;
 mod textbar;
 mod textframe;
 mod textlink;
 mod texttool;
+use findbar::*;
+pub use findbar::editor_open_found;
 use select::*;
 pub use text::editor_text_script;
 use text::*;
@@ -184,14 +187,16 @@ pub(crate) enum Owner {
     Stickers = 26,
     /// the Text tool's (issue #405): the pen on the page, and any contact on its keyboard (texttool.rs)
     Text = 27,
+    /// a contact that began on the bar of what Find found (findbar.rs)
+    Found = 28,
 }
 
 /// The owner's name in grimoire.log and the `editor.owner` probe.
 fn owner_name(o: Owner) -> &'static str {
-    const K: [&str; 28] = [
+    const K: [&str; 29] = [
         "none", "draw", "erase", "panel", "modal", "display", "pages", "tools", "build", "templates", "link", "bar",
         "outside", "find", "lasso", "card", "linkto", "strip", "map", "pen-drag", "select", "add-pad", "quick-size",
-        "widgets", "widget", "saved-name", "stickers", "text",
+        "widgets", "widget", "saved-name", "stickers", "text", "found",
     ];
     K[o as usize]
 }
@@ -488,6 +493,8 @@ pub struct EditorState {
     add_notices: u32,
     /// Select mode (select.rs), and the last lasso move's or paste's times, ms (old place, new place)
     sel: SelMode,
+    /// what Find found, framed on the page, and its bar (findbar.rs)
+    fb: FindBar,
     last_lasso_ms: (u32, u32),
     map: MapView,
     map_kb: Keyboard,
@@ -1883,6 +1890,9 @@ pub fn editor_panel_point(a: &mut App, name: &str) -> Option<(f32, f32)> {
     }
     if let Some(n) = name.strip_prefix("texttool.") {
         return text_tool_point(a, n);
+    }
+    if let Some(n) = name.strip_prefix("found.") {
+        return findbar_point(a, n);
     }
     // The picture pick over the page (#146): files.* as the Library's; the sheet's From a file... tile and Back
     if let Some(n)=name.strip_prefix("files.") {return s.files.open.then(||s.files.point(n)).flatten();}
@@ -4737,6 +4747,7 @@ fn compose(a: &mut App, r: Rect) {
     sel_draw_halo(a, r);
     draw_area_wait(a, r);
     text_draw(a, r); // (the box typed in: its outline, the selection, the caret)
+    findbar_draw_frames(a, r);
     draw_card_border(a, r);
     draw_widgets(a, r);
     if rect_overlaps(r, ed(a).panel) && !ed(a).live_no_panel {
@@ -4750,6 +4761,7 @@ fn compose(a: &mut App, r: Rect) {
     }
     text_draw_keys(a, r);
     draw_menus(a, r);
+    findbar_draw(a, r);
     sel_draw(a, r);
     draw_sticker_naming(a, r); // (Save sticker's name, over the selection and its bar)
     let strip = Rect::new(0, 0, a.w, gui_status_h());
@@ -5934,6 +5946,7 @@ fn close_notebook(a: &mut App) {
     s.boxes.stale = true;
     bar_drop(s);
     find_drop(s);
+    findbar_drop(s);
     // Pages an older version had saved on blank paper got their pictures back as they opened: the
     // thumbnail and the PDF it drew of them are drawn again.
     if store_take_restored_count() > 0 {
@@ -7608,7 +7621,7 @@ pub fn editor_live_style(a: &App, ev: &InEvent, out: &mut LiveStyle) {
     if crate::library::library_settings_active(a) {return;}
     let Some(s) = a.ed.as_deref() else { return };
     let Some(page) = s.open_page() else { return };
-    if !s.open || pb_contact_bound(a, ev) || s.sh.preview.is_some() || page.readonly || sheet_open(s) || s.widgets.hit(ev.x.round_ties_even() as i32, ev.y.round_ties_even() as i32).is_some() || s.pinching || s.lm.state != LmState::Off || (s.owner != Owner::None && s.owner != Owner::Draw && s.owner != Owner::Erase) || editor_pen_not_ink(a) {
+    if !s.open || pb_contact_bound(a, ev) || s.sh.preview.is_some() || page.readonly || sheet_open(s) || findbar_takes(a, ev) || s.widgets.hit(ev.x.round_ties_even() as i32, ev.y.round_ties_even() as i32).is_some() || s.pinching || s.lm.state != LmState::Off || (s.owner != Owner::None && s.owner != Owner::Draw && s.owner != Owner::Erase) || editor_pen_not_ink(a) {
         return;
     }
     let st = &a.settings;
@@ -10197,6 +10210,10 @@ pub fn editor_modal_key(a: &mut App, ev: &InEvent) -> bool {
     if ed_ref(a).open && text_key(a, ev) {
         return true;
     }
+    // What Find found on the page: the next of it, or the one before.
+    if ed_ref(a).open && findbar_key(a, ev) {
+        return true;
+    }
     // The toolbar's count pad: its keys type, Enter is Done and Esc Cancel; no other key reaches the page.
     if ed_ref(a).open && ed_ref(a).add_kb.open {
         if let Some(key) = count_pad_key(ev.value) {
@@ -12054,8 +12071,12 @@ fn widget_pointer(a: &mut App, ph: i32, ev: &InEvent, pen: bool) {
 // keyboard, there are no rows yet). The page it is asked on stays the open one until a row is gone to.
 fn find_open(a: &mut App) {
     link_off(a);
+    findbar_close(a);
     let mut f = std::mem::take(&mut ed(a).find);
     findsheet_open(&mut f, a);
+    // (the open page's words as they are now, which its file may not have yet)
+    let s = ed_ref(a);
+    f.page = s.open_page().map(|p| (s.open_pid(), page_text(p).to_vec()));
     ed(a).find = f;
 }
 
@@ -12234,14 +12255,22 @@ fn find_close(a: &mut App) {
 
 // A row, or Done on the first one: the sheet closes, the page it was asked on goes on the back list and the page
 // asked for opens (go_to_page's own draw of the screen).
+// Words found on it are framed there, with a bar to the others (findbar.rs).
 fn find_go(a: &mut App, index: i32) {
-    find_drop(ed(a));
+    let s = ed(a);
+    let found = findsheet_found(&mut s.find, &s.nb, index);
+    find_drop(s);
     if ed_ref(a).pv.open {
         // (opened over the Pages view: it closes on that page, as its Go to page did)
         // (a page that does not open: go_to_page drew the screen whole without the view, in its own draw)
         pagesview_close(&mut ed(a).pv);
     }
-    go_to_page_pushing(a, index);
+    match found {
+        Some(f) => findbar_go(a, f, index),
+        None => {
+            go_to_page_pushing(a, index);
+        }
+    }
 }
 
 // What the Find sheet was asked, after the refreshes of what was typed: the text line (the keyboard host's),
@@ -13933,6 +13962,10 @@ fn editor_back(a: &mut App) -> bool {
             return true;
         }
         close_front(a, true);
+        return true;
+    }
+    if findbar_shown(s) {
+        findbar_close(a);
         return true;
     }
     match s.sel.state {
@@ -15853,6 +15886,7 @@ fn editor_event_in(a: &mut App, ev: &InEvent) {
             lasso_cancel(a);
         }
         let over_text = text_over_at(a, ev.x, ev.y);
+        let on_found = findbar_takes(a, ev);
         let s = ed(a);
         s.owner_is_pen = pen;
         // A contact made while the toolbar's batch was being written: let go, down to its lift. Then the
@@ -16099,6 +16133,9 @@ fn editor_event_in(a: &mut App, ev: &InEvent) {
             strip_pointer(a, 0, ev);
         } else if over_text {
             text_down(a, ev);
+        } else if on_found {
+            s.owner = Owner::Found;
+            findbar_pointer(a, 0, ev);
         } else if rect_contains(s.panel, ev.x as i32, ev.y as i32) && !sel_bar_at(s, ev.x, ev.y) {
             s.owner = Owner::Panel;
             // A stroke just ended: Undo/Clear may have become available, but the panel (and its
@@ -16225,6 +16262,7 @@ fn owner_pointer(a: &mut App, ph: i32, ev: &InEvent, pen: bool) {
         }
         Owner::Select => sel_pointer(a, ph, ev),
         Owner::Text => text_pointer(a, ph, ev),
+        Owner::Found => findbar_pointer(a, ph, ev),
         Owner::Map => map_pointer(a, ph, ev),
         Owner::QuickSize => {
             let mut d = RECT_EMPTY;
@@ -16927,6 +16965,7 @@ pub fn editor_tick(a: &mut App, now: u32) {
     if ed(a).open {
         sel_tick(a, now);
         text_tick(a, now);
+        findbar_tick(a);
         widget_runtime_tick(a, now);
         widget_input_tick(a, now);
         if ed_ref(a).owner == Owner::Widget {
@@ -17192,6 +17231,11 @@ pub fn editor_probe(a: &mut App, key: &str, out: &mut String, cap: usize) -> i32
     }
     if let Some(k) = key.strip_prefix("pagetext.") {
         csnprintf!(out, cap, "%s", a.ed.is_some().then(|| text_probe(a, k)).flatten().unwrap_or_default().as_str());
+        return 0;
+    }
+    if let Some(k) = key.strip_prefix("found").filter(|k| k.is_empty() || k.starts_with('.')) {
+        let v = a.ed.is_some().then(|| findbar_probe(a, k.trim_start_matches('.'))).flatten();
+        csnprintf!(out, cap, "%s", v.unwrap_or_default().as_str());
         return 0;
     }
     if let Some(k) = key.strip_prefix("texttool.") {
@@ -23530,6 +23574,7 @@ mod tests {
         assert_eq!(Owner::QuickSize as i32, 22);
         assert_eq!(owner_name(Owner::QuickSize),"quick-size");
         assert_eq!(owner_name(Owner::Text),"text");
+        assert_eq!(owner_name(Owner::Found),"found");
     }
 
     #[test]

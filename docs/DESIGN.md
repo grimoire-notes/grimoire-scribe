@@ -44,6 +44,7 @@ A desktop simulator (SDL3) and an SDL-free headless script runner exist for deve
 | paper.h/.c | page backgrounds (rules, staves); a kind it does not know draws blank ("Newer paper") | canvas |
 | brush.h/.c | tool params, pressure/tilt mapping, deterministic dab renderer, smoother | canvas |
 | page.h/.c | Stroke, Page, hit-test, page render, thumbnail | brush, paper |
+| textfind.rs, editor/findbar.rs | (the Rust build only) the words typed on a notebook's pages, found; what was found framed on the page, with the bar for the next (Find finds typed words) | pagetext, findsheet, hwrindex |
 | pagetext.rs, pagetextdraw.rs, pagetextlink.rs, textkeys.rs, textseen.rs, editor/text.rs, texttool.rs, textbar.rs, textlink.rs, textframe.rs | (the Rust build only) typed text on pages: its boxes and chunk; laid out and drawn; its links in links.ini; what its links hide while it is typed in; changed, undone and saved in the editor (Typed text on pages) | page, textedit, notemd, notelink, nav |
 | history.h/.c | per-page undo/redo with stroke ownership | page |
 | store.h/.c | notebooks on disk, page files (docs/FORMAT.md), settings ini, thumbnails | page, brush |
@@ -2422,7 +2423,8 @@ either is a DU of its own (`app_press_feedback`).
 **Find** (findsheet.rs) is the Pages view's number pad done again for the whole notebook: a split
 keyboard host puts the rows card above the keyboard, a number offers "Go to page N", letters search the
 Index's names (accents and capitals ignored; names that begin with them first, then a word, then
-anywhere inside). A result goes through `go_to_page` and one Full.
+anywhere inside), then the words typed on the pages (Find finds typed words) and the handwriting read. A result goes
+through `go_to_page` and one Full.
 
 **The eye** (`link_areas`) draws a dotted box (canvas_dash_rect) and a numbered tag over each link's box
 (from 2.0.0-beta.6 its area, or its ink for a link that has none) at compose time. It is never drawn into `page_canvas`, so it is never in a thumbnail, a PDF, a share
@@ -4921,6 +4923,32 @@ nearest line, so it can end up to half a line from where the ink does. What the 
 
 With text alone the bar has its first row only: nothing in the second does anything to it. The eraser's Area loop, which
 is the same lasso, never takes text.
+
+### Find finds typed words
+
+The Find sheet and the Library's search look in what is typed on the pages (`textfind.rs`), with no index: the words are
+read from the page files when they are asked for, so nothing can be out of step.
+
+- **Reading.** A page file ends with its chunks, so only its end is read (`page_file_text`, at most 224 KiB), never its ink. The
+  sheet reads for 60 ms at the first letter, then 25 ms a tick, and makes its rows again every 0.7 s until the last page
+  is in; the open page's boxes are taken from memory. What a file said is remembered while its stamp is the same, up to 8 MB.
+  On a computer (tests/test_text_find.rs, `find_time`) 500 pages of 20 lines are read in 33 ms, and in 125 ms with 600
+  strokes on each (460 KB a page); a second search has them again in 1 ms, and finding 10,000 places takes 0.3 ms. That is
+  a quarter of a millisecond a page at most, so there is no index; the Kindle's storage and processor are slower, and it is not
+  measured there.
+- **What matches.** Capitals, accents and punctuation are ignored, and the text is taken as it reads: `Re**unión**` is
+  found by `reunion`, a link by its words and not by its target. A match is within one line of the text, wrapped or not,
+  and may be inside a word, as the names and the handwriting are searched.
+- **The rows** are names first, then typed words, then handwriting, a page once, each in page order. A row of typed words shows its
+  line from a little before the match.
+- **On the page** (`editor/findbar.rs`) the places found are framed, the one gone to in a solid line, the others dotted;
+  typed words themselves, a line of handwriting whole, since it is read a line at a time. A small bar says which of how many
+  this is and has the one before, the next and an X; Enter and F3 are the next, with Shift the one before, Esc the X. It goes through typed and
+  handwritten places in page order and round past the last. Only the first jump goes on the back list. The pen, page turns and
+  zoom work under it; Select, a link being made, typing and Find take its place. It stands at the bottom, or at
+  the top when the place it goes to would be under it.
+- **The Library's search** finds a notebook by its name, by the words typed on its pages or by its handwriting. One
+  found by its pages opens at the first that has the words, with the bar.
 
 For scenarios the headless runner has `pagetext new|box|set|take|edit|draft` (`editor_text_script`) and the keys
 `editor.pagetext.*` (`text_probe`), and `tap panel text.<box>.link.<n>` taps a link's words.

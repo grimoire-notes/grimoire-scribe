@@ -367,6 +367,16 @@ pub fn fold(s: &str) -> String {
     out
 }
 
+/// The lines read on one page, each with its box; none for a page not read yet.
+pub fn ink_text_page(nb: &NotebookInfo, pid: u32) -> Vec<TextLine> {
+    let mut dir = String::new();
+    if store_notebook_dir(nb.id.as_str(), &mut dir, 600) != 0 {
+        return Vec::new();
+    }
+    let data = read_file_max(&format!("{dir}/{INK_INDEX_DIR}/p{pid}.txt"), TEXT_FILE_MAX);
+    data.and_then(|d| page_text_parse(&d)).map_or_else(Vec::new, |t| t.2)
+}
+
 /// Every line of a notebook's read pages, in page order: the page's index, the line's text and its folded form
 /// (`fold`), for a search typed letter by letter that reads the files once.
 pub fn ink_text_lines(nb: &NotebookInfo) -> Vec<(i32, String, String)> {

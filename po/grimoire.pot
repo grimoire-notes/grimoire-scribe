@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Grimoire 2.5.0-beta.0\n"
 "Report-Msgid-Bugs-To: https://github.com/ganten1998/grimoire-scribe/issues\n"
-"POT-Creation-Date: 2026-12-23 19:10-0600\n"
+"POT-Creation-Date: 2026-12-24 00:18-0600\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -3174,6 +3174,14 @@ msgstr ""
 msgid "Couldn't open page."
 msgstr ""
 
+#. TRANSLATORS: the small bar over a page after Find went to words on it, between its arrows (about 280 px at 44 px in
+#. bold): the first %d is which of the places found is shown, the second how many there are in the notebook.
+#. TRANSLATORS: the systems per page, of the most that fit (275 px at 44 px).
+#: rust/src/editor/findbar.rs rust/src/musicbuild.rs
+#, c-format
+msgid "%d of %d"
+msgstr ""
+
 #. TRANSLATORS: Select mode's bar under a selection (a button, about 220 px at 44 px): copies the
 #. selected ink to the clipboard.
 #: rust/src/editor/select.rs
@@ -3371,6 +3379,12 @@ msgid_plural "There is no page %d (%d pages)."
 msgstr[0] ""
 msgstr[1] ""
 
+#. TRANSLATORS: a line of the Find sheet when neither a page name nor what is typed or handwritten on the
+#. pages has what was typed (not a button, about 1300 px at 44 px).
+#: rust/src/findsheet.rs
+msgid "No page names or text match."
+msgstr ""
+
 #. TRANSLATORS: a line of the Find sheet when neither a page name nor the handwriting read on the
 #. pages has what was typed (not a button, about 1300 px at 44 px).
 #: rust/src/findsheet.rs
@@ -3381,6 +3395,12 @@ msgstr ""
 #. 1300 px at 44 px).
 #: rust/src/findsheet.rs
 msgid "No page names match."
+msgstr ""
+
+#. TRANSLATORS: a line of the Find sheet while the words typed on the notebook's pages are read and nothing is
+#. found yet (not a button, about 1300 px at 44 px).
+#: rust/src/findsheet.rs
+msgid "Reading the pages..."
 msgstr ""
 
 #. TRANSLATORS: a row of the Find sheet, in its right column at 34 px (about 150 px): the page a name is on, %d its number ("p. 12").
@@ -9299,12 +9319,6 @@ msgstr ""
 #. TRANSLATORS: left of the systems' count and its - and + buttons (481 px at 44 px).
 #: rust/src/musicbuild.rs
 msgid "Systems per page"
-msgstr ""
-
-#. TRANSLATORS: the systems per page, of the most that fit (275 px at 44 px).
-#: rust/src/musicbuild.rs
-#, c-format
-msgid "%d of %d"
 msgstr ""
 
 #. TRANSLATORS: the Custom music sheet's heading over ready-made layouts to start from (under the

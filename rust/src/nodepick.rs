@@ -151,7 +151,7 @@ pub fn nodepick_update(np: &mut NodePick, f: &mut FindSheet) -> bool {
     np.rows = if np.files { file_rows(f.kb.text.as_str(), max) } else { nodepick_rows(f.kb.text.as_str(), max) };
     f.n = np.rows.len();
     for (i, r) in np.rows.iter().enumerate() {
-        f.rows[i] = FindRow { page: i as i32, named: matches!(r, NpRow::Node { .. }), ink: false, label: FixedStr::default() };
+        f.rows[i] = FindRow { page: i as i32, named: matches!(r, NpRow::Node { .. }), label: FixedStr::default(), ..Default::default() };
         f.rows[i].label.set_cut(&row_label(r));
     }
     layout(f);

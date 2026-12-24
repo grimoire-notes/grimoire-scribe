@@ -479,6 +479,14 @@ pub struct LibraryState {
     /// Each notebook's handwriting as read for Find (hwrindex.rs, issue #595), by its id: its lines folded
     /// (`hwrindex::fold`), one a line. Read as the search opens, so the search typed key by key reads no storage.
     ink_text: std::collections::HashMap<String, String>,
+    /// Each notebook's typed words (textfind.rs, issue #405), by its id, as `ink_text` has them. They are read from the
+    /// pages' own files, so a little at a time from when the search opens (typed_step): the notebooks still to be read,
+    /// the next last, the one being read, and whether any came that the grid has not been made again for.
+    typed_text: std::collections::HashMap<String, String>,
+    typed_left: Vec<String>,
+    typed_now: Option<(String, crate::textfind::TypedReader)>,
+    typed_new: bool,
+    typed_at: u32,
     all_items: Vec<Item>,
     /// the minute the status bar last showed (library_tick redraws when it changes)
     status_min: i64,
@@ -1018,7 +1026,10 @@ fn apply_view(s: &mut LibraryState, pp: i32) {
     let searching = !query.is_empty();
     // (a notebook whose handwriting has the words typed is found too, issue #595)
     let ink_query = crate::hwrindex::fold(&query);
-    let in_ink = |id: &str| !ink_query.is_empty() && s.ink_text.get(id).is_some_and(|t| t.contains(&ink_query));
+    // (and one with the words typed on a page, issue #405)
+    let typed_query = crate::textfind::words_fold(&query);
+    let has = |of: &std::collections::HashMap<String, String>, id: &str, q: &str| !q.is_empty() && of.get(id).is_some_and(|t| t.contains(q));
+    let in_ink = |id: &str| has(&s.ink_text, id, &ink_query) || has(&s.typed_text, id, &typed_query);
     let filter = clampi(s.filter, 0, 2);
     let mut items: Vec<Item> = Vec::with_capacity(s.all_items.len());
     for it in s.all_items.iter().copied() {
@@ -1082,6 +1093,62 @@ fn apply_view(s: &mut LibraryState, pp: i32) {
 
 /// Re-lay out what the home already knows (a filter, a sort, a typed search), without reading the
 /// storage again.
+/// Reads on for about `ms` in what is typed on the notebooks' pages, for the search.
+fn typed_step(s: &mut LibraryState, ms: u32) {
+    let t = std::time::Instant::now();
+    loop {
+        let gone = t.elapsed().as_millis() as u32;
+        if gone >= ms {
+            return;
+        }
+        let Some((id, r)) = s.typed_now.as_mut() else {
+            let Some(id) = s.typed_left.pop() else { return };
+            if let Some(nb) = s.books.iter().find(|b| b.id.as_str() == id) {
+                s.typed_now = Some((id, crate::textfind::TypedReader::new(nb, None)));
+            }
+            continue;
+        };
+        r.step(ms - gone);
+        if r.done() {
+            let lines: Vec<&str> = r.pages.iter().flat_map(|p| p.lines.iter()).map(|l| l.folded.as_str()).collect();
+            let (id, text) = (id.clone(), lines.join("\n"));
+            if text.is_empty() {
+                s.typed_text.remove(&id);
+            } else if s.typed_text.get(&id) != Some(&text) {
+                s.typed_text.insert(id, text);
+                s.typed_new = true;
+            }
+            s.typed_now = None;
+        }
+    }
+}
+
+/// How long that is read on at a tick, and how often the grid follows what was read.
+const TYPED_TICK_MS: u32 = 25;
+const TYPED_GRID_MS: u32 = 700;
+
+/// From the Library's tick, while a search is typed or shown.
+fn typed_tick(a: &mut App, now: u32) {
+    let s = lib(a);
+    let typing = s.modal == Modal::Kb && s.kbp == KbPurpose::Search;
+    let left = !s.typed_left.is_empty() || s.typed_now.is_some();
+    if (!left && !s.typed_new) || !(typing || (s.modal == Modal::None && !s.query.trim().is_empty())) || s.pressed.is_some() {
+        return;
+    }
+    typed_step(s, TYPED_TICK_MS);
+    let left = !s.typed_left.is_empty() || s.typed_now.is_some();
+    if !s.typed_new || s.query.trim().is_empty() || (left && now.wrapping_sub(s.typed_at) < TYPED_GRID_MS) {
+        return;
+    }
+    (s.typed_new, s.typed_at) = (false, now);
+    let grid = |s: &LibraryState| s.items.iter().map(|i| (i.is_files, i.is_folder, i.nb)).collect::<Vec<_>>();
+    let was = grid(s);
+    refresh_view(a);
+    if grid(lib(a)) != was {
+        redraw(a, RefreshMode::Ui);
+    }
+}
+
 fn refresh_view(a: &mut App) {
     let pp = per_page(a);
     apply_view(lib(a), pp);
@@ -10073,7 +10140,13 @@ fn act(a: &mut App, h: &Hit) {
                     (!lines.is_empty()).then(|| (nb.id.as_str().to_string(), lines.into_iter().map(|l| l.2).collect::<Vec<_>>().join("\n")))
                 })
                 .collect();
-            lib(a).ink_text = texts;
+            let s = lib(a);
+            s.ink_text = texts;
+            // (what is typed on their pages: a short while now, which reads most libraries whole, the rest at the ticks)
+            s.typed_left = s.books.iter().rev().map(|nb| nb.id.as_str().to_string()).collect();
+            (s.typed_now, s.typed_at) = (None, now_ms());
+            typed_step(s, 100);
+            s.typed_new = true;
             open_kb_sel(a, KbPurpose::Search, tr("Search"), &initial, !initial.is_empty());
         }
         H_ADD => open_modal(a, Modal::Add),
@@ -10174,8 +10247,14 @@ fn act(a: &mut App, h: &Hit) {
                 reload(a);
                 redraw(a, RefreshMode::Full);
             } else {
-                let id = s.books[item.nb].id.as_str().to_string();
-                editor_open_notebook(a, &id);
+                let nb = s.books[item.nb].clone();
+                let words = s.query.trim().to_string();
+                if name_matches(nb.name.as_str(), &words.to_lowercase()) {
+                    editor_open_notebook(a, nb.id.as_str());
+                } else {
+                    // (found by words on its pages: at the first of them)
+                    crate::editor::editor_open_found(a, &nb, &words);
+                }
             }
         }
         H_CARD_MORE => {
@@ -12848,6 +12927,7 @@ pub fn library_tick(a: &mut App, now: u32) {
         graph_tick(a, now);
         return;
     }
+    typed_tick(a, now);
     if library_record_active(a) {
         // A queued release/contact must reach the model before a wall-clock tick.
         if a.input_drained {
@@ -14309,6 +14389,11 @@ mod tests {
         s.query = "dentist buy".into();
         apply_view(&mut s, 6);
         assert!(s.items.is_empty(), "two lines are not one");
+        // and one with the words typed on a page, accents ignored too (issue #405)
+        s.typed_text.insert("nb-zebra".into(), "la reunion del lunes".into());
+        s.query = "Reunión".into();
+        apply_view(&mut s, 6);
+        assert_eq!(names(&s), ["Zebra"], "found by its typed words");
     }
 
     fn probe(a: &mut App, key: &str) -> String {
