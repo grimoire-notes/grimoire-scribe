@@ -46,7 +46,7 @@ pub fn child_margin(kind: BgKind) -> u64 {
         BgKind::EmptyTrash => 64 * MIB,
         // handwriting's reading (hwrindex.rs): a recognizer's network as f32 (22 MB for the largest the Store would
         // carry) and its language model with its cache, one page and its features
-        BgKind::ReadInk => 192 * MIB,
+        BgKind::ReadInk | BgKind::ReadSelection => 192 * MIB,
         _ => 256 * MIB,
     }
 }
@@ -68,7 +68,7 @@ pub fn child_cpu_budget(kind: BgKind) -> u64 {
         BgKind::Template | BgKind::ImportFolder | BgKind::FontCheck | BgKind::FilePreviews | BgKind::CopyFile | BgKind::EmptyTrash | BgKind::PackagePictures => 10 * MIN,
         BgKind::PageTemplate => 30 * MIN,
         // (a slice of 20 s by the clock; on the Kindle the processor's share of it, a little more with the reader)
-        BgKind::ReadInk => 10 * MIN,
+        BgKind::ReadInk | BgKind::ReadSelection => 10 * MIN,
     }
 }
 /// A share render child's processor time (one page's PNG, a zip of raw pages, a picture): seconds.
@@ -236,7 +236,7 @@ mod tests {
         let kinds = [
             BgKind::MirrorPdf, BgKind::CompactPages, BgKind::Template, BgKind::ImportFolder, BgKind::GraphLayout, BgKind::PagePreviews,
             BgKind::GraphLayoutAll, BgKind::PdfImport, BgKind::FontCheck, BgKind::FilePreviews, BgKind::CopyFile, BgKind::PageTemplate,
-            BgKind::PackagePictures, BgKind::EmptyTrash, BgKind::InkLedger, BgKind::ReadInk,
+            BgKind::PackagePictures, BgKind::EmptyTrash, BgKind::InkLedger, BgKind::ReadInk, BgKind::ReadSelection,
         ];
         for k in kinds {
             assert!(child_cpu_budget(k) >= workers && child_cpu_budget(k) >= 600, "{k:?}");

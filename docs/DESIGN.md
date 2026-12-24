@@ -44,6 +44,7 @@ A desktop simulator (SDL3) and an SDL-free headless script runner exist for deve
 | paper.h/.c | page backgrounds (rules, staves); a kind it does not know draws blank ("Newer paper") | canvas |
 | brush.h/.c | tool params, pressure/tilt mapping, deterministic dab renderer, smoother | canvas |
 | page.h/.c | Stroke, Page, hit-test, page render, thumbnail | brush, paper |
+| hwrselect.rs, editor/readtext.rs | (the Rust build only) handwriting the lasso took, read in the background and turned into typed text (Handwriting into text) | hwr, hwrindex, bgjob, pagetextdraw |
 | textfind.rs, editor/findbar.rs | (the Rust build only) the words typed on a notebook's pages, found; what was found framed on the page, with the bar for the next (Find finds typed words) | pagetext, findsheet, hwrindex |
 | pagetext.rs, pagetextdraw.rs, pagetextlink.rs, textkeys.rs, textseen.rs, editor/text.rs, texttool.rs, textbar.rs, textlink.rs, textframe.rs | (the Rust build only) typed text on pages: its boxes and chunk; laid out and drawn; its links in links.ini; what its links hide while it is typed in; changed, undone and saved in the editor (Typed text on pages) | page, textedit, notemd, notelink, nav |
 | history.h/.c | per-page undo/redo with stroke ownership | page |
@@ -4920,6 +4921,7 @@ nearest line, so it can end up to half a line from where the ink does. What the 
 | Rotate, Flip | the ink's alone, about the middle of the ink: words that are turned are none that can be typed in. The boxes stay where they are, selected |
 | Apply pen | the ink's alone: text has no pen. Its size, face and marks are the Text tool's |
 | Save sticker | the ink alone goes into the sticker |
+| Turn into text | the ink is read and becomes a box; boxes selected with it stay as they are |
 
 With text alone the bar has its first row only: nothing in the second does anything to it. The eraser's Area loop, which
 is the same lasso, never takes text.
@@ -4949,6 +4951,29 @@ read from the page files when they are asked for, so nothing can be out of step.
   the top when the place it goes to would be under it.
 - **The Library's search** finds a notebook by its name, by the words typed on its pages or by its handwriting. One
   found by its pages opens at the first that has the words, with the bar.
+
+### Handwriting into text
+
+"Turn into text", the bar's third row for a selection with ink, is there only while a recognizer is installed (the
+package Find reads handwriting with); without one nothing says that there could be.
+
+- **Reading** (`hwrselect.rs`) is a job of the background child, `BgKind::ReadSelection`, with a copy of the page in the
+  memory it is forked with. It goes before every other job, and beside a busy child where a second may run; pages being read for Find stop
+  for it and are queued again. It reads as Find's index does, line by line. What it read comes back in a file of the
+  cache folder, deleted as it is read.
+- **Meanwhile** the page can be used. After 0.7 s a strip along the bottom says that the handwriting is read, with
+  Cancel (`editor/readtext.rs`); Esc cancels it too, and so does leaving the page. The text is put in between two
+  contacts, never under a stroke or while something is typed.
+- **What goes** is the ink of the lines that were read, by the strokes themselves: a drawing, a rule, a line that reads
+  as nothing, and what was written since stay. If any of that ink was erased or moved meanwhile, nothing changes and a
+  toast says so, as one does when no writing was found. With Exact area strokes are read whole, those the lasso would take
+  as Whole.
+- **The box** (`text_of_ink`) has a line for each line written; two side by side are one, and room for a line left empty
+  is an empty line, two at most. Its letters are 1.8 times as tall as the writing's small ones, in the bar's steps, and no taller than
+  the lines written allow. It begins where the writing did, its first line on the rule the writing's first stood on, or
+  on its foot where there are no rules, and is as wide as the writing or its longest line. It is bound to no region. The
+  words the reader was least sure of are not marked: the person reads the text.
+- **One undo step** brings the ink back. The new box is selected if the selection it was asked for is still up.
 
 For scenarios the headless runner has `pagetext new|box|set|take|edit|draft` (`editor_text_script`) and the keys
 `editor.pagetext.*` (`text_probe`), and `tap panel text.<box>.link.<n>` taps a link's words.

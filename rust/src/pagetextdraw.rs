@@ -353,6 +353,10 @@ struct Room {
 }
 
 /// The rules under box b on page p (bit 0), None where the page has none there.
+pub fn page_text_rules_under(p: &Page, b: &TextBox, dpi: f32) -> Option<TextRules> {
+    rules_under(p, b, dpi)
+}
+
 fn rules_under(p: &Page, b: &TextBox, dpi: f32) -> Option<TextRules> {
     if !b.on_rules() {
         return None;

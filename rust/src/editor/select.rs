@@ -72,6 +72,8 @@ pub(super) enum SelBtn {
     Restyle,
     /// Save sticker (issue #403): the selection, lifted as Copy lifts it, saved into the sticker library
     SaveSticker,
+    /// Turn into text (issue #405): the selected handwriting is read, and typed text stands in its place
+    ToText,
 }
 
 /// The bar's second row under a selection, in its order: Apply pen (issue #398), Save sticker (issue #403), then the
@@ -662,7 +664,9 @@ fn layout_bar(a: &mut App) {
     let m = ui_px(15.0);
     // (with ink selected, a second row under the buttons: the turns', issue #375)
     let second = selected && sel_has_ink(s);
-    let rows = if second { 2 } else { 1 };
+    // (and a third, one button wide, where a recognizer is installed: Turn into text, issue #405)
+    let third = second && crate::hwrselect::ink_reader_ready();
+    let rows = 1 + second as i32 + third as i32;
     let h = rows * bh + (rows + 1) * m;
     let n = kinds.len() as i32;
     // (under the box where the screen shows it)
@@ -752,6 +756,9 @@ fn layout_bar(a: &mut App) {
             s.sel.btns.push((Rect { x: at, y: ty, w: end - at, h: bh }, b));
             at = end + m;
         }
+        if third {
+            s.sel.btns.push((Rect { x: x + m, y: ty + bh + m, w: w - 2 * m, h: bh }, SelBtn::ToText));
+        }
     }
 }
 
@@ -762,6 +769,9 @@ fn btn_on(s: &EditorState, st: &Settings, b: SelBtn) -> bool {
     if b == SelBtn::Restyle {
         let (t, p) = restyle_pen(st);
         return sel_ink(s).iter().any(|x| restyle_changes(x, t, &p));
+    }
+    if b == SelBtn::ToText {
+        return s.rt.asked.is_none();
     }
     match btn_turn(b) {
         Some(t) if t.swaps() => {
@@ -803,6 +813,9 @@ fn btn_label(b: SelBtn) -> &'static str {
         // Apply pen and the turns as they are): saves a copy of the selected ink into the sticker library (the
         // Stickers sheet of the tool picker), to place again on any page.
         SelBtn::SaveSticker => c_("select", "Save sticker"),
+        // TRANSLATORS: Select mode's bar, a button as wide as the bar (about 1300 px at 44 px), only where a package that
+        // reads handwriting is installed: the selected handwriting is read and typed text takes its place.
+        SelBtn::ToText => c_("select", "Turn into text"),
     }
 }
 
@@ -2630,6 +2643,7 @@ fn sel_button(a: &mut App, b: SelBtn) {
         }
         SelBtn::Restyle => sel_restyle(a),
         SelBtn::SaveSticker => sel_save_sticker(a),
+        SelBtn::ToText => sel_to_text(a),
     }
 }
 
@@ -3368,6 +3382,121 @@ fn sel_delete(a: &mut App, cut: bool) -> bool {
     true
 }
 
+// ---- Turn into text (issue #405) ----
+
+/// The bar again as it is now (its button is greyed while a reading goes on).
+pub(super) fn sel_bar_again(a: &mut App) {
+    if sel_ref(a).state == SelState::Selected && !bar_hidden(sel_ref(a)) && !sheet_open(ed_ref(a)) {
+        layout_bar(a);
+        let r = sel_ref(a).bar;
+        redraw(a, r, RefreshMode::Ui);
+    }
+}
+
+/// The selected handwriting is asked for: read in the background, put on the page as it comes (sel_put_text). In exact
+/// area writing is not cut: the strokes that count as inside are read whole.
+fn sel_to_text(a: &mut App) {
+    let dpi = a.dpi;
+    if refuse_readonly(a) || ed_ref(a).rt.asked.is_some() {
+        return;
+    }
+    let s = ed_ref(a);
+    let (Some(p), Some(idx)) = (s.open_page(), sel_indices(s)) else {
+        sel_deselect(a);
+        return;
+    };
+    if let Err(why) = page_text_room(p, &[TextBox { text: " ".into(), ..Default::default() }]) {
+        refused(a, why);
+        return;
+    }
+    let mut take = vec![false; p.strokes.len()];
+    match Lasso::new(&s.sel.kept).filter(|_| !s.sel.plan.is_empty()) {
+        Some(l) => take = lasso_enclosed(p, &l, dpi),
+        None => idx.iter().for_each(|&i| take[i] = true),
+    }
+    let r = Reading { pid: s.open_pid(), ids: p.strokes.iter().map(|x| (stroke_id(x), x.pts.len())).collect(), sel: s.sel.ids.clone(), at: now_ms() };
+    crate::hwrselect::ink_ask(p, take, dpi);
+    ed(a).rt.asked = Some(r);
+    qlog!("lasso: a reading of n=%d was asked for", idx.len() as i32);
+    sel_bar_again(a);
+}
+
+/// What was read goes on the page in place of the ink it was read from, one undo step; ink that was not read as writing
+/// stays. Nothing changes where nothing was read, or where that ink is no longer all there.
+pub(super) fn sel_put_text(a: &mut App, r: &Reading, lines: &[crate::hwrselect::InkLine]) {
+    let dpi = a.dpi;
+    sel_bar_again(a);
+    if refuse_readonly(a) {
+        return;
+    }
+    let s = ed(a);
+    let (Some(ih), Some(ip), Some(p)) = (s.cur_hist(), s.page_ix(), s.open_page()) else { return };
+    let at: HashMap<StrokeId, usize> = p.strokes.iter().enumerate().map(|(i, x)| (stroke_id(x), i)).collect();
+    let read = lines.iter().filter(|l| !text_is_blank(&l.text)).flat_map(|l| l.strokes.iter());
+    let idx: Option<Vec<usize>> = read.map(|&k| r.ids.get(k).and_then(|&(id, n)| at.get(&id).copied().filter(|&i| p.strokes[i].pts.len() == n))).collect();
+    let Some(mut b) = crate::hwrselect::text_of_ink(p, lines, dpi) else {
+        // TRANSLATORS: a toast (about 1700 px at 44 px in bold): Turn into text found no writing in the selected ink (a
+        // drawing, say). Nothing on the page changed.
+        app_toast(a, tr("No writing was found there."), 3000);
+        return;
+    };
+    let Some(mut idx) = idx else {
+        // TRANSLATORS: a toast (about 1700 px at 44 px in bold): the selected handwriting was erased or moved while Turn
+        // into text read it, so nothing was changed.
+        app_toast(a, tr("The writing changed while it was read."), 3000);
+        return;
+    };
+    if let Err(why) = page_text_room(p, std::slice::from_ref(&b)) {
+        refused(a, why);
+        return;
+    }
+    b.id = page_text_new_id(p);
+    let id = b.id;
+    idx.sort_unstable();
+    idx.dedup();
+    let before = overlay_rect(a);
+    let s = ed(a);
+    let pid = s.open_pid();
+    step_begin(s, true);
+    let was = text_was(s);
+    let page = s.hist[ip].page.as_deref_mut().unwrap();
+    let mut removed: Vec<Box<Stroke>> = idx.iter().rev().map(|&i| page_remove(page, i as i32)).collect();
+    removed.reverse();
+    let mut dirty = RECT_EMPTY;
+    let (w, h) = (s.pgw, s.pgh);
+    if let Some((m, q)) = tiles_of(removed.iter().map(|b| &**b), w, h, dpi) {
+        let page = s.hist[ip].page.as_deref().unwrap();
+        dirty = rect_intersect(q, tile_mask_bounds(&m));
+        page_render_tiles(&mut s.page_canvas, page, dirty, &m, dpi);
+    }
+    let put = |p: &mut Page, dpi: f32| if page_text_set(p, b, dpi).is_ok() { vec![id] } else { Vec::new() };
+    dirty = rect_union(dirty, sel_text_change(a, &[], put));
+    let s = ed(a);
+    let (text, records) = text_did(s, &was);
+    let link = (!records.is_empty()).then(|| LinkEdit { pid, records });
+    let (hh, page) = hist_page(&mut s.hist, ih, ip);
+    let idx32: Vec<i32> = idx.iter().map(|&i| i as i32).collect();
+    qlog!("lasso: turned into text n=%d lines=%d", idx.len() as i32, lines.len() as i32);
+    history_push_lasso_text(hh, page, &idx32, removed, &[], link, text);
+    step_end(s, dirty);
+    // The selection it was asked for is the text now, to be moved, copied or sized; another is left as it is.
+    if s.sel.state == SelState::Selected && s.sel.pid == pid && s.sel.ids == r.sel {
+        s.sel.ids.clear();
+        s.sel.plan.clear();
+        s.sel.kept.clear();
+        s.sel.links.clear();
+        s.sel.turned = None;
+        s.sel.text = vec![id];
+        sel_box_set(s, RECT_EMPTY);
+        layout_bar(a);
+    }
+    ed(a).boxes.stale = true;
+    let q = page_to_screen(a, dirty);
+    redraw(a, rect_union(rect_union(before, overlay_rect(a)), q), RefreshMode::Ui);
+    mark_changed(ed(a));
+    repaint_panel(a, RefreshMode::Ui);
+}
+
 /// editor_tick: a pen held still on the page in Select mode (its lasso not begun) for HOLD_MS pastes
 /// the clipboard centred there (design 6.1 and 6.7); the rest of the contact does nothing. Nothing without a
 /// clipboard: the lasso goes on.
@@ -3719,6 +3848,12 @@ pub(super) fn sel_probe(a: &App, key: &str) -> Option<String> {
         }
         "page_sig_same" => ((PAGE_SIG.with(|c| c.get()) == page_sig(s)) as i32).to_string(),
         "sel_links" => s.sel.links.len().to_string(),
+        // Turn into text (issue #405): 1 while the bar has it and it can be tapped, 0 while it is greyed, "-" where it is not
+        "sel_to_text" => match s.sel.btns.iter().any(|b| b.1 == SelBtn::ToText) {
+            true => (btn_on(s, &a.settings, SelBtn::ToText) as i32).to_string(),
+            false => "-".to_string(),
+        },
+        "reading" => readtext_state(s).to_string(),
         // the boxes of typed text taken (issue #405), or that the lasso being drawn would take: their ids, "-" for none
         "sel_text" => match s.sel.text.iter().map(u32::to_string).collect::<Vec<_>>().join(" ") {
             t if t.is_empty() => "-".to_string(),
@@ -3839,7 +3974,7 @@ fn page_sig(s: &EditorState) -> u64 {
     h
 }
 
-/// The centre of a bar button for `tap panel select.<copy|cut|delete|paste|mode|done|rotate-left|rotate-right|flip-h|flip-v|apply-pen|save-sticker>`.
+/// The centre of a bar button for `tap panel select.<copy|cut|delete|paste|mode|done|rotate-left|rotate-right|flip-h|flip-v|apply-pen|save-sticker|to-text>`.
 pub(super) fn sel_control_point(s: &EditorState, name: &str) -> Option<(f32, f32)> {
     let want = match name {
         "copy" => SelBtn::Copy,
@@ -3854,6 +3989,7 @@ pub(super) fn sel_control_point(s: &EditorState, name: &str) -> Option<(f32, f32
         "flip-v" => SelBtn::FlipV,
         "apply-pen" => SelBtn::Restyle,
         "save-sticker" => SelBtn::SaveSticker,
+        "to-text" => SelBtn::ToText,
         _ => return None,
     };
     s.sel.btns.iter().find(|(_, b)| *b == want).map(|(r, _)| ((r.x + r.w / 2) as f32, (r.y + r.h / 2) as f32))

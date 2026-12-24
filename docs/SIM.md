@@ -28,7 +28,8 @@ makes the page previews job's drawing of a dense page (a page file of 512 KB or 
 milliseconds longer, as a Kindle
 takes seconds, and `GRIMOIRE_SIM_CORES` stands for the number of cores the background jobs see (under 3:
 no second job process beside the first). `GRIMOIRE_LEDGER_SLICE_MS` is how long one run of the ink ledger reads pages
-(4000 without it; 0: one page a run, tests/test_inkledger.rs). `GRIMOIRE_SIM_BACKLINKS_STEP_MS` (headless runner only) makes
+(4000 without it; 0: one page a run, tests/test_inkledger.rs). `GRIMOIRE_SIM_READS=Ask_about|the_boat` stands for an installed
+recognizer in Turn into text: what the selection's lines read as, in order, `_` for a blank. `GRIMOIRE_SIM_BACKLINKS_STEP_MS` (headless runner only) makes
 each idle tick of the backlinks cache's check take that many milliseconds longer (a tick with no check
 under way is not slowed), as a loaded runner reads the notebooks slower:
 tests/scenarios/z_links_3_bar_learns.qs runs with 60, so its check of 120 notebooks takes over 11 s
@@ -771,6 +772,7 @@ shows what the app holds.
 | `editor.strip_clear` | while the strip is up: `1` when it stays off the toolbar, `0` when it is over it (whatever shape the toolbar takes: one column or two); empty with no strip (#364) |
 | `editor.lasso` | how many points the lasso being drawn holds (at most 4096), `0` otherwise |
 | `editor.sel_text` | the ids of the boxes of typed text selected (2.5, issue #405), or that the lasso being drawn would take: `1 3`, `-` for none |
+| `editor.sel_to_text`, `editor.reading` | Turn into text (2.5, issue #405): `1` when the bar has it (`tap panel select.to-text`), `0` when it is greyed, `-` without a recognizer or ink selected; `1` while the handwriting is read, `2` with the strip that says so up (`tap panel reading.cancel`), else `0` |
 | `editor.sel_restyle` | `1` when Select mode's Apply pen (`tap panel select.apply-pen`, 2.4) would change a selected stroke with the pen in use, `0` when it is greyed (issue #398, docs/DESIGN.md Apply pen) |
 | `editor.sel_tools` | the selected ink's tools, each once, in page order, by `editor.tool`'s names separated by spaces (an exact-area cut's inside pieces counted, erase strokes not); empty for none |
 | `editor.link_area` | the area a new link waits to be given a target for (from the lasso's lift to the pick), `x y w h` in page px; empty otherwise |

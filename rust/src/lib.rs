@@ -137,6 +137,7 @@ pub mod notemd; // basic markdown of text notes: headings, lists, tasks, bold (R
 pub mod textnote; // the text note screen: a .md or .txt typed and read (Rust only, #405)
 pub mod textkeys; // the editing core text notes, Grimacs and a page's typed text share: what each key does (Rust only, #405)
 pub mod textfind; // typed words for Find: read from the page files, and marked on a page (Rust only, issue #405)
+pub mod hwrselect; // handwriting a lasso took, turned into text (Rust only, issue #405)
 pub mod textseen; // links shown as their words alone, and the caret over them: a page's typed text (Rust only, #405)
 pub mod textview; // a text document's view and edit core, the text note's and Grimacs's buffers' (Rust only, Grimacs)
 pub mod notelink; // links in notes' text, Org and Markdown: parse, write, escape (Rust only, Grimacs)

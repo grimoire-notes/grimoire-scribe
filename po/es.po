@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Grimoire 1.0.0-beta\n"
 "Report-Msgid-Bugs-To: https://github.com/ganten1998/grimoire-scribe/issues\n"
-"POT-Creation-Date: 2026-12-24 00:18-0600\n"
+"POT-Creation-Date: 2026-12-24 00:35-0600\n"
 "PO-Revision-Date: 2026-10-20 08:02-0500\n"
 "Last-Translator: draft\n"
 "Language-Team: Spanish\n"
@@ -1586,10 +1586,11 @@ msgstr "Inicio: %s"
 #. the main one), or at 34 px, or two lines of that.
 #. TRANSLATORS: the pairing card's button that closes it and ends the pairing.
 #: rust/src/browser.rs rust/src/calibrate.rs rust/src/editor.rs
-#: rust/src/keyboard.rs rust/src/layoutbuild.rs rust/src/library.rs
-#: rust/src/linkbar.rs rust/src/linkui.rs rust/src/musicbuild.rs
-#: rust/src/packagestore.rs rust/src/pagesview.rs rust/src/pixelart.rs
-#: rust/src/plannersheet.rs rust/src/share.rs rust/src/stickersheet.rs
+#: rust/src/editor/readtext.rs rust/src/keyboard.rs rust/src/layoutbuild.rs
+#: rust/src/library.rs rust/src/linkbar.rs rust/src/linkui.rs
+#: rust/src/musicbuild.rs rust/src/packagestore.rs rust/src/pagesview.rs
+#: rust/src/pixelart.rs rust/src/plannersheet.rs rust/src/share.rs
+#: rust/src/stickersheet.rs
 msgid "Cancel"
 msgstr "Cancelar"
 
@@ -3233,6 +3234,18 @@ msgstr "No se pudo abrir la página."
 msgid "%d of %d"
 msgstr "%d de %d"
 
+#. TRANSLATORS: a toast (about 1700 px at 44 px in bold): Turn into text could not read the
+#. selected handwriting (an error, nothing on the page changed).
+#: rust/src/editor/readtext.rs
+msgid "Couldn't read the handwriting."
+msgstr "No se pudo leer la escritura."
+
+#. TRANSLATORS: the strip along the bottom while Turn into text reads the selected handwriting (about 1400 px at
+#. 44 px in bold), with a Cancel button at its right; the page can be written on meanwhile.
+#: rust/src/editor/readtext.rs
+msgid "Reading the handwriting..."
+msgstr "Leyendo la escritura..."
+
 #. TRANSLATORS: Select mode's bar under a selection (a button, about 220 px at 44 px): copies the
 #. selected ink to the clipboard.
 #: rust/src/editor/select.rs
@@ -3263,6 +3276,13 @@ msgstr "Pegar"
 msgctxt "select"
 msgid "Done"
 msgstr "Listo"
+
+#. TRANSLATORS: Select mode's bar, a button as wide as the bar (about 1300 px at 44 px), only where a package that
+#. reads handwriting is installed: the selected handwriting is read and typed text takes its place.
+#: rust/src/editor/select.rs
+msgctxt "select"
+msgid "Turn into text"
+msgstr "Convertir en texto"
 
 #. TRANSLATORS: Select mode's bar (a button, about 360 px at 44 px): the lasso cuts the strokes it
 #. crosses along its line and takes only the ink inside it. Tapped, it goes back to whole strokes.
@@ -3337,6 +3357,18 @@ msgstr "No se pudieron guardar los enlaces: no se cortó nada."
 #: rust/src/editor/select.rs
 msgid "Couldn't write clipboard."
 msgstr "No se pudo escribir el portapapeles."
+
+#. TRANSLATORS: a toast (about 1700 px at 44 px in bold): Turn into text found no writing in the selected ink (a
+#. drawing, say). Nothing on the page changed.
+#: rust/src/editor/select.rs
+msgid "No writing was found there."
+msgstr "No se encontró escritura ahí."
+
+#. TRANSLATORS: a toast (about 1700 px at 44 px in bold): the selected handwriting was erased or moved while Turn
+#. into text read it, so nothing was changed.
+#: rust/src/editor/select.rs
+msgid "The writing changed while it was read."
+msgstr "La escritura cambió mientras se leía."
 
 #. TRANSLATORS: a toast: Paste found no clipboard it could read.
 #: rust/src/editor/select.rs

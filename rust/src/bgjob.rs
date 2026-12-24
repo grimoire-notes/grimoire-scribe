@@ -80,6 +80,11 @@ pub enum BgKind {
     /// the ink ledger, and dropped at exit: the next start or notebook left queues it again, and it goes on from the
     /// pages read.
     ReadInk = 15,
+    /// id: none, path: "selection"; the ink a lasso took read, to be turned into text (hwrselect.rs, 2.5, issue #405):
+    /// what is asked for is in the memory the child is forked with, what it read in a file of the cache folder. The user
+    /// waits on it, so it goes first, beside a child that is busy where a second may run; a reading for Find that runs
+    /// makes room for it (bg_stop_reading). Dropped at exit. Ends 0 (read, if only as nothing) or 1.
+    ReadSelection = 16,
 }
 
 /// Queues a job (a queued duplicate, same kind, id and path, is merged). notify: report the result
@@ -177,6 +182,37 @@ pub fn bg_cancel_notebook(id: &str) {
 /// screenful's previews, an idle warm-up) wait as idle work behind it, and behind a mirror PDF.
 pub fn bg_prefer(kind:BgKind,id:&str,path:&str) {
     with(|s|for j in s.q.iter_mut().filter(|j|j.kind==kind&&j.id.as_str()==id) {j.notify=j.dir.as_str()==path;});
+}
+/// Ends a child that runs a job of this kind now, whichever of the two it is. Whether there was one, and its job.
+fn stop_running(kind: BgKind) -> Option<Job> {
+    let mut was = None;
+    for extra in [false, true] {
+        let (pid, j) = with(|s| if extra { (s.extra_pid, s.extra) } else { (s.pid, s.running) });
+        if pid > 0 && j.kind == kind {
+            // SAFETY: kill and waitpid on the child this module forked and has not reaped (pid > 0 in the state); the
+            // status goes into our local.
+            unsafe {
+                libc::kill(pid, libc::SIGTERM);
+                let mut st = 0;
+                libc::waitpid(pid, &mut st, 0);
+            }
+            with(|s| if extra { s.extra_pid = -1 } else { s.pid = -1 });
+            was = Some(j);
+        }
+    }
+    was
+}
+/// The reading of pages for Find makes room for a selection the user waits on: it ends (a page is written whole or not
+/// at all) and is queued again, behind it.
+pub fn bg_stop_reading() {
+    if let Some(j) = stop_running(BgKind::ReadInk) {
+        with(|s| s.q.push(j));
+    }
+}
+/// A selection's reading is not wanted any more, queued or running.
+pub fn bg_stop_selection() {
+    with(|s| s.q.retain(|j| j.kind != BgKind::ReadSelection));
+    stop_running(BgKind::ReadSelection);
 }
 /// Whether a child runs a job on notebook `id` now (its id is the notebook's: an export, a compaction, a picture,
 /// a layout, previews). A PDF fill's commit, in the UI, waits for it; and while that commit runs, no job on the
@@ -405,7 +441,7 @@ pub fn bg_detach_rest() {
     // (nor handwriting's reading: the next start or notebook left queues it again, from the pages read)
     let reading = with(|s| {
         let n = s.q.len();
-        s.q.retain(|j| j.kind != BgKind::ReadInk);
+        s.q.retain(|j| !matches!(j.kind, BgKind::ReadInk | BgKind::ReadSelection));
         n - s.q.len()
     });
     if reading > 0 {
@@ -501,7 +537,7 @@ struct Job {
 }
 
 // (by the kind's number)
-const K_KIND_NAMES: [&str; 16] = [
+const K_KIND_NAMES: [&str; 17] = [
     "export",
     "compaction",
     "template",
@@ -518,6 +554,7 @@ const K_KIND_NAMES: [&str; 16] = [
     "empty trash",
     "ink ledger",
     "handwriting",
+    "a selection's handwriting",
 ];
 
 /// bgjob.c's g_q, g_n, g_pid, g_running_notify and g_running.
@@ -637,6 +674,7 @@ fn run_job(j: &Job) -> i32 {
         BgKind::EmptyTrash => crate::bgwork_empty::bg_empty_trash(j.dir.as_str()),
         BgKind::InkLedger => bg_ink_ledger(),
         BgKind::ReadInk => crate::hwrindex::bg_read_ink(j.id.as_str(), j.dpi),
+        BgKind::ReadSelection => crate::hwrselect::bg_read_selection(),
     }
 }
 
@@ -745,6 +783,7 @@ fn job_of(j: &Job) -> &str {
         (false, _) => j.id.as_str(),
         (true, BgKind::FilePreviews | BgKind::PackagePictures) => "a file",
         (true, _) if template_pdf(j) => "a file",
+        (true, BgKind::ReadSelection) => "a page",
         (true, BgKind::InkLedger) => "the library",
         (true, _) => "a folder",
     }
@@ -871,7 +910,7 @@ fn next_job(s: &mut State, cores: bool) -> Option<(usize, bool)> {
     if s.extra_pid > 0 || s.extra_off || !cores {
         return None;
     }
-    let i = s.q.iter().position(|j| j.kind == BgKind::PagePreviews && j.notify && !held(j) && !previews_overlap(j, &s.running))?;
+    let i = s.q.iter().position(|j| matches!(j.kind, BgKind::PagePreviews | BgKind::ReadSelection) && j.notify && !held(j) && !previews_overlap(j, &s.running))?;
     Some((i, true))
 }
 

@@ -35,6 +35,7 @@ const LINK_BOX_MIN_MM: f32 = 5.0;
 // The lasso keeps at most this many points: past it every other point goes and the spacing a new point
 // needs doubles, so a long scribble around an area costs a bounded memory and compose.
 mod findbar;
+mod readtext;
 mod select;
 mod text;
 mod textbar;
@@ -43,6 +44,8 @@ mod textlink;
 mod texttool;
 use findbar::*;
 pub use findbar::editor_open_found;
+use readtext::*;
+pub use readtext::editor_ink_read;
 use select::*;
 pub use text::editor_text_script;
 use text::*;
@@ -189,14 +192,16 @@ pub(crate) enum Owner {
     Text = 27,
     /// a contact that began on the bar of what Find found (findbar.rs)
     Found = 28,
+    /// a contact that began on the strip of a reading (readtext.rs)
+    Reading = 29,
 }
 
 /// The owner's name in grimoire.log and the `editor.owner` probe.
 fn owner_name(o: Owner) -> &'static str {
-    const K: [&str; 29] = [
+    const K: [&str; 30] = [
         "none", "draw", "erase", "panel", "modal", "display", "pages", "tools", "build", "templates", "link", "bar",
         "outside", "find", "lasso", "card", "linkto", "strip", "map", "pen-drag", "select", "add-pad", "quick-size",
-        "widgets", "widget", "saved-name", "stickers", "text", "found",
+        "widgets", "widget", "saved-name", "stickers", "text", "found", "reading",
     ];
     K[o as usize]
 }
@@ -495,6 +500,8 @@ pub struct EditorState {
     sel: SelMode,
     /// what Find found, framed on the page, and its bar (findbar.rs)
     fb: FindBar,
+    /// Turn into text, while the handwriting is read (readtext.rs)
+    rt: ReadText,
     last_lasso_ms: (u32, u32),
     map: MapView,
     map_kb: Keyboard,
@@ -1890,6 +1897,9 @@ pub fn editor_panel_point(a: &mut App, name: &str) -> Option<(f32, f32)> {
     }
     if let Some(n) = name.strip_prefix("texttool.") {
         return text_tool_point(a, n);
+    }
+    if name == "reading.cancel" {
+        return readtext_point(a);
     }
     if let Some(n) = name.strip_prefix("found.") {
         return findbar_point(a, n);
@@ -4763,6 +4773,7 @@ fn compose(a: &mut App, r: Rect) {
     draw_menus(a, r);
     findbar_draw(a, r);
     sel_draw(a, r);
+    readtext_draw(a, r);
     draw_sticker_naming(a, r); // (Save sticker's name, over the selection and its bar)
     let strip = Rect::new(0, 0, a.w, gui_status_h());
     let whole = rect_contains_rect(r, strip);
@@ -5947,6 +5958,7 @@ fn close_notebook(a: &mut App) {
     bar_drop(s);
     find_drop(s);
     findbar_drop(s);
+    readtext_drop(s);
     // Pages an older version had saved on blank paper got their pictures back as they opened: the
     // thumbnail and the PDF it drew of them are drawn again.
     if store_take_restored_count() > 0 {
@@ -7621,7 +7633,7 @@ pub fn editor_live_style(a: &App, ev: &InEvent, out: &mut LiveStyle) {
     if crate::library::library_settings_active(a) {return;}
     let Some(s) = a.ed.as_deref() else { return };
     let Some(page) = s.open_page() else { return };
-    if !s.open || pb_contact_bound(a, ev) || s.sh.preview.is_some() || page.readonly || sheet_open(s) || findbar_takes(a, ev) || s.widgets.hit(ev.x.round_ties_even() as i32, ev.y.round_ties_even() as i32).is_some() || s.pinching || s.lm.state != LmState::Off || (s.owner != Owner::None && s.owner != Owner::Draw && s.owner != Owner::Erase) || editor_pen_not_ink(a) {
+    if !s.open || pb_contact_bound(a, ev) || s.sh.preview.is_some() || page.readonly || sheet_open(s) || findbar_takes(a, ev) || readtext_takes(a, ev) || s.widgets.hit(ev.x.round_ties_even() as i32, ev.y.round_ties_even() as i32).is_some() || s.pinching || s.lm.state != LmState::Off || (s.owner != Owner::None && s.owner != Owner::Draw && s.owner != Owner::Erase) || editor_pen_not_ink(a) {
         return;
     }
     let st = &a.settings;
@@ -13964,10 +13976,14 @@ fn editor_back(a: &mut App) -> bool {
         close_front(a, true);
         return true;
     }
-    if findbar_shown(s) {
+    if readtext_back(a) {
+        return true;
+    }
+    if findbar_shown(ed_ref(a)) {
         findbar_close(a);
         return true;
     }
+    let s = ed_ref(a);
     match s.sel.state {
         SelState::Off => {}
         SelState::Selected | SelState::Dragging => {
@@ -15886,7 +15902,7 @@ fn editor_event_in(a: &mut App, ev: &InEvent) {
             lasso_cancel(a);
         }
         let over_text = text_over_at(a, ev.x, ev.y);
-        let on_found = findbar_takes(a, ev);
+        let (on_found, on_reading) = (findbar_takes(a, ev), readtext_takes(a, ev));
         let s = ed(a);
         s.owner_is_pen = pen;
         // A contact made while the toolbar's batch was being written: let go, down to its lift. Then the
@@ -16133,6 +16149,9 @@ fn editor_event_in(a: &mut App, ev: &InEvent) {
             strip_pointer(a, 0, ev);
         } else if over_text {
             text_down(a, ev);
+        } else if on_reading {
+            s.owner = Owner::Reading;
+            readtext_pointer(a, 0, ev);
         } else if on_found {
             s.owner = Owner::Found;
             findbar_pointer(a, 0, ev);
@@ -16263,6 +16282,7 @@ fn owner_pointer(a: &mut App, ph: i32, ev: &InEvent, pen: bool) {
         Owner::Select => sel_pointer(a, ph, ev),
         Owner::Text => text_pointer(a, ph, ev),
         Owner::Found => findbar_pointer(a, ph, ev),
+        Owner::Reading => readtext_pointer(a, ph, ev),
         Owner::Map => map_pointer(a, ph, ev),
         Owner::QuickSize => {
             let mut d = RECT_EMPTY;
@@ -16966,6 +16986,7 @@ pub fn editor_tick(a: &mut App, now: u32) {
         sel_tick(a, now);
         text_tick(a, now);
         findbar_tick(a);
+        readtext_tick(a, now);
         widget_runtime_tick(a, now);
         widget_input_tick(a, now);
         if ed_ref(a).owner == Owner::Widget {
