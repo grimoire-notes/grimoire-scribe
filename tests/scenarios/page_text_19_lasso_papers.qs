@@ -4,6 +4,7 @@
 # rust-only
 # generate: tests/page_text_fixture.py
 # env: GRIMOIRE_SIM_TODAY=2027-02-04
+clock 1700000000
 wait 300
 tap library notebook.A
 expect editor.page is 1

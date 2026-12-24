@@ -3,6 +3,7 @@
 # along. The page drawn live equals a fresh drawing after every step.
 # rust-only
 # generate: tests/page_text_fixture.py
+clock 1700000000
 wait 300
 tap library notebook.A
 pentap panel next

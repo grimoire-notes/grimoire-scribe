@@ -1134,6 +1134,12 @@ pub(super) fn sel_takes(s: &EditorState, pen: bool, x: f32, y: f32) -> bool {
     }
 }
 
+/// Whether Select mode's bar is at screen point (x, y): on a small screen it is wider than the room beside the toolbar
+/// and lies over it, and takes what is on it.
+pub(super) fn sel_bar_at(s: &EditorState, x: f32, y: f32) -> bool {
+    s.lm.state == LmState::Off && matches!(s.sel.state, SelState::Armed | SelState::Selected) && !s.sel.area && rect_contains(s.sel.bar, x as i32, y as i32)
+}
+
 /// Whether screen point (x, y) is where a down drags the selection: its box and a margin.
 fn in_grab(s: &EditorState, x: f32, y: f32) -> bool {
     let (mut px, mut py) = (0.0, 0.0);

@@ -16099,7 +16099,7 @@ fn editor_event_in(a: &mut App, ev: &InEvent) {
             strip_pointer(a, 0, ev);
         } else if over_text {
             text_down(a, ev);
-        } else if rect_contains(s.panel, ev.x as i32, ev.y as i32) {
+        } else if rect_contains(s.panel, ev.x as i32, ev.y as i32) && !sel_bar_at(s, ev.x, ev.y) {
             s.owner = Owner::Panel;
             // A stroke just ended: Undo/Clear may have become available, but the panel (and its
             // hit list) is only rebuilt at the settle. Settle now so the tap finds the live buttons.
