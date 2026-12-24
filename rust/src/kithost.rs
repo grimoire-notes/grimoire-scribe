@@ -23,7 +23,7 @@ use crate::apphost::{
 };
 use crate::globalui::{
     gui_button, gui_button_h, gui_button_row, gui_button_row_need_w, gui_chip, gui_chip_h, gui_chip_w, gui_field_h, gui_gap, gui_head_h,
-    gui_icon_button, gui_margin, gui_page_title_px, gui_row_h, gui_row_min_h, gui_select, gui_select_h, gui_text_field,
+    gui_icon_button, gui_margin, gui_page_title_px, gui_pill_need_w, gui_row_h, gui_row_min_h, gui_select, gui_select_h, gui_text_field,
     gui_top_button_h, GUI_GRAY_DISABLED, GUI_GRAY_MUTED, GUI_GRAY_RULE,
 };
 use crate::prelude::*;
@@ -1291,23 +1291,7 @@ pub fn button_need_w(h: i32, icon: bool, label: &str) -> i32 {
     let need = match spec().kit_button {
         KitButton::Framed if icon && !label.is_empty() => gui_button_row_need_w(h, label),
         KitButton::Framed => ui_button_need_w(h, if icon { IconKind::Grid } else { IconKind::None }, label, ButtonStyle::Plain),
-        KitButton::Pill if label.is_empty() => 0,
-        KitButton::Pill => {
-            // (gui_button's pill: its label in the bold face, its icon beside it, padded at both ends)
-            let inner_h = h - 2 * ui_px(8.0);
-            let ts = ui_text_size().min(inner_h as f32 * 0.46);
-            let isz = if icon { inner_h.min(ui_px(70.0)).max(ui_px(30.0)) + ui_px(18.0) } else { 0 };
-            font_measure(FontFace::Bold, ts, label) + isz + 2 * ui_px(22.0)
-        }
-        KitButton::Block if label.is_empty() => 0,
-        KitButton::Block => {
-            // (the pill's insides, in the room its heavy edge leaves)
-            let edge = 2 * ui_unit();
-            let inner_h = h - edge - 2 * ui_px(8.0);
-            let ts = ui_text_size().min(inner_h as f32 * 0.46);
-            let isz = if icon { inner_h.min(ui_px(70.0)).max(ui_px(30.0)) + ui_px(18.0) } else { 0 };
-            font_measure(FontFace::Bold, ts, label) + isz + 2 * ui_px(22.0) + edge
-        }
+        KitButton::Pill | KitButton::Block => gui_pill_need_w(h, icon, label),
     };
     need.max(h)
 }

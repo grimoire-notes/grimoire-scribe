@@ -444,6 +444,24 @@ pub fn gui_button(c: &mut Canvas, r: Rect, icon: IconKind, label: &str, st: Butt
     }
 }
 
+/// The parts of `pill_button` (Classic's pill, Retro's raised button) in a button whose room is `h` high: the room at its
+/// ends, the side of an icon beside a label, the room between the two, and the label's size, by the theme's
+/// `label_fill`. The button is drawn by these and is as wide as these need (`gui_pill_need_w`).
+fn pill_parts(h: i32) -> (i32, i32, i32, f32) {
+    let inner_h = h - 2 * ui_px(8.0);
+    (ui_px(22.0), inner_h.min(ui_px(70.0)).max(ui_px(30.0)), ui_px(18.0), ui_text_size().min(inner_h as f32 * spec().label_fill))
+}
+
+/// The width Classic's and Retro's `gui_button` `h` high needs for its whole label at its size, and the icon beside it if
+/// it has one: 0 for no label. (Gothic's are `ui_button_need_w` and `gui_button_row_need_w`.)
+pub fn gui_pill_need_w(h: i32, icon: bool, label: &str) -> i32 {
+    if label.is_empty() {
+        return 0;
+    }
+    let (pad, isz, gap, ts) = pill_parts(ui_room(Rect::new(0, 0, h, h)).h);
+    ui_box_w(2 * pad + if icon { isz + gap } else { 0 } + font_measure(FontFace::Bold, ts, label), h)
+}
+
 fn pill_button(c: &mut Canvas, r: Rect, icon: IconKind, label: &str, st: ButtonStyle) {
     if r.w <= 0 || r.h <= 0 {
         return;
@@ -457,18 +475,16 @@ fn pill_button(c: &mut Canvas, r: Rect, icon: IconKind, label: &str, st: ButtonS
     let rad = (r.h / 2).min(ui_px(30.0));
     ui_state_box(c, r, rad, look, if st == ButtonStyle::Primary { ui_px(5.0) } else { ui_px(3.0) });
     let (button, r) = (r, ui_room(r));
-    let pad = ui_px(22.0);
+    let (pad, isz, gap, ts) = pill_parts(r.h);
     let has_label = !label.is_empty();
-    let inner_h = r.h - 2 * ui_px(8.0);
-    let ts = ui_text_size().min(inner_h as f32 * spec().label_fill);
     if icon != IconKind::None && has_label {
-        let isz = (inner_h.min(ui_px(70.0))).max(ui_px(30.0));
         ui_icon(c, icon, Rect::new(r.x + pad, r.y + (r.h - isz) / 2, isz, isz), fg);
-        let lx = r.x + pad + isz + ui_px(18.0);
+        let lx = r.x + pad + isz + gap;
         let lw = (r.x + r.w - pad - lx).max(0);
         ui_text(c, FontFace::Bold, ts, ui_small_size(), Rect::new(lx, r.y, lw, r.h), label, 1, false, fg);
     } else if icon != IconKind::None {
-        let isz = inner_h.min(ui_px(80.0));
+        // (alone, an icon may be larger than beside a label)
+        let isz = (r.h - 2 * ui_px(8.0)).min(ui_px(80.0));
         ui_icon(c, icon, Rect::new(r.x + (r.w - isz) / 2, r.y + (r.h - isz) / 2, isz, isz), fg);
     } else if has_label {
         ui_text(
