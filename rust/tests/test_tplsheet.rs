@@ -521,6 +521,54 @@ fn labels_keep_to_their_tiles() {
     canvas_free(&mut c);
 }
 
+// No label of the paper pickers breaks inside a word or is cut short, in any language and theme, on the screens
+// Grimoire knows and the smaller ones a port has, upright and sideways: the editor's sheet of papers, and New
+// notebook's with the Templates sheet over it. (On 1236 x 1648 Spanish read "Cuadriculad / o".)
+fn labels_break_no_word() {
+    let mut a = new_app();
+    let mut broken = 0;
+    let (mut wide, mut regular) = (0, 0);
+    let px = ui_small_size() * 0.9;
+    for l in 0..i18n_language_count() {
+        let code = i18n_language_code(l).unwrap();
+        check!(i18n_set(code));
+        for theme in UiTheme::ALL {
+            ui_set_theme(theme);
+            for (w, h) in [(1236, 1648), (1264, 1680), (1404, 1872), (1860, 2480), (1986, 2648)].into_iter().flat_map(|(w, h)| [(w, h), (h, w)]) {
+                a.w = w;
+                a.h = h;
+                let mut g = [PaperGrid::default(); 2];
+                let sheet = paper_sheet_rect(&a, &mut g[0]);
+                let card = grimoire::library::new_notebook_paper_place(w, h, &mut g[1]).0;
+                for (g, room, name) in [(g[0], sheet.w - ui_px(72.0), "Paper"), (g[1], card.w - ui_px(72.0), "New notebook")] {
+                    let gap = paper_label_gap(g.cols, g.tw, room);
+                    let papers = (0..PICKER_PAPERS).map(|i| paper_label(paper_at(i)));
+                    for label in papers.chain([tr("Custom layout..."), tr("Custom music..."), tr("From a file..."), tr("From a notebook...")]) {
+                        for f in [FontFace::Regular, FontFace::Bold] {
+                            if font_measure(f, px, label) <= g.tw {
+                                continue; // (one line, as wide as the tile at most)
+                            }
+                            let (face, lw) = paper_label_fit(f, px, label, g.tw, gap);
+                            let whole = ui_wraps_whole(face, px, label, lw) || font_measure(face, px, label) <= lw;
+                            let how = if !whole { "broken" } else if face != f { "regular" } else if lw == g.tw + gap { "wide" } else { "" };
+                            wide += (how == "wide") as i32;
+                            regular += (how == "regular") as i32;
+                            broken += !whole as i32;
+                            if !whole {
+                                eprintln!("  ({code} {} {w} x {h}, {name}, {f:?}: \"{label}\" breaks in {lw} px, a {} px tile and {gap} beside it)", theme.spec().id, g.tw);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    check!(broken == 0);
+    check!(wide > 0 && regular > 0); // (some words need the whole gap, some the regular face: the test sees them)
+    i18n_set("en");
+    ui_set_theme(UiTheme::Gothic);
+}
+
 // The empty state with files it cannot use: its heading, then three paragraphs (how to add
 // templates, what works best, how many files it cannot use), each starting as far under the one
 // before it whatever their numbers of lines, never as close as a line of it, nor far under the
@@ -890,6 +938,7 @@ fn test_tplsheet() {
     run!(bad_file_keeps_its_place);
     run!(fills_in_while_the_job_runs);
     run!(labels_keep_to_their_tiles);
+    run!(labels_break_no_word);
     run!(empty_state_paragraphs);
     run!(from_notebook_tile);
     run!(page_as_a_template_picture);
