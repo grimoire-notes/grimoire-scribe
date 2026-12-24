@@ -883,6 +883,30 @@ pub fn lasso_select_from(p: &Page, links: &[NavLink], l: &Lasso, mut on: Vec<boo
     Selection { strokes: (0..on.len()).filter(|&i| on[i]).collect(), links: sel_links }
 }
 
+/// The boxes of typed text lasso l takes on page p (issue #405), their ids in the page's order: those at least half of
+/// whose words it encloses, by how long their lines are, as it takes a stroke. What is empty of a box's frame counts for
+/// nothing, and a box is never cut, in exact area either.
+pub fn lasso_text(p: &Page, l: &Lasso, dpi: f32) -> Vec<u32> {
+    let takes = |id: &u32| {
+        let words = page_text_layout(p, *id, dpi).map(|d| d.words()).unwrap_or_default();
+        let (mut n, mut inside) = (0u32, 0u32);
+        for r in words.iter().filter(|r| r.w > 0 && r.h > 0) {
+            // (two rows of points in the letters' height, as far apart as half of it)
+            let step = (r.h as f32 / 2.0).max(r.w as f32 / 64.0).max(1.0);
+            let across = (r.w as f32 / step).ceil().max(1.0) as i32;
+            for i in 0..across {
+                let x = r.x as f32 + (i as f32 + 0.5) * r.w as f32 / across as f32;
+                for down in [0.35, 0.7] {
+                    n += 1;
+                    inside += l.inside(x, r.y as f32 + r.h as f32 * down) as u32;
+                }
+            }
+        }
+        n > 0 && inside * 2 >= n
+    };
+    page_text(p).iter().map(|b| b.id).filter(takes).collect()
+}
+
 /// Whether any ink stroke of p is visible at all under its erase strokes (for Copy and Cut, which leave
 /// out of the clipboard selected ink that is entirely erased: erased content should not travel). By the
 /// same estimate as the selection: conservative, a stroke counts as erased only when every sample of its
@@ -1011,7 +1035,9 @@ pub struct Group {
     pub strokes: Vec<Box<Stroke>>,
     /// carried links, at the source's coordinates, with their own seeds (pid: the source page)
     pub links: Vec<NavLink>,
-    /// the box of its ink and link areas, on the source page
+    /// its boxes of typed text (issue #405), at the source's coordinates, with the ids they have there
+    pub text: Vec<TextBox>,
+    /// the box of its ink and link areas, and of its text's words, on the source page
     pub box_: Rect,
     /// where it came from: the notebook's id and the page id (for cross-notebook targets and the
     /// offset of a paste on its own page)
@@ -1077,6 +1103,7 @@ pub fn lasso_lift(p: &Page, sel: &[usize], links: Vec<NavLink>, dpi: f32) -> Gro
         h: p.h,
         strokes,
         links,
+        text: Vec::new(),
         box_: rect_intersect(box_, page),
         src_nb: p.nb.as_str().to_string(),
         src_pid: 0,
@@ -1357,9 +1384,9 @@ pub fn lasso_restyled(g: &Group, t: ToolKind, p: &ToolParams, dpi: f32) -> Group
 }
 
 impl Group {
-    /// The group with no strokes and no links: its page size, source, counts and box.
+    /// The group with no strokes, no links and no text: its page size, source, counts and box.
     fn clone_meta(&self) -> Group {
-        Group { w: self.w, h: self.h, strokes: Vec::new(), links: Vec::new(), box_: self.box_, src_nb: self.src_nb.clone(), src_pid: self.src_pid, ink: self.ink, carried: self.carried }
+        Group { w: self.w, h: self.h, strokes: Vec::new(), links: Vec::new(), text: Vec::new(), box_: self.box_, src_nb: self.src_nb.clone(), src_pid: self.src_pid, ink: self.ink, carried: self.carried }
     }
 }
 
@@ -1879,7 +1906,7 @@ pub fn lasso_place(c: &mut Canvas, g: &Group, spot: Spot, seeds: &HashMap<u32, u
     Ok(out)
 }
 
-/// Whether any of group g's ink is still on page p where it was lifted (the same tool, seed and point
+/// Whether any of group g's ink, or of its typed text, is still on page p where it was lifted (the same tool, seed and point
 /// positions: f32 in the file, so exact after a clipboard round trip, where pressure is rounded):
 /// a paste on the page it was copied from offsets itself only then (design 6.7), so after a Cut, or once
 /// the originals moved away, it lands where the group was.
@@ -1887,6 +1914,7 @@ pub fn group_originals_on(p: &Page, g: &Group) -> bool {
     let twin = |a: &Stroke, b: &Stroke| a.tool == b.tool && a.seed == b.seed && a.pts.len() == b.pts.len()
         && a.pts.iter().zip(&b.pts).all(|(x, y)| x.x == y.x && x.y == y.y);
     g.strokes.iter().filter(|s| stroke_is_ink(s)).any(|s| p.strokes.iter().any(|q| stroke_is_ink(q) && twin(s, q)))
+        || g.text.iter().any(|b| page_text_get(p, b.id) == Some(b))
 }
 
 // ---- exact area: a stroke cut at its own dabs (docs/beta2/PIXEL-LASSO.md 1) ----

@@ -518,6 +518,23 @@ impl TextBoxLayout {
         }
         out
     }
+    /// The words as the page shows them, a rectangle for each line that has any, with a list's marker, and a rule drawn
+    /// across: what a lasso takes the box by, and what shows that it did.
+    pub fn words(&self) -> Vec<Rect> {
+        let of = |l: &TextLine| {
+            let (p, _, f) = self.para(l);
+            let (a, b) = if f.block == Block::Rule && !self.sh.marks {
+                (self.x.round() as i32, (self.x + self.w).round() as i32)
+            } else if f.field != 0 && l.index == 0 {
+                (self.px(l, BoxShaper::lead(p, f, f.marker.0)), l.x1)
+            } else {
+                (l.x0, l.x1)
+            };
+            let up = self.em_px(l, 86);
+            (b > a).then(|| Rect { x: a, y: l.baseline - up, w: b - a, h: up + self.em_px(l, 28) })
+        };
+        self.lines.iter().filter_map(of).collect()
+    }
     /// The links on the lines shown, each with its number among the text's (pagetext.rs text_links).
     pub fn links(&self) -> Vec<TextLinkPlace> {
         let mut out = Vec::new();
@@ -703,6 +720,11 @@ pub fn page_text_bounds_of(p: &Page, ids: &[u32], dpi: f32) -> Rect {
     ids.iter().filter_map(|&id| page_text_layout(p, id, dpi)).fold(RECT_EMPTY, |r, d| rect_union(r, d.bounds))
 }
 
+/// The rectangle the words of the boxes `ids` are in, not what is empty of their frames (empty: none of them).
+pub fn page_text_words_of(p: &Page, ids: &[u32], dpi: f32) -> Rect {
+    ids.iter().filter_map(|&id| page_text_layout(p, id, dpi)).flat_map(|d| d.words()).fold(RECT_EMPTY, rect_union)
+}
+
 /// Puts a box on the page (pagetext.rs page_text_put), and gives one that grows with its text the height the text has.
 pub fn page_text_set(p: &mut Page, b: TextBox, dpi: f32) -> Result<Option<TextBox>, TextRefused> {
     let id = if b.id == 0 { page_text_new_id(p) } else { b.id };
@@ -830,6 +852,73 @@ pub fn page_text_moved(p: &Page, b: &TextBox, to: (i32, i32), from: (i32, i32), 
     b.set_rect(Rect { x, y: to.1.clamp(0, (p.h - line).max(0)), ..r });
     let y = on_a_line(p, &b, b.rect().y, dpi).clamp(0, (p.h - line).max(0));
     b.set_rect(Rect { x, y, ..r });
+    b
+}
+
+/// Where the lines of box b end if it stood on page p as it is, all of them; and the least width that has them end there.
+fn line_ends(p: &Page, b: &TextBox, dpi: f32) -> (Vec<usize>, i32) {
+    let l = make_layout(b, room_of(p, b, dpi), None, dpi);
+    let (mut ends, mut widest) = (Vec::with_capacity(l.lay.lines), 0);
+    for g in 0..l.lay.lines {
+        let at = l.lay.line(&l.sh, &b.text, g);
+        let f = &l.lay.paras[at.para];
+        let seen = b.text[at.start..at.end].trim_end().len();
+        widest = widest.max(at.indent + l.sh.width(&b.text[f.start..f.end], &f.fmt, at.start - f.start, at.start - f.start + seen));
+        ends.push(at.end);
+    }
+    (ends, (widest as i64 * b.size.max(1) as i64 / PAGE_EM as i64).min(i32::MAX as i64 - 1) as i32 + 1)
+}
+
+/// Box b put where a lasso's group goes, with the group's ink (lasso.rs Spot; a paste too, b then as its own page has
+/// it): moved by whole pixels, or scaled with the letters' size, so its lines break where they did. It fills no
+/// region of a layout any more: it goes with what it was taken with, wherever that is dropped. On the paper's rules it
+/// begins on the line that is nearest. What of its frame is past the page's edge, beside its words, is cut off.
+pub fn page_text_placed(p: &Page, b: &TextBox, spot: Spot, dpi: f32) -> TextBox {
+    let mut b = TextBox { region: 0, cell: 0, ..b.clone() };
+    let near = |v: f64| v.round_ties_even().clamp(i32::MIN as f64, i32::MAX as f64) as i32;
+    let k = spot.scale as f64;
+    let at = |v: i32, d: f32| near(v as f64 * k + d as f64 * T16 as f64);
+    (b.x, b.y) = (at(b.x, spot.dx), at(b.y, spot.dy));
+    if spot.scale != 1.0 {
+        let was = line_ends(p, &b, dpi).0;
+        (b.w, b.h) = (at(b.w, 0.0), at(b.h, 0.0));
+        b.size = at(b.size.min(i32::MAX as u32) as i32, 0.0).max(0) as u32;
+        // (a frame that is only as wide as its words: a hair of it lost by rounding would break them anew)
+        let w = b.w;
+        let same = [0, 4, -4, 8, -8, T16, -T16].into_iter().map(|d| w + d).find(|&w| w > 0 && line_ends(p, &TextBox { w, ..b.clone() }, dpi).0 == was);
+        b.w = same.unwrap_or(w);
+    }
+    let page = p.w * T16;
+    let (left, right) = ((-b.x).max(0), (b.x + b.w - page).max(0));
+    if left > 0 || right > 0 {
+        let spare = (b.w - line_ends(p, &b, dpi).1).max(0);
+        let (l, r) = match b.align {
+            TEXT_LEFT => (0, right.min(spare)),
+            TEXT_RIGHT => (left.min(spare), 0),
+            // (both sides alike, so the words stay where they are)
+            _ => (left.max(right).min(spare / 2), left.max(right).min(spare / 2)),
+        };
+        (b.x, b.w) = (b.x + l, b.w - l - r);
+        // (and what is less than a pixel past it, on it)
+        let over = b.x + b.w - page;
+        if b.x < 0 && b.x > -T16 {
+            b.x = 0;
+        } else if over > 0 && over < T16 {
+            b.x -= over;
+        }
+    }
+    if b.fixed_h() {
+        b.h = b.h.min((p.h * T16 - b.y).max(T16));
+    }
+    if let Some(t) = rules_under(p, &b, dpi) {
+        let y = b.rect().y;
+        let i = t.at(y);
+        let (above, below) = (t.y(i - 1) + 1, t.y(i) + 1);
+        let on = if y - above <= below - y || below + b.rect().h > p.h { above } else { below };
+        if on != y {
+            b.y = on * T16;
+        }
+    }
     b
 }
 

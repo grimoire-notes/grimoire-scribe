@@ -311,6 +311,20 @@ pub fn page_text_put(p: &mut Page, mut b: TextBox) -> Result<Option<TextBox>, Te
     Ok(was)
 }
 
+/// Whether the page takes `more` boxes besides its own (a paste), or why not.
+pub fn page_text_room(p: &Page, more: &[TextBox]) -> Result<(), TextRefused> {
+    if p.readonly || p.heavy {
+        return Err(TextRefused::ReadOnly);
+    }
+    if page_text(p).len() + more.len() > TEXT_BOXES_MAX {
+        return Err(TextRefused::Boxes);
+    }
+    if 4 + page_text(p).iter().chain(more).map(TextBox::bytes).sum::<usize>() > TEXT_CHUNK_MAX {
+        return Err(TextRefused::PageFull);
+    }
+    Ok(())
+}
+
 /// Takes box `id` off the page: the box, or None when the page has none (or is read-only).
 pub fn page_text_remove(p: &mut Page, id: u32) -> Option<TextBox> {
     if p.readonly {

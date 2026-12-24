@@ -244,6 +244,36 @@ pub(super) fn text_links_undone(s: &mut EditorState, ih: usize, undo: bool) {
     s.links_migrated();
 }
 
+// ---- the lasso's steps (select.rs) ----
+
+/// The open page's text and its links as a step of the lasso finds them.
+pub(super) struct TextWas {
+    boxes: Vec<TextBox>,
+    links: Vec<NavLink>,
+}
+
+pub(super) fn text_was(s: &EditorState) -> TextWas {
+    TextWas { boxes: s.open_page().map_or(Vec::new(), |p| page_text(p).to_vec()), links: typed_of(s, s.open_pid()) }
+}
+
+/// What the step made of the text, for its undo: the boxes it changed, and their links' records, made again from the text
+/// (written with the page: text_links_save).
+#[allow(clippy::type_complexity)]
+pub(super) fn text_did(s: &mut EditorState, was: &TextWas) -> (Option<TextStep>, Vec<(Option<LinkRec>, Option<LinkRec>)>) {
+    let Some(edit) = s.open_page().and_then(|p| text_edit(&was.boxes, page_text(p))) else { return (None, Vec::new()) };
+    s.text_stale = true;
+    text_links_make(s);
+    let now = typed_of(s, s.open_pid());
+    (Some(edit), link_changes(&was.links, &now))
+}
+
+/// The step was refused: the boxes as they were (the caller draws the page again there).
+pub(super) fn text_put_back(s: &mut EditorState, was: TextWas) {
+    if let Some(p) = s.open_page_mut().filter(|p| page_text(p) != was.boxes) {
+        page_text_replace(p, was.boxes);
+    }
+}
+
 /// Text lies over all ink: over what the pen just drew in r of the page canvas, it is put back before that is shown.
 pub(super) fn text_over(s: &mut EditorState, r: Rect, dpi: f32) {
     let Some(ip) = s.page_ix() else { return };

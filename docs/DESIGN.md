@@ -4858,7 +4858,7 @@ critical, so an older version shows the page without the words and leaves its fi
   oldest steps go. Clear page takes the boxes with the ink, one step.
 - **Copies.** Copy page and Copy to notebook carry the chunk with the file. In another notebook the text's links still name the notebook they
   named, but one between two pages copied together goes to the other copy (`page_text_links_to_copies`), as a
-  drawn one does. The lasso and its clipboard carry ink only, and leave typed links where they are.
+  drawn one does. The lasso and its clipboard: below.
 
 ### The Text tool
 
@@ -4895,6 +4895,32 @@ frame. What a key does to the text is `textkeys.rs`, which the text note's view 
 - **The frame.** The visit is open as long as the frame is up, and the toolbar makes room for it. A drag moves the
   outline only; the text is drawn at the lift. `page_text_moved` says where a box dropped at a point goes: on the
   nearest rule, bound to the region it was dropped in if no other box fills that one, or bound to none.
+
+### The lasso and typed text
+
+A box is taken by its words as ink is by what shows of it: half of them inside (`lasso.rs` `lasso_text`, each word by
+its middle, weighed by its width). What is empty of its frame counts for nothing, on either side. A box is never cut:
+with Exact area it is taken whole or not. `Group.text` carries the boxes, `SelMode.text` their ids, and a step's boxes
+go beside its ink in one undo step (`history_push_lasso_text`, `text_did`), with their links' lines.
+
+A box that is moved, sized or pasted is `page_text_placed`: it goes as far as the ink does; one that filled a region of a
+layout is let go of it, with the width it had, and none is bound by a move; on the paper's rules it begins on the
+nearest line, so it can end up to half a line from where the ink does. What the bar does:
+
+| Button | With typed text |
+|---|---|
+| a drag inside the outline | ink, link areas and boxes move together |
+| a corner | the boxes' place, width and letters by the same factor; the lines break where they did. A size may be one between the bar's steps; A- and A+ go to the next step from there |
+| Copy, Cut | the boxes too, their markdown as it is |
+| Paste | the boxes with new ids, on top; links are carried to another notebook as drawn ones are, except that one to the Index stays, as the words are the person's (it goes to that notebook's Index). Copy and Paste is the duplicate, 3 mm aside. A page with no room for the text (64 boxes, 128 KiB) refuses the paste whole |
+| Delete | ink and boxes, one step |
+| Whole, Exact | the ink is judged again; the boxes stay |
+| Rotate, Flip | the ink's alone, about the middle of the ink: words that are turned are none that can be typed in. The boxes stay where they are, selected |
+| Apply pen | the ink's alone: text has no pen. Its size, face and marks are the Text tool's |
+| Save sticker | the ink alone goes into the sticker |
+
+With text alone the bar has its first row only: nothing in the second does anything to it. The eraser's Area loop, which
+is the same lasso, never takes text.
 
 For scenarios the headless runner has `pagetext new|box|set|take|edit|draft` (`editor_text_script`) and the keys
 `editor.pagetext.*` (`text_probe`), and `tap panel text.<box>.link.<n>` taps a link's words.

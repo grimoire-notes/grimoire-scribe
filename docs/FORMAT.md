@@ -1980,8 +1980,10 @@ critical on purpose.
   link areas included); then the carried links (u32 length, then UTF-8 text) as `link.`, `area.` and
   `outline.` lines in links.ini's syntax, keyed by their number from 1 instead of a page id, at the
   source's coordinates with their own seeds and targets.
+- (2.5) After `CLIP`, where typed text was taken, the chunk `TEXT` as a page has it (Typed text), its boxes at the
+  source's coordinates, bound to no region. The group's box holds their words. With no ink taken there are no strokes.
 - A clipboard that is missing, does not read as a page, has no `CLIP` chunk or one cut off, malformed or
-  followed by other bytes, links that do not parse, more than 20,000 strokes or more than 16 MiB (2.4: also
+  followed by other bytes than that `TEXT` chunk, or one that does not read, links that do not parse, more than 20,000 strokes or more than 16 MiB (2.4: also
   more than 1,048,576 points, 262,144 in one stroke, or links' text over 1 MiB, which is not read): Paste says
   "Couldn't read clipboard." and changes nothing. A group that would take the page past what a page may hold
   (Pages too heavy to show) is refused before anything is drawn.

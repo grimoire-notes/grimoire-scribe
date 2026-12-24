@@ -11,7 +11,7 @@
 //!          moves between the stacks like any other, so ink and links keep one order, and leaves
 //!          the page untouched; the editor applies its records to the Nav (history_moved_link).
 //!   TEXT   (issue #405) a change to the page's typed text: the boxes it changed as they were and as they are
-//!          (`text`), and their links' records. A Clear and a new paper that change boxes carry `text` too.
+//!          (`text`), and their links' records. A Clear, a new paper and a lasso step that change boxes carry `text` too.
 
 use crate::prelude::*;
 
@@ -29,7 +29,7 @@ pub enum ActKind {
     Replace = 5,
     /// A lasso gesture (Move, Paste, Cut, Delete): the selected ink taken off (`indices`/`ids`/`owned`,
     /// owned while the step is done), the group put at the end (`added`, owned while undone), and the
-    /// carried links' records (`link`), one step for all of it.
+    /// carried links' records (`link`), one step for all of it; with it the boxes of typed text it took along (`text`).
     Lasso = 6,
     /// A visit to a box of typed text, or another change to the page's boxes (`Action.text`), with the records of
     /// the links in them (`link`), which the editor applies to the Nav.
@@ -78,7 +78,7 @@ pub struct Action {
     /// ActKind::Lasso: the strokes it put on the page, as an Add of them all (on the page while the
     /// step is done, owned while it is undone).
     pub added: Option<Box<Action>>,
-    /// The boxes of typed text the step changed (ActKind::Text always; a Clear or a Paper that changed some).
+    /// The boxes of typed text the step changed (ActKind::Text always; a Clear, a Paper or a Lasso that changed some).
     pub text: Option<Box<TextStep>>,
 }
 
@@ -425,10 +425,17 @@ pub fn history_push_lasso(h: &mut History, p: &Page, indices: &[i32], removed: V
 /// before the gesture (ascending). Undo takes the added strokes off and puts the removed back; redo the
 /// reverse; one step, its canvas patch swapped.
 pub fn history_push_lasso_at(h: &mut History, p: &Page, indices: &[i32], removed: Vec<Box<Stroke>>, added_at: &[usize], links: Option<LinkEdit>) {
+    history_push_lasso_text(h, p, indices, removed, added_at, links, None);
+}
+
+/// history_push_lasso_at with what the gesture did to the page's typed text (already done), its links' records with the
+/// others.
+pub fn history_push_lasso_text(h: &mut History, p: &Page, indices: &[i32], removed: Vec<Box<Stroke>>, added_at: &[usize], links: Option<LinkEdit>, text: Option<TextStep>) {
     debug_assert_eq!(indices.len(), removed.len(), "one index for each stroke removed");
     debug_assert!(added_at.windows(2).all(|w| w[0] < w[1]), "added indices ascending");
     let added_at: Vec<usize> = added_at.iter().copied().filter(|&k| k < p.strokes.len()).collect();
-    if indices.is_empty() && added_at.is_empty() && links.as_ref().is_none_or(|e| e.records.is_empty()) {
+    let text = text.filter(|t| !t.boxes.is_empty()).map(Box::new);
+    if indices.is_empty() && added_at.is_empty() && text.is_none() && links.as_ref().is_none_or(|e| e.records.is_empty()) {
         return;
     }
     let add = Action {
@@ -445,6 +452,7 @@ pub fn history_push_lasso_at(h: &mut History, p: &Page, indices: &[i32], removed
         owned: removed,
         link: links.filter(|e| !e.records.is_empty()).map(Box::new),
         added: Some(Box::new(add)),
+        text,
         ..Default::default()
     };
     push_undo(h, a);
@@ -491,7 +499,12 @@ pub fn history_step_words(a: &Action) -> String {
         ActKind::Replace => "a shape snap".to_string(),
         ActKind::Lasso => {
             let on = a.added.as_ref().map_or(0, |ad| ad.ids.len());
-            cformat!("a lasso step (%s off the page, %d on)", &strokes(a.ids.len()), on as i32)
+            let ink = cformat!("%s off the page, %d on", &strokes(a.ids.len()), on as i32);
+            match a.text.as_ref().map_or(0, |t| t.boxes.len()) {
+                0 => format!("a lasso step ({ink})"),
+                1 => format!("a lasso step ({ink}, a box of text)"),
+                n => format!("a lasso step ({ink}, {n} boxes of text)"),
+            }
         }
         ActKind::Text => match a.text.as_ref().map_or(0, |t| t.boxes.len()) {
             1 => "a change to typed text".to_string(),

@@ -150,6 +150,10 @@ fn test_page_text() {
     run!(boxes_in_a_layout);
     run!(pages_with_text_are_copied);
     run!(boxes_moved_and_sized);
+    run!(a_lasso_takes_text_by_its_words);
+    run!(text_placed_with_a_group);
+    run!(a_group_with_text_goes_through_the_clipboard);
+    run!(ink_and_text_are_one_step);
     done();
 }
 
@@ -407,6 +411,153 @@ fn boxes_moved_and_sized() {
     check!(m.region == 0);
     let m = page_text_wide(&q, &b, 500, DPI);
     check!(m.region == 0 && m.rect().w == 500);
+}
+
+fn a_lasso_takes_text_by_its_words() {
+    let mut p = page_new(W, H, PAPER_BLANK);
+    put(&mut p, boxed(20.0, 30.0, 120.0, 5.0, "The long pier\nand the boats"));
+    put(&mut p, boxed(20.0, 90.0, 120.0, 5.0, "---"));
+    let ring = |r: Rect| Lasso::new(&[(r.x as f32, r.y as f32), ((r.x + r.w) as f32, r.y as f32), ((r.x + r.w) as f32, (r.y + r.h) as f32), (r.x as f32, (r.y + r.h) as f32)]).unwrap();
+    let d = page_text_layout(&p, 1, DPI).unwrap();
+    let words = page_text_words_of(&p, &[1], DPI);
+    let frame = d.text_box().rect();
+    check!(words.w < frame.w / 2 && rect_contains_rect(d.bounds(), words) && d.words().len() == 2);
+    check!(lasso_text(&p, &ring(rect_inflate(words, 4)), DPI) == [1]);
+    // what is empty of its frame is not it, and neither are fewer than half its words
+    let side = Rect { x: words.x + words.w + 10, w: frame.w - words.w, ..words };
+    check!(lasso_text(&p, &ring(side), DPI).is_empty());
+    check!(lasso_text(&p, &ring(Rect { w: words.w * 2 / 5, ..words }), DPI).is_empty());
+    check!(lasso_text(&p, &ring(Rect { w: words.w * 3 / 4, ..words }), DPI) == [1]);
+    // a rule drawn across is all its box has
+    check!(lasso_text(&p, &ring(FULL), DPI) == [1, 2]);
+}
+
+fn text_placed_with_a_group() {
+    let whole = |p: &Page, id: u32| page_text_layout(p, id, DPI).unwrap().lines().iter().map(|l| (l.start, l.end)).collect::<Vec<_>>();
+    let mut p = page_new(W, H, PAPER_BLANK);
+    put(&mut p, boxed(20.0, 30.0, 60.0, 5.0, "What the tide leaves on the long beach below the wall"));
+    let was = page_text(&p)[0].clone();
+    // moved: the same box elsewhere, to the pixel
+    let to = page_text_placed(&p, &was, Spot { dx: 37.0, dy: 211.0, scale: 1.0 }, DPI);
+    check!(to == TextBox { x: was.x + 37 * T16, y: was.y + 211 * T16, ..was.clone() });
+    // grown and shrunk: its lines break where they did
+    for k in [0.4, 0.73, 1.31, 2.0] {
+        let b = page_text_placed(&p, &was, Spot { dx: 10.5, dy: -3.25, scale: k }, DPI);
+        check!((b.size as f32 / was.size as f32 - k).abs() < 0.01);
+        let mut q = page_new(W, H, PAPER_BLANK);
+        put(&mut q, b);
+        check!(whole(&q, 1) == whole(&p, 1));
+    }
+    // its frame's empty side past the page's edge is cut off, and its words stay where they are put
+    for align in [TEXT_LEFT, TEXT_CENTER, TEXT_RIGHT] {
+        let mut q = page_new(W, H, PAPER_BLANK);
+        put(&mut q, TextBox { align, ..boxed(40.0, 30.0, 80.0, 5.0, "A note") });
+        let words = page_text_words_of(&q, &[1], DPI);
+        for dx in [W - words.x - words.w, -words.x] {
+            let b = page_text_placed(&q, &page_text(&q)[0].clone(), Spot { dx: dx as f32, dy: 0.0, scale: 1.0 }, DPI);
+            check!(b.x >= 0 && b.x + b.w <= W * T16);
+            let mut r = page_new(W, H, PAPER_BLANK);
+            put(&mut r, b);
+            let now = page_text_words_of(&r, &[1], DPI);
+            check!((now.x - words.x - dx).abs() <= 1 && (now.w - words.w).abs() <= 1 && now.h == words.h);
+        }
+    }
+    // of several lines the same, and scaled after that
+    let mut q = page_new(W, H, PAPER_BLANK);
+    put(&mut q, boxed(20.0, 30.0, 60.0, 5.0, "What the tide leaves on the long beach below the wall"));
+    let words = page_text_words_of(&q, &[1], DPI);
+    let b = page_text_placed(&q, &page_text(&q)[0].clone(), Spot { dx: (W - words.x - words.w) as f32, dy: 0.0, scale: 1.0 }, DPI);
+    check!(b.x + b.w <= W * T16 && b.w < was.w);
+    put(&mut q, b.clone());
+    check!(whole(&q, 1) == whole(&p, 1));
+    for k in [0.31, 0.5, 0.77, 0.93] {
+        put(&mut q, page_text_placed(&p, &b, Spot { dx: 0.0, dy: 0.0, scale: k }, DPI));
+        check!(whole(&q, 1) == whole(&p, 1));
+    }
+    // on rules it begins on the line that is nearest, and never on one past the page's foot
+    let mut r = page_new(W, H, PAPER_MEDIUM);
+    let b = page_text_new_box(&r, 300, 600, DPI);
+    put(&mut r, TextBox { text: "On a line".into(), ..b });
+    let b = page_text(&r)[0].clone();
+    let lines = |p: &Page| page_text_layout(p, 1, DPI).unwrap().lines()[0].baseline;
+    let (from, pitch) = (lines(&r), paper_text_rules(PAPER_MEDIUM, H, DPI).unwrap().pitch);
+    for dy in [3.0f32, 20.0, 45.0, 100.0, 333.0] {
+        let to = page_text_placed(&r, &b, Spot { dx: 0.0, dy, scale: 1.0 }, DPI);
+        put(&mut r, to);
+        let by = (lines(&r) - from) as f32;
+        check!((by - dy).abs() <= pitch / 2.0 + 2.0 && (by / pitch - (by / pitch).round()).abs() < 0.05);
+    }
+    let to = page_text_placed(&r, &b, Spot { dx: 0.0, dy: (H - b.rect().y - b.rect().h) as f32, scale: 1.0 }, DPI);
+    check!(to.rect().y + to.rect().h <= H);
+    // out of a region of a layout for good, however near it is put down
+    let p = filled_day();
+    let b = page_text(&p).iter().find(|b| b.region != 0).unwrap().clone();
+    let to = page_text_placed(&p, &b, Spot { dx: 1.0, dy: 0.0, scale: 1.0 }, DPI);
+    check!((to.region, to.cell) == (0, 0));
+}
+
+fn a_group_with_text_goes_through_the_clipboard() {
+    let mut p = page_new(W, H, PAPER_BLANK);
+    line(&mut p, TOOL_FINELINER, &[(300.0, 700.0), (600.0, 720.0)]);
+    put(&mut p, boxed(20.0, 30.0, 60.0, 5.0, "One [way](grimoire:n:B:p2)"));
+    put(&mut p, boxed(20.0, 50.0, 60.0, 5.0, "Another"));
+    let mut g = lasso_lift(&p, &[0], Vec::new(), DPI);
+    check!(g.text.is_empty());
+    let bare = clipboard_bytes(&g).unwrap();
+    check!(!bare.windows(4).any(|w| w == b"TEXT"));
+    g.text = page_text(&p).to_vec();
+    let bytes = clipboard_bytes(&g).unwrap();
+    let back = clipboard_parse(&bytes).expect("it reads");
+    check!(back.text == g.text && back.strokes.len() == 1 && back.box_ == g.box_);
+    // text alone
+    let alone = Group { strokes: Vec::new(), ink: 0, ..g.clone() };
+    check!(clipboard_parse(&clipboard_bytes(&alone).unwrap()).is_some_and(|b| b.strokes.is_empty() && b.text == g.text));
+    // cut short, followed by something else, or as a sticker: refused
+    check!(clipboard_parse(&bytes[..bytes.len() - 3]).is_none());
+    let mut more = bytes.clone();
+    more.extend_from_slice(b"note\0\0\0\0");
+    check!(clipboard_parse(&more).is_none());
+    check!(clip_group_parse(&bytes, true).is_none() && clip_group_parse(&bare, true).is_some());
+    // whether it is still where it was copied from
+    check!(group_originals_on(&p, &alone));
+    page_text_remove(&mut p, 1);
+    page_text_remove(&mut p, 2);
+    check!(!group_originals_on(&p, &alone));
+    // and whether a page has room for it
+    check!(page_text_room(&p, &g.text).is_ok());
+    let many: Vec<TextBox> = (0..TEXT_BOXES_MAX).map(|k| boxed(20.0, k as f32, 60.0, 5.0, "a")).collect();
+    check!(page_text_room(&p, &many).is_ok());
+    put(&mut p, boxed(20.0, 30.0, 60.0, 5.0, "b"));
+    check!(page_text_room(&p, &many) == Err(TextRefused::Boxes));
+    let long = boxed(20.0, 30.0, 60.0, 5.0, &"a".repeat(TEXT_BOX_BYTES_MAX));
+    check!(page_text_room(&p, &vec![long; 8]) == Err(TextRefused::PageFull));
+}
+
+fn ink_and_text_are_one_step() {
+    let mut p = page_new(W, H, PAPER_BLANK);
+    line(&mut p, TOOL_FINELINER, &[(300.0, 700.0), (600.0, 720.0)]);
+    put(&mut p, boxed(20.0, 30.0, 60.0, 5.0, "One"));
+    let was = bytes_of(&p);
+    let mut h = History::default();
+    history_init(&mut h);
+    let boxes = page_text(&p).to_vec();
+    let taken = page_remove(&mut p, 0);
+    page_text_remove(&mut p, 1);
+    history_push_lasso_text(&mut h, &p, &[0], vec![taken], &[], None, text_edit(&boxes, page_text(&p)));
+    check!(h.undo.len() == 1 && history_step_words(&h.undo[0]) == "a lasso step (1 stroke off the page, 0 on, a box of text)");
+    let gone = bytes_of(&p);
+    let mut d = RECT_EMPTY;
+    check!(history_undo(&mut h, &mut p, &mut d) && bytes_of(&p) == was);
+    check!(rect_contains_rect(d, page_text_words_of(&p, &[1], DPI)) && d.y + d.h > 700);
+    check!(history_redo(&mut h, &mut p, &mut d) && bytes_of(&p) == gone && page_text(&p).is_empty());
+    // text alone is a step too
+    let n = h.undo.len();
+    history_push_lasso_text(&mut h, &p, &[], Vec::new(), &[], None, None);
+    check!(h.undo.len() == n);
+    put(&mut p, boxed(20.0, 30.0, 60.0, 5.0, "Two"));
+    history_push_lasso_text(&mut h, &p, &[], Vec::new(), &[], None, text_edit(&[], page_text(&p)));
+    check!(h.undo.len() == n + 1);
+    history_free(&mut h);
 }
 
 /// What a page of 40 lines of text adds to page_render: the whole page drawn with it and without, the layouts kept and

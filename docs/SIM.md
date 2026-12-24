@@ -769,6 +769,7 @@ shows what the app holds.
 | `editor.strip` | `new` while the strip is up for a new link (armed or drawing the lasso), `redraw` while it is up for the card's Redraw the area, else `0` |
 | `editor.strip_clear` | while the strip is up: `1` when it stays off the toolbar, `0` when it is over it (whatever shape the toolbar takes: one column or two); empty with no strip (#364) |
 | `editor.lasso` | how many points the lasso being drawn holds (at most 4096), `0` otherwise |
+| `editor.sel_text` | the ids of the boxes of typed text selected (2.5, issue #405), or that the lasso being drawn would take: `1 3`, `-` for none |
 | `editor.sel_restyle` | `1` when Select mode's Apply pen (`tap panel select.apply-pen`, 2.4) would change a selected stroke with the pen in use, `0` when it is greyed (issue #398, docs/DESIGN.md Apply pen) |
 | `editor.sel_tools` | the selected ink's tools, each once, in page order, by `editor.tool`'s names separated by spaces (an exact-area cut's inside pieces counted, erase strokes not); empty for none |
 | `editor.link_area` | the area a new link waits to be given a target for (from the lasso's lift to the pick), `x y w h` in page px; empty otherwise |
