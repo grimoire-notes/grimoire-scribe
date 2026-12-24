@@ -149,7 +149,8 @@ fn typing_pick(a: &mut App, at: (usize, usize), words: String, notes: bool) {
 fn area_left(a: &App, id: u32, at: (usize, usize), was: Rect) -> Rect {
     let Some(l) = ed_ref(a).open_page().and_then(|p| page_text_layout(p, id, a.dpi)) else { return was };
     let r = if at.0 == at.1 { l.caret(at.0, false).unwrap_or(RECT_EMPTY) } else { l.rects(at.0, at.1).into_iter().fold(RECT_EMPTY, rect_union) };
-    if rect_is_empty(r) { was } else { r }
+    // (the outline round it is drawn inside: clear of the letters)
+    if rect_is_empty(r) { was } else { rect_inflate(r, (a.dpi / 25.4 * 0.7) as i32) }
 }
 
 fn pick_open(a: &mut App, pick: TypedPick, area: Rect, current: &str) {

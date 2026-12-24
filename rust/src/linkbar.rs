@@ -1224,7 +1224,7 @@ fn draw_pick_chip(c: &mut Canvas, r: Rect, p: &LbPick, label: &str, named: bool,
             PickKind::Recent => IconKind::Clock,
             PickKind::Entry => IconKind::None,
             PickKind::Node => IconKind::FileOther,
-            PickKind::Web => IconKind::Browser,
+            PickKind::Web => IconKind::Link,
             PickKind::File => IconKind::Files,
             PickKind::Paste => IconKind::Copy,
         }

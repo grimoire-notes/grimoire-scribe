@@ -2488,7 +2488,7 @@ mod tests {
     #[test]
     fn the_text_tools_icon_is_drawn_in_every_theme() {
         up(300.0);
-        for theme in [UiTheme::Gothic, UiTheme::Classic, UiTheme::Retro] {
+        for theme in UiTheme::ALL {
             ui_set_theme(theme);
             let mut c = Canvas::default();
             canvas_init(&mut c, 96, 96);

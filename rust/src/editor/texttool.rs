@@ -1135,6 +1135,7 @@ fn lines_shown(a: &mut App, was: &Overlay, drawn: Rect, from: Instant) {
     if area(all) <= 3 * parts.iter().map(|r| area(*r)).sum::<i64>().max(area(screen) / 100) {
         parts = vec![all];
     }
+    app_flush(a); // (a button just let go: on its own, not joined with the lines into one tall part)
     for r in &parts {
         compose(a, *r);
         app_invalidate(a, *r, RefreshMode::Fast);

@@ -4874,8 +4874,9 @@ frame. What a key does to the text is `textkeys.rs`, which the text note's view 
 - **The view.** The page is moved up by whole pixels where the keyboard would cover the caret, with room for three lines,
   and goes back when the box is left, unless it was moved by hand meanwhile. `view_clamp` allows the room (`text_view_room`).
 - **A letter is one fast refresh** of the lines that changed with the caret (`page_text_lines_changed`; two when they are
-  far apart), then one of each bar button that shows something else; 900 ms after the last one grayscale refresh cleans
-  them all. The key is drawn pressed before that, by the keyboard, and let go after.
+  far apart), then one of the bar's buttons that show something else; none is joined with another into a larger one, so
+  900 ms after the last a grayscale refresh of the lines and one of the bar's buttons clean them all. The key is drawn
+  pressed before that, by the keyboard, and let go after.
 - **The bar** takes one row where every button is 9 mm wide, else two. What a button does to the text is `notemd.rs`'s
   (`md_set_lines`, `md_emphasis_word`): plain functions from a text and a selection to edits. A caret just behind bold or
   a link counts as in it, for what the button shows and does; what is typed there is outside it.

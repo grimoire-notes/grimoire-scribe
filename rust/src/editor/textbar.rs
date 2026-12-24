@@ -9,6 +9,7 @@ use crate::notemd::{md_emphasis_on, md_emphasis_word, md_lines_are, md_set_lines
 use crate::pagetext::{TEXT_CENTER, TEXT_FACES, TEXT_LEFT, TEXT_RIGHT};
 use crate::pagetextdraw::{text_family, TEXT_SIZES_HMM};
 use crate::textkeys::apply_edits;
+use crate::theme::Icons;
 
 /// A button at least this wide, or the bar takes two rows.
 const CELL_MIN_MM: f32 = 9.0;
@@ -116,17 +117,20 @@ fn bar_shown(a: &App) -> Vec<Shown> {
         .collect()
 }
 
-/// The buttons that show something else than they do on the screen are drawn again, in a fast refresh of each.
+/// The buttons that show something else than they do on the screen are drawn again, in one fast refresh of their own
+/// (joined with the text's it would take the page between them too).
 pub(super) fn bar_update(a: &mut App) {
     if !ed_ref(a).tt.typing() {
         return;
     }
     let now = bar_shown(a);
     let was = std::mem::take(&mut ed(a).tt.bar.shown);
-    let changed: Vec<Rect> = ed_ref(a).tt.bar.cells.iter().enumerate().filter(|&(i, _)| was.get(i) != now.get(i)).map(|(_, &(_, r))| r).collect();
-    for r in changed {
+    let r = ed_ref(a).tt.bar.cells.iter().enumerate().filter(|&(i, _)| was.get(i) != now.get(i)).fold(RECT_EMPTY, |u, (_, &(_, r))| rect_union(u, r));
+    if !rect_is_empty(r) {
+        app_flush(a);
         compose(a, r);
         app_invalidate(a, r, RefreshMode::Fast);
+        app_flush(a);
         bar_settle(a, r);
     }
     ed(a).tt.bar.shown = now;
@@ -136,8 +140,10 @@ pub(super) fn bar_update(a: &mut App) {
 
 /// A button's picture in r, black; `on` turns it round after.
 fn picture(c: &mut Canvas, b: TextBtn, name: &str, face: u16, r: Rect) {
-    let pixel = matches!(crate::theme::spec().icons, crate::theme::Icons::Picture);
-    let family = if pixel { text_family(crate::pagetext::TEXT_FACE_FIXED) } else { text_family(0) };
+    let family = match spec().icons {
+        Icons::Glyph => text_family(0),
+        Icons::Picture => text_family(crate::pagetext::TEXT_FACE_FIXED),
+    };
     let side = r.w.min(r.h);
     let q = Rect { x: r.x + (r.w - side) / 2, y: r.y + (r.h - side) / 2, w: side, h: side };
     let mut letter = |f: PageFace, text: &str| {
@@ -252,16 +258,18 @@ pub(super) fn bar_draw(a: &mut App, r: Rect) {
             let on = i == face as usize || bar.face_pressed == Some(i);
             ui_button(c, *q, IconKind::None, "", if on { ButtonStyle::Selected } else { ButtonStyle::Plain });
             let family = text_family(i as u16);
-            let room = rect_inflate(ui_room(*q), -ui_px(14.0));
+            let room = face_room(*q);
+            let em = face_em(family, room);
+            // (white on black: its own box alone, clear of the row's corners)
+            let ink = Rect { x: room.x + ui_px(8.0), y: room.y + room.h / 8, w: face_w(family, room) + ui_px(4.0), h: room.h * 4 / 5 };
             if on {
-                canvas_fill(c, room, 255);
+                canvas_fill(c, ink, 255);
             }
-            let em = crate::font::font_page_whole_em(family, room.h as f32 * 0.62);
             let cap = (font_page_metrics(family).cap as f32 * em / PAGE_EM as f32) as i32;
             font_page_draw(c, PageFace { family, ..Default::default() }, em, (room.x + ui_px(10.0)) as f64, room.y + (room.h + cap) / 2, FONT_FAMILIES[family].name, 0);
             if on {
                 let clip = c.clip;
-                canvas_invert(c, rect_intersect(room, clip));
+                canvas_invert(c, rect_intersect(ink, clip));
             }
         }
     }
@@ -343,6 +351,20 @@ pub(super) fn press_show(a: &mut App, r: Rect) {
     display_present(&a.screen, r, RefreshMode::Fast);
 }
 
+/// Where a face's name is in its row of the list, and how large.
+fn face_room(q: Rect) -> Rect {
+    rect_inflate(ui_room(q), -ui_px(14.0))
+}
+
+fn face_em(family: usize, room: Rect) -> f32 {
+    crate::font::font_page_whole_em(family, room.h as f32 * 0.62)
+}
+
+fn face_w(family: usize, room: Rect) -> i32 {
+    let w = font_page_width(PageFace { family, ..Default::default() }, FONT_FAMILIES[family].name);
+    (w as f32 * face_em(family, room) / PAGE_EM as f32).ceil() as i32
+}
+
 fn faces_open(a: &mut App) {
     let (aw, ah) = (a.w, a.h);
     let bar = &mut ed(a).tt.bar;
@@ -351,7 +373,10 @@ fn faces_open(a: &mut App) {
     let n = TEXT_FACES.len() as i32;
     let top = bar.rect.y + bar.rect.h + g;
     let h = btn_h().min((ah - top - 2 * pad - g) / n - g);
-    let w = ui_px(560.0).min(aw - 2 * pad);
+    // (as wide as the longest name)
+    let room = face_room(Rect { x: 0, y: 0, w: aw, h });
+    let name = (0..n).map(|i| face_w(text_family(i as u16), room)).max().unwrap_or(0);
+    let w = (name + ui_px(20.0) + aw - room.w + 2 * pad).clamp(ui_px(400.0), aw - 2 * pad);
     let at = Rect { x: (cell.x + cell.w / 2 - w / 2).clamp(pad, aw - pad - w), y: top, w, h: n * (h + g) - g + 2 * pad };
     let rows = (0..n).map(|i| Rect { x: at.x + pad, y: at.y + pad + i * (h + g), w: w - 2 * pad, h }).collect();
     bar.faces = Some((at, rows));
