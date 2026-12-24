@@ -4373,13 +4373,13 @@ Not yet run on a device. On a Kindle Scribe:
 
 ## 2.5, the profile page (issues #659 and #662): its tests, its pictures and device checks
 
-What holds it: the tests in profilefile.rs, profilelayout.rs, profileview.rs, profileedit.rs, inkbox.rs and profile.rs
+What holds it: the tests in profilefile.rs, profilelayout.rs, profileview.rs, profileedit.rs, profilecard.rs, inkbox.rs and profile.rs
 (`cargo test --features sim --lib profile inkbox`), tests/test_fsview.rs for the folder, z_profile_1_page.qs (a page with everything on it, the count behind it,
 sideways, back) and z_profile_2_first.qs (the page of a new owner, whose ink is counted while a finger is on Back),
 z_profile_3 to z_profile_10 (Arrange, by taps and strokes: a first page from nothing to its picture on the home, moving, taking off
 and undoing, works and stickers, a full storage and parts that do not read, a newer version's page, a turn and a sleep on
 every sheet, the next day, and what comes while something is under way: Back and a controller with the pen on the glass, a
-box left half written, three fingers on the keyboard),
+box left half written, three fingers on the keyboard), z_profile_11 (the calling card: what is on it chosen, kept, saved as a picture),
 z_page_management.qs (the page opened from a notebook's Settings, and its X), y_all_screens, and `make l10n-check`'s
 `profile-two-*` and `profile-column-*` (every block and every mark, in each language and style).
 
@@ -4391,7 +4391,8 @@ python3 -I tests/profile_pictures.py OUT [NAME...]
 
 makes 17 of them in OUT: each layout in each style, the first page in each, the 57 px text to compare, a 1404x1872 screen and
 one held sideways; with `--arranging` before OUT, 79 others: Arrange, each of its sheets and boxes and the home with the picture
-in its header, in each style, and the most of them on a 1404x1872 screen and on both held sideways. After a change of the drawing
+in its header, in each style, and the most of them on a 1404x1872 screen and on both held sideways; with `--card`, 18 of the calling card: its sheet and Choose in each style, sideways and at 1236x1648, and its
+three sizes. After a change of the drawing
 look at all of them at full size: a page can pass every test and be ugly.
 
 Not yet run on a device. On a Kindle Scribe:
@@ -4433,7 +4434,10 @@ Arrange, not yet run on a device either. On a Kindle Scribe and on a Supernote, 
 11. **Turn and sleep** with the box open and half a word in it, with a block picked up, with a sheet open: is all of it there
     afterward? Hold the power button with a stroke under way. Then leave the box by way of the home with half a line in it: is it
     there when the box is opened again, and is it gone after Cancel?
-12. **A large library**: the shelf's list, and a notebook of hundreds of pages in Featured artwork, A notebook page: how long until
+12. **The card**: Card, under the page. Does it look like the page it is made of, in each of the three styles, and is its smallest text
+    readable? Choose: is it clear that three and four are all there is room for? Save as a picture: is `My card.png` in the photos
+    folder on the computer, and is it the card?
+13. **A large library**: the shelf's list, and a notebook of hundreds of pages in Featured artwork, A notebook page: how long until
     the pages are there, and is a dense page's drawing refused in words or shown soon enough?
 
 ## 2.5, Custom layouts and planners (issue #493): device checks
