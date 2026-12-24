@@ -15,6 +15,7 @@ use super::*;
 use crate::notemd::Carry;
 use crate::textedit::{History, TextBuf};
 use crate::textkeys::{edit_act, edit_key_of, edit_record, Dialect, Did, EditKey, EditParts};
+use crate::textseen::{empty_link_act, link_open, links_kept_whole, seen_act, LinkSpan};
 use crate::notemd::LineKind;
 use std::time::Instant;
 
@@ -58,8 +59,8 @@ struct Typing {
     b: TextBox,
     buf: TextBuf,
     hist: History,
-    /// the first line shown (a text longer than its box scrolls in it)
-    first: usize,
+    /// the first line shown, and the link that shows where it goes
+    look: TypedLook,
     lay: Rc<TextBoxLayout>,
 }
 
@@ -131,6 +132,13 @@ pub(super) struct TextTool {
     settle_at: u32,
     /// what the last key took until its refresh was handed over (us), and the area of that refresh: the runner's
     took: (u64, Rect),
+}
+
+impl Typing {
+    /// The link the caret is in, which shows where it goes.
+    fn open_now(&self) -> Option<usize> {
+        link_open(&text_link_spans(self.buf.text()), self.buf.sel())
+    }
 }
 
 impl TextTool {
@@ -205,12 +213,15 @@ pub(super) fn typing_open(a: &mut App, b: TextBox, at: Option<(i32, i32)>) -> bo
         _ => (buf.len(), false),
     };
     buf.set_caret_at(off, at_end, false);
+    let links = text_link_spans(buf.text());
+    links_kept_whole(&mut buf, &links, None, None);
+    let look = TypedLook { first: 0, open: link_open(&links, buf.sel()) };
     if b.id != 0 {
-        text_editing(a, &mut v, Some((b.id, 0)));
+        text_editing(a, &mut v, Some((b.id, look)));
     }
     let Some(p) = ed_ref(a).open_page() else { return false };
-    let lay = page_text_layout_typed(p, &b, 0, dpi);
-    let mut e = Box::new(Typing { b, buf, hist: History::default(), first: 0, lay });
+    let lay = page_text_layout_typed(p, &b, look, dpi);
+    let mut e = Box::new(Typing { b, buf, hist: History::default(), look, lay });
     typing_scroll(a, &mut v, &mut e);
     v.fresh();
     let s = ed(a);
@@ -422,18 +433,18 @@ fn typing_scroll(a: &mut App, v: &mut TextVisit, e: &mut Typing) {
             break; // (a box lower than the caret's line)
         }
         first = next;
-        lay = page_text_layout_typed(p, &e.b, first, dpi);
+        lay = page_text_layout_typed(p, &e.b, TypedLook { first, ..e.look }, dpi);
     }
     while first > 0 && !lay.more() {
-        let back = page_text_layout_typed(p, &e.b, first - 1, dpi);
+        let back = page_text_layout_typed(p, &e.b, TypedLook { first: first - 1, ..e.look }, dpi);
         if back.more() {
             break;
         }
         (first, lay) = (first - 1, back);
     }
-    if first != e.first {
-        e.first = first;
-        text_editing(a, v, Some((e.b.id, first)));
+    if first != e.look.first {
+        e.look.first = first;
+        text_editing(a, v, Some((e.b.id, e.look)));
         e.lay = lay;
     }
 }
@@ -451,8 +462,10 @@ fn typing_step(a: &mut App, key: EditKey, t: u32, f: impl FnOnce(&mut Typing) ->
     let mut did = f(&mut e);
     if matches!(did, Did::Edited | Did::Undone) {
         let b = TextBox { text: e.buf.text().to_string(), ..e.b.clone() };
-        match text_type(a, &mut v, b, e.first, &e.lay) {
+        let look = TypedLook { open: e.open_now(), ..e.look };
+        match text_type(a, &mut v, b, look, &e.lay) {
             Ok((b, lay)) => {
+                e.look = look;
                 if b.text != e.buf.text() {
                     // (a line break of another kind was pasted, which the page keeps as its own)
                     let at = e.buf.caret().min(b.text.len());
@@ -475,6 +488,13 @@ fn typing_step(a: &mut App, key: EditKey, t: u32, f: impl FnOnce(&mut Typing) ->
         }
     }
     edit_record(&mut e.buf, &mut e.hist, before, key, did, t);
+    if did == Did::Moved && e.open_now() != e.look.open {
+        // (the caret came into a link, or left one)
+        let look = TypedLook { open: e.open_now(), ..e.look };
+        if let Some(lay) = text_look(a, &mut v, e.b.id, look, &e.lay) {
+            (e.look, e.lay) = (look, lay);
+        }
+    }
     if did != Did::Nothing {
         typing_scroll(a, &mut v, &mut e);
     }
@@ -527,7 +547,7 @@ pub(super) fn typing_style(a: &mut App, f: impl FnOnce(&mut TextBox)) {
     };
     let mut b = TextBox { text: e.buf.text().to_string(), ..e.b.clone() };
     f(&mut b);
-    match text_type(a, &mut v, b, e.first, &e.lay) {
+    match text_type(a, &mut v, b, e.look, &e.lay) {
         Ok((b, lay)) => (e.b, e.lay) = (b, lay),
         Err(why) => refused(a, why),
     }
@@ -546,6 +566,8 @@ pub(super) fn typing_select(a: &mut App, anchor: usize, caret: usize) {
     let (_, drawn) = typing_step(a, EditKey::Kb(KbInput::SelectAll), now_ms(), |e| {
         e.buf.set_caret(anchor, false);
         e.buf.set_caret(caret, true);
+        let links = text_link_spans(e.buf.text());
+        links_kept_whole(&mut e.buf, &links, None, None);
         Did::Moved
     });
     typing_shown(a, &was, drawn, from);
@@ -571,16 +593,24 @@ fn typing_key(a: &mut App, key: EditKey, n: u32, t: u32) -> Did {
     let (mut did, mut drawn) = (Did::Nothing, RECT_EMPTY);
     for _ in 0..n.max(1) {
         let (d, r) = typing_step(a, key, t, |e| {
-            let Typing { buf, hist, lay, .. } = e;
+            let Typing { buf, hist, lay, look, .. } = e;
             let (lines, sh) = lay.wrapped();
-            let mut act = |key: EditKey| edit_act(EditParts { buf: &mut *buf, hist: &mut *hist, lay: lines, sh, top: Carry::None, readonly: false, dialect: Dialect::Md }, key);
-            match key {
+            let (links, was) = (text_link_spans(buf.text()), buf.caret());
+            // (every link but the one the caret is in stands as its words: what is not seen is stepped over)
+            let shut: Vec<LinkSpan> = links.iter().filter(|l| Some(l.start) != look.open).copied().collect();
+            let mut act = |buf: &mut TextBuf, key: EditKey| edit_act(EditParts { buf, hist: &mut *hist, lay: lines, sh, top: Carry::None, readonly: false, dialect: Dialect::Md }, key);
+            let did = match key {
                 EditKey::PageUp | EditKey::PageDown => {
                     let one = if key == EditKey::PageUp { EditKey::Up(false) } else { EditKey::Down(false) };
-                    (0..PAGE_LINES).fold(Did::Nothing, |did, _| if act(one) == Did::Moved { Did::Moved } else { did })
+                    (0..PAGE_LINES).fold(Did::Nothing, |did, _| if act(buf, one) == Did::Moved { Did::Moved } else { did })
                 }
-                _ => act(key),
+                _ => empty_link_act(buf, &links, look.open, key).or_else(|| seen_act(buf, &shut, key, false)).unwrap_or_else(|| act(buf, key)),
+            };
+            if did == Did::Moved {
+                let back = buf.caret() < was;
+                links_kept_whole(buf, &links, look.open, Some(back));
             }
+            did
         });
         drawn = rect_union(drawn, r);
         if d == Did::Nothing {
@@ -918,6 +948,8 @@ fn typing_place(a: &mut App, x: f32, y: f32, extend: bool) {
         let (off, at_end) = e.lay.offset_at(px.round() as i32, py.round() as i32);
         let was = e.buf.sel();
         e.buf.set_caret_at(off, at_end, extend);
+        let links = text_link_spans(e.buf.text());
+        links_kept_whole(&mut e.buf, &links, e.look.open, None);
         if e.buf.sel() == was { Did::Nothing } else { Did::Moved }
     });
     typing_shown(a, &was, drawn, from);
@@ -1207,7 +1239,7 @@ pub(super) fn text_tick(a: &mut App, now: u32) {
 // ---- for the scenario runner ----
 
 /// `editor.texttool.KEY`: on, typing (the box typed in: its id, 0 one with nothing in it, empty for none), text, caret,
-/// anchor, selection, first (its first line shown), lines, undo (the text's own steps), kb (1: the keyboard is up),
+/// anchor, selection, first (its first line shown), lines, seen (the lines as they are drawn, " | " between), undo (the text's own steps), kb (1: the keyboard is up),
 /// outline, caret_at (screen px), took (how long the last key took until its refresh was handed over, us), area (what
 /// that refresh covered, w x h), rest (1: nothing waits for the clean), bar.NAME (textbar.rs bar_probe).
 pub(super) fn text_tool_probe(a: &App, key: &str) -> Option<String> {
@@ -1233,7 +1265,8 @@ pub(super) fn text_tool_probe(a: &App, key: &str) -> Option<String> {
         "caret" => e.buf.caret().to_string(),
         "anchor" => e.buf.anchor().to_string(),
         "selection" => e.buf.selected().replace('\n', "\\n"),
-        "first" => e.first.to_string(),
+        "first" => e.look.first.to_string(),
+        "seen" => e.lay.seen(),
         "lines" => e.lay.line_count().to_string(),
         "undo" => e.hist.steps().0.to_string(),
         "outline" => rect(overlay(a).outline),

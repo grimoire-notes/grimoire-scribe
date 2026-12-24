@@ -3,7 +3,8 @@
 //! task boxes and the links' rectangles; the drawing below draws exactly that, so what a tap meets is what is seen.
 //!
 //! - The words are markdown (notemd.rs, notelink.rs; a box starts with nothing open above it, so it has no front matter).
-//!   On the page the markers are gone; in the box being typed in they show in the lighter gray, as in a text note.
+//!   On the page the markers are gone; in the box being typed in they show in the lighter gray, as in a text note, but
+//!   for a link's: where it goes shows while the caret is in it (TypedLook).
 //! - The lines are textedit.rs's (`TextLayout`): widths in units of a PAGE_EM-th of the box's em (font.rs), so where a
 //!   line breaks depends on w / size and the faces alone, never on the scale it is drawn at.
 //! - A box's lines lie on the paper's rules (bit 0, where the page has rules under it) or a pitch of 1.35 em apart. The
@@ -79,6 +80,8 @@ const SLANT: u8 = 2;
 const CODE: u8 = 4;
 const MARK: u8 = 8;
 const LINK: u8 = 16;
+/// a marker of a link shown as its words alone, in the box being typed in too
+const SHUT: u8 = 32;
 
 /// A part of a paragraph in one look (its bytes, the bits above).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -117,8 +120,9 @@ impl EditFmt for ParaLook {
 #[derive(Clone, Debug, PartialEq)]
 pub struct BoxShaper {
     family: usize,
-    /// the markers show (the box is typed in)
+    /// the markers show (the box is typed in), those of a link only when it starts at `open`
     marks: bool,
+    open: Option<usize>,
     /// the em, px, and the paper's pitch when the lines lie on its rules
     em: f32,
     pitch: Option<f32>,
@@ -128,6 +132,10 @@ impl BoxShaper {
     fn face(&self, look: u8) -> PageFace {
         let family = if look & CODE != 0 { text_family(TEXT_FACE_FIXED) } else { self.family };
         PageFace { family, bold: look & BOLD != 0, slant: look & SLANT != 0 }
+    }
+    /// Whether a part of this look takes no room and is not drawn.
+    fn unseen(&self, look: u8) -> bool {
+        look & MARK != 0 && (!self.marks || look & SHUT != 0)
     }
     fn scaled(w: i32, f: &ParaLook) -> i32 {
         (w as i64 * f.scale as i64 / 100) as i32
@@ -150,7 +158,7 @@ impl BoxShaper {
     /// The width of the bytes from..to in units of the em: the parts between.
     fn parts_width(&self, p: &str, f: &ParaLook, from: usize, to: usize) -> i32 {
         let i = f.parts.partition_point(|q| q.end <= from);
-        let w = |q: &Part| if q.look & MARK != 0 && !self.marks { 0 } else { font_page_width(self.face(q.look), &p[q.start.max(from)..q.end.min(to)]) };
+        let w = |q: &Part| if self.unseen(q.look) { 0 } else { font_page_width(self.face(q.look), &p[q.start.max(from)..q.end.min(to)]) };
         Self::scaled(f.parts[i..].iter().take_while(|q| q.start < to).map(w).sum(), f)
     }
 }
@@ -158,6 +166,9 @@ impl BoxShaper {
 impl Shaper for BoxShaper {
     type Fmt = ParaLook;
     fn format(&self, p: &str, prev: Option<&ParaLook>) -> ParaLook {
+        self.format_at(p, 0, prev)
+    }
+    fn format_at(&self, p: &str, start: usize, prev: Option<&ParaLook>) -> ParaLook {
         let m = md_line_after(p, prev.map_or(Carry::None, |q| q.carry));
         let mut f = ParaLook { block: m.block, carry: m.carry, scale: 100, ..Default::default() };
         if let Block::Heading(l) = m.block {
@@ -208,13 +219,14 @@ impl Shaper for BoxShaper {
                 }
                 for l in links.iter().filter(|l| l.start >= m.marker_end) {
                     let (a, b) = l.desc.unwrap_or(l.target);
-                    set(l.start, a, MARK);
+                    let mark = if self.open == Some(start + l.start) { MARK } else { MARK | SHUT };
+                    set(l.start, a, mark);
                     set(a, b, LINK);
-                    set(b, l.end, MARK);
+                    set(b, l.end, mark);
                     // (a bracket in the words is written after a backslash)
                     for i in a..b.saturating_sub(1) {
                         if p.as_bytes()[i] == b'\\' && matches!(p.as_bytes()[i + 1], b'[' | b']') {
-                            set(i, i + 1, MARK);
+                            set(i, i + 1, mark);
                         }
                     }
                     f.links.push((a, b));
@@ -354,15 +366,15 @@ fn px_of(b: &TextBox, ems: f32) -> i32 {
     (b.em() * ems).round() as i32
 }
 
-fn make_layout(b: &TextBox, room: Room, first: Option<usize>, dpi: f32) -> TextBoxLayout {
+fn make_layout(b: &TextBox, room: Room, typed: Option<TypedLook>, dpi: f32) -> TextBoxLayout {
     let em = b.em();
     let family = text_family(b.face);
-    let sh = BoxShaper { family, marks: first.is_some(), em, pitch: room.rules.as_ref().map(|r| r.pitch) };
+    let sh = BoxShaper { family, marks: typed.is_some(), open: typed.and_then(|t| t.open), em, pitch: room.rules.as_ref().map(|r| r.pitch) };
     let width = (b.w as i64 * PAGE_EM as i64 / b.size.max(1) as i64).clamp(1, 1 << 30) as i32;
     let mut lay = TextLayout::default();
     let mut buf = TextBuf::new(&b.text);
     lay.sync(&mut buf, &sh, width, 0);
-    let first = first.unwrap_or(0).min(lay.lines.saturating_sub(1));
+    let first = typed.map_or(0, |t| t.first).min(lay.lines.saturating_sub(1));
     let (x, w) = (b.x as f64 / T16 as f64, b.w as f64 / T16 as f64);
     let y = b.rect().y;
     let cap = font_page_metrics(family).cap as f32 / PAGE_EM as f32;
@@ -433,6 +445,16 @@ impl TextBoxLayout {
     /// Whether text goes on past the box's end (its mark is drawn).
     pub fn more(&self) -> bool {
         self.more
+    }
+    /// The lines shown as they are drawn, for a script: without what takes no room, " | " between them.
+    pub fn seen(&self) -> String {
+        let line = |l: &TextLine| {
+            let (p, s, f) = self.para(l);
+            let parts = f.parts.iter().filter(|q| !self.sh.unseen(q.look)).map(|q| (q.start.max(l.start - s), q.end.min(l.end - s)));
+            let marker = if l.index == 0 { &p[..f.marker.1] } else { "" };
+            parts.filter(|(a, b)| a < b).fold(marker.to_string(), |t, (a, b)| t + &p[a..b]).trim_end().to_string()
+        };
+        self.lines.iter().map(line).collect::<Vec<_>>().join(" | ")
     }
     /// How tall the lines shown are from the box's top, page px: what a box that grows with its text has for h.
     pub fn height(&self) -> i32 {
@@ -567,7 +589,7 @@ struct Key {
     /// the page's paper, for a box on its rules (0: not)
     paper: (u32, u64),
     page: (i32, i32, u32),
-    first: Option<usize>,
+    typed: Option<TypedLook>,
 }
 
 const KEPT: usize = 2 * TEXT_BOXES_MAX;
@@ -584,12 +606,12 @@ fn layout_at(p: &Page, i: usize, dpi: f32) -> Option<Rc<TextBoxLayout>> {
     layout_as(p, i, t.editing().filter(|e| e.0 == id).map(|e| e.1), dpi)
 }
 
-/// The same with its markers, from line `first` on, or as it is read (None).
-fn layout_as(p: &Page, i: usize, first: Option<usize>, dpi: f32) -> Option<Rc<TextBoxLayout>> {
+/// The same as it is typed in, or as it is read (None).
+fn layout_as(p: &Page, i: usize, typed: Option<TypedLook>, dpi: f32) -> Option<Rc<TextBoxLayout>> {
     let t = p.text.as_deref()?;
     let b = t.boxes().get(i)?;
     let paper = if b.on_rules() { (p.paper.0, lyt_page_key(p)) } else { (0, 0) };
-    let key = Key { text: t.box_key(i), paper, page: (p.w, p.h, dpi.to_bits()), first };
+    let key = Key { text: t.box_key(i), paper, page: (p.w, p.h, dpi.to_bits()), typed };
     let hit = LAYOUTS.with(|l| {
         let mut l = l.borrow_mut();
         let i = l.iter().rposition(|e| e.0 == key)?;
@@ -601,7 +623,7 @@ fn layout_as(p: &Page, i: usize, first: Option<usize>, dpi: f32) -> Option<Rc<Te
     if hit.is_some() {
         return hit;
     }
-    let d = Rc::new(make_layout(b, room_of(p, b, dpi), first, dpi));
+    let d = Rc::new(make_layout(b, room_of(p, b, dpi), typed, dpi));
     LAYOUTS.with(|l| {
         let mut l = l.borrow_mut();
         if l.len() >= KEPT {
@@ -622,15 +644,15 @@ pub fn page_text_layout_plain(p: &Page, id: u32, dpi: f32) -> Option<Rc<TextBoxL
     layout_as(p, page_text(p).iter().position(|b| b.id == id)?, None, dpi)
 }
 
-/// Box b laid out where it would be on page p while it is typed in, from its line `first` on: one that is not on the
-/// page (nothing is typed in it yet), or not as it is given.
-pub fn page_text_layout_typed(p: &Page, b: &TextBox, first: usize, dpi: f32) -> Rc<TextBoxLayout> {
+/// Box b laid out where it would be on page p while it is typed in and shown so: one that is not on the page (nothing is
+/// typed in it yet), or not as it is given.
+pub fn page_text_layout_typed(p: &Page, b: &TextBox, typed: TypedLook, dpi: f32) -> Rc<TextBoxLayout> {
     if page_text_get(p, b.id) == Some(b) {
-        if let Some(d) = page_text(p).iter().position(|o| o.id == b.id).and_then(|i| layout_as(p, i, Some(first), dpi)) {
+        if let Some(d) = page_text(p).iter().position(|o| o.id == b.id).and_then(|i| layout_as(p, i, Some(typed), dpi)) {
             return d;
         }
     }
-    Rc::new(make_layout(b, room_of(p, b, dpi), Some(first), dpi))
+    Rc::new(make_layout(b, room_of(p, b, dpi), Some(typed), dpi))
 }
 
 /// What of the page changed from a box laid out as `was` to the same box as `now`, both as it is typed in: the lines
@@ -943,7 +965,7 @@ impl TextBoxLayout {
         let (from, to) = ((l.start - s).max(f.marker.1), l.end - s);
         let i = f.parts.partition_point(|q| q.end <= from);
         for q in f.parts[i..].iter().take_while(|q| q.start < to) {
-            if q.look & MARK != 0 && !self.sh.marks {
+            if self.sh.unseen(q.look) {
                 continue;
             }
             let (a, b) = (q.start.max(from), q.end.min(to));
@@ -1121,7 +1143,7 @@ mod tests {
         for first in [None, Some(0)] {
             for align in 0..3 {
                 let mut p = page_of(PAPER_BLANK, TextBox { align, ..a_box(text) });
-                page_text_set_editing(&mut p, first.map(|f| (1, f)));
+                page_text_set_editing(&mut p, first.map(|first| (1, TypedLook { first, open: None })));
                 let d = page_text_layout(&p, 1, DPI).unwrap();
                 if first.is_none() {
                     continue; // (carets are asked for in the box being typed in; the other look only draws)
@@ -1204,7 +1226,7 @@ mod tests {
         let d = page_text_layout(&p, 1, DPI).unwrap();
         assert!(d.more() && d.lines().len() == 3, "{}", d.lines().len());
         // scrolled while it is typed in
-        page_text_set_editing(&mut p, Some((1, 26)));
+        page_text_set_editing(&mut p, Some((1, TypedLook { first: 26, open: None })));
         let d = page_text_layout(&p, 1, DPI).unwrap();
         assert_eq!((d.first(), d.lines()[0].start, d.more()), (26, 130, true));
         // one that grows ends at the page's end

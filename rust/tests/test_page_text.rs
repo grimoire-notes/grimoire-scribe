@@ -205,7 +205,7 @@ fn faces_pictures() {
     }
     let mut p = page_new(W, H, PAPER_BLANK);
     put(&mut p, boxed(28.0, 12.0, 120.0, 4.2, LIST));
-    page_text_set_editing(&mut p, Some((1, 0)));
+    page_text_set_editing(&mut p, Some((1, TypedLook::default())));
     save(&p, "editing");
 }
 

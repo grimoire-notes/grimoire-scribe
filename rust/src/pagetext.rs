@@ -12,6 +12,7 @@
 use crate::notelink::{links_in_line, NoteLink};
 use crate::notemd::{md_line_after, Block, Carry};
 use crate::prelude::*;
+use crate::textseen::LinkSpan;
 use crate::textview::Dialect;
 
 /// The chunk's tag: uppercase, critical.
@@ -143,6 +144,16 @@ impl TextBox {
     }
 }
 
+/// How the box being typed in is shown.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct TypedLook {
+    /// the first of its lines shown (a text longer than its box scrolls in it)
+    pub first: usize,
+    /// the link that shows where it goes, by the byte it starts at: the one the caret is in (textseen.rs link_open). Every
+    /// other stands as its words, as it is read
+    pub open: Option<usize>,
+}
+
 /// A page's boxes, in the order they are drawn. Changed only through the functions below, which keep `key` the hash of
 /// what is drawn (pagetextdraw.rs keeps layouts by it).
 #[derive(Clone, Debug, Default)]
@@ -151,8 +162,8 @@ pub struct PageText {
     key: u64,
     /// each box's own
     keys: Vec<u64>,
-    /// the box being typed in, drawn with its markers, and the first of its lines shown. Never written.
-    editing: Option<(u32, usize)>,
+    /// the box being typed in, drawn with its markers, and how. Never written.
+    editing: Option<(u32, TypedLook)>,
 }
 
 impl PartialEq for PageText {
@@ -169,7 +180,7 @@ impl PageText {
     pub fn key(&self) -> u64 {
         self.key
     }
-    pub fn editing(&self) -> Option<(u32, usize)> {
+    pub fn editing(&self) -> Option<(u32, TypedLook)> {
         self.editing
     }
     fn made(boxes: Vec<TextBox>) -> PageText {
@@ -374,9 +385,9 @@ pub fn page_text_apply(p: &mut Page, e: &TextStep, undo: bool) {
     page_text_replace(p, boxes);
 }
 
-/// The box typed in now, drawn with its markers from its line `first` on (None: no box is). A page drawn so is never
-/// kept as the page's own drawing (page_text_editing).
-pub fn page_text_set_editing(p: &mut Page, editing: Option<(u32, usize)>) {
+/// The box typed in now, drawn with its markers (None: no box is). A page drawn so is never kept as the page's own
+/// drawing (page_text_editing).
+pub fn page_text_set_editing(p: &mut Page, editing: Option<(u32, TypedLook)>) {
     if let Some(t) = p.text.as_deref_mut() {
         t.editing = editing.filter(|&(id, _)| t.boxes.iter().any(|b| b.id == id));
     }
@@ -429,6 +440,11 @@ pub fn text_links(text: &str) -> Vec<TextLink> {
         s += p.len() + 1;
     }
     out
+}
+
+/// Those of them with more to them than the words that are read: a target, brackets.
+pub fn text_link_spans(text: &str) -> Vec<LinkSpan> {
+    text_links(text).into_iter().map(|l| LinkSpan { start: l.at.start, end: l.at.end, words: l.at.desc.unwrap_or(l.at.target) }).filter(|l| l.words != (l.start, l.end)).collect()
 }
 
 // ---- the chunk ----

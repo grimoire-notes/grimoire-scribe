@@ -44,7 +44,7 @@ A desktop simulator (SDL3) and an SDL-free headless script runner exist for deve
 | paper.h/.c | page backgrounds (rules, staves); a kind it does not know draws blank ("Newer paper") | canvas |
 | brush.h/.c | tool params, pressure/tilt mapping, deterministic dab renderer, smoother | canvas |
 | page.h/.c | Stroke, Page, hit-test, page render, thumbnail | brush, paper |
-| pagetext.rs, pagetextdraw.rs, pagetextlink.rs, textkeys.rs, editor/text.rs, texttool.rs, textbar.rs, textlink.rs, textframe.rs | (the Rust build only) typed text on pages: its boxes and chunk; laid out and drawn; its links in links.ini; changed, undone and saved in the editor (Typed text on pages) | page, textedit, notemd, notelink, nav |
+| pagetext.rs, pagetextdraw.rs, pagetextlink.rs, textkeys.rs, textseen.rs, editor/text.rs, texttool.rs, textbar.rs, textlink.rs, textframe.rs | (the Rust build only) typed text on pages: its boxes and chunk; laid out and drawn; its links in links.ini; what its links hide while it is typed in; changed, undone and saved in the editor (Typed text on pages) | page, textedit, notemd, notelink, nav |
 | history.h/.c | per-page undo/redo with stroke ownership | page |
 | store.h/.c | notebooks on disk, page files (docs/FORMAT.md), settings ini, thumbnails | page, brush |
 | power.h/.c | the power key (press, release, 4 s hold) and the power service's state, as pure logic | input |
@@ -4880,6 +4880,16 @@ frame. What a key does to the text is `textkeys.rs`, which the text note's view 
 - **The bar** takes one row where every button is 9 mm wide, else two. What a button does to the text is `notemd.rs`'s
   (`md_set_lines`, `md_emphasis_word`): plain functions from a text and a selection to edits. A caret just behind bold or
   a link counts as in it, for what the button shows and does; what is typed there is outside it.
+- **A link stands as its words**, underlined, while its box is typed in, as it does when the box is read; the link the
+  caret is in shows where it goes, brackets and target in the lighter gray. The other marks (`#`, `**`, `-`) all show.
+  `textseen.rs` keeps every step of the caret to what is seen, for a paired keyboard, the one on the screen and a tap
+  alike. At either end of a link the caret is beside it, so the link stays closed and what is typed goes outside; a step
+  from there goes over what is hidden and one letter, into the words, which opens it. In an open link the target is walked
+  through and changed as any text is. A selection that crosses one end of a link takes the link whole (Shift and an arrow
+  the other way lets it go whole), so what is copied, cut or typed over is markdown that holds together. Backspace
+  just behind a link takes the last letter that is seen, and Delete just before one the first; with the last of its words
+  the whole link goes. A text note keeps its own way, by line (`textview.rs`): the paragraph the caret is in shows its
+  links whole.
 - **Links.** Link to... is the drawn links' (`LinkMaking` with `typed`), with three chips more. The box is left while
   the place is chosen and typed in again after, so what was typed before and after are two steps of the page's undo.
 - **The frame.** The visit is open as long as the frame is up, and the toolbar makes room for it. A drag moves the

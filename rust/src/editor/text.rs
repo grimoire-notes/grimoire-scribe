@@ -43,8 +43,8 @@ pub(super) fn text_begin(a: &mut App) -> Option<TextVisit> {
     Some(TextVisit { pid: s.open_pid(), boxes, links: typed_of(s, s.open_pid()), drawn: RECT_EMPTY, lately: RECT_EMPTY, quiet: false })
 }
 
-/// The box typed in, drawn with its markers from its line `first` on, or none: what changes of the look is drawn.
-pub(super) fn text_editing(a: &mut App, v: &mut TextVisit, editing: Option<(u32, usize)>) {
+/// The box typed in, drawn with its markers, or none: what changes of the look is drawn.
+pub(super) fn text_editing(a: &mut App, v: &mut TextVisit, editing: Option<(u32, TypedLook)>) {
     let Some(p) = ed(a).open_page() else { return };
     let ids: Vec<u32> = p.text.as_ref().and_then(|t| t.editing()).iter().chain(editing.iter()).map(|e| e.0).collect();
     // (its file says nothing of it: the page is not changed)
@@ -100,10 +100,22 @@ fn text_drawn(a: &mut App, v: &mut TextVisit, r: Rect) {
     }
 }
 
-/// What a key made of the box typed in (from its line `first` on; `was`: as it was laid out before the key): it is put on
-/// the page, or taken off it while its text says nothing, and only the lines that changed are drawn. The box and its
+/// The box typed in (`was`: as it was laid out) shown in another way, another of its links with where it goes: the lines
+/// that changed are drawn. Its layout now.
+pub(super) fn text_look(a: &mut App, v: &mut TextVisit, id: u32, look: TypedLook, was: &TextBoxLayout) -> Option<Rc<TextBoxLayout>> {
+    let dpi = a.dpi;
+    let s = ed(a);
+    let (w, h) = (s.pgw, s.pgh);
+    let p = s.open_page_mut()?;
+    page_text_set_editing(p, Some((id, look)));
+    let now = page_text_layout(p, id, dpi)?;
+    text_drawn(a, v, rect_intersect(page_text_lines_changed(was, &now), Rect { x: 0, y: 0, w, h }));
+    Some(now)
+}
+
+/// What a key made of the box typed in (shown as `look` says; `was`: as it was laid out before the key): it is put on the page, or taken off it while its text says nothing, and only the lines that changed are drawn. The box and its
 /// layout as they are now, or why it was not put there, with the page as it was.
-pub(super) fn text_type(a: &mut App, v: &mut TextVisit, b: TextBox, first: usize, was: &TextBoxLayout) -> Result<(TextBox, Rc<TextBoxLayout>), TextRefused> {
+pub(super) fn text_type(a: &mut App, v: &mut TextVisit, b: TextBox, look: TypedLook, was: &TextBoxLayout) -> Result<(TextBox, Rc<TextBoxLayout>), TextRefused> {
     let dpi = a.dpi;
     let s = ed(a);
     let (w, h) = (s.pgw, s.pgh);
@@ -111,11 +123,11 @@ pub(super) fn text_type(a: &mut App, v: &mut TextVisit, b: TextBox, first: usize
     let id = if b.id == 0 && !text_is_blank(&b.text) { page_text_new_id(p) } else { b.id };
     let mut b = TextBox { id, ..b };
     page_text_set(p, b.clone(), dpi)?;
-    page_text_set_editing(p, Some((id, first)));
+    page_text_set_editing(p, Some((id, look)));
     if let Some(on) = page_text_get(p, id) {
         b = on.clone(); // (as tall as its text, and as the page keeps it)
     }
-    let now = page_text_layout_typed(p, &b, first, dpi);
+    let now = page_text_layout_typed(p, &b, look, dpi);
     let r = rect_intersect(page_text_lines_changed(was, &now), Rect { x: 0, y: 0, w, h });
     s.text_stale = true;
     mark_changed(s);
@@ -418,7 +430,8 @@ pub(super) fn text_link_follow(a: &mut App, to: &LinkTo, rects: &[Rect]) {
 ///   box X Y W [k=v ...] :: TEXT  a box at (X, Y), W wide, page mm
 ///   set ID [k=v ...] [:: TEXT]   the box with that id, changed
 ///   take ID                      the box taken away
-///   edit ID [LINE]               the box drawn as while it is typed in, from its line LINE; until `edit off`
+///   edit ID [LINE]               the box drawn as while it is typed in, from its line LINE, the caret in no link;
+///                                until `edit off`
 ///   draft ID :: TEXT             the text of the box `edit` left open, as typing would change it
 ///
 /// k is size, h (mm), face (its id), align (left, center, right), rules (0 or 1), x, y, w; `\n` in TEXT is a line's
@@ -446,7 +459,7 @@ pub fn editor_text_script(a: &mut App, line: &str) -> bool {
         let Some(id) = rest.first().and_then(|w| w.parse::<u32>().ok()) else { return false };
         let first = rest.get(1).and_then(|w| w.parse().ok()).unwrap_or(0);
         let Some(mut v) = ed(a).text_visit.take().map(|v| *v).or_else(|| text_begin(a)) else { return false };
-        text_editing(a, &mut v, Some((id, first)));
+        text_editing(a, &mut v, Some((id, TypedLook { first, open: None })));
         ed(a).text_visit = Some(Box::new(v));
         return ed_ref(a).open_page().is_some_and(page_text_editing);
     }
