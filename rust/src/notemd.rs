@@ -527,6 +527,177 @@ pub(crate) fn lines_touched(text: &str, anchor: usize, caret: usize) -> Vec<(usi
     out
 }
 
+/// Where the place x of a text is once `edits` are made: an end at or after a line's start goes along with its text, one
+/// inside what is taken away goes behind what comes in its place.
+fn followed(edits: &[Edit], x: usize) -> usize {
+    let mut y = x as i64;
+    for ed in edits {
+        if x >= ed.at + ed.del {
+            y += ed.ins.len() as i64 - ed.del as i64;
+        } else if x > ed.at {
+            y += ed.ins.len() as i64 - (x - ed.at) as i64;
+        }
+    }
+    y as usize
+}
+
+/// What a line is made with one tap (md_set_lines).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LineKind {
+    Plain,
+    /// level 1 to 3
+    Heading(u8),
+    Item,
+    /// a list item with a box, not checked
+    Task,
+}
+
+/// The lines the selection anchor..caret touches (the caret's own with nothing selected) made `kind`, their words as they
+/// were: a marker takes another's place, a list item keeps its own as it gets a box. An empty line among several, a rule,
+/// and code and its fences stay as they are. The selection follows its text. None when nothing changes.
+pub fn md_set_lines(text: &str, anchor: usize, caret: usize, kind: LineKind) -> Option<Edits> {
+    let touched = lines_touched(text, anchor, caret);
+    let (from, to) = (touched[0].0, touched[touched.len() - 1].0);
+    let (mut open, mut ls) = (Carry::None, 0);
+    let mut edits = Vec::new();
+    for line in text.split('\n') {
+        if ls > to {
+            break;
+        }
+        let m = md_line_after(line, open);
+        open = m.carry;
+        if ls >= from && (from == to || !line.trim().is_empty()) {
+            let (at, end) = (m.marker_start, m.marker_end);
+            let marked = |at: usize, ins: &'static str| Some((at, end - at, ins));
+            let change = match (m.block, kind) {
+                (Block::Item, LineKind::Item) | (Block::Task(_), LineKind::Task) | (Block::Plain, LineKind::Plain) => None,
+                (Block::Heading(n), LineKind::Heading(k)) if n == k => None,
+                (Block::Task(_), LineKind::Item) => marked(m.box_at, ""),
+                (Block::Item, LineKind::Task) => Some((end, 0, "[ ] ")),
+                (Block::Plain | Block::Heading(_) | Block::Item | Block::Task(_), _) => match kind {
+                    LineKind::Plain => marked(at, ""),
+                    // (from the line's start: a heading is no more than three spaces in)
+                    LineKind::Heading(k) => marked(0, ["# ", "## ", "### "][(k.clamp(1, 3) - 1) as usize]),
+                    LineKind::Item => marked(at, "- "),
+                    LineKind::Task => marked(at, "- [ ] "),
+                },
+                _ => None,
+            };
+            edits.extend(change.map(|(at, del, ins)| Edit { at: ls + at, del, ins }));
+        }
+        ls += line.len() + 1;
+    }
+    if edits.is_empty() {
+        return None;
+    }
+    let (anchor, caret) = (followed(&edits, anchor), followed(&edits, caret));
+    edits.reverse();
+    Some(Edits { edits, anchor, caret })
+}
+
+/// What all the lines the selection anchor..caret touches are, empty ones among several left out: None where they are
+/// not of one kind, or of a kind md_set_lines makes no line.
+pub fn md_lines_are(text: &str, anchor: usize, caret: usize) -> Option<LineKind> {
+    let touched = lines_touched(text, anchor, caret);
+    let (from, to) = (touched[0].0, touched[touched.len() - 1].0);
+    let (mut open, mut ls, mut out) = (Carry::None, 0, None);
+    for line in text.split('\n') {
+        if ls > to {
+            break;
+        }
+        let m = md_line_after(line, open);
+        open = m.carry;
+        if ls >= from && (from == to || !line.trim().is_empty()) {
+            let kind = match m.block {
+                Block::Plain => LineKind::Plain,
+                Block::Heading(n) => LineKind::Heading(n),
+                Block::Item => LineKind::Item,
+                Block::Task(_) => LineKind::Task,
+                _ => return None,
+            };
+            if *out.get_or_insert(kind) != kind {
+                return None;
+            }
+        }
+        ls += line.len() + 1;
+    }
+    out
+}
+
+/// The word at `at` (letters and digits, and an apostrophe or a hyphen between them), or the one that ends there: its
+/// start and end.
+pub fn md_word(text: &str, at: usize) -> Option<(usize, usize)> {
+    let inside = |c: char| c.is_alphanumeric() || matches!(c, '\'' | '\u{2019}' | '-');
+    let edge = |c: char| !c.is_alphanumeric();
+    let s = text[..at].char_indices().rev().take_while(|&(_, c)| inside(c)).last().map_or(at, |(i, _)| i);
+    let e = text[at..].char_indices().take_while(|&(_, c)| inside(c)).last().map_or(at, |(i, c)| at + i + c.len_utf8());
+    let word = &text[s..e];
+    let (a, b) = (s + word.len() - word.trim_start_matches(edge).len(), e - (word.len() - word.trim_end_matches(edge).len()));
+    (a < b && a <= at && at <= b).then_some((a, b))
+}
+
+/// The emphasis (`mark`: `**` bold, `*` italic) that holds all of from..to, which are on one line: where its opening
+/// mark and its closing one are.
+fn md_emphasis_at(text: &str, from: usize, to: usize, mark: &str) -> Option<(usize, usize)> {
+    let (ls, le) = lines_touched(text, from, from)[0];
+    if to > le {
+        return None;
+    }
+    let line = &text[ls..le];
+    let m = md_line(line);
+    let spans = if mark.len() == 2 {
+        m.bold.clone()
+    } else {
+        let skip: Vec<(usize, usize)> = crate::notelink::links_in_line(line, crate::textkeys::Dialect::Md).iter().map(|l| l.target).collect();
+        md_italic(line, &m, &skip)
+    };
+    spans.into_iter().map(|(o, c)| (ls + o, ls + c)).find(|&(o, c)| o + mark.len() <= from && to <= c)
+}
+
+/// Whether the caret is between the two marks of an empty emphasis (md_emphasis's pair).
+fn md_emphasis_empty(text: &str, at: usize, mark: &str) -> bool {
+    let (ls, le) = lines_touched(text, at, at)[0];
+    let (l, r) = stars_around(text, at, at, ls, le);
+    holds(mark, l, r) && (mark.len() == 1 || (l == 2 && r == 2))
+}
+
+/// The place at the last letter for a caret just behind the stars that close an emphasis; any other place is itself.
+fn emphasis_end(text: &str, at: usize) -> usize {
+    let stars = text[..at].bytes().rev().take_while(|&c| c == b'*').count();
+    let in_it = at - stars;
+    let closed = |mark: &str| md_emphasis_at(text, in_it, in_it, mark).is_some_and(|(_, c)| c + mark.len() <= at);
+    if stars > 0 && (closed("**") || closed("*")) { in_it } else { at }
+}
+
+/// Whether what is selected is all in the emphasis `mark`, or the caret is in it, just behind it, or in an empty pair.
+pub fn md_emphasis_on(text: &str, anchor: usize, caret: usize, mark: &str) -> bool {
+    if anchor != caret {
+        return md_emphasis_at(text, anchor.min(caret), anchor.max(caret), mark).is_some();
+    }
+    let at = emphasis_end(text, caret);
+    md_emphasis_at(text, at, at, mark).is_some() || md_emphasis_empty(text, caret, mark)
+}
+
+/// The bar's Bold (`mark` `**`) and Italic (`*`) on a page's typed text: with text selected as Ctrl+B and Ctrl+I do
+/// (md_emphasis). With nothing selected the emphasis the caret is in or just behind goes, else the word at the caret gets
+/// it, the caret staying at its letter (at the word's end behind the marks: what is typed next is as before); between words
+/// an empty pair, as Ctrl+B's.
+pub fn md_emphasis_word(text: &str, anchor: usize, caret: usize, mark: &'static str) -> Option<Edits> {
+    if anchor != caret || md_emphasis_empty(text, caret, mark) {
+        return md_emphasis(text, anchor, caret, mark);
+    }
+    let at = emphasis_end(text, caret);
+    let edits = match md_emphasis_at(text, at, at, mark) {
+        Some((o, c)) => vec![Edit { at: c, del: mark.len(), ins: "" }, Edit { at: o, del: mark.len(), ins: "" }],
+        None => match md_word(text, at) {
+            Some((s, e)) => md_emphasis(text, s, e, mark)?.edits,
+            None => return md_emphasis(text, anchor, caret, mark),
+        },
+    };
+    let caret = followed(&edits, caret);
+    Some(Edits { edits, anchor: caret, caret })
+}
+
 /// Tab (`out` false) or Shift+Tab on the lines the selection anchor..caret touches (the caret's own line with
 /// nothing selected): Tab puts INDENT at the start of each that is not empty, Shift+Tab takes from each a tab or up to
 /// INDENT's spaces at its start. The selection follows its text. None when nothing changes.
@@ -551,19 +722,7 @@ pub fn md_indent_by(text: &str, anchor: usize, caret: usize, out: bool, unit: &'
     if edits.is_empty() {
         return None;
     }
-    // (an end at or after a line's start goes along with its text; one inside what is taken away goes to its start)
-    let follow = |x: usize| -> usize {
-        let mut y = x as i64;
-        for ed in &edits {
-            if x >= ed.at + ed.del {
-                y += ed.ins.len() as i64 - ed.del as i64;
-            } else if x > ed.at {
-                y -= (x - ed.at) as i64;
-            }
-        }
-        y as usize
-    };
-    let (anchor, caret) = (follow(anchor), follow(caret));
+    let (anchor, caret) = (followed(&edits, anchor), followed(&edits, caret));
     edits.reverse();
     Some(Edits { edits, anchor, caret })
 }
@@ -1049,5 +1208,93 @@ mod tests {
         assert_eq!(applied("- a", &e), "  - a");
         let e = md_indent_by("   - a", 0, 0, true, "  ").unwrap();
         assert_eq!(applied("   - a", &e), " - a");
+    }
+
+    /// `text` with `|` for the caret (and `^` for the anchor), after f.
+    fn done(text: &str, f: impl Fn(&str, usize, usize) -> Option<Edits>) -> String {
+        let mut t = text.to_string();
+        let mut take = |c: char| t.find(c).inspect(|&i| {
+            t.remove(i);
+        });
+        let (mut caret, mut anchor) = (take('|').unwrap(), None);
+        if let Some(a) = take('^') {
+            anchor = Some(a);
+            if a < caret {
+                caret -= 1;
+            }
+        }
+        let anchor = anchor.unwrap_or(caret);
+        let Some(e) = f(&t, anchor, caret) else { return "same".to_string() };
+        for ed in &e.edits {
+            t.replace_range(ed.at..ed.at + ed.del, ed.ins);
+        }
+        if e.anchor == e.caret {
+            t.insert(e.caret, '|');
+        } else {
+            let (a, b) = (e.anchor.max(e.caret), e.anchor.min(e.caret));
+            t.insert(a, if a == e.caret { '|' } else { '^' });
+            t.insert(b, if b == e.caret { '|' } else { '^' });
+        }
+        t
+    }
+
+    #[test]
+    fn lines_made_headings_items_and_tasks() {
+        let set = |k: LineKind| move |t: &str, a: usize, c: usize| md_set_lines(t, a, c, k);
+        use LineKind::*;
+        assert_eq!(done("Tides|", set(Heading(1))), "# Tides|");
+        assert_eq!(done("# Tides|", set(Heading(2))), "## Tides|");
+        assert_eq!(done("### Ti|des", set(Plain)), "Ti|des");
+        assert_eq!(done("|", set(Item)), "- |");
+        assert_eq!(done("- |", set(Item)), "same");
+        assert_eq!(done("- rope|", set(Task)), "- [ ] rope|");
+        assert_eq!(done("- [x] rope|", set(Item)), "- rope|");
+        assert_eq!(done("- [x] ro|pe", set(Plain)), "ro|pe");
+        assert_eq!(done("## Kit\nro|pe", set(Task)), "## Kit\n- [ ] ro|pe");
+        assert_eq!(done("^rope\n\nlamp|\nmap", set(Item)), "- ^rope\n\n- lamp|\nmap");
+        assert_eq!(done("  1. rope|", set(Task)), "  1. [ ] rope|");
+        assert_eq!(done("    rope|", set(Heading(3))), "### rope|");
+        // code, a fence and a rule are left
+        assert_eq!(done("```\nro|pe\n```", set(Item)), "same");
+        assert_eq!(done("---|", set(Item)), "same");
+        // a caret in the marker goes behind the new one
+        assert_eq!(done("#|# Kit", set(Item)), "- |Kit");
+    }
+
+    #[test]
+    fn what_the_lines_are() {
+        assert_eq!(md_lines_are("", 0, 0), Some(LineKind::Plain));
+        assert_eq!(md_lines_are("## a", 3, 3), Some(LineKind::Heading(2)));
+        assert_eq!(md_lines_are("- a\n\n- b", 0, 8), Some(LineKind::Item));
+        assert_eq!(md_lines_are("- a\n- [x] b", 0, 6), None);
+        assert_eq!(md_lines_are("- [x] b", 2, 6), Some(LineKind::Task));
+        assert_eq!(md_lines_are("```\n# a\n```", 5, 5), None);
+    }
+
+    #[test]
+    fn emphasis_takes_the_word_at_the_caret() {
+        let bold = |t: &str, a: usize, c: usize| md_emphasis_word(t, a, c, "**");
+        let slant = |t: &str, a: usize, c: usize| md_emphasis_word(t, a, c, "*");
+        assert_eq!(done("a sto|ne here", bold), "a **sto|ne** here");
+        assert_eq!(done("a **sto|ne** here", bold), "a sto|ne here");
+        assert_eq!(done("a **big sto|ne** here", bold), "a big sto|ne here");
+        assert_eq!(done("a sto|ne here", slant), "a *sto|ne* here");
+        assert_eq!(done("a *big sto|ne* here", slant), "a big sto|ne here");
+        assert_eq!(done("a **sto|ne** here", slant), "a ***sto|ne*** here");
+        assert_eq!(done("- it's| wet", bold), "- **it's**| wet");
+        assert_eq!(done("- **it's**| wet", bold), "- it's| wet");
+        assert_eq!(done("- **it's**| wet", slant), "- ***it's***| wet");
+        assert_eq!(done("- ***it's***| wet", bold), "- *it's*| wet");
+        assert_eq!(done("a  | b", bold), "a  **|** b");
+        assert_eq!(done("a  **|** b", bold), "a  | b");
+        assert_eq!(done("a ^stone| here", bold), "a **^stone|** here");
+        assert_eq!(md_word("one-two' x", 3), Some((0, 7)));
+        assert_eq!(md_word("one  two", 4), None);
+        assert_eq!(md_emphasis_at("a **bc** d", 5, 6, "**"), Some((2, 6)));
+        assert_eq!(md_emphasis_at("a **bc** d", 1, 5, "**"), None);
+        let on = |at: usize, mark: &str| md_emphasis_on("a **bc** d", at, at, mark);
+        assert_eq!([1, 2, 4, 6, 8, 9].map(|at| on(at, "**")), [false, false, true, true, true, false]);
+        assert!(!on(5, "*") && !on(8, "*"));
+        assert!(md_emphasis_on("a ****", 4, 4, "**") && !md_emphasis_on("a ****", 6, 6, "**"));
     }
 }

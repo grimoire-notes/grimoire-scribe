@@ -15,6 +15,7 @@ use super::*;
 use crate::notemd::Carry;
 use crate::textedit::{History, TextBuf};
 use crate::textkeys::{edit_act, edit_key_of, edit_record, Dialect, Did, EditKey, EditParts};
+use crate::notemd::LineKind;
 use std::time::Instant;
 
 /// A pause in typing this long cleans what the fast refreshes left (textview.rs's).
@@ -85,6 +86,8 @@ enum Part {
     None,
     /// the keyboard
     Keys,
+    /// the bar at the top (textbar.rs)
+    Bar,
     /// the box typed in: the text from where the pen came down is selected as it moves
     Words,
     /// the page: a tap there, or a box's width drawn
@@ -97,13 +100,15 @@ pub(super) struct TextTool {
     pub(super) on: bool,
     typing: Option<Box<Typing>>,
     pub(super) kb: Keyboard,
+    /// the bar at the top, while a box is typed in (textbar.rs)
+    pub(super) bar: TextBar,
     /// the last box was typed in with a paired keyboard: the next one opens without the one on the screen
     paired: bool,
     /// the paired keyboard is read although Shortcuts is off: given back as the box is left
     keys_forced: bool,
     hold: Option<Hold>,
     part: Part,
-    press: Press,
+    pub(super) press: Press,
     down_at: u32,
     /// the box's width being drawn: its outline, screen px
     drawn: Rect,
@@ -112,8 +117,9 @@ pub(super) struct TextTool {
     view_set: (f32, f32, f32),
     /// where the toolbar goes back to
     panel: Rect,
-    /// the screen's part to clean at the next pause, and when
+    /// the screen's parts to clean at the next pause (the page's and the bar's), and when
     settle: Rect,
+    settle_bar: Rect,
     settle_at: u32,
     /// what the last key took until its refresh was handed over (us), and the area of that refresh: the runner's
     took: (u64, Rect),
@@ -124,6 +130,11 @@ impl TextTool {
     pub(super) fn typing(&self) -> bool {
         self.typing.is_some()
     }
+}
+
+/// The box typed in as it is on the page, and its text with the caret.
+pub(super) fn typing_box(a: &App) -> Option<(&TextBox, &TextBuf)> {
+    typing_ref(a).map(|e| (&e.b, &e.buf))
 }
 
 fn typing_ref(a: &App) -> Option<&Typing> {
@@ -192,8 +203,9 @@ fn typing_open(a: &mut App, b: TextBox, at: Option<(i32, i32)>) -> bool {
     s.text_visit = Some(Box::new(v));
     s.tt.typing = Some(e);
     s.tt.view_was = None;
-    (s.tt.settle, s.tt.settle_at) = (RECT_EMPTY, 0);
+    settled(&mut s.tt);
     text_panel(s);
+    bar_layout(a);
     if !app_shortcuts_on(a) && !ed_ref(a).tt.keys_forced {
         // (a paired keyboard is read while a box is typed in, Shortcuts on or off: as in a text note)
         input_shortcuts_enable(true);
@@ -226,6 +238,14 @@ fn keys_up(a: &mut App) {
     }
 }
 
+/// The keyboard asked for with the bar's button, or put away with it.
+pub(super) fn keys_asked(a: &mut App, up: bool) {
+    if up {
+        ed(a).tt.paired = false;
+    }
+    keys_toggle(a, up);
+}
+
 /// The keyboard put away or brought back while the box stays open: the page goes where the caret then shows.
 fn keys_toggle(a: &mut App, up: bool) {
     if up {
@@ -256,7 +276,8 @@ pub(super) fn text_gone(a: &mut App) -> bool {
     s.tt.hold = None;
     s.tt.part = Part::None;
     s.tt.drawn = RECT_EMPTY;
-    (s.tt.settle, s.tt.settle_at) = (RECT_EMPTY, 0);
+    s.tt.bar = TextBar::default();
+    settled(&mut s.tt);
     keyboard_close(&mut s.tt.kb);
     s.panel = std::mem::replace(&mut s.tt.panel, RECT_EMPTY);
     if s.owner == Owner::Text {
@@ -284,11 +305,16 @@ pub(super) fn text_view_room(a: &App) -> f32 {
     if ed_ref(a).tt.typing.is_some() { a.h as f32 * 0.7 } else { 0.0 }
 }
 
+/// Nothing waits for the clean.
+fn settled(tt: &mut TextTool) {
+    (tt.settle, tt.settle_bar, tt.settle_at) = (RECT_EMPTY, RECT_EMPTY, 0);
+}
+
 /// The rows of the screen a box can be typed in: under the bar, over the keyboard.
 fn typing_rows(a: &App) -> (i32, i32) {
     let s = ed_ref(a);
     let foot = if s.tt.kb.open { s.tt.kb.area.y } else { a.h };
-    (status_reserved(a), foot)
+    ((s.tt.bar.rect.y + s.tt.bar.rect.h).max(status_reserved(a)), foot)
 }
 
 /// Moves the page so that the caret is in sight, over the keyboard, with room for a few lines more. Whether it moved.
@@ -326,7 +352,7 @@ fn typing_view(a: &mut App) -> bool {
     }
     s.tt.view_was.get_or_insert(was);
     s.tt.view_set = (s.zoom, s.ox, s.oy);
-    (s.tt.settle, s.tt.settle_at) = (RECT_EMPTY, 0); // (the whole screen is drawn in grays)
+    settled(&mut s.tt); // (the whole screen is drawn in grays)
     true
 }
 
@@ -352,6 +378,7 @@ pub(super) fn text_view_reset(a: &mut App) {
     if s.tt.kb.open {
         s.tt.kb.area = keyboard_area(&s.tt.kb, screen);
     }
+    bar_layout(a);
     typing_view(a);
 }
 
@@ -446,6 +473,39 @@ fn refused(a: &mut App, why: TextRefused) {
     );
 }
 
+/// f changes the text typed in (false: nothing changed), one step of its own undo; shown as a key's work is.
+pub(super) fn typing_do(a: &mut App, f: impl FnOnce(&mut TextBuf) -> bool) {
+    let from = Instant::now();
+    let was = overlay(a);
+    // (a paste's kind: a step of its own)
+    let (_, drawn) = typing_step(a, EditKey::Kb(KbInput::Paste), now_ms(), |e| if f(&mut e.buf) { Did::Edited } else { Did::Nothing });
+    typing_shown(a, &was, drawn, from);
+}
+
+/// f changes the box typed in, not its text: its size, its face, the side its lines are set at. The text's own undo does
+/// not know of it; the page's does, once the box is left.
+pub(super) fn typing_style(a: &mut App, f: impl FnOnce(&mut TextBox)) {
+    let from = Instant::now();
+    let was = overlay(a);
+    let Some(mut e) = ed(a).tt.typing.take() else { return };
+    let Some(mut v) = ed(a).text_visit.take() else {
+        ed(a).tt.typing = Some(e);
+        return;
+    };
+    let mut b = TextBox { text: e.buf.text().to_string(), ..e.b.clone() };
+    f(&mut b);
+    match text_type(a, &mut v, b, e.first, &e.lay) {
+        Ok((b, lay)) => (e.b, e.lay) = (b, lay),
+        Err(why) => refused(a, why),
+    }
+    typing_scroll(a, &mut v, &mut e);
+    let drawn = v.fresh();
+    let s = ed(a);
+    s.text_visit = Some(v);
+    s.tt.typing = Some(e);
+    typing_shown(a, &was, drawn, from);
+}
+
 /// Key `key`, `n` times (a held one), and what it did shown in one refresh.
 fn typing_key(a: &mut App, key: EditKey, n: u32, t: u32) -> Did {
     let from = Instant::now();
@@ -511,6 +571,17 @@ pub(super) fn text_key(a: &mut App, ev: &InEvent) -> bool {
     if !ed_ref(a).tt.typing() || covered(ed_ref(a)) {
         return false;
     }
+    if ev.value == 1 && faces_close(a) {
+        return true;
+    }
+    if let Some(did) = bar_key(ev.value, ev.key_mods) {
+        ed(a).tt.hold = None;
+        match did {
+            BarKey::Button(b) => bar_act(a, b),
+            BarKey::Lines(k) => typing_lines(a, k),
+        }
+        return true;
+    }
     let Some(key) = edit_key_of(ev.value, ev.key_mods) else { return false };
     if matches!(key, EditKey::Kb(KbInput::Char(_))) {
         ed(a).tt.paired = true;
@@ -535,6 +606,27 @@ pub(super) fn text_key(a: &mut App, ev: &InEvent) -> bool {
     true
 }
 
+/// What the bar's buttons do, from a paired keyboard.
+enum BarKey {
+    Button(TextBtn),
+    Lines(LineKind),
+}
+
+/// Ctrl+1, 2 and 3 a heading, Ctrl+0 plain lines; Ctrl+L a list, Ctrl+Shift+L tasks.
+fn bar_key(code: i32, mods: u32) -> Option<BarKey> {
+    let has = |m: i32| mods & m as u32 != 0;
+    if !(has(KEYMOD_CTRL) || has(KEYMOD_META)) || has(KEYMOD_ALT) {
+        return None;
+    }
+    Some(match (code, has(KEYMOD_SHIFT)) {
+        (38, false) => BarKey::Button(TextBtn::List),
+        (38, true) => BarKey::Button(TextBtn::Task),
+        (11, false) => BarKey::Lines(LineKind::Plain),
+        (2..=4, false) => BarKey::Lines(LineKind::Heading((code - 1) as u8)),
+        _ => return None,
+    })
+}
+
 /// A key let go: its hold ends.
 pub(super) fn text_key_up(a: &mut App, ev: &InEvent) {
     let s = ed(a);
@@ -552,6 +644,7 @@ pub(super) fn text_action(a: &mut App, action: i32) -> Option<bool> {
     match action {
         SHORTCUT_UNDO => Some(typing_key(a, EditKey::Undo, 1, now_ms()) != Did::Nothing),
         SHORTCUT_REDO => Some(typing_key(a, EditKey::Redo, 1, now_ms()) != Did::Nothing),
+        SHORTCUT_CLOSE_MENU | SHORTCUT_GO_BACK | SHORTCUT_BACK if faces_close(a) => Some(true),
         SHORTCUT_CLOSE_MENU | SHORTCUT_GO_BACK | SHORTCUT_BACK | SHORTCUT_TEXT => Some(text_leave(a)),
         _ if VIEW_ACTIONS.contains(&action) => None,
         _ => {
@@ -568,9 +661,14 @@ fn pen_erases(s: &EditorState, ev: &InEvent) -> bool {
     ev.eraser || s.hold_eraser || ev.side_button
 }
 
-/// Whether a contact is on the keyboard of the box typed in.
-pub(super) fn text_keys_at(s: &EditorState, ev: &InEvent) -> bool {
-    s.tt.typing() && s.tt.kb.open && rect_contains(s.tt.kb.area, ev.x as i32, ev.y as i32)
+fn keys_at(s: &EditorState, x: i32, y: i32) -> bool {
+    s.tt.typing() && s.tt.kb.open && rect_contains(s.tt.kb.area, x, y)
+}
+
+/// Whether (x, y) is on the bar or the keyboard of the box typed in.
+pub(super) fn text_over_at(s: &EditorState, x: f32, y: f32) -> bool {
+    let (x, y) = (x as i32, y as i32);
+    bar_at(s, x, y) || keys_at(s, x, y)
 }
 
 /// Whether the pen coming down on the page is the tool's.
@@ -578,9 +676,11 @@ pub(super) fn text_takes_pen(s: &EditorState, ev: &InEvent) -> bool {
     s.tt.on && !pen_erases(s, ev)
 }
 
-/// A contact came down that is the tool's (text_keys_at, text_takes_pen): Owner::Text until it is lifted.
+/// A contact came down that is the tool's (text_over_at, text_takes_pen): Owner::Text until it is lifted.
 pub(super) fn text_down(a: &mut App, ev: &InEvent) {
-    let part = if text_keys_at(ed_ref(a), ev) {
+    let part = if bar_at(ed_ref(a), ev.x as i32, ev.y as i32) {
+        Part::Bar
+    } else if keys_at(ed_ref(a), ev.x as i32, ev.y as i32) {
         Part::Keys
     } else if in_typing(a, ev.x, ev.y) {
         Part::Words
@@ -594,6 +694,7 @@ pub(super) fn text_down(a: &mut App, ev: &InEvent) {
     press_begin(&mut s.tt.press, ev.x, ev.y, ev.t_ms);
     match part {
         Part::Keys => keys_pointer(a, 0, ev),
+        Part::Bar => bar_pointer(a, 0, ev),
         Part::Words => {
             typing_place(a, ev.x, ev.y, ev.key_mods & KEYMOD_SHIFT as u32 != 0);
         }
@@ -614,6 +715,10 @@ pub(super) fn text_pointer(a: &mut App, ph: i32, ev: &InEvent) {
         return;
     }
     press_move(&mut ed(a).tt.press, ev.x, ev.y);
+    if part == Part::Bar {
+        bar_pointer(a, ph, ev);
+        return;
+    }
     let gone = touch_cancelled(ev);
     match part {
         Part::Words if ph == 1 && ed_ref(a).tt.press.moved => typing_place(a, ev.x, ev.y, true),
@@ -817,11 +922,22 @@ pub(super) fn text_draw(a: &mut App, r: Rect) {
     c.clip = clip;
 }
 
-/// The keyboard where it meets r, over the page and under every sheet (compose).
+/// The keyboard and the bar where they meet r, over the page and under every sheet (compose).
 pub(super) fn text_draw_keys(a: &mut App, r: Rect) {
-    if !ed_ref(a).tt.typing() || !ed_ref(a).tt.kb.open {
+    if !ed_ref(a).tt.typing() {
         return;
     }
+    if ed_ref(a).tt.kb.open {
+        draw_keys(a, r);
+    }
+    let top = dock_top_y(a);
+    if ed_ref(a).tt.bar.rect.y != top && rect_contains_rect(r, Rect { x: 0, y: 0, w: a.w, h: a.h }) {
+        bar_layout(a); // (the clock's bar over it came or went)
+    }
+    bar_draw(a, r);
+}
+
+fn draw_keys(a: &mut App, r: Rect) {
     let App { screen, ed, w, h, toast_floor, .. } = a;
     let kb = &mut ed.as_deref_mut().unwrap().tt.kb;
     if rect_overlaps(r, kb.area) {
@@ -854,10 +970,15 @@ fn outline_changed(was: Rect, now: Rect) -> Rect {
 /// What a key changed, on the screen: the page's lines `drawn` (page px), the caret, the selection and the outline that
 /// were `was`. One fast refresh of the part they are in, or two when they are far apart; the page moved first where the
 /// caret went out of sight.
+/// Then the bar's buttons that say something else now.
 fn typing_shown(a: &mut App, was: &Overlay, drawn: Rect, from: Instant) {
-    if !ed_ref(a).tt.typing() {
-        return;
+    if ed_ref(a).tt.typing() {
+        lines_shown(a, was, drawn, from);
+        bar_update(a);
     }
+}
+
+fn lines_shown(a: &mut App, was: &Overlay, drawn: Rect, from: Instant) {
     if typing_view(a) {
         compose_all(a, RefreshMode::Ui);
         app_flush(a);
@@ -889,8 +1010,20 @@ fn typing_shown(a: &mut App, was: &Overlay, drawn: Rect, from: Instant) {
     }
     let s = ed(a);
     s.tt.settle = rect_union(s.tt.settle, all);
-    s.tt.settle_at = now_ms().wrapping_add(SETTLE_MS).max(1);
+    settle_later(&mut s.tt);
     s.tt.took = (from.elapsed().as_micros() as u64, all);
+}
+
+/// The clean comes this long after the last thing drawn fast.
+fn settle_later(tt: &mut TextTool) {
+    tt.settle_at = now_ms().wrapping_add(SETTLE_MS).max(1);
+}
+
+/// Part r of the bar was drawn fast: it is cleaned with the text at the next pause.
+pub(super) fn bar_settle(a: &mut App, r: Rect) {
+    let tt = &mut ed(a).tt;
+    tt.settle_bar = rect_union(tt.settle_bar, r);
+    settle_later(tt);
 }
 
 // ---- the time between ----
@@ -921,9 +1054,10 @@ pub(super) fn text_tick(a: &mut App, now: u32) {
     }
     let s = ed(a);
     if s.tt.settle_at != 0 && s.tt.hold.is_none() && s.owner == Owner::None && (now.wrapping_sub(s.tt.settle_at) as i32) >= 0 {
-        s.tt.settle_at = 0;
-        let r = std::mem::replace(&mut s.tt.settle, RECT_EMPTY);
-        if !rect_is_empty(r) {
+        let parts = [s.tt.settle, s.tt.settle_bar];
+        settled(&mut s.tt);
+        for r in parts.into_iter().filter(|r| !rect_is_empty(*r)) {
+            app_flush(a); // (each on its own: the page between them is clean)
             app_invalidate(a, r, RefreshMode::Ui);
         }
     }
@@ -934,7 +1068,7 @@ pub(super) fn text_tick(a: &mut App, now: u32) {
 /// `editor.texttool.KEY`: on, typing (the box typed in: its id, 0 one with nothing in it, empty for none), text, caret,
 /// anchor, selection, first (its first line shown), lines, undo (the text's own steps), kb (1: the keyboard is up),
 /// outline, caret_at (screen px), took (how long the last key took until its refresh was handed over, us), area (what
-/// that refresh covered, w x h), rest (1: nothing waits for the clean).
+/// that refresh covered, w x h), rest (1: nothing waits for the clean), bar.NAME (textbar.rs bar_probe).
 pub(super) fn text_tool_probe(a: &App, key: &str) -> Option<String> {
     let s = ed_ref(a);
     let rect = |r: Rect| if rect_is_empty(r) { String::new() } else { format!("{},{},{},{}", r.x, r.y, r.w, r.h) };
@@ -946,6 +1080,9 @@ pub(super) fn text_tool_probe(a: &App, key: &str) -> Option<String> {
         "rest" => return Some(((s.tt.settle_at == 0) as i32).to_string()),
         "typing" if s.tt.typing.is_none() => return Some(String::new()),
         _ => {}
+    }
+    if let Some(k) = key.strip_prefix("bar.") {
+        return bar_probe(a, k);
     }
     let e = typing_ref(a)?;
     Some(match key {
@@ -963,8 +1100,8 @@ pub(super) fn text_tool_probe(a: &App, key: &str) -> Option<String> {
     })
 }
 
-/// Where `tap panel texttool.NAME` taps: `key.K`, a key of the keyboard (done, del, cancel, shift, a character), or
-/// `caret`.
+/// Where `tap panel texttool.NAME` taps: `key.K`, a key of the keyboard (done, del, cancel, shift, a character),
+/// `bar.NAME`, a button of the bar (bar_point), or `caret`.
 pub(super) fn text_tool_point(a: &App, name: &str) -> Option<(f32, f32)> {
     let s = ed_ref(a);
     if let Some(k) = name.strip_prefix("key.") {
@@ -972,7 +1109,7 @@ pub(super) fn text_tool_point(a: &App, name: &str) -> Option<(f32, f32)> {
     }
     let r = match name {
         "caret" => caret_at(a)?,
-        _ => return None,
+        _ => bar_point(s, name.strip_prefix("bar.")?)?,
     };
     Some(((r.x + r.w / 2) as f32, (r.y + r.h / 2) as f32))
 }

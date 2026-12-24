@@ -50,6 +50,19 @@ pub fn text_family(face: u16) -> usize {
     FONT_FAMILIES.iter().position(|f| f.id == id).unwrap_or(0)
 }
 
+impl TextBox {
+    /// The letters' size, hundredths of a millimetre.
+    pub fn size_hmm(&self, dpi: f32) -> i32 {
+        (self.em() * 2540.0 / dpi).round() as i32
+    }
+    pub fn set_size_hmm(&mut self, hmm: i32, dpi: f32) {
+        self.size = (hmm as f32 * dpi / 2540.0 * T16 as f32).round() as u32;
+    }
+    pub fn size_mm(&self, dpi: f32) -> f32 {
+        self.size_hmm(dpi) as f32 / 100.0
+    }
+}
+
 /// How much larger a heading of `level` is, in hundredths.
 fn heading_scale(level: u8) -> i32 {
     match level {
@@ -687,7 +700,8 @@ pub fn page_text_set(p: &mut Page, b: TextBox, dpi: f32) -> Result<Option<TextBo
 /// close rule). Its text is empty and its id 0: page_text_set puts it down once there is some.
 pub fn page_text_new_box(p: &Page, x: i32, y: i32, dpi: f32) -> TextBox {
     let px = |hmm: i64| lyt_mm_px(hmm, dpi);
-    let mut b = TextBox { size: (TEXT_SIZE_HMM as f32 * dpi / 2540.0 * T16 as f32).round() as u32, ..Default::default() };
+    let mut b = TextBox::default();
+    b.set_size_hmm(TEXT_SIZE_HMM, dpi);
     let (mut rules, mut r) = (None, None);
     if let Some((doc, vars)) = lyt_of_page(p) {
         if let Some((node, cell, t)) = lyt_text_at(&doc, &vars, p.w, p.h, dpi, x, y) {
@@ -698,9 +712,9 @@ pub fn page_text_new_box(p: &Page, x: i32, y: i32, dpi: f32) -> TextBox {
         rules = paper_text_rules(p.paper, p.h, dpi);
     }
     let r = r.unwrap_or_else(|| {
-        // (right of the margin, when the tap is there or near it; to 8 mm from the side)
+        // (right of the margin, when the tap is there or near it; to 8 mm from the side, and at least 60 mm wide)
         let m = paper_text_margin(p.paper, p.w, dpi) + px(200);
-        let left = if x < m + px(800) && x > m - px(800) && m > px(200) { m } else { x.min(p.w - px(2500)).max(px(300)) };
+        let left = if x < m + px(800) && x > m - px(800) && m > px(200) { m } else { x.min(p.w - px(800) - px(6000)).max(px(300)) };
         let top = match &rules {
             Some(t) => t.y(t.at(y) - 1) + 1,
             None => y - (b.em() * 0.6) as i32,

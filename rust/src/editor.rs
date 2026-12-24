@@ -36,10 +36,12 @@ const LINK_BOX_MIN_MM: f32 = 5.0;
 // needs doubles, so a long scribble around an area costs a bounded memory and compose.
 mod select;
 mod text;
+mod textbar;
 mod texttool;
 use select::*;
 pub use text::editor_text_script;
 use text::*;
+use textbar::*;
 use texttool::*;
 use std::collections::HashSet;
 
@@ -15066,7 +15068,7 @@ pub fn editor_control_at(a: &App, x: f32, y: f32) -> bool {
     if !s.open || corner_sheet_open(s) {
         return true;
     }
-    if rect_contains(s.panel, x as i32, y as i32) || phase2_surface_at(s, x as i32, y as i32) {
+    if rect_contains(s.panel, x as i32, y as i32) || phase2_surface_at(s, x as i32, y as i32) || text_over_at(s, x, y) {
         return true;
     }
     if status_hit(a, x, y) {
@@ -16046,7 +16048,7 @@ fn editor_event_in(a: &mut App, ev: &InEvent) {
             // The strip takes a finger or the pen: its Cancel, or nothing (never the lasso).
             s.owner = Owner::Strip;
             strip_pointer(a, 0, ev);
-        } else if text_keys_at(s, ev) {
+        } else if text_over_at(s, ev.x, ev.y) {
             text_down(a, ev);
         } else if rect_contains(s.panel, ev.x as i32, ev.y as i32) {
             s.owner = Owner::Panel;
