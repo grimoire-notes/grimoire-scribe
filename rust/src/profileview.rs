@@ -244,7 +244,7 @@ fn block(word: &str) -> Option<&'static Block> {
 }
 
 /// Between a label and what stands beside it, and between two things side by side.
-const AIR: i32 = 16;
+pub(crate) const AIR: i32 = 16;
 const BETWEEN: i32 = 40;
 /// A heading's line in its row, which the line under the owner's hand keeps to where the two stand side by side.
 const RULE: i32 = 48;
@@ -419,7 +419,7 @@ fn ink_key(g: &Group, scale: f32, w: i32, h: i32) -> u64 {
     key
 }
 /// An ink drawing as a picture `scale` times its own size, no larger than w by h.
-fn ink_picture(g: &Group, scale: f32, w: i32, h: i32) -> Option<Rc<Canvas>> {
+pub(crate) fn ink_picture(g: &Group, scale: f32, w: i32, h: i32) -> Option<Rc<Canvas>> {
     let key = ink_key(g, scale, w, h);
     let had = INKS.with(|inks| {
         let mut inks = inks.borrow_mut();
@@ -520,7 +520,7 @@ pub(crate) fn profile_face_forget() {
     FACE.with(|face| *face.borrow_mut() = None);
 }
 /// Pixels in the middle of r, at a whole number of the canvas's a cell, or of `unit` of them where there is room for one.
-fn cells(c: &mut Canvas, r: Rect, g: &PixGrid, unit: i32) {
+pub(crate) fn cells(c: &mut Canvas, r: Rect, g: &PixGrid, unit: i32) {
     let cell = (r.w / g.w).min(r.h / g.h).max(1);
     let cell = if cell > unit { cell / unit * unit } else { cell };
     let (x, y) = (r.x + (r.w - cell * g.w) / 2, r.y + (r.h - cell * g.h) / 2);
@@ -540,7 +540,7 @@ fn ink_height(g: &Group, w: i32) -> i32 {
 }
 
 /// Lays ink on what is there: its dark parts, never its white ground.
-fn lay_ink(c: &mut Canvas, ink: &Canvas, x: i32, y: i32) {
+pub(crate) fn lay_ink(c: &mut Canvas, ink: &Canvas, x: i32, y: i32) {
     let at = rect_intersect(Rect::new(x, y, ink.w, ink.h), c.clip);
     for py in at.y..at.y + at.h {
         for px in at.x..at.x + at.w {
@@ -562,7 +562,7 @@ pub const HAND_W: i32 = 612;
 pub const PICTURE_SIDE: i32 = 384;
 
 /// The white the first letter of `t` keeps before it.
-fn white_before(f: FontFace, px: f32, t: &str) -> i32 {
+pub(crate) fn white_before(f: FontFace, px: f32, t: &str) -> i32 {
     let first: String = t.chars().take(1).collect();
     let (asc, w) = (font_ascent(f, px), font_measure(f, px, &first));
     let mut c = Canvas::default();
@@ -574,7 +574,7 @@ fn white_before(f: FontFace, px: f32, t: &str) -> i32 {
 }
 
 /// How high a capital is.
-fn capital(f: FontFace, px: f32) -> i32 {
+pub(crate) fn capital(f: FontFace, px: f32) -> i32 {
     let (asc, w) = (font_ascent(f, px), font_measure(f, px, "H"));
     let mut c = Canvas::default();
     if canvas_init(&mut c, w.max(1), asc.max(1)) != 0 {
@@ -920,11 +920,11 @@ fn lay_sticker(c: &mut Canvas, ink: &Canvas, r: Rect) {
 // ---- the ledger ----
 
 /// A line of the ledger: its label, and its value, in pieces that may go on a second line.
-struct Fact {
-    label: &'static str,
-    value: Vec<String>,
+pub(crate) struct Fact {
+    pub label: &'static str,
+    pub value: Vec<String>,
     /// false: words in the place of a number that is still to come
-    known: bool,
+    pub known: bool,
 }
 
 /// The ledger's lines, by their ids in profile.ini, in their order.
@@ -949,40 +949,61 @@ pub fn ledger_label(id: &str) -> &'static str {
     }
 }
 
-/// The lines there are to show, in their order: what the owner hid is left out, and what is not known, unless it is being
-/// counted for the first time.
-fn facts(v: &View) -> Vec<Fact> {
+/// What a line of the ledger says, as it is counted: its words are made where it is read, in the reader's language.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum FactValue {
+    Count(u64),
+    /// a pen, by ToolKind's number
+    Tool(i32),
+    /// what the pages are mostly for, the most first, each with its share in percent
+    Mostly(Vec<(InkKind, u32)>),
+    Since(Month),
+}
+/// How many of the kinds the ledger names.
+pub(crate) const MOSTLY_MAX: usize = 3;
+
+/// What is known of the ledger's lines, by their ids and in their order; what the owner hid is left out.
+pub fn fact_values(v: &View) -> Vec<(&'static str, FactValue)> {
     let p = v.profile;
     let n = p.numbers.as_ref();
-    // TRANSLATORS: in the place of a number on the profile page while the pages are being counted for the first time.
-    let counting = c_("profile", "Counting...");
-    let wait = || v.counting.then(|| vec![counting.to_string()]);
-    let count = |f: fn(&Numbers) -> u64| n.map(|n| vec![count_text(f(n))]).or_else(wait);
-    let tool = match n {
-        Some(n) => n.pen.filter(|t| (0..TOOL_COUNT as i32).contains(t)).map(|t| vec![tool_label(ToolKind(t)).to_string()]),
-        None => wait(),
-    };
-    let mostly = match n {
-        Some(n) => {
-            let t = InkTotals { pages: n.kinds, ..InkTotals::default() };
-            // (what they are mostly for: the first three)
-            Some(t.mostly().into_iter().take(3).map(|(k, share)| cformat!(kind_words(k), share)).collect::<Vec<_>>()).filter(|v| !v.is_empty())
+    let value = |id: &str| match id {
+        "tool" => n?.pen.filter(|t| (0..TOOL_COUNT as i32).contains(t)).map(FactValue::Tool),
+        "strokes" => Some(FactValue::Count(n?.strokes)),
+        "pages" => Some(FactValue::Count(n?.pages)),
+        "notebooks" => n.map(|n| n.notebooks).or(v.books).map(FactValue::Count),
+        "mostly" => {
+            let t = InkTotals { pages: n?.kinds, ..InkTotals::default() };
+            Some(t.mostly().into_iter().take(MOSTLY_MAX).collect::<Vec<_>>()).filter(|m| !m.is_empty()).map(FactValue::Mostly)
         }
-        None => wait(),
+        "since" => p.since.map(FactValue::Since),
+        _ => None,
     };
-    let lines = [
-        ("tool", tool),
-        ("strokes", count(|n| n.strokes)),
-        ("pages", count(|n| n.pages)),
-        ("notebooks", n.map(|n| n.notebooks).or(v.books).map(|n| vec![count_text(n)])),
-        ("mostly", mostly),
-        ("since", p.since.map(|m| vec![month_text(m, false)])),
-    ];
-    let shown = |(id, value): (&str, Option<Vec<String>>)| {
-        let value = value.filter(|_| !p.hide.iter().any(|h| h == id))?;
-        Some(Fact { label: ledger_label(id), known: value[0] != counting, value })
+    LEDGER_LINES.into_iter().filter(|id| !p.hide.iter().any(|h| h == id)).filter_map(|id| Some((id, value(id)?))).collect()
+}
+/// It in words, in pieces that may go on a second line.
+pub(crate) fn fact_words(value: &FactValue) -> Vec<String> {
+    match value {
+        FactValue::Count(n) => vec![count_text(*n)],
+        FactValue::Tool(t) => vec![tool_label(ToolKind(*t)).to_string()],
+        FactValue::Mostly(m) => m.iter().map(|(k, share)| cformat!(kind_words(*k), *share)).collect(),
+        FactValue::Since(m) => vec![month_text(*m, false)],
+    }
+}
+
+/// The lines there are to show, in their order: what is known (`fact_values`), and while the pages are counted for the first
+/// time the ones that wait for it.
+fn facts(v: &View) -> Vec<Fact> {
+    let known = fact_values(v);
+    let wait = v.counting && v.profile.numbers.is_none();
+    let line = |id: &'static str| {
+        if let Some((_, value)) = known.iter().find(|k| k.0 == id) {
+            return Some(Fact { label: ledger_label(id), value: fact_words(value), known: true });
+        }
+        let waits = wait && !matches!(id, "notebooks" | "since") && !v.profile.hide.iter().any(|h| h == id);
+        // TRANSLATORS: in the place of a number on the profile page while the pages are being counted for the first time.
+        waits.then(|| Fact { label: ledger_label(id), value: vec![c_("profile", "Counting...").to_string()], known: false })
     };
-    lines.into_iter().filter_map(shown).collect()
+    LEDGER_LINES.into_iter().filter_map(line).collect()
 }
 
 /// The ledger as it reads, a | between its lines: for the probes.
@@ -1024,7 +1045,7 @@ struct Set {
 /// The value of `f` at `px` beside its label, with a leader of three dots and their air between them, and what does not go
 /// there on a line under it: whole shares of the pages, or the words of a name (`two`). None where that does not hold it;
 /// the smallest shares may go.
-fn ledger_line(f: &Fact, px: f32, w: i32, two: bool) -> Option<Vec<String>> {
+pub(crate) fn ledger_line(f: &Fact, px: f32, w: i32, two: bool) -> Option<Vec<String>> {
     let width = |t: &str| font_measure(FontFace::Regular, px, t);
     let room = w - width(f.label) - LEAD;
     let shares = f.value.len() > 1;
@@ -1118,7 +1139,7 @@ const SEAL_CELL: i32 = 288;
 const SEAL_BETWEEN: i32 = 20;
 
 /// The marks that were earned and are known here, in the order they came.
-fn marks(v: &View) -> Vec<(&'static Mark, Option<Month>)> {
+pub(crate) fn marks(v: &View) -> Vec<(&'static Mark, Option<Month>)> {
     v.profile.stamps.iter().filter_map(|s| Some((MARKS.iter().find(|m| m.id == s.id)?, s.month))).collect()
 }
 

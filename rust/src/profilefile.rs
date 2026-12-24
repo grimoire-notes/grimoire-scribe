@@ -52,10 +52,10 @@ pub struct Month {
     pub m: u8,
 }
 impl Month {
-    fn parse(s: &str) -> Option<Month> {
+    pub(crate) fn parse(s: &str) -> Option<Month> {
         civil_parse_month(s).map(|(y, m)| Month { y, m })
     }
-    fn text(self) -> String {
+    pub(crate) fn text(self) -> String {
         civil_month_text(self.y, self.m)
     }
 }
@@ -159,6 +159,10 @@ pub struct Profile {
     pub works: [String; PROFILE_WORKS],
     pub covers: [String; PROFILE_COVERS],
     pub stickers: Vec<StickerPlace>,
+    /// the ledger's lines and the marks chosen for the card (profilecard.rs), by their ids; None while none were chosen, and
+    /// empty where none is to be on it
+    pub card_facts: Option<Vec<String>>,
+    pub card_stamps: Option<Vec<String>>,
     /// the lines with a key this version does not know, or with an id that none of its own is written like
     pub(crate) other: Vec<String>,
     pub(crate) keep: Keep,
@@ -207,9 +211,14 @@ fn lines(b: &[u8]) -> Option<(u32, impl Iterator<Item = &str>)> {
 }
 
 /// A word as the texts have them: a few letters, digits and dashes.
-fn word(s: &str) -> Option<String> {
+pub(crate) fn word(s: &str) -> Option<String> {
     let ok = !s.is_empty() && s.len() <= 32 && s.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-');
     ok.then(|| s.to_string())
+}
+
+/// Several of them on one line, with spaces between; one this version does not know stays among them.
+fn words(v: &str) -> Vec<String> {
+    v.split(' ').filter(|w| !w.is_empty()).take(LINES_MAX).map(str::to_string).collect()
 }
 
 /// The place `n` of a key that ends in one ("work-2"), counted from 0, of `max`.
@@ -260,7 +269,10 @@ fn parse(b: &[u8]) -> Option<Profile> {
                     p.off.push(BlockLine { word, choices: rest.to_string() });
                 }
             }
-            "hide" => p.hide = v.split(' ').filter(|w| !w.is_empty()).take(LINES_MAX).map(str::to_string).collect(),
+            "hide" => p.hide = words(v),
+            // (an empty one: none of them is on the card)
+            "card-facts" => p.card_facts = Some(words(v)),
+            "card-stamps" => p.card_stamps = Some(words(v)),
             "stamp" => {
                 let (first, after) = rest.split_once(' ').unwrap_or((rest, ""));
                 let month = Month::parse(first);
@@ -315,6 +327,11 @@ pub(crate) fn text(p: &Profile) -> String {
         line("off", format!("{} {}", b.word, b.choices).trim_end());
     }
     line("hide", &p.hide.join(" "));
+    for (key, chosen) in [("card-facts", &p.card_facts), ("card-stamps", &p.card_stamps)] {
+        if let Some(chosen) = chosen {
+            line(key, if chosen.is_empty() { " ".to_string() } else { chosen.join(" ") }.as_str());
+        }
+    }
     for (stem, titles) in [("work", &p.works[..]), ("cover", &p.covers[..])] {
         for (i, t) in titles.iter().enumerate() {
             line(&format!("{stem}-{}", i + 1), &profile_text(t, PROFILE_TITLE_MAX));
@@ -568,7 +585,11 @@ const THIN_MS: i64 = 200;
 /// Ink for the page, without the points that say nothing: a pen's are a few hundred a second, and where the ones between two
 /// others are on the way from one to the other, as hard and as tilted, the line is the same without them. Pixel art is cell by
 /// cell, and the Spray is what the time makes it: they stay as they are.
-pub fn ink_thinned(mut g: Group) -> Group {
+pub fn ink_thinned(g: Group) -> Group {
+    ink_thinned_by(g, 1.0)
+}
+/// The same with a line `k` times as far from the one that was written: for ink that has to be small, on a card.
+pub(crate) fn ink_thinned_by(mut g: Group, k: f32) -> Group {
     for s in &mut g.strokes {
         let tool = stroke_render_tool(s);
         if s.pts.len() < 3 || tool == TOOL_SPRAY || brush_cells(tool, stroke_tip(s)) {
@@ -576,15 +597,15 @@ pub fn ink_thinned(mut g: Group) -> Group {
         }
         // (so much of the pressure is half a px of the line's width)
         let hard = (0.5 / mm_to_px(s.params.size_max_mm, 300.0).max(1.0)).clamp(0.004, 0.03);
-        s.pts = thinned(&s.pts, hard);
+        s.pts = thinned(&s.pts, k, hard);
     }
     g
 }
-fn thinned(pts: &[PenSample], hard: f32) -> Vec<PenSample> {
+fn thinned(pts: &[PenSample], k: f32, hard: f32) -> Vec<PenSample> {
     let (mut kept, mut from) = (vec![pts[0]], 0);
     while from + 1 < pts.len() {
         let mut to = from + 1;
-        while to + 1 < pts.len() && to - from < THIN_RUN && (pts[to + 1].t_ms as i64 - pts[from].t_ms as i64).abs() <= THIN_MS && on_the_way(&pts[from..=to + 1], hard) {
+        while to + 1 < pts.len() && to - from < THIN_RUN && (pts[to + 1].t_ms as i64 - pts[from].t_ms as i64).abs() <= THIN_MS && on_the_way(&pts[from..=to + 1], k, hard) {
             to += 1;
         }
         kept.push(pts[to]);
@@ -592,8 +613,10 @@ fn thinned(pts: &[PenSample], hard: f32) -> Vec<PenSample> {
     }
     kept
 }
-/// Whether the points between the first and the last of these are on the way from one to the other, one after another.
-fn on_the_way(pts: &[PenSample], hard: f32) -> bool {
+/// Whether the points between the first and the last of these are on the way from one to the other, one after another. (How
+/// hard and how tilted the pen was shows more than where: three times as far off is the most, however large k is.)
+fn on_the_way(pts: &[PenSample], k: f32, hard: f32) -> bool {
+    let (px, hard, tilt) = (THIN_PX * k, hard * k.min(3.0), THIN_TILT * k.min(3.0));
     let (a, b) = (&pts[0], &pts[pts.len() - 1]);
     let (dx, dy) = (b.x - a.x, b.y - a.y);
     let long = (dx * dx + dy * dy).sqrt();
@@ -602,9 +625,9 @@ fn on_the_way(pts: &[PenSample], hard: f32) -> bool {
         let t = if long > 0.0 { (((p.x - a.x) * dx + (p.y - a.y) * dy) / (long * long)).clamp(0.0, 1.0) } else { 0.0 };
         let (ox, oy) = (p.x - lerpf(a.x, b.x, t), p.y - lerpf(a.y, b.y, t));
         let like = |a: f32, b: f32, p: f32, most: f32| (p - lerpf(a, b, t)).abs() <= most;
-        let on = ox * ox + oy * oy <= THIN_PX * THIN_PX && (last - t) * long <= THIN_PX;
+        let on = ox * ox + oy * oy <= px * px && (last - t) * long <= px;
         last = t.max(last);
-        on && like(a.pressure, b.pressure, p.pressure, hard) && like(a.tilt_x, b.tilt_x, p.tilt_x, THIN_TILT) && like(a.tilt_y, b.tilt_y, p.tilt_y, THIN_TILT)
+        on && like(a.pressure, b.pressure, p.pressure, hard) && like(a.tilt_x, b.tilt_x, p.tilt_x, tilt) && like(a.tilt_y, b.tilt_y, p.tilt_y, tilt)
     })
 }
 
@@ -847,7 +870,7 @@ pub(crate) mod tests {
 
     #[test]
     fn a_profile_reads_back_as_it_was_written() {
-        for p in [Profile::default(), sample(), Profile { blocks: Some(Vec::new()), ..Profile::default() }, Profile { numbers: Some(Numbers::default()), ..sample() }] {
+        for p in [Profile::default(), sample(), Profile { blocks: Some(Vec::new()), ..Profile::default() }, Profile { numbers: Some(Numbers::default()), ..sample() }, Profile { card_facts: Some(Vec::new()), card_stamps: Some(vec!["drawings".into()]), ..sample() }] {
             let t = text(&p);
             assert_eq!(parse(t.as_bytes()).as_ref(), Some(&p), "{t}");
             assert_eq!(parse(t.replace('\n', "\r\n").as_bytes()), Some(p));
@@ -874,6 +897,22 @@ pub(crate) mod tests {
             assert!(again.lines().any(|x| x == l), "{l}: {again}");
         }
         assert_eq!(parse(again.as_bytes()), Some(p));
+    }
+
+    // What is chosen for the card: not chosen, nothing chosen and some chosen are three things, and a word a later version chose
+    // is kept among them.
+    #[test]
+    fn what_is_chosen_for_the_card_is_kept() {
+        let of = |t: &str| {
+            let p = parse(format!("v=1\n{t}").as_bytes()).unwrap();
+            assert_eq!(parse(text(&p).as_bytes()).as_ref(), Some(&p), "{t}");
+            (p.card_facts, p.card_stamps, p.other.len())
+        };
+        let words = |w: &[&str]| Some(w.iter().map(|w| w.to_string()).collect::<Vec<_>>());
+        assert_eq!(of("name=Ana\n"), (None, None, 0));
+        assert_eq!(of("card-facts=tool since\ncard-stamps= \n"), (words(&["tool", "since"]), words(&[]), 0));
+        assert_eq!(of("card-facts=\ncard-stamps=drawings walked-home  Later_one\n"), (words(&[]), words(&["drawings", "walked-home", "Later_one"]), 0));
+        assert_eq!(of(&format!("card-facts={}\n", "x ".repeat(400))).0.map(|w| w.len()), Some(LINES_MAX));
     }
 
     // A hostile or broken file: no panic, nothing out of range, no line that stands for more than one thing.
