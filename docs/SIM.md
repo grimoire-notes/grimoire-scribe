@@ -805,6 +805,7 @@ shows what the app holds.
 | `editor.widgets` | the open widget frames: their count, then their ids (`0`, or `1 com.example.timer`) |
 | `editor.widgets.open` | `1` while the Widgets popup is up, else `0` |
 | `editor.packages`, `editor.packages.open` | the installed widget packages: their count, then their ids and versions (`0`, or `1 com.example.timer 1.0.0`), and `1` while the Packages page is up, else `0` |
+| `editor.packages.view`, `editor.packages.status` | what the Packages page shows (`list`, `detail`, `install`, `busy`, `trust`, `license`, `qr`, `remove`, `settings` or `error`), and its line about the last thing done (`All widget packages are up to date.`), or in `error` why it failed, in the language in use; empty with none |
 | `editor.widget.N.status`, `editor.widget.N.text` | the text the frame's package last passed to its `status` import, and the text it drew, joined by `\|`; empty until its first draw |
 | `editor.widget.N.hits`, `editor.widget.N.error` | how many hit regions its last draw registered, and the runtime error that stopped it, empty while it runs |
 | `editor.widget.N.says` | what a frame whose module failed says in place of its body, in the order it is drawn: the reason, ` \| `, then the package's name, version and author (`The widget stopped: ... \| Timer v1.0.0 · Jane Doe`); empty while it runs |
@@ -1117,6 +1118,10 @@ default place covers it, so z_planner_2_tabs moves the panel with `# settings: p
 - tests/l10n/hosted.qs, in every language and style with `GRIMOIRE_HOST=koreader`: the Library's
   top bar as KOReader opens it, Back to KOReader in Exit's place, upright and sideways (shots in
   `build/shots/l10n/hosted-<lang>-<style>/`).
+- tests/l10n/packages.qs, in every language and style: the Packages page for apps and for widgets (#672), its lists, a
+  package's page and settings, the trust page, the question before one is removed, the page that asks for a repository,
+  what Update all did and why an update could not be (tests/l10n_packages.py makes the packages; shots in
+  `build/shots/l10n/packages-<lang>-<style>/`).
 - tests/l10n/templates.qs, in every language and style: the Templates sheet with templates in it
   (its `# copy:` line copies tests/fixtures/tpl-many into the data root first, as make scenarios
   does), over New notebook and over the editor's page, upright and sideways, with its pages of

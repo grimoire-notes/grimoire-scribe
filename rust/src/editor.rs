@@ -17160,6 +17160,10 @@ pub fn editor_probe(a: &mut App, key: &str, out: &mut String, cap: usize) -> i32
         csnprintf!(out, cap, "%d", a.pkg.open as i32);
         return 0;
     }
+    if key == "packages.view" || key == "packages.status" {
+        csnprintf!(out, cap, "%s", if key == "packages.view" { a.pkg.view_name() } else { a.pkg.status_shown() });
+        return 0;
+    }
     if let Some(rest) = key.strip_prefix("package.") {
         // package.ID.settings.KEY: a package setting's saved value (the default while there is no file).
         if let Some((id, setting)) = rest.split_once(".settings.") {

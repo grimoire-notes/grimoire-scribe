@@ -723,6 +723,16 @@ def l10n(args, hooks):
                      [('GRIMOIRE_LANG', lang), ('GRIMOIRE_CHECK_FIT', '1'),
                       ('GRIMOIRE_WIFI_SCRIPT', os.path.abspath('tests/fixtures/wifi/helper.sh'))],
                      inis[style] + ['shortcuts_enabled=1'], 6.0)
+        # The Packages page for apps and for widgets (#672): its lists, a package's page, the trust page, the question
+        # before one is removed, what Update all did and why it could not, in every language and style.
+        p = header('tests/l10n/packages.qs')
+        for lang in langs:
+            for style in styles_for(lang):
+                n = f'packages-{lang}-{style}'
+                t = task(n, 'tests/l10n/packages.qs', f'{b}/scen/l10n/{n}',
+                         [('GRIMOIRE_LANG', lang), ('GRIMOIRE_CHECK_FIT', '1')] + env_pairs(p['env']),
+                         inis[style] + p['settings'], 6.0)
+                t.copies, t.generate = p['copies'], p['generate']
         # Grimacs (2.5, issue #492) from its fixture, in every language and style: the editor's node picker, the
         # start screen, which-key, the minibuffer, a buffer, *org-roam*, a capture and the Graph's note card.
         g = header('tests/l10n/grimacs.qs')
