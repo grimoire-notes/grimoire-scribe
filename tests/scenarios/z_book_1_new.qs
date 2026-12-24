@@ -23,7 +23,8 @@ expect annotate.role is document
 expect annotate.book_page is 2/3
 expect annotate.luma not 255
 pentap panel next
-wait 1500
+waitbg
+wait 300
 shot 02-page-3-fitted
 expect editor.page is 3
 expect annotate.book_page is 3/3
