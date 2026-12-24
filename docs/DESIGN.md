@@ -1496,6 +1496,31 @@ announcements: goingToScreenSaver draws the sleep screen, outOfScreenSaver is th
    starts again at the sample after it; the capture state a read finds half written is the one
    before. Without the node, or while the map is withdrawn, the viewer reads the ring as before.
 
+   Where the system lets no app open the digitizer, the platform can name pipes in the map instead of
+   the node (issue #629, `LiveRawMap.pipe`): one named pipe for each pen viewer slot, since a
+   pipe's bytes go to one reader alone. Whatever hands the platform its input writes each pen sample
+   there too, as the node's own input_event records, once it has sent the sample itself on its way,
+   so the main loop is not on the path. The viewer opens its own pipe (`raw_open`: for writing too,
+   so it never reads as ended while no writer is there; what an earlier reader left is thrown away)
+   and everything above holds as it does for the node: the map, the gate, the identity. Four things
+   differ, as a pipe has no kernel behind it to ask. Every frame carries the whole state, not what
+   changed; whether a contact is new it does not say, so one that goes on as the viewer comes, wakes
+   or reads on after a drop is taken as a pen-down where the viewer first sees it. A writer that finds
+   the pipe full never waits: it drops whole frames, and the next one that fits comes after a
+   SYN_DROPPED and its SYN_REPORT, where the viewer breaks the line and takes a pen on the glass as
+   one that comes down there (`raw_pump`), so a lift or a tap on the panel among the dropped frames
+   cannot leave a stroke drawing. A pipe holds up to a second of the pen while its viewer stands in a
+   send to a browser that takes nothing, so a frame older than the ink epoch (`ink_since` in the
+   shared frame) is not sent in it: a page may have been turned, or a password typed, between the two.
+   And the pressure is the one the writer was given: a platform that fits it to its pen says how
+   (`input_raw_pressure`, asked in the viewer), so the quick ink weighs what the real ink will. Each
+   viewer notes in the shared frame the newest frame it has taken from its pipe and whether it stands
+   waiting for more (`live_pen_pipes`): the platform knows from it which pipes have a viewer, which
+   samples a held main loop would have sent late, and a pipe that brings nothing from a viewer whose
+   browser takes nothing. Measured headless as below (the `pipe` run of tests/live_pen_stall.py): p50
+   and p90 0.1 ms, max 0.2 ms, every frame delivered; tests/live_pen_pipe.py has the viewers and the
+   writer coming and going.
+
    A sample is known by its identity: the kernel's time of its frame in microseconds (u32,
    wrapping), the same for the raw node's frame the viewer reads and for the main loop's own event
    of it (InEvent.k_us; the simulator's scripted events, which have no kernel time, take the time
