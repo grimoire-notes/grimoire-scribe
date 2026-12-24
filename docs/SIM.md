@@ -1121,6 +1121,10 @@ default place covers it, so z_planner_2_tabs moves the panel with `# settings: p
   (its `# copy:` line copies tests/fixtures/tpl-many into the data root first, as make scenarios
   does), over New notebook and over the editor's page, upright and sideways, with its pages of
   tiles (shots in `build/shots/l10n/templates-<lang>-<style>/`).
+- tests/l10n/updates.qs and updates-packages.qs, in every language and style: Settings > Updates in the states its
+  buttons change their labels in (#671): while it checks, with an update, while it downloads, after a failure, with a
+  package's update being fetched and failed. Their `# env:`, `# generate:`, `# copy:` and `# settings:` lines are
+  honoured (shots in `build/shots/l10n/updates-<lang>-<style>/` and `updates-packages-<lang>-<style>/`).
 
 Under make check it runs after the scenarios, since both open the share server on the same port.
 The scenarios y_language (with `GRIMOIRE_LANG=es`: Automatic is Spanish, a pick applies at once
