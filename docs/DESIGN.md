@@ -5567,8 +5567,9 @@ The menu of a question keeps its boxes, for they are its answers. Settings' cate
 (`ui_row_well`). `label_fit` says what a label too long for its row does: comes down in size by itself, or, where a size
 down is a whole step of a pixel font, takes a second line at the list's size where the two stand clear of the box
 (`ui_text`), and choices side by side are
-as small as the longest needs (`ui_choices_px`). `label_fill` is how much of a low button's height its label may take, and
-`status_text` the size of the status bar's text. `mono` is the face of the chrome's text in columns (`ui_mono`): the fixed
+as small as the longest needs (`ui_choices_px`). `label_fill` is how much of a low button's height its label may take: a
+button of the kit is drawn, and given no width is measured (`gui_pill_need_w`), by the same parts (`pill_parts`), so the
+two cannot differ (#675). `status_text` is the size of the status bar's text. `mono` is the face of the chrome's text in columns (`ui_mono`): the fixed
 face, or the text's own where its letters are all as wide, as in Retro's Cozette. What a pixel font borrows for a script it
 does not have (Japanese) is drawn without gray edges in a theme without grays.
 
