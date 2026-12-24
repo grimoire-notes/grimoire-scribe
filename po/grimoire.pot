@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Grimoire 2.5.0-beta.0\n"
 "Report-Msgid-Bugs-To: https://github.com/ganten1998/grimoire-scribe/issues\n"
-"POT-Creation-Date: 2026-12-24 12:22-0600\n"
+"POT-Creation-Date: 2026-12-24 13:38-0600\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -2659,7 +2659,7 @@ msgstr ""
 
 #: rust/src/editor.rs rust/src/editor/textlink.rs rust/src/httpd.rs
 #: rust/src/linkbar.rs rust/src/linkcard.rs rust/src/mapview.rs rust/src/nav.rs
-#: rust/src/notebookpicker.rs rust/src/pagesview.rs
+#: rust/src/notebookpicker.rs rust/src/pagemd.rs rust/src/pagesview.rs
 #, c-format
 msgid "Page %d"
 msgstr ""
@@ -5069,6 +5069,12 @@ msgstr ""
 
 #: rust/src/httpd.rs
 msgid "Effects (transparent, colors, gradients, filters)"
+msgstr ""
+
+#. TRANSLATORS: on a notebook's share page, after its other downloads: what is typed on its pages as one text file.
+#. (Markdown is the file's format.)
+#: rust/src/httpd.rs
+msgid "Text (Markdown)"
 msgstr ""
 
 #. TRANSLATORS: the studio's page while its script starts, or in a browser without JavaScript.

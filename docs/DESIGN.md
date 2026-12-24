@@ -48,6 +48,7 @@ A desktop simulator (SDL3) and an SDL-free headless script runner exist for deve
 | textfind.rs, editor/findbar.rs | (the Rust build only) the words typed on a notebook's pages, found; what was found framed on the page, with the bar for the next (Find finds typed words) | pagetext, findsheet, hwrindex |
 | pagetext.rs, pagetextdraw.rs, pagetextlink.rs, textkeys.rs, textseen.rs, editor/text.rs, texttool.rs, textbar.rs, textlink.rs, textframe.rs | (the Rust build only) typed text on pages: its boxes and chunk; laid out and drawn; its links in links.ini; what its links hide while it is typed in; changed, undone and saved in the editor (Typed text on pages) | page, textedit, notemd, notelink, nav |
 | pdftext.rs | (the Rust build only) typed text in the notebook PDF: found and copied, and its web links (Typed text in the PDF) | pagetextdraw, export |
+| pagemd.rs | (the Rust build only) a notebook's typed text as one Markdown file (docs/FORMAT.md, The Markdown of a notebook) | pagetext, export, httpd |
 | nodepick.rs, textnote/link.rs, wayback.rs | (the Rust build only) the list a link's place is picked in, on a page and in a text note; a text note's links; where Back goes after a link (Text notes; Typed text on pages) | findsheet, linkcard, notelink, roam, libindex |
 | history.h/.c | per-page undo/redo with stroke ownership | page |
 | store.h/.c | notebooks on disk, page files (docs/FORMAT.md), settings ini, thumbnails | page, brush |
@@ -5051,6 +5052,16 @@ searchable.
   the end of its file (`page_file_text`).
 - **A notebook without typed text** has the PDF it had, byte for byte (`tests/test_pdftext.rs` has its objects word for
   word), and so has every page without it but for its object's number.
+
+### Typed text as Markdown
+
+`notebook_md` (`pagemd.rs`) makes one Markdown file of what is typed on a notebook's pages (docs/FORMAT.md, "The Markdown
+of a notebook"). It reads the end of each page's file (`page_file_text`), never the ink, and holds the text of one
+notebook in memory.
+
+Share's page of a notebook has a link to it, hidden until the page's own script has asked with a HEAD whether there is
+any: the answer needs every page's file, so a render child gives it and the page does not wait. The index of all notebooks
+has no such link, since it would ask for each of them. The ZIPs have the file beside the PDF where there is text.
 
 ## Grimacs (2.5, issue #492; Rust only)
 

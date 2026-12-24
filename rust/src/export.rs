@@ -1239,11 +1239,16 @@ fn notebook_into_zip(nb: &NotebookInfo, dpi: f32, z: &mut ZipWriter, prefix: &st
     if zip_add_stream(z, &name, &mut |s| export_notebook_pdf_to(nb, dpi, s, PdfCacheMode::Read, None)) != 0 {
         return -1;
     }
+    // What is typed on its pages, as Markdown beside the PDF (pagemd.rs); no such entry where nothing is.
+    if let Some(md) = notebook_md(nb, pngs) {
+        csnprintf!(&mut name, 600, "%s%s.md", &dirp, &safe);
+        zip_add(z, &name, md.as_bytes(), true);
+    }
     if pngs {
         for i in 0..nb.npages() {
             let mut png = Buf::default();
             if export_page_png(nb, i, dpi, &mut png) == 0 {
-                csnprintf!(&mut name, 600, "%spage-%03d.png", &dirp, i + 1);
+                csnprintf!(&mut name, 600, "%s%s", &dirp, &page_png_name(i as usize));
                 zip_add(z, &name, &png.data, false);
             }
             buf_free(&mut png);
@@ -1252,7 +1257,7 @@ fn notebook_into_zip(nb: &NotebookInfo, dpi: f32, z: &mut ZipWriter, prefix: &st
     add_raw_files(nb, z, &dirp)
 }
 
-/// Notebook zip: "<name>/<name>.pdf", "<name>/page-001.png"..., "<name>/raw/" (notebook.ini + .qpg,
+/// Notebook zip: "<name>/<name>.pdf", "<name>/<name>.md" where something is typed on its pages, "<name>/page-001.png"..., "<name>/raw/" (notebook.ini + .qpg,
 /// nav.ini section names, links.ini links, and bg/ with the notebook's image papers: <id>.png,
 /// index.ini, pages.ini).
 pub fn export_notebook_zip(nb: &NotebookInfo, dpi: f32, z: &mut ZipWriter, prefix: &str) -> i32 {

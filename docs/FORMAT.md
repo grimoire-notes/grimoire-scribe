@@ -3721,6 +3721,36 @@ with a data descriptor (flag bit 3) as stored deflate blocks, its sizes known on
 zip64: an entry past 4 GiB, an entry that fails midway (its header is already out) or a central directory past
 32 bits fails the whole zip, never answered as good.
 
+## The Markdown of a notebook (2.5, issue #405)
+
+What is typed on a notebook's pages, as one UTF-8 file (`pagemd.rs`): `/nb/<id>.md` of Share, `<name>.md` beside the PDF in a
+notebook's and a folder's ZIP, and `grimoire-export --md`. It is written, never read back. A notebook where nothing is
+typed has none, and its ZIP is what it was.
+
+```
+# <the notebook's name>
+
+## <the page's name, or Page 3>
+
+[page-003.png](page-003.png)
+
+<a box's text>
+
+<the next box's text>
+```
+
+- **Pages** without typed text are left out. The line with the page's picture is only in a notebook's ZIP, which has the
+  pictures. "Page 3" is in the language Grimoire is in. In a name, characters Markdown would read as marks have a
+  backslash before them.
+- **Boxes** come from the top of the page down (`y`, then `x`); those of a Custom layout's regions take each other's places
+  in the regions' order, and in a repeat cell after cell.
+- **The text** is copied as it is (Typed text), without line breaks at its two ends; a code fence it leaves open gets the
+  line that ends it.
+- **Links**: `grimoire:n:<this notebook>:p<pid>` becomes `#<the page's heading>`, and for a page without typed text its
+  picture in a notebook's ZIP. Any other target stays as it is typed. A heading's name in a link is its words in small
+  letters, with letters, digits, `-` and `_` alone and `-` for a space, and `-1`, `-2` after a name there already is,
+  typed headings counted.
+
 ## Files' previews: `.cache/files/` (2.2)
 
 The previews Files' Covers view shows (docs/DESIGN.md, "Files: previews and the Covers view"), each of one file of

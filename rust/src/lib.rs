@@ -99,6 +99,7 @@ pub mod compact; // compact.h's surface (bodies in bgwork_compact.rs)
 pub mod export;
 pub mod childcaps; // oom_score_adj and RLIMIT_AS for every background child (2.1, lane L9)
 pub mod pdfcache; // the notebook PDF's page streams (2.1, lane L9)
+pub mod pagemd; // the typed text of a notebook as Markdown (Rust only, issue #405)
 pub mod pdftext; // typed text in the notebook PDF: found and copied, and its web links (Rust only, issue #405)
 pub mod zpieces; // stb's zlib compressor with the same bytes out, in pieces of a fixed size (issue 79)
 pub mod history;
@@ -275,6 +276,7 @@ pub mod prelude {
     pub use crate::erasersample::*;
     pub use crate::export::*;
     pub use crate::pdfcache::*;
+    pub use crate::pagemd::*;
     pub use crate::pdftext::*;
     pub use crate::childcaps::*;
     pub use crate::fbcheck::*;

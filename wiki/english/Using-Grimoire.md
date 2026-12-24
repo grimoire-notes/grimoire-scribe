@@ -151,6 +151,7 @@ A long selection takes a while: go on writing, or tap **Cancel**. Read the text 
 some words.
 
 **In the PDF** of the notebook your typed words can be searched and copied, and their web links work. Handwriting is a picture there.
+**Library > Share** also has them as one Markdown file: open the notebook in the browser and choose **Text (Markdown)**.
 
 All you typed before you left the text is one step for Undo. Older versions of Grimoire show the page read-only and
 without the words.

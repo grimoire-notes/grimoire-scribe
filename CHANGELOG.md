@@ -281,6 +281,9 @@
 - **Typed text can be searched in the PDF** (#405). In a notebook's PDF the words typed on its pages can be found, selected
   and copied, in any alphabet, and their web links work. Handwriting stays a picture. A notebook without typed text has
   the PDF it had.
+- **Typed text as Markdown** (#405). Share's page of a notebook has **Text (Markdown)** where something is typed on its
+  pages: one file with a heading for each page, links between its pages kept. A ZIP has it beside the PDF, and
+  `grimoire-export --md` writes it. A notebook without typed text has the ZIP it had.
 - **Turn into text** (#405). Where a recognizer is installed, the lasso's bar has it for a selection with ink: the
   handwriting is read in the background and typed text of its size takes its place, on the same lines; drawings stay, a
   long reading can be cancelled, and one Undo brings the ink back.

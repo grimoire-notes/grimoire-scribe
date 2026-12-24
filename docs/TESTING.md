@@ -4460,3 +4460,15 @@ with `GRIMOIRE_PDF_OUT=<folder>` it leaves `typed.pdf` there for other readers.
    words apart and its lines in order? Does a web link open?
 2. **On the Kindle**: how long does the PDF of a long notebook take with its pages in the cache, before and after
    something is typed on some of them? Is a PDF opened in KOReader searched the same way?
+
+## 2.5, typed text as Markdown (issue #405): device check
+
+Not run on a device, and Share's page not looked at in a browser. The Mac's tests: pagemd.rs's unit tests,
+rust/tests/test_page_md.rs (the file, the ZIPs, the tool) and test_httpd.rs
+(`typed_text_comes_as_markdown_where_there_is_any`).
+
+1. **The link**: open Share, then the notebook's page in a browser, for one with typed text and one without. Does **Text
+   (Markdown)** come after the page has loaded, in the look of the buttons beside it, and stay away for the other? How
+   long does it take with some hundred pages?
+2. **The file**: open it in a Markdown program. Do the links between pages go to their headings, and in the unpacked ZIP
+   the pages' lines to their pictures?

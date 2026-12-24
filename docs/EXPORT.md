@@ -10,7 +10,8 @@ under it, the same address, like `http://192.168.1.23:8765`. Point a phone's cam
 or open the address in a browser on any computer or phone on the same network:
 
 - every folder and notebook with a thumbnail
-- per notebook: **PDF**, **ZIP** (PDF + one PNG per page + the raw files), **Effects** (below),
+- per notebook: **PDF**, **ZIP** (PDF + one PNG per page + the raw files, and the typed text as Markdown where there is
+  any), **Effects** (below), on its own page **Text (Markdown)** where something is typed on its pages,
   and a reader with one page at a time, a sticky page counter and direct number entry at the top
   (half-size preview; tap it for the full-resolution PNG)
 - per folder: a zip; at the top: **Download everything**
@@ -91,6 +92,7 @@ Scriptable endpoints:
 | `/api/list.json` | listing (below) |
 | `/nb/<id>.pdf` | notebook PDF |
 | `/nb/<id>.zip` | notebook zip |
+| `/nb/<id>.md` | what is typed on its pages, as Markdown (FORMAT.md, The Markdown of a notebook); 404 where nothing is |
 | `/nb/<id>/<n>.png` | page n (1-based), a grayscale PNG at the notebook's page size (1860x2480 or 1986x2648) |
 | `/nb/<id>/<n>.png?layer=ink` | page n's ink alone, on white |
 | `/nb/<id>/<n>.png?layer=paper` | page n's paper alone, without the ink |
@@ -132,8 +134,8 @@ Host kindle
     User root
 ```
 
-`grimoire-export [--png] [--zip] [--force] <grimoire-root> <out-dir>` also works on any copy of the
-`grimoire` folder, e.g. one copied off over USB.
+`grimoire-export [--png] [--zip] [--md] [--force] <grimoire-root> <out-dir>` also works on any copy of the
+`grimoire` folder, e.g. one copied off over USB. `--md` adds `<notebook>.md` where something is typed on the pages.
 
 Build `grimoire-export` from the same release as the Grimoire on your Kindle (`make tools` again
 after an update): an older one, 1.0.0-beta's say, shows pages in a newer format blank. From 1.1
