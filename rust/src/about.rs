@@ -25,6 +25,7 @@
 //! The notes are the owner's text and are not translated; the browser's own words are.
 
 use crate::prelude::*;
+use crate::theme::Bullet;
 use std::cell::RefCell;
 use std::sync::OnceLock;
 
@@ -375,10 +376,6 @@ fn rows_h(rows: &[Row]) -> i32 {
     rows.iter().enumerate().map(|(i, r)| r.h + if i == 0 { 0 } else { r.gap }).sum()
 }
 
-fn gothic() -> bool {
-    ui_theme() == UiTheme::Gothic
-}
-
 fn draw_items(c: &mut Canvas, items: &[Item], at: Rect) {
     for it in items {
         let r = Rect::new(at.x + it.r.x, at.y + it.r.y, it.r.w, it.r.h);
@@ -386,10 +383,9 @@ fn draw_items(c: &mut Canvas, items: &[Item], at: Rect) {
             Ink::Text { s, f, px } => font_draw_left_name(c, *f, *px, r, s, 0),
             Ink::Dot(k) => {
                 let (cx, cy) = (r.x as f32 + r.w as f32 * 0.4, r.y as f32 + r.h as f32 / 2.0);
-                if gothic() {
-                    canvas_lozenge(c, cx, cy, ui_px(10.0 * k) as f32, 0);
-                } else {
-                    canvas_disc_aa(c, cx, cy, ui_px(8.0 * k) as f32, 0, 1.0);
+                match spec().bullet {
+                    Bullet::Lozenge => canvas_lozenge(c, cx, cy, ui_px(10.0 * k) as f32, 0),
+                    Bullet::Disc | Bullet::Block => ui_dot(c, cx, cy, ui_px(8.0 * k) as f32, 0),
                 }
             }
             Ink::Sign => draw_signature(c, r),
@@ -428,11 +424,11 @@ fn pgm(d: &[u8]) -> Option<(i32, i32, &[u8])> {
 fn draw_signature(c: &mut Canvas, r: Rect) {
     let Some((sw, sh, px)) = pgm(SIGNATURE) else {
         let base = r.y + r.h - ui_px(20.0);
-        canvas_hline(c, r.x, r.x + r.w, base, ui_px(3.0), 0);
+        ui_hline(c, r.x, r.x + r.w, base, ui_px(3.0), 0);
         let (x, y, s) = (r.x as f32 + ui_px(14.0) as f32, base as f32 - ui_px(28.0) as f32, ui_px(12.0) as f32);
         canvas_line_aa(c, x - s, y - s, x + s, y + s, ui_px(3.0) as f32, 0);
         canvas_line_aa(c, x - s, y + s, x + s, y - s, ui_px(3.0) as f32, 0);
-        font_draw_centered(c, FontFace::Regular, ui_small_size(), Rect::new(r.x, base - ui_px(80.0), r.w, ui_px(70.0)), "signature", 150);
+        font_draw_centered(c, FontFace::Regular, ui_small_size(), Rect::new(r.x, base - ui_px(80.0), r.w, ui_px(70.0)), "signature", ui_gray(150));
         return;
     };
     let k = (r.w as f32 / sw as f32).min(r.h as f32 / sh as f32).min(1.0);
@@ -551,12 +547,12 @@ fn draw_browser(c: &mut Canvas, aw: i32, ah: i32, all: &[Entry], note: usize, pa
             ui_small_size(),
             Rect::new(reader_x + reader_w - date_w, content.y, date_w, head_h),
             date,
-            90,
+            ui_gray(90),
         );
     }
     let label_w = reader_w - if date_w > 0 { date_w + ui_px(36.0) } else { 0 };
     font_draw_left_name(c, FontFace::Bold, ui_text_size(), Rect::new(reader_x, content.y, label_w, head_h), &label, 0);
-    canvas_hline(c, reader_x, reader_x + reader_w, content.y + head_h, ui_px(2.0), 0);
+    ui_hline(c, reader_x, reader_x + reader_w, content.y + head_h, ui_px(2.0), 0);
 
     let body_top = content.y + head_h + ui_px(24.0);
     let mut body = Rect::new(reader_x, body_top, reader_w, (content.y + content.h - body_top).max(0));
@@ -694,9 +690,9 @@ fn fit_in(bl: &[Block], w: i32, room: i32) -> Fit {
 
 thread_local! {
     /// note_set's answers: the notes (their text's place and length), the screen's width and height,
-    /// the look, Classic's font (2.1, Settings > Font; 0 in Gothic, which has one) and the body type's
-    /// size, and how note_fit set them.
-    static NOTE_FIT: RefCell<Vec<((usize, usize, i32, i32, bool, usize, u32), Fit)>> = const { RefCell::new(Vec::new()) };
+    /// the look, the theme's font (Settings > Font, as font_look numbers it: Classic's since 2.1, Gothic's
+    /// since #618) and the body type's size, and how note_fit set them.
+    static NOTE_FIT: RefCell<Vec<((usize, usize, i32, i32, UiTheme, usize, u32), Fit)>> = const { RefCell::new(Vec::new()) };
 }
 #[cfg(test)]
 thread_local! {
@@ -707,8 +703,8 @@ thread_local! {
 /// note_set's answer for the notes in a body w wide and room high (the full-screen browser's
 /// reader), found once for each note, size, look and font as note_set's is.
 fn note_set_in(md: &'static str, bl: &[Block], w: i32, room: i32) -> Fit {
-    let family = if gothic() { 0 } else { font_look() };
-    let key = (md.as_ptr() as usize, md.len(), w, room, gothic(), family, ui_text_size().to_bits());
+    let family = font_look();
+    let key = (md.as_ptr() as usize, md.len(), w, room, ui_theme(), family, ui_text_size().to_bits());
     if let Some(f) = NOTE_FIT.with_borrow(|v| v.iter().find(|e| e.0 == key).map(|e| e.1)) {
         return f;
     }
@@ -720,6 +716,17 @@ fn note_set_in(md: &'static str, bl: &[Block], w: i32, room: i32) -> Fit {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // The dots of the notes' lists at two sizes, in both themes (recorded on 65ab28c9).
+    #[cfg(all(target_arch = "aarch64", target_os = "macos"))] // (the machine the values were recorded on)
+    #[test]
+    fn a_lists_dots_are_the_themes() {
+        let crcs = crate::theme::theme_crcs("a list's dots", 300, 200, |c| {
+            let items = [Item { r: Rect::new(0, 0, 60, 60), ink: Ink::Dot(1.0) }, Item { r: Rect::new(100, 20, 90, 90), ink: Ink::Dot(1.5) }];
+            draw_items(c, &items, Rect::new(20, 20, 260, 160));
+        });
+        assert_eq!(crcs, [[0x1ef4a78b, 0x64680d77], [0x56c80880, 0x32171c7f], [0xf4e1096c, 0xb7120cc8]], "{crcs:#010x?}");
+    }
 
     fn up(theme: UiTheme) {
         ui_init(300.0);
@@ -794,12 +801,18 @@ mod tests {
         assert_eq!(current(&a, "2.1.0"), 0);
         assert_eq!(current(&a, "2.0.0"), 1);
         assert_eq!(current(&a, "1.2.0"), 0);
-        assert!(notes()[current(notes(), GRIMOIRE_VERSION)].versions.contains(&GRIMOIRE_VERSION));
+        // A released version has notes of its own (the release preflight asks for a new docs/whatsnew file). Main's
+        // VERSION between releases is the next one's beta.0, a label never published: it opens the newest (#489).
+        if GRIMOIRE_VERSION.ends_with("-beta.0") {
+            assert_eq!(current(notes(), GRIMOIRE_VERSION), 0);
+        } else {
+            assert!(notes()[current(notes(), GRIMOIRE_VERSION)].versions.contains(&GRIMOIRE_VERSION));
+        }
     }
 
     #[test]
     fn the_browser_lists_every_version_and_reads_the_selected_one() {
-        for theme in [UiTheme::Gothic, UiTheme::Classic] {
+        for theme in UiTheme::ALL {
             up(theme);
             for (aw, ah) in [(1860, 2480), (2480, 1860)] {
                 let mut c = screen(aw, ah);
@@ -838,7 +851,7 @@ mod tests {
     // Every version's notes fit the reader on one page, signed, in Gothic and Classic, upright and sideways.
     #[test]
     fn every_versions_notes_read_whole_and_signed() {
-        for theme in [UiTheme::Gothic, UiTheme::Classic] {
+        for theme in UiTheme::ALL {
             up(theme);
             for (aw, ah) in [(1860, 2480), (2480, 1860)] {
                 let mut c = screen(aw, ah);
@@ -881,7 +894,7 @@ mod tests {
         let link = format!("See {url} for the rest.");
         let ja = "グリモアはキンドルスクライブのためのノートです。「すべて読む」を押すと、すべての版のお知らせが一覧になり、タップするとその版のお知らせが一画面に収まります。".repeat(3);
         let strip = |s: &str| s.chars().filter(|c| !c.is_whitespace()).collect::<String>();
-        for theme in [UiTheme::Gothic, UiTheme::Classic] {
+        for theme in UiTheme::ALL {
             up(theme);
             for w in [900, 1200] {
                 for px in [ui_text_size(), ui_small_size()] {

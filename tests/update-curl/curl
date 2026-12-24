@@ -1,0 +1,22 @@
+#!/bin/sh
+# Stands in for curl in the Settings > Updates scenarios (tests/scenarios/u_update_1.qs and others, whose PATH has
+# this folder first). "curl -q -fsSL -g --tlsv1.2 --proto =https --proto-redir =https --max-redirs 5 https://HOST/PATH",
+# the one form Grimoire runs (rust/src/widgetpkg.rs, fetch_args), answers from update-served/HOST/PATH in the
+# scenario's data root (tests/update_feed.py writes the channels' signed releases and a package there) after a short
+# wait. A "?v=..." query is not part of the path. Nothing leaves the machine. With no update-served folder there is
+# no network: curl's status for a host it cannot resolve, 6. Another form, a path with "..", or a file that is not
+# there fails with curl's status for a failed request, 22.
+[ $# -eq 11 ] || exit 22
+[ "$1" = -q ] && [ "$2" = -fsSL ] && [ "$3" = -g ] && [ "$4" = --tlsv1.2 ] || exit 22
+[ "$5" = --proto ] && [ "$6" = =https ] && [ "$7" = --proto-redir ] && [ "$8" = =https ] || exit 22
+[ "$9" = --max-redirs ] && [ "${10}" = 5 ] || exit 22
+url="${11}"
+rel="${url#https://}"
+[ "$rel" != "$url" ] && [ -n "${GRIMOIRE_ROOT:-}" ] || exit 22
+case "$rel" in *..*) exit 22 ;; esac
+rel="${rel%%\?*}"
+served="$GRIMOIRE_ROOT/update-served"
+sleep 0.3
+[ -d "$served" ] || exit 6
+[ -f "$served/$rel" ] || exit 22
+exec cat "$served/$rel"

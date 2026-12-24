@@ -22,9 +22,9 @@ artifact, icon, screenshots and description. Opening a package shows its screens
 then Install downloads the manifest and artifact and runs the package manager's trust prompt,
 license prompt, digest checks and installer. The Store is also where installed packages are
 managed: its **Installed** tab lists every installed app and widget, an installed package's page has
-**Uninstall** (and **Update to** the newer version when the catalog has one), and the header's
-repository button installs a package that is not in the catalog from a GitHub repository
-(`user/repo`) or an HTTPS `.yaml` address. A package's own page, with its settings, is in the
+**Uninstall** (and **Update to** the newer version when the catalog has one), and, with **Developer
+mode** on (Settings > System, off by default), the header's repository button installs a package that
+is not in the catalog from a GitHub repository (`user/repo`) or an HTTPS `.yaml` address. A package's own page, with its settings, is in the
 package manager: **Manage apps...** at the foot of the **All apps** page opens it for apps, and
 **Manage widgets...** at the foot of a notebook's Widgets popup for widgets.
 
@@ -39,7 +39,25 @@ glyph. A catalog icon is an `.ico`, a PNG or a JPEG of at most 256 KiB, shown at
 side; a screenshot is a PNG or a JPEG of at most 8 MiB, kept at most 2,560 px a side. Grimoire's
 catalog is [grimoire-notes/package-store-contents](https://github.com/grimoire-notes/package-store-contents); the
 repository's README documents the format, and `tools/check.py` validates a catalog before it is
-published. A mirror can be used with `GRIMOIRE_PACKAGE_STORE_URL`.
+published. In the simulator and the tests a mirror can be used with `GRIMOIRE_PACKAGE_STORE_URL`;
+the Kindle's build reads no such override (2.4) and always asks Grimoire's catalog. The Store keeps the
+pictures and license texts it fetched in a cache of at most 1024 files and 64 MiB; the oldest go first.
+
+**The catalog is signed** (issue #426; [DESIGN.md](DESIGN.md), "Package and update provenance"). The Store
+fetches `index.json.sig` beside `index.json` and uses the catalog only when it carries the signature of
+one of the maintainers' keys built into Grimoire; otherwise it says "The Store's catalog is not signed by
+Grimoire's maintainers, so it was not used." Each catalog entry pins `sha256` (its artifact's) and
+`capabilities` (its manifest's), and an install whose manifest or artifact differs is refused; an entry
+without them is not listed. The catalog's `revoked` list withdraws a package or one build of it: a
+withdrawn package stops running and keeps its saved data until it is removed. A package installed from
+the Store is updated to the build the signed catalog lists, from the Store.
+
+**Consent.** The trust page shows the package's source and what it may do; for a package of the same id
+already installed, it also shows what changes (another source or author, an OLDER version, capabilities
+added or dropped) and what becomes of the saved data, which goes on only to an install from the same
+source. An update that changes the capabilities, the source or the author is never installed silently:
+Update all and the Updates page leave it for its own page. **Uninstall** asks whether to delete the
+saved data (the first choice) or keep it for a later install from the same source.
 
 Nothing is read from a cache on the way: each open and each Refresh asks the catalog's address
 with a query that is new every time (`?v=<time>`), and a manifest, an artifact and a license file
@@ -51,15 +69,20 @@ their files stay in `package-store/assets/` as they were first downloaded.
 ### Trying a package before it is published
 
 A package that is still being worked on need not be in the catalog, or installed by hand from its
-repository: clone the repository into `grimoire/packages/import/` (either into that folder itself,
-as `git clone URL .` does, or into a folder of its own) and opening the Store installs it. The folder
+repository: turn on **Developer mode** (Settings > System), clone the repository into
+`grimoire/packages/import/` (either into that folder itself, as `git clone URL .` does, or into a
+folder of its own), and open the Store: it offers the package on its trust page, its source "the
+packages/import folder on this Kindle (developer)", and installs it when you tap Install (Not now
+leaves it in the folder). With Developer mode off nothing in the folder is installed, and the Store
+says where to turn it on. The folder
 holds the `package.yaml` and the artifact it names, beside it, and an app's `.ico` when its
 `spec.icon` names one; the manifest's sizes and SHA-256 are checked as for any install, and the
 package then shows in the Launcher or the Widgets popup and in the Store's Installed tab.
 
 This happens each time the Store opens, and on Refresh, but only when the folder holds a newer
 version than the installed one, or the same version rebuilt (its `artifact.sha256` changed). Its
-state folder is kept, as an update's is. A folder older than the installed package is left alone.
+state folder is kept when the installed package came from the import folder too; a package of
+the same id installed from elsewhere does not pass its data to the import. A folder older than the installed package is left alone.
 What was imported, and what could not be, is said on a line under the Store's list, with the
 folder's name leading a failure's message. Nothing is published by this: the catalog entry is still
 what other people install.
@@ -94,6 +117,8 @@ spec:
   icon_sha256: <64 hex digits> # required with a .ico icon
   icon_size: 12345             # required with a .ico icon
   status_bar: true             # apps only: start with the shared status bar
+  back_key: grimoire           # apps only, from 2.5.0: `app` gives the app the back key (Returning Home)
+  quick_refresh: false         # apps only: black-and-white fast passes refreshed quick (A2 on the Kindle)
 ```
 
 An omitted `platforms` means every supported device. The artifact is at most 32 MiB. At most 64
@@ -146,7 +171,7 @@ The index is `packages/apps-index.json`:
 }
 ```
 
-An app's `state/` folder survives an update and a Remove that keeps state. `state/settings.json`
+An app's `state/` folder survives an update from the same source and a Remove that keeps it. `state/settings.json`
 belongs to the host (the values of the manifest's `settings` rows); put the app's own data in
 another file under `state/`.
 
@@ -219,16 +244,20 @@ cleanly.
 A touch calls the module at once, and the drawing pass it owes is drawn once for all the input since
 the last pass: none while the contact may still be a tap, so that a tap is one pass, at its lift; at
 most one every 120 ms while a finger drags or is held; and only the part of the screen the pass
-changed is refreshed, by every pass of the app's, the status bar's minute too. What those passes
+changed is refreshed, by every pass of the app's, the status bar's minute too. On a platform whose
+small fast refreshes are quicker than its large ones, a fast pass whose changes lie far apart (two
+pieces moving at opposite ends of the body) is refreshed in parts, at most four, each a refresh of
+its own, instead of the box around them all. What those passes
 refreshed fast while a finger was down gets one full-depth refresh after the lift
 ([KIT.md](KIT.md#how-a-pass-follows-input)). `kit_event`, the package kit's
 optional export, is also told what the contact was: a tap (with the kit's hit region under it), a
 long press or a drag with its samples ([KIT.md](KIT.md#events)).
 
-`app_key` receives hardware keys. `code` is the Grimoire key code, `mods` its modifier bits, and
-`down` is 1 for a press and 0 for a release. On the Kindle a paired keyboard and a controller are
-read only while Settings > Shortcuts is on: an open app gets keys while Shortcuts is on, and none are
-read with it off. While an app is open every key of a paired keyboard, and every button of a
+`app_key` receives hardware keys. `code` is the Grimoire key code (the key's Linux evdev number, as
+`codeNN` names it in shortcuts.ini, [SHORTCUTS.md](SHORTCUTS.md)), `mods` its modifier bits (1 Ctrl, 2
+Shift, 4 Alt, 8 Meta), and `down` is 1 for a press and 0 for a release. On the Kindle a paired
+keyboard and a controller are read only while Settings > Shortcuts is on: an open app gets keys while
+Shortcuts is on, and none are read with it off. While an app is open every key of a paired keyboard, and every button of a
 controller, is the app's, pressed and let go (`app_key`, and a KEY event for `kit_event`), before
 Grimoire's shortcuts; no shortcut acts but the two that leave the app: a key bound to `back` (Esc, in
 the keys Grimoire writes) or to `home` closes the app as the two-finger swipe does (`app_stop` runs),
@@ -236,6 +265,34 @@ and does nothing more. A controller's buttons reach the app as keys too, and one
 the controller's own bindings bind it to `back` or `home`, which none of the bindings Grimoire writes
 does; a finger can always leave, by the two-finger swipe. A keyboard of Grimoire's open over the app takes the keys that type.
 The kit's `key_char` gives the character a key types.
+
+A KEY event's `c` is the key's own time on `clock_ms`'s clock, when the platform knows it: on the Kindle the
+kernel's time of the key, on a computer the OS's (KIT.md, #586). It is 0 when not known, and it was always 0 before
+2.5.0. A call reaches the app when Grimoire next reads its input, which can be a drawing pass later than the key:
+an app that times keys, as a game times how long one is held, takes `c` over `clock_ms` when it is nonzero.
+
+From Grimoire 2.5.0, a modifier key pressed and let go on its own is a key of its own, with its own
+code: Ctrl 29 (left) and 97 (right), Shift 42 and 54, Alt 56 and 100, Meta 125 and 126. Its press
+carries its own bit, its release the modifiers still held, and a key pressed with it carries its bit
+as before (Shift and A: 42 pressed with 2, then 30 with 2, then their releases). Only an app gets
+these: Grimoire's own screens take a modifier only as the bits of what is pressed with it, no shortcut
+acts on one (`back` and `home` neither), and a keyboard of Grimoire's open over the app takes a
+modifier's press with the keys that type. A modifier's release reaches the app only when its press
+did: not one held before the app opened, pressed while the Kindle slept, or pressed while a keyboard
+of Grimoire's was over the app. An app that ignores codes it does not know is unaffected; an app that
+acts on every press, whatever its code, now also gets the modifier's own (Shift and A are two
+presses). An app that needs these keys sets `min_grimoire_version: 2.5.0`.
+
+Also from 2.5.0: when a keyboard or controller goes away (switched off, out of range, unplugged)
+while keys or buttons of it are held, the app gets a release for each of them, `app_key` with `down`
+0 and `mods` 0 and a KEY event whose `c` is 0 (no key was let go, so it has no time of its own), in
+the order they were pressed, each as an input event of its own,
+before any input read after the device went: nothing stays held. A key is that device's when it came
+from the same connection of it: on a Kindle, of two keyboards or controllers of the same model, only
+the keys of the one that went are let go. If the device goes while the Kindle sleeps, when no key
+reaches an app, the releases come at the wake, before anything else. Grimoire keeps up to 32 held
+keys and buttons of each device for this, and 160 in all; past that it forgets the oldest of that
+device (or of all), which then gets no release when its device goes.
 
 `app_status_bar` is called once, before the first frame. Returning 0 starts with the bar hidden and
 1 with it shown; the manifest's `spec.status_bar` is the fallback. The app can change it at any time
@@ -324,14 +381,18 @@ status_bar_height() -> i32
 `storage:app-local` ([Capabilities](#capabilities)). `setting` returns the
 saved value for one manifest setting; a missing or invalid value reads as its default. `status`
 sets a line a test or a debug view can read. `request_redraw` asks to be drawn again after the
-delay (100 ms to 24 hours; a value outside is taken as the nearer end); timers and polling belong
-behind it rather than a busy loop. `close`
+delay (100 ms to 24 hours, or from a shorter floor on a platform whose screen takes an app's frames
+sooner: 50 ms at the least on a panel, 4 ms on a screen that shows each frame as it is presented;
+the kit's metric REDRAW_MIN, 52, says the floor; a value outside is taken as the nearer end); timers and polling belong behind it rather than a busy loop. `close`
 asks the host to run `app_stop`, save and return Home. `toast` shows a short Grimoire message.
 
 One redraw request stands at a time: the soonest asked for, whichever call of the module asked (a
 drawing pass, a touch, a key, an event), so a later call does not put an earlier one off. When its time has
 come, the app is drawn once, and the request is gone (a pass drawn then for another reason answers it): a
-pass that wants another asks again. Only the part of the screen the pass changed is refreshed. A pass
+pass that wants another asks again. A request whose time has come while the screen's last fast refresh is still
+showing waits for it to end, as a pass that input owes does, so an animation goes no faster than the panel
+shows it (on the Kindle about five fast refreshes a second at room temperature) and no frame is sent over the
+one before. Only the part of the screen the pass changed is refreshed. A pass
 that changes nothing refreshes nothing and does not count for what follows. A pass is back to back when it
 comes within the pause a touch's cleaning waits (150 ms, 1.5 s with the pen near) of the app's last pass of
 its own asking that refreshed something, or of its last fast refresh. One that is not back to back, while no
@@ -341,10 +402,29 @@ refreshed fast, and what those fast refreshes covered gets one full-depth refres
 of them, or after the last pass back to back that changed nothing: an animation's frames are cleaned once,
 after it stops, even with a frame in it that changed nothing. With the pen near, a clock that asks every
 second is back to back, so its ticks after the first are fast, cleaned once the pen has left. An app that
-asks in every pass is so drawn, and the screen refreshed, at most ten times a second; an app that asks for
-nothing is drawn only when it is touched, a key is pressed or Grimoire itself redraws. A refresh of an
+asks in every pass is so drawn, and the screen refreshed, at most ten times a second (twenty where the
+floor is 50 ms); an app that asks for nothing is drawn only when it is touched, a key is pressed or
+Grimoire itself redraws. A refresh of an
 e-ink panel takes a few hundred milliseconds and its share of the battery: ask for the next pass when there
 is something new to show (the next minute for a clock, the next poll for a request in flight).
+
+From Grimoire 2.5.0, while an app is animating (a pass now would be back to back, or a clean is
+still owed, as after a press or a drag), the pass a key or a lift owes is refreshed fast too, as its
+frames are, and cleaned with them: a game can return nonzero for a key during play and the key shows
+with the next frame, with no full-depth refresh in between and nothing counted toward Grimoire's
+whole-screen refresh. Not animating, that pass is refreshed at full depth as before. The kit's
+metric KEYS_FAST (50) is 1 on a Grimoire that does this and -1 on an older one
+([KIT.md](KIT.md#how-a-pass-follows-input)). Also from 2.5.0 a request asked in a pass drawn for
+input waits its delay like any other; before, it could come due in the same tick.
+
+An app whose manifest sets `spec.quick_refresh: true` (a game, a timer) may have its fast refreshes sent
+quicker. A pass refreshed fast whose changed part is black and white (every pixel 0 or 255) before the pass and
+after it is sent with the platform's quickest two-level refresh: on the Kindle A2, which shows in about half the
+time of the fast refresh (about 94 ms against 188 on a Scribe), so the next pass waits half as long. A2 shows no
+gray: a pass with any gray in its changed part, a pass at full depth, and a pass refreshed with anything of
+Grimoire's over it (the toast, the corner's clock, a notice, the quick panel) go out as before, and so does the
+clean of what the fast refreshes covered. Elsewhere the key changes nothing. It is false when absent, and a
+Grimoire that does not know it ignores it, so an app may set it whatever version it asks for.
 
 `battery_percent` returns -1 when the device cannot tell. `wifi_connected` returns 1, 0 or -1.
 `wifi_ssid` returns the connected network's name, empty when there is none. `time_text` and
@@ -365,6 +445,8 @@ http_error(ptr, cap) -> i32
 http_cancel()
 ```
 
+The request is made by the system's curl, started by its absolute path with none of Grimoire's
+environment (no proxy, CA bundle or library path of its own); an https address needs TLS 1.2 or later.
 `http_start` returns 0 when curl started, -1 for a bad argument or a failed start, -2 when the
 manifest lacks `network:http`, and -3 while another request is in flight. The method is 1 to 16
 ASCII letters, such as `GET`, `POST`, `PUT`, `PATCH`, `DELETE` or `HEAD`: lower case is read as
@@ -442,7 +524,7 @@ The host calls a module's `app_draw` (a drawing pass), `app_pointer`, `app_key`,
 | an icon's name | 64 bytes, longer than any icon's; a longer one is not read and names no icon, so the grid is drawn, as for any name Grimoire does not know |
 | a key passed to `setting` | 64 bytes, the longest a setting's key can be; a longer one is no setting's and returns `0` |
 | what `wifi_ssid` writes | 32 bytes at most, the longest a network's name is |
-| `request_redraw`'s delay | 100 ms to 86,400,000 ms (24 hours); a value outside is taken as the nearer end, so an app has itself drawn again, and the screen refreshed, at most ten times a second |
+| `request_redraw`'s delay | 100 ms to 86,400,000 ms (24 hours); a value outside is taken as the nearer end, so an app has itself drawn again, and the screen refreshed, at most ten times a second. A platform whose panel takes an app's frames sooner gives a shorter floor, 50 ms at the least (twenty times a second), and a screen that shows each frame as it is presented gives its frame, 4 ms at the least; the kit's metric REDRAW_MIN (52) says the floor where the app runs |
 | a text's height, `px_milli` | 1 to 768,000 (768 px); a value outside is taken as the nearer end, by `text`, `text_at`, `text_width` and `text_height` alike |
 | an icon | 1,024 px each way; in a larger rectangle it is drawn at that size, in the middle. The icons of `button`, `row`, `app_tile`, `fab` and `text_field` are held to it too |
 | a line's width | 0.1 to 4,096 px; a value outside is taken as the nearer end |
@@ -550,6 +632,25 @@ with at most 22% horizontal drift.
 The app can also call `close()` at any time; both paths run `app_stop`, save state and return to
 the Library. Removing the package while it runs does the same before deleting its files.
 
+A key bound to Grimoire's `back` shortcut (Esc, in the keys Grimoire writes) or `home` leaves the app
+too. From Grimoire 2.5.0 an app with its own way back (a game with Pause and Back screens) can ask for
+the `back` key with `spec.back_key: app` in its manifest: a key or a controller's button bound to
+`back` then reaches it as an ordinary key, pressed and let go (`app_key` and a KEY event; Esc is code
+1, a button its own code), and does not leave. `grimoire`, or no `back_key`, keeps the default; any
+other value is refused when the manifest is read. The kit's metric BACK_KEY (51) is 1 when the app
+gets the key ([KIT.md](KIT.md#metrics)); a Grimoire before 2.5.0 does not read the field, installs
+and opens the app as before, and answers -1, and there Esc leaves the app. An app that sets the
+field should still give the player a way out of its own that calls `close()`.
+
+What still leaves an app that sets `back_key: app`, with the status bar shown or hidden: a key or
+button bound to `home` (none is, in the keys Grimoire writes); the two-finger swipe above, on every
+device with a touch screen; the quick settings panel, pulled down from the top strip of the screen
+(which stays the system's when the bar is hidden), whose Settings button closes the app, on a device
+with a front light (a Kindle); the keys of Live view, which never reach an app, so its Esc still
+leaves; and on a Kindle the power button held, which leaves Grimoire itself. On a Kindle a keyboard
+or controller is read only while Settings > Shortcuts is on; with it off no key reaches the app and
+none leaves it. A device with no keyboard has no Esc to give, and the field changes nothing there.
+
 ## Testing
 
 - `tests/fixtures/apppkg/` holds a small installed app, the fixture `tests/scenarios/z_apps.qs` opens
@@ -570,6 +671,9 @@ the Library. Removing the package while it runs does the same before deleting it
 - `tests/fixtures/kit/` holds an app (and widgets) drawn with the package kit, written by `rust/tests/kitfix`
   (`make kit-fixtures`); `tests/scenarios/z_kit_app.qs` opens it in both themes and taps its controls by name, and
   `rust/tests/test_kit.rs` holds the kit's rules ([KIT.md](KIT.md), Testing).
+- `tests/fixtures/kitbackkey/` holds an app that asks for the back key (`spec.back_key: app`), written by
+  `rust/tests/kitfix`; `tests/scenarios/z_kit_keys_back.qs` presses Esc in it (the app's) and leaves it by `home` and
+  by the swipe, and `rust/tests/test_kit_input.rs` holds the same, a controller's button and the metric BACK_KEY.
 
 A scenario can copy a fixture into a fresh data root:
 

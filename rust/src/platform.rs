@@ -47,11 +47,27 @@ pub trait Platform: Sync {
     fn display_fast_busy(&self) -> bool {
         false
     }
+    /// app_redraw_min_ms: the shortest delay an app's `request_redraw` is given, in ms (the app host holds it to
+    /// 4..=100). 100 (the default) where a fast refresh is no sooner done than the Kindle's; a panel's 50 or more; a
+    /// screen that shows each frame as it is presented, its frame.
+    fn app_redraw_min_ms(&self) -> i32 {
+        100
+    }
+    /// display_fast_apart_area: the panel's pixels under which a fast refresh is the platform's quick kind, so that
+    /// changes far apart are worth refreshing apart. 0 (the default) where a fast refresh costs the same whatever its
+    /// size: no pass is split.
+    fn display_fast_apart_area(&self) -> i64 {
+        0
+    }
     /// display_unasked: whether the next display_present is a refresh nobody asked for (a part of the screen
     /// that fills in by itself, or redraws when its time comes, nobody having touched anything). It holds for
     /// that one present. A platform that adds a cleaning flash of its own to large refreshes can leave it out
     /// for this one. Nothing where a platform adds no flash of its own.
     fn display_unasked(&self, _on: bool) {}
+    /// display_quick: whether the next display_present, a Fast one, shows only black and white pixels where the
+    /// panel showed only black and white before (display.rs). It holds for that one present. A platform with a
+    /// quicker two-level waveform than its Fast can send it with that. Nothing by default: the Fast goes out as any.
+    fn display_quick(&self, _on: bool) {}
     /// display_last_fast_waiting: false where no refresh waits on the driver.
     fn display_last_fast_waiting(&self) -> bool {
         false
@@ -134,6 +150,29 @@ pub trait Platform: Sync {
     /// it could not (the default: never), and Grimoire then shows the address and its QR code.
     fn sys_open_link(&self, url: &str) -> bool {
         let _ = url;
+        false
+    }
+    /// Where Grimacs may open and save files beyond Notes (docs/GRIMACS.md 2.11). None (the default): Grimacs stays inside
+    /// Notes, `~` is Notes, and its init folder is `grimacs` in Grimoire's folder.
+    fn files_reach(&self) -> Option<&'static dyn crate::gfile::FileReach> {
+        None
+    }
+    /// Emacs's `system-type` here, for an init file's conditions: "gnu/linux" (the default), "darwin" or "windows-nt".
+    fn sys_system_type(&self) -> &'static str {
+        "gnu/linux"
+    }
+    /// The system clipboard's text, on a system whose clipboard other programs share. None (the default): Grimoire's own
+    /// clipboard only.
+    fn sys_clipboard_text(&self) -> Option<String> {
+        None
+    }
+    /// Puts text on the system clipboard (nothing, by default).
+    fn sys_clipboard_set(&self, text: &str) {
+        let _ = text;
+    }
+    /// Whether a click or a tap leaves Grimacs's prompts to the keyboard, with no on-screen keyboard. False (the
+    /// default): a touch opens the touch minibuffer.
+    fn input_keyboard_first(&self) -> bool {
         false
     }
 }
@@ -368,6 +407,10 @@ in_tree_platform!(
             crate::display_fbink::display_fast_busy()
         }
         #[inline]
+        fn display_quick(&self, on: bool) {
+            crate::display_fbink::display_quick(on)
+        }
+        #[inline]
         fn display_last_fast_waiting(&self) -> bool {
             crate::display_fbink::display_last_fast_waiting()
         }
@@ -389,6 +432,10 @@ in_tree_platform!(
         #[inline]
         fn display_unasked(&self, on: bool) {
             crate::sim_sdl::display_unasked(on)
+        }
+        #[inline]
+        fn display_quick(&self, on: bool) {
+            crate::sim_sdl::display_quick(on)
         }
         #[inline]
         fn input_touch_trace_event(&self, line: &str) {
@@ -413,6 +460,26 @@ in_tree_platform!(
         #[inline]
         fn sys_open_link(&self, url: &str) -> bool {
             crate::sim_sdl::sys_open_link(url)
+        }
+        #[inline]
+        fn files_reach(&self) -> Option<&'static dyn crate::gfile::FileReach> {
+            crate::sim_sdl::files_reach()
+        }
+        #[inline]
+        fn sys_system_type(&self) -> &'static str {
+            crate::sim_sdl::sys_system_type()
+        }
+        #[inline]
+        fn sys_clipboard_text(&self) -> Option<String> {
+            crate::sim_sdl::sys_clipboard_text()
+        }
+        #[inline]
+        fn sys_clipboard_set(&self, text: &str) {
+            crate::sim_sdl::sys_clipboard_set(text)
+        }
+        #[inline]
+        fn input_keyboard_first(&self) -> bool {
+            crate::sim_sdl::input_keyboard_first()
         }
     }
 );
@@ -462,5 +529,53 @@ pub(crate) fn active() -> &'static dyn Platform {
     match REGISTERED.get() {
         Some(p) => *p,
         None => &NoPlatform,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    /// The five hooks Grimacs on a computer asks (#544) keep a platform that names none of them as the Kindle is:
+    /// Notes only, gnu/linux, no system clipboard, a tap opens the touch minibuffer.
+    #[cfg(not(any(feature = "kindle", feature = "sim")))]
+    #[test]
+    fn the_hooks_default_to_notes_only() {
+        use super::*;
+        let p = NoPlatform;
+        assert!(p.files_reach().is_none());
+        assert_eq!(p.sys_system_type(), "gnu/linux");
+        assert_eq!(p.sys_clipboard_text(), None);
+        p.sys_clipboard_set("x");
+        assert_eq!(p.sys_clipboard_text(), None);
+        assert!(!p.input_keyboard_first());
+    }
+
+    /// The forwarders answer a unit test's overrides on its own thread, and the platform's again after.
+    #[test]
+    fn the_forwarders_take_a_tests_answers() {
+        struct Home;
+        impl crate::gfile::FileReach for Home {
+            fn home(&self) -> &str {
+                "/home/test"
+            }
+        }
+        static HOME: Home = Home;
+        let before = crate::light::files_reach().map(|r| r.home().to_string());
+        crate::light::test_files_reach(Some(Some(&HOME)));
+        assert_eq!(crate::light::files_reach().map(|r| r.home()), Some("/home/test"));
+        crate::light::test_files_reach(Some(None));
+        assert!(crate::light::files_reach().is_none());
+        crate::light::test_files_reach(None);
+        assert_eq!(crate::light::files_reach().map(|r| r.home().to_string()), before);
+        crate::light::test_clipboard(Some(Some("old".into())));
+        assert_eq!(crate::light::sys_clipboard_text().as_deref(), Some("old"));
+        crate::light::sys_clipboard_set("new");
+        assert_eq!(crate::light::sys_clipboard_text().as_deref(), Some("new"));
+        crate::light::test_clipboard(Some(None));
+        crate::light::sys_clipboard_set("gone");
+        assert_eq!(crate::light::sys_clipboard_text(), None);
+        crate::light::test_clipboard(None);
+        crate::light::test_keyboard_first(Some(true));
+        assert!(crate::light::input_keyboard_first());
+        crate::light::test_keyboard_first(None);
     }
 }

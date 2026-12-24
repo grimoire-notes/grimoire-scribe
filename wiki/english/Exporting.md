@@ -12,6 +12,16 @@ Share**. It shows a QR code and, in big type under it, the same address, like
 `http://192.168.1.23:8765`. Point a phone's camera at the code, or open the address in a browser
 on any computer or phone on the same network.
 
+The first time a browser connects, Share asks for the six-digit code under the address on the
+Kindle. A phone that scans the QR code is paired at once. Each code works once and for five
+minutes; the Kindle shows a new one after it is used. A paired browser stays paired, from the same
+network address, until it has not been used for 30 days or you forget it: **Settings > General >
+Share over Wi-Fi** lists the paired browsers and has **Forget paired browsers**. A wrong code makes
+the next one wait a little longer each time.
+
+On a network only you use, **Trusted network: no pairing code** on the same page turns pairing off:
+any browser on the network can then open Share while the Share screen is open, with no code.
+
 - every folder and notebook with a thumbnail
 - per notebook: **PDF**, **ZIP** (PDF + one PNG per page + the raw files), **Effects** (below),
   and a reader with one page at a time, a page counter and direct number entry at the top
@@ -46,9 +56,11 @@ Transparent PNGs keep the ink's soft edges as partial transparency. The browser 
 last settings. Every control is one ImageMagick operation, and the studio prints the `magick`
 command that makes the same picture.
 
-Security: the server has no password. It only listens while the Share screen is open, the
-firewall hole is only on the Wi-Fi interface, it is read-only (GET), and it refuses requests whose
-`Host` is not an IP address. Do not open Share on a network you do not trust.
+Security: each browser pairs with the Kindle's code first (above). The server only listens while
+the Share screen is open, the firewall hole is only on the Wi-Fi interface, nothing a link opens
+changes anything on the Kindle, and it answers only requests addressed to the Kindle itself, not
+requests another site's page makes. It is plain HTTP: pairing decides who is answered, but does
+not encrypt what goes over the network. Do not open Share on a network you do not trust.
 
 ## USB cable
 
@@ -62,7 +74,7 @@ The raw notebooks are in the `grimoire` folder if you want everything. The PDFs 
 ## From a terminal
 
 ```sh
-tools/grimoire-pull --http 192.168.1.23     # over Wi-Fi (Share screen open), no SSH needed
+tools/grimoire-pull --http 192.168.1.23     # over Wi-Fi (Share screen open), no SSH needed; asks for the code once
 tools/grimoire-pull                         # over SSH: rsync + render here
 tools/grimoire-pull --png --open            # also PNG pages; open the folder when done
 ```

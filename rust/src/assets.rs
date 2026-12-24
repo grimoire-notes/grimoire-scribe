@@ -21,19 +21,25 @@ pub static FONT_NOTO_SANS_REGULAR: &[u8] = include_bytes!("../../assets/NotoSans
 pub static FONT_NOTO_SANS_BOLD: &[u8] = include_bytes!("../../assets/NotoSans-Bold.ttf");
 pub static FONT_LITERATA_REGULAR: &[u8] = include_bytes!("../../assets/Literata-Regular.ttf");
 pub static FONT_LITERATA_BOLD: &[u8] = include_bytes!("../../assets/Literata-Bold.ttf");
+// (its two pixel fonts, #628: a Regular each)
+pub static FONT_COZETTE: &[u8] = include_bytes!("../../assets/Cozette-Regular.ttf");
+pub static FONT_CREEP2: &[u8] = include_bytes!("../../assets/creep2-Regular.ttf");
 
 /// The licenses of the fonts the share pages use, the texts the release ships in app/licenses, one
 /// after another: httpd.rs serves them as /font/licenses.txt beside the fonts (Rust only).
 /// Terminess's icons are Material Design Icons under the Apache License 2.0, whose text must go
 /// with every copy; Terminus, Jacquard 24, Jersey 10 and the Classic fonts are under the SIL Open
-/// Font License 1.1.
+/// Font License 1.1, but for Cozette and creep2, whose drawings are under the MIT License: its text goes
+/// with every copy too.
 pub static FONT_LICENSES: &str = concat!(
     "The licenses of the fonts Grimoire's share pages use (/font/terminess.ttf, terminess-bold.ttf,\n",
     "jacquard24.ttf, jersey10.ttf, and in Classic the font picked in Settings: atkinson.ttf,\n",
-    "noto-sans.ttf or literata.ttf and its -bold): Terminess, a subset of Nerd Fonts' Terminess Nerd\n",
-    "Font Mono (Terminus), under the SIL Open Font License 1.1, with Material Design Icons inside it\n",
-    "under the Apache License 2.0; Jacquard 24, Jersey 10, Atkinson Hyperlegible Next, Noto Sans and\n",
-    "Literata under the SIL Open Font License 1.1 (the last three subsets of Google Fonts' releases).\n",
+    "noto-sans.ttf or literata.ttf and its -bold, cozette.ttf or creep2.ttf): Terminess, a subset of\n",
+    "Nerd Fonts' Terminess Nerd Font Mono (Terminus), under the SIL Open Font License 1.1, with\n",
+    "Material Design Icons inside it under the Apache License 2.0; Jacquard 24, Jersey 10, Atkinson\n",
+    "Hyperlegible Next, Noto Sans and Literata under the SIL Open Font License 1.1 (the last three\n",
+    "subsets of Google Fonts' releases); Cozette and creep2, outlines made from a subset of each one's\n",
+    "bitmaps, under the MIT License.\n",
     "\n\n---------- Terminess-OFL-1.1.txt ----------\n\n",
     include_str!("../../assets/Terminess-OFL-1.1.txt"),
     "\n\n\n---------- MaterialDesignIcons-LICENSE.txt ----------\n\n",
@@ -50,11 +56,28 @@ pub static FONT_LICENSES: &str = concat!(
     include_str!("../../assets/NotoSans-OFL-1.1.txt"),
     "\n\n---------- Literata-OFL-1.1.txt ----------\n\n",
     include_str!("../../assets/Literata-OFL-1.1.txt"),
+    "\n\n---------- Cozette-MIT.txt ----------\n\n",
+    include_str!("../../assets/Cozette-MIT.txt"),
+    "\n\n---------- creep2-MIT.txt ----------\n\n",
+    include_str!("../../assets/creep2-MIT.txt"),
 );
 
 /// The maintainer's handwritten eraser practice, kept as strokes rather than a flat picture
 /// (assets/eraser-sample.qpg; the C's grimoire_eraser_sample).
 pub static ERASER_SAMPLE: &[u8] = include_bytes!("../../assets/eraser-sample.qpg");
+
+/// The stickers that come with Grimoire (2.4, issue #470; stickers.rs sticker_defaults_at_start): pixel art pieces the
+/// maintainer drew, each a sticker file as Save sticker writes one (docs/FORMAT.md, Stickers), with its set and the
+/// name it is written under (its file's, as the maintainer gave it, in every language), in the order they are written.
+/// The set is the version that first gave it: 1 for 2.4's five. Stickers added later go in a higher set, and a start
+/// writes only those of a set higher than the data root's record, so one of an earlier set never comes back. Rust only.
+pub static STICKERS: [(i64, &str, &[u8]); 5] = [
+    (1, "Apple", include_bytes!("../../assets/stickers/Apple.qpg")),
+    (1, "Eye", include_bytes!("../../assets/stickers/Eye.qpg")),
+    (1, "Flower Pot", include_bytes!("../../assets/stickers/Flower Pot.qpg")),
+    (1, "Fountain Pen", include_bytes!("../../assets/stickers/Fountain Pen.qpg")),
+    (1, "Guitar", include_bytes!("../../assets/stickers/Guitar.qpg")),
+];
 
 // ../Makefile's WEB, in its order: the share studio's page and Live view's, served inline by httpd.c.
 pub static WEB_STUDIO_JS: &[u8] = include_bytes!("../../web/studio.js");
@@ -75,6 +98,8 @@ mod tests {
         let top = concat!(env!("CARGO_MANIFEST_DIR"), "/..");
         assert_eq!(super::FONT_JERSEY10, &std::fs::read(format!("{top}/assets/Jersey10-Regular.ttf")).unwrap()[..]);
         assert_eq!(super::FONT_LITERATA_BOLD, &std::fs::read(format!("{top}/assets/Literata-Bold.ttf")).unwrap()[..]);
+        assert_eq!(super::FONT_COZETTE, &std::fs::read(format!("{top}/assets/Cozette-Regular.ttf")).unwrap()[..]);
+        assert_eq!(super::FONT_CREEP2, &std::fs::read(format!("{top}/assets/creep2-Regular.ttf")).unwrap()[..]);
         assert_eq!(super::WEB_LIVE_JS, &std::fs::read(format!("{top}/web/live.js")).unwrap()[..]);
         assert!(super::I18N_CATALOGS.iter().any(|c| c.code == "es"));
     }
@@ -85,7 +110,7 @@ mod tests {
         let mut at = 0;
         for name in ["Terminess-OFL-1.1.txt", "MaterialDesignIcons-LICENSE.txt", "MaterialDesignIcons-Apache-2.0.txt",
                      "Jacquard24-OFL-1.1.txt", "Jersey10-OFL-1.1.txt", "AtkinsonHyperlegibleNext-OFL-1.1.txt",
-                     "NotoSans-OFL-1.1.txt", "Literata-OFL-1.1.txt"] {
+                     "NotoSans-OFL-1.1.txt", "Literata-OFL-1.1.txt", "Cozette-MIT.txt", "creep2-MIT.txt"] {
             let text = std::fs::read_to_string(format!("{top}/assets/{name}")).unwrap();
             let found = super::FONT_LICENSES[at..].find(&text).unwrap_or_else(|| panic!("{name} is not in FONT_LICENSES"));
             at += found + text.len();

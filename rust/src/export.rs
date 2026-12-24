@@ -299,9 +299,10 @@ fn render_page_links(
     color: Option<&mut Option<Vec<u8>>>,
     read: Option<&mut dyn FnMut(PaperKind)>,
 ) -> i32 {
-    // Every export draws its pages here, with Ink edges at Smooth whatever the setting (2.3, #320): a PDF, a PNG,
-    // the share studio's layers and the USB mirror keep the soft gray edges a print wants.
-    let _smooth = InkEdgesScope::new(InkEdges::Smooth);
+    // Every export draws its pages here, with Ink edges and Gray ink at Smooth whatever the settings (2.3, #320; 2.4,
+    // #418): a PDF, a PNG, the share studio's layers and the USB mirror keep the soft gray edges and the grays a print
+    // wants.
+    let _smooth = InkLookScope::new(InkLook::SMOOTH);
     // Rendered at the notebook's page size, as the editor has the page: one an older version scaled
     // to another screen goes back to that size, and a missing or damaged page is blank paper of it.
     let mut p: Option<Box<Page>> = None;
@@ -1159,6 +1160,11 @@ fn add_raw_files(nb: &NotebookInfo, z: &mut ZipWriter, dirprefix: &str) -> i32 {
         let Some(d) = read_file(&path) else { continue };
         csnprintf!(&mut name, 600, "%sraw/%s", dirprefix, k);
         zip_add(z, &name, &d, true);
+    }
+    // Custom layout (#493): the notebook's layout files (layouts/index.ini and the .layout files), as they are
+    for (rel, bytes) in lyt_raw_files(&dir) {
+        csnprintf!(&mut name, 600, "%sraw/layouts/%s", dirprefix, &rel);
+        zip_add(z, &name, &bytes, true);
     }
     for i in 0..nb.page_ids.len() {
         csnprintf!(&mut path, 900, "%s/p%u.qpg", &dir, nb.page_ids[i]);

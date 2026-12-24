@@ -83,8 +83,9 @@ expect library.home.labels is 1 1 1 1 1 1 1 1
 expect library.ui_at.139.358 is app.files
 expect library.ui_at.365.358 is app.store
 expect library.ui_at.591.358 is app.share
-expect library.ui_at.817.358 is app.com.example.calculator
-expect library.ui_at.1495.358 is app.com.example.wordsearch
+expect library.ui_at.817.358 is app.grimacs
+expect library.ui_at.1043.358 is app.com.example.calculator
+expect library.ui_at.1495.358 is app.com.example.weather
 expect library.ui_at.1721.358 is apps
 # (a launcher's hit is its square and its name as drawn: Package Store's name, wider than its square, is in it to
 # its first and last letters, the paper beside it is in none, and under a name of one line the paper is no control)
@@ -117,7 +118,8 @@ wait 200
 expect library.sheet is none
 # A press sends its control's own rect by a fast refresh (black and white), which never holds a mark, since no mark
 # is in a hit; its lift away from the control sends one grays refresh of the same rect, and nothing is left dithered:
-# Package Store's launcher (its square and its name), Show All, a chip, Sort, a card and the + button.
+# Package Store's launcher (its square and its name), Show All, a chip, Sort and the + button. A card's cover sends
+# nothing at either end (issue #469: a finger on it may yet swipe the page).
 expect display.presents not -1
 expect display.stale.0.0.1860.2480 is 0
 touch down 365 358
@@ -154,11 +156,11 @@ expect display.presents is ui 1410 596 400 88
 expect display.stale.0.0.1860.2480 is 0
 touch down 250 1000
 wait 200
-expect display.presents is fast 50 724 402 536
+expect display.presents is
 touch move 900 2400
 touch up 900 2400
 wait 300
-expect display.presents is ui 50 724 402 536
+expect display.presents is
 expect display.stale.0.0.1860.2480 is 0
 touch down 1738 2358
 wait 200
@@ -180,9 +182,9 @@ expect library.page is 1
 rotate 1
 wait 300
 expect library.home.header is title search settings
-expect library.home.squares is 52 270 176 176, 272 270 176 176, 492 270 176 176, 712 270 176 176, 932 270 176 176, 1152 270 176 176, 1372 270 176 176, 1592 270 176 176, 2252 270 176 176
+expect library.home.squares is 52 270 176 176, 272 270 176 176, 492 270 176 176, 712 270 176 176, 932 270 176 176, 1152 270 176 176, 1372 270 176 176, 1592 270 176 176, 1812 270 176 176, 2252 270 176 176
 expect library.home.step is 220
-expect library.home.labels is 1 1 1 1 1 1 1 2 1
+expect library.home.labels is 1 1 1 1 1 1 1 1 2 1
 expect library.home.marks is title 227 11, break 545 32, light 703 2, foot 1615 11
 expect library.home.marks_in_hits is 0
 expect library.home.mark_ends is title 0 2480, break 50 2430, light 50 2430, foot 0 2480
@@ -207,8 +209,8 @@ tap library apps
 wait 300
 expect library.sheet is 301
 expect library.ui_at.139.334 is app.files
-expect library.ui_at.1721.334 is app.com.example.sudoku
-expect library.ui_at.1721.480 is app.com.example.sudoku
+expect library.ui_at.1721.334 is app.com.example.wordsearch
+expect library.ui_at.1721.480 is app.com.example.wordsearch
 shot 05-gothic-apps
 tap library app.whats-new
 wait 300
@@ -246,7 +248,7 @@ expect library.ui_at.258.472 is
 shot 02-classic
 rotate 1
 wait 300
-expect library.home.labels is 1 1 1 1 1 1 1 1 1
+expect library.home.labels is 1 1 1 1 1 1 1 1 1 1
 expect library.home.marks is title 231 3, break 542 2, light 703 2, foot 1623 3
 expect library.home.marks_in_hits is 0
 expect library.home.mark_ends is title 0 2480, break 50 2430, light 50 2430, foot 0 2480
@@ -294,6 +296,9 @@ tap library settings
 wait 300
 tap library settings.cat.1
 wait 100
+tap library theme
+wait 300
+expect settings.theme is retro
 tap library theme
 wait 300
 expect settings.theme is gothic

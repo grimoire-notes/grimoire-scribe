@@ -40,6 +40,9 @@ fn the_update_check_reports_what_the_script_says() {
     script(&sh, &format!("#!/bin/sh\necho \"$1 $2\" >> \"$UPDATE_TEST_LOG\"\nprintf '{}'\necho oops >&2\nexit ${{UPDATE_TEST_CODE:-0}}\n", kpm.replace('\x1b', "\\033").replace('\n', "\\n")));
     let log = format!("{}/calls", dir);
     std::env::set_var("UPDATE_TEST_LOG", &log);
+    // (KPM is there: the check goes on to the channel's signed release, which nobody answers here, so it ends as
+    // a check with no network does; tests/scenarios/u_update_1.qs and update.rs's tests have the signed release)
+    update_release_base(Some("https://127.0.0.1:1/grimoire-test"));
     update_init(Some(&sh), Some(&format!("{}/request", dir)));
     check!(update_request_path() == format!("{}/request", dir));
     check!(update_available());
@@ -57,7 +60,7 @@ fn the_update_check_reports_what_the_script_says() {
         }));
         check!(!update_checking());
         if code == "0" {
-            check!(e == UpdateEvent::Done && latest == "2.0.0-beta.6");
+            check!(e == UpdateEvent::Failed && why == "network");
         } else {
             check!(e == UpdateEvent::Failed && why == want);
         }
@@ -74,6 +77,7 @@ fn the_update_check_reports_what_the_script_says() {
     check!(wait_for(|| update_tick(&mut latest, &mut why, 4) != UpdateEvent::None));
     check!(why == "no-");
     std::env::remove_var("UPDATE_TEST_CODE");
+    update_release_base(None);
 }
 
 fn the_helper_script_runs_as_a_child() {

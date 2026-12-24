@@ -57,6 +57,78 @@ pub const SETTINGS_VERSION: i32 = 6;
 /// pens pinned to the editor's panel, at most
 pub const PANEL_PINS_MAX: usize = 3;
 
+/// Saved pens kept, at most (2.4, #397): with the tool picker's Save pen cell that is four rows of its four
+/// columns, and the picker still fits a 1404 px tall screen sideways.
+pub const SAVED_PENS_MAX: usize = 12;
+/// A saved pen's name: one byte less is kept (the FixedStr's), cut at a character's start as a notebook's is.
+pub const SAVED_PEN_NAME_LEN: usize = 48;
+/// The highest number a saved pen's settings.ini keys take (`saved_pen.<n>.name`).
+pub const SAVED_PEN_ID_MAX: i32 = 999;
+
+/// A saved pen (2.4, #397): the pen in use as it was saved under a name, so that a tuned pen is one tap away.
+/// Picked, it is written into its tool's own pen feel (settings_saved_pick), as a quick size writes a width.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct SavedPen {
+    /// its number in settings.ini's keys, 1 to SAVED_PEN_ID_MAX: what a pin names, the same while it is kept
+    pub id: i32,
+    pub name: FixedStr<SAVED_PEN_NAME_LEN>,
+    /// a drawing tool this build offers (never the eraser or the retired fineliner)
+    pub tool: ToolKind,
+    /// the tip variant it was saved with (brush.rs; this build gives a tool's new strokes its one current tip)
+    pub tip: u8,
+    /// it draws white ink (settings.ini white)
+    pub white: bool,
+    /// the thirteen pen-feel fields, as settings.ini's `<tool>.<param>` keep them
+    pub params: ToolParams,
+}
+
+/// A theme's font (#618): settings.ini's pair of lines for it (THEME_FONTS).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct ThemeFont {
+    /// The family, an index of font.rs's FONT_FAMILIES (the line's value: terminess, atkinson, noto-sans,
+    /// literata, cozette or creep2; Classic's since 2.1), None for the theme's own faces (Gothic's with no line;
+    /// Classic always names one, Terminess by default, and Retro, Cozette). Also what draws while the font of the
+    /// owner's own below does not: the theme's default (THEME_FONTS).
+    pub family: Option<usize>,
+    /// One of the owner's own fonts (file:<path>, 2.1.0-beta.2): its path under grimoire/fonts, "" for a
+    /// family. userfonts.rs loads it.
+    pub file: FixedStr<208>,
+    /// The Bold file that goes with it (the second line: file:<path>), "" to let Grimoire find one: the font's
+    /// own weight axis, else a Bold file of its family beside it, else the regular overprinted.
+    pub bold: FixedStr<208>,
+}
+
+/// A theme's font lines in settings.ini (#618): the font (a family's id, or file:<path> for one of the owner's
+/// own), that font's Bold file, and the family the theme draws in with no line or while a font of the owner's
+/// own does not draw (None: its own faces).
+pub struct ThemeFontKeys {
+    pub font: &'static str,
+    pub bold: &'static str,
+    pub default: Option<usize>,
+}
+
+/// Each theme's font lines, by UiTheme. Classic's are 2.1's font= and font_bold=, always written, Terminess by
+/// default; Gothic's came with 2.5, written only while it has a font chosen (an older Grimoire keeps them as
+/// lines it does not know, and draws Gothic in its pixel faces as it always did), and so did Retro's, Cozette by
+/// default, written only while it has another. A theme more is a pair of lines more here, and its faces in font.rs
+/// (THEME_FACES).
+pub const THEME_FONTS: [ThemeFontKeys; UiTheme::COUNT] = [
+    ThemeFontKeys { font: "font_gothic", bold: "font_gothic_bold", default: None },
+    ThemeFontKeys { font: "font", bold: "font_bold", default: Some(0) },
+    ThemeFontKeys { font: "font_retro", bold: "font_retro_bold", default: Some(4) },
+];
+const _: () = assert!(matches!(FONT_FAMILIES[4].id.as_bytes(), b"cozette"), "Retro's default font is Cozette");
+
+/// The theme in use's font (settings.ini's theme=).
+pub fn settings_theme_font(s: &Settings) -> &ThemeFont {
+    &s.fonts[UiTheme::from_index(s.theme) as usize]
+}
+
+/// The same, to change.
+pub fn settings_theme_font_mut(s: &mut Settings) -> &mut ThemeFont {
+    &mut s.fonts[UiTheme::from_index(s.theme) as usize]
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Settings {
     /// settings_version from the file (defaults migrate on upgrade)
@@ -94,18 +166,12 @@ pub struct Settings {
     pub sleep_mode: i32,
     /// sleep after this long without input (0 = never)
     pub sleep_minutes: i32,
-    /// UiTheme: 0 gothic, 1 classic (settings.ini: theme=gothic|classic)
+    /// UiTheme: 0 gothic, 1 classic, 2 retro (settings.ini: theme=gothic|classic|retro)
     pub theme: i32,
-    /// Classic's font, an index of font.rs's FONT_FAMILIES (settings.ini font=, the family's id:
-    /// terminess, atkinson, noto-sans or literata; 2.1). Gothic keeps its own faces whatever it is.
-    pub font: i32,
-    /// Classic's font when it is one of the owner's own (settings.ini font=file:<path>, 2.1.0-beta.2): its
-    /// path under grimoire/fonts, "" for a family (`font`, which is then what draws when the file is missing
-    /// or has not passed its check: Terminess). userfonts.rs loads it.
-    pub font_file: FixedStr<208>,
-    /// The Bold file that goes with it (settings.ini font_bold=file:<path>), "" to let Grimoire find one: the
-    /// font's own weight axis, else a Bold file of its family beside it, else the regular overprinted.
-    pub font_bold: FixedStr<208>,
+    /// Each theme's font, by UiTheme (#618; settings.ini's lines THEME_FONTS names: Classic's font= and
+    /// font_bold= of 2.1, Gothic's font_gothic= and font_gothic_bold=). `settings_theme_font` is the theme in
+    /// use's.
+    pub fonts: [ThemeFont; UiTheme::COUNT],
     pub pen_calib: InputCalib,
     pub touch_calib: InputCalib,
     /// The panel each calibration was made on (settings.ini pen.panel, touch.panel: WxH). A
@@ -117,12 +183,26 @@ pub struct Settings {
     pub touch_panel_h: i32,
     /// share server, default 8765
     pub http_port: i32,
+    /// settings.ini link_on=1: the link to a paired computer (Napture) keeps the share server up
+    /// without the Share screen, and discovery announces this Kindle on the LAN (link.rs)
+    pub link_on: bool,
+    /// Settings > Share over Wi-Fi > Trusted network (issue #422): Share answers every browser on the network
+    /// without a pairing code, as before 2.4. Off by default: each new browser pairs once.
+    pub share_trusted: bool,
+    /// Settings > System > Developer mode (issue #426): installs from a repository (the Package Store's Install
+    /// from GitHub, the Packages page's Install from repository...) and from `packages/import/` are offered. Off by
+    /// default.
+    pub developer: bool,
+    /// Settings > Controls > On-screen keyboard in Grimacs (#563): Grimacs's header has its keyboard button, and a tap
+    /// or a click on a question opens the on-screen keyboard (a computer's too). Off by default.
+    pub grimacs_keyboard: bool,
     /// the "passcode paused while Grimoire is open" notice was shown once
     pub passcode_told: bool,
     /// settings.ini language=: "auto" (the Kindle's), or a code of i18n.h's list
     pub language: FixedStr<8>,
     /// the eraser (its button, the eraser end, side_button 1): 0 takes
-    /// whole strokes away, 1 the precise eraser (erase strokes)
+    /// whole strokes away, 1 the precise eraser (erase strokes), 2 Area (2.4: what a loop drawn
+    /// with it encloses goes at the lift)
     pub eraser_mode: i32,
     /// the drawing tools draw white ink (erase strokes, own texture)
     pub white: bool,
@@ -231,6 +311,33 @@ pub struct Settings {
     /// Solid; a value this build does not have is Smooth and is written back as it was). brush.rs reads it from
     /// ink_edges(), which app_init and the Settings row set.
     pub ink_edges: i32,
+    /// Gray ink (2.4, #418): how the gray strokes draw (the pencils, charcoal, the highlighter, the Shader, a pen given
+    /// grain, Tilt lightens or a light gray), by `GrayInk`'s index (settings.ini `gray_ink`, `GrayInk::NAMES`: absent at
+    /// dots, the default, so a fresh install and a file from before 2.4 alike read as Dots; a value this build does not
+    /// have is Smooth and is written back as it was). brush.rs reads it from gray_ink(), which app_init and the Settings
+    /// row set.
+    pub gray_ink: i32,
+    /// The Spray's pattern for new strokes (2.4, #389): brush.rs TIP_SPRAY_BLOTS.. (settings.ini spray_pattern=, by
+    /// name, a line only away from Blots; a name this build does not have is Blots and is written back as it was).
+    /// brush.rs reads it from brush_spray_pattern(), which app_init and the Spray's card set.
+    pub spray_pattern: u8,
+    /// Saved pens (2.4, #397), in the order they were saved: the first `nsaved` (settings.ini `saved_pen.<n>.*`).
+    pub saved: [SavedPen; SAVED_PENS_MAX],
+    pub nsaved: i32,
+    /// The saved pens pinned to the panel, by number, in pin order, under the pinned tools (settings.ini
+    /// `panel_saved_pens`): they share the panel's PANEL_PINS_MAX places with `pins`.
+    pub saved_pins: [i32; PANEL_PINS_MAX],
+    pub nsaved_pins: i32,
+    /// Symmetry (2.4, issue #401): each ink stroke written again mirrored about the page's centre lines, by
+    /// lasso.rs's SYMMETRY_ numbers (settings.ini `symmetry`: absent at 0, off, the default; 1 left-right, 2
+    /// top-bottom, 3 four ways; a larger number reads as four ways and is written back as it was). The `symmetry`
+    /// action and the tool picker's Symmetry row step it.
+    pub symmetry: i32,
+    /// The Highlighter's tip (2.4, #400): an index of brush.rs HIGHLIGHTER_TIPS, 0 its own edge, 1 the Shader
+    /// (settings.ini highlighter_tip=, by name, a line only away from edge; a name this build does not have is edge
+    /// and is written back as it was). The Highlighter picked anywhere is that tool (settings_tool_pen), and the
+    /// Highlighter in use, on the tool button, pinned or before the eraser is always it (settings_highlighter_tip_set).
+    pub highlighter_tip: u8,
 }
 
 /// settings.ini files_sort's values, by Settings.files_sort (2.2).
@@ -451,7 +558,20 @@ struct State {
     g_set_unread: bool,
     /// how many notebook.ini files store_load_info has read (store_info_reads)
     g_info_reads: u32,
+    /// Saved pens (2.4, #397): the file's `saved_pen.<n>.<field>` lines by pen number, in the order each number
+    /// first comes, and its panel_saved_pens value, while settings_load reads it (saved_pens_finish).
+    g_saved_lines: Vec<(i32, Vec<SavedField>)>,
+    g_saved_pins_raw: Option<Vec<u8>>,
+    /// The numbers of the saved pens the file has that this build keeps unread (their lines go back as lines it
+    /// does not know): never given to a new pen, whose lines would mix with theirs.
+    g_saved_carried: Vec<i32>,
+    /// A kept saved pen's lines this build does not know (a later version's field), whole, by its number:
+    /// written back after its own, and gone with it when it is deleted.
+    g_saved_extra: Vec<(i32, Vec<u8>)>,
 }
+
+/// A `saved_pen.<n>.` line's field name and its raw value, as settings.ini has them (saved_pen_line).
+type SavedField = (Vec<u8>, Vec<u8>);
 
 impl State {
     const fn new() -> State {
@@ -470,6 +590,10 @@ impl State {
             g_kept: Vec::new(),
             g_set_unread: false,
             g_info_reads: 0,
+            g_saved_lines: Vec::new(),
+            g_saved_pins_raw: None,
+            g_saved_carried: Vec::new(),
+            g_saved_extra: Vec::new(),
         }
     }
 }
@@ -1285,10 +1409,27 @@ fn write_info_at(dir: &str, nb: &NotebookInfo) -> i32 {
     write_file_atomic(&path, &b)
 }
 
+/// Bumped whenever the Library's listing or a notebook's content changes. The link watches it and
+/// tells paired computers at once, so their shelf does not wait for its next poll.
+static LIBRARY_GENERATION: std::sync::atomic::AtomicU32 =
+    std::sync::atomic::AtomicU32::new(1);
+
+pub fn library_changed() {
+    LIBRARY_GENERATION.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+}
+
+pub fn library_generation() -> u32 {
+    LIBRARY_GENERATION.load(std::sync::atomic::Ordering::SeqCst)
+}
+
 /// also bumps modified
 pub fn store_save_info(nb: &mut NotebookInfo) -> i32 {
     nb.modified = wall_time();
-    write_info(nb)
+    let rc = write_info(nb);
+    if rc == 0 {
+        library_changed();
+    }
+    rc
 }
 
 /// store_source_ok over bytes (a source= value, or a NotebookInfo's own).
@@ -1545,13 +1686,15 @@ pub fn store_note_papers_in(bgdir: &str, pids: &[u32], papers: &[PaperKind]) -> 
 }
 
 /// The paper of a page added after (or left in place of) a page on `after`: the same paper, but a
-/// document page's picture (an imported page image, paper_is_document) belongs to that page alone:
-/// then the notebook's own paper (Blank if that is a document page's too). A template stays.
+/// document page's picture (an imported page image, paper_is_document) belongs to that page alone, and so does a
+/// fixed Custom layout (a dated planner page, LYT_ROLE_FIXED: a second "Monday 4 January" would mislead): then the
+/// notebook's own paper (Blank if that is one of those too). A template and a repeating layout stay.
 pub fn store_new_page_paper(nb: &NotebookInfo, after: PaperKind) -> PaperKind {
-    if !paper_is_document(after) {
+    let fixed = |k: PaperKind| paper_is_document(k) || (paper_is_layout(k) && paper_layout_role(k) == LYT_ROLE_FIXED);
+    if !fixed(after) {
         return after;
     }
-    if paper_is_document(nb.paper) {
+    if fixed(nb.paper) {
         PAPER_BLANK
     } else {
         nb.paper
@@ -1709,7 +1852,12 @@ pub fn store_create_oriented(name: &str, folder: &str, paper: PaperKind, landsca
     if rc != 0 {
         return -1;
     }
-    write_info(nb)
+    let rc = write_info(nb);
+    if rc == 0 {
+        // A new notebook is a new row in the Library: the shelf is told at once.
+        library_changed();
+    }
+    rc
 }
 
 pub fn store_rename(id: &str, name: &str) -> i32 {
@@ -1785,6 +1933,7 @@ pub fn store_delete(id: &str) -> i32 {
     if rc == 0 {
         libindex_note_gone(id);
         graph_omit_prune(); // (its folder may be gone with it)
+        library_changed();
     }
     rc
 }
@@ -1797,9 +1946,21 @@ pub fn store_delete(id: &str) -> i32 {
 /// read of its own). 0; -1 when its notebook.ini does not read (`out` is left as it was: the Library does not list
 /// such a notebook); -2 when its new name could not be written (`out` has it under its own name, in its folder).
 pub fn store_restored(id: &str, out: &mut NotebookInfo, all: &mut Vec<NotebookInfo>) -> i32 {
+    store_restored_listed(id, out, all, false)
+}
+
+/// store_restored for one of several put back together (Files' Restore on the entries selected, 2.4, issue #481):
+/// with `listed`, `all` is already the Library as it is now but for this notebook (read by the first of them, and
+/// kept up to date since), so it is not read again: the notebook is added to it, in the Library's order.
+pub fn store_restored_listed(id: &str, out: &mut NotebookInfo, all: &mut Vec<NotebookInfo>, listed: bool) -> i32 {
     let mut nb = NotebookInfo::default();
     let read = store_load_info(id, &mut nb) == 0;
-    store_list(all);
+    if !listed {
+        store_list(all);
+    } else if read && !all.iter().any(|o| o.id == nb.id) {
+        all.push(nb.clone());
+        all.sort_by(cmp_modified);
+    }
     libindex_revalidate();
     if !read {
         return -1;
@@ -1824,6 +1985,7 @@ pub fn store_restored(id: &str, out: &mut NotebookInfo, all: &mut Vec<NotebookIn
             libindex_revalidate();
         }
     }
+    library_changed();
     0
 }
 
@@ -1920,7 +2082,12 @@ fn save_folders_ini(f: &[FolderName]) -> i32 {
         buf.extend_from_slice(name.as_bytes());
         buf.push(b'\n');
     }
-    write_file_atomic(&path, &buf)
+    let rc = write_file_atomic(&path, &buf);
+    if rc == 0 {
+        // Every folder list change (an add, a remove, a rename or a merge) is a Library change too.
+        library_changed();
+    }
+    rc
 }
 
 // ---- folders left out of the Graph (root/graph-omit.ini, 2.0.0-beta.2) ----
@@ -2722,7 +2889,11 @@ pub fn store_set_folder_look(path: &str, look: &FolderLook) -> i32 {
         looks.push((path.to_string(), look));
     }
     looks.sort_by(|a, b| a.0.cmp(&b.0));
-    save_folder_looks(&looks)
+    let rc = save_folder_looks(&looks);
+    if rc == 0 {
+        library_changed();
+    }
+    rc
 }
 
 // A folder renamed or moved (old to new, a subtree): its look and those of the folders inside it follow.
@@ -2807,7 +2978,8 @@ fn list_page(nb: &mut NotebookInfo, at: i32, pid: u32) -> i32 {
 /// Pages. Index is the position in nb->page_ids.
 /// Writes an empty page at the notebook's page size (never over a page file already there: the
 /// next free id) + info. Its paper is store_new_page_paper(nb, paper): callers pass the paper of
-/// the page it follows (or replaces).
+/// the page it follows (or replaces). A custom layout's page is dated the day it is added
+/// (layoutstore.rs lyt_date_new_page, #527).
 pub fn store_add_page(nb: &mut NotebookInfo, at_index: i32, paper: PaperKind) -> i32 {
     if nb.page_ids.len() >= STORE_MAX_PAGES {
         return -1;
@@ -2822,6 +2994,7 @@ pub fn store_add_page(nb: &mut NotebookInfo, at_index: i32, paper: PaperKind) ->
     let paper = store_new_page_paper(nb, paper); // never another page's document picture
     let mut p = page_new(w, h, paper);
     p.nb.set_bytes(nb.id.as_bytes());
+    lyt_date_new_page(nb, &mut p, calendar_today()); // (a custom layout's page: its own date, #527)
     let rc = write_page_file(nb, pid, &p);
     drop(p);
     if rc != 0 {
@@ -2879,6 +3052,7 @@ pub fn store_add_pages(nb: &mut NotebookInfo, at_index: i32, n: i32, paper: Pape
     let paper = store_new_page_paper(nb, paper); // never another page's document picture
     let mut p = page_new(w, h, paper);
     p.nb.set_bytes(nb.id.as_bytes());
+    lyt_date_new_page(nb, &mut p, calendar_today()); // (a custom layout's pages: the day they were added, #527)
     let mut blank = Vec::new();
     if page_serialize(&p, &mut blank) != 0 {
         return -1;
@@ -2965,7 +3139,7 @@ pub fn store_redo_add_pages(nb: &mut NotebookInfo, u: &PageAddUndo) -> i32 {
     for &pid in &u.added {
         work_pump(); // (each page is an fsync'd write, as the batch's were)
         let path = page_path(nb, pid);
-        match read_file(&path) {
+        match read_file_max(&path, PAGE_FILE_MAX) {
             Some(d) if d == u.blank => continue,
             Some(_) => bail!(),
             None if !nothing_at(&path) => bail!(),
@@ -3036,7 +3210,7 @@ pub fn store_page_paper(nb: &NotebookInfo, index: i32) -> PaperKind {
 pub fn store_added_pages_untouched(nb: &NotebookInfo, u: &PageAddUndo) -> bool {
     u.added.iter().all(|&pid| {
         let path = page_path(nb, pid);
-        match read_file(&path) {
+        match read_file_max(&path, PAGE_FILE_MAX) {
             Some(d) => d == u.blank,
             None => nothing_at(&path),
         }
@@ -3104,7 +3278,7 @@ pub fn store_duplicate_page(nb: &mut NotebookInfo, index: i32, at: i32) -> i32 {
             return -1;
         }
     }
-    let mut data: Option<Vec<u8>> = if missing { None } else { read_file(&path) };
+    let mut data: Option<Vec<u8>> = if missing { None } else { read_file_max(&path, PAGE_FILE_MAX) };
     let mut p: Option<Box<Page>> = None;
     // Only an absent page means blank. A read error or damaged file must not look like a
     // successful blank copy; a newer page that reads as read-only is copied byte for byte.
@@ -3335,9 +3509,13 @@ fn copied_picture_key(src_ix: &BgIndex, src_id: &str, pic: u32, data: Option<&[u
 /// template, a photo, an imported or book page) takes its picture along into dst's bg/: under the
 /// same id when dst has it free (or holds the same picture there), else under a new one, and then the
 /// copy's paper value (bytes 16 to 19) is the only change to its bytes. A read-only page whose picture
-/// would need a new id is refused. Then dst's bg/index.ini and bg/pages.ini, and last its notebook.ini,
-/// which lists the copies. 0 with `out` (one PageCopy per page, in order) and dst updated; -1 with dst
-/// as it was and no page file left behind.
+/// would need a new id is refused. A page on a Custom layout takes its layout into dst's layouts/ the
+/// same way (layoutstore.rs lyt_copy_across: claimed there by its content, the copy's value and `lout`
+/// chunk pointed at dst's id, the page then written from what was read; a read-only page that would
+/// need that is refused, and a layout file the copy wrote goes with it on a failure). Then dst's
+/// bg/index.ini and bg/pages.ini, and last its notebook.ini, which lists the copies. 0 with `out`
+/// (one PageCopy per page, in order) and dst updated; -1 with dst as it was and no page file left
+/// behind.
 pub fn store_copy_pages_to(src: &NotebookInfo, pids: &[u32], dst: &mut NotebookInfo, at: i32, out: &mut Vec<PageCopy>) -> i32 {
     out.clear();
     if pids.is_empty() || src.id == dst.id || at < 0 || at > dst.npages() || dst.page_ids.len() + pids.len() > STORE_MAX_PAGES {
@@ -3383,7 +3561,7 @@ pub fn store_copy_pages_to(src: &NotebookInfo, pids: &[u32], dst: &mut NotebookI
         if st.as_ref().is_err() && !missing || st.as_ref().is_ok_and(|m| !m.is_file()) {
             bail!();
         }
-        let mut data: Option<Vec<u8>> = if missing { None } else { read_file(&path) };
+        let mut data: Option<Vec<u8>> = if missing { None } else { read_file_max(&path, PAGE_FILE_MAX) };
         let mut p: Option<Box<Page>> = None;
         if !missing {
             let whole = matches!((&data, &st), (Some(d), Ok(m)) if m.size() == d.len() as u64);
@@ -3446,6 +3624,19 @@ pub fn store_copy_pages_to(src: &NotebookInfo, pids: &[u32], dst: &mut NotebookI
                 pg.paper = want;
                 paper = want;
             }
+        }
+        // Custom layout (#493): the page's layout claimed in dst and the page pointed at it (layoutstore.rs lyt_copy_across)
+        match lyt_copy_across(src, dst, &mut pg, &mut written) {
+            LytCopy::Unchanged => {}
+            LytCopy::Changed => {
+                if pg.readonly {
+                    qlog!("store: p%u.qpg of %s is read-only and its layout needs another id in %s; not copied", pid, &src.id, &dst.id);
+                    bail!();
+                }
+                data = None;
+                paper = pg.paper;
+            }
+            LytCopy::Refuse => bail!(),
         }
         // The copy's id: dst's next, never one whose file is there already (as take_page_id).
         let mut tries = 0;
@@ -3573,7 +3764,11 @@ fn load_page_with(
     let pid = nb.page_ids[index as usize];
     let path = page_path(nb, pid);
     let mut p: Option<Box<Page>> = None;
-    if let Some(data) = read_file(&path) {
+    let read = read_file_max(&path, PAGE_FILE_MAX);
+    if read.is_none() && page_file_oversize(&path) {
+        // (a plain file past PAGE_FILE_MAX, never read: too heavy to show, and left as it is)
+        p = Some(heavy_page_of_file(&path, w, h, nb.paper));
+    } else if let Some(data) = read {
         if page_deserialize_with(&data, &mut p, pump) != 0 {
             // Keep the damaged file instead of letting the next autosave replace it with the
             // blank page shown in its place. (A page from a newer version is not damage: it
@@ -3643,8 +3838,10 @@ fn load_page_with(
     p.nb.set_bytes(nb.id.as_bytes());
     if p.w != w || p.h != h {
         qlog_once!("store: %s is %dx%d: scaled to %dx%d", &path, p.w, p.h, w, h);
+        scale_page(&mut p, w, h);
+        // (drawn at the notebook's size, a page costs what it costs there)
+        page_heavy_check(&mut p, g_dpi(), false);
     }
-    scale_page(&mut p, w, h);
     *out = Some(p);
     0
 }
@@ -3661,7 +3858,10 @@ pub fn store_read_page(nb: &NotebookInfo, index: i32, out: &mut Option<Box<Page>
     let pid = nb.page_ids[index as usize];
     let path = page_path(nb, pid);
     let mut p: Option<Box<Page>> = None;
-    if let Some(data) = read_file(&path) {
+    let read = read_file_max(&path, PAGE_FILE_MAX);
+    if read.is_none() && page_file_oversize(&path) {
+        p = Some(heavy_page_of_file(&path, w, h, nb.paper));
+    } else if let Some(data) = read {
         // Damage leaves p NULL: a blank page below, the file as it is.
         if page_deserialize(&data, &mut p) == 0 {
             if let Some(pg) = p.as_deref_mut() {
@@ -3676,7 +3876,10 @@ pub fn store_read_page(nb: &NotebookInfo, index: i32, out: &mut Option<Box<Page>
         None => page_new(w, h, nb.paper),
     };
     p.nb.set_bytes(nb.id.as_bytes());
-    scale_page(&mut p, w, h);
+    if p.w != w || p.h != h {
+        scale_page(&mut p, w, h);
+        page_heavy_check(&mut p, g_dpi(), true);
+    }
     *out = Some(p);
     0
 }
@@ -3713,7 +3916,7 @@ fn cmp_aside(x: &Aside, y: &Aside) -> Ordering {
 
 /// Whether a file reads as a page now, normally or read-only (quietly: the page is not opened).
 fn page_file_opens(path: &str) -> bool {
-    let Some(data) = read_file(path) else {
+    let Some(data) = read_file_max(path, PAGE_FILE_MAX) else {
         return false;
     };
     let mut p: Option<Box<Page>> = None;
@@ -3759,7 +3962,7 @@ pub fn store_restore_listed_pages(nb: &NotebookInfo) -> i32 {
             continue;
         }
         let mut p: Option<Box<Page>> = None;
-        if let Some(data) = read_file(&pp) {
+        if let Some(data) = read_file_max(&pp, PAGE_FILE_MAX) {
             if page_parse(&data, &mut p, true, false) == 0 {
                 if let Some(pg) = p.as_deref_mut() {
                     if !pg.readonly && pg.paper == PAPER_BLANK {
@@ -3954,14 +4157,32 @@ pub fn page_serialize(p: &Page, out: &mut Vec<u8>) -> i32 {
     if v2 {
         w_u32(&mut w, p.paper.0);
     }
+    let count_at = w.len(); // (a landing marker after the strokes counts too: below)
     w_u32(&mut w, p.strokes.len() as u32);
     for s in p.strokes.iter() {
-        // (an Ink pen stroke as page files hold it: the fineliner's, tip variant TIP_FINELINER_INK; brush.rs)
+        // (an Ink pen stroke as page files hold it: the fineliner's, tip variant TIP_FINELINER_INK, or
+        // TIP_FINELINER_INK_WET for its real-ink tip; a Spray stroke: the marker's, TIP_MARKER_SPRAY; a Shader stroke:
+        // the highlighter's, TIP_HIGHLIGHTER_SHADER; brush.rs)
         let mut ext = s.ext; // as read (0 for strokes drawn here)
-        if s.tool == TOOL_INK_PEN {
-            ext[2] = (ext[2] & 0xF0) | TIP_FINELINER_INK;
-        }
-        w_u8(&mut w, if s.tool == TOOL_INK_PEN { TOOL_FINELINER.0 as u8 } else { s.tool.0 as u8 });
+        let file_tool = match s.tool {
+            TOOL_INK_PEN => {
+                let v = if ext[2] & 0x0F == TIP_INK_PEN_WET { TIP_FINELINER_INK_WET } else { TIP_FINELINER_INK };
+                ext[2] = (ext[2] & 0xF0) | v;
+                TOOL_FINELINER
+            }
+            TOOL_SPRAY => {
+                // (its pattern v as the marker's variant TIP_MARKER_SPRAY + v, issue #389)
+                let v = if ext[2] & 0x0F < SPRAY_PATTERNS { ext[2] & 0x0F } else { TIP_SPRAY_BLOTS };
+                ext[2] = (ext[2] & 0xF0) | (TIP_MARKER_SPRAY + v);
+                TOOL_MARKER
+            }
+            TOOL_SHADER => {
+                ext[2] = (ext[2] & 0xF0) | TIP_HIGHLIGHTER_SHADER;
+                TOOL_HIGHLIGHTER
+            }
+            t => t,
+        };
+        w_u8(&mut w, file_tool.0 as u8);
         w.extend_from_slice(&ext);
         w_u32(&mut w, s.seed);
         // (each width within the range every reader clamps it to, FORMAT.md: a resized stroke's may be past it
@@ -3989,10 +4210,167 @@ pub fn page_serialize(p: &Page, out: &mut Vec<u8>) -> i32 {
             w_u32(&mut w, q.t_ms);
         }
     }
-    // The chunks that followed the strokes, as they were read (this version writes none itself).
-    w.extend_from_slice(&p.tail);
+    // While the top user layer is hidden, the landing marker last (docs/FORMAT.md, User layers): its record as this
+    // very loop writes it, out of a page of that one stroke.
+    if let Some(m) = landing_marker(p) {
+        let mut one = page_new(1, 1, PAPER_BLANK);
+        one.strokes.push(m);
+        let mut rec = Vec::new();
+        if page_serialize(&one, &mut rec) == 0 && rec.len() > 20 {
+            w.extend_from_slice(&rec[20..]); // (after its version 1 header and stroke count)
+            w[count_at..count_at + 4].copy_from_slice(&(p.strokes.len() as u32 + 1).to_le_bytes());
+        }
+    }
+    // The chunks that followed the strokes, as they were read; but the user layers' `layr` as the page has it now
+    // (layr_data), in the place the chunk had among them (after them for a new one), and gone once no layer is hidden or
+    // named. No other chunk is written by this version.
+    match p.layers.as_deref() {
+        None => w.extend_from_slice(&p.tail),
+        Some(_) => {
+            let (a, b) = tail_layr_span(&p.tail).unwrap_or((p.tail.len(), p.tail.len()));
+            w.extend_from_slice(&p.tail[..a]);
+            if let Some(d) = layr_data(p) {
+                w.extend_from_slice(LAYR_TAG);
+                w_u32(&mut w, d.len() as u32);
+                w.extend_from_slice(&d);
+            }
+            w.extend_from_slice(&p.tail[b..]);
+        }
+    }
     *out = w;
     0
+}
+
+// ---- user layers: the `layr` chunk and the landing marker (docs/FORMAT.md, User layers; issue #408) ----
+
+/// The first `layr` chunk of a tail of chunks: where its tag starts and where its data ends. The chunks are walked as
+/// read_tail reads them; None when there is none before the end, or before bytes that are not a chunk. A second `layr`
+/// chunk (no version writes one) is carried as any chunk this version does not read.
+fn tail_layr_span(tail: &[u8]) -> Option<(usize, usize)> {
+    let mut at = 0usize;
+    while tail.len() - at >= 8 {
+        let len = u32::from_le_bytes([tail[at + 4], tail[at + 5], tail[at + 6], tail[at + 7]]) as usize;
+        if len > tail.len() - at - 8 {
+            return None;
+        }
+        if &tail[at..at + 4] == LAYR_TAG {
+            return Some((at, at + 8 + len));
+        }
+        at += 8 + len;
+    }
+    None
+}
+
+/// `layr`'s data (after its tag and length) read as version 1 lays it out: u8 version 1, u8 page flags, u8 n, then n
+/// entries of u8 floor, u8 flags, u8 opacity, u8 len, len bytes of name. Anything else is kept unread, byte for byte
+/// (LayerTable.unread): another version, or bytes that do not read so (cut short, a name longer than LAYER_NAME_MAX
+/// bytes or not UTF-8, bytes after the last entry).
+pub fn layr_parse(d: &[u8]) -> LayerTable {
+    let unread = || LayerTable { unread: Some(d.to_vec()), ..Default::default() };
+    if d.len() < 3 || d[0] != LAYR_VERSION {
+        return unread();
+    }
+    let mut at = 3usize;
+    let mut entries = Vec::new();
+    for _ in 0..d[2] {
+        if d.len() - at < 4 {
+            return unread();
+        }
+        let (g, flags, opacity, len) = (d[at], d[at + 1], d[at + 2], d[at + 3] as usize);
+        at += 4;
+        if len > LAYER_NAME_MAX || d.len() - at < len {
+            return unread();
+        }
+        let Ok(name) = std::str::from_utf8(&d[at..at + len]) else { return unread() };
+        at += len;
+        entries.push(LayerEntry { g, flags, opacity, name: name.to_string() });
+    }
+    if at != d.len() {
+        return unread();
+    }
+    LayerTable { unread: None, flags: d[1], entries, held: [0; 4] }
+}
+
+/// The data of the `layr` chunk page_serialize writes for p, or None for none. A chunk this version does not read is
+/// its bytes as read. Of version 1's entries, the first of each floor is written when that floor opens a layer on the
+/// page (or the history holds its marker: page_layers_hold) and it says something (hidden, a name, a reserved flag or
+/// an opacity other than 255); every other entry is left out, and the chunk with them when nothing is left and the page
+/// flags are 0. It names no stroke by its index and no place on the page, so an older version that changes the strokes,
+/// the paper or the page's size leaves it true.
+pub fn layr_data(p: &Page) -> Option<Vec<u8>> {
+    let t = p.layers.as_deref()?;
+    if let Some(d) = &t.unread {
+        return Some(d.clone());
+    }
+    let mut open = [false; FLOOR_LAYERS];
+    for r in page_stack(p) {
+        open[r.g as usize] = true;
+    }
+    let mut seen = [false; FLOOR_LAYERS];
+    let mut d = vec![LAYR_VERSION, t.flags, 0];
+    let mut n = 0u8;
+    for e in &t.entries {
+        let g = e.g as usize;
+        let first = !seen[g];
+        seen[g] = true;
+        let says = e.flags != 0 || e.opacity != 255 || !e.name.is_empty();
+        if !first || !says || !(open[g] || layer_table_holds(t, e.g)) || n == u8::MAX {
+            continue;
+        }
+        // (page_layer_set_name keeps a name within LAYER_NAME_MAX; one set otherwise is cut at a character)
+        let mut len = e.name.len().min(LAYER_NAME_MAX);
+        while !e.name.is_char_boundary(len) {
+            len -= 1;
+        }
+        d.extend_from_slice(&[e.g, e.flags, e.opacity, len as u8]);
+        d.extend_from_slice(&e.name.as_bytes()[..len]);
+        n += 1;
+    }
+    if n == 0 && t.flags == 0 {
+        return None;
+    }
+    d[2] = n;
+    Some(d)
+}
+
+/// The landing marker page_serialize writes last, or None. While the page's top layer is hidden, a version before user
+/// layers would add its strokes to that hidden layer, out of sight back here: after this marker they open a layer of
+/// their own, shown (landing_read). A layer marker with LANDING_FLAG, of the first floor no stroke of the page, no
+/// `layr` entry and no undo step held by the table uses; none when every floor is taken (then they land in the hidden
+/// layer).
+fn landing_marker(p: &Page) -> Option<Box<Stroke>> {
+    let t = p.layers.as_deref()?;
+    if t.unread.is_some() || !page_stack(p).last().is_some_and(|r| r.hidden) {
+        return None;
+    }
+    let mut used = [false; FLOOR_LAYERS];
+    used[0] = true;
+    for s in &p.strokes {
+        used[s.ext[1] as usize] = true;
+    }
+    for e in &t.entries {
+        used[e.g as usize] = true;
+    }
+    let Some(g) = (1..FLOOR_LAYERS).find(|&g| !used[g] && !layer_table_holds(t, g as u8)) else {
+        qlog!("store: no floor left for a landing marker: a version before layers adds to the hidden top layer");
+        return None;
+    };
+    let mut m = layer_marker_new(g as u8);
+    m.ext[2] |= LANDING_FLAG;
+    Some(m)
+}
+
+/// A page just read: its landing marker, when it is the last stroke, is no layer and is left out (page_serialize writes
+/// it again while the top layer is still hidden); one with strokes after it (a version before user layers added them)
+/// opens their layer, shown, and is an ordinary layer marker from now on.
+fn landing_read(p: &mut Page) {
+    let landing = |s: &Stroke| is_layer_marker(s) && s.ext[2] & LANDING_FLAG != 0;
+    if p.strokes.last().is_some_and(|s| landing(s)) {
+        p.strokes.pop();
+    }
+    for s in p.strokes.iter_mut().filter(|s| landing(s)) {
+        s.ext[2] &= !LANDING_FLAG;
+    }
 }
 
 struct R<'a> {
@@ -4110,6 +4488,17 @@ fn read_tail(r: &mut R, p: &mut Page) -> Option<String> {
 /// strokes as it goes (the editor's pumped reader: a page of thousands of strokes is read while the pens
 /// are, on the Kindle).
 fn page_parse(buf: &[u8], out: &mut Option<Box<Page>>, quiet: bool, pump: bool) -> i32 {
+    page_parse_in(buf, out, quiet, pump, true)
+}
+
+/// page_deserialize_quiet with every stroke as the file has it: a landing marker (store.rs landing_read) neither taken
+/// out nor made an ordinary layer marker. A sticker's reader (clipboard.rs clip_group_parse), which refuses one.
+pub fn page_deserialize_as_written(buf: &[u8], out: &mut Option<Box<Page>>) -> i32 {
+    page_parse_in(buf, out, true, false, false)
+}
+
+/// page_parse, and `landing`: the landing marker taken out (landing_read), as a page's reader does.
+fn page_parse_in(buf: &[u8], out: &mut Option<Box<Page>>, quiet: bool, pump: bool, landing: bool) -> i32 {
     *out = None;
     let len = buf.len();
     let mut r = R {
@@ -4145,10 +4534,18 @@ fn page_parse(buf: &[u8], out: &mut Option<Box<Page>>, quiet: bool, pump: bool) 
     if ns as usize > (len - r.pos) / STROKE_HEADER_BYTES {
         return -1;
     }
+    // (the caps, each checked before anything is taken for what it counts: past one, the page is too heavy to show)
+    if ns as usize > PAGE_STROKES_MAX {
+        return heavy_page(w, h, paper, out, quiet, "strokes");
+    }
     // A paper this build does not know stays as it is: drawn blank, written back.
     let mut p = page_new(w as i32, h as i32, PaperKind(paper));
+    if p.strokes.try_reserve_exact(ns as usize).is_err() {
+        return heavy_page(w, h, paper, out, quiet, "memory");
+    }
     let dpi = g_dpi();
     let mut unknown_tools: u32 = 0;
+    let mut points = 0usize;
     for si in 0..ns {
         if pump && si % PUMP_STROKES == PUMP_STROKES - 1 {
             work_pump();
@@ -4181,13 +4578,33 @@ fn page_parse(buf: &[u8], out: &mut Option<Box<Page>>, quiet: bool, pump: bool) 
             let v = tool_param_ptr(&mut prm, pi);
             *v = clampf(*v, pi.min, pi.max);
         }
+        points += np;
+        if np > PAGE_STROKE_POINTS_MAX || points > PAGE_POINTS_MAX {
+            return heavy_page(w, h, paper, out, quiet, "points");
+        }
         let mut s = stroke_new(ToolKind(tool as i32), &prm, seed);
+        // (exactly the points the file has: no stroke doubles its way to them)
+        if s.pts.try_reserve_exact(np).is_err() {
+            return heavy_page(w, h, paper, out, quiet, "memory");
+        }
         if let Some(e) = ext {
             s.ext.copy_from_slice(e);
         }
         // The fineliner's tip variant TIP_FINELINER_INK is an Ink pen stroke (page_serialize writes it back so).
+        // Its TIP_FINELINER_INK_WET is an Ink pen stroke with the real-ink tip, and the marker's TIP_MARKER_SPRAY a
+        // Spray stroke (issue #388), and the variants after it its patterns (issue #389). The highlighter's
+        // TIP_HIGHLIGHTER_SHADER is a Shader stroke (issue #400).
         if s.tool == TOOL_FINELINER && stroke_tip(&s) == TIP_FINELINER_INK {
             s.tool = TOOL_INK_PEN;
+            s.ext[2] &= 0xF0;
+        } else if s.tool == TOOL_FINELINER && stroke_tip(&s) == TIP_FINELINER_INK_WET {
+            s.tool = TOOL_INK_PEN;
+            s.ext[2] = (s.ext[2] & 0xF0) | TIP_INK_PEN_WET;
+        } else if s.tool == TOOL_MARKER && (TIP_MARKER_SPRAY..TIP_MARKER_SPRAY + SPRAY_PATTERNS).contains(&stroke_tip(&s)) {
+            s.tool = TOOL_SPRAY;
+            s.ext[2] = (s.ext[2] & 0xF0) | (stroke_tip(&s) - TIP_MARKER_SPRAY);
+        } else if s.tool == TOOL_HIGHLIGHTER && stroke_tip(&s) == TIP_HIGHLIGHTER_SHADER {
+            s.tool = TOOL_SHADER;
             s.ext[2] &= 0xF0;
         }
         for _ in 0..np {
@@ -4208,6 +4625,14 @@ fn page_parse(buf: &[u8], out: &mut Option<Box<Page>>, quiet: bool, pump: bool) 
         return -1;
     }
     let mut ro = read_tail(&mut r, &mut p);
+    // User layers (docs/FORMAT.md, User layers): the first `layr` chunk read out of the tail, which keeps it as it is,
+    // and the landing marker taken out.
+    if let Some((a, b)) = tail_layr_span(&p.tail) {
+        p.layers = Some(Box::new(layr_parse(&p.tail[a + 8..b])));
+    }
+    if landing {
+        landing_read(&mut p);
+    }
     if unknown_tools != 0 {
         ro = Some(cformat!(
             "%u stroke%s with a tool this version does not have",
@@ -4221,8 +4646,53 @@ fn page_parse(buf: &[u8], out: &mut Option<Box<Page>>, quiet: bool, pump: bool) 
             qlog!("store: read-only page: %s", &ro);
         }
     }
+    page_heavy_check(&mut p, dpi, quiet);
     *out = Some(p);
     0
+}
+
+/// Page caps (docs/FORMAT.md, Pages too heavy to show), sized from real notebooks: the largest page file measured is
+/// 4.4 MB, the most strokes on a page 1,795, the most points 240,789 and the most in one stroke 12,934. A page past one is too heavy to
+/// show (Page.heavy), found out before anything is taken for it: the file's size before it is read, the strokes' and
+/// points' counts before they are. About 3.8, 11, 4.4 and 20 times those (and the strokes the clipboard's own cap, so
+/// whatever it holds fits one page).
+pub const PAGE_FILE_MAX: usize = 16 << 20;
+pub const PAGE_STROKES_MAX: usize = 20_000;
+pub const PAGE_POINTS_MAX: usize = 1 << 20;
+pub const PAGE_STROKE_POINTS_MAX: usize = 1 << 18;
+
+/// A page too heavy to show (Page.heavy), from what its header says: its size (the store's when that does not
+/// read) and its paper, no stroke, read-only, never written.
+fn heavy_page(w: u32, h: u32, paper: u32, out: &mut Option<Box<Page>>, quiet: bool, why: &str) -> i32 {
+    let (gw, gh) = g_wh();
+    let sane = sane_size(w, h);
+    let mut p = page_new(if sane { w as i32 } else { gw }, if sane { h as i32 } else { gh }, PaperKind(paper));
+    p.readonly = true;
+    p.heavy = true;
+    if !quiet {
+        qlog!("store: page too heavy to show (%s); shown as a placeholder, read-only", why);
+    }
+    *out = Some(p);
+    0
+}
+
+/// Holds a page read (or scaled to the notebook's size) to PAGE_COST_MAX: past it, its strokes go (they are never
+/// drawn) and it is too heavy to show, read-only. True when it is heavy.
+pub fn page_heavy_check(p: &mut Page, dpi: f32, quiet: bool) -> bool {
+    if p.heavy {
+        return true;
+    }
+    let cost = page_cost(p, dpi);
+    if cost <= PAGE_COST_MAX {
+        return false;
+    }
+    p.strokes = Vec::new();
+    p.readonly = true;
+    p.heavy = true;
+    if !quiet {
+        qlog!("store: page too heavy to show (drawing cost %.3g past %.3g); shown as a placeholder, read-only", cost, PAGE_COST_MAX);
+    }
+    true
 }
 
 pub fn page_deserialize(buf: &[u8], out: &mut Option<Box<Page>>) -> i32 {
@@ -4263,6 +4733,26 @@ fn page_file_size(path: &str) -> Option<(i32, i32)> {
         return None;
     }
     Some((pw as i32, ph as i32))
+}
+
+/// Whether path is a plain file past PAGE_FILE_MAX (which no page reader reads).
+pub(crate) fn page_file_oversize(path: &str) -> bool {
+    std::fs::symlink_metadata(path).is_ok_and(|m| m.is_file() && m.len() > PAGE_FILE_MAX as u64)
+}
+
+/// The page shown for a page file past PAGE_FILE_MAX: too heavy to show, at the size and paper its header says (the
+/// notebook's when it does not say), the rest of the file unread.
+fn heavy_page_of_file(path: &str, w: i32, h: i32, paper: PaperKind) -> Box<Page> {
+    let mut b = [0u8; 20];
+    let head = open_read_nofollow(path).ok().and_then(|(mut f, _)| f.read_exact(&mut b).ok()).is_some() && &b[..4] == b"QPG1";
+    let ver = u16::from_le_bytes([b[4], b[5]]) as u32;
+    let (pw, ph) = (u32::from_le_bytes([b[8], b[9], b[10], b[11]]), u32::from_le_bytes([b[12], b[13], b[14], b[15]]));
+    let known = head && (ver == 1 || ver == 2) && sane_size(pw, ph);
+    let pp = if !known { paper.0 } else if ver == 2 { u32::from_le_bytes([b[16], b[17], b[18], b[19]]) } else { u16::from_le_bytes([b[6], b[7]]) as u32 };
+    let (pw, ph) = if known { (pw, ph) } else { (w as u32, h as u32) };
+    let mut out = None;
+    heavy_page(pw, ph, pp, &mut out, false, "file size");
+    out.unwrap_or_else(|| page_new(w, h, paper))
 }
 
 /// access(path, F_OK) == 0
@@ -4320,8 +4810,13 @@ fn write_cache_file(path: &str, data: &[u8]) -> i32 {
 const PGM_FILE_MAX: usize = 8000 * 8000 + 64;
 
 fn load_pgm(path: &str, out: &mut Canvas) -> i32 {
+    load_pgm_max(path, out, PGM_FILE_MAX)
+}
+
+/// load_pgm of a file of at most `cap` bytes (pixels and header): a larger one is not read at all.
+fn load_pgm_max(path: &str, out: &mut Canvas, cap: usize) -> i32 {
     *out = Canvas::default();
-    let Some(d) = read_file_max(path, PGM_FILE_MAX) else { return -1 };
+    let Some(d) = read_file_max(path, cap) else { return -1 };
     let len = d.len();
     let Some((w, h, mx, off)) = scan_p5_header(&d) else {
         return -1;
@@ -4358,7 +4853,11 @@ pub fn store_save_thumb(id: &str, thumb: &Canvas) -> i32 {
         return -1;
     };
     let path = cformat!("%s/thumb.pgm", &dir);
-    save_pgm(&path, thumb)
+    let rc = save_pgm(&path, thumb);
+    if rc == 0 {
+        library_changed();
+    }
+    rc
 }
 
 /// Which page 1 the card was drawn from (store_page_source_identity of the page, with its id), beside the card
@@ -4393,8 +4892,12 @@ pub fn store_load_thumb(id: &str, out: &mut Canvas) -> i32 {
         return -1;
     };
     let path = cformat!("%s/thumb.pgm", &dir);
-    load_pgm(&path, out)
+    load_pgm_max(&path, out, THUMB_PIXELS_MAX + 64)
 }
+
+/// The most pixels a notebook's card (thumb.pgm) is read with: a card is a third of the page a side (620 x 826 on the
+/// Scribe, 0.5 MP), and this is four times that. A larger file is not read, and the card shows its paper.
+pub const THUMB_PIXELS_MAX: usize = 1 << 21;
 
 fn page_preview_files(nb: &NotebookInfo, pid: u32) -> Option<(String, String, String)> {
     let dir = notebook_dir(nb.id.as_bytes())?;
@@ -4879,7 +5382,7 @@ pub fn store_thumb_stamp(id: &str) -> u64 {
 pub fn store_read_thumb_file(id: &str) -> Option<Vec<u8>> {
     let dir = notebook_dir(id.as_bytes())?;
     let path = cformat!("%s/thumb.pgm", &dir);
-    read_file(&path)
+    read_file_max(&path, PGM_FILE_MAX)
 }
 
 /// Tests: called by store_replace_thumb_if_same just before it looks at thumb.pgm again (the editor
@@ -4931,45 +5434,6 @@ pub fn store_load_sleep_image(out: &mut Canvas) -> i32 {
     load_pgm(&path, out)
 }
 
-/// stbi_info_from_memory: (w, h, channels) of a picture stb_image reads.
-fn stbi_info(data: &[u8]) -> Option<(i32, i32, i32)> {
-    let (mut w, mut h, mut ch) = (0, 0, 0);
-    // SAFETY: reads at most data.len() bytes of data and writes the three ints, all ours.
-    let ok = unsafe {
-        crate::ffi_stb::stbi_info_from_memory(
-            data.as_ptr(),
-            data.len() as libc::c_int,
-            &mut w,
-            &mut h,
-            &mut ch,
-        )
-    };
-    (ok != 0).then_some((w, h, ch))
-}
-
-/// stbi_load_from_memory asking for one channel: the pixels (w x h bytes) and the size.
-fn stbi_load_gray(data: &[u8]) -> Option<(Vec<u8>, i32, i32)> {
-    let (mut w, mut h, mut ch) = (0, 0, 0);
-    // SAFETY: reads at most data.len() bytes of data and writes the three ints, all ours; on success
-    // it returns w * h bytes (one channel was asked for) that we copy out and free below.
-    unsafe {
-        let p = crate::ffi_stb::stbi_load_from_memory(
-            data.as_ptr(),
-            data.len() as libc::c_int,
-            &mut w,
-            &mut h,
-            &mut ch,
-            1,
-        );
-        if p.is_null() {
-            return None;
-        }
-        let v = std::slice::from_raw_parts(p, (w.max(0) as usize) * (h.max(0) as usize)).to_vec();
-        crate::ffi_stb::stbi_image_free(p as *mut libc::c_void);
-        Some((v, w, h))
-    }
-}
-
 pub fn store_load_koreader_sleep(out: &mut Canvas) -> i32 {
     let path = cformat!("%s/koreader-sleep.png", &g_root());
     let Ok(st) = std::fs::metadata(&path) else {
@@ -4978,16 +5442,18 @@ pub fn store_load_koreader_sleep(out: &mut Canvas) -> i32 {
     if st.size() == 0 || st.size() > 32 * 1024 * 1024 {
         return -1;
     }
-    let Some(encoded) = read_file(&path) else {
+    let Some(encoded) = read_file_max(&path, 32 * 1024 * 1024) else {
         return -1;
     };
-    let Some((w, h, _)) = stbi_info(&encoded) else {
+    // (a PNG, which the plugin writes, read in pure Rust: crate::pngread)
+    let Some(head) = crate::pngread::pngread_head(&encoded) else {
         return -1;
     };
+    let (w, h) = (head.w, head.h);
     if w < 1 || h < 1 || w > 6000 || h > 6000 || (w as usize) * (h as usize) > 16000000 {
         return -1;
     }
-    let Some((data, w, h)) = stbi_load_gray(&encoded) else {
+    let Ok((data, w, h)) = crate::pngread::pngread_gray(&encoded, 160 << 20) else {
         return -1;
     };
     drop(encoded);
@@ -5013,6 +5479,8 @@ static K_TOOL_KEYS: [&str; TOOL_COUNT] = [
     "charcoal",
     "calligraphy",
     "inkpen",
+    "spray",
+    "shader",
 ];
 
 /// Sleep after's minutes in a new settings.ini (and where "Keep the screen on" is turned off again).
@@ -5033,10 +5501,16 @@ pub fn settings_default(s: &mut Settings) {
     s.follow_rotation = true;
     s.pinch_zoom = true;
     s.theme = 0;
-    s.font = 0; // Terminess
+    for (f, k) in s.fonts.iter_mut().zip(THEME_FONTS.iter()) {
+        f.family = k.default; // (Classic: Terminess; Gothic: its own faces)
+    }
     s.sleep_mode = 0;
     s.sleep_minutes = SLEEP_MINUTES_DEFAULT;
     s.http_port = 8765;
+    s.link_on = false;
+    s.share_trusted = false;
+    s.developer = false;
+    s.grimacs_keyboard = false;
     s.language.set("auto");
     s.eraser_mode = 0; // whole strokes, as before 1.1
     s.white = false;
@@ -5065,6 +5539,10 @@ pub fn settings_default(s: &mut Settings) {
     s.recent_apps.set("files,share,settings,store");
     s.link_areas = false;
     s.ink_edges = 1; // Solid (2.3, #329)
+    s.gray_ink = 1; // Dots (2.4, #418)
+    s.spray_pattern = TIP_SPRAY_MIST; // (2.4, #389: Mist, the owner's pick for the default)
+    s.symmetry = 0; // off (2.4, #401)
+    s.highlighter_tip = 0; // (2.4, #400: its own edge)
 }
 
 /// pen.panel / touch.panel: the panel the calibration was made on, "WxH" (1.1 on). A value that does
@@ -5117,6 +5595,10 @@ fn forget_unknown_settings() {
     with(|s| {
         s.g_set_unknown = Vec::new();
         s.g_kept.clear();
+        s.g_saved_lines.clear();
+        s.g_saved_pins_raw = None;
+        s.g_saved_carried.clear();
+        s.g_saved_extra.clear();
     });
 }
 
@@ -5160,7 +5642,8 @@ fn keep_value(k: &str, raw: &[u8], used: Option<&str>) {
 }
 
 /// The pinned pens: whether t is one; t pinned after the others, or unpinned (the others keep their
-/// order), false for the eraser, a tool past the list, or a pin past PANEL_PINS_MAX; and their
+/// order), false for the eraser, a tool past the list, or a pin past PANEL_PINS_MAX (the pinned saved
+/// pens' places counted, 2.4: settings_pins_total); and their
 /// settings.ini names in pin order, comma-separated, as panel_tools= has them ("" for none).
 pub fn settings_pinned(s: &Settings, t: ToolKind) -> bool {
     for i in 0..(s.npins.max(0) as usize).min(PANEL_PINS_MAX) {
@@ -5183,8 +5666,8 @@ pub fn settings_toggle_pin(s: &mut Settings, t: ToolKind) -> bool {
         s.npins -= 1;
         return true;
     }
-    if s.npins as usize >= PANEL_PINS_MAX {
-        return false;
+    if settings_pins_total(s) >= PANEL_PINS_MAX as i32 {
+        return false; // (the places the pinned saved pens leave, 2.4)
     }
     s.pins[s.npins as usize] = t;
     s.npins += 1;
@@ -5282,6 +5765,56 @@ fn keep_bool(k: &str, v: &[u8]) -> bool {
     on
 }
 
+/// A theme's font line (THEME_FONTS: Classic's font=, 2.1; Gothic's font_gothic=, #618).
+fn theme_font_line(f: &mut ThemeFont, keys: &ThemeFontKeys, v: &[u8]) {
+    let k = keys.font;
+    // (what a value this version cannot use draws as, and goes back as it was: the theme's default, Terminess for
+    // Classic, the line left out for Gothic's own faces)
+    let default = keys.default.map_or("", |i| FONT_FAMILIES[i].id);
+    let drawn = keys.default.map_or("the theme's own faces", |i| FONT_FAMILIES[i].name);
+    f.file.clear();
+    f.family = keys.default;
+    if let Some(rel) = v.strip_prefix(b"file:") {
+        // A font of the owner's own (2.1.0-beta.2): its path under grimoire/fonts. Whether the file is there
+        // and passed its check is found when it is loaded (userfonts.rs): until then, and for a path no font
+        // file can have, the theme's default draws, and the line stays in the file.
+        match std::str::from_utf8(rel).ok().filter(|r| crate::userfonts::userfont_rel_ok(r)) {
+            Some(r) => {
+                f.file.set(r);
+                keep_value(k, v, None);
+            }
+            None => {
+                qlog_once!("settings: %s=file: names no font file this version can use: %s", k, drawn);
+                keep_value(k, v, Some(default));
+            }
+        }
+    } else if v.is_empty() && keys.default.is_none() {
+        // (no font: the theme's own faces)
+        keep_value(k, v, None);
+    } else {
+        // A font this version does not have (a newer one's) draws as the default, and stays in the file.
+        let found = font_family_find(v);
+        if found.is_none() {
+            qlog_once!("settings: %s=%s is not a font of this version: %s", k, &String::from_utf8_lossy(v).into_owned(), drawn);
+        }
+        f.family = found.or(keys.default);
+        keep_value(k, v, if found.is_some() { None } else { Some(default) });
+    }
+}
+
+/// A theme's Bold file line (font_bold=, font_gothic_bold=): the Bold file of a custom font; anything else
+/// (empty, a value of a newer version) is not used and stays in the file.
+fn theme_font_bold_line(f: &mut ThemeFont, keys: &ThemeFontKeys, v: &[u8]) {
+    f.bold.clear();
+    match v.strip_prefix(b"file:").and_then(|r| std::str::from_utf8(r).ok()).filter(|r| crate::userfonts::userfont_rel_ok(r)) {
+        Some(r) => {
+            f.bold.set(r);
+            keep_value(keys.bold, v, None);
+        }
+        None => keep_value(keys.bold, v, Some("")),
+    }
+}
+
 fn settings_cb(s: &mut Settings, k: &[u8], v: &[u8]) -> bool {
     if let Some(dot) = k.iter().position(|&b| b == b'.') {
         let hl = dot;
@@ -5298,6 +5831,9 @@ fn settings_cb(s: &mut Settings, k: &[u8], v: &[u8]) -> bool {
         if head == b"touch" {
             let (pw, ph) = (&mut s.touch_panel_w, &mut s.touch_panel_h);
             return calib_kv(&mut s.touch_calib, pw, ph, key, field, v);
+        }
+        if head == b"saved_pen" {
+            return saved_pen_line(field, v);
         }
         for t in 0..TOOL_COUNT {
             if head != K_TOOL_KEYS[t].as_bytes() {
@@ -5320,6 +5856,18 @@ fn settings_cb(s: &mut Settings, k: &[u8], v: &[u8]) -> bool {
             return false; // a setting this version's tools do not have
         }
         return false; // a tool (or group) this version does not have
+    }
+    // Each theme's font and its Bold file (THEME_FONTS: Classic's font= and font_bold=, Gothic's font_gothic= and
+    // font_gothic_bold=, #618, Retro's font_retro= and font_retro_bold=, #638)
+    for (t, keys) in THEME_FONTS.iter().enumerate() {
+        if k == keys.font.as_bytes() {
+            theme_font_line(&mut s.fonts[t], keys, v);
+            return true;
+        }
+        if k == keys.bold.as_bytes() {
+            theme_font_bold_line(&mut s.fonts[t], keys, v);
+            return true;
+        }
     }
     match k {
         b"current_tool" => {
@@ -5349,55 +5897,10 @@ fn settings_cb(s: &mut Settings, k: &[u8], v: &[u8]) -> bool {
         b"invert" => s.invert = keep_bool("invert", v),
         b"pinch_zoom" => s.pinch_zoom = keep_bool("pinch_zoom", v),
         b"theme" => {
-            s.theme = if v == b"classic" { 1 } else { 0 };
-            keep_value(
-                "theme",
-                v,
-                if s.theme == 1 || v == b"gothic" {
-                    None
-                } else {
-                    Some("gothic")
-                },
-            );
-        }
-        b"font" => {
-            s.font_file.clear();
-            if let Some(rel) = v.strip_prefix(b"file:") {
-                // A font of the owner's own (2.1.0-beta.2): its path under grimoire/fonts. Whether the file is
-                // there and passed its check is found when it is loaded (userfonts.rs): until then, and for a
-                // path no font file can have, Terminess draws, and the line stays in the file.
-                s.font = 0;
-                match std::str::from_utf8(rel).ok().filter(|r| crate::userfonts::userfont_rel_ok(r)) {
-                    Some(r) => {
-                        s.font_file.set(r);
-                        keep_value("font", v, None);
-                    }
-                    None => {
-                        qlog_once!("settings: font=file: names no font file this version can use: Terminess");
-                        keep_value("font", v, Some(FONT_FAMILIES[0].id));
-                    }
-                }
-            } else {
-                // A font this version does not have (a newer one's) draws as Terminess, and stays in the file.
-                let found = font_family_find(v);
-                if found.is_none() {
-                    qlog_once!("settings: font=%s is not a font of this version: Terminess", &String::from_utf8_lossy(v).into_owned());
-                }
-                s.font = found.unwrap_or(0) as i32;
-                keep_value("font", v, if found.is_some() { None } else { Some(FONT_FAMILIES[0].id) });
-            }
-        }
-        b"font_bold" => {
-            // The Bold file of a custom font; anything else (empty, a value of a newer version) is not used
-            // and stays in the file.
-            s.font_bold.clear();
-            match v.strip_prefix(b"file:").and_then(|r| std::str::from_utf8(r).ok()).filter(|r| crate::userfonts::userfont_rel_ok(r)) {
-                Some(r) => {
-                    s.font_bold.set(r);
-                    keep_value("font_bold", v, None);
-                }
-                None => keep_value("font_bold", v, Some("")),
-            }
+            let named = UiTheme::from_id(v);
+            let theme = named.unwrap_or_default();
+            s.theme = theme as i32;
+            keep_value("theme", v, if named.is_some() { None } else { Some(theme.spec().id) });
         }
         b"shortcuts_enabled" => s.shortcuts_enabled = keep_bool("shortcuts_enabled", v),
         b"controller" => s.controller = keep_bool("controller", v),
@@ -5415,14 +5918,19 @@ fn settings_cb(s: &mut Settings, k: &[u8], v: &[u8]) -> bool {
         b"settings_version" => s.version = c_atoi(v),
         // The port is saved as used, never kept: the launcher reads it from the file to open the firewall.
         b"http_port" => s.http_port = clampi(c_atoi(v), 1024, 65535),
+        b"link_on" => s.link_on = keep_bool("link_on", v),
         b"passcode_told" => s.passcode_told = keep_bool("passcode_told", v),
+        b"share_trusted" => s.share_trusted = keep_bool("share_trusted", v),
+        b"developer" => s.developer = keep_bool("developer", v),
+        b"grimacs_keyboard" => s.grimacs_keyboard = keep_bool("grimacs_keyboard", v),
         b"language" => {
             // A language this version does not speak (a newer one's) acts as auto, and stays in the file.
             let known = std::str::from_utf8(v).is_ok_and(i18n_setting_known);
             s.language.set_bytes(if known { v } else { b"auto" });
             keep_value("language", v, if known { None } else { Some("auto") });
         }
-        b"eraser_mode" => s.eraser_mode = keep_int("eraser_mode", v, 0, 1),
+        // (2, Area, since 2.4: 1.1 to 2.3 read it as 1, the precise eraser, and write the 2 back)
+        b"eraser_mode" => s.eraser_mode = keep_int("eraser_mode", v, 0, 2),
         b"white" => s.white = keep_bool("white", v),
         b"panel_tools" => pins_kv(s, "panel_tools", v),
         b"status_on" => s.status_on = keep_bool("status_on", v),
@@ -5444,6 +5952,12 @@ fn settings_cb(s: &mut Settings, k: &[u8], v: &[u8]) -> bool {
         b"pdf_gamma" => s.pdf_gamma = keep_named("pdf_gamma", v, &crate::pdfwork::Gamma::NAMES),
         // 2.3: Ink edges (#320), read strictly: smooth or solid
         b"ink_edges" => s.ink_edges = keep_named("ink_edges", v, &InkEdges::NAMES),
+        // 2.4: Gray ink (#418), read strictly: smooth or dots
+        b"gray_ink" => s.gray_ink = keep_named("gray_ink", v, &GrayInk::NAMES),
+        b"spray_pattern" => s.spray_pattern = keep_named_or("spray_pattern", v, &SPRAY_PATTERN_NAMES, TIP_SPRAY_MIST as usize) as u8,
+        // 2.4: Symmetry (#401), 0 to 3; a later version's mode is used as the nearest (four ways) and kept
+        b"symmetry" => s.symmetry = keep_int("symmetry", v, SYMMETRY_OFF, SYMMETRY_MODES - 1),
+        b"highlighter_tip" => s.highlighter_tip = keep_named("highlighter_tip", v, &HIGHLIGHTER_TIP_NAMES) as u8,
         b"recent_apps" => {
             s.recent_apps.set(&app_order_canonical(v));
         }
@@ -5501,6 +6015,8 @@ fn settings_cb(s: &mut Settings, k: &[u8], v: &[u8]) -> bool {
                 },
             );
         }
+        // 2.4: the saved pens pinned to the panel (#397), read once the saved pens are (saved_pens_finish)
+        b"panel_saved_pens" => with(|st| st.g_saved_pins_raw = Some(v.to_vec())),
         _ => return false,
     }
     true
@@ -5513,22 +6029,120 @@ fn settings_cb(s: &mut Settings, k: &[u8], v: &[u8]) -> bool {
 /// hand. Its pen feel stays in the file, and its strokes draw as they always did. (Buttons and gestures set to it move
 /// by name: action_by_name.)
 fn settings_no_fineliner(s: &mut Settings) {
-    let moved = |t: ToolKind| if t == TOOL_FINELINER { TOOL_INK_PEN } else { t };
-    if s.current_tool == TOOL_FINELINER || s.draw_tool == TOOL_FINELINER || s.before_eraser == TOOL_FINELINER.0 {
-        qlog!("settings: the fineliner in use moved to the Ink pen");
+    settings_retire_tool(s, TOOL_FINELINER, TOOL_INK_PEN, "the fineliner", "the Ink pen");
+}
+
+/// The Spray took the fountain pen's place in the picker (2.4, #388), and the fountain pen is offered nowhere since:
+/// as with the fineliner, a fountain pen in use, on the tool button, before the eraser or pinned moves at every load,
+/// here to the Calligraphy pen, the nib nearest it. Its pen feel stays in the file, and its strokes draw as they always
+/// did. (Buttons and gestures set to it move by name: action_by_name.)
+fn settings_no_fountain(s: &mut Settings) {
+    settings_retire_tool(s, TOOL_FOUNTAIN, TOOL_CALLIGRAPHY, "the fountain pen", "the Calligraphy pen");
+}
+
+/// The marker's defaults before this version's (2.4, #388), its pen feel's thirteen values in tool_param_table's order,
+/// each with whether it was a gray of dots's feel: 2.3's constant 1.0 mm at 0.91..1.0; the first real-ink test builds'
+/// 0.7..1.4 mm at 0.5..0.9 (never released; the testers' Scribes saved them); and 2.4.0-beta.1's 0.4..0.9 mm at
+/// 0.45..0.85 with grain 0.15. The last two were made for the stippled tip's gray of dots, which the marker's solid
+/// line (2.3's look, the owner's pick of 2026-12-08) would draw as a mid gray.
+const MARKER_DEFAULTS_PRE_24: [([f32; 13], bool); 3] = [
+    ([1.0, 1.0, 0.91, 1.0, 0.01, 1.0, 1.0, 0.0, 75.0, 1.5, 0.0, 0.15, 0.5], false),
+    ([0.7, 1.4, 0.5, 0.9, 0.01, 1.0, 1.0, 0.0, 75.0, 1.5, 0.0, 0.15, 0.5], true),
+    ([0.4, 0.9, 0.45, 0.85, 0.01, 1.0, 1.0, 0.0, 75.0, 1.5, 0.0, 0.15, 0.5], true),
+];
+/// A marker whose pen feel is still old defaults, every value as written, takes this version's (2.4, #388). A marker
+/// changed in any value is the user's own and stays, but for a gray of dots's feel with only its widths changed (a
+/// width picked on the quick sizes card or in Pen feel): its widths stay and the rest moves to this version's, as the
+/// solid line would draw that feel as a mid gray. (At every load, as the moves above: once moved it no longer matches.)
+fn settings_marker_real_ink(s: &mut Settings) {
+    let m = s.tools[TOOL_MARKER.0 as usize];
+    let near = |i: usize, old: &[f32; 13]| (m.get(i) - old[i]).abs() < 5e-5;
+    for (old, dots) in MARKER_DEFAULTS_PRE_24.iter() {
+        let feel = (2..ToolParams::COUNT).all(|i| near(i, old));
+        if feel && near(0, old) && near(1, old) {
+            tool_params_default(TOOL_MARKER, &mut s.tools[TOOL_MARKER.0 as usize]);
+            qlog!("settings: the marker's old defaults moved to real ink's");
+            return;
+        }
+        if feel && *dots {
+            let t = &mut s.tools[TOOL_MARKER.0 as usize];
+            tool_params_default(TOOL_MARKER, t);
+            t.size_min_mm = m.size_min_mm;
+            t.size_max_mm = m.size_max_mm;
+            qlog!("settings: the marker's old feel moved to real ink's, its widths kept");
+            return;
+        }
+    }
+}
+
+/// A retired tool `old`, in use, on the tool button, before the eraser or pinned, moved to `new` (a pin in its place,
+/// or gone where `new` is pinned already). `old_name` and `new_name` are for the log.
+fn settings_retire_tool(s: &mut Settings, old: ToolKind, new: ToolKind, old_name: &str, new_name: &str) {
+    let moved = |t: ToolKind| if t == old { new } else { t };
+    if s.current_tool == old || s.draw_tool == old || s.before_eraser == old.0 {
+        qlog!("settings: %s in use moved to %s", old_name, new_name);
     }
     s.current_tool = moved(s.current_tool);
     s.draw_tool = moved(s.draw_tool);
     s.before_eraser = moved(ToolKind(s.before_eraser)).0;
     let n = (s.npins.max(0) as usize).min(PANEL_PINS_MAX);
-    if let Some(i) = s.pins[..n].iter().position(|&t| t == TOOL_FINELINER) {
-        qlog!("settings: the pinned fineliner moved to the Ink pen");
-        if s.pins[..n].contains(&TOOL_INK_PEN) {
+    if let Some(i) = s.pins[..n].iter().position(|&t| t == old) {
+        qlog!("settings: the pinned %s moved to %s", old_name.trim_start_matches("the "), new_name);
+        if s.pins[..n].contains(&new) {
             s.pins.copy_within(i + 1..n, i);
             s.npins = n as i32 - 1;
         } else {
-            s.pins[i] = TOOL_INK_PEN;
+            s.pins[i] = new;
         }
+    }
+}
+
+/// The pen a pick of tool t means (the picker's button, Pen feel's tab, a key, next or previous tool, the pen
+/// button's highlighter): the Highlighter, or the Shader, its tip, is the Highlighter with the tip in use
+/// (highlighter_tip, 2.4, #400); every other tool is itself.
+pub fn settings_tool_pen(s: &Settings, t: ToolKind) -> ToolKind {
+    if HIGHLIGHTER_TIPS.contains(&t) {
+        HIGHLIGHTER_TIPS[(s.highlighter_tip as usize).min(HIGHLIGHTER_TIPS.len() - 1)]
+    } else {
+        t
+    }
+}
+
+/// The Highlighter's tip set to `t`, one of HIGHLIGHTER_TIPS (2.4, #400; another tool changes nothing): the
+/// Highlighter in use, on the tool button, before the eraser and pinned (the pin keeps its place) is that tool from
+/// now on, so every button that shows the Highlighter shows its tip and picks it. The pens' own feel is untouched.
+pub fn settings_highlighter_tip_set(s: &mut Settings, t: ToolKind) {
+    let Some(i) = HIGHLIGHTER_TIPS.iter().position(|&h| h == t) else { return };
+    s.highlighter_tip = i as u8;
+    let moved = |k: ToolKind| if HIGHLIGHTER_TIPS.contains(&k) { t } else { k };
+    s.current_tool = moved(s.current_tool);
+    s.draw_tool = moved(s.draw_tool);
+    s.before_eraser = moved(ToolKind(s.before_eraser)).0;
+    let n = (s.npins.max(0) as usize).min(PANEL_PINS_MAX);
+    let mut kept = 0;
+    for i in 0..n {
+        let k = moved(s.pins[i]);
+        // (a build of 2.4's Shader as a pen of its own could pin both: one pin is left, the first's place)
+        if !s.pins[..kept].contains(&k) {
+            s.pins[kept] = k;
+            kept += 1;
+        }
+    }
+    s.npins = kept as i32;
+}
+
+/// At every load: the Highlighter's tip as the file names it, unless a pen that names one of its tips says otherwise
+/// (a test build of 2.4 had the Shader as a pen of its own, before highlighter_tip, #400): the pen in use, else the
+/// tool button's, else the first pinned. Then every place that holds the Highlighter holds that tip
+/// (settings_highlighter_tip_set).
+fn settings_highlighter_settle(s: &mut Settings) {
+    let n = (s.npins.max(0) as usize).min(PANEL_PINS_MAX);
+    let named = [s.current_tool, s.draw_tool].into_iter().chain(s.pins[..n].iter().copied()).find(|t| HIGHLIGHTER_TIPS.contains(t));
+    let t = named.unwrap_or_else(|| settings_tool_pen(s, TOOL_HIGHLIGHTER));
+    let was = s.highlighter_tip;
+    settings_highlighter_tip_set(s, t);
+    if s.highlighter_tip != was {
+        qlog!("settings: the Highlighter's tip is %s, as its pen in use", HIGHLIGHTER_TIP_NAMES[s.highlighter_tip as usize]);
     }
 }
 
@@ -5643,6 +6257,7 @@ pub fn settings_load(s: &mut Settings) -> i32 {
     } else {
         1
     };
+    saved_pens_finish(s);
     // A settings.ini that is there but was not read is never saved over: the defaults below are used, and
     // settings_save moves the entry aside before it writes.
     let unread = rc != 0 && std::fs::symlink_metadata(&path).is_ok();
@@ -5688,10 +6303,336 @@ pub fn settings_load(s: &mut Settings) -> i32 {
     // version 5 turned it on (#337). A file not read is at this version already: nothing to upgrade.
     settings_upgrade(s);
     settings_no_fineliner(s);
+    settings_no_fountain(s);
+    settings_marker_real_ink(s);
+    settings_highlighter_settle(s);
     if !s.whatsnew_due {
         s.whatsnew_seen.set(GRIMOIRE_VERSION);
     }
     rc
+}
+
+// ---- saved pens (2.4, #397) ----
+
+/// Whether t is a pen a saved pen can be: a drawing tool the picker offers (never the eraser, which has its own
+/// button, nor the retired fineliner, which nothing offers), the Shader among them: the Highlighter's tip since 2.4
+/// (#400), a tool of its own in memory, offered through the Highlighter.
+pub fn saved_pen_tool_ok(t: ToolKind) -> bool {
+    TOOL_ORDER[..TOOL_PENS].contains(&t) || HIGHLIGHTER_TIPS.contains(&t)
+}
+
+/// A pen number as settings.ini writes it: 1 to SAVED_PEN_ID_MAX in plain digits (no sign, no leading zero, so
+/// that one pen has one spelling); None for anything else.
+fn saved_pen_number(v: &[u8]) -> Option<i32> {
+    if v.is_empty() || v.len() > 3 || v[0] == b'0' || !v.iter().all(u8::is_ascii_digit) {
+        return None;
+    }
+    Some(v.iter().fold(0, |n, &d| n * 10 + (d - b'0') as i32))
+}
+
+/// A `saved_pen.<n>.<field>` line (`field` is what follows `saved_pen.`), kept by its number for saved_pens_finish,
+/// which reads the pen once all its lines are in. False for a line whose number is not one (saved_pen_number) or
+/// that names no field: a line this build does not know, kept as it is.
+fn saved_pen_line(field: &[u8], v: &[u8]) -> bool {
+    let Some(dot) = field.iter().position(|&b| b == b'.') else { return false };
+    let (Some(id), f) = (saved_pen_number(&field[..dot]), &field[dot + 1..]) else { return false };
+    if f.is_empty() {
+        return false;
+    }
+    with(|st| {
+        let at = match st.g_saved_lines.iter().position(|(n, _)| *n == id) {
+            Some(i) => i,
+            None => {
+                st.g_saved_lines.push((id, Vec::new()));
+                st.g_saved_lines.len() - 1
+            }
+        };
+        st.g_saved_lines[at].1.push((f.to_vec(), v.to_vec()));
+    });
+    true
+}
+
+/// The file's saved pens, once settings_load has read every line: each number's lines make one pen, in the order the
+/// numbers first came. A pen whose `tool` this build does not offer (a later version's pen, the eraser, none at
+/// all), and every pen past SAVED_PENS_MAX, is kept unread: its lines go back as lines this build does not know. A
+/// kept pen's missing fields are its tool's defaults; a value it cannot use as written is used as the nearest and
+/// written back as it was, as a tool's own `<tool>.<param>` is (keep_value); a field it does not know goes back
+/// after the pen's own lines. Then panel_saved_pens: the kept pens it names, each once, in its order, in the
+/// places the pinned tools leave.
+fn saved_pens_finish(s: &mut Settings) {
+    let (lines, pins_raw) = with(|st| (std::mem::take(&mut st.g_saved_lines), st.g_saved_pins_raw.take()));
+    s.nsaved = 0;
+    s.nsaved_pins = 0;
+    for (id, fields) in lines {
+        let key = |f: &[u8]| {
+            let mut k = cformat!("saved_pen.%d.", id).into_bytes();
+            k.extend_from_slice(f);
+            k
+        };
+        // (the last tool line counts, as the last line of any key does)
+        let tool = fields
+            .iter()
+            .rev()
+            .find(|(f, _)| f.as_slice() == b"tool")
+            .and_then(|(_, v)| K_TOOL_KEYS.iter().position(|k| k.as_bytes() == v.as_slice()))
+            .map(|t| ToolKind(t as i32))
+            .filter(|&t| saved_pen_tool_ok(t) && (s.nsaved as usize) < SAVED_PENS_MAX);
+        let Some(tool) = tool else {
+            qlog_once!("settings: a saved pen this version cannot use, or past the %d it keeps, is kept unread", SAVED_PENS_MAX as i32);
+            for (f, v) in &fields {
+                settings_unknown(&key(f), v);
+            }
+            with(|st| st.g_saved_carried.push(id));
+            continue;
+        };
+        let mut p = SavedPen { id, tool, tip: brush_tip_current(tool), ..Default::default() };
+        tool_params_default(tool, &mut p.params);
+        for (f, v) in &fields {
+            let k = String::from_utf8_lossy(&key(f)).into_owned();
+            match f.as_slice() {
+                b"name" => clean_line(&mut p.name, v),
+                b"tool" => {}
+                // (a tip variant is four bits of a stroke's ext[2]: docs/FORMAT.md)
+                b"tip" => p.tip = keep_int(&k, v, 0, 15) as u8,
+                b"white" => p.white = keep_bool(&k, v),
+                _ => match tool_param_table().iter().find(|pi| pi.key.as_bytes() == f.as_slice()) {
+                    Some(pi) => {
+                        let x = c_strtof(v);
+                        // (not a number: the tool's default stays, as for `<tool>.<param>`)
+                        if !x.is_nan() {
+                            let c = clampf(x, pi.min, pi.max);
+                            *tool_param_ptr(&mut p.params, pi) = c;
+                            let used = cformat!("%.4f", c);
+                            keep_value(&k, v, if x != c { Some(&used) } else { None });
+                        }
+                    }
+                    None => {
+                        let mut line = key(f);
+                        line.push(b'=');
+                        line.extend_from_slice(v);
+                        line.push(b'\n');
+                        with(|st| st.g_saved_extra.push((id, line)));
+                    }
+                },
+            }
+        }
+        s.saved[s.nsaved as usize] = p;
+        s.nsaved += 1;
+    }
+    let Some(raw) = pins_raw else { return };
+    for part in raw.split(|&b| b == b',') {
+        let mut w = part;
+        while let [b' ', rest @ ..] = w {
+            w = rest;
+        }
+        while let [rest @ .., b' '] = w {
+            w = rest;
+        }
+        let Some(id) = saved_pen_number(w) else { continue };
+        if settings_saved_find(s, id).is_some()
+            && !settings_saved_pinned(s, id)
+            && ((s.npins.max(0) + s.nsaved_pins) as usize) < PANEL_PINS_MAX
+        {
+            s.saved_pins[s.nsaved_pins as usize] = id;
+            s.nsaved_pins += 1;
+        }
+    }
+    let used = settings_saved_pins_text(s);
+    keep_value("panel_saved_pens", &raw, if raw != used.as_bytes() { Some(&used) } else { None });
+}
+
+/// settings_save's lines for the saved pens: each pen's name, tool (as `<tool>.<param>` names it), tip, white and
+/// thirteen fields, in the order saved, its lines this build does not know after them; then panel_saved_pens, a
+/// line only while a saved pen is pinned (or the file's value was kept).
+fn saved_pens_put(s: &Settings, b: &mut Vec<u8>) {
+    let extra = with(|st| st.g_saved_extra.clone());
+    for p in &s.saved[..saved_count(s)] {
+        if !saved_pen_tool_ok(p.tool) {
+            continue; // (no pen any Grimoire could read back)
+        }
+        let k = |f: &str| cformat!("saved_pen.%d.%s", p.id, f);
+        // (one line: a name set by hand in memory with a line break in it would break the file)
+        put(b, &k("name"), &p.name.as_str().replace(['\n', '\r'], " "));
+        put(b, &k("tool"), K_TOOL_KEYS[p.tool.0 as usize]);
+        put_int(b, &k("tip"), p.tip as i32);
+        put_int(b, &k("white"), p.white as i32);
+        for pi in tool_param_table() {
+            put(b, &k(pi.key), &cformat!("%.4f", p.params.get(pi.field)));
+        }
+        for (_, line) in extra.iter().filter(|(id, _)| *id == p.id) {
+            b.extend_from_slice(line);
+        }
+    }
+    put_unless_default(b, "panel_saved_pens", &settings_saved_pins_text(s), "");
+}
+
+/// How many saved pens there are (Settings.nsaved, within its array).
+pub fn settings_saved_count(s: &Settings) -> usize {
+    saved_count(s)
+}
+fn saved_count(s: &Settings) -> usize {
+    (s.nsaved.max(0) as usize).min(SAVED_PENS_MAX)
+}
+
+/// Where saved pen `id` is in Settings.saved, None for no such pen.
+pub fn settings_saved_find(s: &Settings, id: i32) -> Option<usize> {
+    s.saved[..saved_count(s)].iter().position(|p| p.id == id)
+}
+
+/// The pen in use saved after the others under `name` (cut as names are, clean_line): its number, the smallest
+/// from 1 that neither a saved pen nor one kept unread has. None when SAVED_PENS_MAX are saved, or the pen in use is
+/// no pen a saved pen can be (the eraser). Its tip is the one this build gives the tool's new strokes (the Spray's:
+/// its pattern, spray_pattern).
+pub fn settings_saved_add(s: &mut Settings, name: &str) -> Option<i32> {
+    let n = saved_count(s);
+    let tool = s.current_tool;
+    if n >= SAVED_PENS_MAX || !saved_pen_tool_ok(tool) {
+        return None;
+    }
+    let carried = with(|st| st.g_saved_carried.clone());
+    let id = (1..=SAVED_PEN_ID_MAX).find(|&id| settings_saved_find(s, id).is_none() && !carried.contains(&id))?;
+    // (the Spray's tip is its pattern, settings.ini's spray_pattern: #389)
+    let tip = if tool == TOOL_SPRAY && s.spray_pattern < SPRAY_PATTERNS { s.spray_pattern } else { brush_tip_current(tool) };
+    let mut p = SavedPen {
+        id,
+        tool,
+        tip,
+        white: s.white,
+        params: s.tools[tool.0 as usize],
+        ..Default::default()
+    };
+    clean_line(&mut p.name, name.as_bytes());
+    s.saved[n] = p;
+    s.nsaved = n as i32 + 1;
+    Some(id)
+}
+
+/// Saved pen `id` named `name` (cut as names are); false for no such pen.
+pub fn settings_saved_rename(s: &mut Settings, id: i32, name: &str) -> bool {
+    let Some(i) = settings_saved_find(s, id) else { return false };
+    clean_line(&mut s.saved[i].name, name.as_bytes());
+    true
+}
+
+/// Saved pen `id` deleted, and unpinned; the others keep their order and their numbers. What the file held for it
+/// that this build kept to write back (a value it could not use, a field it does not know) goes with it. False for
+/// no such pen.
+pub fn settings_saved_delete(s: &mut Settings, id: i32) -> bool {
+    let Some(i) = settings_saved_find(s, id) else { return false };
+    if settings_saved_pinned(s, id) {
+        settings_toggle_saved_pin(s, id);
+    }
+    let n = saved_count(s);
+    s.saved.copy_within(i + 1..n, i);
+    s.saved[n - 1] = SavedPen::default();
+    s.nsaved = n as i32 - 1;
+    let prefix = cformat!("saved_pen.%d.", id);
+    with(|st| {
+        st.g_kept.retain(|e| !e.key.starts_with(&prefix));
+        st.g_saved_extra.retain(|(n, _)| *n != id);
+    });
+    true
+}
+
+/// Saved pen `id` made the pen in use: its thirteen fields written into its tool's own pen feel (clamped to their
+/// ranges), white ink on or off as it was saved, and its tool the pen in use. A saved Shader (tool 12) or Highlighter
+/// makes that the Highlighter's tip first, wherever the Highlighter is (settings_highlighter_tip_set, #400), and a
+/// saved Spray's pattern is the Spray's again (spray_pattern, brush_spray_pattern_set, #389). The tool
+/// button takes the tool unless the saved pen, or the tool itself, has a pin, which then shows it in use. Nothing else
+/// changes, and the saved pen stays as it was saved (Pen feel tunes the tool from there on). False for no such pen.
+pub fn settings_saved_pick(s: &mut Settings, id: i32) -> bool {
+    let Some(i) = settings_saved_find(s, id) else { return false };
+    let p = s.saved[i];
+    if !saved_pen_tool_ok(p.tool) {
+        return false;
+    }
+    if HIGHLIGHTER_TIPS.contains(&p.tool) {
+        settings_highlighter_tip_set(s, p.tool);
+    }
+    // A saved Spray's tip is its pattern (#389): the pattern new Spray strokes take again, as its card sets it (a tip
+    // this build has no pattern for leaves the pattern as it is).
+    if p.tool == TOOL_SPRAY && p.tip < SPRAY_PATTERNS {
+        s.spray_pattern = p.tip;
+        brush_spray_pattern_set(p.tip);
+    }
+    let t = &mut s.tools[p.tool.0 as usize];
+    for pi in tool_param_table() {
+        *tool_param_ptr(t, pi) = clampf(p.params.get(pi.field), pi.min, pi.max);
+    }
+    s.white = p.white;
+    s.current_tool = p.tool;
+    if !settings_saved_pinned(s, id) && !settings_pinned(s, p.tool) {
+        s.draw_tool = p.tool;
+    }
+    true
+}
+
+/// Whether saved pen `id` is the pen in use: its tool in use, drawing white ink or not as it was saved, a Spray in
+/// the pattern it was saved with (one this build has), with each of its thirteen fields (clamped) within 0.00005 of
+/// the tool's own, the four decimals settings.ini keeps.
+pub fn settings_saved_in_use(s: &Settings, id: i32) -> bool {
+    let Some(i) = settings_saved_find(s, id) else { return false };
+    let p = &s.saved[i];
+    if s.current_tool != p.tool || s.white != p.white || !saved_pen_tool_ok(p.tool) {
+        return false;
+    }
+    if p.tool == TOOL_SPRAY && p.tip < SPRAY_PATTERNS && s.spray_pattern != p.tip {
+        return false;
+    }
+    let t = &s.tools[p.tool.0 as usize];
+    tool_param_table().iter().all(|pi| (clampf(p.params.get(pi.field), pi.min, pi.max) - t.get(pi.field)).abs() < 0.00005)
+}
+
+/// The pinned saved pens: whether `id` is one; `id` pinned after the others (in the places the pinned tools leave)
+/// or unpinned (the others keep their order), false for no such pen or no place left; and their numbers in pin
+/// order, comma-separated, as panel_saved_pens has them ("" for none).
+pub fn settings_saved_pinned(s: &Settings, id: i32) -> bool {
+    s.saved_pins[..(s.nsaved_pins.max(0) as usize).min(PANEL_PINS_MAX)].contains(&id)
+}
+
+pub fn settings_toggle_saved_pin(s: &mut Settings, id: i32) -> bool {
+    let n = (s.nsaved_pins.max(0) as usize).min(PANEL_PINS_MAX);
+    if let Some(i) = s.saved_pins[..n].iter().position(|&p| p == id) {
+        s.saved_pins.copy_within(i + 1..n, i);
+        s.nsaved_pins = n as i32 - 1;
+        return true;
+    }
+    if settings_saved_find(s, id).is_none() || settings_pins_total(s) >= PANEL_PINS_MAX as i32 {
+        return false;
+    }
+    s.saved_pins[n] = id;
+    s.nsaved_pins = n as i32 + 1;
+    true
+}
+
+pub fn settings_saved_pins_text(s: &Settings) -> String {
+    let n = (s.nsaved_pins.max(0) as usize).min(PANEL_PINS_MAX);
+    s.saved_pins[..n].iter().map(|id| id.to_string()).collect::<Vec<_>>().join(",")
+}
+
+/// Saved pen `id`'s field `f` as settings.ini writes it (`name`, `tool`, `tip`, `white` or a `<param>`), None for no
+/// such pen or field: the probes' settings.saved_pen.N.FIELD.
+pub fn settings_saved_value(s: &Settings, id: i32, f: &str) -> Option<String> {
+    let p = &s.saved[settings_saved_find(s, id)?];
+    Some(match f {
+        "name" => p.name.as_str().to_string(),
+        "tool" => K_TOOL_KEYS.get(p.tool.0 as usize)?.to_string(),
+        "tip" => p.tip.to_string(),
+        "white" => (p.white as i32).to_string(),
+        _ => cformat!("%.4f", p.params.get(tool_param_table().iter().find(|pi| pi.key == f)?.field)),
+    })
+}
+
+/// Whether a pinned saved pen is of tool t: the tool counts as on the panel (panel_eraser_back).
+pub fn settings_saved_pin_tool(s: &Settings, t: ToolKind) -> bool {
+    s.saved_pins[..(s.nsaved_pins.max(0) as usize).min(PANEL_PINS_MAX)]
+        .iter()
+        .any(|&id| settings_saved_find(s, id).is_some_and(|i| s.saved[i].tool == t))
+}
+
+/// The panel's pins, the tools' and the saved pens' together: at most PANEL_PINS_MAX.
+pub fn settings_pins_total(s: &Settings) -> i32 {
+    (s.npins.max(0) + s.nsaved_pins.max(0)).min(PANEL_PINS_MAX as i32)
 }
 
 /// longer than any language= this build can use
@@ -5709,6 +6650,33 @@ pub fn settings_language(out: &mut String, cap: usize) {
     });
     // (a value that is not UTF-8 reads as no language this build has, as it does in the C)
     strlcpy_q(out, &String::from_utf8_lossy(v.as_bytes()), cap);
+}
+
+/// A theme's font lines (THEME_FONTS): the font, a family's id or file:<path> for one of the owner's own (a value
+/// this build does not have goes back as it was, keep_value), a line that is `always` there (Classic's) or only while
+/// another font than the theme's default is chosen; then its Bold file, a line only a file that names one has (or had:
+/// a value not used goes back as it was).
+fn theme_font_put(b: &mut Vec<u8>, f: &ThemeFont, keys: &ThemeFontKeys, always: bool) {
+    let kept = |k: &str| with(|st| st.g_kept.iter().any(|e| e.key == k));
+    let v = theme_font_value(f, keys);
+    if always || v != keys.default.map_or("", |i| FONT_FAMILIES[i].id) || kept(keys.font) {
+        put(b, keys.font, &v);
+    }
+    if !f.bold.is_empty() {
+        put(b, keys.bold, &format!("file:{}", f.bold.as_str()));
+    } else if kept(keys.bold) {
+        put(b, keys.bold, "");
+    }
+}
+
+/// A theme's font line's value as this build writes it (settings.ini, the probes): file:<path> for a font of the
+/// owner's own, else the family's id, "" for the theme's own faces (no line).
+pub fn theme_font_value(f: &ThemeFont, keys: &ThemeFontKeys) -> String {
+    if !f.file.is_empty() {
+        format!("file:{}", f.file.as_str())
+    } else {
+        f.family.or(keys.default).map_or(String::new(), |i| FONT_FAMILIES[i.min(FONT_FAMILIES.len() - 1)].id.to_string())
+    }
 }
 
 /// One known key: a value kept from the file goes back as it was while the setting is unchanged.
@@ -5745,17 +6713,21 @@ fn put_unless_default(b: &mut Vec<u8>, k: &str, v: &str, default: &str) {
 }
 
 /// A settings.ini value that must be one of `names` exactly (2.2's Files keys): its index, else 0 (the first
-/// name, the default for every caller but ink_edges, whose unknown values read as Smooth) with the value kept to be
-/// written back as it was.
+/// name, the default for every caller but ink_edges and gray_ink, whose unknown values read as Smooth) with the value
+/// kept to be written back as it was.
 fn keep_named(k: &str, v: &[u8], names: &[&str]) -> i32 {
+    keep_named_or(k, v, names, 0)
+}
+/// keep_named with names[default] for a value it does not have.
+fn keep_named_or(k: &str, v: &[u8], names: &[&str], default: usize) -> i32 {
     match names.iter().position(|n| n.as_bytes() == v) {
         Some(i) => {
             keep_value(k, v, None);
             i as i32
         }
         None => {
-            keep_value(k, v, Some(names[0]));
-            0
+            keep_value(k, v, Some(names[default]));
+            default as i32
         }
     }
 }
@@ -5794,11 +6766,7 @@ pub fn settings_save(s: &Settings) -> i32 {
     put(&mut b, "panel_tools", &t);
     put_int(&mut b, "before_eraser", s.before_eraser);
     put(&mut b, "music_layout", &cformat!("%u", s.music_layout.0));
-    put(
-        &mut b,
-        "theme",
-        if s.theme == 1 { "classic" } else { "gothic" },
-    );
+    put(&mut b, "theme", UiTheme::from_index(s.theme).spec().id);
     // A newer version's settings_version stays as it is: its own upgrades have already run.
     put_int(
         &mut b,
@@ -5880,19 +6848,9 @@ pub fn settings_save(s: &Settings) -> i32 {
     put(&mut b, "whatsnew_seen", s.whatsnew_seen.as_str());
     put_int(&mut b, "whatsnew_hide", s.whatsnew_hide as i32);
     put_int(&mut b, "shape_corner", s.shape_corner);
-    // 2.1: Classic's font (a value this build does not have goes back as it was, keep_value): a family's id, or
-    // file:<path> for a font of the owner's own (2.1.0-beta.2).
-    if s.font_file.is_empty() {
-        put(&mut b, "font", FONT_FAMILIES[clampi(s.font, 0, FONT_FAMILIES.len() as i32 - 1) as usize].id);
-    } else {
-        put(&mut b, "font", &format!("file:{}", s.font_file.as_str()));
-    }
-    // Its Bold file, a line only a file that names one has (or had: a value not used goes back as it was).
-    if !s.font_bold.is_empty() {
-        put(&mut b, "font_bold", &format!("file:{}", s.font_bold.as_str()));
-    } else if with(|st| st.g_kept.iter().any(|e| e.key == "font_bold")) {
-        put(&mut b, "font_bold", "");
-    }
+    // 2.1: Classic's font and its Bold file (theme_font_put).
+    let classic = UiTheme::Classic as usize;
+    theme_font_put(&mut b, &s.fonts[classic], &THEME_FONTS[classic], true);
     // 2.2: Files. Each line only away from its default, or when the file's value was one this build does not
     // have (it goes back as it was).
     let named = |names: &[&'static str], i: i32| names[clampi(i, 0, names.len() as i32 - 1) as usize];
@@ -5922,6 +6880,33 @@ pub fn settings_save(s: &Settings) -> i32 {
     // 2.3: Ink edges (#320), a line only at Smooth, Solid being the default (#329) (or a value this build does not
     // have, written back as it was).
     put_unless_default(&mut b, "ink_edges", InkEdges::from_index(s.ink_edges).name(), InkEdges::Solid.name());
+    // 2.4: Gray ink (#418), a line only at Smooth, Dots being the default (or a value this build does not have, written
+    // back as it was).
+    put_unless_default(&mut b, "gray_ink", GrayInk::from_index(s.gray_ink).name(), GrayInk::Dots.name());
+    // 2.4: the Spray's pattern (#389), a line only away from Mist, the default.
+    let pattern = SPRAY_PATTERN_NAMES[(s.spray_pattern as usize).min(SPRAY_PATTERN_NAMES.len() - 1)];
+    put_unless_default(&mut b, "spray_pattern", pattern, SPRAY_PATTERN_NAMES[TIP_SPRAY_MIST as usize]);
+    // 2.4: the saved pens (#397), each its lines in the order saved, and their pins, a line only while one is
+    // pinned (or a value this build could not use as written, which goes back as it was).
+    saved_pens_put(s, &mut b);
+    // 2.4: Symmetry (#401), a line only away from off (or a value this build does not have, written back as it was).
+    put_unless_default(&mut b, "symmetry", &cformat!("%d", clampi(s.symmetry, SYMMETRY_OFF, SYMMETRY_MODES - 1)), "0");
+    // 2.4: Share over Wi-Fi's trusted network (#422), a line only while it is on.
+    put_unless_default(&mut b, "share_trusted", if s.share_trusted { "1" } else { "0" }, "0");
+    // 2.4: Developer mode (#426), a line only while it is on.
+    put_unless_default(&mut b, "developer", if s.developer { "1" } else { "0" }, "0");
+    // 2.5: Grimacs's on-screen keyboard (#563), a line only while it is on.
+    put_unless_default(&mut b, "grimacs_keyboard", if s.grimacs_keyboard { "1" } else { "0" }, "0");
+    // 2.4: the Highlighter's tip (#400), a line only away from its own edge.
+    let tip = HIGHLIGHTER_TIP_NAMES[(s.highlighter_tip as usize).min(HIGHLIGHTER_TIP_NAMES.len() - 1)];
+    put_unless_default(&mut b, "highlighter_tip", tip, HIGHLIGHTER_TIP_NAMES[0]);
+    // 2.4: Link to Napture (link.rs), a line only when it is on: a new key goes after the older ones.
+    put_unless_default(&mut b, "link_on", if s.link_on { "1" } else { "0" }, "0");
+    // 2.5: every other theme's font and its Bold file (#618: Gothic's font_gothic= and font_gothic_bold=; #638:
+    // Retro's font_retro= and font_retro_bold=), lines only while another than its default is chosen for it.
+    for (t, keys) in THEME_FONTS.iter().enumerate().filter(|&(t, _)| t != classic) {
+        theme_font_put(&mut b, &s.fonts[t], keys, false);
+    }
     // Lines this build does not know, as they were; but a pen.panel or touch.panel this build could
     // not read goes once the calibration's panel is recorded (written above in its place).
     let unknown = with(|st| st.g_set_unknown.clone());
@@ -5988,6 +6973,25 @@ pub fn settings_save(s: &Settings) -> i32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // Custom layout (#493): a page added after a repeating layout page gets the same layout; after a fixed one (a
+    // dated planner page) the notebook's paper, or Blank when that is a fixed layout or a document page too; a
+    // template and a document page as before.
+    #[test]
+    fn a_new_page_after_a_fixed_layout_takes_the_notebooks_paper() {
+        let mut nb = NotebookInfo { paper: PAPER_DOTS, ..Default::default() };
+        let (rep, fix) = (paper_layout(LYT_ROLE_REPEAT, 7), paper_layout(LYT_ROLE_FIXED, 7));
+        assert_eq!(store_new_page_paper(&nb, rep), rep);
+        assert_eq!(store_new_page_paper(&nb, fix), PAPER_DOTS);
+        nb.paper = rep; // (a planner's notebook: its Notes layout)
+        assert_eq!(store_new_page_paper(&nb, fix), rep);
+        nb.paper = paper_layout(LYT_ROLE_FIXED, 9);
+        assert_eq!(store_new_page_paper(&nb, fix), PAPER_BLANK);
+        assert_eq!(store_new_page_paper(&nb, paper_image(PAPER_ROLE_DOCUMENT, 3)), PAPER_BLANK);
+        assert_eq!(store_new_page_paper(&nb, paper_image(PAPER_ROLE_TEMPLATE, 3)), paper_image(PAPER_ROLE_TEMPLATE, 3));
+        // (a newer version's role: kept, as every unknown paper is)
+        assert_eq!(store_new_page_paper(&nb, PaperKind(0x6300_0007)), PaperKind(0x6300_0007));
+    }
 
     // Notebook ids' random part comes from the system: ids made back to back on one thread, in the same
     // millisecond, differ.
@@ -6667,6 +7671,109 @@ mod tests {
         f.set_len(PGM_FILE_MAX as u64 + 1).unwrap();
         assert_eq!(store_read_pgm(p, &mut c), -1, "one byte more does not");
         let _ = std::fs::remove_dir_all(&r);
+    }
+
+    // Every path that changes what the Library lists moves its generation on, so the link can tell
+    // paired computers at once. The discovery thread compares this number with what it last sent.
+    #[test]
+    fn library_changes_advance_the_generation() {
+        let r = plain_root("generation");
+        let mut generation = library_generation();
+        let mut bump = |what: &str| {
+            let now = library_generation();
+            assert!(now > generation, "{what} did not move the Library generation");
+            generation = now;
+        };
+
+        // A new notebook: a new row on the shelf.
+        let mut nb = NotebookInfo::default();
+        assert_eq!(store_create("Notes", "", PAPER_BLANK, &mut nb), 0);
+        bump("store_create");
+
+        // Its name or folder, saved.
+        assert_eq!(store_save_info(&mut nb), 0);
+        bump("store_save_info");
+
+        // An empty folder added.
+        assert_eq!(store_add_folder("School"), 0);
+        bump("store_add_folder");
+
+        // A folder's icon or picture.
+        let look = FolderLook { icon: "castle".into(), ..Default::default() };
+        assert_eq!(store_set_folder_look("School", &look), 0);
+        bump("store_set_folder_look");
+
+        // The card drawn for it.
+        let mut thumb = Canvas::default();
+        crate::canvas::canvas_init(&mut thumb, 2, 2);
+        assert_eq!(store_save_thumb(nb.id.as_str(), &thumb), 0);
+        bump("store_save_thumb");
+
+        // To the trash and back (Files puts its folder back before the store restores it).
+        assert_eq!(store_delete(nb.id.as_str()), 0);
+        bump("store_delete");
+        let trashed = std::fs::read_dir(r.join("trash"))
+            .unwrap()
+            .flatten()
+            .next()
+            .expect("the notebook in the trash")
+            .path();
+        assert!(std::fs::rename(trashed, r.join("notebooks").join(nb.id.as_str())).is_ok());
+        let mut back = NotebookInfo::default();
+        let mut all = Vec::new();
+        assert_eq!(store_restored(nb.id.as_str(), &mut back, &mut all), 0);
+        bump("store_restored");
+
+        // A call the Library refuses changes nothing, so nothing is sent.
+        let stable = library_generation();
+        assert_eq!(store_set_folder_look("../outside", &look), -1);
+        assert_eq!(store_save_thumb("not/one", &thumb), -1);
+        assert_eq!(store_delete("bad/id"), -1);
+        assert_eq!(library_generation(), stable);
+
+        let _ = std::fs::remove_dir_all(&r);
+    }
+
+    // A Shader stroke in a page file (2.4, #400) is the highlighter's, tool id 4, tip variant 3 in ext[2]'s low bits,
+    // its flag bits kept: no tool id past 9. It reads back as the Shader (tip 0), the page an ordinary one written
+    // again byte for byte, and its seed, parameters and points as they were. The highlighter's own variants stay the
+    // highlighter's, and white ink with the Shader has the highlighter's texture.
+    #[test]
+    fn shader_strokes_are_the_highlighters_variant_3() {
+        let mut pg = page_new(1860, 2480, PAPER_MEDIUM);
+        let stroke = |t: ToolKind, y: f32, seed: u32, ext2: u8| {
+            let mut prm = ToolParams::default();
+            tool_params_default(t, &mut prm);
+            let mut s = stroke_new(t, &prm, seed);
+            s.ext[2] = ext2;
+            for k in 0..30 {
+                stroke_append(&mut s, &PenSample { x: 100.0 + 20.0 * k as f32, y, pressure: 0.5, t_ms: 8 * k, ..Default::default() }, 300.0);
+            }
+            s
+        };
+        page_add(&mut pg, stroke(TOOL_SHADER, 300.0, 1, 0x40));
+        page_add(&mut pg, stroke(TOOL_HIGHLIGHTER, 600.0, 2, TIP_HIGHLIGHTER_VERTICAL));
+        page_add(&mut pg, stroke(TOOL_HIGHLIGHTER, 900.0, 3, TIP_HIGHLIGHTER_HORIZONTAL));
+        page_add(&mut pg, stroke(TOOL_ERASER, 1200.0, erase_seed(TOOL_SHADER, 4), 0));
+        assert_eq!(pg.strokes[3].seed >> 24, TOOL_HIGHLIGHTER.0 as u32 + 1);
+        let mut d = Vec::new();
+        assert_eq!(page_serialize(&pg, &mut d), 0);
+        // (the first stroke's record right after the 20-byte header: its tool, then the three ext bytes)
+        assert_eq!((d[20], &d[21..24]), (TOOL_HIGHLIGHTER.0 as u8, &[0, 0, 0x40 | TIP_HIGHLIGHTER_SHADER][..]));
+        let mut q = None;
+        assert_eq!(page_deserialize(&d, &mut q), 0);
+        let q = q.unwrap();
+        assert!(!q.readonly && q.strokes.len() == 4);
+        let s0 = &q.strokes[0];
+        assert!(s0.tool == TOOL_SHADER && s0.ext == [0, 0, 0x40] && s0.seed == 1);
+        assert!(s0.params == pg.strokes[0].params && s0.pts.len() == 30);
+        assert!(s0.pts.iter().zip(pg.strokes[0].pts.iter()).all(|(a, b)| a.x == b.x && a.y == b.y && a.t_ms == b.t_ms));
+        assert!(q.strokes[1].tool == TOOL_HIGHLIGHTER && stroke_tip(&q.strokes[1]) == TIP_HIGHLIGHTER_VERTICAL);
+        assert!(q.strokes[2].tool == TOOL_HIGHLIGHTER && stroke_tip(&q.strokes[2]) == TIP_HIGHLIGHTER_HORIZONTAL);
+        assert!(stroke_is_erase(&q.strokes[3]) && stroke_render_tool(&q.strokes[3]) == TOOL_HIGHLIGHTER);
+        let mut again = Vec::new();
+        assert_eq!(page_serialize(&q, &mut again), 0);
+        assert!(again == d);
     }
 }
 

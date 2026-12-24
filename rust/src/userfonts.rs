@@ -486,7 +486,9 @@ fn read_at(dir: &OwnedFd, name: &str, max: usize, own: bool) -> Option<Vec<u8>> 
     if !md.is_file() || md.len() > max as u64 || (own && md.uid() != unsafe { libc::geteuid() }) {
         return None;
     }
-    let mut buf = Vec::new();
+    // (room for all of it at once: a buffer grown as it reads leaves its smaller copies freed, and the link's key
+    // file is read here)
+    let mut buf = Vec::with_capacity(md.len() as usize + 1);
     f.take(max as u64 + 1).read_to_end(&mut buf).ok()?;
     (buf.len() <= max).then_some(buf)
 }
@@ -522,6 +524,86 @@ fn unlink_at(dir: &OwnedFd, name: &str, folder: bool) -> bool {
     let Ok(c) = CString::new(name) else { return false };
     // SAFETY: unlinkat on a descriptor we hold and a NUL-terminated name.
     unsafe { libc::unlinkat(dir.as_raw_fd(), c.as_ptr(), if folder { libc::AT_REMOVEDIR } else { 0 }) == 0 }
+}
+
+/// This data root's folder `sub` in Grimoire's own folder (`state_base`, `root_tag`, then `sub`), held by descriptor,
+/// for another module's private files (the link's keys, link.rs): the walk is the verdicts' (`VerdictDir::open`),
+/// name by name from the base's parent, never through a link, each folder made 0700 when `make` and held to
+/// `own_dir`. The base is made when it is missing, never moved aside (the first font check of a run alone does
+/// that). None where the build has no such folder; Err(why) when the base is no absolute path or a folder on the
+/// way is not Grimoire's own. own_upkeep leaves a data root's folder alone while it holds such a folder.
+pub(crate) fn own_state_folder(sub: &str, make: bool) -> Option<Result<OwnedFd, &'static str>> {
+    let base = state_base()?;
+    let walk = || {
+        if !base.starts_with('/') {
+            return Err(NOT_MADE);
+        }
+        let base = base.trim_end_matches('/');
+        let Some((parent, name)) = base.rsplit_once('/').filter(|(_, n)| !n.is_empty() && *n != "." && *n != "..") else { return Err(NOT_MADE) };
+        let parent = open_dir(if parent.is_empty() { "/" } else { parent }, false).ok_or(NOT_THERE)?;
+        let base = own_dir_at(&parent, name, make)?;
+        let tag = own_dir_at(&base, &root_tag(&store_root()), make)?;
+        own_dir_at(&tag, sub, make)
+    };
+    Some(walk())
+}
+
+/// A small private file of a folder `own_state_folder` gave, read whole: Ok(None) only when there is no such file
+/// (ENOENT); Ok(Some) of its bytes when it is this user's regular file, readable and writable by no one else (no
+/// mode bit in 0o077), at most `max` bytes, read in full; Err when it is anything else (a link, another owner, a
+/// looser mode, too long) or does not read. Never read through a link. The buffer is sized for the whole file at
+/// once, so no smaller copy of it is left freed (the link's keys are read here).
+pub(crate) fn own_file_read(dir: &OwnedFd, name: &str, max: usize) -> Result<Option<Vec<u8>>, ()> {
+    let c = CString::new(name).map_err(|_| ())?;
+    // SAFETY: openat on a descriptor we hold and a NUL-terminated name; the descriptor it gives is the File's.
+    let f = unsafe {
+        let fd = libc::openat(dir.as_raw_fd(), c.as_ptr(), libc::O_RDONLY | libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_CLOEXEC);
+        if fd < 0 {
+            return if std::io::Error::last_os_error().raw_os_error() == Some(libc::ENOENT) { Ok(None) } else { Err(()) };
+        }
+        std::fs::File::from_raw_fd(fd)
+    };
+    let md = f.metadata().map_err(|_| ())?;
+    // SAFETY: geteuid takes no arguments.
+    if !md.is_file() || md.len() > max as u64 || md.uid() != unsafe { libc::geteuid() } || md.mode() & 0o077 != 0 {
+        return Err(());
+    }
+    let mut buf = Vec::with_capacity(md.len() as usize + 1);
+    f.take(max as u64 + 1).read_to_end(&mut buf).map_err(|_| ())?;
+    if buf.len() > max {
+        crate::linkwire::wipe(&mut buf);
+        return Err(());
+    }
+    Ok(Some(buf))
+}
+
+/// Writes the private file `name` of a folder `own_state_folder` gave, whole and at once, as section 6.1 of
+/// docs/LINK-PROTOCOL.md says: a `<name>.tmp` a cut-off write left is removed, a new one made with `O_CREAT |
+/// O_EXCL | O_NOFOLLOW` and mode 0600, written, synced, renamed onto `name`, and the folder synced, so that the
+/// rename holds across a power cut. False when a step fails (the `.tmp` is then removed): a failed folder sync too,
+/// though `name` may already hold the new text.
+pub(crate) fn own_file_write(dir: &OwnedFd, name: &str, data: &[u8]) -> bool {
+    use std::io::Write;
+    let (Ok(to), Ok(tmp)) = (CString::new(name), CString::new(format!("{name}.tmp"))) else { return false };
+    let d = dir.as_raw_fd();
+    // SAFETY: unlinkat, openat, fsync and renameat on a descriptor we hold and NUL-terminated names; the descriptor
+    // openat gives is the File's, closed before the rename.
+    unsafe {
+        libc::unlinkat(d, tmp.as_ptr(), 0);
+        let fd = libc::openat(d, tmp.as_ptr(), libc::O_WRONLY | libc::O_CREAT | libc::O_EXCL | libc::O_NOFOLLOW | libc::O_CLOEXEC, 0o600 as libc::c_uint);
+        if fd < 0 {
+            return false;
+        }
+        let ok = {
+            let mut f = std::fs::File::from_raw_fd(fd);
+            f.write_all(data).is_ok() && libc::fsync(fd) == 0
+        };
+        if !ok || libc::renameat(d, tmp.as_ptr(), d, to.as_ptr()) != 0 {
+            libc::unlinkat(d, tmp.as_ptr(), 0);
+            return false;
+        }
+        libc::fsync(d) == 0
+    }
 }
 
 /// The folder the verdicts are in, held by descriptor: every verdict is read and written from it, never by a
@@ -1503,7 +1585,8 @@ fn load_file(st: &FsStorage, rel: &str, dpi: f32, room: usize) -> Result<Loaded,
 }
 
 /// The Bold file that goes with a font: in its folder, of the same family, upright, of weight 600 or more,
-/// itself checked and passed, the one nearest 700. None for a font that is itself that heavy.
+/// itself checked and passed, the one nearest 700. None for a font that is itself that heavy. A pixel font's is a
+/// pixel font too, whose line is as many design pixels high (#628, `FaceFacts::takes_bold`).
 fn pair_of(rel: &str, facts: &FaceFacts) -> Option<String> {
     if facts.weight >= 600 || facts.family.is_empty() {
         return None;
@@ -1514,7 +1597,7 @@ fn pair_of(rel: &str, facts: &FaceFacts) -> Option<String> {
     let mut best: Option<(i32, String)> = None;
     for l in files.iter().filter(|l| l.rel != rel && folder(&l.rel) == folder(rel) && l.size <= FONT_FILE_MAX as u64) {
         let Some(Verdict { what: VerdictKind::Passed(f), .. }) = verdict_for(&vd, l.key, l.size) else { continue };
-        if f.italic || f.weight < 600 || !f.family.eq_ignore_ascii_case(&facts.family) {
+        if f.italic || f.weight < 600 || !f.family.eq_ignore_ascii_case(&facts.family) || !facts.takes_bold(&f) {
             continue;
         }
         let d = (f.weight - 700).abs();
@@ -1543,8 +1626,9 @@ fn guarded_face(l: &Loaded, bold: bool) -> Option<SafeFace> {
 /// Loads the font at `rel` (a path under grimoire/fonts) for drawing: its regular face, and its bold by its
 /// weight axis, else by `bold_rel` (settings.ini's font_bold) or the Bold file of its family, else none (bold
 /// is then the regular overprinted). `held` is what other loaded fonts hold already: all together stay under
-/// FONT_LOADED_MAX, the bold file giving way first. The crash guard is armed for each file before it is read
-/// as a font. Returns the font, its files' keys, and how its bold is made.
+/// FONT_LOADED_MAX, the bold file giving way first. A Bold file that is not on a pixel font's grid does not count
+/// (#628). The crash guard is armed for each file before it is read as a font. Returns the font, its files' keys,
+/// and how its bold is made.
 fn load_font(rel: &str, bold_rel: &str, dpi: f32, held: usize) -> Result<(OwnFont, Vec<u64>, &'static str), LoadErr> {
     let st = storage().ok_or(LoadErr::Missing)?;
     if mem_available().is_some_and(|m| m < USERFONT_MEM_FLOOR) {
@@ -1569,6 +1653,9 @@ fn load_font(rel: &str, bold_rel: &str, dpi: f32, held: usize) -> Result<(OwnFon
         let pair = if explicit { Some(bold_rel.to_string()) } else { pair_of(rel, &reg.facts) };
         if let Some(p) = pair {
             match load_file(&st, &p, dpi, FONT_LOADED_MAX.saturating_sub(held + bytes)) {
+                Ok(b) if !reg.facts.takes_bold(&b.facts) => {
+                    qlog!("font: the Bold file is not on the pixel font's grid: bold is overprinted");
+                }
                 Ok(b) => {
                     if let Some(face) = guarded_face(&b, false) {
                         bytes += b.data.len();
@@ -1614,17 +1701,19 @@ fn vm_rss_kb() -> i32 {
 /// What userfonts_apply came to.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Applied {
-    /// no custom font is asked for (or Gothic shows): the family draws
+    /// no custom font is asked for in the theme in use: the family, or the theme's own faces, draw
     None,
     /// the custom font is in use
     Own,
-    /// it is asked for and not usable now: Terminess draws, and the setting stays
+    /// it is asked for and not usable now: the theme's default draws (Classic's Terminess, Gothic's own
+    /// faces), and the setting stays
     Fallback(LoadErr),
 }
 
-/// Makes Classic's text what settings.ini asks: the custom font of font=file:..., loaded if it passed its
-/// check (and armed in the guard), else the family. Gothic never loads one. At startup, when the style or the
-/// font changes, and when a check ends. True when what draws the text changed (the screen wants a redraw).
+/// Makes the text what settings.ini asks (#618: each theme its own, `Settings::fonts`): every theme's family,
+/// and for the theme in use the custom font of its file:... line, loaded if it passed its check (and armed in
+/// the guard), else its family. At startup, when the style or the font changes, and when a check ends. True
+/// when what draws the text changed (the screen wants a redraw).
 pub fn userfonts_apply(a: &mut App) -> bool {
     let was = with(|st| st.in_use.clone());
     let r = apply(a);
@@ -1635,8 +1724,12 @@ pub fn userfonts_apply(a: &mut App) -> bool {
 }
 
 fn apply(a: &mut App) -> Applied {
-    let rel = a.settings.font_file.as_str().to_string();
-    if rel.is_empty() || a.settings.theme != UiTheme::Classic as i32 {
+    for (t, f) in a.settings.fonts.iter().enumerate() {
+        font_set_theme_family(UiTheme::from_index(t as i32), f.family);
+    }
+    let tf = *settings_theme_font(&a.settings);
+    let rel = tf.file.as_str().to_string();
+    if rel.is_empty() {
         if font_own() {
             font_set_own(None);
         }
@@ -1647,11 +1740,13 @@ fn apply(a: &mut App) -> Applied {
         guard_disarm_keys(&keys);
         return Applied::None;
     }
-    // The same file as the one in use: nothing to do.
+    // The same file as the one in use: nothing to load (also after a switch to a theme that chose it too: it
+    // follows the switch).
     if font_own() {
         if let (Some(st), Some(sp)) = (storage(), StoragePath::new(rel.as_bytes())) {
             if let Ok(s) = st.stat(&sp, false) {
                 if with(|x| x.in_use.as_ref().is_some_and(|(r, k)| *r == rel && *k == key_of(&rel, s.size, s.mtime))) {
+                    font_own_follow_theme();
                     return Applied::Own;
                 }
             }
@@ -1668,13 +1763,13 @@ fn apply(a: &mut App) -> Applied {
         k
     });
     guard_disarm_keys(&keys);
-    match load_font(&rel, a.settings.font_bold.as_str(), a.dpi, 0) {
+    match load_font(&rel, tf.bold.as_str(), a.dpi, 0) {
         Ok((font, keys, _)) => {
             let name = match font.regular.facts().family.as_str() {
                 "" => rel.rsplit('/').next().unwrap_or("").rsplit_once('.').map_or(rel.as_str(), |n| n.0).to_string(),
                 family => family.to_string(),
             };
-            font_set_family(0);
+            // (for the theme in use: another theme keeps its own choice)
             font_set_own(Some(font));
             with(|st| {
                 st.in_use = Some((rel, keys[0]));
@@ -1686,7 +1781,7 @@ fn apply(a: &mut App) -> Applied {
         }
         Err(e) => {
             if with(|st| st.said.replace(e)) != Some(e) {
-                qlog!("font: your font is not used (%s): Terminess", load_err_name(e));
+                qlog!("font: your font is not used (%s): %s", load_err_name(e), if tf.family.is_some() { "Terminess" } else { "the theme's own faces" });
             }
             Applied::Fallback(e)
         }
@@ -1732,6 +1827,12 @@ pub fn userfonts_sample(a: &mut App, rel: Option<&str>) -> bool {
 /// Whether the custom font in use is the one at `rel`.
 pub fn userfonts_in_use(rel: &str) -> bool {
     font_own() && with(|st| st.in_use.as_ref().is_some_and(|(r, _)| r == rel))
+}
+
+/// The font at `rel` said to be the one in use (font_set_own), as if it had been loaded from the folder.
+#[cfg(test)]
+pub fn userfonts_test_in_use(rel: Option<&str>) {
+    with(|st| st.in_use = rel.map(|r| (r.to_string(), Default::default())));
 }
 
 /// The family name of the custom font in use (None while a family draws): Settings' chip shows it.

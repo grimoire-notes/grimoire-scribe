@@ -6,7 +6,13 @@
 //! The same screen is Live view's pairing card (share_open_live, live.h): the address of /live, a
 //! QR code that pairs a phone at once, and a one-use code a computer types. While it is up nothing
 //! is streamed (the code must not show on a stream), and it closes by itself once a browser pairs.
+//!
+//! Share pairs browsers too (issue #422), unless Settings > Share over Wi-Fi trusts the network: its QR code
+//! pairs the phone that scans it, and a computer types the code under the address the first time it connects
+//! (httpd.rs keeps the browsers that paired). Share's code is never on a stream: Live view's card takes Share's
+//! place while Live view is on.
 
+use crate::globalui::gui_ground;
 use crate::prelude::*;
 
 const H_DONE: i32 = 1;
@@ -94,7 +100,7 @@ fn s(a: &mut App) -> &mut ShareState {
 // One line of text centered in r. Returns the bottom of r. (On the Kindle the log leaves the
 // line's text out: it may be the address, and grimoire.log goes to public bug reports.)
 fn draw_line(c: &mut Canvas, f: FontFace, px: f32, r: Rect, s: &str, gray: u8) -> i32 {
-    let w = font_measure(f, px, s);
+    let (px, w) = line_size(f, px, s, r.w);
     #[cfg(feature = "sim")]
     if w > r.w {
         qlog!(
@@ -112,8 +118,15 @@ fn draw_line(c: &mut Canvas, f: FontFace, px: f32, r: Rect, s: &str, gray: u8) -
             r.w
         );
     }
-    font_draw_centered(c, f, px, r, s, gray);
+    font_draw_centered(c, f, px, r, s, ui_gray(gray));
     r.y + r.h
+}
+
+/// The size draw_line's text is drawn at in a room `room` px wide, and its width there: px, or in a pixel font a whole
+/// step smaller when only that holds it (font_label_px).
+fn line_size(f: FontFace, px: f32, s: &str, room: i32) -> (f32, i32) {
+    let px = font_label_px(f, px, s, room, 1);
+    (px, font_measure(f, px, s))
 }
 
 /// draw_line at the largest size from px down to min_px that holds the line on one line (font_fit_px), as
@@ -195,7 +208,7 @@ fn draw_counter(a: &mut App) {
             viewers
         );
     }
-    canvas_fill(&mut a.screen, counter, 255);
+    gui_ground(&mut a.screen, a.w, a.h, counter);
     draw_line(
         &mut a.screen,
         FontFace::Regular,
@@ -246,9 +259,25 @@ const K_LIVE_HELP: [&str; 2] = [
 ];
 const N_LIVE_HELP: usize = K_LIVE_HELP.len();
 
-// How many addresses the text lists: in Live view, with its code, room for one "Also:" line.
+/// Whether the screen shows a pairing code (and its QR code pairs): Live view's card, and Share while it asks
+/// browsers to pair (Settings > Share over Wi-Fi, issue #422).
+fn pairing(a: &mut App) -> bool {
+    let trusted = a.settings.share_trusted;
+    s(a).live || !trusted
+}
+
+/// The help lines under the code: Live view's two, Share's first.
+fn help_lines(a: &mut App) -> usize {
+    if s(a).live {
+        N_LIVE_HELP
+    } else {
+        1
+    }
+}
+
+// How many addresses the text lists: with a code, room for one "Also:" line.
 fn listed(a: &mut App, n: i32) -> i32 {
-    if s(a).live && n > 2 {
+    if pairing(a) && n > 2 {
         2
     } else {
         n
@@ -259,14 +288,15 @@ fn listed(a: &mut App, n: i32) -> i32 {
 // Live view: the code and its help in place of the help).
 fn text_height(a: &mut App, n: i32) -> i32 {
     let listed = listed(a, n);
-    if s(a).live {
+    if pairing(a) {
+        let help = help_lines(a) as i32;
         return ui_px(110.0)
             + ui_px(150.0)
             + (listed - 1) * ui_px(70.0)
             + ui_px(30.0)
             + ui_px(80.0)
             + ui_px(170.0)
-            + N_LIVE_HELP as i32 * ui_px(70.0);
+            + help * ui_px(70.0);
     }
     ui_px(110.0) + ui_px(150.0) + (n - 1) * ui_px(70.0) + ui_px(30.0)
 }
@@ -347,7 +377,7 @@ fn draw_text(
     }
     y += ui_px(30.0);
     let mut end = y;
-    if s(a).live {
+    if pairing(a) {
         let mut shown = String::new();
         draw_line(
             &mut a.screen,
@@ -380,7 +410,7 @@ fn draw_text(
             0,
         );
         y += ui_px(170.0);
-        for i in 0..N_LIVE_HELP {
+        for i in 0..help_lines(a) {
             end = draw_line(
                 &mut a.screen,
                 FontFace::Regular,
@@ -422,8 +452,9 @@ fn draw_addresses(a: &mut App, in_: Rect, ad: &[NetAddr], n: i32) {
     let mut url = String::new();
     let mut qr = String::new();
     url_of(a, &ad[0], &mut url, 64);
-    // Live view's code pairs the phone that scans it: the address with the invitation's token.
-    if s(a).live {
+    // Live view's code, and Share's while it pairs browsers, pairs the phone that scans it: the address with the
+    // invitation's token.
+    if pairing(a) {
         csnprintf!(&mut qr, 128, "%s/pair?t=%s", &url, &pair_qr_token());
     } else {
         csnprintf!(&mut qr, 128, "%s", &url);
@@ -471,6 +502,8 @@ fn draw_addresses(a: &mut App, in_: Rect, ad: &[NetAddr], n: i32) {
         );
         if s(a).live {
             qlog!("live: (simulator) the code is %s", &pair_code());
+        } else if pairing(a) {
+            qlog!("share: (simulator) the code is %s", &pair_code());
         }
     }
     // The quiet zone is part of the code's box: with Invert on it shows as a light square, so the
@@ -599,7 +632,7 @@ fn draw_wifi(a: &mut App) {
         }
     };
     let status = Rect::new(in_.x, in_.y, in_.w, ui_px(170.0));
-    crate::library::settings_card(&mut a.screen, status, ButtonStyle::Plain);
+    ui_note_box(&mut a.screen, status, ButtonStyle::Plain);
     let isz = ui_px(70.0);
     let icon = Rect::new(
         status.x + crate::library::settings_pad(),
@@ -631,7 +664,7 @@ fn draw_wifi(a: &mut App) {
         in_.w,
         ui_px(280.0),
     );
-    crate::library::settings_card(&mut a.screen, help, ButtonStyle::Plain);
+    ui_note_box(&mut a.screen, help, ButtonStyle::Plain);
     for (i, line) in [
         tr("Connects to saved networks."),
         tr("Add new networks in Kindle settings or KOReader."),
@@ -911,10 +944,11 @@ fn draw_ask(a: &mut App) {
     let mut hits = HitList::default();
     for (i, (id, icon, label)) in rows.iter().enumerate() {
         let r = Rect::new(inner.x, inner.y + ch + i as i32 * (rh + gap), inner.w, rh);
-        ui_frame(c, r, ui_px(16.0), 255, true, 0);
-        ui_frame(c, r, ui_px(16.0), 0, false, if *id == H_ASK_IMPORT { ui_px(6.0) } else { ui_px(3.0) });
-        ui_icon(c, *icon, Rect::new(r.x + ui_px(20.0), r.y + ui_px(15.0), rh - ui_px(30.0), rh - ui_px(30.0)), 0);
-        font_draw_left(c, FontFace::Bold, ui_text_size(), Rect::new(r.x + rh + ui_px(10.0), r.y, r.w - rh - ui_px(30.0), r.h), label, 0);
+        ui_box(c, r, ui_px(16.0), 0, if *id == H_ASK_IMPORT { ui_px(6.0) } else { ui_px(3.0) });
+        let b = ui_room(r);
+        let side = b.h - ui_px(30.0);
+        ui_icon(c, *icon, Rect::new(b.x + ui_px(20.0), b.y + ui_px(15.0), side, side), 0);
+        font_draw_left(c, FontFace::Bold, ui_text_size(), Rect::new(b.x + rh + ui_px(10.0), b.y, b.w - rh - ui_px(30.0), b.h), label, 0);
         hits_add(&mut hits, r, *id, 0);
     }
     if let Some(k) = s(a).ask.as_mut() {
@@ -989,6 +1023,7 @@ fn ask_event(a: &mut App, ev: &InEvent) {
     if on_x && down.is_none() {
         // Share's X stays live: Cancel, then Share closes. A refusal, so it waits for nothing (a tap that came down as
         // the question appeared counts): a question that comes again after every answer cannot keep Share open.
+        crate::library::library_take_apps_return(a); // (an X: closed completely, not back to the All apps page)
         ask_answer(a, false);
         let back = back_screen(a);
         return app_switch(a, back);
@@ -1010,12 +1045,13 @@ fn back_screen(a: &mut App) -> ScreenId {
 }
 
 fn start(a: &mut App) {
-    let gothic = ui_theme() == UiTheme::Gothic;
+    let theme = ui_theme();
     let (port, dpi) = (a.settings.http_port, a.dpi);
+    httpd_share_pairing(!a.settings.share_trusted); // (issue #422: asked of every browser unless the network is trusted)
     let started = if s(a).live {
-        httpd_acquire(HTTPD_LIVE, port, dpi, gothic) == 0
+        httpd_acquire(HTTPD_LIVE, port, dpi, theme) == 0
     } else {
-        httpd_acquire(HTTPD_SHARE, port, dpi, gothic) == 0
+        httpd_acquire(HTTPD_SHARE, port, dpi, theme) == 0
     };
     s(a).started = started;
     app_watch_server(a);
@@ -1023,9 +1059,10 @@ fn start(a: &mut App) {
 }
 
 // A fresh invitation for the card (pair.h): at the open, when the one shown is used up or about
-// to run out, and after five wrong codes (pair_redeem made a new one).
-fn invite(a: &mut App) {
-    pair_begin(PAIR_LIVE, (now_ms() / 1000) as i64);
+// to run out, and after five wrong codes (pair_redeem made a new one). Live view's card pairs for Live view,
+// Share's screen for Share.
+fn invite(a: &mut App, scope: u32) {
+    pair_begin(scope, (now_ms() / 1000) as i64);
     let st = s(a);
     st.code.set(&pair_code());
     st.code_at = now_ms();
@@ -1034,6 +1071,7 @@ fn invite(a: &mut App) {
 /// switch to SCR_SHARE (returns to prev_scr). While Live view is on, Share opens its pairing card
 /// directly, the same card the Live view button shows.
 pub fn share_open(a: &mut App) {
+    crate::library::library_take_apps_return(a); // (the All apps page's tile sets it again: library.rs home_app)
     crate::library::library_app_used(a, 1);
     if live_on() {
         s(a).wifi_open = false;
@@ -1050,9 +1088,13 @@ pub fn share_open(a: &mut App) {
 
 /// the same, as Live view's pairing card
 pub fn share_open_live(a: &mut App) {
+    // (Share shows Live view now, however it was opened: from here on the streams are Share's, and the link no longer
+    // stops them when its own viewers are gone, even if a paired computer's Live view started them, issue #475)
+    crate::link::live_shared();
+    crate::library::library_take_apps_return(a);
     s(a).pairings = httpd_live_pairings();
     s(a).viewers = live_viewers();
-    invite(a);
+    invite(a, PAIR_LIVE);
     if a.scr != ScreenId::Share {
         let scr = a.scr;
         let st = s(a);
@@ -1096,6 +1138,10 @@ pub fn share_enter(a: &mut App) {
     }
     if s(a).live {
         live_set_state(LIVE_PAIRING); // (before the code is drawn: it is never streamed)
+    } else if pairing(a) && pair_scopes() != PAIR_SEND {
+        // Share's code (issue #422): a new one each time Share opens; a relayout keeps the one shown
+        s(a).pairings = httpd_share_pairings();
+        invite(a, PAIR_SEND);
     }
     start(a); // a server kept across a relayout goes on as it is
     draw(a);
@@ -1198,6 +1244,7 @@ pub fn share_leave(a: &mut App) {
         app_watch_server(a);
         return;
     }
+    pair_forget_invitation(); // (Share's code goes with the screen; the browsers that paired stay paired)
     httpd_release(HTTPD_SHARE);
     app_watch_server(a);
 }
@@ -1247,11 +1294,18 @@ pub fn share_event(a: &mut App, ev: &InEvent) {
         draw(a);
         app_invalidate_all(a, RefreshMode::Ui);
     } else if h.id == H_DONE {
+        // (the X closes it completely, to where it was opened from even after the All apps page: apps_return)
+        crate::library::library_take_apps_return(a);
         app_switch(a, back);
     } else if h.id == H_LIVE {
         live_view_open(a);
     } else if h.id == H_STOP {
+        crate::library::library_take_apps_return(a);
         app_switch(a, back);
+        // (a computer watching through the link stops with it, at once: its token and viewers go, and so does a yes
+        // it has not used yet, so that nothing starts Live view again until the Kindle's user allows it again)
+        crate::link::live_stop_on_kindle();
+        crate::httpd::httpd_link_live_end();
         live_view_stop(a, true);
     } else if h.id == H_RETRY {
         start(a);
@@ -1279,7 +1333,9 @@ pub fn share_back(a: &mut App) -> bool {
         app_invalidate_all(a, RefreshMode::Ui);
         return true;
     }
+    // (back to the All apps page when Share was opened from it: library.rs apps_return)
     let ret = s(a).ret;
+    let to_apps = crate::library::library_take_apps_return(a) && matches!(ret, ScreenId::Share | ScreenId::Library);
     app_switch(
         a,
         if ret == ScreenId::Share {
@@ -1288,6 +1344,7 @@ pub fn share_back(a: &mut App) -> bool {
             ret
         },
     );
+    crate::library::library_back_to_apps(a, to_apps);
     true
 }
 
@@ -1332,6 +1389,7 @@ pub fn share_tick(a: &mut App, now: u32) {
         if httpd_live_pairings() != s(a).pairings {
             // A browser paired: the card's work is done (app.c says who is watching once its stream
             // starts).
+            crate::library::library_take_apps_return(a);
             let ret = s(a).ret;
             app_switch(
                 a,
@@ -1346,7 +1404,7 @@ pub fn share_tick(a: &mut App, now: u32) {
         // A new code once five wrong ones used this one up, or a while before it runs out.
         let stale = now.wrapping_sub(s(a).code_at) >= ((PAIR_LIFETIME_S - 20) * 1000) as u32;
         if stale {
-            invite(a);
+            invite(a, PAIR_LIVE);
         }
         if stale || s(a).code.as_str() != pair_code() {
             s(a).code.set(&pair_code());
@@ -1362,6 +1420,22 @@ pub fn share_tick(a: &mut App, now: u32) {
             app_invalidate(a, counter, RefreshMode::Ui);
         }
         return;
+    }
+    if pairing(a) {
+        // Share's code: a new one once a browser has used it, a while before it runs out, and after five wrong
+        // ones (pair_redeem made a new one).
+        let used = httpd_share_pairings() != s(a).pairings || pair_scopes() != PAIR_SEND;
+        let stale = now.wrapping_sub(s(a).code_at) >= ((PAIR_LIFETIME_S - 20) * 1000) as u32;
+        if used || stale {
+            s(a).pairings = httpd_share_pairings();
+            invite(a, PAIR_SEND);
+        }
+        if used || stale || s(a).code.as_str() != pair_code() {
+            s(a).code.set(&pair_code());
+            draw(a);
+            app_invalidate_all(a, RefreshMode::Ui);
+            return;
+        }
     }
     let n = httpd_requests_served();
     if n != s(a).last_count && now.wrapping_sub(s(a).last_paint) > 2000 {
@@ -1422,6 +1496,15 @@ pub fn share_probe(a: &App, key: &str, out: &mut String, cap: usize) -> i32 {
             let t = a.share.as_ref().and_then(|st| st.ask.as_ref()).map_or(String::new(), |k| code_line(&k.code));
             csnprintf!(out, cap, "%s", &t);
         }
+        // whether the screen shows a pairing code (Share's, or Live view's card), and how many browsers are paired
+        // with Share (issue #422)
+        "pairing" => {
+            let on = a.scr == ScreenId::Share && a.share.as_ref().is_some_and(|st| st.live || !a.settings.share_trusted);
+            csnprintf!(out, cap, "%d", on as i32);
+        }
+        "paired" => {
+            csnprintf!(out, cap, "%d", httpd_share_browsers().len() as i32);
+        }
         "upload" => {
             let st = match httpd_upload_state() {
                 UploadState::None => "none",
@@ -1433,4 +1516,36 @@ pub fn share_probe(a: &App, key: &str, out: &mut String, cap: usize) -> i32 {
         _ => return -1,
     }
     0
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // The layout's own check measures a line at the size it is drawn at: in a pixel font (#628) a line that takes the
+    // step under is not cut, and is not said to be. One that no step holds is.
+    #[test]
+    fn a_line_is_measured_at_the_size_it_is_drawn_at() {
+        assert_eq!(font_init(), 0);
+        ui_init(300.0);
+        ui_set_theme(UiTheme::Classic);
+        font_set_family(font_family_find(b"creep2").unwrap());
+        // (Live view's card sideways on 1404 x 1872, in Spanish)
+        let (line, room) = ("El ordenador ve lo que muestra esta pantalla, no el c\u{f3}digo.", 857);
+        let px = ui_small_size();
+        assert!(font_measure(FontFace::Regular, px, line) > room);
+        let (drawn, w) = line_size(FontFace::Regular, px, line, room);
+        assert!(drawn < px && w <= room, "{drawn}: {w} px");
+        let shot = |px: f32| {
+            let mut c = Canvas::default();
+            assert_eq!(canvas_init(&mut c, 900, 80), 0);
+            assert_eq!(draw_line(&mut c, FontFace::Regular, px, Rect::new(20, 10, room, 60), line, 0), 70);
+            c.px
+        };
+        assert!(shot(px) == shot(drawn));
+        assert!(line_size(FontFace::Regular, px, line, 300).1 > 300, "a line that is cut is still told");
+        font_set_family(0);
+        assert_eq!(line_size(FontFace::Regular, px, line, 300), (px, font_measure(FontFace::Regular, px, line)));
+        ui_set_theme(UiTheme::Gothic);
+    }
 }

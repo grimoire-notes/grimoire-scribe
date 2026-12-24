@@ -3,13 +3,14 @@
 
 use crate::prelude::*;
 use crate::appicon::AppIcon;
-use crate::globalui::{gui_app_h, gui_app_show_all, gui_app_square, gui_app_square_side, gui_button, gui_chip, gui_chip_h, gui_fab, gui_foot_rule, gui_gap, gui_hair_rule, gui_hair_rule_h, gui_head_h, gui_header, gui_icon_button, gui_margin, gui_popup, gui_radius, gui_row_h, gui_row_min_h, gui_section_break, gui_section_break_half, gui_select, gui_select_h, gui_sheet_top, gui_status_bar, gui_status_h, gui_title_rule, gui_title_rule_h, gui_top_button_h, GuiFabShape, GuiPopupItem};
+use crate::globalui::{gui_app_h, gui_app_show_all, gui_app_square, gui_app_square_side, gui_button, gui_button_need_w, gui_chip, gui_chip_h, gui_fab, gui_foot_rule, gui_gap, gui_ground, gui_ground_on, gui_hair_rule, gui_hair_rule_h, gui_head_h, gui_header, gui_icon_button, gui_margin, gui_page_panel, gui_page_panel_over, gui_page_span, gui_page_title, gui_page_title_chosen, gui_popup, gui_radius, gui_row_h, gui_row_min_h, gui_section_break, gui_section_break_half, gui_select, gui_select_h, gui_sheet_ground, gui_sheet_top, gui_status_bar, gui_status_h, gui_title_rule, gui_title_rule_h, gui_top_button_h, GuiFabShape, GuiPopupItem};
 use crate::settingsmenu;
 use crate::ui::{ui_row, ui_row_page, ui_row_pager, Row as UiRow};
 use crate::browser::{BrowseMode, Browser, BrowserResult, FilesPrefs, PickSpec};
 use crate::fsview::{FsErr, StoragePath};
 use crate::home::{home_folder_there, Home};
 use crate::templates::Template;
+use crate::theme::{Corners, Grays, Relief};
 
 #[repr(i32)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -49,6 +50,9 @@ enum Modal {
     /// Settings > Wi-Fi (2.1.0-beta.2, Rust only; a number of its own as Merge's): the radio, the network
     /// connected to and the Kindle's saved networks, a tap switching to one (wifi.rs)
     Wifi = 360,
+    /// Settings > General > Share over Wi-Fi (2.4, issue #422, Rust only; a number of its own beside Wifi's): the
+    /// trusted network switch, the browsers paired with Share, and Forget them
+    ShareMenu = 365,
     /// Settings > Pen > the pen button (Rust only; a number of its own as Wifi's): what holding the
     /// side button while writing does, as Language's list of choices
     SideButton = 370,
@@ -66,6 +70,9 @@ enum Modal {
     /// Settings > Pen > Ink edges (2.3, #320, Rust only; a number of its own, beside Darker lines'): Smooth or Solid, as
     /// the eraser's list
     InkEdges = 386,
+    /// Settings > Pen > Gray ink (2.4, #418, Rust only; a number of its own, beside Ink edges'): Smooth or Dots, as Ink
+    /// edges' list
+    GrayInk = 387,
     /// The home's All apps page (2.3, issue #209, Rust only; numbered past the C's sheets as Exit's)
     Apps = 301,
     /// The home's + slide-up (2.3, issue #209): New notebook, New folder, Import over Wi-Fi
@@ -78,6 +85,11 @@ enum Modal {
     FolderLook = 310,
     /// The pictures a folder's card can show (2.3, issue #230): a grid of grimoire/photos/
     FolderPicture = 311,
+    /// Custom layout (#493): New notebook's Custom layout sheet (the builder), over New notebook
+    Layout = 327,
+    /// Custom layout (#493): the New planner sheet, over New notebook's builder (its Planner...) or the Library (the
+    /// home's + menu)
+    Planner = 328,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -213,8 +225,8 @@ const H_EXIT_NO: i32 = 83;
 const H_PAIR_MENU: i32 = 84;
 const H_SHORTCUT_DEVICE: i32 = 85;
 const H_SHORTCUT_OWN: i32 = 86;
-// 2.1: the Font row (Classic only; a chip on the Style row before #115), and the Font sheet's rows (arg: the
-// family), Done (the page's X since #115) and Cancel (its Back).
+// 2.1: the Font row (Classic only until #618; a chip on the Style row before #115), and the Font sheet's rows (arg:
+// the family; -1 the theme's own faces, #618), Done (the page's X since #115) and Cancel (its Back).
 const H_SET_FONT: i32 = 89;
 const H_FONT_PICK: i32 = 90;
 const H_FONT_DONE: i32 = 91;
@@ -278,11 +290,30 @@ const H_DARKER_BACK: i32 = 252;
 const H_SET_INK: i32 = 320;
 const H_INK_PICK: i32 = 321;
 const H_INK_BACK: i32 = 322;
+// Settings > Pen's Gray ink row (2.4, #418), its list's choices (arg: GrayInk's index, 0 Smooth, 1 Dots) and its
+// Back. (Numbered at the issue's number, as Ink edges'.)
+const H_SET_GRAY: i32 = 418;
+const H_GRAY_PICK: i32 = 419;
+const H_GRAY_BACK: i32 = 420;
+// Settings > System's Developer mode switch (issue #426; numbered at the issue's number).
+const H_SET_DEVELOPER: i32 = 426;
+/// Settings > Controls > On-screen keyboard in Grimacs (#563)
+const H_SET_GRIMACS_KB: i32 = 563;
 /// New notebook's Landscape: the notebook's pages wider than tall (issue #357)
 const H_NEW_LANDSCAPE: i32 = 323;
+/// Settings' Link to Napture row (2.4): keeps the server up for a paired computer (link.rs).
+const H_SET_LINK: i32 = 324;
+/// Its two rows (2.4): Pair a computer (the card) and Paired computers (the list), both linkui.rs's sheets.
+const H_SET_LINK_PAIR: i32 = 325;
+const H_SET_LINK_PEERS: i32 = 326;
 // Settings > General's Import Kindle notebooks (2.3, issue #196): copies the Kindle's own notebooks from
 // .notebooks/ into import/ and queues them (bgwork_template.rs).
 const H_SET_KINDLE: i32 = 283;
+// 2.4 (issue #422): Settings > General's Share over Wi-Fi row, and its sheet's Trusted network switch and Forget
+// paired browsers. (Numbered apart from the ids other work of the same release adds.)
+const H_SHARE_MENU: i32 = 430;
+const H_SHARE_TRUST: i32 = 431;
+const H_SHARE_FORGET: i32 = 432;
 // The home's global elements (2.3, issue #209): its filter chips (arg: 0 All, 1 Notebooks, 2 Folders),
 // the Sort select and its choices (arg: the sort), the Search button, the + button and its popup's rows
 // (arg: 0 notebook, 1 folder, 2 Share), the apps buttons and the All apps page.
@@ -292,6 +323,8 @@ const H_SORT_PICK: i32 = 272;
 const H_SEARCH: i32 = 273;
 const H_ADD: i32 = 275;
 const H_ADD_ACTION: i32 = 276;
+/// Custom layout (#493): New notebook's Custom layout... tile (the block 640-659 is Custom layout's)
+const H_PAPER_LAYOUT: i32 = 640;
 const H_APPS: i32 = 277;
 const H_APP: i32 = 278;
 const H_APPS_CLOSE: i32 = 279;
@@ -359,8 +392,8 @@ enum UpdButton {
 pub struct LibraryState {
     /// Exit Grimoire?'s highlight is on No (Left and Right move it; Enter presses it)
     exit_no: bool,
-    /// The Font sheet (2.1): the family in use (FONT_FAMILIES), and where its sample card was drawn.
-    font_pick: usize,
+    /// The Font sheet (2.1): the family highlighted (FONT_FAMILIES; None: the theme's own faces, #618).
+    font_pick: Option<usize>,
     /// The Font sheet's own fonts (2.1.0-beta.2): the files of grimoire/fonts as the sheet found them
     /// (userfonts_scan), the one highlighted (its path under the folder; "" while a family is: font_pick), the
     /// first shown of the page on show and how many a page holds, the rows drawn (each font's index and where),
@@ -443,6 +476,9 @@ pub struct LibraryState {
     sort: i32,
     query: String,
     search_active: bool,
+    /// Each notebook's handwriting as read for Find (hwrindex.rs, issue #595), by its id: its lines folded
+    /// (`hwrindex::fold`), one a line. Read as the search opens, so the search typed key by key reads no storage.
+    ink_text: std::collections::HashMap<String, String>,
     all_items: Vec<Item>,
     /// the minute the status bar last showed (library_tick redraws when it changes)
     status_min: i64,
@@ -451,6 +487,10 @@ pub struct LibraryState {
     thumb_tried: Vec<bool>,
     /// thumbs[i] is the notebook's picture paper (picture_card), not its thumb.pgm
     thumb_picture: Vec<bool>,
+    /// per notebook: when thumbs[i] was last drawn (thumb_clock's count), so the least recently drawn card goes first
+    /// when the cards in memory pass LIBRARY_THUMB_BUDGET
+    thumb_used: Vec<u64>,
+    thumb_clock: u64,
     paper_prev: [Canvas; PAPER_COUNT as usize],
     /// one custom music layout's preview at a time
     custom_prev: Canvas,
@@ -565,6 +605,13 @@ pub struct LibraryState {
     wifi: WifiSheet,
     /// The Wi-Fi submenu was opened from Share's bottom button: Back or X returns to Share.
     share_wifi_return: bool,
+    /// What's new or About, or a tile (Files, Share, the Package Store, an installed app), was opened from the All apps
+    /// page (2.4, the owner on 2.4.0-beta.1: "Apps --> About ... Press back from this menu and -- it instantly takes
+    /// you "back" to the SETTINGS menu when the previous menu was actually the apps menu"; and "yes apps tiles should
+    /// return to apps"): its Back (the button, Esc, the device's Back) returns to that page; an X or a close button
+    /// still closes everything. Opened any other way (the home row, Settings > System, a shortcut or a gesture, the
+    /// first start), Back goes where it went before. Every way in sets or clears it; a Back takes it.
+    apps_return: bool,
     // The Updates sheet: its check (UPD_*), the newest version it found, why it failed, and the
     // page of package updates it shows.
     upd: i32,
@@ -600,10 +647,15 @@ pub struct LibraryState {
 
     hits: HitList,
     press: Press,
-    /// The hit the finger went down on (the C's pressed, which points at its pressed_copy).
+    /// The hit the finger went down on (the C's pressed, which points at its pressed_copy), shown pressed until the
+    /// lift unless it is a card's cover (press_shows).
     pressed: Option<Hit>,
     /// when the finger went down on it (a Buttons row held HOLD_MS: forget_row)
     pressed_at: u32,
+    /// A finger swiped across the cards, and across Files' rows (2.4, issue #440: library_swipe, files_swipe), each
+    /// started by its own landing.
+    swipe: PageSwipe,
+    files_swipe: PageSwipe,
     /// The Graph as a place of its own (2.0.0-beta.2, the owner's ruling of 2026-11-03): opened from the
     /// Library (two fingers down, the index-map key) on every notebook, with no notebook
     /// open. Its notebooks' browser (past the caps); what it keeps while a notebook it opened is in front; and whether
@@ -612,6 +664,11 @@ pub struct LibraryState {
     map_picker: NotebookPicker,
     map_keep: Option<MapKeep>,
     map_return: bool,
+    /// The Graph was opened by Grimacs (`C-c n g`, #492: library_graph_from_grimacs): however it closes (graph_close),
+    /// Grimacs comes back.
+    map_grimacs: bool,
+    /// Back from a text note Files opened (#405): Files again at this folder as the Library enters (None: the root)
+    text_return: Option<Option<StoragePath>>,
     /// Home (2.2, issue #160; home.rs). The main menu has not been used yet in this run: while that is so it
     /// opens at home as it comes in front (library_enter), and the first contact, gesture or action on it ends
     /// that. A home inside Files that waited as Grimoire started: for What's new (open over the Library at the
@@ -626,6 +683,18 @@ pub struct LibraryState {
     pictures_due: bool,
     /// What the home's last draw put where (#332): the library.home.* keys read it.
     home: HomeDrawn,
+    /// Custom layout (#493): New notebook's Custom layout sheet, and the New planner sheet (from that sheet's
+    /// Planner... or the home's + menu)
+    lyb: LayoutBuild,
+    pls: PlannerSheet,
+    /// the layout New notebook makes its notebook on (None: none), its tile's preview and that preview's key
+    new_layout: Option<LytDoc>,
+    /// Custom layout (#527): the date the Custom layout sheet chose for the new notebook's first page (None: none)
+    new_layout_day: Option<CivilDate>,
+    layout_prev: Canvas,
+    layout_prev_k: u64,
+    /// the New planner sheet was opened from New notebook's Custom layout sheet (its Cancel goes back there)
+    planner_from_new: bool,
 }
 
 /// What draw_base drew where, for the scenarios' library.home.* keys (docs/SIM.md, #332): the header's parts left
@@ -742,6 +811,13 @@ fn hair_rule_y() -> i32 {
 fn foot_rule_y(aw: i32, ah: i32) -> i32 {
     fab_rect(aw, ah).y - ui_px(40.0) - gui_title_rule_h()
 }
+/// Where the cards are, from screen edge to screen edge between the light rule and the foot rule: a finger that lands
+/// here may swipe the page (library_swipe, 2.4, issue #440); one on the header, the app row, the chips, the pager or
+/// the + button never does.
+fn cards_area(aw: i32, ah: i32) -> Rect {
+    let top = hair_rule_y();
+    Rect::new(0, top, aw, foot_rule_y(aw, ah) - top)
+}
 fn card_label_h() -> i32 {
     ui_px(150.0)
 }
@@ -756,9 +832,9 @@ struct HomeApp {
     arg: i32,
 }
 
-/// The home app row's and the Apps page's launchers, in order (#319): Files, Package Store and Share
-/// first, always, whatever was used last; then the installed app packages, most recently used first
-/// by settings.ini recent_apps' `pkg:` tokens, then the installed packages not used yet, in name
+/// The home app row's and the Apps page's launchers, in order (#319): Files, Package Store, Share and
+/// Grimacs first, always, whatever was used last; then the installed app packages, most recently used
+/// first by settings.ini recent_apps' `pkg:` tokens, then the installed packages not used yet, in name
 /// order. recent_apps' built-in tokens are still written (store.rs settings_app_used) but order
 /// nothing; packages the index no longer has are dropped. Settings is the header's gear, Exit is in
 /// Settings' sidebar, and What's new and About are the Apps page's foot buttons.
@@ -767,12 +843,18 @@ fn home_apps(s: &Settings) -> Vec<HomeApp> {
 }
 
 /// `home_apps` over the installed packages given (app_package_list(): in name order, and the index a
-/// package launcher's arg names).
+/// package launcher's arg names). Grimacs (#492, arg 4) is the fourth built-in (#524): its icon is the
+/// Hungry Tome, drawn at the launcher's icon side.
 fn home_apps_of(s: &Settings, installed: &[crate::widgetpkg::WidgetInstall]) -> Vec<HomeApp> {
+    let px = crate::globalui::gui_app_icon_side().clamp(1, u16::MAX as i32) as u16;
+    let grimacs = AppIcon { glyph: IconKind::Keyboard, image: Some(crate::grimacsdash::grimacs_icon(px)) };
     let mut out = vec![
         HomeApp { icon: AppIcon::glyph(IconKind::Browser), label: tr("Files").to_string(), arg: 0 },
         HomeApp { icon: AppIcon::glyph(IconKind::Package), label: tr("Package Store").to_string(), arg: 3 },
         HomeApp { icon: AppIcon::glyph(IconKind::Share), label: tr("Share").to_string(), arg: 1 },
+        // TRANSLATORS: (the home row's and the All apps page's launcher, under its square, about 300 px at 36 px)
+        // Grimacs, the notes' editor. Grimacs is its name: keep it as it is.
+        HomeApp { icon: grimacs, label: tr("Grimacs").to_string(), arg: 4 },
     ];
     let mut seen_pkg: Vec<usize> = Vec::new();
     for id in settings_package_order(s) {
@@ -892,6 +974,7 @@ fn free_lists(s: &mut LibraryState) {
     s.thumbs = Vec::new();
     s.thumb_tried = Vec::new();
     s.thumb_picture = Vec::new();
+    s.thumb_used = Vec::new();
     s.card_stamp = Vec::new();
     s.books = Vec::new();
     s.folders = Vec::new();
@@ -933,6 +1016,9 @@ fn item_name<'a>(s: &'a LibraryState, it: &'a Item) -> &'a str {
 fn apply_view(s: &mut LibraryState, pp: i32) {
     let query = s.query.trim().to_lowercase();
     let searching = !query.is_empty();
+    // (a notebook whose handwriting has the words typed is found too, issue #595)
+    let ink_query = crate::hwrindex::fold(&query);
+    let in_ink = |id: &str| !ink_query.is_empty() && s.ink_text.get(id).is_some_and(|t| t.contains(&ink_query));
     let filter = clampi(s.filter, 0, 2);
     let mut items: Vec<Item> = Vec::with_capacity(s.all_items.len());
     for it in s.all_items.iter().copied() {
@@ -963,7 +1049,7 @@ fn apply_view(s: &mut LibraryState, pp: i32) {
             if !searching && nb.folder != s.cur_folder {
                 continue;
             }
-            if searching && !name_matches(nb.name.as_str(), &query) {
+            if searching && !name_matches(nb.name.as_str(), &query) && !in_ink(nb.id.as_str()) {
                 continue;
             }
             items.push(it);
@@ -1019,6 +1105,7 @@ fn reload(a: &mut App) {
     s.thumbs = vec![Canvas::default(); nbooks];
     s.thumb_tried = vec![false; nbooks];
     s.thumb_picture = vec![false; nbooks];
+    s.thumb_used = vec![0; nbooks];
     s.card_stamp = vec![0; nbooks];
     s.all_items = Vec::with_capacity(nbooks + s.folders.len() + 1);
     // Every folder, not just this one: the search is global, and apply_view picks what shows.
@@ -1080,7 +1167,8 @@ fn unique_name(
 fn paper_preview(s: &mut LibraryState, dpi: f32, mut k: PaperKind) -> Option<&Canvas> {
     // A newer version's paper (also as a card's fallback), and an image paper: that is one of a
     // notebook's own pictures (picture_card), here blank.
-    if !paper_is_known(k) || paper_is_image(k) {
+    // Custom layout (#493): lane E draws layouts
+    if !paper_is_known(k) || paper_is_image(k) || paper_is_layout(k) {
         k = PAPER_BLANK;
     }
     let c: &mut Canvas = if paper_is_custom(k) {
@@ -1142,6 +1230,23 @@ fn picture_card(s: &mut LibraryState, nb: usize) {
     s.thumb_picture[nb] = !s.thumbs[nb].px.is_empty();
 }
 
+/// The most bytes the Library's cards keep in memory at once (each is about 0.5 MB, at most store.rs
+/// THUMB_PIXELS_MAX): past it, the cards drawn longest ago go, to be read again when next drawn.
+pub const LIBRARY_THUMB_BUDGET: usize = 32 << 20;
+
+/// Lets cards go, the least recently drawn first and never `keep`, until those in memory fit LIBRARY_THUMB_BUDGET.
+fn thumbs_fit(s: &mut LibraryState, keep: usize) {
+    let mut total: usize = s.thumbs.iter().map(|t| t.px.len()).sum();
+    while total > LIBRARY_THUMB_BUDGET {
+        let Some(i) = (0..s.thumbs.len()).filter(|&i| i != keep && !s.thumbs[i].px.is_empty()).min_by_key(|&i| s.thumb_used.get(i).copied().unwrap_or(0)) else {
+            break;
+        };
+        total -= s.thumbs[i].px.len();
+        canvas_free(&mut s.thumbs[i]);
+        s.thumb_tried[i] = false;
+    }
+}
+
 fn thumb_for(s: &mut LibraryState, dpi: f32, nb: usize) -> Option<&Canvas> {
     if !s.thumb_tried[nb] {
         s.thumb_tried[nb] = true;
@@ -1149,17 +1254,47 @@ fn thumb_for(s: &mut LibraryState, dpi: f32, nb: usize) -> Option<&Canvas> {
         if nb < s.card_stamp.len() {
             s.card_stamp[nb] = store_thumb_stamp(s.books[nb].id.as_str()); // (before it is read)
         }
-        if store_load_thumb(s.books[nb].id.as_str(), &mut s.thumbs[nb]) != 0
-            && paper_is_image(s.books[nb].paper)
-        {
-            picture_card(s, nb);
+        // (a card the last run stopped while reading is not read again: its paper alone until its notebook is opened;
+        // any other is marked as it is read, crate::opening)
+        let o = crate::opening::Opening::Card { nb: s.books[nb].id.as_str().to_string() };
+        if !crate::opening::opening_held(&o) {
+            crate::opening::opening_mark(&o);
+            if store_load_thumb(s.books[nb].id.as_str(), &mut s.thumbs[nb]) != 0
+                && paper_is_image(s.books[nb].paper)
+            {
+                picture_card(s, nb);
+            }
+            crate::opening::opening_done();
         }
+        thumbs_fit(s, nb);
+    }
+    s.thumb_clock += 1;
+    if let Some(u) = s.thumb_used.get_mut(nb) {
+        *u = s.thumb_clock;
     }
     if !s.thumbs[nb].px.is_empty() {
         return Some(&s.thumbs[nb]);
     }
     let paper = s.books[nb].paper;
+    // Custom layout (#493): a notebook on a layout with no thumb yet: its layout's picture (unbound), drawn once
+    if paper_is_layout(paper) && layout_card(s, dpi, nb) {
+        return Some(&s.thumbs[nb]);
+    }
     paper_preview(s, dpi, paper)
+}
+
+/// Custom layout (#493): the card of a notebook whose paper is a layout and that has no thumb: the layout
+/// (lyt_of_paper) drawn by lyt_preview at a quarter of the notebook's page size, as a thumb is. False when the
+/// layout cannot be read or there is no memory for it (the card is its blank paper then).
+fn layout_card(s: &mut LibraryState, dpi: f32, nb: usize) -> bool {
+    let Some(doc) = lyt_of_paper(s.books[nb].id.as_str(), s.books[nb].paper) else { return false };
+    let (mut pw, mut ph) = (0, 0);
+    store_notebook_page_size(&s.books[nb], &mut pw, &mut ph);
+    if pw < 4 || ph < 4 || canvas_init(&mut s.thumbs[nb], pw / 4, ph / 4) != 0 {
+        return false;
+    }
+    lyt_preview(&doc, &LytVars::default(), pw, ph, dpi, &mut s.thumbs[nb]);
+    true
 }
 
 // ---- drawing ----
@@ -1264,6 +1399,22 @@ fn folder_icon_def(name: &str) -> &'static FolderIcon {
 /// as the folder glyph of Files and the menus is.
 fn draw_folder_art(c: &mut Canvas, name: &str, r: Rect) {
     (folder_icon_def(name).art)(c, r);
+}
+
+/// A folder's icon for a paired computer (link.rs/httpd.rs): the card's white paper with the icon the
+/// Kindle's folder-looks.ini names, centered in its square of three fifths of the width, as the card
+/// draws a folder with no picture. None when the canvas cannot be made.
+pub fn folder_icon_canvas(icon: &str, w: i32, h: i32) -> Option<Canvas> {
+    if w <= 0 || h <= 0 {
+        return None;
+    }
+    let mut c = Canvas::default();
+    if canvas_init(&mut c, w, h) != 0 {
+        return None;
+    }
+    let side = (w * 3 / 5).min(h);
+    draw_folder_art(&mut c, icon, Rect { x: (w - side) / 2, y: (h - side) / 2, w: side, h: side });
+    Some(c)
 }
 
 // The folder icons' rules (#331, #339), in units of the 24-unit box. A silhouette is centered in the box and spans 18
@@ -2279,7 +2430,9 @@ fn draw_folder_face(c: &mut Canvas, s: &mut LibraryState, tb: Rect, path: &str, 
         canvas_blit_fit(c, pv, rect_inflate(tb, -ui_px(3.0)));
         c.clip = saved;
     } else {
-        draw_folder_art(c, &look.icon, rect_inflate(tb, -inset));
+        let art = rect_inflate(tb, -inset);
+        draw_folder_art(c, &look.icon, art);
+        ui_whole(c, art);
     }
 }
 
@@ -2288,7 +2441,7 @@ fn draw_folder_face(c: &mut Canvas, s: &mut LibraryState, tb: Rect, path: &str, 
 /// (#332; the picture was held to the rectangle), then the 4 px outline.
 fn card_frame(c: &mut Canvas, tb: Rect) {
     ui_frame_outside(c, tb, gui_radius(), 255);
-    ui_frame(c, tb, gui_radius(), 0, false, ui_px(4.0));
+    ui_picture_frame(c, tb, gui_radius(), 0, ui_px(4.0));
 }
 
 fn draw_card(c: &mut Canvas, s: &mut LibraryState, dpi: f32, r: Rect, idx: usize) {
@@ -2347,20 +2500,18 @@ fn draw_card(c: &mut Canvas, s: &mut LibraryState, dpi: f32, r: Rect, idx: usize
         r.w - more - ui_px(10.0),
         ui_px(96.0),
     );
-    // Gothic names use the pixel face's regular weight: its overprinted bold turns a name in
-    // capitals into a solid black bar.
-    let face = if ui_theme() == UiTheme::Gothic {
-        FontFace::Regular
-    } else {
-        FontFace::Bold
-    };
-    ui_text_name(c, face, ui_text_size()*0.88, ui_small_size(), tr_, title, 2, 0);
+    ui_text_name(c, spec().card_name, ui_text_size()*0.88, ui_small_size(), tr_, title, 2, 0);
     let lr = Rect::new(r.x, tr_.y + tr_.h, r.w - more - ui_px(10.0), ui_px(40.0));
     let mut ls = ui_small_size();
+    let least = match spec().label_fit {
+        crate::theme::LabelFit::Each => ls * 0.8,
+        crate::theme::LabelFit::Together => ls,
+    };
     if font_measure(FontFace::Regular, ls, &line2) > lr.w {
         // Too long for the card (sideways in Classic, or in a longer language): a size smaller by
-        // up to a fifth where the face has one (Classic's), else the date without its time.
-        let fs = font_fit_px(FontFace::Regular, ls, ls * 0.8, &line2, lr.w);
+        // up to a fifth where the face has one (Classic's) and the cards need not keep one size, else
+        // the date without its time.
+        let fs = font_fit_px(FontFace::Regular, ls, least, &line2, lr.w);
         if fs > 0.0 {
             ls = fs;
         } else if !it.is_folder {
@@ -2377,7 +2528,7 @@ fn draw_card(c: &mut Canvas, s: &mut LibraryState, dpi: f32, r: Rect, idx: usize
             // Still too long (the narrower card of a screen smaller than the Scribe's): the smaller size, else
             // the date alone.
             if font_measure(FontFace::Regular, ls, &line2) > lr.w {
-                let fs = font_fit_px(FontFace::Regular, ls, ls * 0.8, &line2, lr.w);
+                let fs = font_fit_px(FontFace::Regular, ls, least, &line2, lr.w);
                 if fs > 0.0 {
                     ls = fs;
                 } else {
@@ -2386,7 +2537,7 @@ fn draw_card(c: &mut Canvas, s: &mut LibraryState, dpi: f32, r: Rect, idx: usize
             }
         }
     }
-    font_draw_left(c, FontFace::Regular, ls, lr, &line2, 60);
+    font_draw_left(c, FontFace::Regular, ls, lr, &line2, ui_gray(60));
     let mr = Rect::new(r.x + r.w - more, r.y + th + ui_px(20.0), more, ui_px(110.0));
     ui_button(c, mr, IconKind::More, "", ButtonStyle::Plain);
     hits_add(&mut s.hits, tb, H_CARD, idx as i32);
@@ -2400,17 +2551,16 @@ fn draw_files_card(c: &mut Canvas, s: &mut LibraryState, r: Rect, idx: usize) {
     let tb = Rect::new(r.x, r.y, r.w, th);
     ui_frame(c, tb, gui_radius(), 255, true, 0);
     ui_icon(c, IconKind::Files, rect_inflate(tb, -r.w / 5), 0);
-    ui_frame(c, tb, gui_radius(), 0, false, ui_px(4.0));
+    ui_picture_frame(c, tb, gui_radius(), 0, ui_px(4.0));
     let more = ui_px(110.0);
     let tr_ = Rect::new(r.x, r.y + th + ui_px(14.0), r.w - more - ui_px(10.0), ui_px(96.0));
-    let face = if ui_theme() == UiTheme::Gothic { FontFace::Regular } else { FontFace::Bold };
-    ui_text_name(c, face, ui_text_size() * 0.88, ui_small_size(), tr_, tr("Files"), 2, 0);
+    ui_text_name(c, spec().card_name, ui_text_size() * 0.88, ui_small_size(), tr_, tr("Files"), 2, 0);
     if let Some(line) = s.files_free.as_deref() {
         let lr = Rect::new(r.x, tr_.y + tr_.h, r.w - more - ui_px(10.0), ui_px(40.0));
         let ls = ui_small_size();
         let fs = if font_measure(FontFace::Regular, ls, &line) > lr.w { font_fit_px(FontFace::Regular, ls, ls * 0.8, &line, lr.w) } else { ls };
         if fs > 0.0 {
-            font_draw_left(c, FontFace::Regular, fs, lr, &line, 60);
+            font_draw_left(c, FontFace::Regular, fs, lr, &line, ui_gray(60));
         }
     }
     let mr = Rect::new(r.x + r.w - more, r.y + th + ui_px(20.0), more, ui_px(110.0));
@@ -2435,6 +2585,7 @@ fn draw_folder_look(a: &mut App) {
     let card = sheet_rect(aw, ah, ui_px(120.0) + ui_px(70.0) + FOLDER_ICON_ROWS * row_h + nav_h + ui_px(250.0));
     // TRANSLATORS: the sheet a folder's menu opens (a row of 1470 px at 44 px in bold, Icon & picture...), where
     // its card gets an icon or a picture: its title, about 1400 px at 56 px.
+    gui_sheet_ground(c, aw, ah, card);
     let in_ = ui_sheet(c, card, tr("Folder icon"));
     let mut label = String::new();
     let mut line = String::new();
@@ -2457,10 +2608,14 @@ fn draw_folder_look(a: &mut App) {
             tw,
         );
         canvas_fill(c, tile, 255);
-        (def.art)(c, rect_inflate(tile, -ui_px(30.0)));
+        let art = rect_inflate(tile, -ui_px(30.0));
+        (def.art)(c, art);
+        ui_whole(c, art);
         let sel = def.name == current;
-        ui_frame(c, rect_inflate(tile, if sel { ui_px(8.0) } else { 0 }), ui_px(12.0), 0, false, if sel { ui_px(9.0) } else { ui_px(3.0) });
-        font_draw_centered(c, FontFace::Regular, ui_small_size(), Rect::new(tile.x, tile.y + tw, tile.w, label_h), def.name, 60);
+        ui_picture_frame(c, rect_inflate(tile, if sel { ui_px(8.0) } else { 0 }), ui_px(12.0), 0, if sel { ui_px(9.0) } else { ui_px(3.0) });
+        let cap = Rect::new(tile.x, tile.y + tw, tile.w, label_h);
+        let ink = ui_caption(c, cap, sel, 60);
+        font_draw_centered(c, FontFace::Regular, ui_small_size(), cap, def.name, ink);
         hits_add(&mut s.hits, Rect::new(tile.x, tile.y, tile.w, tw + label_h), H_LOOK_ICON, (first + k) as i32);
     }
     let mut pic_line = String::new();
@@ -2472,7 +2627,7 @@ fn draw_folder_look(a: &mut App) {
         csnprintf!(&mut pic_line, 320, tr("Picture: %s"), &s.look_picture);
     }
     let py = gy + FOLDER_ICON_ROWS * row_h;
-    font_draw_left(c, FontFace::Regular, ui_small_size(), Rect::new(in_.x, py, in_.w - ui_px(520.0), nav_h), &pic_line, 60);
+    font_draw_left(c, FontFace::Regular, ui_small_size(), Rect::new(in_.x, py, in_.w - ui_px(520.0), nav_h), &pic_line, ui_gray(60));
     if pages > 1 {
         let next = Rect::new(in_.x + in_.w - ui_px(110.0), py + (nav_h - ui_px(70.0)) / 2, ui_px(110.0), ui_px(70.0));
         let prev = Rect::new(next.x - ui_px(130.0), next.y, ui_px(110.0), ui_px(70.0));
@@ -2483,7 +2638,7 @@ fn draw_folder_look(a: &mut App) {
         hits_add(&mut s.hits, next, H_LOOK_ICON_PAGE, 1);
         let mut pl = String::new();
         csnprintf!(&mut pl, 96, "%d / %d", s.look_icon_page + 1, pages);
-        font_draw_centered(c, FontFace::Regular, ui_small_size(), page, &pl, 60);
+        font_draw_centered(c, FontFace::Regular, ui_small_size(), page, &pl, ui_gray(60));
     }
     let bh = ui_px(140.0);
     let by = in_.y + in_.h - bh;
@@ -2527,6 +2682,7 @@ fn draw_folder_picture(a: &mut App) {
     let card = sheet_rect(aw, ah, ui_px(120.0) + ui_px(70.0) + FOLDER_PHOTO_ROWS * row_h + ui_px(170.0) + ui_px(140.0));
     // TRANSLATORS: the sheet the folder icon sheet's Picture... button opens: the pictures in grimoire/photos/ its
     // card can show (about 1400 px at 56 px).
+    gui_sheet_ground(c, aw, ah, card);
     let in_ = ui_sheet(c, card, tr("Folder picture"));
     let pages = ((s.look_photos.len() + FOLDER_PHOTO_PER - 1) / FOLDER_PHOTO_PER).max(1) as i32;
     s.look_photo_page = clampi(s.look_photo_page, 0, pages - 1);
@@ -2544,7 +2700,7 @@ fn draw_folder_picture(a: &mut App) {
     if s.look_photos.is_empty() {
         // TRANSLATORS: the folder picture sheet, with no picture there: where its pictures are copied in.
         let none = crate::pdfimport::with_own_folder(tr("No pictures in grimoire/photos."), "photos");
-        font_draw_centered(c, FontFace::Regular, ui_text_size(), Rect::new(in_.x, top, in_.w, row_h), &none, 60);
+        font_draw_centered(c, FontFace::Regular, ui_text_size(), Rect::new(in_.x, top, in_.w, row_h), &none, ui_gray(60));
     }
     for k in 0..FOLDER_PHOTO_PER {
         let i = first + k;
@@ -2562,16 +2718,18 @@ fn draw_folder_picture(a: &mut App) {
             c.clip = saved;
             drawn = true;
         } else if t.bad {
-            ui_icon(c, IconKind::Ban, rect_inflate(tile, -tile.w / 3), 60);
+            ui_icon(c, IconKind::Ban, rect_inflate(tile, -tile.w / 3), ui_gray(60));
         } else {
             ui_tile_loading(c, rect_inflate(tile, -ui_px(3.0)));
         }
         let name = photo_file_name(t).to_string();
         let sel = !want.is_empty() && name == want;
-        ui_frame(c, rect_inflate(tile, if sel { ui_px(8.0) } else { 0 }), ui_px(12.0), 0, false, if sel { ui_px(9.0) } else { ui_px(3.0) });
+        ui_picture_frame(c, rect_inflate(tile, if sel { ui_px(8.0) } else { 0 }), ui_px(12.0), 0, if sel { ui_px(9.0) } else { ui_px(3.0) });
         let mut label = String::new();
         let short = ui_name_label(&name, &mut label, 40);
-        font_draw_centered(c, FontFace::Regular, ui_small_size(), Rect::new(tile.x, tile.y + th, tile.w, label_h), short, 60);
+        let cap = Rect::new(tile.x, tile.y + th, tile.w, label_h);
+        let ink = ui_caption(c, cap, sel, 60);
+        font_draw_centered(c, FontFace::Regular, ui_small_size(), cap, short, ink);
         if drawn {
             hits_add(&mut s.hits, Rect::new(tile.x, tile.y, tile.w, th + label_h), H_LOOK_PHOTO, i as i32);
         }
@@ -2670,7 +2828,7 @@ fn draw_base(a: &mut App) {
     let App { screen: c, lib, .. } = a;
     let s = lib.as_deref_mut().unwrap();
     hits_clear(&mut s.hits);
-    canvas_fill(c, Rect::new(0, 0, aw, ah), 255);
+    gui_ground(c, aw, ah, Rect::new(0, 0, aw, ah));
 
     // The status bar (2.3, issue #209): time and date, Wi-Fi and Bluetooth, the battery. The minute it
     // is drawn with is the one library_tick compares: a tick draws the home again only once the
@@ -2707,17 +2865,17 @@ fn draw_base(a: &mut App) {
     // app row and the sorting line, the light rule between the sorting line and the cards, and the foot rule over the
     // pager and the + button, each in the paper between two parts (the bands above draw_base). The title and foot
     // rules run from the screen's left edge to its right (#337, the owner: "The outer ones at least need to go all
-    // the way across the screen"), closing the page across its whole width; the two inner marks run from margin to
-    // margin, the section break's lozenge on the screen's centre.
-    let (ex0, ex1) = (0, aw);
+    // the way across the screen"), closing the page across its whole width (on a desk across its panel); the two inner
+    // marks run from margin to margin, the section break's lozenge on the screen's centre.
+    let (ex0, ex1) = gui_page_span(aw, gui_page_panel(aw, ah));
     let (rx0, rx1) = (m, aw - m);
     // (the section break is drawn after the row, centred under its lowest name: section_break_cy)
     gui_title_rule(c, ex0, ex1, title_rule_y());
     drawn.marks.push(("title", title_rule_y(), gui_title_rule_h(), ex0, ex1));
 
     // The app row (#332): even squares, every one the same size with the same paper between every two
-    // (app_row_slots), the icon in the middle of each and its name under it: Files, Package Store and Share, then
-    // the apps, most recently used first (home_apps). Show All is the row's last square, at the right margin,
+    // (app_row_slots), the icon in the middle of each and its name under it: Files, Package Store, Share and
+    // Grimacs, then the apps, most recently used first (home_apps). Show All is the row's last square, at the right margin,
     // opening the Apps page; the row shows as many apps as fit before it. Each hit is the launcher as drawn, its
     // square and the box its name's lines take (gui_app_square), so a tap on any letter of the name lands on it and
     // a press covers the whole name.
@@ -2778,7 +2936,7 @@ fn draw_base(a: &mut App) {
             // TRANSLATORS: under the empty Library (or folder): the + button makes one.
             tr("Tap + to start one.")
         };
-        font_draw_centered(c, FontFace::Regular, ui_text_size(), er, hint, 60);
+        font_draw_centered(c, FontFace::Regular, ui_text_size(), er, hint, ui_gray(60));
     }
     for i in 0..pp {
         let idx = s.page * pp + i;
@@ -2909,6 +3067,7 @@ fn draw_new(a: &mut App) {
     let s = lib.as_deref_mut().unwrap();
     let NewLayout { card, g, ty, gap, side } = new_notebook_layout(aw, ah);
     // TRANSLATORS: the title of the sheet that makes a notebook, and its heading over the papers.
+    gui_sheet_ground(c, aw, ah, card);
     let in_ = ui_sheet(c, card, tr("New notebook"));
     if side.is_none() {
         font_draw_left(
@@ -2926,11 +3085,17 @@ fn draw_new(a: &mut App) {
     let gx = if side.is_some() { in_.x } else { in_.x + (in_.w - gridw) / 2 };
     let tpl = !s.new_tpl.is_empty() || s.new_tpl_page.is_some();
     let new_custom = !tpl && paper_is_custom(s.new_paper);
+    // Custom layout (#493): its tile is the one before Custom music's (the last row's fifth): the layout chosen, else
+    // the last one used, else "Daily", drawn at the new notebook's page size; selected while one is chosen (which
+    // nothing else then is)
+    let new_lyt = s.new_layout.is_some();
+    let (lpw, lph) = store_new_page_size(s.new_landscape);
     for i in 0..PAPER_SHEET_TILES {
         // The last tile, Custom music: the chosen layout, or the last one built. (More layouts...,
         // the Templates sheet, is a button beside Cancel: S->new_paper is then what the notebook is
         // made on if the template cannot be used.)
-        let custom = i == PICKER_PAPERS;
+        let custom = i == PICKER_PAPERS + 1; // Custom layout (#493): Custom layout's tile is PICKER_PAPERS
+        let layout = i == PICKER_PAPERS; // Custom layout (#493)
         let k = if custom {
             if new_custom {
                 s.new_paper
@@ -2940,6 +3105,7 @@ fn draw_new(a: &mut App) {
         } else {
             paper_at(i)
         };
+        let k = if layout { PAPER_BLANK } else { k }; // Custom layout (#493): no paper of its own
         let tr_ = Rect::new(
             gx + (i % g.cols) * (g.tw + gap),
             ty + (i / g.cols) * g.cell_h,
@@ -2947,16 +3113,24 @@ fn draw_new(a: &mut App) {
             g.th,
         );
         canvas_fill(c, tr_, 255);
-        if let Some(pv) = paper_preview(s, dpi, k) {
+        if layout {
+            // Custom layout (#493): the layout's picture (no paper preview: k is the blank it stands on)
+            let src = s.new_layout.clone().or_else(lyt_last_get).or_else(|| lyt_preset("daily"));
+            if let Some(doc) = src {
+                if crate::editor::layout_prev_draw(&mut s.layout_prev, &mut s.layout_prev_k, &doc, &LytVars::default(), lpw, lph, dpi, (tr_.w, tr_.h)) {
+                    canvas_blit_fit(c, &s.layout_prev, tr_);
+                }
+            }
+        } else if let Some(pv) = paper_preview(s, dpi, k) {
             canvas_blit_fit(c, pv, tr_);
         }
         let sel = if custom { new_custom } else { !tpl && s.new_paper == k };
-        ui_frame(
+        let sel = if layout { new_lyt } else { sel && !new_lyt }; // Custom layout (#493)
+        ui_picture_frame(
             c,
             rect_inflate(tr_, if sel { ui_px(10.0) } else { 0 }),
             ui_px(12.0),
             0,
-            false,
             if sel { ui_px(9.0) } else { ui_px(3.0) },
         );
         let mut label = paper_label(k);
@@ -2966,13 +3140,19 @@ fn draw_new(a: &mut App) {
             // line or two).
             label = tr("Custom music...");
         }
+        if layout {
+            // TRANSLATORS: the paper tile before Custom music..., here and in the editor's paper sheet (the same room:
+            // 192 px at 31 px in New notebook sideways, on one line or two): it opens the sheet that composes a page
+            // from regions (a paper, a heading, a checklist, a calendar...).
+            label = tr("Custom layout..."); // Custom layout (#493)
+        }
         // (A label wider than its tile goes on two lines under it, as most do sideways: labels side
         // by side never run into each other.)
-        paper_tile_label(c, tr_, gap, label, sel);
+        paper_tile_label(c, tr_, ui_px(10.0), gap, label, sel);
         hits_add(
             &mut s.hits,
             Rect::new(tr_.x, tr_.y, tr_.w, g.th + ui_px(90.0)),
-            if custom { H_PAPER_CUSTOM } else { H_PAPER },
+            if custom { H_PAPER_CUSTOM } else if layout { H_PAPER_LAYOUT } else { H_PAPER }, // Custom layout (#493)
             k.0 as i32,
         );
     }
@@ -3023,7 +3203,7 @@ fn draw_new(a: &mut App) {
         }
     );
     if side.is_some() {
-        font_draw_wrapped(c, FontFace::Regular, ui_text_size(), Rect::new(in_x, in_y, in_w, ui_px(120.0)), &line, 2, 0, false, 60);
+        font_draw_wrapped(c, FontFace::Regular, ui_text_size(), Rect::new(in_x, in_y, in_w, ui_px(120.0)), &line, 2, 0, false, ui_gray(60));
     } else {
         font_draw_left(
             c,
@@ -3031,7 +3211,7 @@ fn draw_new(a: &mut App) {
             ui_text_size(),
             Rect::new(in_x, in_y, in_w, ui_px(80.0)),
             &line,
-            60,
+            ui_gray(60),
         );
     }
     // Landscape (issue #357): the notebook's pages wider than tall, its long side across; selected while it is on, as
@@ -4577,6 +4757,15 @@ fn bt_send(s: &mut LibraryState) {
     if !bt_request(&path) {
         return;
     }
+    if what == ASK_PAIR {
+        // (Which kind of address was asked for: the helper connects to a BLE device by it, and a public one
+        // asked for without its "/P" is never answered.)
+        qlog!(
+            "bluetooth: pairing (%s, %s address)",
+            if path.ends_with("classic") { "classic" } else { "ble" },
+            if s.pair_addr.as_str().ends_with("/P") { "public" } else { "random" }
+        );
+    }
     s.bt_asked = what;
     s.bt_next = ASK_NONE;
 }
@@ -4650,6 +4839,7 @@ pub fn library_bt(a: &mut App, event: BtEvent, reply: &BtReply) {
                 bt_ask(s, ASK_PAIR_STATUS, 1000);
             } else {
                 s.pairing = false;
+                qlog!("bluetooth: pairing not started (%s)", if r.error.is_empty() { "no answer" } else { r.error.as_str() });
                 app_toast(a, tr("Couldn't pair controller"), 3000);
             }
         }
@@ -4658,6 +4848,13 @@ pub fn library_bt(a: &mut App, event: BtEvent, reply: &BtReply) {
                 bt_ask(s, ASK_PAIR_STATUS, 1000);
             } else {
                 s.pairing = false;
+                if ok && !r.pairing {
+                    qlog!("bluetooth: paired");
+                } else if ok {
+                    qlog!("bluetooth: pairing gave up (no result in %d s)", (PAIR_MS / 1000) as i32);
+                } else {
+                    qlog!("bluetooth: pairing failed (%s)", if r.error.is_empty() { "no answer" } else { r.error.as_str() });
+                }
                 // TRANSLATORS: toasts as pairing a controller ends (Settings > Pair > Pair a controller).
                 app_toast(
                     a,
@@ -4697,6 +4894,8 @@ const UPD_IDLE: i32 = 0;
 const UPD_CHECKING: i32 = 1;
 const UPD_DONE: i32 = 2;
 const UPD_FAILED: i32 = 3;
+/// Update was tapped: the signed release's package is downloading and being verified (update.rs).
+const UPD_DOWNLOADING: i32 = 4;
 
 // Which channel's updates: the setting, or by the version (a beta or an RC: preview).
 fn upd_preview(a: &App) -> bool {
@@ -4709,6 +4908,10 @@ fn upd_newer(s: &LibraryState) -> bool {
 
 // The update check's news (from library_tick).
 fn upd_poll(a: &mut App) {
+    if lib(a).upd == UPD_DOWNLOADING {
+        upd_poll_download(a);
+        return;
+    }
     let s = lib(a);
     if s.upd != UPD_CHECKING {
         return;
@@ -4723,6 +4926,41 @@ fn upd_poll(a: &mut App) {
         UPD_FAILED
     };
     upd_sync_feed(a);
+    if lib(a).modal == Modal::Updates {
+        redraw(a, RefreshMode::Ui);
+    }
+}
+
+// Update's download: once the package is verified and written beside its local feed, the request is written and
+// Grimoire leaves for the launcher (update.sh installs it); a download that failed, or whose bytes are not the
+// signed release's, ends on the card with its reason.
+fn upd_poll_download(a: &mut App) {
+    // Settings closed while it downloaded: Grimoire never leaves under a page the user went on to; the
+    // download is dropped, and Update offers it again.
+    if lib(a).modal != Modal::Updates {
+        update_download_cancel();
+        lib(a).upd = UPD_DONE;
+        return;
+    }
+    let Some(res) = update_download_tick() else { return };
+    match res {
+        Ok(()) => {
+            if update_request(upd_preview(a)) != 0 {
+                lib(a).upd = UPD_FAILED;
+                lib(a).upd_why = "storage".to_string();
+                app_toast(a, tr("Couldn't start update"), 3000);
+            } else {
+                qlog!("update: leaving so KPM can install the verified %s", &lib(a).upd_latest);
+                crate::packagestore::updates_close(a);
+                app_leave_for_update(a);
+                return;
+            }
+        }
+        Err(why) => {
+            lib(a).upd = UPD_FAILED;
+            lib(a).upd_why = why.to_string();
+        }
+    }
     if lib(a).modal == Modal::Updates {
         redraw(a, RefreshMode::Ui);
     }
@@ -4803,9 +5041,30 @@ pub(crate) fn settings_strip(c: &mut Canvas, r: Rect, n: i32, on: i32) -> Vec<Re
         let x = r.x + i * w;
         Rect { x, y: r.y, w: if i == n - 1 { r.x + r.w - x } else { w }, h: r.h }
     };
+    // The card first where it is drawn whole, its right and bottom edges heavier than a line; over the picked segment
+    // where it is an outline alone.
+    let room = ui_room(r);
+    match spec().relief {
+        Relief::Flat => {}
+        Relief::Bevel => {
+            settings_card(c, r, ButtonStyle::Plain);
+            if (0..n).contains(&on) {
+                canvas_fill(c, rect_intersect(seg(on), room), 0);
+            }
+            for i in 1..n {
+                ui_vline(c, r.x + i * w, r.y, room.y + room.h, ui_px(3.0), 0);
+            }
+            return (0..n).map(seg).collect();
+        }
+    }
     if (0..n).contains(&on) {
         let s = seg(on);
-        let rad = ui_px(16.0);
+        // (its corners at the strip's ends reach under the card's outline, so that no white is left between the two:
+        // round ones of 16 px do, under cut corners of 20 and under round ones of 22)
+        let rad = match spec().corners {
+            Corners::Cut | Corners::Round => ui_px(16.0),
+            Corners::Square => 0,
+        };
         if n == 1 {
             canvas_round_rect(c, s, rad, 0, true, 0);
         } else if on == 0 {
@@ -4827,22 +5086,27 @@ pub(crate) fn settings_strip(c: &mut Canvas, r: Rect, n: i32, on: i32) -> Vec<Re
 
 pub(crate) use crate::ui::ui_switch as settings_switch;
 
+/// How wide a button of Settings > Updates h px tall is: least px, or what the widest of `labels`, all it can say in
+/// turn, needs in the language, the theme and the font in use. It is no wider or narrower while its label changes.
+fn upd_button_w(least: i32, h: i32, labels: &[&str]) -> i32 {
+    labels.iter().map(|l| gui_button_need_w(h, IconKind::Update, l)).fold(least, i32::max)
+}
+
 /// Draw one package update: its Store icon, name, old-to-new version, kind, and Update button.
 /// Returns the button's rect (the caller adds its hit when nothing else is installing).
 fn draw_package_update_row(c: &mut Canvas, store: &PackageStoreUi, r: Rect, u: &PackageUpdate, busy: bool, active: bool) -> Rect {
-    ui_card(c, r, ButtonStyle::Plain);
+    ui_row_box(c, r, ButtonStyle::Plain);
     let pad = ui_px(22.0);
     let isz = ui_px(96.0);
     let icon_r = Rect::new(r.x + pad, r.y + (r.h - isz) / 2, isz, isz);
-    ui_frame(c, icon_r, gui_radius(), 255, true, 0);
-    ui_frame(c, icon_r, gui_radius(), 0, false, ui_px(2.0));
+    ui_icon_plate(c, icon_r, gui_radius(), ui_px(2.0));
     if let Some(image) = crate::packagestore::update_icon(store, &u.package.id) {
         canvas_blit_fit(c, image, rect_inflate(icon_r, -ui_px(10.0)));
     } else {
         ui_icon(c, IconKind::Package, rect_inflate(icon_r, -ui_px(20.0)), 0);
     }
-    let bw = ui_px(220.0).min(r.w / 3).max(ui_px(150.0));
     let bh = ui_px(76.0);
+    let bw = upd_button_w(ui_px(220.0).min(r.w / 3).max(ui_px(150.0)), bh, &[tr("Update"), tr("Updating...")]);
     let br = Rect::new(r.x + r.w - pad - bw, r.y + (r.h - bh) / 2, bw, bh);
     let tx = icon_r.x + icon_r.w + ui_px(20.0);
     let tw = (br.x - ui_px(18.0) - tx).max(0);
@@ -4851,7 +5115,7 @@ fn draw_package_update_row(c: &mut Canvas, store: &PackageStoreUi, r: Rect, u: &
     csnprintf!(&mut ver, 220, "%s → %s", &u.installed_version, &u.package.version);
     font_draw_left(c, FontFace::Bold, ui_small_size(), Rect::new(tx, r.y + ui_px(68.0), tw, ui_px(32.0)), &ver, 0);
     let kind = if u.package.kind == "app" { tr("App update") } else { tr("Widget update") };
-    font_draw_left(c, FontFace::Regular, ui_small_size(), Rect::new(tx, r.y + ui_px(102.0), tw, ui_px(30.0)), kind, 90);
+    font_draw_left(c, FontFace::Regular, ui_small_size(), Rect::new(tx, r.y + ui_px(102.0), tw, ui_px(30.0)), kind, ui_gray(90));
     let label = if active { tr("Updating...") } else { tr("Update") };
     gui_button(c, br, IconKind::Download, label, if busy { ButtonStyle::Disabled } else { ButtonStyle::Plain });
     br
@@ -4896,10 +5160,9 @@ fn draw_release_card(c: &mut Canvas, top: Rect, r: &Release, opens: bool) -> (i3
         h = h.max(side + 2 * pad);
     }
     let card = Rect::new(top.x, top.y, top.w, h);
-    ui_card(c, card, ButtonStyle::Plain);
+    ui_row_box(c, card, ButtonStyle::Plain);
     let icon_r = Rect::new(card.x + pad, card.y + (base_h - isz) / 2, isz, isz);
-    ui_frame(c, icon_r, gui_radius(), 255, true, 0);
-    ui_frame(c, icon_r, gui_radius(), 0, false, ui_px(2.0));
+    ui_icon_plate(c, icon_r, gui_radius(), ui_px(2.0));
     ui_icon(c, IconKind::Castle, rect_inflate(icon_r, -ui_px(16.0)), 0);
     font_draw_left(c, FontFace::Bold, ui_text_size(), Rect::new(tx, card.y + ui_px(20.0), tw, ui_px(42.0)), tr("Grimoire"), 0);
     let mut line = String::new();
@@ -4908,7 +5171,7 @@ fn draw_release_card(c: &mut Canvas, top: Rect, r: &Release, opens: bool) -> (i3
     csnprintf!(&mut line, 300, tr("Grimoire %s is available."), &r.version);
     ui_text(c, FontFace::Regular, small, small, Rect::new(tx, card.y + ui_px(66.0), tw, detail_h), &line, 1, false, 0);
     if notes_n > 0 {
-        font_draw_wrapped_name(c, FontFace::Regular, small, Rect::new(tx, notes_y, tw, notes_n * lh), &notes, notes_n, 90);
+        font_draw_wrapped_name(c, FontFace::Regular, small, Rect::new(tx, notes_y, tw, notes_n * lh), &notes, notes_n, ui_gray(90));
     }
     if opens {
         let br = Rect::new(card.x + card.w - pad - bw, card.y + (base_h - bh) / 2, bw, bh);
@@ -4919,7 +5182,7 @@ fn draw_release_card(c: &mut Canvas, top: Rect, r: &Release, opens: bool) -> (i3
         return (h, RECT_EMPTY, None);
     }
     font_draw_wrapped_name(c, FontFace::Regular, small, Rect::new(tx, addr_y, tw, addr_n * lh), &r.page, addr_n, 0);
-    ui_text(c, FontFace::Regular, small, small, Rect::new(tx, scan_y, tw, scan_n * lh), scan, scan_n, false, 90);
+    ui_text(c, FontFace::Regular, small, small, Rect::new(tx, scan_y, tw, scan_n * lh), scan, scan_n, false, ui_gray(90));
     let sym = crate::qr::ui_qr(c, Rect::new(card.x + card.w - pad - side, card.y + pad, side, side), &r.page, false);
     (h, sym, None)
 }
@@ -4968,14 +5231,13 @@ fn draw_updates(a: &mut App) {
     } else {
         let sys_h = ui_px(154.0);
         let sys_r = Rect::new(in_.x, y, in_.w, sys_h);
-        ui_card(c, sys_r, ButtonStyle::Plain);
+        ui_row_box(c, sys_r, ButtonStyle::Plain);
         let isz = ui_px(96.0);
         let icon_r = Rect::new(sys_r.x + pad, sys_r.y + (sys_h - isz) / 2, isz, isz);
-        ui_frame(c, icon_r, gui_radius(), 255, true, 0);
-        ui_frame(c, icon_r, gui_radius(), 0, false, ui_px(2.0));
+        ui_icon_plate(c, icon_r, gui_radius(), ui_px(2.0));
         ui_icon(c, IconKind::Castle, rect_inflate(icon_r, -ui_px(16.0)), 0);
-        let bw = ui_px(250.0);
         let bh = ui_px(76.0);
+        let bw = upd_button_w(ui_px(250.0), bh, &[tr("Check"), tr("Checking..."), tr("Update"), tr("Downloading..."), tr("Retry")]);
         let br = Rect::new(sys_r.x + sys_r.w - pad - bw, sys_r.y + (sys_h - bh) / 2, bw, bh);
         let mut detail = String::new();
         let mut action = "";
@@ -5003,8 +5265,28 @@ fn draw_updates(a: &mut App) {
                 // (a release feed's answer may be up to a day old: Check asks it now)
                 action = tr("Check");
             }
+        } else if upd == UPD_DOWNLOADING {
+            // TRANSLATORS: Settings > Updates, while Update downloads the new version and checks it against its
+            // signature (two lines of about 900 px at 30 px).
+            detail = tr("Downloading and verifying the update...").to_string();
+            action = tr("Downloading...");
+            action_style = ButtonStyle::Disabled;
         } else if upd == UPD_FAILED && why == "network" {
             detail = tr("Couldn't check for system updates. Is Wi-Fi on?").to_string();
+            action = tr("Retry");
+        } else if upd == UPD_FAILED && why == "unsigned" {
+            // TRANSLATORS: Settings > Updates, when the update branch's release has no valid signature by
+            // Grimoire's maintainers (two lines of about 900 px at 30 px).
+            detail = tr("The update is not signed by Grimoire's maintainers, so it is not offered.").to_string();
+            action = tr("Retry");
+        } else if upd == UPD_FAILED && why == "mismatch" {
+            // TRANSLATORS: Settings > Updates, when the downloaded package is not the one the signed release names
+            // (two lines of about 900 px at 30 px).
+            detail = tr("The download did not match the signed update, so it was deleted.").to_string();
+            action = tr("Retry");
+        } else if upd == UPD_FAILED && matches!(why.as_str(), "download" | "storage") {
+            // TRANSLATORS: Settings > Updates, when the update could not be downloaded or saved.
+            detail = tr("Couldn't download the update.").to_string();
             action = tr("Retry");
         } else if upd == UPD_FAILED {
             detail = tr("Couldn't check for system updates.").to_string();
@@ -5016,7 +5298,7 @@ fn draw_updates(a: &mut App) {
         let tx = icon_r.x + icon_r.w + ui_px(20.0);
         let tw = (br.x - ui_px(18.0) - tx).max(0);
         font_draw_left(c, FontFace::Bold, ui_text_size(), Rect::new(tx, sys_r.y + ui_px(20.0), tw, ui_px(42.0)), tr("Grimoire"), 0);
-        ui_text(c, FontFace::Regular, ui_small_size(), ui_small_size(), Rect::new(tx, sys_r.y + ui_px(66.0), tw, sys_h - ui_px(80.0)), &detail, 2, false, 90);
+        ui_text(c, FontFace::Regular, ui_small_size(), ui_small_size(), Rect::new(tx, sys_r.y + ui_px(66.0), tw, sys_h - ui_px(80.0)), &detail, 2, false, ui_gray(90));
         if !action.is_empty() {
             gui_button(c, br, action_icon, action, action_style);
             if action_style != ButtonStyle::Disabled {
@@ -5032,7 +5314,7 @@ fn draw_updates(a: &mut App) {
 
     // ---- Update branch ----
     let row = Rect::new(in_.x, y, in_.w, branch_h);
-    ui_card(c, row, ButtonStyle::Plain);
+    ui_row_box(c, row, ButtonStyle::Plain);
     // TRANSLATORS: Settings > Updates, the row whose switch picks the branch updates come from.
     font_draw_left(c, FontFace::Regular, ui_text_size(), Rect::new(row.x + ui_px(28.0), row.y, row.w - ui_px(56.0), row.h), tr("Update branch"), 0);
     settings_switch(c, row, preview);
@@ -5052,8 +5334,7 @@ fn draw_updates(a: &mut App) {
         let label = updates.len().to_string();
         let badge_w = (font_measure(FontFace::Bold, ui_small_size(), &label) + ui_px(34.0)).max(ui_px(48.0));
         let badge = Rect::new(in_.x + in_.w - badge_w, y + ui_px(8.0), badge_w, ui_px(38.0));
-        ui_frame(c, badge, badge.h / 2, 255, true, 0);
-        ui_frame(c, badge, badge.h / 2, 0, false, ui_px(2.0));
+        ui_box(c, badge, badge.h / 2, 0, ui_px(2.0));
         font_draw_centered(c, FontFace::Bold, ui_small_size() * 0.85, badge, &label, 0);
     }
     y += pkg_head_h;
@@ -5072,10 +5353,11 @@ fn draw_updates(a: &mut App) {
     let retry = !store.refreshing && store.index.packages.is_empty() && !store.error.is_empty();
     if !status.is_empty() {
         let sr = Rect::new(in_.x, y, in_.w, status_h);
-        let text_w = if retry { (sr.w - ui_px(220.0)).max(0) } else { sr.w };
-        ui_text(c, FontFace::Regular, ui_small_size(), ui_small_size(), Rect::new(sr.x, sr.y, text_w, sr.h), message_shown(&status), 2, false, if store.update_error.is_empty() { 100 } else { 0 });
+        let (rw, rh) = (upd_button_w(ui_px(190.0), ui_px(62.0), &[tr("Retry")]), ui_px(62.0));
+        let text_w = if retry { (sr.w - rw - ui_px(30.0)).max(0) } else { sr.w };
+        ui_text(c, FontFace::Regular, ui_small_size(), ui_small_size(), Rect::new(sr.x, sr.y, text_w, sr.h), message_shown(&status), 2, false, if store.update_error.is_empty() { ui_gray(100) } else { 0 });
         if retry {
-            let rb = Rect::new(sr.x + sr.w - ui_px(190.0), sr.y + (sr.h - ui_px(62.0)) / 2, ui_px(190.0), ui_px(62.0));
+            let rb = Rect::new(sr.x + sr.w - rw, sr.y + (sr.h - rh) / 2, rw, rh);
             gui_button(c, rb, IconKind::Update, tr("Retry"), ButtonStyle::Plain);
             hits_add(&mut s.hits, rb, H_UPD_PKG_REFRESH, 0);
         }
@@ -5139,6 +5421,9 @@ fn draw_settings_menu(a: &mut App, title: &str, rows: &[MenuRow]) {
         let mut rr = UiRow::new(row.icon, &row.label);
         rr.style = row.st;
         rr.name = row.name;
+        if row.id == H_NONE && row.st == ButtonStyle::Disabled {
+            rr = rr.note();
+        }
         ui_row(c, *r, &rr);
         if row.st != ButtonStyle::Disabled {
             hits_add(&mut s.hits, *r, row.id, row.arg);
@@ -5168,63 +5453,43 @@ fn draw_menu(a: &mut App, title: &str, rows: &[MenuRow]) -> Vec<Rect> {
     if n * (rh + gap) > room {
         gap = clampi(room / n - rh, ui_px(10.0), gap);
     }
-    let card = sheet_rect(a.w, a.h, ui_px(120.0) + ui_px(72.0) + n * (rh + gap));
+    let (aw, ah) = (a.w, a.h);
+    let card = sheet_rect(aw, ah, ui_px(120.0) + ui_px(72.0) + n * (rh + gap));
     let App { screen: c, lib, .. } = a;
     let s = lib.as_deref_mut().unwrap();
+    gui_sheet_ground(c, aw, ah, card);
     let in_ = ui_sheet(c, card, title);
     let mut rects = Vec::with_capacity(rows.len());
+    // (a question's rows are its buttons)
+    let asks = rows.iter().any(|row| row.st == ButtonStyle::Primary);
     for (i, row) in rows.iter().enumerate() {
         let r = Rect::new(in_.x, in_.y + i as i32 * (rh + gap), in_.w, rh);
         rects.push(r);
-        ui_frame(
-            c,
-            r,
-            ui_px(16.0),
-            if row.st == ButtonStyle::Selected {
-                0
-            } else {
-                255
-            },
-            true,
-            0,
-        );
-        ui_frame(
-            c,
-            r,
-            ui_px(16.0),
-            if row.st == ButtonStyle::Disabled {
-                170
-            } else {
-                0
-            },
-            false,
-            if row.st == ButtonStyle::Primary {
-                ui_px(6.0)
-            } else {
-                ui_px(3.0)
-            },
-        );
-        let fg: u8 = if row.st == ButtonStyle::Selected {
-            255
-        } else if row.st == ButtonStyle::Disabled {
-            170
-        } else {
-            0
-        };
+        let line = if row.st == ButtonStyle::Primary { ui_px(6.0) } else { ui_px(3.0) };
+        // (one that says something and does nothing has no box where the menu's lines have none)
+        let note = row.id == H_NONE && row.st == ButtonStyle::Disabled && ui_lists_are_ruled();
+        let st = if note { ButtonStyle::Plain } else { row.st };
+        if asks {
+            ui_state_box(c, r, ui_px(16.0), st, line);
+        } else if !note {
+            ui_row_state_box(c, r, ui_px(16.0), st, line);
+        }
+        let fg = ui_ink(st);
+        let b = ui_room(r);
         if row.icon != IconKind::None {
             ui_icon(
                 c,
                 row.icon,
                 Rect::new(
-                    r.x + ui_px(20.0),
-                    r.y + ui_px(15.0),
-                    rh - ui_px(30.0),
-                    rh - ui_px(30.0),
+                    b.x + ui_px(20.0),
+                    b.y + ui_px(15.0),
+                    b.h - ui_px(30.0),
+                    b.h - ui_px(30.0),
                 ),
                 fg,
             );
         }
-        let text_rect = Rect::new(r.x + rh + ui_px(10.0), r.y, r.w - rh - ui_px(30.0), r.h);
+        let text_rect = Rect::new(b.x + rh + ui_px(10.0), b.y, b.w - rh - ui_px(30.0), b.h);
         if row.name {
             ui_text_name(c, FontFace::Bold, ui_text_size(), ui_small_size(), text_rect, &row.label, 2, fg);
         } else if row.id == H_NONE && row.st == ButtonStyle::Disabled {
@@ -5232,6 +5497,7 @@ fn draw_menu(a: &mut App, title: &str, rows: &[MenuRow]) -> Vec<Rect> {
         } else {
             font_draw_left(c, FontFace::Bold, ui_text_size(), text_rect, &row.label, fg);
         }
+        ui_cut_face(c, r, st);
         if row.st != ButtonStyle::Disabled {
             hits_add(&mut s.hits, r, row.id, row.arg);
         }
@@ -5375,6 +5641,12 @@ pub(crate) fn library_wifi_from_share(a: &App) -> bool {
         .is_some_and(|s| s.share_wifi_return && s.modal == Modal::Wifi)
 }
 
+/// Whether a secret is being typed: a password keyboard (the Wi-Fi sheet's) is up (Live view pauses meanwhile,
+/// issue #422).
+pub(crate) fn library_secret_typed(a: &App) -> bool {
+    a.scr == ScreenId::Library && a.lib.as_deref().is_some_and(|s| s.modal == Modal::Kb && s.kb.open && s.kb.secret)
+}
+
 /// Back from the password keyboard: the Wi-Fi page stays open, its nearby list fresh.
 fn wifi_sheet_resume(a: &mut App) {
     let now = now_ms();
@@ -5429,6 +5701,19 @@ fn wifi_bars(signal: i32, signal_max: i32) -> i32 {
 
 /// A lock drawn from its shackle and body: the icon font's lock glyph is not in every face.
 fn draw_wifi_lock(c: &mut Canvas, r: Rect, fg: u8, bg: u8) {
+    match spec().corners {
+        Corners::Cut | Corners::Round => {}
+        Corners::Square => {
+            // (the same lock in whole units, seven wide and seven high at r's left foot)
+            let u = ui_unit();
+            let at = |x: i32, y: i32, w: i32, h: i32| Rect::new(r.x + x * u, r.y + r.h - 7 * u + y * u, w * u, h * u);
+            canvas_fill(c, at(1, 0, 5, 3), fg);
+            canvas_fill(c, at(2, 1, 3, 2), bg);
+            canvas_fill(c, at(0, 3, 7, 4), fg);
+            canvas_fill(c, at(3, 4, 1, 2), bg);
+            return;
+        }
+    }
     let shackle = Rect::new(r.x + ui_px(7.0), r.y + ui_px(2.0), r.w - ui_px(14.0), r.h - ui_px(12.0));
     canvas_round_rect(c, shackle, ui_px(8.0), fg, false, ui_px(3.0));
     let body = Rect::new(r.x + ui_px(2.0), r.y + ui_px(14.0), r.w - ui_px(4.0), r.h - ui_px(16.0));
@@ -5449,14 +5734,21 @@ fn draw_wifi_icon(c: &mut Canvas, r: Rect, signal: Option<(i32, i32)>, secure: b
     for (i, h) in heights.iter().enumerate() {
         let x = r.x + ui_px(5.0) + i as i32 * (bw + gap);
         let bar = Rect::new(x, base - *h, bw, *h);
-        let gray = if (i as i32) < lit {
-            fg
-        } else if fg == 0 {
-            165
-        } else {
-            95
-        };
-        ui_frame(c, bar, ui_px(3.0), gray, true, 0);
+        let on = (i as i32) < lit;
+        match spec().grays {
+            Grays::Shown => {
+                let gray = if on {
+                    fg
+                } else if fg == 0 {
+                    165
+                } else {
+                    95
+                };
+                ui_frame(c, bar, ui_px(3.0), gray, true, 0);
+            }
+            // (one that is not lit is its outline)
+            Grays::Cut => ui_frame(c, bar, 0, fg, on, ui_px(3.0)),
+        }
     }
     if secure {
         let lr = Rect::new(
@@ -5534,19 +5826,13 @@ fn draw_wifi_row(c: &mut Canvas, hits: &mut HitList, r: Rect, row: &WifiRow) {
     } else {
         ButtonStyle::Disabled
     };
-    let fg: u8 = if row.current {
-        255
-    } else if row.enabled {
-        0
-    } else {
-        170
-    };
+    let fg = ui_ink(st);
     let card_bg: u8 = if row.current { 0 } else { 255 };
-    settings_card(c, r, st);
+    ui_row_box(c, r, st);
     // The connected card is filled black: a white rule inside its edge sets it apart without
     // changing the white bars of its signal.
     if row.current {
-        ui_frame(c, rect_inflate(r, -ui_px(7.0)), ui_px(10.0), 255, false, ui_px(4.0));
+        ui_frame(c, rect_inflate(r, -ui_stroke(ui_px(7.0))), ui_px(10.0), 255, false, ui_px(4.0));
     }
     // (before the trash, so the trash is the hit over the row it sits in)
     if row.enabled && row.id != H_NONE {
@@ -5604,10 +5890,13 @@ fn draw_wifi_row(c: &mut Canvas, hits: &mut HitList, r: Rect, row: &WifiRow) {
             card_bg,
         );
     }
+    if row.trash.is_none() {
+        ui_cut_face(c, r, st);
+    }
 }
 
 fn draw_wifi_message(c: &mut Canvas, r: Rect, text: &str) {
-    settings_card(c, r, ButtonStyle::Disabled);
+    let st = ui_note_box(c, r, ButtonStyle::Disabled);
     ui_text(
         c,
         FontFace::Regular,
@@ -5617,8 +5906,9 @@ fn draw_wifi_message(c: &mut Canvas, r: Rect, text: &str) {
         text,
         2,
         false,
-        170,
+        ui_ink(st),
     );
+    ui_cut_face(c, r, st);
 }
 
 /// One row's height: nine rows' worth of the list, within the touch and density bounds, so a
@@ -6544,7 +6834,7 @@ fn draw_bind_row(
 ) {
     let selected = learning;
     // (a submenu's rows are Settings' cards: the row being learned is filled, the rest outlined)
-    settings_card(c, r, if selected { ButtonStyle::Selected } else { ButtonStyle::Plain });
+    ui_row_box(c, r, if selected { ButtonStyle::Selected } else { ButtonStyle::Plain });
     let fg = if selected { 255 } else { 0 };
     let pad = settings_pad();
     let mut text_x = r.x + pad;
@@ -6580,7 +6870,7 @@ fn draw_bind_row(
 
 fn draw_shape_thumb(c: &mut Canvas, r: Rect, g: &FsGesture) {
     canvas_fill(c, r, 255);
-    canvas_rect_outline(c, r, ui_px(2.0), 0);
+    canvas_rect_outline(c, r, ui_stroke(ui_px(2.0)), 0);
     if g.n == 0 {
         return;
     }
@@ -6590,21 +6880,10 @@ fn draw_shape_thumb(c: &mut Canvas, r: Rect, g: &FsGesture) {
     let side_x = (r.w - 2 * pad).max(1);
     let side_y = (r.h - 2 * pad).max(1);
     let sample = &g.samples[fs_medoid(g).min(g.n - 1)];
-    for i in 1..FS_N {
-        let x0 = r.x + pad + sample.xy[(i - 1) * 2] as i32 * side_x / 255;
-        let y0 = r.y + pad + sample.xy[(i - 1) * 2 + 1] as i32 * side_y / 255;
-        let x1 = r.x + pad + sample.xy[i * 2] as i32 * side_x / 255;
-        let y1 = r.y + pad + sample.xy[i * 2 + 1] as i32 * side_y / 255;
-        canvas_line_aa(
-            c,
-            x0 as f32,
-            y0 as f32,
-            x1 as f32,
-            y1 as f32,
-            ui_px(3.0) as f32,
-            0,
-        );
-    }
+    let pts: Vec<(f32, f32)> = (0..FS_N)
+        .map(|i| ((r.x + pad + sample.xy[i * 2] as i32 * side_x / 255) as f32, (r.y + pad + sample.xy[i * 2 + 1] as i32 * side_y / 255) as f32))
+        .collect();
+    ui_poly(c, &pts, ui_px(3.0) as f32, 0);
     let clip = rect_intersect(r, c.clip);
     for y in clip.y..clip.y + clip.h {
         for x in clip.x..clip.x + clip.w {
@@ -6776,7 +7055,7 @@ fn draw_record_card(a: &mut App) {
         for i in 0..3 {
             let r = Rect::new(slots_x + i as i32 * (slot + slot_gap), slots_y, slot, slot);
             canvas_fill(screen, r, 255);
-            canvas_dash_rect(screen, r, ui_px(3.0), ui_px(12.0), ui_px(9.0), ui_px(2.0));
+            ui_dash_rect(screen, r, ui_px(3.0), ui_px(12.0), ui_px(9.0), ui_px(2.0));
             let mut number = String::new();
             csnprintf!(&mut number, 8, "%d", i as i32 + 1);
             font_draw_centered(
@@ -6785,7 +7064,7 @@ fn draw_record_card(a: &mut App) {
                 ui_px(34.0) as f32,
                 r,
                 &number,
-                120,
+                ui_gray(120),
             );
             if i < nsamples {
                 let mut g = FsGesture::default();
@@ -6915,6 +7194,8 @@ fn language_auto_label(out: &mut String, cap: usize) {
 /// every submenu are this same frame.
 pub(crate) struct SettingsPage {
     pub content: Rect,
+    /// Where the page's title is (the Font sheet draws its own there).
+    pub title: Rect,
     pub back: Rect,
     pub close: Rect,
     /// The strip at the foot a page with a control there (Pen feel's Reset tool) leaves for it.
@@ -6929,7 +7210,9 @@ pub(crate) fn settings_page(
     back: bool,
     footer: bool,
 ) -> SettingsPage {
-    canvas_fill(c, Rect::new(0, 0, aw, ah), 255);
+    // (a control in the strip at the foot is lower than a page's margin, and the panel goes down past it)
+    let panel = if footer { gui_page_panel_over(aw, ah - 3 * ui_unit()) } else { gui_page_panel(aw, ah) };
+    gui_ground_on(c, panel, Rect::new(0, 0, aw, ah));
     // Every page carries the app's chrome: the one status bar and header the home uses.
     let pad = gui_margin();
     let (head, actions) = gui_header(c, aw, title, back, &[(IconKind::Close, 0)]);
@@ -6951,13 +7234,19 @@ pub(crate) fn settings_page(
     } else {
         RECT_EMPTY
     };
-    SettingsPage { content, back: back_r, close: close_r, footer: footer_r }
+    SettingsPage { content, title: head.title, back: back_r, close: close_r, footer: footer_r }
 }
 
 /// The index of the Settings category that holds a row, found by the row and not by a number: the
 /// categories' places change when one is added or taken out.
 fn settings_cat_of(id: settingsmenu::SettingId) -> i32 {
     settingsmenu::CATEGORIES.iter().position(|c| c.items.iter().any(|it| it.id == id)).unwrap_or(0) as i32
+}
+
+/// Whether Settings shows a row: its platform keeps what it does, and the link's rows only where the link can keep
+/// its keys (link::link_available).
+fn settings_item_shown(it: &settingsmenu::Item, services: Services) -> bool {
+    it.show.visible(services) && (!matches!(it.show, settingsmenu::Show::Link) || crate::link::link_available() || cfg!(test))
 }
 
 /// Maps a settings row to the hit id its action already handles: adding a row in settingsmenu.rs
@@ -6984,12 +7273,56 @@ fn setting_hit(id: settingsmenu::SettingId) -> i32 {
         KindleImport => H_SET_KINDLE,
         Mirror => H_SET_MIRROR,
         Wifi => H_WIFI_MENU,
+        ShareSettings => H_SHARE_MENU,
         KOReader => H_KOREADER,
         Updates => H_UPDATES,
         AboutDevice => H_SET_DEVICE,
         DarkerLines => H_SET_DARKER,
         InkEdges => H_SET_INK,
+        GrayInk => H_SET_GRAY,
+        Developer => H_SET_DEVELOPER,
+        GrimacsKeyboard => H_SET_GRIMACS_KB,
+        Link => H_SET_LINK,
+        LinkPair => H_SET_LINK_PAIR,
+        LinkPeers => H_SET_LINK_PEERS,
     }
+}
+
+/// Settings > General > Share over Wi-Fi (issue #422): the Trusted network switch (on, Share answers every browser
+/// on the network without a code, as before 2.4), the browsers paired with Share (each by the address it paired
+/// from and the day it was last used), and Forget paired browsers.
+fn draw_share_menu(a: &mut App) {
+    let trusted = a.settings.share_trusted;
+    let browsers = httpd_share_browsers();
+    let mut rows = vec![
+        // TRANSLATORS: (Settings > Share over Wi-Fi) a switch: on, Share answers any browser on the Wi-Fi network
+        // without the pairing code (as before); off (the default), each new browser types a code the Kindle shows
+        // once. About 1100 px at 44 px.
+        menu_row(if trusted { IconKind::Check } else { IconKind::None }, tr("Trusted network: no pairing code"), H_SHARE_TRUST, 0, ButtonStyle::Plain),
+    ];
+    let status = if trusted {
+        // TRANSLATORS: (Settings > Share over Wi-Fi) the line under the switch while it is on (about 1100 px).
+        tr("Any browser on this Wi-Fi can open Share.").to_string()
+    } else {
+        // TRANSLATORS: (Settings > Share over Wi-Fi) how many browsers have paired with Share (%d: 0 to 8).
+        cformat!(tr("Paired browsers: %d"), browsers.len() as i32)
+    };
+    rows.push(menu_row(IconKind::None, &status, H_NONE, 0, ButtonStyle::Disabled));
+    let mut newest = browsers.clone();
+    newest.sort_by_key(|b| std::cmp::Reverse(b.seen));
+    for b in &newest {
+        let mut day = String::new();
+        format_date_short(b.seen, &mut day, 32);
+        let ip = std::net::Ipv4Addr::from(b.peer).to_string();
+        // TRANSLATORS: (Settings > Share over Wi-Fi) a paired browser: the address it paired from ("192.168.1.23")
+        // and the day it last opened Share ("Dec 7"). About 1100 px at 44 px.
+        rows.push(menu_row(IconKind::Share, &cformat!(tr("%s, last used %s"), ip.as_str(), day.as_str()), H_NONE, 0, ButtonStyle::Disabled));
+    }
+    // TRANSLATORS: (Settings > Share over Wi-Fi) forgets every paired browser: each types the code again.
+    let forget = if browsers.is_empty() { ButtonStyle::Disabled } else { ButtonStyle::Plain };
+    rows.push(menu_row(IconKind::Trash, tr("Forget paired browsers"), H_SHARE_FORGET, 0, forget));
+    rows.push(menu_row(IconKind::Close, tr("Done"), H_CANCEL, 0, ButtonStyle::Plain));
+    draw_settings_menu(a, tr("Share over Wi-Fi"), &rows);
 }
 
 /// Settings' page: a full screen, its categories down the left, the active one's settings to
@@ -6997,7 +7330,6 @@ fn setting_hit(id: settingsmenu::SettingId) -> i32 {
 /// settingsmenu.rs; this function only lays them out and maps each row to its action.
 fn draw_settings(a: &mut App) {
     let (aw, ah) = (a.w, a.h);
-    let classic = ui_theme() == UiTheme::Classic;
     let App {
         screen: c,
         lib,
@@ -7033,6 +7365,7 @@ fn draw_settings(a: &mut App) {
         }
     }
     s.settings_cat_page = cat_page.page;
+    ui_row_well(c, &cat_page.rows, (active as usize).checked_sub(cat_page.first));
     for (i, cat) in cats.iter().enumerate().skip(cat_page.first).take(cat_page.rows.len()) {
         let r = cat_page.rows[i - cat_page.first];
         let row = UiRow::new(cat.icon, tr(cat.title)).bold();
@@ -7040,7 +7373,7 @@ fn draw_settings(a: &mut App) {
             style: if i as i32 == active { ButtonStyle::Selected } else { ButtonStyle::Plain },
             ..row
         };
-        ui_row(c, r, &row);
+        ui_row_face(c, r, &row);
         hits_add(&mut s.hits, r, H_SET_CAT, i as i32);
     }
     ui_row_pager(c, &cat_page);
@@ -7051,7 +7384,7 @@ fn draw_settings(a: &mut App) {
         hits_add(&mut s.hits, cat_page.next, H_SET_CAT_PAGE, 1);
     }
     let exit = Rect::new(pad, content_bottom - exit_h, side_w, exit_h);
-    ui_row(c, exit, &UiRow::new(IconKind::Exit, tr("Exit")));
+    ui_row(c, exit, &UiRow::new(IconKind::Exit, tr("Exit")).button());
     hits_add(&mut s.hits, exit, H_SETTINGS_EXIT, 0);
     let cat = &cats[active as usize];
     let content_x = pad + side_w + ui_px(48.0);
@@ -7070,7 +7403,7 @@ fn draw_settings(a: &mut App) {
     let shown: Vec<&settingsmenu::Item> = cat
         .items
         .iter()
-        .filter(|it| it.show.visible(classic, services))
+        .filter(|it| settings_item_shown(it, services))
         .collect();
     let list_area = Rect::new(content_x, list_top, content_w, content_bottom - list_top - ui_px(20.0));
     let list = ui_row_page(list_area, shown.len(), s.settings_rows_page, gui_row_h(), gui_row_min_h());
@@ -7088,19 +7421,17 @@ fn draw_settings(a: &mut App) {
                     settingsmenu::DISPLAY_NO_LIGHT
                 })
             }
-            settingsmenu::Label::Style => tr(if classic {
-                settingsmenu::STYLE_CLASSIC
-            } else {
-                settingsmenu::STYLE_GOTHIC
-            }),
+            settingsmenu::Label::Style => tr(spec().style_row),
             settingsmenu::Label::Font => {
                 label_buf.clear();
-                // (one of the owner's own fonts by its family's name, cut short as a name is)
+                // (one of the owner's own fonts by its family's name, cut short as a name is; the theme's own
+                // faces by the Font sheet's first row, #618)
                 let own_name = crate::userfonts::userfonts_in_use_name();
-                // TRANSLATORS: (Settings, Classic only) the row that opens the Font sheet, with the font in use
-                // by its short name, never translated ("Terminess", "Atkinson", "Noto Sans", "Literata"; one of
-                // your own fonts by its family's name, cut short if it is long).
-                csnprintf!(&mut label_buf, 96, tr("Font: %s"), own_name.as_deref().unwrap_or(FONT_FAMILIES[font_family()].short));
+                let chosen = font_theme_family(ui_theme()).map_or_else(font_theme_own_words, |f| FONT_FAMILIES[f].short);
+                // TRANSLATORS: (Settings) the row that opens the Font sheet, with the font in use by its short name,
+                // never translated ("Terminess", "Atkinson", "Noto Sans", "Literata", "Cozette", "creep2"; one of your own fonts by its
+                // family's name, cut short if it is long), or in Gothic with no font chosen the sheet's "Theme's own".
+                csnprintf!(&mut label_buf, 96, tr("Font: %s"), own_name.as_deref().unwrap_or(chosen));
                 &label_buf
             }
             settingsmenu::Label::Language => {
@@ -7141,7 +7472,7 @@ fn draw_settings(a: &mut App) {
                     &mut label_buf,
                     160,
                     tr("Eraser: %s"),
-                    tr(settingsmenu::ERASER_NAMES[clampi(settings.eraser_mode, 0, 1) as usize])
+                    tr(settingsmenu::ERASER_NAMES[clampi(settings.eraser_mode, 0, 2) as usize])
                 );
                 &label_buf
             }
@@ -7169,6 +7500,35 @@ fn draw_settings(a: &mut App) {
                     c_(settingsmenu::INK_EDGES_CTX, settingsmenu::INK_EDGES_NAMES[clampi(settings.ink_edges, 0, 1) as usize])
                 );
                 &label_buf
+            }
+            settingsmenu::Label::GrayInk => {
+                label_buf.clear();
+                csnprintf!(
+                    &mut label_buf,
+                    160,
+                    // TRANSLATORS: Settings' Pen category row that opens the Gray ink choices, with the one in use
+                    // ("Gray ink: Dots"): how the pencils and the other gray strokes are drawn on the screen. About
+                    // 1000 px at 44 px with the longest choice.
+                    tr("Gray ink: %s"),
+                    c_(settingsmenu::GRAY_INK_CTX, settingsmenu::GRAY_INK_NAMES[clampi(settings.gray_ink, 0, 1) as usize])
+                );
+                &label_buf
+            }
+            settingsmenu::Label::Link => {
+                if crate::link::old_pairings_dropped() {
+                    label_buf.clear();
+                    // TRANSLATORS: Settings' General category row with a switch (Link to Napture; Napture is a desktop
+                    // app, its name is not translated), once after the update that changed how computers pair: each
+                    // computer paired before has to pair again. Goes once the row or Pair a computer is used. About
+                    // 1100 px at 44 px.
+                    csnprintf!(&mut label_buf, 200, "%s", tr("Link to Napture: pair computers again"));
+                    &label_buf
+                } else {
+                    // TRANSLATORS: Settings' General category row with a switch: keeps the share server up for the
+                    // computers paired through Napture (a desktop app; the name is not translated), without the Share
+                    // screen.
+                    tr("Link to Napture")
+                }
             }
             settingsmenu::Label::Mirror => {
                 label_buf.clear();
@@ -7263,8 +7623,10 @@ fn draw_font_preview(c: &mut Canvas, r: Rect, p: &Canvas, on: bool) {
 fn draw_font_own_row(c: &mut Canvas, r: Rect, f: &mut crate::userfonts::UserFont, on: bool, applied: bool) {
     crate::userfonts::userfont_resolve(f);
     let usable = f.usable();
-    let fg: u8 = if on { 255 } else if usable { 0 } else { 110 };
-    settings_card(c, r, if on { ButtonStyle::Selected } else if usable { ButtonStyle::Plain } else { ButtonStyle::Disabled });
+    let fg: u8 = if on { 255 } else if usable { 0 } else { ui_gray(110) };
+    let st = if on { ButtonStyle::Selected } else if usable { ButtonStyle::Plain } else { ButtonStyle::Disabled };
+    ui_row_box(c, r, st);
+    let (face, r) = (r, ui_room(r));
     let mark = r.h - ui_px(30.0);
     let x = r.x + settings_pad();
     // (the check mark's room is the row's own while it has none)
@@ -7282,63 +7644,87 @@ fn draw_font_own_row(c: &mut Canvas, r: Rect, f: &mut crate::userfonts::UserFont
         None => false,
     };
     if !drawn {
-        font_draw_left_name(c, FontFace::FixedBold, ui_text_size(), top, &base, fg);
+        font_draw_left_name(c, ui_mono(true), ui_text_size(), top, &base, fg);
     }
-    let nw = if note.is_empty() { 0 } else { font_measure(FontFace::Fixed, ui_small_size(), &note) };
+    let nw = if note.is_empty() { 0 } else { font_measure(ui_mono(false), ui_small_size(), &note) };
     if usable {
         // The file's own name, cut short as names are, then the note at the row's right. In a narrow row
         // (sideways, two abreast) the name keeps three tenths of the line and the note is set smaller to fit.
         let gap = if nw > 0 { ui_px(30.0) } else { 0 };
         let room = (w - nw - gap).max(w * 3 / 10).min(w);
-        font_draw_left_name(c, FontFace::Fixed, ui_small_size(), Rect::new(x, bottom.y, room, bottom.h), &file, fg);
+        font_draw_left_name(c, ui_mono(false), ui_small_size(), Rect::new(x, bottom.y, room, bottom.h), &file, fg);
         if nw > 0 {
             let nr = (w - room - gap).max(0).min(nw);
-            ui_text(c, FontFace::Fixed, ui_small_size(), ui_small_size() * 0.7, Rect::new(x + w - nr, bottom.y, nr, bottom.h), &note, 1, false, fg);
+            ui_text(c, ui_mono(false), ui_small_size(), ui_small_size() * 0.7, Rect::new(x + w - nr, bottom.y, nr, bottom.h), &note, 1, false, fg);
         }
     } else {
-        font_draw_left(c, FontFace::Fixed, ui_small_size(), bottom, &note, fg);
+        font_draw_left(c, ui_mono(false), ui_small_size(), bottom, &note, fg);
     }
     if applied {
         ui_icon(c, IconKind::Check, Rect::new(r.x + r.w - ui_px(25.0) - mark, r.y + ui_px(15.0), mark, mark), fg);
     }
+    ui_cut_face(c, face, st);
 }
 
-/// Settings > Font (2.1, Classic only): on top a sample of the font highlighted (its name at the title size,
-/// a sentence at the text size, digits and accents at the small size, all in it), then Built in: every family
-/// by its name, each drawn in itself; then Your fonts (2.1.0-beta.2): the files of grimoire/fonts, a page of
-/// them at a time (or where to copy some), and after the last of them Add a font... (2.2, issue #161: the font
-/// pick, which copies a font file in; the file is listed while it is checked and can be tapped once it has
-/// passed, as one copied over USB); the one in use with a check; then Back and Done. A tap applies a
-/// font at once, so the sheet's own words are in the font in use, unless that font is one of the owner's own:
-/// then they are Terminess, so a font that went wrong can always be taken back.
+/// Settings > Font (2.1; in every theme, each its own choice, since #618): on top a sample of the font
+/// highlighted (its name at the title size, a sentence at the text size, digits and accents at the small size,
+/// all in it), then Built in: a theme with faces of its own that are no family (Gothic) has them first, "Theme's
+/// own", then every family by its name, each drawn in itself; then Your fonts (2.1.0-beta.2): the files of
+/// grimoire/fonts, a page of them at a time (or where to copy some), and after the last of them Add a font...
+/// (2.2, issue #161: the font pick, which copies a font file in; the file is listed while it is checked and can
+/// be tapped once it has passed, as one copied over USB); the one in use with a check; then Back and Done. A
+/// tap applies a font at once, so the sheet's own words are in the font in use, unless that font is one of the
+/// owner's own: then they are the theme's default (Terminess, Gothic's own faces), so a font that went wrong can
+/// always be taken back. The sheet's title and the sample's name are always in the font highlighted, in Gothic too,
+/// where every other title stays blackletter: they are there to show it.
 fn draw_font_sheet(a: &mut App) {
+    let theme = ui_theme();
     if font_own() {
-        font_with_family(0, || draw_font_sheet_in(a, None));
+        font_with_choice(THEME_FONTS[theme as usize].default, || draw_font_sheet_in(a, None));
     } else {
-        let applied = font_family();
+        let applied = font_theme_family(theme);
         draw_font_sheet_in(a, Some(applied));
     }
 }
 
-fn draw_font_sheet_in(a: &mut App, applied: Option<usize>) {
+/// The Font sheet's first row in a theme whose own faces are no family (Gothic), and Settings' Font row while
+/// they draw (#618).
+fn font_theme_own_words() -> &'static str {
+    // TRANSLATORS: (Settings > Font, in Gothic) the first of the built-in fonts: the style's own pixel faces, no
+    // font chosen. Drawn in them at 44 px bold in its row (about 1000 px sideways, two abreast), and at the title
+    // size over the sample; also after "Font: " on Settings' Font row.
+    tr("Theme's own")
+}
+
+/// The Font sheet's built-in rows in the theme in use: its own faces first where they are no family (#618),
+/// then every family.
+fn font_builtin_rows() -> Vec<Option<usize>> {
+    let own = THEME_FONTS[ui_theme() as usize].default.is_none();
+    own.then_some(None).into_iter().chain((0..FONT_FAMILIES.len()).map(Some)).collect()
+}
+
+/// `applied`: the built-in row in use (Some(None) the theme's own faces), None while a font of the owner's own is.
+fn draw_font_sheet_in(a: &mut App, applied: Option<Option<usize>>) {
     let (aw, ah) = (a.w, a.h);
-    let own_applied = a.settings.font_file.as_str().to_string();
+    let own_applied = settings_theme_font(&a.settings).file.as_str().to_string();
     let App { screen: c, lib, .. } = a;
     let s = lib.as_deref_mut().unwrap();
-    let pick = s.font_pick.min(FONT_FAMILIES.len() - 1);
-    let n = FONT_FAMILIES.len();
+    let pick = s.font_pick.map(|p| p.min(FONT_FAMILIES.len() - 1));
+    let rows = font_builtin_rows();
+    let n = rows.len();
     // Sideways the rows stand two abreast.
     let cols: usize = if aw > ah { 2 } else { 1 };
     let (sample_h, rh, gap, pad) = (ui_px(300.0), ui_px(130.0), ui_px(16.0), ui_px(24.0));
     // (the two sections' labels: Built in's, and Your fonts' with its page count)
     let (lh, lh2) = (ui_px(60.0), ui_px(80.0));
-    // TRANSLATORS: the title of Settings > Font, the list of fonts Classic can be drawn in.
-    let page = settings_page(c, aw, ah, tr("Font"), true, false);
+    // TRANSLATORS: the title of Settings > Font, the list of fonts the style in use can be drawn in.
+    let sheet_title = tr("Font");
+    let page = settings_page(c, aw, ah, "", true, false); // (its title comes with the sample, in the same font)
     hits_add(&mut s.hits, page.back, H_FONT_CANCEL, 0);
     hits_add(&mut s.hits, page.close, H_FONT_DONE, 0);
     let in_ = page.content;
     let sample = Rect::new(in_.x, in_.y, in_.w, sample_h);
-    ui_frame(c, sample, ui_px(16.0), 0, false, ui_px(3.0));
+    ui_well(c, sample, ui_px(16.0), 0, ui_px(3.0));
     let tx = sample.x + pad;
     let tw = sample.w - 2 * pad;
     // TRANSLATORS: the Font sheet's sample sentence, drawn in each font at 44 px, at most two lines of
@@ -7347,11 +7733,18 @@ fn draw_font_sheet_in(a: &mut App, applied: Option<usize>) {
     let sentence = tr("The quick brown fox jumps over the lazy dog.");
     let own_pick = if s.font_file.is_empty() { None } else { s.fonts.iter().position(|f| f.rel == s.font_file) };
     let draw_sample = |c: &mut Canvas, name: &str, named: bool| {
+        // (a theme's own faces show their own title face)
+        let face = if named || pick.is_some() { font_chosen_title() } else { FontFace::Title };
+        if face == FontFace::Title {
+            gui_page_title(c, page.title, sheet_title);
+        } else {
+            gui_page_title_chosen(c, page.title, sheet_title, face);
+        }
         let title = Rect::new(tx, sample.y + ui_px(16.0), tw, ui_px(90.0));
         if named {
-            font_draw_left_name(c, FontFace::Title, ui_title_size(), title, name, 0);
+            font_draw_left_name(c, face, ui_title_size(), title, name, 0);
         } else {
-            font_draw_left(c, FontFace::Title, ui_title_size(), title, name, 0);
+            font_draw_left(c, face, ui_title_size(), title, name, 0);
         }
         font_draw_wrapped(c, FontFace::Regular, ui_text_size(), Rect::new(tx, sample.y + ui_px(106.0), tw, ui_px(124.0)),
             sentence, 2, ui_px(62.0), false, 0);
@@ -7372,23 +7765,30 @@ fn draw_font_sheet_in(a: &mut App, applied: Option<usize>) {
                 font_with_own(true, || draw_sample(c, &name, true));
             } else {
                 s.font_sample_how = "preview";
+                gui_page_title(c, page.title, sheet_title);
                 let f = &mut s.fonts[i];
                 let base = f.base().to_string();
                 if let Some(p) = crate::userfonts::userfont_preview(f) {
                     draw_font_preview(c, Rect::new(tx, sample.y + ui_px(16.0), tw, ui_px(124.0)), p, false);
                 }
-                font_draw_left_name(c, FontFace::Fixed, ui_small_size(), Rect::new(tx, sample.y + ui_px(230.0), tw, ui_px(56.0)), &base, 0);
+                font_draw_left_name(c, ui_mono(false), ui_small_size(), Rect::new(tx, sample.y + ui_px(230.0), tw, ui_px(56.0)), &base, 0);
             }
         }
         None => {
             s.font_sample_how = "family";
-            font_with_family(pick, || draw_sample(c, FONT_FAMILIES[pick].name, false));
+            let name = pick.map_or_else(font_theme_own_words, |p| FONT_FAMILIES[p].name);
+            font_with_choice(pick, || draw_sample(c, name, false));
         }
     }
     s.font_own_rows.clear();
     let built_rows = n.div_ceil(cols) as i32;
-    let fixed = sample_h + lh + built_rows * (rh + gap) + lh2;
-    let rows_max = ((in_.h - fixed + gap) / (rh + gap)).max(1) as usize;
+    // Under them the sheet has room for two rows at least: the folder's text and Add a font... while there are no
+    // fonts. Where the screen is too low for that (1404 x 1872 in Gothic, whose built-in rows are seven: #628) the
+    // built-in rows, a name each, are lower.
+    let own_room = in_.h - sample_h - lh - lh2;
+    let two = 2 * rh + gap;
+    let bh = if own_room - built_rows * (rh + gap) < two { ((own_room - two) / built_rows - gap).clamp(ui_px(80.0), rh) } else { rh };
+    let rows_max = ((own_room - built_rows * (bh + gap) + gap) / (rh + gap)).max(1) as usize;
     let per_page = rows_max * cols;
     let nown = s.fonts.len();
     // (the Add a font... row is the list's last item, after every font: no font's row moves for it, and with a
@@ -7403,27 +7803,30 @@ fn draw_font_sheet_in(a: &mut App, applied: Option<usize>) {
     let first = s.font_first;
     let shown = nown.saturating_sub(first).min(per_page);
     let cw = (in_.w - (cols as i32 - 1) * gap) / cols as i32;
-    let cell = |i: usize, top: i32| Rect::new(in_.x + (i % cols) as i32 * (cw + gap), top + (i / cols) as i32 * (rh + gap), cw, rh);
+    let cell_of = |i: usize, top: i32, h: i32| Rect::new(in_.x + (i % cols) as i32 * (cw + gap), top + (i / cols) as i32 * (h + gap), cw, h);
+    let cell = |i: usize, top: i32| cell_of(i, top, rh);
     let mut y = sample.y + sample.h;
     // TRANSLATORS: (Settings > Font) the heading over the fonts that come with Grimoire. 34 px bold, about
     // 800 px.
     font_draw_left(c, FontFace::Bold, ui_small_size(), Rect::new(in_.x, y, in_.w, lh), tr("Built in"), 0);
     y += lh;
-    for (i, f) in FONT_FAMILIES.iter().enumerate() {
-        let r = cell(i, y);
-        let on = own_pick.is_none() && i == pick;
+    for (i, &choice) in rows.iter().enumerate() {
+        let r = cell_of(i, y, bh);
+        let on = own_pick.is_none() && choice == pick;
         let fg: u8 = if on { 255 } else { 0 };
-        settings_card(c, r, if on { ButtonStyle::Selected } else { ButtonStyle::Plain });
-        let mark = rh - ui_px(30.0);
-        font_with_family(i, || {
-            font_draw_left(c, FontFace::Bold, ui_text_size(), Rect::new(r.x + settings_pad(), r.y, r.w - 2 * settings_pad() - mark, rh), f.name, fg);
+        ui_row_box(c, r, if on { ButtonStyle::Selected } else { ButtonStyle::Plain });
+        let (face, r) = (r, ui_room(r));
+        let mark = r.h - ui_px(30.0);
+        let name = choice.map_or_else(font_theme_own_words, |f| FONT_FAMILIES[f].name);
+        font_with_choice(choice, || {
+            font_draw_left(c, FontFace::Bold, ui_text_size(), Rect::new(r.x + settings_pad(), r.y, r.w - 2 * settings_pad() - mark, r.h), name, fg);
         });
-        if applied == Some(i) {
+        if applied == Some(choice) {
             ui_icon(c, IconKind::Check, Rect::new(r.x + r.w - ui_px(25.0) - mark, r.y + ui_px(15.0), mark, mark), fg);
         }
-        hits_add(&mut s.hits, r, H_FONT_PICK, i as i32);
+        hits_add(&mut s.hits, face, H_FONT_PICK, choice.map_or(-1, |f| f as i32));
     }
-    y += built_rows * (rh + gap);
+    y += built_rows * (bh + gap);
     // The owner's own: the heading names the folder, with the pages' arrows at its right when the fonts
     // take more than one.
     let mut heading = String::new();
@@ -7441,7 +7844,7 @@ fn draw_font_sheet_in(a: &mut App, applied: Option<usize>) {
         ui_button(c, prev, IconKind::Prev, "", if page > 0 { ButtonStyle::Plain } else { ButtonStyle::Disabled });
         ui_button(c, next, IconKind::Next, "", if page + 1 < pages { ButtonStyle::Plain } else { ButtonStyle::Disabled });
         let count = format!("{}/{}", page + 1, pages);
-        font_draw_centered(c, FontFace::Fixed, ui_small_size(), Rect::new(prev.x + bw, prev.y, next.x - prev.x - bw, bh2), &count, 0);
+        font_draw_centered(c, spec().count_face, ui_small_size(), Rect::new(prev.x + bw, prev.y, next.x - prev.x - bw, bh2), &count, 0);
         if page > 0 {
             hits_add(&mut s.hits, prev, H_FONT_PAGE, -1);
         }
@@ -7476,14 +7879,17 @@ fn draw_font_sheet_in(a: &mut App, applied: Option<usize>) {
     if let Some(k) = place.filter(|_| add) {
         let r = cell(k, y);
         let busy = s.font_copying;
-        let fg: u8 = if busy { 110 } else { 0 };
-        settings_card(c, r, if busy { ButtonStyle::Disabled } else { ButtonStyle::Plain });
+        let fg: u8 = if busy { ui_gray(110) } else { 0 };
+        let st = if busy { ButtonStyle::Disabled } else { ButtonStyle::Plain };
+        settings_card(c, r, st);
+        let (face, r) = (r, ui_room(r));
         let isz = rh - ui_px(50.0);
-        ui_icon(c, if busy { IconKind::Hourglass } else { IconKind::Plus }, Rect::new(r.x + settings_pad(), r.y + (rh - isz) / 2, isz, isz), fg);
+        ui_icon(c, if busy { IconKind::Hourglass } else { IconKind::Plus }, Rect::new(r.x + settings_pad(), r.y + (r.h - isz) / 2, isz, isz), fg);
         let tx = r.x + settings_pad() + isz + settings_gap();
-        font_draw_left(c, FontFace::Bold, ui_text_size(), Rect::new(tx, r.y, r.x + r.w - settings_pad() - tx, rh), tr("Add a font..."), fg);
+        font_draw_left(c, FontFace::Bold, ui_text_size(), Rect::new(tx, r.y, r.x + r.w - settings_pad() - tx, r.h), tr("Add a font..."), fg);
+        ui_cut_face(c, face, st);
         if !busy {
-            hits_add(&mut s.hits, r, H_FONT_ADD, 0);
+            hits_add(&mut s.hits, face, H_FONT_ADD, 0);
         }
     }
 }
@@ -7495,13 +7901,16 @@ fn font_add_offered(s: &LibraryState) -> bool {
     !s.settings_return_editor
 }
 
-/// Applies what the Font sheet has highlighted now: a family (settings.ini's font=) or one of the owner's own
-/// fonts (font=file:<its path>), saved. The caller draws again in it with a Full refresh, as a style change
-/// does. A tap on a font calls this at once; X only closes the sheet. One of the owner's own fonts has its
-/// Bold file found again for it (font_bold= is for a hand). True when what draws the text changed.
+/// Applies what the Font sheet has highlighted now to the theme in use (#618: its own lines, THEME_FONTS; Classic's
+/// are font= and font_bold=): a family (its id), the theme's own faces (no line) or one of the owner's own fonts
+/// (file:<its path>), saved. The caller draws again in it with a Full refresh, as a style change does. A tap on a
+/// font calls this at once; X only closes the sheet. One of the owner's own fonts has its Bold file found again
+/// for it (the Bold line is for a hand). True when what draws the text changed.
 fn font_apply_pick(a: &mut App) -> bool {
     let (pick, own, picked) = (lib(a).font_pick, lib(a).font_file.clone(), lib(a).font_picked);
-    let was_own = a.settings.font_file.as_str().to_string();
+    let theme = UiTheme::from_index(a.settings.theme);
+    let default = THEME_FONTS[theme as usize].default;
+    let was_own = settings_theme_font(&a.settings).file.as_str().to_string();
     // What draws now changes nothing: also not a font= line whose font cannot be used (a file that is gone, a
     // newer version's font), which stays as it is until another font is picked.
     let drawn_own = if crate::userfonts::userfonts_in_use(&was_own) { was_own.clone() } else { String::new() };
@@ -7509,31 +7918,32 @@ fn font_apply_pick(a: &mut App) -> bool {
     // crash kept out, one still being checked or one that is gone, takes that font= line away: the next start
     // must not try it again)
     let drops_file = picked && own.is_empty() && !was_own.is_empty();
-    if !drops_file && own == drawn_own && (!own.is_empty() || pick == font_family()) {
+    if !drops_file && own == drawn_own && (!own.is_empty() || pick == font_theme_family(theme)) {
         return false;
     }
+    let tf = settings_theme_font_mut(&mut a.settings);
     if own.is_empty() {
-        a.settings.font = pick as i32;
-        a.settings.font_file.clear();
-        a.settings.font_bold.clear();
-        font_set_family(pick);
+        tf.family = pick;
+        tf.file.clear();
+        tf.bold.clear();
     } else {
-        a.settings.font = 0;
+        tf.family = default;
         if own != was_own {
-            a.settings.font_bold.clear();
+            tf.bold.clear();
         }
-        a.settings.font_file.set(&own);
+        tf.file.set(&own);
     }
+    // (the theme's family, and its font of the owner's own loaded or let go)
     crate::userfonts::userfonts_apply(a);
     if !own.is_empty() && !crate::userfonts::userfonts_in_use(&own) {
-        // The font did not load (too little memory, a file that changed): the setting stays, Terminess
-        // draws, and the owner is told.
-        font_set_family(0);
+        // The font did not load (too little memory, a file that changed): the setting stays, the theme's default
+        // draws (Terminess, Gothic's own faces), and the owner is told.
+        font_set_theme_family(theme, default);
         // TRANSLATORS: a toast (about 1700 px at 44 px in bold, or two lines): Done on a font of the
         // owner's own that could not be loaded just now (too little memory free, or its file changed).
         app_toast(a, tr("Couldn't use that font."), 3000);
     }
-    httpd_restyle(ui_theme() == UiTheme::Gothic); // (the share pages, if Live view is on)
+    httpd_restyle(ui_theme()); // (the share pages, if Live view is on)
     settings_save(&a.settings);
     true
 }
@@ -7560,7 +7970,7 @@ fn font_notice(a: &mut App) {
 fn font_list_scan(a: &mut App) {
     let dpi = a.dpi;
     let mut list = crate::userfonts::userfonts_scan(dpi);
-    let chosen = a.settings.font_file.as_str().to_string();
+    let chosen = settings_theme_font(&a.settings).file.as_str().to_string();
     if !chosen.is_empty() && !list.iter().any(|f| f.rel == chosen) {
         list.push(crate::userfonts::userfont_missing(&chosen));
     }
@@ -7639,7 +8049,7 @@ pub fn library_fonts_checked(a: &mut App, changed: bool) {
         font_notice(a);
     }
     if changed {
-        httpd_restyle(ui_theme() == UiTheme::Gothic);
+        httpd_restyle(ui_theme());
         redraw(a, RefreshMode::Full);
     } else if lib(a).modal == Modal::Font && !lib(a).files.open {
         // (not while the font pick is over the sheet: its rows are drawn when the pick closes)
@@ -7677,6 +8087,8 @@ pub(crate) fn library_app_used(a: &mut App, app: i32) {
 /// rest installed app packages. What's new and About are the All apps page's links at the foot, not
 /// app tiles.
 fn home_app(a: &mut App, app: i32) {
+    // (a tile of the All apps page, not the home row's: its Back comes back to the page, apps_return)
+    let from_apps = lib(a).modal == Modal::Apps;
     if app >= H_APP_PKG_BASE {
         let i = (app - H_APP_PKG_BASE) as usize;
         let Some(it) = crate::apppkg::app_package_list().get(i).cloned() else { return };
@@ -7684,34 +8096,47 @@ fn home_app(a: &mut App, app: i32) {
         if settings_package_app_used(&mut a.settings, &it.id) {
             settings_save(&a.settings);
         }
-        crate::apphost::apphost_launch(a, &it.id);
+        let launched = crate::apphost::apphost_launch(a, &it.id);
+        lib(a).apps_return = from_apps && launched;
         return;
     }
     match app {
         0 => {
             lib(a).modal = Modal::None;
             files_open_place(a);
+            lib(a).apps_return = from_apps && files_shown(a);
         }
         1 => {
             lib(a).modal = Modal::None;
             share_open(a);
+            lib(a).apps_return = from_apps;
+        }
+        4 => {
+            // Grimacs (#492): a screen of its own, its Back returning to the All apps page when it was opened from it
+            lib(a).modal = Modal::None;
+            crate::grimacs::grimacs_open(a, crate::grimacs::GrimacsFrom::Apps);
+            lib(a).apps_return = from_apps;
         }
         3 => {
             // The Package Store is a Library sheet of its own: it opens without the Settings stack.
             library_app_used(a, 3);
             lib(a).modal = Modal::Store;
             crate::packagestore::store_open(a);
+            lib(a).apps_return = from_apps;
             crate::library::store_redraw(a);
         }
         6 => {
             lib(a).modal = Modal::None;
             about_open(lib(a));
+            lib(a).apps_return = true;
             open_modal(a, Modal::About);
         }
         7 => {
-            // The About page of Settings' System category, directly; its Back returns there.
+            // The About page of Settings' System category, directly: its Back returns to the All apps page (apps_return),
+            // its X closes it as Settings' does.
             let s = lib(a);
             s.modal = Modal::None;
+            s.apps_return = true;
             s.settings_cat = settings_cat_of(settingsmenu::SettingId::AboutDevice);
             s.settings_cat_shown = -1;
             s.settings_rows_page = 0;
@@ -7743,7 +8168,7 @@ fn apps_page_square(aw: i32, ah: i32, local: i32) -> Rect {
 }
 
 /// The home's All apps page (2.3, issue #209): every launcher of the home's row, in its order
-/// (home_apps: Files, Package Store and Share, then the apps, most recently used first), over as
+/// (home_apps: Files, Package Store, Share and Grimacs, then the apps, most recently used first), over as
 /// many pages as it takes, then What's new and About as the two foot buttons. Exit is in Settings'
 /// sidebar.
 fn draw_apps(a: &mut App) {
@@ -7751,7 +8176,7 @@ fn draw_apps(a: &mut App) {
     let apps = home_apps(&a.settings);
     let App { screen: c, lib, .. } = a;
     let s = lib.as_deref_mut().unwrap();
-    canvas_fill(c, Rect::new(0, 0, aw, ah), 255);
+    gui_ground(c, aw, ah, Rect::new(0, 0, aw, ah));
     let (_, actions) = gui_header(c, aw, tr("Apps"), false, &[(IconKind::Close, H_APPS_CLOSE)]);
     hits_add(&mut s.hits, actions[0].0, H_APPS_CLOSE, 0);
     let m = margin();
@@ -7823,9 +8248,101 @@ fn draw_add(a: &mut App) {
         menu_row(IconKind::Plus, tr("New notebook"), H_ADD_ACTION, 0, ButtonStyle::Plain),
         menu_row(IconKind::FolderPlus, tr("New folder"), H_ADD_ACTION, 1, ButtonStyle::Plain),
         menu_row(IconKind::Share, tr("Import over Wi-Fi"), H_ADD_ACTION, 2, ButtonStyle::Plain),
+        // Custom layout (#493): a dated planner, whose tabs are links
+        menu_row(IconKind::Calendar, tr("New planner"), H_ADD_ACTION, 3, ButtonStyle::Plain),
         menu_row(IconKind::Close, tr("Cancel"), H_CANCEL, 0, ButtonStyle::Plain),
     ];
     draw_popup_menu(a, tr("Create"), fab_rect(aw, ah), &rows);
+}
+
+// ---- Custom layout (#493): New notebook's Custom layout sheet, and the New planner sheet ----
+
+/// Custom layout (#493): the New planner sheet, over New notebook's Custom layout sheet (`from_new`: its Planner...,
+/// with New notebook's Landscape; the builder stays as it is under it, and Cancel comes back to it) or over the
+/// Library (the home's + menu: upright), for the folder open now.
+fn planner_open(a: &mut App, from_new: bool) {
+    let s = lib(a);
+    let landscape = from_new && s.new_landscape;
+    let (pw, ph) = store_new_page_size(landscape);
+    let folder = s.cur_folder.as_str().to_string();
+    s.planner_from_new = from_new;
+    let mut p = std::mem::take(&mut s.pls);
+    plannersheet_open(&mut p, a, pw, ph, landscape, &folder);
+    lib(a).pls = p;
+    open_modal(a, Modal::Planner);
+    input_touch_context(library_touch_view(a));
+}
+
+/// Custom layout (#527): what New notebook's Custom layout sheet starts from: the layout chosen, else one region of the
+/// paper chosen (lyt_start_paper), else None (a template chosen: the builder's own start).
+fn new_layout_start(s: &LibraryState) -> Option<LytDoc> {
+    s.new_layout.clone().or_else(|| if s.new_tpl.is_empty() { lyt_start_paper(s.new_paper) } else { None })
+}
+
+/// Custom layout (#493): what the Custom layout sheet asked after a contact, Back or its tick (d: where it drew): Use
+/// layout chooses its layout for the new notebook (in a template's or a paper's place) and New notebook is in front
+/// again, as after Cancel; Planner... opens the New planner sheet in its place.
+fn layout_result(a: &mut App, r: LytBuildResult, d: Rect) {
+    match r {
+        LytBuildResult::Done | LytBuildResult::Cancel => {
+            let s = lib(a);
+            if r == LytBuildResult::Done {
+                if let Some((doc, vars)) = layoutbuild_result(&s.lyb) {
+                    lyt_last_set(&doc);
+                    s.new_layout_day = vars.and_then(|v| v.date());
+                    s.new_layout = Some(doc);
+                    s.new_tpl.clear(); // (a layout takes the place of a template picked before)
+                    s.new_tpl_page = None;
+                }
+            }
+            layoutbuild_close(&mut s.lyb);
+            s.modal = Modal::New;
+            redraw(a, RefreshMode::Ui);
+        }
+        // (the builder stays open under the planner sheet, its work as it was)
+        LytBuildResult::Planner => planner_open(a, true),
+        LytBuildResult::Fast if !rect_is_empty(d) => app_invalidate(a, d, RefreshMode::Fast),
+        LytBuildResult::Redraw | LytBuildResult::None if !rect_is_empty(d) => app_invalidate(a, d, RefreshMode::Ui),
+        _ => {}
+    }
+    input_touch_context(library_touch_view(a));
+}
+
+/// Custom layout (#493): what the New planner sheet asked: Create planner made a notebook (opened as a new notebook
+/// is: create_notebook); Cancel comes back to where it was opened from.
+fn planner_result(a: &mut App, r: PsResult, d: Rect) {
+    match r {
+        PsResult::Created(id) => {
+            let s = lib(a);
+            plannersheet_close(&mut s.pls);
+            layoutbuild_close(&mut s.lyb); // (its draft kept)
+            s.modal = Modal::None;
+            s.planner_from_new = false;
+            editor_open_notebook(a, &id);
+        }
+        PsResult::Cancel => {
+            let s = lib(a);
+            plannersheet_close(&mut s.pls);
+            if std::mem::take(&mut s.planner_from_new) {
+                // New notebook's Custom layout sheet again, as it was (opened again, from its draft, if it closed)
+                if !s.lyb.open {
+                    let start = new_layout_start(s);
+                    let (pw, ph) = store_new_page_size(s.new_landscape);
+                    let mut b = std::mem::take(&mut s.lyb);
+                    layoutbuild_open(&mut b, a, start, pw, ph, true, 0);
+                    lib(a).lyb = b;
+                }
+                open_modal(a, Modal::Layout);
+            } else {
+                close_modal(a);
+            }
+        }
+        PsResult::Redraw | PsResult::None if !rect_is_empty(d) => app_invalidate(a, d, RefreshMode::Ui),
+        _ => {}
+    }
+    if a.scr == ScreenId::Library {
+        input_touch_context(library_touch_view(a));
+    }
 }
 
 /// The Sort popup: the four orders, the current one filled.
@@ -7856,6 +8373,7 @@ fn draw_modal(a: &mut App) {
         Modal::Settings => draw_settings(a),
         Modal::Font => draw_font_sheet(a),
         Modal::Wifi => draw_wifi_sheet(a),
+        Modal::ShareMenu => draw_share_menu(a),
         Modal::About => {
             let (aw, ah) = (a.w, a.h);
             let App { screen: c, lib, .. } = a;
@@ -7916,7 +8434,7 @@ fn draw_modal(a: &mut App) {
                     if !d.name.is_empty() {
                         d.name.as_str()
                     } else {
-                        d.address.as_str()
+                        btapi_address_digits(d.address.as_str())
                     }
                 );
                 let chosen = s.pairing && d.address == s.pair_addr;
@@ -7942,7 +8460,7 @@ fn draw_modal(a: &mut App) {
                     if !p.name.is_empty() {
                         p.name.as_str()
                     } else {
-                        p.address.as_str()
+                        btapi_address_digits(p.address.as_str())
                     }
                 );
                 rows.push(menu_row(
@@ -8498,7 +9016,7 @@ fn draw_modal(a: &mut App) {
             draw_pick_sheet(a, tr("Pen button"), &rows, H_SIDE_PICK, H_SIDE_BACK);
         }
         Modal::EraserMode => {
-            let cur = clampi(a.settings.eraser_mode, 0, 1);
+            let cur = clampi(a.settings.eraser_mode, 0, 2);
             let rows: Vec<(String, i32, bool)> = settingsmenu::ERASER_LABELS
                 .iter()
                 .enumerate()
@@ -8530,6 +9048,17 @@ fn draw_modal(a: &mut App) {
             // TRANSLATORS: the title of the list of how the pens' strokes are drawn (Settings > Pen): Smooth or Solid.
             draw_pick_sheet(a, tr("Ink edges"), &rows, H_INK_PICK, H_INK_BACK);
         }
+        Modal::GrayInk => {
+            let cur = clampi(a.settings.gray_ink, 0, 1);
+            let rows: Vec<(String, i32, bool)> = settingsmenu::GRAY_INK_LABELS
+                .iter()
+                .enumerate()
+                .map(|(i, label)| (tr(label).to_string(), i as i32, i as i32 == cur))
+                .collect();
+            // TRANSLATORS: the title of the list of how the pencils and the other gray strokes are drawn (Settings >
+            // Pen): Smooth or Dots.
+            draw_pick_sheet(a, tr("Gray ink"), &rows, H_GRAY_PICK, H_GRAY_BACK);
+        }
         Modal::DeviceInfo => draw_device(a),
         Modal::LinkQr => draw_link(a),
         Modal::Kb => {
@@ -8558,6 +9087,29 @@ fn draw_modal(a: &mut App) {
             musicbuild_draw(&mut mb, a);
             lib(a).mb = mb;
         }
+        // Custom layout (#493): the builder over New notebook, and the New planner sheet over the builder or the
+        // Library; each takes every contact (New notebook's controls under it are drawn, not tapped)
+        Modal::Layout => {
+            draw_new(a);
+            hits_clear(&mut lib(a).hits);
+            let mut b = std::mem::take(&mut lib(a).lyb);
+            layoutbuild_draw(&mut b, a);
+            lib(a).lyb = b;
+        }
+        Modal::Planner => {
+            if lib(a).planner_from_new {
+                draw_new(a);
+                hits_clear(&mut lib(a).hits);
+                let mut b = std::mem::take(&mut lib(a).lyb);
+                if b.open {
+                    layoutbuild_draw(&mut b, a);
+                }
+                lib(a).lyb = b;
+            }
+            let mut p = std::mem::take(&mut lib(a).pls);
+            plannersheet_draw(&mut p, a);
+            lib(a).pls = p;
+        }
         Modal::Templates => {
             draw_new(a);
             let mut ts = std::mem::take(&mut lib(a).ts);
@@ -8584,6 +9136,10 @@ fn toast_floor(a: &App) -> i32 {
     }
     if s.modal == Modal::Kb {
         return s.kb.area.y;
+    }
+    // Custom layout (#493): over the builder's keyboard, else clear of its controls and the planner sheet's
+    if matches!(s.modal, Modal::Layout | Modal::Planner) {
+        return layout_toast_floor(a);
     }
     // (The Custom music and Templates sheets lie over the New notebook sheet: only their own
     // controls count.)
@@ -8618,6 +9174,30 @@ fn toast_floor(a: &App) -> i32 {
                 below = r.y;
                 moved = true;
             }
+        }
+    }
+    below
+}
+
+/// Custom layout (#493): toast_floor over the Custom layout and New planner sheets, whose controls are their own
+/// (layoutbuild_point and plannersheet_point name them): the keyboard's top while the builder's is up, else the top of
+/// the buttons along the sheet's foot when a toast in its usual place would cover them (0: it would not).
+fn layout_toast_floor(a: &App) -> i32 {
+    let s = a.lib.as_deref().unwrap();
+    let layout = s.modal == Modal::Layout;
+    if let Some(k) = layoutbuild_keyboard_area(&s.lyb).filter(|_| layout) {
+        return k.y;
+    }
+    let names: &[&str] = if layout { &["layout.cancel", "layout.done"] } else { &["planner.cancel", "planner.create"] };
+    let (bw, bh) = (ui_px(380.0), ui_px(140.0));
+    let t = ui_toast_rect(Rect::new(0, 0, a.w, a.h), if a.toast_visible { a.toast.as_str() } else { "" });
+    let mut below = 0;
+    for &n in names {
+        let p = if layout { layoutbuild_point(&s.lyb, n) } else { plannersheet_point(&s.pls, n) };
+        let Some((x, y)) = p else { continue };
+        let r = Rect::new(x as i32 - bw / 2, y as i32 - bh / 2, bw, bh);
+        if r.x < t.x + t.w && r.x + r.w > t.x && r.y < t.y + t.h && r.y + r.h > t.y {
+            below = if below == 0 { r.y } else { below.min(r.y) };
         }
     }
     below
@@ -8697,7 +9277,7 @@ fn draw_front(a: &mut App) {
 /// The device's name for About: the Kindle's own model (its device tree, else /proc/usid's model
 /// code, its first 6 characters: never the serial number), or the platform's device name, or this
 /// computer's.
-fn device_name() -> String {
+pub(crate) fn device_name() -> String {
     // (the reads are here for the Kindle build and are type-checked by every build; a computer has
     // neither file)
     if cfg!(feature = "kindle") {
@@ -8785,7 +9365,7 @@ fn draw_device(a: &mut App) {
             // The bar runs the page's full width; the fill inside it is rounded as the bar is, so
             // the progress ends in a pill rather than a square corner.
             let bar = Rect::new(in_.x, y + ui_px(95.0), in_.w, ui_px(72.0));
-            ui_frame(c, bar, bar.h / 2, 0, false, ui_px(3.0));
+            ui_well(c, bar, bar.h / 2, 0, ui_px(3.0));
             let inner = rect_inflate(bar, -ui_px(10.0));
             let filled = if total > 0 { (inner.w as u64 * used / total) as i32 } else { 0 };
             if filled > 0 {
@@ -8872,14 +9452,14 @@ fn draw_pick_cards(a: &mut App, title: &str, rows: &[(String, i32, bool)], pick:
         let col = k as i32 / per;
         let ri = k as i32 % per;
         let r = Rect::new(in_.x + col * (cw + gap), in_.y + ri * (rh + gap), cw, rh);
-        settings_card(c, r, if *selected { ButtonStyle::Selected } else { ButtonStyle::Plain });
+        ui_row_box(c, r, if *selected { ButtonStyle::Selected } else { ButtonStyle::Plain });
         let fg: u8 = if *selected { 255 } else { 0 };
         ui_text(
             c,
             FontFace::Regular,
             ui_text_size(),
             ui_small_size(),
-            rect_inflate(r, -ui_px(16.0)),
+            ui_text_room(r, ui_px(16.0)),
             label,
             2,
             false,
@@ -8902,6 +9482,16 @@ fn about_open(s: &mut LibraryState) {
     s.about_page = 0;
     s.about_list_page = 0;
     s.about_area = RECT_EMPTY;
+}
+
+/// What's new's Back (Esc, the device's Back): the All apps page when it was opened from there (apps_return), else closed
+/// as its X closes it (home after the first start's, close_modal).
+fn about_back(a: &mut App) {
+    if std::mem::take(&mut lib(a).apps_return) {
+        open_modal(a, Modal::Apps);
+    } else {
+        close_modal(a);
+    }
 }
 
 /// What's new after a step on it (another version, a page, Esc): the screen drawn again. The sidebar
@@ -8944,6 +9534,7 @@ fn close_modal(a: &mut App) {
 /// The X on any Settings page, or on a screen Settings opened: the whole of Settings closes, back
 /// to the Library—or to the editor it was opened over. Back still goes one step back.
 fn close_settings(a: &mut App, mode: RefreshMode) {
+    lib(a).apps_return = false;
     if lib(a).modal == Modal::Updates {
         crate::packagestore::updates_close(a);
     }
@@ -9016,6 +9607,7 @@ fn settings_sheet(m: Modal) -> bool {
             | Modal::EraserMode
             | Modal::DarkerLines
             | Modal::InkEdges
+            | Modal::GrayInk
             | Modal::DeviceInfo
             | Modal::LinkQr
             | Modal::Updates
@@ -9026,6 +9618,7 @@ fn settings_sheet(m: Modal) -> bool {
             | Modal::Gestures
             | Modal::Font
             | Modal::Wifi
+            | Modal::ShareMenu
     )
 }
 
@@ -9096,6 +9689,13 @@ fn create_notebook(a: &mut App) {
         s.modal = Modal::None;
         let tpl_page = s.new_tpl_page.take();
         let tpl_ok = s.new_tpl.is_empty() || start_on_template(&mut nb, s.new_tpl.as_str());
+        // Custom layout (#493): a layout chosen starts the notebook on it (its first page and its notebook.ini paper:
+        // store_create_oriented refuses a layout value); a failure leaves it on the paper it was made with
+        let day = s.new_layout_day.take();
+        let lyt_ok = s.new_layout.take().is_none_or(|doc| lyt_start_notebook(&mut nb, &doc, day) == 0);
+        if !lyt_ok {
+            qlog!("library: %s: the new notebook could not start on its layout", nb.id.as_str());
+        }
         let id = nb.id.as_str().to_string();
         drop(nb);
         editor_open_notebook(a, &id);
@@ -9103,6 +9703,8 @@ fn create_notebook(a: &mut App) {
             // A page of a notebook was picked (the Templates sheet's From a notebook..., issue #195): the new
             // notebook's first page takes it as its template, as it takes a template picture.
             crate::editor::apply_page_template(a, &src, at);
+        } else if !lyt_ok {
+            app_toast(a, tr("Couldn't save page. Is the storage full?"), 4000); // Custom layout (#493)
         } else if !tpl_ok {
             let mut msg = String::new();
             csnprintf!(
@@ -9430,6 +10032,7 @@ fn act(a: &mut App, h: &Hit) {
             s.new_landscape = false;
             s.new_tpl.clear();
             s.new_tpl_page = None;
+            s.new_layout = None; // Custom layout (#493)
             canvas_free(&mut s.tpl_prev);
             open_modal(a, Modal::New);
         }
@@ -9468,6 +10071,16 @@ fn act(a: &mut App, h: &Hit) {
         H_SEARCH => {
             let initial = lib(a).query.as_bytes().to_vec();
             lib(a).search_active = true;
+            // (the handwriting read for Find, every notebook's, once for this search: issue #595)
+            let texts = lib(a)
+                .books
+                .iter()
+                .filter_map(|nb| {
+                    let lines = crate::hwrindex::ink_text_lines(nb);
+                    (!lines.is_empty()).then(|| (nb.id.as_str().to_string(), lines.into_iter().map(|l| l.2).collect::<Vec<_>>().join("\n")))
+                })
+                .collect();
+            lib(a).ink_text = texts;
             open_kb_sel(a, KbPurpose::Search, tr("Search"), &initial, !initial.is_empty());
         }
         H_ADD => open_modal(a, Modal::Add),
@@ -9477,6 +10090,7 @@ fn act(a: &mut App, h: &Hit) {
                 0 => act(a, &Hit { id: H_NEW, ..Default::default() }),
                 1 => act(a, &Hit { id: H_NEWFOLDER, ..Default::default() }),
                 2 => share_open(a),
+                3 => planner_open(a, false), // Custom layout (#493): New planner
                 _ => {}
             }
         }
@@ -9523,7 +10137,10 @@ fn act(a: &mut App, h: &Hit) {
             a.running = false;
         }
         H_EXIT_NO => close_modal(a),
-        H_ABOUT_CLOSE => close_modal(a),
+        H_ABOUT_CLOSE => {
+            lib(a).apps_return = false;
+            close_modal(a);
+        }
         H_ABOUT_PREV | H_ABOUT_NEXT => {
             // (the reader's neighbour, when there is one: a greyed arrow does nothing)
             let s = lib(a);
@@ -9597,7 +10214,21 @@ fn act(a: &mut App, h: &Hit) {
             s.new_paper = PaperKind(h.arg as u32);
             s.new_tpl.clear();
             s.new_tpl_page = None;
+            s.new_layout = None; // Custom layout (#493): a paper takes the place of a layout chosen before
             redraw(a, RefreshMode::Ui);
+        }
+        // Custom layout (#493): the builder over New notebook, starting from the layout chosen, else one region of the
+        // paper chosen (#527; None, a template: its draft, else the last one used, else "Daily"), at the new
+        // notebook's page size
+        H_PAPER_LAYOUT => {
+            let s = lib(a);
+            let start = new_layout_start(s);
+            let (pw, ph) = store_new_page_size(s.new_landscape);
+            let mut b = std::mem::take(&mut s.lyb);
+            layoutbuild_open(&mut b, a, start, pw, ph, true, 0);
+            lib(a).lyb = b;
+            open_modal(a, Modal::Layout);
+            input_touch_context(library_touch_view(a));
         }
         H_PAPER_CUSTOM => {
             let start = lib(a).new_paper;
@@ -9688,6 +10319,21 @@ fn act(a: &mut App, h: &Hit) {
         H_SHORTCUTS => open_modal(a, Modal::Shortcuts),
         H_PAIR_MENU => open_modal(a, Modal::PairMenu),
         H_WIFI_MENU => wifi_sheet_open(a),
+        H_SHARE_MENU => open_modal(a, Modal::ShareMenu),
+        H_SHARE_TRUST => {
+            a.settings.share_trusted = !a.settings.share_trusted;
+            settings_save(&a.settings);
+            httpd_share_pairing(!a.settings.share_trusted);
+            qlog!("settings: share over wi-fi trusts the network %d", a.settings.share_trusted as i32);
+            redraw(a, RefreshMode::Ui);
+        }
+        H_SHARE_FORGET => {
+            httpd_share_forget();
+            // TRANSLATORS: (Settings > Share over Wi-Fi) the toast after Forget paired browsers: each browser types
+            // the Kindle's code again the next time it opens Share.
+            app_toast(a, tr("Paired browsers forgotten."), 3000);
+            redraw(a, RefreshMode::Ui);
+        }
         H_WIFI_RADIO | H_WIFI_NET | H_WIFI_TAB | H_WIFI_SCAN | H_WIFI_NEAR | H_WIFI_DELETE
         | H_WIFI_OTHER | H_WIFI_OTHER_OPEN | H_WIFI_OTHER_WPA | H_WIFI_OTHER_WPA3 | H_WIFI_OTHER_EAP
         | H_WIFI_OTHER_CANCEL => {
@@ -9795,6 +10441,9 @@ fn act(a: &mut App, h: &Hit) {
             open_modal(a, Modal::Updates);
         }
         H_UPD_CHANNEL => {
+            if lib(a).upd == UPD_DOWNLOADING {
+                return;
+            }
             let preview = !upd_preview(a);
             a.settings.updates = if preview { 2 } else { 1 };
             settings_save(&a.settings);
@@ -9810,19 +10459,22 @@ fn act(a: &mut App, h: &Hit) {
             redraw(a, RefreshMode::Ui);
         }
         H_UPD_NOW => {
+            if lib(a).upd == UPD_DOWNLOADING {
+                return;
+            }
             if update_feed().is_some() {
                 upd_feed_button(a);
                 return;
             }
             if upd_newer(lib(a)) {
-                if update_request(upd_preview(a)) != 0 {
+                // The verified release's package is downloaded and checked first (upd_poll_download leaves).
+                if !update_download() {
                     // TRANSLATORS: a toast: the update could not be asked for (the storage is full, say).
                     app_toast(a, tr("Couldn't start update"), 3000);
                     return;
                 }
-                qlog!("update: leaving so KPM can install %s", &lib(a).upd_latest);
-                crate::packagestore::updates_close(a);
-                app_leave_for_update(a);
+                lib(a).upd = UPD_DOWNLOADING;
+                redraw(a, RefreshMode::Ui);
                 return;
             }
             // Nothing newer (a failed or idle check): the button asks again.
@@ -9932,19 +10584,19 @@ fn act(a: &mut App, h: &Hit) {
             settings_save(&a.settings);
             redraw(a, RefreshMode::Ui);
         }
+        H_SET_DEVELOPER => {
+            a.settings.developer = !a.settings.developer;
+            settings_save(&a.settings);
+            a.store.developer = a.settings.developer;
+            redraw(a, RefreshMode::Ui);
+        }
+        H_SET_GRIMACS_KB => {
+            a.settings.grimacs_keyboard = !a.settings.grimacs_keyboard;
+            settings_save(&a.settings);
+            redraw(a, RefreshMode::Ui);
+        }
         H_SET_THEME => {
-            a.settings.theme = if a.settings.theme == UiTheme::Classic as i32 {
-                UiTheme::Gothic as i32
-            } else {
-                UiTheme::Classic as i32
-            };
-            ui_set_theme(if a.settings.theme == UiTheme::Classic as i32 {
-                UiTheme::Classic
-            } else {
-                UiTheme::Gothic
-            });
-            crate::userfonts::userfonts_apply(a); // (Classic's own font, if it has one; Gothic holds none)
-            httpd_restyle(ui_theme() == UiTheme::Gothic);
+            crate::app::app_next_theme(a);
             settings_save(&a.settings);
             redraw(a, RefreshMode::Full);
         }
@@ -9955,6 +10607,23 @@ fn act(a: &mut App, h: &Hit) {
             settings_save(&a.settings);
             redraw(a, RefreshMode::Full);
         }
+        // Link to Napture: the server stays up for paired computers while the row is on (app.rs's link_tick does the
+        // work). Off ends every session, the pairing card and any question at once; the pairings stay.
+        H_SET_LINK => {
+            a.settings.link_on = !a.settings.link_on;
+            settings_save(&a.settings);
+            crate::linkui::repair_note_seen(a);
+            if !a.settings.link_on {
+                crate::link::link_set_enabled(false);
+                crate::linkui::link_off(a);
+                crate::linkfind::set_enabled(false, a.settings.http_port);
+            }
+            redraw(a, RefreshMode::Full);
+        }
+        // Pair a computer and Paired computers: sheets of the app's over Settings (linkui.rs). Paired computers opens
+        // with the link off too, so a computer can be forgotten without turning the link on.
+        H_SET_LINK_PAIR => crate::linkui::card_open(a),
+        H_SET_LINK_PEERS => crate::linkui::peers_open(a),
         H_SET_DISPLAY => {
             let mut dm = std::mem::take(&mut lib(a).dm);
             dispmenu_open(&mut dm, a);
@@ -10001,10 +10670,10 @@ fn act(a: &mut App, h: &Hit) {
             lib(a).modal = Modal::Settings;
             redraw(a, RefreshMode::Ui);
         }
-        // What the eraser does: whole strokes, or precise (settings.ini eraser_mode).
+        // What the eraser does: whole strokes, precise, or Area (settings.ini eraser_mode).
         H_SET_ERASER => open_modal(a, Modal::EraserMode),
         H_ERASER_PICK => {
-            let pick = clampi(h.arg, 0, 1);
+            let pick = clampi(h.arg, 0, 2);
             if a.settings.eraser_mode != pick {
                 a.settings.eraser_mode = pick;
                 settings_save(&a.settings);
@@ -10053,13 +10722,34 @@ fn act(a: &mut App, h: &Hit) {
             lib(a).modal = Modal::Settings;
             redraw(a, RefreshMode::Ui);
         }
+        // Gray ink (settings.ini gray_ink, 2.4, #418): as Ink edges, for the gray strokes.
+        H_SET_GRAY => open_modal(a, Modal::GrayInk),
+        H_GRAY_PICK => {
+            let pick = clampi(h.arg, 0, 1);
+            if a.settings.gray_ink != pick {
+                a.settings.gray_ink = pick;
+                settings_save(&a.settings);
+                gray_ink_set(GrayInk::from_index(pick));
+                let _ = page_render_fingerprint_screen();
+                crate::editor::editor_ink_edges_changed(a);
+            }
+            lib(a).modal = Modal::Settings;
+            redraw(a, RefreshMode::Ui);
+        }
+        H_GRAY_BACK => {
+            lib(a).modal = Modal::Settings;
+            redraw(a, RefreshMode::Ui);
+        }
         // About: what this Kindle is, the storage used, and its links (their QR pages back to About).
         H_SET_DEVICE => {
             lib(a).device_links_page = 0;
+            lib(a).apps_return = false;
             open_modal(a, Modal::DeviceInfo);
         },
+        // (back to Settings > System, or to the All apps page it was opened from: apps_return)
         H_DEVICE_BACK => {
-            lib(a).modal = Modal::Settings;
+            let s = lib(a);
+            s.modal = if std::mem::take(&mut s.apps_return) { Modal::Apps } else { Modal::Settings };
             redraw(a, RefreshMode::Ui);
         }
         H_LINK => {
@@ -10075,14 +10765,14 @@ fn act(a: &mut App, h: &Hit) {
             redraw(a, RefreshMode::Ui);
         }
         H_SET_FONT => {
-            // The sheet opens on the font in use: one of the owner's own, or a family. It looks into
-            // grimoire/fonts as it opens (new files go to the background check).
-            let own = a.settings.font_file.as_str().to_string();
+            // The sheet opens on the theme's font in use: one of the owner's own, a family, or the theme's own
+            // faces. It looks into grimoire/fonts as it opens (new files go to the background check).
+            let own = settings_theme_font(&a.settings).file.as_str().to_string();
             let own_on = !own.is_empty() && crate::userfonts::userfonts_in_use(&own);
             font_list_scan(a);
             let s = lib(a);
             s.font_picked = false;
-            s.font_pick = font_family();
+            s.font_pick = font_theme_family(ui_theme());
             s.font_file = if own_on { own } else { String::new() };
             s.font_first = match s.fonts.iter().position(|f| f.rel == s.font_file) {
                 Some(i) if !s.font_file.is_empty() => i,
@@ -10097,14 +10787,18 @@ fn act(a: &mut App, h: &Hit) {
         }
         // Add a font... (issue #161): the font pick over the sheet, which stays under it
         H_FONT_ADD => files_open_font(a),
-        // A font tapped applies at once, saved: a family (and with it a font=file: that does not draw goes),
-        // or one of the owner's own fonts.
+        // A font tapped applies at once, saved: a family or the theme's own faces (and with it a file: line that
+        // does not draw goes), or one of the owner's own fonts.
         H_FONT_PICK => {
-            let pick = (h.arg.max(0) as usize).min(FONT_FAMILIES.len() - 1);
-            lib(a).font_picked = true; // (a family tapped, even the one that shows: the apply takes font=file: away)
+            let pick = if h.arg < 0 {
+                THEME_FONTS[ui_theme() as usize].default
+            } else {
+                Some((h.arg as usize).min(FONT_FAMILIES.len() - 1))
+            };
+            lib(a).font_picked = true; // (a family tapped, even the one that shows: the apply takes file: away)
             // (also the family that shows while settings.ini names a font of the owner's own that does not draw
             // now, one a crash kept out or whose file is gone: the tap takes that line away now, not the X later)
-            if pick != lib(a).font_pick || !lib(a).font_file.is_empty() || !a.settings.font_file.is_empty() {
+            if pick != lib(a).font_pick || !lib(a).font_file.is_empty() || !settings_theme_font(&a.settings).file.is_empty() {
                 lib(a).font_pick = pick;
                 lib(a).font_file.clear();
                 // (a font held beside the one in use for the sample goes)
@@ -10451,11 +11145,19 @@ fn with_graph<R>(a: &mut App, f: impl FnOnce(&mut MapView, &mut App) -> R) -> R 
 // False when it could not be built: it has said why, and the Library stays.
 fn graph_open(a: &mut App, keep: Option<MapKeep>) -> bool {
     app_toast(a, "", 0);
+    if keep.is_none() {
+        // (opened afresh: not Grimacs's, whose library_graph_from_grimacs says so after; #492)
+        lib(a).map_grimacs = false;
+    }
     graph_show(a, keep)
 }
 
 // graph_open keeping the toast up (a node's notebook that did not open has said so).
 fn graph_show(a: &mut App, keep: Option<MapKeep>) -> bool {
+    if keep.as_ref().is_none_or(|k| k.pick.is_none()) {
+        // (the Graph of all notebooks: the notes' index checks its files again meanwhile, #492)
+        crate::roam::roam_revalidate();
+    }
     let s = lib(a);
     s.modal = Modal::None;
     s.pressed = None;
@@ -10486,12 +11188,17 @@ fn graph_show(a: &mut App, keep: Option<MapKeep>) -> bool {
     true
 }
 
-// Back (or two fingers down again): the Library, as it was.
+// Back (or two fingers down again): the Library, as it was; Grimacs again when it opened the Graph (#492), however
+// the Graph closes (its Back and Close, its gesture, the index-map key).
 fn graph_close(a: &mut App) {
     let s = lib(a);
     mapview_close(&mut s.map);
     s.map_picker.open = false;
     s.map_keep = None;
+    if std::mem::take(&mut s.map_grimacs) {
+        crate::grimacs::grimacs_resume(a);
+        return;
+    }
     redraw(a, RefreshMode::Full);
 }
 
@@ -10518,6 +11225,17 @@ fn graph_pick(a: &mut App, pick: &str) {
 fn graph_result(a: &mut App, r: MapResult) {
     match r {
         MapResult::Close => graph_close(a),
+        // A note's Open (#492): Grimacs at that node, the Graph kept for its Back, as for a notebook's page.
+        MapResult::Target(t) if t.as_str().starts_with("id:") => {
+            let keep = mapview_keep(&lib(a).map);
+            mapview_close(&mut lib(a).map);
+            lib(a).map_keep = Some(keep);
+            if !crate::grimacs::grimacs_open_target(a, t.as_str(), crate::grimacs::GrimacsFrom::Graph) && a.scr == ScreenId::Library {
+                // (it did not open, and has said so: the Graph again, its toast kept)
+                lib(a).map_keep = None;
+                graph_show(a, Some(keep));
+            }
+        }
         MapResult::Target(t) => {
             // A node's Open: that notebook at that page, the Graph kept for Back.
             let Some((id, pid)) = nav_external_target(t.as_str()) else { return };
@@ -10625,6 +11343,19 @@ fn with_files<R>(a: &mut App, f: impl FnOnce(&mut Browser, &mut App) -> R) -> R 
     r
 }
 
+/// Files is about to be left (each of the host's ways out of it): a batch on the items selected still at work goes
+/// on for a second at most and stops, and ends with the App's part (2.4, issue #481: `Browser::batch_leave`: its
+/// staying notice gone, home where it is now, its toast). True when it put a notebook back (the Library is read
+/// again where it is shown next).
+fn files_batch_leave(a: &mut App) -> bool {
+    if !a.lib.as_deref().is_some_and(|s| s.files.batch_running()) {
+        return false;
+    }
+    let r = with_files(a, |b, a| b.batch_leave(a));
+    lib(a).files.done = None;
+    matches!(r, BrowserResult::NotebookBack(_))
+}
+
 /// What the browser is handed of the settings for Files.
 fn files_prefs(a: &App) -> FilesPrefs {
     FilesPrefs { card: a.settings.files_card, sort: a.settings.files_sort, show: a.settings.files_show }
@@ -10658,6 +11389,7 @@ fn files_open_font(a: &mut App) {
 /// Files, the place (2.2): from the Files card, its menu's Open, and the `files` action (whether or not the card is
 /// in the Library), over the Library as it is.
 fn files_open_place(a: &mut App) {
+    lib(a).apps_return = false; // (the All apps page's tile sets it again: home_app)
     library_app_used(a, 0);
     let ok = files_place(a);
     files_opened(a, ok);
@@ -10692,17 +11424,21 @@ fn files_opened(a: &mut App, ok: bool) {
 }
 
 /// The picker closed: back to New notebook's sheet (a cancel) or the Library (an import started). Files (place
-/// mode) always goes back to the Library.
+/// mode) goes back to the Library, or on its Back to the All apps page it was opened from (apps_return).
 fn files_close(a: &mut App, to_library: bool) {
     let s = lib(a);
+    let to_apps = s.files.mode == BrowseMode::Place && std::mem::take(&mut s.apps_return) && !to_library;
     let to_library = to_library || s.files.mode == BrowseMode::Place;
+    files_batch_leave(a);
+    let s = lib(a);
     s.files.close();
     if to_library {
-        s.modal = Modal::None;
+        s.modal = if to_apps { Modal::Apps } else { Modal::None };
     }
     app_notice_clear(a, NoticeKey::Loading);
     app_notice_clear(a, NoticeKey::Previews);
     app_notice_clear(a, NoticeKey::Trash);
+    app_notice_clear(a, NoticeKey::Batch);
     if to_library {
         reload(a);
     }
@@ -10813,6 +11549,24 @@ fn files_result(a: &mut App, r: BrowserResult) {
             redraw(a, RefreshMode::Ui);
             app_toast_dismiss(a);
         }
+        // A text file's tap or its card's Open (#405): read through the walk, opened as a text note; Files closes as
+        // the Library leaves, and its Back opens Files again at this folder (library_files_return)
+        BrowserResult::OpenText(p, writable) => {
+            let folder = lib(a).files.folder();
+            match lib(a).files.read_text(&p, crate::textedit::TEXT_MAX) {
+                Some((path, bytes)) => {
+                    crate::textnote::textnote_open(a, &path, folder, &bytes, writable, false);
+                }
+                // TRANSLATORS: a toast when a text file tapped in Files could not be read (gone since it was listed, or a
+                // link). One line of about 1000 px at 44 px.
+                None => app_toast(a, tr("Couldn't open file."), 3000),
+            }
+        }
+        // Files' New text note (#405): an empty note made in grimoire/notes and opened; its Back comes to Files in
+        // that folder, the new note listed
+        BrowserResult::NewText(notes) => {
+            crate::textnote::textnote_new(a, notes);
+        }
         BrowserResult::LookAgain => {
             import_scan(a.dpi);
             with_files(a, |b, a| {
@@ -10838,7 +11592,10 @@ fn files_event(a: &mut App, ev: &InEvent) {
     if ph < 0 {
         return;
     }
-    let r = with_files(a, |b, a| b.pointer(a, ph, ev));
+    if files_swipe(a, ph, ev) {
+        return;
+    }
+    let r = with_files(a, |b, a| b.pointer(a, ph, ev, true));
     files_result(a, r);
 }
 
@@ -10847,6 +11604,11 @@ fn files_event(a: &mut App, ev: &InEvent) {
 /// top; a home folder that no longer opens (gone over USB while it was shown) is left upward as any folder that is
 /// gone (`Browser::at_home_root`). Always taken.
 fn files_back(a: &mut App) -> bool {
+    // (opened from the All apps page, Back at the home goes back there, not to Exit Grimoire?)
+    if lib(a).files.at_home_root() && lib(a).apps_return {
+        files_close(a, false);
+        return true;
+    }
     if lib(a).files.at_home_root() {
         lib(a).exit_no = false;
         open_modal(a, Modal::Exit);
@@ -10860,6 +11622,11 @@ fn files_back(a: &mut App) -> bool {
 
 fn files_tick(a: &mut App, now: u32) {
     with_files(a, |b, a| b.tick(a, now));
+    // (a batch on the items selected that ended in this tick, 2.4, issue #481: a notebook it put back has the Library
+    // read again, as one Restore does)
+    if let Some(r) = lib(a).files.done.take() {
+        files_result(a, r);
+    }
 }
 
 /// Files' Empty trash ended (2.3, issue #330: app.rs's poll_jobs, at its last run, done or failed): its toast wherever
@@ -10888,7 +11655,12 @@ fn library_gesture(a: &mut App, ev: &InEvent) {
         return;
     }
     let Some(key) = gesturemap_key_of_id(ev.value) else { return };
-    match gesturemap_action(&a.gestures, key) {
+    library_gesture_action(a, gesturemap_action(&a.gestures, key));
+}
+
+/// A gesture's action over the cards: what library_gesture does with it, and with a finger's swipe bound to it.
+fn library_gesture_action(a: &mut App, action: i32) {
+    match action {
         SHORTCUT_INDEX_MAP => {
             graph_open(a, None);
         }
@@ -10897,6 +11669,99 @@ fn library_gesture(a: &mut App, ev: &InEvent) {
         SHORTCUT_HOME => library_home(a),
         _ => {}
     }
+}
+
+// ---- one finger swiped across the cards or Files' rows (2.4, issue #440) ----
+//
+// The owner: "why not use normal swipe navigation for the main menu? And the files menu for that matter?" One finger
+// swiped left across the cards (or Files' rows) is the next page, swiped right the previous one, as in a notebook and
+// as the arrows turn it. It is the notebook's swipe in every way: the same stroke and gates (ui.rs PageSwipe over
+// fingershape.rs), and the same binding, gestures.ini's touch.1.left and touch.1.right (Next page and Previous page
+// unless the user changed them) under the same Gestures setting. So a swipe a user rebound does what it does in a
+// notebook where the place has that action (the Library: the Graph, Files, home; Files: Files and home, as their
+// gestures do), and nothing where it has not; a swipe bound to nothing is no swipe here either, and its lift is the
+// tap or the nothing it always was. A swipe that was taken lets go of the card or row it began on, untapped.
+//
+// A cover, and a row in Files (browser.rs, Browser::pointer's `swipes`), shows no pressed look at its touch (2.4, issue
+// #469). The owner: "I do not think there should be a visible press highlight - it's visually disruptive and
+// frustrating to activate if you intend to swipe after your tap - it can just be silent there like it is when one
+// finger pressing in pages view for example." The look comes at the touch, before anyone knows whether the finger taps
+// or swipes, so every swipe flashed the cover it began on. The cover is quiet instead, for the pen as for a finger, as
+// a page's tile in the Pages view is (pagesview.rs): its tap opens it and its hold opens its menu, each drawing what
+// follows. The card's "...", the arrows, the chips and the + button keep their look.
+
+/// Whether a press on `h` shows the pressed look (app_press_feedback) from its touch to its lift: all but a card's
+/// cover (issue #469, above).
+fn press_shows(h: &Hit) -> bool {
+    h.id != H_CARD
+}
+
+/// The action a finger's swipe has on a paged list: gestures.ini's for one finger that way, as in a notebook (whose
+/// built-ins are Next page to the left and Previous page to the right). SHORTCUT_NONE with gestures off, for a swipe
+/// up or down (no list turns that way), and for a swipe bound to nothing.
+fn swipe_action(a: &App, dir: FsSwipe) -> i32 {
+    let kind = match dir {
+        FsSwipe::Left => TouchKind::Left,
+        FsSwipe::Right => TouchKind::Right,
+        FsSwipe::Up | FsSwipe::Down => return SHORTCUT_NONE,
+    };
+    if !a.settings.gestures {
+        return SHORTCUT_NONE;
+    }
+    gesturemap_action(&a.gestures, GestureKey::Touch { fingers: 1, kind })
+}
+
+/// The cards' contacts, before their tap handling (the Library in front with nothing over it): a finger landing in
+/// the cards' area starts a swipe, and at its lift a swipe that has an action does it (Next page and Previous page as
+/// the arrows, nothing at either end: no page drawn, no flash). True when the lift was taken.
+fn library_swipe(a: &mut App, ph: i32, ev: &InEvent) -> bool {
+    if ph == 0 {
+        let armed = a.settings.gestures && rect_contains(cards_area(a.w, a.h), ev.x as i32, ev.y as i32);
+        let dpi = a.dpi;
+        lib(a).swipe.down(ev, dpi, armed);
+        return false;
+    }
+    let Some(dir) = lib(a).swipe.track(ev) else { return false };
+    let action = swipe_action(a, dir);
+    if action == SHORTCUT_NONE {
+        return false;
+    }
+    // (the card it began on is let go, as a lift away from it is; its cover showed no pressed look, but a press on
+    // a card's "..." did)
+    if let Some(h) = lib(a).pressed.take().filter(press_shows) {
+        canvas_invert(&mut a.screen, h.r);
+        app_invalidate(a, h.r, RefreshMode::Ui);
+    }
+    if matches!(action, SHORTCUT_PREV_PAGE | SHORTCUT_NEXT_PAGE) {
+        library_shortcut(a, action);
+    } else {
+        library_gesture_action(a, action);
+    }
+    true
+}
+
+/// Files' contacts, before the browser's (Files in front): a finger landing on its rows (or Covers tiles), with no
+/// card or keyboard over them, starts a swipe, and at its lift a swipe that has an action does it: Next page and
+/// Previous page turn the rows as the pager's arrows do (nothing at either end), files and home as Files' gestures
+/// do. True when the lift was taken.
+fn files_swipe(a: &mut App, ph: i32, ev: &InEvent) -> bool {
+    if ph == 0 {
+        let armed = a.settings.gestures && lib(a).files.swipe_area().is_some_and(|r| rect_contains(r, ev.x as i32, ev.y as i32));
+        let dpi = a.dpi;
+        lib(a).files_swipe.down(ev, dpi, armed);
+        return false;
+    }
+    let Some(dir) = lib(a).files_swipe.track(ev) else { return false };
+    let action = swipe_action(a, dir);
+    // (a card the row's hold opened meanwhile takes its own lift)
+    if action == SHORTCUT_NONE || lib(a).files.swipe_area().is_none() {
+        return false;
+    }
+    with_files(a, |b, a| b.let_go(a));
+    if matches!(action, SHORTCUT_PREV_PAGE | SHORTCUT_NEXT_PAGE | SHORTCUT_FILES | SHORTCUT_HOME) {
+        library_shortcut(a, action);
+    }
+    true
 }
 
 /// A key's or a controller's action on the Library (app.rs, before the global actions): index-map opens the
@@ -10913,6 +11778,11 @@ pub fn library_shortcut(a: &mut App, action: i32) -> bool {
         return true;
     }
     if files_in_front(a) {
+        // (a batch on the items selected at work, 2.4, issue #481: no key leaves Files or turns its screens, home,
+        // new-note and files among them; Back waits too, and only the light's steps act, as anywhere)
+        if lib(a).files.batch_running() && !matches!(action, SHORTCUT_LIGHT_DOWN | SHORTCUT_LIGHT_UP | SHORTCUT_WARMTH_DOWN | SHORTCUT_WARMTH_UP) {
+            return true;
+        }
         match action {
             SHORTCUT_BACK | SHORTCUT_GO_BACK | SHORTCUT_CLOSE_MENU => return files_back(a),
             SHORTCUT_PREV_PAGE | SHORTCUT_NEXT_PAGE => {
@@ -10928,6 +11798,7 @@ pub fn library_shortcut(a: &mut App, action: i32) -> bool {
                 library_home(a);
                 return true;
             }
+            SHORTCUT_NEW_NOTE => return library_new_note(a),
             _ => return false,
         }
     }
@@ -10974,6 +11845,10 @@ pub fn library_shortcut(a: &mut App, action: i32) -> bool {
         // Files' two (2.2, no default key): Files, whether or not its card is in the Library; home, the home folder
         SHORTCUT_FILES => files_open_place(a),
         SHORTCUT_HOME => library_home(a),
+        // (2.4, no default key: Files' New text note, from the Library too)
+        SHORTCUT_NEW_NOTE => return library_new_note(a),
+        // (Grimacs, #492, no default key)
+        SHORTCUT_GRIMACS => crate::grimacs::grimacs_open(a, crate::grimacs::GrimacsFrom::Library),
         // Left and Right: the list's previous and next screen, as its arrows (while there is one).
         SHORTCUT_PREV_PAGE | SHORTCUT_NEXT_PAGE => {
             let want = if action == SHORTCUT_NEXT_PAGE { H_NEXT } else { H_PREV };
@@ -10982,6 +11857,26 @@ pub fn library_shortcut(a: &mut App, action: i32) -> bool {
             }
         }
         _ => return false,
+    }
+    true
+}
+
+/// The new-note action (2.4): a new text note, as Files' New text note makes one (textnote.rs textnote_new), from
+/// Files or from the Library, where Files opens first (unseen: the note comes in front at once), so that Back from the
+/// note goes to Files at the Notes folder, where it is listed, as Back from one Files made does. Not over a picker
+/// (Files in pick mode); with no storage to browse, Files' own toast. False when it does not act.
+fn library_new_note(a: &mut App) -> bool {
+    if files_in_front(a) {
+        if lib(a).files.mode != BrowseMode::Place {
+            return false;
+        }
+    } else if !files_place(a) {
+        files_opened(a, false);
+        return true;
+    }
+    let notes = lib(a).files.notes_path();
+    if !crate::textnote::textnote_new(a, notes) {
+        files_opened(a, true); // (Files shown, under the toast that says why)
     }
     true
 }
@@ -11057,6 +11952,7 @@ pub fn library_handover_tried(a: &mut App, opening: bool) {
 /// that Grimoire does not enter, is `home_lost`. A Library folder is a name in the Library's own list, just read;
 /// a folder inside Files is checked through fsview's walk before Files is opened at it (`home_files`).
 fn home_go(a: &mut App) {
+    lib(a).apps_return = false;
     let refused = std::mem::take(&mut a.settings.home_refused);
     let home = (!refused).then(|| home_of(a));
     let s = lib(a);
@@ -11094,6 +11990,10 @@ fn home_files(a: &mut App, p: &StoragePath) -> Result<(), FsErr> {
     if !(up || files_place(a)) {
         return Err(FsErr::Io(libc::ENODEV));
     }
+    // (Files leaves the folder it shows: a batch at work there ends first; no key brings this about while one is)
+    if files_batch_leave(a) {
+        reload(a);
+    }
     if !with_files(a, |b, _| b.enter_home(p)) {
         return Err(FsErr::Io(libc::EIO));
     }
@@ -11112,13 +12012,16 @@ fn home_files(a: &mut App, p: &StoragePath) -> Result<(), FsErr> {
 /// (`FsErr::Io`), not because the folder is gone or refused, keeps the setting: the Library's top for this run (the
 /// main menu no longer opens at home in it), the same toast, and the error in the log.
 fn home_lost(a: &mut App, why: FsErr) {
+    let mut back = false;
     if lib(a).files.open && lib(a).files.mode == BrowseMode::Place {
+        back = files_batch_leave(a);
         lib(a).files.close();
         app_notice_clear(a, NoticeKey::Loading);
         app_notice_clear(a, NoticeKey::Previews);
+        app_notice_clear(a, NoticeKey::Batch);
     }
     let s = lib(a);
-    let moved = !s.cur_folder.is_empty();
+    let moved = !s.cur_folder.is_empty() || back;
     s.cur_folder.clear();
     s.page = 0;
     if let FsErr::Io(e) = why {
@@ -11216,6 +12119,24 @@ pub fn library_back(a: &mut App) -> bool {
             lib(a).modal = Modal::New;
             redraw(a, RefreshMode::Ui);
         }
+        // Custom layout (#493): Back goes back one layer of the sheet (its keyboard, a list, the question whether to
+        // discard its changes); with nothing of its own to take back it closes, as its Cancel
+        Modal::Layout => {
+            let mut d = RECT_EMPTY;
+            let mut b = std::mem::take(&mut lib(a).lyb);
+            let r = layoutbuild_back(&mut b, a, &mut d);
+            let r = if r == LytBuildResult::None && b.open { LytBuildResult::Cancel } else { r };
+            lib(a).lyb = b;
+            layout_result(a, r, d);
+        }
+        Modal::Planner => {
+            let mut d = RECT_EMPTY;
+            let mut p = std::mem::take(&mut lib(a).pls);
+            let r = plannersheet_back(&mut p, a, &mut d);
+            let r = if r == PsResult::None && p.open { PsResult::Cancel } else { r };
+            lib(a).pls = p;
+            planner_result(a, r, d);
+        }
         Modal::Display => {
             lib(a).dm.open = false;
             lib(a).modal = Modal::Settings;
@@ -11228,8 +12149,10 @@ pub fn library_back(a: &mut App) -> bool {
         // The folder look's two sheets (2.3, issue #230): one step back, then the Library.
         Modal::FolderPicture => tap(a, H_LOOK_BACK),
         Modal::FolderLook => tap(a, H_LOOK_DONE),
+        Modal::DeviceInfo => tap(a, H_DEVICE_BACK),
+        Modal::About => about_back(a),
         Modal::Language | Modal::Koreader | Modal::Shortcuts | Modal::PairMenu | Modal::Updates | Modal::Wifi
-        | Modal::SideButton | Modal::EraserMode | Modal::DarkerLines | Modal::InkEdges | Modal::DeviceInfo => {
+        | Modal::ShareMenu | Modal::SideButton | Modal::EraserMode | Modal::DarkerLines | Modal::InkEdges | Modal::GrayInk => {
             if modal == Modal::Updates {
                 crate::packagestore::updates_close(a);
             }
@@ -11240,8 +12163,9 @@ pub fn library_back(a: &mut App) -> bool {
         Modal::Font => tap(a, H_FONT_CANCEL),
         Modal::Gestures if reset_asked => tap(a, H_GESTURES_RESET_CANCEL),
         Modal::Gestures => tap(a, H_GESTURES_DONE),
+        Modal::Store => crate::packagestore::store_back(a),
         Modal::New | Modal::Settings | Modal::More | Modal::FolderMore | Modal::Move | Modal::Delete
-        | Modal::About | Modal::Exit | Modal::Merge | Modal::FilesMore | Modal::Apps | Modal::Add | Modal::Sort | Modal::Store => close_modal(a),
+        | Modal::Exit | Modal::Merge | Modal::FilesMore | Modal::Apps | Modal::Add | Modal::Sort => close_modal(a),
     }
     true
 }
@@ -11249,6 +12173,24 @@ pub fn library_back(a: &mut App) -> bool {
 /// A keyboard's key while a Library dialog takes keys of its own (section 9), before any shortcut: Exit
 /// Grimoire?'s Enter (the highlighted answer), Left and Right (the highlight) and Esc (No), and New notebook's
 /// Enter (Create). True when it took the key; Exit Grimoire? takes every key (nothing behind it acts).
+/// Custom layout (#527): New notebook's Custom layout sheet takes its preview keys (layoutbuild_key: arrows,
+/// Shift+arrows, Delete, Ctrl+Z, Escape) while it is up and its own keyboard is not. False for any key it does
+/// nothing with.
+pub fn library_layout_key(a: &mut App, ev: &InEvent) -> bool {
+    if a.scr != ScreenId::Library || a.lib.as_deref().is_none_or(|s| s.modal != Modal::Layout || !s.lyb.open) {
+        return false;
+    }
+    let mut d = RECT_EMPTY;
+    let mut b = std::mem::take(&mut lib(a).lyb);
+    let r = layoutbuild_key(&mut b, a, ev.value as u32, ev.key_mods, &mut d);
+    lib(a).lyb = b;
+    if r == LytBuildResult::None {
+        return false;
+    }
+    layout_result(a, r, d);
+    true
+}
+
 pub fn library_modal_key(a: &mut App, code: i32) -> bool {
     if a.scr != ScreenId::Library || graph_shown(a) || files_in_front(a) || library_record_active(a) {
         return false;
@@ -11283,11 +12225,17 @@ pub fn library_modal_key(a: &mut App, code: i32) -> bool {
         }
         Modal::Store => {
             if code == 1 {
-                close_modal(a);
+                crate::packagestore::store_back(a);
             }
             true
         }
-        Modal::Apps | Modal::Add | Modal::Sort | Modal::About => {
+        Modal::About => {
+            if code == 1 {
+                about_back(a);
+            }
+            true
+        }
+        Modal::Apps | Modal::Add | Modal::Sort => {
             if code == 1 {
                 close_modal(a);
             }
@@ -11311,12 +12259,37 @@ fn graph_tick(a: &mut App, now: u32) {
     });
     // The caches the Graph reads, kept on quiet ticks as the editor keeps them (no notebook may have been
     // opened since Grimoire started: the index's first check runs here then).
-    if a.input_drained && now.wrapping_sub(a.last_input) > 250 && !backlinks_step() {
-        libindex_step();
+    // (and, when both have nothing to do, the notes' node index, #492)
+    if a.input_drained && now.wrapping_sub(a.last_input) > 250 && !backlinks_step() && !libindex_step() {
+        crate::roam::roam_step();
     }
     if lib(a).map.needs_redraw {
         redraw(a, RefreshMode::Ui);
     }
+}
+
+/// The Graph of all notebooks with node `id`'s dot picked (Grimacs's `C-c n g`, #492); however it closes, Grimacs
+/// comes back (graph_close). False when it did not open (it could not be built, or the library is past its caps,
+/// where only one notebook's Graph shows): Grimacs is in front again, the Library's toast said why.
+pub fn library_graph_from_grimacs(a: &mut App, id: &str) -> bool {
+    if a.lib.is_none() {
+        return false;
+    }
+    // (the main menu is in use: it does not go home as it comes in front)
+    lib(a).home_pending = false;
+    if a.scr != ScreenId::Library {
+        app_switch(a, ScreenId::Library);
+    }
+    if !graph_open(a, None) || !lib(a).map.open {
+        let s = lib(a);
+        mapview_close(&mut s.map);
+        s.map_picker.open = false;
+        crate::grimacs::grimacs_resume(a);
+        return false;
+    }
+    lib(a).map_grimacs = true;
+    with_graph(a, |m, a| mapview_select_note(m, a, &Nav::default(), id));
+    true
 }
 
 /// A notebook the Graph opened is closing back to it (editor.rs: Back with nothing before it, or the Library
@@ -11381,6 +12354,10 @@ pub fn library_free(a: &mut App) {
     musicbuild_free(&mut s.mb);
     tplsheet_close(&mut s.ts);
     canvas_free(&mut s.tpl_prev);
+    // Custom layout (#493)
+    layoutbuild_close(&mut s.lyb);
+    plannersheet_close(&mut s.pls);
+    canvas_free(&mut s.layout_prev);
     a.lib = None;
 }
 
@@ -11395,7 +12372,7 @@ pub fn library_enter(a: &mut App) {
         // The font settings.ini asks for, if its check ended while a notebook was open: from now on (never in
         // the middle of a page).
         if crate::userfonts::userfonts_waiting() && crate::userfonts::userfonts_apply(a) {
-            httpd_restyle(ui_theme() == UiTheme::Gothic);
+            httpd_restyle(ui_theme());
         }
     }
     let s = lib(a);
@@ -11419,6 +12396,7 @@ pub fn library_enter(a: &mut App) {
         settings_save(&a.settings);
         let s = lib(a);
         about_open(s);
+        s.apps_return = false;
         s.modal = Modal::About;
     }
     // Home (2.2, issue #160): while the main menu has not been used in this run, it opens at home as it comes in
@@ -11442,8 +12420,26 @@ pub fn library_enter(a: &mut App) {
             graph_open(a, Some(keep));
         }
     }
+    // (Back from a text note Files opened, #405: Files again, at the folder it was opened from)
+    if let Some(folder) = lib(a).text_return.take().filter(|_| !relayout) {
+        // (a folder gone since stays at Files' root, its toast said)
+        if files_place(a) {
+            if let Some(f) = folder {
+                with_files(a, |b, _| b.reopen_at(f));
+            }
+            lib(a).pressed = None;
+            a.toast_floor = 0;
+        }
+    }
     input_touch_context(library_touch_view(a));
     redraw(a, RefreshMode::Full);
+}
+
+/// A text note going back (#405): the Library opens Files at `folder` (None: Files' root) as it next enters.
+pub fn library_files_return(a: &mut App, folder: Option<StoragePath>) {
+    if let Some(s) = a.lib.as_deref_mut() {
+        s.text_return = Some(folder);
+    }
 }
 
 pub fn library_leave(a: &mut App) {
@@ -11457,8 +12453,12 @@ pub fn library_leave(a: &mut App) {
         crate::packagestore::updates_close(a);
     }
     if !a.relayout && a.lib.as_deref().is_some_and(|s| s.files.open) {
+        // (a batch at work ends first, a second at most: the Library reads its notebooks again as it next comes in
+        // front, a notebook it put back among them)
+        files_batch_leave(a);
         lib(a).files.close();
         app_notice_clear(a, NoticeKey::Loading);
+        app_notice_clear(a, NoticeKey::Batch);
     }
     if !a.relayout && a.lib.as_deref().is_some_and(|s| s.map.open || s.map_picker.open) {
         // (the Graph saves its layout as it closes; a notebook it opened has kept what Back needs)
@@ -11486,6 +12486,8 @@ pub fn library_leave(a: &mut App) {
 pub fn library_touch_view(a: &App) -> TgView {
     let record = library_record_active(a);
     let kb = a.lib.as_deref().filter(|s| s.modal == Modal::Kb).map(|s| s.kb.area);
+    // Custom layout (#493): the builder's keyboard
+    let kb = kb.or_else(|| a.lib.as_deref().filter(|s| s.modal == Modal::Layout).and_then(|s| layoutbuild_keyboard_area(&s.lyb)));
     let graph = graph_shown(a) && a.lib.as_deref().is_some_and(|s| !s.map_picker.open);
     TgView {
         gestures_on: record || a.settings.gestures,
@@ -11671,6 +12673,23 @@ fn library_event_in(a: &mut App, ev: &InEvent) {
         }
         return;
     }
+    // Custom layout (#493): the builder and the New planner sheet take every contact, pen and finger
+    if modal == Modal::Layout {
+        let mut d = RECT_EMPTY;
+        let mut b = std::mem::take(&mut lib(a).lyb);
+        let r = layoutbuild_pointer(&mut b, a, ph, ev, &mut d);
+        lib(a).lyb = b;
+        layout_result(a, r, d);
+        return;
+    }
+    if modal == Modal::Planner {
+        let mut d = RECT_EMPTY;
+        let mut p = std::mem::take(&mut lib(a).pls);
+        let r = plannersheet_pointer(&mut p, a, ph, ev, &mut d);
+        lib(a).pls = p;
+        planner_result(a, r, d);
+        return;
+    }
     if modal == Modal::Kb {
         let mut kb = std::mem::take(&mut lib(a).kb);
         let r = app_keyboard_pointer(a, &mut kb, ph, ev); // (what a key changed, drawn and refreshed)
@@ -11700,6 +12719,15 @@ fn library_event_in(a: &mut App, ev: &InEvent) {
         close_modal(a);
         return;
     }
+    // (a finger swiped across the cards: only over the Library itself, never under a sheet, or over Settings opened
+    // from a notebook)
+    if modal == Modal::None && a.scr == ScreenId::Library {
+        if library_swipe(a, ph, ev) {
+            return;
+        }
+    } else {
+        lib(a).swipe.cancel();
+    }
     if ph == 0 {
         // The question before a notebook is deleted takes its Delete once it has been shown, never before
         // (app_asked_seen): a contact that came down on that row sooner answers nothing, down to its lift. Keep it
@@ -11712,14 +12740,18 @@ fn library_event_in(a: &mut App, ev: &InEvent) {
         s.pressed = None;
         if let Some(h) = h {
             s.pressed = Some(h);
-            app_press_feedback(a, h.r);
+            if press_shows(&h) {
+                app_press_feedback(a, h.r);
+            }
         }
     } else if ph == 1 {
         press_move(&mut lib(a).press, ev.x, ev.y);
     } else if let Some(h) = lib(a).pressed {
         lib(a).pressed = None;
-        canvas_invert(&mut a.screen, h.r); // undo the pressed look
-        app_invalidate(a, h.r, RefreshMode::Ui);
+        if press_shows(&h) {
+            canvas_invert(&mut a.screen, h.r); // undo the pressed look
+            app_invalidate(a, h.r, RefreshMode::Ui);
+        }
         let s = lib(a);
         press_move(&mut s.press, ev.x, ev.y);
         if press_is_tap(&s.press, h.r) || rect_contains(h.r, ev.x as i32, ev.y as i32) {
@@ -11934,7 +12966,7 @@ pub fn library_tick(a: &mut App, now: u32) {
         }
     }
     // A card held still (HOLD_MS, 2.2): its menu, as its "..." opens it; the lift after it does nothing (nothing is
-    // pressed any more, and the menu's drawing took the pressed look away).
+    // pressed any more, and the cover showed no pressed look: press_shows).
     let on_library = a.scr == ScreenId::Library;
     let s = lib(a);
     if on_library
@@ -11966,6 +12998,26 @@ pub fn library_tick(a: &mut App, now: u32) {
             if !rect_is_empty(pages) {
                 app_invalidate(a, pages, RefreshMode::Ui);
             }
+        }
+    }
+    // Custom layout (#493): the builder's tick (a finger held, its draft kept, its keyboard's repeats and pauses) and
+    // the New planner sheet's (its making, page by page)
+    if lib(a).modal == Modal::Layout && a.scr == ScreenId::Library {
+        let mut d = RECT_EMPTY;
+        let mut b = std::mem::take(&mut lib(a).lyb);
+        let drawn = layoutbuild_tick(&mut b, a, now, &mut d);
+        lib(a).lyb = b;
+        if drawn && !rect_is_empty(d) {
+            app_invalidate(a, d, RefreshMode::Ui);
+        }
+    }
+    if lib(a).modal == Modal::Planner && a.scr == ScreenId::Library {
+        let mut d = RECT_EMPTY;
+        let mut p = std::mem::take(&mut lib(a).pls);
+        let drawn = plannersheet_tick(&mut p, a, now, &mut d);
+        lib(a).pls = p;
+        if drawn && !rect_is_empty(d) {
+            app_invalidate(a, d, RefreshMode::Ui);
         }
     }
     // A background job ended (bgimage.h): the cards it may have changed are read again. A
@@ -12107,11 +13159,12 @@ fn card_probe(a: &mut App, key: &str, out: &mut String, cap: usize) -> i32 {
         );
     } else {
         // (as paper_preview draws it)
+        // Custom layout (#493): lane E draws layouts
         csnprintf!(
             out,
             cap,
             "paper %u",
-            if !paper_is_known(k) || paper_is_image(k) {
+            if !paper_is_known(k) || paper_is_image(k) || paper_is_layout(k) {
                 PAPER_BLANK.0
             } else {
                 k.0
@@ -12127,7 +13180,7 @@ fn card_probe(a: &mut App, key: &str, out: &mut String, cap: usize) -> i32 {
 /// and height; `mark_ends` each mark's name, first column and the column past its last (#337: the title and foot rules
 /// from 0 to the screen's width, the two inner marks from margin to margin); `marks_in_hits` how many of the screen's
 /// hits cross a mark where it is drawn (a hit is what a press's fast refresh sends); `foot_axis` the centre rows of the + button, the two page arrows and the page line; `fab` the + button's
-/// rect and its shape as ui_frame draws it (`cut` and the corners' cut in Gothic, `round` and the radius in Classic).
+/// rect and its shape as ui_frame draws it (`cut` and the corners' cut in Gothic, `round` and the radius in Classic, `square` in Retro).
 fn home_probe(s: &LibraryState, key: &str) -> Option<String> {
     let h = &s.home;
     let rect = |r: Rect| format!("{} {} {} {}", r.x, r.y, r.w, r.h);
@@ -12163,6 +13216,7 @@ fn home_probe(s: &LibraryState, key: &str) -> Option<String> {
             let shape = match h.fab_shape {
                 GuiFabShape::Cut(k) => format!("cut {k}"),
                 GuiFabShape::Round(k) => format!("round {k}"),
+                GuiFabShape::Square => "square".to_string(),
                 GuiFabShape::None => "none".to_string(),
             };
             format!("{} {shape}", rect(h.fab))
@@ -12389,17 +13443,19 @@ pub fn library_probe(a: &mut App, key: &str, out: &mut String, cap: usize) -> i3
         csnprintf!(out, cap, "pair-menu");
     } else if key == "sheet" && s.modal == Modal::Wifi {
         csnprintf!(out, cap, "wifi");
+    } else if key == "sheet" && s.modal == Modal::ShareMenu {
+        csnprintf!(out, cap, "share-menu");
     } else if key == "sheet" && s.modal == Modal::Merge {
         csnprintf!(out, cap, "merge");
     } else if key == "sheet" && s.modal == Modal::Font {
         csnprintf!(out, cap, "font");
     } else if key == "font.pick" {
         // The Font sheet's font highlighted, by its settings.ini value (a family's id, or file:<path> for one of
-        // the owner's own); "" while the sheet is not up.
+        // the owner's own), "theme" for the theme's own faces (#618); "" while the sheet is not up.
         if s.modal != Modal::Font {
             csnprintf!(out, cap, "%s", "");
         } else if s.font_file.is_empty() {
-            csnprintf!(out, cap, "%s", FONT_FAMILIES[s.font_pick.min(FONT_FAMILIES.len() - 1)].id);
+            csnprintf!(out, cap, "%s", s.font_pick.map_or("theme", |p| FONT_FAMILIES[p.min(FONT_FAMILIES.len() - 1)].id));
         } else {
             csnprintf!(out, cap, "file:%s", &s.font_file);
         }
@@ -12446,6 +13502,8 @@ pub fn library_probe(a: &mut App, key: &str, out: &mut String, cap: usize) -> i3
         csnprintf!(out, cap, "darker-lines");
     } else if key == "sheet" && s.modal == Modal::InkEdges {
         csnprintf!(out, cap, "ink-edges");
+    } else if key == "sheet" && s.modal == Modal::GrayInk {
+        csnprintf!(out, cap, "gray-ink");
     } else if key == "sheet" && s.modal == Modal::DeviceInfo {
         csnprintf!(out, cap, "about-device");
     } else if key == "device.name" {
@@ -12459,6 +13517,28 @@ pub fn library_probe(a: &mut App, key: &str, out: &mut String, cap: usize) -> i3
         csnprintf!(out, cap, "folder-look");
     } else if key == "sheet" && s.modal == Modal::FolderPicture {
         csnprintf!(out, cap, "folder-picture");
+    } else if key == "sheet" && matches!(s.modal, Modal::Layout | Modal::Planner) {
+        // Custom layout (#493): New notebook's Custom layout sheet, the New planner sheet
+        csnprintf!(out, cap, "%s", if s.modal == Modal::Layout { "layout" } else { "planner" });
+    } else if key == "layout" {
+        // Custom layout (#493): the builder's layout while it is up (its recipe, lyt_recipe), else the one New notebook
+        // makes its notebook on, empty for none.
+        let v = if s.modal == Modal::Layout && s.lyb.open {
+            layoutbuild_probe(&s.lyb, "recipe").unwrap_or_default()
+        } else {
+            s.new_layout.as_ref().map_or(String::new(), lyt_recipe)
+        };
+        csnprintf!(out, cap, "%s", &v);
+    } else if let Some(k) = key.strip_prefix("layout_") {
+        // Custom layout (#493): the builder's own keys (layoutbuild_probe), empty while it is not up
+        let v = if s.modal == Modal::Layout { layoutbuild_probe(&s.lyb, k).unwrap_or_default() } else { String::new() };
+        csnprintf!(out, cap, "%s", &v);
+    } else if key == "planner" || key.starts_with("planner_") {
+        // Custom layout (#493): the New planner sheet's summary (plannersheet_probe) and its other keys (planner_making,
+        // planner_error), empty while it is not up
+        let k = key.strip_prefix("planner_").unwrap_or("summary");
+        let v = if s.modal == Modal::Planner { plannersheet_probe(&s.pls, k).unwrap_or_default() } else { String::new() };
+        csnprintf!(out, cap, "%s", &v);
     } else if key == "look.folder" {
         csnprintf!(out, cap, "%s", s.look_folder.as_str());
     } else if key == "look.page" {
@@ -12587,6 +13667,7 @@ pub fn library_probe(a: &mut App, key: &str, out: &mut String, cap: usize) -> i3
                 H_SET_PENS => "pen-feel", H_SET_CALIB => "calibrate", H_SET_DISPLAY => "display",
                 H_SET_SLEEP => "sleep-clock", H_SET_CLOCK => "status-bar",
                 H_KOREADER => "ko", H_SHORTCUTS => "shortcuts", H_PAIR_MENU => "pair-menu", H_GESTURES => "gestures",
+                H_SHARE_MENU => "share-menu", H_SHARE_TRUST => "share.trusted", H_SHARE_FORGET => "share.forget",
                 H_SHORTCUT_DEVICE => "shortcuts.device", H_SHORTCUT_OWN => "shortcuts.own", H_SHORTCUT_RELOAD => "shortcuts.reload",
                 H_UPDATES => "updates", H_CANCEL => "done", H_GESTURES_MASTER => "gestures.master",
                 H_UPD_CHANNEL => "updates.channel", H_UPD_NOW => "updates.now",
@@ -12644,15 +13725,21 @@ pub fn library_probe(a: &mut App, key: &str, out: &mut String, cap: usize) -> i3
                 H_SET_ERASER => "eraser-mode", H_ERASER_PICK => "eraser-mode.", H_ERASER_BACK => "eraser-mode.back",
                 H_SET_DARKER => "darker-lines", H_DARKER_PICK => "darker-lines.", H_DARKER_BACK => "darker-lines.back",
                 H_SET_INK => "ink-edges", H_INK_PICK => "ink-edges.", H_INK_BACK => "ink-edges.back",
+                H_SET_GRAY => "gray-ink", H_GRAY_PICK => "gray-ink.", H_GRAY_BACK => "gray-ink.back",
+                H_SET_LINK => "link",
+                H_SET_LINK_PAIR => "link.pair",
+                H_SET_LINK_PEERS => "link.peers",
                 H_SET_KINDLE => "kindle-notebooks",
-                H_SET_PINCH => "pinch", H_SET_MIRROR => "mirror",
+                H_SET_PINCH => "pinch", H_SET_MIRROR => "mirror", H_SET_DEVELOPER => "developer",
+                H_SET_GRIMACS_KB => "grimacs-keyboard",
                 H_SET_DEVICE => "about-device", H_DEVICE_BACK => "about-device.back",
+                H_PAPER_LAYOUT => "paper.layout", // Custom layout (#493)
                 _ => "",
             });
             if hit.id == H_LANG_PICK {
                 name.push_str(i18n_language_code(hit.arg).unwrap_or("auto"));
             }
-            if matches!(hit.id, H_SIDE_PICK | H_ERASER_PICK | H_DARKER_PICK | H_INK_PICK) { name.push_str(&hit.arg.to_string()); }
+            if matches!(hit.id, H_SIDE_PICK | H_ERASER_PICK | H_DARKER_PICK | H_INK_PICK | H_GRAY_PICK) { name.push_str(&hit.arg.to_string()); }
             // A folder look's tiles by name (2.3, issue #230): the icon's, or the picture's file name.
             if hit.id == H_LOOK_ICON {
                 name.push_str(FOLDER_ICONS.get(hit.arg as usize).map_or("", |def| def.name));
@@ -12661,7 +13748,7 @@ pub fn library_probe(a: &mut App, key: &str, out: &mut String, cap: usize) -> i3
                 name.push_str(s.look_photos.get(hit.arg as usize).map_or("", photo_file_name));
             }
             if hit.id == H_FONT_PICK {
-                name.push_str(FONT_FAMILIES.get(hit.arg as usize).map_or("", |f| f.id));
+                name.push_str(if hit.arg < 0 { "theme" } else { FONT_FAMILIES.get(hit.arg as usize).map_or("", |f| f.id) });
             }
             if hit.id == H_FONT_OWN {
                 name.push_str(s.fonts.get(hit.arg as usize).map_or("", |f| f.rel.as_str()));
@@ -12682,6 +13769,7 @@ pub fn library_probe(a: &mut App, key: &str, out: &mut String, cap: usize) -> i3
             if hit.id == H_FILTER { name.push_str(["all", "notebooks", "folders"].get(hit.arg as usize).copied().unwrap_or("")); }
             if hit.id == H_SORT_PICK { name.push_str(["name-az", "name-za", "newest", "oldest"].get(hit.arg as usize).copied().unwrap_or("")); }
             if hit.id == H_ADD_ACTION { name.push_str(["new-notebook", "new-folder", "share"].get(hit.arg as usize).copied().unwrap_or("")); }
+            if hit.id == H_ADD_ACTION && hit.arg == 3 { name.push_str("new-planner"); } // Custom layout (#493)
             if hit.id == H_APP {
                 if hit.arg >= H_APP_PKG_BASE {
                     if let Some(it) = crate::apppkg::app_package_list().get((hit.arg - H_APP_PKG_BASE) as usize) {
@@ -12690,7 +13778,7 @@ pub fn library_probe(a: &mut App, key: &str, out: &mut String, cap: usize) -> i3
                 } else {
                     // (arg 2, Settings, has no launcher since #319; it keeps its name, so a check that the row
                     // has no `app.settings` sees one that came back)
-                    name.push_str(["files", "share", "settings", "store", "", "", "whats-new", "about"].get(hit.arg as usize).copied().unwrap_or(""));
+                    name.push_str(["files", "share", "settings", "store", "grimacs", "", "whats-new", "about"].get(hit.arg as usize).copied().unwrap_or(""));
                 }
             }
             if matches!(hit.id, H_GESTURE_GROUP | H_BUTTON_GROUP) {
@@ -12738,6 +13826,8 @@ pub fn library_probe(a: &mut App, key: &str, out: &mut String, cap: usize) -> i3
         // "failed <why>". (A release feed's version is the branch's the switch is on now: upd_sync_feed.)
         if s.upd == UPD_CHECKING {
             csnprintf!(out, cap, "checking");
+        } else if s.upd == UPD_DOWNLOADING {
+            csnprintf!(out, cap, "downloading");
         } else if s.upd == UPD_DONE {
             csnprintf!(
                 out,
@@ -12838,7 +13928,9 @@ pub fn library_probe(a: &mut App, key: &str, out: &mut String, cap: usize) -> i3
         // New notebook's Landscape: 1 while on (the notebook will be made wider than tall, issue #357)
         csnprintf!(out, cap, "%d", if s.new_landscape { 1 } else { 0 });
     } else if key == "paper" {
-        if s.new_tpl_page.is_some() {
+        if s.new_layout.is_some() {
+            csnprintf!(out, cap, "layout"); // Custom layout (#493)
+        } else if s.new_tpl_page.is_some() {
             csnprintf!(out, cap, "notebook");
         } else if !s.new_tpl.is_empty() {
             csnprintf!(out, cap, "template");
@@ -12900,6 +13992,22 @@ pub fn library_probe(a: &mut App, key: &str, out: &mut String, cap: usize) -> i3
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // The Library's cards in memory keep to LIBRARY_THUMB_BUDGET: past it the cards drawn longest ago go (each read
+    // again when next drawn), never the one being drawn.
+    #[test]
+    fn library_cards_in_memory_keep_to_their_budget() {
+        let mut s = LibraryState::default();
+        let (n, each) = (10usize, LIBRARY_THUMB_BUDGET / 4);
+        s.thumbs = (0..n).map(|_| Canvas { px: vec![255; each], w: 1, h: each as i32, stride: 1, clip: RECT_EMPTY }).collect();
+        s.thumb_tried = vec![true; n];
+        s.thumb_used = (0..n as u64).map(|i| 100 - i).collect(); // (card 9 drawn longest ago, card 0 last)
+        thumbs_fit(&mut s, 9);
+        assert!(s.thumbs.iter().map(|t| t.px.len()).sum::<usize>() <= LIBRARY_THUMB_BUDGET);
+        let kept: Vec<usize> = (0..n).filter(|&i| !s.thumbs[i].px.is_empty()).collect();
+        assert_eq!(kept, vec![0, 1, 2, 9]);
+        assert!((0..n).all(|i| s.thumb_tried[i] == kept.contains(&i)), "a card let go is read again when drawn");
+    }
 
     // Every control id (H_*) is its own: two changes once both took 78, and the Updates sheet's switch
     // answered as a notebook menu's Graph row.
@@ -13199,6 +14307,15 @@ mod tests {
         s.query = "nothing here".into();
         apply_view(&mut s, 6);
         assert!(s.items.is_empty(), "a query nothing matches leaves no card");
+        // a notebook whose handwriting has it, its name not (issue #595), within a line, never across two
+        s.books[0].id = FixedStr::from_str("nb-zebra");
+        s.ink_text.insert("nb-zebra".into(), "call the dentist\nbuy milk".into());
+        s.query = "The Dentist".into();
+        apply_view(&mut s, 6);
+        assert_eq!(names(&s), ["Zebra"], "found by its handwriting");
+        s.query = "dentist buy".into();
+        apply_view(&mut s, 6);
+        assert!(s.items.is_empty(), "two lines are not one");
     }
 
     fn probe(a: &mut App, key: &str) -> String {
@@ -13228,24 +14345,24 @@ mod tests {
             s.recent_apps.set(recent);
             home_apps_of(&s, &installed).iter().map(|h| h.arg).collect::<Vec<i32>>()
         };
-        assert_eq!(order("files,share,settings,store"), [0, 3, 1, p(0), p(1), p(2), p(3)], "nothing used: the apps by name");
+        assert_eq!(order("files,share,settings,store"), [0, 3, 1, 4, p(0), p(1), p(2), p(3)], "nothing used: the apps by name");
         for recent in ["settings,store,share,files", "share,files,store,settings", "store,settings,files,share"] {
-            assert_eq!(order(recent), [0, 3, 1, p(0), p(1), p(2), p(3)], "{recent}: the three stay first, in order");
+            assert_eq!(order(recent), [0, 3, 1, 4, p(0), p(1), p(2), p(3)], "{recent}: the four stay first, in order");
         }
         assert_eq!(
             order("pkg:com.example.gamma,settings,pkg:com.example.gone,share,pkg:com.example.beta,store,files"),
-            [0, 3, 1, p(3), p(1), p(0), p(2)],
+            [0, 3, 1, 4, p(3), p(1), p(0), p(2)],
             "the apps used, last used first (one no longer installed left out), then the rest by name"
         );
         let mut s = Settings::default();
         settings_default(&mut s);
         let apps = home_apps_of(&s, &[]);
-        assert_eq!(apps.iter().map(|h| h.label.as_str()).collect::<Vec<_>>(), ["Files", "Package Store", "Share"]);
+        assert_eq!(apps.iter().map(|h| h.label.as_str()).collect::<Vec<_>>(), ["Files", "Package Store", "Share", "Grimacs"]);
         assert!(!apps.iter().any(|h| h.arg == 2), "no Settings launcher");
     }
 
-    // The row as the home draws it and the Apps page as Show All draws it follow home_apps (#319): the pinned three,
-    // left to right, and no Settings tile, whatever recent_apps says.
+    // The row as the home draws it and the Apps page as Show All draws it follow home_apps (#319): the pinned four
+    // (Grimacs the fourth since #524), left to right, and no Settings tile, whatever recent_apps says.
     #[test]
     fn the_home_row_and_the_apps_page_draw_the_pinned_three_and_no_settings() {
         let root = std::env::temp_dir().join(format!("grimoire-home-row-{}", std::process::id()));
@@ -13266,18 +14383,46 @@ mod tests {
             lib(&mut a).modal = Modal::None;
             redraw(&mut a, RefreshMode::Ui);
             let row = launchers(&mut a);
-            assert_eq!(row.iter().map(|l| l.0).collect::<Vec<_>>(), [0, 3, 1], "{w}x{h}: Files, Package Store, Share");
+            assert_eq!(row.iter().map(|l| l.0).collect::<Vec<_>>(), [0, 3, 1, 4], "{w}x{h}: Files, Package Store, Share, Grimacs");
             assert!(row.windows(2).all(|p| p[0].1.x < p[1].1.x && p[0].1.y == p[1].1.y), "{w}x{h}: in a row, left to right");
             act(&mut a, &Hit { id: H_APPS, ..Default::default() });
             assert_eq!(lib(&mut a).modal, Modal::Apps);
             let page = launchers(&mut a);
-            assert_eq!(page.iter().map(|l| l.0).collect::<Vec<_>>(), [0, 3, 1, 6, 7], "{w}x{h}: the three, then What's new and About");
-            assert_eq!(page[..3].iter().map(|l| l.1.x).collect::<Vec<_>>(), row.iter().map(|l| l.1.x).collect::<Vec<_>>());
+            assert_eq!(page.iter().map(|l| l.0).collect::<Vec<_>>(), [0, 3, 1, 4, 6, 7], "{w}x{h}: the four, then What's new and About (Grimacs once)");
+            assert_eq!(page[..4].iter().map(|l| l.1.x).collect::<Vec<_>>(), row.iter().map(|l| l.1.x).collect::<Vec<_>>());
             close_modal(&mut a);
         }
         library_free(&mut a);
         canvas_free(&mut a.screen);
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    // Grimacs on the home row (#524): the fourth built-in, after Share, its icon the Hungry Tome at the launcher's icon
+    // side, and on the All apps page once (the page is the row's launchers). On the smallest display (1404x1872) and
+    // the 1920x2560 one the four fit before Show All, which stays in the last slot, upright and sideways.
+    #[test]
+    fn grimacs_is_on_the_home_row_and_once_on_the_apps_page() {
+        ui_init(300.0);
+        i18n_set("en");
+        let mut st = Settings::default();
+        settings_default(&mut st);
+        st.recent_apps.set("share,files");
+        let row = home_apps(&st);
+        let args: Vec<i32> = row.iter().map(|a| a.arg).collect();
+        assert_eq!(args[..4], [0, 3, 1, 4]);
+        assert_eq!(args.iter().filter(|&&a| a == 4).count(), 1, "Grimacs once");
+        let g = &row[3];
+        assert_eq!((g.label.as_str(), g.icon.glyph), ("Grimacs", IconKind::Keyboard));
+        let side = crate::globalui::gui_app_icon_side() as u16;
+        assert!(g.icon.image.as_ref().is_some_and(|i| i.w == side && i.h == side));
+        for (w, h) in [(1404, 1872), (1872, 1404), (1920, 2560), (2560, 1920)] {
+            let (slots, _, _) = app_row_slots(w);
+            let sq = home_row_squares(w, 4);
+            assert!(slots >= 5, "{w}x{h}: {slots} slots");
+            assert_eq!(sq.len(), 5, "{w}x{h}: the four and Show All");
+            assert!(sq.windows(2).all(|p| p[0].x < p[1].x), "{w}x{h}");
+            assert!(sq[4].x + sq[4].w <= w - margin(), "{w}x{h}: Show All inside the margin");
+        }
     }
 
     // The home's header (#332): no bat and nothing that opens What's new, at the top level as in a folder, in Gothic
@@ -13306,7 +14451,7 @@ mod tests {
         assert_eq!(lib(&mut a).modal, Modal::About);
         let note = lib(&mut a).about_note;
         close_modal(&mut a);
-        for theme in [UiTheme::Gothic, UiTheme::Classic] {
+        for theme in UiTheme::ALL {
             ui_set_theme(theme);
             for (folder, title, header) in [("", "Library", "title search settings"), ("School", "School", "back title search settings")] {
                 lib(&mut a).cur_folder.set(folder);
@@ -13337,7 +14482,8 @@ mod tests {
                 // The header's band is a plain header's: nothing drawn beside the title.
                 let (w, h) = (a.w, gui_status_h() + gui_head_h());
                 let mut plain = Canvas::default();
-                assert_eq!(canvas_init(&mut plain, w, h), 0);
+                // (as high as the screen: Retro's header draws its band of the page's panel, which goes to the foot)
+                assert_eq!(canvas_init(&mut plain, w, a.h), 0);
                 canvas_fill(&mut plain, Rect::new(0, 0, w, h), 255);
                 gui_header(&mut plain, w, title, !folder.is_empty(), &[(IconKind::Search, H_SEARCH), (IconKind::Gear, H_SETTINGS)]);
                 let row = |c: &Canvas, y: i32| (y * c.stride) as usize..(y * c.stride + w) as usize;
@@ -13435,7 +14581,7 @@ mod tests {
             i18n_set(lang);
             for size in 0..crate::status::STATUS_SIZES {
                 crate::globalui::gui_status_style(size, false);
-                for theme in [UiTheme::Gothic, UiTheme::Classic] {
+                for theme in UiTheme::ALL {
                     ui_set_theme(theme);
                     for (w, h) in [(1860, 2480), (2480, 1860)] {
                         a.w = w;
@@ -13467,9 +14613,11 @@ mod tests {
                                 assert!(hit.h == sq.h + crate::globalui::gui_app_label_gap() + crate::globalui::gui_app_label_line_h() || hit.h == apps_h(), "{at} {i}: one line or two: {hit:?}");
                                 // (the launcher's column: its step centred on the square, from its top to its room's foot)
                                 let col = Rect::new(sq.x + (sq.w - step) / 2, sq.y, step, apps_h());
+                                // (as much of it as is inside the page's panel, whose edge is in the margin)
+                                let col = crate::globalui::gui_page_inside(rect_intersect(col, Rect::new(0, 0, w, h)), gui_page_panel(w, h));
                                 let mut outside = Vec::new();
                                 for y in col.y..col.y + col.h {
-                                    for x in col.x.max(0)..(col.x + col.w).min(w) {
+                                    for x in col.x..col.x + col.w {
                                         if a.screen.px[(y * a.screen.stride + x) as usize] < 255 && !rect_contains(hit, x, y) {
                                             outside.push((x, y));
                                         }
@@ -13498,6 +14646,50 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
     }
 
+    // The dark segment of a strip (Pen feel's tools, its eraser's choices) reaches the strip's outline at its ends, in
+    // every theme: from the outline's first black pixel on, a row of it has no white.
+    #[test]
+    fn a_strips_picked_end_leaves_no_white_inside_its_outline() {
+        assert_eq!(font_init(), 0);
+        let was = ui_theme();
+        for dpi in [300.0, 212.0, 331.0] {
+            ui_init(dpi);
+            for theme in UiTheme::ALL {
+                ui_set_theme(theme);
+                for (n, on) in [(8, 0), (8, 7), (3, 0), (3, 2), (1, 0)] {
+                    let mut c = Canvas::default();
+                    assert_eq!(canvas_init(&mut c, 1000, 200), 0);
+                    canvas_fill(&mut c, Rect::new(0, 0, 1000, 200), 255);
+                    let r = Rect::new(20, 30, 960, ui_px(118.0));
+                    let s = settings_strip(&mut c, r, n, on)[on as usize];
+                    for y in r.y..r.y + r.h {
+                        let row: Vec<u8> = (s.x..s.x + s.w).map(|x| c.px[(y * c.stride + x) as usize]).collect();
+                        // (from the end that is the strip's; both, where the segment is the whole strip)
+                        let ends = [on == 0, on == n - 1];
+                        let from = if ends[0] { row.iter().position(|&p| p == 0).unwrap() } else { 0 };
+                        let to = if ends[1] { row.iter().rposition(|&p| p == 0).unwrap() } else { row.len() - 1 };
+                        assert!(row[from..=to].iter().all(|&p| p == 0), "{theme:?}, {dpi} dpi, segment {on} of {n}: white in row {}", y - r.y);
+                    }
+                    canvas_free(&mut c);
+                }
+            }
+        }
+        ui_init(300.0);
+        ui_set_theme(was);
+    }
+
+    // The same strip at three densities, in both themes (recorded on 65ab28c9).
+    #[cfg(all(target_arch = "aarch64", target_os = "macos"))] // (the machine the values were recorded on)
+    #[test]
+    fn a_strip_draws_what_it_drew() {
+        let crcs = crate::theme::theme_crcs("a strip of segments", 1000, 700, |c| {
+            for (k, (n, on)) in [(8, 0), (8, 3), (8, 7), (3, -1)].into_iter().enumerate() {
+                settings_strip(c, Rect::new(20, 20 + 170 * k as i32, 960, ui_px(118.0)), n, on);
+            }
+        });
+        assert_eq!(crcs, [[0x098e79ff, 0xdceb0566], [0x5eba1391, 0xb0b714e7], [0x3d6c8fca, 0x140ee426]], "{crcs:#010x?}");
+    }
+
     // The home's bands at every status bar size, upright and sideways, in both themes, in English and in Polish (whose
     // Show All takes two lines in Gothic) (#332): the title rule has as much paper over it as under it, and so has the
     // section break between the row's lowest name and the chips; the foot rule leaves 40 px of paper over the + button,
@@ -13522,7 +14714,7 @@ mod tests {
         for (size, lang) in (0..crate::status::STATUS_SIZES).flat_map(|n| [(n, "en"), (n, "pl")]) {
             crate::globalui::gui_status_style(size, false);
             i18n_set(lang);
-            for theme in [UiTheme::Gothic, UiTheme::Classic] {
+            for theme in UiTheme::ALL {
                 ui_set_theme(theme);
                 for (w, h) in [(1860, 2480), (2480, 1860), (1986, 2648), (2648, 1986)] {
                     a.w = w;
@@ -13534,7 +14726,12 @@ mod tests {
                     let buttons_end = gui_status_h() + (gui_head_h() + gui_top_button_h()) / 2;
                     let (over, under) = (title_rule_y() - buttons_end, apps_top() - title_rule_y() - gui_title_rule_h());
                     assert!((over - under).abs() <= 1, "{at}: the title rule {over} {under}");
-                    assert_eq!(over.min(under), if theme == UiTheme::Gothic { ui_px(32.0) } else { ui_px(36.0) }, "{at}");
+                    let paper = match theme {
+                        UiTheme::Gothic => 32.0,
+                        UiTheme::Classic => 36.0,
+                        UiTheme::Retro => 31.0,
+                    };
+                    assert_eq!(over.min(under), ui_px(paper), "{at}");
                     let fab = fab_rect(w, h);
                     assert_eq!(fab.y - (foot_rule_y(w, h) + gui_title_rule_h()), ui_px(40.0), "{at}: 40 px over the + button");
                     assert_eq!(probe(&mut a, "home.marks_in_hits"), "0", "{at}: {}", probe(&mut a, "home.marks"));
@@ -13542,18 +14739,20 @@ mod tests {
                     assert_eq!(marks.iter().map(|m| m.0).collect::<Vec<_>>(), ["title", "break", "light", "foot"], "{at}");
                     assert!(marks.windows(2).all(|p| p[0].1 + p[0].2 < p[1].1), "{at}: top to bottom: {marks:?}");
                     // The title rule and the foot rule run from the screen's left edge to its right (#337), drawn
-                    // there to the first and the last column; the section break and the light rule from margin to
-                    // margin, paper beside them.
+                    // there to the first and the last column, or as far as the page's panel has room for them; the
+                    // section break and the light rule from margin to margin, paper beside them.
                     let mg = margin();
                     let ends: Vec<(i32, i32)> = marks.iter().map(|k| (k.3, k.4)).collect();
-                    assert_eq!(ends, [(0, w), (mg, w - mg), (mg, w - mg), (0, w)], "{at}");
+                    let (x0, x1) = crate::globalui::gui_page_span(w, gui_page_panel(w, h));
+                    assert_eq!(ends, [(x0, x1), (mg, w - mg), (mg, w - mg), (x0, x1)], "{at}");
                     let px = |x: i32, y: i32| a.screen.px[(y * a.screen.stride + x) as usize];
                     for k in [&marks[0], &marks[3]] {
                         let y = (k.1..k.1 + k.2).find(|&y| px(w / 2, y) == 0).unwrap_or(-1);
-                        assert!(y >= 0 && px(0, y) == 0 && px(w - 1, y) == 0, "{at}: {} at row {y}", k.0);
+                        assert!(y >= 0 && px(x0, y) == 0 && px(x1 - 1, y) == 0, "{at}: {} at row {y}", k.0);
                     }
                     let light = marks[2].1;
-                    assert_eq!((px(mg - 1, light), px(mg, light), px(w - mg, light)), (255, 136, 255), "{at}: the light rule");
+                    let gray = if theme == UiTheme::Retro { 0 } else { 136 }; // (its first dot)
+                    assert_eq!((px(mg - 1, light), px(mg, light), px(w - mg, light)), (255, gray, 255), "{at}: the light rule");
                     // The section break has as much paper over it, to the foot of the row's lowest name, as under it,
                     // to the chips, whether the names take one line or two.
                     let lines = lib(&mut a).home.label_lines.iter().copied().max().unwrap_or(1);
@@ -13628,6 +14827,24 @@ mod tests {
                 assert!(strip(&a) == bare, "{at}: Custom music's sheet in the bar's rows");
                 let mb = &lib(&mut a).mb;
                 assert!(mb.rect.y >= bar + ui_px(8.0) && mb.rect.y + mb.rect.h <= h - ui_px(8.0), "{at}: Custom music at {:?}", mb.rect);
+                // Custom layout (#493): its sheet over New notebook, and the New planner sheet from the + menu
+                musicbuild_free(&mut lib(&mut a).mb);
+                lib(&mut a).modal = Modal::New;
+                act(&mut a, &Hit { id: H_PAPER_LAYOUT, ..Default::default() });
+                assert_eq!(lib(&mut a).modal, Modal::Layout);
+                redraw(&mut a, RefreshMode::Ui);
+                assert!(strip(&a) == bare, "{at}: Custom layout's sheet in the bar's rows");
+                let r = lib(&mut a).lyb.rect;
+                assert!(r.y >= bar + ui_px(8.0) && r.y + r.h <= h - ui_px(8.0), "{at}: Custom layout at {r:?}");
+                layoutbuild_close(&mut lib(&mut a).lyb);
+                lib(&mut a).modal = Modal::None;
+                act(&mut a, &Hit { id: H_ADD_ACTION, arg: 3, ..Default::default() });
+                assert_eq!(lib(&mut a).modal, Modal::Planner);
+                redraw(&mut a, RefreshMode::Ui);
+                assert!(strip(&a) == bare, "{at}: New planner's sheet in the bar's rows");
+                let r = lib(&mut a).pls.rect;
+                assert!(r.y >= bar + ui_px(8.0) && r.y + r.h <= h - ui_px(8.0), "{at}: New planner at {r:?}");
+                plannersheet_close(&mut lib(&mut a).pls);
                 lib(&mut a).modal = Modal::None;
             }
         }
@@ -13662,6 +14879,132 @@ mod tests {
             }
         }
         crate::globalui::gui_status_style(1, false);
+    }
+
+    // One finger swiped across the cards turns their page (2.4, issue #440): left the next page, right the previous,
+    // as the arrows turn it (the same frame, the same refresh) and as in a notebook (fingershape.rs's swipe through
+    // gestures.ini's touch.1.left and right). At either end nothing is drawn at all. A short, slow or diagonal stroke,
+    // the pen, a palm and a second finger turn nothing; a swipe that ends on the card it began on does not open it, and
+    // a tap still does. Bound to nothing, or with gestures off, a swipe is no swipe here (its lift is as before); bound
+    // to an action the Library has not, it does nothing.
+    #[test]
+    fn a_finger_swiped_across_the_cards_turns_their_page() {
+        // (the bar shows the minute: held, or a minute turning between two pictures below tells them apart, #622)
+        crate::light::test_wall_clock(Some(1_700_000_000));
+        let root = std::env::temp_dir().join(format!("grimoire-home-swipe-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        assert_eq!(store_init(root.to_str().unwrap()), 0);
+        assert_eq!(store_add_folder("Shelf"), 0);
+        for i in 0..20 {
+            let mut nb = NotebookInfo::default();
+            assert_eq!(store_create(&format!("N{i:02}"), "", PAPER_BLANK, &mut nb), 0);
+        }
+        let mut a = pen_record_app();
+        a.scr = ScreenId::Library;
+        settings_default(&mut a.settings);
+        assert!(a.settings.gestures);
+        lib(&mut a).modal = Modal::None;
+        reload(&mut a);
+        redraw(&mut a, RefreshMode::Ui);
+        let (w, h) = (a.w, a.h);
+        let pages = (lib(&mut a).items.len() as i32 + per_page(&a) - 1) / per_page(&a);
+        assert_eq!(pages, 3, "21 cards, 8 a page");
+        let ev = |type_: InType, x: i32, y: i32, t_ms: u32, value: i32| InEvent { type_, x: x as f32, y: y as f32, t_ms, value, ..Default::default() };
+        let clock = std::cell::Cell::new(10_000u32);
+        // a straight path of a finger (or the pen) over `ms`, a move every 13 ms, 2 s after the last
+        let stroke = |a: &mut App, (down, mv, up): (InType, InType, InType), (x0, y0): (i32, i32), (x1, y1): (i32, i32), ms: u32, value: i32| {
+            let t = clock.get() + 2000;
+            clock.set(t + ms);
+            library_event(a, &ev(down, x0, y0, t, value));
+            let n = (ms / 13).max(1);
+            for i in 1..=n {
+                let (x, y) = (x0 + (x1 - x0) * i as i32 / n as i32, y0 + (y1 - y0) * i as i32 / n as i32);
+                library_event(a, &ev(mv, x, y, t + ms * i / n, value));
+            }
+            library_event(a, &ev(up, x1, y1, t + ms, 0));
+        };
+        let finger = (InType::TouchDown, InType::TouchMove, InType::TouchUp);
+        let pen = (InType::PenDown, InType::PenMove, InType::PenUp);
+        let c0 = card_rect(w, h, 0);
+        let cy = c0.y + c0.h / 3;
+        let page = |a: &mut App| lib(a).page;
+        // left: the next page, as the arrow draws it, the whole screen refreshed as the arrow refreshes it
+        a.dirty = RECT_EMPTY;
+        stroke(&mut a, finger, (1500, cy), (600, cy + 20), 200, 0);
+        assert_eq!(page(&mut a), 1);
+        assert_eq!((a.dirty, a.dirty_mode), (Rect::new(0, 0, w, h), RefreshMode::Ui));
+        assert_eq!(a.scr, ScreenId::Library);
+        let swiped = a.screen.px.clone();
+        act(&mut a, &Hit { id: H_PREV, ..Default::default() });
+        act(&mut a, &Hit { id: H_NEXT, ..Default::default() });
+        assert!(a.screen.px == swiped, "the arrow's page 2 is the swipe's");
+        stroke(&mut a, finger, (1500, cy), (600, cy), 200, 0);
+        assert_eq!(page(&mut a), 2, "the last page");
+        // past the last page: nothing turns and nothing is drawn (it began where the last page has no card)
+        let empty = card_rect(w, h, 7);
+        assert!(!lib(&mut a).hits.h.iter().any(|h| h.id == H_CARD && rect_contains(h.r, empty.x + empty.w - 20, empty.y + 100)));
+        a.dirty = RECT_EMPTY;
+        stroke(&mut a, finger, (empty.x + empty.w - 20, empty.y + 100), (empty.x + empty.w - 920, empty.y + 100), 200, 0);
+        assert_eq!(page(&mut a), 2);
+        assert!(rect_is_empty(a.dirty), "nothing drawn at the end: {:?}", a.dirty);
+        // right, beginning and ending on one card: the previous page, the card not opened
+        let gate = fs_mm_px(FS_GATES.swipe_mm10, (a.dpi / 25.4 * 100.0).round() as i32);
+        assert!(c0.w - 30 > gate, "a card is wider than a swipe: {} px, {gate}", c0.w);
+        stroke(&mut a, finger, (c0.x + 10, cy), (c0.x + c0.w - 20, cy), 150, 0);
+        assert_eq!(page(&mut a), 1);
+        assert!(lib(&mut a).pressed.is_none());
+        assert_eq!((a.scr, probe(&mut a, "folder")), (ScreenId::Library, String::new()), "no card opened");
+        // too short, too slow, diagonal, up, the pen, a palm: nothing turns
+        stroke(&mut a, finger, (1000, cy), (700, cy), 150, 0);
+        stroke(&mut a, finger, (1500, cy), (600, cy), 1200, 0);
+        stroke(&mut a, finger, (1400, cy), (900, cy + 500), 200, 0);
+        stroke(&mut a, finger, (1000, cy + 600), (1000, cy), 200, 0);
+        stroke(&mut a, pen, (1500, cy), (600, cy), 200, 0);
+        stroke(&mut a, finger, (1500, cy), (600, cy), 200, TOUCH_F_BROAD);
+        assert_eq!(page(&mut a), 1);
+        // a second finger came: the first finger's stream ends off the screen, and nothing turns
+        let t = clock.get() + 2000;
+        clock.set(t + 200);
+        library_event(&mut a, &ev(InType::TouchDown, 1500, cy, t, 0));
+        for i in 1..=12 {
+            library_event(&mut a, &ev(InType::TouchMove, 1500 - 70 * i, cy, t + 13 * i as u32, 0));
+        }
+        library_event(&mut a, &ev(InType::TouchUp, -10000, -10000, t + 170, TOUCH_F_CANCEL));
+        assert_eq!(page(&mut a), 1);
+        // on the arrows, the + button or the chips a swipe is not the cards'
+        let (pr, ..) = pager_rects(w, h);
+        stroke(&mut a, finger, (pr.x + 900, pr.y + pr.h / 2), (pr.x + 20, pr.y + pr.h / 2), 200, 0);
+        assert_eq!(page(&mut a), 1);
+        // touch.1.left bound to nothing: no swipe here either; to Zoom in: nothing (the Library has no zoom); gestures off:
+        // no swipe
+        let left = GestureKey::Touch { fingers: 1, kind: TouchKind::Left };
+        gesturemap_set(&mut a.gestures, left, SHORTCUT_NONE);
+        stroke(&mut a, finger, (1500, cy), (600, cy), 200, 0);
+        assert_eq!(page(&mut a), 1);
+        gesturemap_set(&mut a.gestures, left, SHORTCUT_ZOOM_IN);
+        assert_eq!(swipe_action(&a, FsSwipe::Left), SHORTCUT_ZOOM_IN);
+        stroke(&mut a, finger, (1500, cy), (600, cy), 200, 0);
+        assert_eq!((page(&mut a), lib(&mut a).modal, a.scr), (1, Modal::None, ScreenId::Library));
+        gesturemap_defaults(&mut a.gestures);
+        a.settings.gestures = false;
+        stroke(&mut a, finger, (1500, cy), (600, cy), 200, 0);
+        assert_eq!(page(&mut a), 1);
+        a.settings.gestures = true;
+        stroke(&mut a, finger, (1500, cy), (600, cy), 200, 0);
+        assert_eq!(page(&mut a), 2, "on again");
+        stroke(&mut a, finger, (600, cy), (1500, cy), 200, 0);
+        assert_eq!(page(&mut a), 1);
+        // a tap still opens a card: the folder's
+        let at = lib(&mut a).items.iter().position(|it| it.is_folder).expect("the folder's card") as i32;
+        lib(&mut a).page = at / per_page(&a);
+        redraw(&mut a, RefreshMode::Ui);
+        let r = card_rect(w, h, at % per_page(&a));
+        stroke(&mut a, finger, (r.x + r.w / 2, r.y + r.h / 3), (r.x + r.w / 2 + 6, r.y + r.h / 3 + 4), 80, 0);
+        assert_eq!(probe(&mut a, "folder"), "Shelf", "tapped open");
+        crate::light::test_wall_clock(None);
+        library_free(&mut a);
+        canvas_free(&mut a.screen);
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     // The page arrows and "Page N of M" stand on the + button's centre line (#332; they were 27 px under it), upright
@@ -13712,7 +15055,7 @@ mod tests {
     #[test]
     fn a_cards_picture_is_clipped_to_the_cards_corners() {
         ui_init(300.0);
-        for theme in [UiTheme::Gothic, UiTheme::Classic] {
+        for theme in UiTheme::ALL {
             ui_set_theme(theme);
             let tb = Rect::new(20, 30, 402, 536);
             let (w, h) = (tb.x * 2 + tb.w, tb.y * 2 + tb.h);
@@ -13735,7 +15078,8 @@ mod tests {
                     }
                 }
             }
-            assert!(outside > w * h - tb.w * tb.h, "{theme:?}: the corners were counted");
+            // (Retro's are square: none of them is outside)
+            assert_eq!(outside > w * h - tb.w * tb.h, theme != UiTheme::Retro, "{theme:?}: the corners were counted");
             let mid = ((tb.y + tb.h / 2) * card.stride + tb.x + tb.w / 2) as usize;
             assert_eq!(card.px[mid], 0, "{theme:?}");
             canvas_free(&mut card);
@@ -13891,6 +15235,40 @@ mod tests {
         assert!(!lib(&mut a).kb.open && a.app_view.open);
         key(&mut a, 46);
         assert_eq!(lib(&mut a).kb.text.as_str(), "abc ", "nothing more typed with no keyboard open");
+        a.app_view.open = false;
+        library_free(&mut a);
+        canvas_free(&mut a.screen);
+    }
+
+    // A modifier alone is nothing to a keyboard of Grimoire's (#495): Shift pressed and let go types nothing and
+    // closes nothing, nor do the others; Shift with a letter types its capital, as before. With an app open under the
+    // keyboard, the modifier is part of the typing there and does not reach the app either.
+    #[test]
+    fn a_modifier_alone_types_nothing_and_shift_with_a_letter_types_its_capital() {
+        let mut a = pen_record_app();
+        a.scr = ScreenId::Library;
+        lib(&mut a).modal = Modal::None;
+        open_kb(&mut a, KbPurpose::NewName, "Name", b"ab");
+        let ev = |a: &mut App, type_: InType, code: i32, mods: i32| {
+            app_event(a, &InEvent { type_, value: code, key_mods: mods as u32, t_ms: now_ms(), ..Default::default() });
+        };
+        for (code, bit) in [(42, KEYMOD_SHIFT), (54, KEYMOD_SHIFT), (29, KEYMOD_CTRL), (97, KEYMOD_CTRL), (56, KEYMOD_ALT), (125, KEYMOD_META)] {
+            ev(&mut a, InType::Key, code, bit);
+            ev(&mut a, InType::KeyUp, code, 0);
+        }
+        assert_eq!(lib(&mut a).kb.text.as_str(), "ab", "nothing typed");
+        assert!(lib(&mut a).kb.open, "nor the keyboard closed");
+        ev(&mut a, InType::Key, 42, KEYMOD_SHIFT);
+        ev(&mut a, InType::Key, 46, KEYMOD_SHIFT);
+        ev(&mut a, InType::KeyUp, 46, KEYMOD_SHIFT);
+        ev(&mut a, InType::KeyUp, 42, 0);
+        assert_eq!(lib(&mut a).kb.text.as_str(), "abC", "Shift+C types C");
+        // an app open under it (no module here, so nothing of it runs): still nothing typed, and the keyboard stays
+        a.app_view.open = true;
+        ev(&mut a, InType::Key, 42, KEYMOD_SHIFT);
+        ev(&mut a, InType::KeyUp, 42, 0);
+        assert_eq!(lib(&mut a).kb.text.as_str(), "abC");
+        assert!(lib(&mut a).kb.open);
         a.app_view.open = false;
         library_free(&mut a);
         canvas_free(&mut a.screen);
@@ -14278,9 +15656,260 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
     }
 
+    // A card's cover shows no pressed look at its touch (2.4, issue #469): a finger that lands on it may yet swipe the
+    // page, and the look flashed the cover every swipe began on. Nothing is drawn at the down, for a finger or the pen,
+    // nor at a lift away from it; held still, its menu opens; tapped, it opens. The card's "..." keeps its look.
+    #[test]
+    fn a_cover_shows_no_pressed_look_at_its_touch() {
+        let root = std::env::temp_dir().join(format!("grimoire-cover-quiet-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        assert_eq!(store_init(root.to_str().unwrap()), 0);
+        for (name, folder) in [("A", ""), ("B", "School")] {
+            let mut nb = NotebookInfo::default();
+            assert_eq!(store_create(name, folder, PAPER_BLANK, &mut nb), 0);
+        }
+        let mut a = pen_record_app();
+        a.scr = ScreenId::Library;
+        settings_default(&mut a.settings);
+        lib(&mut a).modal = Modal::None;
+        reload(&mut a);
+        redraw(&mut a, RefreshMode::Ui);
+        let rest = a.screen.px.clone();
+        let hit = |a: &mut App, id: i32, idx: i32| lib(a).hits.h.iter().find(|h| h.id == id && h.arg == idx).map(|h| h.r).expect("drawn");
+        let mid = |r: Rect| (r.x + r.w / 2, r.y + r.h / 2);
+        let ev = |type_: InType, (x, y): (i32, i32), t_ms: u32| InEvent { type_, x: x as f32, y: y as f32, t_ms, ..Default::default() };
+        let folder = lib(&mut a).items.iter().position(|it| it.is_folder).expect("the folder's card") as i32;
+        let book = lib(&mut a).items.iter().position(|it| !it.is_folder && !it.is_files).expect("A's card") as i32;
+        // a finger on A's cover, lifted away from it: nothing drawn at either end, nothing opened
+        a.dirty = RECT_EMPTY;
+        let cover = hit(&mut a, H_CARD, book);
+        library_event(&mut a, &ev(InType::TouchDown, mid(cover), 1000));
+        assert!(lib(&mut a).pressed.is_some_and(|h| h.id == H_CARD), "the cover is pressed");
+        assert!(a.screen.px == rest && rect_is_empty(a.dirty), "no look at the touch: {:?}", a.dirty);
+        library_event(&mut a, &ev(InType::TouchMove, (900, 60), 1100));
+        library_event(&mut a, &ev(InType::TouchUp, (900, 60), 1150));
+        assert!(a.screen.px == rest && rect_is_empty(a.dirty), "nothing to take off at the lift: {:?}", a.dirty);
+        assert_eq!((a.scr, lib(&mut a).modal), (ScreenId::Library, Modal::None));
+        // the pen: the same
+        library_event(&mut a, &ev(InType::PenDown, mid(cover), 3000));
+        assert!(lib(&mut a).pressed.is_some() && a.screen.px == rest && rect_is_empty(a.dirty), "the pen's touch");
+        library_event(&mut a, &ev(InType::PenMove, (900, 60), 3100));
+        library_event(&mut a, &ev(InType::PenUp, (900, 60), 3150));
+        assert!(a.screen.px == rest && rect_is_empty(a.dirty));
+        // held still: its menu, as before
+        library_event(&mut a, &ev(InType::TouchDown, mid(cover), 5000));
+        assert!(a.screen.px == rest);
+        let at = lib(&mut a).pressed_at;
+        library_tick(&mut a, at.wrapping_add(HOLD_MS + 5));
+        assert_eq!((lib(&mut a).modal, lib(&mut a).target), (Modal::More, book), "held: its menu");
+        library_event(&mut a, &ev(InType::TouchUp, mid(cover), 5700));
+        assert_eq!(lib(&mut a).modal, Modal::More, "the lift after the hold does nothing");
+        lib(&mut a).modal = Modal::None;
+        redraw(&mut a, RefreshMode::Ui);
+        assert!(a.screen.px == rest);
+        // the card's "...": pressed, it shows the look, and the lift away takes it off
+        a.dirty = RECT_EMPTY;
+        let more = hit(&mut a, H_CARD_MORE, book);
+        library_event(&mut a, &ev(InType::TouchDown, mid(more), 7000));
+        assert!(a.screen.px != rest, "the \"...\" keeps its look");
+        library_event(&mut a, &ev(InType::TouchMove, (900, 60), 7100));
+        library_event(&mut a, &ev(InType::TouchUp, (900, 60), 7150));
+        assert!(a.screen.px == rest && a.dirty == more, "taken off at the lift: {:?}", a.dirty);
+        // tapped: the folder's cover opens it
+        a.dirty = RECT_EMPTY;
+        let cover = hit(&mut a, H_CARD, folder);
+        library_event(&mut a, &ev(InType::TouchDown, mid(cover), 9000));
+        assert!(a.screen.px == rest && rect_is_empty(a.dirty));
+        library_event(&mut a, &ev(InType::TouchUp, mid(cover), 9080));
+        assert_eq!(probe(&mut a, "folder"), "School", "tapped open");
+        library_free(&mut a);
+        canvas_free(&mut a.screen);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
     // A gesture bound to files or home (gestures.ini) acts while Files is up, as its key does: home leaves Files for
     // the Library's top, files goes to Files' root. And the Files card is no menu's notebook: a menu's target that
     // lands on it reads as none.
+    // The new-note action (2.4, no default key): from the Library, Files not up, a new text note in Grimoire's notes
+    // folder, open in front, as Files' New text note makes one; Back from it goes to Files at that folder, where such
+    // notes are listed (an empty one is let go of as it closes). From Files, the same. Under a sheet, nothing.
+    #[test]
+    fn new_note_makes_a_note_from_the_library_and_from_files() {
+        let root = std::env::temp_dir().join(format!("grimoire-new-note-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("documents")).unwrap();
+        std::env::set_var("GRIMOIRE_STORAGE", &root);
+        assert_eq!(store_init(root.join("grimoire").to_str().unwrap()), 0);
+        let mut a = pen_record_app();
+        crate::textnote::textnote_init(&mut a);
+        a.scr = ScreenId::Library;
+        settings_default(&mut a.settings);
+        lib(&mut a).modal = Modal::None;
+        reload(&mut a);
+        let notes = || std::fs::read_dir(root.join("grimoire/notes")).map(|d| d.count()).unwrap_or(0);
+        assert!(!files_shown(&a));
+        assert!(library_shortcut(&mut a, SHORTCUT_NEW_NOTE));
+        assert_eq!((a.scr, notes()), (ScreenId::Text, 1));
+        crate::textnote::textnote_back(&mut a);
+        assert_eq!((a.scr, notes()), (ScreenId::Library, 0), "the empty note let go of");
+        assert!(files_shown(&a), "Back: Files");
+        let (mut out, h) = (String::new(), a.h);
+        assert!(lib(&mut a).files.probe(h, "place", &mut out) && out == "grimoire/notes", "{out}");
+        // from Files
+        assert!(library_shortcut(&mut a, SHORTCUT_NEW_NOTE));
+        assert_eq!((a.scr, notes()), (ScreenId::Text, 1));
+        crate::textnote::textnote_back(&mut a);
+        assert!(files_shown(&a));
+        files_close(&mut a, true);
+        // under a sheet: nothing
+        lib(&mut a).modal = Modal::Settings;
+        assert!(!library_shortcut(&mut a, SHORTCUT_NEW_NOTE));
+        assert_eq!((a.scr, notes()), (ScreenId::Library, 0));
+        crate::textnote::textnote_free(&mut a);
+        library_free(&mut a);
+        canvas_free(&mut a.screen);
+        std::env::remove_var("GRIMOIRE_STORAGE");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    // A batch on the items selected at work in Files (2.4, issue #481, the review's): no key leaves Files or turns its
+    // screens (home, new-note, files, Back, the page keys), each taken and nothing done. The Library left meanwhile
+    // (as Grimoire quits) ends it within a second or so: the folder it reached first, home, is Notebooks in
+    // settings.ini, the items not reached stay, its staying notice is gone, and Files is closed.
+    #[test]
+    fn a_files_batch_holds_the_keys_and_ends_as_the_library_is_left() {
+        let root = std::env::temp_dir().join(format!("grimoire-files-batch-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("documents")).unwrap();
+        std::fs::create_dir_all(root.join("grimoire/photos/Trip")).unwrap();
+        for k in 1..=12 {
+            std::fs::write(root.join(format!("grimoire/photos/q{k:02}.jpg")), b"jpg").unwrap();
+        }
+        std::env::set_var("GRIMOIRE_STORAGE", &root);
+        assert_eq!(store_init(root.join("grimoire").to_str().unwrap()), 0);
+        let mut a = pen_record_app();
+        a.scr = ScreenId::Library;
+        settings_default(&mut a.settings);
+        lib(&mut a).modal = Modal::None;
+        reload(&mut a);
+        assert!(files_place(&mut a));
+        let home = Home::Files(StoragePath::new(b"grimoire/photos/Trip").unwrap());
+        a.settings.home.set(&home.value());
+        assert!(with_files(&mut a, |b, _| {
+            b.set_home(home.clone());
+            b.go(StoragePath::new(b"grimoire/photos").unwrap()) && {
+                b.select_begin(None);
+                b.select_all_or_none();
+                b.selected_count() == 13 && b.test_trash_selected(200)
+            }
+        }));
+        for k in [SHORTCUT_HOME, SHORTCUT_NEW_NOTE, SHORTCUT_FILES, SHORTCUT_BACK, SHORTCUT_NEXT_PAGE] {
+            assert!(library_shortcut(&mut a, k), "{k}");
+            assert!(files_shown(&a) && lib(&mut a).files.batch_running(), "{k}");
+        }
+        assert_eq!(a.scr, ScreenId::Library);
+        app_notice(&mut a, NoticeKey::Batch, "Moving to the trash: 1 of 13...");
+        // the Library left, as Grimoire quits
+        let t0 = real_now_ms();
+        library_leave(&mut a);
+        assert!(real_now_ms().wrapping_sub(t0) < 1800, "a second or so");
+        assert!(!lib(&mut a).files.open && !lib(&mut a).files.batch_running());
+        assert_eq!(app_notice_asked(&a, NoticeKey::Batch), "");
+        assert_eq!(a.settings.home.as_str(), "", "home followed Trip to the trash");
+        assert!(!root.join("grimoire/photos/Trip").exists());
+        let left = std::fs::read_dir(root.join("grimoire/photos")).unwrap().count();
+        assert!((1..13).contains(&left), "the items not reached stay: {left}");
+        library_free(&mut a);
+        canvas_free(&mut a.screen);
+        std::env::remove_var("GRIMOIRE_STORAGE");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    // The All apps page's tiles go back to it (the owner on 2.4.0-beta.1: "yes apps tiles should return to apps"):
+    // Files opened from the page comes back to it on Back at its root (after a folder, one Back a level), and the
+    // Package Store on its Back (the library's Back, Esc, its list's Back) while its X closes it to the Library. Opened
+    // from the home row or the files action, Files' and the Store's Back go to the Library as before, also after a
+    // tile of the page was left by the home action. (Share and an installed app: z_apps_back.)
+    #[test]
+    fn apps_tiles_go_back_to_the_apps_page() {
+        let root = std::env::temp_dir().join(format!("grimoire-apps-tiles-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("documents")).unwrap();
+        std::env::set_var("GRIMOIRE_STORAGE", &root);
+        std::env::set_var("GRIMOIRE_PACKAGE_STORE_OFFLINE", "1");
+        assert_eq!(store_init(root.join("grimoire").to_str().unwrap()), 0);
+        let mut a = pen_record_app();
+        a.scr = ScreenId::Library;
+        settings_default(&mut a.settings);
+        lib(&mut a).modal = Modal::None;
+        reload(&mut a);
+        let tap = |a: &mut App, id: i32, arg: i32| act(a, &Hit { id, arg, ..Default::default() });
+        let modal = |a: &mut App| lib(a).modal;
+        // Files, from the page and from the home row
+        for from_apps in [true, false] {
+            lib(&mut a).modal = Modal::None;
+            if from_apps {
+                tap(&mut a, H_APPS, 0);
+            }
+            tap(&mut a, H_APP, 0);
+            assert!(files_shown(&a) && modal(&mut a) == Modal::None, "{from_apps}");
+            // (in a folder: Back walks up to Files' root first, Files staying)
+            assert!(lib(&mut a).files.go(crate::fsview::StoragePath::new(b"documents").unwrap()));
+            assert!(library_back(&mut a));
+            assert!(files_shown(&a) && modal(&mut a) == Modal::None, "{from_apps}: a folder's Back stays in Files");
+            for _ in 0..4 {
+                if !files_shown(&a) {
+                    break;
+                }
+                assert_eq!(modal(&mut a), Modal::None);
+                assert!(library_back(&mut a));
+            }
+            assert!(!files_shown(&a));
+            assert_eq!(modal(&mut a), if from_apps { Modal::Apps } else { Modal::None }, "Files' Back ({from_apps})");
+        }
+        // Files from the page left by the home action; then from the files action: Back is the Library
+        lib(&mut a).modal = Modal::None;
+        tap(&mut a, H_APPS, 0);
+        tap(&mut a, H_APP, 0);
+        assert!(files_shown(&a));
+        assert!(library_shortcut(&mut a, SHORTCUT_HOME) && !files_shown(&a));
+        assert!(library_shortcut(&mut a, SHORTCUT_FILES) && files_shown(&a));
+        assert!(library_back(&mut a) && !files_shown(&a));
+        assert_eq!(modal(&mut a), Modal::None, "the files action's Files: Back is the Library");
+        // the Package Store from the page: each Back comes back to it, its X closes it
+        for way in ["back", "esc", "list-back", "x"] {
+            lib(&mut a).modal = Modal::None;
+            tap(&mut a, H_APPS, 0);
+            tap(&mut a, H_APP, 3);
+            assert!(modal(&mut a) == Modal::Store && a.store.open, "{way}");
+            match way {
+                "back" => assert!(library_back(&mut a)),
+                "esc" => assert!(library_modal_key(&mut a, 1)),
+                "list-back" => crate::packagestore::store_back(&mut a),
+                _ => {
+                    redraw(&mut a, RefreshMode::Ui);
+                    let (x, y) = crate::packagestore::store_control_point(&a.store, "close").expect("the Store's X");
+                    for (ph, type_) in [(0, InType::TouchDown), (2, InType::TouchUp)] {
+                        crate::packagestore::store_pointer(&mut a, ph, &InEvent { type_, x, y, ..Default::default() });
+                    }
+                }
+            }
+            assert!(!a.store.open, "{way}");
+            assert_eq!(modal(&mut a), if way == "x" { Modal::None } else { Modal::Apps }, "the Store's {way}");
+        }
+        // the Package Store from the home row: Back is the Library
+        lib(&mut a).modal = Modal::None;
+        tap(&mut a, H_APP, 3);
+        assert_eq!(modal(&mut a), Modal::Store);
+        assert!(library_back(&mut a));
+        assert_eq!(modal(&mut a), Modal::None, "the home row's Store: Back is the Library");
+        library_free(&mut a);
+        canvas_free(&mut a.screen);
+        std::env::remove_var("GRIMOIRE_PACKAGE_STORE_OFFLINE");
+        std::env::remove_var("GRIMOIRE_STORAGE");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
     #[test]
     fn files_gestures_act_in_files_and_the_card_is_no_target() {
         let root = std::env::temp_dir().join(format!("grimoire-files-gestures-{}", std::process::id()));
@@ -14879,6 +16508,77 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
     }
 
+    // The Graph Grimacs opened (C-c n g, #492): the note's dot picked; however it closes (a Close result, go-back,
+    // the index-map key, its gesture) Grimacs comes back and the field is cleared. A note's Open that Grimacs does not
+    // take (its stub) shows the Graph again, still Grimacs's. A Graph opened afresh is the Library's again.
+    #[test]
+    fn the_graph_grimacs_opened_closes_back_to_grimacs() {
+        use crate::roamgraph::{roamgraph_inject, roamgraph_parse_spec};
+        let root = std::env::temp_dir().join(format!("grimoire-graph-grimacs-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        assert_eq!(store_init(root.to_str().unwrap()), 0);
+        mapview_forget_all_ini();
+        let mut x = NotebookInfo::default();
+        assert_eq!(store_create("X", "", PAPER_BLANK, &mut x), 0);
+        let mut n = 0;
+        while libindex_step() {
+            n += 1;
+            assert!(n < 10_000);
+        }
+        roamgraph_inject(Some(roamgraph_parse_spec(&format!("N1=Waves;N2=Tides;N1>N2;N2>{}:{}", x.id.as_str(), x.page_ids[0]))));
+        let mut a = pen_record_app();
+        crate::grimacs::grimacs_init(&mut a);
+        lib(&mut a).modal = Modal::None;
+        a.scr = ScreenId::Grimacs;
+        let note = |a: &mut App| {
+            let mut out = String::new();
+            mapview_probe(&lib(a).map, "selected.note", &mut out);
+            out
+        };
+        assert!(library_graph_from_grimacs(&mut a, "N1"));
+        assert_eq!(a.scr, ScreenId::Library);
+        assert!(graph_shown(&a) && lib(&mut a).map_grimacs);
+        assert_eq!(note(&mut a), "N1");
+        graph_result(&mut a, MapResult::Target(FixedStr::from_str("id:N1")));
+        assert_eq!(a.scr, ScreenId::Library);
+        assert!(graph_shown(&a) && lib(&mut a).map_grimacs, "the Graph again, still Grimacs's");
+        assert_eq!(note(&mut a), "N1", "the dot picked again");
+        type Close = fn(&mut App);
+        let ways: [(&str, Close); 4] = [
+            ("Close", |a| graph_result(a, MapResult::Close)),
+            ("go-back", |a| assert!(library_shortcut(a, SHORTCUT_GO_BACK))),
+            ("index-map", |a| assert!(library_shortcut(a, SHORTCUT_INDEX_MAP))),
+            ("gesture", |a| graph_event(a, &InEvent { type_: InType::Gesture, value: G_2_DOWN, ..Default::default() })),
+        ];
+        for (what, close) in ways {
+            if a.scr != ScreenId::Grimacs {
+                app_switch(&mut a, ScreenId::Grimacs);
+            }
+            assert!(library_graph_from_grimacs(&mut a, "N2"), "{what}");
+            assert_eq!(note(&mut a), "N2", "{what}");
+            close(&mut a);
+            assert_eq!(a.scr, ScreenId::Grimacs, "{what}");
+            assert!(!lib(&mut a).map_grimacs && !graph_shown(&a), "{what}");
+        }
+        // A Graph opened afresh (a flag left over from a way out that did not close it) closes to the Library.
+        app_switch(&mut a, ScreenId::Library);
+        lib(&mut a).map_grimacs = true;
+        assert!(graph_open(&mut a, None));
+        assert!(!lib(&mut a).map_grimacs);
+        graph_close(&mut a);
+        assert_eq!(a.scr, ScreenId::Library);
+        roamgraph_inject(None);
+        while bg_busy() {
+            let mut k = -1;
+            bg_poll_job(Some(&mut k), None);
+            sleep_ms(2);
+        }
+        mapview_forget_all_ini();
+        library_free(&mut a);
+        canvas_free(&mut a.screen);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
     // A library past the Graph of all notebooks' caps (here 10000 linked pages): the Graph from the Library says
     // so and opens the notebooks' browser, a notebook picked there is its Graph, and Back from the browser alone
     // is the Library (before, the Graph closed at once and showed nothing).
@@ -14993,8 +16693,8 @@ mod tests {
         assert_eq!(text, "no gesture");
         assert!(binding_row_index(GESTURES, 0, SHORTCUT_HOLD_ERASER).is_some());
         for action in [SHORTCUT_PEN_PAN, SHORTCUT_PEN_ZOOM] {
-            assert!(binding_row_index(GESTURES, 2, action).is_some());
-            assert!(binding_row_index(BUTTONS, 2, action).is_none());
+            assert!(binding_row_index(GESTURES, GROUP_PAGES, action).is_some());
+            assert!(binding_row_index(BUTTONS, GROUP_PAGES, action).is_none());
         }
     }
 
@@ -15129,7 +16829,7 @@ mod tests {
         assert!(lib(&mut a).gestures_reset_confirm);
         act(&mut a, &Hit { id: H_GESTURES_RESET_CANCEL, ..Default::default() });
         assert!(!lib(&mut a).gestures_reset_confirm);
-        lib(&mut a).gestures_group = 2;
+        lib(&mut a).gestures_group = GROUP_PAGES as i32;
         act(&mut a, &Hit { id: H_GESTURE_ROW, arg: 2, ..Default::default() });
         assert_eq!(lib(&mut a).record_action, SHORTCUT_ZOOM_OUT);
         assert_eq!(lib(&mut a).record_next_action, SHORTCUT_ZOOM_IN);
@@ -15206,6 +16906,72 @@ mod tests {
     // row takes taps again. A copy that ends while the sheet is in front is the sheet's to show, not a toast's, and
     // not while the pick is over it. Over a notebook's page (Settings opened from the editor) the sheet has no such
     // row, and its pages are counted without it.
+    /// The Font sheet's title and its sample's name are in the font highlighted: a family's and a font's of the
+    /// owner's own, in Classic and in Gothic, whose own row alone shows them in blackletter. The rest of the sheet's
+    /// chrome does not follow a font of the owner's own.
+    #[test]
+    fn the_font_sheets_title_is_in_the_font_shown() {
+        use crate::fontcheck::{facts_in_process, SafeFace};
+        use std::rc::Rc;
+        let mut a = pen_record_app();
+        a.scr = ScreenId::Library;
+        settings_default(&mut a.settings);
+        let noto = font_family_find(b"noto-sans").unwrap();
+        let atkinson = font_family_find(b"atkinson").unwrap();
+        let data = Rc::new(std::fs::read(concat!(env!("CARGO_MANIFEST_DIR"), "/../tests/fixtures/fonts/good/GrimoireTest-Regular.ttf")).unwrap());
+        let facts = facts_in_process(&data).unwrap();
+        let own = || OwnFont { regular: SafeFace::new(data.clone(), Rc::new(facts.clone()), false).unwrap(), bold: None };
+        // the pixels of the title's band right of Back (and the sample's name under it), and of the rows' heading
+        let looks = |a: &mut App| {
+            redraw(a, RefreshMode::Full);
+            let (w, u) = (a.screen.w, ui_px(1.0).max(1));
+            let part = |a: &App, r: Rect| -> Vec<u8> { (r.y..r.y + r.h).flat_map(|y| a.screen.px[(y * w + r.x) as usize..(y * w + r.x + r.w) as usize].to_vec()).collect() };
+            let top = gui_status_h();
+            let x = gui_margin() + gui_top_button_h() + ui_px(22.0);
+            let foot = top + gui_head_h();
+            [part(a, Rect::new(x, top, 500 * u, gui_head_h())), part(a, Rect::new(gui_margin() + ui_px(24.0), foot + ui_px(16.0), 700 * u, ui_px(90.0))), part(a, Rect::new(gui_margin(), foot + ui_px(300.0), 500 * u, ui_px(60.0)))]
+        };
+        for theme in UiTheme::ALL {
+            ui_set_theme(theme);
+            font_set_own(None);
+            let s = lib(&mut a);
+            s.modal = Modal::Font;
+            s.fonts.clear();
+            s.font_file = Default::default();
+            let mut seen = Vec::new();
+            for pick in [THEME_FONTS[theme as usize].default, Some(atkinson), Some(noto)] {
+                font_set_theme_family(theme, pick);
+                lib(&mut a).font_pick = pick;
+                seen.push(looks(&mut a));
+            }
+            for i in 0..2 {
+                assert!(seen[0][i] != seen[1][i] && seen[1][i] != seen[2][i] && seen[0][i] != seen[2][i], "{theme:?}, part {i}: each font its own look");
+            }
+            // one of the owner's own, in use
+            font_set_theme_family(theme, THEME_FONTS[theme as usize].default);
+            let plain = seen.swap_remove(0);
+            font_set_own(Some(own()));
+            let rel = "GrimoireTest-Regular.ttf";
+            lib(&mut a).font_file = rel.into();
+            lib(&mut a).fonts = vec![crate::userfonts::userfont_missing(rel)];
+            lib(&mut a).font_pick = None;
+            for loaded in [false, true] {
+                crate::userfonts::userfonts_test_in_use(loaded.then_some(rel));
+                let shown = looks(&mut a);
+                // (one the app has not loaded: its picture, and the title in the theme's default)
+                assert_eq!(shown[0] != plain[0], loaded, "{theme:?}: the title is in the font, once it is loaded");
+                assert!(shown[1] != plain[1] || !loaded, "{theme:?}: so is its name");
+                assert!(shown[0].iter().any(|&p| p < 128), "{theme:?}: there is a title");
+                assert!(shown[2] == plain[2], "{theme:?}: the rows' heading keeps the theme's default");
+            }
+            crate::userfonts::userfonts_test_in_use(None);
+            font_set_own(None);
+        }
+        ui_set_theme(UiTheme::Classic);
+        font_set_theme_family(UiTheme::Classic, Some(0));
+        font_set_theme_family(UiTheme::Gothic, None);
+    }
+
     #[test]
     fn the_font_sheets_add_a_font_row() {
         use crate::bgwork_copy::CopyTo;
@@ -15299,6 +17065,61 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
     }
 
+    // The Font sheet on every screen Grimoire has, upright and sideways, in both styles and at every size of the status
+    // bar: the built-in fonts' rows, then, with no fonts of the owner's own, the folder's text and the Add a font... row,
+    // all inside the screen and none over another. (#628: with two pixel fonts more, Gothic has seven rows of built-in
+    // ones, and on 1404 x 1872 the Add row ended under the screen's foot.) Where there is room, the built-in rows
+    // are as tall as the others.
+    #[test]
+    fn the_font_sheets_rows_are_all_on_the_screen() {
+        let root = std::env::temp_dir().join(format!("grimoire-font-rows-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("fonts")).unwrap();
+        std::env::set_var("GRIMOIRE_STORAGE", &root);
+        assert_eq!(store_init(root.join("grimoire").to_str().unwrap()), 0);
+        let mut a = pen_record_app();
+        a.scr = ScreenId::Library;
+        settings_default(&mut a.settings);
+        let mut lower = 0;
+        for size in 0..crate::status::STATUS_SIZES {
+            crate::globalui::gui_status_style(size, false);
+            for theme in UiTheme::ALL {
+                ui_set_theme(theme);
+                a.settings.theme = theme as i32;
+                for (w, h) in [(1404, 1872), (1872, 1404), (1860, 2480), (2480, 1860), (1920, 2560), (2560, 1920)] {
+                    (a.w, a.h) = (w, h);
+                    canvas_free(&mut a.screen);
+                    assert_eq!(canvas_init(&mut a.screen, w, h), 0);
+                    lib(&mut a).modal = Modal::Settings;
+                    act(&mut a, &Hit { id: H_SET_FONT, ..Default::default() });
+                    let at = format!("size {size} {theme:?} {w}x{h}");
+                    let rows = |id: i32| a.lib.as_ref().unwrap().hits.h.iter().filter(|h| h.id == id).map(|h| h.r).collect::<Vec<Rect>>();
+                    let (built, add) = (rows(H_FONT_PICK), rows(H_FONT_ADD));
+                    assert!(built.len() == font_builtin_rows().len() && add.len() == 1, "{at}: {} rows, {} to add", built.len(), add.len());
+                    let foot = built.iter().map(|r| r.y + r.h).max().unwrap();
+                    // (between them the heading, 80 px, and the folder's text, a row high)
+                    assert!(foot + ui_px(80.0 + 130.0) <= add[0].y, "{at}: {foot}, then {:?}", add[0]);
+                    assert!(add[0].y + add[0].h <= h && add[0].h == ui_px(130.0), "{at}: {:?}", add[0]);
+                    assert!(built.iter().enumerate().all(|(i, r)| built[..i].iter().all(|o| { let both = rect_intersect(*o, *r); both.w <= 0 || both.h <= 0 })), "{at}");
+                    assert!(built.iter().all(|r| r.h == built[0].h && r.h >= ui_px(80.0)), "{at}: {:?}", built[0]);
+                    if w.min(h) == 1404 {
+                        lower += (built[0].h < ui_px(130.0)) as i32;
+                    } else {
+                        assert_eq!(built[0].h, ui_px(130.0), "{at}");
+                    }
+                    font_sheet_closed(&mut a);
+                }
+            }
+        }
+        assert!(lower > 0);
+        crate::globalui::gui_status_style(0, false);
+        ui_set_theme(UiTheme::Gothic);
+        library_free(&mut a);
+        canvas_free(&mut a.screen);
+        std::env::remove_var("GRIMOIRE_STORAGE");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
     #[test]
     fn strtol10_reads_as_strtol() {
         assert_eq!(strtol10(b"3.luma"), (3, 1));
@@ -15315,37 +17136,60 @@ mod tests {
 
     #[test]
     fn the_buttons_groups_rows() {
-        assert_eq!(N_GROUPS, 7);
-        assert_eq!(group_row_count(0), 11); // (Select, 2.0.0-beta.2)
+        assert_eq!(N_GROUPS, 9); // (Selection and Pens, 2.4: the newer features' controls)
+        assert_eq!(group_row_count(GROUP_EDITING), 12); // (Select, 2.0.0-beta.2; Symmetry, 2.4)
+        // The selection's bar (2.4): Rotate left / right, the flips, Apply pen, Save sticker.
+        assert_eq!((GROUP_SELECTION, group_row_count(GROUP_SELECTION)), (7, 5)); // (after System: the groups before keep their places)
+        assert_eq!(ACTION_GROUPS[GROUP_SELECTION].probe, "selection");
+        let turn = learn_row_at(GROUP_SELECTION, 0).unwrap();
+        assert_eq!((turn.label, turn.act), (Some("Rotate left / right"), [SHORTCUT_ROTATE_LEFT, SHORTCUT_ROTATE_RIGHT]));
+        assert_eq!(learn_row_at(GROUP_SELECTION, 4).unwrap().act, [SHORTCUT_SAVE_STICKER, 0]);
+        assert_eq!((binding_row_count(BUTTONS, GROUP_SELECTION), binding_row_count(GESTURES, GROUP_SELECTION)), (5, 5));
         // the nine pens, Previous / next tool and in the picker, Smaller / larger size (2.2: the size keys)
-        assert_eq!(group_row_count(1), TOOL_PENS as usize + 3);
-        assert_eq!(group_row_count(1), GROUP_ROWS_MAX);
-        let size = learn_row_at(1, TOOL_PENS as usize + 2).unwrap();
+        assert_eq!(group_row_count(GROUP_TOOLS), TOOL_PENS as usize + 3);
+        assert_eq!(group_row_count(GROUP_TOOLS), GROUP_ROWS_MAX);
+        let size = learn_row_at(GROUP_TOOLS, TOOL_PENS as usize + 2).unwrap();
         assert_eq!((size.label, size.act), (Some("Smaller / larger size"), [SHORTCUT_SIZE_SMALLER, SHORTCUT_SIZE_LARGER]));
-        assert_eq!((binding_row_count(BUTTONS, 1), binding_row_count(GESTURES, 1)), (12, 12));
-        assert_eq!(binding_row_index(BUTTONS, 1, SHORTCUT_SIZE_LARGER), Some(11));
-        assert_eq!(binding_row_index(GESTURES, 1, SHORTCUT_SIZE_SMALLER), Some(11));
-        // (quick-size has no row: it is bound by name)
-        assert!((0..N_GROUPS).all(|g| binding_row_index(BUTTONS, g, SHORTCUT_QUICK_SIZE).is_none()));
+        assert_eq!((binding_row_count(BUTTONS, GROUP_TOOLS), binding_row_count(GESTURES, GROUP_TOOLS)), (12, 12));
+        assert_eq!(binding_row_index(BUTTONS, GROUP_TOOLS, SHORTCUT_SIZE_LARGER), Some(11));
+        assert_eq!(binding_row_index(GESTURES, GROUP_TOOLS, SHORTCUT_SIZE_SMALLER), Some(11));
+        // The pens' newer controls (2.4): the Shader (tool:shader, the Highlighter with that tip: Tools is full), the
+        // Spray's pattern, Previous / next saved pen, Save pen, Gray ink.
+        assert_eq!((GROUP_PENS, group_row_count(GROUP_PENS)), (8, 5));
+        assert_eq!(ACTION_GROUPS[GROUP_PENS].probe, "pens");
+        assert_eq!(binding_row_index(BUTTONS, GROUP_PENS, SHORTCUT_TOOL_BASE + TOOL_SHADER.0), Some(0));
+        assert_eq!(learn_row_at(GROUP_PENS, 2).unwrap().act, [SHORTCUT_SAVED_PEN_PREV, SHORTCUT_SAVED_PEN_NEXT]);
+        assert_eq!(learn_row_at(GROUP_PENS, 4).unwrap().act, [SHORTCUT_GRAY_INK, 0]);
+        // (quick-size has no row: it is bound by name; nor new-note, the Library's, as files and home)
+        for id in [SHORTCUT_QUICK_SIZE, SHORTCUT_NEW_NOTE, SHORTCUT_FILES, SHORTCUT_HOME] {
+            assert!((0..N_GROUPS).all(|g| binding_row_index(BUTTONS, g, id).is_none()));
+        }
         // Zoom and scrolling are Pages rows; Index owns links and naming.
-        assert_eq!(group_row_count(2), 11);
-        assert_eq!(binding_row_count(BUTTONS, 2), 9);
-        assert_eq!(binding_row_count(GESTURES, 2), 11);
-        assert_eq!(learn_row_at(2, 2).unwrap().act, [SHORTCUT_ZOOM_OUT, SHORTCUT_ZOOM_IN]);
-        assert_eq!(learn_row_at(2, 7).unwrap().act, [SHORTCUT_LANDSCAPE_FIT, 0]);
-        assert_eq!(learn_row_at(2, 8).unwrap().act, [SHORTCUT_GESTURE_NEW_PAGE, 0]);
-        assert_eq!(group_row_count(3), 7);
-        assert_eq!(ACTION_GROUPS[3].probe, "index");
-        assert_eq!(learn_row_at(3, 6).unwrap().act, [SHORTCUT_LINK_AREAS, 0]);
-        assert_eq!(group_row_count(4), 9);
-        assert!(learn_row_at(4, 9).is_none());
-        assert_eq!(group_row_count(5), 10);
-        assert_eq!(group_row_count(6), 6);
-        assert_eq!(binding_row_count(BUTTONS, 6), 4);
-        assert_eq!(binding_row_count(GESTURES, 0), 11); // Hold eraser is pen-only here; Select is there.
-        assert_eq!(binding_row_at(BUTTONS, 6, 1).unwrap().act, [SHORTCUT_LANGUAGE, 0]);
-        assert_eq!(learn_row_at(1, 0).unwrap().act, [SHORTCUT_TOOL_BASE + TOOL_ORDER[0].0, 0]);
-        assert_eq!(learn_row_at(1, TOOL_PENS as usize).unwrap().act, [SHORTCUT_PREV_TOOL, SHORTCUT_NEXT_TOOL]);
+        assert_eq!(group_row_count(GROUP_PAGES), 11);
+        assert_eq!(binding_row_count(BUTTONS, GROUP_PAGES), 9);
+        assert_eq!(binding_row_count(GESTURES, GROUP_PAGES), 11);
+        assert_eq!(learn_row_at(GROUP_PAGES, 2).unwrap().act, [SHORTCUT_ZOOM_OUT, SHORTCUT_ZOOM_IN]);
+        assert_eq!(learn_row_at(GROUP_PAGES, 7).unwrap().act, [SHORTCUT_LANDSCAPE_FIT, 0]);
+        assert_eq!(learn_row_at(GROUP_PAGES, 8).unwrap().act, [SHORTCUT_GESTURE_NEW_PAGE, 0]);
+        // (Index: Capture note's row last, 2.5, issue #492)
+        assert_eq!(group_row_count(GROUP_INDEX), 8);
+        assert_eq!(ACTION_GROUPS[GROUP_INDEX].probe, "index");
+        assert_eq!(learn_row_at(GROUP_INDEX, 6).unwrap().act, [SHORTCUT_LINK_AREAS, 0]);
+        assert_eq!(learn_row_at(GROUP_INDEX, 7).unwrap().act, [SHORTCUT_CAPTURE_NOTE, 0]);
+        // (Menus: Pixel art's row, issue #406, then Stickers', 2.4, then Grimacs', 2.5, issue #492: the twelfth,
+        // GROUP_ROWS_MAX)
+        assert_eq!(group_row_count(GROUP_MENUS), 12);
+        assert_eq!(learn_row_at(GROUP_MENUS, 9).unwrap().act, [SHORTCUT_PIXEL, 0]);
+        assert_eq!(learn_row_at(GROUP_MENUS, 10).unwrap().act, [SHORTCUT_STICKERS, 0]);
+        assert_eq!(learn_row_at(GROUP_MENUS, 11).unwrap().act, [SHORTCUT_GRIMACS, 0]);
+        assert!(learn_row_at(GROUP_MENUS, 12).is_none());
+        assert_eq!(group_row_count(GROUP_SCREEN), 10);
+        assert_eq!(group_row_count(GROUP_SYSTEM), 6);
+        assert_eq!(binding_row_count(BUTTONS, GROUP_SYSTEM), 4);
+        assert_eq!(binding_row_count(GESTURES, GROUP_EDITING), 12); // Hold eraser is pen-only here; Select and Symmetry are there.
+        assert_eq!(binding_row_at(BUTTONS, GROUP_SYSTEM, 1).unwrap().act, [SHORTCUT_LANGUAGE, 0]);
+        assert_eq!(learn_row_at(GROUP_TOOLS, 0).unwrap().act, [SHORTCUT_TOOL_BASE + TOOL_ORDER[0].0, 0]);
+        assert_eq!(learn_row_at(GROUP_TOOLS, TOOL_PENS as usize).unwrap().act, [SHORTCUT_PREV_TOOL, SHORTCUT_NEXT_TOOL]);
         for g in 0..N_GROUPS {
             for i in 0..group_row_count(g) {
                 let r = learn_row_at(g, i).unwrap();
@@ -15400,7 +17244,7 @@ mod tests {
         font_set_overflow_hook(Some(|text, need, have| panic!("{text:?} needs {need}px, has {have}px")));
         for language in ["en", "es"] {
             i18n_set(language);
-            for theme in [UiTheme::Gothic, UiTheme::Classic] {
+            for theme in UiTheme::ALL {
                 ui_set_theme(theme);
                 for (w, h) in [(1860, 2480), (2480, 1860)] {
                     let mut a = App { w, h, dpi: 300.0, ..Default::default() };
@@ -15426,7 +17270,7 @@ mod tests {
     #[test]
     fn buttons_rows_have_separate_reachable_touch_targets() {
         assert_eq!(font_init(), 0);
-        for theme in [UiTheme::Gothic, UiTheme::Classic] {
+        for theme in UiTheme::ALL {
             ui_set_theme(theme);
             for (w, h, dpi) in [(1860, 2480, 300.0), (1986, 2648, 320.0)] {
                 ui_init(dpi);
@@ -15515,7 +17359,7 @@ mod tests {
             .position(|c| c.items.iter().any(|it| it.id == settingsmenu::SettingId::Wifi))
             .expect("the Wi-Fi row's category") as i32;
         for lang in ["en", "es", "ja"] {
-            for theme in [UiTheme::Gothic, UiTheme::Classic] {
+            for theme in UiTheme::ALL {
                 for (w, h) in [(1860, 2480), (2480, 1860)] {
                     ui_init(300.0);
                     ui_set_theme(theme);
@@ -15554,7 +17398,7 @@ mod tests {
         assert_eq!(store_init(root.to_str().unwrap()), 0);
         assert_eq!(font_init(), 0);
         i18n_set("en");
-        for theme in [UiTheme::Gothic, UiTheme::Classic] {
+        for theme in UiTheme::ALL {
             for (w, h) in [(1860, 2480), (2480, 1860)] {
                 ui_init(300.0);
                 ui_set_theme(theme);
@@ -15566,7 +17410,7 @@ mod tests {
                     let want: Vec<i32> = cat
                         .items
                         .iter()
-                        .filter(|it| it.show.visible(theme == UiTheme::Classic, sys_services()))
+                        .filter(|it| settings_item_shown(it, sys_services()))
                         .map(|it| setting_hit(it.id))
                         .collect();
                     let mut got: Vec<i32> = Vec::new();
@@ -15842,7 +17686,7 @@ mod tests {
             dm.open = false;
             lib(&mut a).dm = dm;
             let pen = rows(&mut a, settings_cat_of(settingsmenu::SettingId::InkEdges));
-            assert!(pen.contains(&H_SET_INK) && pen.contains(&H_SET_PENS), "without sleep {without}: Pen's rows");
+            assert!(pen.contains(&H_SET_INK) && pen.contains(&H_SET_GRAY) && pen.contains(&H_SET_PENS), "without sleep {without}: Pen's rows");
         }
         test_services(None);
         library_free(&mut a);
@@ -15931,22 +17775,22 @@ mod tests {
         let lit = light_available(); // (the simulator has a front light, the host's build none)
         let hidden = [SHORTCUT_SLEEP_SCREEN, SHORTCUT_SLEEP, SHORTCUT_SLEEP_AFTER, SHORTCUT_BLUETOOTH_CONTROLLER, SHORTCUT_UPDATE_CHANNEL];
         let light_rows = if lit { 0 } else { 2 };
-        assert_eq!(binding_row_count(GESTURES, 5), 10 - light_rows);
+        assert_eq!(binding_row_count(GESTURES, GROUP_SCREEN), 10 - light_rows);
         if lit {
             // A light read without warmth keeps Warmth down / up (and a binding made there in sight).
             test_light_cached(10, -1);
-            assert_eq!(binding_row_count(GESTURES, 5), 10);
-            assert!(binding_row_index(GESTURES, 5, SHORTCUT_WARMTH_UP).is_some());
+            assert_eq!(binding_row_count(GESTURES, GROUP_SCREEN), 10);
+            assert!(binding_row_index(GESTURES, GROUP_SCREEN, SHORTCUT_WARMTH_UP).is_some());
             test_light_cached(-1, -1);
         }
-        assert_eq!((binding_row_count(GESTURES, 6), binding_row_count(BUTTONS, 6)), (6, 4));
+        assert_eq!((binding_row_count(GESTURES, GROUP_SYSTEM), binding_row_count(BUTTONS, GROUP_SYSTEM)), (6, 4));
         test_services(Some(Services::without("sleep,pairing,updates")));
         // Screen: no Sleep screen, no Sleep now. System: Gestures, Shortcuts and Language for gestures;
         // Gestures and Language for buttons.
-        assert_eq!(binding_row_count(GESTURES, 5), 8 - light_rows);
-        assert_eq!(binding_row_count(BUTTONS, 5), 8 - light_rows);
-        assert_eq!((binding_row_count(GESTURES, 6), binding_row_count(BUTTONS, 6)), (3, 2));
-        assert_eq!(binding_row_at(BUTTONS, 6, 1).unwrap().act, [SHORTCUT_LANGUAGE, 0]);
+        assert_eq!(binding_row_count(GESTURES, GROUP_SCREEN), 8 - light_rows);
+        assert_eq!(binding_row_count(BUTTONS, GROUP_SCREEN), 8 - light_rows);
+        assert_eq!((binding_row_count(GESTURES, GROUP_SYSTEM), binding_row_count(BUTTONS, GROUP_SYSTEM)), (3, 2));
+        assert_eq!(binding_row_at(BUTTONS, GROUP_SYSTEM, 1).unwrap().act, [SHORTCUT_LANGUAGE, 0]);
         for kind in [BUTTONS, GESTURES] {
             for g in 0..N_GROUPS {
                 let n = binding_row_count(kind, g);
@@ -15961,10 +17805,10 @@ mod tests {
                 assert!((0..N_GROUPS).all(|g| binding_row_index(kind, g, id).is_none()));
             }
         }
-        assert_eq!(binding_row_index(GESTURES, 5, SHORTCUT_LIGHT_UP).is_some(), lit);
-        assert_eq!(binding_row_index(GESTURES, 5, SHORTCUT_MIRROR_PDF), Some(7 - light_rows));
+        assert_eq!(binding_row_index(GESTURES, GROUP_SCREEN, SHORTCUT_LIGHT_UP).is_some(), lit);
+        assert_eq!(binding_row_index(GESTURES, GROUP_SCREEN, SHORTCUT_MIRROR_PDF), Some(7 - light_rows));
         test_services(None);
-        assert_eq!(binding_row_index(GESTURES, 5, SHORTCUT_SLEEP), Some(9 - light_rows));
+        assert_eq!(binding_row_index(GESTURES, GROUP_SCREEN, SHORTCUT_SLEEP), Some(9 - light_rows));
     }
 
     // Settings > Pen (2.1): the pen button's choices and the eraser's, each opening its own list as
@@ -16017,6 +17861,15 @@ mod tests {
         );
         act(&mut a, &Hit { r: RECT_EMPTY, id: H_ERASER_PICK, arg: 1 });
         assert_eq!(a.settings.eraser_mode, 1);
+        assert_eq!(lib(&mut a).modal, Modal::Settings);
+        // the third choice, Area (2.4, issue #399): listed, picked, and named on the row
+        act(&mut a, &Hit { r: RECT_EMPTY, id: H_SET_ERASER, arg: 0 });
+        assert!(
+            a.lib.as_ref().unwrap().hits.h.iter().any(|h| h.id == H_ERASER_PICK && h.arg == 2),
+            "the eraser's Area choice"
+        );
+        act(&mut a, &Hit { r: RECT_EMPTY, id: H_ERASER_PICK, arg: 2 });
+        assert_eq!(a.settings.eraser_mode, 2);
         assert_eq!(lib(&mut a).modal, Modal::Settings);
         library_free(&mut a);
         canvas_free(&mut a.screen);
@@ -16129,6 +17982,57 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
     }
 
+    // Settings > Pen > Gray ink (2.4, #418): the row after Ink edges shows the setting in use ("Gray ink: Dots") and
+    // opens its list as Ink edges' does; a pick is saved, is what every brush begun from then on follows, and comes back
+    // to Settings. Back changes nothing; Dots, the default, leaves no line in settings.ini, Smooth is gray_ink=smooth.
+    #[test]
+    fn gray_ink_row_opens_its_list_and_a_pick_is_kept() {
+        let root = std::env::temp_dir().join(format!("grimoire-gray-ink-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        assert_eq!(store_init(root.to_str().unwrap()), 0);
+        assert_eq!(font_init(), 0);
+        ui_init(300.0);
+        ui_set_theme(UiTheme::Gothic);
+        i18n_set("en");
+        let mut a = App { w: 1860, h: 2480, dpi: 300.0, input_drained: true, ..Default::default() };
+        assert_eq!(canvas_init(&mut a.screen, a.w, a.h), 0);
+        library_init(&mut a);
+        gray_ink_set(GrayInk::Smooth);
+        lib(&mut a).modal = Modal::Settings;
+        lib(&mut a).settings_cat = settings_cat_of(settingsmenu::SettingId::GrayInk);
+        assert_eq!(lib(&mut a).settings_cat, 3, "the Pen category");
+        hits_clear(&mut lib(&mut a).hits);
+        draw_settings(&mut a);
+        let ids: Vec<i32> = a.lib.as_ref().unwrap().hits.h.iter().map(|h| h.id).collect();
+        let (ink, gray) = (ids.iter().position(|&i| i == H_SET_INK), ids.iter().position(|&i| i == H_SET_GRAY));
+        assert!(ink.is_some() && gray.is_some() && ink < gray, "the Pen row, after Ink edges: {ids:?}");
+        act(&mut a, &Hit { r: RECT_EMPTY, id: H_SET_GRAY, arg: 0 });
+        assert_eq!(lib(&mut a).modal, Modal::GrayInk);
+        for g in 0..2 {
+            assert!(a.lib.as_ref().unwrap().hits.h.iter().any(|h| h.id == H_GRAY_PICK && h.arg == g), "choice {g}");
+        }
+        act(&mut a, &Hit { r: RECT_EMPTY, id: H_GRAY_BACK, arg: 0 });
+        assert_eq!((a.settings.gray_ink, lib(&mut a).modal, gray_ink()), (0, Modal::Settings, GrayInk::Smooth));
+        act(&mut a, &Hit { r: RECT_EMPTY, id: H_SET_GRAY, arg: 0 });
+        act(&mut a, &Hit { r: RECT_EMPTY, id: H_GRAY_PICK, arg: 1 });
+        assert_eq!((a.settings.gray_ink, lib(&mut a).modal, gray_ink()), (1, Modal::Settings, GrayInk::Dots));
+        let ini = std::fs::read_to_string(root.join("settings.ini")).unwrap_or_default();
+        assert!(ini.lines().any(|l| l.starts_with("settings_version=")) && !ini.contains("gray_ink"), "saved when picked, no line:\n{ini}");
+        // Smooth again: its line
+        act(&mut a, &Hit { r: RECT_EMPTY, id: H_SET_GRAY, arg: 0 });
+        act(&mut a, &Hit { r: RECT_EMPTY, id: H_GRAY_PICK, arg: 0 });
+        assert_eq!((a.settings.gray_ink, gray_ink()), (0, GrayInk::Smooth));
+        let ini = std::fs::read_to_string(root.join("settings.ini")).unwrap_or_default();
+        assert!(ini.lines().any(|l| l == "gray_ink=smooth"), "saved when picked:\n{ini}");
+        library_free(&mut a);
+        canvas_free(&mut a.screen);
+        gray_ink_set(GrayInk::Smooth);
+        i18n_set("en");
+        ui_init(300.0);
+        ui_set_theme(UiTheme::Gothic);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
     // Settings > System > About: the device's page with its screen, version and storage bar, Back
     // returning to Settings.
     #[test]
@@ -16199,6 +18103,89 @@ mod tests {
         i18n_set("en");
         ui_init(300.0);
         ui_set_theme(UiTheme::Gothic);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    // Back from a page opened in two places returns to the one it came from (the owner on 2.4.0-beta.1: "Apps -->
+    // About ... Press back from this menu and -- it instantly takes you "back" to the SETTINGS menu when the previous
+    // menu was actually the apps menu"): Apps > About's Back (its button, Esc or the device's Back, through a link's QR
+    // page and back too) is the All apps page; Settings > System > About's is Settings, as before, also after an About
+    // from Apps closed by its X. Apps > What's new's Back and Esc are the All apps page too, its X closes it; the What's
+    // new of the first start after an update closes to the Library.
+    #[test]
+    fn about_and_whats_new_go_back_where_they_were_opened() {
+        let root = std::env::temp_dir().join(format!("grimoire-about-back-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        assert_eq!(store_init(root.to_str().unwrap()), 0);
+        assert_eq!(font_init(), 0);
+        ui_init(300.0);
+        ui_set_theme(UiTheme::Gothic);
+        i18n_set("en");
+        let mut a = App { w: 1860, h: 2480, dpi: 300.0, input_drained: true, ..Default::default() };
+        assert_eq!(canvas_init(&mut a.screen, a.w, a.h), 0);
+        a.scr = ScreenId::Library;
+        library_init(&mut a);
+        let tap = |a: &mut App, id: i32, arg: i32| act(a, &Hit { r: RECT_EMPTY, id, arg });
+        let modal = |a: &mut App| lib(a).modal;
+        // Apps > About: each Back is the All apps page
+        for way in ["button", "back", "link"] {
+            lib(&mut a).modal = Modal::None;
+            tap(&mut a, H_APPS, 0);
+            tap(&mut a, H_APP, 7);
+            assert_eq!(modal(&mut a), Modal::DeviceInfo, "{way}");
+            match way {
+                "button" => tap(&mut a, H_DEVICE_BACK, 0),
+                "back" => assert!(library_back(&mut a)),
+                _ => {
+                    tap(&mut a, H_LINK, 1);
+                    assert!(library_back(&mut a));
+                    assert_eq!(modal(&mut a), Modal::DeviceInfo, "the QR page's Back is About");
+                    tap(&mut a, H_DEVICE_BACK, 0);
+                }
+            }
+            assert_eq!(modal(&mut a), Modal::Apps, "Apps > About > Back ({way})");
+            close_modal(&mut a);
+        }
+        // its X closes it all; then Settings > System > About's Back is Settings
+        tap(&mut a, H_APPS, 0);
+        tap(&mut a, H_APP, 7);
+        tap(&mut a, H_SETTINGS_CLOSE, 0);
+        assert_eq!(modal(&mut a), Modal::None);
+        lib(&mut a).modal = Modal::Settings;
+        lib(&mut a).settings_cat = settings_cat_of(settingsmenu::SettingId::AboutDevice);
+        tap(&mut a, H_SET_DEVICE, 0);
+        assert!(library_back(&mut a));
+        assert_eq!(modal(&mut a), Modal::Settings, "Settings > System > About > Back");
+        // and after an About from Apps left by its Back, Settings' About still returns to Settings
+        tap(&mut a, H_SET_DEVICE, 0);
+        tap(&mut a, H_DEVICE_BACK, 0);
+        assert_eq!(modal(&mut a), Modal::Settings);
+        close_settings(&mut a, RefreshMode::Ui);
+        // Apps > What's new: Back and Esc are the All apps page, the X closes it
+        for way in ["back", "esc", "x"] {
+            tap(&mut a, H_APPS, 0);
+            tap(&mut a, H_APP, 6);
+            assert_eq!(modal(&mut a), Modal::About, "{way}");
+            match way {
+                "back" => assert!(library_back(&mut a)),
+                "esc" => assert!(library_modal_key(&mut a, 1)),
+                _ => tap(&mut a, H_ABOUT_CLOSE, 0),
+            }
+            let want = if way == "x" { Modal::None } else { Modal::Apps };
+            assert_eq!(modal(&mut a), want, "Apps > What's new > {way}");
+            lib(&mut a).modal = Modal::None;
+        }
+        // the first start's What's new (no Apps page before it): Esc closes it to the Library
+        {
+            let s = lib(&mut a);
+            about_open(s);
+            s.apps_return = false;
+            s.modal = Modal::About;
+        }
+        assert!(library_modal_key(&mut a, 1));
+        assert_eq!(modal(&mut a), Modal::None);
+        library_free(&mut a);
+        canvas_free(&mut a.screen);
         let _ = std::fs::remove_dir_all(&root);
     }
 
@@ -16711,6 +18698,10 @@ esac
 
 /// Resolve a runner tap through the same hit names used by ui_at probes.
 pub fn library_control_point(a:&mut App,name:&str)->Option<(f32,f32)> {
+    // Link to Napture's sheets are the app's, over any screen: linkui.cancel, linkui.import, linkui.forget.N, ...
+    if let Some(n) = name.strip_prefix("linkui.") {
+        return crate::linkui::control_point(a, n);
+    }
     if a.app_view.open {
         if let Some(p) = crate::apphost::apphost_control_point(a, name) { return Some(p); }
     }
@@ -16722,6 +18713,10 @@ pub fn library_control_point(a:&mut App,name:&str)->Option<(f32,f32)> {
         return (a.pkg.open).then(||crate::widgetpkgui::packages_ui_control_point(&a.pkg,n)).flatten();
     }
     if name.starts_with("music.") {return musicbuild_control_point(&a.lib.as_deref()?.mb,name);}
+    // Custom layout (#493): the Custom layout sheet's controls (layout.done, layout.cancel, ...) and the New planner
+    // sheet's (planner.cancel, ...), while each is in front
+    if name.starts_with("layout.") {let s=a.lib.as_deref()?;return (s.modal==Modal::Layout).then(||layoutbuild_point(&s.lyb,name)).flatten();}
+    if name.starts_with("planner.") {let s=a.lib.as_deref()?;return (s.modal==Modal::Planner).then(||plannersheet_point(&s.pls,name)).flatten();}
     if name.starts_with("ui_has.") {return None;}
     // The file picker: files.back, files.row.N, files.more.N, files.item.NAME, files.prev, files.next, files.card.*
     if let Some(n)=name.strip_prefix("files.") {return a.lib.as_deref()?.files.point(n);}
@@ -16827,6 +18822,10 @@ pub fn library_keyboard_area(a: &App) -> Option<Rect> {
         // (Files' rename keyboard, 2.2: Files takes every contact while it is up)
         return s.files.keyboard_area();
     }
+    // Custom layout (#493): the builder's keyboard (a name, a caption, a heading's text)
+    if s.modal == Modal::Layout {
+        return layoutbuild_keyboard_area(&s.lyb).filter(|r| !rect_is_empty(*r));
+    }
     (s.modal == Modal::Kb && s.kb.open && !rect_is_empty(s.kb.area)).then_some(s.kb.area)
 }
 
@@ -16848,8 +18847,33 @@ pub(crate) fn packages_closed(a:&mut App) {
 /// The Package Store draws itself whole, over the Library: its own redraw and close.
 pub(crate) fn store_redraw(a:&mut App) {redraw(a,RefreshMode::Ui);}
 pub(crate) fn store_closed(a:&mut App) {
-    if let Some(s)=a.lib.as_deref_mut() { s.modal=Modal::None; s.pressed=None; }
+    if let Some(s)=a.lib.as_deref_mut() { s.modal=Modal::None; s.pressed=None; s.apps_return=false; }
     redraw(a,RefreshMode::Ui);
+}
+/// The Package Store closed by a Back (packagestore.rs store_back): back to the All apps page when it was opened from
+/// there (apps_return), else as its X closes it.
+pub(crate) fn store_backed(a: &mut App) {
+    let to_apps = a.lib.as_deref_mut().is_some_and(|s| std::mem::take(&mut s.apps_return));
+    store_closed(a);
+    if to_apps {
+        open_modal(a, Modal::Apps);
+    }
+}
+
+/// Another screen's Back (Share's, an installed app's) returned to the Library: the All apps page again when that
+/// screen was opened from it (`to_apps`: library_take_apps_return before it left).
+pub(crate) fn library_back_to_apps(a: &mut App, to_apps: bool) {
+    if to_apps && a.scr == ScreenId::Library && a.lib.is_some() {
+        lib(a).modal = Modal::Apps;
+        redraw(a, RefreshMode::Full);
+        input_touch_context(library_touch_view(a));
+    }
+}
+
+/// apps_return taken (a Back about to leave a screen the All apps page opened), or cleared (any other way out, or a
+/// way in from elsewhere: Share opened from the home or Live view, an app closed by Home or by itself).
+pub(crate) fn library_take_apps_return(a: &mut App) -> bool {
+    a.lib.as_deref_mut().is_some_and(|s| std::mem::take(&mut s.apps_return))
 }
 
 /// The app was just made the whole screen: no Library sheet is in front of it.
@@ -16865,6 +18889,7 @@ pub(crate) fn library_app_launched(a: &mut App) {
 pub(crate) fn library_app_closed(a: &mut App) {
     if let Some(s) = a.lib.as_deref_mut() {
         s.pressed = None;
+        s.apps_return = false; // (a Back that returns to the All apps page took it first: app.rs)
     }
     redraw(a, RefreshMode::Full);
 }
@@ -16878,5 +18903,173 @@ pub(crate) fn library_app_minute(a: &mut App) -> bool {
     } else {
         s.status_min = min;
         true
+    }
+}
+
+// ---- Custom layout (#493): the host's tests (New notebook's tile and sheet, the New planner row) ----
+
+#[cfg(test)]
+mod layout_host_tests {
+    use super::*;
+
+    fn home_app(tag: &str, w: i32, h: i32) -> (std::path::PathBuf, App) {
+        assert_eq!(font_init(), 0);
+        ui_init(300.0);
+        i18n_set("en");
+        let root = std::env::temp_dir().join(format!("grimoire-lyt-lib-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        assert_eq!(store_init(root.to_str().unwrap()), 0);
+        let mut a = App { w, h, dpi: 300.0, input_drained: true, ..Default::default() };
+        assert_eq!(canvas_init(&mut a.screen, w, h), 0);
+        #[cfg(feature = "sim")]
+        {
+            let (mut sw, mut sh) = (w, h);
+            crate::sim_sdl::display_set_orientation(0, &mut sw, &mut sh);
+        }
+        library_init(&mut a);
+        settings_default(&mut a.settings);
+        a.scr = ScreenId::Library;
+        lib(&mut a).modal = Modal::None;
+        reload(&mut a);
+        (root, a)
+    }
+
+    #[cfg(feature = "sim")]
+    fn tap_named(a: &mut App, name: &str) {
+        let (x, y) = library_control_point(a, name).unwrap_or_else(|| panic!("no {name}"));
+        let t = now_ms();
+        // (a finger's tap: no TOUCH_F_BROAD, which the builder takes for a palm)
+        library_event(a, &InEvent { type_: InType::TouchDown, x, y, t_ms: t, ..Default::default() });
+        library_event(a, &InEvent { type_: InType::TouchUp, x, y, t_ms: t + 60, ..Default::default() });
+    }
+
+    #[cfg(feature = "sim")]
+    fn probe(a: &mut App, key: &str) -> String {
+        let mut out = String::new();
+        library_probe(a, key, &mut out, 256);
+        out
+    }
+
+    // New notebook's tiles: the fixed papers in their order, then Custom layout... (row 3, column 5) and Custom
+    // music... (row 3, column 6), six by three at 1404 x 1872 and 1860 x 2480, upright and sideways.
+    #[test]
+    fn new_notebooks_tiles_are_six_by_three_custom_layout_before_custom_music() {
+        for (w, h) in [(1404, 1872), (1872, 1404), (1860, 2480), (2480, 1860)] {
+            let (root, mut a) = home_app("tiles", w, h);
+            act(&mut a, &Hit { id: H_NEW, ..Default::default() });
+            assert_eq!(lib(&mut a).modal, Modal::New);
+            let t: Vec<(i32, i32, Rect)> =
+                lib(&mut a).hits.h.iter().filter(|h| matches!(h.id, H_PAPER | H_PAPER_LAYOUT | H_PAPER_CUSTOM)).map(|h| (h.id, h.arg, h.r)).collect();
+            assert_eq!(t.len(), 18, "{w}x{h}");
+            for (i, &(id, arg, _)) in t.iter().enumerate().take(PICKER_PAPERS as usize) {
+                assert_eq!((id, arg), (H_PAPER, paper_at(i as i32).0 as i32), "{w}x{h}: tile {i}");
+            }
+            assert_eq!((t[16].0, t[17].0), (H_PAPER_LAYOUT, H_PAPER_CUSTOM), "{w}x{h}");
+            let mut xs: Vec<i32> = t.iter().map(|e| e.2.x).collect();
+            let mut ys: Vec<i32> = t.iter().map(|e| e.2.y).collect();
+            xs.sort_unstable();
+            xs.dedup();
+            ys.sort_unstable();
+            ys.dedup();
+            assert_eq!((xs.len(), ys.len()), (6, 3), "{w}x{h}: six columns, three rows");
+            for (i, e) in t.iter().enumerate() {
+                assert_eq!((e.2.x, e.2.y), (xs[i % 6], ys[i / 6]), "{w}x{h}: tile {i} at its row and column");
+            }
+            let (x, y) = library_control_point(&mut a, "paper.layout").expect("paper.layout");
+            assert!(rect_contains(t[16].2, x as i32, y as i32), "{w}x{h}");
+            library_free(&mut a);
+            let _ = std::fs::remove_dir_all(root);
+        }
+    }
+
+    // The home's + menu: New notebook, New folder, Import over Wi-Fi, New planner, Cancel, five rows apart and whole
+    // on the screen at every status bar size, upright and sideways.
+    #[test]
+    fn the_add_menu_has_new_planner_and_fits() {
+        for size in 0..crate::status::STATUS_SIZES {
+            crate::globalui::gui_status_style(size, false);
+            for (w, h) in [(1404, 1872), (1872, 1404), (1860, 2480), (2480, 1860)] {
+                let (root, mut a) = home_app("add", w, h);
+                open_modal(&mut a, Modal::Add);
+                let rows: Vec<Hit> = lib(&mut a).hits.h.iter().filter(|h| matches!(h.id, H_ADD_ACTION | H_CANCEL)).copied().collect();
+                assert_eq!(rows.len(), 5, "size {size} {w}x{h}");
+                assert_eq!(rows.iter().map(|h| (h.id, h.arg)).collect::<Vec<_>>(), vec![(H_ADD_ACTION, 0), (H_ADD_ACTION, 1), (H_ADD_ACTION, 2), (H_ADD_ACTION, 3), (H_CANCEL, 0)]);
+                for (i, r) in rows.iter().enumerate() {
+                    assert!(rect_contains_rect(Rect::new(0, crate::globalui::gui_status_h(), w, h - crate::globalui::gui_status_h()), r.r), "size {size} {w}x{h}: row {i} at {:?}", r.r);
+                    assert!(r.r.h >= ui_px(72.0), "size {size} {w}x{h}: row {i}");
+                    for o in &rows[i + 1..] {
+                        assert!(!rect_overlaps(r.r, o.r), "size {size} {w}x{h}");
+                    }
+                }
+                let (x, y) = library_control_point(&mut a, "add.new-planner").expect("add.new-planner");
+                assert!(rect_contains(rows[3].r, x as i32, y as i32));
+                library_free(&mut a);
+                let _ = std::fs::remove_dir_all(root);
+            }
+        }
+        crate::globalui::gui_status_style(1, false);
+    }
+
+    // New notebook > Custom layout...: the builder over it; Cancel and Back leave New notebook as it was; Use layout
+    // chooses the layout (selected; a paper or a template picked after takes its place); Create makes the notebook
+    // started on it. The + menu's New planner opens the planner sheet over the Library, and its Cancel closes it.
+    #[cfg(feature = "sim")]
+    #[test]
+    fn new_notebook_on_a_custom_layout_and_the_new_planner_row() {
+        let (root, mut a) = home_app("new", 1860, 2480);
+        act(&mut a, &Hit { id: H_NEW, ..Default::default() });
+        tap_named(&mut a, "paper.layout");
+        assert_eq!(probe(&mut a, "sheet"), "layout");
+        assert!(lib(&mut a).lyb.open && lib(&mut a).lyb.new_notebook);
+        assert!(!probe(&mut a, "layout").is_empty(), "the builder's recipe");
+        // under the builder nothing of New notebook is a target
+        assert_eq!(probe(&mut a, "ui_at.930.600"), "");
+        tap_named(&mut a, "layout.cancel");
+        assert_eq!(probe(&mut a, "sheet"), "new");
+        assert!(lib(&mut a).new_layout.is_none());
+        // Back closes it as Cancel
+        tap_named(&mut a, "paper.layout");
+        assert!(library_back(&mut a));
+        assert_eq!(probe(&mut a, "sheet"), "new");
+        // Use layout
+        tap_named(&mut a, "paper.layout");
+        tap_named(&mut a, "layout.done");
+        assert_eq!(probe(&mut a, "sheet"), "new");
+        assert_eq!(probe(&mut a, "paper"), "layout");
+        assert!(!probe(&mut a, "layout").is_empty());
+        // a paper picked takes its place, and the layout again
+        tap_named(&mut a, "paper.1");
+        assert_ne!(probe(&mut a, "paper"), "layout");
+        tap_named(&mut a, "paper.layout");
+        tap_named(&mut a, "layout.done");
+        assert_eq!(probe(&mut a, "paper"), "layout");
+        // Create: the notebook starts on it
+        crate::editor::editor_init(&mut a);
+        act(&mut a, &Hit { id: H_NEW_CREATE, ..Default::default() });
+        assert_eq!(lib(&mut a).modal, Modal::None);
+        assert!(lib(&mut a).new_layout.is_none());
+        assert_eq!(a.scr, ScreenId::Editor);
+        let mut out = String::new();
+        crate::editor::editor_probe(&mut a, "paper", &mut out, 64);
+        assert_eq!(out, "layout", "its first page");
+        let mut all = Vec::new();
+        assert_eq!(store_list(&mut all), 0);
+        assert_eq!(all.len(), 1);
+        assert!(paper_is_layout(all[0].paper), "notebook.ini's paper too: {:?}", all[0].paper);
+        assert!(paper_is_layout(store_page_paper(&all[0], 0)), "its first page's file");
+        crate::editor::editor_free(&mut a);
+        // the + menu's New planner
+        a.scr = ScreenId::Library;
+        lib(&mut a).modal = Modal::None;
+        redraw(&mut a, RefreshMode::Ui);
+        tap_named(&mut a, "add");
+        tap_named(&mut a, "add.new-planner");
+        assert_eq!(probe(&mut a, "sheet"), "planner");
+        assert!(lib(&mut a).pls.open);
+        tap_named(&mut a, "planner.cancel");
+        assert_eq!(probe(&mut a, "sheet"), "none");
+        assert!(!lib(&mut a).pls.open);
+        library_free(&mut a);
+        let _ = std::fs::remove_dir_all(root);
     }
 }

@@ -22,11 +22,12 @@ use crate::apphost::{
     APP_ICON_NAME_MAX, APP_ICON_PX_MAX, APP_LINE_WIDTH_MAX, APP_TEXT_PX_MAX,
 };
 use crate::globalui::{
-    gui_button, gui_button_h, gui_button_row, gui_button_row_need_w, gui_chip, gui_chip_h, gui_chip_w, gui_field_h, gui_gap, gui_gothic, gui_head_h,
-    gui_icon_button, gui_margin, gui_page_title_px, gui_row_h, gui_row_min_h, gui_select, gui_select_h, gui_text_field,
+    gui_button, gui_button_h, gui_button_row, gui_button_row_need_w, gui_chip, gui_chip_h, gui_chip_w, gui_field_h, gui_gap, gui_head_h,
+    gui_icon_button, gui_margin, gui_page_title_px, gui_pill_need_w, gui_row_h, gui_row_min_h, gui_select, gui_select_h, gui_text_field,
     gui_top_button_h, GUI_GRAY_DISABLED, GUI_GRAY_MUTED, GUI_GRAY_RULE,
 };
 use crate::prelude::*;
+use crate::theme::KitButton;
 use crate::wasmhost::{in_body, line_in_reach, on_screen, TextCharge};
 use wasmi::{Caller, FuncType, Linker, Val, ValType};
 
@@ -130,6 +131,9 @@ pub const M_GRAY_PAPER: i32 = 41;
 pub const M_GRAY_MUTED: i32 = 42;
 pub const M_GRAY_DISABLED: i32 = 43;
 pub const M_GRAY_RULE: i32 = 44;
+/// 1: the pass input owes an app with no contact down (a key's, a tap's) is refreshed fast while the app animates
+/// (apphost.rs apphost_tick). A Grimoire before 2.5.0 answers -1.
+pub const M_KEYS_FAST: i32 = 50;
 
 /// The theme's standard size or value `id`, in screen pixels unless docs/KIT.md says otherwise, for a call drawing
 /// on a body of `body` under a status bar `status_bar_h` high; -1 for an id this level does not have. Each size a
@@ -167,15 +171,14 @@ pub fn kit_metric(id: i32, body: (i32, i32), status_bar_h: i32) -> i32 {
         M_LINE => ui_line(),
         M_SCALE_MILLI => ui_px(1000.0),
         M_DPI => ui_px(300.0),
-        M_THEME => (ui_theme() == UiTheme::Classic) as i32,
-        // (Classic's family of Settings > Font, 4 for the reader's own font, and 5 for Gothic's faces)
+        M_THEME => spec().kit_number,
+        // (the theme's font of Settings > Font: its family's number, 4 for the reader's own font, and 5 for Gothic's
+        // own faces; #618: Gothic too can have a font chosen; #628: 6 and 7)
         M_FONT => {
-            if gui_gothic() {
-                5
-            } else if font_own() {
+            if font_look() > FONT_FAMILIES.len() {
                 4
             } else {
-                font_family() as i32
+                font_theme_family(ui_theme()).map_or(5, |f| FONT_FAMILIES[f].kit)
             }
         }
         M_STATUS_BAR_H => status_bar_h,
@@ -185,9 +188,10 @@ pub fn kit_metric(id: i32, body: (i32, i32), status_bar_h: i32) -> i32 {
         M_BODY_H => body.1,
         M_GRAY_INK => 0,
         M_GRAY_PAPER => 255,
-        M_GRAY_MUTED => GUI_GRAY_MUTED as i32,
-        M_GRAY_DISABLED => GUI_GRAY_DISABLED as i32,
-        M_GRAY_RULE => GUI_GRAY_RULE as i32,
+        M_GRAY_MUTED => ui_gray(GUI_GRAY_MUTED) as i32,
+        M_GRAY_DISABLED => ui_gray(GUI_GRAY_DISABLED) as i32,
+        M_GRAY_RULE => ui_gray(GUI_GRAY_RULE) as i32,
+        M_KEYS_FAST => 1,
         _ => -1,
     }
 }
@@ -210,8 +214,8 @@ pub fn role_face(role: i32) -> (FontFace, f32) {
         ROLE_LABEL => (FontFace::Bold, ui_text_size()),
         ROLE_CAPTION => (FontFace::Bold, ui_small_size()),
         ROLE_TITLE => (FontFace::Title, ui_title_size()),
-        ROLE_MONO => (FontFace::Fixed, ui_text_size()),
-        ROLE_MONO_SMALL => (FontFace::Fixed, ui_small_size()),
+        ROLE_MONO => (ui_mono(false), ui_text_size()),
+        ROLE_MONO_SMALL => (ui_mono(false), ui_small_size()),
         ROLE_DISPLAY => (FontFace::Title, gui_page_title_px()),
         _ => (FontFace::Regular, ui_text_size()),
     }
@@ -226,11 +230,15 @@ pub const FLAG_ALIGN: i32 = 3;
 pub const FLAG_WRAP: i32 = 4;
 pub const FLAG_FIT: i32 = 8;
 
-/// The gray of a tone (a text's flags >> 4, an icon's tone): ink, muted, disabled or paper; ink for another.
+/// The tone of what does nothing now.
+const TONE_DISABLED: i32 = 2;
+
+/// The gray of a tone (a text's flags >> 4, an icon's tone), as the theme in use draws it: ink, muted, disabled or paper;
+/// ink for another.
 fn tone_gray(tone: i32) -> u8 {
     match tone {
-        1 => GUI_GRAY_MUTED,
-        2 => GUI_GRAY_DISABLED,
+        1 => ui_gray(GUI_GRAY_MUTED),
+        TONE_DISABLED => ui_gray(GUI_GRAY_DISABLED),
         3 => 255,
         _ => 0,
     }
@@ -327,11 +335,11 @@ pub fn kit_lines(f: FontFace, px: f32, text: &str, w: i32) -> Vec<String> {
 }
 
 /// One line of text in `r`, vertically centred, at its alignment; cut short with "..." where it is too wide (as
-/// Grimoire's labels are). Right-aligned text that is too wide is drawn as left-aligned text is: it fills the
-/// width.
+/// Grimoire's labels are), at the size asked in every font and at every alignment (docs/KIT.md). Right-aligned text
+/// that is too wide is drawn as left-aligned text is: it fills the width.
 fn one_line(c: &mut Canvas, f: FontFace, px: f32, r: Rect, text: &str, align: i32, gray: u8) {
     match align {
-        1 => font_draw_centered(c, f, px, r, text, gray),
+        1 => font_draw_centered_name(c, f, px, r, text, gray),
         2 if font_measure(f, px, text) <= r.w => {
             let w = font_measure(f, px, text);
             let base = r.y + (r.h - line_h(f, px)) / 2 + font_ascent(f, px);
@@ -408,7 +416,7 @@ pub enum KitCmd {
     Checkbox(Rect, String, bool),
     Card(Rect, i32),
     Divider(Rect),
-    Icon(Rect, String, u8),
+    Icon(Rect, String, i32),
     Fill(Rect, u8),
     /// gray, filled, thickness
     Frame(Rect, u8, bool, i32),
@@ -455,11 +463,12 @@ fn render(c: &mut Canvas, body: Rect, clip: Rect, cmd: KitCmd, texts: &mut Vec<S
     let at = |r: Rect| on_screen(body, r.x, r.y, r.w, r.h);
     match cmd {
         KitCmd::Text(r, text, role, flags) => {
-            draw_text(c, at(r), &text, role, flags);
+            // (its rect may run to the body's edge, over what stands beside the text)
+            ui_cut_over(c, at(r), (flags >> 4) & 3 == TONE_DISABLED, |c| draw_text(c, at(r), &text, role, flags));
             texts.push(text);
         }
         KitCmd::Lines(r, lines, role, flags, wrapped) => {
-            draw_lines(c, at(r), &lines, role, flags, wrapped);
+            ui_cut_over(c, at(r), (flags >> 4) & 3 == TONE_DISABLED, |c| draw_lines(c, at(r), &lines, role, flags, wrapped));
             texts.push(lines.join(" "));
         }
         KitCmd::Button(r, label, icon, style) => {
@@ -508,9 +517,11 @@ fn render(c: &mut Canvas, body: Rect, clip: Rect, cmd: KitCmd, texts: &mut Vec<S
             let r = at(r);
             ui_rule(c, r.x, r.x + r.w, r.y, ui_line(), 0);
         }
-        KitCmd::Icon(r, name, gray) => ui_icon(c, widget_icon(&name), at(r), gray),
+        KitCmd::Icon(r, name, tone) => {
+            ui_cut_over(c, at(r), tone == TONE_DISABLED, |c| ui_icon(c, widget_icon(&name), at(r), tone_gray(tone)));
+        }
         KitCmd::Fill(r, gray) => canvas_fill(c, at(r), gray),
-        KitCmd::Frame(r, gray, filled, t) => ui_frame(c, at(r), ui_card_radius(), gray, filled, t),
+        KitCmd::Frame(r, gray, filled, t) => ui_frame_own_gray(c, at(r), ui_card_radius(), gray, filled, t),
         KitCmd::Line(x0, y0, x1, y1, width, gray) => {
             if let Some((x0, y0, x1, y1)) = line_in_reach(body, x0, y0, x1, y1) {
                 canvas_line_aa(c, body.x as f32 + x0, body.y as f32 + y0, body.x as f32 + x1, body.y as f32 + y1, width, gray);
@@ -633,6 +644,11 @@ pub trait KitHost {
     fn kit_status_bar_h(&self) -> i32;
     /// The points of the DRAG_MOVE the module is being told of (`kit_event`), oldest first; none in another call.
     fn kit_points(&self) -> &[(i32, i32)];
+    /// A metric of the host's own (docs/KIT.md, Metrics), answered before the theme's (`kit_metric`); None for an id
+    /// it does not have.
+    fn kit_host_metric(&self, _id: i32) -> Option<i32> {
+        None
+    }
 }
 
 /// A call of the kit as its work sees it: the call's budget, the module's memory and the host.
@@ -1054,13 +1070,14 @@ impl KitInput {
     /// Whether the pass input owes is drawn now (`turn`: this tick took the pace's turn), and the refresh it takes:
     /// none while the panel's last fast refresh is still showing; while a contact is down, on the pace's turn alone,
     /// refreshed fast (none while it may still be a tap: one pass for a tap, at its lift); with no contact down, at
-    /// once, refreshed as the screen's UI is.
-    pub fn pass_now(&self, turn: bool, fast_busy: bool) -> Option<RefreshMode> {
+    /// once, refreshed as the screen's UI is, or fast when the body is `animating` (an app whose fast refreshes are
+    /// still going on, apphost.rs apphost_tick: a key's pass then shows as soon as the animation's frames do).
+    pub fn pass_now(&self, turn: bool, fast_busy: bool, animating: bool) -> Option<RefreshMode> {
         if !self.due || fast_busy {
             return None;
         }
         if !self.pointer.is_down() {
-            return Some(RefreshMode::Ui);
+            return Some(if animating { RefreshMode::Fast } else { RefreshMode::Ui });
         }
         turn.then_some(RefreshMode::Fast)
     }
@@ -1079,6 +1096,43 @@ pub fn kit_keep(screen: &Canvas, at: Rect) -> Option<(Canvas, Rect)> {
     }
     canvas_blit(&mut kept, screen, at, 0, 0);
     Some((kept, at))
+}
+
+/// A copy of the screen kept from one pass to the next (`kit_keep_into`): its canvas is made once for a size and
+/// used again, so a pass pays for the copy alone and not for new memory as well (on the Kindle Scribe a new copy of
+/// the whole screen took 9.8 ms an app's pass, a copy into the kept one 2.7, issue #598). Its Debug shows its size alone.
+#[derive(Default)]
+pub struct KitKept(Canvas);
+
+impl std::fmt::Debug for KitKept {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "KitKept({}x{})", self.0.w, self.0.h)
+    }
+}
+
+impl KitKept {
+    /// The copy the last `kit_keep_into` made.
+    pub fn canvas(&self) -> &Canvas {
+        &self.0
+    }
+}
+
+/// `kit_keep`, into `kept`: its canvas is made again only when the part's size is not the last one's. The part of
+/// the screen copied, or None as for kit_keep (and what `kept` holds then is no copy of this part).
+pub fn kit_keep_into(screen: &Canvas, at: Rect, kept: &mut KitKept) -> Option<Rect> {
+    let at = rect_intersect(at, Rect { x: 0, y: 0, w: screen.w, h: screen.h });
+    if rect_is_empty(at) {
+        return None;
+    }
+    let c = &mut kept.0;
+    if (c.w, c.h) != (at.w, at.h) || c.px.len() != at.w as usize * at.h as usize {
+        if canvas_init(c, at.w, at.h) != 0 {
+            canvas_free(c);
+            return None;
+        }
+    }
+    canvas_blit(c, screen, at, 0, 0);
+    Some(at)
 }
 
 // ---- the work of each call ----
@@ -1163,6 +1217,9 @@ fn version(cx: &mut dyn Call, [ptr, cap]: [i32; 2]) -> Res<i32> {
 fn metric(cx: &mut dyn Call, [id]: [i32; 1]) -> Res<i32> {
     cx.charge(KIT_CHARGE_CALL)?;
     let host = cx.host();
+    if let Some(v) = host.kit_host_metric(id) {
+        return Ok(v);
+    }
     Ok(kit_metric(id, host.kit_body(), host.kit_status_bar_h()))
 }
 
@@ -1231,18 +1288,10 @@ fn text_lines(cx: &mut dyn Call, [x, y, w, h, ptr, len, role, flags, first]: [i3
 
 /// The width a button `h` high needs for its label and icon as the kit draws it, at least `h` (a square).
 pub fn button_need_w(h: i32, icon: bool, label: &str) -> i32 {
-    let need = if gui_gothic() && icon && !label.is_empty() {
-        gui_button_row_need_w(h, label)
-    } else if gui_gothic() {
-        ui_button_need_w(h, if icon { IconKind::Grid } else { IconKind::None }, label, ButtonStyle::Plain)
-    } else if label.is_empty() {
-        0
-    } else {
-        // (gui_button's pill: its label in the bold face, its icon beside it, padded at both ends)
-        let inner_h = h - 2 * ui_px(8.0);
-        let ts = ui_text_size().min(inner_h as f32 * 0.46);
-        let isz = if icon { inner_h.min(ui_px(70.0)).max(ui_px(30.0)) + ui_px(18.0) } else { 0 };
-        font_measure(FontFace::Bold, ts, label) + isz + 2 * ui_px(22.0)
+    let need = match spec().kit_button {
+        KitButton::Framed if icon && !label.is_empty() => gui_button_row_need_w(h, label),
+        KitButton::Framed => ui_button_need_w(h, if icon { IconKind::Grid } else { IconKind::None }, label, ButtonStyle::Plain),
+        KitButton::Pill | KitButton::Block => gui_pill_need_w(h, icon, label),
     };
     need.max(h)
 }
@@ -1393,7 +1442,7 @@ fn icon(cx: &mut dyn Call, [x, y, w, h, np, nl, tone]: [i32; 7]) -> Res<()> {
     let r = Rect::new(x, y, or(w, ui_row_icon()), or(h, ui_row_icon()));
     let body = cx.host().kit_body();
     cx.charge(icon_in(body, r, 1))?;
-    cx.host().kit_push(Some(KitCmd::Icon(r, name, tone_gray(tone))), None);
+    cx.host().kit_push(Some(KitCmd::Icon(r, name, tone)), None);
     Ok(())
 }
 

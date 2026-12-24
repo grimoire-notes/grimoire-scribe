@@ -293,6 +293,32 @@ pub fn json_get(text: &[u8], toks: &[JsonTok], obj: i32, key: &str) -> i32 {
     -1
 }
 
+/// Whether every object in a document json_parse read into toks (its tokens, as many as it returned) names each key
+/// once, keys compared as they read (escapes decoded). A document that names a key twice is read one way here
+/// (json_get takes the first) and maybe the other elsewhere, so the readers of manifests, the package indexes and the
+/// Store's catalog refuse it whole.
+pub fn json_keys_unique(text: &[u8], toks: &[JsonTok]) -> bool {
+    let ntok = toks.len() as i32;
+    for (i, t) in toks.iter().enumerate() {
+        if t.type_ != JsonType::Object {
+            continue;
+        }
+        let mut seen: std::collections::HashSet<Vec<u8>> = std::collections::HashSet::new();
+        let mut at = i as i32 + 1;
+        for _ in 0..t.size {
+            if at + 1 >= ntok {
+                return false;
+            }
+            let mut key = Vec::new();
+            if !json_string(text, &toks[at as usize], &mut key, 4096) || !seen.insert(key) {
+                return false;
+            }
+            at = toks[(at + 1) as usize].next;
+        }
+    }
+    true
+}
+
 /// Item i of the array at token arr, or -1.
 pub fn json_item(toks: &[JsonTok], arr: i32, i: i32) -> i32 {
     let ntok = toks.len() as i32;

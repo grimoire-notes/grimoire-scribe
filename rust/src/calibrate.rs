@@ -2,7 +2,7 @@
 //! coordinates, so a badly wrong current mapping cannot get in the way. Buttons are full-width
 //! bars that accept the other input (finger while calibrating the pen, pen for touch).
 
-use crate::globalui::{gui_status_bar, gui_status_h};
+use crate::globalui::{gui_ground, gui_status_bar, gui_status_h};
 use crate::prelude::*;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -123,7 +123,7 @@ fn draw(a: &mut App) {
         let title = if st.phase == Phase::Pen { tr("Calibrate the pen") } else if st.phase == Phase::Touch { tr("Calibrate touch") } else { tr("Check it") };
         // Calibration is the one Settings submenu without the Settings header (no Back, title or X at
         // the top): the screen is the step's own content, and its title sits above the buttons.
-        canvas_fill(c, Rect { x: 0, y: 0, w: aw, h: ah }, 255);
+        gui_ground(c, aw, ah, Rect { x: 0, y: 0, w: aw, h: ah });
         gui_status_bar(c, aw, sys_wall_clock());
         let title_h = ui_px(150.0);
         font_draw_centered(
@@ -169,18 +169,18 @@ fn draw(a: &mut App) {
             let cy = K_TY[st.target as usize] * ah as f32;
             let r = target_r();
             let rf = r as f32;
-            canvas_disc_aa(c, cx, cy, rf, 0, 1.0);
-            canvas_disc_aa(c, cx, cy, rf - ui_px(8.0) as f32, 255, 1.0);
-            canvas_disc_aa(c, cx, cy, ui_px(14.0) as f32, 0, 1.0);
+            ui_disc(c, cx, cy, rf, 0);
+            ui_disc(c, cx, cy, rf - ui_px(8.0) as f32, 255);
+            ui_disc(c, cx, cy, ui_px(14.0) as f32, 0);
             // (cx - r * 1.6f and cx + r * 1.6f: contracted, as clang makes them)
             let reach = cross_reach(cy);
-            if reach < rf * 1.6 {
-                canvas_line_aa(c, cx - reach, cy, cx + reach, cy, ui_px(4.0) as f32, 0);
-                canvas_line_aa(c, cx, cy - reach, cx, cy + reach, ui_px(4.0) as f32, 0);
+            let (across, down) = if reach < rf * 1.6 {
+                ([(cx - reach, cy), (cx + reach, cy)], [(cx, cy - reach), (cx, cy + reach)])
             } else {
-                canvas_line_aa(c, fmla(-rf, 1.6, cx), cy, fmla(rf, 1.6, cx), cy, ui_px(4.0) as f32, 0);
-                canvas_line_aa(c, cx, fmla(-rf, 1.6, cy), cx, fmla(rf, 1.6, cy), ui_px(4.0) as f32, 0);
-            }
+                ([(fmla(-rf, 1.6, cx), cy), (fmla(rf, 1.6, cx), cy)], [(cx, fmla(-rf, 1.6, cy)), (cx, fmla(rf, 1.6, cy))])
+            };
+            ui_poly(c, &across, ui_px(4.0) as f32, 0);
+            ui_poly(c, &down, ui_px(4.0) as f32, 0);
             let cancel = bars[0];
             // TRANSLATORS: calibration's buttons, bars across the screen (1708 px at 44 px). While the
             // pen is calibrated, a finger works them, and the pen while touch is.

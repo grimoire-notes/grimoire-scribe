@@ -6,6 +6,7 @@ import contextlib
 import glob
 import io
 import os
+import re
 import signal
 import sys
 import tempfile
@@ -158,6 +159,22 @@ class Runs(Scratch):
         self.assertEqual(sorted(skipped), ['aa_x', 'ab_y', 'zz_rust'])
         self.assertEqual(sorted(tasks), ['mm_plain'])
         self.assertEqual(rc, 0, out)
+
+
+class Styles(unittest.TestCase):
+    def test_the_languages_are_checked_in_every_theme(self):
+        with open(os.path.join(HERE, '../rust/src/theme.rs'), encoding='utf-8') as f:
+            src = f.read()
+        count = int(re.search(r'pub const COUNT: usize = (\d+);', src).group(1))
+        themes = sr.themes()
+        self.assertEqual(themes[:2], ['gothic', 'classic'])
+        self.assertEqual(len(set(themes)), count)
+        styles = sr.l10n_styles()
+        for t in themes:
+            self.assertEqual(styles[t], [f'theme={t}'])
+        self.assertEqual(styles['classic-literata'], ['theme=classic', 'font=literata'])
+        self.assertEqual(styles['gothic-terminess'], ['theme=gothic', 'font_gothic=terminess'])
+        self.assertEqual(styles['retro-atkinson'], ['theme=retro', 'font_retro=atkinson'])
 
 
 if __name__ == '__main__':

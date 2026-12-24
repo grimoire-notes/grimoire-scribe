@@ -5,11 +5,16 @@
 # (tests/scenarios/z_package_store_page_first.qs), unless another is named: package-store-served is where
 # tests/store-curl/curl answers from, for a first visit with nothing saved
 # (tests/scenarios/z_package_store_first_visit.qs); there the last package's screenshot is left out, so its
-# download fails. Usage: store_many_packages.py N [FOLDER] DATA_ROOT
+# download fails. Each entry carries the fixture manifest's pins (its artifact's SHA-256 and its capabilities), and
+# the catalog is signed with the test key (tests/sign_fixture.py: index.json.sig), as a catalog must be to be used.
+# Usage: store_many_packages.py N [FOLDER] DATA_ROOT
 import json
 import os
 import shutil
 import sys
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import sign_fixture  # noqa: E402
 
 n, root = int(sys.argv[1]), sys.argv[-1]
 folder = sys.argv[2] if len(sys.argv) > 3 else 'package-store'
@@ -28,8 +33,11 @@ for k in range(n):
         'category': 'Examples', 'summary': 'One of a scenario\'s packages.',
         'description': 'One of a scenario\'s packages.', 'license': 'MIT',
         'manifest': f'packages/{pid}/package.yaml', 'icon': f'packages/{pid}/icon.ico',
-        'screenshots': [f'packages/{pid}/screens/01-app.png'], 'tags': ['example'], 'added': '2026-11-22'})
+        'screenshots': [f'packages/{pid}/screens/01-app.png'], 'tags': ['example'], 'added': '2026-11-22',
+        'sha256': '8d727873b810de64fd7d6fc17d17bfd762ff186981edf1041bc9c8dabeb74285',
+        'capabilities': ['network:http', 'storage:app-local']})
 index = {'version': 1, 'name': 'Grimoire Package Store', 'tagline': 'Apps and widgets made for Grimoire.',
          'updated': '2026-11-22', 'featured': 'com.example.p00', 'packages': packages}
 with open(os.path.join(root, folder, 'index.json'), 'w', encoding='utf-8') as f:
     json.dump(index, f, indent=2)
+sign_fixture.sign_file(os.path.join(root, folder, 'index.json'))

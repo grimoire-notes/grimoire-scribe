@@ -23,6 +23,7 @@ SCEN_SERIAL says which, and why).
 import argparse
 import heapq
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -270,6 +271,7 @@ def data_root(t):
 def prepare(t, port, log):
     """Makes the run's data root as the Makefile's loop did; False (the reason logged) on failure."""
     shutil.rmtree(t.root, ignore_errors=True)
+    shutil.rmtree(t.root + '.state', ignore_errors=True)
     shutil.rmtree(t.shots, ignore_errors=True)
     if t.from_root:
         src = os.path.join(os.path.dirname(t.root), t.from_root)
@@ -323,8 +325,11 @@ def execute(t, args, port, hooks):
             msgs.append(t.message)
         else:
             env = {k: v for k, v in os.environ.items() if k not in hooks}
+            # ("{state}" in a # env: value is the run's own folder for Grimoire's private state, beside its root, as an
+            # absolute path (Grimoire refuses any other): GRIMOIRE_STATE={state} gives the run the folder the link keeps
+            # its pairings in, made afresh each run)
             for k, v in t.env:
-                env[k] = v
+                env[k] = v.replace('{state}', os.path.abspath(t.root + '.state'))
             env.update(GRIMOIRE_ROOT=data_root(t), GRIMOIRE_SCRIPT=t.script, GRIMOIRE_SHOTS=t.shots)
             if t.storage:
                 env['GRIMOIRE_STORAGE'] = t.root
@@ -522,10 +527,37 @@ def shard_select(files, shards, index, times):
 
 # ---- the languages (make l10n-check) ----
 
-# The Classic fonts besides Terminess (rust/src/font.rs's FONT_FAMILIES, by settings.ini id), and the
-# languages every screen is checked in each of.
-CLASSIC_FONTS = ('atkinson', 'noto-sans', 'literata')
+# The Classic fonts besides Terminess (rust/src/font.rs's FONT_FAMILIES, by settings.ini id), the fonts Gothic can
+# have chosen instead of its own faces (#618: every family), Retro's besides Cozette (#638), and the languages every
+# screen is checked in each of.
+CLASSIC_FONTS = ('atkinson', 'noto-sans', 'literata', 'cozette', 'creep2')
+GOTHIC_FONTS = ('terminess',) + CLASSIC_FONTS
+RETRO_FONTS = tuple(f for f in GOTHIC_FONTS if f != 'cozette')
 FONT_LANGS = ('en', 'es')
+
+
+def themes():
+    """The themes by settings.ini id, in the order of their rows in rust/src/theme.rs: a theme more is checked in every
+    language and screen as soon as it has a row."""
+    top = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    with open(f'{top}/rust/src/theme.rs', encoding='utf-8') as f:
+        return re.findall(r'^    id: "([^"]+)",$', f.read(), re.M)
+
+
+def l10n_styles():
+    """The styles the languages are checked in, and the settings.ini lines each runs with: every theme with no font
+    chosen (Gothic in its own faces, Classic in Terminess and Retro in Cozette, their default fonts), then Classic in
+    each other font of Settings > Font (2.1, the Rust build's), and Gothic (#618) and Retro (#638) in each font chosen
+    for it."""
+    inis = {t: [f'theme={t}'] for t in themes()}
+    for font in CLASSIC_FONTS:
+        inis[f'classic-{font}'] = ['theme=classic', f'font={font}']
+    for font in GOTHIC_FONTS:
+        inis[f'gothic-{font}'] = ['theme=gothic', f'font_gothic={font}']
+    for font in RETRO_FONTS:
+        inis[f'retro-{font}'] = ['theme=retro', f'font_retro={font}']
+    return inis
+
 
 def l10n(args, hooks):
     failed = []
@@ -547,16 +579,13 @@ def l10n(args, hooks):
         print('l10n: skipped the check that po/*.mo match po/*.po (msgfmt is not installed)')
     b = args.build
     langs = args.langs.split()
-    # The styles, and the settings.ini lines each runs with: Gothic and Classic (in Terminess, its default
-    # font), then Classic in each other font of Settings > Font (2.1, the Rust build's), in English and
-    # Spanish (Japanese takes its letters from DotGothic16 in every font).
-    inis = {'gothic': ['theme=gothic'], 'classic': ['theme=classic']}
-    for font in CLASSIC_FONTS:
-        inis[f'classic-{font}'] = ['theme=classic', f'font={font}']
+    # Every style, those in a chosen font in English and Spanish alone (Japanese takes its letters from DotGothic16
+    # in every font).
+    inis = l10n_styles()
 
     def styles_for(lang):
         return [st for st in inis
-                if not st.startswith('classic-') or (lang in FONT_LANGS and not args.skip_rust_only)]
+                if '-' not in st or (lang in FONT_LANGS and not args.skip_rust_only)]
     tasks = []
 
     def task(n, script, root, env, ini, weight):
@@ -607,11 +636,20 @@ def l10n(args, hooks):
             t.copies = copies
     if not args.skip_rust_only:
         # Settings > Font (2.1) in every language and in each font, Terminess too: its Font row, and the sheet
-        # with each family tapped. On a fixture storage root, so its heading names grimoire/fonts as on the Kindle.
+        # with each family tapped; the same of Retro's (#638), whose sheet has the same rows. On a fixture storage
+        # root, so its heading names grimoire/fonts as on the Kindle.
         for lang in langs:
-            for style in ['classic'] + [f'classic-{f}' for f in CLASSIC_FONTS]:
+            for style in (['classic'] + [f'classic-{f}' for f in CLASSIC_FONTS]
+                          + ['retro'] + [f'retro-{f}' for f in RETRO_FONTS]):
                 n = f'fonts-{lang}-{style}'
                 t = task(n, 'tests/l10n/fonts.qs', f'{b}/scen/l10n/{n}',
+                         [('GRIMOIRE_LANG', lang), ('GRIMOIRE_CHECK_FIT', '1')], inis[style], 4.0)
+                t.storage = True
+        # (and Gothic's, #618: in its own faces and with each font chosen for it, "Theme's own" first)
+        for lang in langs:
+            for style in ['gothic'] + [f'gothic-{f}' for f in GOTHIC_FONTS]:
+                n = f'fonts-{lang}-{style}'
+                t = task(n, 'tests/l10n/fonts-gothic.qs', f'{b}/scen/l10n/{n}',
                          [('GRIMOIRE_LANG', lang), ('GRIMOIRE_CHECK_FIT', '1')], inis[style], 4.0)
                 t.storage = True
         # Your own fonts (2.1.0-beta.2): the Font sheet over a fonts folder of fixtures, in every language: every
@@ -629,7 +667,8 @@ def l10n(args, hooks):
                 t.copies, t.generate = h['copies'], h['generate']
         # Add a font... (2.2, issue #161): Settings > Font with its row, the font pick it opens over a fixture
         # storage root with the Kindle's own fonts folder, a font's card there and in Files, in every language and
-        # in each Classic style (the sheet is Classic's): files_card=1 for the Files card, each job held back.
+        # in each style but Gothic's own (the sheet was Classic's before #618; Gothic's fonts run it):
+        # files_card=1 for the Files card, each job held back.
         h = header('tests/l10n/fonts-add.qs')
         for lang in langs:
             for style in [st for st in styles_for(lang) if st != 'gothic']:
@@ -638,7 +677,7 @@ def l10n(args, hooks):
                          [('GRIMOIRE_LANG', lang), ('GRIMOIRE_CHECK_FIT', '1'), ('GRIMOIRE_IMPORT_STABLE', 'fast'),
                           ('GRIMOIRE_BG_DELAY_MS', '800')], inis[style] + ['files_card=1'], 5.0)
                 t.copies, t.storage = h['copies'], True
-        # (and in Gothic, which has no Font sheet, the same font's card in Files)
+        # (and in Gothic's own faces, the same font's card in Files alone)
         h = header('tests/l10n/fonts-card.qs')
         for lang in langs:
             n = f'fonts-card-{lang}-gothic'
@@ -674,6 +713,17 @@ def l10n(args, hooks):
                           ('GRIMOIRE_WIFI_SCRIPT', os.path.abspath('tests/fixtures/wifi/helper.sh')),
                           ('GRIMOIRE_SIM_ADDRS', 'wlan0=192.168.0.20' if online else '')],
                          inis[style], 4.0)
+        # Settings > Updates in the states its buttons change their labels in (#671): checking, downloading, failed, and
+        # a package's update being fetched, in every language and style.
+        for case in ('updates', 'updates-packages'):
+            h = header(f'tests/l10n/{case}.qs')
+            for lang in langs:
+                for style in styles_for(lang):
+                    n = f'{case}-{lang}-{style}'
+                    t = task(n, f'tests/l10n/{case}.qs', f'{b}/scen/l10n/{n}',
+                             [('GRIMOIRE_LANG', lang), ('GRIMOIRE_CHECK_FIT', '1')] + env_pairs(h['env']),
+                             inis[style] + h['settings'], 4.0)
+                    t.copies, t.generate = h['copies'], h['generate']
         # Settings > Wi-Fi with the scenario helper's saved networks (its button in Settings' bottom row
         # too), in every language and style (with the keys on, for its Esc: the header's settings line is
         # not read here).
@@ -684,6 +734,25 @@ def l10n(args, hooks):
                      [('GRIMOIRE_LANG', lang), ('GRIMOIRE_CHECK_FIT', '1'),
                       ('GRIMOIRE_WIFI_SCRIPT', os.path.abspath('tests/fixtures/wifi/helper.sh'))],
                      inis[style] + ['shortcuts_enabled=1'], 6.0)
+        # The Packages page for apps and for widgets (#672): its lists, a package's page, the trust page, the question
+        # before one is removed, what Update all did and why it could not, in every language and style.
+        p = header('tests/l10n/packages.qs')
+        for lang in langs:
+            for style in styles_for(lang):
+                n = f'packages-{lang}-{style}'
+                t = task(n, 'tests/l10n/packages.qs', f'{b}/scen/l10n/{n}',
+                         [('GRIMOIRE_LANG', lang), ('GRIMOIRE_CHECK_FIT', '1')] + env_pairs(p['env']),
+                         inis[style] + p['settings'], 6.0)
+                t.copies, t.generate = p['copies'], p['generate']
+        # Grimacs (2.5, issue #492) from its fixture, in every language and style: the editor's node picker, the
+        # start screen, which-key, the minibuffer, a buffer, *org-roam*, a capture and the Graph's note card.
+        g = header('tests/l10n/grimacs.qs')
+        for lang in langs:
+            for style in styles_for(lang):
+                n = f'grimacs-{lang}-{style}'
+                t = task(n, 'tests/l10n/grimacs.qs', f'{b}/scen/l10n/{n}',
+                         [('GRIMOIRE_LANG', lang), ('GRIMOIRE_CHECK_FIT', '1')], inis[style], 5.0)
+                t.generate = g['generate']
     for t in tasks:
         t.serial = t.name in args.serial
     run_all(tasks, args, hooks)

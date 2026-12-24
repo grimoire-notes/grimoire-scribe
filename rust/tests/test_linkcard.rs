@@ -125,20 +125,21 @@ fn a_web_links_card_shows_its_address_and_done() {
 }
 
 // A web link's card shows the whole address and the real end of its host in every look the l10n check runs (Gothic,
-// and Classic in Terminess, Atkinson, Noto Sans and Literata): the address is drawn in Terminess, where 200 bytes of
+// Classic in Terminess, Atkinson, Noto Sans, Literata, Cozette and creep2, and Retro): the address is drawn in Terminess, where 200 bytes of
 // any printable character take 5 lines, under the 6 the card draws; the title, in Terminess bold, shows a host too
 // long for it as "..." and its end. (In a look's own face, 200 bytes of a wide character took up to 9 lines.)
 fn a_web_links_card_shows_the_whole_address_in_every_look() {
     check!(font_init() == 0);
-    let mut looks: Vec<(&str, bool, usize)> = vec![("gothic", true, 0), ("classic", false, 0)];
-    for id in ["atkinson", "noto-sans", "literata"] {
-        looks.push((id, false, font_family_find(id.as_bytes()).expect(id)));
+    let cozette = font_family_find(b"cozette").expect("cozette");
+    let mut looks: Vec<(&str, UiTheme, usize)> = vec![("gothic", UiTheme::Gothic, 0), ("classic", UiTheme::Classic, 0), ("retro", UiTheme::Retro, cozette)];
+    for id in ["atkinson", "noto-sans", "literata", "cozette", "creep2"] {
+        looks.push((id, UiTheme::Classic, font_family_find(id.as_bytes()).expect(id)));
     }
     let host = format!("www.example.org.{}.evil.example", "W".repeat(WEBLINK_ADDRESS_MAX - 8 - 16 - 13 - 1));
     let spoof = format!("https://{host}/");
     check!(spoof.len() == WEBLINK_ADDRESS_MAX && weblinks_address_ok(spoof.as_bytes()));
-    for (name, gothic, family) in looks {
-        font_set_gothic(gothic);
+    for (name, theme, family) in looks {
+        font_set_theme(theme);
         font_set_family(family);
         let mut worst = (0, ' ');
         for b in 0x21u8..=0x7e {
@@ -162,7 +163,7 @@ fn a_web_links_card_shows_the_whole_address_in_every_look() {
         let mut out = String::new();
         check!(linkcard_probe(&c, "web_lines", &mut out, 64) && out == format!("{0} {0}", linkcard_web_lines(&spoof)));
     }
-    font_set_gothic(false);
+    font_set_theme(UiTheme::Classic);
     font_set_family(0);
 }
 

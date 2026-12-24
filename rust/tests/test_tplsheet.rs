@@ -441,7 +441,14 @@ fn ink_columns(c: &Canvas, r: Rect, x0: &mut i32, x1: &mut i32) {
 // lines under it), so labels side by side never run into each other; a selected one, in bold,
 // stays within its column. In every language and style, in each picker's grid upright and
 // sideways.
+// (In the style's own faces, then in each of the pixel fonts of #628, whose bold is a whole design pixel a letter wider:
+// there no label is cut short either.)
 fn labels_keep_to_their_tiles() {
+    static CUT: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(0);
+    fn cut(text: &str, need: i32, have: i32) {
+        eprintln!("  (cut: {text:?}, {need} px in {have})");
+        CUT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    }
     let mut a = new_app();
     let mut g = [PaperGrid::default(); 6];
     a.w = 1860;
@@ -460,8 +467,10 @@ fn labels_keep_to_their_tiles() {
     let mut wrapped = 0;
     for l in 0..i18n_language_count() {
         check!(i18n_set(i18n_language_code(l).unwrap()));
-        for th in 0..2 {
-            ui_set_theme(if th != 0 { UiTheme::Classic } else { UiTheme::Gothic });
+        for (theme, family) in UiTheme::ALL.into_iter().flat_map(|t| ["", "cozette", "creep2"].map(|f| (t, f))) {
+            ui_set_theme(theme);
+            font_set_theme_family(theme, font_family_find(family.as_bytes()));
+            font_set_overflow_hook(if family.is_empty() { None } else { Some(cut) });
             for k in 0..6 {
                 let tr_ = Rect { x: 200, y: 20, w: g[k].tw, h: g[k].th };
                 for i in 0..=PAPER_SHEET_TILES {
@@ -470,22 +479,25 @@ fn labels_keep_to_their_tiles() {
                         tr("From a file...")
                     } else if i < PICKER_PAPERS {
                         paper_label(paper_at(i))
+                    } else if i == PICKER_PAPERS {
+                        tr("Custom layout...") // Custom layout (#493): its tile before Custom music's
                     } else {
                         tr("Custom music...")
                     };
                     for sel in 0..2 {
                         let all = Rect { x: 0, y: 0, w: c.w, h: c.h };
                         canvas_fill(&mut c, all, 255);
-                        paper_tile_label(&mut c, tr_, gap, label, sel != 0);
+                        paper_tile_label(&mut c, tr_, ui_px(10.0), gap, label, sel != 0);
                         let (mut x0, mut x1) = (0, 0);
                         let room = if sel != 0 { gap / 2 } else { ui_px(2.0) };
                         ink_columns(&c, Rect { x: 0, y: tr_.y + tr_.h, w: c.w, h: c.h - tr_.y - tr_.h }, &mut x0, &mut x1);
                         let in_ = x0 >= tr_.x - room && x1 < tr_.x + tr_.w + room;
                         if !in_ {
                             eprintln!(
-                                "  ({}, {}, a {} px tile{}: \"{}\" inked from {} to {})",
+                                "  ({}, {} {}, a {} px tile{}: \"{}\" inked from {} to {})",
                                 i18n_language_code(l).unwrap(),
-                                if th != 0 { "classic" } else { "gothic" },
+                                theme.spec().id,
+                                family,
                                 tr_.w,
                                 if sel != 0 { ", bold" } else { "" },
                                 label,
@@ -498,8 +510,11 @@ fn labels_keep_to_their_tiles() {
                     }
                 }
             }
+            font_set_overflow_hook(None);
+            font_set_theme_family(theme, None);
         }
     }
+    check!(CUT.load(std::sync::atomic::Ordering::Relaxed) == 0);
     check!(wrapped > 0); // (some labels are wider than their tiles: the test sees two lines)
     i18n_set("en");
     ui_set_theme(UiTheme::Gothic);
@@ -525,8 +540,8 @@ fn empty_state_paragraphs() {
     tplsheet_close(&mut s);
     for l in 0..i18n_language_count() {
         check!(i18n_set(i18n_language_code(l).unwrap()));
-        for th in 0..2 {
-            ui_set_theme(if th != 0 { UiTheme::Classic } else { UiTheme::Gothic });
+        for theme in UiTheme::ALL {
+            ui_set_theme(theme);
             for turn in 0..2 {
                 screen(&mut a, if turn != 0 { 2480 } else { 1860 }, if turn != 0 { 1860 } else { 2480 });
                 canvas_fill(&mut a.screen, Rect { x: 0, y: 0, w: a.w, h: a.h }, 255);
@@ -573,7 +588,7 @@ fn empty_state_paragraphs() {
                     let mut msg = format!(
                         "  ({}, {}, {}: {} bands, gaps",
                         i18n_language_code(l).unwrap(),
-                        if th != 0 { "classic" } else { "gothic" },
+                        theme.spec().id,
                         if turn != 0 { "sideways" } else { "upright" },
                         bands
                     );

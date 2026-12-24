@@ -4,19 +4,24 @@
 # anything (browsers open spares) and one that hangs up while queued: every answer must be the
 # one its own request asked for, byte for byte, and nothing may be refused as busy.
 #   usage: python3 -I tests/share_parallel.py <port> <notebook id> <pages>
+import os
+import re
 import socket
 import sys
 import threading
 import time
 
 PORT, NB, PAGES = int(sys.argv[1]), sys.argv[2], int(sys.argv[3])
+# A paired browser's cookie (share_check.sh pairs first, issue #422), sent with every request.
+COOKIE = os.environ.get("GRIMOIRE_COOKIE", "")
+EXTRA = f"Cookie: {COOKIE}\r\n" if COOKIE else ""
 
 
 def get(path, delay=0.0, timeout=60):
     s = socket.create_connection(("127.0.0.1", PORT), timeout=timeout)
     if delay:
         time.sleep(delay)
-    s.sendall(f"GET {path} HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n".encode())
+    s.sendall(f"GET {path} HTTP/1.1\r\nHost: 127.0.0.1\r\n{EXTRA}\r\n".encode())
     data = b""
     while True:
         b = s.recv(1 << 16)
@@ -25,6 +30,8 @@ def get(path, delay=0.0, timeout=60):
         data += b
     s.close()
     head, _, body = data.partition(b"\r\n\r\n")
+    # (a page's scripts carry a nonce of its own answer's: the same page, byte for byte, but for it)
+    body = re.sub(rb"nonce=[0-9a-f]+", b"nonce=", body)
     return head.split(b"\r\n")[0].decode(errors="replace"), body
 
 
@@ -37,7 +44,7 @@ ref = {p: get(p)[1] for p in paths}
 # A connection that never says anything, and one that hangs up while its render waits.
 idle = socket.create_connection(("127.0.0.1", PORT))
 quitter = socket.create_connection(("127.0.0.1", PORT))
-quitter.sendall(f"GET /nb/{NB}/1.png HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n".encode())
+quitter.sendall(f"GET /nb/{NB}/1.png HTTP/1.1\r\nHost: 127.0.0.1\r\n{EXTRA}\r\n".encode())
 quitter.close()
 
 results, threads = {}, []

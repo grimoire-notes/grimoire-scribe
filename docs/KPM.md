@@ -32,20 +32,29 @@ installs or removes KOReader plugins, patches, fonts, PIN flags or root filesyst
 ## Updating
 
 **From Grimoire (2.0.0-beta.5 on): Library > Settings > Updates.** It needs KPM (installed with the
-jailbreak) and Wi-Fi, and nothing typed:
+jailbreak) and Wi-Fi, and nothing typed. From 2.4.0 on, Grimoire installs only a release its
+maintainers signed (issue #426; docs/RELEASING.md, Signing):
 
-- **Check for updates** puts Grimoire's feed for the chosen channel into KPM (once), refreshes KPM's
-  index and says whether a newer Grimoire is there. KPM does the downloading: Grimoire has no
-  HTTPS of its own. The channel is a beta's own (betas and releases: the preview feed) or a
-  release's (releases only: the stable feed); a tap changes it. Choosing releases only also takes
-  the preview feed out of KPM, because KPM installs the newest Grimoire any feed it knows lists.
-- **Update to ...** writes a request and leaves Grimoire: KPM's hooks refuse to replace a running
-  Grimoire. The launcher, as it finishes, starts `update.sh install` from a copy in `/tmp`; once the
-  launcher is gone it runs `kpm --fbink -y install grimoire` (its progress on the screen) and starts
-  Grimoire again. Started from KOReader, KOReader comes back instead, and opens the new Grimoire
-  next time. An install KPM refuses leaves `grimoire/.update-failed`, and Grimoire says so at its
-  next start (the details are in `grimoire.log`). Notebooks are never touched: the hooks keep
-  `grimoire/` through every install.
+- **Check for updates** checks that KPM is there and takes Grimoire's own remote feeds out of KPM, so
+  KPM never installs a Grimoire that Grimoire has not verified. Then it fetches the channel's signed
+  release, `release.json` with `release.json.sig` beside it on the `kpm` branch, and checks the
+  signature against the maintainers' keys built into it. A release whose signature is missing or
+  wrong is not offered ("The update is not signed by Grimoire's maintainers"). The channel is a beta's
+  own (betas and releases: preview) or a release's (releases only: stable); a tap changes it.
+- **Update to ...** downloads the release's package and checks its SHA-256 against the signed release
+  (other bytes are deleted, and nothing is installed). It writes the package to `grimoire/.cache/update/`
+  with a one-package KPM feed beside it, writes the request and leaves Grimoire: KPM's hooks refuse to
+  replace a running Grimoire. The launcher, as it finishes, starts `update.sh install` from a copy in
+  `/tmp`; once the launcher is gone it adds that local feed to KPM, runs `kpm update` and
+  `kpm --fbink -y install grimoire` (its progress on the screen), takes the feed and the package away
+  and starts Grimoire again. Started from KOReader, KOReader comes back instead, and opens the new
+  Grimoire next time. No verified package, or an install KPM refuses, leaves `grimoire/.update-failed`,
+  and Grimoire says so at its next start (the details are in `grimoire.log`). Notebooks are never
+  touched: the hooks keep `grimoire/` through every install. Closing Settings while it downloads drops
+  the download: Grimoire never leaves under a page you went on to.
+
+The builds before 2.4.0 still read the channels' `manifest.json` through KPM as before, and install
+the first signing release that way; from it on, every update is verified.
 
 kindle/app/update.sh does the KPM side (`check preview|stable`, `install PID [hosted]`);
 tests/test_update_sh.py runs it against a stand-in `kpm`.
@@ -56,7 +65,7 @@ search bar did not accept the punctuation of a feed URL, so add the feed from a 
 (over SSH, for example) with the `kpm` command:
 
 ```sh
-/var/local/kmc/bin/kpm add-repo https://raw.githubusercontent.com/ganten1998/grimoire-scribe/kpm/preview/manifest.json
+/var/local/kmc/bin/kpm add-repo https://raw.githubusercontent.com/grimoire-notes/grimoire-scribe/kpm/preview/manifest.json
 /var/local/kmc/bin/kpm -y install grimoire
 ```
 
@@ -95,8 +104,14 @@ Both feeds exist. A beta or RC writes only the preview feed, which holds 2.0.0-b
 2.0.1003 today; publishing 2.0.0-beta.5 advances it to 2.0.1005. The stable feed already holds
 Grimoire 1.2.0 as KPM 1.2.9999, and publishing beta.5 leaves it unchanged:
 
-- Preview: `https://raw.githubusercontent.com/ganten1998/grimoire-scribe/kpm/preview/manifest.json`
-- Stable: `https://raw.githubusercontent.com/ganten1998/grimoire-scribe/kpm/stable/manifest.json`
+- Preview: `https://raw.githubusercontent.com/grimoire-notes/grimoire-scribe/kpm/preview/manifest.json`
+- Stable: `https://raw.githubusercontent.com/grimoire-notes/grimoire-scribe/kpm/stable/manifest.json`
+
+(The project moved to the grimoire-notes organization; the old ganten1998 addresses redirect.) Beside
+each channel's `manifest.json`, the publish job writes `release.json` and `release.json.sig`: the
+release's manifest exactly as the release built it, and the maintainer's signature of it. Settings >
+Updates reads those, not the manifest. A feed added by hand is the unverified path for a first install
+by hand; Grimoire's own Check for updates takes it out of KPM again.
 
 **Preview is at 2.0.1003 and beta.5 moves it to 2.0.1005; stable is at 1.2.9999 and a beta does not
 touch it.** Add only the channel you want (see Updating for how). A future stable release updates

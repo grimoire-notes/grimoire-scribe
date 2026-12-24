@@ -1,6 +1,7 @@
 /* studio.css: the share studio's layout (served inline with studio.js). Type comes from the
-   page's theme (httpd.c page_head): Gothic labels are overprinted like the Kindle's bold, but for
-   the letters past ASCII, whose accents it would fill in (class na: studio.js, httpd.c). */
+   page's theme (httpd.c page_head), whose way of setting text is the body's class: pixel (Gothic:
+   labels are overprinted like the Kindle's bold, but for the letters past ASCII, whose accents it
+   would fill in, class na: studio.js, httpd.c) or family (Classic: a font with a Bold of its own). */
 .st{display:grid;grid-template-columns:minmax(0,1fr) 400px;gap:24px;align-items:start;margin-top:16px}
 @media (max-width:900px){.st{grid-template-columns:minmax(0,1fr)}}
 .st-view{position:sticky;top:12px}
@@ -32,10 +33,10 @@
 .st-val{min-width:52px;text-align:right}
 .st-presets{display:flex;flex-wrap:wrap;gap:6px}
 .st-cmd{white-space:pre-wrap;word-break:break-all;background:var(--well);border:2px solid var(--fg);padding:10px;margin:8px 0;max-height:340px;overflow:auto;font-size:13px;line-height:1.45}
-.gothic .st-cmd{font-family:ui-monospace,Menlo,Consolas,monospace}
-.classic .st-cmd{font-family:'Grimoire Mono',ui-monospace,Menlo,Consolas,monospace}
+.pixel .st-cmd{font-family:ui-monospace,Menlo,Consolas,monospace}
+.family .st-cmd{font-family:'Grimoire Mono',ui-monospace,Menlo,Consolas,monospace}
 .st-hide{display:none!important}
 .st-msg{min-height:1.4em;margin:8px 0 0}
 .st-busy button{opacity:.5;pointer-events:none}
-.classic .st-btn,.classic .st-seg button,.classic .st-panel legend{font-weight:bold}
-.gothic .st-btn,.gothic .st-seg button,.gothic .st-panel legend{text-shadow:var(--px) 0 currentColor}
+.family .st-btn,.family .st-seg button,.family .st-panel legend{font-weight:bold}
+.pixel .st-btn,.pixel .st-seg button,.pixel .st-panel legend{text-shadow:var(--px) 0 currentColor}

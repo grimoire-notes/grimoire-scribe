@@ -282,5 +282,41 @@ class FeedTests(unittest.TestCase):
         self.assertEqual(preview['packages'], built['2.0.0']['packages'])
 
 
+    def signed_publish(self, version, sign=True):
+        """publish, with a signature of the source by the test key (listed in a key list of the test's own)."""
+        import sys
+        sys.path.insert(0, str(REPO / 'tests'))
+        import sign_fixture
+        keys = self.root / 'keys.txt'
+        keys.write_text(sign_fixture.public_key().hex() + ' tests\n')
+        self.source.write_text(json.dumps({'manifest_version': 2, 'id': 'grimoire' + ('preview' if '-' in version else 'stable'),
+            'packages': {'grimoire': {'artifacts': [{'grimoire_version': version,
+                'version': kpm.package_version(version), 'sha256': 'test'}]}}}, indent=2) + '\n')
+        sig = self.root / 'source.json.sig'
+        sig.write_bytes(sign_fixture.sign(self.source.read_bytes()) if sign else b'\0' * 64)
+        return self.feed.update(self.source, self.dest, sig, keys)
+
+    def test_a_signed_release_is_written_beside_each_channel(self):
+        # The signed bytes are the source's exactly, in every channel written (a stable release's preview
+        # mirror too), with the signature beside them; the manifests stay for the builds before.
+        self.assertEqual(self.signed_publish('3.0.0'), {'stable': 'updated', 'preview': 'updated'})
+        for name in ('stable', 'preview'):
+            self.assertEqual((self.dest / name / 'release.json').read_bytes(), self.source.read_bytes())
+            self.assertEqual((self.dest / name / 'release.json.sig').read_bytes(), (self.root / 'source.json.sig').read_bytes())
+            self.assertEqual(self.offered(name), '3.0.0')
+        before = self.snapshot()
+        self.assertEqual(self.signed_publish('3.0.0'), {'stable': 'unchanged', 'preview': 'unchanged'})
+        self.assertEqual(self.snapshot(), before)
+        # A release published unsigned before is not "unchanged" once signed: its signed release is added.
+        self.publish('3.1.0-beta.1')
+        self.assertFalse((self.dest / 'preview/release.json').exists())
+        self.assertEqual(self.signed_publish('3.1.0-beta.1'), {'preview': 'updated'})
+        self.assertTrue((self.dest / 'preview/release.json.sig').exists())
+
+    def test_a_signature_that_is_not_a_listed_keys_writes_nothing(self):
+        with self.assertRaises(ValueError):
+            self.signed_publish('3.0.0', sign=False)
+        self.assertFalse(self.dest.exists())
+
 if __name__ == '__main__':
     unittest.main()

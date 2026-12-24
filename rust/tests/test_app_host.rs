@@ -167,7 +167,7 @@ fn an_honest_pass_is_drawn_as_the_kit_draws_it() {
     let root = fresh_root("honest");
     let cmds = honest();
     let mut rt = installed("test.honest", &BOTH, &pass(&cmds));
-    for theme in [UiTheme::Gothic, UiTheme::Classic] {
+    for theme in UiTheme::ALL {
         ui_set_theme(theme);
         for body in [WHOLE, body_under_the_bar()] {
             let before = patterned(SCREEN.0, SCREEN.1);
@@ -699,7 +699,7 @@ fn whatever_an_app_draws_lands_in_its_body() {
     let mut ids = 0;
     for body in [body_under_the_bar(), WHOLE, inner] {
         for (name, cmds) in passes_that_reach_out(body) {
-            for theme in [UiTheme::Gothic, UiTheme::Classic] {
+            for theme in UiTheme::ALL {
                 ui_set_theme(theme);
                 // (each list is drawn as the passes the call's budget pays for: every one of its commands is drawn)
                 let mut ink = 0;
@@ -1748,7 +1748,7 @@ fn no_number_an_app_passes_overflows_a_sum_or_draws_outside_its_body() {
     let (mut ids, mut drawn, mut all) = (0, 0, 0);
     for (i, cmds) in passes.iter().enumerate() {
         for (b, body) in [bodies[0], bodies[1 + i % 5]].into_iter().enumerate() {
-            let theme = if (i + b) % 2 == 0 { UiTheme::Gothic } else { UiTheme::Classic };
+            let theme = UiTheme::ALL[(i + b) % UiTheme::COUNT];
             ui_set_theme(theme);
             let part = Rect { x: 100, y: 100, w: 1500, h: 2000 };
             let clip = if i % 3 == 2 { part } else { screen.clip };
@@ -1777,7 +1777,7 @@ fn drawn(id: &str, cmds: &[Cmd]) -> Canvas {
 fn a_text_is_drawn_and_measured_at_most_768_px_high() {
     let root = fresh_root("px");
     assert_eq!(APP_TEXT_PX_MAX, 768);
-    for theme in [UiTheme::Gothic, UiTheme::Classic] {
+    for theme in UiTheme::ALL {
         ui_set_theme(theme);
         let t = if theme == UiTheme::Gothic { "g" } else { "c" };
         for (kind, face) in [("text", 0), ("text", 1), ("at", 4)] {
@@ -1841,7 +1841,7 @@ fn an_icon_is_drawn_at_most_1024_px_each_way() {
     // The icons the kit's elements draw are no larger either. Each of these elements, larger than the screen,
     // is the kit's own drawing of it with no icon over 1,024 px, pixel for pixel, in both themes; with an icon
     // as large as the element makes it, the kit's drawing is another.
-    for theme in [UiTheme::Gothic, UiTheme::Classic] {
+    for theme in UiTheme::ALL {
         ui_set_theme(theme);
         let t = if theme == UiTheme::Gothic { "g" } else { "c" };
         for (k, element) in [

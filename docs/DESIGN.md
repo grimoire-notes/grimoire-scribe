@@ -14,8 +14,9 @@ A desktop simulator (SDL3) and an SDL-free headless script runner exist for deve
 2. Library: see notebooks, create notebooks, come back to them later (reopens at the last page).
 3. Native pen: Scribe pen over the Wacom EMR digitizer (evdev), pressure + tilt, eraser end.
 4. Drawing tools (three at first, nine now: pencil, mechanical pencil, charcoal, ballpoint,
-   Ink pen, marker, fountain pen, calligraphy pen, highlighter; the Ink pen took the fineliner's
-   place in 2.3.0-beta.2, and is the default tool). Each tool has its OWN
+   Ink pen, marker, Spray, calligraphy pen, highlighter; the Ink pen took the fineliner's
+   place in 2.3.0-beta.2, and is the default tool, and the Spray the fountain pen's in 2.4; the
+   highlighter has a second tip since 2.4, the Shader, #400, a tool of its own in memory). Each tool has its OWN
    tweakable pressure and tilt sensitivity (plus width/darkness ranges).
 5. A floating side panel: draggable, collapses into a small box on a click, expands on a
    click. Holds tools, undo/redo, pages, paper, pen settings, back to library.
@@ -39,7 +40,7 @@ A desktop simulator (SDL3) and an SDL-free headless script runner exist for deve
 | common.h / util.c | Rect math, mm_to_px, clampf, time, logging, string helpers, dates (in the language in use) | - |
 | i18n.h/.c | the language in use, lookups in the embedded catalogs (po/*.mo) with English fallback, plural rules, the language list (see Languages) | common |
 | canvas.h/.c | 8-bit gray canvas, clip, fill, AA lines/discs, ink deposit, blit, downsample | common |
-| font.h/.c | stb_truetype text from embedded fonts; faces by role (regular, bold, title, caps, fixed) mapped per theme: Classic = its font (`FONT_FAMILIES`, Rust only, 2.1: Terminess Nerd Font Mono by default, cut down to Terminus's text and the Material Design icons the app draws, `assets/terminess-keep.txt`; or Atkinson Hyperlegible Next, Noto Sans or Literata, settings.ini `font=`: the family's Regular for text, its Bold for bold, titles and caps, each drawn at its own scale), Gothic = pixel faces Jersey 10 (text, labels; bold = overprinted one design pixel, sparing accents: see Text and the keyboard) and Jacquard 24 titles, drawn one bitmap pixel per design pixel and blown up to whole k x k blocks (no smoothing); FIXED faces (paper labels) are Terminess in both, so pages never change with the theme. DotGothic16 is the Japanese fallback for kana and kanji in both themes | canvas |
+| font.h/.c | stb_truetype text from embedded fonts; faces by role (regular, bold, title, caps, fixed) mapped per theme: Classic = its font (`FONT_FAMILIES`, Rust only, 2.1: Terminess Nerd Font Mono by default, cut down to Terminus's text and the Material Design icons the app draws, `assets/terminess-keep.txt`; or Atkinson Hyperlegible Next, Noto Sans or Literata, or the pixel fonts Cozette and creep2 (#628), settings.ini `font=`: the family's Regular for text, its Bold for bold, titles and caps, each drawn at its own scale), Gothic = pixel faces Jersey 10 (text, labels; bold = overprinted one design pixel, sparing accents: see Text and the keyboard) and Jacquard 24 titles, drawn one bitmap pixel per design pixel and blown up to whole k x k blocks (no smoothing), or (#618) a font chosen for Gothic in its text, bold and caps, the titles still Jacquard 24 (`THEME_FACES`; each theme keeps its own choice, settings.ini `font_gothic=`), Retro (#638) = Cozette Regular for all four, or the font chosen for it (`font_retro=`); FIXED faces (paper labels) are Terminess in every theme, so pages never change with it. DotGothic16 is the Japanese fallback for kana and kanji in every theme | canvas |
 | paper.h/.c | page backgrounds (rules, staves); a kind it does not know draws blank ("Newer paper") | canvas |
 | brush.h/.c | tool params, pressure/tilt mapping, deterministic dab renderer, smoother | canvas |
 | page.h/.c | Stroke, Page, hit-test, page render, thumbnail | brush, paper |
@@ -47,7 +48,10 @@ A desktop simulator (SDL3) and an SDL-free headless script runner exist for deve
 | store.h/.c | notebooks on disk, page files (docs/FORMAT.md), settings ini, thumbnails | page, brush |
 | power.h/.c | the power key (press, release, 4 s hold) and the power service's state, as pure logic | input |
 | fbcheck.h/.c | framebuffer readback at 8 and 32 bpp, refresh health, the dpi choice (pure) | - |
-| ui.h/.c | widgets (button, slider, sheet, toast, hit lists) in two themes; `ui_frame` draws any box in the theme's shape (rounded, or cut corners via `canvas_chamfer_rect`), plus gothic ornaments (rules, arch frieze, quatrefoil); icons are Terminess Nerd Font glyphs | canvas, font |
+| theme.rs | (the Rust build only) the themes, each one row of a table: `UiTheme`, `ThemeSpec`, the theme in use, drawing in a given one (The themes, below) | font |
+| relief.rs | (the Rust build only) the shapes of a theme that draws in relief, all in whole units of black and white: raised, well, knob, dotted outline, groove, shade, the cut of a disabled thing, the desk (The themes, below) | ui, theme |
+| pixelicons.rs | (the Rust build only) the icons as pictures of 13 by 13 pixels, one for each `IconKind`, drawn at whole pixels of the screen (`Icons::Picture`, The themes, below) | relief, ui |
+| ui.h/.c | widgets (button, slider, sheet, toast, hit lists) in the theme in use; `ui_frame` draws any box in the theme's shape (rounded, or cut corners via `canvas_chamfer_rect`), plus gothic ornaments (rules, arch frieze, quatrefoil); icons are Terminess Nerd Font glyphs | canvas, font |
 | keyboard.h/.c | on-screen keyboard modal (rename / name a notebook): UTF-8, a letters page, a symbols page and an accents page | ui |
 | qr.h/.c | QR codes as whole-pixel modules (the Share screen's address), with third_party/qrcodegen | canvas |
 | app.h/.c | App struct, main loop glue, dirty-rect + refresh accumulation, screen switch, toasts, power button and sleep | all screens |
@@ -132,6 +136,25 @@ A desktop simulator (SDL3) and an SDL-free headless script runner exist for deve
   paper, and past a quarter of the screen the editor's tick sends one Clean of where it was at the next
   pause (as the settle waits: never under a stroke). Writing adds nothing (DU turning paper black leaves
   no trace that matters), and neither do pinch zoom frames, which settle without a flash by design.
+- The desk (issue #430, editor.rs `desk_px`): a view that does not fill the screen shows the desk around the page
+  (a landscape page upright, an upright page sideways, zoomed out or a little smaller than the screen, a pinch's
+  frames). It was a flat gray, 205. On the panel a mid gray comes out a shade lighter or darker by the waveform that
+  drew it last: the page's flashing refresh (GC16) drew the desk one shade, and a grays refresh (GL16) that drew it
+  back after something stood on it (the toolbar dragged, folded or moved, a menu, a card or a toast gone, a pinch's
+  fast frames) a lighter one. A vertical drag of the toolbar redrew its trail, its own column, in grays at the
+  release, and left a strip of its width above and below it (the owner, 2.4.0-beta.1). On white paper nothing shows:
+  white comes out the same under every waveform. So the desk is pure black and white now: an ordered dither, one
+  black pixel at the even column of an even row in each 2x2 cell, a quarter black, a light gray near the old one.
+  Black and white come out the same under every waveform (DU draws them as GC16 does), so no refresh can leave a
+  strip of another shade, and nothing flashes for it: the pinch still settles without a flash, and the toolbar's drag
+  release is still a grays refresh. A flash of the desk given back after each grays refresh (a Clean per piece of
+  the desk) was built first and dropped for this (the owner: "no flashes first"). The dither is fixed to the screen's
+  pixels, not the page's, so it holds still while the page pans or a pinch scales it, and a rect drawn again fits
+  the desk around it. The finest regular pattern at that level (a period of 2 pixels) shows no texture of its own at
+  300 dpi. Live view streams the screen's pixels, the dither with them: a browser that shows the frame smaller
+  averages it (live.js areaAverage) to a gray, with a faint beat at some sizes. Exports never draw the desk (they
+  draw pages). The simulator keeps the waveform that last drove each pixel (`display.waves`) and counts a rect's
+  pixels off the dither (`display.desk`, docs/SIM.md).
 - Live stroke: each pen sample batch renders new dabs into page_canvas, recomposes the dirty
   rect, FAST refresh. On pen-up: UI refresh of the stroke bbox so pencil grays come back. A
   press on the panel before that settle settles first, so Undo and Clear answer at once.
@@ -286,14 +309,62 @@ A desktop simulator (SDL3) and an SDL-free headless script runner exist for deve
   and softer edge, less valley filling at full pressure, and loose specks up to 0.4 r past the
   edge, hashed on page position and the stroke seed. brush_max_radius accounts for all of it.
 - Blend: "deposit" darkens only: dst = dst - (dst - ink) * a, applied per dab.
+- A still pen (2.4, the owner's ruling of 2026-12-08: "only the pooling tools and the Spray build up while the pen
+  stands still"; brush.rs `DWELL_*`): a pen held still is never quite still, its samples wandering a few tenths of a
+  pixel, and the walk lays a dab every spacing of the way they wander, each on the spot before it. Through
+  2.4.0-beta.1 a held pen darkened and spread for as long as it stood: charcoal at 2 mm, its samples wandering half a
+  pixel 200 times a second, laid 60 dabs a second, four times the touch's ink in 3 s (ten times leaning), and a
+  pencil, a highlighter, a calligraphy pen alike. So `brush_add` keeps where the pen came to stand and how far its
+  samples have wandered within `dwell_r` of it (`DWELL_R` x the dab's radius across the nib, never under
+  `DWELL_R_MIN_MM`): the first `DWELL_WALK` x `dwell_r` of that is drawn as ever, and past it no dab is laid until the
+  pen leaves the circle; the way then starts again from the last dab laid, so the line has no gap. A spot comes out
+  about as dark as one pass of the line, and a later pass over it builds up as any pass does. A pen that moves leaves
+  the circle within a `dwell_r` of way (about three where it turns straight back), so no moving stroke draws
+  otherwise: the owner's own strokes draw byte for byte as before except where the pen stood. The rule follows the
+  points alone, so live, replayed, in tiles and in pieces agree. Every pen but the wet Ink pen (whose pool is as it
+  was), the Spray (whose blots come with time) and erase strokes; the marker's real ink takes it too, its pool its
+  time's alone. Strokes saved before draw a still spot as one pass now, not as the blot they drew.
+- One stroke, one tone (2.4, the owner's ruling of 2026-12-08: "shader tool and highlighter should be exempt for now
+  from the self stroke - crossing behavior"; brush.rs `brush_one_pass`, `PASS_*`): a highlighter stroke, every tip,
+  never darkens itself where it crosses itself, loops or goes back and forth over a word, in Smooth, in dots and in
+  exports. Its dabs compose within a pass as every pen's do (each the spacing-compensated share), and a pixel is the
+  darkest of the stroke's passes over it, each composed from the pixel before the stroke, never one over another. A
+  pass is a run of dabs that reach the pixel one after another along one leg of the way: `PASS_GAP` (4) dabs that miss
+  it end it (a loop, a crossing, a zigzag's next leg), and so does the way turning back on itself, more than 120
+  degrees from where it was going over the last half radius (`pass_turn`; a wide tip never leaves the pixels at a
+  turn, so the gap alone would compose the turn twice). Each pixel's word beside the stroke's `SolidShadow` (16 KB for
+  each 64 px tile the stroke reaches, gone with the stroke's brush) holds the pixel before the stroke, the leg and the
+  last dab's number, so it follows the points alone: live, replayed, in tiles and in compaction's pieces (which carry
+  the brush as it stood) agree. Separate strokes still build up where they overlap, and so do the pieces of a lasso
+  cut where the cut parts two passes (`stroke_cuttable`). Against 2.3.1: a stroke whose dabs never come back to a
+  pixel draws byte for byte as before; a crossing, a loop and the inside of a sharp turn (which a round tip leaves and
+  reaches again) are the tone of one pass where 2.3.1 composed two; back and forth along a line, at least three
+  quarters of the darkening the way back gave is gone (all of it with the round tip; the edge's stripes, a dab's
+  spacing apart, fall elsewhere on the way back). The Shader's wash takes the most any dab of its stroke gives a
+  pixel, so it never darkens itself either (Wash, below).
+- The marker's real ink (2.4, `TIP_MARKER_INK`, its tip for new strokes; the owner's rulings of 2026-12-08: "a larger
+  size range and different median", "dark enough with slight pooling", and the solid line picked): 2.3's marker line,
+  a solid black line drawn as the marker's first tip draws it, with a slight pool where the pen rests. It is a solid
+  pen as the first tip is (`brush_ink_solid`): pure black with hard edges where Ink edges says Solid, the default, and
+  never screened into dots at its darkness, with Gray ink at Dots or at Smooth; with Ink edges at Smooth and in
+  exports its edge is 2.3's soft one. A quick stroke draws byte for byte as the first tip draws it. The pool is slight:
+  a full one is `MARKER_POOL_GROW` (0.3) wider, a still pen's grows for `MARKER_POOL_MS` (360 ms) to
+  `MARKER_POOL_MOST` (0.6) of one and stops, and a slow hand darkens it by at most `MARKER_SLOW_MOST` (0.4) of one.
+  Defaults 0.9 to 1.2 mm with the pressure, opacity 0.90 to 0.98, no grain; its quick sizes 0.5, 0.8, 1.2, 2.0 and
+  3.5 mm. 2.4's test builds drew the same variant (1 in page files) otherwise, a stippled gray body pooling to near
+  black and then a dark core with a soft edge; its strokes draw as the solid line since (the owner's ruling of
+  2026-12-08, "Reuse the 2.4 type"), and a version before 2.4 draws them with its marker's first tip, the same line
+  without the pool.
 - Ink edges (2.3, #320; Settings > Pen, settings.ini `ink_edges`): Smooth draws as above, as every version before
   2.3 did. Solid, the default (#329), draws the solid pens' strokes in pure black with hard edges. The rule is
   one function, brush.rs `brush_ink_solid`: ink with no graphite (not the pencils or charcoal), untextured (no
   more grain than the marker's own 0.15,
   `SOLID_GRAIN_MOST`, and no Tilt lightens), no colour of a palette (a stroke's ext[0] 0), and a darkest ink of
   black or a dark gray (`255 - (255 - ink) * max(opacity_min, opacity_max) <= 64`): at the defaults the
-  ballpoint, fineliner, Ink pen, fountain pen, marker and calligraphy pen, never the highlighter, the eraser or an erase
-  stroke, nor a pen given grain or tilt shading in Pen feel (it draws as with Smooth). A solid stroke keeps its Smooth deposit in a shadow of the pixels it touches (`SolidShadow`, tiles of
+  ballpoint, fineliner, Ink pen, fountain pen, marker and calligraphy pen, never the highlighter, the Shader, the eraser
+  or an erase stroke, nor a pen given grain or tilt shading in Pen feel (it draws as with Smooth). Since 2.4 (#418) the
+  rule first asks the per-stroke gate it shares with Gray ink (`brush_ink_ruled`, below), which also leaves out pixel
+  art's cells. A solid stroke keeps its Smooth deposit in a shadow of the pixels it touches (`SolidShadow`, tiles of
   64 px copied from the canvas as the stroke first reaches them), by the deposit's very arithmetic, and a pixel
   of the canvas becomes 0 once that is 16 (`SOLID_STEP`) or more below what the pixel was before the stroke;
   every other pixel keeps its value, so nothing is lightened and a pencil line or a highlight beside the stroke
@@ -320,10 +391,109 @@ A desktop simulator (SDL3) and an SDL-free headless script runner exist for deve
   changes, at a start or as the Library opens, so until then the Library shows a notebook's card as it was drawn
   under the other setting. A change made over an open notebook drops its undo patches and the pages kept in
   memory and draws its page again at once (editor.rs `editor_ink_edges_changed`).
+- Wash (the Shader, 2.4, #400; brush.rs `stamp_wash`): a broad, soft, see-through gray for shading and tone. The
+  screens offer the Shader as the highlighter's second tip (`HIGHLIGHTER_TIPS`, the highlighter's sizes card, Quick
+  sizes); in memory it is a tool of its own (`TOOL_SHADER`): its strokes, its own Pen feel (`shader.*`), the pen in
+  use. Each pixel a dab reaches goes toward what it was before the stroke began, darkened by a share: `was - was * a`
+  (the deposit with an ink of 0, a multiply), where `a` is the dab's opacity times a smoothstep across the outer half
+  of its radius (the soft edge) and the paper's tooth when the stroke has grain. The pixel keeps the darker of what it
+  holds and that, so a stroke that goes back over itself never darkens itself (the owner's ruling of 2026-12-08:
+  "shader tool and highlighter should be exempt for now from the self stroke - crossing behavior"; the "before" is the
+  stroke's own `SolidShadow`, its 64 px tiles copied from the canvas as the stroke first reaches them, only read),
+  while a second stroke over the first multiplies again: two passes give about `255 * (1 - a)^2`, and black under the
+  wash stays black. The result lands on the panel's 16 grays (multiples of 17): the 8x8 ordered dither (`halftone_at`)
+  picks one of the two nearest levels at each pixel, so a wash has no bands on e-ink and its pattern is fixed to the
+  page. Taking the darker of the two does not depend on the order the dabs come in, so the wash is the same live,
+  replayed, whole, in tiles, in compaction's pieces and from either half of a stroke. Defaults: 4.0 to 5.6 mm with the
+  pressure, opacity 0.24 to 0.32 (a pass about 190 light and 174 pressed on white, a quarter to a third of the way to
+  black), up to 1.5x as wide on its side, no grain. Never Solid (`brush_ink_solid`); with
+  Gray ink at Dots its wash is dots (Gray ink, below). The lasso judges a Shader stroke whole (`stroke_cuttable`): its
+  pieces would be strokes of their own, which darken each other where they meet. Its round tip keeps its variant when
+  turned. White ink with the Shader is the highlighter's white (its texture and tip: an erase stroke records a texture
+  by page tool id, FORMAT.md); a soft round white wash waits for the owner (docs/BACKLOG.md).
+- Gray ink (2.4, #418; Settings > Pen, the row after Ink edges, settings.ini `gray_ink`): Dots, the default (a fresh
+  install and an update alike: a settings.ini without the line reads as Dots), or Smooth, every stroke as 2.3 drew it.
+  With Dots every stroke Ink edges does not draw Solid lands on the page as black dots, with no second pass: its live
+  frames already put on the panel what the page holds, and the pause after writing sends nothing (the settle is judged
+  against the panel's record, editor.rs `settle_solid`, as with Ink edges at Solid; the probe `editor.settles_quiet`
+  counts it). The owner's rulings (2026-12-07): every stroke in dots but ink feel's ("dot feel on everything that's not
+  ink feel"), overlaps that build up darker ("let overlaps build up darker"), and the option kept.
+  - Which strokes: one per-stroke gate for both settings, brush.rs `brush_ink_ruled(t, tip, colour, rule)`, its
+    exclusions written there alone. Under both settings it leaves to Smooth the eraser and erase strokes (they restore,
+    below), a tool this build does not know, a colour of a palette (a stroke's ext[0] not 0), and pixel art's cells
+    (`brush_cells`: the ballpoint's tip variant 1, #406, exact grays by design, and their white runs, which are erase
+    strokes; the one place either setting leaves them out, page.rs `stroke_ruled`). Under Dots alone it leaves out ink
+    feel (`brush_ink_feel`): the Ink pen's wet tip (`TIP_INK_PEN_WET`, the fineliner's variant 2 in files,
+    `TIP_FINELINER_INK_WET`, #388) and the Spray, every pattern (the marker's variants 2 to 6 in files), its blots its
+    own dots already. Those draw as Smooth does; Ink edges keeps its own rule for them (the wet Ink pen Solid at the
+    defaults, the Spray never). Dots's rule, `brush_ink_dots`, is every stroke the gate takes for Dots that
+    `brush_ink_solid` does not: at the defaults the pencils, charcoal, the highlighter (every tip) and the Shader, and
+    any pen turned down to a light gray or given grain or Tilt lightens. A solid pen's stroke follows Ink edges alone,
+    Solid at the defaults: the marker among them, either tip (its real ink, `TIP_MARKER_INK`, variant 1 in page files,
+    is 2.3's solid line with a slight pool since the owner's rulings of 2026-12-08, never dots at its darkness; its
+    pool, `brush_pools`, says what pools and is not the gate).
+  - The dither: an 8x8 ordered dither indexed by page pixel (x mod 8, y mod 8), each stroke its own of seven screens
+    (brush.rs `DOTS_SCREENS`; the first is `HALFTONE`, the table of the Spray's halftone, the Shader's levels and page.rs
+    `OPACITY_DITHER`). A dotted stroke is the solid deposit with a threshold per pixel: it keeps its Smooth values in
+    its `SolidShadow`, and a pixel that was `was` before the stroke becomes 0 once its Smooth value `sm` is at or below
+    `(b + 0.5) / 64` of `was`, b its screen's entry there (`sm * 128 <= (2b + 1) * was`, `dots_black`); every other
+    pixel keeps its value.
+    Over white the share of black pixels is the share of the way Smooth went toward black; over a ruled line or a
+    picture, the share of the way from that gray, so a stroke darkens a line no more than Smooth would. A pixel the
+    stroke leaves as it was is never black. The Shader judges its wash's gray before its 16 panel grays (`stamp_wash`):
+    those levels are a dither of their own on the page's screen, and the dots would keep only their steps. So a wash's
+    share of black is its coverage, a light one sparse dots, a firmer one denser.
+  - Overlaps (the owner's ruling of 2026-12-07, "let overlaps build up darker"): with one screen for every stroke, a
+    second stroke of a gray over the first met the same threshold at each pixel and added no dot, where Smooth darkens.
+    Each screen is made as `HALFTONE` is, each of an entry's six bits the parity of some of the bits of (x mod 8,
+    y mod 8) (`DOTS_SCREEN_FORMS`), so every entry comes once a tile and a stroke alone has the share of black it had;
+    and any two screens are independent in their upper three bits (in a tile the 64 pixels give each pair of eighths
+    once). So two strokes of a gray s on two screens leave 1 - (1 - s)^2 of the pixels black where they cross, Smooth's
+    composite, exactly at every eighth and within 0.06 at every level (test_gray_ink: 0.468 for Smooth's 0.447 at 30%,
+    0.698 for 0.673 at 50%), and a second Shader pass darkens as Smooth's does. Seven is as many as such a set goes
+    before its screens turn into stripes (the six besides `HALFTONE` are dispersed: below half black, a quarter of
+    their dots at most touch another on average). Two strokes on the same screen, one pair in seven, cross as one
+    stroke, as every pair did before. A stroke over itself is as before: its own Smooth values in its own screen.
+  - Which screen (`dots_screen`): a hash of the stroke's seed alone, set where its brush begins (`brush_begin`, in
+    `BrushState::screen`). The page file keeps the seed byte for byte, and nothing changes it when other strokes are
+    added, deleted, undone or compacted (never the stroke's index). So the screen is the same live and replayed, whole,
+    in tiles, in compaction's pieces (whose brushes carry it), read back from the file and after an undo, and deleting
+    a stroke leaves every other stroke's dots as they were. The exact-area lasso's pieces keep their stroke's seed, so
+    a piece left where it was keeps the stroke's dots (a screen taken from the stroke's first sample as well would give
+    a piece after the first a screen of its own, and its dots would move when its page was next drawn from the file:
+    test_gray_ink `dots_survive_the_lasso_cut`). Moved ink keeps its seed unless another stroke on the page has
+    it, and pasted ink may get a fresh one: then it may take another screen, as it is drawn again there anyway. Strokes
+    that share a seed share a screen: the pieces of one stroke, and the ink of a link drawn before 2.0.0-beta.6.
+  - Zoom: the dots are fixed to page pixels at page resolution, and a view scales them as it scales any ink (at a
+    zoom out, blit_view's `solid_edges` pass keeps a black page pixel black, as for Solid; at a zoom in each dot is a
+    block). Regenerating the pattern per zoom would need each stroke's Smooth values at every view, which the page
+    canvas does not keep, and every zoom or pan would draw the page's gray ink again; at page resolution the page
+    canvas, kept drawings, previews, cards, undo patches, the lasso and replay hold the same pixels whatever the view,
+    and a pan by any offset leaves each dot where it is on the page.
+  - Strokes over strokes: a later stroke's "before" is the page as drawn, dots and all, so where an earlier stroke
+    left a pixel as it was the later one meets the same threshold there: the same gray over itself adds no dots (two
+    Shader passes, two pencil lines of one pressure crossing), where Smooth darkens. A darker stroke adds the dots of
+    its own darker share.
+  - Erasing: erase strokes restore a black pixel whole or not at all when either setting is on (`brush_set_erase`
+    sets `solid`; Erase strokes, below): a dot takes its paper back once the restore in the stroke's shadow reaches
+    `SOLID_STEP`, else stays 0. Erasing over dots leaves dots or paper, never a gray.
+  - The same pixels every way: live sample by sample, replayed, whole, in tiles, from a paste's first stroke, moved
+    strokes (drawn again at their new place, with the page's dots there), in compaction's pieces (which share the
+    stroke's shadow). The setting is a thread-local beside Ink edges' (`gray_ink()`, `InkLook` for both), Smooth until
+    app_init sets it from settings.ini; a change applies as Ink edges' does (`editor_ink_edges_changed`).
+  - Exports draw Smooth under either value (`ink_look_as(InkLook::SMOOTH, ..)` in export.rs and for a template's
+    picture). Each of the four looks has its renderer's fingerprint (page.rs `page_render_fingerprint_look`): Smooth
+    with Smooth is `page_render_fingerprint` (test_golden's `K_RENDER_FINGERPRINT`, unchanged), Solid with Smooth is
+    Ink edges' Solid one (unchanged), and each look with Dots its own, Ink edges' fingerprint folded with the ink page,
+    Solid's second page and a third (`page_dots_fingerprint_page`: a pencil line, white ink along it, charcoal, a
+    highlight, a Shader wash, a real-ink marker line and the precise eraser) drawn under it. The stamps of the screen's
+    pictures name the look in force (`page_render_fingerprint_screen`), so kept drawings, previews and cards drawn
+    under 2.3 are drawn again once, each when next used.
 - The eraser removes whole strokes it touches, or with `eraser_mode` 1 (Precise) draws erase
-  strokes (below); one pen-down..up is ONE undo step. The eraser end of the pen
-  (BTN_TOOL_RUBBER) and holding the side button (BTN_STYLUS) erase regardless of the selected
-  tool.
+  strokes (below), or with `eraser_mode` 2 (Area, 2.4) draws a loop and erases what it encloses at the
+  lift, as the exact-area lasso's Delete does ("The eraser's Area mode", under Lasso select); one
+  pen-down..up is ONE undo step. The eraser end of the pen (BTN_TOOL_RUBBER) and holding the side
+  button (BTN_STYLUS) erase regardless of the selected tool.
 
 ## Erase strokes (the engine for white ink)
 
@@ -345,7 +515,8 @@ draws them. White ink and the precise eraser make them.
   is not) is restored whole or not at all, the mirror of the solid deposit: the restore Smooth would make goes
   into the stroke's shadow, and the pixel takes its paper exactly once that is 16 (`SOLID_STEP`) or more above
   0, else stays 0. So white ink or the precise eraser over solid ink leaves black or the paper, never a half
-  restored gray rim; every other pixel is restored as with Smooth.
+  restored gray rim; every other pixel is restored as with Smooth. With Gray ink at Dots (2.4, #418) erase strokes
+  restore the same way, so erasing over dots leaves dots or the paper.
 - The paper comes with the brush: `brush_set_erase` takes the paper under the canvas (NULL is
   white, right only for a canvas of ink alone). `stroke_brush_begin` starts a stroke's brush for
   drawing live and for a replay alike, so live drawing still equals re-rendering, as long as the
@@ -401,11 +572,14 @@ draws them. White ink and the precise eraser make them.
   faint Smooth gray to the highlighter's own gray, as they bring the paper, and leave a solid black under
   them as it is), so the page reads the same after under either setting, whichever setting is in force
   when it runs (a page compacted under Smooth can keep a stroke only Solid shows). Such a page takes up to
-  twice the time and twice the canvases (the page and its ink layer, per setting).
+  twice the time and twice the canvases (the page and its ink layer, per setting). Gray ink (2.4, #418) the same:
+  a page with a stroke Dots draws otherwise (`stroke_may_be_dots`) is checked under each look it may be drawn with
+  (`compact_looks`: Smooth, Solid, Dots, both), up to four times the time and the canvases.
 - Memory: a render whose region erase strokes reach allocates a copy of the paper there, up to the
   region's size (4.6 MB for a whole 1860x2480 page, in an export's child too); `page_droppable`
   needs two page-size canvases (one on white paper), four on a page with a stroke Ink edges at Solid draws
-  otherwise (one pair per setting), and the pieces of the strokes it draws.
+  otherwise (one pair per setting), up to eight with Gray ink's looks too (#418), and the pieces of the strokes it
+  draws.
 - tests/test_erase.c holds `k_look`, CRCs of erase-stroke renders recorded from the 1.1 engine
   (`GRIMOIRE_GOLDEN_PRINT=1 build/test/test_erase` prints a fresh table). FORMAT.md freezes how an
   erase stroke draws from 1.1 on: re-record it only for a change meant to alter that look before
@@ -437,7 +611,7 @@ draws them. White ink and the precise eraser make them.
   settings.ini id, its name (never translated), the short name Settings' chip shows, its Regular and
   Bold files, its scale and its share-page file names. Terminess is first and the default, at scale 1;
   `font_set_family` maps Classic's faces to another family (Regular for text, Bold for bold, titles and
-  caps; FIXED and FIXED_BOLD stay Terminess, as do the icons), and Gothic's map never changes. A size is
+  caps; FIXED and FIXED_BOLD stay Terminess, as do the icons). A size is
   a line height (ascent to descent), and each family puts a different share of its line into its
   letters, so each is drawn bigger than asked by its scale: Atkinson Hyperlegible Next 1.10 and Noto Sans
   1.065 match Terminess's x-height (0.42 of the line), Literata 1.15 is the largest at which every screen
@@ -453,20 +627,82 @@ draws them. White ink and the precise eraser make them.
   icon of that size is not drawn. A screen's text and icons are far under it. The files are
   static Regular and Bold instances of Google Fonts' variable fonts, cut to Latin, Latin-1, Latin
   Extended-A and General Punctuation (238 KB for the six: `assets/README.md`).
-- Settings > Font (library.rs, `Modal::Font`, 2.1; a page of the new Settings menu since #115): in Classic
-  Settings' Display category has a Font row, "Font: Terminess" (the family's short name, or the family name
-  of one of the owner's own fonts); Gothic has no such row (`Show::ClassicOnly`). The row opens the Font
+- The pixel fonts (#628, Rust only). Cozette (a cell of 6 x 13 design pixels) and creep2 (5 x 11) are the last two
+  families of `FONT_FAMILIES`: their projects' bitmaps traced into outlines on a grid of 100 font units
+  (tools/fonts_pixel.py), drawn as Gothic's pixel faces are, one bitmap pixel a design pixel and then blown up to
+  whole k x k blocks (`K_UNIT`, `pixel_k`, `blow_up`). Their text is pure black and white (`blit_solid`: `blit`, which
+  mixes edges, leaves black text at 1 of 255, and the faces that drew before keep that). Neither has a Bold file:
+  their bold is the regular overprinted one design pixel to the right with the care for accents Gothic's has
+  (`pixel_bold`), and the share pages declare no bold face, so the browser makes one. Their letters are so narrow that
+  the gaps inside them are one design pixel wide, and the overprint would close them (Cozette's m a black block): in
+  these two and in a pixel font of the owner's own, ASCII too (`bold_is_made`), a gap of one design pixel between two
+  strokes that stands at the same place in two rows or more stays, moved one design pixel right, as every such gap does
+  in the few letters of `bold_keeps_gaps` (sharp s, o slash) in every pixel face. A gap a single row high, as beside a
+  step of a diagonal, closes. That changes 31 characters of Cozette (among them M N V W m v w 0 & @ #) and 21 of
+  creep2 (B K N 4 & @). A glyph borrowed from
+  Terminess Bold is not overprinted again (`FaceMap.fallback_too`: in Gothic's own faces it always has been).
+  Each scale makes the small letters as tall as Terminess's (0.42 of the line), and k is the whole number nearest
+  that; at 300 dpi:
+
+  | | small text (34 px) | body text (44 px) | a sheet's title (64 px) | Classic's page title (70.4 px) |
+  |---|---|---|---|---|
+  | Cozette, scale 0.91: blocks, line, small letters | 2, 26 px, 12 px | 3, 39 px, 18 px | 4, 52 px, 24 px | 5, 65 px, 30 px |
+  | creep2, scale 0.925 | 3, 33 px, 15 px | 4, 44 px, 20 px | 5, 55 px, 25 px | 6, 66 px, 30 px |
+  | Terminess: line, small letters | 34 px, 14.3 px | 44 px, 18.5 px | 64 px, 26.9 px | 70.4 px, 29.6 px |
+
+  A larger k for the title alone would fit too (Cozette at 0.93, creep2 at 1.0), further from Terminess's letters.
+  With small text in Cozette at 3 (a scale from 0.956 on; measured at 1.0) 17 labels of the screens are cut short in
+  English and Spanish, with body text in creep2 at 5 (from 1.125 on; measured at 1.13) 12. At the sizes above Cozette
+  cuts none, and creep2 four ("Narrow, no margin"; in Spanish "Fino, sin margen", "Copiar 3 páginas a un
+  cuaderno..." and "Para cambiar uno, mantenlo pulsado en la página."), for which all of creep2's text would have to
+  go a step down. So a label that a pixel font of #628 would cut short, or break a word of, is drawn one whole step
+  smaller when that shows it whole and is at least 0.6 of the size asked (font.rs, `step_down`, `label_px`): in
+  `font_draw_left`, `font_draw_centered` and `font_draw_wrapped`, never for a name, which "..." shortens by design,
+  and never in a face that is no pixel font of #628. Whoever measures a label before it is drawn, or draws several at
+  one size, asks for that size (`font_label_px`): a row of buttons (`ui_button_text_px`: all take the step one of them
+  needs), an app's name on the home (`gui_app_label_fit`, which goes on two lines rather than to a size that is drawn
+  far smaller: `font_drawn_px`), the share screen's own check of its lines. A paper's caption takes two lines where its
+  bold is too wide for one (`paper_tile_label`). The app kit's text keeps the role's size at every alignment
+  (docs/KIT.md), but for FIT, which is the label rule. The app kit's FONT number is the family's own (`FontFamily.kit`:
+  6 and 7), not its place in the list, as 4 and 5 were taken.
+- A font for every theme (#618, Rust only). Each theme keeps a choice of its own: a family, a font of the
+  owner's own, or (a theme whose own faces are no family: Gothic) its own faces. font.rs holds the family
+  chosen for each theme (`font_set_theme_family`, None for the theme's own faces) and the theme the custom
+  font in use was loaded for, which it draws alone; `THEME_FACES` is each theme's own faces and the faces a
+  chosen font takes: Classic's text, bold, title and caps, Gothic's text, bold and caps (its titles stay
+  Jacquard 24), Retro's text, bold, title and caps, the bold only where the font has a Bold file (`Takes::BoldFile`:
+  one overprinted beside Cozette's one weight would be the only smear on the screen). FIXED faces and icons stay Terminess in every theme. The family's scale and Terminess for
+  missing glyphs are as in Classic; a font of the owner's own takes its bold face or the overprint as there.
+  Gothic with no font chosen is its pixel faces, byte for byte (test_font.rs's tables). settings.ini keeps a
+  pair of lines a theme (store.rs `THEME_FONTS`, `Settings::fonts`): Classic's `font=` and `font_bold=` as
+  in 2.1, Gothic's `font_gothic=` and `font_gothic_bold=`, written only while Gothic has a font chosen, so an
+  update changes no one's screen and an older Grimoire keeps them as lines it does not know, and Retro's (#638)
+  `font_retro=` and `font_retro_bold=`, whose default is a family as Classic's is: Cozette. `userfonts_apply`
+  sets every theme's family and loads the theme in use's own font (or lets one go): a style switch applies
+  that style's choice at once, and a font both themes chose follows the switch without loading again. What
+  asks whether a font is in use counts every theme's: Files' "Font in use." and a rename taking the setting
+  along (`fonts_named`, two a theme). A further theme is one more pair in `THEME_FONTS` and one more table in
+  `THEME_FACES` (The themes, below). The share pages keep Gothic's pixel look whatever font Gothic has (BACKLOG.md).
+- Settings > Font (library.rs, `Modal::Font`, 2.1; a page of the new Settings menu since #115): Settings'
+  Display category has a Font row, "Font: Terminess" (the family's short name, or the family name
+  of one of the owner's own fonts); Gothic has it too since #618 (`Show::ClassicOnly` before), "Font: Theme's
+  own" while its own faces draw. The sheet works on the theme in use: in Gothic its first row is "Theme's own",
+  drawn in Gothic's faces (`font_builtin_rows`), and a tap saves `font_gothic=`. The sheet's title and the
+  sample's name are in the font highlighted in every theme (`gui_page_title_chosen`; in the bold face where a
+  theme keeps its titles, `font_chosen_title`), a font of the owner's own included once it is loaded; the rest
+  of the sheet keeps the theme's default under one of those, so a font that went wrong can be taken back. The row opens the Font
   sheet, a Settings page with Back at its top left and the X at its top right: a sample card (the
   highlighted font's name at the title size, a translated sentence at the text size, digits and accents at
   the small size, all drawn in it), then a row for each family drawn in itself and a check on the one in
   use. The sheet's own words stay in the font in use (in Terminess while that is one of the owner's own,
   2.1.0-beta.2: Your own fonts, which also adds the headings Built in and Your fonts, the rows of
   grimoire/fonts and their pages). A tap on a font applies it at once (`font_apply_pick`): it saves
-  `font=` (and `font=file:` for one of the owner's own, or takes such a line away when a family is
-  tapped, also the family that shows while that font does not draw), restyles the share pages and redraws
+  the theme's line, `font=` in Classic (and `font=file:` for one of the owner's own, or takes such a line away
+  when a family is tapped, also the family that shows while that font does not draw), restyles the share pages and redraws
   with a Full refresh, as a style change does. Back and Esc return to Settings and the X closes all of
   Settings (`close_settings`), each keeping the font tapped, as Language keeps a language picked.
-  `font_with_family` draws a family's row and sample and puts the font in use back.
+  `font_with_family` (`font_with_choice`, for the theme's own faces too) draws a family's row and sample and
+  puts the font in use back.
 - The keyboard's text is UTF-8 and its keys carry code points (`KB_KEY_*` below 32 for the named
   keys, `KB_KEY_FLICK` + row for the kana pad's own keys). There are four pages of characters,
   letters, symbols, accents and kana (`Keyboard.page`); the first three have `-`, `'` and `.`
@@ -749,10 +985,11 @@ real folders and plain files. Temporary files named after the process (`<name>.<
 `<name>.pdf.<pid>.tmp`, the PDF cache's `p<id>.z.<pid>.tmp`, the share spool) are made afresh
 (`util::create_fresh_nofollow`): what stands at the name is removed, never opened. `mkdir_p` takes an existing
 entry as the folder, a link to one included; code that prunes or empties a folder of Grimoire's checks that
-folder first (`util::no_link_below`, `pdfcache::real_dirs`, the previews' sweep). The mirror's sweep of stale
-temporaries works in the mirror folder the user chose. Your own fonts' files are read the same way: the crash
-guard (`grimoire/.font-inuse`, at most 1 KiB) and the check's `.slow` marks and previews by
-`util::read_file_max`, and its verdicts from a descriptor of the folder that keeps them (`userfonts::read_at`,
+folder first (`util::no_link_below`, `pdfcache::real_dirs`, the previews' sweep, the handwriting index's job).
+The mirror's sweep of stale temporaries works in the mirror folder the user chose. Your own fonts' files are
+read the same way: the crash guard (`grimoire/.font-inuse`, at most 1 KiB) and the check's `.slow` marks and
+previews by `util::read_file_max`, and its verdicts from a descriptor of the folder that keeps them
+(`userfonts::read_at`,
 never through a link and never waiting).
 
 The page size: a new notebook gets the device's (`store_set_device`), and
@@ -920,8 +1157,11 @@ announcements: goingToScreenSaver draws the sleep screen, outOfScreenSaver is th
   the sheet is wide) in each language, then tests/l10n/hosted.qs (the top bar as KOReader opens
   it) and tests/l10n/templates.qs (the Templates sheet with templates in it, its `# copy:` line
   honoured) in each language and style; the styles include Classic in each other font of Settings >
-  Font (`classic-atkinson`, `classic-noto-sans`, `classic-literata`) in English and Spanish, and
-  tests/l10n/fonts.qs shows the Font sheet in every language and every font. docs/TRANSLATING.md and
+  Font (`classic-atkinson`, `classic-noto-sans`, `classic-literata`) and Gothic with each font chosen for
+  it (`gothic-terminess`, `gothic-atkinson`, `gothic-noto-sans`, `gothic-literata`, #618), and both in Cozette and creep2 (#628), in English and
+  Spanish, and tests/l10n/fonts.qs and fonts-gothic.qs show the Font sheet in every language and every font;
+  tests/l10n/updates.qs and updates-packages.qs hold Settings > Updates at every label its buttons have in turn
+  (#671: such a button is as wide as the widest of them needs, `gui_button_need_w`). docs/TRANSLATING.md and
   docs/SIM.md have the rest.
 - Dependencies: HDRS holds the Makefile, VERSION and third_party/qrcodegen/qrcodegen.h besides
   src/*.h, so a change of flags rebuilds every program (FBInk's objects follow only their own
@@ -938,7 +1178,7 @@ announcements: goingToScreenSaver draws the sleep screen, outOfScreenSaver is th
 - `make kindle` (zig cc -target arm-linux-musleabihf, static) -> build/kindle/grimoire
 - `make package` -> build/dist/Grimoire.zip. The licenses in its app/licenses: the GPL; the font
   licenses, which follow FONTS and FONTS_CLASSIC in the Makefile (each embedded font needs an
-  assets/<family>-OFL-1.1.txt whose family begins the font's file name); every
+  assets/<family>-OFL-1.1.txt, or <family>-MIT.txt, whose family begins the font's file name); every
   third_party/<dir>/LICENSE* or COPYING* as <dir>-LICENSE.txt and CREDITS* as <dir>-CREDITS.txt;
   the stb headers' license, extracted once into stb-LICENSE.txt; musl's COPYRIGHT, from `zig env`'s
   lib_dir; zig's LICENSE, found beside that lib_dir, as zig-compiler-rt-LICENSE.txt (zig cc links
@@ -947,10 +1187,11 @@ announcements: goingToScreenSaver draws the sleep screen, outOfScreenSaver is th
   dfa-LICENSE.txt, each the head of its source (cutef8/utf8.c, cutef8/dfa.c) and its entry in
   FBInk's CREDITS, the only text the tree has for them. The recipe fails when it cannot find zig's
   LICENSE or musl's COPYRIGHT, or one of those notices. A vendored directory with no license file,
-  a font without its OFL text, or a missing notice fails package-check, and so does a change to
+  a font without its license text, or a missing notice fails package-check, and so does a change to
   FBINK_SRC until its notice is added. package-check also holds the size guard (the owner's
-  decision D23, raised for 2.1.0-beta.2, for 2.2, and on main after 2.2 for the Kindle binary): the Kindle binary
-  under 14 MB (14,000,000 bytes) and the zip under 7 MB.
+  decision D23, raised for 2.1.0-beta.2, for 2.2, on main after 2.2 for the Kindle binary, for 2.4, and for the zip
+  and then the Kindle binary in the 2.5 wave, and for both on the way to 3.0): the Kindle binary under 20 MB
+  (20,000,000 bytes) and the zip under 10 MB (10,000,000 bytes).
 
 ## Tests
 
@@ -1059,14 +1300,15 @@ announcements: goingToScreenSaver draws the sleep screen, outOfScreenSaver is th
    new connection from the previous request); renders fork, two at a time, the rest queue
    oldest first and are dropped when their browser hangs up. The pages use the fonts of the
    Kindle's style (served from the binary, cached a year) and the language in use (Languages
-   above): in Classic the font in use (Settings > Font; its Regular and Bold
+   above); the theme's row says how they set their text (`ThemeSpec::share_type`): in Classic the font in use (Settings > Font; its Regular and Bold
    as 'Grimoire Text', the browser's serif, sans-serif or monospace after it, and Terminess as 'Grimoire
-   Mono' for the studio's command line). The server takes the style and the font as it starts, and again
+   Mono' for the studio's command line, and before the browser's own for the letters Cozette or creep2 lacks).
+   The server takes the style and the font as it starts, and again
    when either changes while it runs (Live view keeps it up across screens: the style row, the theme
    shortcut and a tap on a font in the Font sheet call `httpd_restyle`), so the next page a browser loads is in them;
    a page already open keeps its own until it loads again. The fonts' licenses go with them (Rust only): `/font/licenses.txt`
    holds the texts (Terminess's OFL, its Material Design icons' notice and the Apache License, the Gothic
-   fonts' and the Classic fonts' OFL), each font's answer names it in a `Link: rel="license"` header, and
+   fonts' and the Classic fonts' OFL, Cozette's and creep2's MIT License), each font's answer names it in a `Link: rel="license"` header, and
    the pages' style says where it is;
    every page is rendered at its notebook's page size (`store_read_page`), whichever Kindle
    renders it, and `X-Page-Size` says that size. The
@@ -1097,6 +1339,37 @@ announcements: goingToScreenSaver draws the sleep screen, outOfScreenSaver is th
    the code holds http://...", which share_check compares with the code it reads back. For every
    made-up address list, in both styles, share_check also checks that no other line holds an
    address, and its download run checks that a folder zip's request leaves the folder's name out.
+   **Who Share answers** (2.4, issue #422; Rust only, pair.rs and httpd.rs). Share asks a browser for a pairing code
+   the first time it connects. The Share screen shows a six-digit code under the address, and its QR code holds
+   `http://<address>:<port>/pair?t=<token>` (128 random bits) so a phone that scans it pairs at once. One invitation
+   at a time: single use, 300 s, a new one as soon as it is used, goes stale, or the screen closes. A browser that
+   pairs gets `grimoire_share`, 128 random bits in an HttpOnly SameSite=Strict cookie that lasts a year. The cookie
+   counts only from the IPv4 address it paired from. The Kindle keeps a SHA-256 digest of it, never the cookie
+   itself, with that address and two times, in `share-browsers.ini` (at most 8 browsers; one unused for 30 days is
+   dropped). Settings > General > Share over Wi-Fi lists them and forgets them all. Its Trusted network switch
+   (`share_trusted`, off by default) turns pairing off: Share answers any browser on the network, as before 2.4, and
+   the QR code holds the address alone. A wrong code costs its address time: nothing it sends is looked at for 2 s,
+   then 4, 8 ... up to 60 s. Five wrong codes from anywhere lock the six-digit code for 30 s and make a new one,
+   but not the QR code's token, so a phone can still pair by the QR code meanwhile. Before pairing, only the
+   pairing page (`/pair`), the fonts and the icons answer, and Live view, which pairs on its own; a page route gets
+   the pairing page (401), which comes back to it, and anything else `401 pair first`. A GET never pairs: the forms
+   POST (FORM_MAX 1024 bytes), and a QR code's link opens a page that posts its token.
+   Every request is checked before it is routed. Its Host must be one of the Kindle's own IPv4 addresses
+   (getifaddrs, read again every few seconds), loopback or `localhost`: never another name (DNS rebinding) or an
+   IPv6 literal. An Origin must be `http://` and that Host. A request another site's page makes
+   (`Sec-Fetch-Site: cross-site` or `same-site`) is refused (403), except a link to a page. That link gets a page
+   that opens it again from the server's own origin, so the browser sends its SameSite=Strict cookie. A header
+   there twice is refused. Only GET and HEAD are answered, and POST for the two pairing forms and `/upload`.
+   Every answer carries a Content-Security-Policy (scripts only with the nonce made for that answer, everything
+   else from the server itself, `frame-ancestors 'self'`, `form-action 'self'`, `base-uri 'none'`),
+   `X-Content-Type-Options: nosniff`, `X-Frame-Options: SAMEORIGIN` (the PDF download's hidden frame is the page's
+   own), `Referrer-Policy: same-origin` and `Cross-Origin-Resource-Policy: same-origin`. No header line it writes
+   can hold a control byte (`header_text`; a download's name is cut to printable ASCII and percent-encoded whole).
+   Slow clients get time limits. A request's head (and a pairing form's body) must arrive within 10 s of its first
+   byte. Past its first 60 s, a reader must keep up 4 KB/s on average, in the server and in a render child. With
+   every slot taken, the oldest connection still sending its request (3 s or more) makes room for a new one. A
+   download's spool is made only with room for it above the storage's floor (FS_FREE_FLOOR) and is checked again
+   every 4 MB. Without that room the download is counted, then made into the connection.
    **Live view** (2.0.0-beta.5) is the same server's other owner (`httpd_acquire`/`httpd_release`:
    the server runs while the Share screen or Live view keeps it; every route but `/live` and the
    fonts needs Share, and answers 403 "Open Share on the Kindle to download." while only Live view
@@ -1104,7 +1377,13 @@ announcements: goingToScreenSaver draws the sleep screen, outOfScreenSaver is th
    live mode): the address of `/live`, a QR code of `/live/pair?t=<token>` that pairs the phone that
    scans it, and a six-digit code a computer types (pair.c: single use, a new one after five wrong
    tries and a 30 s lock, sessions of 128 random bits in an HttpOnly SameSite=Strict cookie, all
-   forgotten when Live view stops). The card closes by itself once a browser pairs.
+   forgotten when Live view stops; in the Rust build the code and the token are posted, never sent in a GET, a
+   session counts only from the address it paired from, and a wrong code costs its address time, as Share's do).
+   The card closes by itself once a browser pairs. While a password keyboard is up (the Wi-Fi sheet's), Live view
+   pauses (2.4, issue #422): `app_flush` tells it before the present that shows the keyboard and takes it back
+   after the present that removes it (`live_set_private`), the viewers are told state 4 and send nothing of the
+   screen, the pen or its samples meanwhile, and the browser dims its picture and says "Paused while a password
+   is typed on the Kindle".
    While Live view is on, `app_flush` and `app_press_feedback` copy each rect they present into a
    shared frame (`live_push`: a memcpy of the rect, before the toast is drawn, so neither the toast
    nor the chip is ever in the tiles; the toast comes as a layer of its own, below, and the chip not
@@ -1468,7 +1747,9 @@ announcements: goingToScreenSaver draws the sleep screen, outOfScreenSaver is th
    (USBNetwork or any sshd on the device, host from `$GRIMOIRE_HOST`, default `kindle`), then runs
    the host build of the same renderer, `grimoire-export`, to produce
    `~/Grimoire/<folder>/<notebook>.pdf` + `pages/NNN.png`. Incremental; renders only what changed.
-   `grimoire-pull --http <ip>` uses the share server instead (curl), no ssh needed.
+   `grimoire-pull --http <ip>` uses the share server instead (curl), no ssh needed. Share pairs it the first
+   time (it asks for the code the Share screen shows) and keeps the cookie in `~/.config/grimoire/share-cookies`
+   (`GRIMOIRE_COOKIES`).
 3. **USB cable** - with `mirror_pdf` on (default), closing a notebook writes
    `/mnt/us/grimoire/PDFs/<folder>/<name>.pdf` from a niced background process (bgjob.c), so
    the UI never waits on a render. Plug in; they're in grimoire/PDFs. (Not in documents/: the Kindle indexes every PDF there, and each one made its home screen redraw on top of Grimoire.)
@@ -1533,6 +1814,71 @@ moves everything under the header with it, and upright the cards stay two rows a
 - **The cards**: a card's picture (a notebook's page, a folder's picture) is held to the frame's shape, Gothic's cut
   corners or Classic's round ones: `card_frame` paints the paper back outside the shape (`ui_frame_outside`) before
   the outline, so nothing of a picture shows past the frame.
+- **Back from the All apps page** (2.4, the owner on 2.4.0-beta.1: "Apps --> About ... Press back from this menu and
+  -- it instantly takes you "back" to the SETTINGS menu when the previous menu was actually the apps menu", then "yes
+  apps tiles should return to apps"). What the page opens returns to it on Back: What's new and About (its foot
+  links), Files, Share, the Package Store and an installed app (its tiles); the package manager (Manage apps...) did
+  already. One flag, `LibraryState.apps_return`, says so: `home_app` sets it after a tile or a link opened from the
+  page (`modal == Apps` as it was tapped) and clears it from the home row; every other way in clears it (the files
+  action and the Files card through `files_open_place`, Share from the + button or Live view through `share_open`,
+  Settings > System > About through `H_SET_DEVICE`, the first start's What's new, `home_go`); a Back takes it.
+  - The Backs that return: Files' Back at its root (its header's Back, Esc, the device's Back; at a home inside Files,
+    the page rather than Exit Grimoire?) in `files_close`; Share's Esc in `share_back`; the Store's Esc and the device's
+    Back (`packagestore.rs store_back`, `store_backed`; its list has no Back arrow, its X alone as Share's, and a
+    package's Back arrow is still its list); an installed app's Back (APP_LEAVE_ACTIONS' SHORTCUT_BACK,
+    app.rs `app_shortcut_action`), while Home and the system swipe go home; About's Back (`H_DEVICE_BACK`), What's
+    new's Back and Esc (`about_back`). Each lands on the page as it was, on the same page of launchers
+    (`library_back_to_apps` for the screens that are not the Library's sheets).
+  - What closes completely still does, and clears the flag: an X (Share's, the Store's, Settings', What's new's), Share
+    stopping or a browser pairing, an app closing itself or failing (`library_app_closed`), an import started from
+    Files.
+
+## Swiping the Library's and Files' pages (2.4, issue #440)
+
+The owner: "why not use normal swipe navigation for the main menu? And the files menu for that matter?" One finger
+swiped left across the Library's cards is the next page, swiped right the previous one; Files' rows (and Covers
+tiles) turn the same way. Both are paged, never scrolled, for the e-ink panel, so a swipe turns exactly as the arrows
+do: `turn` (the cards' thumbnails freed, the whole home drawn again, one Ui refresh) and `Browser::turn_key` (its
+pager's turn and redraw). At either end nothing is drawn: no page, no flash.
+
+- **One swipe, the notebook's.** `ui.rs` `PageSwipe` runs the finger through fingershape.rs as a notebook's page does
+  (`fs_begin` at the landing, `fs_add` per move, `fs_finish` at the lift, no point added at the lift, which repeats the
+  last move's place). A swipe is `FsLift::Swipe` under `FS_GATES`: at least 8 frames, a box of 20 mm and a path of
+  30 mm, straight within 15%, then 30 mm from landing to lift (`swipe_mm10`) within 600 ms (`swipe_ms`) within 30
+  degrees of the axis (`swipe_tan_x10000`). A finger that rests before it moves (past `lead_ms`) or pauses is no
+  swipe. The Pages view keeps its own lighter flick (pagesview.rs `flick`, 12 mm), which this does not change.
+- **One binding, the notebook's.** The swipe acts through gestures.ini's `touch.1.left` and `touch.1.right` (built in:
+  Next page and Previous page) under the Gestures setting (`library.rs` `swipe_action`). Next page and Previous page
+  turn the list; another bound action is done where the place has it, as that place's two-finger gestures are
+  (the Library: index-map, files, home, `library_gesture_action`; Files: files and home), and anything else does
+  nothing. A swipe bound to nothing, a swipe up or down, and any swipe with gestures off are not taken: the lift goes
+  on to the tap handling as before. A bound gesture therefore wins over the page turn, as in a notebook.
+- **Where.** The cards' area (`cards_area`: screen edge to edge between the light rule and the foot rule), on the
+  Library with nothing over it; Files' list (`Browser::swipe_area`, recorded by its draw: between the path band and
+  the pager's rule) with no card, question, Go to sheet or rename keyboard over it. The header, the app row, the
+  chips, the pager and the + button never start one. Files in pick mode (over New notebook, the Templates or the
+  Font sheet in the Library) is the same browser and turns the same way; the editor's picture pick does not.
+- **Taps and holds.** `library_swipe` and `files_swipe` see every contact before the tap handling and take only a
+  lift that was a swipe with an action. Such a lift lets go of the card or row it began on (nothing tapped), so a
+  swipe that begins and ends on one card no longer opens it. A tap never leaves the 6 mm slop, so it is never a
+  swipe. A card's hold (its menu, `HOLD_MS`) and a row's hold (its card) need a still finger, and a swipe moves
+  within the 400 ms lead; a hold that opened a menu or card first takes the lift (the swipe is dropped). The Library
+  has no drag of cards.
+- **No pressed look where a swipe can start (issue #469).** A card's cover and a row (or Covers tile) of the Library's
+  Files show nothing at the touch: no invert, no DU. The look comes before anyone knows whether the finger taps or
+  swipes, so every swipe flashed the cover it began on (the owner: "it's visually disruptive and frustrating to
+  activate if you intend to swipe after your tap - it can just be silent there like it is when one finger pressing
+  in pages view"). They are quiet for the pen too, as the Pages view's tiles are (pagesview.rs: `PG_OPEN` and
+  `PG_TOGGLE` take no `app_press_feedback`): the tap opens what it is on and the hold opens its menu or card, each
+  drawing what follows. `library.rs` `press_shows` leaves out `H_CARD`; `Browser::pointer`'s `swipes` (true from the
+  Library's `files_event`, false from the editor's picture pick, whose rows no swipe turns and keep the look) leaves
+  out `B_ROW`. A card's "...", a row's "...", the arrows, the chips, the + button and every other button keep their
+  look.
+- **Pen, palm, fingers.** Only a TouchDown arms it. A pen contact, a palm-sized contact (`TOUCH_F_BROAD`) and the
+  off-screen cancel (a second finger, the pen coming) end it with nothing. Two-finger gestures keep their own path
+  (`library_gesture`): two fingers left or right turn nothing in the Library. Pinch zoom is the Graph's only, where
+  the cards' swipe is not armed.
+- **Ports.** It is decided from the core's touch events (`InType::Touch*`), so any platform that feeds touchgest gets it.
 
 ## A notebook's status bar, the toolbar above it, and one size of text (2.3, issue #337)
 
@@ -1850,7 +2196,52 @@ compaction and the default 256; a picture job 512, above its own tighter cap), a
 capped at 1 GiB plus its margin, never left without one. Both caps are a Linux kernel's: a build with the
 `linux-kernel` feature (PORTING.md) applies them too, except that a child there that cannot read its size gets no
 address-space cap (an allocator there may hold more than 1 GiB from the start); the host build on macOS applies
-nothing.
+nothing. From 2.4 a third cap, `RLIMIT_CPU` (`child_cpu_budget`, `child_cpu_apply`): a bgjob child's processor time
+by its kind (the PDF mirror 60 minutes; previews, compaction, the ink ledger and a PDF's import slice 30; the map
+layouts, templates, imports of folders, font checks, file previews, copies, Empty trash and package pictures 10; the detached child the
+sum of its jobs'), a share render child's 5 minutes, soft, with 5 s more hard, never raised. Each is far past what
+the job takes on the Kindle, so it ends a child that spins and never one that is getting somewhere; a worker a child
+starts sets its own, lower limit under it (each budget is at least every worker's). Live view's viewers take none:
+they serve a session as long as it is open.
+A Kindle notebook's import (`nbk.rs`, #467) keeps within its kind's 512 MiB by holding its `nbk` once: the
+fingerprint records are taken out in the file's own buffer, the tables are walked for where each row lies (no copy
+of a row is kept), each fragment is read, indexed and let go of, and a page's fragments are read again when that
+page is written, one page at a time. A 98 MB notebook of 185 pages peaks at 1.28 times the file
+(`rust/tests/test_nbk_memory.rs` bounds a made one at twice its size); read whole, with copies of its rows, every
+fragment's values and every page's ink at once, it took 5.6 times: about 370 MB on the Kindle, where the kernel's
+out-of-memory killer ended the import before it reached the margin (the child's oom_score_adj of 500 makes it the
+process taken, not the app). A child that ends otherwise than done says why in bgjob's line: `bg: <kind> pid N
+FAILED (signal S)`, `(exit E)`, or `(its end was not seen: <error>)`. An allocation the cap refuses aborts the child
+(signal 6) and the out-of-memory killer's kill is signal 9: neither leaves a line of the child's own. The reader's
+time is bounded the same way, whatever the file holds: a table's walk visits each page once and its rows claim no
+more bytes than the file has, an Ion value nests at most 64 deep, a page's story walk has a budget of values looked
+at, and all the pages together have one of eight times the file (64 MiB at least). Each fragment is decoded
+against what decoding it costs (128 bytes a value, more than one takes in memory, and the bytes of what it copies),
+at most 32 MiB over its own size and never more than its page or the notebook has left, and stops there: a value of
+one byte in the file is never decoded whole before it is counted. A file past any of them is refused, with the
+reason in grimoire.log.
+A page's layout (#480) is drawn once for each page canvas it is on (`nbkpaper.rs`, with the vello_cpu rasterizer
+hayro already brings) into an 8-bit picture of the page's size, 256 rows at a time, written to `bg/` and let go of
+before the next page; page 1's is kept for its thumbnail, whose ink is drawn on it in place. The 98 MB notebook
+still peaks at 1.28 times the file. A layout's reading is charged to the same budget as the pages, for what decoding
+it costs (a reading that stops at its limit included), and a layout that does not read is not read again. A page's
+canvas sides are 1 to 1,000,000 (the Scribe's own otherwise), and a layout squeezed onto the page to less than a
+thousandth of a pixel a pixel is not drawn. Its drawing is bounded before anything is drawn: its shapes, its paths'
+numbers (192,000), its box and how far its points reach, then what drawing it costs on the page, reckoned from its
+paths: the length of its outline (both sides of each stroke, four pen widths for each cap of each dash and each open
+end, the miter limit's widths, four at least, for each join), its dashes (8,192), the pieces its strokes expand to,
+and the area its shapes cover (16 pages). What takes no flattening is reckoned and checked first, and the
+flattening that counts a shape's lines stops once it has more than a shape may. The busiest of the Scribe's own
+layouts uses an eighth of each. Each stroke is then expanded once
+(its path flattened first, so that what the stroker makes is what was reckoned) and every outline is flattened to
+lines and counted as it is made: at most 262,144 lines in a drawing and 30,000 in one fill, which keeps the
+winding of any fill within the rasterizer's 16-bit count. A band of rows fills only the shapes that reach it. All of
+a notebook's drawings take their cost from one budget of four drawings at the bounds, and an import makes at most 16
+drawings. The worst drawings within the bounds hold under 30 MB over their picture and take a fraction of a second
+each. What the painter holds is allocated fallibly; what the rasterizer and stroker allocate inside a call is held
+by these bounds alone. A layout past a bound is not drawn and leaves its pages blank: the notebook still imports.
+Lines that lean less than 1/64 pixel from upright are drawn upright: the rasterizer can lose such a line's winding
+for a row of tiles when it runs within rounding of a tile's side.
 The CI job `sandbox` mirrors a Scribe-sized colour page under the real cap. The mirror logs its pages, how many it
 drew, its time and `VmHWM` ("bg: export of ...: N pages, D drawn, T ms, VmHWM K kB").
 
@@ -2076,14 +2467,15 @@ assignment is advertised. `status-mode` remains a compatibility alias for the co
 ## Links between notebooks: backlinks, anchors, broken links (2.0.0-beta.2)
 
 What links INTO a notebook is spread over every other notebook's `links.ini`, so `backlinks.rs` keeps
-it turned around in `root/backlinks.ini` (docs/FORMAT.md, Backlinks cache): a cache, rebuilt by stamps.
+it turned around in `root/backlinks.ini` (docs/FORMAT.md, Backlinks cache): a cache, kept current by stamps
+(Stamps, below).
 A save of `links.ini` (nav_save_links) updates its notebook in memory at once; opening a notebook asks
 for a check of every notebook, which the editor's idle ticks do a few stamps at a time with at most one
 `links.ini` read a tick (512 KiB at most), so the page is never held up; the file itself is read on the first
 idle tick, never by a draw (a query sees what is in memory). Other notebooks' page names, for the Linked
 from rows and the anchors, come from `backlinks_book`: their `notebook.ini` and `nav.ini` only (never their
 `links.ini`), kept between builds for the 16 most recently used and read again only when one of the two
-files changed. The Links bar lists Linked from
+files changed (or was put there within the last 2 seconds). The Links bar lists Linked from
 after the page's own entries (its own notebook's sources from the open Nav, always current, then the
 cache's); a bar that is up is built again only when its rows changed. A Linked from row has no hold: a
 long press on it is its tap. The Graph boxes other notebooks'
@@ -2094,6 +2486,46 @@ notebook was deleted (`nav_target_state`: a notebook folder that is not there is
 `notebook.ini` does not read is only unavailable) is broken: dashed wherever it shows, and a tap opens
 its link's card, which leads with what is gone. Following a link into another notebook pushes the
 origin's page, view (zoom and offset, for its screen size) and back list; Back restores all three.
+
+## Stamps: how a cache knows a changed file (2.5, issue #660)
+
+Five caches keep what files said and check each file with one stat: `filestamp.rs` makes the stamp of all of them
+(docs/FORMAT.md, Stamps). None of them is data. What a stamp decides is only whether a file is read again:
+
+| cache | a stamp that does not hold costs | a wrong "unchanged" would show, until the file is next written |
+|---|---|---|
+| `backlinks.ini` (`backlinks_step`) | one `links.ini` read, one a tick | a link missing from another page's Linked from rows and the Graph's anchors, or one that is gone still there |
+| `graph-index.ini` (`libindex_step`) | one notebook's `notebook.ini`, `nav.ini` and `links.ini` read, one notebook a tick | the Graph with a notebook's old pages, names, folder and links, or a notebook left out of it still in it |
+| `roam-index.ini` (`roam_step`) | one note read and parsed, alone in its step; or one `links.ini` | a note's old title, tags, TODOs and links in node-find, the backlinks and the Graph |
+| `ink-ledger.ini` (`inkledger_run`) | one page read and added up, and drawn to judge it when it is in `erased.txt`; the whole library is seconds to minutes in the background child | the library's totals off by that page |
+| `.ink-index/` (`BgKind::ReadInk`) | one page's handwriting read, seconds each; the whole library is the longest of all | Find offering words the page no longer has, and not the new ones |
+
+(`backlinks_book` keeps other notebooks' names by the same stamps, in memory only.)
+
+- **It outlives a restart.** Until 2.5 a stamp hashed the file's device and inode numbers too. The Kindle's `/mnt/us` is
+  a FUSE file system that numbers inodes itself: of 40 page files none had the number it has on the disk under it. So
+  no cache could count on its stamps after a restart, and each could be built again. The storage does keep a file's size
+  and its times: files ten weeks old still gave the time they were written to the nanosecond (it moves in steps of
+  10 ms), and a change time within a second of it. A restart of the Kindle has not been watched yet (docs/TESTING.md,
+  issue #660).
+- **What takes the inode's place.** The inode told a small file written twice within a step of the storage's clock at
+  one size, a write being a new file renamed into place. Now a file last written or last changed within 2 seconds of the
+  clock has a stamp that holds for nothing, so it is read once more, once it is older. That also finds a file written
+  over in place, which has the inode it had. The change time is asked as well because a file put back from a copy may
+  bring an old time of its own. One case the inode told is lost: where the storage keeps no change time (FAT, ExFAT), a
+  file replaced by another of the same size and the same time (docs/FORMAT.md, Stamps). The Kindle's keeps one.
+- **What it costs.** A check of files that did not change makes the calls it made before: one stat a file, no file
+  opened. A notebook or a note just saved is read once more at the next check, in one tick of its own. The index is not
+  written for that, so what was saved last can be read once more after a restart too. The handwriting job gives a page
+  saved a moment ago up to 2 seconds to settle before it reads it: read at once, the page would be read twice, for
+  seconds.
+- **Not on these stamps yet**: the previews, kept drawings, cards and the PDF's page records, which still hold the
+  inode (docs/BACKLOG.md, "Kept drawings and previews").
+
+Measured on a Mac with a library made for it (50 notebooks of 20 pages, 100 notes) on disk images of four kinds of
+file system (APFS, HFS+, FAT32, ExFAT), each mounted again with another device number; the numbers are APFS's, in
+system calls: a check of the four root caches with nothing changed 2,025 before and after this change; the first one
+after mounting again 11,848 before (every file read) and 2,050 after (none).
 
 ## Links without ink and the long-press card (2.0.0-beta.6, Index phase 2)
 
@@ -2287,12 +2719,13 @@ The Settings bottom row has six cells: KOReader, Pair (Controller until 2.0.0-be
 Gestures, Updates, Done. Pair, Wi-Fi, Gestures and Updates share about 810 px upright: evenly while the
 longest word fits a quarter (English, Japanese), else each as wide as its word needs (none under 160 px)
 with the rest shared out (Spanish: "Actualizaciones"). The tap points are in docs/SIM.md.
-Buttons and Gestures share the seven registry groups and row descriptors from `actions.rs`.
+Buttons and Gestures share the nine registry groups and row descriptors from `actions.rs` (seven until 2.4,
+whose Selection and Pens come last, so that the groups before keep their places).
 Source masks expose every action to PEN. Hold eraser is pen-only in Gestures (hold/drag slots),
 and pan/zoom are PEN-only Pages actions 82/83 (drag slots). Keys/pads cannot learn their own
 Enable shortcuts or Bluetooth-controller switches; calibration stays outside the registry.
 
-The Gestures sheet has a master on/off row, an ideas line, seven group rows, Reset and Done.
+The Gestures sheet has a master on/off row, an ideas line, nine group rows, Reset and Done.
 Groups filter for TOUCH, SHAPE or PEN, show the first available binding in that order and a
 96 px medoid thumbnail for a recorded shape. `+N` counts other action/source bindings once
 per source, including both members of a pair. Unsupported three-finger bindings on a two-slot
@@ -2463,8 +2896,8 @@ The binding design is docs/beta2/LASSO-DESIGN.md; this is where it lives in the 
   `drag_copy`, and the runner's `live.frame.stale` (Live view's frame against the screen).
 - Turns (2.4, issue #375; select.rs `sel_turn`, lasso.rs `Turn`, `turn_spot`, `lasso_turned`, `link_turned`, brush.rs
   `brush_tip_turned`): under a selection the bar has a second row, Rotate left, Rotate right, Flip horizontal and
-  Flip vertical (`SelBtn::TurnLeft` ...; `layout_bar` shares the bar's width among them, their labels at the size
-  the longest needs). A turn is a move whose group is turned first: the eight turns and flips of a square as an
+  Flip vertical (`SelBtn::TurnLeft` ...; `layout_bar` shares the bar's width among them and Apply pen, below, each
+  in proportion to the width its label needs, their labels at the size the tightest needs). A turn is a move whose group is turned first: the eight turns and flips of a square as an
   integer matrix about the page's origin (a point's coordinates swapped and negated, nothing rounded), then put
   back about the middle of the selection's box by whole pixels (`turn_spot`; an odd difference of width and height
   rounds half a pixel up and left, the same for every turn of that box), moved onto the page where the turned box
@@ -2489,6 +2922,121 @@ The binding design is docs/beta2/LASSO-DESIGN.md; this is where it lives in the 
   turns the row can do now, by their `tap panel select.` names: `rotate-left`, `rotate-right`, `flip-h`, `flip-v`),
   `editor.sel_turn` (every turn since the selection was made, together: `none`, `right`, `half`, `left`, `flip-h`,
   `flip-v`, `flip-d`, `flip-a`). Log: `lasso: turn <turn> total <turns> dx= dy=`.
+- Apply pen (2.4, issue #398; select.rs `sel_restyle`, `restyle_pen`, `sel_ink`, lasso.rs `lasso_restyled`,
+  `restyle_changes`): the second row's first button (`SelBtn::Restyle`, `tap panel select.apply-pen`) gives every
+  selected ink stroke the pen in use: its tool, the tip that pen's new strokes get (`brush_tip_current`: the
+  highlighter's vertical edge, every other pen's first tip) and every field of its Pen feel (all thirteen
+  ToolParams), each stroke keeping its points, its seed and its other ext bits (the colour byte, ext[2]'s flags). The
+  pen in use is the one the next stroke would be drawn with (`pen_drawing_tool`: the tool button's pen while the
+  eraser is in use, as a stroke drawn then takes) with its feel from settings; white mode is not a pen and is not
+  applied (ink stays ink). Apply pen offers no list of tools, so every pen the picker can give is one it applies: the
+  Highlighter's Shader tip (#400) is the Shader in use, its own kind and feel, and Apply pen gives the selection
+  Shader strokes (the highlighter's variant 3 in the page file); the edge picked again, the Highlighter's own. Each
+  stroke is made again as the pen draws one (`stroke_new`, `stroke_mark_tip`, each
+  point appended), so its box is the new pen's reach and it draws pixel for pixel as the same points drawn with that
+  pen (test_lasso_restyle, eight pairs of pens). The Ink pen keeps its own tool in memory and is written as the
+  fineliner with tip variant 1, as every Ink pen stroke is (docs/FORMAT.md): the page format is unchanged. Widths a
+  resize scaled (`lasso_scale_widths`) become the pen's own, as drawn at 100%: Apply pen means "this, drawn with my
+  pen", and a resize after it scales them again. Erase strokes (white ink, the precise eraser's marks) and floor
+  markers are left as they are. It is a move by zero whose group is restyled first (`sel_place_from` with a pen, as
+  a turn is a move whose group is turned): one undo step, and an undo gives back the very page. As with a move, the
+  restyled ink goes to the end of the stroke order with its carried erasing copied unchanged, and the erasing left
+  behind still erases what was under it; a wider pen can show past erasing made for the narrower stroke (that ink
+  was never there to erase), and a page with no free floor layer refuses it as it refuses a move. Carried link areas
+  stay where they are and no link record is written. With Exact area the plan's inside pieces are restyled (each
+  with the fresh seed a cut gives it), the parts outside left as they were. The button is greyed, and its tap does
+  nothing, while no selected stroke would change (`restyle_changes`: another tool, another tip, any field's bits),
+  so it never makes an empty undo step. Its label, "Apply pen", is the row's shortest that says what it does; the
+  row shares the bar's width in proportion to each label's need, so on the smallest screen (1404x1872) Classic drew
+  all five at the usual 44 px and Gothic at 34.8 px, the size the turns alone already had there; with Save sticker
+  the sixth (below) Classic draws the row at 37.5 px (35.5 on 1404x1872) and Gothic still at 34.8 (select.rs
+  `apply_pen_fits_the_second_row`, six sizes, both styles); the bar's size is the turns' bar's. A share narrower
+  than its label needs on two lines at the small size (`ui_button_two_line_w`: a translation's longest line at its
+  best break) is raised to that width, the other shares paying in proportion, so no word is cut
+  (`the_second_row_cuts_no_word_in_translations`: Spanish on 1404x1872 had cut Aplicar herramienta). Probes:
+  `editor.sel_restyle` (1 while Apply pen acts), `editor.sel_tools` (the selected ink's tools, each once, in page
+  order). Log: `lasso: restyle tool=<tool> changed=<strokes>`.
+- Stickers (2.4, issue #403; stickers.rs, stickersheet.rs, select.rs `sel_save_sticker`, `sel_place_sticker`,
+  `sel_paste_group`): a selection saved to place again. Save sticker, the second row's second button
+  (`SelBtn::SaveSticker`, `tap panel select.save-sticker`), lifts the selection as Copy lifts it (`sel_lift_visible`,
+  the part of `sel_copy` both share: the visible selected ink and its carried erasing, the page left as it was),
+  makes it ready (stickers.rs `sticker_prepare`) and opens a keyboard to name it (editor.rs `sticker_naming_open`,
+  2.4: the owner on 2.4.0-beta.1, "putting the name in right when you make the actual sticker itself just
+  makes more sense"): docked along the bottom, titled "Name the sticker", on the name it takes with none typed
+  ("Sticker 3") selected, so that typing replaces it, as Save pen's keyboard opens. Done (or Enter) writes it as
+  `root/stickers/<name>.qpg` (`sticker_write`; docs/FORMAT.md, Stickers), the name typed cleaned
+  (`sticker_name_clean`) and numbered where taken, or with nothing typed or the offered name left, the first free
+  "Sticker N" at that moment; Cancel (its key, Esc, Back, Close menu, or a contact that came down off the keyboard)
+  writes nothing, the selection as it was. While it is up every contact is the keyboard's, a paired keyboard types in
+  it (`app_type_text`), every action but its Cancel is refused, and the selection's box and bar go, as under a sheet;
+  what would refuse the save (no ink, too large, the library full) says so before it opens. Probes:
+  `editor.modal` `sticker-name`, `editor.keyboard`, `editor.text`, `editor.caret`; `tap panel stickername.key.K`.
+  Logs as before (`lasso: sticker saved ...`, `lasso: sticker not saved (...)`), and `lasso: sticker not saved (its
+  naming cancelled)`; the name is never logged. The sticker: its ink box moved to the origin
+  (lasso.rs `translated`, floor markers left in place), no links (the owner: a placed sticker is ordinary ink; the
+  toast says "without its links" when it had some), no source. It is no edit: no undo step, the selection stays,
+  and a read-only page saves too. The tool picker's Stickers, left of Select in its title row (not in Pin mode),
+  opens the Stickers sheet in the Paper sheet's place and grid (`paper_sheet_rect`, as the Templates sheet): the
+  library newest first, a page of tiles at a time, its count in the header ("Stickers (12)"), an empty state that
+  invites a first sticker from a selection. Previews are drawn
+  in the editor's own process, one tile a tick from the editor's tick while no contact is down: the sticker read and
+  drawn by plain `page_render` (which reads the pens as it goes, so a dense sticker never stalls the pen), fitted into
+  its tile and never enlarged, kept while its page of tiles is on screen; the tiles drawn go to the panel together,
+  every 300 ms at most or with the page's last (`stickersheet_tick`). No preview is kept on disk. A sticker that does
+  not read keeps a crossed-out tile and a tap on it says why, so a later version's sticker never vanishes from the
+  list. One whose drawing would take more than `stickers::STICKER_WORK_MAX` (`page::strokes_work_bound`, a bound on
+  its dabs' work read from its points: the path's dabs, real ink's still dabs and a Spray's blots, each proved by
+  test_brush to cover a dry run's for every tool, tip and erase texture), or (2.4) past a page's caps or drawing budget (`page_cost`, Bounded cost for received content), does not read either ("Too large for a sticker."), so no tile holds the sheet
+  up while it draws, and no such sticker is placed. A sticker reads with no links and no source whatever its file
+  names (`clip_group_parse` passes a sticker's link text over), so a placement never adds a link; a box other than
+  the page's at the origin over its ink, more than `STICKER_FLOORS_MAX` (16) floor markers (a user layer's marker
+  is one, #408), or a landing marker (which only a page's writer puts last), and it does not read.
+  A name is shown without the characters that draw as nothing or turn text (`sticker_name_shown`, upload.rs
+  `unseen`), and cleaned of them when saved. A tap on a tile closes the sheet and places the sticker (`sel_place_sticker`): Select mode entered when it is
+  off (left again if the page refuses), then the paste's own path with the view's centre as its spot
+  (`sel_paste_group`, the part of `sel_paste` after the clipboard's read: `lasso_place` and `add_placed`, so a
+  sticker lands on the layer a paste lands on and the layers editor's contract holds), selected, one undo step. A
+  read-only page refuses the sheet, as it refuses Paper. The sheet is where the library is kept (the owner,
+  2026-12-07: Files leaves sticker files out of its default list, a collection is not a folder of files). Edit, at
+  its header's right (Done while on), turns a tap on a tile into choosing it, and the bottom row into Rename (one
+  chosen) and Delete (one or more). Rename opens the on-screen keyboard over the sheet on the name
+  (`stickers::sticker_rename`): Files' rules for a name (`fsview_name_check`, its words for a refusal) and no name
+  another sticker has without regard to case, a refused name kept on the keyboard to change; the file is renamed
+  through the storage layer (`FsStorage::rename`, never over an entry). Delete moves the stickers chosen to Grimoire's
+  trash as Files' Delete does (`stickers::sticker_trash`, `FsStorage::trash`, a record beside each), one at once and
+  more than one after a question in the sheet ("Delete 3 stickers?", Keep them or Delete) that must have been shown
+  before it is answered (`app_ask`, `app_asked_seen`); one toast says where they went, and Files' Trash restores
+  them to `grimoire/stickers`. Back (and Close menu) goes one layer at a time: the keyboard, the question, Edit, the
+  sheet. The keyboard is the editor's like any other (`editor_keyboard_area`, its tick, the touch context), so a
+  hardware keyboard types on it. `stickers` stays one of Grimoire's folders for the user's files (fsview.rs
+  `OWN_WRITABLE`, `write_zone`), so trash and restore work, and Files with All files renames and deletes there too.
+  Probes: `stickers.count` (the folder's, any screen), `stickers.sheet`, `stickers.names`, `stickers.ready`,
+  `stickers.failed`, `stickers.page`, `stickers.pages`, `stickers.title`, `stickers.edit`, `stickers.chosen`,
+  `stickers.asking`, `stickers.keyboard`, `stickers.text`. Log: `lasso: sticker
+  saved n= carried= ms=`, `stickers: saved one (<strokes> strokes, <bytes> bytes)`, `stickers: the sheet opened on
+  <n> stickers`, `stickers: a sticker placed n= ms=`; names never.
+- The stickers that come with Grimoire (2.4, issue #470; stickers.rs `sticker_defaults_at_start`, from `app_init` at
+  every start, after the clipboard is cleared): five pixel art pieces the maintainer drew, `assets/stickers/<Name>.qpg`
+  built in (assets.rs `STICKERS`, a table of set, name and file: Apple, Eye, Flower Pot, Fountain Pen, Guitar, all set
+  1, not translated), so a first Stickers sheet is not empty. `root/.default-stickers` (`STICKER_DEFAULTS_MARK`)
+  records the highest set given, and a start writes only the entries of a set higher than that
+  (`sticker_defaults_write`): nothing once set 1 is recorded, and a later version's set 2 alone where set 1 was given,
+  so a set-1 sticker deleted never comes back. Unless 16 MB (`STICKER_DEFAULTS_ROOM`, the margin a PDF import keeps)
+  stays free on the storage after them (`pdfimport::storage_space`, one statvfs), none is written and no record: they
+  are written unasked and must not take the room a page's save needs. Otherwise the folder is made once and each is
+  written by `sticker_write_as`, `sticker_write`'s own writer (atomic), under its own name; `names_taken` and
+  `stickers_list` are read once, and each one written is counted in. One whose name the folder has (case ignored, any
+  entry) is left out rather than numbered, and a full library (`STICKERS_MAX`) leaves the rest out. The record is
+  written when no write failed, so a start on a full storage writes what is missing at the next; after it, a sticker
+  deleted or renamed stays so. Written in the owner's order, they list newest first as Guitar, Fountain Pen, Flower
+  Pot, Eye, Apple, also where the storage keeps whole seconds (equal times list the higher name first). A failure is
+  logged and the start goes on. Log: `stickers: too little room on the storage for the ones that come with Grimoire:
+  they are tried again at the next start`; `stickers: <n> of the <n> that come with Grimoire written (<n> names taken
+  already, <n> past the library's cap)`; `stickers: one that comes with Grimoire was not written (<error>)`;
+  `stickers: the ones that come with Grimoire are tried again at the next start` (after a failed write, or the folder
+  not made); `stickers: the record that they were given was not written: they are tried again at the next start`;
+  names never. Scenarios: z_sticker_defaults_1_fresh, z_sticker_defaults_2_restart (its next start); the other sticker
+  scenarios start with the record in place (`# copy: tests/fixtures/stickers-given`), their library empty.
 - `rust/src/lasso_live.rs` (pure): the live selection preview (docs/beta2/PIXEL-LASSO.md 2). Each sample a
   stroke is judged by (`judged_samples`, shared with the lift; lengths in fixed point, 1/64 px) keeps its
   winding as the integer sum of the lasso's edges' contributions, computed with the one crossing expression
@@ -2549,6 +3097,223 @@ The binding design is docs/beta2/LASSO-DESIGN.md; this is where it lives in the 
   shows a crossing stroke's inside runs of judged samples and a solid tick halfway between an inside and an
   outside sample. Probes: `editor.sel_exact`, `sel_cut`, `page_sig_keep`, `page_sig_same`;
   `tap panel select.mode`.
+- The eraser's Area mode (2.4, issue #399; settings.ini `eraser_mode` 2, inkmode.rs `PenAct::Area`, select.rs
+  `sel_area_begin`, `area_erase`). Every contact the eraser mode applies to (the eraser picked, the pen's eraser
+  end, the pen's button set to erase, Erase while held) starts in `draw_begin` as a lasso in exact area on a
+  Select mode borrowed for that contact (`SelMode.area`, quiet): the same loop, live preview and halo, and the same
+  close (`Lasso::new` closes the loop from the lift back to where it began). The lift judges it as the lasso's lift
+  does (`lasso_done`), then, instead of selecting, hands what it took to `sel_delete`: one `history_push_lasso_at`
+  step, crossing strokes cut along the loop and their outside pieces kept, the erase strokes that go with the ink
+  and the links it carries taken as Delete takes them. A loop around nothing does nothing and pushes no step; a
+  contact cancelled (its lift lost, a sleep) erases nothing. Nothing of Select mode shows: no bar (the
+  overlay's rect is empty, so the Armed bar never joins the one-rect flush), the panel keeps the pen
+  (`sel_mode_shown`), a still pen does not paste (`sel_tick`), and the mode ends with the contact whatever happened
+  (`sel_settle_hold`, `sel_drop`). The early Live ink hook draws nothing for the loop (`editor_live_style`). The
+  refreshes are the lasso's: the preview's merged fast ones while it is drawn, and one Ui refresh at the lift for
+  the loop and the ink that went. Pen feel's practice pad takes whole strokes in this mode, as its note says (a loop
+  on the pad is not offered yet: docs/BACKLOG.md). Log: `eraser: area n= cut= erased=` (n=0 for a loop around nothing).
+
+## Symmetry (2.4, issue #401)
+
+Each ink stroke written again mirrored about the page's centre lines: Left-right (about the vertical one), Top-bottom
+(about the horizontal one) or Four ways (both, and the two together, three copies). settings.ini `symmetry` keeps the
+mode for every notebook (docs/FORMAT.md); the `symmetry` action (110, Editing, a Cycle: off, left-right, top-bottom,
+four ways and off again) says the new mode in a toast ("Symmetry: Four ways"), and the tool picker's row under the
+inks ("Symmetry: Off", selected while on, out of use in Pin mode as the inks are) steps it with the picker staying
+open and no toast. The row is in the picker because the inks are: both say how the pen in use draws, and the
+picker is where the pen is chosen; the toolbar is fitted and has no room to spare.
+
+- What is mirrored: a stroke drawn with the pen (`Owner::Draw`) whose look is a drawing tool's, ink and white ink
+  (`stroke_render_tool` not the eraser). The precise eraser's strokes are not, nor the stroke eraser, the lasso and
+  Select mode, link making and the links' own strokes, none of which draws through `draw_end_stroke`. The mode is
+  the one the stroke began in (`SymLive.mode`). A smart shape is mirrored as it snapped: while the pen holds still
+  each copy shows the snap mirrored with the stroke's (below), and the lift keeps those.
+- A copy (lasso.rs `stroke_mirrored`): the stroke turned by the mirror about the page's origin (`stroke_turned`, the
+  per-stroke body of `lasso_turned`: points, tilts negated across the mirror, the tip's mirrored variant from
+  `brush_tip_turned`) and moved back across the page by its whole width where the mirror flips x, its whole height
+  where it flips y (`symmetry_spot`, whole pixels as `turn_spot`'s; `translated` leaves a coordinate the mirror does
+  not move with its very bits). So it is the lasso's flip of the stroke put down at that spot, bit for bit, and draws
+  exactly as that twin does (test_symmetry); a point at x lands at width - x, pixel column i on column width - 1 - i
+  whether the width is odd or even, a point on the page on the page, a point on the centre line on itself. The page's
+  own size counts (`pgw` x `pgh`), so a landscape notebook's 2480 x 1860 page mirrors about its own middle upright
+  and sideways. Grain that belongs to the paper (the pencils' tooth) shows the tooth of the copy's place, as a moved
+  or turned stroke's does.
+- Seeds: copy k (1 to 3) asks for the stroke's seed mixed with k (`symmetry_seed`), then an ink copy's goes through
+  `nav_new_seed_with`, as a new stroke's: no copy shares a seed with a stroke or a link of the page (a link's box is
+  its seed's strokes, and a link made around the stroke must not take its mirror), and the stroke's look hashed on the
+  seed stays a stroke's own. An erase stroke's copies keep its top byte, the texture white ink draws with. The copies
+  are drawn before the stroke is on the page, so the seed is found when they are made (`sym_free_seed`: the page as
+  it is, and the chain moved on past the stroke's seed and the copies' before it, which the page will hold first), the
+  very seed asking with them on the page gives; the lift asks again, and a copy whose seed the page took meanwhile is
+  given the new one and drawn again.
+- White ink: each of the stroke and its copies is kept only where it whitened something (`BrushState.restored`), as a
+  lone erase stroke is; a white stroke over blank paper whose mirror crosses ink keeps that copy alone.
+- One step: the stroke and its copies are the page's last strokes, one Add step (history.rs `history_push_add_last`;
+  undo's `take_off` and redo's `put_back` walk all of them, grimoire.log's undo line says "an add of 4 strokes"), and
+  one patch of the tiles their boxes meet (`patch_capture_many` from `step_end_many`: the tiles between a stroke and
+  its mirror are never compared). Shape the last stroke over such a step snaps the stroke and makes each copy that
+  snap mirrored as it was, its seed kept, one Replace step of them all (`history_push_replace_many`; Replace undoes
+  and redoes every stroke it holds); the copies are told by their points (`symmetry_mirrors_of`), and a step of
+  strokes that are not a stroke and its mirrors snaps its last as before.
+- Drawn live (2.4, issue #429): the copies are drawn onto the page canvas as the pen moves, so a person sees each
+  mirror while writing and can change course by it. The pen comes first. `draw_sample` draws only the stroke, as with
+  Symmetry off, and `draw_begin` only notes the mode: a stroke's first ink waits for nothing more. In the tick
+  (`sym_follow_tick`, after the held shape's), once the loop has caught up with the pen (`input_drained`), the
+  stroke's frame is flushed and only then do the copies follow (`sym_follow`): made at the first follow
+  (`sym_ready`: each `symmetry_copy_new`, its seed, a brush of its own), then slice after slice, one copy at a time,
+  each drawing up to 8 of the stroke's points it has not (each mirrored alone, `symmetry_sample`, the point the lift's
+  `stroke_mirrored` has there, bit for bit) and sending its new box alone in a fast refresh (`sym_show_owed`). Paced
+  as the panel is: at most every `SYM_FOLLOW_MS` (12 ms, one frame at 85 Hz) once the copies are all on the panel,
+  so a copy keeps within a frame of the stroke and the driver gets one update a copy a frame, not one a pen sample;
+  and within `SYM_FOLLOW_BUDGET_US` (1 ms) a follow, so the next sample (3 ms on) finds the loop free; a follow cut
+  short goes on at the next tick. The headless runner's script batches take neither (`sym_unpaced`), so a scenario
+  sees the same refreshes on any machine. One rect over the stroke and its copies would span the page between them,
+  out of the pen mode's small-update path, so each copy's box goes alone, the size of the stroke's own frames, by
+  the path they take (`display_present`, fast, while the stroke is live ink: no wait at the driver, on a marker or
+  otherwise; display_fbink.rs). At the lift the copies catch up with the stroke's last points (`sym_catch_up`, after
+  the pen's last frame is flushed), are kept with the seeds they were drawn with, and what they drew since their last
+  refresh goes out the same way (`symmetry_show`); the boxes join the settle after the pen leaves, which puts their
+  grays right with the stroke's. Drawn in turns, a stroke and a copy that cross (only near the centre lines) took
+  their dabs in another order than a fresh render gives them, a level apart here and there in Smooth grays (the
+  Shader's wash more; Solid and Dots draw the same pixels in any order): the lift draws the tiles two of them drew
+  into again from the page (`sym_redraw_overlaps`, `stroke_mark_tiles` and `page_render_tiles`, base held for the
+  step's patch), so the page canvas is always the page drawn afresh. While a shape is held the copies wait: each
+  shows the snap mirrored, its region saved and drawn again with the stroke's before any snap is drawn, then the
+  snaps in the page's order (`sym_snap_begin`, `sym_snap_draw`), each region a fast refresh of its own; moved on,
+  each copy is put back as it was drawn and goes on (`sym_snap_drop`). Symmetry off costs one test a tick. Measured
+  (rust editor.rs `symmetry_live_latency`, GRIMOIRE_SYMLIVE_BENCH=1, release, samples 3 ms apart, the modes taking
+  turns stroke by stroke): the pen's own frame as soon with Symmetry off, left-right and four ways for every pen
+  tried, p50/p95 on the host 4.7 to 4.8 / 8.8 to 9.2 us (ballpoint), 11.0 to 11.3 / 19.8 to 20.4 us (marker), 20.4 to
+  20.7 / 39.8 to 39.9 us (Shader), and on the bench's Kindle model (the host's work 20 times as long, 130 us a
+  refresh, each sample waiting for the pass before it) 0.23 / 0.31 ms, 0.35 / 0.53 ms and 0.54 / 0.93 ms in every
+  mode; the four-way lift from 2.7 to 0.1 ms (ballpoint) and 6.2 to 0.12 ms (marker) on the host, the copies drawn by
+  then. In the headless runner each of the stroke's frames stays its own size and is followed by the copy's (`fast
+  595 774 112 34, fast 1155 774 112 34`; tests/scenarios/z_symmetry_1_draw.qs), and the lift has nothing left to send.
+  grimoire.log says a lift whose copies took 40 ms or more (`symmetry: N copies kept at the lift in M ms`).
+- Live view shows the copies as the panel does: their refreshes are the screen's (app.rs `live_push_screen`), so
+  the tiles carry them a frame behind the stroke; the browser's own quick ink (web/live.js) draws only the pen.
+- The guide (`draw_symmetry_guide`): a light dashed band 4 px wide on each centre line of the mode, drawn in
+  `compose` over the page and under everything on it, as long as the page shows; dashes of the link outlines' 2 px
+  checker (`canvas_darken_dither`), which only darkens (ink over it stays ink) and is 1-bit (a stroke's fast frames
+  over it show it as it is), anchored to the page's corner so pieces composed apart line up. It is never in the page
+  canvas, so never in the page file, its previews, kept drawings or exports (Live view shows the screen, guide and
+  all). No guide over a peek at another page, a page that takes no ink, or the views that cover the page. A mode
+  change composes each band where it was and where it is now and refreshes each in grays on its own
+  (`symmetry_guide_refresh`; one rect over both lines would be the whole page): a grayscale refresh takes the 1-bit
+  pixels off with no ghost.
+- Probes: `editor.symmetry` (`off`, `left-right`, `top-bottom`, `four-ways`), `editor.guide` (the bands on the screen,
+  `x y w h` joined by `;`, or `none`), `editor.symmetry_copies`, `symmetry_last`, `symmetry_ms`, `symmetry_shows`,
+  `editor.stroke.N` (where stroke N starts and ends, its look and tip), `editor.seeds_distinct`, `settings.symmetry`;
+  the picker's row is `tap panel picker.symmetry`. Scenarios: z_symmetry_1_draw to z_symmetry_6_live.
+
+## Pixel art (2.4, issue #406)
+
+A piece of pixel art is made in the pixel editor and leaves it as ordinary ink: cell strokes (docs/FORMAT.md, Cell
+strokes), the ballpoint's tip variant 1. No new tool id, no pixel pen on the page and no new row in the tool picker
+(the owner, 2026-12-07); the page format and its version stay.
+
+- The grid (brush.rs `brush_cell_pitch`, `cell_of`, `cell_edge`): one definition for every cell stroke on a page,
+  cells of n x 0.625 mm (n 1 to 19, the stroke's width) from the page's origin, a pixel in the cell its centre is
+  in, worked in f64 so that a cell's edges come out the same wherever they are asked for. `cells_add` walks the cells
+  from the first point's to the last's (Bresenham over cells) and `cell_fill` takes each pixel to the darker of itself
+  and 255 - 17 x level (white ink with the variant: 255, whatever the paper, where other white ink gives the paper
+  back), so cells are exact at any place, under layers' masks, in dry runs (their rects and the dab log) and in the
+  tile cache. A cell stroke is never Solid
+  (`brush_ink_solid`: a dark gray would turn black at Ink edges' Solid), its reach is a cell and a half
+  (`brush_max_radius`), a turn keeps its variant (`brush_tip_turned`), and its record's box is its cells' union
+  (page.rs `stroke_append`). Its drawing work is counted cell for cell (`brush_cells_work`, which page.rs
+  `strokes_work_bound` uses for a sticker's budget): each cell the walk fills, as the dab log has it, exactly.
+- The converter (pixelart.rs `pixel_group`): the one way a grid becomes strokes. Every painted cell covers what lies
+  under it (the owner's rulings of 2026-12-07: a gray cell is its own gray over any ink, a white cell white even on
+  lined paper), so it lays a white base first, one white cell stroke for each run of painted cells in a row whatever
+  their values (white ink of the ballpoint's texture on the page, ext[1] = 0, so it covers the layers below too), then
+  a stroke for each run of same-gray cells, exact over the white; points on the first and last cells' centres. A white
+  cell is the base alone. Nothing for empty cells, so the eraser's cells let what is under the piece show (erasing
+  makes see-through, the white swatch paints white). A row of w cells gives at most w + 1 strokes: 16,512 for 128 x
+  128 (a checkerboard of two grays), 16,384 for cell and empty by turns, 256 for one gray all over; at the largest
+  cells the worst takes about a third of a sticker's work budget. Its seeds come from a hash of the cells, so the same
+  piece makes the same strokes.
+- Placing keeps it on the grid: a group's spot (paste, a sticker, Place) is snapped so that its first cell stroke's
+  first point lands on a cell's middle (lasso.rs `cells_spot`; select.rs `cells_spot_on` also keeps the box on the
+  page), and a move by whole pixels draws the same cells wherever it lands, since a cell is filled whole from the
+  cell the point is in.
+- Content, not an eraser (the owner, 2026-12-07): a white run (lasso.rs `stroke_white_cells`: white ink with the cell
+  variant, not a floor marker) is an erase stroke on the page but content everywhere a stroke's part is asked
+  (`stroke_is_content`: ink and white runs). The lasso selects one by its spine as it selects ink, the live preview
+  too, so a fresh lasso around a placed piece takes all of it, white base and white cells with the grays; it is never
+  carried as erasing with other selected ink (`lasso_carried`), and hides no ink from the lasso's judgement
+  (`Erasers` leaves it out), so ink under a piece is covered, not erased, and a move shows it again where the piece
+  was. Selected, it is a member of the selection (`sel_member`) and goes on no floor (`lasso_lift`), so it paints
+  white wherever the piece lands; Copy, Cut, Paste, Save sticker, the turns and a resize take it with the piece.
+  Compaction (page.rs `page_droppable`) never leaves one out, nor ink a white run covers (`cells_over`), and an
+  eraser over a white run is judged where it paints over the lines too. The stroke eraser takes a white run it
+  touches as it takes ink (editor.rs `erase_segment`), so erasing a piece takes all of it: a white run shows where
+  its cells would in black (`own_ink_shows` judges a black stand-in, as white over white paper shows no difference),
+  so a part plain erasing took away is not there to touch, and the white runs a sweep takes off still hide, for the
+  rest of that sweep, the ink they covered when it began (`cover_taken`), so the ink under a piece stays when the
+  piece goes. Plain white ink and the erasers keep their rules (never selected alone, carried after selected ink,
+  never taken by the stroke eraser).
+- The lasso: the exact-area lasso takes a cell stroke whole (`stroke_cuttable`), white runs too (judged as the
+  whole-strokes lasso judges them); Apply pen changes its gray alone
+  (`cells_restyled`: the pen's darkest gray, `brush_pen_level`, 1 to 15; white runs skipped), its cells keeping their
+  size; a resize steps in whole cells (`cells_scale`: the box's scale taken to the nearest k with n x k a whole number
+  of steps, at least one step and at most 19; a paste scaled down to fit takes the largest that fits), and a
+  selection of cell strokes of different sizes refuses the handles with a toast (no one scale keeps both on the grid).
+- The editor (pixelart.rs `PixelEd`, the editor's `pix`): a sheet over the whole screen, hosted as the From a file...
+  picker is (`with_modal` in compose, the event, the tick, the probes), so there is no new screen and no leaving the
+  editor. Upright: the title row with the grid's size, the size chips (16, 32, 64, Custom) with Undo, Redo and New,
+  the grid as large as fits, the tools (Pencil, Eraser, Fill, Picker), the 16 swatches (white first, black last, the
+  eraser separate) and Close, Save sticker, Place. Sideways: the grid at the left, the rest in a column at the right.
+  It fits 1860 x 2480 and 1404 x 1872 both ways. The pencil paints a cell for each sample and walks the cells between
+  two (8-connected), so a fast drag leaves no gap; the pen's eraser end empties cells whatever the tool; fill floods
+  the 4-connected cells of one value; the picker takes a cell's value and goes back to the pencil. Only the pen
+  paints (2.4, the owner on 2.4.0-beta.1: "palm rejection or just off for hand inputs"; pixelart.rs `pointer_in`): a
+  finger or a palm on the grid paints, erases, fills and picks nothing, as a finger never inks a notebook page. A
+  finger taps the controls, unless the panel calls it palm-sized (TOUCH_F_BROAD, at its down or on a move), it came
+  down while the pen is in range or under PEN_HAND_MS (700 ms) after its last sign, the later of its stroke's lift and
+  its leaving range (`pen_hand`: the writing hand; the owner on 2.4.0-beta.1, Place "accidentally pressed FREQUENTLY"
+  by the palm lifting off the last stroke), the pen came in range before it lifted, or the touch layer cancels it;
+  while the pen's contact is down a hand's contacts change nothing of it (`press_pen`). TOUCH_F_BROAD is never set on
+  the devices (nothing calls touchgest_set_palm_major), so the pen's range and the time are the guard. 700 ms: the
+  pen leaves range within a few hundred ms of the lift and the heel of the hand comes off the glass in the same
+  motion, right over the bottom row; the notebook's finger hold waits FHOLD_PEN_MS (500 ms) after the pen for the
+  same hand, and the bottom row under the heel takes 200 ms more; a finger aimed at a control comes later than that.
+  A finger's Place, Close and Clear must also come down and lift on the button without sliding (Press `moved`), so a
+  palm sliding over one taps nothing; the pen's tap on any control always works. One gesture is one undo step (a copy
+  of the grid), 100 kept.
+  Custom chooses width and height apart, 8 to 128 (steps of 1 and 8), and a size change crops or pads around the
+  centre, asking first ("Cells outside the new size will be lost.") when painted cells would go; it is one undo step.
+- On the panel: painted cells are shown at once with fast (DU) refreshes of their rects, which show grays as black or
+  white, and the rect they cover is refreshed clean (RefreshMode::Clean, never GL16) once the pen pauses, by the
+  editor's own rule (`du_wear_tick`: SETTLE_NEAR_MS with the pen near, SETTLE_LEFT_MS once it has gone), never while
+  a contact is down. No dithered preview.
+- Out of the editor: Save sticker opens the same naming keyboard as a selection's (Stickers, above) on "Pixel art N"
+  (the first free number, without regard to case), over the editor, which stays after Done or Cancel; Done writes the
+  piece to the sticker library under the name typed, or "Pixel art N" (stickers.rs `sticker_write`). Place puts it on
+  the open page at the view's centre
+  (`sel_place_sticker`: Select mode, the paste's path, selected, one undo step), the editor closed. Either way the
+  piece's box is all of its cells, white ones included (a sticker's box takes pixel art's white runs: stickers.rs
+  `sticker_shows`), so a piece whose edge is white is centred on all of it, and white cells alone save. Both make the piece
+  at the largest cell size whose piece fits 80% of the view each way (`pixel_fit_steps`); the piece lands fitted, no
+  size is asked for first. A read-only page refuses Place (its toast) and keeps the editor; an empty grid places
+  nothing.
+- Nothing it holds is lost (2.4, the owner on 2.4.0-beta.1: "should someone spend 30 minutes on a sticker only to
+  accidentally press "place" ... their progress will die"). The piece is a draft, root/pixel-draft.txt
+  (docs/FORMAT.md, Pixel art draft; `pixel_draft_save`, `pixel_draft_read`), written atomically whenever the editor
+  closes for any reason (Close, Back, Place: `pixel_close`), whenever Grimoire saves everything (editor.rs
+  `pixel_keep` in `editor_save_now`, `editor_suspend`, `editor_leave`: quitting, the power button, sleep, leaving the
+  screen; a stroke under way counts) and DRAFT_SAVE_MS (2 s) after a change with no contact down (`pixel_tick`), only
+  when it changed. Read at the editor's first opening after a start. The editor opens on it every time: Place and
+  Save sticker leave it as it is (a placed piece is both on the page and still in the editor), so a slip is undone
+  on the page and the work goes on. The only way to empty it is Clear (the history row's third button, its broom: the
+  grid emptied as one undo step), so a Clear by mistake is undone too while the editor is up. The undo
+  steps are not written (up to 100 grids of 16 KB): after a restart the piece opens with none.
+- Entry points: New pixel art in the Stickers sheet's header (left of the title in Gothic, which centres the title;
+  right of the title beside Edit in Classic), hidden in Edit, so neither Rename's keyboard nor the delete question can
+  meet it; and the bindable action `pixel` (Menus, its own row in the Buttons sheet). Back closes Custom's card, then
+  the editor; other actions do nothing while it is open.
+- Probes: `pixel.open`, `pixel.grid`, `pixel.cell.X.Y`, `pixel.count`, `pixel.tool`, `pixel.swatch`, `pixel.undo`,
+  `pixel.redo`, `pixel.card`, `pixel.custom`, `pixel.worn`, `pixel.draft` (docs/SIM.md).
 
 ## The safe loader and the PDF import (2.1.0-beta.2, lane L5)
 
@@ -2852,6 +3617,38 @@ its bytes.** Four parts keep it (`fontcheck.rs`, `userfonts.rs`, `font.rs`):
   the room it takes today. A custom font has no kerning (skrifa has no kerning API). Bold is `font_bold=`
   when it names a file, else the font's weight axis, else the Bold file of its family in the same folder, else
   overprint.
+- **A pixel font's grid** (#628). A font drawn in squares looks blurred and uneven at any size that gives a square no
+  whole number of screen pixels, so the check looks for one and font.rs draws by it. The check collects the points
+  of the outlines of A to Z, a to z and 0 to 9, which it reads anyway (`GridMarks`), and looks for the pitch: the font units
+  a design pixel takes, which need not be whole. There is one only if every side of those letters is horizontal or
+  vertical, every point is a whole number of pitches from the origin (give or take a unit, or 2% of the pitch, for a
+  font tool's rounding), the line is 6 to 64 pitches high, and the font has no weight axis; of several, the largest. (The
+  room for a pitch that all the points sit on may be a fraction of a step of the search, when a tool rounded every
+  coordinate down: it is worked out from the points at each step. And where a unit is about a design pixel, a side
+  that goes a unit across is a slanted one: no grid.)
+  One rule more: some side of a letter is one pitch long. Without it any font whose coordinates share a divisor has
+  a grid finer than its letters (a font of bars 100 and 140 units wide sits on 20, and a pixel font with one letter
+  half a pixel off on half its own), and would be drawn in blocks that are no pixels of its design. The pitch goes into the
+  verdict (`pitch=`), which is trusted no more than its other numbers: `sane()` holds it to the same 6 to 64.
+  Text is then drawn at `grid_blocks`' whole number of screen pixels a design pixel, the nearest to the size asked
+  that keeps the line within the check's 8 to 160 px, so every advance and the line are whole blocks. Where even one
+  screen pixel a design pixel would make the line more than a third too high (a font of 48 rows in small text) it is
+  drawn smooth, as before. So it is where whole blocks are too wide: a cell of 8 x 16, 9 x 18, 11 x 22 or 12 x 24 has
+  letters a tenth wider than Terminess's for their line, and at one of the text sizes the nearest whole number makes the
+  labels of the screens too long whatever the scale, and the one under it a text too small to read. The check then
+  settles the tallest line its strings fit at (`most_pm`, `most=` in the verdict: a line taller than that takes one
+  block fewer, and under 0.6 of the size asked the text is smooth, `Grid::blocks`), and the scale that leaves the fewest
+  of the three sizes smooth. At 300 dpi 8 x 16 and 9 x 18 are smooth in small text and in blocks of 2 and 3 in body
+  text and titles; 11 x 22 and 12 x 24 are in blocks of 1 in small text, smooth in body text and in blocks of 2 in
+  titles. A font whose strings fit has no such bound (`most=0`).
+  A glyph is looked at once, when it is made: on the grid, it is drawn at one pixel a design pixel
+  and blown up by the code of the embedded pixel faces; off it, as an icon patched into the font is, it is drawn smooth at
+  the size of the blocks (`rasterize_blocks`). Kana and kanji keep the size and the drawing they have in any font
+  of the owner's own. A Bold file counts only if its line has as many design pixels as the regular's
+  (`FaceFacts::takes_bold`); else, as with none, bold is the overprint by one design pixel. The strings that settle
+  the scale are measured at the whole sizes small text, body text and titles will be drawn at (`TEXT_SIZES`).
+  The caps are the same: the outline's, the 160 px, the greatest glyph and the cache's bytes, in which a bold bitmap
+  counts as its regular does. The Font sheet's preview is as tall as the blocks need (`preview_line`).
 - **The crash guard** (`grimoire/.font-inuse`): a font's mark is armed before its first use in a session and
   taken away by the first present after a custom face drew a glyph (`userfonts_screen_drawn`, called at the end
   of `app_flush`). An armed mark found at a start is a strike: one, and that start does not load the font; the
@@ -2890,7 +3687,19 @@ are routed in `library.rs` as the Graph's are, and two fingers down does nothing
   but All storage with its real path as a second line, and the free space at the top. Rows are 150 px, paged, never scrolled; the
   keys are Left and Right (Up and Down unbound), Esc goes up and cancels at the root. The picker lists folders
   and PDFs only (the picture pick of 2.2, folders and pictures: issue #146), by `name_cmp`, folders first.
-- **Read only outside Grimoire's folders (D26).** Every listing, stat and open is fsview's walk: no link at any
+- **Read only outside Documents and Grimoire's folders (D26).** Files writes in two places only: what is inside
+  Grimoire's folders for the user's files, and (2.4, issue #484) what is inside the Kindle's `documents` folder, at
+  any depth, which it renames, moves to Grimoire's trash and puts back ("Files' storage writes", below). It never
+  writes `documents` itself nor the Kindle's `dictionaries` and `Downloads` in it (by name, in any case: their
+  contents may be), never changes what a file there holds (a text note opened from documents is read only), never
+  reaches Grimoire's notebooks, PDF copies or trash through documents, and never renames or trashes a folder that
+  Grimoire's folder is inside. Documents is written on the Kindle's layout only: the Kindle's build, and off the
+  Kindle while `GRIMOIRE_PLACE_DOCUMENTS` is unset (read once, as the storage opens). A port whose storage names its
+  own Documents place keeps it, and `documents`, read only until the port decides. The rest of the storage stays
+  read only: the Kindle and its reader keep their own folders where they look for them, and what Grimoire does not
+  need to move it does not move. The Kindle's own library may still list a book deleted in Files until the Kindle next
+  refreshes its library: Grimoire does not change the Kindle's catalog. Every listing, stat and open is fsview's
+  walk: no link at any
   component, one device, `grimoire/notebooks`, `PDFs` and `trash` refused by identity (so a path cased otherwise
   on a case-insensitive storage cannot reach them), a listing of names and kinds only, read in slices of at most 20 ms a tick (a
   folder row's picture count is a walk of its own, up to 200 ms), the
@@ -2919,17 +3728,65 @@ are routed in `library.rs` as the Graph's are, and two fingers down does nothing
 
 ## Files' storage writes (2.2, issue #117)
 
-`fsview.rs` writes since 2.2, inside Grimoire's folders for the user's files only, and `bgwork_copy.rs` copies
-into them. Files' cards rename and delete, and its Trash place restores ("Files: rename, delete and restore (2.2,
+`fsview.rs` writes since 2.2, inside Grimoire's folders for the user's files and (2.4, issue #484) inside the
+Kindle's `documents` folder only, and `bgwork_copy.rs` copies into Grimoire's folders. Files' cards rename and delete, and its Trash place restores ("Files: rename, delete and restore (2.2,
 issue #144)", below); the copy is called by a picture's Use as template and Use as photo, and by the Templates and
 Photos sheets' From a file... tile (issue #146, "From a file... and Use as template" below).
 
-- **Where it may write: an allow-list.** Only what is inside `grimoire/import`, `templates`, `photos` and
-  `fonts` (`FsStorage::write_zone`), never the folder itself and never `import/done` itself (what is inside it
-  may be); never a dot-name, nor any other place the zones refuse, nor the rest of the storage (read-only, D26).
+- **Where it may write: an allow-list.** Only what is inside `grimoire/import`, `templates`, `photos`,
+  `fonts`, `stickers` (the sticker library, #403) and `notes` (the text notes, #405; `FsStorage::write_zone`), never
+  the folder itself and never `import/done` itself (what is inside it may be); never a dot-name, nor any other place
+  the zones refuse, nor the rest of the storage (read-only, D26).
+  Since 2.4 (issue #484) one more zone, `documents` (`FsStorage::documents_zone`): what is inside the Kindle's
+  `documents` folder at any depth, never `documents` itself nor `documents/dictionaries` and `documents/Downloads`
+  (`KINDLE_KEPT`, in any case: what is inside them may be), so no folder takes one of their names either; a file at
+  one of those names is refused too, and its card says the Kindle uses it. The zone exists on the Kindle's layout
+  only (`FsStorage::kindle_docs`, `kindle_documents`: off the Kindle, `GRIMOIRE_PLACE_DOCUMENTS` unset when the
+  storage opens), as does the Kindle folders' card line (`FsStorage::kindle_folder`). The listing zones (`zone_of`)
+  are as before; only the allow-list grew. Grimoire's folder, what is inside it and every folder it is inside are
+  out of the zone by name (`related`). A path in `documents` is walked with Grimoire's own folders refused by
+  identity (`FsStorage::own`: Grimoire's folder, `notebooks`, `PDFs` and `trash`, by `st_dev` and `st_ino`), and
+  the item itself is checked against them and against every folder Grimoire's folder is inside (`own_item`,
+  `FsStorage::above`), so a folder of Grimoire's reached by another path (a bind mount, or another spelling of its
+  name on a storage that takes two forms of an accented letter for one) is never renamed or trashed as a book;
+  where Grimoire's folder is inside documents its own folders keep their own rules. A text note writes only in
+  Grimoire's folders (`can_edit`, and Files opens a note with `editable`): in documents Files moves files, never
+  what they hold. A folder that is a mount point or holds one is never moved to the trash (the mount points under
+  it, from `/proc/self/mountinfo`, read at most 1 MiB, `mounts_under`), and Empty trash never reaches into a mount
+  point inside the trash, whatever its device (`trash_mounts`); where the mount points cannot be read (the Mac), the
+  device checks remain.
   A restore writes in one more place: a notebook's folder back into `grimoire/notebooks`, by its id, the folder
   known by its identity. Every path goes through the walk (no link at any component, one device), and the trash
   and the notebooks folder are checked by `st_dev` and `st_ino` against what `FsStorage::open` noted.
+- **A book's sidecar** (2.4, issue #484). The Kindle's reader and KOReader keep what they know of a book (its
+  place, its highlights) in a folder beside it named for its stem, `Name.sdr` beside `Name.pdf` (`sidecar_name`:
+  the name before its last dot, then `.sdr`). Files never lists a `.sdr` (`part_refused`), so a book's sidecar
+  moves with it, in every write zone (it is in the same folder, so no place is added): a file's Delete moves the
+  sidecar into the same trash entry after the book, its name in the record (`with=`); Rename renames it to the new
+  stem (through a temporary name when only the case changes on a storage that folds case); Restore puts it back at
+  the stem the book went back under (" 2" included). The sidecar is one only when it is a folder, on the same
+  device, not Grimoire's own, and no other entry of the folder has the stem (`Name.pdf` beside `Name.txt` share
+  one, as KOReader keeps `metadata.<ext>.lua` per book in it): a shared one stays with the book left. The book is
+  the act: when its sidecar cannot follow, the book still goes and the log says so. Rename where the new stem's
+  sidecar is there already renames the book and leaves the sidecar its name (nothing is replaced). Rename is the
+  book, then its sidecar, not one step: the log says the book went first ("a book took its new name: its sidecar
+  follows"), so a sidecar a crash left at the old stem is known by the line that does not follow. A change of case
+  only, on a storage that folds case, moves the sidecar through a dot-name of its own (`.New.sdr`), which no
+  listing shows. Each move of a sidecar checks it again (`move_sidecar`): it is renamed, then looked at where it
+  went, and anything swapped in at its name meanwhile (a link, another folder) goes back where it was; the book's
+  act goes on. A restore puts the pair back together, at the first name free for both: a name whose sidecar name is
+  taken in the folder (a lone sidecar of no book, which Files cannot list or free) is passed over as a taken name
+  is ("Name 2.pdf" with "Name 2.sdr"). Only another writer between that look and the move, or a failure, parts them
+  (`Restored::Parted`): the book is back, and the sidecar stays in the entry for that book as it came back, renamed
+  there to the stem of the book's name and the record written anew under the book's new path (`park_sidecar`,
+  `rewrite_record`: at a dot-name of the entry's, then renamed over the record). The entry is listed then by the
+  sidecar's name (`trash_record` gives the record of what is left) and goes back beside that book only, at that
+  name, once it is free; never at the old stem, beside a book that is not its own. When it cannot take that name in
+  the entry, the record is written without `with=` and the entry restores nothing (Empty trash and Delete for good
+  remove it). Files says nothing more than the book's toast; the entry left in the Trash place is the sign. An entry
+  that still holds anything once its item is back keeps its record (told as Parted), so no entry is ever left
+  without one. Cut off between the book and its sidecar (a crash), the book is in the trash and the sidecar where
+  it was, and Restore puts the book back beside it (it moves the sidecar only when it is in the entry).
 - **Never an overwrite.** Every rename is `renameat2(RENAME_NOREPLACE)` (by `syscall`, so no C library wrapper is
   needed). Where the storage refuses the flag or the kernel lacks the call (EINVAL, ENOSYS), and on the Mac, a
   look for the new name and then `renameat` would not do: Grimoire is not the only writer while it runs (files
@@ -2960,7 +3817,7 @@ Photos sheets' From a file... tile (issue #146, "From a file... and Use as templ
   no trailing dot, no leading dot (a hidden name Files never lists), and a file keeps its extension in any case.
   It names the first rule broken (`NameRule`), so the screen can say which.
 - **Never a hard delete outside the trash.** Trash is one rename into a new folder `trash/files-<YYYYMMDD-HHMMSS>-<4
-  hex>/`, beside its record `.grimoire-trash` (`from=`, `time=`), written with `O_CREAT|O_EXCL|O_NOFOLLOW` and synced
+  hex>/`, beside its record `.grimoire-trash` (`from=`, `time=`, and `with=` for a book's sidecar, 2.4), written with `O_CREAT|O_EXCL|O_NOFOLLOW` and synced
   before the rename; a failure removes both, so nothing is left. Cut off between the record and the rename (a crash),
   the item never left: the entry is listed with its record, and Restore removes it, as it does an empty `files-` folder
   (`Restored::Nothing`, the one case where it puts nothing back). Restore reads the record strictly (a plain file, 4 KiB
@@ -2997,8 +3854,13 @@ Photos sheets' From a file... tile (issue #146, "From a file... and Use as templ
 - **Logs** (no names, docs/KINDLE.md): the zone a rename, trash or restore acted in, a notebook's id, a copy's
   size and time, the reason a copy was refused, an errno when a call failed, and once a session the fallback.
 - **Tests**: `fsview.rs`'s unit tests (the name rules, the trash's names, the record read strictly, what an import
-  holds), `bgjob.rs`'s (the jobs' paths), `bgwork_copy.rs`'s (the job's path), and
-  `rust/tests/test_fsview_writes.rs` (every refusal of the allow-list, a path with a line break, no replace with
+  holds, a sidecar's name, the mount points of a mountinfo text), `bgjob.rs`'s (the jobs' paths), `bgwork_copy.rs`'s (the job's path), and
+  `rust/tests/test_fsview_writes.rs` (every refusal of the allow-list, documents and its refusals with every check
+  of the walk and Grimoire's folder inside documents, two levels deep and by another spelling of its name, documents
+  read only with `GRIMOIRE_PLACE_DOCUMENTS` set, a book's sidecar through trash, restore, rename, a rename onto a
+  sidecar there already, a shared one, a pair back at the first stem free for both, a restore parted by another
+  writer (numbered and not) and a link swapped in at the sidecar on each move through `fsview_sidecar_seam`, a record
+  whose `with=` names a file, a path with a line break, no replace with
   renameat2's flag and with the fallback forced through `fsview_rename_fallback_force`, another writer at the
   name between the fallback's check and its rename through `fsview_rename_seam`, a case-only rename, a rename and
   a trash stopped half way through `fsview_stop_at`, the busy check through real queued jobs, trash and restore of
@@ -3186,7 +4048,8 @@ A font file from anywhere on the Kindle, its own fonts folder too, is copied int
   Restore alone). The card's file is checked again first ("File changed. Try again."). A copy that went in says
   "Copied to Fonts." unless the Font sheet is in front, in the Library or over a notebook's page
   (`library_sheet_folder`), which shows it.
-- **The Kindle's fonts folder is read only**, as every folder outside Grimoire's own is (`fsview`'s zones): a
+- **The Kindle's fonts folder is read only**, as every folder outside Grimoire's own and the Kindle's documents is
+  (`fsview`'s zones; documents since 2.4, issue #484, what is inside it only): a
   font's card there is Add to fonts and Cancel, with no Rename and no Delete, and the storage layer refuses a
   rename, a delete or any write there whatever a card would offer. Grimoire writes nothing into it, not even a
   mark or a cache: what the check keeps is kept for `grimoire/fonts`.
@@ -3240,24 +4103,45 @@ The screens on the storage writes above: Files' cards (`browser.rs`) rename a fi
 trash, and the Trash place puts an entry back. Pick mode (New notebook's From a file..., and the picture pick of the
 Templates and Photos sheets) offers none of it.
 
-- **Where.** A card offers Rename and Delete only on a file or folder inside Grimoire's folders for the user's files:
-  what `FsStorage::can_write` allows (the allow-list, `write_zone`: what is inside `import`, `templates`, `photos` and
-  `fonts`, never the folder itself nor `import/done` itself). Every other place stays read only, and so do PDF copies
-  and the trash itself. The two rows follow the rows a card has for its kind (a folder's Open and its import, a PDF's
-  import, a picture's Use as template and Use as photo, issue #146) and stand above Cancel: a template's card is Use
-  as photo, Rename, Delete, Cancel.
+- **Where.** A card offers Rename and Delete only on a file or folder inside Grimoire's folders for the user's files
+  or inside the Kindle's documents folder: what `FsStorage::can_write` allows (the allow-list, `write_zone`: what is
+  inside `import`, `templates`, `photos`, `fonts`, `stickers` and `notes`, at any depth, never the folder itself nor
+  `import/done` itself; since 2.4, issue #484, what is inside `documents`, never `documents` itself nor its
+  `dictionaries` and `Downloads`). Every other place stays read only, and so do PDF copies and the trash itself. A
+  text file in documents opens as a text note read only (`editable`). The two rows follow the rows a card has for its kind (a
+  folder's Open and its import, a PDF's import, a picture's Use as template and Use as photo, issue #146) and stand
+  above Cancel: a template's card is Use as photo, Rename, Delete, Cancel.
+- **Why not** (issue #476: the rows were left out with nothing said, and a folder's card seemed to offer Delete at
+  random). Where a Files card has no Rename and Delete, one line above its Cancel says why (`card_why`, the runner's
+  `files.card.why`): "Files does not delete a folder the Kindle uses." on `documents` and its `dictionaries` and
+  `Downloads` (2.4, issue #484; `fsview_kindle_folder`), "Files does not delete a folder Grimoire uses." on a
+  folder Grimoire uses (its own folder, a folder of it such as `import`, `templates`, `PDFs` or `trash`, and
+  `import/done`), else "Files deletes only in Documents and in Grimoire's folders for your files." (the storage's
+  Downloads, the Kindle's fonts, any other folder of the storage, a file in Grimoire's own folder, what is inside
+  PDF copies). A pick says nothing of it (it never offers them), nor
+  does a trash entry's card (Restore) or a link (no card). A held item (an import's, a font in use) keeps its rows,
+  and their toast says why when tapped ("Importing now.", "Font in use."): whether an import holds it can change
+  while the card is open. The card's height takes the line in (two lines at most, 100 px), and the tallest folder
+  cards fit the screen upright and sideways (`a_folder_card_and_its_why_fit_the_screen`). Scenarios:
+  files_55_why_no_delete, files_56_why_es_fit (each on `tests/files_documents_tree.py`).
 - **Check first.** Every act checks the card's item again before it does anything (`unchanged`): by its path and its
   identity. A file must have the device, inode, size and time it had when its card opened; a folder the same device
   and inode (not its size and time, which change with what is put in it), so another folder renamed to its name is
   refused. A card whose stat is not known acts on nothing. Refused: "File changed. Try again." and the folder is read
-  again, in the listing's slices. fsview's writes check again themselves (`FsStat::same`) at the moment they act.
+  again, in the listing's slices. fsview's writes check again themselves at the moment they act, by the same rule
+  (`FsStat::same_item`, which the card's check calls too: a file by `FsStat::same`, a folder by its device and inode).
+  Until issue #476 they compared a folder's size and time as well, so a folder that anything was put in or taken out
+  of after it was listed (a writer over USB, an import writing its mark into its folder) was refused at its Delete
+  and its Rename with "File changed. Try again." (files_54_delete_changed_folder).
 - **Held by an import.** Rename (before the keyboard opens) and Delete ask `FsStorage::busy` (through the writes):
   what a queued or running import works on, what is inside it, the folder a held PDF is in, and while a previous run's
   import holds the lock everything in `import/`; and a template or photo picked for a page, until the job that copies
   its picture into the notebook has ended (`bg_job_pictures`: renamed or deleted before, the page would draw white).
-  Held: "Importing now." and nothing is done. A picture whose copy into templates or photos waits (Use as template,
-  Use as photo) is not held: renamed or deleted before the copy job has opened it, it is not copied, and the copy's
-  end says "File changed. Try again.".
+  Held: "Importing now." and nothing is done. (The previous run's hold is never left behind by a run that ended:
+  `import/.lock` is a flock, which ends with the last process holding it, and only an import's children keep it;
+  the tick tries it every 10 s while another process holds it, `detached_poll`, issue #476's check.) A picture whose
+  copy into templates or photos waits (Use as template, Use as photo) is not held: renamed or deleted before the copy
+  job has opened it, it is not copied, and the copy's end says "File changed. Try again.".
 - **Rename** opens the keyboard (the Library's, hosted by the browser: `Browser.kb`, drawn over Files, its keys
   refreshed alone; a hardware keyboard's keys reach it through `library_keyboard_area`, and Esc or Back is its Cancel)
   with the name, titled Name (or Folder for a folder), the caret before a file's extension, so typing edits the stem
@@ -3334,7 +4218,10 @@ Templates and Photos sheets) offers none of it.
   one entry: the place's Empty trash deletes them all, "Files: Empty trash", below). A page's entry has none (its place
   in its notebook was never kept).
 - **Restore** (`FsStorage::restore`, after the check): a file or folder goes back where its record says, " 2" when its
-  name is taken there: "Restored to %s." with its folder. A notebook (the name `store_delete` gives it, so the
+  name is taken there: "Restored to %s." with its folder (a book with its sidecar, "Files' storage writes" above; one
+  whose sidecar's name is taken there goes back with it at the first name free for both; one whose sidecar another
+  writer took the name of meanwhile says the same, and the folder is read again, so the entry left is listed by the
+  sidecar's name). A notebook (the name `store_delete` gives it, so the
   Library's deletes come back too, or the record form) goes back to `notebooks/<id>`; then `store_restored` gives it "
   2", " 3"... when another notebook of its Library folder has its name (in any ASCII case: their PDF copies would be
   one file), keeping its modified time (it goes back to its place in the Library's order), and has the Graph's index
@@ -3368,7 +4255,9 @@ Templates and Photos sheets) offers none of it.
   `files_15_font_in_use` (the font in use and its Bold file: Delete refused, Rename with
   the setting following and the font still drawing), `files_16_font_kept` (the next start), `files_17_es_font_in_use`
   and `files_18_delete_twice` (two taps at one place on the card's Delete, on a folder's card and a file's on a first
-  row, upright and sideways: the question up and the item where it was; its Delete once it has been shown).
+  row, upright and sideways: the question up and the item where it was; its Delete once it has been shown), and
+  (2.4, issue #484) `files_64_documents_pair` (a book in documents deleted with its sidecar and restored, a restore
+  whose sidecar's name is taken, the pair back numbered, Rename with the sidecar, a shared sidecar).
   `test_sec_font_verdict.rs` has the renamed font's verdict: no new check, in Grimoire's own folder and in the cache,
   and at the app's next start.
 
@@ -3461,6 +4350,111 @@ Grimoire's removes anything there (docs/FORMAT.md, The trash). Before 2.3 the ow
   text checked for fit), `files_49_empty_trash_failed` (the staging folder held: "Couldn't empty the trash.", both
   entries still listed and restorable), `files_50` to `files_52` (that toast's fit in es, ja and pl) and
   `files_53_empty_trash_size` (a photo of 3 KB: its row, the question and the toast each say 3 KB).
+
+## Files: select several (2.4, issue #481)
+
+Files acts on several files and folders at once: Delete moves them all to the trash, and in the Trash place Restore
+puts entries back and Delete for good deletes them (`browser.rs`, "selection"). Each item goes through the one-item
+path its card uses, one after another, so every check a card's act makes is made for each.
+
+- **What can be selected** (`Browser::selectable`). In Files only, a file or folder whose card offers Rename and Delete
+  (`writable`: inside Grimoire's folders for the user's files or, since 2.4, inside documents but for the Kindle's
+  `dictionaries` and `Downloads`, "Files: rename, delete and restore", above), and in the
+  Trash place any entry it lists (what Empty trash deletes), while no Empty trash is queued or running. A pick never
+  selects. A tap on a row that cannot be selected selects nothing and its toast says why, the words its card would
+  have (`card_why`, issue #476), or "Files does not delete a link." for a link (no card).
+- **The way in.** The header's Select (the check mark, `B_SELECT`, before New text note; drawn only where a row on the
+  folder can be selected) begins with nothing selected; a card's Select (`B_CARD_SELECT`, above Cancel, on a row that
+  can be selected) begins with its row. Hold still opens a row's card; while selecting a hold is a tap.
+- **Selecting.** The path bar's band holds the selection bar (`draw_select_bar`, its chips `sel_chips`): "N selected"
+  at the left, then the chips Select all (Select none once every row that can be is selected), Delete (in the Trash
+  place: Restore and Delete for good) and Done. A chip that does not apply (nothing selected; Restore with a page
+  entry selected, which no card restores; Delete for good before the trash's size is known; Delete and Restore while
+  Select all's stats are still being read; every chip but Stop while a batch is at work) is drawn gray and takes no
+  tap. The chips are narrowed together to fit the band upright and sideways, a word too wide for its chip then taking
+  two lines (in Spanish, upright, the Trash place's Borrar para siempre); the count takes at most a quarter of the
+  band. A tap on a row selects it or lets it go: its check box (in the "..." place; a round mark at a tile's corner in
+  Covers) is filled and the row framed, and only the rect around the row and the bar is refreshed (one Ui: the App
+  keeps one dirty rect a flush, and GL16 leaves the unchanged pixels between them alone, so one refresh costs one
+  waveform where two would cost two). The header has Back (even at home) and no Select, New text note or "..."; Back,
+  Done and Esc end the selection, and so does another folder (`show_root`, `enter`). Swipes and the page keys turn the
+  screens as before, and the selection is kept across them: it is held by path, with each item's stat as it was when
+  it was selected (a tap reads it then), and a relist keeps only the items still listed (`sel_prune`). Select all
+  takes every row of the folder that can be selected, on every screen, and reads the stat of each that the listing has
+  not read yet (rows on screens never shown: `sel_scan`, for 30 ms at once, then on in the ticks, 5,000 rows at most),
+  so a batch never takes a file put in an item's place for the item. While selecting, the tick draws the bar again
+  only when what it would show is not what it shows (`sel_tick`: the stats all read, the trash's size known, Empty
+  trash at work or done), and Empty trash's own path-bar tick stays out (`empty_tick`): an idle selection refreshes
+  nothing (each Ui counts toward the cleaning Full).
+- **Delete** asks one question first, the Delete question's sheet: "Delete 3 items?", "Delete (moves them to
+  grimoire/trash)", "Keep them". With one item selected it is that item's own question (`Delete "name"?`), after the
+  card's own checks (held by an import, changed since it was selected, a font in use: said instead, as the card says
+  it). Nothing moves before the question's Delete.
+- **Restore** (the Trash place) asks nothing, as a card's Restore does not. **Delete for good** asks first, as Empty
+  trash does: "Delete for good?" with how many entries and their size ("2 entries (3 KB) will be deleted for good.",
+  Empty trash's words), "Delete for good", Cancel. Its Delete for good asks Empty trash's job for those entries by
+  name (`bgwork_empty::empty_request`, which deletes the entries named and nothing else) and the selection ends; the
+  job's end says what went, as Empty trash's does ("Deleted %d entries, freed %s.", or "Couldn't empty the trash.").
+- **The batch** (`Batch`, `batch_step`). Delete and Restore go through the items in the rows' order, as many as fit in a
+  slice of 60 ms (at least one) at each tick of the main loop (30 ms), so the screen never freezes for the whole batch:
+  a trash is about 100 ms an item on the Kindle (its writes are synced). The first slice runs at once, so a few items
+  end in it. While a batch runs, taps, swipes and the page keys do nothing but a tap on the bar's Stop (in Done's place
+  then, `B_SEL_STOP`: Live view's word reused, no new text), and the Library takes no key at all in Files but the
+  light's steps (home, new-note, files and Back among them: `library_shortcut`); Stop ends the batch at once
+  (`batch_hurry(0)`, then its end as any batch's), so a long one never holds Files for minutes; after a second the
+  staying notice says how far it is ("Moving to the trash: 3 of 40...", "Restoring: 3 of 40...", `NoticeKey::Batch`),
+  asked again at most as often as the panel redraws it. Each Delete item: its stat as selected, of a file or folder as
+  listed (one never read, or of a link or another kind, counts as changed), not held by an import (`FsStorage::busy`),
+  not a font Settings names, then `FsStorage::trash`, which checks the item and the imports again (a link put in an
+  item's place is another inode: changed). Each Restore item: the entry checked against its stat as selected (as a
+  card's `unchanged`), then `FsStorage::restore`; an entry whose folder is gone is tried once more after the rest, so a
+  folder selected with it, put back meanwhile, takes it whatever their order; a notebook is told to the store, which
+  reads the Library once a batch for the names taken and keeps the list up to date since (`store_restored_listed`: two
+  notebooks of one name come back as Gamma and Gamma 2), and to the host (the Library reads its notebooks again).
+- **Leaving mid-batch** (`batch_leave`). Every way out of Files the host has (Files closed, the Library left as Grimoire
+  quits, updates or opens something else, the home folder lost or gone to) ends a batch at work first, with the App's
+  part: its items go on for at most a second more (BATCH_LEAVE_MS), then it stops, each item not reached left where it
+  is (each is moved whole or not at all) and the log says `files: batch stopped: k of n done`; then its end as any
+  batch's (below), its staying notice cleared, home where it is now (`home_follows`: settings.ini never names a home
+  folder that went to the trash) and a notebook put back passed to the host. `Browser::close` and `open` stop one too,
+  for safety. Stop's items not reached are left the same way, with the same log line, but its toast does not count
+  them (below).
+- **The end** (`batch_end`). The items that went leave the rows at once (`entries_gone`); the folder is read again in
+  its slices instead when an item was not the one listed. One toast: with one item, what its card would have said;
+  with several, how many went ("Moved 5 items to grimoire/trash", "Restored 3 items."), or how many of how many and
+  then one sentence for each reason the rest did not, counts only ("Moved 3 of 5 items to grimoire/trash. 1 is in use
+  by an import. 1 changed since it was listed."; "%d is a font in use.", "%d could not be moved.", "%d could not be
+  restored."). The counts add up: an entry that held nothing to put back (its item never left its folder) counts with
+  the ones restored, and the items a batch stopped as Files was left did not reach with the ones that could not be
+  moved or restored. A batch ended by its Stop says how many of how many went and nothing of the rest, kept by choice
+  ("Moved 6 of 32 items to grimoire/trash.", "Restored 6 of 32 items."; a sentence still for each item tried that did
+  not go). The selection ends.
+- **Words** (Spanish in po/es.po; Polish and Japanese in English until translated): Select, %d selected, Select all
+  and Select none (context `files`), Delete for good, Delete for good?, Delete %d item?, Delete (moves them to %s),
+  Moved %d item to %s, Moved %d of %d item to %s., %d is in use by an import., %d changed since it was listed., %d is
+  a font in use., %d could not be moved., Restored %d item., Restored %d of %d item., %d could not be restored.,
+  Moving to the trash: %d of %d..., Restoring: %d of %d..., Files does not delete a link. Reused: Delete, Restore,
+  Done, Stop (Live view's), Keep them, Cancel, Delete "%s"?, Delete (moves it to %s), Moved to %s, Restored to %s.,
+  Importing now., File changed. Try again., Font in use., Couldn't move to trash., Couldn't restore., %d entry (%s)
+  will be deleted for good.
+- **Logs** (counts, no names): `files: N items selected go to the trash` (or `are put back`), `files: a batch of N
+  items ended: N done, N held by an import, N changed, N fonts in use, N failed, N held nothing, N not reached`,
+  `files: batch stopped: N of N done`, `files: N entries selected to be deleted for good`.
+- **Runner**: the taps `files.select`, `files.card.select`, `files.sel.all`, `files.sel.delete`, `files.sel.restore`,
+  `files.sel.purge`, `files.sel.done`, `files.sel.stop` and `files.card.purge`; the probes `files.selecting`,
+  `files.selected`, `files.selected.names`, `files.marks`, `files.bar` and `files.batch` (docs/SIM.md).
+- **Tests**: `browser.rs`'s unit tests (`only_the_rows_files_may_act_on_are_selected`,
+  `delete_several_counts_what_stayed_and_why`, `a_batchs_toast_counts_and_never_names`,
+  `the_trash_restores_several_and_deletes_some_for_good`, `the_selection_bar_and_its_marks_fit`,
+  `selecting_refreshes_nothing_at_rest`, `select_all_holds_each_item_as_it_was`,
+  `leaving_files_mid_batch_ends_it_with_the_app`, `stop_ends_a_batch_at_once`,
+  `restore_several_puts_folders_back_first_and_counts_what_failed`),
+  `library.rs`'s `a_files_batch_holds_the_keys_and_ends_as_the_library_is_left`, and the scenarios
+  `files_57_select_pages` to `files_63_select_es_fit` (its batches made slow with `GRIMOIRE_FILES_ITEM_MS`, so a
+  long one's staying notice and its Stop show, and its Stop is tapped), and `files_65_documents_select` (2.4, issue
+  #484: in documents the Kindle's two folders refused with their card's words, Select all, three books with their
+  sidecars moved and restored as three items, and all 32 of a folder stopped). A book's sidecar is never listed, so
+  it is never selected beside its book and never counted twice: it goes in its book's item.
 
 ## Files: previews and the Covers view (2.2, issue #145)
 
@@ -3682,6 +4676,185 @@ Files (`browser.rs`) has the rows that set it and the home folder as the top.
   the path bar after the home action, KOReader's PDF hand-over, a hand-over that opens nothing, a gone home at a
   KOReader start, the Files card hidden, What's new, the Exit question through a turn and a sleep, and a start in
   Covers). docs/TESTING.md has the Scribe's checks.
+
+## Text notes (2.4, issue #405, Phase 0; Rust only)
+
+A text note is a plain `.md` or `.txt` file on the Kindle's storage, typed and read on its own screen,
+`ScreenId::Text` (`textnote.rs`). The file stays plain text, the markdown in it visible as typed: the screen styles
+each line, it never rewrites one. Three modules: `textedit.rs` is the engine (the text, the caret, the selection and
+the layout, no screen), `notemd.rs` reads a line as markdown, `textnote.rs` is the screen.
+
+- **Opening.** Files lists `.md` and `.txt` files as text rows (`RowKind::Text`, Show or not, never in a picker)
+  outside Grimoire's own folder and in its `notes`: Grimoire's other folders hold their own kinds, and the
+  `README.txt` each was made with is no note (there a text file is another file, as before). A tap on the row
+  opens the note; its card says "Text", its size and date, and offers Open (and Rename and Delete where Files
+  writes). The bytes are read through the walk (`Browser::read_text`: no link on the way, a plain file, at most
+  256 KiB and one byte, a longer file refused with "File too large to open."). The note may write the file only
+  where Files' Rename may (`FsStorage::can_write`: inside Grimoire's folders for the user's files, `notes` among
+  them); anywhere else, and a file that is not UTF-8, it opens read only, its title saying so. A file with CR LF line
+  breaks is edited with LF and written back with CR LF.
+- **New text note** is Files' one header button (a plus, Files only, never a picker). It makes `grimoire/notes` when
+  it is not there (a real folder: a link there is not followed) and an empty `Note YYYY-MM-DD.md` in it (then
+  `Note YYYY-MM-DD 2.md` up to ` 99`), taken with `O_EXCL` so nothing is ever replaced, and opens it. A new note
+  left with nothing typed is removed as it is left. `notes` is in fsview's write allow-list (`OWN_WRITABLE`,
+  `write_zone`), so Files renames, deletes and restores notes as it does the other folders' files, and the root
+  lists it as the Notes place once it is there. Back from a note opens Files again at the folder it was opened
+  from (`library_files_return`; the Library reopens Files as it enters), a place's folder entered as its row is.
+- **The engine.** `TextBuf` holds the text (at most 256 KiB, `TEXT_MAX`; control characters but line breaks and
+  tabs are dropped as text comes in, typed or pasted), the caret and the selection's anchor, always on character
+  boundaries. The wrapper is its own, greedy, returning byte spans: a line breaks after a run of white space and
+  between wide characters (kana, CJK), its trailing spaces hang past the edge, and a word wider than the line is
+  split between characters. It is linear in a paragraph's length (`wrap`): each break opportunity is found once, a
+  word is measured at most at the end of one line and the start of the next, one of more bytes than its line has
+  pixels (and 256, `LONG_WORD_BYTES`) is split without being measured whole, and a width costs the markdown spans it
+  meets, found by a search (`NoteShaper::width`), so a paragraph as long as a note may be lays out at open and after
+  each key in time linear in its length. The layout is kept per paragraph (`TextLayout`): an edit says which bytes before it
+  and after it stayed (`take_damage`), and only the paragraphs it touched are laid out again (a theme, a font or a
+  width changed lays out all). A paragraph's format is read with the one before it (`Shaper::format`'s `prev`: a
+  code fence open above it); when the last paragraph an edit laid out leaves the one after it differently
+  (`Shaper::same_after`: a fence opened or closed), the paragraphs after it are formatted again in turn, each laid
+  out again only when its format changed, up to the first that leaves the rest as they were. A caret at a soft wrap belongs to the line it ends (`at_end`) after End, else to the
+  next; Up and Down keep the x the caret had (`goal_x`) through shorter lines, Up on the first line goes to the
+  start and Down on the last to the end.
+- **Keys.** A paired keyboard types into the note ahead of every keyboard and shortcut (`textnote_key`, called in
+  `app_event_screens` before `app_text_key`): the characters as every keyboard types them (`keyboard_key_input`),
+  Enter a line break, Tab and Shift+Tab (below), Backspace and Delete, the arrows, Home and End, Page Up and Page
+  Down, Shift selecting, Ctrl or Alt (Option) with Left and Right by word, with Backspace and Delete a word (Cmd
+  too), Meta alone (Cmd, a PC's Windows key) with Left and Right to the visual line's ends as Home and End, with Up
+  and Down to the note's ends, Ctrl (or Cmd) with Home and End to the note's ends, with A, C, X and V, with S a save,
+  with Z undo and with Shift and Z or Y redo, with B and I bold and italic, with F the find line (Ctrl with Alt,
+  AltGr, is none of these). docs/SHORTCUTS.md lists them. Esc closes the on-screen keyboard (or the find line) when
+  it is up, else leaves the note. Any other key goes on to the shortcuts, where only Back
+  acts on this screen. A held key repeats as the on-screen keyboard's delete does (`KB_HOLD_MS`, then every
+  `KB_REPEAT_MS`, at most `KB_REPEAT_BATCH` a refresh, waiting while the last fast refresh is on the panel): its
+  press starts the hold, its release (`textnote_key_up`) ends it, and so do another key, sleep and the power key.
+  hidkeys drops the kernel's own repeat, so this is the only one.
+- **Undo** (`History`, textedit.rs). With its journal on (a writable note), `TextBuf::replace_selection` notes each
+  change (where, what it took out, what it put in); after every edit the screen hands the notes to
+  `History::record` with the caret and selection from before it, so a key, a tap on a task's box and the on-screen
+  keyboard's line all go through the one history. A step is one edit, except that a run of typing at the caret goes
+  on in one step until a pause of `UNDO_PAUSE_MS` (1 s, the key's own time), a caret move (`seal`: every move key,
+  a tap, the pen), or a word begun after white space; a run of Backspace, or of Delete, is one step the same way. A
+  selection typed over starts a step the word typed after it joins; a paste, a cut, Enter (a list's marker or its
+  end too), Tab, Shift+Tab, Ctrl+B and Ctrl+I (each one step however many lines it changes: their replacements are
+  the step's changes), a word deleted, a selection deleted and a box checked are steps of their own. Undo takes a step's
+  changes back newest first and puts the caret and selection back as they were before it; redo makes them again
+  and puts them as they were after it; a new edit drops the redo steps. Each change is checked against the text
+  before it is applied, and a history that no longer matches is dropped (never in use; no panic). The history is
+  bounded by bytes, `UNDO_MAX_BYTES` = 1 MiB (four notes), counting each step's text and a fixed cost per step and
+  change: the largest step, a full note pasted over a full note, is half of it, and the oldest steps go first. Saved
+  follows the steps: each has an id, a save marks the current one (`mark_saved`, which also ends the open step), and
+  after an undo or a redo the note is dirty only when the current id is not the marked one, so undo back to the
+  written text writes nothing. The history is dropped as the note closes; a read-only note keeps none.
+- **Shortcuts off (provisional).** On the Kindle a paired keyboard is read only while Settings > Shortcuts is on.
+  While a note is open it is read whatever that says (`input_shortcuts_enable(true)`), no shortcut acting (they
+  stay off), and the setting is given back as the note is left. docs/BACKLOG.md asks the owner to confirm this.
+- **The on-screen keyboard** is the single-line one every name is typed on, used as a line to compose (no keys
+  sent one by one): the header's keyboard button opens it empty. Its Done puts the line in at the caret followed by
+  Enter's line break (a list's marker carried on) and stays up, empty, for the next line: Done in every other
+  keyboard means "this text is finished", and here a finished line is the closest thing to it. Its Cancel, Esc and
+  the button again close it, putting in first what is still on its line, without a break, so nothing typed is lost.
+  A paired keyboard still types into the note while it is up.
+- **Pen and finger.** A tap puts the caret at the nearest character boundary of the line under it; a tap on a
+  task's box checks or unchecks it; the pen dragged selects (with Shift held, a pen tap extends the selection); a
+  finger swiped up or down more than 150 px turns a screen of the note, the caret left where it is (Page Up and Page
+  Down take it along, to the same x).
+- **Markdown, as typed.** `#` to `######` and a space are headings, in the bold face, levels 1 to 3 at 1.6, 1.3 and
+  1.15 times the text's size and the rest at its size; `- `, `* `, `+ `, and a number with `.` or `)` and a space
+  are list items, their later lines indented to the item's text; an item whose text starts with `[ ]` or `[x]` is a
+  task, its box drawn as a box (each of its three characters a third of what `[ ]` measures, so checking it moves
+  nothing), and a tap on it changes the one byte between its brackets, the caret staying where it was. `**bold**`
+  pairs (their text not starting or ending with white space) are in the bold face. Every marker stays on screen, in
+  a lighter gray (0x80), so what the caret moves over is what is seen. Italic is not styled: no built-in family has
+  an italic face. Enter after an item's marker starts the next line with the same marker (a number one more, a box
+  unchecked); on an item that holds nothing but its marker it removes the marker, ending the list.
+- **Code and rules** (issue #453). A run of backticks opens inline code and the next run of exactly as many closes
+  it (a run with none to close it is text); code comes before bold, so `**` inside it is text. A code fence is a
+  line of three or more backticks or tildes, no more than three spaces in (a backtick fence's info string holds no
+  backtick); it is open until a line of at least as many of the same character with nothing after it, or to the
+  note's end. Inside a fence nothing is markdown: a `#` line is no heading, a `- ` line no item (Enter carries no
+  marker there), a box no box. Code is drawn in the fixed face (Terminess, whatever the font; bold where what holds
+  it is), its backticks and fences as markers. Three or more of one of `-`, `*` and `_`, spaces between them or not,
+  and nothing else, is a rule (before a list item: `* * *` and `- - -` are rules), its marks kept in gray and a line
+  drawn from after them to the line's end. Setext headings (a `---` under a line) are not read: that line is a rule.
+- **Indent and emphasis** (issue #453, `md_indent` and `md_emphasis`, pure functions that return the replacements
+  and the selection after them). Tab on a list item or a task (with nothing selected; inside a fence a line is
+  neither), or with text selected, puts four spaces at the start of each line touched but an empty one; anywhere
+  else Tab types four spaces. Shift+Tab takes a tab, or up to four spaces, from the start of each line touched. A
+  selection that ends at a line's start leaves that line out; each end of the selection goes along with its text
+  (one inside spaces taken away goes to the line's start). Four spaces nest a child under `- ` and under a number of
+  up to two digits. Ctrl+B (`**`) and Ctrl+I (`*`) act on each line's part of the selection, past a list's, a task's
+  or a heading's marker and without the white space at its ends (emphasis holds none there): when every part is
+  wrapped already (the marks just outside it, or its own first and last characters: bold two stars or more on each
+  side, italic one or three) the marks go, else each part not wrapped is wrapped; the selection stays on the text.
+  With nothing selected the marks go in as a pair, the caret between, and an empty pair around the caret goes.
+  Nothing is done when the replacements would take the note past `TEXT_MAX`.
+- **Find** (Ctrl+F, issue #453). The on-screen keyboard opens as the find line (titled "Find"), holding the
+  selection when that is text on one line, else what was found last, all of it selected. While it is up a paired
+  keyboard's keys go to it (`find_key`: the keys that type and edit text through `app_type_text`, as every keyboard
+  takes them), so nothing meant for the line edits the note. The note is compared folded (`fold`: each character's
+  lower case when that is one character of as many bytes, so a match's place is its place in the note), kept with
+  the edit count it was made at. Typing finds from the selection's start (a match there stays); Enter, F3, Ctrl+G and
+  the keyboard's Done find from its end, with Shift back from its start, round past either end; one pass counts the
+  matches (the runner's `textnote.find.count`). The match is selected, kept on screen, and ends the undo step typing
+  was making. With none the selection stays and the existing "No matches" toast shows, once for what the line holds
+  (again at each next or previous). Esc or Cancel closes it, the match left selected. A read-only note is found in
+  too. The note's lines and the keyboard's key refresh separately (`app_keyboard_pointer_split`), as the notebook's
+  Find sheet does.
+- **Refresh.** The screen keeps each visual line as drawn (its text, styles, caret and selection); a key draws again
+  only the lines that differ, clearing each row before its glyphs (the font's blit is a lerp, not darken-only) and
+  clipping to it, and refreshes each run of changed lines with one fast (DU) refresh of its own (`app_invalidate`
+  and `app_flush` per run). Once typing pauses for 900 ms (`KB_SETTLE_MS`'s) one grayscale refresh covers what the
+  fast ones drew. Measured in tests/scenarios/text_3_keys.qs: a character typed is one fast refresh of its line
+  and then one grayscale refresh of it; a line break is one fast refresh of the lines from the caret's down, then
+  one grayscale. The whole screen refreshes only as the note opens, and as the keyboard opens or closes.
+- **Saving** is atomic (`write_file_atomic`: a temporary file, fsync, rename), 2 s after the last edit, and on
+  leaving, at sleep, at a wake Grimoire did not see the sleep of, at the power key, at the 4 s hold that leaves
+  Grimoire and at every shutdown (`app_shutdown`). A save that fails is tried again every 10 s, said once; Back on
+  a note that cannot be written says so once and leaves at a second Back within a minute. The path is the one the
+  walk read; the rename replaces whatever stands at the name rather than writing through it.
+
+## Grimacs (2.5, issue #492; Rust only)
+
+Grimacs is a screen of its own, `ScreenId::Grimacs` (`grimacs.rs`): an Emacs-style editor over the `.org` and `.md`
+notes in Grimoire's `notes` folder, read and written in org-roam's file format. It is opened from the All apps
+page's last tile, the `grimacs` action (Library and page) and `capture-note` (page), and its Back returns to where
+it was opened. The text note's view and edit core is `textview.rs` (`TextDoc`), which the text note and Grimacs's
+buffers share; links in notes are `notelink.rs`'s; the nodes, their index and the one path resolver every file
+Grimacs opens or writes goes through are `roam.rs`'s. The whole design, by part, is docs/GRIMACS.md.
+
+On a device whose platform names no files reach (`files_reach` answers None, its default), Grimacs opens and writes
+files inside Notes only. Every note, auto-save file `#name#` and daily it opens or writes, whether named by a link,
+`C-x C-f`, grimacs.ini, a bookmark, a recent entry, a capture or a daily, is a path relative to `grimoire/notes` that
+`roam_rel_ok` takes: not empty, no leading `/` or `~`, no `\`, `:` or control character, no empty part and no part
+starting with `.` or `#` (so no `.` or `..`), at most 8 parts. A link's path is folded from its note's folder by
+`roam_resolve_rel`, which refuses what leaves Notes. The path is then joined to `roam_dir()` (`store_root()/notes`) by
+`roam_abs_of` or `roam_autosave_of`, which give nothing when a folder on the way is not a real directory (a link is
+not one) or the file itself is there and is not a regular file. A note in folders not made yet is joined by
+`roam_abs_planned` under the same rules, and its folders are made by `roam_mkdirs`, one real folder at a time, only
+after the person says yes. Outside Notes Grimacs writes only its own `grimacs.ini`, the `roam-index.ini` cache at
+the data root and the `.el` files of the data root's `grimacs` folder, its init files, which `config_abs_of` and
+`config_autosave_of` join as `roam_abs_of` and `roam_autosave_of` join a note; it reads only those and the
+notebooks' `links.ini`. A text note opened from outside Notes hands no `file:` target to Grimacs.
+
+On a computer, whose platform names a files reach, Grimacs opens what the person's account may open, as Emacs does:
+`~` is the home folder, and a path whose real place is inside Notes and that the rules above take is a note. Inside
+Grimoire's data folder it still writes only notes and its own files (`grimacs.ini`, `roam-index.ini` and the
+`grimacs` folder's auto-save and backup copies); anything else there opens read only. Notes there may be another
+folder (#565, GRIMACS.md 4.1): the init file's `org-roam-directory`, else org-roam's own `~/org-roam`, when
+`roam_dir_of` takes it (a real folder inside home, not home itself, not the data folder, one in it or one holding
+it), looked up once a run and kept to its end; `roam_dir()` then answers it, every rule above holds inside it, the
+index keeps its cache as `roam-index-<hash>.ini`, and Grimoire's own Notes is a data folder like the rest, opened read
+only. Outside Notes a file is written
+only when the person saves it, and a save replaces nothing but the file itself: the new text goes to a new name
+beside it, made with O_EXCL, which then takes the file's place in one step, so a failed save leaves the file as it
+was. Hard-linked files and other users' files open read only, and files not on the computer yet do not open.
+
+Grimacs's init file is read as data, never run as Lisp: a fixed set of forms, each doing what keys can do. It runs
+no program, opens no connection and reads no file but those of its own folder; it cannot bind C-g, ESC or M-x,
+cannot answer a question Grimacs asks, and can only narrow what Grimacs reaches. On a computer its
+`org-roam-directory` names which folder inside home is Notes from the next start, one the computer's reach already
+holds, so nothing widens; roam.rs looks that folder up and reads nothing in it.
 
 ## Darker lines in imported PDFs (2.2, issue #173)
 
@@ -3969,9 +5142,10 @@ What reaches the share server from the network, and who:
 
 | Surface | Open while | Who can use it | Its limits |
 |---|---|---|---|
-| Share's pages and downloads (every GET but `/live`) | the Share screen is open | anyone on the network: no password | Host must name the Kindle by address; 16 connections, a 4096-byte request, 30 s idle; renders forked, 2 at a time, others queued 2 minutes at most |
-| Live view (`/live` and its streams, `POST /live/key`) | Live view is on | a browser paired with the Kindle's one-use code or QR token (pair.c) | sessions in an HttpOnly SameSite=Strict cookie; the key POST is bodyless, its event in a custom header, its preflight refused |
-| Send a PDF (`POST /upload`) | the Share screen is open | anyone who loaded the Share page (its token) | one send at a time, 64 MB at most, one Content-Length and each header the rules read once; the body only into one temporary file; the Kindle asks with the send's code, which only the sending page has; nothing kept without Import on the Kindle; 5 s before the next send after one ends |
+| Pairing (`/pair`, `POST /pair`, `POST /live/pair`) | Share or Live view runs | anyone on the network | the code or the QR token only in a POST of at most 1024 bytes, from the server's own page; a wrong one costs its address 2 s, doubling to 60 s, before the next is looked at; five wrong codes lock the code 30 s, not the QR token; one invitation at a time, single use, 300 s |
+| Share's pages and downloads (every GET but `/live`) | the Share screen is open | a browser paired with the Kindle's code or QR token (pair.rs), from the address it paired from; anyone on the network with Trusted network on | Host must name the Kindle by address; an Origin must be the server's own, and a request another site's page makes is refused; 16 connections, a 4096-byte request whose head is in within 10 s, 30 s idle, a reader at 4 KB/s once 60 s have gone; renders forked, 2 at a time, others queued 2 minutes at most; a path is decoded once, and that one path decides whether a child renders it, what the log shows and what is answered, in the child too; a route's own words spelled with %-escapes are refused (400), only the names it carries may be; an export is made outside a child only when the fork fails |
+| Live view (`/live` and its streams, `POST /live/key`) | Live view is on | a browser paired with the Kindle's one-use code or QR token (pair.c) | sessions in an HttpOnly SameSite=Strict cookie, counted only from the address that paired; the key POST is bodyless, its event in a custom header, its preflight refused |
+| Send a PDF (`POST /upload`) | the Share screen is open | a paired browser (or any, with Trusted network on) that loaded the Share page (its token) | one send at a time, 64 MB at most, one Content-Length and each header the rules read once; the body only into one temporary file; the Kindle asks with the send's code, which only the sending page has; nothing kept without Import on the Kindle; 5 s before the next send after one ends |
 
 **The rules, in short.** While Share is open, a browser that loaded its page may send one PDF at a time; with Share
 closed nothing is taken. The server takes only what the rules above allow, looks at nothing of a body but its first
@@ -4141,6 +5315,323 @@ refreshes covered while it was down cleaned once after the lift. While an app is
 open the keys are its own, before the shortcuts; only `back` and `home` act, and leave it (`app.rs`,
 `APP_LEAVE_ACTIONS`). On the Kindle keys are read only while Settings > Shortcuts is on.
 
+## Link to Napture (grimoire-link/2)
+
+A computer running Napture pairs with the Kindle once and then reads its notebooks with no screen open on the
+Kindle. docs/LINK-PROTOCOL.md is the contract both sides follow, and docs/link-protocol/vectors.json holds its test
+values; the Kindle's code is split by what each part may touch:
+
+- `linkwire.rs`: the primitives and message forms (X25519, HKDF, AES-256-GCM records, names, the datagrams), with no
+  state. `test_link_vectors` runs every value of vectors.json through it.
+- `linkstate.rs`: the link's whole state (the pairing card, the paired computers and their file's text, the
+  sessions), pure: it reads no clock, file or log; each call is given the time.
+- `link.rs`: the facade the app and the server call (section 14 of the protocol), one state behind one lock
+  (`LINK`), with the questions, the decline throttle, Live view's part and the migration.
+- `linkhttp.rs`: the `/link/v2/` routes through the gate (a child module of httpd.rs, answering with the server's
+  helpers). `linkfind.rs`: discovery on UDP 47823.
+
+### The server, its lifetime and discovery
+
+The link is the share server's third owner (`HTTPD_LINK`, beside Share and Live view): while Settings > Link to
+Napture is on and the Kindle is awake, `link_tick` keeps the server up on any screen, and releases it as the link
+goes off or the Kindle sleeps. While the link alone keeps the server (no Share screen, no Live view), only /link/
+routes are answered; every other route answers 404 until its owner opens.
+
+Every request whose path starts with /link/ goes through the gate of the protocol's section 8.1, in its order, before
+anything else reads it (`linkhttp::link_request`), and the first rule that fails answers. A request in the 2.4 form
+(anything under /link/ that is not /link/v<N>/) is answered 403 with a fixed English text and its body unread
+(`OLD_COMPUTER_TEXT`), so a 2.4 computer leads its user to update and pair again. The link's reply bodies are
+protocol, in English whatever the Kindle's language, never put through `tr()`. A request's head, and a short
+request's body, are whole 5 s after its accept while the link keeps the server (`LINK_HEAD_MS`); the body is read
+before the request is answered (`linkhttp::link_wants`). httpd logs a /link request by its route alone
+(`linkhttp::logged_route`), never its body or a name.
+
+What httpd holds for a session (an events answer held, a render queued or running, a PDF body coming in, the Live
+view token) is tagged with that session, and httpd asks `link::session_alive` for each on every poll: what an ended
+session held is closed or stopped (`link_sessions_check`). An events request is held 25 s at most, one for each
+session (`EVENTS_MS`): a newer one answers the older at once. A paired computer's covers, pages and folder faces are
+renders as Share's are: queued for the render children with their caps, two at once for each session
+(`LINK_RENDERS_RUNNING`) and 8 waiting at most (`RENDERS_QUEUED`), the next answered `busy`, so one computer holds
+neither every connection nor every child. The render job and its sealer leave the connection's slot in the child
+before its caps (`serve_in_child`), and the parent drops its copy as the child takes the connection; none renders in
+the UI process, not even when the fork fails (it is answered `busy`, sealed: `linkhttp::link_render_refused`). The
+listing is made again only when the Library's generation has moved on or the notebooks folder, folders.ini or
+folder-looks.ini changed, and then reads only the notebooks whose notebook.ini changed (`linkhttp::manifest_with`): a
+change costs the UI process one notebook, not the whole Library.
+
+A connection's head must be whole 10 s after its first byte and 30 s after its accept (`HEAD_DEADLINE_MS`,
+`HEAD_TOTAL_MS`), however steadily it comes. One address keeps at most 4 connections that have been reading a head
+for more than a second (`PER_ADDR_SLOW`), or that read and drop what follows an early answer: a new one closes its
+oldest. A connection drops what follows its answer (Draining) only while its body is not all in. A full table makes
+room by closing a connection that said nothing for 3 s, else the oldest draining one, else the oldest slow head.
+
+Discovery has no thread of its own: `httpd_poll` reads its UDP socket (port 47823) on the main loop, non-blocking,
+at most 16 datagrams a pass (rust/PORTING.md section 6). The socket is open while the link is on and the Kindle
+awake (`link::udp_wanted`); a port another program holds is tried again every 5 s. Discovery broadcasts only while
+the pairing card is open (`linkfind::pairing_window`, which link.rs alone calls): the card's announcement (the
+Kindle's name and server port) as the card opens and every 2 s while it stays open, and nothing at all otherwise.
+At most 32 datagrams a second reach any check, 4 a second from one address (`CHECKS_PER_S`, `CHECKS_PER_ADDR_S`);
+the rest are dropped unread. A card probe (exactly 256 bytes, so no answer is larger than its probe) is answered
+with the announcement while the card is open, 4 answers a second in all and 1 a second for each address. A find
+probe from a paired computer whose Kindle's address changed is answered only once its tag checks, 4 answers a
+second, each to the address the probe came from only. The 2.4 probe is ignored and no 2.4 datagram is sent. The
+launcher opens UDP 47823 on wlan0 beside the server's TCP port, and closes both as Grimoire exits.
+
+### Pairing, the keys and the sessions
+
+Pairing starts on the Kindle: the pairing routes are taken only while the pairing card is open, and the card accepts
+one attempt (`linkstate::LinkState::card_open`). The two sides compare a six-digit number made from both sides'
+keys: the card shows it beside the computer's name once the computer revealed its part, says to confirm only if the
+computer shows the same number, and its Confirm takes input about 1 s after the number appears
+(`PairCard::confirm_ready`). The number is drawn on the card and nowhere else: never in a toast, the log or Live
+view (`PairNumber`'s Debug shows no digit). Each side stores the pairing only after the other side's Confirm checks.
+
+The paired computers and their keys live in Grimoire's own folder, `<state>/<root tag>/link/peers`
+(`userfonts::own_state_folder`): 0600 in 0700 folders, written whole to a `.tmp` and renamed, never in the data root
+the computer sees over USB. A build with no folder of its own has no link: the Settings rows are hidden
+(`link::link_available`). The first start of this version overwrites the 2.4 link's key files with zeros and removes
+them (`link.rs`'s `drop_old`), with the folder that builds before 2.4 kept on USB storage; pairings made with 2.4 are
+not carried over, and the Link to Napture row says once that computers pair again (`link::old_pairings_dropped`).
+
+No forked child keeps a key: `child_caps_apply` first zeroes every key, half-open session, card secret and sealer in
+every child that runs on without an exec (`link::wipe_in_child`, which also clears httpd's and linkhttp's copies), and
+the process that holds them makes no core file (`RLIMIT_CORE` 0, as the sandbox's workers have it). A child that
+finds the link's lock held by another thread as it forked leaves at once. Bluetooth's request child, which makes one
+HTTP request and never execs, calls `link::wipe_in_child` itself; every other fork's child execs at once.
+test_sec_invariants lists every fork in rust/src with what its child does, and fails on a fork it does not list.
+
+A paired computer's requests run in sessions (the protocol's section 7): every request and answer after the start is
+a sealed record under the session's keys, its counter taken once, in order within a window. A session ends after 10
+minutes without a request, 4 hours, its byte budget or its counter's end, and when the row goes off, the Kindle
+sleeps, or its computer is forgotten. Forget and Forget all end everything that computer started: its sessions, a
+question it brought, a PDF it is sending, its renders and its Live view.
+
+### The questions and Live view
+
+A paired computer's PDF is offered first: the Kindle asks its user (Import or Decline, 120 s at most), and the body
+comes only after Import, within 30 s, into Share's temporary file and then import/. After 3 declines of one
+computer's PDFs within 10 minutes, that computer's offers answer busy for 10 minutes (`DECLINES_MAX`,
+`DECLINE_WINDOW_MS`, `DECLINE_BUSY_MS`). While an accepted body comes in the Kindle counts it as use
+(`httpd_link_receiving`); a PDF that waits for its answer feeds no idle timer.
+
+The Kindle asks its user each time a computer starts watching Live view through the link (`link::live_question`,
+`link::live_answer`): the question comes up at the next lift of the pen or finger, its buttons take input about 1 s
+after it appears, and it goes 30 s after it appeared unanswered (`LIVE_QUESTION_MS`). After 3 Don't allows to one
+computer within 10 minutes, its starts answer busy for 10 minutes without asking (`DECLINES_MAX`, as for PDFs, counted
+apart), so that a computer asking again after every no cannot keep the question over the screen, Paired computers
+included. The log says when its frame reached the panel (`link: the watch question is shown`), never who asks, so that
+a slow start can be read from it. A yes is spent when the token is issued. The token is the link's own
+(`link_live_open`): one at a time, good from the address that asked for it and from no other (`session_scopes`), first
+used within 30 s (`LINK_LIVE_FIRST_MS`), for watching only (`/live/keys` lists no keys for it and `POST /live/key`
+answers 403), and it takes none of Share's sessions. Allowing another computer ends the first one's Live view. Its
+viewers stop with its session (`live::live_end_link_viewers`), and Live view stops 8 s after the link's last viewer
+left, unless Share's own viewers watch; Share's screen opening Live view makes it Share's (`link::live_shared`), from
+its Live view button or by Share opening while Live view runs (`share_open_live`). Live view's frames travel as for
+Share, unencrypted on the local network.
+
+While a computer watches through the link, Live view's chip shows it as for a browser watching through Share
+(`live_chip`: beside a notebook's panel or in the top right corner, and none while a menu, a sheet, Settings or the
+Pages view covers a notebook); the link draws nothing of its own. Stop on Share's Live view card ends the link's watch
+at once (`link::live_stop_on_kindle`, `httpd_link_live_end`): the token and the link's viewers go, the link does not
+start Live view again, and a yes not yet spent goes too; that computer's next start answers declined, once, and the
+one after asks again. A link viewer keeps the Kindle awake at most 10 minutes without local input
+(`link::LIVE_AWAKE_MS`); then the Kindle sleeps as usual, which ends the watching.
+
+### The Kindle's side: Settings, the pairing card and the questions
+
+Settings > General has Link to Napture (on or off; off by default) and two rows under it, Pair a computer and Paired
+computers (settingsmenu.rs). The three rows show only where the platform keeps Grimoire's network up for a paired
+computer (`Services.link`, light.rs) and the link can keep its keys.
+
+The card, the list and the link's two questions are the app's, not a screen's (linkui.rs), as the quick settings panel
+is: their contacts come before the screen's, and `app_flush` overlays them for a present and puts the screen's own
+pixels back afterwards, so a question comes up over the home screen, Settings, an app or a notebook alike. They are
+overlaid after Live view takes its copy of the present: nothing of them is streamed. While a sheet is up, its contacts
+are its own: a tap answers only once its frame has reached the panel (`app_asked_seen`), and no stroke starts under
+it. Its keys are its own too, before any keyboard, app or shortcut (`linkui_key`): Esc and the device's Back answer
+Cancel, Decline or Don't allow (Done on Paired computers), once the frame has reached the panel; any other key or
+controller button does nothing, Enter too. A key never says yes: Confirm, Allow and Import are taps only. A key from
+Live view's browser (a phone watching through Share) does nothing while a sheet is up either: it is dropped, and the
+screen under the sheet does not turn its page meanwhile (`live_keys_tick`).
+
+- **Pair a computer** opens the pairing card, with the link on only (with it off, a toast says to turn it on first;
+  with 8 computers paired, to forget one first). While it is open Live view's state is `LIVE_PAIRING`, as for Share's
+  card. Cancel, Done, the link going off and sleep close the card and end the attempt under way
+  (`link::pair_card_close`).
+- **Paired computers** lists each paired computer with its name, the day it paired and the day it was last seen and
+  a Forget button, then Forget all, which asks first (`link::peers`, `link::forget`, `link::forget_all`). It opens
+  with the link off too, so a computer can be forgotten without turning the link on. A computer's ask to watch does
+  not wait behind it: the list closes and the question comes up in its place, at the next lift (Forget all's
+  question is answered first, as the pairing card is).
+- **A paired computer's PDF** comes up only after 1.5 s without input (`QUIET_MS`), never under a contact. Each
+  question has a number of its own: a sheet goes as soon as the question it shows is no longer the one asked, however
+  alike the next one looks, and its answer goes to that question alone.
+- The name the link announces is the device's own (`library::device_name`), given to the link once the link is on
+  (`link::set_device_name`).
+
+## The themes (2.5, #627; Rust only)
+
+A theme is one row of a table in theme.rs: `ThemeSpec`, in `THEMES` by `UiTheme`. `spec()` is the row of the theme in
+use (`ui_set_theme`), `theme.spec()` any theme's. The row is data; the drawing stays where it was, in ui.rs, globalui.rs
+and the screens' own files.
+
+- **A field is one decision**, named for what it decides, with a line that says where it is seen. Two things that only
+  agree today have a field each (a card's corners and a surface's, a chip's ends and a select's), so either can change
+  alone; a thing drawn in two places as one (a button's carved line, and the same line in the map's name tag) has one.
+- **A measure is a number of pixels at 300 dpi**, turned into the screen's where it is used (`ui_px`). Sums are taken of
+  the screen's pixels where they always were: `ui_px(a) + ui_px(b)` and `ui_px(a + b)` differ by a pixel at some
+  densities.
+- **A shape is a value of a small enum**, named for what is drawn and never for a theme: `Corners::Cut` or `Round`,
+  `Rule::Single` or `ThickOverThin`, `Bullet::Lozenge` or `Disc`. The code that draws the thing is a `match` on it with
+  every value named and no `_`, so a new value does not compile until each place that draws the thing has answered.
+  Numbers that belong to the shape and not to the theme stay in the match (a lozenge is drawn larger than the disc it
+  stands for).
+- **No screen draws a box, a line or a gray of its own.** A box is `ui_box`, `ui_well`, `ui_panel` or `ui_tick_box`, a
+  picture's frame `ui_picture_frame`, a line `ui_hline`, `ui_vline`, `ui_divider` or `ui_dash_rect`, and each takes the
+  corner and the line it has in Gothic and Classic, so a call reads as it draws there. A line of a list is `ui_row`, or
+  `ui_row_box`, `ui_row_state_box` or `ui_row_pick_box` where the screen draws what is in it, and `ui_note_box` where it
+  only says something. Every gray of the chrome goes through `ui_gray(gray)`: the gray itself, or in a theme without
+  grays (`Grays::Cut`) black for one darker than `TINT` (204) and white for the rest. It does not know what it is drawn
+  on: on a black element the ink is the caller's to give, `ui_ink` of the element's state. What says "disabled" goes
+  through `ui_dim` (a rect drawn, then dimmed), `ui_cut` or, where other things may stand in the rect, `ui_cut_over`,
+  which are nothing where the gray says it. A gray that is part of a picture, a sample of ink or a package's own drawing
+  is the caller's and stays as it is (`ui_frame_own_gray`).
+- **Nothing else asks which theme it is.** rust/tests/test_theme.rs reads the sources (`nobody_else_asks_which_theme_it_is`)
+  and fails on a theme's name, a theme compared, a `match` on one and a table by theme outside theme.rs. What may name
+  one is listed there with its reason: the fonts' tables, settings.ini's lines for Classic's font, the Style row's words,
+  the tools that draw the logo and the Library cover. A cache whose answer depends on the look is keyed by `ui_theme()`
+  and `font_look()`.
+- **The share pages' stylesheets go by how a page sets its text**, not by its theme: the body's class is `share_type`'s
+  (`ShareType::class`: pixel or family), and web/studio.css and web/live.css have their rules for the command line, bold
+  and sizes by it. No rule there has a theme's name.
+
+A theme more is:
+
+1. a value of `UiTheme` with its number, and with it `COUNT`, `ALL` and the check under them, which does not compile
+   until they agree;
+2. its row in `THEMES`: every field, the ones its shapes need as new values of their enums, and what each `match` the
+   compiler then names draws for them. Its name (`id`, settings.ini's `theme=`) and its number for packages
+   (`kit_number`) are kept by files and packages from then on: neither is ever another theme's;
+3. its faces (font.rs `THEME_FACES`) and its font's lines in settings.ini (store.rs `THEME_FONTS`), arrays by theme that
+   do not compile without it;
+4. its row's words in Settings (`style_row`, a new msgid beside settingsmenu.rs `STYLE_GOTHIC`). Its share pages have the
+   rules of its `share_type`; a new way of setting text is a value of `ShareType` and its rules in web/studio.css and
+   web/live.css;
+5. its number in docs/KIT.md, where packages' authors read it: THEME's row, and FONT's 5 if its own faces are no family;
+6. its line wherever a test has one for each theme (a theme and a font, a theme and its sizes), and its values in
+   test_theme.rs, recorded once it is meant to look so;
+7. its tap in tests/scenarios/y_all_screens.qs, which goes round the themes once, and one more in the scenarios that go
+   from Classic back to Gothic (y_fonts, y_fonts_gothic, y_fonts_own_1_sheet, z_home_ruled, and v_actions_screen's key),
+   and its Font sheet in every language (tests/scenario_runner.py, `fonts-`: tests/l10n/fonts.qs for a theme that always
+   names a family, fonts-gothic.qs for one with faces of its own), with a style for each font it can have chosen
+   (`l10n_styles`).
+
+The compiler stops at 1 to 4 until they are there, and test_theme.rs at a `ShareType` with no rules and at 5 to 7; nothing
+stops at the Font sheet's lines of 7. Every test that goes through the themes goes through `UiTheme::ALL`
+(`no_test_leaves_a_theme_out`), and the languages' runs and the Share screen's layouts (tests/share_check.sh) take the
+themes from theme.rs, so all of these run in the new theme as soon as it has a row.
+
+Settings' Style row and the theme shortcut go to the next theme in `ALL` and round again (`app_next_theme`). An older
+Grimoire reads a `theme=` it does not know as Gothic and keeps the line until the style is changed
+(Forward compatibility).
+
+**The relief (`Relief::Bevel`, #638).** Its measures are whole units: `ui_unit()` is the design pixel, 4 px at 300 dpi and
+the nearest whole number of pixels elsewhere, 2 at least (3 at 212, 4 at 331), and `ui_units(px)` is `px` of the screen's
+pixels rounded up to whole ones. Every edge, dot and pattern of relief.rs is on that measure and black or white; nothing
+in it is anti-aliased.
+
+- Raised: a line round it, a heavier solid edge at the bottom and the right, a dotted line inside the top and the left
+  (`light_edge`). A well is the reverse. A box under 13 units on a side has the line alone (`relief_fits`).
+- A sheet or a question has three units at the bottom and the right and, inside the rect it is given, a checker shade
+  beside it (`sheet_shade`); `ui_sheet_room` is the panel without it. Both take their room out of the sheet's inset:
+  `ui_sheet_inner`, where its content goes, is the same as Gothic's. A sheet nearly as wide and as high as the page lies
+  on the desk alone (`gui_sheet_ground`): the page would show only as torn strips beside it.
+- One box in another has one relief between them. A panel whose controls stand within three units of its edge has no dots
+  (`ui_panel_bare`: the selection's bar, a widget's window), and the bar of controls at a screen's foot is white under a
+  groove (`ui_foot_bar`).
+- The relief is drawn inside the rect the element has in every theme, so no layout and no tap rect moves for it. What
+  lies centred in such a box is centred in its face: `ui_room` of a raised box, `ui_well_room` of a well, `ui_text_room`
+  for text that starts at the left. A box made as wide as its text is `ui_box_w` wide, which adds the heavy edge.
+- Chosen is a black face with white on it, in `ui_state_box` with every other state of an element; a chosen picture keeps
+  its white field and has its caption on black (`ui_caption`), and a chosen page a black tick box in its corner
+  (`ui_picture_ticked`). `ui_focus_frame` is the frame of a focus past a white gap, and nothing else looks like it.
+- Disabled is a dotted outline round text and an icon cut by a checker. Strokes no wider than the checker's squares, small
+  text, are left whole: cut they would be dust.
+- `light_edge`, `sheet_shade` and `ground` are a field each, so the dots, the shade or the desk goes with one value.
+- What a box holds keeps a unit clear of its dots: an icon by `ui_icon_within`, a control by `ui_within`, a label as wide
+  as its button by moving to what is free at the button's right.
+
+**Lists and text sizes.** `rows` says what a line of a list is: a card, or in a theme that rules its lists
+(`RowShape::Ruled`) flat, with a line of dots under it and black where it is chosen, so that what is raised is a button.
+The menu of a question keeps its boxes, for they are its answers. Settings' categories are one well with dots between them
+(`ui_row_well`). `label_fit` says what a label too long for its row does: comes down in size by itself, or, where a size
+down is a whole step of a pixel font, takes a second line at the list's size where the two stand clear of the box
+(`ui_text`), and choices side by side are
+as small as the longest needs (`ui_choices_px`). `label_fill` is how much of a low button's height its label may take: a
+button of the kit is drawn, and given no width is measured (`gui_pill_need_w`), by the same parts (`pill_parts`), so the
+two cannot differ (#675). `status_text` is the size of the status bar's text. `mono` is the face of the chrome's text in columns (`ui_mono`): the fixed
+face, or the text's own where its letters are all as wide, as in Retro's Cozette. What a pixel font borrows for a script it
+does not have (Japanese) is drawn without gray edges in a theme without grays.
+
+**Icons and slopes.** `icons` says what an icon is: a glyph of the icon font, smooth at its edges, or a picture of 13 by 13
+pixels (`Icons::Picture`, pixelicons.rs). The pictures are data, `#` for ink and `.` for none, one for each `IconKind`;
+`ui_icon` draws one at the largest whole number of the screen's pixels per pixel of it that fits the rect, in its middle,
+and `ui_icon_hollow` the same with its outline alone. An icon more needs its picture there: a test fails without one. An
+app's own icon and the logo are pictures of their own and stay what they are. `strokes` says the same of what the chrome
+draws at a slope or round: `ui_poly`, `ui_dash_poly`, `ui_disc`, `ui_ring`, `ui_graph_dot`, `ui_lozenge` and, for a
+folder's picture given as outlines, `ui_whole` draw it smooth or in squares of one unit. A page's ink, its paper and its
+layout blocks are no chrome and never go through them.
+
+**The ground.** What a screen's chrome lies on is the theme's too (`ground`): white paper, or a desk, dots on a grid fixed
+to the screen with the screen's page on it as a panel. `gui_ground(c, aw, ah, r)` (globalui.rs) draws the part `r` of it,
+on a screen `aw` by `ah`. A screen uses it so:
+
+1. where it would clear its whole canvas to white, it calls `gui_ground` with the whole rect, before its header;
+2. where it clears a part to draw that again (a list scrolled, a row changed), it calls it with that part. The dots
+   join what stands round the part, as their grid is the screen's and not the part's. A part cleared to white with
+   `canvas_fill` is right only inside the panel's edge;
+3. it lays out as in the other themes: the panel's edge and the strip of desk outside it (`gui_page_panel`) are within
+   `gui_margin` and under the status bar. A rule that runs from edge to edge of the screen ends inside the panel
+   (`gui_page_span`), and what a screen draws out to its own edges is clipped to it (`gui_page_inside`);
+4. a screen whose panel is another says so with `gui_ground_on(c, panel, r)`: `gui_page_panel_over` for one whose page
+   ends elsewhere than over the margin (Files' pager stands on the desk under it, its count in a well,
+   `gui_ground_text`; Pen feel's last row is lower than a page's, and Grimacs' echo row lies where the panel's lower edge
+   would be, so that its panel runs on past the screen's foot), `gui_page_panel_wide` for one whose content goes past the
+   margins (the Graph, the List, the Pages and the lists a link is chosen from): of that panel there is only the upper
+   edge, under the status bar;
+5. it does not call it for a notebook's page, a reader over the whole screen or an app's own surface: those are white
+   in every theme. An app's surface has the desk above it alone, behind the status bar, down to `gui_status_foot`.
+
+The status bar draws its own strip and puts the time and the battery each in a well there. A notebook's bar lies on the
+page, with no well; where the page is not under it (a page held sideways, or a small one, with the desk beside it) each
+group has its well too, and one that lies across the page's edge has white in place of the dots. The desk beside a page
+is the screens' own (`desk_px`, by `ground`): the dots of the theme's desk, or the fine dither of a theme with none. On the
+dots the page has a black line round it, out to the dots' grid (`draw_page_edge`), so that none of them is cut.
+
+The editor's toolbar is a piece of the desk with the controls raised on it (`ui_tray`). Where it stands at an edge of the
+screen it has no line there and a line two units wide on the side of the page; where it floats, a line all round, the
+right and the bottom two units wide. Its handle is on white over a line. Each control is drawn, then given its place by
+`ui_seat`, which puts white round it, and two groups are parted by a groove on white (`ui_tray_break`); the page's number
+is in a shallow well as wide as the buttons (`ui_tray_well`). The quick settings come down as `ui_drawer`.
+
+What holds the ground is a drawing compared with another: `screen.fresh` (docs/SIM.md) draws the screen whole in a copy of
+the app and says where the screen, as its parts were drawn again, differs. tests/scenarios/z_retro_1_home, z_retro_2_notebook
+and z_retro_3_files ask it after a toast that goes, a menu that closes, a page turned, the bar's minute and the keyboard's
+coming and going, on each screen.
+
+`ui_in_theme(theme, f)` runs `f`, which draws, with that theme's row and its own faces, whatever theme and font are in
+use, for a page that is drawn as its owner has it; no screen does so yet. After it the theme, every theme's family and
+the owner's font with its sample are as they were, also after a panic (`FontsInUse`, put back as a guard is dropped).
+It nests. It loads no font, and the glyph cache keeps what it has: its keys are the font files, not the theme.
+
+What holds the looks: test_theme.rs draws every element of ui.rs and globalui.rs that asks the row, in each theme at
+300, 212 and 331 dpi, against CRC-32s; the private pieces of the screens (the notes' dots, a tile's name, the Store's
+tags, the map's tags, the pixel editor, the Custom layout sheet, the top of a share page) have the same beside them
+(`theme::theme_crcs`). The values were recorded on the code before the table. A theme later than those two has all its
+values in one file, rust/tests/theme_values/ and its name, read by both (docs/TESTING.md says how it is filled); while the
+file is empty the tests print the values and hold nothing. Retro is held besides by what it is made of: every pixel of
+every element black or white, every run of them whole units, and the desk the same whatever part of it is drawn.
+
 ## Shared building blocks (2.1, lane L0)
 
 The 2.1 plan builds a few pieces once, for every later lane to reuse (no second one grows beside them).
@@ -4148,7 +5639,8 @@ Lane L0 adds them with nothing visible: each keeps what the Scribe showed before
 
 - **One hold, `ui::HOLD_MS` (600 ms).** Every touch hold that offers a control's choices reads it: the link
   hold and Select's paste hold in the editor, the Library's row hold, the Pages view's card hold (its drag
-  hold is `HOLD_MS / 2`), the Links bar's, and a package's PRESS (`kithost.rs` `KitPointer`). Not the pen dwell for shapes (a setting), the pen button's
+  hold is `HOLD_MS / 2`), the Links bar's, a package's PRESS (`kithost.rs` `KitPointer`), and a saved pen in the
+  tool picker (2.4, its Rename and Delete). Not the pen dwell for shapes (a setting), the pen button's
   1200 ms, the power key's 4 s or the keyboard's repeat. rust/tests/test_ui.rs `every_hold_reads_hold_ms`
   fails on a hold of its own number.
 - **One popout's place, `popout.rs` `popout_place(w, h, anchor, screen, avoid)`.** A card beside what was
@@ -4184,7 +5676,7 @@ Lane L0 adds them with nothing visible: each keeps what the Scribe showed before
   on the root's device, and Grimoire's notebooks (for a pick also its PDFs and trash) are refused by `st_dev`
   and `st_ino` whatever the case of the name. Zones by name in any case: the system's folders, dot-entries,
   `*.sdr`, a name ending in a dot or a space (no name on the Kindle's storage ends so) and Grimoire's own refused;
-  its import, templates, photos and fonts writable; the rest read-only. The refused folders are recognised by
+  its import, templates, photos, fonts and notes writable; the rest read-only. The refused folders are recognised by
   identity as well as by name: `FsStorage::open` notes the `st_dev` and `st_ino` of the system's folders at the
   root and of Grimoire's own refused folders (`FsStorage.refused`), and the walk refuses a folder that has one of
   them, whatever name reached it. Every caller of the walk has this: Files, the picker, a home, a font the
@@ -4203,7 +5695,7 @@ Lane L0 adds them with nothing visible: each keeps what the Scribe showed before
 A pen button on the toolbar held `HOLD_MS` (600 ms), with a finger or the nib, opens a card beside it
 (`quicksize.rs`, hosted by the editor like the long-press card): the tool's name and its width now, five chips
 of widths in millimetres, each with a short stroke of that tool's own brush at the view's zoom (no Pen feel chip:
-Pen feel stays in the tool picker and Settings); the eraser's card has rings in screen millimetres and a second row, Whole strokes / Precise. The buttons:
+Pen feel stays in the tool picker and Settings); the eraser's card has rings in screen millimetres and a second row, Whole strokes / Precise / Area (the third since 2.4, issue #399). The Spray's card has a second row of its patterns, the highlighter's (2.4, #400) a second row of its two tips, its own edge and the Shader, each a stroke of that tool over its name. The buttons:
 a pinned pen, the eraser and the tool button while it shows a pen (not the grid, the lasso or the folded box).
 The hold makes that pen the pen in use as its tap would (Select mode ends; the eraser in use stays), and the
 lift after a hold never acts. The contact that opened the card (`Owner::QuickSize`, 22) may slide onto a chip
@@ -4220,11 +5712,19 @@ fields are untouched. The rounding and the 0.10 floor mean a run of different pi
 The lit chip is the one whose width is `size_max_mm` within 0.005, whatever the min. The chips, full-pressure
 widths in mm, smallest first (pens: the ISO sqrt(2) pen-width series, each step about 1.4x; the Ink pen: its
 own steps of about as much, with its default 0.55 in the middle; the mechanical pencil: lead sizes; the eraser: doubling, screen mm, 12 the format's largest); a tool's default max is always
-one of them (`tool_params_default`, brush.rs; `settings_version` 4 moves a pair still at its old default, FORMAT.md):
+one of them (`tool_params_default`, brush.rs; `settings_version` 4 moves a pair still at its old default, FORMAT.md).
+
+**The Pencil's grades (2.4, issue #393).** The Pencil's chips are pencil grades, 2H, HB, 2B, 4B and 6B (`PENCIL_GRADES`,
+quicksize.rs), and say the grade where the others say millimetres: the chips, the card's header and the size keys'
+toast ("Size: 2B"). A grade writes five pen-feel values together: both widths, both darknesses and the grain (harder
+is finer, lighter and grainier; softer broader, darker and filled), and leaves the other eight. Nothing new is
+stored: the grade lit is the one all five values match within 0.005, and a pencil tuned in Pen feel to no grade
+shows its width in the header and the toast, with no chip lit. HB is the Pencil's default exactly. The names are
+not translated. The mechanical pencil keeps lead widths.
 
 | Tool | 1 | 2 | 3 | 4 | 5 |
 |---|---|---|---|---|---|
-| Pencil | 0.25 | 0.35 | 0.5 | 0.7 | 1.0 |
+| Pencil (grades, below) | 2H 0.28 | HB 0.35 | 2B 0.45 | 4B 0.55 | 6B 0.7 |
 | Mechanical pencil | 0.3 | 0.5 | 0.7 | 0.9 | 1.3 |
 | Charcoal | 0.5 | 0.7 | 1.0 | 1.4 | 2.0 |
 | Ballpoint | 0.25 | 0.35 | 0.5 | 0.7 | 1.0 |
@@ -4233,9 +5733,19 @@ one of them (`tool_params_default`, brush.rs; `settings_version` 4 moves a pair 
 | Fountain pen | 0.5 | 0.7 | 1.0 | 1.4 | 2.0 |
 | Calligraphy pen | 1.0 | 1.4 | 2.0 | 2.8 | 4.0 |
 | Highlighter | 2.0 | 2.8 | 4.0 | 5.6 | 8.0 |
+| Shader | 2.8 | 4.0 | 5.6 | 8.0 | 11 |
 | Eraser | 1 | 2 | 4 | 8 | 12 |
 
 (The fineliner, offered nowhere since 2.3.0-beta.2, keeps its row in `PRESETS`: 0.25, 0.35, 0.5, 0.7, 1.0.)
+
+A tip picked on the highlighter's card (2.4, #400) becomes the highlighter's tip (`highlighter_tip`, FORMAT.md) and
+the pen in use, and the card stays up as that tip's: the Shader's chips are its own and write the Shader's
+`size_max_mm`, never the highlighter's. The tool picker keeps nine pens in three rows; while the Shader is the tip,
+the picker's Highlighter (drawn selected while the Shader is in use), key 9, next and previous tool, a pinned
+highlighter and `side_button` 2 draw with it (store.rs `settings_tool_pen`), and Pen feel shows its values on the
+Highlighter's tab ("Pen feel: Shader"). Every place that holds a pen (`current_tool`, `draw_tool`, the pins,
+`before_eraser`) holds the tip in use (`settings_highlighter_tip_set`), so a file that names the Shader there opens
+with the Shader as the tip.
 
  `settings_save`
 runs a pass of the loop after the card's close was presented (`qs_save`). White ink shares its pen's sizes (the
@@ -4252,3 +5762,347 @@ Refreshes (no display call is added; MXCFB_WAIT_FOR_UPDATE_SUBMISSION is never i
 | a chip left while sliding | Ui (GL16 turns its black back to white exactly; a DU would leave issue #11's trace) | the chip |
 | picked, or closed | Ui | the card |
 | settings.ini written | none | |
+
+## Saved pens (2.4, issue #397)
+
+The pen in use, saved under a name and picked again later: its tool, its tip variant, the 13 pen-feel fields
+(`ToolParams`) and white ink (`store.rs` `SavedPen`, `settings_saved_*`; drawn by `savedpens.rs`, hosted by the
+editor's tool picker). Settings only: no page, no history step, no page format change.
+
+**The simple write.** Picking a saved pen writes its fields into its tool's own pen feel (`settings.tools[tool]`),
+`white` into the ink, and the tool into `current_tool` (`settings_saved_pick`), as a quick size writes a width.
+There is no second, active preset beside the tool's own settings: Pen feel, the quick sizes card, every stroke
+and an older version all see one pen feel per tool, and nothing has to say which preset a stroke was drawn with.
+So a saved pen is "in use" exactly while its tool is the pen in use, the ink matches and the tool's 13 fields
+equal its own within 0.00005 (`settings_saved_in_use`, the `%.4f` that settings.ini writes): tuned on in Pen feel
+or by a quick size, it is no longer lit, and a tap brings it back. The saved pen itself changes only by Rename
+(its name) or Delete; there is no Save over in this version. The pick sets `draw_tool` to its tool (the tool
+button shows it) unless the saved pen or its tool is pinned, as a tool's pick does.
+
+**The tip.** Recorded (`tip`, `brush_tip_current` when saved) and, for the Spray, applied: its tip is its pattern
+(#389, `spray_pattern` when it was saved), which a pick makes the pattern new Spray strokes take again
+(`brush_spray_pattern_set`), and a saved Spray is in use only in its pattern. For the other tools this build has no
+per-tool tip choice, so every stroke of a tool takes its one tip; the field is there so a later version with a tip
+choice can read the pens saved now. The Highlighter's tips are tools of their own in memory (#400), so a saved pen holds the
+Shader as its tool (12, `shader`, the Shader's own pen feel): picked, it makes the Shader the Highlighter's tip
+again (`settings_highlighter_tip_set`: the pen in use, the tool button and a pinned Highlighter), as a saved
+Highlighter makes it the edge; its cell shows the Shader's icon and, unnamed, its name.
+
+**The picker's row.** Under the Symmetry row (which is under the ink row, 2.4, #401: the one section whose height
+changes goes last, so the rows above it keep their places), 16 px below it and as wide as the grid: a header 78 px
+tall, "Saved pens" at the left and Save pen (a plus) at the right, then the saved pens four to a row, 110 px tall and
+16 px apart, each its tool's icon (hollow for white ink) and its name on up to two lines. The picker grows by a row
+for every four, its top moved up as far as it must, as before: with the nine pens in three rows (#400) and the
+Symmetry row it is 998 px tall with no saved pen and 1,376 px with the 12, which fits the 1404x1872 screen upright and
+sideways (1,384 px inside its margins). On a screen too short for every row (the owner's yes of 2026-12-07) the
+section shows as many whole rows as fit, never fewer than one (`savedpens_rows`), each its usual height, and scrolls:
+a drag that comes down on the rows and goes past the slop (`press_move`'s 30 px) moves them a row for every 126 px
+(a row and its gap) it goes up or down, held to the rows there are, and picks nothing (`saved_rows_drag`; the hold
+does not come either); a contact that stays within the slop is a tap and picks the pen under it, as before. A thin
+bar in the picker's right margin, as tall as the rows shown, shows which rows those are (a black thumb over a light
+track; none while every row shows). The picker opens at the first row; a pen saved puts its row, the last, in view.
+Save pen is
+disabled in Pin mode and while the eraser is in use. A cell is Selected while it is the pen in use (in Pin
+mode, while it is pinned).
+
+- **Save pen**: a keyboard docked along the bottom (`Owner::SavedName`, 25) titled "Name the saved pen", with
+  the tool's next free name offered ("Pencil 1", "Pencil 2") and selected, so typing replaces it. Done saves it
+  (an emptied name takes the offered one); Cancel, Back, Close menu or a contact outside the keyboard (a finger
+  at its lift, the pen at its down, swallowed) keep nothing. The first pen saved shows a toast once, "Hold a
+  saved pen to rename or delete it." (hints bit 10). At the cap, a toast says the pens are full instead.
+- **A tap** on a cell picks it and closes the picker (Select mode ends, as for a tool).
+- **A hold** (`HOLD_MS`, editor_tick; the lift does nothing) turns the header into Rename, Delete and Done for
+  that pen, its cell drawn with the thick edge. Any other tap on the picker only lets it go. Rename opens the
+  keyboard titled "Rename the saved pen" with the name there to edit (an emptied name keeps the old one);
+  Delete removes the pen at once (unpinned with it; no question, as the pen feel it holds is a few numbers, and
+  the tool keeps whatever its own settings are); Done lets it go.
+- **Pin mode**: a tap pins or unpins it, under the pinned tools. The two lists share the toolbar's three places
+  (`settings_pins_total`): with three taken, the "Toolbar full" toast, as for a tool. Unpinned while it is the pen
+  in use, its tool goes to the tool button (unless that tool is pinned), as a pinned tool's does.
+
+**On the toolbar.** A pinned saved pen is a button under the pinned tools, its tool's icon over its name (one
+line, shrunk to 0.6 of its size, then cut short). Selected while it is the pen in use; while one is, the tool
+button and a pinned tool of the same tool draw plain, so one button is lit. Its tap picks it (from the eraser
+too). The tool button's first tap then picks the tool button's pen, as with a pinned tool in use. The pen the
+eraser goes back to counts as on the panel when a pinned saved pen has its tool (`panel_eraser_back`), and a
+notebook that opens keeps such a pen in use. Next and previous tool, and the quick sizes card, still go by the
+tools alone (BACKLOG.md).
+
+**The cap.** 12 (`SAVED_PENS_MAX`): three rows of the picker, which then still fits the shortest screen turned
+sideways; a name is at most 47 bytes (`SAVED_PEN_NAME_LEN`), and a pen number at most 999.
+
+**settings.ini** (FORMAT.md, `saved_pen.<n>.<field>` and `panel_saved_pens`): each pen's lines by its number,
+which never changes and is never reused while a line has it, so a later version's pens and fields can be carried
+beside this one's. A file without saved pens gains no line; older versions keep the lines as ones they do not
+know. Probes: `editor.saved_pens`, `editor.saved_pins`, `editor.saved_in_use`, `editor.saved_focus`, `editor.saved_rows`,
+`settings.saved_pen.<n>.<field>`, `settings.panel_saved_pens` (SIM.md). Tests: rust/tests/test_store.rs
+`saved_pens`, rust/tests/test_format.rs `saved_pens_carried`, `savedpens.rs`'s unit tests, and the scenarios
+z_saved_pens_1_save (save, pick, pin, hold, rename, delete) and z_saved_pens_2_reload (read back, the shared cap).
+
+Refreshes: the picker's own (Ui) for a save, a rename, a delete, a hold and its release, each over the picker's
+old and new rect; the keyboard's typing as every keyboard's (fast, then one GL16 when typing pauses); a pin as
+a tool's pin (the panel and the picker, Ui).
+
+## Bounded cost for received content (2.4, issue #423)
+
+A notebook, a sticker, a clipboard or a package may come from someone else, and Grimoire runs as root on a device
+whose watchdog ends a UI thread that stops for 120 s. What such content can cost is bounded before the work it
+bounds, and what a bound refuses stays as it is on disk. Every page drawn by hand opens and draws as before: each
+limit is a stated multiple of the heaviest real pages, measured for it (FORMAT.md, Pages too heavy to show), and
+the renderer's output and fingerprint are unchanged.
+
+**A page's drawing cost is bounded before it is drawn.** The page reader (`store.rs` `page_parse_in`) refuses a
+count past its cap before it takes memory for it (`PAGE_STROKES_MAX` 20,000 strokes, `PAGE_POINTS_MAX` 1,048,576
+points, `PAGE_STROKE_POINTS_MAX` 262,144 in one stroke), takes exactly the memory the file's counts need
+(`try_reserve_exact`: when it is not there, the page is too heavy to show too) and reads a page file within `PAGE_FILE_MAX` (16 MiB) only. A page within
+those is weighed by `page.rs` `page_cost`, a bound reckoned from the strokes alone: each stroke's work as the brush
+lays it (`strokes_work_parts`: the pixels its dabs or cells cover and how many dabs), the pencils and charcoal
+counted four times and the marker three (their grain costs that much more a pixel), a share for each dab and each
+point, times the passes the page's floors need (`page_render_passes`, the room packing `render_from` uses, shared as
+`pack_rooms`), and the copies those passes make. Past `PAGE_COST_MAX` (8e9) the page is too heavy to show: its
+strokes go, it is read-only (`Page.heavy`), drawn as its paper with a note on the screen only (`draw_heavy_note`,
+never on the page's canvas), and never written: a save, compaction and the kept drawings skip it. The cost was fitted
+against the render time of every tool and tip on hostile shapes and of 159 real pages: the most costly real page is
+about 40% of the budget, and the budget is about 2.5 times it.
+
+**A placement is weighed before it is drawn.** Paste and a sticker's placement (`select.rs` `place_fits`) refuse a
+group that would take the page past a cap or the budget (`page_cost_with`, which bounds the passes the group's own
+floors add) before links are added or anything is drawn. `lasso_place` reckons the copies its floors hold at once
+before it draws (`LASSO_ROOMS_MAX`, four page-sized copies; each copy goes after its floor's last stroke), and a
+group past it is refused whole, the canvas untouched. A sticker past a page's caps or budget does not read ("Too
+large for a sticker.", `sticker_parse`), so the Stickers sheet never draws its tile.
+
+**The UI's memory has budgets.** A floor's copy while placing is taken with `try_reserve_exact`; the tiles a lasso
+group's strokes touch are bitsets (`stroke_tile_bits`), not lists; the clipboard's links' text is read within
+`CLIP_LINKS_TEXT_MAX` (1 MiB) and its links attached in one pass (`nav_links_from_lines`, at most `NAV_LINKS_MAX`);
+a Library card is read within `THUMB_PIXELS_MAX` (2,097,152 pixels), and the cards held at once within
+`LIBRARY_THUMB_BUDGET` (32 MiB), the least recently drawn going first (`thumbs_fit`).
+
+**Nothing that stopped Grimoire once opens again by itself** (`opening.rs`). A page read and drawn and a Library
+card read are marked in `root/.opening` while they are; a start that finds the mark holds that item back in
+`root/.held` (at most 16). A held page opens as a placeholder with Open anyway (`held_page_event`), a held card as its
+paper until its notebook is opened. This is the backstop for what no bound above foresees (a page under the budget
+that still takes too long on some device, a crash): a notebook that reopens on such a page no longer loops.
+
+**Pictures in the UI process are read without C** (`pngread.rs`). A notebook's pictures (`bg/*.png`), the page
+pictures KOReader sends (`annotate.rs`) and KOReader's sleep picture are PNGs, and the UI and the jobs it forks read
+them with the png crate (already a dependency): the header first (at most 8192 px a side and 40 megapixels), the
+memory the decode takes held to the caller's budget before it starts (reckoned from the header as the earlier reader
+reckoned it, `png_check_within`, so a picture is taken or refused as it was, in the same words) and by the decoder's
+own limit while it runs,
+and the samples made exactly what stb_image made (palette and colour key expanded, low bit depths scaled, 16 bits cut
+to their high byte, checksums not held against a file; the gray of the sleep picture by stb's own weights). Every
+other picture format is still read only by the sandboxed picture worker, as before. Tests: test_sec_limits.rs holds
+the two readers to the same samples for every colour type and depth, interlaced files and every PNG of the tree.
+
+**Manifests and catalogs are read within limits** (`widgetpkg.rs` `yaml_parse`, `json_min.rs` `json_keys_unique`).
+A line within `YAML_LINE_MAX` (4,096 bytes), blocks within `YAML_DEPTH_MAX` (16), inline lists within
+`YAML_INLINE_DEPTH_MAX` (8), keys and items within `YAML_NODES_MAX` (16,384), and no key twice in a mapping; the
+installed packages' indexes, their settings files and the Store's catalog refuse an object that names a key twice.
+A package's name and author show every character they hold (`identity_text_ok`).
+
+Tests: rust/tests/test_sec_limits.rs (the caps and the budget refused before memory is taken, a page file past its
+size never read or written, the clipboard's and the Library's limits, the held list across a simulated crash, the
+manifest and JSON limits, the PNG reader), test_lasso.rs `floor_copies_are_budgeted`, `select.rs`'s
+`a_placement_past_the_pages_budget_is_refused_before_it_is_drawn`, `editor.rs`'s
+`a_page_held_back_after_a_crash_opens_as_a_placeholder_until_open_anyway` and
+`a_page_too_heavy_to_show_is_a_placeholder_and_its_file_stays`, `library.rs`'s
+`library_cards_in_memory_keep_to_their_budget` and `childcaps.rs`'s `every_childs_cpu_budget_holds_each_workers_own`.
+
+## Package and update provenance (2.4, issue #426)
+
+What Grimoire installs, from the Package Store or as its own update, is what its maintainers signed. Grimoire
+runs as root, so a package's code and Grimoire's own are trusted only once their bytes are tied to a maintainer's
+key; the network, the hosts and CI are not trusted with that.
+
+**Keys and signatures** (`sigs.rs`). A signature is a detached Ed25519 signature: the 64 raw bytes of `FILE.sig`
+over the exact bytes of `FILE` (RFC 8032, the bytes `openssl pkeyutl -sign -rawin` writes). The maintainers' public
+keys are a list built into the binary, `maintainer_keys.txt` (one line each: 64 hex digits and whose key it is),
+read once and refused whole if a line is malformed or a key is listed twice; a signature by any listed key is
+accepted (`verify`). Adding a maintainer is one line. The verifier is the ed25519-compact crate (pure Rust, no
+dependencies, built without its default features); the test and simulator builds also list a test key whose secret
+is the SHA-256 of a public sentence (`TEST_KEY`, `tests/sign_fixture.py`), which a Kindle build never lists. The
+private keys never come near the repository or CI: the maintainer signs on their own Mac (`tools/sign-release.sh`,
+OpenSSL), and `tools/release_sig.py` (with `tools/ed25519_ref.py`, RFC 8032's algorithm in plain Python) verifies
+on the Mac and in the publish job.
+
+**The Store's catalog** (`packagestore.rs`). The catalog is fetched with its signature (`index.json.sig`, a second
+fetch of at most 65 bytes) and used only when the signature is a listed key's (`catalog_verified`); the pair is kept
+together (`write_cached_index` writes the signature first) and verified again when the saved catalog is read, so a
+catalog changed on the Kindle's storage is not used either. Each entry pins `sha256`, the SHA-256 of the artifact its
+manifest must name, and `capabilities`, the permissions it must declare, neither more nor fewer
+(`capability_set`): an entry without both is passed over, and an install whose manifest or downloaded artifact
+differs is refused before anything is written (`accept_manifest`, `install_from_pending`). A package installed from
+the Store (`store_source`: its manifest is the catalog's) is updated from the Packages page only to the build the
+saved, verified catalog pins (`store_pins_hold`). `tools/store-pins.py` fills the pins from the manifests before
+the catalog is signed.
+
+**Withdrawn packages** (`pkgtrust.rs`). The signed catalog's `revoked` list names an id, with a SHA-256 for one
+build or none for every build. Grimoire keeps the verified list in `packages/revoked.txt` (`apply_revocations`) and
+marks each matching installed package `"revoked": true` in its index, one way: a withdrawn package's code is never
+loaded again (`widget_package_artifact`, `app_package_artifact` refuse it), its saved data stays until the user
+removes it, and a withdrawn build is refused at install.
+
+**Grimoire's own updates** (`update.rs`, `kindle/app/update.sh`). KPM installs Grimoire, but only from a copy Grimoire
+verified. `update.sh check` says KPM is there and takes Grimoire's remote feeds out of KPM (so neither KPM's own
+upgrade nor a later install can take an unverified Grimoire from them). Grimoire then fetches the channel's
+`release.json`, the release's KPM manifest as the release built it, and `release.json.sig`, and offers the release
+only when the signature is a listed key's and the manifest names a package whose KPM number is its version's, at an
+https address, with a SHA-256 (`update_release_read`; else the check fails with "unsigned" or "feed"). Update
+downloads the package (`update_download`, at most 32 MiB, 15 minutes), checks its SHA-256 against the signed
+manifest ("mismatch": deleted, nothing installed), and writes it to `.cache/update/` with a one-package KPM feed
+beside it (`update_local_feed`: the channel's feed id, the package named relative to the feed). The request is
+written and Grimoire leaves as before; `update.sh install` adds the local feed to KPM, refreshes it, installs
+`grimoire`, takes the feed and the folder away, and writes `.update-failed` when there is no verified package or KPM
+fails. Closing Settings while the package downloads drops the download (`update_download_cancel`): Grimoire never
+leaves under a screen the user went on to.
+
+**Publication.** The publish job never holds a private key. The maintainer signs the dry run's `manifest.json` on
+the Mac (the bytes are CI's: the build is reproducible) and attaches `manifest.json.sig` to the GitHub release as it
+is created; the job verifies it against the manifest it built and stops before uploading anything when it is missing
+or not a listed key's, then `tools/kpm-feed.py --signature` writes each channel's `release.json` (the signed bytes)
+and `release.json.sig` beside `manifest.json`, which the builds before 2.4.0 keep reading through KPM. Rollout: those
+builds install the first signing release unverified, as every update before; from it on, unsigned updates and
+catalogs are refused. docs/RELEASING.md, Signing, has the steps.
+
+Tests: `sigs.rs` (RFC 8032's vectors; a good signature, one by the second listed key, an unlisted key, other bytes,
+a flipped bit, a missing, cut or newline-ended signature, an empty list), `update.rs`'s
+`only_a_signed_release_is_offered`, `packagestore.rs`'s `only_a_signed_catalog_is_used`,
+`an_entry_without_its_pins_is_passed_over`, `a_manifest_that_differs_from_the_pins_is_refused`,
+`a_revoked_package_stops_running_and_keeps_its_data` and `a_store_package_updates_only_to_the_pinned_build`,
+tests/test_update_sh.py, tests/test_release_sig.py, tests/test_kpm.py's signed feed, and the scenarios
+u_update_1 (a signed update downloaded, verified, then left for) and u_update_13_refused (a package of other bytes
+deleted; a release signed by an unlisted key not offered).
+
+## Package consent (2.4, issue #426)
+
+Nothing is installed, replaced or deleted without the user having been shown it.
+
+**The trust page says what changes** (`pkgtrust.rs` `changes`, `consent_lines`). Before a package is installed, from
+the Store or the Packages page, its trust page shows its source (`source_key`: a GitHub repository as
+`github.com/owner/repo`, another address as its host and folder, the import folder as itself) and what it may do,
+then what the install changes of the package installed under its id: a version OLDER than the installed one, another
+source, another author, permissions added or taken away, and what becomes of saved data. Update all and the Updates
+page install an update without asking only when its capabilities, source and author are the installed one's; any
+other is left for its own page ("%d need your approval").
+
+**Saved data stays with its source.** A package's saved data (`state/` in its folder) goes on to an install only from
+the source it came from (`state_carries`); an install from another source starts with none, and the replaced
+version's folder is deleted with the other source's data. Uninstall asks: delete its data (the default, first) or
+keep it; kept data records its source (`kept-source`) and returns only to a later install from that source.
+
+**Developer mode** (`settings.ini` `developer`, Settings > System, off by default) gates installs from a repository
+address (the Store's and the Packages page's Install from repository...) and the `packages/import` folder. With it
+on, each package found in the import folder is offered on its trust page, one after another, and installed only by
+Install; Not now leaves it in the folder.
+
+Tests: `pkgtrust.rs` (every changed field asks, the older-version warning, kept data returns only to its own source,
+a same-id package from another source takes no data, an app's uninstall keeps or deletes), `packagestore.rs`'s
+`a_repository_left_in_the_import_folder_is_offered_then_installed`, `settingsmenu.rs`'s rows, and the scenarios
+z_package_consent (the trust page of a same-id package from another source, with its data's fate) and
+z_package_uninstall_choice (the uninstall choice, keep).
+
+## Custom layouts and planners (2.5, issue #493)
+
+A page composed of regions, each its own paper or block, built on the device and drawn natively on every page size.
+The format is docs/FORMAT.md, Page layouts.
+
+**The tile.** The paper pickers (the editor's Paper sheet and New notebook) are six by three: the 16 fixed papers,
+then **Custom layout...** (row 3, column 5) and Custom music... (row 3, column 6). The tile shows the page's layout, or
+New notebook's choice, or the last layout used, or the Daily preset, drawn at the tile's size (`lyt_preview`), and is
+selected when the page or the choice is on a layout.
+
+**The model** (`layout.rs`, `calendar.rs`). A layout is a tree: splits (`down`, `across`) give their kids fixed sizes
+in hundredths of a mm, shares, or the block's comfortable minimum; a `repeat` lays one template out for each day of a
+week, day of a month, week or month, with its own date bound in each cell. Geometry is integer arithmetic from mm and
+dpi (`lyt_solve`): kids tile their parent exactly, fixed sizes and minimums first, shrunk in proportion (and marked
+cramped) when they do not fit, the rest by shares with the remainder to the earlier kids. The block registry
+(`LYT_BLOCKS`) is append-only: a block is one registry entry and one draw arm (and one links arm if it links) in
+`layoutdraw.rs`; the builder's chooser and inspector, the recipe and the probes come from the registry. A layout made
+by a later version with a block this one lacks draws that region as its `else` word or as white, and is carried.
+
+**Drawing** (`layoutdraw.rs`). Three pure steps: the solved boxes, a list of primitives (`lyt_draw_list`), the
+pixels clipped to the region asked for; a region drawn alone equals the same region of the whole page. The e-ink rules:
+
+- Every gray the layout chooses (rules, frames, dashes, box outlines, text, fills) is one of the panel's levels from
+  paper.rs's palette: 136, 119, 102, 85, 68, 51, 0 and 255. Rules, frames, dashes and fills are axis-aligned and drawn
+  without anti-aliasing. Text and circles are anti-aliased as all Grimoire text is, and an embedded paper draws as it
+  does on its own page.
+- Lines at least 2 px at 300 dpi, strong 3 px, heavy frames 5 px, scaled by dpi and never under 1 px.
+- No gray fills or bands: the one fill is solid black, under the white text of a planner's own tab. Weekends are told
+  apart by bold numbers.
+- Whole cells: grids end on a whole pitch, the remainder split to the region's sides. A ruled paper's lines start a
+  line under the region's top at their spacing, and a line that would fall within half a line of the bottom edge is
+  left out (that edge, often a divider or a frame, is the line: no double line with a sliver beside it). A checklist's
+  rows tile its region (the nearest whole number of rows, the last rule on the bottom edge); with a number of rows
+  asked for they start at the top and the rest stays white under them, unless under half a row would be left, when
+  they tile it. Schedules, months and trackers fill their region exactly. Rows are never under 5 mm (a schedule's 15 or 30 minute
+  steps fall back to 30 or 60 where they would be).
+- Printed text is Terminess, the same in every theme, 2.4, 3.2 or 4.5 mm, shrunk to fit down to 2.4 mm, then cut to
+  whole words or left out, never wrapped and never cut inside a number.
+- Nothing is printed in the top band (12 mm by default), where the status bar is drawn over the page.
+- Cost is reckoned before drawing (`lyt_cost`); a layout over `LYT_COST_MAX` draws white, never part of a page.
+
+Names and formats (months, weekdays, "Week {week}, {year}") are baked into a layout when it is made, so a page prints
+the same whatever the language later.
+
+**The builder** (`layoutbuild.rs`), hosted by the editor's Paper sheet and by New notebook, nearly full screen. Wide
+arrangement (inner width 1500 px or more): the preview at the left with the verbs under or beside it, the inspector at
+the right. Stacked (the 1404 px upright screen): the preview with the verbs beside it, the inspector under them. The
+verbs' labels share one size (the smallest any of them needs). Opened on a page, the builder draws with the page's
+own bindings (a planner page's date, arrows and tabs as the page shows them).
+
+- The preview is the page at its proportions, drawn at a reduced dpi, with dashed region guides, the selected region
+  framed, and cramped regions hatched in a corner. It is one hit: regions and dividers are found by geometry.
+- The pen draws the cut: a stroke across a region (at least 60% of its extent) splits it there, mostly horizontal
+  down, mostly vertical across, snapped to a quarter, a third, a half, two thirds or three quarters within 3 mm, else
+  to a whole mm, with a dashed line following the pen. A tap selects a region, a finger held selects the region
+  around it, a drag from a divider resizes (one undo step). A finger within 700 ms of the pen, a broad contact, or a
+  finger while the pen is down is the hand that writes, and is ignored.
+- Verbs: Split down, Split across, Merge, Remove, Parent, Undo and Redo (64 steps).
+- The inspector has three tabs, their rows paged, never scrolled. Block: the chooser (planner blocks last, and
+  Layout..., which grafts a preset or a saved layout into the region: mix and match), then the block's parameters.
+  Region: Size (a share or fixed mm), frame, caption, lines, and a repeat's count. Page: name, margins, top band,
+  Mirror for the left hand, the week's first day, and Date this page when the layout prints dates and the page has no
+  date of its own (Today adds the date to the page's bindings, never in their place). The paper of a Paper block is a
+  button with a chevron that opens the paper grid.
+- Start from... (the presets and My layouts, with Edit, Rename and Delete), Planner... (New notebook only), Save... (on
+  a saved layout: Save or Save as new...), Cancel and **Use layout**. Back closes the keyboard, then a question, then a
+  sub-picker, then asks "Discard this layout?" when there are changes. The draft is written at most every 2 s.
+- A question takes no tap that came down before it was shown (`app_asked_seen`).
+
+**Applying.** Use layout puts the layout on the page as one undo step (the paper value; the `lout` chunk holds the
+description and the page's bindings). When other pages of the notebook use the layout the page had, it asks "This
+page" or "All %d pages with this layout"; All pages saves the open page, then sets every other such page in memory
+(when held) and on disk as one page, skipping read-only and heavy pages, and is not undoable. In a planner the
+changed pages are linked again (`planner_relink`) from their new layouts, every other page's links untouched. The
+editor's paper cache is keyed by the page's layout key too (`lyt_page_key`), so two day pages on one value never share
+what the eraser restores toward. A page whose layout lived only in its chunk (copied byte for byte by an older version)
+has it claimed into the notebook before the change, so the value undo gives back names a file there.
+
+**Planners** (`planner.rs`, `plannersheet.rs`). New planner (the Home's + menu, or Planner... in the builder from New
+notebook) makes a notebook of dated pages: Index, Year, each month followed by the weeks that start in it (the first
+month also takes the week holding its 1st), each week by its days, then Notes. Starts any month, 1 to 12 months,
+Monday (ISO weeks) or Sunday weeks, each kind on or off with its own layout (the Planner presets, or any saved layout),
+0 to 20 Notes pages. A full year from January 2027 with Monday weeks is 433 pages and 8,501 links. Every link slot a
+layout declares (tabs, month day cells and week numbers, week pages' days, heading arrows and links, index rows) has
+a target (`day:`, `week:`, `month:`, `year:`, `index`, `notes`) mapped to its page; a page's own tab is drawn black
+and is no link, and targets outside the span are dropped. The links are document links (Document links), followed by
+a finger, shown in the Links bar as "From the planner (%d)", exported as PDF link annotations with the pages' names
+as the outline. The plan refuses over 14,000 links, or 1,000 on one page. The notebook is written in a work folder
+(pages, the page list, `doclinks.ini`, `nav.ini`, `layouts/planner.ini`, `notebook.ini` last) and renamed into place;
+any failure removes the work folder. It opens on today's page when today is in its span, then and every time it is
+opened (`planner.ini` `open=today`), unless a page was asked for (a link, a search). The sheet makes a plan's pages at
+each change and its links once the choices have rested 300 ms (or at Create), so a tap never waits for a few hundred
+page layouts to be solved. The Index lists the year, the months and Notes as links; it prints no page numbers by
+default (pages inserted later would make them wrong), its Page numbers setting prints the numbers the planner was made
+with.
+
+Tests: `test_layout.rs` (calendar, parser caps and refusals, canonical round trip, keys, fuzzing, edits, geometry on
+every screen size, tokens), `test_layoutstore.rs` (the chunk, compaction, claims, resolution, copies, My layouts,
+presets), `test_layoutdraw.rs` (purity, palette and widths, fills, cost, link slots, every language), `test_planner.rs`
+(order and counts, the full-year count with the real presets, names, links, budgets, the written notebook, its tabs
+against its links, relink, today), the builder's fit and gesture tests in `layoutbuild.rs`, the planner sheet's in
+`plannersheet.rs`, the host's in editor.rs and library.rs (the 6 x 3 tiles, Use layout as one undo step, All pages in
+memory and on disk and on a planner, erasing on two planner day pages), `test_doclinks.rs` (a planner's PDF), and the
+scenarios z_layout_*, z_layout_host_* and z_planner_*.

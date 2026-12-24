@@ -143,24 +143,24 @@ fn walk(mut s: Settings, step: fn(&Settings, bool) -> ToolKind, next: bool, out:
 fn next_tool_walks_the_panels_pens() {
     let mut s = Settings::default();
     settings_default(&mut s);
-    s.draw_tool = TOOL_FOUNTAIN;
+    s.draw_tool = TOOL_SPRAY;
     s.pins[0] = TOOL_HIGHLIGHTER;
     s.pins[1] = TOOL_INK_PEN;
     s.npins = 2;
-    s.current_tool = TOOL_FOUNTAIN;
+    s.current_tool = TOOL_SPRAY;
     s.before_eraser = -1;
     let mut pens = [ToolKind::default(); PANEL_PINS_MAX + 1];
     let mut got = [ToolKind::default(); 6];
-    check!(panel_pens(&s, &mut pens) == 3 && pens[0] == TOOL_FOUNTAIN && pens[1] == TOOL_HIGHLIGHTER && pens[2] == TOOL_INK_PEN);
+    check!(panel_pens(&s, &mut pens) == 3 && pens[0] == TOOL_SPRAY && pens[1] == TOOL_HIGHLIGHTER && pens[2] == TOOL_INK_PEN);
     walk(s, panel_step, true, &mut got, 6);
-    check!(got[0] == TOOL_HIGHLIGHTER && got[1] == TOOL_INK_PEN && got[2] == TOOL_FOUNTAIN);
-    check!(got[3] == TOOL_HIGHLIGHTER && got[4] == TOOL_INK_PEN && got[5] == TOOL_FOUNTAIN);
+    check!(got[0] == TOOL_HIGHLIGHTER && got[1] == TOOL_INK_PEN && got[2] == TOOL_SPRAY);
+    check!(got[3] == TOOL_HIGHLIGHTER && got[4] == TOOL_INK_PEN && got[5] == TOOL_SPRAY);
     walk(s, panel_step, false, &mut got, 3);
-    check!(got[0] == TOOL_INK_PEN && got[1] == TOOL_HIGHLIGHTER && got[2] == TOOL_FOUNTAIN);
+    check!(got[0] == TOOL_INK_PEN && got[1] == TOOL_HIGHLIGHTER && got[2] == TOOL_SPRAY);
     // From the eraser: the pen it goes back to (a pin), or the tool button's once that is off the panel.
     s.current_tool = TOOL_ERASER;
     s.before_eraser = TOOL_HIGHLIGHTER.0;
-    check!(panel_step(&s, true) == TOOL_INK_PEN && panel_step(&s, false) == TOOL_FOUNTAIN);
+    check!(panel_step(&s, true) == TOOL_INK_PEN && panel_step(&s, false) == TOOL_SPRAY);
     s.before_eraser = TOOL_MARKER.0;
     check!(panel_step(&s, true) == TOOL_HIGHLIGHTER && panel_step(&s, false) == TOOL_INK_PEN);
     // The tool button's pen pinned (the button shows a grid): the pins alone, its pin in its place.
@@ -205,11 +205,11 @@ fn next_tool_walks_the_panels_pens() {
 fn picker_step_walks_the_nine() {
     let mut s = Settings::default();
     settings_default(&mut s);
-    s.draw_tool = TOOL_FOUNTAIN;
+    s.draw_tool = TOOL_SPRAY;
     s.pins[0] = TOOL_HIGHLIGHTER;
     s.pins[1] = TOOL_INK_PEN;
     s.npins = 2;
-    s.current_tool = TOOL_FOUNTAIN;
+    s.current_tool = TOOL_SPRAY;
     s.before_eraser = -1;
     let mut nine = [ToolKind::default(); TOOL_PENS];
     walk(s, picker_step, true, &mut nine, TOOL_PENS);
@@ -225,12 +225,59 @@ fn picker_step_walks_the_nine() {
     check!(picker_step(&s, true) == TOOL_MARKER && picker_step(&s, false) == TOOL_BALLPOINT);
 }
 
+// The Shader is the Highlighter's tip (2.4, #400): with it the Highlighter's tip, the picker's nine and next and
+// previous tool step to it in the Highlighter's place and on from there, never to the Highlighter's edge; a pinned
+// Highlighter is the Shader then (settings_highlighter_tip_set), and the panel's steps go to its pin. Its edge again,
+// the steps are the Highlighter's.
+fn the_shader_steps_in_the_highlighters_place() {
+    let mut s = Settings::default();
+    settings_default(&mut s);
+    s.npins = 0;
+    s.current_tool = TOOL_PENCIL;
+    s.draw_tool = TOOL_PENCIL;
+    s.before_eraser = -1;
+    settings_highlighter_tip_set(&mut s, TOOL_SHADER);
+    check!(s.highlighter_tip == 1 && s.current_tool == TOOL_PENCIL);
+    check!(panel_step(&s, false) == TOOL_SHADER && picker_step(&s, false) == TOOL_SHADER);
+    let mut nine = [ToolKind::default(); TOOL_PENS];
+    walk(s, picker_step, true, &mut nine, TOOL_PENS);
+    for i in 0..TOOL_PENS {
+        let want = TOOL_ORDER[(1 + i) % TOOL_PENS];
+        check!(nine[i] == if want == TOOL_HIGHLIGHTER { TOOL_SHADER } else { want });
+    }
+    // (from the Shader: on to the pencil, back to the calligraphy pen)
+    s.current_tool = TOOL_SHADER;
+    check!(picker_step(&s, true) == TOOL_PENCIL && picker_step(&s, false) == TOOL_CALLIGRAPHY);
+    check!(panel_step(&s, true) == TOOL_PENCIL && panel_step(&s, false) == TOOL_CALLIGRAPHY);
+    // Pinned with the ink pen: its pin is the Shader's, and the panel's two pens are the ink pen and the Shader
+    s.current_tool = TOOL_INK_PEN;
+    s.draw_tool = TOOL_INK_PEN;
+    s.pins[0] = TOOL_HIGHLIGHTER;
+    s.npins = 1;
+    settings_highlighter_tip_set(&mut s, TOOL_SHADER);
+    check!(s.pins[0] == TOOL_SHADER && settings_pinned(&s, TOOL_SHADER) && !settings_pinned(&s, TOOL_HIGHLIGHTER));
+    check!(panel_step(&s, true) == TOOL_SHADER && panel_step(&s, false) == TOOL_SHADER);
+    // The eraser before which the Shader was: the step keeps its place
+    s.current_tool = TOOL_ERASER;
+    s.before_eraser = TOOL_SHADER.0;
+    check!(picker_step(&s, true) == TOOL_PENCIL && panel_step(&s, true) == TOOL_INK_PEN);
+    // Its edge again: the pin, the pen before the eraser and the steps are the Highlighter's
+    settings_highlighter_tip_set(&mut s, TOOL_HIGHLIGHTER);
+    check!(s.highlighter_tip == 0 && s.pins[0] == TOOL_HIGHLIGHTER && s.before_eraser == TOOL_HIGHLIGHTER.0);
+    s.current_tool = TOOL_PENCIL;
+    check!(picker_step(&s, false) == TOOL_HIGHLIGHTER);
+    // (another tool is no tip: nothing changes)
+    let before = s;
+    settings_highlighter_tip_set(&mut s, TOOL_MARKER);
+    check!(s == before);
+}
+
 /// Whether every label "p / m", p from 1 to m, fits the page chip at px (as the chip draws it: Bold, within
 /// panel_chip_w), measured from p = m down; with the first page whose label does not fit (0 when all do). A count
 /// whose labels all fit has every one measured.
 fn every_label_fits(m: i32, px: f32) -> (bool, i32) {
     for p in (1..=m).rev() {
-        if font_measure(FontFace::Bold, px, &format!("{p} / {m}")) > panel_chip_w() {
+        if font_measure(FontFace::Bold, px, &format!("{p} / {m}")) > ui_tray_well_room(panel_chip_w(), panel_chip_out()) {
             return (false, p);
         }
     }
@@ -238,8 +285,8 @@ fn every_label_fits(m: i32, px: f32) -> (bool, i32) {
 }
 
 // The page chip's text (#119) keeps one form in a notebook: the page and the count on every page when every
-// page's label fits the chip, else the page alone on every page, and it is never cut short. In Gothic and in
-// Classic with each font of Settings > Font, at each size the panel draws the chip at (both Scribes' screens,
+// page's label fits the chip (in Retro the well in it), else the page alone on every page, and it is never cut short. In Gothic, in
+// Classic with each font of Settings > Font and in Retro, at each size the panel draws the chip at (both Scribes' screens,
 // upright and sideways, with 0 to 3 pens pinned: 34, 33.66 and 31.62 px), for every page count from 1 to 9999.
 // Whether a count's labels all fit is found here by measuring them (every_label_fits). The chip is read on every
 // page so measured (every page of a count whose labels all fit; the last pages down to the first cut short of
@@ -247,8 +294,9 @@ fn every_label_fits(m: i32, px: f32) -> (bool, i32) {
 // to 2000 and 9990 to 9999. Every page alone, 1 to 9999, fits. Digits only: no language changes it.
 fn the_page_chip_keeps_one_form_in_a_notebook() {
     check!(font_init() == 0);
-    let styles = [("Gothic", UiTheme::Gothic, 0), ("Terminess", UiTheme::Classic, 0), ("Atkinson", UiTheme::Classic, 1), ("Noto Sans", UiTheme::Classic, 2), ("Literata", UiTheme::Classic, 3)];
-    check!(styles.len() == 1 + FONT_FAMILIES.len());
+    let styles = [("Gothic", UiTheme::Gothic, 0), ("Terminess", UiTheme::Classic, 0), ("Atkinson", UiTheme::Classic, 1), ("Noto Sans", UiTheme::Classic, 2), ("Literata", UiTheme::Classic, 3),
+                  ("Cozette", UiTheme::Classic, 4), ("creep2", UiTheme::Classic, 5), ("Retro", UiTheme::Retro, 4)];
+    check!(styles.len() == 1 + FONT_FAMILIES.len() + 1);
     // the sizes, with a panel_fit for each
     let mut fits: Vec<PanelFit> = Vec::new();
     for h in [2480, 1860, 2648, 1986] {
@@ -269,7 +317,7 @@ fn the_page_chip_keeps_one_form_in_a_notebook() {
         for &f in &fits {
             let px = panel_chip_px(f);
             let (mut wrong, mut whole, mut small, mut big, mut read) = (0, 0, 0, 0, 0u64);
-            let alone_cut = (1..=9999).filter(|p| font_measure(FontFace::Bold, px, &p.to_string()) > panel_chip_w()).count();
+            let alone_cut = (1..=9999).filter(|p| font_measure(FontFace::Bold, px, &p.to_string()) > ui_tray_well_room(panel_chip_w(), panel_chip_out())).count();
             for m in 1..=9999 {
                 let (all, cut) = every_label_fits(m, px);
                 whole += all as i32;
@@ -291,9 +339,12 @@ fn the_page_chip_keeps_one_form_in_a_notebook() {
             eprintln!("  {name} at {px} px: {whole} counts show the page and the count, {read} pages read, {wrong} wrong");
             check!(wrong == 0);
             check!(alone_cut == 0);
-            // every count under 100 shows the page and the count, as before #119; none of 1000 or more does
-            check!(small == 99 && (big == 0 || px < 31.62));
-            check!(panel_page_label(1, 1, f) == "1 / 1" && panel_page_label(99, 99, f) == "99 / 99");
+            // every count under 100 shows the page and the count, as before #119; none of 1000 or more does. (creep2's
+            // bold digits are wider than any other's at this size: "10 / 10" is 126 px, so from ten pages on its chip
+            // shows the page alone, #628)
+            let creep2 = theme == UiTheme::Classic && FONT_FAMILIES[family].id == "creep2";
+            check!(small == if creep2 { 9 } else { 99 } && (big == 0 || px < 31.62));
+            check!(panel_page_label(1, 1, f) == "1 / 1" && panel_page_label(99, 99, f) == if creep2 { "99" } else { "99 / 99" });
             check!(panel_page_label(1, 1000, f) == "1" && panel_page_label(1995, 2000, f) == "1995");
             check!(panel_page_label(1, 2000, f) == "1" && panel_page_label(9999, 9999, f) == "9999");
         }
@@ -338,5 +389,6 @@ fn test_panel() {
     run!(three_pins_roundtrip_and_a_fourth_is_refused);
     run!(next_tool_walks_the_panels_pens);
     run!(picker_step_walks_the_nine);
+    run!(the_shader_steps_in_the_highlighters_place);
     done();
 }
