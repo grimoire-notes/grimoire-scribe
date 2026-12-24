@@ -2776,13 +2776,13 @@ msgstr ""
 #. it is drawn on: it holds more than Grimoire can draw, and is shown as a placeholder that cannot be changed.
 #: rust/src/editor.rs
 msgid "This page holds more than Grimoire can draw, and stays as it is."
-msgstr ""
+msgstr "Esta página contiene más de lo que Grimoire puede dibujar y se queda como está."
 
 #. TRANSLATORS: the heading of the placeholder shown in place of a page too heavy to show (about 1200 px at 44 px in
 #. bold, one line).
 #: rust/src/editor.rs
 msgid "Too heavy to show"
-msgstr ""
+msgstr "Demasiado pesada para mostrarla"
 
 #: rust/src/editor.rs rust/src/httpd.rs rust/src/linkbar.rs
 #: rust/src/linkcard.rs rust/src/mapview.rs rust/src/nav.rs
@@ -2978,9 +2978,8 @@ msgstr "Límite de enlaces (%d) alcanzado: borra uno antes."
 #. TRANSLATORS: the heading of the placeholder shown in place of a page Grimoire stopped while opening the last time
 #. it ran (a crash, say), so it is not opened by itself again (about 1200 px at 44 px in bold, one line).
 #: rust/src/editor.rs
-#, fuzzy
 msgid "Not opened"
-msgstr "Sin cargar"
+msgstr "Sin abrir"
 
 #. TRANSLATORS: under that heading (two lines of about 1200 px at 34 px): why the page is not shown, and that the
 #. button below it shows it.
@@ -2988,13 +2987,12 @@ msgstr "Sin cargar"
 msgid ""
 "Grimoire closed while opening this page last time. Tap Open anyway to try "
 "again."
-msgstr ""
+msgstr "Grimoire se cerró la última vez al abrir esta página. Toca Abrir de todos modos para intentarlo otra vez."
 
 #. TRANSLATORS: the placeholder's button that opens the page anyway (a button: about 520 px at 44 px).
 #: rust/src/editor.rs
-#, fuzzy
 msgid "Open anyway"
-msgstr "Red abierta"
+msgstr "Abrir de todos modos"
 
 #. TRANSLATORS: a toast (about 1700 px at 44 px in bold, or two lines): after Add a link, the
 #. stroke drawn was too small to be the link's box.
@@ -3393,9 +3391,8 @@ msgstr "Demasiados grupos movidos en esta página: pega en otra."
 #. TRANSLATORS: a toast (about 1700 px at 44 px in bold, or two lines): a paste, a sticker or a move in Select mode
 #. was refused before anything was drawn, as the page with it would hold more than Grimoire can draw.
 #: rust/src/editor/select.rs
-#, fuzzy
 msgid "Too much to draw on this page: paste elsewhere."
-msgstr "Demasiados grupos movidos en esta página: pega en otra."
+msgstr "Demasiado para dibujar en esta página: pega en otra."
 
 #. TRANSLATORS: a toast: a move in Select mode could not save the links it carries.
 #: rust/src/editor/select.rs
@@ -5192,9 +5189,8 @@ msgstr "Emparejando en el Kindle..."
 #. TRANSLATORS: Live view's status in the browser while a password is typed on the Kindle (its Wi-Fi
 #. password keyboard): nothing is sent until it closes, and the picture is dimmed meanwhile.
 #: rust/src/httpd.rs
-#, fuzzy
 msgid "Paused while a password is typed on the Kindle"
-msgstr "usa la dirección que muestra el Kindle"
+msgstr "En pausa mientras se escribe una contraseña en el Kindle"
 
 #: rust/src/httpd.rs
 msgid "Live view is off on the Kindle"
@@ -5508,18 +5504,17 @@ msgid "Too many tries. Wait 30 seconds, then type the new code."
 msgstr "Demasiados intentos. Espera 30 segundos y escribe el código nuevo."
 
 #: rust/src/httpd.rs
-#, fuzzy, c-format
+#, c-format
 msgid "Wait %d second, then type the code again."
 msgid_plural "Wait %d seconds, then type the code again."
-msgstr[0] "Espera %d segundos y vuelve a enviarlo."
-msgstr[1] "Espera %d segundos y vuelve a enviarlo."
+msgstr[0] "Espera %d segundo y vuelve a escribir el código."
+msgstr[1] "Espera %d segundos y vuelve a escribir el código."
 
 #. TRANSLATORS: the page a phone opens from the QR code on the Kindle's Share screen (or Live view's card), which
 #. pairs it at once; the button is there for a browser without JavaScript.
 #: rust/src/httpd.rs
-#, fuzzy
 msgid "Connect"
-msgstr "Conectada"
+msgstr "Conectar"
 
 #. TRANSLATORS: Live view's answer to a third computer (two can watch at once).
 #: rust/src/httpd.rs
@@ -5537,7 +5532,7 @@ msgstr "Compartir por Wi-Fi"
 #. (the Kindle forgets a browser unused for 30 days, or all of them from Settings > Share over Wi-Fi).
 #: rust/src/httpd.rs
 msgid "Each browser needs the code once."
-msgstr ""
+msgstr "Cada navegador necesita el código una sola vez."
 
 #. TRANSLATORS: the answer in a browser to a download (or the notebooks' page) while only Live view
 #. keeps the server up: the Share screen must be open for those.
@@ -7965,14 +7960,12 @@ msgstr "Buscar"
 #. TRANSLATORS: Settings > Updates, while Update downloads the new version and checks it against its
 #. signature (two lines of about 900 px at 30 px).
 #: rust/src/library.rs
-#, fuzzy
 msgid "Downloading and verifying the update..."
-msgstr "Descargando la actualización..."
+msgstr "Descargando y verificando la actualización..."
 
 #: rust/src/library.rs
-#, fuzzy
 msgid "Downloading..."
-msgstr "Descargando la actualización..."
+msgstr "Bajando..."
 
 #: rust/src/library.rs
 msgid "Couldn't check for system updates. Is Wi-Fi on?"
@@ -7989,19 +7982,18 @@ msgstr "Reintentar"
 #: rust/src/library.rs
 msgid ""
 "The update is not signed by Grimoire's maintainers, so it is not offered."
-msgstr ""
+msgstr "La actualización no lleva la firma de quienes mantienen Grimoire, así que no se ofrece."
 
 #. TRANSLATORS: Settings > Updates, when the downloaded package is not the one the signed release names
 #. (two lines of about 900 px at 30 px).
 #: rust/src/library.rs
 msgid "The download did not match the signed update, so it was deleted."
-msgstr ""
+msgstr "La descarga no coincidía con la actualización firmada, así que se borró."
 
 #. TRANSLATORS: Settings > Updates, when the update could not be downloaded or saved.
 #: rust/src/library.rs
-#, fuzzy
 msgid "Couldn't download the update."
-msgstr "No se pudo iniciar la actualización"
+msgstr "No se pudo descargar la actualización."
 
 #: rust/src/library.rs
 msgid "Couldn't check for system updates."
@@ -8343,29 +8335,29 @@ msgstr "Automático (%s)"
 #. once. About 1100 px at 44 px.
 #: rust/src/library.rs
 msgid "Trusted network: no pairing code"
-msgstr ""
+msgstr "Red de confianza: sin código"
 
 #. TRANSLATORS: (Settings > Share over Wi-Fi) the line under the switch while it is on (about 1100 px).
 #: rust/src/library.rs
 msgid "Any browser on this Wi-Fi can open Share."
-msgstr ""
+msgstr "En este wifi, cualquiera puede abrir Compartir."
 
 #. TRANSLATORS: (Settings > Share over Wi-Fi) how many browsers have paired with Share (%d: 0 to 8).
 #: rust/src/library.rs
 #, c-format
 msgid "Paired browsers: %d"
-msgstr ""
+msgstr "Navegadores emparejados: %d"
 
 #. TRANSLATORS: (Settings > Share over Wi-Fi) a paired browser: the address it paired from ("192.168.1.23")
 #. and the day it last opened Share ("Dec 7"). About 1100 px at 44 px.
 #: rust/src/library.rs
 #, c-format
 msgid "%s, last used %s"
-msgstr ""
+msgstr "%s, último uso el %s"
 
 #: rust/src/library.rs
 msgid "Forget paired browsers"
-msgstr ""
+msgstr "Olvidar los navegadores emparejados"
 
 #: rust/src/library.rs
 msgid "Exit"
@@ -8896,7 +8888,7 @@ msgstr "Buscar"
 #. the Kindle's code again the next time it opens Share.
 #: rust/src/library.rs
 msgid "Paired browsers forgotten."
-msgstr ""
+msgstr "Se olvidaron los navegadores emparejados."
 
 #: rust/src/library.rs
 msgid "Updated. Restart KOReader to apply."
@@ -9571,7 +9563,7 @@ msgstr "No hay cuadernos aquí."
 msgid ""
 "The Store's catalog is not signed by Grimoire's maintainers, so it was not "
 "used."
-msgstr ""
+msgstr "El catálogo de la Tienda no lleva la firma de quienes mantienen Grimoire, así que no se usó."
 
 #. TRANSLATORS: (Settings > Updates and the Package Store; two lines, about 1200 px at 30 px) the Store's list
 #. of packages could not be used.
@@ -9632,11 +9624,8 @@ msgstr "No se pudo recargar la Tienda."
 #. TRANSLATORS: the Packages page, when a package installed from the Package Store is updated from its own page:
 #. updates of such a package come from the Store (a line of about 1500 px at 34 px).
 #: rust/src/packagestore.rs
-#, fuzzy
 msgid "This package came from the Package Store: update it there."
-msgstr ""
-"La actualización cambia la licencia de %s a %s. Abre el paquete en la Tienda "
-"y acéptala allí."
+msgstr "Este paquete viene de la Tienda de paquetes: actualízalo allí."
 
 #: rust/src/packagestore.rs
 msgid "Downloading update..."
@@ -9650,7 +9639,7 @@ msgstr "No se pudo importar"
 #. holds a package and Settings > System > Developer mode is off.
 #: rust/src/packagestore.rs
 msgid "Turn on Developer mode in Settings > System to import packages/import."
-msgstr ""
+msgstr "Activa el Modo de desarrollador en Ajustes > Sistema para importar packages/import."
 
 #: rust/src/packagestore.rs
 msgid "Installed"
@@ -9705,10 +9694,8 @@ msgstr "Ese paquete ya no está en la Tienda."
 #. lists (a page about 1500 px wide at 34 px; two lines).
 #. TRANSLATORS: as the same text above (the package's code is not what the signed catalog lists).
 #: rust/src/packagestore.rs
-#, fuzzy
 msgid "The package's files are not the ones the Store's catalog lists."
-msgstr ""
-"El paquete no indica ningún texto de licencia que la Tienda pueda leer."
+msgstr "Los archivos del paquete no son los que indica el catálogo de la Tienda."
 
 #: rust/src/packagestore.rs
 #, c-format
@@ -9731,7 +9718,7 @@ msgstr "La versión del manifiesto no coincide con su ficha de la Tienda."
 #. the signed catalog lists (a page about 1500 px wide at 34 px; two lines).
 #: rust/src/packagestore.rs
 msgid "The package asks for other permissions than the Store's catalog lists."
-msgstr ""
+msgstr "El paquete pide permisos distintos de los que indica el catálogo de la Tienda."
 
 #. TRANSLATORS: Settings > Updates, under a package's row (about 1400 px at 30 px, up to three
 #. lines). %s is the package's name.
@@ -9740,7 +9727,7 @@ msgstr ""
 msgid ""
 "This update of %s changes its permissions, its source or its author. Open it "
 "in the Store to review the changes."
-msgstr ""
+msgstr "Esta actualización de %s cambia sus permisos, su origen o su autor. Ábrela en la Tienda para revisar los cambios."
 
 #: rust/src/packagestore.rs
 #, c-format
@@ -9755,7 +9742,7 @@ msgstr ""
 #. page about 1500 px wide at 34 px; two lines).
 #: rust/src/packagestore.rs
 msgid "The Store's catalog has no signature, so it was not used."
-msgstr ""
+msgstr "El catálogo de la Tienda no tiene firma, así que no se usó."
 
 #: rust/src/packagestore.rs
 msgid "Updated"
@@ -9944,7 +9931,7 @@ msgstr "Volver al paquete"
 
 #: rust/src/packagestore.rs
 msgid "Not now"
-msgstr ""
+msgstr "Ahora no"
 
 #: rust/src/packagestore.rs
 msgid "Accept the license"
@@ -10005,27 +9992,23 @@ msgstr ""
 #. TRANSLATORS: the Package Store's uninstall page (wraps, about 1500 px at 40 px, up to six lines). %s
 #. is the package's name.
 #: rust/src/packagestore.rs
-#, fuzzy, c-format
+#, c-format
 msgid ""
 "Uninstall %s? Its widget or app is closed and its files are deleted. Its "
 "saved data (its settings and what it stored) is deleted too, unless you keep "
 "it. Your layout is kept."
-msgstr ""
-"¿Desinstalar %s? Su widget o app se cierra y sus archivos se borran. Tu "
-"disposición se conserva."
+msgstr "¿Desinstalar %s? Su widget o app se cierra y sus archivos se borran. También se borran sus datos guardados (sus ajustes y lo que almacenó), salvo que los conserves. Tu disposición se conserva."
 
 #. TRANSLATORS: the uninstall page's buttons (each about 1400 px at 40 px, an icon beside it): delete
 #. everything of the package, its saved data included (the default) ...
 #: rust/src/packagestore.rs
-#, fuzzy
 msgid "Uninstall and delete its data"
-msgstr "¿Desinstalar este paquete?"
+msgstr "Desinstalar y borrar sus datos"
 
 #. TRANSLATORS: ... or remove the package but keep its saved data for a later install from the same source.
 #: rust/src/packagestore.rs
-#, fuzzy
 msgid "Uninstall, keep its data"
-msgstr "¿Desinstalar este paquete?"
+msgstr "Desinstalar y conservar sus datos"
 
 #: rust/src/packagestore.rs
 msgid "Install from GitHub"
@@ -10651,98 +10634,97 @@ msgstr "%d x %d"
 #. the Kindle's storage (a line of about 1500 px at 34 px).
 #: rust/src/pkgtrust.rs
 msgid "the packages/import folder on this Kindle (developer)"
-msgstr ""
+msgstr "la carpeta packages/import de este Kindle (desarrollo)"
 
 #. TRANSLATORS: the trust page's source line when nothing says where a package came from.
 #: rust/src/pkgtrust.rs
-#, fuzzy
 msgid "unknown"
-msgstr "Desconocida"
+msgstr "desconocido"
 
 #. TRANSLATORS: what a package may do, on the trust page's list (each about 1400 px at 34 px): a widget's
 #. frame draws over the notebook page it is opened on.
 #: rust/src/pkgtrust.rs
 msgid "draw in its frame over your notebook"
-msgstr ""
+msgstr "dibujar en su marco sobre tu cuaderno"
 
 #. TRANSLATORS: what a package may do: it keeps settings and data of its own on the Kindle.
 #: rust/src/pkgtrust.rs
 msgid "keep its own saved data"
-msgstr ""
+msgstr "guardar sus propios datos"
 
 #. TRANSLATORS: what a package may do: an app sends and receives over the Internet.
 #: rust/src/pkgtrust.rs
 msgid "use the Internet"
-msgstr ""
+msgstr "usar Internet"
 
 #. TRANSLATORS: the trust page, one line each (a page about 1500 px wide at 34 px, a line may wrap to two):
 #. where the package comes from. %s is a repository (github.com/owner/repo) or a web address's folder.
 #: rust/src/pkgtrust.rs
-#, fuzzy, c-format
+#, c-format
 msgid "Source: %s"
-msgstr "Inicio: %s"
+msgstr "Origen: %s"
 
 #. TRANSLATORS: the trust page: the package declares no capability (it only draws in its own frame or page).
 #: rust/src/pkgtrust.rs
 msgid "It asks for no permissions."
-msgstr ""
+msgstr "No pide ningún permiso."
 
 #. TRANSLATORS: the trust page: what the package may do. %s is a list such as "keep its own saved data, use
 #. the Internet".
 #: rust/src/pkgtrust.rs
-#, fuzzy, c-format
+#, c-format
 msgid "It may: %s."
-msgstr "Datos: %s"
+msgstr "Puede: %s."
 
 #. TRANSLATORS: the trust page, when the install would go back to a lower version. %1$s is the offered
 #. version, %2$s the installed one.
 #: rust/src/pkgtrust.rs
 #, c-format
 msgid "Warning: version %s is OLDER than the installed %s."
-msgstr ""
+msgstr "Atención: la versión %s es MÁS ANTIGUA que la instalada, %s."
 
 #. TRANSLATORS: the trust page: the offered package has the installed one's id but comes from elsewhere.
 #. %s is the installed one's source.
 #: rust/src/pkgtrust.rs
 #, c-format
 msgid "It replaces a package of the same id from another source (%s)."
-msgstr ""
+msgstr "Sustituye a un paquete con el mismo id de otro origen (%s)."
 
 #. TRANSLATORS: the trust page, for an update of an installed package. %1$s is its name, %2$s the
 #. installed version.
 #: rust/src/pkgtrust.rs
 #, c-format
 msgid "It replaces %s %s."
-msgstr ""
+msgstr "Sustituye a %s %s."
 
 #. TRANSLATORS: the trust page: the manifest names another author than the installed package's. %s is
 #. the installed one's author.
 #: rust/src/pkgtrust.rs
-#, fuzzy, c-format
+#, c-format
 msgid "The author changed (it was %s)."
-msgstr "Se perdió el manifiesto del paquete."
+msgstr "El autor ha cambiado (era %s)."
 
 #. TRANSLATORS: the trust page: capabilities the update adds. %s is a list, as in "It may: %s."
 #: rust/src/pkgtrust.rs
 #, c-format
 msgid "New: it may %s."
-msgstr ""
+msgstr "Nuevo: puede %s."
 
 #. TRANSLATORS: the trust page: capabilities the update gives up. %s is a list, as in "It may: %s."
 #: rust/src/pkgtrust.rs
-#, fuzzy, c-format
+#, c-format
 msgid "No longer: %s."
-msgstr "Carpeta: %s"
+msgstr "Ya no puede: %s."
 
 #. TRANSLATORS: the trust page: saved data under this id is another source's, and the install deletes it.
 #: rust/src/pkgtrust.rs
 msgid "The saved data already there is another source's: it is deleted."
-msgstr ""
+msgstr "Los datos guardados que ya hay son de otro origen: se borran."
 
 #. TRANSLATORS: the trust page: an earlier install from the same source kept its data, and this one takes it.
 #: rust/src/pkgtrust.rs
 msgid "It takes back the data its earlier install kept."
-msgstr ""
+msgstr "Recupera los datos que guardó su instalación anterior."
 
 #. TRANSLATORS: the New planner sheet's rows of page kinds, each with an on/off switch and the chip of its
 #. layout: the planner's index page, its year page, its month pages, week pages, day pages and pages of
@@ -11059,7 +11041,7 @@ msgstr "Estilo (Clásico)"
 
 #: rust/src/settingsmenu.rs
 msgid "Style (Retro)"
-msgstr ""
+msgstr "Estilo (Retro)"
 
 #: rust/src/settingsmenu.rs
 msgid "Display: brightness, warmth"
@@ -11130,9 +11112,8 @@ msgstr "Información: dispositivo y almacenamiento"
 #. the Package Store and the Packages page install from any GitHub repository or address, and from the
 #. packages/import folder, not only from the Store's signed catalog. Off by default.
 #: rust/src/settingsmenu.rs
-#, fuzzy
 msgid "Developer mode: install from repositories"
-msgstr "Instalar desde un repositorio..."
+msgstr "Modo de desarrollador: instalar desde repositorios"
 
 #: rust/src/share.rs
 #, c-format
@@ -11806,7 +11787,7 @@ msgstr "No se pudo actualizar: %s"
 #: rust/src/widgetpkgui.rs
 #, c-format
 msgid "%d need your approval: open each and tap Check for updates."
-msgstr ""
+msgstr "Pendientes de tu aprobación: %d. Abre cada paquete y toca Buscar actualizaciones."
 
 #. TRANSLATORS: (Packages, an update's error) the repository now holds a package of another id.
 #: rust/src/widgetpkgui.rs
@@ -11883,7 +11864,7 @@ msgstr "Repositorio:"
 msgid ""
 "Withdrawn by the Package Store: it no longer runs. Its saved data is kept "
 "until you remove it."
-msgstr ""
+msgstr "Retirado por la Tienda de paquetes: ya no se ejecuta. Sus datos guardados se conservan hasta que lo quites."
 
 #: rust/src/widgetpkgui.rs
 msgid "Settings..."
@@ -11948,11 +11929,11 @@ msgstr "Restablecer todos los valores predeterminados"
 #. the same source.
 #: rust/src/widgetpkgui.rs
 msgid "Remove and delete its data"
-msgstr ""
+msgstr "Quitar y borrar sus datos"
 
 #: rust/src/widgetpkgui.rs
 msgid "Remove, keep its data"
-msgstr ""
+msgstr "Quitar y conservar sus datos"
 
 #. TRANSLATORS: in a widget's frame, in place of its body: the widget uses a call of Grimoire's that this
 #. version does not have (%s is the call's name, such as grimoire_kit.row).
