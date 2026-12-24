@@ -2588,9 +2588,9 @@ opened) and `naming` (New page...'s keyboard); the owners are those of the `edit
 
 `bluetooth/` (2.0.0-beta.5 on) is not Grimoire's format: it is where the owner unpacks the
 Bluetooth helper (kindle-hid-passthrough), whose files, paired devices and their keys live there.
-Grimoire only reads whether its program is there, and on each start sets three lines of its
-`config.ini`: its two `[paths]` into this folder, and `[media_remote] enabled = false`
-(kindle/app/bluetooth.sh). Raw notebook ZIPs never include it.
+Grimoire only reads whether its program is there, and on each start sets four lines of its
+`config.ini`: its two `[paths]` into this folder, `[media_remote] enabled = false` and, since 2.5.0,
+`[transport] batch_reads = false` (kindle/app/bluetooth.sh). Raw notebook ZIPs never include it.
 
 Frozen while 1.0.0-beta is in use:
 
