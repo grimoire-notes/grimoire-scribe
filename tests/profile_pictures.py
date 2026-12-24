@@ -6,9 +6,11 @@ made-up owner of tests/profile_fixture.py:
   third theme's with its text at 57 px to compare, and the page on a screen of 1404x1872 and on one held sideways, where
   it is shown smaller;
   with --arranging (issue #662) the page while its owner arranges it, each of its sheets and boxes, and the Library with the
-  button that opens it, 01-... in the order they are met, in each theme; and from 20-... on in one, at 1404x1872 and sideways.
+  button that opens it, 01-... in the order they are met, in each theme; and from 20-... on in one, at 1404x1872 and sideways;
+  with --card the calling card: its sheet and what is chosen for it in each theme, both held sideways and on a screen of
+  1236x1648, and the three sizes of the card one under another in each theme.
 
-Usage: make headless, then python3 -I tests/profile_pictures.py [--arranging] OUT [NAME...]; NAME (retro-two, first-gothic,
+Usage: make headless, then python3 -I tests/profile_pictures.py [--arranging|--card] OUT [NAME...]; NAME (retro-two, first-gothic,
 04-add-gothic, ...) makes that one alone. Each run has a data root of its own in a temporary folder.
 """
 import importlib.util
@@ -97,6 +99,25 @@ def arranging():
     return out
 
 
+def card():
+    """The same as pictures(): My card and Choose."""
+    page = ['--layout', 'two']
+    mine = 'tap profile card\nwait 300\n'
+    choose = mine + 'tap profile card.choose\nwait 300\n'
+    small = {'GRIMOIRE_SIM_SIZE': '1236x1648'}
+    sizes = {'GRIMOIRE_SIM_CARD_SIZES': '1'}
+    out = {f'{name}-{t}': (page, t, env, False, steps) for name, env, steps in (('card', {}, mine), ('choose', {}, choose), ('sizes', sizes, mine)) for t in THEMES}
+    for name, steps in (('card', mine), ('choose', choose)):
+        out[f'{name}-gothic-sideways'] = (page, 'gothic', {}, True, steps)
+        out[f'{name}-gothic-1236x1648'] = (page, 'gothic', small, False, steps)
+        out[f'{name}-classic-1648x1236'] = (page, 'classic', small, True, steps)
+    # (the page with its two buttons, and the card of a page with little on it)
+    out['page-gothic'] = (page, 'gothic', {}, False, '')
+    out['page-gothic-sideways'] = (page, 'gothic', {}, True, '')
+    out['card-first-gothic'] = (['--library'], 'gothic', {}, False, mine)
+    return out
+
+
 def pictures():
     """name: the fixture's options, the theme in use, what the run's environment has besides, whether it is held sideways, and
     the steps from the page to the picture"""
@@ -129,8 +150,8 @@ def make(name, options, theme, env, sideways, steps, out):
 
 def main():
     args = sys.argv[1:]
-    kind = arranging if args[0] == '--arranging' else pictures
-    out, *names = args[1:] if kind is arranging else args
+    kind = {'--arranging': arranging, '--card': card}.get(args[0], pictures)
+    out, *names = args if kind is pictures else args[1:]
     os.makedirs(out, exist_ok=True)
     todo = {n: p for n, p in kind().items() if not names or n in names}
     with ThreadPoolExecutor(4) as pool:

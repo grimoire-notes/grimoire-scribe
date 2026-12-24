@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Grimoire 2.5.0-beta.0\n"
 "Report-Msgid-Bugs-To: https://github.com/ganten1998/grimoire-scribe/issues\n"
-"POT-Creation-Date: 2026-12-23 06:53-0600\n"
+"POT-Creation-Date: 2026-12-23 18:09-0600\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -10694,6 +10694,13 @@ msgstr ""
 msgid "Take off"
 msgstr ""
 
+#. TRANSLATORS: a button under the profile page beside Arrange, with a small picture of a card before it (about 250 px at 44 px
+#. in bold, on a small screen 150): the page folded to the size of a card, a calling card.
+#: rust/src/profile.rs
+msgctxt "profile"
+msgid "Card"
+msgstr ""
+
 #. TRANSLATORS: a toast: Undo would bring back a drawing that was taken off the profile page, and there is no room for it
 #. beside what is there now.
 #: rust/src/profile.rs
@@ -10755,6 +10762,19 @@ msgstr ""
 msgid "Eight at most."
 msgstr ""
 
+#. TRANSLATORS: in the empty field for the name on the sheet You (700 px at 44 px), in gray.
+#. TRANSLATORS: in the place of the name on one's own profile page while none is typed. 620 px, one line.
+#: rust/src/profilecard.rs rust/src/profilesheets.rs rust/src/profileview.rs
+msgctxt "profile"
+msgid "Your name"
+msgstr ""
+
+#. TRANSLATORS: the title of the sheet with the owner's calling card, the profile page folded to the size of a card, and
+#. the name of the file when it is saved as a picture ("My card.png").
+#: rust/src/profilecard.rs rust/src/profilesheets.rs
+msgid "My card"
+msgstr ""
+
 #. TRANSLATORS: the title of the sheet with its owner's part of the profile page: a picture, a name, a line by hand, a typed
 #. line.
 #: rust/src/profilesheets.rs
@@ -10792,13 +10812,6 @@ msgstr ""
 #. TRANSLATORS: a button under that one, as wide: the profile page has no picture any more.
 #: rust/src/profilesheets.rs
 msgid "Take it off"
-msgstr ""
-
-#. TRANSLATORS: in the empty field for the name on the sheet You (700 px at 44 px), in gray.
-#. TRANSLATORS: in the place of the name on one's own profile page while none is typed. 620 px, one line.
-#: rust/src/profilesheets.rs rust/src/profileview.rs
-msgctxt "profile"
-msgid "Your name"
 msgstr ""
 
 #. TRANSLATORS: the button beside the line by hand on the sheet You: a box to write it in opens, with what is there. 220 px at
@@ -10905,6 +10918,36 @@ msgstr ""
 msgid "Add a work"
 msgstr ""
 
+#. TRANSLATORS: under the card on the profile page's sheet My card (1600 px at 44 px on one line, or two of 1000 on a small screen):
+#. the card is the page made small.
+#: rust/src/profilesheets.rs
+msgid "The card is your page, folded: three facts and four stamps you choose."
+msgstr ""
+
+#. TRANSLATORS: two buttons at the foot of the profile page's sheet My card, each with 400 px at 34 to 44 px in bold, on a
+#. small screen 300 on two lines: another sheet opens, where one says what is on the card; and the card is kept as a picture.
+#: rust/src/profilesheets.rs
+msgctxt "card"
+msgid "Choose"
+msgstr ""
+
+#: rust/src/profilesheets.rs
+msgid "Save as a picture"
+msgstr ""
+
+#. TRANSLATORS: over the two lists on the sheet Choose of the profile page's card, about 480 px at 34 px in bold: how many of
+#. the three facts (Strokes, Pages, Favorite tool) the card has room for are chosen: "Facts: 2 of 3".
+#: rust/src/profilesheets.rs
+#, c-format
+msgid "Facts: %d of %d"
+msgstr ""
+
+#. TRANSLATORS: as "Facts: %d of %d", over the marks earned (First notebook, A hundred pages): four at the most.
+#: rust/src/profilesheets.rs
+#, c-format
+msgid "Stamps: %d of %d"
+msgstr ""
+
 #. TRANSLATORS: asked before the profile page is laid out again as it first was (two lines of 980 px at 44 px in bold); under
 #. it "Keep it" and "Start over".
 #: rust/src/profilesheets.rs
@@ -10922,9 +10965,25 @@ msgstr ""
 msgid "At least one line stays."
 msgstr ""
 
+#. TRANSLATORS: a toast: the profile page's card holds three facts and another one was tapped.
+#: rust/src/profilesheets.rs
+msgid "Three at most."
+msgstr ""
+
 #. TRANSLATORS: a toast: the shelf on the profile page holds four notebooks and another one was tapped.
 #: rust/src/profilesheets.rs
 msgid "Four at most."
+msgstr ""
+
+#. TRANSLATORS: a toast: the profile page's card is kept as a picture in this folder of the device's.
+#: rust/src/profilesheets.rs
+#, c-format
+msgid "Picture saved to %s"
+msgstr ""
+
+#. TRANSLATORS: a toast: the profile page's card could not be kept as a picture.
+#: rust/src/profilesheets.rs
+msgid "Couldn't save the picture. Is the storage full?"
 msgstr ""
 
 #. TRANSLATORS: the marks on the profile page, each under a small round seal, a month under it ("Mar 2025"). Something

@@ -2134,6 +2134,7 @@ are at most 32 lowercase letters, digits and `-`.
 | `block` | one line a block, in their order on the page: its word (`ledger`, `stamps`, `featured`, `shelf`, `note`), then a space and the choices made for it, as that block writes them (none has any yet). No such line at all: `ledger`, `stamps`, `shelf`. A single `block=` with nothing after it: none, the masthead alone |
 | `off` | one line a block that was taken off the page and had choices made for it: its word, and the choices as in `block`. Put back, the block has them again, and the line goes |
 | `hide` | the ledger's lines left out, by id, with spaces between: `tool`, `strokes`, `pages`, `notebooks`, `mostly`, `since` |
+| `card-facts`, `card-stamps` | what the calling card has of the ledger's lines (at most three are drawn) and of the marks (four), by id, with spaces between. What is not on the page is not on the card, and stays here. With nothing after the `=`: none. Not there until the owner chooses: the first three lines and the newest four marks |
 | `work-1` ... `work-3` | the title under a work, at most 60 characters |
 | `cover-1` ... `cover-4` | the title on a cover, at most 60 characters. A place with no title is empty |
 | `sticker-1` ... `sticker-8` | where the sticker of that file lies: a block's word or `sheet`; the corner of it that is nearest (`tl`, `tr`, `bl`, `br`); how far the sticker's middle is from that corner to the right and down, in hundredths of a row (56 px at 300 dpi), -10000 to 10000; its size in percent of the ink's own, 5 to 400 (no side is drawn longer than 336 px) |
@@ -2155,8 +2156,8 @@ today; one that is gone leaves its place empty. A cover with no line here keeps 
 **Newer and damaged files.** A line whose key this version does not know is written back as it was, after the lines it
 knows, and so is one of `theme`, `font`, `layout`, `paper`, `block`, `off` and `stamp` whose id is not written as one here is
 (`Later_one`). A block's, a mark's or a sticker's word it has nothing to draw for stays in its place, and so do the words of
-`hide` and what follows a block's word, a mark's month and a sticker's size. At most 64 blocks, 64 blocks taken off, 64 marks and 64 words of
-`hide` are read; what is after them is lost when the file is written. A file whose first line says `v=2` or more is read for the lines known here and never written over. One that does not
+`hide`, `card-facts` and `card-stamps` and what follows a block's word, a mark's month and a sticker's size. At most 64 blocks, 64 blocks taken off, 64 marks and 64 words of
+each of those three are read; what is after them is lost when the file is written. A file whose first line says `v=2` or more is read for the lines known here and never written over. One that does not
 read (no `v=` line, not UTF-8, too long, a link, a folder) is moved to `<file>.damaged-<time>` before another is written,
 which happens when the page is set up again, never by a look at it.
 
@@ -2171,6 +2172,44 @@ was counted for the first time has no month, `first-notebook` neither; where tha
 `since`'s, and moves with it. Nothing takes a mark away or moves `since` later. A notebook's `created` before 2022 or later
 than tomorrow was a clock that was wrong, and does not count; a mark earned while the clock says a month before 2022, or
 before `since`, has no month.
+
+### The calling card as bytes (2.5, issue #662)
+
+A card another device could draw: what is on it and what it is drawn in, in one piece, which `card_bytes` makes and `card_read`
+reads (profilecard.rs). No file has it and nothing sends it. At most 16 KiB (16,384 bytes). Numbers are little-endian.
+
+The head is the four bytes `GCRD` and one of the version, 1. A card of another version is not read. Records follow to the last
+byte: a byte that says what it is, two with the length of its data, the data.
+
+| record | data |
+|---|---|
+| 1, 2 | the theme and the font, by the ids of `profile.ini`. A theme that is not known here is drawn as Gothic; no font, or one not known: the theme's own |
+| 3, 4 | the name and the typed line, UTF-8, held to the lengths and cleaned as in `profile.ini` |
+| 5 | a line of the ledger, at most three: the length of its id (1 byte), the id, its value. The words are the reader's language |
+| 6 | a mark, at most four: the length of its id, the id, then the month `YYYY-MM`, or nothing where it is not known |
+| 7 | the picture as pixels: columns and rows (1 byte each, 8 to 128), then the cells' values (0 to 16, as in a pixel draft) row by row, 5 bits each, the lowest first, the last byte filled up with zeros |
+| 8 | the picture as ink |
+| 9 | the line by hand, ink |
+
+The value of `strokes`, `pages` and `notebooks` is 8 bytes, at most 999,999,999,999; of `tool` the tool's id, 1 byte; of `mostly` up to
+three pairs of bytes, what the ink is for (0 notes, 1 drawing, 2 marked up, 3 pixel art, 4 typed) and its share in percent; of
+`since` the month.
+
+Ink is its width and height (2 bytes each, 1 to 2048 px at 300 to the inch); how many pens it was drawn with (1 byte) and each of
+them: the tool's id, the three bytes a stroke has for its look, and the 13 numbers of its settings (4 bytes each, as in a page);
+then the strokes to the record's end. A stroke is its pen (1 byte, from 0), its seed (4), how many points it has, and the points:
+how far right and how far down each is from the one before in quarters of a px, the first from the corner; the pressure (1
+byte, 0 to 255), the two tilts (1 byte each, degrees, signed), and how many ms after the one before. Each of these numbers
+without a size here is written seven bits a byte, the lowest first, the highest bit set where another byte follows; the two that may
+be negative as `2n`, and as `-2n - 1` below zero.
+
+A card that would be larger than it may be has its ink in fewer points, up to 2 px from where they were; a drawing that is still too
+much is given as pixels, 96 by 96; and a line that is too much beside them is left out.
+
+It is read as a stranger's: a length that passes the end, a number out of its range, text that is not UTF-8, or ink that a sticker's
+file could not hold (its limits are the page's and the sticker's, above), and there is no card. All its ink together may take
+the work to draw that a profile's may. A record, a line of the ledger, a mark or a pen this version does not know is left out, and
+the rest is read; and so is a value of the ledger's that is none.
 
 ## `widgets.ini` (2.2, issue #200)
 

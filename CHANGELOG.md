@@ -263,6 +263,8 @@
   four notebooks on the shelf, a note, and stickers laid where you like them. Move a block by the dots beside its heading, take
   it off with the x, add it back; choose one of three layouts and four papers. Everything is kept as you make it, and Undo takes it
   back. Your picture then stands in the Library's header, beside Search, and opens the page.
+- **Your calling card** (#662). Card, beside Arrange, shows your profile page folded to the size of a card: your picture, name and
+  line, three facts and four stamps, which you choose. It can be saved as a picture, into the photos folder.
 - New texts: the profile page's; Spanish has them, Polish and Japanese show them in English until their translator's text
   comes.
 

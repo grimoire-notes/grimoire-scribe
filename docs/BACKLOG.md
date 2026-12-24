@@ -83,6 +83,8 @@ docs/TESTING.md's "2.5, the profile page". Waiting:
 - **Ink in a box is written as a draft when the device sleeps or turns and when the screen goes**: what was written since then is
   lost when Grimoire is killed with the box open.
 - **A tail longer than 20 px** of the page under the line's rule is cut there, for the typed line begins under it.
+- **The calling card** (profilecard.rs) is drawn on its own sheet alone. Its middle size and its row, and the card as bytes
+  (docs/FORMAT.md), are built and tested and nothing uses them yet.
 - **Arrange by a keyboard's or a controller's shortcuts**: Back works at every depth; Undo's shortcut does nothing here yet.
 
 ## Custom layouts and planners (2.5, issue #493): what waits, and what is for the owner

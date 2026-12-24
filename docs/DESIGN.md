@@ -64,7 +64,7 @@ A desktop simulator (SDL3) and an SDL-free headless script runner exist for deve
 | editor.h/.c | the notebook editor, live ink, eraser, floating panel, page nav, autosave, read-only pages | app, page, history, store |
 | pensettings.h/.c | per-tool sensitivity screen: sliders, curve graph, live readout, test pad | app, brush, ui |
 | calibrate.h/.c, calib_fit.h/.c | pen + touch calibration (tap crosshairs); the fit, and scaling a calibration to another panel (`calib_to_panel`) | app, input |
-| profile.rs, profilesheets.rs, profileview.rs, profilelayout.rs, profilefile.rs, profileedit.rs | (the Rust build only) the profile page: its screen, as it is looked at and as it is arranged, the sheets over it, the page drawn with its blocks, where they go, its file, the changes made to it (The profile page, below) | app, inkledger, store, ui, theme, inkbox, pixelart, stickersheet, notebookpicker |
+| profile.rs, profilesheets.rs, profileview.rs, profilelayout.rs, profilefile.rs, profileedit.rs, profilecard.rs | (the Rust build only) the profile page: its screen, as it is looked at and as it is arranged, the sheets over it, the page drawn with its blocks, where they go, its file, the changes made to it, and the calling card (The profile page, below) | app, inkledger, store, ui, theme, inkbox, pixelart, stickersheet, notebookpicker |
 | inkbox.rs, liveink.rs | (the Rust build only) ink in a box: a sheet to write or draw in, and what it shares with the editor's live ink (The profile page, below) | app, page, history, ui |
 | display.h + display_fbink.c | Kindle e-ink output through FBInk, the screen guard's readback, refresh health, live ink and the color panel's wait | FBInk, fbcheck |
 | input.h + input_evdev.c | Kindle pen/touch/power evdev input, EVIOCGRAB, calibration mapping, the power service watcher | linux, power, pensync |
@@ -6134,6 +6134,7 @@ These files, each of which can be read without the others:
   is kept. Works, stickers and lines are copies, so the page never needs the notebook they came from.
 - **profilelayout.rs** says where blocks go. It knows rows and pixels and no block, theme or font.
 - **profileview.rs** draws: `profile_draw(canvas, &View) -> PageDrawn` and the table of the blocks.
+- **profilecard.rs** draws the calling card and makes bytes of it: `card_draw(canvas, place, &CardView)`.
 - **profile.rs** is the screen: the header and the buttons, Arrange, the count, the refresh; **profilesheets.rs** the sheets over it.
 
 **One canvas.** The page is always 1760 by 2016 px at 300 dpi, drawn whole and kept, and the screen shows that canvas: 1:1
@@ -6295,6 +6296,31 @@ leaves the area ends at its edge; a contact is one step of Undo. The pen is the 
 (`brush_ink_solid`), as it is set there, else the Fineliner. Erasing is the notebook's: precise, or whole strokes. The host
 calls `inkbox_finish` before a sleep, a turn or a close: the stroke under way is then kept as far as it went.
 
+**The calling card** (profilecard.rs) is the page folded, for a place that has not the room for a page: the picture, the name, the
+line by hand, the typed line, three lines of the Ledger and four stamps. It says nothing the page does not say: what is hidden or
+taken off there is off the card. `card_draw` draws it, all of it inside the place it is given, as the page is drawn: in its
+owner's theme and font, whatever is in use. How it is drawn is chosen by the room (`card_size`):
+
+| size | from | what is on it | without the room, first to go |
+|---|---|---|---|
+| large | 900 by 480 | everything: the picture and the words beside it, a rule, the facts on the left as in the Ledger, the stamps two by two | the facts, then the stamps, then the typed line |
+| middle | 380 by 200 | the picture, the name, the line by hand or else the typed one, the stamps in a row, small | the stamps, then the line |
+| row | less | a small picture, the name, the typed line; for a list, so it has no edge and is in the viewer's look | the typed line |
+
+Each is planned first (`Plan`: what goes where, and how high that is) and then drawn, in the middle of its height; where it is too high
+it is set closer, with a smaller name, before anything is left out. So `card_height`, how high it wants to be at a width, and
+`card_fit`, the widest card in a room, come from the same lines, and a part that is not there leaves no hole: the rest is
+beside or under what there is. A large card with everything on it is 7 to 4. Wider than 1572 px it is the same card with everything
+larger. "Your name" stands on its owner's own card alone (`CardView::own`).
+
+The button Card stands beside Arrange and opens My card: the card, what it is in one line, Choose and Save as a picture. Choose has the
+lines and the marks the page shows, each with a switch, three and four at the most, said over each list; it is kept as it is
+tapped (`card-facts`, `card-stamps` in profile.ini), and until then the card has the first three and the newest four. It is no step
+of Undo, for the page does not change. Save as a picture writes a PNG 1572 px wide into `root/photos`, where the owner's own pictures
+are, named "My card", with a number where another is there; the same card again is not written twice. `card_bytes` and
+`card_read` are the card in one piece of at most 16 KiB (docs/FORMAT.md, The calling card as bytes): a card another device could
+draw. Nothing sends one.
+
 **The numbers** are the ink ledger's (docs/FORMAT.md, Ink ledger), and this page is the only thing that has it counted:
 `inkledger_refresh` runs as the page opens, never as Grimoire starts. The page opens at once with the numbers it had
 when it was last open; the first time, with "Counting..." in their place. `inkledger_totals` is read as the page opens and
@@ -6318,10 +6344,10 @@ is not open, but the name on Settings' row, which is read once.
 **Tests**: each file's own (`cargo test --features sim --lib profile`), among them that no layout cuts or overlaps anything
 with any order and number of blocks, that a page is arranged alike in every look, that no sticker covers a word and that
 a look at the page writes over no file that did not read or that a newer version wrote; tests/scenarios/z_profile_*.qs, where 3 to 10 do by taps and strokes what a person does (a first page from nothing, moving, works,
-stickers, a full storage, a turn on every sheet, the next day, what comes while something is under way);
+stickers, a full storage, a turn on every sheet, the next day, what comes while something is under way), and 11 chooses what is on the card;
 `every_sheet_fits_every_screen`, which draws every state, sheet, box and keyboard in every language, theme and size; the language runs
 `profile-two-*` and `profile-column-*`, a page with every block, every mark and the longest pen's name. The notebooks and
 the page they show are made by tests/profile_fixture.py, and tests/profile_pictures.py makes the page's pictures from them,
-in every layout and theme, and with `--arranging` those of Arrange and its sheets: a change of the drawing is looked at
+in every layout and theme, with `--arranging` those of Arrange and its sheets, and with `--card` those of the card: a change of the drawing is looked at
 there before it is called done.
 
