@@ -213,6 +213,12 @@ pub struct Settings {
     /// the Text tool is pinned to the panel too, under the pens (`panel_text`, issue #405): it takes one of the
     /// PANEL_PINS_MAX places
     pub pin_text: bool,
+    /// how the next box of typed text starts, as the last one was set (issue #405): the letters' size in hundredths of a
+    /// millimetre (`text_size`; 0: 4.2 mm), the face (`text_face`, pagetext.rs TEXT_FACES) and the side the lines are set
+    /// at (`text_align`: 0 left, 1 center, 2 right)
+    pub text_size: i32,
+    pub text_face: i32,
+    pub text_align: i32,
     /// The pen in use when the eraser was last picked on the panel, a tool id or -1 for none: where
     /// a tap on the eraser in use goes back to while that pen is still on the panel.
     pub before_eraser: i32,
@@ -5979,6 +5985,9 @@ fn settings_cb(s: &mut Settings, k: &[u8], v: &[u8]) -> bool {
         b"white" => s.white = keep_bool("white", v),
         b"panel_tools" => pins_kv(s, "panel_tools", v),
         b"panel_text" => s.pin_text = keep_bool("panel_text", v),
+        b"text_size" => s.text_size = keep_int("text_size", v, 0, 3000),
+        b"text_face" => s.text_face = keep_named("text_face", v, &crate::pagetext::TEXT_FACES),
+        b"text_align" => s.text_align = keep_int("text_align", v, 0, 2),
         b"status_on" => s.status_on = keep_bool("status_on", v),
         b"status_in_notebooks" => s.status_in_notebooks = keep_bool("status_in_notebooks", v),
         b"status_size" => s.status_size = keep_int("status_size", v, 0, 2),
@@ -6511,6 +6520,10 @@ fn saved_pens_put(s: &Settings, b: &mut Vec<u8>) {
     }
     put_unless_default(b, "panel_saved_pens", &settings_saved_pins_text(s), "");
     put_unless_default(b, "panel_text", if s.pin_text { "1" } else { "0" }, "0");
+    put_unless_default(b, "text_size", &s.text_size.to_string(), "0");
+    let faces = &crate::pagetext::TEXT_FACES;
+    put_unless_default(b, "text_face", faces[(s.text_face.max(0) as usize).min(faces.len() - 1)], faces[0]);
+    put_unless_default(b, "text_align", &s.text_align.to_string(), "0");
 }
 
 /// How many saved pens there are (Settings.nsaved, within its array).

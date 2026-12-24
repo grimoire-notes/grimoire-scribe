@@ -315,6 +315,7 @@ pub(super) fn bar_pointer(a: &mut App, ph: i32, ev: &InEvent) {
         (Some(i), _) if tap => {
             faces_close(a);
             typing_style(a, |b| b.face = i as u16);
+            style_chosen(a, |s, b, _| s.text_face = b.face as i32);
         }
         (_, Some(Face)) if tap && open => {
             faces_close(a);
@@ -371,6 +372,7 @@ pub(super) fn bar_act(a: &mut App, b: TextBtn) {
     let Some(kind) = typing_box(a).map(|(_, buf)| md_lines_are(buf.text(), buf.anchor(), buf.caret())) else { return };
     let to = |on: LineKind| if kind == Some(on) { LineKind::Plain } else { on };
     let dpi = a.dpi;
+    let btn = b;
     match b {
         Smaller => typing_style(a, |b| b.set_size_hmm(TEXT_SIZES_HMM.iter().rev().copied().find(|&s| s < b.size_hmm(dpi) - 5).unwrap_or(TEXT_SIZES_HMM[0]), dpi)),
         Larger => typing_style(a, |b| b.set_size_hmm(TEXT_SIZES_HMM.iter().copied().find(|&s| s > b.size_hmm(dpi) + 5).unwrap_or(TEXT_SIZES_HMM[TEXT_SIZES_HMM.len() - 1]), dpi)),
@@ -400,6 +402,11 @@ pub(super) fn bar_act(a: &mut App, b: TextBtn) {
         Done => {
             text_leave(a);
         }
+    }
+    match btn {
+        Smaller | Larger => style_chosen(a, |s, b, dpi| s.text_size = b.size_hmm(dpi)),
+        Align => style_chosen(a, |s, b, _| s.text_align = b.align as i32),
+        _ => {}
     }
 }
 

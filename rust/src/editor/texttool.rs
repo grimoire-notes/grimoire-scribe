@@ -110,6 +110,8 @@ pub(super) struct TextTool {
     paired: bool,
     /// the paired keyboard is read although Shortcuts is off: given back as the box is left
     keys_forced: bool,
+    /// a size, a face or a side was chosen: settings.ini has it once the box is left
+    chosen: bool,
     hold: Option<Hold>,
     part: Part,
     pub(super) press: Press,
@@ -141,6 +143,12 @@ impl TextTool {
 /// The box typed in as it is on the page, and its text with the caret.
 pub(super) fn typing_box(a: &App) -> Option<(&TextBox, &TextBuf)> {
     typing_ref(a).map(|e| (&e.b, &e.buf))
+}
+
+/// How the next box starts: as the last one was set.
+fn next_style(a: &App) -> TextStyle {
+    let (s, d) = (&a.settings, TextStyle::default());
+    TextStyle { size_hmm: if s.text_size > 0 { s.text_size } else { d.size_hmm }, face: s.text_face as u16, align: s.text_align as u8 }
 }
 
 fn typing_ref(a: &App) -> Option<&Typing> {
@@ -300,6 +308,9 @@ pub(super) fn text_gone(a: &mut App) -> bool {
     if std::mem::take(&mut s.tt.keys_forced) {
         let on = app_shortcuts_on(a);
         input_shortcuts_enable(on);
+    }
+    if std::mem::take(&mut ed(a).tt.chosen) {
+        settings_save(&a.settings);
     }
     view_back(a);
     true
@@ -494,6 +505,14 @@ pub(super) fn typing_do(a: &mut App, f: impl FnOnce(&mut TextBuf) -> bool) {
     // (a paste's kind: a step of its own)
     let (_, drawn) = typing_step(a, EditKey::Kb(KbInput::Paste), now_ms(), |e| if f(&mut e.buf) { Did::Edited } else { Did::Nothing });
     typing_shown(a, &was, drawn, from);
+}
+
+/// The size, the face or the side chosen on the bar is the next box's too.
+pub(super) fn style_chosen(a: &mut App, f: impl FnOnce(&mut Settings, &TextBox, f32)) {
+    let dpi = a.dpi;
+    let Some(b) = typing_box(a).map(|(b, _)| b.clone()) else { return };
+    f(&mut a.settings, &b, dpi);
+    ed(a).tt.chosen = true;
 }
 
 /// f changes the box typed in, not its text: its size, its face, the side its lines are set at. The text's own undo does
@@ -876,7 +895,7 @@ fn width_drawn(a: &App, p: &Press) -> Option<TextBox> {
     let (mut x0, mut y0, mut x1, mut y1) = (0.0, 0.0, 0.0, 0.0);
     to_page(s, p.x0, p.y0, &mut x0, &mut y0);
     to_page(s, p.x, p.y, &mut x1, &mut y1);
-    Some(page_text_new_box_across(page, x0.min(x1) as i32, x0.max(x1) as i32, y0 as i32, a.dpi))
+    Some(page_text_new_box_across(page, x0.min(x1) as i32, x0.max(x1) as i32, y0 as i32, next_style(a), a.dpi))
 }
 
 /// The outline of the width being drawn, in place of the one shown.
@@ -954,7 +973,7 @@ pub(super) fn text_tap(a: &mut App, x: f32, y: f32) {
     let b = match page_text_at(p, px, py, dpi).and_then(|id| page_text_get(p, id)) {
         Some(b) => b.clone(),
         None if left => return,
-        None => page_text_new_box(p, px, py, dpi),
+        None => page_text_new_box_as(p, px, py, next_style(a), dpi),
     };
     typing_open(a, b, Some((px, py)));
 }

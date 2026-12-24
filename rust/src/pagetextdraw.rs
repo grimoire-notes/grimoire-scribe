@@ -699,9 +699,28 @@ pub fn page_text_set(p: &mut Page, b: TextBox, dpi: f32) -> Result<Option<TextBo
 /// fills), else from there to the page's side; on the paper's rules where there are any, the letters 4.2 mm (less on a
 /// close rule). Its text is empty and its id 0: page_text_set puts it down once there is some.
 pub fn page_text_new_box(p: &Page, x: i32, y: i32, dpi: f32) -> TextBox {
+    page_text_new_box_as(p, x, y, TextStyle::default(), dpi)
+}
+
+/// How a new box's text is set: the letters' size in hundredths of a millimetre, the face and the side.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct TextStyle {
+    pub size_hmm: i32,
+    pub face: u16,
+    pub align: u8,
+}
+
+impl Default for TextStyle {
+    fn default() -> TextStyle {
+        TextStyle { size_hmm: TEXT_SIZE_HMM, face: 0, align: TEXT_LEFT }
+    }
+}
+
+/// The same with its text set as `style` says (smaller where the rules are close).
+pub fn page_text_new_box_as(p: &Page, x: i32, y: i32, style: TextStyle, dpi: f32) -> TextBox {
     let px = |hmm: i64| lyt_mm_px(hmm, dpi);
-    let mut b = TextBox::default();
-    b.set_size_hmm(TEXT_SIZE_HMM, dpi);
+    let mut b = TextBox { face: style.face, align: style.align, ..Default::default() };
+    b.set_size_hmm(style.size_hmm, dpi);
     let (mut rules, mut r) = (None, None);
     if let Some((doc, vars)) = lyt_of_page(p) {
         if let Some((node, cell, t)) = lyt_text_at(&doc, &vars, p.w, p.h, dpi, x, y) {
@@ -723,15 +742,18 @@ pub fn page_text_new_box(p: &Page, x: i32, y: i32, dpi: f32) -> TextBox {
     });
     if let Some(t) = &rules {
         b.flags = TEXT_ON_RULES;
-        b.size = b.size.min((t.pitch * 0.655 * T16 as f32) as u32).max(px(200) as u32 * T16 as u32);
+        if style.size_hmm <= TEXT_SIZE_HMM {
+            // (a larger size was chosen: it takes two rules where one is too low)
+            b.size = b.size.min((t.pitch * 0.655 * T16 as f32) as u32).max(px(200) as u32 * T16 as u32);
+        }
     }
     b.set_rect(r);
     b
 }
 
 /// The same for one whose width was drawn, from x0 to x1 at y: bound to no region, on the lines it lies over.
-pub fn page_text_new_box_across(p: &Page, x0: i32, x1: i32, y: i32, dpi: f32) -> TextBox {
-    let mut b = page_text_new_box(p, x0, y, dpi);
+pub fn page_text_new_box_across(p: &Page, x0: i32, x1: i32, y: i32, style: TextStyle, dpi: f32) -> TextBox {
+    let mut b = page_text_new_box_as(p, x0, y, style, dpi);
     let least = lyt_mm_px(1000, dpi);
     let r = b.rect();
     let top = if b.region != 0 {
