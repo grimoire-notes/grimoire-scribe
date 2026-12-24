@@ -908,6 +908,12 @@ pub(super) fn sel_exact_action(a: &mut App) {
 }
 
 fn sel_enter(a: &mut App, held: bool) {
+    // (picked, it takes the Text tool's place; held on the pen's button only for as long)
+    if held {
+        text_leave(a);
+    } else {
+        text_off(a);
+    }
     lm_drop(ed(a));
     let s = ed(a);
     s.sel = SelMode { state: SelState::Armed, by_hold: held, holding: held, ..Default::default() };

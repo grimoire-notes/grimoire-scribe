@@ -16,8 +16,17 @@ pub(super) struct TextVisit {
     boxes: Vec<TextBox>,
     links: Vec<NavLink>,
     drawn: Rect,
-    /// how its changes are shown (Ui: grays; Fast while someone types)
-    pub(super) mode: RefreshMode,
+    /// what it drew since `fresh` was last asked
+    lately: Rect,
+    /// its changes are drawn on the page and shown by who made them (texttool.rs), with the caret
+    pub(super) quiet: bool,
+}
+
+impl TextVisit {
+    /// The page px drawn since this was last asked.
+    pub(super) fn fresh(&mut self) -> Rect {
+        std::mem::replace(&mut self.lately, RECT_EMPTY)
+    }
 }
 
 fn typed_of(s: &EditorState, pid: u32) -> Vec<NavLink> {
@@ -31,7 +40,7 @@ pub(super) fn text_begin(a: &mut App) -> Option<TextVisit> {
     let p = s.open_page().filter(|p| !p.readonly)?;
     let boxes = page_text(p).to_vec();
     step_begin(s, true);
-    Some(TextVisit { pid: s.open_pid(), boxes, links: typed_of(s, s.open_pid()), drawn: RECT_EMPTY, mode: RefreshMode::Ui })
+    Some(TextVisit { pid: s.open_pid(), boxes, links: typed_of(s, s.open_pid()), drawn: RECT_EMPTY, lately: RECT_EMPTY, quiet: false })
 }
 
 /// The box typed in, drawn with its markers from its line `first` on, or none: what changes of the look is drawn.
@@ -73,14 +82,45 @@ fn text_changed(a: &mut App, v: &mut TextVisit, ids: &[u32], written: bool, f: i
         s.text_stale = true;
         mark_changed(s);
     }
+    text_drawn(a, v, r);
+    Ok(())
+}
+
+// Part r of the page drawn as its boxes are now, in a visit.
+fn text_drawn(a: &mut App, v: &mut TextVisit, r: Rect) {
     v.drawn = rect_union(v.drawn, r);
+    v.lately = rect_union(v.lately, r);
     if !rect_is_empty(r) {
         // (base keeps the page as the visit found it, for the step's patch: text_end)
-        s.base_hold = true;
+        ed(a).base_hold = true;
         draw_page(a, r);
-        show(a, r, v.mode);
+        if !v.quiet {
+            show(a, r, RefreshMode::Ui);
+        }
     }
-    Ok(())
+}
+
+/// What a key made of the box typed in (from its line `first` on; `was`: as it was laid out before the key): it is put on
+/// the page, or taken off it while its text says nothing, and only the lines that changed are drawn. The box and its
+/// layout as they are now, or why it was not put there, with the page as it was.
+pub(super) fn text_type(a: &mut App, v: &mut TextVisit, b: TextBox, first: usize, was: &TextBoxLayout) -> Result<(TextBox, Rc<TextBoxLayout>), TextRefused> {
+    let dpi = a.dpi;
+    let s = ed(a);
+    let (w, h) = (s.pgw, s.pgh);
+    let Some(p) = s.open_page_mut() else { return Err(TextRefused::ReadOnly) };
+    let id = if b.id == 0 && !text_is_blank(&b.text) { page_text_new_id(p) } else { b.id };
+    let mut b = TextBox { id, ..b };
+    page_text_set(p, b.clone(), dpi)?;
+    page_text_set_editing(p, Some((id, first)));
+    if let Some(on) = page_text_get(p, id) {
+        b = on.clone(); // (as tall as its text, and as the page keeps it)
+    }
+    let now = page_text_layout_typed(p, &b, first, dpi);
+    let r = rect_intersect(page_text_lines_changed(was, &now), Rect { x: 0, y: 0, w, h });
+    s.text_stale = true;
+    mark_changed(s);
+    text_drawn(a, v, r);
+    Ok((b, now))
 }
 
 /// A visit ends: the box typed in is drawn as it is read, the links are made again, and what changed is one undo step.
@@ -115,8 +155,12 @@ pub(super) fn text_end(a: &mut App, mut v: TextVisit) -> bool {
 /// The visit under way ends (EditorState.text_visit), before the page is left, undone, cleared or given another paper.
 /// Whether there was one.
 pub(super) fn text_leave(a: &mut App) -> bool {
+    let typed = text_gone(a);
     let Some(v) = ed(a).text_visit.take() else { return false };
     text_end(a, *v);
+    if typed {
+        compose_all(a, RefreshMode::Ui); // (the keyboard, the toolbar, and the page where it was)
+    }
     true
 }
 

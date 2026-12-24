@@ -36,9 +36,11 @@ const LINK_BOX_MIN_MM: f32 = 5.0;
 // needs doubles, so a long scribble around an area costs a bounded memory and compose.
 mod select;
 mod text;
+mod texttool;
 use select::*;
 pub use text::editor_text_script;
 use text::*;
+use texttool::*;
 use std::collections::HashSet;
 
 const LASSO_MAX: usize = 4096;
@@ -122,6 +124,9 @@ const P_PICK_SYMMETRY: i32 = 80;
 const P_PICK_STICKERS: i32 = 90;
 /// the Paper sheet's Custom layout... tile: the builder (Custom layout (#493), whose block is 150-159)
 const P_PICK_LAYOUT: i32 = 150;
+/// the tool picker's Text, and the Text tool pinned to the panel (issue #405, texttool.rs)
+const P_PICK_TEXT: i32 = 160;
+const P_TEXT: i32 = 161;
 
 /// Which input started the current gesture, and what it does.
 #[repr(i32)]
@@ -171,14 +176,16 @@ pub(crate) enum Owner {
     SavedName = 25,
     /// a contact that began on the Stickers sheet (issue #403), or outside it (which closes it)
     Stickers = 26,
+    /// the Text tool's (issue #405): the pen on the page, and any contact on its keyboard (texttool.rs)
+    Text = 27,
 }
 
 /// The owner's name in grimoire.log and the `editor.owner` probe.
 fn owner_name(o: Owner) -> &'static str {
-    const K: [&str; 27] = [
+    const K: [&str; 28] = [
         "none", "draw", "erase", "panel", "modal", "display", "pages", "tools", "build", "templates", "link", "bar",
         "outside", "find", "lasso", "card", "linkto", "strip", "map", "pen-drag", "select", "add-pad", "quick-size",
-        "widgets", "widget", "saved-name", "stickers",
+        "widgets", "widget", "saved-name", "stickers", "text",
     ];
     K[o as usize]
 }
@@ -664,6 +671,8 @@ pub struct EditorState {
     /// the visit to the page's typed text under way (editor/text.rs): ended by text_leave before anything else changes
     /// the page or leaves it
     text_visit: Option<Box<TextVisit>>,
+    /// the Text tool (editor/texttool.rs): whether it is on, and the box typed in with its keyboard
+    tt: TextTool,
     /// when the next links.ini flush may be tried (a pause after a migration, or 2 s after a failed save)
     links_try_at: u32,
     /// "link areas left for a later save" was logged (once per notebook opened)
@@ -1513,6 +1522,8 @@ const TB_GRID: i32 = -1;
 const TB_NONE: i32 = -2;
 /// Select mode is on: the tool button shows the lasso, selected (no pen is the one in use while it is).
 const TB_SELECT: i32 = -3;
+/// The Text tool is on: the tool button shows its letter, selected.
+const TB_TEXT: i32 = -4;
 
 // While the drawing tools draw white ink, the pen in use shows its icon hollow: white on white
 // paper shows nothing, and without a mark the pen would seem broken.
@@ -1529,7 +1540,7 @@ fn saved_pin_in_use(st: &Settings) -> bool {
 // A pen's button on the panel (the tool button's, or a pinned one's), selected while it is the pen
 // in use, hollow while that draws white (but while a pinned saved pen shows the pen in use).
 fn draw_pen_button(c: &mut Canvas, st: &Settings, s: &mut EditorState, r: Rect, t: ToolKind) {
-    if sel_mode_shown(s) || saved_pin_in_use(st) {
+    if sel_mode_shown(s) || s.tt.on || saved_pin_in_use(st) {
         ui_button(c, r, ui_tool_icon(t.0), "", ButtonStyle::Plain);
     } else if draws_white(st, t) {
         ui_button_hollow(c, r, ui_tool_icon(t.0), ButtonStyle::Selected);
@@ -1555,6 +1566,8 @@ fn draw_panel(a: &mut App) {
         ir.h -= ui_px(12.0);
         if sel_mode_shown(s) {
             ui_icon(c, IconKind::Lasso, ir, 0);
+        } else if s.tt.on {
+            ui_icon(c, IconKind::Text, ir, 0);
         } else if draws_white(st, st.current_tool) {
             ui_icon_hollow(c, ui_tool_icon(st.current_tool.0), ir, 0, 255);
             s.white_mark = true;
@@ -1606,11 +1619,14 @@ fn draw_panel(a: &mut App) {
     };
     // (Select mode on: the tool button shows the lasso, selected, so the panel says the pen draws a lasso;
     // a tap still opens the picker, where a pen leaves Select mode)
-    let selecting = sel_mode_shown(s);
+    // (the Text tool on: its letter, unless a pin of its own shows it)
+    let texting = s.tt.on && !sel_mode_shown(s);
+    let selecting = sel_mode_shown(s) || texting;
     let dt_sel = dt_sel && !selecting;
-    if selecting {
-        ui_button(c, rt, IconKind::Lasso, "", ButtonStyle::Selected);
-        s.tool_button_shows = TB_SELECT;
+    let mode_shown = selecting && !(texting && st.pin_text);
+    if mode_shown {
+        ui_button(c, rt, if texting { IconKind::Text } else { IconKind::Lasso }, "", ButtonStyle::Selected);
+        s.tool_button_shows = if texting { TB_TEXT } else { TB_SELECT };
     } else if dt_pinned {
         ui_button(c, rt, IconKind::Grid, "", ButtonStyle::Plain);
         s.tool_button_shows = TB_GRID;
@@ -1619,14 +1635,14 @@ fn draw_panel(a: &mut App) {
         s.tool_button_shows = dt.0;
     }
     // A small corner mark says "more tools here" (the grid says it by itself).
-    if !dt_pinned || selecting {
+    if !dt_pinned || mode_shown {
         let room = ui_room(rt);
         ui_dot(
             c,
             (room.x + room.w - ui_px(16.0)) as f32,
             (room.y + room.h - ui_px(16.0)) as f32,
             ui_px(7.0) as f32,
-            if dt_sel || selecting { 255 } else { 0 },
+            if dt_sel || mode_shown { 255 } else { 0 },
         );
     }
     hits_add(&mut s.hits, rt, P_TOOLPICK, 0);
@@ -1652,6 +1668,14 @@ fn draw_panel(a: &mut App) {
             s.white_mark = true;
         }
         hits_add(&mut s.hits, rp, P_SAVED, id);
+        s.panel_cells.push(rp);
+        y += btn_h() + gap();
+    }
+    // The Text tool pinned (issue #405).
+    if st.pin_text {
+        let rp = Rect { x, y, w, h: btn_h() };
+        ui_button(c, rp, IconKind::Text, "", if texting { ButtonStyle::Selected } else { ButtonStyle::Plain });
+        hits_add(&mut s.hits, rp, P_TEXT, 0);
         s.panel_cells.push(rp);
         y += btn_h() + gap();
     }
@@ -1804,6 +1828,7 @@ fn panel_name(h: &Hit) -> String {
             None => cformat!("tool:%d", h.arg),
         },
         P_SAVED => cformat!("saved:%d", h.arg),
+        P_TEXT => "text".into(),
         P_UNDO => "undo".into(),
         P_REDO => "redo".into(),
         P_CLEAR => "clear".into(),
@@ -1829,7 +1854,7 @@ fn panel_name(h: &Hit) -> String {
 /// A keyboard's named key at its centre: .done, .del, .cancel, .dec, .inc, .shift, or a single character.
 fn kb_key_point(kb: &Keyboard, k: &str) -> Option<(f32, f32)> {
     if !kb.open {return None;}
-    let code = match k {"done"=>KB_KEY_DONE,"del"=>KB_KEY_BKSP,"cancel"=>KB_KEY_CANCEL,"dec"=>KB_KEY_DEC,"inc"=>KB_KEY_INC,"shift"=>KB_KEY_SHIFT,c if c.chars().count()==1=>c.chars().next()? as u32,_=>return None};
+    let code = match k {"done"=>KB_KEY_DONE,"del"=>KB_KEY_BKSP,"cancel"=>KB_KEY_CANCEL,"dec"=>KB_KEY_DEC,"inc"=>KB_KEY_INC,"shift"=>KB_KEY_SHIFT,"space"=>' ' as u32,c if c.chars().count()==1=>c.chars().next()? as u32,_=>return None};
     let mut r = RECT_EMPTY;
     keyboard_key_rect(kb, code, &mut r).then(||((r.x+r.w/2) as f32,(r.y+r.h/2) as f32))
 }
@@ -1845,6 +1870,9 @@ pub fn editor_panel_point(a: &mut App, name: &str) -> Option<(f32, f32)> {
     }
     if let Some(n) = name.strip_prefix("text.") {
         return text_point(a, n);
+    }
+    if let Some(n) = name.strip_prefix("texttool.") {
+        return text_tool_point(a, n);
     }
     // The picture pick over the page (#146): files.* as the Library's; the sheet's From a file... tile and Back
     if let Some(n)=name.strip_prefix("files.") {return s.files.open.then(||s.files.point(n)).flatten();}
@@ -1958,6 +1986,7 @@ pub fn editor_panel_point(a: &mut App, name: &str) -> Option<(f32, f32)> {
             else if let Some(n)=name.strip_prefix("picker.saved:") {n.parse::<i32>().ok().map(|n|(P_PICK_SAVED,n))}
             else if name=="picker.stickers" {Some((P_PICK_STICKERS,0))}
             else if name=="picker.symmetry" {Some((P_PICK_SYMMETRY,0))}
+            else if name=="picker.text" {Some((P_PICK_TEXT,0))}
             else if let Some(control)=name.strip_prefix("shapes.") {
                 match control {"on"=>Some((P_SHAPES,0)),"hold"=>Some((P_SHAPE_HOLD,0)),"quads"=>Some((P_SHAPE_QUADS,0)),
                     "round"=>Some((P_SHAPE_ROUND,0)),"links"=>Some((P_SHAPE_LINKS,0)),"min"=>Some((P_SHAPE_MIN,0)),"corner"=>Some((P_SHAPE_CORNER,0)),"done"=>Some((P_SHAPE_DONE,0)),_=>None}
@@ -2561,6 +2590,8 @@ fn view_moved(s: &EditorState, was: (f32, f32, f32)) -> bool {
 }
 fn view_clamp(a: &mut App) {
     let top = status_reserved(a);
+    // (while text is typed the page may go past its ends, to have the caret over the keyboard: texttool.rs)
+    let past = text_view_room(a);
     let (aw, ah) = (a.w, a.h - top);
     let s = ed(a);
     s.oy += top as f32 / s.zoom;
@@ -2576,14 +2607,16 @@ fn view_clamp(a: &mut App) {
         vh = s.pgh as f32;
     }
     s.ox = if vw >= s.pgw as f32 { -(vw - s.pgw as f32) / 2.0 } else { clampf(s.ox, 0.0, s.pgw as f32 - vw) };
-    s.oy = if vh >= s.pgh as f32 { -(vh - s.pgh as f32) / 2.0 } else { clampf(s.oy, 0.0, s.pgh as f32 - vh) };
+    let past = past / s.zoom;
+    let (least, most) = if vh >= s.pgh as f32 { (-(vh - s.pgh as f32) / 2.0, -(vh - s.pgh as f32) / 2.0) } else { (0.0, s.pgh as f32 - vh) };
+    s.oy = clampf(s.oy, least - past, most + past);
     // Snap to exactly 100% so the 1:1 paths draw it: a page of the view's size at no offset (the identity), one a
     // little smaller centred on whole pixels (view_at_100).
     if (s.zoom - 1.0).abs() < 0.01 {
         if let Some((ox, oy)) = view_at_100(aw, ah, s.pgw, s.pgh) {
             s.zoom = 1.0;
             s.ox = ox;
-            s.oy = oy;
+            s.oy = if past > 0.0 { s.oy.round() } else { oy };
         }
     }
     s.oy -= top as f32 / s.zoom;
@@ -2623,12 +2656,12 @@ fn touch_context(a: &App) {
     }
     let Some(s) = a.ed.as_deref() else { return };
     let pans = s.open && !sheet_open(s);
-    let keyboard_open = s.map_kb.open || s.pv.kb.open || s.find.open || s.lm.kb.open || s.card.kb.open || s.add_kb.open || s.sp_kb.open || s.stk.kb.open || s.stn.kb.open
+    let keyboard_open = s.map_kb.open || s.pv.kb.open || s.find.open || s.lm.kb.open || s.card.kb.open || s.add_kb.open || s.sp_kb.open || s.stk.kb.open || s.stn.kb.open || s.tt.kb.open
         || layoutbuild_keyboard_area(&s.lyb).is_some(); // Custom layout (#493): the builder's own keyboard
     // The pen's hand rests on the page alone: nothing over it, and never on its panel or the strip.
     let ink = pans && a.scr == ScreenId::Editor && !keyboard_open && matches!(s.lm.state, LmState::Off | LmState::Armed | LmState::Lasso);
     let strip = if matches!(s.lm.state, LmState::Armed | LmState::Lasso) { s.lm.strip } else { RECT_EMPTY };
-    let keys = [&s.map_kb, &s.pv.kb, &s.find.kb, &s.lm.kb, &s.card.kb, &s.add_kb, &s.sp_kb, &s.stk.kb, &s.stn.kb].into_iter().find(|k| k.open).map_or(RECT_EMPTY, |k| k.area);
+    let keys = [&s.map_kb, &s.pv.kb, &s.find.kb, &s.lm.kb, &s.card.kb, &s.add_kb, &s.sp_kb, &s.stk.kb, &s.stn.kb, &s.tt.kb].into_iter().find(|k| k.open).map_or(RECT_EMPTY, |k| k.area);
     // Custom layout (#493): the builder's keyboard's keys
     let keys = if rect_is_empty(keys) { layoutbuild_keyboard_area(&s.lyb).unwrap_or(RECT_EMPTY) } else { keys };
     input_touch_context(TgView {
@@ -2686,6 +2719,7 @@ fn view_reset(a: &mut App) {
     view_clamp(a);
     let s = ed(a);
     s.rest_ox = s.ox;
+    text_view_reset(a);
 }
 
 /// settings.landscape_fit was flipped (the Display sheet's row, or the action): the page rests as the
@@ -4104,7 +4138,7 @@ fn draw_tools(a: &mut App) {
                    else if t == TOOL_CALLIGRAPHY { c_("tool", "Calligraphy") }
                    else { tool_label(t) };
         // Selected: the pen in use, or in Pin mode a pen pinned (the Highlighter: either of its tips).
-        let sel = if s.pin_mode { settings_pinned(st, settings_tool_pen(st, t)) } else { picker_tool(st.current_tool) == t };
+        let sel = if s.pin_mode { settings_pinned(st, settings_tool_pen(st, t)) } else { picker_tool(st.current_tool) == t && !s.tt.on };
         ui_button(c, r, ui_tool_icon(t.0), name, if sel { ButtonStyle::Selected } else { ButtonStyle::Plain },
         );
         hits_add(&mut s.tools_hits, r, P_PICK_TOOL, t.0);
@@ -4130,9 +4164,16 @@ fn draw_tools(a: &mut App) {
             hits_add(&mut s.tools_hits, r, P_PICK_INK, i);
         }
     }
-    // Symmetry (2.4, #401): a row the grid's width under the inks, naming the mode in force (a tap steps to the next);
+    // Text (issue #405), under the first pens: the Text tool, or in Pin mode whether it is pinned.
+    let r = Rect { x: x + ui_px(30.0), y: iy + inkh + g, w: bw, h: inkh };
+    let on = if s.pin_mode { st.pin_text } else { s.tt.on };
+    // TRANSLATORS: the Text tool (typing on a page of a notebook), beside its letter: the tool picker's button
+    // (190 px at 34 px) and its rows of the Buttons and Gestures sheets, as the pens' names.
+    ui_button(c, r, IconKind::Text, c_("tool", "Text"), if on { ButtonStyle::Selected } else { ButtonStyle::Plain });
+    hits_add(&mut s.tools_hits, r, P_PICK_TEXT, 0);
+    // Symmetry (2.4, #401): a row beside it, as wide as the other pens, under the inks, naming the mode in force (a tap steps to the next);
     // selected while it is on, out of use in Pin mode as the inks are. Beside the ink: both say how the pen draws.
-    let r = Rect { x: x + ui_px(30.0), y: iy + inkh + g, w: gridw, h: inkh };
+    let r = Rect { x: r.x + bw + g, w: gridw - bw - g, ..r };
     let on = st.symmetry != SYMMETRY_OFF;
     let stl = if s.pin_mode { ButtonStyle::Disabled } else if on { ButtonStyle::Selected } else { ButtonStyle::Plain };
     ui_button(c, r, IconKind::None, tr(symmetry_label(st.symmetry)), stl);
@@ -4685,6 +4726,7 @@ fn compose(a: &mut App, r: Rect) {
     draw_lasso(a, r);
     sel_draw_halo(a, r);
     draw_area_wait(a, r);
+    text_draw(a, r); // (the box typed in: its outline, the selection, the caret)
     draw_card_border(a, r);
     draw_widgets(a, r);
     if rect_overlaps(r, ed(a).panel) && !ed(a).live_no_panel {
@@ -4696,6 +4738,7 @@ fn compose(a: &mut App, r: Rect) {
         draw_panel(a);
         a.screen.clip = clip;
     }
+    text_draw_keys(a, r);
     draw_menus(a, r);
     sel_draw(a, r);
     draw_sticker_naming(a, r); // (Save sticker's name, over the selection and its bar)
@@ -6231,6 +6274,7 @@ fn page_paper(s: &mut EditorState, dpi: f32) -> bool {
 }
 
 fn draw_begin(a: &mut App, ev: &InEvent) {
+    text_leave(a); // (the eraser over a box typed in)
     if refuse_readonly(a) {
         // neither ink nor the eraser (tool, eraser end or side button)
         let s = ed(a);
@@ -7543,6 +7587,7 @@ pub fn editor_pen_not_ink(a: &App) -> bool {
             || s.qs.open
             || s.lm.state != LmState::Off
             || s.sel.state != SelState::Off
+            || (s.tt.on && !s.hold_eraser)
             || (s.owner == Owner::Outside && s.owner_is_pen)
     })
 }
@@ -8395,6 +8440,7 @@ fn qs_allowed(s: &EditorState) -> bool {
 // stays, a hold never goes back to the pen before it), the button's press look is let go and the card opens
 // beside it, in one Ui. The contact (a finger or the nib) stays the card's unless it was lifted already.
 fn qs_hold(a: &mut App, h: Hit, tool: ToolKind, lifted: bool) {
+    text_off(a);
     if h.id == P_TOOL {
         sel_off(a);
     }
@@ -10122,6 +10168,10 @@ pub fn editor_modal_key(a: &mut App, ev: &InEvent) -> bool {
     if a.scr != ScreenId::Editor {
         return false;
     }
+    // A box of text typed in: a paired keyboard's keys are its, as in a text note.
+    if ed_ref(a).open && text_key(a, ev) {
+        return true;
+    }
     // The toolbar's count pad: its keys type, Enter is Done and Esc Cancel; no other key reaches the page.
     if ed_ref(a).open && ed_ref(a).add_kb.open {
         if let Some(key) = count_pad_key(ev.value) {
@@ -10151,6 +10201,13 @@ pub fn editor_modal_key(a: &mut App, ev: &InEvent) -> bool {
             true
         }
         None => false,
+    }
+}
+
+/// A paired keyboard's key let go: a held one stops repeating.
+pub fn editor_key_up(a: &mut App, ev: &InEvent) {
+    if a.ed.is_some() {
+        text_key_up(a, ev);
     }
 }
 
@@ -11005,6 +11062,7 @@ fn panel_changed(a: &mut App) {
     fit_panel_to(&a.settings, a.h);
     let p = ed(a).panel;
     ed(a).panel = panel_rect_at(a, p.x, p.y);
+    text_panel(ed(a));
     let s = ed_ref(a);
     let now = rect_union(s.panel, if s.tools_open { s.tools_rect } else { RECT_EMPTY },
     );
@@ -11084,7 +11142,7 @@ fn tools_tap(a: &mut App) {
                 panel_changed(a);
                 return;
             }
-            sel_off(a); // (choosing a pen leaves Select mode)
+            pen_chosen(a);
             if settings_saved_pick(&mut a.settings, id) {
                 settings_save(&a.settings);
             }
@@ -11142,6 +11200,20 @@ fn tools_tap(a: &mut App) {
             let r=ed(a).tools_rect;app_invalidate(a,r,RefreshMode::Ui);
         }
         P_SHAPE_DONE => close_tools(a),
+        P_PICK_TEXT if ed_ref(a).pin_mode => {
+            if settings_toggle_text_pin(&mut a.settings) {
+                settings_save(&a.settings);
+                panel_changed(a);
+            } else {
+                toolbar_full(a);
+            }
+        }
+        P_PICK_TEXT => {
+            close_tools(a);
+            if !ed_ref(a).tt.on {
+                text_toggle(a);
+            }
+        }
         // (the picker stays open, its row naming the new mode: editor_symmetry_cycle draws it again)
         P_PICK_SYMMETRY => editor_symmetry_cycle(a, false),
         P_PICK_INK => {
@@ -11164,7 +11236,7 @@ fn tools_tap(a: &mut App) {
                 toggle_pin(a, t); // (the panel and the picker drawn again, or a toast at the cap)
                 return;
             }
-            sel_off(a); // (choosing a pen leaves Select mode)
+            pen_chosen(a);
             // A pinned pen picked is the one in use; the tool button keeps the pen it shows.
             let st = &mut a.settings;
             st.current_tool = t;
@@ -11233,7 +11305,7 @@ fn saved_pen_step(a: &mut App, next: bool) -> bool {
         None => n - 1,
     };
     let (id, name) = (st.saved[i].id, st.saved[i].name.as_str().to_string());
-    sel_off(a);
+    pen_chosen(a);
     if !settings_saved_pick(&mut a.settings, id) {
         return false;
     }
@@ -12792,10 +12864,16 @@ fn bar_relayout(a: &mut App) {
     app_invalidate(a, u, RefreshMode::Ui);
 }
 
+/// Choosing a pen leaves Select mode and the Text tool.
+fn pen_chosen(a: &mut App) {
+    sel_off(a);
+    text_off(a);
+}
+
 fn panel_act(a: &mut App, h: Hit) {
-    // Choosing a pen leaves Select mode.
+    let texting = ed_ref(a).tt.on;
     if h.id == P_TOOL || h.id == P_SAVED || (h.id == P_PICK_TOOL && !ed_ref(a).pin_mode) {
-        sel_off(a);
+        pen_chosen(a);
     }
     match h.id {
         P_TOOLPICK => {
@@ -12803,7 +12881,7 @@ fn panel_act(a: &mut App, h: Hit) {
             // while that pen is in use opens the picker. So does every tap on the grid (its pen pinned).
             let cur = a.settings.current_tool;
             let dt = button_tool(&a.settings);
-            if cur != dt && !settings_pinned(&a.settings, dt) {
+            if cur != dt && !settings_pinned(&a.settings, dt) && !texting {
                 sel_off(a);
                 a.settings.current_tool = dt;
                 settings_save(&a.settings);
@@ -12815,7 +12893,7 @@ fn panel_act(a: &mut App, h: Hit) {
         P_TOOL => {
             let t = ToolKind(h.arg);
             let cur = a.settings.current_tool;
-            if t == cur && t != TOOL_ERASER {
+            if t == cur && (t != TOOL_ERASER || texting) {
                 return; // the pen in use already
             }
             if t == cur {
@@ -12840,6 +12918,8 @@ fn panel_act(a: &mut App, h: Hit) {
             settings_save(&a.settings);
             repaint_panel(a, RefreshMode::Ui);
         }
+        // The Text tool pinned: on, or with it on back to the pen.
+        P_TEXT => text_toggle(a),
         P_UNDO => undo_redo(a, true),
         P_REDO => undo_redo(a, false),
         P_PREV => {
@@ -13116,7 +13196,7 @@ pub fn editor_keyboard_area(a: &App) -> Option<Rect> {
     if !s.open {
         return None;
     }
-    [&s.map_kb, &s.pv.kb, &s.find.kb, &s.lm.kb, &s.card.kb, &s.add_kb, &s.sp_kb, &s.stk.kb, &s.stn.kb].into_iter().find(|k| k.open && !rect_is_empty(k.area)).map(|k| k.area)
+    [&s.map_kb, &s.pv.kb, &s.find.kb, &s.lm.kb, &s.card.kb, &s.add_kb, &s.sp_kb, &s.stk.kb, &s.stn.kb, &s.tt.kb].into_iter().find(|k| k.open && !rect_is_empty(k.area)).map(|k| k.area)
         // Custom layout (#493): the builder's keyboard (a name, a caption, a heading's text)
         .or_else(|| s.lyb.open.then(|| layoutbuild_keyboard_area(&s.lyb)).flatten().filter(|r| !rect_is_empty(*r)))
 }
@@ -13241,6 +13321,10 @@ fn editor_shortcut_in(a: &mut App, action: i32, x: f32, y: f32, src: ActionSrc) 
             app_toast_dismiss(a); // (a toast left up from before, a failed save's, goes)
         }
         return true;
+    }
+    // A box of text typed in: undo and redo are its own, Back leaves it, and what changes the page leaves it first.
+    if let Some(did) = text_action(a, action) {
+        return did;
     }
     // Esc with a name, a number or Find being typed: Cancel, as the keyboard's own (5.2, layer 1).
     if action == SHORTCUT_BACK && editor_keyboard_area(a).is_some() {
@@ -13481,6 +13565,7 @@ fn editor_shortcut_in(a: &mut App, action: i32, x: f32, y: f32, src: ActionSrc) 
             st.draw_tool = t;
         }
         settings_save(st);
+        text_off(a);
         draw_panel_over(a); // (the picker over the panel where it covers it)
         let s = ed(a);
         let r = rect_union(s.panel, s.tools_rect);
@@ -13573,7 +13658,11 @@ fn editor_shortcut_in(a: &mut App, action: i32, x: f32, y: f32, src: ActionSrc) 
         action = SHORTCUT_TOOL_BASE + picker_step(&a.settings, action == SHORTCUT_PICKER_NEXT).0;
     }
     if action >= SHORTCUT_TOOL_BASE && action < SHORTCUT_TOOL_BASE + TOOL_COUNT as i32 {
-        sel_off(a);
+        let texting = ed_ref(a).tt.on;
+        pen_chosen(a);
+        if texting && a.settings.current_tool.0 == action - SHORTCUT_TOOL_BASE {
+            return true; // (the pen in use under the Text tool: it is in the hand again)
+        }
         // The Highlighter's action picks it with its tip in use; tool:shader picks it with the Shader, which is its
         // tip from then on, wherever it shows (2.4, #400).
         let mut t = ToolKind(action - SHORTCUT_TOOL_BASE);
@@ -13624,6 +13713,8 @@ fn editor_shortcut_in(a: &mut App, action: i32, x: f32, y: f32, src: ActionSrc) 
         qs_key(a);
     } else if action == SHORTCUT_SELECT {
         sel_toggle(a);
+    } else if action == SHORTCUT_TEXT {
+        text_toggle(a);
     } else if action == SHORTCUT_PIXEL {
         pixel_show(a);
     } else if action == SHORTCUT_SELECT_EXACT {
@@ -14599,6 +14690,7 @@ pub fn editor_enter(a: &mut App) {
     s.panel = p;
     s.tools_y = s.panel.y;
     s.widgets_y = s.panel.y;
+    text_panel(s);
     let area = Rect { x: 0, y: top.max(gui_status_h()), w: aw, h: ah - top.max(gui_status_h()) };
     if s.open && !s.widgets.loaded {
         // (a package whose files were removed by hand leaves the index before its frames are restored)
@@ -14855,6 +14947,7 @@ pub fn editor_leave(a: &mut App) {
     // (They go with the screen: Pen feel or calibration comes up whole. A turn or the redraw after waking lays
     // this screen out again as it is, and they stay.)
     if !a.relayout {
+        text_leave(a);
         pb_reset(ed(a));
         card_drop(ed(a));
         bar_drop(ed(a));
@@ -15953,6 +16046,8 @@ fn editor_event_in(a: &mut App, ev: &InEvent) {
             // The strip takes a finger or the pen: its Cancel, or nothing (never the lasso).
             s.owner = Owner::Strip;
             strip_pointer(a, 0, ev);
+        } else if text_keys_at(s, ev) {
+            text_down(a, ev);
         } else if rect_contains(s.panel, ev.x as i32, ev.y as i32) {
             s.owner = Owner::Panel;
             // A stroke just ended: Undo/Clear may have become available, but the panel (and its
@@ -15970,6 +16065,8 @@ fn editor_event_in(a: &mut App, ev: &InEvent) {
             // While a link is made the next pen contact on the page is its lasso, whatever the tool (the
             // eraser end, the side button and Erase while held too): never ink.
             lasso_begin(a, ev);
+        } else if pen && text_takes_pen(s, ev) {
+            text_down(a, ev);
         } else if pen {
             draw_begin(a, ev);
             if ed(a).owner == Owner::Draw {
@@ -16076,6 +16173,7 @@ fn owner_pointer(a: &mut App, ph: i32, ev: &InEvent, pen: bool) {
             }
         }
         Owner::Select => sel_pointer(a, ph, ev),
+        Owner::Text => text_pointer(a, ph, ev),
         Owner::Map => map_pointer(a, ph, ev),
         Owner::QuickSize => {
             let mut d = RECT_EMPTY;
@@ -16149,7 +16247,8 @@ fn owner_pointer(a: &mut App, ph: i32, ev: &InEvent, pen: bool) {
             if touch_cancelled(ev) || fs_finish_event(a, ev) || ed_ref(a).link_quiet || corner_tap(false) {
                 return;
             }
-            if !ed_ref(a).link_held && !rolled {
+            let spoiled = ed_ref(a).link_spoiled;
+            if !ed_ref(a).link_held && !rolled && !text_finger_tap(a, x0, y0, spoiled) {
                 link_follow(a, x0, y0);
             }
         }
@@ -16774,6 +16873,7 @@ pub fn editor_tick(a: &mut App, now: u32) {
     // A pen held still in Select mode: a paste there (select.rs).
     if ed(a).open {
         sel_tick(a, now);
+        text_tick(a, now);
         widget_runtime_tick(a, now);
         widget_input_tick(a, now);
         if ed_ref(a).owner == Owner::Widget {
@@ -17039,6 +17139,10 @@ pub fn editor_probe(a: &mut App, key: &str, out: &mut String, cap: usize) -> i32
     }
     if let Some(k) = key.strip_prefix("pagetext.") {
         csnprintf!(out, cap, "%s", a.ed.is_some().then(|| text_probe(a, k)).flatten().unwrap_or_default().as_str());
+        return 0;
+    }
+    if let Some(k) = key.strip_prefix("texttool.") {
+        csnprintf!(out, cap, "%s", a.ed.is_some().then(|| text_tool_probe(a, k)).flatten().unwrap_or_default().as_str());
         return 0;
     }
     // The picture pick over the page (#146): the Library's files.* keys, of the editor's picker
@@ -18038,10 +18142,10 @@ pub fn editor_probe(a: &mut App, key: &str, out: &mut String, cap: usize) -> i32
         csnprintf!(out, cap, "%s", name.unwrap_or("?"));
     } else if key == "tool_button" {
         // What the tool button showed as the panel was last drawn: its pen, "grid" while that pen
-        // is pinned, "select" while Select mode is on, empty while the panel is collapsed.
+        // is pinned, "select" while Select mode is on, "text" while the Text tool is, empty while the panel is collapsed.
         let t = s.tool_button_shows;
         let name = if t >= 0 { app_probe_tool(ToolKind(t)) } else { None };
-        csnprintf!(out, cap, "%s", if t == TB_GRID { "grid" } else if t == TB_SELECT { "select" } else if t == TB_NONE { "" } else { name.unwrap_or("?") });
+        csnprintf!(out, cap, "%s", if t == TB_GRID { "grid" } else if t == TB_SELECT { "select" } else if t == TB_TEXT { "text" } else if t == TB_NONE { "" } else { name.unwrap_or("?") });
     } else if key == "pin_mode" {
         csnprintf!(out, cap, "%d", if s.tools_open && s.pin_mode { 1 } else { 0 });
     } else if key == "saved_rows" {
@@ -23372,6 +23476,7 @@ mod tests {
         assert_eq!(owner_name(Owner::AddPad),"add-pad");
         assert_eq!(Owner::QuickSize as i32, 22);
         assert_eq!(owner_name(Owner::QuickSize),"quick-size");
+        assert_eq!(owner_name(Owner::Text),"text");
     }
 
     #[test]

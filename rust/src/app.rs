@@ -1301,6 +1301,9 @@ fn app_event_screens(a: &mut App, ev: &InEvent) {
         if a.scr == ScreenId::Grimacs {
             crate::grimacs::grimacs_key_up(a, ev);
         }
+        if a.scr == ScreenId::Editor {
+            crate::editor::editor_key_up(a, ev);
+        }
         // (an open app is told a key was let go, as it is told one was pressed)
         if !a.asleep && crate::apphost::apphost_open(a) {
             crate::apphost::apphost_key_event(a, ev);
@@ -3228,6 +3231,11 @@ pub fn app_keyboard_pointer_split(a: &mut App, kb: &mut Keyboard, phase: i32, ev
     if rect_is_empty(d) && rect_is_empty(kb.field_dirty) {
         return (r, RECT_EMPTY);
     }
+    if kb.live {
+        // (its screen shows what was typed first, then draws the keys: texttool.rs)
+        kb.settle_at = now_ms().wrapping_add(KB_SETTLE_MS).max(1);
+        return (r, d);
+    }
     kb_typed(a, kb);
     (r, d)
 }
@@ -3291,7 +3299,11 @@ pub fn app_keyboard_tick(a: &mut App, kb: &mut Keyboard, now: u32) -> KbResult {
         // (Changed for delete's, Moved for ◀'s and ▶'s: the caret moved, the text as it was)
         let r = keyboard_repeat(kb, now, display_fast_busy());
         if r == KbResult::Changed || r == KbResult::Moved {
-            kb_typed(a, kb);
+            if kb.live {
+                kb.settle_at = now.wrapping_add(KB_SETTLE_MS).max(1);
+            } else {
+                kb_typed(a, kb);
+            }
             return r;
         }
     }

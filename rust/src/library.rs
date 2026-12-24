@@ -17148,11 +17148,12 @@ mod tests {
         assert_eq!(binding_row_index(GESTURES, GROUP_TOOLS, SHORTCUT_SIZE_SMALLER), Some(11));
         // The pens' newer controls (2.4): the Shader (tool:shader, the Highlighter with that tip: Tools is full), the
         // Spray's pattern, Previous / next saved pen, Save pen, Gray ink.
-        assert_eq!((GROUP_PENS, group_row_count(GROUP_PENS)), (8, 5));
+        assert_eq!((GROUP_PENS, group_row_count(GROUP_PENS)), (8, 6));
         assert_eq!(ACTION_GROUPS[GROUP_PENS].probe, "pens");
         assert_eq!(binding_row_index(BUTTONS, GROUP_PENS, SHORTCUT_TOOL_BASE + TOOL_SHADER.0), Some(0));
         assert_eq!(learn_row_at(GROUP_PENS, 2).unwrap().act, [SHORTCUT_SAVED_PEN_PREV, SHORTCUT_SAVED_PEN_NEXT]);
         assert_eq!(learn_row_at(GROUP_PENS, 4).unwrap().act, [SHORTCUT_GRAY_INK, 0]);
+        assert_eq!(learn_row_at(GROUP_PENS, 5).unwrap().act, [SHORTCUT_TEXT, 0]); // (issue #405)
         // (quick-size has no row: it is bound by name; nor new-note, the Library's, as files and home)
         for id in [SHORTCUT_QUICK_SIZE, SHORTCUT_NEW_NOTE, SHORTCUT_FILES, SHORTCUT_HOME] {
             assert!((0..N_GROUPS).all(|g| binding_row_index(BUTTONS, g, id).is_none()));

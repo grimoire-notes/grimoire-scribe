@@ -210,6 +210,9 @@ pub struct Settings {
     /// only, each once (settings.ini panel_tools=, their names comma-separated).
     pub pins: [ToolKind; PANEL_PINS_MAX],
     pub npins: i32,
+    /// the Text tool is pinned to the panel too, under the pens (`panel_text`, issue #405): it takes one of the
+    /// PANEL_PINS_MAX places
+    pub pin_text: bool,
     /// The pen in use when the eraser was last picked on the panel, a tool id or -1 for none: where
     /// a tap on the eraser in use goes back to while that pen is still on the panel.
     pub before_eraser: i32,
@@ -5975,6 +5978,7 @@ fn settings_cb(s: &mut Settings, k: &[u8], v: &[u8]) -> bool {
         b"eraser_mode" => s.eraser_mode = keep_int("eraser_mode", v, 0, 2),
         b"white" => s.white = keep_bool("white", v),
         b"panel_tools" => pins_kv(s, "panel_tools", v),
+        b"panel_text" => s.pin_text = keep_bool("panel_text", v),
         b"status_on" => s.status_on = keep_bool("status_on", v),
         b"status_in_notebooks" => s.status_in_notebooks = keep_bool("status_in_notebooks", v),
         b"status_size" => s.status_size = keep_int("status_size", v, 0, 2),
@@ -6473,7 +6477,7 @@ fn saved_pens_finish(s: &mut Settings) {
         let Some(id) = saved_pen_number(w) else { continue };
         if settings_saved_find(s, id).is_some()
             && !settings_saved_pinned(s, id)
-            && ((s.npins.max(0) + s.nsaved_pins) as usize) < PANEL_PINS_MAX
+            && ((s.npins.max(0) + s.nsaved_pins + s.pin_text as i32) as usize) < PANEL_PINS_MAX
         {
             s.saved_pins[s.nsaved_pins as usize] = id;
             s.nsaved_pins += 1;
@@ -6506,6 +6510,7 @@ fn saved_pens_put(s: &Settings, b: &mut Vec<u8>) {
         }
     }
     put_unless_default(b, "panel_saved_pens", &settings_saved_pins_text(s), "");
+    put_unless_default(b, "panel_text", if s.pin_text { "1" } else { "0" }, "0");
 }
 
 /// How many saved pens there are (Settings.nsaved, within its array).
@@ -6674,7 +6679,16 @@ pub fn settings_saved_pin_tool(s: &Settings, t: ToolKind) -> bool {
 
 /// The panel's pins, the tools' and the saved pens' together: at most PANEL_PINS_MAX.
 pub fn settings_pins_total(s: &Settings) -> i32 {
-    (s.npins.max(0) + s.nsaved_pins.max(0)).min(PANEL_PINS_MAX as i32)
+    (s.npins.max(0) + s.nsaved_pins.max(0) + s.pin_text as i32).min(PANEL_PINS_MAX as i32)
+}
+
+/// The Text tool pinned after the pens, or unpinned: false where the panel has no place left (settings_toggle_pin's).
+pub fn settings_toggle_text_pin(s: &mut Settings) -> bool {
+    if !s.pin_text && settings_pins_total(s) >= PANEL_PINS_MAX as i32 {
+        return false;
+    }
+    s.pin_text = !s.pin_text;
+    true
 }
 
 /// longer than any language= this build can use

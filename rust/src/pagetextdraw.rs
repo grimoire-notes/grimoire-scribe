@@ -332,6 +332,11 @@ fn rules_under(p: &Page, b: &TextBox, dpi: f32) -> Option<TextRules> {
     lyt_text_at(&doc, &vars, p.w, p.h, dpi, r.x + px_of(b, 0.5), r.y + px_of(b, 0.7))?.2.rules
 }
 
+fn room_of(p: &Page, b: &TextBox, dpi: f32) -> Room {
+    let end = if b.fixed_h() || b.region != 0 { let r = b.rect(); r.y + r.h } else { p.h };
+    Room { rules: rules_under(p, b, dpi), limit: end + 2 }
+}
+
 fn px_of(b: &TextBox, ems: f32) -> i32 {
     (b.em() * ems).round() as i32
 }
@@ -511,6 +516,30 @@ impl TextBoxLayout {
         let mid = l.baseline - self.cap(l) / 2;
         Some(TextTask { at: s, done, rect: Rect { x, y: mid - side / 2, w: side, h: side } })
     }
+    /// Where line l first reads otherwise than line m of o does (page px), None where they are the same.
+    fn first_unlike(&self, l: &TextLine, o: &TextBoxLayout, m: &TextLine) -> Option<i32> {
+        let ((p, s, f), (q, t, g)) = (self.para(l), o.para(m));
+        let same_head = f.scale == g.scale && f.block == g.block && f.field == g.field && f.task_at == g.task_at && (f.marker.1 - f.marker.0) == (g.marker.1 - g.marker.0);
+        if (l.top, l.baseline, l.shift, l.index == 0) != (m.top, m.baseline, m.shift, m.index == 0) || !same_head {
+            return Some(l.x0.min(m.x0));
+        }
+        let look = |f: &ParaLook, at: usize| f.parts.get(f.parts.partition_point(|q| q.end <= at)).filter(|q| q.start <= at).map_or(0, |q| q.look);
+        let (a, b) = (&p.as_bytes()[l.start - s..l.end - s], &q.as_bytes()[m.start - t..m.end - t]);
+        let at = (0..a.len().max(b.len())).find(|&i| a.get(i) != b.get(i) || look(f, l.start - s + i) != look(g, m.start - t + i))?;
+        // (the letter before it too: two that are set closer together)
+        let mut at = (l.start - s + at.min(a.len())).min(p.len());
+        while !p.is_char_boundary(at) {
+            at -= 1;
+        }
+        let before = p[l.start - s..at].char_indices().next_back().map_or(at, |(i, _)| l.start - s + i);
+        Some(self.px(l, self.x_units(l, before)))
+    }
+    /// What line l draws on from x to its end.
+    fn line_ink(&self, l: &TextLine, x: i32) -> Rect {
+        let side = self.em_px(l, 35).max(2);
+        let (top, foot) = (l.top.min(l.baseline - self.em_px(l, 100)) - 1, l.bottom.max(l.baseline + self.em_px(l, 45)) + 1);
+        Rect { x: x - side, y: top, w: (l.x1 - x).max(0) + 2 * side, h: foot - top }
+    }
     /// A capital's height on line l, px.
     fn cap(&self, l: &TextLine) -> i32 {
         self.em_px(l, font_page_metrics(self.sh.family).cap / (PAGE_EM / 100))
@@ -559,8 +588,7 @@ fn layout_as(p: &Page, i: usize, first: Option<usize>, dpi: f32) -> Option<Rc<Te
     if hit.is_some() {
         return hit;
     }
-    let limit = if b.fixed_h() || b.region != 0 { let r = b.rect(); r.y + r.h } else { p.h };
-    let d = Rc::new(make_layout(b, Room { rules: rules_under(p, b, dpi), limit: limit + 2 }, first, dpi));
+    let d = Rc::new(make_layout(b, room_of(p, b, dpi), first, dpi));
     LAYOUTS.with(|l| {
         let mut l = l.borrow_mut();
         if l.len() >= KEPT {
@@ -579,6 +607,45 @@ pub fn page_text_layout(p: &Page, id: u32, dpi: f32) -> Option<Rc<TextBoxLayout>
 /// Box `id` as it is read, though it is being typed in: where its links are when the typing is done.
 pub fn page_text_layout_plain(p: &Page, id: u32, dpi: f32) -> Option<Rc<TextBoxLayout>> {
     layout_as(p, page_text(p).iter().position(|b| b.id == id)?, None, dpi)
+}
+
+/// Box b laid out where it would be on page p while it is typed in, from its line `first` on: one that is not on the
+/// page (nothing is typed in it yet), or not as it is given.
+pub fn page_text_layout_typed(p: &Page, b: &TextBox, first: usize, dpi: f32) -> Rc<TextBoxLayout> {
+    if page_text_get(p, b.id) == Some(b) {
+        if let Some(d) = page_text(p).iter().position(|o| o.id == b.id).and_then(|i| layout_as(p, i, Some(first), dpi)) {
+            return d;
+        }
+    }
+    Rc::new(make_layout(b, room_of(p, b, dpi), Some(first), dpi))
+}
+
+/// What of the page changed from a box laid out as `was` to the same box as `now`, both as it is typed in: the lines
+/// that read otherwise, each from its first letter that does. Everything, where the box itself is another (its place, its
+/// width, its face or size, how its lines lie).
+pub fn page_text_lines_changed(was: &TextBoxLayout, now: &TextBoxLayout) -> Rect {
+    let box_of = |l: &TextBoxLayout| (l.b.x, l.b.y, l.b.w, l.b.size, l.b.face, l.b.align, l.b.flags, l.b.region, l.first, l.sh.marks);
+    if box_of(was) != box_of(now) {
+        return rect_union(was.bounds, now.bounds);
+    }
+    let mut out = RECT_EMPTY;
+    for i in 0..was.lines.len().max(now.lines.len()) {
+        let (a, b) = (was.lines.get(i), now.lines.get(i));
+        let x = match (a, b) {
+            (Some(a), Some(b)) => match now.first_unlike(b, was, a) {
+                Some(x) => x,
+                None => continue,
+            },
+            (Some(l), None) | (None, Some(l)) => l.x0,
+            _ => continue,
+        };
+        out = [(was, a), (now, b)].iter().filter_map(|(d, l)| l.map(|l| d.line_ink(l, x))).fold(out, rect_union);
+    }
+    if was.more != now.more {
+        // (the mark that there is more, under the last line)
+        out = [was, now].iter().filter_map(|d| d.lines.last().map(|l| d.line_ink(l, d.bounds.x))).fold(out, rect_union);
+    }
+    out
 }
 
 /// The box drawn at (x, y), the uppermost: its rectangle, or a line of it, is there.
@@ -645,6 +712,26 @@ pub fn page_text_new_box(p: &Page, x: i32, y: i32, dpi: f32) -> TextBox {
         b.size = b.size.min((t.pitch * 0.655 * T16 as f32) as u32).max(px(200) as u32 * T16 as u32);
     }
     b.set_rect(r);
+    b
+}
+
+/// The same for one whose width was drawn, from x0 to x1 at y: bound to no region, on the lines it lies over.
+pub fn page_text_new_box_across(p: &Page, x0: i32, x1: i32, y: i32, dpi: f32) -> TextBox {
+    let mut b = page_text_new_box(p, x0, y, dpi);
+    let least = lyt_mm_px(1000, dpi);
+    let r = b.rect();
+    let top = if b.region != 0 {
+        // (a region's box starts at the region's head: this one where it was drawn)
+        match rules_under(p, &b, dpi) {
+            Some(t) => t.y(t.at(y) - 1) + 1,
+            None => y - (b.em() * 0.6) as i32,
+        }
+    } else {
+        r.y
+    };
+    (b.region, b.cell) = (0, 0);
+    let x = x0.clamp(0, (p.w - least).max(0));
+    b.set_rect(Rect { x, y: top.max(0), w: (x1 - x).clamp(least, (p.w - x).max(least)), h: 0 });
     b
 }
 
