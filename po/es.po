@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Grimoire 1.0.0-beta\n"
 "Report-Msgid-Bugs-To: https://github.com/ganten1998/grimoire-scribe/issues\n"
-"POT-Creation-Date: 2026-12-21 20:11-0600\n"
+"POT-Creation-Date: 2026-12-24 03:42-0600\n"
 "PO-Revision-Date: 2026-10-20 08:02-0500\n"
 "Last-Translator: draft\n"
 "Language-Team: Spanish\n"
@@ -516,7 +516,6 @@ msgstr "Lo que hacen dos dedos hacia arriba"
 
 #. TRANSLATORS: (the keyboard shortcuts lists, about 1100 px at 44 px in bold) Ctrl+N in the Library: the
 #. New notebook sheet, as the top bar's New button.
-#. TRANSLATORS: the title of the sheet that makes a notebook, and its heading over the papers.
 #: rust/src/actions.rs rust/src/library.rs
 msgid "New notebook"
 msgstr "Cuaderno nuevo"
@@ -1180,6 +1179,102 @@ msgstr "Canal de actualizaciones: %s"
 #, c-format
 msgid "This app needs a newer Grimoire (%s)."
 msgstr "Esta app necesita una versión más reciente de Grimoire (%s)."
+
+#. TRANSLATORS: (Packages, an install's error) what was fetched is a widget's package or something else. No full
+#. stop.
+#: rust/src/apppkg.rs
+msgid "This repository is not an app package"
+msgstr "Este repositorio no es un paquete de app"
+
+#. TRANSLATORS: an app's install or update error. %s is a version of Grimoire.
+#: rust/src/apppkg.rs
+#, c-format
+msgid "This app needs Grimoire %s or newer."
+msgstr "Esta app necesita Grimoire %s o posterior."
+
+#. TRANSLATORS: an app's install or update error, on a device Grimoire has no name for.
+#: rust/src/apppkg.rs
+msgid "This app does not support your device."
+msgstr "Esta app no es compatible con tu dispositivo."
+
+#. TRANSLATORS: an app's install or update error. %s is the device's name, "Kindle Scribe (2024)".
+#: rust/src/apppkg.rs
+#, c-format
+msgid "This app does not support your device (%s)."
+msgstr "Esta app no es compatible con tu dispositivo (%s)."
+
+#. TRANSLATORS: a package's install or update error: the program that came is not the one its manifest names.
+#: rust/src/apppkg.rs rust/src/hwrpkg.rs rust/src/widgetpkg.rs
+msgid "The artifact's SHA-256 does not match the manifest."
+msgstr "El SHA-256 del archivo no coincide con el del manifiesto."
+
+#. TRANSLATORS: an app's install or update error.
+#: rust/src/apppkg.rs
+msgid "The app's icon was not downloaded."
+msgstr "No se descargó el icono de la app."
+
+#. TRANSLATORS: an app's install or update error. The numbers are its icon's size in bytes, as it came and
+#. as the package's manifest gives it.
+#: rust/src/apppkg.rs
+#, c-format
+msgid "The icon is %s bytes, not %s."
+msgstr "El icono ocupa %s bytes, no %s."
+
+#. TRANSLATORS: an app's install or update error: the icon that came is not the one its manifest names.
+#: rust/src/apppkg.rs
+msgid "The icon's SHA-256 does not match the manifest."
+msgstr "El SHA-256 del icono no coincide con el del manifiesto."
+
+#. TRANSLATORS: an app's install error: as many as Grimoire keeps are installed.
+#: rust/src/apppkg.rs
+msgid "No more app packages can be installed."
+msgstr "No se pueden instalar más paquetes de apps."
+
+#. TRANSLATORS: an app's install or update error (the storage would not take it, as in those that follow).
+#: rust/src/apppkg.rs
+msgid "Could not make the app's folder."
+msgstr "No se pudo crear la carpeta de la app."
+
+#. TRANSLATORS: a package's install or update error. The manifest is the package's description, package.yaml.
+#: rust/src/apppkg.rs rust/src/widgetpkg.rs
+msgid "Could not write the manifest."
+msgstr "No se pudo guardar el manifiesto."
+
+#. TRANSLATORS: a package's install or update error. The artifact is the package's program.
+#: rust/src/apppkg.rs rust/src/widgetpkg.rs
+msgid "Could not make the artifact's folder."
+msgstr "No se pudo crear la carpeta del archivo."
+
+#. TRANSLATORS: a package's install or update error. The artifact is the package's program.
+#: rust/src/apppkg.rs rust/src/widgetpkg.rs
+msgid "Could not write the artifact."
+msgstr "No se pudo guardar el archivo."
+
+#. TRANSLATORS: an app's install or update error.
+#: rust/src/apppkg.rs
+msgid "Could not make the icon's folder."
+msgstr "No se pudo crear la carpeta del icono."
+
+#. TRANSLATORS: an app's install or update error.
+#: rust/src/apppkg.rs
+msgid "Could not write the app's icon."
+msgstr "No se pudo guardar el icono de la app."
+
+#. TRANSLATORS: a package's update error: the version it replaces could not be renamed.
+#: rust/src/apppkg.rs rust/src/hwrpkg.rs rust/src/widgetpkg.rs
+msgid "Could not move the installed version aside."
+msgstr "No se pudo apartar la versión instalada."
+
+#. TRANSLATORS: an app's install or update error. %s is the system's own error, in English.
+#: rust/src/apppkg.rs
+#, c-format
+msgid "Could not put the app in place: %s"
+msgstr "No se pudo colocar la app en su sitio: %s"
+
+#. TRANSLATORS: an app's install, update or removal error. The index is the list of the installed apps.
+#: rust/src/apppkg.rs
+msgid "Could not save the app index."
+msgstr "No se pudo guardar el índice de apps."
 
 #. TRANSLATORS: (also) a toast (one line of about 1000 px at 44 px in bold): the picture picked for Use as
 #. template, Use as photo or a sheet's From a file... is bigger than Grimoire takes as a template or a photo,
@@ -5460,6 +5555,63 @@ msgstr "no existe ese cuaderno"
 msgid "use the address shown on the Kindle"
 msgstr "usa la dirección que muestra el Kindle"
 
+#. TRANSLATORS: a recognizer's install error: what was fetched is another kind of package. A recognizer reads
+#. handwriting for Find. No full stop.
+#: rust/src/hwrpkg.rs
+msgid "This repository is not a recognizer package"
+msgstr "Este repositorio no es un paquete de reconocedor"
+
+#. TRANSLATORS: a recognizer's install or update error. %s is a version of Grimoire.
+#: rust/src/hwrpkg.rs
+#, c-format
+msgid "This recognizer needs Grimoire %s or newer."
+msgstr "Este reconocedor necesita Grimoire %s o posterior."
+
+#. TRANSLATORS: a recognizer's install or update error.
+#: rust/src/hwrpkg.rs
+msgid "This recognizer does not support your device."
+msgstr "Este reconocedor no es compatible con tu dispositivo."
+
+#. TRANSLATORS: a recognizer's install or update error. The model is what it reads handwriting with. %s is what is
+#. wrong with the file, in English.
+#: rust/src/hwrpkg.rs
+#, c-format
+msgid "The recognizer's model does not read: %s."
+msgstr "No se puede leer el modelo del reconocedor: %s."
+
+#. TRANSLATORS: a recognizer's install or update error. The language model is what it knows of a language's
+#. words. %s is what is wrong with the file, in English.
+#: rust/src/hwrpkg.rs
+#, c-format
+msgid "The recognizer's language model does not read: %s."
+msgstr "No se puede leer el modelo de lenguaje del reconocedor: %s."
+
+#. TRANSLATORS: a recognizer's install error: as many as Grimoire keeps are installed.
+#: rust/src/hwrpkg.rs
+msgid "No more recognizers can be installed."
+msgstr "No se pueden instalar más reconocedores."
+
+#. TRANSLATORS: a recognizer's install or update error (the storage would not take it).
+#: rust/src/hwrpkg.rs
+msgid "Could not make the recognizer's folder."
+msgstr "No se pudo crear la carpeta del reconocedor."
+
+#. TRANSLATORS: a recognizer's install or update error (the storage would not take it).
+#: rust/src/hwrpkg.rs
+msgid "Could not write the recognizer."
+msgstr "No se pudo guardar el reconocedor."
+
+#. TRANSLATORS: a recognizer's install or update error. %s is the system's own error, in English.
+#: rust/src/hwrpkg.rs
+#, c-format
+msgid "Could not put the recognizer in place: %s"
+msgstr "No se pudo colocar el reconocedor en su sitio: %s"
+
+#. TRANSLATORS: a recognizer's install or update error: its files are there, but do not read as a recognizer's.
+#: rust/src/hwrpkg.rs
+msgid "The recognizer did not install."
+msgstr "El reconocedor no se instaló."
+
 #. TRANSLATORS: the keyboard's named keys, in bold at 44 px: shift (250 px wide), delete
 #. (261), the space bar (355), and Cancel and Done (250).
 #: rust/src/keyboard.rs
@@ -6335,8 +6487,6 @@ msgctxt "layout tab"
 msgid "Page"
 msgstr "Página"
 
-#. TRANSLATORS: the title of the sheet that composes a page from regions (each a paper, a heading, a checklist,
-#. a calendar...), opened from the Custom layout tile of the paper pickers.
 #: rust/src/layoutbuild.rs
 msgid "Custom layout"
 msgstr "Diseño a medida"
@@ -7219,8 +7369,6 @@ msgid_plural "%d pages, %s"
 msgstr[0] "%d página, %s"
 msgstr[1] "%d páginas, %s"
 
-#. TRANSLATORS: the sheet a folder's menu opens (a row of 1470 px at 44 px in bold, Icon & picture...), where
-#. its card gets an icon or a picture: its title, about 1400 px at 56 px.
 #: rust/src/library.rs
 msgid "Folder icon"
 msgstr "Icono de la carpeta"
@@ -7250,8 +7398,6 @@ msgstr "Imagen: %s"
 msgid "Picture..."
 msgstr "Imagen..."
 
-#. TRANSLATORS: the sheet the folder icon sheet's Picture... button opens: the pictures in grimoire/photos/ its
-#. card can show (about 1400 px at 56 px).
 #: rust/src/library.rs
 msgid "Folder picture"
 msgstr "Imagen de la carpeta"
@@ -8226,7 +8372,7 @@ msgid "Exit"
 msgstr "Salir"
 
 #. TRANSLATORS: (Settings) the row that opens the Font sheet, with the font in use by its short name,
-#. never translated ("Terminess", "Atkinson", "Noto Sans", "Literata"; one of your own fonts by its
+#. never translated ("Terminess", "Atkinson", "Noto Sans", "Literata", "Cozette", "creep2"; one of your own fonts by its
 #. family's name, cut short if it is long), or in Gothic with no font chosen the sheet's "Theme's own".
 #: rust/src/library.rs
 #, c-format
@@ -9427,6 +9573,42 @@ msgid ""
 "used."
 msgstr ""
 
+#. TRANSLATORS: (Settings > Updates and the Package Store; two lines, about 1200 px at 30 px) the Store's list
+#. of packages could not be used.
+#: rust/src/packagestore.rs
+msgid "The Store catalog is too large."
+msgstr "El catálogo de la Tienda es demasiado grande."
+
+#. TRANSLATORS: (Settings > Updates and the Package Store; two lines, about 1200 px at 30 px) the Store's list
+#. of packages could not be used. JSON is the form such a file is written in.
+#: rust/src/packagestore.rs
+msgid "The Store catalog is not valid JSON."
+msgstr "El catálogo de la Tienda no es un JSON válido."
+
+#. TRANSLATORS: (Settings > Updates and the Package Store; two lines, about 1200 px at 30 px) the Store's list
+#. of packages could not be used: it is not laid out as one.
+#: rust/src/packagestore.rs
+msgid "The Store catalog is not an object."
+msgstr "El catálogo de la Tienda no es un objeto JSON."
+
+#. TRANSLATORS: (Settings > Updates and the Package Store; two lines, about 1200 px at 30 px) the Store's list
+#. of packages is of a later form.
+#: rust/src/packagestore.rs
+msgid "This Store catalog needs a newer Grimoire."
+msgstr "Este catálogo de la Tienda necesita un Grimoire más reciente."
+
+#. TRANSLATORS: (Settings > Updates and the Package Store; two lines, about 1200 px at 30 px) the Store's list
+#. of packages could not be used.
+#: rust/src/packagestore.rs
+msgid "The Store catalog has no packages list."
+msgstr "El catálogo de la Tienda no tiene lista de paquetes."
+
+#. TRANSLATORS: (Settings > Updates and the Package Store; two lines, about 1200 px at 30 px) the Store's list
+#. of packages is empty for this version.
+#: rust/src/packagestore.rs
+msgid "The Store catalog has no packages that this Grimoire can show."
+msgstr "El catálogo de la Tienda no tiene paquetes que este Grimoire pueda mostrar."
+
 #: rust/src/packagestore.rs
 msgid "No saved catalog. Connect to the Internet, then tap Refresh."
 msgstr "No hay catálogo guardado. Conéctate a Internet y toca Recargar."
@@ -9490,7 +9672,12 @@ msgstr "Escribe un repositorio de GitHub o una dirección .yaml."
 msgid "Looking up the repository..."
 msgstr "Buscando el repositorio..."
 
+#. TRANSLATORS: the Package Store, an install's error in Developer mode: what was fetched is no package.
 #: rust/src/packagestore.rs
+msgid "The manifest is neither an app, a widget nor a recognizer package."
+msgstr "El manifiesto no es de una app, un widget ni un reconocedor."
+
+#: rust/src/packagestore.rs rust/src/widgetpkgui.rs
 msgid "The manifest names no artifact that can be downloaded."
 msgstr "El manifiesto no indica ningún archivo que se pueda descargar."
 
@@ -9503,6 +9690,10 @@ msgid "Downloading the package icon..."
 msgstr "Descargando el icono del paquete..."
 
 #: rust/src/packagestore.rs
+msgid "The Store does not know this package kind."
+msgstr "La Tienda no conoce este tipo de paquete."
+
+#: rust/src/packagestore.rs rust/src/widgetpkgui.rs
 msgid "The package's manifest was lost."
 msgstr "Se perdió el manifiesto del paquete."
 
@@ -9518,10 +9709,6 @@ msgstr "Ese paquete ya no está en la Tienda."
 msgid "The package's files are not the ones the Store's catalog lists."
 msgstr ""
 "El paquete no indica ningún texto de licencia que la Tienda pueda leer."
-
-#: rust/src/packagestore.rs
-msgid "The Store does not know this package kind."
-msgstr "La Tienda no conoce este tipo de paquete."
 
 #: rust/src/packagestore.rs
 #, c-format
@@ -9574,7 +9761,7 @@ msgstr ""
 msgid "Updated"
 msgstr "Actualizado"
 
-#: rust/src/packagestore.rs
+#: rust/src/packagestore.rs rust/src/widgetpkgui.rs
 msgid "That repository has no package.yaml."
 msgstr "Ese repositorio no tiene package.yaml."
 
@@ -9727,7 +9914,7 @@ msgid "by"
 msgstr "por"
 
 #. TRANSLATORS: the Package Store's trust page. %s is the package kind (app or widget).
-#: rust/src/packagestore.rs
+#: rust/src/packagestore.rs rust/src/widgetpkgui.rs
 #, c-format
 msgid ""
 "You MUST trust the author of this package. Grimoire does not review, vet, or "
@@ -11321,12 +11508,334 @@ msgctxt "date"
 msgid "%s %d"
 msgstr "%2$d %1$s"
 
+#. TRANSLATORS: (Packages, an install's error) what was fetched is an app's package or something else. No full
+#. stop.
+#: rust/src/widgetpkg.rs
+msgid "This repository is not a widget package"
+msgstr "Este repositorio no es un paquete de widget"
+
+#. TRANSLATORS: a widget's install or update error. %s is a version of Grimoire.
+#: rust/src/widgetpkg.rs
+#, c-format
+msgid "This widget needs Grimoire %s or newer."
+msgstr "Este widget necesita Grimoire %s o posterior."
+
+#. TRANSLATORS: a widget's install or update error, on a device Grimoire has no name for.
+#: rust/src/widgetpkg.rs
+msgid "This widget does not support your device."
+msgstr "Este widget no es compatible con tu dispositivo."
+
+#. TRANSLATORS: a widget's install or update error. %s is the device's name, "Kindle Scribe (2024)".
+#: rust/src/widgetpkg.rs
+#, c-format
+msgid "This widget does not support your device (%s)."
+msgstr "Este widget no es compatible con tu dispositivo (%s)."
+
+#. TRANSLATORS: a package's install or update error (Packages, the Package Store, Settings > Updates; two lines, about
+#. 1400 px at 30 px): the Store's signed catalog took back this build of it.
+#: rust/src/widgetpkg.rs
+msgid ""
+"The Package Store withdrew this build of the package, so it cannot be "
+"installed."
+msgstr "La Tienda de paquetes retiró esta versión del paquete, así que no se puede instalar."
+
+#. TRANSLATORS: a package's install or update error (Packages, the Package Store, Settings > Updates; two lines,
+#. about 1400 px at 30 px). The artifact is the package's program, one file. The numbers are its size in bytes, as
+#. it came and as the package's manifest gives it.
+#: rust/src/widgetpkg.rs
+#, c-format
+msgid "The artifact is %s bytes, not %s."
+msgstr "El archivo del paquete ocupa %s bytes, no %s."
+
+#. TRANSLATORS: a widget's install error: as many as Grimoire keeps are installed.
+#: rust/src/widgetpkg.rs
+msgid "No more widget packages can be installed."
+msgstr "No se pueden instalar más paquetes de widgets."
+
+#. TRANSLATORS: a package's install or update error (the storage would not take it, as in those that follow).
+#: rust/src/widgetpkg.rs
+msgid "Could not make the package's folder."
+msgstr "No se pudo crear la carpeta del paquete."
+
+#. TRANSLATORS: a package's install or update error. %s is the system's own error, in English.
+#: rust/src/widgetpkg.rs
+#, c-format
+msgid "Could not put the package in place: %s"
+msgstr "No se pudo colocar el paquete en su sitio: %s"
+
+#. TRANSLATORS: a package's install, update or removal error. The index is the list of the installed widgets.
+#: rust/src/widgetpkg.rs
+msgid "Could not save the package index."
+msgstr "No se pudo guardar el índice de paquetes."
+
+#. TRANSLATORS: (Packages, an install's error; Settings > Updates) the address begins with something else
+#. than https://.
+#: rust/src/widgetpkg.rs
+msgid "Only https addresses can be fetched."
+msgstr "Solo se puede descargar de direcciones https."
+
+#. TRANSLATORS: (Packages, an install's error; Settings > Updates) the program that downloads could not be run.
+#: rust/src/widgetpkg.rs
+msgid "Could not start the fetcher."
+msgstr "No se pudo iniciar el programa de descargas."
+
+#. TRANSLATORS: (Packages, an install's error; Settings > Updates) the program that downloads could not be
+#. given its pipe (a channel between two programs).
+#: rust/src/widgetpkg.rs
+msgid "Could not make the fetcher's pipe."
+msgstr "No se pudo crear la tubería del programa de descargas."
+
+#. TRANSLATORS: (Packages, an install's error; Settings > Updates) a file on the server is too large.
+#: rust/src/widgetpkg.rs
+msgid "The answer is larger than the package manager accepts."
+msgstr "La respuesta es más grande de lo que acepta el gestor de paquetes."
+
+#. TRANSLATORS: (Packages, an install's error) the repository's server sent no answer before the
+#. fetch's time ran out. After a failed curl run, " (curl exited N)." and curl's own error text
+#. follow it, in English.
+#: rust/src/widgetpkg.rs
+msgid "The repository did not answer in time."
+msgstr "El repositorio no respondió a tiempo."
+
+#. TRANSLATORS: (Packages, an install's error) the device has no curl program, the fetcher packages
+#. are downloaded with. "curl" is a program's name, never translated. " (curl exited 127)."
+#. follows it, in English.
+#: rust/src/widgetpkg.rs
+msgid "The Kindle has no curl to fetch packages with."
+msgstr "El Kindle no tiene curl para descargar paquetes."
+
+#. TRANSLATORS: (Packages, an install's error) a download from a package's repository failed. No
+#. full stop: " (curl exited N)." or " (curl exited N): " and curl's own error text follow it,
+#. in English.
+#: rust/src/widgetpkg.rs
+msgid "Could not fetch the repository"
+msgstr "No se pudo consultar el repositorio"
+
+#. TRANSLATORS: (Packages, an install's error) nothing was typed. ".yaml" is how a file's name ends.
+#: rust/src/widgetpkg.rs rust/src/widgetpkgui.rs
+msgid "Enter a repository or a .yaml address."
+msgstr "Escribe un repositorio o una dirección .yaml."
+
+#. TRANSLATORS: (Packages, an install's error) what was typed is longer than an address may be.
+#: rust/src/widgetpkg.rs
+msgid "That address is too long."
+msgstr "Esa dirección es demasiado larga."
+
+#. TRANSLATORS: (Packages, an install's error) what was typed is an address of something else than a .yaml
+#. file.
+#: rust/src/widgetpkg.rs
+msgid "The address must end in .yaml."
+msgstr "La dirección debe terminar en .yaml."
+
+#. TRANSLATORS: (Packages, an install's error) what was typed begins with a slash. user/repo is how GitHub names
+#. a repository.
+#: rust/src/widgetpkg.rs
+msgid "Enter user/repo, not a path."
+msgstr "Escribe usuario/repo, no una ruta."
+
+#. TRANSLATORS: (Packages, an install's error) what was typed is neither. user/repo is how GitHub names a
+#. repository.
+#: rust/src/widgetpkg.rs
+msgid "Enter user/repo or an https .yaml address."
+msgstr "Escribe usuario/repo o una dirección https .yaml."
+
+#. TRANSLATORS: (Packages, an install's error) what was typed has the form user/repo.
+#: rust/src/widgetpkg.rs
+msgid "That GitHub name has a character it cannot have."
+msgstr "Ese nombre de GitHub tiene un carácter no permitido."
+
+#. TRANSLATORS: the title of an installed widget's page (Manage widgets, a widget).
+#: rust/src/widgetpkgui.rs
+msgid "Widget package"
+msgstr "Paquete de widget"
+
+#. TRANSLATORS: the title of an installed app's page (Manage apps, an app).
+#: rust/src/widgetpkgui.rs
+msgid "App package"
+msgstr "Paquete de app"
+
+#. TRANSLATORS: the title of the page that asks for a widget's repository.
+#: rust/src/widgetpkgui.rs
+msgid "Install a widget"
+msgstr "Instalar un widget"
+
+#. TRANSLATORS: the title of the page that asks for an app's repository.
+#: rust/src/widgetpkgui.rs
+msgid "Install an app"
+msgstr "Instalar una app"
+
+#. TRANSLATORS: the title of the page with one widget's own settings.
+#: rust/src/widgetpkgui.rs
+msgid "Widget settings"
+msgstr "Ajustes del widget"
+
+#. TRANSLATORS: the title of the page with one app's own settings.
+#: rust/src/widgetpkgui.rs
+msgid "App settings"
+msgstr "Ajustes de la app"
+
+#. TRANSLATORS: over the keyboard's text line, where the repository of a widget to install is typed.
+#: rust/src/widgetpkgui.rs
+msgid "Widget repository"
+msgstr "Repositorio del widget"
+
+#. TRANSLATORS: over the keyboard's text line, where the repository of an app to install is typed.
+#: rust/src/widgetpkgui.rs
+msgid "App repository"
+msgstr "Repositorio de la app"
+
+#. TRANSLATORS: Manage widgets, in place of the list (one or two lines, about 1500 px at 30 px).
+#: rust/src/widgetpkgui.rs
+msgid "No widget packages are installed."
+msgstr "No hay paquetes de widgets instalados."
+
+#. TRANSLATORS: Manage apps, in place of the list (one or two lines, about 1500 px at 30 px).
+#: rust/src/widgetpkgui.rs
+msgid "No app packages are installed."
+msgstr "No hay paquetes de apps instalados."
+
+#. TRANSLATORS: Manage widgets after Update all, when each widget was installed by hand (one line, about
+#. 1500 px at 30 px).
+#: rust/src/widgetpkgui.rs
+msgid "No widget packages have a repository to update from."
+msgstr "Ningún paquete de widget tiene un repositorio del que actualizarse."
+
+#. TRANSLATORS: Manage apps after Update all, when each app was installed by hand (one line, about 1500 px
+#. at 30 px).
+#: rust/src/widgetpkgui.rs
+msgid "No app packages have a repository to update from."
+msgstr "Ningún paquete de app tiene un repositorio del que actualizarse."
+
+#. TRANSLATORS: on the page of a widget's own settings, when the storage would not take a change (one line,
+#. about 1500 px at 40 px).
+#: rust/src/widgetpkgui.rs
+msgid "Could not save the widget's settings."
+msgstr "No se pudieron guardar los ajustes del widget."
+
+#. TRANSLATORS: on the page of an app's own settings, when the storage would not take a change (one line,
+#. about 1500 px at 40 px).
+#: rust/src/widgetpkgui.rs
+msgid "Could not save the app's settings."
+msgstr "No se pudieron guardar los ajustes de la app."
+
+#. TRANSLATORS: Manage widgets after Update all (one line, about 1500 px at 30 px, as those that follow).
+#: rust/src/widgetpkgui.rs
+msgid "All widget packages are up to date."
+msgstr "Todos los paquetes de widgets están actualizados."
+
+#. TRANSLATORS: Manage apps after Update all.
+#: rust/src/widgetpkgui.rs
+msgid "All app packages are up to date."
+msgstr "Todos los paquetes de apps están actualizados."
+
+#. TRANSLATORS: Manage widgets after Update all: %d widgets have their newest version now.
+#: rust/src/widgetpkgui.rs
+#, c-format
+msgid "Updated %d widget package."
+msgid_plural "Updated %d widget packages."
+msgstr[0] "Se actualizó %d paquete de widget."
+msgstr[1] "Se actualizaron %d paquetes de widgets."
+
+#. TRANSLATORS: Manage apps after Update all: %d apps have their newest version now.
+#: rust/src/widgetpkgui.rs
+#, c-format
+msgid "Updated %d app package."
+msgid_plural "Updated %d app packages."
+msgstr[0] "Se actualizó %d paquete de app."
+msgstr[1] "Se actualizaron %d paquetes de apps."
+
+#. TRANSLATORS: Manage widgets after Update all: the first %d were updated, the second %d could not be. The
+#. plural is the first number's (it can be 0).
+#: rust/src/widgetpkgui.rs
+#, c-format
+msgid "Updated %d widget package; %d failed."
+msgid_plural "Updated %d widget packages; %d failed."
+msgstr[0] "Se actualizó %d paquete de widget; fallidos: %d."
+msgstr[1] "Se actualizaron %d paquetes de widgets; fallidos: %d."
+
+#. TRANSLATORS: Manage apps after Update all: the first %d were updated, the second %d could not be. The
+#. plural is the first number's (it can be 0).
+#: rust/src/widgetpkgui.rs
+#, c-format
+msgid "Updated %d app package; %d failed."
+msgid_plural "Updated %d app packages; %d failed."
+msgstr[0] "Se actualizó %d paquete de app; fallidos: %d."
+msgstr[1] "Se actualizaron %d paquetes de apps; fallidos: %d."
+
+#. TRANSLATORS: the question before a widget is removed (up to six lines, about 1500 px at 40 px). %s is its
+#. name. "Your layout" is where the other widgets stand.
+#: rust/src/widgetpkgui.rs
+#, c-format
+msgid ""
+"Remove %s? Its widget is closed and its files are deleted. Its saved data "
+"(its settings and what it stored) is deleted too, unless you keep it. Your "
+"layout is kept."
+msgstr "¿Quitar %s? Su widget se cierra y sus archivos se borran. También se borran sus datos guardados (sus ajustes y lo que almacenó), salvo que los conserves. Tu disposición se conserva."
+
+#. TRANSLATORS: the question before an app is removed (up to six lines, about 1500 px at 40 px). %s is its
+#. name. "Your layout" is where the widgets and the other apps stand.
+#: rust/src/widgetpkgui.rs
+#, c-format
+msgid ""
+"Remove %s? Its app is closed and its files are deleted. Its saved data (its "
+"settings and what it stored) is deleted too, unless you keep it. Your layout "
+"is kept."
+msgstr "¿Quitar %s? Su app se cierra y sus archivos se borran. También se borran sus datos guardados (sus ajustes y lo que almacenó), salvo que los conserves. Tu disposición se conserva."
+
+#. TRANSLATORS: (Packages) Check for updates on a package whose files were put on the device by hand.
+#: rust/src/widgetpkgui.rs
+msgid "This package was installed by hand; there is no repository to check."
+msgstr "Este paquete se instaló a mano; no hay un repositorio que consultar."
+
+#. TRANSLATORS: (Packages) Update all, while a package's repository is asked for its newest version. %s is the
+#. package's name; (%d/%d) is which of how many.
+#: rust/src/widgetpkgui.rs
+#, c-format
+msgid "Checking %s... (%d/%d)"
+msgstr "Comprobando %s... (%d/%d)"
+
+#. TRANSLATORS: (Packages) after Update all, when nothing could be updated (one line, about 1500 px at 30 px).
+#. %s is why the last one could not: a sentence of its own.
+#: rust/src/widgetpkgui.rs
+#, c-format
+msgid "Could not update: %s"
+msgstr "No se pudo actualizar: %s"
+
 #. TRANSLATORS: the Packages page's note after Update all (one or two lines, about 1500 px at 30 px), after
 #. what was updated: %d updates change a package's permissions, source or author and were not installed.
 #: rust/src/widgetpkgui.rs
 #, c-format
 msgid "%d need your approval: open each and tap Check for updates."
 msgstr ""
+
+#. TRANSLATORS: (Packages, an update's error) the repository now holds a package of another id.
+#: rust/src/widgetpkgui.rs
+msgid "The repository no longer names the installed package."
+msgstr "El repositorio ya no contiene el paquete instalado."
+
+#. TRANSLATORS: (Packages) during Update all. %s is a package's name.
+#: rust/src/widgetpkgui.rs
+#, c-format
+msgid "%s is up to date."
+msgstr "%s: ya está actualizado."
+
+#. TRANSLATORS: (Packages) after Check for updates on a package's page (one line, about 1500 px at
+#. 40 px). %s is its name, (%s) the version it has.
+#: rust/src/widgetpkgui.rs
+#, c-format
+msgid "%s is up to date (%s)."
+msgstr "%s: ya está actualizado (%s)."
+
+#. TRANSLATORS: (Packages, an install's error) the app's file is no longer there when its icon has come.
+#: rust/src/widgetpkgui.rs
+msgid "The app's download was lost."
+msgstr "Se perdió la descarga de la app."
+
+#. TRANSLATORS: (Packages, an install's error) the package names an address for its license, and
+#. there is none to try there.
+#: rust/src/widgetpkgui.rs
+msgid "The manifest's license address could not be fetched."
+msgstr "No se pudo descargar la licencia que indica el manifiesto."
 
 #: rust/src/widgetpkgui.rs
 msgid "Settings reset to defaults."
@@ -11406,6 +11915,13 @@ msgstr ""
 #: rust/src/widgetpkgui.rs
 msgid "Tap Done on the keyboard to install."
 msgstr "Toca Listo en el teclado para instalar."
+
+#. TRANSLATORS: the page that asks whether to install a package, its first line (up to two lines, about
+#. 1500 px at 40 px). %s are the package's name, its author's name and its version.
+#: rust/src/widgetpkgui.rs
+#, c-format
+msgid "%s by %s, version %s."
+msgstr "%s, por %s, versión %s."
 
 #: rust/src/widgetpkgui.rs
 msgid "I trust this author, continue"
@@ -11866,10 +12382,6 @@ msgstr "Copiado"
 #~ msgid "%s is not a key here; kept for a machine that has it"
 #~ msgstr "%s no es una tecla de aquí; se guarda para una máquina que la tenga"
 
-#, c-format
-#~ msgid "Couldn't delete %s"
-#~ msgstr "No se pudo borrar %s"
-
 #, fuzzy
 #~ msgid "Linked to"
 #~ msgstr "Enlazado con %s."
@@ -12089,9 +12601,6 @@ msgstr "Copiado"
 #~ msgid "Move undone: the pages are back in their order."
 #~ msgstr "Movimiento deshecho: las páginas vuelven a su orden."
 
-#~ msgid "Could not add those pages: none was added."
-#~ msgstr "No se pudieron añadir esas páginas: no se añadió ninguna."
-
 #, c-format
 #~ msgid "Added %d page: it is page %d."
 #~ msgid_plural "Added %d pages: they start at page %d."
@@ -12153,9 +12662,6 @@ msgstr "Copiado"
 
 #~ msgid "No link made."
 #~ msgstr "No se creó el enlace."
-
-#~ msgid "Could not save the links: that change was not undone."
-#~ msgstr "No se pudieron guardar los enlaces: el cambio no se deshizo."
 
 #~ msgid "Could not save the links: that change was not redone."
 #~ msgstr "No se pudieron guardar los enlaces: el cambio no se rehízo."
