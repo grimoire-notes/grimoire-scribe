@@ -2927,11 +2927,13 @@ reader's sidecar is the folder the Kindle's reader or KOReader keeps beside a bo
 entry holds it so that it comes back with its book. When the item is no longer in the entry but the sidecar is
 (its book went back while another writer took the sidecar's name), the entry is the sidecar's: listed by its name,
 and restored to `from=`'s folder under that name only, never numbered. Its record then names the book as it went
-back: when the book came back numbered, Grimoire renamed the sidecar in the entry to the new stem and wrote the
-record anew (`from=documents/Books/Dune 2.pdf`, `with=Dune 2.sdr`), first at `.grimoire-trash-new` in the entry
-and then renamed over `.grimoire-trash`; a `.grimoire-trash-new` a crash left is removed by the next rewrite and
-is no record. When the sidecar could not take the new stem there, the record is written without `with=`, and the
-entry restores nothing.
+back. A book that goes back numbered has that record (`from=documents/Books/Dune 2.pdf`, `with=Dune 2.sdr`)
+written before it goes, at `.grimoire-trash-new` in the entry; when its sidecar stays, Grimoire renames the
+sidecar in the entry to the new stem and then the new record over `.grimoire-trash`, and when it does not, the new
+record goes with the old one. A `.grimoire-trash-new` a crash left counts as the entry's record when the book is no
+longer in the entry and its sidecar is, under either stem: the entry is listed under the new one, and Restore first
+brings the renames to their end (2.5). Any other `.grimoire-trash-new` is no record and is removed. When the sidecar
+could not take the new stem there, the record is written without `with=`, and the entry restores nothing.
 
 Restore puts a file or folder back in the folder `from=` names, when that folder is still there, no import
 holds it, and it is inside Grimoire's `import/`, `templates/`, `photos/` or `fonts/` (2.4: or `stickers/` or
@@ -2942,7 +2944,7 @@ the stem the item went back under (`Dune 2.sdr` beside `Dune 2.pdf`). The item a
 the first name free for both: a number whose sidecar name is taken in the folder is passed over as a taken name
 is. When the sidecar cannot follow all the same (another writer between), the item stays back, and the record and
 the sidecar stay in the entry. An entry that still holds anything besides its record once the item is back keeps
-the record. Then the record and the emptied `files-...` folder are removed: the only removal the
+the record, and is listed by the first name it holds (2.5; before, by its item's). Then the record and the emptied `files-...` folder are removed: the only removal the
 trash sees but Empty trash's. Anything put into that folder by hand stays there, in a folder with no record. A record
 whose `from=` is `grimoire/notebooks/<id>` over a folder named `<id>` restores that notebook, as `<id>-<time>` does
 (2.2 writes notebooks in the old form; the record form is read so a later version may write it).

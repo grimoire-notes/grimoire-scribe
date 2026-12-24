@@ -3778,14 +3778,17 @@ Photos sheets' From a file... tile (issue #146, "From a file... and Use as templ
   taken in the folder (a lone sidecar of no book, which Files cannot list or free) is passed over as a taken name
   is ("Name 2.pdf" with "Name 2.sdr"). Only another writer between that look and the move, or a failure, parts them
   (`Restored::Parted`): the book is back, and the sidecar stays in the entry for that book as it came back, renamed
-  there to the stem of the book's name and the record written anew under the book's new path (`park_sidecar`,
-  `rewrite_record`: at a dot-name of the entry's, then renamed over the record). The entry is listed then by the
+  there to the stem of the book's name and the record written anew under the book's new path (`park_sidecar`). The
+  new record stands at a dot-name of the entry's before a book goes back numbered (`write_record_new`), and is
+  renamed over the old one last, so a stop in between (a crash) leaves enough to go on from: with the book out of the
+  entry and the sidecar in it, the new record counts (`left_record`) and the next Restore brings the renames to their
+  end (`settle_record`); with the book still there it is removed. The entry is listed then by the
   sidecar's name (`trash_record` gives the record of what is left) and goes back beside that book only, at that
   name, once it is free; never at the old stem, beside a book that is not its own. When it cannot take that name in
   the entry, the record is written without `with=` and the entry restores nothing (Empty trash and Delete for good
   remove it). Files says nothing more than the book's toast; the entry left in the Trash place is the sign. An entry
   that still holds anything once its item is back keeps its record (told as Parted), so no entry is ever left
-  without one. Cut off between the book and its sidecar (a crash), the book is in the trash and the sidecar where
+  without one, and is listed by the first name it holds. Cut off between the book and its sidecar (a crash), the book is in the trash and the sidecar where
   it was, and Restore puts the book back beside it (it moves the sidecar only when it is in the entry).
 - **Never an overwrite.** Every rename is `renameat2(RENAME_NOREPLACE)` (by `syscall`, so no C library wrapper is
   needed). Where the storage refuses the flag or the kernel lacks the call (EINVAL, ENOSYS), and on the Mac, a

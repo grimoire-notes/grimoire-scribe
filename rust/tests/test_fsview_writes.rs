@@ -1124,6 +1124,89 @@ fn a_parted_restore_keeps_the_sidecar_for_its_book() {
     fsview_sidecar_seam(None);
 }
 
+// A restore stopped on the way, as a crash would stop it (issue #486), of a book that goes back numbered because another
+// book has its name now. Stopped with the book back and its sidecar not moved yet, or with the sidecar parked under the
+// book's new stem and the new record not over the old one yet: the entry is listed as the sidecar's under the new stem,
+// and its Restore puts it beside its own book, never beside the other. Stopped before the book went, the record written
+// for it is no record: the entry is the book's, whole.
+fn a_restore_cut_off_leaves_the_sidecar_for_its_book() {
+    let (root, g) = tree();
+    let bk = format!("{root}/documents/Books");
+    std::fs::create_dir_all(format!("{bk}/Name.sdr")).unwrap();
+    std::fs::write(format!("{bk}/Name.sdr/data"), b"its own").unwrap();
+    std::fs::write(format!("{bk}/Name.epub"), b"epub").unwrap();
+    let st = open(&root, &g);
+    let entry = |e: &[u8]| format!("{g}/trash/{}", String::from_utf8_lossy(e));
+    let own = |p: &str| read(&root, p).as_deref() == Some(&b"its own"[..]);
+    let trashed = |name: &str| {
+        let e = st.trash(&sp(&format!("documents/Books/{name}")), &stat_of(&st, &format!("documents/Books/{name}"))).unwrap();
+        std::fs::write(format!("{bk}/{name}"), b"another book").unwrap();
+        e
+    };
+    // the book back, the sidecar not moved yet
+    let e = trashed("Name.epub");
+    fsview_stop_at(Some(FsStop::BookBack));
+    check!(st.restore(&e) == Err(FsWriteErr::Io(libc::EINTR)));
+    fsview_stop_at(None);
+    check!(names(&bk) == ["Name 2.epub", "Name.epub"]);
+    check!(names(&entry(&e)) == [".grimoire-trash", ".grimoire-trash-new", "Name.sdr"]);
+    check!(st.trash_record(&e).map(|r| r.from) == Ok(sp("documents/Books/Name 2.sdr")));
+    check!(st.restore(&e) == Ok(Restored::File(sp("documents/Books/Name 2.sdr"))));
+    check!(own("documents/Books/Name 2.sdr/data") && names(&bk) == ["Name 2.epub", "Name 2.sdr", "Name.epub"]);
+    check!(names(&format!("{g}/trash")).is_empty());
+    // the sidecar parked (another writer took its name), the new record not over the old one yet
+    std::fs::remove_file(format!("{bk}/Name.epub")).unwrap();
+    let e = trashed("Name 2.epub");
+    let take = format!("{bk}/Name 2 2.sdr");
+    fsview_sidecar_seam(Some(Box::new(move || std::fs::create_dir(&take).unwrap())));
+    fsview_stop_at(Some(FsStop::SidecarParked));
+    check!(st.restore(&e) == Ok(Restored::Parted(sp("documents/Books/Name 2 2.epub"))));
+    fsview_stop_at(None);
+    check!(names(&entry(&e)) == [".grimoire-trash", ".grimoire-trash-new", "Name 2 2.sdr"]);
+    check!(read(&entry(&e), ".grimoire-trash").unwrap().ends_with(b"\nwith=Name 2.sdr\n"));
+    check!(st.trash_record(&e).map(|r| r.from) == Ok(sp("documents/Books/Name 2 2.sdr")));
+    check!(st.restore(&e) == Err(FsWriteErr::Exists));
+    check!(names(&entry(&e)) == [".grimoire-trash", "Name 2 2.sdr"]);
+    check!(read(&entry(&e), ".grimoire-trash").unwrap().ends_with(b"\nwith=Name 2 2.sdr\n"));
+    std::fs::remove_dir(format!("{bk}/Name 2 2.sdr")).unwrap();
+    check!(st.restore(&e) == Ok(Restored::File(sp("documents/Books/Name 2 2.sdr"))));
+    check!(own("documents/Books/Name 2 2.sdr/data") && names(&format!("{g}/trash")).is_empty());
+    // a record written for a book that never went back: it and one that does not read are removed, and count for nothing
+    for text in [&b"# Grimoire\nfrom=documents/Books/Name 3.epub\ntime=5\nwith=Name 3.sdr\n"[..], b"# Grim"] {
+        let e = trashed("Name 2 2.epub");
+        std::fs::remove_file(format!("{bk}/Name 2 2.epub")).unwrap();
+        std::fs::write(format!("{}/.grimoire-trash-new", entry(&e)), text).unwrap();
+        check!(st.trash_record(&e).map(|r| r.from) == Ok(sp("documents/Books/Name 2 2.epub")));
+        check!(st.restore(&e) == Ok(Restored::File(sp("documents/Books/Name 2 2.epub"))));
+        check!(own("documents/Books/Name 2 2.sdr/data") && names(&format!("{g}/trash")).is_empty());
+    }
+    fsview_sidecar_seam(None);
+}
+
+// An entry that keeps its record once its item is back is told by what it still holds (issue #486), not by the item that
+// is gone from it: a sidecar that restores nothing, a file put there by hand. One cut off before its item moved holds
+// nothing, and is told by the item, as before.
+fn an_entry_is_told_by_what_it_holds() {
+    let (root, g) = tree();
+    let st = open(&root, &g);
+    let a = stat_of(&st, "grimoire/templates/a.png");
+    let e = st.trash(&sp("grimoire/templates/a.png"), &a).unwrap();
+    let es = format!("{g}/trash/{}", String::from_utf8_lossy(&e));
+    std::fs::write(format!("{es}/stray.txt"), b"x").unwrap();
+    std::fs::write(format!("{es}/.hidden"), b"x").unwrap();
+    check!(st.trash_record(&e).map(|r| r.from) == Ok(sp("grimoire/templates/a.png")));
+    check!(st.restore(&e) == Ok(Restored::Parted(sp("grimoire/templates/a.png"))));
+    let rec = st.trash_record(&e).unwrap();
+    check!(rec.from == sp("grimoire/templates/stray.txt") && rec.with.is_none());
+    check!(st.restore(&e) == Err(FsWriteErr::BadRecord));
+    // (only what no listing shows left, or nothing: the item's name again)
+    std::fs::remove_file(format!("{es}/stray.txt")).unwrap();
+    check!(st.trash_record(&e).map(|r| r.from) == Ok(sp("grimoire/templates/a.png")));
+    std::fs::remove_file(format!("{es}/.hidden")).unwrap();
+    check!(st.trash_record(&e).map(|r| r.from) == Ok(sp("grimoire/templates/a.png")));
+    check!(st.restore(&e) == Ok(Restored::Nothing));
+}
+
 // Something swapped in at a book's sidecar on the way (2.4, issue #484, review): each move looks at what went and
 // puts back what is not the folder it checked. Into the trash (a link to a folder outside the storage in the
 // sidecar's place): the book goes, the link stays beside its place, nothing outside is touched. Back from the trash
@@ -1265,6 +1348,8 @@ fn test_fsview_writes() {
     run!(documents_are_written_with_every_check);
     run!(a_books_sidecar_goes_with_it);
     run!(a_parted_restore_keeps_the_sidecar_for_its_book);
+    run!(a_restore_cut_off_leaves_the_sidecar_for_its_book);
+    run!(an_entry_is_told_by_what_it_holds);
     run!(a_sidecar_swapped_on_the_way_never_moves);
     run!(documents_stay_read_only_on_another_layout);
     run!(grimoires_folder_deep_in_documents);
