@@ -44,6 +44,12 @@ A desktop simulator (SDL3) and an SDL-free headless script runner exist for deve
 | paper.h/.c | page backgrounds (rules, staves); a kind it does not know draws blank ("Newer paper") | canvas |
 | brush.h/.c | tool params, pressure/tilt mapping, deterministic dab renderer, smoother | canvas |
 | page.h/.c | Stroke, Page, hit-test, page render, thumbnail | brush, paper |
+| hwrselect.rs, editor/readtext.rs | (the Rust build only) handwriting the lasso took, read in the background and turned into typed text (Handwriting into text) | hwr, hwrindex, bgjob, pagetextdraw |
+| textfind.rs, editor/findbar.rs | (the Rust build only) the words typed on a notebook's pages, found; what was found framed on the page, with the bar for the next (Find finds typed words) | pagetext, findsheet, hwrindex |
+| pagetext.rs, pagetextdraw.rs, pagetextlink.rs, textkeys.rs, textseen.rs, editor/text.rs, texttool.rs, textbar.rs, textlink.rs, textframe.rs | (the Rust build only) typed text on pages: its boxes and chunk; laid out and drawn; its links in links.ini; what its links hide while it is typed in; changed, undone and saved in the editor (Typed text on pages) | page, textedit, notemd, notelink, nav |
+| pdftext.rs | (the Rust build only) typed text in the notebook PDF: found and copied, and its web links (Typed text in the PDF) | pagetextdraw, export |
+| pagemd.rs | (the Rust build only) a notebook's typed text as one Markdown file (docs/FORMAT.md, The Markdown of a notebook) | pagetext, export, httpd |
+| nodepick.rs, textnote/link.rs, wayback.rs | (the Rust build only) the list a link's place is picked in, on a page and in a text note; a text note's links; where Back goes after a link (Text notes; Typed text on pages) | findsheet, linkcard, notelink, roam, libindex |
 | history.h/.c | per-page undo/redo with stroke ownership | page |
 | store.h/.c | notebooks on disk, page files (docs/FORMAT.md), settings ini, thumbnails | page, brush |
 | power.h/.c | the power key (press, release, 4 s hold) and the power service's state, as pure logic | input |
@@ -2165,7 +2171,8 @@ notebook's page size and paper, the dpi, the version and the renderer's fingerpr
 picture file's channels, size and time, taken before any page on it is drawn; a picture job's end takes the
 notebook's records away (as it makes the page previews again). Links are not cached: the page is read for them
 only when the notebook has a link on it (the user's, or a document link), since they depend on `nav.ini` and
-`doclinks.ini`, not on the page's pixels. Only background jobs write records and prune them (256 MB in all;
+`doclinks.ini`, not on the page's pixels, or when something is typed on it (Typed text in the PDF, below), which the
+end of its file says. Only background jobs write records and prune them (256 MB in all;
 deleted pages and notebooks; then whole notebooks by last use, the one in hand last; a notebook alone over the
 cap keeps its first pages' records and writes no more); the share server's children read. Any job's process
 prunes once a day too, so the cache follows deleted notebooks with the mirror off.
@@ -2423,7 +2430,8 @@ either is a DU of its own (`app_press_feedback`).
 **Find** (findsheet.rs) is the Pages view's number pad done again for the whole notebook: a split
 keyboard host puts the rows card above the keyboard, a number offers "Go to page N", letters search the
 Index's names (accents and capitals ignored; names that begin with them first, then a word, then
-anywhere inside). A result goes through `go_to_page` and one Full.
+anywhere inside), then the words typed on the pages (Find finds typed words) and the handwriting read. A result goes
+through `go_to_page` and one Full.
 
 **The eye** (`link_areas`) draws a dotted box (canvas_dash_rect) and a numbered tag over each link's box
 (from 2.0.0-beta.6 its area, or its ink for a link that has none) at compose time. It is never drawn into `page_canvas`, so it is never in a thumbnail, a PDF, a share
@@ -4801,6 +4809,24 @@ the layout, no screen), `notemd.rs` reads a line as markdown, `textnote.rs` is t
   (again at each next or previous). Esc or Cancel closes it, the match left selected. A read-only note is found in
   too. The note's lines and the keyboard's key refresh separately (`app_keyboard_pointer_split`), as the notebook's
   Find sheet does.
+- **Links** (2.5, issue #405; `textnote/link.rs`). `[[` typed where a link can be (not in code, a drawer or front
+  matter), or Ctrl+K, brings the list of places typed text on a page has, the same code (`nodepick.rs`, below); on the
+  on-screen keyboard's line `[[` puts the line in the note first, and the line is back, empty, once the list is gone. What
+  is picked is written as the note's kind has it: `[[id:..][Title]]` in an `.org` file, `[Title](id:..)` in a `.md` and in
+  a `.txt` one, which is read as Markdown too. Ctrl+K links the words selected (of several lines the first), else the word
+  at the caret. Create makes a note of the same kind with an ID and links to it. A note that has no ID is linked by its
+  path from the note's own folder; none is ever given an ID for it. One undo takes back the link and its `[[`
+  (`History::split_typed`, `join_since`); the list closed with nothing picked leaves the `[[` and what was typed behind
+  it. A note's targets show as they did before (docs/GRIMACS.md section 3.3).
+- **A link's card.** Ctrl+K in a link, or a finger or the pen held on one for 600 ms, brings the card a page has
+  (`linkcard.rs`): Open, Change where it goes... and Remove link; in a note that is only read, Open. It stands under its
+  link, or over it, and a line it meets is left out whole while it is up. A web link's card has its address and its code
+  for a phone, on a device that opens no web pages.
+- **The way back** (`wayback.rs`). A page or a note in Grimacs that a link opened holds where it was opened from: the
+  note with its caret, selection and first line, the page, or Grimacs's buffer, and that place holds its own. Back goes one
+  place at a time. The way is at most 16 places long; the oldest are forgotten. A place that is gone meanwhile (a note's
+  file, a page, a notebook, a buffer) is passed over without a word. The Library button, Files and a new start forget the
+  way.
 - **Refresh.** The screen keeps each visual line as drawn (its text, styles, caret and selection); a key draws again
   only the lines that differ, clearing each row before its glyphs (the font's blit is a lerp, not darken-only) and
   clipping to it, and refreshes each run of changed lines with one fast (DU) refresh of its own (`app_invalidate`
@@ -4813,6 +4839,231 @@ the layout, no screen), `notemd.rs` reads a line as markdown, `textnote.rs` is t
   Grimoire and at every shutdown (`app_shutdown`). A save that fails is tried again every 10 s, said once; Back on
   a note that cannot be written says so once and leaves at a second Back within a minute. The path is the one the
   walk read; the rename replaces whatever stands at the name rather than writing through it.
+
+## Typed text on pages (2.5, issue #405; Rust only)
+
+A page holds boxes of typed text over its ink (docs/FORMAT.md, Typed text: the chunk `TEXT`). The words are markdown, as
+a text note's are, and the page shows them set: `pagetext.rs` keeps the boxes, `pagetextdraw.rs` lays them out and
+draws them, `pagetextlink.rs` keeps their links in `links.ini`, and `editor/text.rs` changes, undoes and saves them.
+The rulings (the owner, 2026-12-07): the text is above all ink, erasers and white ink never touch it, and the chunk is
+critical, so an older version shows the page without the words and leaves its file alone.
+
+- **One layout.** `page_text_layout` answers everything about where a box's text is: its lines, the caret's place
+  for a byte and the byte for a place, the task boxes and each link's rectangles. The drawing draws exactly that, so a
+  tap meets what is seen. It is textedit.rs's layout (`TextLayout`, the text notes'), measured in units of a
+  10,000th of the em with the faces' unhinted widths: a line breaks by the box's width over its letters' size alone, the same on
+  every device and in every export. Layouts are kept by the box and what is under it, so a page drawn in tiles lays its
+  text out once.
+- **Set, not pasted on.** A box on the paper's rules has its baselines 0.8 mm over them, every line on one (a heading, or
+  letters too tall for one rule, take two); off the rules the pitch is 1.35 em. A list's words hang beside its bullet,
+  number or box; a bullet is at the middle of the small letters. Bold is the face's own bold, drawn heavier where it has
+  none; the slant is the regular face leaned 12 degrees; code is Terminess in every box. A link's line stops short of the letters that go
+  through it. In the box being typed in (`page_text_set_editing`) the marks show in the lighter gray; no
+  file, kept drawing or preview is made from that look (`page_is_its_file`).
+- **Drawn last.** `page_render_span` draws the text after the last stroke of the last layer, clipped to its region, so
+  tiles, previews, cards, exports, the sleep picture and Live view have it with no code of their own. It only darkens
+  (`canvas_darken`: each pixel the darker of itself and the ink), so it can be drawn over what is there again. The pen
+  uses that: whatever a stroke draws live, the text over it is put back before it is shown (`text_over`), and at the
+  lift the tiles where the stroke and a box meet are drawn again as a fresh page is (`text_redraw_under`: a letter's gray
+  edge over ink laid on it is a little darker than over ink laid under it). An eraser over text alone changed nothing, and is no
+  stroke and no undo step (`text_unmarked`). Compaction judges the ink without the text (`page_droppable`).
+- **Papers and layouts.** `paper_text_rules` says where a paper's rules are, `lyt_text_place` where a region's are and
+  how far the text is inside it. A box started in a region is bound to it and fills it. After any change of paper, layout or page
+  size `page_text_follow_paper` puts the bound boxes where their regions are, lets go of those whose region is gone, and
+  gives each box that grows with its text the height it takes on the new rules. That is part of the paper's undo step.
+- **Links.** The text is the truth. `typed_links_make` compares a page's text with its typed links in the `Nav` and
+  makes them what the text says, keeping the seed of each that is still there; the page's save writes `links.ini`
+  right after it (`text_links_save`). A page is also looked at when it is first read in a session. Everything that shows,
+  counts, follows or exports links then has the typed ones. A tap asks the text first (`text_link_under`), so a
+  link with no line in `links.ini` (a title, a file, a web address, one past the caps) is followed too. The Links bar
+  and the long-press card change a typed link through `links_change`: another target is written into the words'
+  link, and a deleted one leaves its words. The card offers no Redraw area for it: the area is the words'.
+- **Undo.** A change to the text is a visit (`TextVisit`): `text_begin`, changes drawn as they are made
+  (`text_put`, `text_take`, `text_editing`), `text_end`, which is one step (`ActKind::Text`) with the boxes that changed
+  as they were and are, and the links with them. A visit is ended before the page is left, undone, cleared or
+  given another paper (`text_leave`). A page's steps hold at most 2 MiB of text (`TEXT_STEPS_MAX`); past it the
+  oldest steps go. Clear page takes the boxes with the ink, one step.
+- **Copies.** Copy page and Copy to notebook carry the chunk with the file. In another notebook the text's links still name the notebook they
+  named, but one between two pages copied together goes to the other copy (`page_text_links_to_copies`), as a
+  drawn one does. The lasso and its clipboard: below.
+
+### The Text tool
+
+`editor/texttool.rs` is the tool, `textbar.rs` its bar, `textlink.rs` its links and task boxes and `textframe.rs` a box's
+frame. What a key does to the text is `textkeys.rs`, which the text note's view uses too (`textview.rs`), the keys that make headings, lists and tasks
+included (`lines_key_of`).
+
+- **A mode over the pens**, as Select mode is: the pen in use stays what it was, and any pen, the eraser or Select mode
+  lets the tool go. The eraser's end and the pen's button erase with it on.
+- **A box typed in** is one open visit with a `TextBuf` and its own undo beside it. With nothing typed it is on no page.
+  The caret, the selection and the dotted outline are drawn over the screen by `compose`, never on the page. The toolbar
+  makes room, and the bar under the clock takes its place (`editor_control_at` gives it the finger where the clock is
+  hidden and the bar is at the top); a sheet, a card or a notebook that is closed ends the visit first (`text_leave`).
+- **The view.** The page is moved up by whole pixels where the keyboard would cover the caret, with room for three lines,
+  and goes back when the box is left, unless it was moved by hand meanwhile. `view_clamp` allows the room (`text_view_room`).
+- **A letter is one fast refresh** of the lines that changed with the caret (`page_text_lines_changed`; two when they are
+  far apart), then one of the bar's buttons that show something else; none is joined with another into a larger one, so
+  900 ms after the last a grayscale refresh of the lines and one of the bar's buttons clean them all. The key is drawn
+  pressed before that, by the keyboard, and let go after.
+- **The bar** takes one row where every button is 9 mm wide, else two. What a button does to the text is `notemd.rs`'s
+  (`md_set_lines`, `md_emphasis_word`): plain functions from a text and a selection to edits. A caret just behind bold or
+  a link counts as in it, for what the button shows and does; what is typed there is outside it.
+- **A link stands as its words**, underlined, while its box is typed in, as it does when the box is read; the link the
+  caret is in shows where it goes, brackets and target in the lighter gray. The other marks (`#`, `**`, `-`) all show.
+  `textseen.rs` keeps every step of the caret to what is seen, for a paired keyboard, the one on the screen and a tap
+  alike. At either end of a link the caret is beside it, so the link stays closed and what is typed goes outside; a step
+  from there goes over what is hidden and one letter, into the words, which opens it. In an open link the target is walked
+  through and changed as any text is. A selection that crosses one end of a link takes the link whole (Shift and an arrow
+  the other way lets it go whole), so what is copied, cut or typed over is markdown that holds together. Backspace
+  just behind a link takes the last letter that is seen, and Delete just before one the first; with the last of its words
+  the whole link goes. A text note keeps its own way, by line (`textview.rs`): the paragraph the caret is in shows its
+  links whole.
+- **Links.** Link to... is the drawn links' (`LinkMaking` with `typed`), with three chips more. The box is left while
+  the place is chosen and typed in again after, so what was typed before and after are two steps of the page's undo.
+- **The list `[[` brings** (`nodepick.rs`, `NpList::All`) is one piece of code that the page and the text note host: it
+  has its rows, drawing, contacts, keys and ticks, and says what was picked. Its rows are the notes by title, the notes
+  with no ID by their files, the named pages of every notebook as "Notebook / Page", the address when what is typed is
+  one (the check of Link to...'s Web address...), and Create; the best match first. The rows change only as something is
+  typed. No notebook is read for them: the names are those the library's index holds (`libindex.rs`, one file), which
+  goes on reading on idle ticks, so a page named in a notebook not read yet is found a moment later. In a test with 400
+  notebooks and 2,000 named pages (`a_large_library_is_not_read_for_the_first_letter`) the rows of the first letter take
+  0.9 ms on a computer before the index has read them and 0.4 ms after; it is not measured on a Kindle. There are five
+  rows, three sideways, and fewer where a small screen has no room for them (`sheet_cap`, the Find sheet's too).
+- **The frame.** The visit is open as long as the frame is up, and the toolbar makes room for it. A drag moves the
+  outline only; the text is drawn at the lift. `page_text_moved` says where a box dropped at a point goes: on the
+  nearest rule, bound to the region it was dropped in if no other box fills that one, or bound to none.
+
+### The lasso and typed text
+
+A box is taken by its words as ink is by what shows of it: half of them inside (`lasso.rs` `lasso_text`, each word by
+its middle, weighed by its width). What is empty of its frame counts for nothing, on either side. A box is never cut:
+with Exact area it is taken whole or not. `Group.text` carries the boxes, `SelMode.text` their ids, and a step's boxes
+go beside its ink in one undo step (`history_push_lasso_text`, `text_did`), with their links' lines.
+
+A box that is moved, sized or pasted is `page_text_placed`: it goes as far as the ink does; one that filled a region of a
+layout is let go of it, with the width it had, and none is bound by a move; on the paper's rules it begins on the
+nearest line, so it can end up to half a line from where the ink does. What the bar does:
+
+| Button | With typed text |
+|---|---|
+| a drag inside the outline | ink, link areas and boxes move together |
+| a corner | the boxes' place, width and letters by the same factor; the lines break where they did. A size may be one between the bar's steps; A- and A+ go to the next step from there |
+| Copy, Cut | the boxes too, their markdown as it is |
+| Paste | the boxes with new ids, on top; links are carried to another notebook as drawn ones are, except that one to the Index stays, as the words are the person's (it goes to that notebook's Index). Copy and Paste is the duplicate, 3 mm aside. A page with no room for the text (64 boxes, 128 KiB) refuses the paste whole |
+| Delete | ink and boxes, one step |
+| Whole, Exact | the ink is judged again; the boxes stay |
+| Rotate, Flip | the ink's alone, about the middle of the ink: words that are turned are none that can be typed in. The boxes stay where they are, selected |
+| Apply pen | the ink's alone: text has no pen. Its size, face and marks are the Text tool's |
+| Save sticker | the ink alone goes into the sticker |
+| Turn into text | the ink is read and becomes a box; boxes selected with it stay as they are |
+
+With text alone the bar has its first row only: nothing in the second does anything to it. The eraser's Area loop, which
+is the same lasso, never takes text.
+
+### Find finds typed words
+
+The Find sheet and the Library's search look in what is typed on the pages (`textfind.rs`), with no index: the words are
+read from the page files when they are asked for, so nothing can be out of step.
+
+- **Reading.** A page file ends with its chunks, so only its end is read (`page_file_text`, at most 224 KiB), never its ink. The
+  sheet reads for 60 ms at the first letter, then 25 ms a tick, and makes its rows again every 0.7 s until the last page
+  is in; the open page's boxes are taken from memory. What a file said is remembered while its stamp is the same, up to 8 MB.
+  On a computer (tests/test_text_find.rs, `find_time`) 500 pages of 20 lines are read in 33 ms, and in 125 ms with 600
+  strokes on each (460 KB a page); a second search has them again in 1 ms, and finding 10,000 places takes 0.3 ms. That is
+  a quarter of a millisecond a page at most, so there is no index; the Kindle's storage and processor are slower, and it is not
+  measured there.
+- **What matches.** Capitals, accents and punctuation are ignored, and the text is taken as it reads: `Re**unión**` is
+  found by `reunion`, a link by its words and not by its target. A match is within one line of the text, wrapped or not,
+  and may be inside a word, as the names and the handwriting are searched.
+- **The rows** are names first, then typed words, then handwriting, a page once, each in page order. A row of typed words shows its
+  line from a little before the match.
+- **On the page** (`editor/findbar.rs`) the places found are framed, the one gone to in a solid line, the others dotted;
+  typed words themselves, a line of handwriting whole, since it is read a line at a time. A small bar says which of how many
+  this is and has the one before, the next and an X; Enter and F3 are the next, with Shift the one before, Esc the X. It goes through typed and
+  handwritten places in page order and round past the last. Only the first jump goes on the back list. The pen, page turns and
+  zoom work under it; Select, a link being made, typing and Find take its place. It stands at the bottom, or at
+  the top when the place it goes to would be under it.
+- **The Library's search** finds a notebook by its name, by the words typed on its pages or by its handwriting. One
+  found by its pages opens at the first that has the words, with the bar.
+
+### Handwriting into text
+
+"Turn into text", the bar's third row for a selection with ink, is there only while a recognizer is installed (the
+package Find reads handwriting with); without one nothing says that there could be.
+
+- **Reading** (`hwrselect.rs`) is a job of the background child, `BgKind::ReadSelection`, with a copy of the page in the
+  memory it is forked with. It goes before every other job, and beside a busy child where a second may run; pages being read for Find stop
+  for it and are queued again. It reads as Find's index does, line by line. What it read comes back in a file of the
+  cache folder, deleted as it is read.
+- **Meanwhile** the page can be used. After 0.7 s a strip along the bottom says that the handwriting is read, with
+  Cancel (`editor/readtext.rs`); Esc cancels it too, and so does leaving the page. The text is put in between two
+  contacts, never under a stroke or while something is typed.
+- **What goes** is the ink of the lines that were read, by the strokes themselves: a drawing, a rule, a line that reads
+  as nothing, and what was written since stay. If any of that ink was erased or moved meanwhile, nothing changes and a
+  toast says so, as one does when no writing was found. With Exact area strokes are read whole, those the lasso would take
+  as Whole.
+- **The box** (`text_of_ink`) has a line for each line written; two side by side are one, and room for a line left empty
+  is an empty line, two at most. Its letters are 1.8 times as tall as the writing's small ones, in the bar's steps, and no taller than
+  the lines written allow. It begins where the writing did, its first line on the rule the writing's first stood on, or
+  on its foot where there are no rules, and is as wide as the writing or its longest line. It is bound to no region. The
+  words the reader was least sure of are not marked: the person reads the text.
+- **One undo step** brings the ink back. The new box is selected if the selection it was asked for is still up.
+
+For scenarios the headless runner has `pagetext new|box|set|take|edit|draft` (`editor_text_script`) and the keys
+`editor.pagetext.*` (`text_probe`), and `tap panel text.<box>.link.<n>` taps a link's words.
+
+### Characters a platform sends
+
+A paired keyboard's keys are read as a US keyboard's (`keyboard_hw_char`). A platform that knows the keyboard's own layout
+sends what was typed as characters beside its keys (input.rs), and there is one way in for them (`app_typed`, app.rs):
+
+- **`InType::Text`** has the characters in `hid_name`; `input_text_events` cuts a longer text into events, between
+  characters. They go where typing goes (`app_typing`): to the on-screen keyboard that is up, whatever it is for, else
+  into the text note or the box on a page that is typed in. There they are `KbInput::Text`, typed as a key's character
+  is (`edit_kind`, one undo step a word), with `[[` read from them too.
+- **`InEvent.typed`** marks a key press whose characters are sent that way, none included (a dead key). Where something is
+  typed in, such a key does nothing itself, so nothing is typed twice, and a layout's letter never comes with the US
+  one. Where nothing is, it is the key it always was, a shortcut say, and its characters are dropped up to its release
+  or the next key, also when it opened something to type in.
+- **What is not marked stays a key**: Enter, Backspace, Tab, Esc, the arrows, and any key with Ctrl or Cmd (Alt alone and
+  AltGr type characters). A platform that sends keys only changes nothing.
+- **Repeats** are the platform's: a key that types has no hold here, so its characters are sent again as often as the
+  platform repeats it.
+- **Grimacs** takes no characters yet: its keys are keys, read as a US keyboard's (docs/BACKLOG.md).
+
+The Kindle's keyboards send keys only. The headless runner's lines `text` and `typed` stand for such a platform
+(docs/SIM.md; scenarios text_18_typed_characters and page_text_26_typed_characters).
+
+### Typed text in the PDF
+
+A page of a notebook's PDF is its picture. Where something is typed on it, the words are there a second time, invisible,
+where the picture shows them (`pdftext.rs`), so a PDF reader finds, selects and copies them. Handwriting is not made
+searchable.
+
+- **The words** are those the page shows, laid out as it is drawn (`TextBoxLayout::runs`): a link's words without its
+  address, no marks, a list's bullet, number or box, and a space where a line wraps. Each word is set at its baseline
+  and as wide as it is drawn, the space after it half a letter wide, in text render mode 3 (neither filled nor stroked).
+- **The font** has no shapes: a TrueType file of 252 bytes with two empty glyphs, made as the program is compiled,
+  embedded once in a PDF that needs it, by the last page's end. A letter's number is its place in the order the letters
+  first came, and a table from numbers to Unicode makes them letters again, so every alphabet and emoji costs only its
+  row there.
+- **Web links** of the text (http, https and mailto, by the rule of Web links' addresses) are links of the page, one a
+  line they are on. Links to pages of the notebook are the drawn links' annotations as before; other places a PDF cannot
+  go to.
+- **The cache** holds the picture alone, as before. A page whose picture comes from it is read when there is typed text at
+  the end of its file (`page_file_text`).
+- **A notebook without typed text** has the PDF it had, byte for byte (`tests/test_pdftext.rs` has its objects word for
+  word), and so has every page without it but for its object's number.
+
+### Typed text as Markdown
+
+`notebook_md` (`pagemd.rs`) makes one Markdown file of what is typed on a notebook's pages (docs/FORMAT.md, "The Markdown
+of a notebook"). It reads the end of each page's file (`page_file_text`), never the ink, and holds the text of one
+notebook in memory.
+
+Share's page of a notebook has a link to it, hidden until the page's own script has asked with a HEAD whether there is
+any: the answer needs every page's file, so a render child gives it and the page does not wait. The index of all notebooks
+has no such link, since it would ask for each of them. The ZIPs have the file beside the PDF where there is text.
 
 ## Grimacs (2.5, issue #492; Rust only)
 

@@ -1044,6 +1044,45 @@ impl History {
         self.open = false;
     }
 
+    /// The last `n` bytes typed made a step of their own, when the newest typing ends with them (a pause between them
+    /// or not): the stamp before that step, for join_since, so what takes their place is undone with them. None when the
+    /// newest step is not such typing.
+    pub fn split_typed(&mut self, n: usize) -> Option<u64> {
+        let typed = |s: &Step| s.kind == EditKind::Type && s.changes.len() == 1 && s.changes[0].del.is_empty();
+        while self.undo.back().is_some_and(|t| typed(t) && t.changes[0].ins.len() < n) {
+            let top = self.undo.pop_back()?;
+            let Some(prev) = self.undo.back_mut().filter(|p| typed(p) && p.after == top.before && p.changes[0].at + p.changes[0].ins.len() == top.changes[0].at) else {
+                self.undo.push_back(top);
+                return None;
+            };
+            prev.changes[0].ins.push_str(&top.changes[0].ins);
+            (prev.id, prev.after, prev.t) = (top.id, top.after, top.t);
+            prev.cost += top.changes[0].ins.len();
+            self.bytes -= STEP_COST + CHANGE_COST;
+        }
+        let top = self.undo.back_mut().filter(|s| typed(s))?;
+        let cut = top.changes[0].ins.len().checked_sub(n).filter(|&k| top.changes[0].ins.is_char_boundary(k))?;
+        self.open = false;
+        if cut == 0 {
+            return Some(self.undo.iter().rev().nth(1).map_or(self.base, |s| s.id));
+        }
+        let at = top.changes[0].at + cut;
+        let ins = top.changes[0].ins.split_off(cut);
+        let mid = Sel { caret: at, anchor: at, at_end: false };
+        let stamp = top.id;
+        self.last_id += 1;
+        // (the text after both is the one the step left: what was written then is that)
+        if self.saved == stamp {
+            self.saved = self.last_id;
+        }
+        let tail = Step { id: self.last_id, before: mid, after: top.after, kind: EditKind::Type, t: top.t, cost: STEP_COST + CHANGE_COST + n, changes: vec![Change { at, del: String::new(), ins }] };
+        top.after = mid;
+        top.cost -= n;
+        self.bytes += STEP_COST + CHANGE_COST;
+        self.undo.push_back(tail);
+        Some(stamp)
+    }
+
     /// The newest step undone: its changes taken back, the newest first, and the caret and selection as they were
     /// before it. False when there is none.
     pub fn undo(&mut self, buf: &mut TextBuf) -> bool {
@@ -1774,6 +1813,54 @@ mod tests {
         assert_eq!((b.text(), h.steps()), ("aef", (1, 0)));
         assert!(h.undo(&mut b));
         assert_eq!((b.text(), b.caret()), ("abcdef", 1));
+    }
+
+    // The last two characters typed (`[[`) made a step of their own, whatever steps they were typed in, and joined with what
+    // takes their place: one undo takes both back and leaves what was typed before them.
+    #[test]
+    fn the_last_characters_typed_go_with_what_replaces_them() {
+        let picked = |b: &mut TextBuf, h: &mut History, stamp: u64, t: u32| {
+            let (before, at) = (b.sel(), b.caret());
+            b.set_caret(at - 2, false);
+            b.set_caret(at, true);
+            assert!(b.replace_selection("[a](b.md)"));
+            h.record(b, before, EditKind::Other, t);
+            h.join_since(stamp);
+        };
+        // (typed on in one step; with a pause before the first and between the two; as the whole text)
+        for (lead, gap) in [("see", 50), ("see ", 50), ("see", 2 * UNDO_PAUSE_MS), ("", 50), ("", 2 * UNDO_PAUSE_MS)] {
+            let (mut b, mut h) = undoable("");
+            let t = type_in(&mut b, &mut h, lead, 0, 50);
+            h.mark_saved();
+            let t = type_in(&mut b, &mut h, "[[", t + gap - 50, gap);
+            let steps = h.steps().0;
+            let stamp = h.split_typed(2).unwrap();
+            assert!(!h.is_saved() && h.steps().0 <= steps + 1, "{lead:?} {gap}");
+            picked(&mut b, &mut h, stamp, t);
+            assert_eq!(b.text(), format!("{lead}[a](b.md)"));
+            assert!(h.undo(&mut b));
+            assert_eq!((b.text(), b.caret()), (lead, lead.len()), "{gap}");
+            assert!(h.redo(&mut b));
+            assert_eq!(b.text(), format!("{lead}[a](b.md)"));
+            assert!(h.undo(&mut b));
+            assert_eq!(h.undo(&mut b), !lead.is_empty());
+            assert_eq!(b.text(), "");
+            assert!(!h.undo(&mut b));
+        }
+        // saved after the brackets: that text is the saved one still, and the one before them is not
+        let (mut b, mut h) = undoable("");
+        type_in(&mut b, &mut h, "a[[", 0, 50);
+        h.mark_saved();
+        h.split_typed(2).unwrap();
+        assert!(h.is_saved());
+        assert!(h.undo(&mut b) && b.text() == "a" && !h.is_saved());
+        assert!(h.redo(&mut b) && h.is_saved());
+        // not typed: nothing to split
+        let (mut b, mut h) = undoable("");
+        let before = b.sel();
+        assert!(b.replace_selection("[["));
+        h.record(&mut b, before, EditKind::Other, 0);
+        assert_eq!((h.split_typed(2), h.steps()), (None, (1, 0)));
     }
 
     #[test]

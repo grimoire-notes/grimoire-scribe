@@ -881,7 +881,9 @@ fn grimacs_files_inside_notes_are_told_as_they_are() {
     told_on_code(&mut fails, DESIGN, inside, ROAM, "fn checked_abs(", CHECKED_ABS);
     told_on(&mut fails, DESIGN, inside, ROAM, "format!(\"{}/notes\", store_root().trim_end_matches('/'))");
     let handed = "A text note opened from outside Notes hands no `file:` target to Grimacs.";
-    const NOTE_FILE: &str = r#"pub(crate) fn note_file_target(note_path: &str, notes: &str, path: &str, search: Option<&str>) -> Option<String> { let rel = note_path.strip_prefix(notes.trim_end_matches('/'))?.strip_prefix('/').filter(|r| !r.is_empty() && !r.ends_with('/'))?; let dir = rel.rsplit_once('/').map_or("", |(d, _)| d); let r = crate::roam::roam_resolve_rel(dir, path)?; Some(match search { Some(s) => format!("file:{r}::{s}"), None => format!("file:{r}"), }) }"#;
+    const NOTE_FILE: &str = r#"pub(crate) fn note_file_target(note_path: &str, notes: &str, path: &str, search: Option<&str>) -> Option<String> { let rel = note_rel(note_path, notes)?; let dir = rel.rsplit_once('/').map_or("", |(d, _)| d); let r = crate::roam::roam_resolve_rel(dir, path)?; Some(match search { Some(s) => format!("file:{r}::{s}"), None => format!("file:{r}"), }) }"#;
+    const NOTE_REL: &str = r#"fn note_rel<'a>(path: &'a str, notes: &str) -> Option<&'a str> { path.strip_prefix(notes.trim_end_matches('/'))?.strip_prefix('/').filter(|r| !r.is_empty() && !r.ends_with('/')) }"#;
+    told_on_code(&mut fails, DESIGN, handed, TEXTNOTE, "fn note_rel<'a>(", NOTE_REL);
     told_on_code(&mut fails, DESIGN, handed, TEXTNOTE, "pub(crate) fn note_file_target(", NOTE_FILE);
     told_on(&mut fails, DESIGN, handed, TEXTNOTE, "LinkTo::File(p, search) => match note_file_target(&path, &crate::roam::roam_dir(), p, search.as_deref()) {");
     none_failed(&fails, "Grimacs's files inside Notes");

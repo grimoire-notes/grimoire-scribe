@@ -103,7 +103,7 @@ pad.East=tool:eraser
 `flip-horizontal`, `flip-vertical`, `apply-pen` and `save-sticker`; `save-pen`, `saved-pen-previous`,
 `saved-pen-next`, `spray-pattern`, `gray-ink` and `tool:shader`; and in the Library, `new-note` (a new text note). 2.5
 adds `grimacs` (in the Library and on a page: opens Grimacs) and `capture-note` (on a page: a note of Grimacs's
-that links back to it). Grimacs's own keys are Emacs's (Using Grimoire, Grimacs).
+that links back to it), and `tool:text` (the Text tool, on and off). Grimacs's own keys are Emacs's (Using Grimoire, Grimacs).
 Bind them by name, for example:
 
 ```ini

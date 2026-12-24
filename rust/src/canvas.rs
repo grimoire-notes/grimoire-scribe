@@ -775,6 +775,26 @@ pub fn canvas_restore_px_in(c: &mut Canvas, x: i32, y: i32, paper: u8, a: f32) {
     }
 }
 
+/// A w x h picture of coverage (0 none, 255 whole) put on c at (x, y) as ink of `gray`: each pixel becomes the darker of
+/// what it is and that ink on white. So a picture put on twice is as it was once, and what overlaps is no darker than
+/// its darkest.
+pub fn canvas_darken(c: &mut Canvas, a: &[u8], w: i32, h: i32, x: i32, y: i32, gray: u8) {
+    let r = rect_intersect(Rect { x, y, w, h }, c.clip);
+    if rect_is_empty(r) || a.len() < w as usize * h as usize {
+        return;
+    }
+    let ink = 255 - gray as u32;
+    for yy in r.y..r.y + r.h {
+        let from = ((yy - y) * w + r.x - x) as usize;
+        let to = (yy * c.stride + r.x) as usize;
+        for (d, &a) in c.px[to..to + r.w as usize].iter_mut().zip(&a[from..from + r.w as usize]) {
+            if a != 0 {
+                *d = (*d).min((255 - (a as u32 * ink + 127) / 255) as u8);
+            }
+        }
+    }
+}
+
 /// Copy src rect to dst at (dx,dy), clipped by dst clip.
 pub fn canvas_blit(dst: &mut Canvas, src: &Canvas, srect: Rect, dx: i32, dy: i32) {
     let s = rect_intersect(srect, Rect { x: 0, y: 0, w: src.w, h: src.h ,

@@ -83,6 +83,8 @@ struct Expect {
 const GOT_CAP: usize = 512;
 // The script's lines, as fgets reads them into char line[512].
 const LINE_CAP: usize = 512;
+/// A `pagetext` line, which has a page's typed text in it, may be longer (script_fgets).
+const SCRIPT_LINE_CAP: usize = 4096;
 
 /// sim_sdl.c's file-level statics (PORTING.md, Global state).
 struct State {
@@ -927,7 +929,7 @@ impl State {
             return Some(line);
         }
         if let Some(line)=self.replay_lines.pop_front(){return Some(line);}
-        let line = fgets(self.script.as_mut()?, LINE_CAP)?;
+        let line = script_fgets(self.script.as_mut()?)?;
         self.line_no += 1;
         Some(line)
     }
@@ -2261,6 +2263,8 @@ enum Step {
     Grimacs(FixedStr<96>, bool),
     LibraryContact(FixedStr<96>,InType),
     Strokes(FixedStr<512>,usize,u32,usize),
+    /// `pagetext VERB ARGS :: TEXT`: typed text put on the open page (editor_text_script, #405), and the batch ends
+    PageText(String),
     /// `upload MODE FILE`: a browser's send from the Share page (sim_upload), started where the App says the port
     Upload(String, String),
 }
@@ -2610,6 +2614,24 @@ fn script_step_in(st: &mut State) -> Step {
             };
             st.key_from(&mut e);
             st.q_push(e);
+        } else if a == b"text" || a == b"typed" {
+            // text CHARS: the rest of the line typed on a keyboard, as a platform that knows its layout sends it
+            // (InType::Text). typed CODE MODS [CHARS]: a key and what it types (none: a dead key), as such a platform sends
+            // both; its keyup is a line of its own.
+            let line = String::from_utf8_lossy(s).into_owned();
+            let mut rest = line.get(a.len() + 1..).unwrap_or("");
+            if a == b"typed" {
+                let mut iv = [0i32; 2];
+                scan_ints(s, 1, &mut iv);
+                let mut e = InEvent { type_: InType::Key, value: iv[0], key_mods: iv[1] as u32, typed: true, t_ms: now_ms(), ..Default::default() };
+                st.key_from(&mut e);
+                st.q_push(e);
+                rest = rest.splitn(3, ' ').nth(2).unwrap_or("");
+            }
+            for mut e in input_text_events(rest, 0) {
+                e.t_ms = now_ms();
+                st.q_push(e);
+            }
         } else if a == b"axis" {
             // axis CODE VALUE: an axis of a controller as Linux's generic driver reports an Xbox One
             // S's (X, Y, RX and RY 0 to 65535, its triggers ABS_Z and ABS_RZ 0 to 1023, the hat),
@@ -2855,6 +2877,13 @@ fn script_step_in(st: &mut State) -> Step {
             let mut name = FixedStr::<32>::new();
             name.set_bytes(b);
             return Step::Action(name);
+        } else if a == b"pagetext" {
+            if st.qh != st.qt {
+                st.unread = Some(line.clone());
+                st.line_no -= 1;
+                return Step::Batch;
+            }
+            return Step::PageText(String::from_utf8_lossy(s[a.len()..].trim_ascii()).into_owned());
         } else if a == b"tool" {
             // `tool NAME`: as `action tool:NAME`, for every tool this build knows (the strokes older notebooks hold)
             if st.qh != st.qt {
@@ -3186,6 +3215,15 @@ fn script_step(mut a: Option<&mut App>) {
                 });
                 with(|st| if ok.is_none() {
                     err(&bformat("expect failed (line %d): no action %s\n", &[B::D(st.line_no), B::S(name.as_bytes())]));
+                    st.expect_total += 1;
+                    st.expect_failed += 1;
+                });
+                break;
+            }
+            Step::PageText(line) => {
+                let ok = a.as_deref_mut().is_some_and(|a| crate::editor::editor_text_script(a, &line));
+                with(|st| if !ok {
+                    err(&bformat("expect failed (line %d): pagetext %s\n", &[B::D(st.line_no), B::S(line.as_bytes())]));
                     st.expect_total += 1;
                     st.expect_failed += 1;
                 });
@@ -3768,6 +3806,15 @@ fn fgets(f: &mut BufReader<File>, cap: usize) -> Option<Vec<u8>> {
     } else {
         Some(line)
     }
+}
+
+/// A script's line as the C reads it, cut at LINE_CAP; a `pagetext` line alone is read on, up to SCRIPT_LINE_CAP.
+fn script_fgets(f: &mut BufReader<File>) -> Option<Vec<u8>> {
+    let mut line = fgets(f, LINE_CAP)?;
+    if line.starts_with(b"pagetext ") && line.last() != Some(&b'\n') {
+        line.extend(fgets(f, SCRIPT_LINE_CAP - line.len()).unwrap_or_default());
+    }
+    Some(line)
 }
 
 /// sscanf's reading of its input: every conversion used here but %[ skips white space first.
@@ -5235,6 +5282,33 @@ mod tests {
         assert!(!probe_line_matches("ev 1 x ffc00000", "ev 1 x 7fc00000", false));
         assert!(!probe_line_matches("ev 1 x 7fc00000", "ev 1 x 3f800000", true));
         assert!(!probe_line_matches("tally 2 0", "tally 1 0", true));
+    }
+
+    // A script's line is cut where the C cuts it, its rest read as the next line; one that puts typed text on a page
+    // is read whole, up to its own cap.
+    #[test]
+    fn only_a_pagetext_line_may_be_long() {
+        let dir = std::env::var("GRIMOIRE_TEST_TMP").unwrap_or_else(|_| std::env::temp_dir().to_string_lossy().into());
+        let path = std::path::PathBuf::from(dir).join(format!("sim_lines-{}.qs", std::process::id()));
+        let long = |start: &str, n: usize| format!("{start}{}", "a".repeat(n - start.len()));
+        let (other, text, past, last) = (long("expect toast is ", 700), long("pagetext box 1 2 3 :: ", 3000), long("pagetext box 1 2 3 :: ", 5000), long("pagetext set 1 :: ", 600));
+        std::fs::write(&path, format!("{other}\n{text}\npagetext take 1\n{past}\nwait 5\n{last}")).unwrap();
+        let mut f = BufReader::new(File::open(&path).unwrap());
+        let lines: Vec<String> = std::iter::from_fn(|| script_fgets(&mut f)).map(|l| String::from_utf8(l).unwrap()).collect();
+        let _ = std::fs::remove_file(&path);
+        let whole = |s: &str| format!("{s}\n");
+        let want = [
+            other[..LINE_CAP - 1].to_string(),
+            whole(&other[LINE_CAP - 1..]),
+            whole(&text),
+            whole("pagetext take 1"),
+            past[..SCRIPT_LINE_CAP - 1].to_string(),
+            past[SCRIPT_LINE_CAP - 1..][..LINE_CAP - 1].to_string(),
+            whole(&past[SCRIPT_LINE_CAP - 1 + LINE_CAP - 1..]),
+            whole("wait 5"),
+            last.clone(),
+        ];
+        assert_eq!(lines, want);
     }
 
     #[test]

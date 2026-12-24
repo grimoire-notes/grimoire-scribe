@@ -1879,7 +1879,15 @@ fn route_notebook_html(nb: &NotebookInfo, query: &[u8]) {
     html_esc_bold(&mut b, tr("ZIP (PDF + PNG pages + raw)").as_bytes());
     buf_printf!(&mut b, "</a><a class=big href='/nb/%s/studio'>", &nb.id);
     html_esc_bold(&mut b, tr("Effects (transparent, colors, gradients, filters)").as_bytes());
+    // What is typed on its pages (pagemd.rs), offered once the answer to a HEAD says there is any: that reads the end of
+    // each page's file, in a render child, and this page does not wait for it.
+    buf_printf!(&mut b, "</a><a class=big id=text style='display:none' href='/nb/%s.md'>", &nb.id);
+    // TRANSLATORS: on a notebook's share page, after its other downloads: what is typed on its pages as one text file.
+    // (Markdown is the file's format.)
+    html_esc_bold(&mut b, tr("Text (Markdown)").as_bytes());
     buf_printf!(&mut b, "</a></p>");
+    script_open(&mut b);
+    buf_puts(&mut b, "(function(){var a=document.getElementById('text');fetch(a.href,{method:'HEAD'}).then(function(r){if(r.ok)a.style.display=''}).catch(function(){})})()</script>");
     buf_printf!(
         &mut b,
         "<figure style='margin:16px 0;text-align:center'><a href='/nb/%s/%d.png'>\
@@ -2965,7 +2973,7 @@ fn route(t: &Target) {
     if !path.starts_with(b"/nb/") {
         return respond_text(404, tr("not found"));
     }
-    // /nb/<id>[.pdf|.zip|/<n>.png[?layer=ink|paper]|/thumb.png|/studio]
+    // /nb/<id>[.pdf|.zip|.md|/<n>.png[?layer=ink|paper]|/thumb.png|/studio]
     let mut rest = &path[4..];
     let il = rest.iter().position(|&b| b == b'.' || b == b'/').unwrap_or(rest.len());
     if il == 0 || il >= STORE_ID_LEN {
@@ -2998,6 +3006,11 @@ fn route(t: &Target) {
     } else if rest == b".zip" {
         fname = [&safe[..], b".zip"].concat();
         respond_made("application/zip", Some(&fname), &mut |sink, _| export_notebook_zip_to(nb, dpi, sink));
+    } else if rest == b".md" {
+        // (what is typed on its pages; the notebook's page asks first, by HEAD, whether there is any)
+        let Some(md) = notebook_md(nb, false) else { return respond_text(404, tr("not found")) };
+        fname = [&safe[..], b".md"].concat();
+        respond_bytes(200, "text/markdown; charset=utf-8", md.as_bytes(), Some(&fname), None, None);
     } else if rest == b"/thumb.png" {
         let mut t = Canvas::default();
         if store_load_thumb(nb.id.as_str(), &mut t) == 0 {
@@ -3897,7 +3910,7 @@ fn heavy(path: &[u8]) -> bool {
     if !path.starts_with(b"/nb/") {
         return false;
     }
-    contains(path, b".pdf") || contains(path, b".zip") || (contains(path, b".png") && !contains(path, b"thumb.png"))
+    [&b".pdf"[..], b".zip", b".md"].iter().any(|kind| contains(path, kind)) || (contains(path, b".png") && !contains(path, b"thumb.png"))
 }
 
 /// A request target (the request line's second word: a path and its query) read once: the path's %-escapes decoded,
@@ -3917,7 +3930,7 @@ fn target_read(raw: &[u8], head: bool) -> Target {
 /// came). A %-escape, or a '+' (which url_decode reads as a space), may spell only a name a route carries: a folder's
 /// name before its ".zip", a font's name, a download's token, a notebook's id, a page's number, the folder path in a
 /// link folder face ("/link/folder/<path>/face.png", the path escaped as one name). It never spells a route's own
-/// words ("/nb/", "/folder/", ".pdf", ".zip", ".png", "/studio", "/all.zip", "/link/folder/", "/face.png", the fixed
+/// words ("/nb/", "/folder/", ".pdf", ".zip", ".md", ".png", "/studio", "/all.zip", "/link/folder/", "/face.png", the fixed
 /// pages), nor a '.' or '/' that would move where a name ends. A path so spelled names one route, read decoded or as
 /// it came.
 fn route_words_plain(spelled: &[u8], path: &[u8]) -> bool {
@@ -5010,7 +5023,7 @@ mod tests {
     #[test]
     fn renders_are_the_requests_that_take_a_child() {
         let heavy_target = |t: &str| heavy(&target_read(t.as_bytes(), false).path);
-        for yes in ["/all.zip", "/all.zip?x", "/folder/x", "/folder/", "/nb/id.pdf", "/nb/id.zip", "/nb/id/1.png", "/nb/id/1.png?f=2", "/nb/id.pdf?progress=1"] {
+        for yes in ["/all.zip", "/all.zip?x", "/folder/x", "/folder/", "/nb/id.pdf", "/nb/id.zip", "/nb/id.md", "/nb/id/1.png", "/nb/id/1.png?f=2", "/nb/id.pdf?progress=1"] {
             assert!(heavy_target(yes), "{yes}");
         }
         for no in ["/", "/nb/id", "/nb/id/studio", "/nb/id/thumb.png", "/nb/id/studio?p=2", "/font/x.zip", "/api/list.json", "/live", "/icon.svg", "/ALL.ZIP", "/nb/id?x=.pdf"] {
@@ -5049,11 +5062,12 @@ mod tests {
 
     /// A path in parts: (bytes, whether they are a name the route carries rather than its own words).
     type Spelled = &'static [(&'static str, bool)];
-    const RENDERS: [Spelled; 6] = [
+    const RENDERS: [Spelled; 7] = [
         &[("/all.zip", false)],
         &[("/folder/", false), ("Work", true), (".zip", false)],
         &[("/nb/", false), ("id", true), (".pdf", false)],
         &[("/nb/", false), ("id", true), (".zip", false)],
+        &[("/nb/", false), ("id", true), (".md", false)],
         &[("/nb/", false), ("id", true), ("/", false), ("12", true), (".png", false)],
         &[("/nb/", false), ("id", true), ("/", false), ("3", true), (".png", false)],
     ];

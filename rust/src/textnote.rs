@@ -13,8 +13,10 @@
 //!   while the caret is away from its paragraph. A finger's tap on one follows it (a pen's places the caret): a
 //!   notebook's page (`grimoire:n:..`) opens in the notebook; a note (`id:`, `roam:`, `[[Title]]`) opens in Grimacs;
 //!   a file (`file:`, a Markdown relative link) opens in Grimacs only from a note inside Grimoire's `notes` folder
-//!   and only to a note inside it; a web link opens on a computer (Grimoire on the Kindle says so). The note is
-//!   saved first.
+//!   and only to a note inside it; a web link opens on a computer, and on the Kindle shows its card, the address and
+//!   its code. The note is saved first, and Back from what opened is the note again, its caret and its first line where
+//!   they were (wayback.rs). A finger or the pen held on a link brings its card.
+//! - Links made (textnote/link.rs): `[[` typed, or Ctrl+K, brings the list typed text on a page has (nodepick.rs).
 //!
 //! - Typing: a paired keyboard types straight into the note (its key hook in app.rs comes before every keyboard and
 //!   shortcut): the characters, Enter a line break (carrying a list's marker on, outside a code fence), Tab four
@@ -56,12 +58,17 @@ use crate::globalui::gui_ground;
 use crate::notelink::{link_at, link_target, LinkTo};
 use crate::prelude::*;
 use crate::textedit::{EditKind, History, Sel, TextBuf, TEXT_MAX};
+use crate::textkeys::lines_key_of;
 use crate::textview::{
-    dialect_of, edit_key_of, textdoc_apply, textdoc_bytes, textdoc_line_done, textdoc_open, textdoc_seek, textdoc_toggle_box, textview_boxes,
+    dialect_of, edit_key_of, textdoc_apply, textdoc_bytes, textdoc_line_done, textdoc_lines, textdoc_open, textdoc_seek, textdoc_toggle_box, textview_boxes,
     textview_caret_line, textview_forget, textview_hit, textview_line, textview_line_looks, textview_line_parts, textview_line_shown, textview_lines,
-    textview_links, textview_page, textview_paint, textview_place, textview_settle_arm, textview_settle_due, textview_shown, textview_sync, Dialect, Did,
-    EditKey, ReadOnlyWhy, Seek, TextDoc, ViewHit,
+    textview_links, textview_page, textview_paint, textview_place, textview_settle_arm, textview_settle_due, textview_show_from, textview_shown, textview_sync,
+    textview_top, Dialect, Did, EditKey, ReadOnlyWhy, Seek, TextDoc, ViewHit,
 };
+use crate::nodepick::{nodepick_point, nodepick_probe, NodePick};
+use crate::wayback::NotePlace;
+
+mod link;
 
 // Hit ids.
 const H_BACK: i32 = 1;
@@ -97,6 +104,10 @@ enum Drag {
     Box(usize),
     /// on the on-screen keyboard
     Keys,
+    /// on the list a link's place is picked in, on a link's card, or outside the one that is up
+    List,
+    Card,
+    Outside,
 }
 
 /// The screen's state, which textnote_init makes (a.tn).
@@ -107,6 +118,8 @@ pub struct TextNoteState {
     path: String,
     folder: Option<StoragePath>,
     name: String,
+    /// whether Files writes where it is
+    writable: bool,
     /// made by New text note in this visit: still empty on leaving, it is removed
     fresh: bool,
     /// the text, its undo and redo (dropped as the note closes; a read-only note has none), whether it is read
@@ -138,6 +151,18 @@ pub struct TextNoteState {
     find_query: String,
     find_count: (usize, usize),
     find_none: bool,
+    /// the list a link's place is picked in, while `pick` says for which link (textnote/link.rs)
+    np: NodePick,
+    sheet: FindSheet,
+    pick: Option<link::LinkPick>,
+    /// the card of a link, and where that link starts
+    card: LinkCard,
+    card_at: usize,
+    /// the link the contact in progress came down on: held there, its card
+    held: Option<usize>,
+    /// where the text is shown from as the screen is drawn next, and whether that then follows the caret: a note come back to
+    /// (NotePlace.top) is as it was left, wherever its caret is
+    show_from: Option<(usize, bool)>,
 }
 
 fn st(a: &mut App) -> &mut TextNoteState {
@@ -151,6 +176,11 @@ fn st(a: &mut App) -> &mut TextNoteState {
 /// and a file that is not UTF-8, opens read only. `fresh`: New text note made it just now (empty). False, with a
 /// toast, for a file larger than a note may be.
 pub fn textnote_open(a: &mut App, path: &str, folder: Option<StoragePath>, bytes: &[u8], writable: bool, fresh: bool) -> bool {
+    open_at(a, path, folder, bytes, writable, fresh, None)
+}
+
+/// The same, at the place it was left (`at`; its text may have changed since).
+fn open_at(a: &mut App, path: &str, folder: Option<StoragePath>, bytes: &[u8], writable: bool, fresh: bool, at: Option<&NotePlace>) -> bool {
     if bytes.len() > TEXT_MAX {
         // TRANSLATORS: a toast when a text file tapped in Files is larger than a text note may be (256 KB). One line
         // of about 1500 px at 44 px.
@@ -176,8 +206,21 @@ pub fn textnote_open(a: &mut App, path: &str, folder: Option<StoragePath>, bytes
         (TextDoc { buf, dialect, readonly, crlf, ..Default::default() }, ReadOnlyWhy::No)
     };
     let s = st(a);
-    *s = TextNoteState { open: true, path: path.to_string(), folder, name, fresh, doc, ..Default::default() };
+    *s = TextNoteState { open: true, path: path.to_string(), folder, name, writable, fresh, doc, ..Default::default() };
     qlog!("text note: opened (%d bytes%s%s)", bytes.len() as i32, if s.doc.readonly { ", read only" } else { "" }, if s.doc.crlf { ", CR LF" } else { "" });
+    if let Some(p) = at {
+        let text = s.doc.buf.text();
+        let in_text = |mut k: usize| {
+            k = k.min(text.len());
+            while !text.is_char_boundary(k) {
+                k -= 1;
+            }
+            k
+        };
+        let (caret, anchor, top) = (in_text(p.caret), in_text(p.anchor), in_text(p.top));
+        s.doc.buf.set_sel(Sel { caret, anchor, at_end: false });
+        s.show_from = Some((top, false));
+    }
     let told = matches!(why, ReadOnlyWhy::NotUtf8 | ReadOnlyWhy::Controls | ReadOnlyWhy::MixedEndings).then(|| s.name.clone());
     app_switch(a, ScreenId::Text);
     if let Some(name) = told {
@@ -188,6 +231,24 @@ pub fn textnote_open(a: &mut App, path: &str, folder: Option<StoragePath>, bytes
         app_toast(a, &msg, 4000);
     }
     true
+}
+
+/// The note as a link in it leaves it.
+fn place_here(s: &TextNoteState) -> NotePlace {
+    let buf = &s.doc.buf;
+    NotePlace { path: s.path.clone(), folder: s.folder.clone(), writable: s.writable, caret: buf.caret(), anchor: buf.anchor(), top: textview_top(&s.doc) }
+}
+
+/// Back from what a link in the note at `p` opened (wayback.rs): the note read again, with the caret and its first line
+/// where they were. A note gone by then is passed over: Files at its folder, where the note's own Back goes.
+pub(crate) fn textnote_return(a: &mut App, p: &NotePlace) {
+    let Some(bytes) = crate::browser::text_again(&p.path, TEXT_MAX) else {
+        qlog!("text note: the note a link was followed from is gone");
+        crate::library::library_files_return(a, p.folder.clone());
+        app_switch(a, ScreenId::Library);
+        return;
+    };
+    open_at(a, &p.path, p.folder.clone(), &bytes, p.writable, false, Some(p));
 }
 
 /// The name a new note takes in `dir`: "Note" and the date, then " 2" up to " 99" while that is taken.
@@ -238,7 +299,16 @@ pub fn textnote_save_now(a: &mut App) -> bool {
     s.save_told = false;
     s.saves += 1;
     s.doc.hist.mark_saved();
+    // (what the notes' index has of it, its links among them, is told now, as Grimacs tells it)
+    if let Some(rel) = note_indexed(&s.path) {
+        crate::roam::roam_note_saved(&rel, s.doc.buf.text());
+    }
     true
+}
+
+/// The path in the notes folder of a note the notes' index reads (`.org`, `.md`).
+fn note_indexed(path: &str) -> Option<String> {
+    note_rel(path, &crate::roam::roam_dir()).filter(|r| crate::roam::roam_rel_ok(r, true)).map(str::to_string)
 }
 
 /// At sleep, a wake Grimoire did not see the sleep of, and the power key: the note written, and a held key let go
@@ -253,6 +323,11 @@ pub fn textnote_suspend(a: &mut App) -> bool {
 /// Back (and Esc): the note written, then back to Files at its folder. A note that cannot be written stays, with a
 /// toast, once; Back again within a minute leaves without it.
 pub fn textnote_back(a: &mut App) {
+    // (a controller's Back, or a shortcut's: the list or the card over the note goes first)
+    if st(a).pick.is_some() || st(a).card.open {
+        link::outside(a);
+        return;
+    }
     if !textnote_save_now(a) {
         let now = now_ms();
         let s = st(a);
@@ -285,6 +360,9 @@ pub fn textnote_enter(a: &mut App) {
         input_shortcuts_enable(true);
         st(a).keys_forced = true;
     }
+    if !a.relayout {
+        crate::roam::roam_revalidate();
+    }
     touch_context(a);
     draw_all(a);
 }
@@ -293,12 +371,17 @@ pub fn textnote_leave(a: &mut App) {
     if a.relayout {
         return;
     }
+    link::list_drop(a);
+    st(a).card = LinkCard::default();
     textnote_save_now(a);
     let s = st(a);
     s.hold = None;
     if s.fresh && s.doc.buf.is_empty() && !s.doc.readonly {
         // (New text note left with nothing typed: the empty file it made goes)
         let _ = std::fs::remove_file(&s.path);
+        if let Some(rel) = note_indexed(&s.path) {
+            crate::roam::roam_note_gone(&rel);
+        }
         qlog!("text note: an empty new note was removed");
     }
     if std::mem::take(&mut s.keys_forced) {
@@ -316,14 +399,19 @@ pub fn textnote_leave(a: &mut App) {
 
 /// The on-screen keyboard's area while it is up (app_keyboard_area): None when it is closed.
 pub fn textnote_keyboard_area(a: &App) -> Option<Rect> {
-    a.tn.as_deref().filter(|s| s.open && s.kb.open).map(|s| s.kb.area)
+    a.tn.as_deref().filter(|s| s.open).and_then(keys_up).map(|kb| kb.area)
+}
+
+/// The on-screen keyboard that is up: the list's, or the note's own.
+fn keys_up(s: &TextNoteState) -> Option<&Keyboard> {
+    [&s.sheet.kb, &s.kb].into_iter().find(|kb| kb.open)
 }
 
 /// What touchgest needs of the screen: no gestures (a finger's swipe turns a screen of the note, as one finger),
 /// and the keyboard's keys while it is up (typing rolls over).
 fn touch_context(a: &mut App) {
-    let s = st(a);
-    input_touch_context(TgView { keyboard_open: s.kb.open, keys: if s.kb.open { s.kb.area } else { RECT_EMPTY }, ..TgView::default() });
+    let keys = keys_up(st(a)).map(|kb| kb.area);
+    input_touch_context(TgView { keyboard_open: keys.is_some(), keys: keys.unwrap_or(RECT_EMPTY), ..TgView::default() });
 }
 
 // ---- drawing ----
@@ -345,6 +433,7 @@ fn draw_all(a: &mut App) {
     let actions: &[(IconKind, i32)] = if readonly { &[] } else { &[(IconKind::Keyboard, H_KEYS)] };
     let (head, acts) = crate::globalui::gui_header(&mut a.screen, aw, &title, true, actions);
     let m = crate::globalui::gui_margin();
+    let list_top = link::list_top(a);
     let s = st(a);
     hits_clear(&mut s.hits);
     hits_add(&mut s.hits, head.back, H_BACK, 0);
@@ -353,10 +442,14 @@ fn draw_all(a: &mut App) {
     }
     let kb_top = if s.kb.open { keyboard_area(&s.kb, full).y } else { ah };
     let top = head.foot + ui_px(20.0);
-    let bottom = if s.kb.open { kb_top - ui_px(16.0) } else { ah - m };
+    let bottom = if let Some(y) = list_top { y - ui_px(16.0) } else if s.kb.open { kb_top - ui_px(16.0) } else { ah - m };
     s.doc.view.body = Rect::new(m, top, aw - 2 * m, (bottom - top).max(ui_px(60.0)));
     textview_forget(&mut s.doc);
-    paint(a, true, true);
+    let from = s.show_from.take();
+    if let Some((at, _)) = from {
+        textview_show_from(&mut s.doc, at);
+    }
+    paint(a, true, from.is_none_or(|(_, follow)| follow));
     let App { screen, tn, .. } = a;
     let s = tn.as_deref_mut().unwrap();
     let floor = if s.kb.open {
@@ -366,6 +459,7 @@ fn draw_all(a: &mut App) {
         0
     };
     a.toast_floor = floor;
+    link::draw(a);
 }
 
 /// The note's lines drawn as they are now (textview_paint): the layout follows the text, the caret is kept on screen
@@ -438,10 +532,24 @@ pub fn textnote_key(a: &mut App, ev: &InEvent) -> bool {
         find_key(a, ev);
         return true;
     }
+    if link::key(a, ev) {
+        return true;
+    }
+    if link::link_key_of(ev) {
+        link::link_key(a);
+        return true;
+    }
+    let t = if ev.t_ms != 0 { ev.t_ms } else { now_ms() };
+    if let Some(kind) = lines_key_of(ev.value, ev.key_mods).filter(|_| st(a).doc.dialect == Dialect::Md) {
+        st(a).hold = None;
+        let did = textdoc_lines(&mut st(a).doc, kind, t);
+        after(a, did);
+        return true;
+    }
     let Some(key) = edit_key_of(ev.value, ev.key_mods) else { return false };
     // (a new key ends a hold, and a key that repeats starts its own)
     st(a).hold = key.repeats().then(|| Hold { code: ev.value, key, at: now_ms().wrapping_add(KB_HOLD_MS).max(1) });
-    let did = apply(a, key, if ev.t_ms != 0 { ev.t_ms } else { now_ms() });
+    let did = apply(a, key, t);
     if did == Did::Esc {
         st(a).hold = None;
         if st(a).kb.open {
@@ -452,7 +560,28 @@ pub fn textnote_key(a: &mut App, ev: &InEvent) -> bool {
         return true;
     }
     after(a, did);
+    if did == Did::Edited && matches!(key, EditKey::Kb(k) if k.typed_last('[')) {
+        link::begun(a);
+    }
     true
+}
+
+/// Whether what a keyboard types goes into the note (app_text_typed): it is in front, and neither its find line nor the
+/// list of places for a link is up, which take it themselves. The line to compose on the on-screen keyboard does not: a
+/// keyboard's own keys go into the note then too (textnote_key).
+pub fn textnote_typed(a: &App) -> bool {
+    a.scr == ScreenId::Text && a.tn.as_deref().is_some_and(|s| s.open && !s.find && s.pick.is_none())
+}
+
+/// What a keyboard typed since its last event, in its own layout, into the note at the caret.
+pub fn textnote_type_text(a: &mut App, input: KbInput) {
+    st(a).hold = None;
+    link::card_away(a);
+    let did = apply(a, EditKey::Kb(input), now_ms());
+    after(a, did);
+    if did == Did::Edited && input.typed_last('[') {
+        link::begun(a);
+    }
 }
 
 /// A key let go: the hold it started ends.
@@ -497,10 +626,7 @@ fn composer_done(a: &mut App) {
         s.edited_at = now_ms();
     }
     s.kb.open = true;
-    s.kb.text.clear();
-    s.kb.caret = 0;
-    s.kb.anchor = 0;
-    s.kb.scroll = 0;
+    line_emptied(&mut s.kb);
     paint(a, false, true);
     let full = Rect::new(0, 0, a.w, a.h);
     let App { screen, tn, .. } = a;
@@ -510,6 +636,13 @@ fn composer_done(a: &mut App) {
     s.kb.settle_at = now_ms().wrapping_add(SETTLE_MS).max(1);
     app_invalidate(a, field, RefreshMode::Fast);
     app_flush(a);
+}
+
+fn line_emptied(kb: &mut Keyboard) {
+    kb.text.clear();
+    kb.caret = 0;
+    kb.anchor = 0;
+    kb.scroll = 0;
 }
 
 /// What is on the on-screen keyboard's line put in at the caret (no line break), one undo step, when the note can
@@ -672,12 +805,17 @@ fn toggle_box(a: &mut App, ps: usize) {
     paint(a, false, false);
 }
 
+/// The path in the folder `notes` of the note at `path`; None for one that is not in it.
+fn note_rel<'a>(path: &'a str, notes: &str) -> Option<&'a str> {
+    path.strip_prefix(notes.trim_end_matches('/'))?.strip_prefix('/').filter(|r| !r.is_empty() && !r.ends_with('/'))
+}
+
 /// Where a `file:` link (or a Markdown relative link) in the note at `note_path` goes, as grimacs_open_target takes
 /// it (`file:<path relative to notes>[::search]`): only from a note inside `notes` (Grimoire's notes folder,
 /// roam_dir()), its path read from the note's own folder there (roam_resolve_rel: never out of `notes`, never an
 /// absolute path or `~`). None for anything else.
 pub(crate) fn note_file_target(note_path: &str, notes: &str, path: &str, search: Option<&str>) -> Option<String> {
-    let rel = note_path.strip_prefix(notes.trim_end_matches('/'))?.strip_prefix('/').filter(|r| !r.is_empty() && !r.ends_with('/'))?;
+    let rel = note_rel(note_path, notes)?;
     let dir = rel.rsplit_once('/').map_or("", |(d, _)| d);
     let r = crate::roam::roam_resolve_rel(dir, path)?;
     Some(match search {
@@ -686,19 +824,21 @@ pub(crate) fn note_file_target(note_path: &str, notes: &str, path: &str, search:
     })
 }
 
-/// A finger's tap on the link that starts at byte `at`: followed, the note saved first (one that could not be saved
-/// stays, saying so). A notebook's page opens in the notebook; a note (id:, roam:, a title) and a file inside the
-/// notes folder open in Grimacs; a web link opens on a computer, where Grimoire can (on the Kindle a toast says
-/// so). A link that goes nowhere is told.
+/// A finger's tap on the link that starts at byte `at`, or its card's Open: followed, the note saved first (one that could
+/// not be saved stays, saying so), and Back from there comes back to it as it is now. A notebook's page opens in the
+/// notebook; a note (id:, roam:, a title) and a file inside the notes folder open in Grimacs; a web link opens where
+/// Grimoire can open one (a computer), and elsewhere shows its card, as on a page. A link that goes nowhere is told.
 fn follow_link(a: &mut App, at: usize) {
     let s = st(a);
     let Some(l) = link_at(s.doc.buf.text(), at, s.doc.dialect) else { return };
-    let (path, folder) = (s.path.clone(), s.folder.clone());
+    let path = s.path.clone();
+    app_toast_dismiss(a); // (what was told of another link)
     // (where it goes, decided before anything is saved: a link that goes nowhere saves nothing)
     enum Go {
         Page(String, u32),
         Grimacs(String),
         Web(String),
+        Card(String),
         Nowhere,
         Computer,
     }
@@ -716,8 +856,8 @@ fn follow_link(a: &mut App, at: usize) {
         }
         LinkTo::Node(_) | LinkTo::Title(_) => Go::Grimacs(link_target(&l.to)),
         LinkTo::File(p, search) => match note_file_target(&path, &crate::roam::roam_dir(), p, search.as_deref()) {
-            Some(t) => Go::Grimacs(t),
-            None => Go::Nowhere,
+            Some(t) if crate::roam::roam_there(t["file:".len()..].split("::").next().unwrap_or("")) => Go::Grimacs(t),
+            _ => Go::Nowhere,
         },
         LinkTo::Web(u) => {
             let lower = u.to_ascii_lowercase();
@@ -725,8 +865,12 @@ fn follow_link(a: &mut App, at: usize) {
                 Go::Nowhere
             } else if sys_opens_links() {
                 Go::Web(u.clone())
-            } else {
+            } else if weblinks_address_ok(u.as_bytes()) {
+                Go::Card(u.clone())
+            } else if lower.starts_with("mailto:") {
                 Go::Computer
+            } else {
+                Go::Nowhere
             }
         }
     };
@@ -747,13 +891,16 @@ fn follow_link(a: &mut App, at: usize) {
                 qlog!("text note: a web link did not open");
             }
         }
+        Go::Card(u) => link::card_web(a, l.start, &u),
         Go::Page(nb, pid) => {
             if save_first(a) {
-                crate::editor::editor_open_notebook_at(a, &nb, pid, false);
+                let from = place_here(st(a));
+                crate::editor::editor_open_from_note(a, &nb, pid, from);
             }
         }
         Go::Grimacs(target) => {
-            if save_first(a) && !crate::grimacs::grimacs_open_target(a, &target, crate::grimacs::GrimacsFrom::Files(folder)) {
+            let from = crate::grimacs::GrimacsFrom::Note(Box::new(place_here(st(a))));
+            if save_first(a) && !crate::grimacs::grimacs_open_target(a, &target, from) {
                 // TRANSLATORS: a toast when a link tapped in a text note goes to no note Grimoire can open (another
                 // folder, a note that is not there). One line of about 1000 px at 44 px.
                 app_toast(a, tr("Couldn't open that note."), 3000);
@@ -785,6 +932,15 @@ pub fn textnote_event(a: &mut App, ev: &InEvent) {
         let s = st(a);
         s.drag = Drag::None;
         press_begin(&mut s.press, x, y, ev.t_ms);
+        s.held = match textview_hit(&s.doc, x as i32, y as i32) {
+            ViewHit::Link(at) => Some(at),
+            _ => None,
+        };
+        if let Some(drag) = link::contact(a, ev, pen) {
+            st(a).drag = drag;
+            return;
+        }
+        let s = st(a);
         if s.kb.open && rect_contains(s.kb.area, x as i32, y as i32) {
             s.drag = Drag::Keys;
         } else if let Some(h) = hits_find(&s.hits, x, y).copied() {
@@ -809,6 +965,17 @@ pub fn textnote_event(a: &mut App, ev: &InEvent) {
         }
     }
     let drag = st(a).drag;
+    if matches!(drag, Drag::List | Drag::Card) {
+        if phase == 2 {
+            st(a).drag = Drag::None;
+        }
+        if drag == Drag::List {
+            link::list_contact(a, phase, ev);
+        } else {
+            link::card_contact(a, phase, ev);
+        }
+        return;
+    }
     if drag == Drag::Keys {
         let mut kb = std::mem::take(&mut st(a).kb);
         // (the key's own refresh after the note's lines a find moved, never one span with them)
@@ -824,6 +991,10 @@ pub fn textnote_event(a: &mut App, ev: &InEvent) {
             KbResult::Cancel if find => find_close(a),
             KbResult::Cancel => composer_close(a),
             KbResult::Changed if find => find_seek(a, Seek::Typed),
+            KbResult::Changed if link::begun_on_line(a) => {
+                st(a).drag = Drag::None; // (the key's keyboard is gone: its lift is no one's)
+                return;
+            }
             _ => {}
         }
         if !rect_is_empty(key) {
@@ -853,6 +1024,12 @@ pub fn textnote_event(a: &mut App, ev: &InEvent) {
                     H_KEYS => composer_toggle(a),
                     _ => {}
                 }
+            }
+        }
+        Drag::Outside => {
+            st(a).drag = Drag::None;
+            if !pen && !st(a).press.moved && !touch_cancelled(ev) {
+                link::outside(a);
             }
         }
         Drag::Box(ps) => {
@@ -888,6 +1065,11 @@ pub fn textnote_tick(a: &mut App, now: u32) {
     if !st(a).open {
         return;
     }
+    // (what a link can go to, read a part at a time while nothing is typed or touched)
+    if a.input_drained && now.wrapping_sub(a.last_input) > 250 && !libindex_step() {
+        crate::roam::roam_step();
+    }
+    link::tick(a, now);
     // a held key: again when due, as many as came due up to the keyboard's batch, never while the panel is still
     // busy with the last fast refresh (the text shown is never more than one refresh behind)
     if let Some(h) = st(a).hold {
@@ -963,8 +1145,11 @@ pub fn textnote_probe(a: &mut App, key: &str, out: &mut String, cap: usize) -> i
         "dirty" => (s.dirty as i32).to_string(),
         "saves" => s.saves.to_string(),
         "keys" => (s.keys_forced as i32).to_string(),
-        "keyboard" => (s.kb.open as i32).to_string(),
-        "keyboard.text" => s.kb.text.as_str().to_string(),
+        "keyboard" => (keys_up(s).is_some() as i32).to_string(),
+        "keyboard.text" => keys_up(s).unwrap_or(&s.kb).text.as_str().to_string(),
+        "keyboard.title" => keys_up(s).map_or(String::new(), |kb| kb.title.as_str().to_string()),
+        "nodepick" => (s.pick.is_some() as i32).to_string(),
+        "link_card" => (s.card.open as i32).to_string(),
         "text" => esc(text),
         "file" => std::fs::read(&s.path).map_or("-".to_string(), |b| esc(&String::from_utf8_lossy(&b))),
         "caret" => d.buf.caret().to_string(),
@@ -982,6 +1167,12 @@ pub fn textnote_probe(a: &mut App, key: &str, out: &mut String, cap: usize) -> i
         "body" => format!("{} {} {} {}", d.view.body.x, d.view.body.y, d.view.body.w, d.view.body.h),
         "links" => textview_links(d).len().to_string(),
         _ => {
+            if let Some(k) = key.strip_prefix("nodepick.") {
+                return if nodepick_probe(&s.np, k, out, cap) { 0 } else { -1 };
+            }
+            if let Some(k) = key.strip_prefix("link_card.") {
+                return if linkcard_probe(&s.card, k, out, cap) { 0 } else { -1 };
+            }
             let Some(rest) = key.strip_prefix("line.") else { return -1 };
             let (n, what) = rest.split_once('.').unwrap_or((rest, ""));
             let Ok(g) = n.parse::<usize>() else { return -1 };
@@ -1026,6 +1217,12 @@ pub fn textnote_control_point(a: &App, name: &str) -> Option<(f32, f32)> {
     if let Some(k) = name.strip_prefix("link.") {
         let k: usize = k.parse().ok()?;
         return textview_links(&s.doc).get(k.checked_sub(1)?).map(|(r, _)| mid(*r));
+    }
+    if let Some(k) = name.strip_prefix("nodepick.") {
+        return nodepick_point(&s.np, &s.sheet, k);
+    }
+    if let Some(k) = name.strip_prefix("card.") {
+        return linkcard_point(&s.card, k);
     }
     let rest = name.strip_prefix("line.")?;
     let (n, end) = match rest.strip_suffix(".end") {

@@ -31,6 +31,8 @@ extern "C" {
     pub fn stbtt_InitFont(info: *mut stbtt_fontinfo, data: *const c_uchar, offset: c_int) -> c_int;
     pub fn stbtt_GetFontOffsetForIndex(data: *const c_uchar, index: c_int) -> c_int;
     pub fn stbtt_ScaleForPixelHeight(info: *const stbtt_fontinfo, pixels: f32) -> f32;
+    /// pixels a font unit when an em is `pixels`
+    pub fn stbtt_ScaleForMappingEmToPixels(info: *const stbtt_fontinfo, pixels: f32) -> f32;
     pub fn stbtt_GetFontVMetrics(info: *const stbtt_fontinfo, ascent: *mut c_int, descent: *mut c_int, line_gap: *mut c_int);
     pub fn stbtt_FindGlyphIndex(info: *const stbtt_fontinfo, codepoint: c_int) -> c_int;
     pub fn stbtt_GetCodepointHMetrics(info: *const stbtt_fontinfo, codepoint: c_int, advance: *mut c_int, lsb: *mut c_int);
@@ -46,6 +48,9 @@ extern "C" {
         xoff: *mut c_int,
         yoff: *mut c_int,
     ) -> *mut c_uchar;
+    /// A glyph's outline as stb's own vertices (0 of them: no ink), allocated: stbtt_FreeShape.
+    pub fn stbtt_GetCodepointShape(info: *const stbtt_fontinfo, codepoint: c_int, vertices: *mut *mut stbtt_vertex) -> c_int;
+    pub fn stbtt_FreeShape(info: *const stbtt_fontinfo, vertices: *mut stbtt_vertex);
     pub fn stbtt_FreeBitmap(bitmap: *mut c_uchar, userdata: *mut c_void);
     /// stb's own rasterizer, the one its glyph bitmaps come from (public since v1.08): `vertices` in any
     /// units, scaled by `scale_x`/`scale_y` and shifted, drawn into `result` whose corner is at

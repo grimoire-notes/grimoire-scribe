@@ -25,6 +25,7 @@ import heapq
 import os
 import re
 import shutil
+import socket
 import subprocess
 import sys
 import threading
@@ -364,6 +365,30 @@ def execute(t, args, port, hooks):
 
 # ---- the schedule ----
 
+def own_slots(base, jobs):
+    """The slots of a batch whose port no other program on this machine has. One that listens on
+    127.0.0.1 alone (a device's port forwarded over a cable, say) does not keep the share server
+    from the same port, but it gets every request a script sends there, and the run waits for
+    answers that never come."""
+    if base is None:
+        return list(range(jobs))
+    slots = []
+    for slot in range(jobs):
+        try:
+            for host in ('127.0.0.1', ''):
+                with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+                    s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+                    s.bind((host, base + slot))
+                    s.listen(1)
+        except OSError:
+            print(f'port {base + slot} is another program\'s: nothing runs on it', flush=True)
+        else:
+            slots.append(slot)
+    if not slots:
+        sys.exit(f'no port is free from {base} to {base + jobs - 1}: set GRIMOIRE_TEST_PORT')
+    return slots
+
+
 def run_all(tasks, args, hooks):
     """Runs every task, at most args.jobs at once, roots before their dependants, the serial ones
     alone after the rest; returns once all have finished."""
@@ -395,7 +420,7 @@ def run_all(tasks, args, hooks):
         if t.dep is None:
             push(t)
     cond = threading.Condition()
-    free = list(range(jobs))
+    free = own_slots(args.port_base, jobs)
     finished = []
     running = 0
     total = len(tasks)

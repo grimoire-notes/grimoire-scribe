@@ -931,17 +931,20 @@ fn parse_md(rel: &str, t: &str, mtime: i64) -> Parsed {
     let id = md_id(&m);
     let mut nodes = Vec::new();
     let mut links = Vec::new();
+    // (a note with no ID is no node, and its links count for nothing but those to notebook pages, which list the note)
     if let Some(id) = &id {
         nodes.push(RoamNode { id: id.clone(), title: title.clone(), aliases: md_aliases(&m), tags: md_tags(&m), refs: md_refs(&m), file: rel.to_string(), mtime, dialect: Dialect::Md, ..Default::default() });
-        let code = md_code_lines(&m);
-        let from = m.fm_end.map_or(0, |e| e + 1);
-        for k in from..m.ln.len() {
-            if code[k] {
-                continue;
-            }
-            for l in links_in_line(m.s(k), Dialect::Md) {
-                let (kind, target) = link_of(l.to);
-                links.push(FileLink { pos: m.ln[k].at + l.start, kind, src: Some(id.clone()), target });
+    }
+    let code = md_code_lines(&m);
+    let from = m.fm_end.map_or(0, |e| e + 1);
+    for k in from..m.ln.len() {
+        if code[k] {
+            continue;
+        }
+        for l in links_in_line(m.s(k), Dialect::Md) {
+            let (kind, target) = link_of(l.to);
+            if id.is_some() || kind == b'p' {
+                links.push(FileLink { pos: m.ln[k].at + l.start, kind, src: id.clone(), target });
             }
         }
     }

@@ -200,9 +200,14 @@ fn every_paper_is_in_the_fingerprint() {
     // layouts (#493) it is that with this build's layouts too, which page_render_fingerprint_with hashes after the
     // papers (0x1d06_6c1c_5287_a0f7 before; 0xdf15_26a1_d142_2db1 before the review's whole-cell fix of checklist
     // rows and ruled lines; 0xe02b_551a_2642_9c31 before #527's backgrounds, frame styles and their samples;
-    // 0x0204_fe62_ca39_cc82 before its motifs left out whole where they would cross a region kept white).)
+    // 0x0204_fe62_ca39_cc82 before its motifs left out whole where they would cross a region kept white). And with this
+    // build's typed text since #405, whose sample comes last (0x8bd0_e11c_e50f_03cc before).)
     if RECORDING_HOST {
-        check!(page_render_fingerprint_with(before, &paper_render) == 0x8bd0_e11c_e50f_03cc);
+        let fp = page_render_fingerprint_with(before, &paper_render);
+        check!(fp == 0x80ac_355f_7860_baa2);
+        if fp != 0x80ac_355f_7860_baa2 {
+            eprintln!("  2.3's ink with this build's papers, layouts and text: 0x{fp:016x}");
+        }
     }
     let mut nb = NotebookInfo::default();
     check!(store_create("Before 2.3.0", "", PAPER_NARROW, &mut nb) == 0);

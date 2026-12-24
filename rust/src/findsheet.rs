@@ -6,7 +6,8 @@
 //!     button);
 //!   - letters: the named pages whose names the text finds (i18n_name_match: the beginning of the name, then of a
 //!     word, then anywhere; accents and capitals ignored), best first, then in page order; or "No page names
-//!     match." (not a button).
+//!     match." (not a button). Under them the typed words on the pages that have it (textfind.rs, issue #405), then the
+//!     handwriting read on them (hwrindex.rs, issue #595), a page once.
 //!
 //! In pick mode (PHASE2 7.2, Link to...'s Search) the same sheet finds where a new link goes: a digits row reads
 //! "Link to page 12", and its keyboard may dock at the top of the screen, below the clock corner, with the rows
@@ -21,6 +22,7 @@
 //! split, as a union from the card down to the key would be the overlapping refresh the host avoids.
 
 use crate::prelude::*;
+use crate::textfind::{ink_counts, typed_label, words_fold, Found, TypedReader};
 
 /// The most rows upright (sideways three).
 pub const FS_ROWS: usize = 5;
@@ -43,6 +45,8 @@ pub struct FindRow {
     pub named: bool,
     /// a page found by its handwriting (the line read, with the page's number at the right; issue #595)
     pub ink: bool,
+    /// a page found by its typed words (the line they are in, as an `ink` row's; issue #405)
+    pub typed: bool,
     pub label: FixedStr<128>,
 }
 
@@ -81,7 +85,19 @@ pub struct FindSheet {
     max_rows: usize,
     /// the notebook's handwriting as read (hwrindex.rs): read from its files at the first letters typed
     ink_lines: Option<Vec<(i32, String, String)>>,
+    /// the open page's number and its typed text, as the sheet opened
+    pub page: Option<(u32, Vec<TextBox>)>,
+    /// the notebook's typed words, read from its pages' files from the first letters typed on, a little at a time
+    typed: Option<TypedReader>,
+    /// when the rows were last made again for pages read since
+    typed_at: u32,
 }
+
+/// How long the pages' typed words are read for at once: as a key is typed, and at a tick. And how often the rows follow
+/// while there are pages left.
+const READ_KEY_MS: u32 = 60;
+const READ_TICK_MS: u32 = 25;
+const READ_ROWS_MS: u32 = 700;
 
 fn u(v: f32) -> i32 {
     ui_px(v)
@@ -89,7 +105,7 @@ fn u(v: f32) -> i32 {
 
 /// Opens the sheet with an empty field: the letters page. The editor draws it (findsheet_draw) and refreshes it.
 pub fn findsheet_open(f: &mut FindSheet, a: &App) {
-    *f = FindSheet { open: true, max_rows: if a.w > a.h { 3 } else { FS_ROWS }, ..Default::default() };
+    *f = FindSheet { open: true, max_rows: sheet_cap(a, 0, u(8.0)), ..Default::default() };
     // TRANSLATORS: the title of the keyboard of the Find sheet, in its text line (about 560 px at 44 px in bold):
     // go to a page by typing its number or a name of the Index.
     keyboard_open(&mut f.kb, tr("Page number or name"), b"");
@@ -103,14 +119,37 @@ pub fn findsheet_open_pick(f: &mut FindSheet, a: &App, top_y: i32) {
     findsheet_open(f, a);
     f.mode = FindMode::Pick;
     keyboard_set_dock(&mut f.kb, top_y);
+    f.max_rows = sheet_cap(a, top_y, u(8.0));
     f.kb.area = keyboard_modal_rect_docked(Rect { x: 0, y: 0, w: a.w, h: a.h }, f.kb.dock_y);
     layout(f);
 }
 
+/// What typing on the sheet (or on the list in its place, nodepick.rs) changed, refreshed after the text line, which the
+/// keyboard's host has done: the card of rows (`rows`: the old and the new, drawn by `under`, which draws the host's screen
+/// there with the sheet on it), then the key, each its own fast refresh.
+pub fn findsheet_typed(a: &mut App, rows: Rect, key: Rect, under: impl FnOnce(&mut App, Rect)) {
+    if !rect_is_empty(rows) {
+        under(a, rows);
+        app_invalidate(a, rows, RefreshMode::Fast);
+        app_flush(a);
+    }
+    app_invalidate(a, key, RefreshMode::Fast);
+}
+
+/// How many rows the sheet has room for: five, sideways three, and fewer on a small screen, where the card would come over
+/// `top` (or run off the bottom, with the keyboard docked at the top at `dock_y`). One at least.
+pub fn sheet_cap(a: &App, dock_y: i32, top: i32) -> usize {
+    let (rh, gap, pad) = (u(124.0), u(16.0), u(16.0));
+    let kb = keyboard_modal_rect_docked(Rect { x: 0, y: 0, w: a.w, h: a.h }, dock_y);
+    let room = if dock_y > 0 { a.h - kb.y - kb.h - u(16.0) } else { kb.y - u(12.0) - top };
+    let most = if a.w > a.h { 3 } else { FS_ROWS };
+    clampi((room - 2 * pad + gap) / (rh + gap), 1, most as i32) as usize
+}
+
 // The card above the keyboard: its rows 124 px tall with 16 px between and 16 px of padding, the bottom 12 px
 // above the keyboard, its top never above 8 px from the screen's (the clock and battery is not shown while it is up).
-// Under a keyboard docked at the top, the card's top is 16 px below it.
-fn layout(f: &mut FindSheet) {
+// Under a keyboard docked at the top, the card's top is 16 px below it. nodepick.rs's list is laid out by it too.
+pub(crate) fn layout(f: &mut FindSheet) {
     hits_clear(&mut f.hits);
     if f.n == 0 {
         f.rect = RECT_EMPTY;
@@ -134,11 +173,62 @@ fn layout(f: &mut FindSheet) {
     }
 }
 
-fn row_rect(f: &FindSheet, i: usize) -> Rect {
+pub(crate) fn row_rect(f: &FindSheet, i: usize) -> Rect {
     let (rh, gap, pad) = (u(124.0), u(16.0), u(16.0));
     // (the last row sits on the card's bottom padding)
     let y = f.rect.y + f.rect.h - pad - (f.n - i) as i32 * rh - (f.n - 1 - i) as i32 * gap;
     Rect { x: f.rect.x + pad, y, w: f.rect.w - 2 * pad, h: rh }
+}
+
+/// How a row's page was found.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum RowOf {
+    /// by its number (or the row says why there is nothing)
+    Number,
+    Name,
+    Typed,
+    Ink,
+}
+
+/// Rows for the pages whose typed words, then whose handwriting, have `text`, in page order: a page that has a row is
+/// not offered again. Whether there are typed words at all, whether there is handwriting, and whether pages are left to
+/// be read.
+fn words_rows(f: &mut FindSheet, nb: &NotebookInfo, text: &str, most: usize, rows: &mut Vec<(i32, String, RowOf)>) -> (bool, bool, bool) {
+    if f.typed.is_none() {
+        f.typed = Some(TypedReader::new(nb, f.page.as_ref().map(|p| (p.0, &p.1[..]))));
+        f.typed_at = now_ms();
+        f.typed.as_mut().unwrap().step(READ_KEY_MS);
+    }
+    let typed = f.typed.as_ref().unwrap();
+    let q = words_fold(text);
+    for (page, line) in typed.found(&q) {
+        if rows.len() >= most {
+            break;
+        }
+        if !rows.iter().any(|r| r.0 == page) {
+            rows.push((page, typed_label(line, &q), RowOf::Typed));
+        }
+    }
+    let ink = f.ink_lines.get_or_insert_with(|| crate::hwrindex::ink_text_lines(nb));
+    let q = crate::hwrindex::fold(text);
+    for (page, line, folded) in ink.iter().filter(|_| !q.is_empty()) {
+        if rows.len() >= most {
+            break;
+        }
+        if folded.contains(&q) && !rows.iter().any(|r| r.0 == *page) {
+            rows.push((*page, line.clone(), RowOf::Ink));
+        }
+    }
+    (typed.pages.iter().any(|p| !p.lines.is_empty()), !ink.is_empty(), !typed.done())
+}
+
+/// What was found on `page`, for the bar that goes on through it (editor/findbar.rs): None for a page offered by its
+/// number or its name.
+pub fn findsheet_found(f: &mut FindSheet, nb: &NotebookInfo, page: i32) -> Option<Found> {
+    f.rows[..f.n].iter().find(|r| r.page == page && (r.typed || r.ink))?;
+    let text = f.kb.text.as_str().trim().to_string();
+    let ink = ink_counts(nb, f.ink_lines.as_deref().unwrap_or(&[]), &crate::hwrindex::fold(&text));
+    Some(Found { ink, typed: f.typed.take()?, text })
 }
 
 /// The rows for what the field holds now, made again (the card moved by layout). Returns whether they changed.
@@ -146,8 +236,10 @@ pub fn findsheet_update(f: &mut FindSheet, _a: &App, nb: &NotebookInfo, nav: &Na
     let before: Vec<(i32, String)> = f.rows[..f.n].iter().map(|r| (r.page, r.label.as_str().to_string())).collect();
     let old = f.rect;
     let text = f.kb.text.as_str().trim().to_string();
-    // (each row: its page, its label, found by its name, found in its handwriting)
-    let mut rows: Vec<(i32, String, bool, bool)> = Vec::new();
+    // (each row: its page, its label, and how it was found)
+    let mut rows: Vec<(i32, String, RowOf)> = Vec::new();
+    let most = f.max_rows.max(1);
+    let mut reading = false;
     if text.is_empty() {
         // (nothing typed: no rows)
     } else if text.bytes().all(|b| b.is_ascii_digit()) {
@@ -164,12 +256,14 @@ pub fn findsheet_update(f: &mut FindSheet, _a: &App, nb: &NotebookInfo, nav: &Na
             } else {
                 cformat!(tr("Go to page %d"), n as i32)
             };
-            rows.push((n as i32 - 1, row, false, false));
+            rows.push((n as i32 - 1, row, RowOf::Number));
         } else {
             // TRANSLATORS: a line of the Find sheet for a page number the notebook does not have (not a button, about
             // 1300 px at 44 px): the first %d is the number typed, the second how many pages it has.
             let msg = ng_("There is no page %d (%d page).", "There is no page %d (%d pages).", npages);
-            rows.push((-1, cformat!(msg, n.min(i32::MAX as i64) as i32, npages as i32), false, false));
+            rows.push((-1, cformat!(msg, n.min(i32::MAX as i64) as i32, npages as i32), RowOf::Number));
+            // (a number that is no page's may be one typed or written on a page)
+            words_rows(f, nb, &text, most, &mut rows);
         }
     } else {
         // The named pages the text finds, best first and in page order among equals.
@@ -183,40 +277,36 @@ pub fn findsheet_update(f: &mut FindSheet, _a: &App, nb: &NotebookInfo, nav: &Na
             }
         }
         found.sort_by_key(|&(rank, i)| (-rank, i));
-        for (_, i) in found.into_iter().take(f.max_rows.max(1)) {
-            rows.push((i, nav_name(nav, nb.page_ids[i as usize]).to_string(), true, false));
+        for (_, i) in found.into_iter().take(most) {
+            rows.push((i, nav_name(nav, nb.page_ids[i as usize]).to_string(), RowOf::Name));
         }
-        // Then the lines of handwriting that have it, in page order (issue #595): a page found by its name is not
-        // offered again for its writing.
-        let ink = f.ink_lines.get_or_insert_with(|| crate::hwrindex::ink_text_lines(nb));
-        let q = crate::hwrindex::fold(&text);
-        if !q.is_empty() {
-            for (page, line, folded) in ink.iter() {
-                if rows.len() >= f.max_rows.max(1) {
-                    break;
-                }
-                if folded.contains(&q) && !rows.iter().any(|r| r.0 == *page) {
-                    rows.push((*page, line.clone(), false, true));
-                }
-            }
-        }
-        let read_any = !ink.is_empty();
+        let (typed_any, read_any, more) = words_rows(f, nb, &text, most, &mut rows);
+        reading = more;
         if rows.is_empty() {
-            if read_any {
+            if typed_any {
+                // TRANSLATORS: a line of the Find sheet when neither a page name nor what is typed or handwritten on the
+                // pages has what was typed (not a button, about 1300 px at 44 px).
+                rows.push((-1, tr("No page names or text match.").to_string(), RowOf::Number));
+            } else if read_any {
                 // TRANSLATORS: a line of the Find sheet when neither a page name nor the handwriting read on the
                 // pages has what was typed (not a button, about 1300 px at 44 px).
-                rows.push((-1, tr("No page names or handwriting match.").to_string(), false, false));
+                rows.push((-1, tr("No page names or handwriting match.").to_string(), RowOf::Number));
             } else {
                 // TRANSLATORS: a line of the Find sheet when no page name has what was typed (not a button, about
                 // 1300 px at 44 px).
-                rows.push((-1, tr("No page names match.").to_string(), false, false));
+                rows.push((-1, tr("No page names match.").to_string(), RowOf::Number));
             }
         }
     }
-    rows.truncate(f.max_rows.max(1));
+    if reading && rows.iter().all(|r| r.0 < 0) {
+        // TRANSLATORS: a line of the Find sheet while the words typed on the notebook's pages are read and nothing is
+        // found yet (not a button, about 1300 px at 44 px).
+        rows = vec![(-1, tr("Reading the pages...").to_string(), RowOf::Number)];
+    }
+    rows.truncate(most);
     f.n = rows.len();
-    for (i, (page, label, named, ink)) in rows.iter().enumerate() {
-        f.rows[i] = FindRow { page: *page, named: *named, ink: *ink, label: FixedStr::default() };
+    for (i, (page, label, of)) in rows.iter().enumerate() {
+        f.rows[i] = FindRow { page: *page, named: *of == RowOf::Name, ink: *of == RowOf::Ink, typed: *of == RowOf::Typed, label: FixedStr::default() };
         f.rows[i].label.set_cut(label);
     }
     layout(f);
@@ -243,7 +333,7 @@ fn draw_rows(f: &FindSheet, a: &mut App) {
             let r = ui_room(r);
             let col = u(150.0);
             let text = Rect { x: r.x + u(30.0), y: r.y, w: r.w - u(30.0) - col - u(14.0), h: r.h };
-            if row.named || row.ink {
+            if row.named || row.ink || row.typed {
                 if row.named {
                     font_draw_left_name(c, FontFace::Bold, ts, text, row.label.as_str(), 0);
                 } else {
@@ -268,7 +358,7 @@ pub fn findsheet_draw(f: &mut FindSheet, a: &mut App, nb: &NotebookInfo, nav: &N
     let screen = Rect { x: 0, y: 0, w: a.w, h: a.h };
     let kb_area = keyboard_modal_rect_docked(screen, f.kb.dock_y);
     // (a turn changes how many rows there is room for: the rows are made again for it)
-    let cap = if a.w > a.h { 3 } else { FS_ROWS };
+    let cap = sheet_cap(a, f.kb.dock_y, u(8.0));
     if cap != f.max_rows {
         f.max_rows = cap;
         f.kb.area = kb_area;
@@ -388,6 +478,17 @@ pub fn findsheet_tick(f: &mut FindSheet, a: &mut App, nb: &NotebookInfo, nav: &N
     if app_keyboard_tick(a, &mut f.kb, now) == KbResult::Changed {
         findsheet_update(f, a, nb, nav);
         return FsResult::Changed;
+    }
+    // (the pages not read yet for what they have typed, and the rows again as they come: between two keys, never under
+    // one)
+    if f.kb.pressed_key < 0 && !f.has_pressed && f.typed.as_ref().is_some_and(|t| !t.done()) {
+        let all = f.typed.as_mut().is_some_and(|t| t.step(READ_TICK_MS));
+        if all || now.wrapping_sub(f.typed_at) >= READ_ROWS_MS {
+            f.typed_at = now;
+            if findsheet_update(f, a, nb, nav) {
+                return FsResult::Changed;
+            }
+        }
     }
     if due {
         app_invalidate(a, f.rect, RefreshMode::Ui);

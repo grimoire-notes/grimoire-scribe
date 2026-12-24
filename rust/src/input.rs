@@ -76,6 +76,11 @@ pub enum InType {
     /// two or three fingers made a recognized gesture: value = id (touchgest.rs's G_*); (x, y) start
     /// midpoint, (x2, y2) end midpoint
     Gesture = 24,
+    /// Characters a keyboard typed, in its own layout (Rust only, #405): UTF-8 in hid_name (input_text_events cuts a
+    /// longer text into several). A platform that has them (an operating system's keyboard with its layout, dead keys and
+    /// input methods) sends them beside the keys, each key press that makes any marked `typed`; what is typed in takes
+    /// them (app_typing), anything else ignores them. The Kindle sends keys alone.
+    Text = 27,
 }
 
 /// TouchDown/Move/Up value bit: the contact's TOUCH_MAJOR passed T_palm (touchgest_set_palm_major;
@@ -88,6 +93,27 @@ pub const TOUCH_F_CANCEL: i32 = 2;
 /// An event that is a finger's off-screen cancel: what it had pressed is let go, nothing is tapped.
 pub fn touch_cancelled(ev: &InEvent) -> bool {
     ev.type_ == InType::TouchUp && ev.value & TOUCH_F_CANCEL != 0
+}
+
+/// The InType::Text events of a text, each of at most 40 bytes (hid_name's room), cut between characters. Control
+/// characters are left out: Enter, Tab and Backspace are keys.
+pub fn input_text_events(text: &str, k_ms: u32) -> Vec<InEvent> {
+    let mut out: Vec<InEvent> = Vec::new();
+    let mut part = String::new();
+    let mut put = |part: &mut String| {
+        if !part.is_empty() {
+            out.push(InEvent { type_: InType::Text, k_ms, hid_name: FixedStr::from_str(part), ..Default::default() });
+            part.clear();
+        }
+    };
+    for c in text.chars().filter(|c| !c.is_control()) {
+        if part.len() + c.len_utf8() > 40 {
+            put(&mut part);
+        }
+        part.push(c);
+    }
+    put(&mut part);
+    out
 }
 
 /// Holding the power button this long saves and leaves Grimoire (below the Kindle's own ~7 s menu).
@@ -109,6 +135,9 @@ pub struct InEvent {
     pub tilt_y: f32,
     pub key_mods: u32,
     pub gamepad: bool,
+    /// IN_KEY: what this press types comes as InType::Text, now or with a key after it (a dead key): while something is
+    /// typed in, the key itself is neither its letter of the US layout nor a shortcut
+    pub typed: bool,
     /// eraser end in use (BTN_TOOL_RUBBER)
     pub eraser: bool,
     /// BTN_STYLUS held
@@ -304,4 +333,20 @@ pub fn input_forget_signal_pipe() {
 #[inline]
 pub fn input_close() {
     active().input_close()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn typed_text_is_cut_between_characters() {
+        let of = |t: &str| input_text_events(t, 7).iter().map(|e| (e.type_, e.hid_name.as_str().to_string(), e.k_ms)).collect::<Vec<_>>();
+        assert_eq!(of("a\u{e9}b"), [(InType::Text, "a\u{e9}b".to_string(), 7)]);
+        assert!(of("").is_empty() && of("\r\t\u{7f}\u{1b}").is_empty());
+        let long = "\u{1f980}ab\u{6f22}".repeat(9);
+        let got = of(&long);
+        assert!(got.len() > 1 && got.iter().all(|e| !e.1.is_empty() && e.1.len() <= 40), "{got:?}");
+        assert_eq!(got.iter().map(|e| e.1.as_str()).collect::<String>(), long);
+    }
 }

@@ -5,7 +5,7 @@
 # copy: tests/fixtures/textnotes/org/docs documents
 # Links in text notes (#492): a link's target is collapsed to its scheme and an ellipsis while the caret is away from
 # its line, and shown whole while the caret is on it (reached by key or by a pen's tap). A finger's tap on a web link
-# on the Kindle says web links open on a computer; a tap on an Org task's box writes [X], saved. A note outside
+# on the Kindle shows its card, the address and its code, as on a page (#405); a tap on an Org task's box writes [X], saved. A note outside
 # Grimoire's notes folder opens no file through its links.
 # rust-only
 wait 300
@@ -42,7 +42,11 @@ expect textnote.line.3.shown is Web: [[https://example.com/waves][a web page]]
 tap text link.2
 wait 100
 expect screen is text
-expect toast is Web links open on your computer.
+expect textnote.link_card.web is https://example.com/waves
+shot 03-web-card
+tap text card.close
+wait 200
+expect textnote.link_card is 0
 pentap text link.1
 wait 100
 expect screen is text

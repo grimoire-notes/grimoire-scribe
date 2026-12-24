@@ -99,6 +99,8 @@ pub mod compact; // compact.h's surface (bodies in bgwork_compact.rs)
 pub mod export;
 pub mod childcaps; // oom_score_adj and RLIMIT_AS for every background child (2.1, lane L9)
 pub mod pdfcache; // the notebook PDF's page streams (2.1, lane L9)
+pub mod pagemd; // the typed text of a notebook as Markdown (Rust only, issue #405)
+pub mod pdftext; // typed text in the notebook PDF: found and copied, and its web links (Rust only, issue #405)
 pub mod zpieces; // stb's zlib compressor with the same bytes out, in pieces of a fixed size (issue 79)
 pub mod history;
 pub mod lasso; // lasso select, copy, cut, paste, move (the pure part)
@@ -114,6 +116,9 @@ pub mod pdflinks; // document links from any source: validation, seeds, fills, t
 pub mod weblinks; // weblinks.ini: a document's web links, shown as a card with a QR code (2.2, issue #174)
 pub mod notebookpicker;
 pub mod page;
+pub mod pagetext; // typed text on a page: its boxes and their chunk (2.5, issue #405)
+pub mod pagetextdraw; // typed text laid out and drawn (2.5, issue #405)
+pub mod pagetextlink; // the links typed on pages, mirrored in links.ini (Rust only, issue #405)
 pub mod paper;
 pub mod store;
 pub mod templates; // templates.h's surface (bodies in bgwork_template.rs)
@@ -132,6 +137,11 @@ pub mod findsheet; // the Find sheet: go to a page by its number or name (Rust o
 pub mod textedit; // the multi-line text engine of text notes: buffer, caret, selection, layout (Rust only, #405)
 pub mod notemd; // basic markdown of text notes: headings, lists, tasks, bold (Rust only, #405)
 pub mod textnote; // the text note screen: a .md or .txt typed and read (Rust only, #405)
+pub mod wayback; // the way back along followed links between notes, pages and Grimacs (Rust only, #405)
+pub mod textkeys; // the editing core text notes, Grimacs and a page's typed text share: what each key does (Rust only, #405)
+pub mod textfind; // typed words for Find: read from the page files, and marked on a page (Rust only, issue #405)
+pub mod hwrselect; // handwriting a lasso took, turned into text (Rust only, issue #405)
+pub mod textseen; // links shown as their words alone, and the caret over them: a page's typed text (Rust only, #405)
 pub mod textview; // a text document's view and edit core, the text note's and Grimacs's buffers' (Rust only, Grimacs)
 pub mod notelink; // links in notes' text, Org and Markdown: parse, write, escape (Rust only, Grimacs)
 pub mod orgline; // Org lines: the classifier and edit helpers, beside notemd.rs (Rust only, Grimacs)
@@ -266,6 +276,8 @@ pub mod prelude {
     pub use crate::erasersample::*;
     pub use crate::export::*;
     pub use crate::pdfcache::*;
+    pub use crate::pagemd::*;
+    pub use crate::pdftext::*;
     pub use crate::childcaps::*;
     pub use crate::fbcheck::*;
     pub use crate::fbpack::*;
@@ -341,6 +353,9 @@ pub mod prelude {
     pub use crate::calendar::*;
     pub use crate::layout::*;
     pub use crate::layoutstore::*;
+    pub use crate::pagetext::*;
+    pub use crate::pagetextdraw::*;
+    pub use crate::pagetextlink::*;
     pub use crate::layoutpresets::*;
     pub use crate::layoutdraw::*;
     pub use crate::layoutbuild::*;

@@ -58,6 +58,15 @@ pub fn weblinks_address_ok(b: &[u8]) -> bool {
     weblinks_authority(&rest[..end]).is_some()
 }
 
+/// An address as it was typed, with `https://` where nothing says how it is reached. None: it is no address.
+pub fn weblinks_typed(typed: &str) -> Option<String> {
+    let t = typed.trim();
+    let whole = if t.contains("://") { t.to_string() } else { format!("https://{t}") };
+    // (a name with no dot is a word, not a host)
+    let host = whole.split("://").nth(1)?.split(['/', '?', '#', ':']).next()?;
+    (host.contains('.') && !host.ends_with('.') && weblinks_address_ok(whole.as_bytes())).then_some(whole)
+}
+
 /// An address's authority (after `://`, up to the first `/`, `?` or `#`) when it is plain enough for the card's
 /// title to name exactly the host a browser opens: `<host>` or `<host>:<port>`. Refused (None): a `user@` part (the
 /// text before the `@` reads as a host and is not one); a host empty or of anything but letters, digits, `-`, `_`
@@ -632,6 +641,15 @@ mod tests {
 
     fn link(pid: u32, seed: u32, x: i32, addr: &str) -> WebLink {
         WebLink { pid, seed, area: Rect::new(x, 10, 40, 20), address: addr.to_string() }
+    }
+
+    #[test]
+    fn an_address_as_it_is_typed() {
+        assert_eq!(weblinks_typed(" tides.example/table ").as_deref(), Some("https://tides.example/table"));
+        assert_eq!(weblinks_typed("http://tides.example").as_deref(), Some("http://tides.example"));
+        for bad in ["", "tides", "two words.example", "https://", "ftp://tides.example", "tides."] {
+            assert_eq!(weblinks_typed(bad), None, "{bad}");
+        }
     }
 
     #[test]

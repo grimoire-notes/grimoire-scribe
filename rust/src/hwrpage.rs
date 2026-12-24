@@ -57,6 +57,11 @@ pub fn is_writing(tool: ToolKind, ext: [u8; 3]) -> bool {
 /// place on the page): `pagereader.ink_of`. `dropped`, when given, marks the strokes erasing hid
 /// (page::page_droppable), which are left out as well; it is as long as the page's strokes.
 pub fn writing_ink(p: &Page, dropped: Option<&[bool]>) -> Vec<Vec<Pt>> {
+    writing_ink_at(p, dropped).into_iter().map(|v| v.1).collect()
+}
+
+/// writing_ink, each stroke with its place among the page's.
+pub fn writing_ink_at(p: &Page, dropped: Option<&[bool]>) -> Vec<(usize, Vec<Pt>)> {
     let mut out: Vec<(u32, usize, Vec<Pt>)> = Vec::new();
     for (i, s) in p.strokes.iter().enumerate() {
         if s.pts.is_empty() || dropped.is_some_and(|d| d.get(i).copied().unwrap_or(false)) {
@@ -68,11 +73,10 @@ pub fn writing_ink(p: &Page, dropped: Option<&[bool]>) -> Vec<Vec<Pt>> {
         if !is_writing(s.tool, s.ext) {
             continue;
         }
-        let n = out.len();
-        out.push((s.pts[0].t_ms, n, s.pts.iter().map(|q: &PenSample| [q.x as f64, q.y as f64]).collect()));
+        out.push((s.pts[0].t_ms, i, s.pts.iter().map(|q: &PenSample| [q.x as f64, q.y as f64]).collect()));
     }
     out.sort_by_key(|v| (v.0, v.1));
-    out.into_iter().map(|v| v.2).collect()
+    out.into_iter().map(|v| (v.1, v.2)).collect()
 }
 
 /// numpy's median of a non-empty list.

@@ -18,6 +18,10 @@
 //! Home and End, and Ctrl or Cmd with A, C, X and V do the same (keyboard_key_input, KbInput); its letters,
 //! digits, punctuation and Space type as the keys do (the US layout with Shift: keyboard_hw_char), Backspace
 //! is delete, Enter Done and Esc Cancel.
+//!
+//! A live keyboard (keyboard_open_live, issue #405) types into a text of the screen's own, a page's typed text: it has
+//! no text line, whose row holds five signs of punctuation, Undo and Redo beside the edit key, ◀ and ▶; Done is Enter
+//! and Cancel hides it. What a key does is handed to the screen (keyboard_live_take) instead of done to a text here.
 
 use crate::prelude::*;
 
@@ -68,6 +72,9 @@ pub const KB_KEY_COPY: u32 = 28;
 pub const KB_KEY_PASTE: u32 = 29;
 pub const KB_KEY_START: u32 = 30;
 pub const KB_KEY_END: u32 = 31;
+/// A live keyboard's own keys, in the text line's place (no character has these numbers).
+pub const KB_KEY_UNDO: u32 = 0x11_0001;
+pub const KB_KEY_REDO: u32 = 0x11_0002;
 /// The edit page (the text line's edit key opens it from any page but the count pad's).
 pub const EDIT_PAGE: i32 = 6;
 
@@ -106,9 +113,23 @@ pub const KB_REPEAT_MS: u32 = 65;
 /// slower, and the repeat slows to its pace instead of jumping further.
 pub const KB_REPEAT_BATCH: u32 = 3;
 
+/// What a key of a live keyboard does to the text it types in.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum KbLive {
+    Key(KbInput),
+    /// the kana before the caret in its next form (keyboard_kana_next)
+    Kana,
+    Undo,
+    Redo,
+}
+
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Keyboard {
     pub open: bool,
+    /// it types into a text of the screen's own (keyboard_open_live), and what its keys did since keyboard_live_take:
+    /// the same thing so many times (a held key)
+    pub live: bool,
+    pub out: Option<(KbLive, u32)>,
     /// a password: its text is drawn masked, never copied, and wiped when the keyboard closes
     pub secret: bool,
     pub title: FixedStr<64>,
@@ -181,7 +202,7 @@ struct Key {
     code: u32,
 }
 
-const MAX_KEYS: usize = 56;
+const MAX_KEYS: usize = 64;
 
 const KEY_SPACE: u32 = ' ' as u32;
 
@@ -775,6 +796,21 @@ fn line_keys(area: Rect) -> [Key; 3] {
     [key(right - 2 * (kw + gap), KB_KEY_EDIT), key(right - (kw + gap), KB_KEY_LEFT), key(right, KB_KEY_RIGHT)]
 }
 
+// A live keyboard's keys left of those: what prose needs and the letters page lacks, and Undo and Redo.
+const LIVE_KEYS: [u32; 7] = [',' as u32, '?' as u32, '!' as u32, ':' as u32, ';' as u32, KB_KEY_UNDO, KB_KEY_REDO];
+
+fn live_keys(area: Rect) -> [Key; 7] {
+    let row = line_rect(area);
+    let gap = ui_px(10.0);
+    let kw = (row.w - 9 * gap) / 10;
+    std::array::from_fn(|i| Key { r: Rect { x: row.x + i as i32 * (kw + gap), y: row.y, w: kw, h: row.h }, code: LIVE_KEYS[i] })
+}
+
+// The text line once a key changed its text: nothing on a live keyboard, which has none.
+fn typed_rect(kb: &Keyboard) -> Rect {
+    if kb.live { RECT_EMPTY } else { line_rect(kb.area) }
+}
+
 // The text box on the text line: the whole row on the count pad, left of the line's keys on every other page.
 fn field_rect(area: Rect, page: i32) -> Rect {
     let row = line_rect(area);
@@ -807,8 +843,22 @@ pub enum KbInput {
     Cut,
     Paste,
     Char(u32),
+    /// What a keyboard typed since its last event, in its own layout (InType::Text, app.rs): each character as `Char`
+    /// types it, but the text line refreshed once for them all.
+    Text(FixedStr<41>),
     Backspace,
     Done,
+}
+
+impl KbInput {
+    /// Whether it typed c last.
+    pub fn typed_last(&self, c: char) -> bool {
+        match self {
+            KbInput::Char(k) => *k == c as u32,
+            KbInput::Text(t) => t.as_str().ends_with(c),
+            _ => false,
+        }
+    }
 }
 
 /// What a hardware keyboard's key (Linux evdev code) with these modifiers (KEYMOD_* bits) does on an open text
@@ -892,6 +942,9 @@ fn repeats(code: u32) -> bool {
 // ◀ a selection or a character before it, ▶ a selection or one after it. The count pad's - and + have until the
 // count is at the pad's limit: 1 for -, its most for +.
 fn can_repeat(kb: &Keyboard, code: u32) -> bool {
+    if kb.live {
+        return true; // (the screen's text says when there is no more: a key then does nothing)
+    }
     let len = kb.text.len();
     let caret = kb.caret.min(len);
     match code {
@@ -917,6 +970,10 @@ pub fn keyboard_input(kb: &mut Keyboard, input: &KbInput, dirty: &mut Rect) -> K
     }
     kb.field_dirty = RECT_EMPTY;
     kb.also_dirty = RECT_EMPTY;
+    if kb.live && *input != KbInput::Cancel {
+        live_out(kb, KbLive::Key(*input));
+        return KbResult::Changed;
+    }
     let code = match *input {
         KbInput::Cancel if kb.page == 4 => return keyboard_press(kb, KB_KEY_CANCEL, dirty),
         KbInput::Cancel => {
@@ -928,6 +985,7 @@ pub fn keyboard_input(kb: &mut Keyboard, input: &KbInput, dirty: &mut Rect) -> K
         KbInput::Backspace => KB_KEY_BKSP,
         KbInput::Done => KB_KEY_DONE,
         KbInput::Char(c) => return type_char(kb, c, dirty),
+        KbInput::Text(t) => return type_text(kb, t.as_str(), dirty),
         // (the count pad has no caret to move and nothing to select: its keys are digits)
         _ if kb.page == 4 => return KbResult::None,
         KbInput::Left(extend) | KbInput::Right(extend) => {
@@ -970,6 +1028,29 @@ fn type_char(kb: &mut Keyboard, c: u32, dirty: &mut Rect) -> KbResult {
     KbResult::Changed
 }
 
+// What a keyboard typed in its own layout (KbInput::Text): each character typed as type_char types it, one after another,
+// and what they changed refreshed once (a burst typed between two frames is one refresh of the text line, not one each).
+// Changed when any was typed; a character that is not taken is skipped, as its own key would be.
+fn type_text(kb: &mut Keyboard, text: &str, dirty: &mut Rect) -> KbResult {
+    let (mut r, mut keys, mut line) = (KbResult::None, RECT_EMPTY, RECT_EMPTY);
+    for ch in text.chars() {
+        let mut d = RECT_EMPTY;
+        kb.field_dirty = RECT_EMPTY;
+        let got = type_char(kb, ch as u32, &mut d);
+        keys = rect_union(keys, d);
+        line = rect_union(line, kb.field_dirty);
+        if got != KbResult::None {
+            r = got;
+        }
+        if !kb.open {
+            break;
+        }
+    }
+    kb.field_dirty = line;
+    *dirty = keys;
+    r
+}
+
 // A caret or selection that moved: the text line to refresh, and Moved; None when nothing moved.
 fn moved_result(kb: &mut Keyboard, moved: bool) -> KbResult {
     if !moved {
@@ -981,6 +1062,18 @@ fn moved_result(kb: &mut Keyboard, moved: bool) -> KbResult {
 
 /// The kana pad's page (Japanese): 4 is the count pad's (keyboard_open_count), so the kana pad is 5.
 pub const KANA_PAGE: i32 = 5;
+
+// The keys kb shows in `area`: its page's, and a live keyboard's row of its own.
+fn keys_of(kb: &Keyboard, area: Rect, keys: &mut [Key; MAX_KEYS]) -> usize {
+    let mut n = layout(area, kb.page, keys);
+    if kb.live {
+        for k in live_keys(area) {
+            keys[n] = k;
+            n += 1;
+        }
+    }
+    n
+}
 
 // Every key of the page: the page's own (layout_page), then on every page but the count pad's the text line's
 // edit key, ◀ and ▶.
@@ -1194,6 +1287,53 @@ pub fn keyboard_open(kb: &mut Keyboard, title: &str, initial: &[u8]) {
     kb.anchor = kb.caret;
 }
 
+/// Opens it as a live keyboard: its keys go to the screen's own text (keyboard_live_take).
+pub fn keyboard_open_live(kb: &mut Keyboard) {
+    keyboard_open(kb, "", b"");
+    kb.live = true;
+}
+
+/// What a live keyboard's keys did since this was last asked, and how many times.
+pub fn keyboard_live_take(kb: &mut Keyboard) -> Option<(KbLive, u32)> {
+    kb.out.take()
+}
+
+/// The next form of a kana, for a live keyboard's KbLive::Kana (kana_cycle); any other character as it is.
+pub fn keyboard_kana_next(c: char) -> char {
+    char::from_u32(kana_cycle(c as u32)).unwrap_or(c)
+}
+
+// A key of a live keyboard: what the screen's text does for it; None for the keys that change the keyboard itself.
+fn live_press(kb: &mut Keyboard, code: u32, dirty: &mut Rect) -> Option<KbResult> {
+    let key = KbLive::Key(match code {
+        KB_KEY_CANCEL | KB_KEY_SHIFT | KB_KEY_EDIT | KB_KEY_PAGE | KB_KEY_SYMBOLS | KB_KEY_KANA | KB_KEY_KATA => return None,
+        KB_KEY_DONE => KbInput::Done,
+        KB_KEY_BKSP => KbInput::Backspace,
+        KB_KEY_LEFT => KbInput::Left(false),
+        KB_KEY_RIGHT => KbInput::Right(false),
+        KB_KEY_START => KbInput::Home(false),
+        KB_KEY_END => KbInput::End(false),
+        KB_KEY_SELECT_ALL => KbInput::SelectAll,
+        KB_KEY_CUT => KbInput::Cut,
+        KB_KEY_COPY => KbInput::Copy,
+        KB_KEY_PASTE => KbInput::Paste,
+        KB_KEY_KANA_MOD | KB_KEY_UNDO | KB_KEY_REDO => {
+            live_out(kb, if code == KB_KEY_KANA_MOD { KbLive::Kana } else if code == KB_KEY_UNDO { KbLive::Undo } else { KbLive::Redo });
+            return Some(KbResult::Changed);
+        }
+        code => {
+            type_key(kb, code, dirty);
+            return Some(KbResult::Changed);
+        }
+    });
+    live_out(kb, key);
+    Some(KbResult::Changed)
+}
+
+fn live_out(kb: &mut Keyboard, key: KbLive) {
+    kb.out = Some((key, kb.out.filter(|o| o.0 == key).map_or(0, |o| o.1) + 1));
+}
+
 /// Selects the whole text, the caret at its start: typing replaces it. A notebook's name is opened this way
 /// when one is made or renamed (library.rs), so the old name goes as the first key is typed and there is no
 /// need to hold del first.
@@ -1255,6 +1395,10 @@ fn key_label<'a>(kb: &Keyboard, code: u32, ch: &'a mut [u8; 8]) -> &'a str {
         // (261), the space bar (355), and Cancel and Done (250).
         KB_KEY_SHIFT => c_("key", "shift"),
         KB_KEY_BKSP => c_("key", "del"),
+        // TRANSLATORS: the keyboard's keys while it types on a page (250 px at 44 px in bold): the end of a line, and
+        // the keyboard put away.
+        KB_KEY_DONE if kb.live => c_("key", "enter"),
+        KB_KEY_CANCEL if kb.live => c_("key", "hide"),
         KB_KEY_DONE => tr("Done"),
         KB_KEY_DEC => "\u{2212}", // minus sign
         KB_KEY_INC => "+",
@@ -1282,7 +1426,7 @@ fn key_label<'a>(kb: &Keyboard, code: u32, ch: &'a mut [u8; 8]) -> &'a str {
         KB_KEY_START => c_("key", "Start"),
         KB_KEY_END => c_("key", "End"),
         // (the text line's keys are icons: line_icon)
-        KB_KEY_EDIT | KB_KEY_LEFT | KB_KEY_RIGHT => "",
+        KB_KEY_EDIT | KB_KEY_LEFT | KB_KEY_RIGHT | KB_KEY_UNDO | KB_KEY_REDO => "",
         // The edit page's way back: to the page it was opened from.
         KB_KEY_PAGE if kb.page == EDIT_PAGE => match kb.prev_page {
             KANA_PAGE => "\u{3042}", // あ
@@ -1408,6 +1552,8 @@ fn line_icon(code: u32) -> IconKind {
         KB_KEY_EDIT => IconKind::Copy,
         KB_KEY_LEFT => IconKind::Prev,
         KB_KEY_RIGHT => IconKind::Next,
+        KB_KEY_UNDO => IconKind::Undo,
+        KB_KEY_REDO => IconKind::Redo,
         _ => IconKind::None,
     }
 }
@@ -1432,6 +1578,15 @@ pub fn keyboard_draw(kb: &mut Keyboard, c: &mut Canvas, screen: Rect) -> Rect {
     let area = modal_rect_page(screen, kb.dock_y, kb.page);
     kb.area = area;
     ui_panel(c, area, ui_px(24.0), ui_px(6.0));
+    if !kb.live {
+        draw_text_line(kb, c, area);
+    }
+    draw_keys(kb, c, area);
+    area
+}
+
+// The text line: its box, the title and the text with its caret or selection.
+fn draw_text_line(kb: &mut Keyboard, c: &mut Canvas, area: Rect) {
     let f = field_rect(area, kb.page);
     ui_well(c, f, ui_px(12.0), 0, ui_px(3.0));
     let f = ui_well_room(f);
@@ -1482,8 +1637,11 @@ pub fn keyboard_draw(kb: &mut Keyboard, c: &mut Canvas, screen: Rect) -> Rect {
         };
         canvas_fill(c, bar, 0);
     }
+}
+
+fn draw_keys(kb: &Keyboard, c: &mut Canvas, area: Rect) {
     let mut keys = [Key::default(); MAX_KEYS];
-    let n = layout(area, kb.page, &mut keys);
+    let n = keys_of(kb, area, &mut keys);
     for (i, key) in keys.iter().enumerate().take(n) {
         let mut ch = [0u8; 8];
         let counted;
@@ -1503,7 +1661,7 @@ pub fn keyboard_draw(kb: &mut Keyboard, c: &mut Canvas, screen: Rect) -> Rect {
             || (key.code == KB_KEY_EDIT && kb.page == EDIT_PAGE)
         {
             ButtonStyle::Selected
-        } else if key.code == KB_KEY_DONE {
+        } else if key.code == KB_KEY_DONE && !kb.live {
             ButtonStyle::Primary
         } else {
             ButtonStyle::Plain
@@ -1529,7 +1687,6 @@ pub fn keyboard_draw(kb: &mut Keyboard, c: &mut Canvas, screen: Rect) -> Rect {
             caps_bar(c, face, ks, lab);
         }
     }
-    area
 }
 
 // Caps on's cue: a white bar under the shift key's white label on the pressed key's black, as wide as the
@@ -1552,7 +1709,7 @@ fn count_done_off(kb: &Keyboard, code: u32) -> bool {
 
 fn key_at(kb: &Keyboard, x: f32, y: f32) -> i32 {
     let mut keys = [Key::default(); MAX_KEYS];
-    let n = layout(kb.area, kb.page, &mut keys);
+    let n = keys_of(kb, kb.area, &mut keys);
     for (i, key) in keys.iter().enumerate().take(n) {
         if rect_contains(rect_inflate(key.r, ui_px(5.0)), x as i32, y as i32) {
             return i as i32;
@@ -1566,9 +1723,13 @@ fn key_at(kb: &Keyboard, x: f32, y: f32) -> i32 {
 // letter key's label changes back: the keyboard's refresh); caps on stays.
 fn type_key(kb: &mut Keyboard, code: u32, dirty: &mut Rect) {
     let ch = if kb.shift != KbShift::Off { keyboard_upper(code) } else { code };
-    let mut enc = [0u8; 4];
-    let n = utf8_put(ch, &mut enc);
-    replace_selection(kb, &enc[..n]);
+    if kb.live {
+        live_out(kb, KbLive::Key(KbInput::Char(ch)));
+    } else {
+        let mut enc = [0u8; 4];
+        let n = utf8_put(ch, &mut enc);
+        replace_selection(kb, &enc[..n]);
+    }
     if kb.shift == KbShift::Once && ch != code {
         kb.shift = KbShift::Off;
         *dirty = kb.area;
@@ -1581,7 +1742,7 @@ fn type_key(kb: &mut Keyboard, code: u32, dirty: &mut Rect) {
 // the kana pad's flick keys among them; neither changes with shift.)
 fn shift_shows_on_keys(kb: &Keyboard) -> bool {
     let mut keys = [Key::default(); MAX_KEYS];
-    let n = layout(kb.area, kb.page, &mut keys);
+    let n = keys_of(kb, kb.area, &mut keys);
     keys.iter().take(n).any(|k| k.code >= 32 && keyboard_upper(k.code) != k.code)
 }
 
@@ -1589,7 +1750,7 @@ fn shift_shows_on_keys(kb: &Keyboard) -> bool {
 /// has no such key. For tests and scripted runs.
 pub fn keyboard_key_rect(kb: &Keyboard, code: u32, r: &mut Rect) -> bool {
     let mut keys = [Key::default(); MAX_KEYS];
-    let n = layout(kb.area, kb.page, &mut keys);
+    let n = keys_of(kb, kb.area, &mut keys);
     for key in keys.iter().take(n) {
         if key.code == code {
             *r = key.r;
@@ -1613,7 +1774,7 @@ pub fn keyboard_pointer(kb: &mut Keyboard, phase: i32, x: f32, y: f32, t: u32, d
     kb.field_dirty = RECT_EMPTY;
     kb.also_dirty = RECT_EMPTY;
     let mut keys = [Key::default(); MAX_KEYS];
-    let n = layout(kb.area, kb.page, &mut keys) as i32;
+    let n = keys_of(kb, kb.area, &mut keys) as i32;
     if phase != 1 {
         kb.repeat_at = 0; // (a new contact, or the lift: no hold goes on)
     }
@@ -1637,7 +1798,7 @@ pub fn keyboard_pointer(kb: &mut Keyboard, phase: i32, x: f32, y: f32, t: u32, d
         kb.field_drag = false;
         if kb.pressed_key < 0 {
             // On the text: the caret there, at the touch-down, and nothing selected (a drag from here selects).
-            if kb.page != 4 && rect_contains(field_rect(kb.area, kb.page), x as i32, y as i32) {
+            if kb.page != 4 && !kb.live && rect_contains(field_rect(kb.area, kb.page), x as i32, y as i32) {
                 kb.field_drag = true;
                 let to = caret_at_x(kb, x);
                 let moved = caret_to(kb, to, false);
@@ -1696,7 +1857,7 @@ pub fn keyboard_pointer(kb: &mut Keyboard, phase: i32, x: f32, y: f32, t: u32, d
             kb.flick = 0;
             *dirty = keys[k as usize].r;
             type_key(kb, kana, dirty);
-            kb.field_dirty = line_rect(kb.area);
+            kb.field_dirty = typed_rect(kb);
             return KbResult::Changed;
         }
         *dirty = keys[k as usize].r;
@@ -1749,6 +1910,11 @@ pub fn keyboard_press(kb: &mut Keyboard, code: u32, dirty: &mut Rect) -> KbResul
         )
     {
         return KbResult::None;
+    }
+    if kb.live {
+        if let Some(r) = live_press(kb, code, dirty) {
+            return r;
+        }
     }
     if kb.page == 4 && code != KB_KEY_CANCEL && code != KB_KEY_DONE {
         // The count pad: digits, del, - and + change the count; it stays a number from 0 to count_max. While
@@ -1892,7 +2058,7 @@ pub fn keyboard_holds_end() {
 // The code of the key pressed now, on the page showing (as last drawn).
 fn pressed_code(kb: &Keyboard) -> Option<u32> {
     let mut keys = [Key::default(); MAX_KEYS];
-    let n = layout(kb.area, kb.page, &mut keys);
+    let n = keys_of(kb, kb.area, &mut keys);
     (kb.pressed_key >= 0 && (kb.pressed_key as usize) < n).then(|| keys[kb.pressed_key as usize].code)
 }
 
@@ -1978,6 +2144,47 @@ mod tests {
         let mut kb = Keyboard::default();
         keyboard_open(&mut kb, "Ti\u{1}tle \u{e9}", initial);
         kb
+    }
+
+    // A live keyboard: each key is handed to the screen, a held one as so many; its text line's row holds keys; Shift
+    // for a capital lets go; Cancel closes it; the keyboard's own text is never touched.
+    #[test]
+    fn a_live_keyboard_hands_its_keys_over() {
+        let mut kb = Keyboard::default();
+        keyboard_open_live(&mut kb);
+        kb.area = modal_rect(Rect::new(0, 0, 1860, 2480), 0);
+        let mut d = RECT_EMPTY;
+        let press = |kb: &mut Keyboard, code: u32| {
+            let r = keyboard_press(kb, code, &mut RECT_EMPTY.clone());
+            (r, keyboard_live_take(kb))
+        };
+        let key = |k: KbInput| (KbResult::Changed, Some((KbLive::Key(k), 1)));
+        assert_eq!(press(&mut kb, 'a' as u32), key(KbInput::Char('a' as u32)));
+        press(&mut kb, KB_KEY_SHIFT);
+        assert_eq!(press(&mut kb, 'b' as u32), key(KbInput::Char('B' as u32)));
+        assert_eq!(press(&mut kb, 'c' as u32), key(KbInput::Char('c' as u32)));
+        assert_eq!(press(&mut kb, KB_KEY_DONE), key(KbInput::Done));
+        assert_eq!(press(&mut kb, KB_KEY_BKSP), key(KbInput::Backspace));
+        assert_eq!(press(&mut kb, KB_KEY_UNDO).1, Some((KbLive::Undo, 1)));
+        assert_eq!(press(&mut kb, KB_KEY_PASTE), key(KbInput::Paste));
+        assert_eq!(press(&mut kb, KB_KEY_EDIT), (KbResult::Changed, None));
+        assert_eq!(kb.page, EDIT_PAGE);
+        assert!(kb.open && kb.text.as_str().is_empty() && rect_is_empty(kb.field_dirty));
+        // (held: delete again at each repeat, as many as came due)
+        kb.page = 0;
+        let mut r = RECT_EMPTY;
+        assert!(keyboard_key_rect(&kb, KB_KEY_BKSP, &mut r));
+        let (x, y) = ((r.x + r.w / 2) as f32, (r.y + r.h / 2) as f32);
+        assert_eq!(keyboard_pointer(&mut kb, 0, x, y, 1000, &mut d), KbResult::Changed);
+        assert_eq!(keyboard_live_take(&mut kb), Some((KbLive::Key(KbInput::Backspace), 1)));
+        assert_eq!(keyboard_repeat(&mut kb, 1000 + KB_HOLD_MS + KB_REPEAT_MS, false), KbResult::Changed);
+        assert_eq!(keyboard_live_take(&mut kb), Some((KbLive::Key(KbInput::Backspace), 2)));
+        keyboard_pointer(&mut kb, 2, x, y, 1500, &mut d);
+        // (the row the text line has on the others: a comma at its left)
+        assert!(keyboard_key_rect(&kb, ',' as u32, &mut r) && rect_contains_rect(line_rect(kb.area), r));
+        assert_eq!(press(&mut kb, KB_KEY_CANCEL).0, KbResult::Cancel);
+        assert!(!kb.open);
+        assert_eq!((keyboard_kana_next('\u{304b}'), keyboard_kana_next('a')), ('\u{304c}', 'a'));
     }
 
     #[test]
@@ -3213,6 +3420,32 @@ mod tests {
                 assert_eq!(ch(code, m), None, "key {code} mods {m}");
             }
         }
+    }
+
+    /// What a keyboard typed in its own layout since its last event (KbInput::Text): every character as KbInput::Char
+    /// types it (at the caret, a control character skipped, digits alone on a number pad and the count pad), the text
+    /// line refreshed once for them all; nothing typed is nothing to draw.
+    #[test]
+    fn typed_characters_are_theirs_in_one_refresh() {
+        let text = |t: &str| KbInput::Text(FixedStr::from_str(t));
+        let mut kb = laid_out("ab", 0);
+        assert_eq!(input(&mut kb, text("C\u{e9}\u{1}")), KbResult::Changed);
+        assert_eq!(caret(&kb), "abC\u{e9}|", "as typed: the keyboard's own shift, no control character");
+        assert_eq!(kb.field_dirty, line_rect(kb.area), "the text line, once");
+        input(&mut kb, KbInput::Left(false));
+        input(&mut kb, text("xy"));
+        assert_eq!(caret(&kb), "abCxy|\u{e9}", "at the caret");
+        assert_eq!(input(&mut kb, text("\u{7f}\u{1b}")), KbResult::None);
+        assert!(rect_is_empty(kb.field_dirty), "nothing typed, nothing drawn");
+        // The count pad: its digits, as its keys type them.
+        let mut kb = Keyboard::default();
+        keyboard_open_count(&mut kb, "Pages to add", 25, |n| format!("Add {n}"));
+        kb.area = keyboard_area(&kb, Rect { x: 0, y: 0, w: 1860, h: 2480 });
+        assert_eq!(input(&mut kb, text("1a2")), KbResult::Changed);
+        assert_eq!(kb.text.as_str(), "12");
+        // A closed keyboard takes nothing.
+        assert_eq!(input(&mut kb, KbInput::Done), KbResult::Done);
+        assert_eq!(input(&mut kb, text("3")), KbResult::None);
     }
 
     /// A hardware key's character (KbInput::Char) types as the key with that character does: at the caret, in

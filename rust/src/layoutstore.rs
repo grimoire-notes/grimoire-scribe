@@ -184,16 +184,18 @@ pub fn lyt_chunk_remove(tail: &mut Vec<u8>) {
     }
 }
 
-/// whether a page tail holds only `lout` chunks this version reads (version 1, within caps): then it is no newer
-/// data for compaction (bgwork_compact.rs holds_newer_data). False for an empty tail too (the caller checks that).
-/// The tail must walk as chunks to its very end, every chunk must be `lout`, and the first must read
+/// whether a page tail holds only chunks this version reads: `lout` (version 1, within caps) and the typed text's
+/// `TEXT` (a page whose `TEXT` does not read is read-only, which compaction leaves alone before this). Then it is no
+/// newer data for compaction (bgwork_compact.rs holds_newer_data). False for an empty tail too (the caller checks
+/// that). The tail must walk as chunks to its very end, and the first `lout`, if there is one, must read
 /// (lyt_chunk_get): a later one is the copy no version reads, carried.
 pub fn lyt_tail_known(tail: &[u8]) -> bool {
     if tail.is_empty() {
         return false;
     }
     let (spans, whole) = walk(tail);
-    whole && spans.iter().all(|s| &tail[s.at..s.at + 4] == LYT_CHUNK_TAG) && chunk_ref(tail).is_some()
+    let is = |s: &Span, tag: &[u8; 4]| &tail[s.at..s.at + 4] == tag;
+    whole && spans.iter().all(|s| is(s, LYT_CHUNK_TAG) || is(s, TEXT_TAG)) && (chunk_ref(tail).is_some() || !spans.iter().any(|s| is(s, LYT_CHUNK_TAG)))
 }
 
 // ---- resolution (3.2 of the design), cached ----
@@ -512,7 +514,8 @@ pub fn lyt_load(nb: &str, id: u32) -> Option<LytDoc> {
     lyt_parse(&read_file_max(&layout_file(&nb_layouts(nb)?, id), LYT_FILE_MAX)?).ok()
 }
 
-/// puts the layout on p: paper value and chunk; bindings kept unless `vars` is given. Pure: the caller saves.
+/// puts the layout on p: paper value and chunk; bindings kept unless `vars` is given; boxes of typed text bound to its
+/// regions put where they are now (pagetextdraw.rs). Pure: the caller saves.
 /// The chunk holds doc's canonical text and key, and the bindings: `vars` written out, else the page's chunk's as
 /// they are, else none. False, with p unchanged, for an id outside 1..=0xFFFFFF, a role other than repeat or fixed,
 /// a description lyt_check refuses, or a chunk that would not fit (lyt_chunk_set).
@@ -531,6 +534,7 @@ pub fn lyt_page_set(p: &mut Page, id: u32, role: i32, doc: &LytDoc, vars: Option
     }
     p.tail = tail;
     p.paper = paper_layout(role, id);
+    page_text_follow_paper(p, store_dpi());
     true
 }
 

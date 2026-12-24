@@ -32,6 +32,15 @@ pub struct NavLink {
     pub area: Rect,
     pub has_area: bool,
     pub outline: LinkOutline,
+    /// the link typed on the page that this one mirrors (pagetextlink.rs), None for one drawn by hand
+    pub typed: Option<TypedLink>,
+}
+/// A link in a page's typed text: its box (pagetext.rs TextBox.id), and its number among the links of the box's text,
+/// from 0 (text_links).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct TypedLink {
+    pub text_box: u32,
+    pub nth: u32,
 }
 #[derive(Clone, Debug, Default)]
 pub struct Nav {
@@ -349,6 +358,20 @@ pub(crate) fn link_parse(line: &[u8]) -> Option<(u32, u32, &str)> {
 /// included): every older 2.x version carries them inside its 16 KiB of lines it does not read (NAV_UNKNOWN_MAX).
 pub const NODE_CARRY_BUDGET: usize = 12 * 1024;
 
+/// The bytes the `text.` lines of typed links and the links to notes may take in links.ini together, for the same reason
+/// (the rest of the 16 KiB is for lines a later version writes).
+pub const TYPED_CARRY_BUDGET: usize = 14 * 1024;
+
+fn typed_line(l: &NavLink, t: TypedLink) -> String {
+    format!("text.{}={:08x},{},{}\n", l.pid, l.seed, t.text_box, t.nth)
+}
+
+// The bytes of links.ini an older version carries for link l: a note's lines, and a typed link's.
+fn carried_bytes(l: &NavLink) -> usize {
+    let note = if nav_node_target(l.target.as_str()).is_some() { link_bytes(l) } else { 0 };
+    note + l.typed.map_or(0, |t| typed_line(l, t).len())
+}
+
 /// A link target that names a note of Grimacs's (`id:` and 13 to 60 bytes from `!` to `~`): the note's id, or None.
 pub fn nav_node_target(t: &str) -> Option<&str> {
     let id = t.strip_prefix("id:")?;
@@ -404,8 +427,8 @@ pub fn nav_node_carry_bytes(nav: &Nav) -> usize {
 }
 
 /// Whether links `ls`, each made or put in place of the link with its page and seed (seeds apart), keep the
-/// notebook's links to notes within NODE_CARRY_BUDGET (their outlines as a link to a note keeps them). True when
-/// they add no bytes of links to notes.
+/// notebook's links to notes within NODE_CARRY_BUDGET (their outlines as a link to a note keeps them), and those with
+/// the typed links' `text.` lines within TYPED_CARRY_BUDGET. True when they add no bytes of either.
 pub fn nav_node_fits(nav: &Nav, ls: &[NavLink]) -> bool {
     let node = |l: &NavLink| {
         if nav_node_target(l.target.as_str()).is_none() {
@@ -415,9 +438,12 @@ pub fn nav_node_fits(nav: &Nav, ls: &[NavLink]) -> bool {
         node_outline_fit(&mut l);
         link_bytes(&l)
     };
-    let new: usize = ls.iter().map(node).sum();
-    let old: usize = ls.iter().filter_map(|l| nav_link_get(nav, l.pid, l.seed)).map(|o| node(&o)).sum();
-    new <= old || nav_node_carry_bytes(nav) + new - old <= NODE_CARRY_BUDGET
+    let carried = |l: &NavLink| node(l) + carried_bytes(&NavLink { target: FixedStr::default(), ..*l });
+    let was: Vec<NavLink> = ls.iter().filter_map(|l| nav_link_get(nav, l.pid, l.seed)).collect();
+    let (new, old): (usize, usize) = (ls.iter().map(node).sum(), was.iter().map(node).sum());
+    let (all_new, all_old): (usize, usize) = (ls.iter().map(carried).sum(), was.iter().map(carried).sum());
+    (new <= old || nav_node_carry_bytes(nav) + new - old <= NODE_CARRY_BUDGET)
+        && (all_new <= all_old || nav.links.iter().map(carried_bytes).sum::<usize>() + all_new - all_old <= TYPED_CARRY_BUDGET)
 }
 
 // Parse the shared id/seed grammar through link_parse, then require four bounded decimals.
@@ -458,6 +484,20 @@ pub(crate) fn outline_parse(line:&[u8])->Option<(u32,u32,LinkOutline)> {
     let mut key=b"link.".to_vec();key.extend_from_slice(&rest[..comma]);key.extend_from_slice(b",index");
     let (pid,seed,_)=link_parse(&key)?;
     Some((pid,seed,LinkOutline::parse(std::str::from_utf8(&rest[comma+1..]).ok()?)?))
+}
+
+// text.<pid>=<seed>,<box>,<nth>: the link typed on page pid that link `seed` mirrors.
+pub(crate) fn text_parse(line: &[u8]) -> Option<(u32, u32, TypedLink)> {
+    let rest = line.strip_prefix(b"text.")?;
+    let comma = rest.iter().position(|&c| c == b',')?;
+    let mut key = b"link.".to_vec();
+    key.extend_from_slice(&rest[..comma]);
+    key.extend_from_slice(b",index");
+    let (pid, seed, _) = link_parse(&key)?;
+    let number = |f: &str| (!f.is_empty() && f.len() <= 10 && f.bytes().all(|c| c.is_ascii_digit())).then(|| f.parse::<u32>().ok()).flatten();
+    let (text_box, nth) = std::str::from_utf8(&rest[comma + 1..]).ok()?.split_once(',')?;
+    let t = TypedLink { text_box: number(text_box)?, nth: number(nth)? };
+    (t.text_box != 0).then_some((pid, seed, t))
 }
 
 /// Links as links.ini lines (`link.`, then `area.` and `outline.` when it has them), each keyed by its
@@ -517,7 +557,7 @@ pub fn nav_links_from_lines(text: &str) -> Option<Vec<NavLink>> {
     Some(out)
 }
 
-fn link_line(n: &mut Nav, line: &[u8], areas: &mut usize, outlines:&mut usize) -> i32 {
+fn link_line(n: &mut Nav, line: &[u8], areas: &mut usize, outlines: &mut usize, texts: &mut usize) -> i32 {
     if let Some((pid, seed, target)) = link_parse(line) {
         return link_put(n, pid, seed, target);
     }
@@ -532,6 +572,10 @@ fn link_line(n: &mut Nav, line: &[u8], areas: &mut usize, outlines:&mut usize) -
     if outline_parse(line).is_some() {
         if *outlines>=NAV_LINKS_MAX as usize{return -1;}*outlines+=1;return 0;
     }
+    if text_parse(line).is_some() {
+        *texts += 1;
+        return if *texts > NAV_LINKS_MAX as usize { -1 } else { 0 };
+    }
     if !line.is_empty() && line[0] != b'#' {
         return carry(&mut n.links_unknown, line);
     }
@@ -544,11 +588,12 @@ fn links_into(id: &str, fresh: &mut Nav) -> bool {
     let mut text: Option<Vec<u8>> = None;
     let mut areas = 0;
     let mut outlines = 0;
+    let mut texts = 0;
     let mut links_ok = (|| {
         let path = path_for(id, "links.ini")?;
         text = read_sidecar(&path, NAV_LINKS_FILE_MAX).ok()?;
         match &text {
-            Some(t) => (each_line(t, |n, line| link_line(n, line, &mut areas,&mut outlines), fresh) == 0).then_some(()),
+            Some(t) => (each_line(t, |n, line| link_line(n, line, &mut areas, &mut outlines, &mut texts), fresh) == 0).then_some(()),
             None => Some(()),
         }
     })()
@@ -582,6 +627,20 @@ fn links_into(id: &str, fresh: &mut Nav) -> bool {
                 } else {n.areas_dropped+=1;}
                 0
             },fresh)==0;
+        }
+        if links_ok && texts > 0 {
+            links_ok = each_line(t, |n, line| {
+                let Some((pid, seed, typed)) = text_parse(line) else { return 0 };
+                let at = link_slot(n, pid, seed);
+                if let Some(l) = n.links.get_mut(at).filter(|l| l.pid == pid && l.seed == seed) {
+                    l.typed = Some(typed);
+                } else if n.links_unknown.split(|&c| c == b'\n').any(|l| link_key(l).is_some_and(|(p, s, _)| p == pid && s == seed)) {
+                    return carry(&mut n.links_unknown, line);
+                } else {
+                    n.areas_dropped += 1;
+                }
+                0
+            }, fresh) == 0;
         }
     }
     if !links_ok {
@@ -924,6 +983,8 @@ pub fn nav_copy_pages_across(src: &Nav, src_id: &str, copies: &[PageCopy], dst: 
             let page = target_page(l.target.as_bytes());
             let target = match copies.iter().find(|x| page != 0 && x.from == page) {
                 Some(x) => Some(cformat!("p%u", x.to)),
+                // (a typed link to the Index is one to the Index of the notebook its text is in)
+                None if l.typed.is_some() && l.target == "index" => Some("index".to_string()),
                 None => nav_target_into(l.target.as_str(), src_id, dst),
             };
             match target {
@@ -1382,6 +1443,19 @@ fn link_kept(l: &NavLink, nb: &NotebookInfo) -> bool {
     has_page(nb, l.pid) && (to == 0 || has_page(nb, to))
 }
 
+// A typed link names its page's notebook in the text, so one whose page was deleted stays, as a link to a page that is
+// gone (the text still has it: pagetextlink.rs), and can be sent elsewhere.
+fn typed_gone(nav: &mut Nav, nb: &NotebookInfo) {
+    for l in nav.links.iter_mut().filter(|l| l.typed.is_some()) {
+        let to = target_page(l.target.as_bytes());
+        if to != 0 && !has_page(nb, to) {
+            if let Some(t) = nav_notebook_target(nb.id.as_str(), to) {
+                l.target.set(&t);
+            }
+        }
+    }
+}
+
 /// Writes links.ini, leaving out the links of pages no longer in nb and those going to such pages.
 /// -1 when not links_writable or the write failed (then nothing is left out).
 pub fn nav_save_links(id: &str, nav: &mut Nav, nb: &NotebookInfo) -> i32 {
@@ -1389,6 +1463,7 @@ pub fn nav_save_links(id: &str, nav: &mut Nav, nb: &NotebookInfo) -> i32 {
         return -1;
     }
     let Some(path) = path_for(id, "links.ini") else { return -1 };
+    typed_gone(nav, nb);
     let kept = nav.links.iter().filter(|l| link_kept(l, nb)).count();
     if !nav.links_file && kept == 0 && nav.links_unknown.is_empty() {
         return 0;
@@ -1415,6 +1490,13 @@ pub fn nav_save_links(id: &str, nav: &mut Nav, nb: &NotebookInfo) -> i32 {
                 let outline=format!("outline.{}={:08x},{}\n",l.pid,l.seed,l.outline.text());
                 if outline.len()>NAV_LINKS_FILE_MAX-text.len(){return -1;}text.extend_from_slice(outline.as_bytes());
             }
+        }
+        if let Some(t) = l.typed {
+            let line = typed_line(l, t);
+            if line.len() > NAV_LINKS_FILE_MAX - text.len() {
+                return -1;
+            }
+            text.extend_from_slice(line.as_bytes());
         }
     }
     if nav.links_unknown.len() > NAV_LINKS_FILE_MAX - text.len() {

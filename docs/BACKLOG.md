@@ -369,16 +369,63 @@ markdown as typed, atomic saves, and line-by-line fast refreshes with a settle (
 - **Files' Show chip** still says "PDFs, pictures, fonts" while text files are listed with them: a new text would
   need translating, so the words wait for the translators' next round.
 - **Not built (Phase 0's scope)**: italic (no built-in family has an italic face);
-  relay typing from the on-screen keyboard; text boxes on a page; the lasso on text; replace in a note (Find is
-  built, #453); exporting a note; links from a note; renaming a note from its screen (Files' card renames it);
-  a numbered list renumbered as items move; quotes; strikethrough and links styled; setext headings; Find from the
+  relay typing from the on-screen keyboard (built for text on pages, below); the lasso on text; replace in a note (Find is
+  built, #453); exporting a note; renaming a note from its screen (Files' card renames it);
+  a numbered list renumbered as items move; quotes; strikethrough styled; setext headings; Find from the
   screen without a paired keyboard (Ctrl+F opens it).
 - **A note opened from a folder outside Grimoire's** is read only (the storage outside Grimoire's folders stays read
   only, D26; in documents, since 2.4, Files renames and deletes but never changes what a file holds). Editing the
   Kindle's own documents would need that rule changed.
+- **Links by path break** when the note they name is renamed or moved (a note with no ID is linked by its path: New
+  text note's are such notes): following one says "Couldn't open that note.". Links by ID hold. No repair is built.
+- **For the owner: should New text note give a new note an ID from the start?** Then every link to it would hold through a
+  rename and it would be a node in the Graph and in Grimacs, for four lines of front matter at its top that a person
+  sees. As built it stays an empty file with none.
+- **For the owner: a button for links.** Without a paired keyboard `[[` on the on-screen keyboard's line makes a link;
+  linking words that are there already takes Ctrl+K, and there is no button for it. A Link button in the note's header
+  would be one more there.
+- **Links in `.txt` notes are not in a page's Linked from**: the notes' index reads `.org` and `.md` files.
 - **Large notes**: a 256 KiB note in one paragraph is laid out whole after each edit in it (the layout is kept per
   paragraph); not timed on a Scribe. docs/TESTING.md has no device check for text notes yet.
 - **Spanish, Japanese and Polish** for the new texts: in English until they are translated.
+
+## Typed text on pages (2.5, issue #405): what waits, and what is for the owner
+
+Built: the boxes and their file format, the Text tool, its bar, links, task boxes, boxes moved and sized, the lasso, Find
+and handwriting turned into text (docs/DESIGN.md, "Typed text on pages").
+
+- **Not built:** a sticker with typed text.
+- **A paired keyboard's layout on the Kindle** (for the owner). Its keys are read as a US keyboard's everywhere, so a German
+  or Spanish keyboard types other characters than its keys show. A setting for the layout (US, Spanish, German, French,
+  UK) with a small table for each, dead keys among them, could send `InType::Text` (docs/DESIGN.md, "Characters a
+  platform sends"); nothing else would change.
+- **A paired keyboard's shortcuts go by the key's place**: on a German keyboard Ctrl and the key with Z on it is Ctrl+Y, a redo,
+  since a US keyboard has its Y there. A layout setting, or a platform that knows the layout, would have to move the letters
+  of shortcuts too.
+- **Grimacs reads every key as a US keyboard's**, also where a platform sends the characters of the keyboard's own layout: a
+  German or Spanish layout types wrong letters in it today. Its keys are commands and letters by its own state (Evil,
+  prefixes, the minibuffer), so it has to say when it takes characters (insert state, the minibuffer) before
+  `app_typing` may answer yes for it.
+- **An input method's own window** (Chinese, Japanese, Korean on a platform that has one) needs to know where the caret is,
+  to stand beside it, and what is being composed has to be shown in the text before it is chosen. Only what is chosen
+  comes in today.
+- **Handwriting in the PDF is not searchable** (for the owner). Typed words are (docs/DESIGN.md, "Typed text in the PDF").
+  What the recognizer read for Find could go in the same way, a word at its place; it would have the reader's mistakes in
+  it, copied text too, and a PDF would say something else after each reading.
+- **To measure on a device:** the first letter in Find in a notebook of some hundred pages and in the list `[[` brings in
+  a library of some hundred notebooks (docs/DESIGN.md, "Find finds typed words" and "The list `[[` brings", has the
+  numbers of a computer), and how long Turn into text takes for a page.
+- **Owner to confirm: Rotate and Flip leave typed text upright and in place** when it is selected with ink.
+- **Owner to confirm: a box dropped by the lasso is bound to no region**, also where it was dropped in one (moved by
+  its own frame it is).
+- **Owner to confirm: Turn into text has a row of its own in the lasso's bar**, which makes the bar one row taller for ink
+  wherever a recognizer is installed.
+- **Owner to confirm: a notebook found in the Library by its pages opens at the first place found.**
+- **Owner to confirm: the on-screen keyboard comes at a tap**, unless a letter was last typed on a paired one.
+- **Owner to confirm: the Text tool stays on** from page to page and from notebook to notebook until a pen is picked, and
+  is off after a restart.
+- **Owner to confirm: with no words selected and none at the caret, a link is called as its place is** (the page's
+  name, the note's title), where the brief asks for its words.
 
 ## Layers (#408): L0 and S0 built, what waits
 
@@ -894,7 +941,8 @@ The smallest coherent reading was taken for each call; each can change without a
   (taken). Refused addresses are counted in the import's log line, with those over 200 bytes and those off the
   page apart (a long one is silent to the user: the printed link does nothing, as all did before 2.2); web links
   left out for room count in "Some links were left out.".
-- **The notebook PDF**: web links are not written into it (taken: the smallest). Writing them as URI link
+- **The notebook PDF**: a document's web links are not written into it (taken: the smallest); those of typed text are
+  (docs/DESIGN.md, "Typed text in the PDF"). Writing them as URI link
   annotations would make an exported notebook's web links work in a PDF reader and give them back on import; it
   is a few lines in export.rs, if the owner wants it.
 - **The Links bar, the Index, the Graph**: web links appear in none of them (taken). The Links bar could fold them
@@ -1939,7 +1987,6 @@ Ideas, not plans: each needs the owner's go and its own design. No code is taken
 - **A restorable trash with a timer:** deleted notebooks and pages kept for 30 days, with Restore.
 - **Search over page names** (and, much later, over recognised handwriting).
 - **Resize and rotate in the lasso:** the natural next step after beta.2's move, copy and paste.
-- **Typed text boxes** on a page, with the keyboard.
 - **In-app guide cards** with a "Show me" that walks through a gesture on the screen.
 - **A "Test pen and touch" screen** that bug reports can attach (pressure, tilt, offsets, touch slots).
 - **An issue form** that asks for the device model, firmware and Grimoire build.

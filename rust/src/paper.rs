@@ -1095,6 +1095,79 @@ fn cornell(r: &mut Rules, dpi: f32) {
     r.text(FontFace::Fixed, fs, px_mm(4.0, dpi), sum + px_mm(6.0, dpi), "Summary", CORNELL_LABEL);
 }
 
+/// The rules typed text can lie on (issue #405): the top row of each, in order down the page or the region, and how far
+/// apart they are, for the lines above the first and below the last.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct TextRules {
+    pub ys: Vec<i32>,
+    pub pitch: f32,
+}
+
+impl TextRules {
+    /// Rule i's top row; before the first and past the last, where one would be.
+    pub fn y(&self, i: i32) -> i32 {
+        let (Some(&a), Some(&b)) = (self.ys.first(), self.ys.last()) else { return 0 };
+        let n = self.ys.len() as i32;
+        if i < 0 {
+            a - (-i as f32 * self.pitch).round() as i32
+        } else if i >= n {
+            b + ((i - n + 1) as f32 * self.pitch).round() as i32
+        } else {
+            self.ys[i as usize]
+        }
+    }
+    /// The first rule at or below y.
+    pub fn at(&self, y: i32) -> i32 {
+        let k = self.ys.partition_point(|&r| r < y) as i32;
+        let over = |v: i32| (v as f32 / self.pitch.max(1.0)).floor() as i32;
+        let mut i = match (k, self.ys.first(), self.ys.last()) {
+            (0, Some(&a), _) => -over(a - y),
+            (_, _, Some(&b)) if k == self.ys.len() as i32 => k + over(y - b) - 1,
+            _ => return k,
+        };
+        while self.y(i) < y {
+            i += 1;
+        }
+        while self.y(i - 1) >= y {
+            i -= 1;
+        }
+        i
+    }
+}
+
+/// The rules of a ruled paper on a page (or a region) h px high, where its lines are drawn (`ruled`, `seyes`: the strong
+/// ones). None: a paper with no rules to write on (blank, dots, grids, music, a picture, a layout, whose regions have
+/// their own: layoutdraw.rs lyt_text_place).
+pub fn paper_text_rules(k: PaperKind, h: i32, dpi: f32) -> Option<TextRules> {
+    let (first, pitch, dpi) = match k {
+        PAPER_NARROW | PAPER_NARROW_NM => (22.0, NARROW_MM, dpi),
+        PAPER_MEDIUM | PAPER_MEDIUM_NM | PAPER_CORNELL => (22.0, MEDIUM_MM, dpi),
+        PAPER_WIDE | PAPER_WIDE_NM => (22.0, WIDE_MM, dpi),
+        PAPER_SEYES => (20.0, 8.0, dpi * seyes_scale()),
+        _ => return None,
+    };
+    let (first, pitch, bottom) = (mm_to_px(first, dpi), mm_to_px(pitch, dpi), h - px_mm(10.0, dpi));
+    let mut ys = vec![lrintf(first)];
+    while pitch >= 1.0 {
+        let y = lrintf(fmla(pitch, ys.len() as f32, first));
+        if y > bottom {
+            break;
+        }
+        ys.push(y);
+    }
+    Some(TextRules { ys, pitch })
+}
+
+/// Where a ruled paper's margin ends on a page w px wide: past its line, or lines (0: it has none).
+pub fn paper_text_margin(k: PaperKind, w: i32, dpi: f32) -> i32 {
+    match k {
+        PAPER_NARROW | PAPER_MEDIUM | PAPER_WIDE => px_mm(25.0, dpi) + thick(7.0, dpi) + thick(2.0, dpi),
+        PAPER_SEYES => seyes_margin(w, dpi * seyes_scale()) + thick(3.0, dpi * seyes_scale()),
+        PAPER_CORNELL => px_mm(55.0, dpi) + thick(3.0, dpi),
+        _ => 0,
+    }
+}
+
 // paper_render given an image paper: a caller that should have taken the page's paper from
 // page_paper_render (page.h), which draws the picture. Counted for the tests, logged once.
 thread_local! {

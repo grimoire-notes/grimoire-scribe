@@ -125,10 +125,12 @@ pub enum IconKind {
     Spray = 79,
     /// The Shader tool (2.4, Rust only, issue #400)
     Shader = 80,
+    /// The Text tool (issue #405): a letter with a caret, drawn (text_icon), no glyph of the font's
+    Text = 81,
 }
 impl IconKind {
     /// ICON_COUNT
-    pub const COUNT: usize = 81;
+    pub const COUNT: usize = 82;
 }
 
 #[derive(Clone, Copy, Debug, Default)]
@@ -1016,6 +1018,13 @@ pub fn ui_tool_icon(tool: i32) -> IconKind {
 }
 /// Icon glyph scaled to fit r (with a small inset), centered; a picture in whole pixels takes all of r.
 pub fn ui_icon(c: &mut Canvas, k: IconKind, r: Rect, gray: u8) {
+    if k == IconKind::Text {
+        // (no glyph of the bundled font: K_ICON_CP has none)
+        return match spec().icons {
+            Icons::Glyph => text_icon(c, r, gray),
+            Icons::Picture => pixel_icon(c, k, font_icon_room(r), gray),
+        };
+    }
     if k == IconKind::None || K_ICON_CP[k as usize] == 0 {
         return;
     }
@@ -1026,6 +1035,23 @@ pub fn ui_icon(c: &mut Canvas, k: IconKind, r: Rect, gray: u8) {
     let inset = (if r.w < r.h { r.w } else { r.h }) / 10;
     font_draw_icon(c, FontFace::Regular, K_ICON_CP[k as usize], rect_inflate(r, -inset), gray,
     );
+}
+/// IconKind::Text where icons are glyphs: a capital T and the caret after it, no glyph the bundled font has.
+fn text_icon(c: &mut Canvas, r: Rect, gray: u8) {
+    let side = r.w.min(r.h) * 8 / 10;
+    let (x, y) = (r.x + (r.w - side) / 2, r.y + (r.h - side) / 2);
+    let at = |k: i32| side * k / 100;
+    let (stem, thin) = (at(13).max(2), at(7).max(1));
+    let mut bar = |x0: i32, y0: i32, w: i32, h: i32| canvas_fill(c, Rect { x: x + x0, y: y + y0, w, h }, gray);
+    // the letter
+    bar(0, at(14), at(64), at(11).max(2));
+    bar((at(64) - stem) / 2, at(14), stem, at(74));
+    bar(at(20), at(88) - thin, at(24), thin);
+    // the caret
+    let cx = at(86);
+    bar(cx - thin / 2, 0, thin, side);
+    bar(cx - at(10), 0, at(20), thin);
+    bar(cx - at(10), side - thin, at(20), thin);
 }
 /// The editor's Smart shapes button's icon, no IconKind of its own: solid while shapes are made, in outline and struck
 /// through while they are not. It takes all of r, as a glyph with no inset.
@@ -2455,7 +2481,23 @@ mod tests {
         assert_eq!(ui_tool_icon(13), IconKind::Pencil);
         assert_eq!(ui_tool_icon(-1), IconKind::Pencil);
         assert_eq!(K_ICON_CP[IconKind::None as usize], 0);
-        assert!(K_ICON_CP[1..].iter().all(|&cp| cp != 0));
+        // (the Text tool's is drawn, not a glyph: the_text_tools_icon_is_drawn_in_every_theme)
+        assert!((1..IconKind::COUNT).all(|k| (K_ICON_CP[k] != 0) != (k == IconKind::Text as usize)));
+    }
+
+    #[test]
+    fn the_text_tools_icon_is_drawn_in_every_theme() {
+        up(300.0);
+        for theme in UiTheme::ALL {
+            ui_set_theme(theme);
+            let mut c = Canvas::default();
+            canvas_init(&mut c, 96, 96);
+            canvas_fill(&mut c, Rect { x: 0, y: 0, w: 96, h: 96 }, 255);
+            ui_icon(&mut c, IconKind::Text, Rect { x: 8, y: 8, w: 80, h: 80 }, 0);
+            let dark = c.px.iter().filter(|&&p| p < 128).count();
+            assert!(dark > 300, "{theme:?}: {dark}");
+        }
+        ui_set_theme(UiTheme::Gothic);
     }
 
     // The Custom layout builder's block chooser (#493): every block's chip draws a glyph of its own (the Month chip

@@ -100,6 +100,7 @@ key and action twice is one line. Up and Down do nothing but in the Graph.
 | the Pages view | Left/Right its screens, Ctrl+N, Ctrl+F, Ctrl+A `select-all`, Ctrl+Z and Ctrl+Shift+Z its own Undo and Redo, P, G |
 | the Graph | the arrows `pan-*`, - and +, Ctrl+0, V `graph-view`, Ctrl+A, G |
 | Pen feel | 1 to 9 that pen's tab, 0 and E the eraser's |
+| a box of typed text typed in (2.5, #405) | what they do in a text note: the letters, the arrows (Ctrl or Alt a word, Shift selects), Home/End, PageUp/PageDown ten lines, Enter (a list goes on), Tab and Shift+Tab on a list, Ctrl or Cmd with A, C, X, V, Z, Shift+Z, Y, B and I, Ctrl+S; and what the bar's buttons do: Ctrl+1, 2 and 3 a heading, Ctrl+0 none, Ctrl+L a list, Ctrl+Shift+L tasks, Ctrl+K the link. Esc leaves the box. These come before any shortcut and work with Shortcuts off; what only changes the view (zoom, pan, the light) stays the shortcuts', and any other shortcut leaves the box first |
 | a keyboard up (a name, Find, a page number) | Left/Right the caret a letter, Home/End to the start and end (with Shift they select), Ctrl or Cmd with A, C, X and V select all, copy, cut and paste the typed text (2.1.0-beta.2); the letters, digits, punctuation and Space type as its keys do (the US layout, with Shift; #266), Backspace deletes, Enter is Done and Esc is Cancel; these come before any shortcut and cannot be rebound; the count pad takes its own keys |
 
 **Esc** (`back`) eats one layer a press, the first there is: a field or pad (its Cancel), a dialog or card
@@ -233,7 +234,8 @@ Actions, in the Buttons sheet's groups:
   `tool:fineliner`, the retired fineliner's name (the Ink pen took its place in 2.3.0-beta.2), is read
   as `tool:inkpen` wherever it is bound, and written so at the next save. `tool:fountain`, the retired
   fountain pen's name (the Spray took its place in 2.4), is read as `tool:calligraphy` the same way.
-- **Pens** (2.4): `tool:shader` (above), `spray-pattern` (the Spray's next pattern for its new strokes, Blots,
+- **Pens** (2.4): `tool:text` (2.5, #405: the Text tool on, and off again; a pen, the eraser or Select lets it go
+  too), `tool:shader` (above), `spray-pattern` (the Spray's next pattern for its new strokes, Blots,
   Mist, Splatter, Rings and Flecks in turn, as its sizes card picks one, which a toast says: "Spray: Rings"; the pen
   in use stays), `saved-pen-previous` and `saved-pen-next` (one row: the saved pen before or after the one in use,
   in the tool picker's order and round, picked as a tap on it picks it, its name in a toast; with none in use, the
@@ -485,7 +487,7 @@ the size keys' `size-smaller`, `size-larger` and `quick-size` 105 to 107 (2.2), 
 109 (2.2), `symmetry` 110 and `pixel` 111 (2.4), and the 2.4 features' `stickers` 112, `save-sticker` 113,
 `rotate-left` 114, `rotate-right` 115, `flip-horizontal` 116, `flip-vertical` 117, `apply-pen` 118, `save-pen` 119,
 `saved-pen-previous` 120, `saved-pen-next` 121, `spray-pattern` 122, `gray-ink` 123 and `new-note` 124, and Grimacs's
-`grimacs` 125 and `capture-note` 126 (2.5, issue #492).
+`grimacs` 125 and `capture-note` 126 (2.5, issue #492), and `tool:text` 127 (2.5, issue #405).
 Groups are Editing, Tools,
 Pages, Index, Menus, Screen, System, Selection and Pens (2.4's two last). `tool:pencil` remains a compatibility entry even though
 the current Tools learning list starts with the mechanical pencil.
@@ -510,6 +512,7 @@ Every registered action accepts PEN. Pan and zoom accept only a pen drag.
 | `tool:inkpen` | Cycle | Tools | Key, pad, touch, shape, pen |
 | `tool:spray` | Cycle | Tools | Key, pad, touch, shape, pen |
 | `tool:shader` | Cycle | Pens | Key, pad, touch, shape, pen |
+| `tool:text` | Cycle | Pens (its 6th row; bound to nothing by default): the Text tool, and again the pen that was in use | Key, pad, touch, shape, pen |
 | `undo` | OneShot | Editing | Key, pad, touch, shape, pen |
 | `redo` | OneShot | Editing | Key, pad, touch, shape, pen |
 | `previous-page` | Step | Pages | Key, pad, touch, shape, pen |
@@ -644,7 +647,7 @@ shortcut, with or without its on-screen keyboard up. These keys are fixed, not s
 
 | key | does |
 |---|---|
-| a character key, Space | types it (the US layout, as every keyboard of Grimoire's types) |
+| a character key, Space | types it (the US layout, as every keyboard of Grimoire's types; where the platform sends what the keyboard's own layout types, that) |
 | Enter | a line break; after a list item's marker the next line starts with it (a number one more, a task's box unchecked), and on an item that holds nothing but its marker the marker goes (the list ends); inside a code fence a plain line break |
 | Tab | on a list item, or with text selected, indents each line it touches by four spaces (a selection that ends at a line's start leaves that line out; empty lines stay empty); anywhere else four spaces |
 | Shift+Tab | outdents each line it touches (the caret's line with nothing selected): takes a tab, or up to four spaces, from its start |
@@ -661,6 +664,9 @@ shortcut, with or without its on-screen keyboard up. These keys are fixed, not s
 | Ctrl+Z | undo: the text, the caret and the selection as they were before the last step |
 | Ctrl+Shift+Z, Ctrl+Y | redo |
 | Ctrl+B, Ctrl+I | puts `**` (bold) or `*` (italic) around each line's part of the selection, or takes them away when every part has them already, the selection kept on the text; with nothing selected, a pair with the caret between (again at once: the empty pair goes) |
+| Ctrl+1, Ctrl+2, Ctrl+3 (2.5) | make each line the selection touches a heading of that level; Ctrl+0 plain lines again |
+| Ctrl+L, Ctrl+Shift+L (2.5) | make them a list, tasks; again plain lines |
+| Ctrl+K, `[[` (2.5) | link the words selected, or the word at the caret, to a note, a notebook's page or a web address picked from a list; `[[` typed brings the same list, and what is typed next filters it (Enter takes the first row, the arrows move in the line, Esc closes it and keeps what was typed). In a link Ctrl+K opens its card: Open, Change where it goes..., Remove link |
 | Ctrl+F | the find line: the on-screen keyboard up, holding the selection (one line of it) or what was found last |
 | Ctrl+S | writes the note now (it is written anyway a moment after typing stops, and on leaving) |
 | Esc | closes the on-screen keyboard (or the find line) when it is up, else leaves the note |
@@ -687,7 +693,8 @@ shortcuts, where only `back` acts on this screen.
 Undo takes back one step at a time, whatever made it: a key, the pen or a finger (a task's box checked), or the
 on-screen keyboard's line. A run of typing is one step a word: a pause of a second, a caret moved, or a word begun
 after a space starts the next. A run of Backspace, or of Delete, is one step; a paste, a cut, a selection typed over
-(with the word typed after it), Enter, Tab, Shift+Tab (over all the lines they touch), Ctrl+B, Ctrl+I and a word
+(with the word typed after it), Enter, Tab, Shift+Tab (over all the lines they touch), Ctrl+B, Ctrl+I, a key that makes
+headings or lists, and a word
 deleted are a step each. A new edit after an undo drops what
 redo could make again. Undo back to the text last written reads as saved, and nothing is written; undo away from it
 and the note is written again a moment later. The history is kept while the note is open, at most 1 MiB (the oldest
@@ -696,7 +703,7 @@ While a note is open the keyboard is read even with Enable shortcuts off, the se
 left (provisional: docs/BACKLOG.md).
 
 An `.org` note (2.5, issue #492) is read as Org: Enter continues a list item (`-`, `+`, `1.`) and is a plain line
-break on a heading or inside a block; Tab and Shift+Tab indent a list item by two spaces; Ctrl+B and Ctrl+I put
+break on a heading or inside a block; the keys that make headings and lists do nothing; Tab and Shift+Tab indent a list item by two spaces; Ctrl+B and Ctrl+I put
 `*` and `/` around the selection; a tap on a box writes `[X]`. A finger's tap on a link follows it (docs/GRIMACS.md
 section 3); a pen's tap places the caret.
 

@@ -749,6 +749,22 @@ pub struct Browser {
 /// often (the staying notice's own interval, app.rs NOTICE_EVERY_MS); once the screen's set is complete, at once.
 pub const COVERS_REFRESH_MS: u32 = 2000;
 
+/// The text file at `path` (absolute) read again, as Browser::read_text reads one: for a text note come back to (#405). None
+/// when it is not there any more, or no file Files or New text note opens.
+pub(crate) fn text_again(path: &str, max: usize) -> Option<Vec<u8>> {
+    use std::io::Read;
+    let grimoire = store_root();
+    let notes = format!("{}/notes", grimoire.trim_end_matches('/'));
+    let (root, rel) = root_dir().map(|(r, _)| r).into_iter().chain([notes]).find_map(|r| {
+        let rel = path.strip_prefix(r.trim_end_matches('/'))?.strip_prefix('/')?.to_string();
+        Some((r, rel))
+    })?;
+    let fd = FsStorage::open(&root, &grimoire).ok()?.open_file(&StoragePath::new(rel.as_bytes())?, false).ok()?;
+    let mut bytes = Vec::new();
+    std::fs::File::from(fd).take(max as u64 + 1).read_to_end(&mut bytes).ok()?;
+    (bytes.len() <= max).then_some(bytes)
+}
+
 fn root_dir() -> Option<(String, String)> {
     let root = crate::pdfimport::storage_root()?;
     Some((root, store_root()))

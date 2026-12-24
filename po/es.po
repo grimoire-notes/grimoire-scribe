@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Grimoire 1.0.0-beta\n"
 "Report-Msgid-Bugs-To: https://github.com/ganten1998/grimoire-scribe/issues\n"
-"POT-Creation-Date: 2026-12-24 03:42-0600\n"
+"POT-Creation-Date: 2026-12-24 15:45-0600\n"
 "PO-Revision-Date: 2026-10-20 08:02-0500\n"
 "Last-Translator: draft\n"
 "Language-Team: Spanish\n"
@@ -724,8 +724,6 @@ msgstr "Nota de texto nueva"
 #. TRANSLATORS: (Buttons, Gestures and shortcuts lists, about 1100 px at 44 px in bold) in the Library and on a
 #. page: opens Grimacs, the notes' editor (on a page, the page saved first). Grimacs is its name: keep it as
 #. it is.
-#. TRANSLATORS: the name of the notes app (Grimacs), here after "Back to " on the Links bar's back chip of a
-#. notebook it opened (about 500 px at 44 px).
 #. TRANSLATORS: (the home row's and the All apps page's launcher, under its square, about 300 px at 36 px)
 #. Grimacs, the notes' editor. Grimacs is its name: keep it as it is.
 #: rust/src/actions.rs rust/src/editor.rs rust/src/library.rs
@@ -737,6 +735,15 @@ msgstr "Grimacs"
 #: rust/src/actions.rs
 msgid "Capture note"
 msgstr "Capturar nota"
+
+#. TRANSLATORS: (Buttons, Gestures and shortcuts lists, about 1100 px at 44 px in bold; also the tool picker's tile,
+#. about 260 px) the tool that types text on a page, beside the pens.
+#. TRANSLATORS: the Text tool (typing on a page of a notebook), beside its letter: the tool picker's button
+#. (190 px at 34 px) and its rows of the Buttons and Gestures sheets, as the pens' names.
+#: rust/src/actions.rs rust/src/editor.rs
+msgctxt "tool"
+msgid "Text"
+msgstr "Texto"
 
 #. TRANSLATORS: the name of a notebook that has none (it is saved with it, as a name given).
 #: rust/src/annotate.rs rust/src/pdfimport.rs rust/src/planner.rs
@@ -1673,10 +1680,11 @@ msgstr "Inicio: %s"
 #. the main one), or at 34 px, or two lines of that.
 #. TRANSLATORS: the pairing card's button that closes it and ends the pairing.
 #: rust/src/browser.rs rust/src/calibrate.rs rust/src/editor.rs
-#: rust/src/keyboard.rs rust/src/layoutbuild.rs rust/src/library.rs
-#: rust/src/linkbar.rs rust/src/linkui.rs rust/src/musicbuild.rs
-#: rust/src/packagestore.rs rust/src/pagesview.rs rust/src/pixelart.rs
-#: rust/src/plannersheet.rs rust/src/share.rs rust/src/stickersheet.rs
+#: rust/src/editor/readtext.rs rust/src/keyboard.rs rust/src/layoutbuild.rs
+#: rust/src/library.rs rust/src/linkbar.rs rust/src/linkui.rs
+#: rust/src/musicbuild.rs rust/src/packagestore.rs rust/src/pagesview.rs
+#: rust/src/pixelart.rs rust/src/plannersheet.rs rust/src/share.rs
+#: rust/src/stickersheet.rs
 msgid "Cancel"
 msgstr "Cancelar"
 
@@ -1736,8 +1744,10 @@ msgstr "Añadir a fuentes"
 
 #. TRANSLATORS: a card's row in Files (a folder's, and a text file's, which it opens as a text note; a
 #. row of about 800 px at 44 px).
-#: rust/src/browser.rs rust/src/library.rs rust/src/mapview.rs
-#: rust/src/pagesview.rs
+#. TRANSLATORS: the last row of the card of a link typed on a page: the link goes, its words stay (about 700 px at
+#. 44 px).
+#: rust/src/browser.rs rust/src/library.rs rust/src/linkcard.rs
+#: rust/src/mapview.rs rust/src/pagesview.rs
 msgid "Open"
 msgstr "Abrir"
 
@@ -1781,8 +1791,9 @@ msgstr "Renombrar"
 #. moves it to the trash (a row of about 800 px at 44 px).
 #. TRANSLATORS: the button that deletes the saved pen held in the tool picker (the pen's settings only, never
 #. ink), beside Rename (about 340 px at 34 px in capitals beside an icon).
-#: rust/src/browser.rs rust/src/editor.rs rust/src/layoutbuild.rs
-#: rust/src/library.rs rust/src/pagesview.rs rust/src/stickersheet.rs
+#: rust/src/browser.rs rust/src/editor.rs rust/src/editor/textframe.rs
+#: rust/src/layoutbuild.rs rust/src/library.rs rust/src/pagesview.rs
+#: rust/src/stickersheet.rs
 msgid "Delete"
 msgstr "Borrar"
 
@@ -2098,9 +2109,10 @@ msgstr "Detener"
 #. TRANSLATORS: also the only row of a web link's card (the address and its QR code): closes the card (about
 #. 600 px at 44 px).
 #. TRANSLATORS: the Stickers sheet's button that leaves Edit, in its header (about 300 px at 44 px).
-#: rust/src/browser.rs rust/src/editor.rs rust/src/i18n.rs rust/src/keyboard.rs
-#: rust/src/layoutbuild.rs rust/src/library.rs rust/src/linkcard.rs
-#: rust/src/linkui.rs rust/src/stickersheet.rs
+#: rust/src/browser.rs rust/src/editor.rs rust/src/editor/textbar.rs
+#: rust/src/i18n.rs rust/src/keyboard.rs rust/src/layoutbuild.rs
+#: rust/src/library.rs rust/src/linkcard.rs rust/src/linkui.rs
+#: rust/src/stickersheet.rs
 msgid "Done"
 msgstr "Listo"
 
@@ -2776,7 +2788,9 @@ msgstr ""
 #. it is drawn on: it holds more than Grimoire can draw, and is shown as a placeholder that cannot be changed.
 #: rust/src/editor.rs
 msgid "This page holds more than Grimoire can draw, and stays as it is."
-msgstr "Esta página contiene más de lo que Grimoire puede dibujar y se queda como está."
+msgstr ""
+"Esta página contiene más de lo que Grimoire puede dibujar y se queda como "
+"está."
 
 #. TRANSLATORS: the heading of the placeholder shown in place of a page too heavy to show (about 1200 px at 44 px in
 #. bold, one line).
@@ -2784,9 +2798,9 @@ msgstr "Esta página contiene más de lo que Grimoire puede dibujar y se queda c
 msgid "Too heavy to show"
 msgstr "Demasiado pesada para mostrarla"
 
-#: rust/src/editor.rs rust/src/httpd.rs rust/src/linkbar.rs
-#: rust/src/linkcard.rs rust/src/mapview.rs rust/src/nav.rs
-#: rust/src/notebookpicker.rs rust/src/pagesview.rs
+#: rust/src/editor.rs rust/src/editor/textlink.rs rust/src/httpd.rs
+#: rust/src/linkbar.rs rust/src/linkcard.rs rust/src/mapview.rs rust/src/nav.rs
+#: rust/src/notebookpicker.rs rust/src/pagemd.rs rust/src/pagesview.rs
 #, c-format
 msgid "Page %d"
 msgstr "Página %d"
@@ -2987,7 +3001,9 @@ msgstr "Sin abrir"
 msgid ""
 "Grimoire closed while opening this page last time. Tap Open anyway to try "
 "again."
-msgstr "Grimoire se cerró la última vez al abrir esta página. Toca Abrir de todos modos para intentarlo otra vez."
+msgstr ""
+"Grimoire se cerró la última vez al abrir esta página. Toca Abrir de todos "
+"modos para intentarlo otra vez."
 
 #. TRANSLATORS: the placeholder's button that opens the page anyway (a button: about 520 px at 44 px).
 #: rust/src/editor.rs
@@ -3009,7 +3025,7 @@ msgstr "Nombre de la página nueva"
 #. TRANSLATORS: a toast (about 1700 px at 44 px in bold, or two lines).
 #. TRANSLATORS: a toast (about 1700 px at 44 px in bold, or two lines): the note Link to...'s
 #. Note... was to make could not be written, so no link was made.
-#: rust/src/editor.rs
+#: rust/src/editor.rs rust/src/editor/textlink.rs
 msgid "Couldn't save link."
 msgstr "No se pudo guardar el enlace."
 
@@ -3297,7 +3313,7 @@ msgstr "No se pudieron guardar los enlaces."
 #. was followed, but that notebook or page is gone.
 #. TRANSLATORS: a toast when a link in a text note goes to a notebook's page that is gone (deleted). One
 #. line of about 1500 px at 44 px.
-#: rust/src/editor.rs rust/src/textnote.rs
+#: rust/src/editor.rs rust/src/editor/text.rs rust/src/textnote.rs
 msgid "Notebook or page no longer exists."
 msgstr "El cuaderno o la página ya no existen."
 
@@ -3305,6 +3321,26 @@ msgstr "El cuaderno o la página ya no existen."
 #: rust/src/editor.rs rust/src/grimacscmd.rs
 msgid "Couldn't open page."
 msgstr "No se pudo abrir la página."
+
+#. TRANSLATORS: the small bar over a page after Find went to words on it, between its arrows (about 280 px at 44 px in
+#. bold): the first %d is which of the places found is shown, the second how many there are in the notebook.
+#. TRANSLATORS: the systems per page, of the most that fit (275 px at 44 px).
+#: rust/src/editor/findbar.rs rust/src/musicbuild.rs
+#, c-format
+msgid "%d of %d"
+msgstr "%d de %d"
+
+#. TRANSLATORS: a toast (about 1700 px at 44 px in bold): Turn into text could not read the
+#. selected handwriting (an error, nothing on the page changed).
+#: rust/src/editor/readtext.rs
+msgid "Couldn't read the handwriting."
+msgstr "No se pudo leer la escritura."
+
+#. TRANSLATORS: the strip along the bottom while Turn into text reads the selected handwriting (about 1400 px at
+#. 44 px in bold), with a Cancel button at its right; the page can be written on meanwhile.
+#: rust/src/editor/readtext.rs
+msgid "Reading the handwriting..."
+msgstr "Leyendo la escritura..."
 
 #. TRANSLATORS: Select mode's bar under a selection (a button, about 220 px at 44 px): copies the
 #. selected ink to the clipboard.
@@ -3336,6 +3372,13 @@ msgstr "Pegar"
 msgctxt "select"
 msgid "Done"
 msgstr "Listo"
+
+#. TRANSLATORS: Select mode's bar, a button as wide as the bar (about 1300 px at 44 px), only where a package that
+#. reads handwriting is installed: the selected handwriting is read and typed text takes its place.
+#: rust/src/editor/select.rs
+msgctxt "select"
+msgid "Turn into text"
+msgstr "Convertir en texto"
 
 #. TRANSLATORS: Select mode's bar (a button, about 360 px at 44 px): the lasso cuts the strokes it
 #. crosses along its line and takes only the ink inside it. Tapped, it goes back to whole strokes.
@@ -3410,6 +3453,18 @@ msgstr "No se pudieron guardar los enlaces: no se cortó nada."
 msgid "Couldn't write clipboard."
 msgstr "No se pudo escribir el portapapeles."
 
+#. TRANSLATORS: a toast (about 1700 px at 44 px in bold): Turn into text found no writing in the selected ink (a
+#. drawing, say). Nothing on the page changed.
+#: rust/src/editor/select.rs
+msgid "No writing was found there."
+msgstr "No se encontró escritura ahí."
+
+#. TRANSLATORS: a toast (about 1700 px at 44 px in bold): the selected handwriting was erased or moved while Turn
+#. into text read it, so nothing was changed.
+#: rust/src/editor/select.rs
+msgid "The writing changed while it was read."
+msgstr "La escritura cambió mientras se leía."
+
 #. TRANSLATORS: a toast: Paste found no clipboard it could read.
 #: rust/src/editor/select.rs
 msgid "Couldn't read clipboard."
@@ -3426,6 +3481,46 @@ msgstr "No se pudo pegar: sus enlaces no caben aquí."
 #: rust/src/editor/select.rs
 msgid "Index links stay in their notebook."
 msgstr "Los enlaces al Índice se quedan en su cuaderno."
+
+#. TRANSLATORS: a toast when a link tapped in a text note goes to no note Grimoire can open (another
+#. folder, a note that is not there). One line of about 1000 px at 44 px.
+#: rust/src/editor/text.rs rust/src/library.rs rust/src/textnote.rs
+msgid "Couldn't open that note."
+msgstr "No se pudo abrir esa nota."
+
+#. TRANSLATORS: (also) a text note's: a web address is opened on a computer, not on the device.
+#. TRANSLATORS: a toast when a web link is tapped in a text note on the Kindle, which opens no web pages:
+#. Grimoire on a computer opens them. One line of about 1300 px at 44 px.
+#: rust/src/editor/text.rs rust/src/grimacscmd.rs rust/src/textnote.rs
+msgid "Web links open on your computer."
+msgstr "Los enlaces web se abren en tu ordenador."
+
+#. TRANSLATORS: the two buttons on the frame of a box of typed text (about 190 px each at 34 px, under a picture): a
+#. copy of the box is put beside it.
+#: rust/src/editor/textframe.rs
+msgid "Duplicate"
+msgstr "Duplicar"
+
+#. TRANSLATORS: the title of the keyboard that asks for the web address a link typed on a page goes to (about 1500 px
+#. at 44 px).
+#: rust/src/editor/textlink.rs
+msgid "Web address"
+msgstr "Dirección web"
+
+#. TRANSLATORS: a toast (about 1700 px at 44 px in bold, or two lines): what was typed as a web address is none.
+#: rust/src/editor/textlink.rs
+msgid "Not a web address."
+msgstr "No es una dirección web."
+
+#. TRANSLATORS: toasts while typing on a page of a notebook (about 1700 px at 44 px in bold): the box of text
+#. typed in, or the page's text all together, is as long as it can be.
+#: rust/src/editor/texttool.rs
+msgid "This text box is full."
+msgstr "Este cuadro de texto está lleno."
+
+#: rust/src/editor/texttool.rs
+msgid "No room for more text on this page."
+msgstr "No cabe más texto en esta página."
 
 #. TRANSLATORS: the title of the keyboard of the Find sheet, in its text line (about 560 px at 44 px in bold):
 #. go to a page by typing its number or a name of the Index.
@@ -3454,6 +3549,12 @@ msgid_plural "There is no page %d (%d pages)."
 msgstr[0] "No hay página %d (%d página)."
 msgstr[1] "No hay página %d (%d páginas)."
 
+#. TRANSLATORS: a line of the Find sheet when neither a page name nor what is typed or handwritten on the
+#. pages has what was typed (not a button, about 1300 px at 44 px).
+#: rust/src/findsheet.rs
+msgid "No page names or text match."
+msgstr "Ningún nombre ni texto coincide."
+
 #. TRANSLATORS: a line of the Find sheet when neither a page name nor the handwriting read on the
 #. pages has what was typed (not a button, about 1300 px at 44 px).
 #: rust/src/findsheet.rs
@@ -3465,6 +3566,12 @@ msgstr "Ningún nombre ni texto manuscrito coincide."
 #: rust/src/findsheet.rs
 msgid "No page names match."
 msgstr "Ningún nombre coincide."
+
+#. TRANSLATORS: a line of the Find sheet while the words typed on the notebook's pages are read and nothing is
+#. found yet (not a button, about 1300 px at 44 px).
+#: rust/src/findsheet.rs
+msgid "Reading the pages..."
+msgstr "Leyendo las páginas..."
 
 #. TRANSLATORS: a row of the Find sheet, in its right column at 34 px (about 150 px): the page a name is on, %d its number ("p. 12").
 #. TRANSLATORS: a chip of the Links bar, in its right column at 34 px (about 150 px): the page a link goes
@@ -4131,13 +4238,6 @@ msgstr "Selección de enlace no válida"
 #: rust/src/grimacscmd.rs
 msgid "Grimacs never runs shell: or elisp: links."
 msgstr "Grimacs nunca ejecuta enlaces shell: ni elisp:."
-
-#. TRANSLATORS: (also) a text note's: a web address is opened on a computer, not on the device.
-#. TRANSLATORS: a toast when a web link is tapped in a text note on the Kindle, which opens no web pages:
-#. Grimoire on a computer opens them. One line of about 1300 px at 44 px.
-#: rust/src/grimacscmd.rs rust/src/textnote.rs
-msgid "Web links open on your computer."
-msgstr "Los enlaces web se abren en tu ordenador."
 
 #. TRANSLATORS: Grimacs's question when a title link names no note yet: %s the title; y makes the note. Keep
 #. "(y or n)" as it is. One line of about 1500 px at 44 px.
@@ -5141,6 +5241,12 @@ msgstr "ZIP (PDF + páginas en PNG + archivos originales)"
 msgid "Effects (transparent, colors, gradients, filters)"
 msgstr "Efectos (transparencia, colores, degradados, filtros)"
 
+#. TRANSLATORS: on a notebook's share page, after its other downloads: what is typed on its pages as one text file.
+#. (Markdown is the file's format.)
+#: rust/src/httpd.rs
+msgid "Text (Markdown)"
+msgstr "Texto (Markdown)"
+
 #. TRANSLATORS: the studio's page while its script starts, or in a browser without JavaScript.
 #: rust/src/httpd.rs
 msgid "Loading the studio..."
@@ -5618,6 +5724,18 @@ msgstr "mayús"
 msgctxt "key"
 msgid "del"
 msgstr "borrar"
+
+#. TRANSLATORS: the keyboard's keys while it types on a page (250 px at 44 px in bold): the end of a line, and
+#. the keyboard put away.
+#: rust/src/keyboard.rs
+msgctxt "key"
+msgid "enter"
+msgstr "intro"
+
+#: rust/src/keyboard.rs
+msgctxt "key"
+msgid "hide"
+msgstr "ocultar"
 
 #. TRANSLATORS: the edit page's keys (the text line's edit key opens it), in bold at 44 px: Select all
 #. selects the whole text (a key as wide as the keyboard, 1760 px), Cut, Copy and Paste (each a third,
@@ -7882,6 +8000,14 @@ msgstr "No se pudo olvidar el mando"
 msgid "Couldn't start update"
 msgstr "No se pudo iniciar la actualización"
 
+#: rust/src/library.rs rust/src/packagestore.rs
+msgid "Update"
+msgstr "Actualizar"
+
+#: rust/src/library.rs
+msgid "Updating..."
+msgstr "Actualizando..."
+
 #: rust/src/library.rs
 msgid "App update"
 msgstr "Actualización de app"
@@ -7889,14 +8015,6 @@ msgstr "Actualización de app"
 #: rust/src/library.rs
 msgid "Widget update"
 msgstr "Actualización de widget"
-
-#: rust/src/library.rs
-msgid "Updating..."
-msgstr "Actualizando..."
-
-#: rust/src/library.rs rust/src/packagestore.rs
-msgid "Update"
-msgstr "Actualizar"
 
 #. TRANSLATORS: Settings > System > About > a link, above the link's QR code.
 #. TRANSLATORS: also a web link's card, above the address's QR code (about 680 px at 34 px).
@@ -7925,18 +8043,31 @@ msgid "System Updates"
 msgstr "Actualizaciones del sistema"
 
 #: rust/src/library.rs
-msgid "System updates use KPM, which isn't installed."
-msgstr "Las actualizaciones del sistema usan KPM, que no está instalado."
-
-#: rust/src/library.rs
-msgid "Checking for system updates..."
-msgstr "Buscando actualizaciones del sistema..."
+msgid "Check"
+msgstr "Buscar"
 
 #. TRANSLATORS: (Settings > Font, a row of Your fonts) the font file is being checked in the background
 #. before Grimoire uses it. Each of these row notes: about 900 px at 34 px, one line.
 #: rust/src/library.rs
 msgid "Checking..."
 msgstr "Comprobando..."
+
+#: rust/src/library.rs
+msgid "Downloading..."
+msgstr "Bajando..."
+
+#. TRANSLATORS: starts the share server again.
+#: rust/src/library.rs rust/src/share.rs
+msgid "Retry"
+msgstr "Reintentar"
+
+#: rust/src/library.rs
+msgid "System updates use KPM, which isn't installed."
+msgstr "Las actualizaciones del sistema usan KPM, que no está instalado."
+
+#: rust/src/library.rs
+msgid "Checking for system updates..."
+msgstr "Buscando actualizaciones del sistema..."
 
 #. TRANSLATORS: Settings > Updates, the system update's version change (%s is the version
 #. installed, %s the one the update branch offers). No arrow: Atkinson Hyperlegible Next and
@@ -7953,10 +8084,6 @@ msgstr "De la versión %s a la %s"
 msgid "Grimoire %s is up to date."
 msgstr "Grimoire %s está actualizado."
 
-#: rust/src/library.rs
-msgid "Check"
-msgstr "Buscar"
-
 #. TRANSLATORS: Settings > Updates, while Update downloads the new version and checks it against its
 #. signature (two lines of about 900 px at 30 px).
 #: rust/src/library.rs
@@ -7964,31 +8091,25 @@ msgid "Downloading and verifying the update..."
 msgstr "Descargando y verificando la actualización..."
 
 #: rust/src/library.rs
-msgid "Downloading..."
-msgstr "Bajando..."
-
-#: rust/src/library.rs
 msgid "Couldn't check for system updates. Is Wi-Fi on?"
 msgstr ""
 "No se pudo buscar actualizaciones del sistema. ¿Está activado el Wi-Fi?"
-
-#. TRANSLATORS: starts the share server again.
-#: rust/src/library.rs rust/src/share.rs
-msgid "Retry"
-msgstr "Reintentar"
 
 #. TRANSLATORS: Settings > Updates, when the update branch's release has no valid signature by
 #. Grimoire's maintainers (two lines of about 900 px at 30 px).
 #: rust/src/library.rs
 msgid ""
 "The update is not signed by Grimoire's maintainers, so it is not offered."
-msgstr "La actualización no lleva la firma de quienes mantienen Grimoire, así que no se ofrece."
+msgstr ""
+"La actualización no lleva la firma de quienes mantienen Grimoire, así que no "
+"se ofrece."
 
 #. TRANSLATORS: Settings > Updates, when the downloaded package is not the one the signed release names
 #. (two lines of about 900 px at 30 px).
 #: rust/src/library.rs
 msgid "The download did not match the signed update, so it was deleted."
-msgstr "La descarga no coincidía con la actualización firmada, así que se borró."
+msgstr ""
+"La descarga no coincidía con la actualización firmada, así que se borró."
 
 #. TRANSLATORS: Settings > Updates, when the update could not be downloaded or saved.
 #: rust/src/library.rs
@@ -8972,11 +9093,12 @@ msgstr "No se encuentra la nota"
 #. TRANSLATORS: the notebook's Index (the list of named pages) as a place a link goes: a Links bar row, a
 #. Link to... chip (about 700 px at 44 px in bold upright, 600 sideways) and the long-press card's title.
 #: rust/src/linkbar.rs rust/src/linkcard.rs rust/src/mapview.rs
+#: rust/src/pagetextlink.rs
 msgid "The Index"
 msgstr "El índice"
 
 #. TRANSLATORS: a chip of the Links bar whose link goes to a page that is gone (about 700 px at 44 px).
-#: rust/src/linkbar.rs rust/src/linkcard.rs
+#: rust/src/linkbar.rs rust/src/linkcard.rs rust/src/pagetextlink.rs
 msgid "Page not here"
 msgstr "Página no disponible"
 
@@ -9053,6 +9175,21 @@ msgstr "En otro lugar"
 msgid "Note..."
 msgstr "Nota..."
 
+#. TRANSLATORS: chips of Link to... for a link in text typed on a page (each about 700 px at 44 px in bold
+#. upright, 600 sideways): a web address, typed on a keyboard; a file of the notes, picked in a list; the link
+#. or the address that was copied.
+#: rust/src/linkbar.rs
+msgid "Web address..."
+msgstr "Dirección web..."
+
+#: rust/src/linkbar.rs
+msgid "File..."
+msgstr "Archivo..."
+
+#: rust/src/linkbar.rs
+msgid "Paste link"
+msgstr "Pegar enlace"
+
 #. TRANSLATORS: the header of Link to..., the card that picks where a new link goes (about 1100 px at 44 px
 #. in bold).
 #: rust/src/linkbar.rs
@@ -9122,6 +9259,10 @@ msgstr[1] "Borrar %d enlaces"
 #: rust/src/linkcard.rs
 msgid "Delete link"
 msgstr "Borrar enlace"
+
+#: rust/src/linkcard.rs
+msgid "Remove link"
+msgstr "Quitar enlace"
 
 #. TRANSLATORS: the last line of the long-press card of a Links bar row of several links (34 px, about
 #. 700 px): its rows act on all of them; one is changed alone by holding it on the page.
@@ -9496,12 +9637,6 @@ msgstr "Añadir una parte"
 msgid "Systems per page"
 msgstr "Sistemas por página"
 
-#. TRANSLATORS: the systems per page, of the most that fit (275 px at 44 px).
-#: rust/src/musicbuild.rs
-#, c-format
-msgid "%d of %d"
-msgstr "%d de %d"
-
 #. TRANSLATORS: the Custom music sheet's heading over ready-made layouts to start from (under the
 #. page preview, 600 px at 44 px); under it, the layouts' names are the papers' own (Grand staff,
 #. 4-string bass...).
@@ -9520,6 +9655,20 @@ msgstr "Cuaderno borrado"
 #: rust/src/nodepick.rs
 msgid "Link to a note"
 msgstr "Enlazar a una nota"
+
+#. TRANSLATORS: the title of the keyboard of the list of files that Link to...'s File... opens, in its text line
+#. (about 560 px at 44 px in bold): pick the file of the notes a link typed on a page goes to.
+#: rust/src/nodepick.rs
+msgid "Link to a file"
+msgstr "Enlazar un archivo"
+
+#. TRANSLATORS: also the title of the keyboard of the list that `[[` opens in typed text, in its text line (about
+#. 560 px at 44 px in bold): pick the note or the notebook page the link goes to.
+#. TRANSLATORS: the Index tab's bottom button, under its icon (290 px at 34 px): draw a
+#. link on the open page to another page (or to the Index).
+#: rust/src/nodepick.rs rust/src/pagesview.rs
+msgid "Add a link"
+msgstr "Añadir enlace"
 
 #. TRANSLATORS: the title of the pick the Templates sheet's From a notebook... tile opens (issue
 #. #195), while the notebook whose page it takes is picked.
@@ -9563,7 +9712,9 @@ msgstr "No hay cuadernos aquí."
 msgid ""
 "The Store's catalog is not signed by Grimoire's maintainers, so it was not "
 "used."
-msgstr "El catálogo de la Tienda no lleva la firma de quienes mantienen Grimoire, así que no se usó."
+msgstr ""
+"El catálogo de la Tienda no lleva la firma de quienes mantienen Grimoire, "
+"así que no se usó."
 
 #. TRANSLATORS: (Settings > Updates and the Package Store; two lines, about 1200 px at 30 px) the Store's list
 #. of packages could not be used.
@@ -9599,7 +9750,8 @@ msgstr "El catálogo de la Tienda no tiene lista de paquetes."
 #. of packages is empty for this version.
 #: rust/src/packagestore.rs
 msgid "The Store catalog has no packages that this Grimoire can show."
-msgstr "El catálogo de la Tienda no tiene paquetes que este Grimoire pueda mostrar."
+msgstr ""
+"El catálogo de la Tienda no tiene paquetes que este Grimoire pueda mostrar."
 
 #: rust/src/packagestore.rs
 msgid "No saved catalog. Connect to the Internet, then tap Refresh."
@@ -9639,7 +9791,9 @@ msgstr "No se pudo importar"
 #. holds a package and Settings > System > Developer mode is off.
 #: rust/src/packagestore.rs
 msgid "Turn on Developer mode in Settings > System to import packages/import."
-msgstr "Activa el Modo de desarrollador en Ajustes > Sistema para importar packages/import."
+msgstr ""
+"Activa el Modo de desarrollador en Ajustes > Sistema para importar packages/"
+"import."
 
 #: rust/src/packagestore.rs
 msgid "Installed"
@@ -9695,7 +9849,8 @@ msgstr "Ese paquete ya no está en la Tienda."
 #. TRANSLATORS: as the same text above (the package's code is not what the signed catalog lists).
 #: rust/src/packagestore.rs
 msgid "The package's files are not the ones the Store's catalog lists."
-msgstr "Los archivos del paquete no son los que indica el catálogo de la Tienda."
+msgstr ""
+"Los archivos del paquete no son los que indica el catálogo de la Tienda."
 
 #: rust/src/packagestore.rs
 #, c-format
@@ -9718,7 +9873,9 @@ msgstr "La versión del manifiesto no coincide con su ficha de la Tienda."
 #. the signed catalog lists (a page about 1500 px wide at 34 px; two lines).
 #: rust/src/packagestore.rs
 msgid "The package asks for other permissions than the Store's catalog lists."
-msgstr "El paquete pide permisos distintos de los que indica el catálogo de la Tienda."
+msgstr ""
+"El paquete pide permisos distintos de los que indica el catálogo de la "
+"Tienda."
 
 #. TRANSLATORS: Settings > Updates, under a package's row (about 1400 px at 30 px, up to three
 #. lines). %s is the package's name.
@@ -9727,7 +9884,9 @@ msgstr "El paquete pide permisos distintos de los que indica el catálogo de la 
 msgid ""
 "This update of %s changes its permissions, its source or its author. Open it "
 "in the Store to review the changes."
-msgstr "Esta actualización de %s cambia sus permisos, su origen o su autor. Ábrela en la Tienda para revisar los cambios."
+msgstr ""
+"Esta actualización de %s cambia sus permisos, su origen o su autor. Ábrela "
+"en la Tienda para revisar los cambios."
 
 #: rust/src/packagestore.rs
 #, c-format
@@ -9997,7 +10156,10 @@ msgid ""
 "Uninstall %s? Its widget or app is closed and its files are deleted. Its "
 "saved data (its settings and what it stored) is deleted too, unless you keep "
 "it. Your layout is kept."
-msgstr "¿Desinstalar %s? Su widget o app se cierra y sus archivos se borran. También se borran sus datos guardados (sus ajustes y lo que almacenó), salvo que los conserves. Tu disposición se conserva."
+msgstr ""
+"¿Desinstalar %s? Su widget o app se cierra y sus archivos se borran. También "
+"se borran sus datos guardados (sus ajustes y lo que almacenó), salvo que los "
+"conserves. Tu disposición se conserva."
 
 #. TRANSLATORS: the uninstall page's buttons (each about 1400 px at 40 px, an icon beside it): delete
 #. everything of the package, its saved data included (the default) ...
@@ -10107,12 +10269,6 @@ msgstr "Índice (%d)"
 #: rust/src/pagesview.rs
 msgid "Go to page..."
 msgstr "Ir a la página..."
-
-#. TRANSLATORS: the Index tab's bottom button, under its icon (290 px at 34 px): draw a
-#. link on the open page to another page (or to the Index).
-#: rust/src/pagesview.rs
-msgid "Add a link"
-msgstr "Añadir enlace"
 
 #: rust/src/pagesview.rs
 msgid "Copy page"
@@ -11335,12 +11491,6 @@ msgctxt "keyboard"
 msgid "Find"
 msgstr "Buscar"
 
-#. TRANSLATORS: a toast when a link tapped in a text note goes to no note Grimoire can open (another
-#. folder, a note that is not there). One line of about 1000 px at 44 px.
-#: rust/src/textnote.rs
-msgid "Couldn't open that note."
-msgstr "No se pudo abrir esa nota."
-
 #. TRANSLATORS: a toast when a text note could not be written (a full storage); it is tried again. One line of
 #. about 1000 px at 44 px.
 #: rust/src/textnote.rs
@@ -11518,7 +11668,9 @@ msgstr "Este widget no es compatible con tu dispositivo (%s)."
 msgid ""
 "The Package Store withdrew this build of the package, so it cannot be "
 "installed."
-msgstr "La Tienda de paquetes retiró esta versión del paquete, así que no se puede instalar."
+msgstr ""
+"La Tienda de paquetes retiró esta versión del paquete, así que no se puede "
+"instalar."
 
 #. TRANSLATORS: a package's install or update error (Packages, the Package Store, Settings > Updates; two lines,
 #. about 1400 px at 30 px). The artifact is the package's program, one file. The numbers are its size in bytes, as
@@ -11751,7 +11903,10 @@ msgid ""
 "Remove %s? Its widget is closed and its files are deleted. Its saved data "
 "(its settings and what it stored) is deleted too, unless you keep it. Your "
 "layout is kept."
-msgstr "¿Quitar %s? Su widget se cierra y sus archivos se borran. También se borran sus datos guardados (sus ajustes y lo que almacenó), salvo que los conserves. Tu disposición se conserva."
+msgstr ""
+"¿Quitar %s? Su widget se cierra y sus archivos se borran. También se borran "
+"sus datos guardados (sus ajustes y lo que almacenó), salvo que los "
+"conserves. Tu disposición se conserva."
 
 #. TRANSLATORS: the question before an app is removed (up to six lines, about 1500 px at 40 px). %s is its
 #. name. "Your layout" is where the widgets and the other apps stand.
@@ -11761,7 +11916,10 @@ msgid ""
 "Remove %s? Its app is closed and its files are deleted. Its saved data (its "
 "settings and what it stored) is deleted too, unless you keep it. Your layout "
 "is kept."
-msgstr "¿Quitar %s? Su app se cierra y sus archivos se borran. También se borran sus datos guardados (sus ajustes y lo que almacenó), salvo que los conserves. Tu disposición se conserva."
+msgstr ""
+"¿Quitar %s? Su app se cierra y sus archivos se borran. También se borran sus "
+"datos guardados (sus ajustes y lo que almacenó), salvo que los conserves. Tu "
+"disposición se conserva."
 
 #. TRANSLATORS: (Packages) Check for updates on a package whose files were put on the device by hand.
 #: rust/src/widgetpkgui.rs
@@ -11787,7 +11945,9 @@ msgstr "No se pudo actualizar: %s"
 #: rust/src/widgetpkgui.rs
 #, c-format
 msgid "%d need your approval: open each and tap Check for updates."
-msgstr "Pendientes de tu aprobación: %d. Abre cada paquete y toca Buscar actualizaciones."
+msgstr ""
+"Pendientes de tu aprobación: %d. Abre cada paquete y toca Buscar "
+"actualizaciones."
 
 #. TRANSLATORS: (Packages, an update's error) the repository now holds a package of another id.
 #: rust/src/widgetpkgui.rs
@@ -11864,7 +12024,9 @@ msgstr "Repositorio:"
 msgid ""
 "Withdrawn by the Package Store: it no longer runs. Its saved data is kept "
 "until you remove it."
-msgstr "Retirado por la Tienda de paquetes: ya no se ejecuta. Sus datos guardados se conservan hasta que lo quites."
+msgstr ""
+"Retirado por la Tienda de paquetes: ya no se ejecuta. Sus datos guardados se "
+"conservan hasta que lo quites."
 
 #: rust/src/widgetpkgui.rs
 msgid "Settings..."
@@ -12945,3 +13107,13 @@ msgstr "Copiado"
 
 #~ msgid "Type this code in Napture on your computer:"
 #~ msgstr "Escribe este código en Napture, en tu computadora:"
+
+#, c-format
+#~ msgid "Couldn't delete %s"
+#~ msgstr "No se pudo borrar %s"
+
+#~ msgid "Could not add those pages: none was added."
+#~ msgstr "No se pudieron añadir esas páginas: no se añadió ninguna."
+
+#~ msgid "Could not save the links: that change was not undone."
+#~ msgstr "No se pudieron guardar los enlaces: el cambio no se deshizo."

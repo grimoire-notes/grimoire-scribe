@@ -157,7 +157,8 @@ pub fn link_text(to: &LinkTo, desc: &str, d: Dialect) -> String {
     }
     let target = match to {
         LinkTo::Title(t) => return format!("[[{t}]]"),
-        LinkTo::File(p, None) => p.clone(),
+        LinkTo::File(p, None) => path_escape(p),
+        LinkTo::File(..) => path_escape(&link_target(to)),
         _ => link_target(to),
     };
     let t = org_trim(desc);
@@ -178,6 +179,47 @@ pub fn link_text(to: &LinkTo, desc: &str, d: Dialect) -> String {
         esc.push(c);
     }
     format!("[{esc}]({target})")
+}
+
+/// A file's path as a Markdown link's target has it, which can hold no white space: that as `%20` and the like, and a `%`
+/// that would read as one of these as `%25`; a parenthesis too when they do not pair up.
+fn path_escape(p: &str) -> String {
+    let mut deep = 0i32;
+    let pairs = p.bytes().all(|c| {
+        deep += (c == b'(') as i32 - (c == b')') as i32;
+        deep >= 0
+    }) && deep == 0;
+    let b = p.as_bytes();
+    let hex = |k: usize| b.get(k).is_some_and(u8::is_ascii_hexdigit);
+    let mut out = String::with_capacity(p.len());
+    for (i, c) in p.char_indices() {
+        if (c.is_ascii() && c.is_whitespace()) || (matches!(c, '(' | ')') && !pairs) || (c == '%' && hex(i + 1) && hex(i + 2)) {
+            out.push_str(&format!("%{:02X}", c as u32));
+        } else {
+            out.push(c);
+        }
+    }
+    out
+}
+
+/// path_escape undone, for any byte written so (as other programs write them); as it is when that is no text.
+fn path_unescape(t: &str) -> String {
+    let b = t.as_bytes();
+    let hex = |k: usize| b.get(k).and_then(|&c| (c as char).to_digit(16)).map(|v| v as u8);
+    let (mut out, mut i) = (Vec::with_capacity(b.len()), 0);
+    while i < b.len() {
+        match (b[i], hex(i + 1), hex(i + 2)) {
+            (b'%', Some(h), Some(l)) => {
+                out.push(h << 4 | l);
+                i += 3;
+            }
+            (c, ..) => {
+                out.push(c);
+                i += 1;
+            }
+        }
+    }
+    String::from_utf8(out).ok().filter(|s| !s.contains(char::is_control)).unwrap_or_else(|| t.to_string())
 }
 
 /// Whether `t` starts with a URL scheme: a letter, then at least one more letter, digit, `+`, `.` or `-`, a colon,
@@ -210,7 +252,7 @@ fn classify(t: &str, bracket: bool) -> LinkTo {
         return LinkTo::Title(x.to_string());
     }
     if let Some(x) = t.strip_prefix("file:") {
-        return file_of(x);
+        return if bracket { file_of(x) } else { file_of(&path_unescape(x)) };
     }
     if let Some((nb, pid)) = t.strip_prefix("grimoire:").and_then(nav_external_target) {
         return LinkTo::Page(nb.to_string(), pid);
@@ -219,7 +261,7 @@ fn classify(t: &str, bracket: bool) -> LinkTo {
         return LinkTo::Web(t.to_string());
     }
     if !bracket {
-        return LinkTo::File(t.to_string(), None);
+        return LinkTo::File(path_unescape(t), None);
     }
     if t.starts_with('/') || t.starts_with("./") || t.starts_with("../") || t.starts_with('~') {
         return file_of(t);
@@ -556,6 +598,35 @@ pub fn link_at(text: &str, at: usize, d: Dialect) -> Option<NoteLink> {
     Some(NoteLink { start: l.start + ps, end: l.end + ps, target: (l.target.0 + ps, l.target.1 + ps), desc: l.desc.map(|(a, b)| (a + ps, b + ps)), to: l.to })
 }
 
+/// The link as a text has it, called `words`. None: it would not read back as the same link.
+pub fn link_piece(to: &LinkTo, words: &str, d: Dialect) -> Option<String> {
+    let whole = |t: &str| links_in_line(t, d).first().is_some_and(|l| (l.start, l.end) == (0, t.len()) && l.to == *to);
+    // (an address with no words of its own is written as it is)
+    if let LinkTo::Web(u) = to {
+        if words == u && whole(u) {
+            return Some(u.clone());
+        }
+    }
+    Some(link_text(to, &words.replace('\n', " "), d)).filter(|t| whole(t))
+}
+
+/// What a link is made of with from..to selected: of several lines the first, its white space at both ends left out; with
+/// nothing selected the word there, else nothing.
+pub fn link_words(text: &str, from: usize, to: usize) -> (usize, usize) {
+    if from == to {
+        return crate::notemd::md_word(text, from).unwrap_or((from, from));
+    }
+    let end = text[from..to].find('\n').map_or(to, |i| from + i);
+    let part = &text[from..end];
+    let lead = part.len() - part.trim_start().len();
+    (from + lead, (from + lead).max(end - (part.len() - part.trim_end().len())))
+}
+
+/// Whether the text ends at `at` with a `[[` just typed.
+pub fn link_begun(text: &str, at: usize) -> bool {
+    text[..at].ends_with("[[") && !text[..at].ends_with("[[[")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -571,6 +642,57 @@ mod tests {
 
     fn part(line: &str, r: (usize, usize)) -> &str {
         &line[r.0..r.1]
+    }
+
+    #[test]
+    fn a_link_is_written_so_that_it_reads_back() {
+        let web = LinkTo::Web("https://tides.example/table".into());
+        let piece = |to: &LinkTo, words: &str| link_piece(to, words, Md);
+        assert_eq!(piece(&web, "https://tides.example/table").as_deref(), Some("https://tides.example/table"));
+        assert_eq!(piece(&web, "the table").as_deref(), Some("[the table](https://tides.example/table)"));
+        assert_eq!(piece(&LinkTo::Page("nb1".into(), 7), "Tides [high]").as_deref(), Some("[Tides \\[high\\]](grimoire:n:nb1:p7)"));
+        assert_eq!(piece(&LinkTo::Node("a-b".into()), "Waves").as_deref(), Some("[Waves](id:a-b)"));
+    }
+
+    // A path with what a Markdown target cannot hold: written so that it reads back, and read as other programs write it.
+    #[test]
+    fn a_path_with_spaces_in_markdown() {
+        for (path, target) in [
+            ("Note 2026-12-24.md", "Note%202026-12-24.md"),
+            ("a (b).md", "a%20(b).md"),
+            ("a) b.md", "a%29%20b.md"),
+            ("100%.md", "100%.md"),
+            ("50%20.md", "50%2520.md"),
+            ("Caf\u{e9}.md", "Caf\u{e9}.md"),
+        ] {
+            let to = LinkTo::File(path.into(), None);
+            assert_eq!(link_piece(&to, "x", Md).as_deref(), Some(format!("[x]({target})").as_str()));
+            assert_eq!(link_piece(&to, "x", Org), Some(format!("[[file:{path}][x]]")));
+        }
+        let to = |t: &str| links_in_line(t, Md)[0].to.clone();
+        assert_eq!(to("[x](Caf%C3%A9.md)"), LinkTo::File("Caf\u{e9}.md".into(), None));
+        assert_eq!(to("[x](file:a%20b.md::the%20end)"), LinkTo::File("a b.md".into(), Some("the end".into())));
+        for as_it_is in ["a%0ab.md", "a%FFb.md", "a%2.md"] {
+            assert_eq!(to(&format!("[x]({as_it_is})")), LinkTo::File(as_it_is.into(), None));
+        }
+        assert_eq!(to("[x](https://tides.example/a%20b)"), LinkTo::Web("https://tides.example/a%20b".into()));
+    }
+
+    // A link is made of the words selected on one line, else of the word at the caret, else of nothing; `[[` begins one,
+    // a third bracket does not.
+    #[test]
+    fn what_a_link_is_made_of() {
+        let t = "Ask at the  pier \nor later";
+        let of = |a, b| {
+            let (s, e) = link_words(t, a, b);
+            &t[s..e]
+        };
+        assert_eq!((of(12, 12), of(16, 16), of(4, 10)), ("pier", "pier", "at the"));
+        assert_eq!((of(10, 24), of(11, 12)), ("pier", ""), "the first line of several, trimmed");
+        assert_eq!(link_words(t, 11, 11), (11, 11), "between two spaces: no word");
+        for (s, ok) in [("[[", true), ("a [[", true), ("[", false), ("[[[", false), ("[[ ", false), ("", false)] {
+            assert_eq!(link_begun(s, s.len()), ok, "{s:?}");
+        }
     }
 
     // Org's escaping, from Emacs's own ol.el (Org 9.8.7): a run of backslashes before a bracket or the end doubled,

@@ -3,7 +3,8 @@
 //! A version-1 page file: the size of the page the group came from, Blank paper, the group's strokes
 //! at that page's coordinates with its floors encoded as on a page (markers and layer bytes, numbered
 //! from 1 in the group), then one critical chunk `CLIP`: where the group came from, its box, and its
-//! carried links. One file, written atomically and replaced whole by each Copy and Cut, so it lasts the
+//! carried links; and, where the group has typed text (issue #405), its boxes in a page's `TEXT` chunk
+//! (pagetext.rs), as they are on the page they came from. One file, written atomically and replaced whole by each Copy and Cut, so it lasts the
 //! session: page turns and notebook switches keep it. It does not outlive the session (the owner,
 //! 2026-11-04: "yes the lasso clipboard should clear on restart"): every start of Grimoire deletes it
 //! (clipboard_clear_at_start, from app_init, before anything can paste), the restart after an update and
@@ -76,6 +77,7 @@ pub fn clipboard_bytes(g: &Group) -> Option<Vec<u8>> {
     let mut p = page_new(g.w, g.h, PAPER_BLANK);
     p.strokes = g.strokes.clone();
     p.tail = clip_chunk(g);
+    page_text_replace(&mut p, g.text.clone()); // (its chunk goes after CLIP: store.rs page_serialize)
     let mut out = Vec::new();
     if page_serialize(&p, &mut out) != 0 || out.len() > CLIP_MAX_BYTES {
         return None;
@@ -111,8 +113,9 @@ pub fn clipboard_parse(buf: &[u8]) -> Option<Group> {
 /// clipboard_parse's reader, for a sticker too (stickers.rs, issue #403), whose file is the clipboard's layout.
 /// `sticker`: chunks after `CLIP` whose tag starts with a lowercase letter (safe to copy) are passed over, so a
 /// later version may add one to a sticker and this one still reads it; a critical chunk there still refuses the
-/// file. The clipboard never outlives the session, so it takes no such chunk: exactly one, `CLIP`. A sticker carries
-/// no links either: its link text is passed over unread, and the group has none.
+/// file. The clipboard never outlives the session, so it takes no such chunk: `CLIP`, and `TEXT` after it for a group
+/// with typed text. A sticker carries no text (a critical chunk), and no links either: its link text is passed over
+/// unread, and the group has none.
 pub fn clip_group_parse(buf: &[u8], sticker: bool) -> Option<Group> {
     if buf.len() > CLIP_MAX_BYTES {
         return None;
@@ -128,16 +131,27 @@ pub fn clip_group_parse(buf: &[u8], sticker: bool) -> Option<Group> {
     if p.heavy || p.strokes.len() > CLIP_MAX_STROKES || p.strokes.iter().any(|s| (s.tool.0 as u32) >= TOOL_COUNT as u32) {
         return None;
     }
-    // the chunks after the strokes: exactly one, CLIP
+    // the chunks after the strokes: CLIP, then the clipboard's typed text
     let mut t: &[u8] = &p.tail;
     if take(&mut t, 4)? != CLIP_TAG {
         return None;
     }
     let len = u32_of(&mut t)? as usize;
-    if t.len() < len || (t.len() != len && !sticker) {
+    if t.len() < len {
         return None;
     }
     let (mut d, mut rest) = t.split_at(len);
+    let mut boxes = Vec::new();
+    if !sticker && !rest.is_empty() {
+        if take(&mut rest, 4)? != TEXT_TAG || u32_of(&mut rest)? as usize != rest.len() {
+            return None;
+        }
+        let read = text_read(std::mem::take(&mut rest));
+        if read.readonly.is_some() {
+            return None;
+        }
+        boxes = read.text.map_or(Vec::new(), |t| t.boxes().to_vec());
+    }
     // (a sticker's later chunks: each whole, and safe to copy)
     while !rest.is_empty() {
         let tag = take(&mut rest, 4)?;
@@ -176,6 +190,7 @@ pub fn clip_group_parse(buf: &[u8], sticker: bool) -> Option<Group> {
         h: p.h,
         strokes: p.strokes,
         links,
+        text: boxes,
         box_: Rect { x: v[0], y: v[1], w: v[2], h: v[3] },
         src_nb: id,
         src_pid,

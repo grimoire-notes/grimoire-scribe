@@ -13,6 +13,7 @@ use crate::kithost::{kit_keep, KitEvent};
 use crate::prelude::*;
 use crate::relief::relief_desk_dot;
 use crate::theme::{spec, Ground};
+use crate::wayback::{page_there, NotePlace, PageFrom, PageWay, WAY_MAX};
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
@@ -34,8 +35,25 @@ const LINKS_FLUSH_MS: u32 = 2000;
 const LINK_BOX_MIN_MM: f32 = 5.0;
 // The lasso keeps at most this many points: past it every other point goes and the spacing a new point
 // needs doubles, so a long scribble around an area costs a bounded memory and compose.
+mod findbar;
+mod readtext;
 mod select;
+mod text;
+mod textbar;
+mod textframe;
+mod textlink;
+mod texttool;
+use findbar::*;
+pub use findbar::editor_open_found;
+use readtext::*;
+pub use readtext::editor_ink_read;
 use select::*;
+pub use text::editor_text_script;
+use text::*;
+use textbar::*;
+use textframe::*;
+use textlink::*;
+use texttool::*;
 use std::collections::HashSet;
 
 const LASSO_MAX: usize = 4096;
@@ -119,6 +137,9 @@ const P_PICK_SYMMETRY: i32 = 80;
 const P_PICK_STICKERS: i32 = 90;
 /// the Paper sheet's Custom layout... tile: the builder (Custom layout (#493), whose block is 150-159)
 const P_PICK_LAYOUT: i32 = 150;
+/// the tool picker's Text, and the Text tool pinned to the panel (issue #405, texttool.rs)
+const P_PICK_TEXT: i32 = 160;
+const P_TEXT: i32 = 161;
 
 /// Which input started the current gesture, and what it does.
 #[repr(i32)]
@@ -168,14 +189,20 @@ pub(crate) enum Owner {
     SavedName = 25,
     /// a contact that began on the Stickers sheet (issue #403), or outside it (which closes it)
     Stickers = 26,
+    /// the Text tool's (issue #405): the pen on the page, and any contact on its keyboard (texttool.rs)
+    Text = 27,
+    /// a contact that began on the bar of what Find found (findbar.rs)
+    Found = 28,
+    /// a contact that began on the strip of a reading (readtext.rs)
+    Reading = 29,
 }
 
 /// The owner's name in grimoire.log and the `editor.owner` probe.
 fn owner_name(o: Owner) -> &'static str {
-    const K: [&str; 27] = [
+    const K: [&str; 30] = [
         "none", "draw", "erase", "panel", "modal", "display", "pages", "tools", "build", "templates", "link", "bar",
         "outside", "find", "lasso", "card", "linkto", "strip", "map", "pen-drag", "select", "add-pad", "quick-size",
-        "widgets", "widget", "saved-name", "stickers",
+        "widgets", "widget", "saved-name", "stickers", "text", "found", "reading",
     ];
     K[o as usize]
 }
@@ -262,6 +289,10 @@ struct LinkMaking {
     /// the card's Change where it goes (8.7): the links (seeds, N from a bar row) Link to... gives a new
     /// target; empty while a link is made
     retarget: Vec<u32>,
+    /// Link to... finds the place of a link of the typed text (editor/textlink.rs)
+    typed: Option<TypedPick>,
+    /// its keyboard asks for a web address, not for New page...'s name
+    address: bool,
 }
 
 // Every page visited while a notebook is open stays in memory with its history: undo
@@ -468,6 +499,10 @@ pub struct EditorState {
     add_notices: u32,
     /// Select mode (select.rs), and the last lasso move's or paste's times, ms (old place, new place)
     sel: SelMode,
+    /// what Find found, framed on the page, and its bar (findbar.rs)
+    fb: FindBar,
+    /// Turn into text, while the handwriting is read (readtext.rs)
+    rt: ReadText,
     last_lasso_ms: (u32, u32),
     map: MapView,
     map_kb: Keyboard,
@@ -654,6 +689,15 @@ pub struct EditorState {
     links_dirty: bool,
     /// page ids tried this session (migrated, dormant only, read-only, or unreadable): never tried twice
     migrate_done: Vec<u32>,
+    /// the open page's typed text changed since its links were made in the Nav (editor/text.rs text_links_make)
+    text_stale: bool,
+    /// typed links changed in the Nav: links.ini is written with the page's next save
+    text_links: bool,
+    /// the visit to the page's typed text under way (editor/text.rs): ended by text_leave before anything else changes
+    /// the page or leaves it
+    text_visit: Option<Box<TextVisit>>,
+    /// the Text tool (editor/texttool.rs): whether it is on, and the box typed in with its keyboard
+    tt: TextTool,
     /// when the next links.ini flush may be tried (a pause after a migration, or 2 s after a failed save)
     links_try_at: u32,
     /// "link areas left for a later save" was logged (once per notebook opened)
@@ -750,12 +794,10 @@ pub struct EditorState {
     copy_pids: Vec<u32>,
     /// the notebooks a link was followed out of, newest last: Back returns to each one's page and view
     notebook_back: Vec<NotebookBack>,
-    /// opened from the Graph the Library shows (2.0.0-beta.2): Back with nothing before it, and the Library
-    /// button, go back to that Graph (library_return_to_graph); kept across links into other notebooks
-    from_graph: bool,
-    /// opened from Grimacs (editor_open_from_grimacs, #492): Back with nothing before it, and the Library button,
-    /// go back to Grimacs (grimacs_resume); kept across links into other notebooks, as from_graph is
-    from_grimacs: bool,
+    /// what opened this notebook, where Back goes with nothing before it (wayback.rs): the Graph the Library shows
+    /// (2.0.0-beta.2; library_return_to_graph) or Grimacs (#492; grimacs_return), where the Library button goes back to as
+    /// well, or a text note (#405); kept across links into other notebooks
+    from: PageFrom,
     requested_page: Option<u32>,
     previews_checked: u32,
     // whether a previews batch of the notebook whose previews show was queued or running at the last tick
@@ -1420,6 +1462,8 @@ impl EditorState {
     // show all its strokes, so its ink box could be wrong) or links.ini cannot be written. Tried
     // whatever it had: a link drawn on it later this session is never migrated behind its back.
     fn migrate_entry(&mut self, e: usize) {
+        // (its typed links too, as its text has them now: another version, a copy, or a page deleted since)
+        text_links_of(self, e);
         let pid = self.hist[e].page_id;
         if self.migrate_done.binary_search(&pid).is_ok() || !self.nav.links_writable {
             return;
@@ -1501,6 +1545,8 @@ const TB_GRID: i32 = -1;
 const TB_NONE: i32 = -2;
 /// Select mode is on: the tool button shows the lasso, selected (no pen is the one in use while it is).
 const TB_SELECT: i32 = -3;
+/// The Text tool is on: the tool button shows its letter, selected.
+const TB_TEXT: i32 = -4;
 
 // While the drawing tools draw white ink, the pen in use shows its icon hollow: white on white
 // paper shows nothing, and without a mark the pen would seem broken.
@@ -1517,7 +1563,7 @@ fn saved_pin_in_use(st: &Settings) -> bool {
 // A pen's button on the panel (the tool button's, or a pinned one's), selected while it is the pen
 // in use, hollow while that draws white (but while a pinned saved pen shows the pen in use).
 fn draw_pen_button(c: &mut Canvas, st: &Settings, s: &mut EditorState, r: Rect, t: ToolKind) {
-    if sel_mode_shown(s) || saved_pin_in_use(st) {
+    if sel_mode_shown(s) || s.tt.on || saved_pin_in_use(st) {
         ui_button(c, r, ui_tool_icon(t.0), "", ButtonStyle::Plain);
     } else if draws_white(st, t) {
         ui_button_hollow(c, r, ui_tool_icon(t.0), ButtonStyle::Selected);
@@ -1543,6 +1589,8 @@ fn draw_panel(a: &mut App) {
         ir.h -= ui_px(12.0);
         if sel_mode_shown(s) {
             ui_icon(c, IconKind::Lasso, ir, 0);
+        } else if s.tt.on {
+            ui_icon(c, IconKind::Text, ir, 0);
         } else if draws_white(st, st.current_tool) {
             ui_icon_hollow(c, ui_tool_icon(st.current_tool.0), ir, 0, 255);
             s.white_mark = true;
@@ -1594,11 +1642,14 @@ fn draw_panel(a: &mut App) {
     };
     // (Select mode on: the tool button shows the lasso, selected, so the panel says the pen draws a lasso;
     // a tap still opens the picker, where a pen leaves Select mode)
-    let selecting = sel_mode_shown(s);
+    // (the Text tool on: its letter, unless a pin of its own shows it)
+    let texting = s.tt.on && !sel_mode_shown(s);
+    let selecting = sel_mode_shown(s) || texting;
     let dt_sel = dt_sel && !selecting;
-    if selecting {
-        ui_button(c, rt, IconKind::Lasso, "", ButtonStyle::Selected);
-        s.tool_button_shows = TB_SELECT;
+    let mode_shown = selecting && !(texting && st.pin_text);
+    if mode_shown {
+        ui_button(c, rt, if texting { IconKind::Text } else { IconKind::Lasso }, "", ButtonStyle::Selected);
+        s.tool_button_shows = if texting { TB_TEXT } else { TB_SELECT };
     } else if dt_pinned {
         ui_button(c, rt, IconKind::Grid, "", ButtonStyle::Plain);
         s.tool_button_shows = TB_GRID;
@@ -1607,14 +1658,14 @@ fn draw_panel(a: &mut App) {
         s.tool_button_shows = dt.0;
     }
     // A small corner mark says "more tools here" (the grid says it by itself).
-    if !dt_pinned || selecting {
+    if !dt_pinned || mode_shown {
         let room = ui_room(rt);
         ui_dot(
             c,
             (room.x + room.w - ui_px(16.0)) as f32,
             (room.y + room.h - ui_px(16.0)) as f32,
             ui_px(7.0) as f32,
-            if dt_sel || selecting { 255 } else { 0 },
+            if dt_sel || mode_shown { 255 } else { 0 },
         );
     }
     hits_add(&mut s.hits, rt, P_TOOLPICK, 0);
@@ -1640,6 +1691,14 @@ fn draw_panel(a: &mut App) {
             s.white_mark = true;
         }
         hits_add(&mut s.hits, rp, P_SAVED, id);
+        s.panel_cells.push(rp);
+        y += btn_h() + gap();
+    }
+    // The Text tool pinned (issue #405).
+    if st.pin_text {
+        let rp = Rect { x, y, w, h: btn_h() };
+        ui_button(c, rp, IconKind::Text, "", if texting { ButtonStyle::Selected } else { ButtonStyle::Plain });
+        hits_add(&mut s.hits, rp, P_TEXT, 0);
         s.panel_cells.push(rp);
         y += btn_h() + gap();
     }
@@ -1686,7 +1745,7 @@ fn draw_panel(a: &mut App) {
     y += btn_h() + gap();
     let rc = Rect { x, y, w, h: btn_h() ,
     }; // clear the page right away (no confirmation)
-    let can_clear = s.open_page().is_some_and(|p| !p.strokes.is_empty())
+    let can_clear = s.open_page().is_some_and(|p| !p.strokes.is_empty() || p.text.is_some())
         || (s.open && nav_links_of(&s.nav,s.open_pid(),&mut 0)>0);
     ui_button(c, rc, IconKind::Broom, "", if can_clear { ButtonStyle::Plain } else { ButtonStyle::Disabled },
     );
@@ -1792,6 +1851,7 @@ fn panel_name(h: &Hit) -> String {
             None => cformat!("tool:%d", h.arg),
         },
         P_SAVED => cformat!("saved:%d", h.arg),
+        P_TEXT => "text".into(),
         P_UNDO => "undo".into(),
         P_REDO => "redo".into(),
         P_CLEAR => "clear".into(),
@@ -1817,7 +1877,7 @@ fn panel_name(h: &Hit) -> String {
 /// A keyboard's named key at its centre: .done, .del, .cancel, .dec, .inc, .shift, or a single character.
 fn kb_key_point(kb: &Keyboard, k: &str) -> Option<(f32, f32)> {
     if !kb.open {return None;}
-    let code = match k {"done"=>KB_KEY_DONE,"del"=>KB_KEY_BKSP,"cancel"=>KB_KEY_CANCEL,"dec"=>KB_KEY_DEC,"inc"=>KB_KEY_INC,"shift"=>KB_KEY_SHIFT,c if c.chars().count()==1=>c.chars().next()? as u32,_=>return None};
+    let code = match k {"done"=>KB_KEY_DONE,"del"=>KB_KEY_BKSP,"cancel"=>KB_KEY_CANCEL,"dec"=>KB_KEY_DEC,"inc"=>KB_KEY_INC,"shift"=>KB_KEY_SHIFT,"space"=>' ' as u32,c if c.chars().count()==1=>c.chars().next()? as u32,_=>return None};
     let mut r = RECT_EMPTY;
     keyboard_key_rect(kb, code, &mut r).then(||((r.x+r.w/2) as f32,(r.y+r.h/2) as f32))
 }
@@ -1830,6 +1890,18 @@ pub fn editor_panel_point(a: &mut App, name: &str) -> Option<(f32, f32)> {
     let s = a.ed.as_deref()?;
     if a.scr != ScreenId::Editor || !s.open {
         return None;
+    }
+    if let Some(n) = name.strip_prefix("text.") {
+        return text_point(a, n);
+    }
+    if let Some(n) = name.strip_prefix("texttool.") {
+        return text_tool_point(a, n);
+    }
+    if name == "reading.cancel" {
+        return readtext_point(a);
+    }
+    if let Some(n) = name.strip_prefix("found.") {
+        return findbar_point(a, n);
     }
     // The picture pick over the page (#146): files.* as the Library's; the sheet's From a file... tile and Back
     if let Some(n)=name.strip_prefix("files.") {return s.files.open.then(||s.files.point(n)).flatten();}
@@ -1943,6 +2015,7 @@ pub fn editor_panel_point(a: &mut App, name: &str) -> Option<(f32, f32)> {
             else if let Some(n)=name.strip_prefix("picker.saved:") {n.parse::<i32>().ok().map(|n|(P_PICK_SAVED,n))}
             else if name=="picker.stickers" {Some((P_PICK_STICKERS,0))}
             else if name=="picker.symmetry" {Some((P_PICK_SYMMETRY,0))}
+            else if name=="picker.text" {Some((P_PICK_TEXT,0))}
             else if let Some(control)=name.strip_prefix("shapes.") {
                 match control {"on"=>Some((P_SHAPES,0)),"hold"=>Some((P_SHAPE_HOLD,0)),"quads"=>Some((P_SHAPE_QUADS,0)),
                     "round"=>Some((P_SHAPE_ROUND,0)),"links"=>Some((P_SHAPE_LINKS,0)),"min"=>Some((P_SHAPE_MIN,0)),"corner"=>Some((P_SHAPE_CORNER,0)),"done"=>Some((P_SHAPE_DONE,0)),_=>None}
@@ -2546,6 +2619,8 @@ fn view_moved(s: &EditorState, was: (f32, f32, f32)) -> bool {
 }
 fn view_clamp(a: &mut App) {
     let top = status_reserved(a);
+    // (while text is typed the page may go past its ends, to have the caret over the keyboard: texttool.rs)
+    let past = text_view_room(a);
     let (aw, ah) = (a.w, a.h - top);
     let s = ed(a);
     s.oy += top as f32 / s.zoom;
@@ -2561,14 +2636,16 @@ fn view_clamp(a: &mut App) {
         vh = s.pgh as f32;
     }
     s.ox = if vw >= s.pgw as f32 { -(vw - s.pgw as f32) / 2.0 } else { clampf(s.ox, 0.0, s.pgw as f32 - vw) };
-    s.oy = if vh >= s.pgh as f32 { -(vh - s.pgh as f32) / 2.0 } else { clampf(s.oy, 0.0, s.pgh as f32 - vh) };
+    let past = past / s.zoom;
+    let (least, most) = if vh >= s.pgh as f32 { (-(vh - s.pgh as f32) / 2.0, -(vh - s.pgh as f32) / 2.0) } else { (0.0, s.pgh as f32 - vh) };
+    s.oy = if past == 0.0 && least == most { least } else { clampf(s.oy, least - past, most + past) };
     // Snap to exactly 100% so the 1:1 paths draw it: a page of the view's size at no offset (the identity), one a
     // little smaller centred on whole pixels (view_at_100).
     if (s.zoom - 1.0).abs() < 0.01 {
         if let Some((ox, oy)) = view_at_100(aw, ah, s.pgw, s.pgh) {
             s.zoom = 1.0;
             s.ox = ox;
-            s.oy = oy;
+            s.oy = if past > 0.0 { s.oy.round() } else { oy };
         }
     }
     s.oy -= top as f32 / s.zoom;
@@ -2608,12 +2685,12 @@ fn touch_context(a: &App) {
     }
     let Some(s) = a.ed.as_deref() else { return };
     let pans = s.open && !sheet_open(s);
-    let keyboard_open = s.map_kb.open || s.pv.kb.open || s.find.open || s.lm.kb.open || s.card.kb.open || s.add_kb.open || s.sp_kb.open || s.stk.kb.open || s.stn.kb.open
+    let keyboard_open = s.map_kb.open || s.pv.kb.open || s.find.open || s.lm.kb.open || s.card.kb.open || s.add_kb.open || s.sp_kb.open || s.stk.kb.open || s.stn.kb.open || s.tt.kb.open
         || layoutbuild_keyboard_area(&s.lyb).is_some(); // Custom layout (#493): the builder's own keyboard
     // The pen's hand rests on the page alone: nothing over it, and never on its panel or the strip.
     let ink = pans && a.scr == ScreenId::Editor && !keyboard_open && matches!(s.lm.state, LmState::Off | LmState::Armed | LmState::Lasso);
     let strip = if matches!(s.lm.state, LmState::Armed | LmState::Lasso) { s.lm.strip } else { RECT_EMPTY };
-    let keys = [&s.map_kb, &s.pv.kb, &s.find.kb, &s.lm.kb, &s.card.kb, &s.add_kb, &s.sp_kb, &s.stk.kb, &s.stn.kb].into_iter().find(|k| k.open).map_or(RECT_EMPTY, |k| k.area);
+    let keys = [&s.map_kb, &s.pv.kb, &s.find.kb, &s.lm.kb, &s.card.kb, &s.add_kb, &s.sp_kb, &s.stk.kb, &s.stn.kb, &s.tt.kb].into_iter().find(|k| k.open).map_or(RECT_EMPTY, |k| k.area);
     // Custom layout (#493): the builder's keyboard's keys
     let keys = if rect_is_empty(keys) { layoutbuild_keyboard_area(&s.lyb).unwrap_or(RECT_EMPTY) } else { keys };
     input_touch_context(TgView {
@@ -2671,6 +2748,7 @@ fn view_reset(a: &mut App) {
     view_clamp(a);
     let s = ed(a);
     s.rest_ox = s.ox;
+    text_view_reset(a);
 }
 
 /// settings.landscape_fit was flipped (the Display sheet's row, or the action): the page rests as the
@@ -4089,7 +4167,7 @@ fn draw_tools(a: &mut App) {
                    else if t == TOOL_CALLIGRAPHY { c_("tool", "Calligraphy") }
                    else { tool_label(t) };
         // Selected: the pen in use, or in Pin mode a pen pinned (the Highlighter: either of its tips).
-        let sel = if s.pin_mode { settings_pinned(st, settings_tool_pen(st, t)) } else { picker_tool(st.current_tool) == t };
+        let sel = if s.pin_mode { settings_pinned(st, settings_tool_pen(st, t)) } else { picker_tool(st.current_tool) == t && !s.tt.on };
         ui_button(c, r, ui_tool_icon(t.0), name, if sel { ButtonStyle::Selected } else { ButtonStyle::Plain },
         );
         hits_add(&mut s.tools_hits, r, P_PICK_TOOL, t.0);
@@ -4115,9 +4193,16 @@ fn draw_tools(a: &mut App) {
             hits_add(&mut s.tools_hits, r, P_PICK_INK, i);
         }
     }
-    // Symmetry (2.4, #401): a row the grid's width under the inks, naming the mode in force (a tap steps to the next);
+    // Text (issue #405), under the first pens: the Text tool, or in Pin mode whether it is pinned.
+    let r = Rect { x: x + ui_px(30.0), y: iy + inkh + g, w: bw, h: inkh };
+    let on = if s.pin_mode { st.pin_text } else { s.tt.on };
+    // TRANSLATORS: the Text tool (typing on a page of a notebook), beside its letter: the tool picker's button
+    // (190 px at 34 px) and its rows of the Buttons and Gestures sheets, as the pens' names.
+    ui_button(c, r, IconKind::Text, c_("tool", "Text"), if on { ButtonStyle::Selected } else { ButtonStyle::Plain });
+    hits_add(&mut s.tools_hits, r, P_PICK_TEXT, 0);
+    // Symmetry (2.4, #401): a row beside it, as wide as the other pens, under the inks, naming the mode in force (a tap steps to the next);
     // selected while it is on, out of use in Pin mode as the inks are. Beside the ink: both say how the pen draws.
-    let r = Rect { x: x + ui_px(30.0), y: iy + inkh + g, w: gridw, h: inkh };
+    let r = Rect { x: r.x + bw + g, w: gridw - bw - g, ..r };
     let on = st.symmetry != SYMMETRY_OFF;
     let stl = if s.pin_mode { ButtonStyle::Disabled } else if on { ButtonStyle::Selected } else { ButtonStyle::Plain };
     ui_button(c, r, IconKind::None, tr(symmetry_label(st.symmetry)), stl);
@@ -4670,6 +4755,8 @@ fn compose(a: &mut App, r: Rect) {
     draw_lasso(a, r);
     sel_draw_halo(a, r);
     draw_area_wait(a, r);
+    text_draw(a, r); // (the box typed in: its outline, the selection, the caret)
+    findbar_draw_frames(a, r);
     draw_card_border(a, r);
     draw_widgets(a, r);
     if rect_overlaps(r, ed(a).panel) && !ed(a).live_no_panel {
@@ -4681,8 +4768,11 @@ fn compose(a: &mut App, r: Rect) {
         draw_panel(a);
         a.screen.clip = clip;
     }
+    text_draw_keys(a, r);
     draw_menus(a, r);
+    findbar_draw(a, r);
     sel_draw(a, r);
+    readtext_draw(a, r);
     draw_sticker_naming(a, r); // (Save sticker's name, over the selection and its bar)
     let strip = Rect::new(0, 0, a.w, gui_status_h());
     let whole = rect_contains_rect(r, strip);
@@ -5139,6 +5229,7 @@ fn autosave(a: &mut App) -> bool {
 /// The page is being left (a page turn or jump, the notebook closing): save_page, and the kept drawing of a dense
 /// page made now whatever the idle window says, so its first revisit reads it back.
 fn save_page_leaving(a: &mut App) -> bool {
+    text_leave(a);
     save_page_for(a, Some(CacheSave::Leave))
 }
 
@@ -5153,6 +5244,7 @@ fn save_page_for(a: &mut App, caches: Option<CacheSave>) -> bool {
     if !s.open {
         return true;
     }
+    text_links_make(s);
     if s.page_dirty {
         // A read-only page (from a newer Grimoire) is never written: its file stays as it is.
         let failed = match s.open_page() {
@@ -5170,7 +5262,9 @@ fn save_page_for(a: &mut App, caches: Option<CacheSave>) -> bool {
         s.caches_pending = true;
         s.page_dirty = false;
         s.info_dirty = true;
+        text_links_save(a);
     }
+    let s = ed(a);
     if let Some(why) = caches {
         save_page_caches(s, now_ms(), why);
     }
@@ -5451,8 +5545,9 @@ fn draw_page_in(a: &mut App, r: Rect, mask: Option<Rc<TileMask>>) {
 // drew it first, and read back the drawing kept of the file as it was before the change: the old ink came back on
 // the cleared page, the old paper under a new one, and the idle save kept that picture under the new file's stamp,
 // with the Pages preview and the Library card made from it (2.0.0 to 2.0.1).
+// (Nor while a box of text is typed in: it is drawn with its markers.)
 fn page_is_its_file(s: &EditorState) -> bool {
-    !s.page_dirty
+    !s.page_dirty && !s.open_page().is_some_and(page_text_editing)
 }
 
 // A drawing 2.0.0 or 2.0.1 kept of the open page, current for its file or not, goes as the page is drawn whole from
@@ -5499,7 +5594,7 @@ fn render_page_full(a: &mut App) {
         retire_kept_before(s);
         // A page that took this long, as it is on disk (nothing unsaved), keeps its drawing at once:
         // the next open is quick even if it is only read, never written.
-        if s.full_ms.1 >= store_keep_render_ms() && !s.page_dirty && !s.picture_missing && s.page_ix().is_some() && !heavy {
+        if s.full_ms.1 >= store_keep_render_ms() && page_is_its_file(s) && !s.picture_missing && s.page_ix().is_some() && !heavy {
             let layered = s.open_page().is_some_and(page_layered);
             store_save_page_render(&s.nb, pid, &s.page_canvas, layered);
         }
@@ -5651,6 +5746,16 @@ impl EditorState {
         Some((i, if name.is_empty() { cformat!(tr("Page %d"), i + 1) } else { name.to_string() },
         ))
     }
+    /// The open page as Back is to find it again.
+    fn left_here(&self) -> NotebookBack {
+        NotebookBack { id: self.nb.id, pid: self.open_pid(), zoom: self.zoom, ox: self.ox, oy: self.oy, view_w: self.view_w, view_h: self.view_h, back: self.back.clone() }
+    }
+    /// The notebooks at the end of `notebook_back` whose page is gone forgotten: the next step back is one that is there.
+    fn books_prune(&mut self) {
+        while self.notebook_back.last().is_some_and(|b| !page_there(b.id.as_str(), b.pid)) {
+            self.notebook_back.pop();
+        }
+    }
     /// The open page's id, 0 with none.
     fn open_pid(&self) -> u32 {
         if self.open && self.index >= 0 && self.index < self.nb.npages() {
@@ -5664,8 +5769,8 @@ impl EditorState {
 /// Where a link into another notebook was followed from (2.0.0-beta.2): the notebook, its page, the view
 /// on it (zoom and offset, for the screen size they were for) and its own back list, so Back returns to the
 /// same page at the same zoom, and that notebook's Back goes on where it left off.
-#[derive(Clone, Debug, Default)]
-struct NotebookBack {
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct NotebookBack {
     id: FixedStr<STORE_ID_LEN>,
     pid: u32,
     zoom: f32,
@@ -5861,6 +5966,8 @@ fn close_notebook(a: &mut App) {
     s.boxes.stale = true;
     bar_drop(s);
     find_drop(s);
+    findbar_drop(s);
+    readtext_drop(s);
     // Pages an older version had saved on blank paper got their pictures back as they opened: the
     // thumbnail and the PDF it drew of them are drawn again.
     if store_take_restored_count() > 0 {
@@ -5948,8 +6055,7 @@ pub fn editor_open_notebook(a: &mut App, id: &str) {
     }
     let requested=ed(a).requested_page.take();
     ed(a).notebook_back.clear();
-    ed(a).from_graph = false;
-    ed(a).from_grimacs = false;
+    ed(a).from = PageFrom::Library;
     backlinks_revalidate(); // (another notebook may have changed its links since: checked on idle ticks)
     libindex_revalidate(); // (and the Graph of all notebooks' index, for any notebook's files)
     crate::roam::roam_revalidate(); // (and the notes' index, for the notes' titles and their links to pages)
@@ -6099,8 +6205,19 @@ pub fn editor_picture_made(a: &mut App) {
 }
 
 /// Notebook `nb` at page `pid` (0: where it was left), opened for Grimacs: Back with nothing before it, and the
-/// Library button, return to Grimacs (grimacs_resume, #492). False when it did not open.
+/// Library button, return to Grimacs (grimacs_return, #492). False when it did not open.
 pub fn editor_open_from_grimacs(a: &mut App, nb: &str, pid: u32) -> bool {
+    let place = crate::grimacs::grimacs_place(a);
+    open_from(a, nb, pid, PageFrom::Grimacs(Box::new(place)))
+}
+
+/// The same for a text note (#405): Back with nothing before it returns to the note at `place`. The Library button goes to
+/// the Library.
+pub(crate) fn editor_open_from_note(a: &mut App, nb: &str, pid: u32, place: NotePlace) -> bool {
+    open_from(a, nb, pid, PageFrom::Note(Box::new(place)))
+}
+
+fn open_from(a: &mut App, nb: &str, pid: u32, mut from: PageFrom) -> bool {
     if pid == 0 {
         editor_open_notebook(a, nb);
     } else {
@@ -6108,18 +6225,30 @@ pub fn editor_open_from_grimacs(a: &mut App, nb: &str, pid: u32) -> bool {
     }
     let open = a.scr == ScreenId::Editor && a.ed.as_deref().is_some_and(|s| s.open && s.nb.id.as_bytes() == nb.as_bytes());
     if open {
-        ed(a).from_grimacs = true;
+        from.cut(WAY_MAX);
+        ed(a).from = from;
     }
     open
 }
 
-/// Back from Grimacs to the page it was opened from (#492): as it was left (its view, its back list, and a Back
-/// to Grimacs or the Graph it had) when the editor still holds that notebook open, else opened at that page.
-pub fn editor_return_from_grimacs(a: &mut App, nb: &str, pid: u32) {
+/// The open page with the ways back it has, for Grimacs opened over it (GrimacsFrom::Page).
+pub(crate) fn editor_page_way(a: &App) -> Option<Box<PageWay>> {
+    let s = a.ed.as_deref().filter(|s| s.open)?;
+    let mut from = s.from.clone();
+    from.cut(WAY_MAX - 1);
+    Some(Box::new(PageWay { at: s.left_here(), books: s.notebook_back.clone(), from }))
+}
+
+/// Back from Grimacs to the page it was opened from (#492): as it was left (its view, its back list, and the Back it had)
+/// when the editor still holds that notebook open, else opened at that page as `way` has it. A page gone by then is passed
+/// over, for what was before it. False when nothing of that is there.
+pub(crate) fn editor_return_from_grimacs(a: &mut App, nb: &str, pid: u32, way: Option<PageWay>) -> bool {
     let held = a.ed.as_deref().is_some_and(|s| s.open && s.nb.id.as_bytes() == nb.as_bytes());
     if !held {
-        editor_open_notebook_at(a, nb, pid, false);
-        return;
+        let way = way.unwrap_or_else(|| PageWay { at: NotebookBack { id: FixedStr::from_str(nb), pid, ..Default::default() }, ..Default::default() });
+        let mut books = way.books;
+        books.push(way.at);
+        return books_back(a, &mut books, &way.from) || from_back(a, way.from);
     }
     if ed_ref(a).open_pid() != pid {
         if let Some(i) = ed_ref(a).nb.page_ids.iter().position(|&p| p == pid) {
@@ -6127,6 +6256,40 @@ pub fn editor_return_from_grimacs(a: &mut App, nb: &str, pid: u32) {
         }
     }
     app_switch(a, ScreenId::Editor);
+    true
+}
+
+/// The newest place of `books` that is still there opened, as it was left; those before it are its own back list, and
+/// `from` what opened the first. False when none is there.
+fn books_back(a: &mut App, books: &mut Vec<NotebookBack>, from: &PageFrom) -> bool {
+    while let Some(b) = books.pop() {
+        if !page_there(b.id.as_str(), b.pid) {
+            continue;
+        }
+        editor_open_notebook_at(a, b.id.as_str(), b.pid, false);
+        if a.scr != ScreenId::Editor || !ed_ref(a).open || ed_ref(a).nb.id != b.id {
+            return false;
+        }
+        ed(a).notebook_back = std::mem::take(books);
+        ed(a).from = from.clone();
+        view_as_left(a, b);
+        return true;
+    }
+    false
+}
+
+/// To what opened a notebook, the notebook closed already. False for the Library, which the caller goes to its own way.
+fn from_back(a: &mut App, from: PageFrom) -> bool {
+    match from {
+        PageFrom::Library => return false,
+        PageFrom::Graph => {
+            crate::library::library_return_to_graph(a);
+            app_switch(a, ScreenId::Library);
+        }
+        PageFrom::Grimacs(p) => crate::grimacs::grimacs_return(a, *p),
+        PageFrom::Note(p) => crate::textnote::textnote_return(a, &p),
+    }
+    true
 }
 
 pub fn editor_save_now(a: &mut App) -> bool {
@@ -6211,6 +6374,7 @@ fn page_paper(s: &mut EditorState, dpi: f32) -> bool {
 }
 
 fn draw_begin(a: &mut App, ev: &InEvent) {
+    text_leave(a); // (the eraser over a box typed in)
     if refuse_readonly(a) {
         // neither ink nor the eraser (tool, eraser end or side button)
         let s = ed(a);
@@ -6332,6 +6496,7 @@ fn draw_sample(a: &mut App, ev: &InEvent) {
         for pt in &s.cur.as_ref().unwrap().pts[preview.raw_n..] {
             dirty = rect_union(dirty, brush_add(&mut s.bs, &mut s.page_canvas, pt));
         }
+        text_over(s, dirty, dpi);
         s.sh.anchor = (ev.x,ev.y); s.sh.anchor_k = in_sample_ms(ev); s.sh.still_fired = false;
         s.sh.last_kind = ShapeKind::None;
         if shape_log {qlog!("shape: moved on");}
@@ -6343,6 +6508,7 @@ fn draw_sample(a: &mut App, ev: &InEvent) {
     }
     let d = brush_add(&mut s.bs, &mut s.page_canvas, &p);
     if !rect_is_empty(d) {
+        text_over(s, d, dpi);
         show(a, d, RefreshMode::Fast);
     }
 }
@@ -6412,6 +6578,7 @@ fn shape_hold_tick(a: &mut App, now: u32) {
         if i & 7 == 0 { work_pump(); }
     }
     sym_snap_draw(s, dpi);
+    text_over(s, region, dpi);
     s.sh.last_kind = r.kind;
     s.sh.preview = Some(ShapePreview { saved, region, raw_n, stroke });
     shape_report(logging,"hold",&r,prm.burst,prm.zoom,elapsed,now_ms().wrapping_sub(render_started));
@@ -6630,6 +6797,7 @@ fn sym_draw(s: &mut EditorState, k: usize, max: usize, dpi: f32, until: Option<(
     let Some(cur) = s.cur.as_deref() else { return };
     let c = &mut s.sym.copies[k];
     let end = cur.pts.len().min(c.drawn.saturating_add(max));
+    let mut over = RECT_EMPTY;
     for i in c.drawn..end {
         let q = symmetry_sample(&cur.pts[i], c.turn, pw, ph);
         let had = c.stroke.pts.len();
@@ -6638,12 +6806,14 @@ fn sym_draw(s: &mut EditorState, k: usize, max: usize, dpi: f32, until: Option<(
             let d = brush_add(&mut c.bs, &mut s.page_canvas, &q);
             c.reach = rect_union(c.reach, d);
             c.owed = rect_union(c.owed, d);
+            over = rect_union(over, d);
         }
         c.drawn = i + 1;
         if until.is_some_and(|(t, us)| t.elapsed().as_micros() >= us) {
             break;
         }
     }
+    text_over(s, over, dpi);
 }
 
 /// What copy k drew since its last refresh, on the page, put on the panel in a fast refresh of its own (nothing when
@@ -6741,6 +6911,10 @@ fn sym_snap_draw(s: &mut EditorState, dpi: f32) {
                 work_pump();
             }
         }
+    }
+    let drawn: Vec<Rect> = s.sym.copies.iter().filter_map(|c| c.snap.as_ref().map(|n| n.region)).collect();
+    for r in drawn {
+        text_over(s, r, dpi);
     }
 }
 
@@ -6993,12 +7167,15 @@ fn draw_end_stroke(a: &mut App) -> (Vec<Rect>, Vec<Rect>) {
             let r = rect_union(n.region, n.stroke.bbox);
             (n.stroke, r, c.owed, true)
         }
-        None => (c.stroke, c.reach, c.owed, c.bs.restored),
+        None => {
+            let changed = c.bs.restored && !(stroke_is_erase(&c.stroke) && text_unmarked(s, c.reach));
+            (c.stroke, c.reach, c.owed, changed)
+        }
     }).collect();
     // An erase stroke that changed no pixel of the page (over blank paper, or ink the eraser had taken already):
     // not kept, and no undo step that would do nothing (a white copy that did is kept, in a step of its own copies).
-    // Its fast frames still settle with the rest.
-    let first = !erase || s.bs.restored;
+    // Its fast frames still settle with the rest. (Typed text is no ink: an eraser over it alone changes nothing.)
+    let first = !erase || (s.bs.restored && !text_unmarked(s, rect_inflate(st.bbox, 2)));
     if !first && copies.is_empty() {
         stroke_free(st);
         return (Vec::new(), Vec::new());
@@ -7084,6 +7261,9 @@ fn draw_end_stroke(a: &mut App) -> (Vec<Rect>, Vec<Rect>) {
             let (sr, z) = (page_to_screen(a, bbox), ed_ref(a).zoom as f64);
             du_wear_add(&mut a.du_wear, sr, (area * z * z) as i64, now_ms());
         }
+    }
+    if kept {
+        text_redraw_under(a, kept_n); // (on the panel with the settle)
     }
     if !boxes.is_empty() {
         // The copies drawn live in turns with the stroke, what the page canvas holds where two of them met drawn
@@ -7412,14 +7592,15 @@ fn erase_end_sweep(a: &mut App) {
     s.snap = Vec::new();
 }
 
-/// Clears the open page (its ink and its links), one undo step: true when it did. A read-only page, an
+/// Clears the open page (its ink, its typed text and its links), one undo step: true when it did. A read-only page, an
 /// empty one or links that cannot be saved leave it as it was (false).
 fn clear_page(a: &mut App) -> bool {
     if refuse_readonly(a) {
         return false;
     }
+    text_leave(a);
     // (an empty page stays as it is: nothing to clear, no step, no toast)
-    if ed(a).open_page().is_none_or(|p| p.strokes.is_empty())
+    if ed(a).open_page().is_none_or(|p| p.strokes.is_empty() && p.text.is_none())
         && nav_links_of(&ed_ref(a).nav,ed_ref(a).open_pid(),&mut 0)==0 {
         return false;
     }
@@ -7506,6 +7687,7 @@ pub fn editor_pen_not_ink(a: &App) -> bool {
             || s.qs.open
             || s.lm.state != LmState::Off
             || s.sel.state != SelState::Off
+            || (s.tt.on && !s.hold_eraser)
             || (s.owner == Owner::Outside && s.owner_is_pen)
     })
 }
@@ -7516,7 +7698,7 @@ pub fn editor_live_style(a: &App, ev: &InEvent, out: &mut LiveStyle) {
     if crate::library::library_settings_active(a) {return;}
     let Some(s) = a.ed.as_deref() else { return };
     let Some(page) = s.open_page() else { return };
-    if !s.open || pb_contact_bound(a, ev) || s.sh.preview.is_some() || page.readonly || sheet_open(s) || s.widgets.hit(ev.x.round_ties_even() as i32, ev.y.round_ties_even() as i32).is_some() || s.pinching || s.lm.state != LmState::Off || (s.owner != Owner::None && s.owner != Owner::Draw && s.owner != Owner::Erase) || editor_pen_not_ink(a) {
+    if !s.open || pb_contact_bound(a, ev) || s.sh.preview.is_some() || page.readonly || sheet_open(s) || findbar_takes(a, ev) || readtext_takes(a, ev) || s.widgets.hit(ev.x.round_ties_even() as i32, ev.y.round_ties_even() as i32).is_some() || s.pinching || s.lm.state != LmState::Off || (s.owner != Owner::None && s.owner != Owner::Draw && s.owner != Owner::Erase) || editor_pen_not_ink(a) {
         return;
     }
     let st = &a.settings;
@@ -7805,6 +7987,7 @@ fn pb_input(a: &mut App, ev: &InEvent) -> bool {
 }
 
 fn undo_redo(a: &mut App, undo: bool) {
+    text_leave(a);
     settle_now(a);
     sel_deselect(a);
     if refuse_readonly(a) {
@@ -7815,10 +7998,11 @@ fn undo_redo(a: &mut App, undo: bool) {
     let Some(ip) = s.page_ix() else { return };
     let kind = if undo { history_undo_kind(&s.hist[h].h) } else { history_redo_kind(&s.hist[h].h) };
     let has_links=if undo {s.hist[h].h.undo.last()}else{s.hist[h].h.redo.last()}.is_some_and(|step|step.link.is_some());
-    if kind == Some(ActKind::Link) || has_links {
+    if kind == Some(ActKind::Link) || (has_links && kind != Some(ActKind::Text)) {
         undo_redo_link(a, h, ip, undo);
         return;
     }
+    let has_text = if undo { s.hist[h].h.undo.last() } else { s.hist[h].h.redo.last() }.is_some_and(|step| step.text.is_some());
     let s = ed(a);
     let mut d = RECT_EMPTY;
     let (hh, page) = hist_page(&mut s.hist, h, ip);
@@ -7827,6 +8011,14 @@ fn undo_redo(a: &mut App, undo: bool) {
     }
     if undo {
         say_undo(a, h);
+    }
+    if has_text {
+        // (typed text: its links go back with it, and are written with the page)
+        let s = ed(a);
+        text_links_undone(s, h, undo);
+        s.text_stale = true;
+        text_links_make(s);
+        bar_rebuild(a);
     }
     ed(a).boxes.stale = true;
     // The step's own pixels swapped back where it kept them (history.rs Patch): a copy of what it
@@ -7874,7 +8066,7 @@ fn pages_show(a: &mut App) {
 // The open page's tile from its canvas, so the view shows it at once (its saved preview is made in the
 // background). Not for a page that did not save, nor one drawn only in part.
 fn pages_seed_open(s: &mut EditorState) {
-    if s.page_dirty || s.page_ix().is_none() || s.page_canvas.w != s.pgw || s.page_canvas.h != s.pgh {
+    if !page_is_its_file(s) || s.page_ix().is_none() || s.page_canvas.w != s.pgw || s.page_canvas.h != s.pgh {
         return;
     }
     let pid = s.open_pid();
@@ -8348,6 +8540,7 @@ fn qs_allowed(s: &EditorState) -> bool {
 // stays, a hold never goes back to the pen before it), the button's press look is let go and the card opens
 // beside it, in one Ui. The contact (a finger or the nib) stays the card's unless it was lifted already.
 fn qs_hold(a: &mut App, h: Hit, tool: ToolKind, lifted: bool) {
+    text_off(a);
     if h.id == P_TOOL {
         sel_off(a);
     }
@@ -8854,19 +9047,18 @@ fn pages_copy_to(a: &mut App, id: &str, at: i32, pids: &[u32]) {
 
 /// A link as an undo step keeps it (history.rs stays free of the Nav).
 fn link_rec(l: &NavLink) -> LinkRec {
-    LinkRec { seed: l.seed, target: l.target, area: l.area, has_area: l.has_area, outline:l.outline,
-    }
+    LinkRec { seed: l.seed, target: l.target, area: l.area, has_area: l.has_area, outline: l.outline, typed: l.typed }
 }
 /// The link a step's record puts back on page pid.
 fn rec_link(pid: u32, r: &LinkRec) -> NavLink {
-    NavLink { pid, seed: r.seed, target: r.target, area: r.area, has_area: r.has_area, outline:r.outline,
-    }
+    NavLink { pid, seed: r.seed, target: r.target, area: r.area, has_area: r.has_area, outline: r.outline, typed: r.typed }
 }
 
 /// After a nav_load rollback (a failed link save): the links in memory are the file's again, so migrated
 /// areas no longer wait for a save, and every page with a legacy link may be tried again (idle ticks).
 fn migration_reset(s: &mut EditorState) {
     s.links_dirty = false;
+    s.text_stale = true; // (typed links not written yet are made again with the page's next save)
     s.migrate_done.clear(); // (its room stays: migrate_room)
     s.boxes.stale = true;
 }
@@ -9478,9 +9670,10 @@ fn lt_open_for(a: &mut App, centre_y: i32, current: &str, no_pages: bool) {
     if linkbar_is_node(current) || !crate::roam::roam_candidates("", false).is_empty() {
         linkbar_pick_add_note(&mut lt, current);
     }
+    pick_more(a, &mut lt);
     linkbar_layout_pick(&mut lt, aw, ah, top, top_y, bottom_y);
     let rect = lt.rect;
-    s.lt = lt;
+    ed(a).lt = lt;
     compose(a, rect);
     app_invalidate(a, rect, RefreshMode::Ui);
 }
@@ -9497,9 +9690,11 @@ fn lt_result(a: &mut App, r: LbResult, d: Rect) {
             };
             if p.kind == PickKind::Index {destination_open(a);}
             else if p.kind == PickKind::Node {
-                node_pick_open(a);
+                node_pick_open(a, crate::nodepick::NpList::Notes);
             } else if p.kind == PickKind::NewPage {
                 newpage_start(a);
+            } else if matches!(p.kind, PickKind::Web | PickKind::File | PickKind::Paste) {
+                pick_kind(a, p.kind);
             } else {
                 let target = p.target.as_str().to_string();
                 link_pick(a, &target);
@@ -9575,6 +9770,7 @@ fn naming_back(a: &mut App) {
     let u = rect_union(s.lm.kb.area, s.lt.rect);
     keyboard_close(&mut s.lm.kb);
     s.lm.state = LmState::Pick;
+    s.lm.address = false;
     s.lt.hidden = false;
     compose(a, u);
     app_invalidate(a, u, RefreshMode::Ui);
@@ -9584,6 +9780,10 @@ fn naming_back(a: &mut App) {
 /// the names can be saved), and the link goes to it. The editor stays on its page. Undo takes the link away,
 /// not the page.
 fn newpage_done(a: &mut App, name: &str) {
+    if ed_ref(a).lm.address {
+        web_done(a, name);
+        return;
+    }
     let s = ed(a);
     let kb_area = if s.lm.kb.open { s.lm.kb.area } else { RECT_EMPTY };
     keyboard_close(&mut s.lm.kb);
@@ -9681,6 +9881,10 @@ fn link_pick(a: &mut App, target: &str) {
 
 /// link_pick for a page New page... just added, `new_page` its number (its own toast), -1 otherwise.
 fn link_pick_as(a: &mut App, target: &str, new_page: i32) {
+    if ed_ref(a).lm.typed.is_some() {
+        text_picked(a, target, new_page);
+        return;
+    }
     if ed_ref(a).lm.state == LmState::Pick && !ed_ref(a).lm.retarget.is_empty() {
         link_retarget(a, target, new_page);
         return;
@@ -9825,21 +10029,7 @@ fn link_retarget(a: &mut App, target: &str, new_page: i32) {
         }
         return;
     }
-    s.boxes.stale = true;
-    let mut records = Vec::new();
-    let room = records.try_reserve_exact(seeds.len()).is_ok();
-    let mut ok = true;
-    for &seed in &seeds {
-        let Some(old) = nav_link_get(&s.nav, pid, seed) else { continue ;
-        };
-        ok &= nav_link_set(&mut s.nav, pid, seed, target) == 0; // (its area stays)
-        if let (Some(new), true) = (nav_link_get(&s.nav, pid, seed), room) {
-            records.push((Some(link_rec(&old)), Some(link_rec(&new))));
-        }
-    }
-    if !ok || nav_save_links(s.nb.id.as_str(), &mut s.nav, &s.nb) != 0 {
-        nav_load(s.nb.id.as_str(), &mut s.nav);
-        migration_reset(s);
+    if !links_change(a, pid, &seeds, Some(target)) {
         lm_close(a, u);
         app_toast(a, tr("Couldn't save link."), 3000);
         if from_bar {
@@ -9847,12 +10037,8 @@ fn link_retarget(a: &mut App, target: &str, new_page: i32) {
         }
         return;
     }
+    let s = ed(a);
     recent_push(s, target);
-    if let Some(h) = s.cur_hist() {
-        history_push_link(&mut s.hist[h].h, LinkEdit { pid, records });
-    }
-    s.links_dirty = false;
-    s.changed = true;
     let to = nav_link_page(&NavLink { target: FixedStr::from_str(target), ..Default::default() }, &s.nb,
     );
     let msg = pick_msg(s, target, to, new_page);
@@ -9920,6 +10106,9 @@ fn link_cancel(a: &mut App) {
     let s = ed(a);
     if s.lm.state == LmState::Off && !(s.pv.open && s.pv.picking) {
         return;
+    }
+    if text_pick_cancel(a) {
+        return; // (the text it was for is typed in again)
     }
     let u = lm_bounds(a);
     let s = ed(a);
@@ -10001,6 +10190,7 @@ fn undo_redo_link(a: &mut App, ih: usize, ip: usize, undo: bool) {
         return;
     }
     let mut ok = true;
+    s.text_stale = true; // (a Clear's typed text is there again, or gone)
     if let Some(e) = history_moved_link(&s.hist[ih].h, undo) {
         let pid = e.pid;
         for (b, af) in &e.records {
@@ -10093,6 +10283,14 @@ pub fn editor_modal_key(a: &mut App, ev: &InEvent) -> bool {
     if a.scr != ScreenId::Editor {
         return false;
     }
+    // A box of text typed in: a paired keyboard's keys are its, as in a text note.
+    if ed_ref(a).open && text_key(a, ev) {
+        return true;
+    }
+    // What Find found on the page: the next of it, or the one before.
+    if ed_ref(a).open && findbar_key(a, ev) {
+        return true;
+    }
     // The toolbar's count pad: its keys type, Enter is Done and Esc Cancel; no other key reaches the page.
     if ed_ref(a).open && ed_ref(a).add_kb.open {
         if let Some(key) = count_pad_key(ev.value) {
@@ -10122,6 +10320,13 @@ pub fn editor_modal_key(a: &mut App, ev: &InEvent) -> bool {
             true
         }
         None => false,
+    }
+}
+
+/// A paired keyboard's key let go: a held one stops repeating.
+pub fn editor_key_up(a: &mut App, ev: &InEvent) {
+    if a.ed.is_some() {
+        text_key_up(a, ev);
     }
 }
 
@@ -10347,8 +10552,21 @@ fn slot_link(a: &mut App, area: Rect) {
 // card), then a custom layout's tab (#527: the Index's goes there, any other opens Link to... for it): Grimoire's own
 // links to pages win over a web link's area wherever they reach.
 fn link_follow(a: &mut App, x: f32, y: f32) {
+    if let Some(t) = text_task_under(a, x, y) {
+        text_task_tick(a, t);
+        return;
+    }
     let mut l = NavLink::default();
-    if !link_under(a, x, y, &mut l) {
+    // Typed text lies over everything: words that are a link are followed before anything under or near them, from
+    // links.ini where they are mirrored there (as any link of the user's, below), else from the text.
+    let typed = text_link_under(a, x, y, false).or_else(|| if link_under(a, x, y, &mut l) { None } else { text_link_under(a, x, y, true) });
+    let mirror = typed.as_ref().and_then(|t| text_link_mirror(ed_ref(a), t.0));
+    if let Some(m) = mirror {
+        l = m;
+    } else if let Some((_, to, rects)) = typed {
+        text_link_follow(a, &to, &rects);
+        return;
+    } else if !link_under(a, x, y, &mut l) {
         if let Some(d) = doc_link_under(a, x, y) {
             follow_target(a, &format!("p{}", d.target));
             return;
@@ -10515,11 +10733,22 @@ fn card_set_doc(a: &mut App, i: i32) -> bool {
 /// The card of web link l on the open page (2.2), shown at a finger's tap on it: its border around the link's exact
 /// box by DU strips, then the card beside it by GL16 (as a held link's), with the address, its QR code and Done.
 fn card_show_web(a: &mut App, l: &WebLink) {
-    link_off(a);
-    let pid = ed_ref(a).open_pid();
     let Some(page) = ed_ref(a).open_page() else { return };
     let boxes: Vec<Rect> = weblinks_box(l, page).into_iter().collect();
-    with_card(a, |c, _a, _nb, _nav| linkcard_set_web(c, pid, l.seed, &l.address));
+    card_show_address(a, l.seed, &l.address, boxes);
+}
+
+/// The same for an address of any link on the open page, `boxes` where it is (page px): one typed there has no seed (0).
+fn card_show_address(a: &mut App, seed: u32, address: &str, boxes: Vec<Rect>) {
+    link_off(a);
+    let pid = ed_ref(a).open_pid();
+    with_card(a, |c, _a, _nb, _nav| linkcard_set_web(c, pid, seed, address));
+    card_place(a, boxes);
+}
+
+/// The card, set up for one link whose words or area are at `boxes` (page px), shown beside them: the border first, by DU
+/// strips, then the card by GL16.
+fn card_place(a: &mut App, boxes: Vec<Rect>) {
     let s = ed(a);
     s.card.boxes = boxes;
     s.card.border = true;
@@ -10664,6 +10893,10 @@ fn card_close(a: &mut App) {
 fn card_result(a: &mut App, r: LcResult, d: Rect) {
     if !rect_is_empty(d) {
         app_invalidate(a, d, RefreshMode::Ui);
+    }
+    if let (LcResult::Row(row), Some(t)) = (r, ed_ref(a).card.typed) {
+        text_card_result(a, t, row);
+        return;
     }
     match r {
         LcResult::Row(CardRow::Rename) => card_rename(a),
@@ -10841,35 +11074,15 @@ fn card_redraw(a: &mut App) {
 }
 
 /// Delete link (8.9): the card's links go, one undo step that brings them all back; the ink drawn around them
-/// (a visible border the owner drew) stays.
+/// (a visible border the owner drew) stays, and the words of a typed one.
 fn card_delete(a: &mut App) {
-    let s = ed(a);
-    let pid = s.card.pid;
-    let seeds = s.card.seeds.clone();
-    let mut records = Vec::new();
-    let room = records.try_reserve_exact(seeds.len()).is_ok();
-    for &seed in &seeds {
-        if let Some(old) = nav_link_get(&s.nav, pid, seed) {
-            if room {
-                records.push((Some(link_rec(&old)), None));
-            }
-            nav_link_remove(&mut s.nav, pid, seed);
-        }
-    }
-    s.boxes.stale = true;
-    if nav_save_links(s.nb.id.as_str(), &mut s.nav, &s.nb) != 0 {
-        nav_load(s.nb.id.as_str(), &mut s.nav);
-        migration_reset(s);
+    let (pid, seeds) = (ed(a).card.pid, ed(a).card.seeds.clone());
+    if !links_change(a, pid, &seeds, None) {
         card_close(a);
         app_toast(a, tr("Couldn't save link."), 3000);
         return;
     }
-    if let Some(h) = s.cur_hist() {
-        history_push_link(&mut s.hist[h].h, LinkEdit { pid, records });
-    }
-    s.links_dirty = false; // (the save wrote every migrated area too)
-    s.changed = true;
-    s.panel_stale = true;
+    ed(a).panel_stale = true;
     card_close(a);
     repaint_panel(a, RefreshMode::Ui); // (Undo, which brings them back, is enabled now; no toast)
     bar_rebuild(a);
@@ -10982,6 +11195,7 @@ fn panel_changed(a: &mut App) {
     fit_panel_to(&a.settings, a.h);
     let p = ed(a).panel;
     ed(a).panel = panel_rect_at(a, p.x, p.y);
+    text_panel(ed(a));
     let s = ed_ref(a);
     let now = rect_union(s.panel, if s.tools_open { s.tools_rect } else { RECT_EMPTY },
     );
@@ -11061,7 +11275,7 @@ fn tools_tap(a: &mut App) {
                 panel_changed(a);
                 return;
             }
-            sel_off(a); // (choosing a pen leaves Select mode)
+            pen_chosen(a);
             if settings_saved_pick(&mut a.settings, id) {
                 settings_save(&a.settings);
             }
@@ -11119,6 +11333,20 @@ fn tools_tap(a: &mut App) {
             let r=ed(a).tools_rect;app_invalidate(a,r,RefreshMode::Ui);
         }
         P_SHAPE_DONE => close_tools(a),
+        P_PICK_TEXT if ed_ref(a).pin_mode => {
+            if settings_toggle_text_pin(&mut a.settings) {
+                settings_save(&a.settings);
+                panel_changed(a);
+            } else {
+                toolbar_full(a);
+            }
+        }
+        P_PICK_TEXT => {
+            close_tools(a);
+            if !ed_ref(a).tt.on {
+                text_toggle(a);
+            }
+        }
         // (the picker stays open, its row naming the new mode: editor_symmetry_cycle draws it again)
         P_PICK_SYMMETRY => editor_symmetry_cycle(a, false),
         P_PICK_INK => {
@@ -11141,7 +11369,7 @@ fn tools_tap(a: &mut App) {
                 toggle_pin(a, t); // (the panel and the picker drawn again, or a toast at the cap)
                 return;
             }
-            sel_off(a); // (choosing a pen leaves Select mode)
+            pen_chosen(a);
             // A pinned pen picked is the one in use; the tool button keeps the pen it shows.
             let st = &mut a.settings;
             st.current_tool = t;
@@ -11210,7 +11438,7 @@ fn saved_pen_step(a: &mut App, next: bool) -> bool {
         None => n - 1,
     };
     let (id, name) = (st.saved[i].id, st.saved[i].name.as_str().to_string());
-    sel_off(a);
+    pen_chosen(a);
     if !settings_saved_pick(&mut a.settings, id) {
         return false;
     }
@@ -11920,8 +12148,12 @@ fn widget_pointer(a: &mut App, ph: i32, ev: &InEvent, pen: bool) {
 // keyboard, there are no rows yet). The page it is asked on stays the open one until a row is gone to.
 fn find_open(a: &mut App) {
     link_off(a);
+    findbar_close(a);
     let mut f = std::mem::take(&mut ed(a).find);
     findsheet_open(&mut f, a);
+    // (the open page's words as they are now, which its file may not have yet)
+    let s = ed_ref(a);
+    f.page = s.open_page().map(|p| (s.open_pid(), page_text(p).to_vec()));
     ed(a).find = f;
 }
 
@@ -11953,13 +12185,15 @@ fn find_pick_open(a: &mut App) {
     app_invalidate(a, rect_union(r, lt_rect), RefreshMode::Ui);
 }
 
-// Link to...'s Note... (#492): the node picker in the Find sheet's place, docked as Link to...'s Search docks it.
-fn node_pick_open(a: &mut App) {
+// Link to...'s Note... (#492) and File..., and `[[` in typed text (#405): the list in the Find sheet's place, docked as
+// Link to...'s Search docks it.
+fn node_pick_open(a: &mut App, list: crate::nodepick::NpList) {
     let dock = if ed_ref(a).lt.top { dock_top_y(a) } else { 0 };
     let s = ed(a);
     s.lt.hidden = true;
     let lt_rect = s.lt.rect;
-    with_np(a, |np, f, a| crate::nodepick::nodepick_open(np, f, a, dock));
+    with_np(a, |np, f, a| crate::nodepick::nodepick_open(np, f, a, list, dock, ui_px(8.0)));
+    app_toast_dismiss(a);
     compose(a, lt_rect);
     let r = find_draw(a, Rect { x: 0, y: 0, w: a.w, h: a.h });
     app_invalidate(a, rect_union(r, lt_rect), RefreshMode::Ui);
@@ -11974,6 +12208,9 @@ fn node_target_ok(a: &mut App, t: &str) -> bool {
         // Note... has an ID a notebook page's link cannot hold (too long, or with spaces).
         app_toast(a, tr("This note's ID can't be linked from a page."), 3000);
         return false;
+    }
+    if s.lm.typed.is_some() {
+        return true; // (the text has it, whatever links.ini holds)
     }
     let pid = s.open_pid();
     let mut target = FixedStr::default();
@@ -11998,6 +12235,20 @@ fn node_target_ok(a: &mut App, t: &str) -> bool {
 fn node_pick_row(a: &mut App, row: crate::nodepick::NpRow) {
     use crate::nodepick::NpRow;
     match row {
+        NpRow::File(_) | NpRow::Web(_) => {
+            row_picked(a, &row);
+        }
+        NpRow::Page { ref nb, pid, ref label } => {
+            let Some(t) = nav_notebook_target(nb, pid) else { return };
+            if *nb == ed_ref(a).nb.id.as_str() {
+                link_pick(a, &t); // (called as a page here is)
+                return;
+            }
+            recent_push(ed(a), &t);
+            if row_picked(a, &row) {
+                app_toast(a, &cformat!(tr("Linked to %s."), label.as_str()), 2500);
+            }
+        }
         NpRow::Node { id, title } => {
             let target = format!("id:{id}");
             if !node_target_ok(a, &target) {
@@ -12072,7 +12323,18 @@ fn find_close(a: &mut App) {
     let mut r = rect_union(s.find.rect, s.find.kb.area);
     let pick = s.find.mode == FindMode::Pick;
     let over_pv = s.pv.open && !s.pv.overlay;
+    if let Some(t) = s.lm.typed.as_mut().filter(|t| t.notes) {
+        // (what was typed there goes on in the text)
+        t.kept = s.find.kb.text.as_str().to_string();
+    }
     find_drop(s);
+    if pick && s.lm.typed.as_ref().is_some_and(|t| t.notes) {
+        // (`[[` opened the list with no Link to... under it)
+        compose(a, r);
+        app_invalidate(a, r, RefreshMode::Ui);
+        link_cancel(a);
+        return;
+    }
     if pick && s.lt.open {
         s.lt.hidden = false;
         r = rect_union(r, s.lt.rect);
@@ -12089,14 +12351,22 @@ fn find_close(a: &mut App) {
 
 // A row, or Done on the first one: the sheet closes, the page it was asked on goes on the back list and the page
 // asked for opens (go_to_page's own draw of the screen).
+// Words found on it are framed there, with a bar to the others (findbar.rs).
 fn find_go(a: &mut App, index: i32) {
-    find_drop(ed(a));
+    let s = ed(a);
+    let found = findsheet_found(&mut s.find, &s.nb, index);
+    find_drop(s);
     if ed_ref(a).pv.open {
         // (opened over the Pages view: it closes on that page, as its Go to page did)
         // (a page that does not open: go_to_page drew the screen whole without the view, in its own draw)
         pagesview_close(&mut ed(a).pv);
     }
-    go_to_page_pushing(a, index);
+    match found {
+        Some(f) => findbar_go(a, f, index),
+        None => {
+            go_to_page_pushing(a, index);
+        }
+    }
 }
 
 // What the Find sheet was asked, after the refreshes of what was typed: the text line (the keyboard host's),
@@ -12120,14 +12390,9 @@ fn find_result(a: &mut App, r: FsResult, d: Rect) {
         FsResult::Go(i) => find_go(a, i),
         FsResult::Close => find_close(a),
         FsResult::Changed => {
+            // (the page where the old card was, the new card on it)
             let rd = ed_ref(a).find.rows_dirty;
-            if !rect_is_empty(rd) {
-                // The rows changed: the page where the old card was, the new card on it, a refresh of its own.
-                compose(a, rd);
-                app_invalidate(a, rd, RefreshMode::Fast);
-                app_flush(a);
-            }
-            app_invalidate(a, d, RefreshMode::Fast);
+            findsheet_typed(a, rd, d, compose);
         }
         _ => app_invalidate(a, d, RefreshMode::Fast),
     }
@@ -12235,7 +12500,7 @@ fn bar_from_rows(s: &EditorState) -> Vec<LbFrom> {
             let page = s.nb.page_ids.iter().position(|&p| p == f.pid).map_or(-1, |i| i as i32);
             let name = nav_name(&s.nav, f.pid);
             let (label, named) = if name.is_empty() { (cformat!(tr("Page %d"), page + 1), false) } else { (name.to_string(), true) };
-            out.push(LbFrom { target: FixedStr::from_str(&format!("p{}", f.pid)), page, count: f.count, label, named });
+            out.push(LbFrom { target: format!("p{}", f.pid), page, count: f.count, label, named });
             continue;
         }
         if !books.iter().any(|(id, _)| *id == f.id) {
@@ -12250,7 +12515,7 @@ fn bar_from_rows(s: &EditorState) -> Vec<LbFrom> {
         let Some(target) = nav_notebook_target(f.id.as_str(), f.pid) else { continue };
         let name = nav_name(nav, f.pid);
         let page = if name.is_empty() { cformat!(tr("Page %d"), i as i32 + 1) } else { name.to_string() };
-        out.push(LbFrom { target: FixedStr::from_str(&target), page: -1, count: f.count, label: format!("{} / {}", nb.name.as_str(), page), named: true });
+        out.push(LbFrom { target: target.to_string(), page: -1, count: f.count, label: format!("{} / {}", nb.name.as_str(), page), named: true });
     }
     // Then the notes whose text links to this page (Grimacs, #492), each a row to the note.
     let room = LB_FROM_MAX.saturating_sub(out.len());
@@ -12262,20 +12527,22 @@ fn bar_from_rows(s: &EditorState) -> Vec<LbFrom> {
 }
 
 /// The Links bar's "Linked from" rows of notes (#492): one per note, to `id:<ID>`, its title the label, at most
-/// `room`; a note whose target does not fit a link's (NAV_TARGET_LEN) is left out.
+/// `room`; a note whose target does not fit a link's (NAV_TARGET_LEN) is left out. A note with no ID (issue #405) is its
+/// file, `file:<path>`, called by its name.
 fn node_from_rows(nodes: &[crate::roam::RoamNode], room: usize) -> Vec<LbFrom> {
     let mut out: Vec<LbFrom> = Vec::new();
     for n in nodes {
         if out.len() >= room || out.try_reserve(1).is_err() {
             break;
         }
-        let target = format!("id:{}", n.id);
-        if target.len() >= NAV_TARGET_LEN || nav_node_target(&target).is_none() || out.iter().any(|f| f.target.as_str() == target) {
+        let target = if n.id.is_empty() { format!("file:{}", n.file) } else { format!("id:{}", n.id) };
+        let long = !n.id.is_empty() && (target.len() >= NAV_TARGET_LEN || nav_node_target(&target).is_none());
+        if long || out.iter().any(|f| f.target == target) {
             continue;
         }
         // TRANSLATORS: a Links bar "Linked from" row of a note of Grimacs's with no title (about 700 px at 44 px).
         let label = if n.title.trim().is_empty() { tr("Note").to_string() } else { n.title.clone() };
-        out.push(LbFrom { target: FixedStr::from_str(&target), page: -1, count: 1, label, named: true });
+        out.push(LbFrom { target, page: -1, count: 1, label, named: true });
     }
     out
 }
@@ -12303,12 +12570,20 @@ fn bar_show(a: &mut App, count_open: bool) {
         if let Some(label)=nav_target_label(&nav_notebook_target(b.id.as_str(),b.pid).unwrap_or_default()) {
             lb.back_to.set_cut(&label);
         }
-    } else if s.from_graph {
-        lb.back_graph = true; // ("Back to Graph": the Library's, which opened this notebook)
-    } else if s.from_grimacs {
-        // TRANSLATORS: the name of the notes app (Grimacs), here after "Back to " on the Links bar's back chip of a
-        // notebook it opened (about 500 px at 44 px).
-        lb.back_to.set_cut(tr("Grimacs"));
+    } else {
+        match &s.from {
+            PageFrom::Library => {}
+            PageFrom::Graph => lb.back_graph = true, // ("Back to Graph": the Library's, which opened this notebook)
+            // TRANSLATORS: the name of the notes app (Grimacs), here after "Back to " on the Links bar's back chip of a
+            // notebook it opened (about 500 px at 44 px).
+            PageFrom::Grimacs(_) => {
+                lb.back_to.set_cut(tr("Grimacs"));
+            }
+            // (a text note, by its file's name)
+            PageFrom::Note(p) => {
+                lb.back_to.set_cut(p.path.rsplit('/').next().unwrap_or(&p.path));
+            }
+        }
     }
     let from = bar_from_rows(s);
     linkbar_set_from(&mut lb, from, backlinks_generation());
@@ -12604,12 +12879,8 @@ fn bar_back(a: &mut App) {
         app_invalidate(a, rect_union(area, bar), RefreshMode::Ui);
     } else if let Some((t, _)) = s.back_top() {
         peek_page(a, t, -1, true);
-    } else if !s.notebook_back.is_empty() {
-        return_to_notebook(a);
-    } else if s.from_graph {
-        back_to_graph(a);
-    } else if s.from_grimacs {
-        back_to_grimacs(a);
+    } else {
+        step_back(a);
     }
 }
 
@@ -12675,7 +12946,10 @@ fn bar_result(a: &mut App, r: LbResult, d: Rect) {
                 // (Back returns).
                 if f.page >= 0 {
                     if f.page != ed_ref(a).index {peek_page(a, f.page, i, false);}
-                } else {bar_stay(a);follow_target(a, f.target.as_str());}
+                } else if f.target.starts_with("file:") {
+                    bar_stay(a);
+                    open_node(a, &f.target);
+                } else {bar_stay(a);follow_target(a, &f.target);}
                 return;
             }
             let Some(e) = linkbar_entry(&ed_ref(a).lb, i).copied() else { return ;
@@ -12769,10 +13043,16 @@ fn bar_relayout(a: &mut App) {
     app_invalidate(a, u, RefreshMode::Ui);
 }
 
+/// Choosing a pen leaves Select mode and the Text tool.
+fn pen_chosen(a: &mut App) {
+    sel_off(a);
+    text_off(a);
+}
+
 fn panel_act(a: &mut App, h: Hit) {
-    // Choosing a pen leaves Select mode.
+    let texting = ed_ref(a).tt.on;
     if h.id == P_TOOL || h.id == P_SAVED || (h.id == P_PICK_TOOL && !ed_ref(a).pin_mode) {
-        sel_off(a);
+        pen_chosen(a);
     }
     match h.id {
         P_TOOLPICK => {
@@ -12780,7 +13060,7 @@ fn panel_act(a: &mut App, h: Hit) {
             // while that pen is in use opens the picker. So does every tap on the grid (its pen pinned).
             let cur = a.settings.current_tool;
             let dt = button_tool(&a.settings);
-            if cur != dt && !settings_pinned(&a.settings, dt) {
+            if cur != dt && !settings_pinned(&a.settings, dt) && !texting {
                 sel_off(a);
                 a.settings.current_tool = dt;
                 settings_save(&a.settings);
@@ -12792,7 +13072,7 @@ fn panel_act(a: &mut App, h: Hit) {
         P_TOOL => {
             let t = ToolKind(h.arg);
             let cur = a.settings.current_tool;
-            if t == cur && t != TOOL_ERASER {
+            if t == cur && (t != TOOL_ERASER || texting) {
                 return; // the pen in use already
             }
             if t == cur {
@@ -12817,6 +13097,8 @@ fn panel_act(a: &mut App, h: Hit) {
             settings_save(&a.settings);
             repaint_panel(a, RefreshMode::Ui);
         }
+        // The Text tool pinned: on, or with it on back to the pen.
+        P_TEXT => text_toggle(a),
         P_UNDO => undo_redo(a, true),
         P_REDO => undo_redo(a, false),
         P_PREV => {
@@ -12894,19 +13176,15 @@ fn panel_act(a: &mut App, h: Hit) {
             // (a toast left up from the page does not follow to the Library; one the Library raises as it opens,
             // its Graph's, stays)
             app_toast_dismiss(a);
-            // (a notebook Grimacs opened goes back to Grimacs, #492)
-            if ed_ref(a).from_grimacs {
-                back_to_grimacs(a);
-                return;
-            }
-            // (a notebook the Library's Graph opened goes back to that Graph: the Library as it was left)
-            let to_graph = ed_ref(a).from_graph;
+            // (a notebook Grimacs opened goes back to Grimacs, #492; one the Library's Graph opened to that Graph, the
+            // Library as it was left; one a link in a text note opened to the Library, and that note is forgotten)
             close_notebook(a);
-            ed(a).from_graph = false;
-            if to_graph {
-                crate::library::library_return_to_graph(a);
+            match std::mem::take(&mut ed(a).from) {
+                PageFrom::Library | PageFrom::Note(_) => app_switch(a, ScreenId::Library),
+                from => {
+                    from_back(a, from);
+                }
             }
-            app_switch(a, ScreenId::Library);
         }
         P_COLLAPSE => set_collapsed(a, true),
         P_EXPAND => set_collapsed(a, false),
@@ -13093,7 +13371,7 @@ pub fn editor_keyboard_area(a: &App) -> Option<Rect> {
     if !s.open {
         return None;
     }
-    [&s.map_kb, &s.pv.kb, &s.find.kb, &s.lm.kb, &s.card.kb, &s.add_kb, &s.sp_kb, &s.stk.kb, &s.stn.kb].into_iter().find(|k| k.open && !rect_is_empty(k.area)).map(|k| k.area)
+    [&s.map_kb, &s.pv.kb, &s.find.kb, &s.lm.kb, &s.card.kb, &s.add_kb, &s.sp_kb, &s.stk.kb, &s.stn.kb, &s.tt.kb].into_iter().find(|k| k.open && !rect_is_empty(k.area)).map(|k| k.area)
         // Custom layout (#493): the builder's keyboard (a name, a caption, a heading's text)
         .or_else(|| s.lyb.open.then(|| layoutbuild_keyboard_area(&s.lyb)).flatten().filter(|r| !rect_is_empty(*r)))
 }
@@ -13105,6 +13383,17 @@ pub fn editor_place(a: &App) -> u8 {
         Some(s) if s.open && s.pv.open => PL_PAGES,
         _ => PL_PAGE,
     }
+}
+
+/// Whether what a keyboard types goes into the page's box of typed text now (app_text_typed): one is typed in, and
+/// nothing is over it.
+pub fn editor_text_takes(a: &App) -> bool {
+    a.scr == ScreenId::Editor && !crate::library::library_settings_active(a) && a.ed.as_deref().is_some_and(|s| s.open && text_types(s))
+}
+
+/// What a keyboard typed, in its own layout, into that box.
+pub fn editor_type_text(a: &mut App, input: KbInput) {
+    text_typed(a, input);
 }
 
 /// The notebook's Graph is up (its keys are the Graph's).
@@ -13218,6 +13507,10 @@ fn editor_shortcut_in(a: &mut App, action: i32, x: f32, y: f32, src: ActionSrc) 
             app_toast_dismiss(a); // (a toast left up from before, a failed save's, goes)
         }
         return true;
+    }
+    // A box of text typed in: undo and redo are its own, Back leaves it, and what changes the page leaves it first.
+    if let Some(did) = text_action(a, action) {
+        return did;
     }
     // Esc with a name, a number or Find being typed: Cancel, as the keyboard's own (5.2, layer 1).
     if action == SHORTCUT_BACK && editor_keyboard_area(a).is_some() {
@@ -13458,6 +13751,7 @@ fn editor_shortcut_in(a: &mut App, action: i32, x: f32, y: f32, src: ActionSrc) 
             st.draw_tool = t;
         }
         settings_save(st);
+        text_off(a);
         draw_panel_over(a); // (the picker over the panel where it covers it)
         let s = ed(a);
         let r = rect_union(s.panel, s.tools_rect);
@@ -13522,7 +13816,8 @@ fn editor_shortcut_in(a: &mut App, action: i32, x: f32, y: f32, src: ActionSrc) 
         SHORTCUT_GRIMACS => {
             let (nb, pid) = (ed(a).nb.id, ed(a).open_pid());
             editor_save_now(a);
-            crate::grimacs::grimacs_open(a, crate::grimacs::GrimacsFrom::Page { nb, pid });
+            let way = editor_page_way(a);
+            crate::grimacs::grimacs_open(a, crate::grimacs::GrimacsFrom::Page { nb, pid, way });
             return true;
         }
         // Capture note (#492): the page written, then a new note of Grimacs's that links back to it
@@ -13550,7 +13845,11 @@ fn editor_shortcut_in(a: &mut App, action: i32, x: f32, y: f32, src: ActionSrc) 
         action = SHORTCUT_TOOL_BASE + picker_step(&a.settings, action == SHORTCUT_PICKER_NEXT).0;
     }
     if action >= SHORTCUT_TOOL_BASE && action < SHORTCUT_TOOL_BASE + TOOL_COUNT as i32 {
-        sel_off(a);
+        let texting = ed_ref(a).tt.on;
+        pen_chosen(a);
+        if texting && a.settings.current_tool.0 == action - SHORTCUT_TOOL_BASE {
+            return true; // (the pen in use under the Text tool: it is in the hand again)
+        }
         // The Highlighter's action picks it with its tip in use; tool:shader picks it with the Shader, which is its
         // tip from then on, wherever it shows (2.4, #400).
         let mut t = ToolKind(action - SHORTCUT_TOOL_BASE);
@@ -13601,6 +13900,8 @@ fn editor_shortcut_in(a: &mut App, action: i32, x: f32, y: f32, src: ActionSrc) 
         qs_key(a);
     } else if action == SHORTCUT_SELECT {
         sel_toggle(a);
+    } else if action == SHORTCUT_TEXT {
+        text_toggle(a);
     } else if action == SHORTCUT_PIXEL {
         pixel_show(a);
     } else if action == SHORTCUT_SELECT_EXACT {
@@ -13618,14 +13919,11 @@ fn editor_shortcut_in(a: &mut App, action: i32, x: f32, y: f32, src: ActionSrc) 
     } else if action == SHORTCUT_GO_BACK {
         ed(a).back_prune();
         ed(a).back_trim();
-        if ed_ref(a).back.is_empty() && !ed_ref(a).notebook_back.is_empty() {
-            return return_to_notebook(a);
-        }
-        if ed_ref(a).back.is_empty() && ed_ref(a).from_graph {
-            return back_to_graph(a);
-        }
-        if ed_ref(a).back.is_empty() && ed_ref(a).from_grimacs {
-            return back_to_grimacs(a);
+        if ed_ref(a).back.is_empty() {
+            ed(a).books_prune();
+            if !ed_ref(a).notebook_back.is_empty() || ed_ref(a).from != PageFrom::Library {
+                return step_back(a);
+            }
         }
         // Back to the page the last link, Find or Pages view left: the newest on the list that is still
         // in the notebook and is not the page on show, which is not pushed again.
@@ -13771,6 +14069,14 @@ fn editor_back(a: &mut App) -> bool {
         close_front(a, true);
         return true;
     }
+    if readtext_back(a) {
+        return true;
+    }
+    if findbar_shown(ed_ref(a)) {
+        findbar_close(a);
+        return true;
+    }
+    let s = ed_ref(a);
     match s.sel.state {
         SelState::Off => {}
         SelState::Selected | SelState::Dragging => {
@@ -13843,12 +14149,19 @@ fn apply_paper(a: &mut App, k: PaperKind) {
     if refuse_readonly(a) {
         return;
     }
+    text_leave(a);
+    let dpi = a.dpi;
     let s = ed(a);
-    let old = s.open_page().unwrap().paper;
+    let p = s.open_page_mut().unwrap();
+    let (old, boxes) = (p.paper, page_text(p).to_vec());
+    p.paper = k;
+    page_text_follow_paper(p, dpi); // (typed text lies on the new paper's lines, or stays where a layout had it)
+    let text = text_edit(&boxes, page_text(p));
+    s.text_stale = true;
     if let Some(hi) = s.cur_hist() {
-        history_push_paper(&mut s.hist[hi].h, old, k);
+        history_push_paper_text(&mut s.hist[hi].h, old, k, text);
     }
-    s.open_page_mut().unwrap().paper = k;
+    text_links_make(s);
     mark_changed(s); // (before it is drawn: page_is_its_file)
     render_page_full(a);
     compose_all(a, RefreshMode::Full);
@@ -13905,6 +14218,7 @@ fn apply_layout(a: &mut App, doc: &LytDoc, vars: Option<&LytVars>, all: bool) {
     if refuse_readonly(a) {
         return;
     }
+    text_leave(a);
     let s = ed(a);
     let Some(id) = lyt_claim(s.nb.id.as_str(), doc) else {
         app_toast(a, tr("Couldn't save page. Is the storage full?"), 5000);
@@ -13924,6 +14238,7 @@ fn apply_layout(a: &mut App, doc: &LytDoc, vars: Option<&LytVars>, all: bool) {
         }
     }
     let kept = (p.paper, p.tail.clone());
+    let boxes = page_text(p).to_vec();
     let p = s.open_page_mut().unwrap();
     if !lyt_page_set(p, id, role, doc, vars) {
         // (a chunk past its cap: the page as it was)
@@ -13933,9 +14248,13 @@ fn apply_layout(a: &mut App, doc: &LytDoc, vars: Option<&LytVars>, all: bool) {
     }
     let changed = lyt_page_key(s.open_page().unwrap()) != before;
     if changed {
+        // (boxes of typed text bound to its regions went where those are now: lyt_page_set)
+        let text = text_edit(&boxes, page_text(s.open_page().unwrap()));
+        s.text_stale = true;
         if let Some(hi) = s.cur_hist() {
-            history_push_paper(&mut s.hist[hi].h, undo_to, new);
+            history_push_paper_text(&mut s.hist[hi].h, undo_to, new, text);
         }
+        text_links_make(s);
         mark_changed(s); // (before it is drawn: page_is_its_file)
         render_page_full(a);
         compose_all(a, RefreshMode::Full);
@@ -14016,7 +14335,7 @@ fn layout_apply_others(
         if p.readonly || p.heavy || !paper_is_layout(p.paper) {
             continue;
         }
-        let (kept, before) = ((p.paper, p.tail.clone()), lyt_page_key(p));
+        let (kept, before) = ((p.paper, p.tail.clone(), p.text.clone()), lyt_page_key(p));
         let role = paper_layout_role(p.paper);
         let set = lyt_page_set(p, id, role, doc, None);
         if set && lyt_page_key(p) == before {
@@ -14024,13 +14343,17 @@ fn layout_apply_others(
         }
         if !set || store_save_page(nb, index, p) != 0 {
             // (memory and disk stay one page: the one they were)
-            (p.paper, p.tail) = kept;
+            (p.paper, p.tail, p.text) = kept;
             failed = true;
             continue;
         }
         let vars = lyt_of_page(p).map(|(_, v)| v).unwrap_or_default();
         pages.push((pid, shared.clone(), vars));
         saved.push(pid);
+        // (typed text went where its regions are now: its links with it)
+        if !typed_links_make(&mut s.nav, Some(&s.dl), &s.nb, p, pid, store_dpi()).changes.is_empty() {
+            s.links_migrated();
+        }
     }
     let s = ed(a);
     cache_free(s); // (the Links bar's peeks of them)
@@ -14559,6 +14882,7 @@ pub fn editor_enter(a: &mut App) {
     s.panel = p;
     s.tools_y = s.panel.y;
     s.widgets_y = s.panel.y;
+    text_panel(s);
     let area = Rect { x: 0, y: top.max(gui_status_h()), w: aw, h: ah - top.max(gui_status_h()) };
     if s.open && !s.widgets.loaded {
         // (a package whose files were removed by hand leaves the index before its frames are restored)
@@ -14815,6 +15139,7 @@ pub fn editor_leave(a: &mut App) {
     // (They go with the screen: Pen feel or calibration comes up whole. A turn or the redraw after waking lays
     // this screen out again as it is, and they stay.)
     if !a.relayout {
+        text_leave(a);
         pb_reset(ed(a));
         card_drop(ed(a));
         bar_drop(ed(a));
@@ -14933,14 +15258,14 @@ pub fn editor_control_at(a: &App, x: f32, y: f32) -> bool {
     if !s.open || corner_sheet_open(s) {
         return true;
     }
-    if rect_contains(s.panel, x as i32, y as i32) || phase2_surface_at(s, x as i32, y as i32) {
+    if rect_contains(s.panel, x as i32, y as i32) || phase2_surface_at(s, x as i32, y as i32) || text_over_at(a, x, y) {
         return true;
     }
     if status_hit(a, x, y) {
         return doc_link_under(a, x, y).is_some();
     }
     let mut l = NavLink::default();
-    link_under(a, x, y, &mut l) || doc_link_under(a, x, y).is_some() || web_link_under(a, x, y).is_some() || slot_under(a, x, y).is_some()
+    link_under(a, x, y, &mut l) || text_link_under(a, x, y, true).is_some() || text_task_under(a, x, y).is_some() || doc_link_under(a, x, y).is_some() || web_link_under(a, x, y).is_some() || slot_under(a, x, y).is_some()
 }
 
 /// Whether the finger lift being handled was a tap in the corner, which the clock took (status.rs
@@ -15669,6 +15994,8 @@ fn editor_event_in(a: &mut App, ev: &InEvent) {
             }
             lasso_cancel(a);
         }
+        let over_text = text_over_at(a, ev.x, ev.y);
+        let (on_found, on_reading) = (findbar_takes(a, ev), readtext_takes(a, ev));
         let s = ed(a);
         s.owner_is_pen = pen;
         // A contact made while the toolbar's batch was being written: let go, down to its lift. Then the
@@ -15913,7 +16240,15 @@ fn editor_event_in(a: &mut App, ev: &InEvent) {
             // The strip takes a finger or the pen: its Cancel, or nothing (never the lasso).
             s.owner = Owner::Strip;
             strip_pointer(a, 0, ev);
-        } else if rect_contains(s.panel, ev.x as i32, ev.y as i32) {
+        } else if over_text {
+            text_down(a, ev);
+        } else if on_reading {
+            s.owner = Owner::Reading;
+            readtext_pointer(a, 0, ev);
+        } else if on_found {
+            s.owner = Owner::Found;
+            findbar_pointer(a, 0, ev);
+        } else if rect_contains(s.panel, ev.x as i32, ev.y as i32) && !sel_bar_at(s, ev.x, ev.y) {
             s.owner = Owner::Panel;
             // A stroke just ended: Undo/Clear may have become available, but the panel (and its
             // hit list) is only rebuilt at the settle. Settle now so the tap finds the live buttons.
@@ -15930,6 +16265,8 @@ fn editor_event_in(a: &mut App, ev: &InEvent) {
             // While a link is made the next pen contact on the page is its lasso, whatever the tool (the
             // eraser end, the side button and Erase while held too): never ink.
             lasso_begin(a, ev);
+        } else if pen && text_takes_pen(s, ev) {
+            text_down(a, ev);
         } else if pen {
             draw_begin(a, ev);
             if ed(a).owner == Owner::Draw {
@@ -16036,6 +16373,9 @@ fn owner_pointer(a: &mut App, ph: i32, ev: &InEvent, pen: bool) {
             }
         }
         Owner::Select => sel_pointer(a, ph, ev),
+        Owner::Text => text_pointer(a, ph, ev),
+        Owner::Found => findbar_pointer(a, ph, ev),
+        Owner::Reading => readtext_pointer(a, ph, ev),
         Owner::Map => map_pointer(a, ph, ev),
         Owner::QuickSize => {
             let mut d = RECT_EMPTY;
@@ -16109,7 +16449,8 @@ fn owner_pointer(a: &mut App, ph: i32, ev: &InEvent, pen: bool) {
             if touch_cancelled(ev) || fs_finish_event(a, ev) || ed_ref(a).link_quiet || corner_tap(false) {
                 return;
             }
-            if !ed_ref(a).link_held && !rolled {
+            let spoiled = ed_ref(a).link_spoiled;
+            if !ed_ref(a).link_held && !rolled && !text_finger_tap(a, x0, y0, spoiled) {
                 link_follow(a, x0, y0);
             }
         }
@@ -16727,13 +17068,18 @@ pub fn editor_tick(a: &mut App, now: u32) {
         let (x0, y0) = (ed(a).link_press.x0, ed(a).link_press.y0);
         let mut l = NavLink::default();
         let spoiled = ed_ref(a).link_spoiled || ed_ref(a).pen_near;
-        if link_under(a, x0, y0, &mut l) || slot_under(a, x0, y0).is_some() || spoiled || !sel_finger_arm(a, x0, y0) {
+        if !spoiled && text_held(a, x0, y0) {
+            ed(a).link_held = true;
+        } else if link_under(a, x0, y0, &mut l) || slot_under(a, x0, y0).is_some() || spoiled || !sel_finger_arm(a, x0, y0) {
             card_open_link(a);
         }
     }
     // A pen held still in Select mode: a paste there (select.rs).
     if ed(a).open {
         sel_tick(a, now);
+        text_tick(a, now);
+        findbar_tick(a);
+        readtext_tick(a, now);
         widget_runtime_tick(a, now);
         widget_input_tick(a, now);
         if ed_ref(a).owner == Owner::Widget {
@@ -16996,6 +17342,19 @@ pub fn editor_probe(a: &mut App, key: &str, out: &mut String, cap: usize) -> i32
             csnprintf!(out, cap, "%s", v.as_str());
             return 0;
         }
+    }
+    if let Some(k) = key.strip_prefix("pagetext.") {
+        csnprintf!(out, cap, "%s", a.ed.is_some().then(|| text_probe(a, k)).flatten().unwrap_or_default().as_str());
+        return 0;
+    }
+    if let Some(k) = key.strip_prefix("found").filter(|k| k.is_empty() || k.starts_with('.')) {
+        let v = a.ed.is_some().then(|| findbar_probe(a, k.trim_start_matches('.'))).flatten();
+        csnprintf!(out, cap, "%s", v.unwrap_or_default().as_str());
+        return 0;
+    }
+    if let Some(k) = key.strip_prefix("texttool.") {
+        csnprintf!(out, cap, "%s", a.ed.is_some().then(|| text_tool_probe(a, k)).flatten().unwrap_or_default().as_str());
+        return 0;
     }
     // The picture pick over the page (#146): the Library's files.* keys, of the editor's picker
     if let Some(k)=key.strip_prefix("files.") {
@@ -17400,6 +17759,7 @@ pub fn editor_probe(a: &mut App, key: &str, out: &mut String, cap: usize) -> i32
             Some(ActKind::Link) => "link",
             Some(ActKind::Replace) => "replace",
             Some(ActKind::Lasso) => "lasso",
+            Some(ActKind::Text) => "text",
             None => "",
         };
         csnprintf!(out, cap, "%s", name);
@@ -17554,6 +17914,15 @@ pub fn editor_probe(a: &mut App, key: &str, out: &mut String, cap: usize) -> i32
     } else if key == "view" {
         // The view: its zoom (as editor.zoom) and the page point at the screen's top left, "1.00 0 0".
         csnprintf!(out, cap, "%.2f %.0f %.0f", s.zoom / s.zoom_default, s.ox, s.oy);
+    } else if key == "from" {
+        // what opened the notebook, where Back goes with nothing before it
+        let from = match &s.from {
+            PageFrom::Library => "library",
+            PageFrom::Graph => "graph",
+            PageFrom::Grimacs(_) => "grimacs",
+            PageFrom::Note(_) => "note",
+        };
+        csnprintf!(out, cap, "%s", if s.open { from } else { "" });
     } else if key == "notebook_back" {
         // How many notebooks Back returns through, and the newest one's id ("1 A"), "0" for none.
         match s.notebook_back.last() {
@@ -17997,10 +18366,10 @@ pub fn editor_probe(a: &mut App, key: &str, out: &mut String, cap: usize) -> i32
         csnprintf!(out, cap, "%s", name.unwrap_or("?"));
     } else if key == "tool_button" {
         // What the tool button showed as the panel was last drawn: its pen, "grid" while that pen
-        // is pinned, "select" while Select mode is on, empty while the panel is collapsed.
+        // is pinned, "select" while Select mode is on, "text" while the Text tool is, empty while the panel is collapsed.
         let t = s.tool_button_shows;
         let name = if t >= 0 { app_probe_tool(ToolKind(t)) } else { None };
-        csnprintf!(out, cap, "%s", if t == TB_GRID { "grid" } else if t == TB_SELECT { "select" } else if t == TB_NONE { "" } else { name.unwrap_or("?") });
+        csnprintf!(out, cap, "%s", if t == TB_GRID { "grid" } else if t == TB_SELECT { "select" } else if t == TB_TEXT { "text" } else if t == TB_NONE { "" } else { name.unwrap_or("?") });
     } else if key == "pin_mode" {
         csnprintf!(out, cap, "%d", if s.tools_open && s.pin_mode { 1 } else { 0 });
     } else if key == "saved_rows" {
@@ -23331,6 +23700,8 @@ mod tests {
         assert_eq!(owner_name(Owner::AddPad),"add-pad");
         assert_eq!(Owner::QuickSize as i32, 22);
         assert_eq!(owner_name(Owner::QuickSize),"quick-size");
+        assert_eq!(owner_name(Owner::Text),"text");
+        assert_eq!(owner_name(Owner::Found),"found");
     }
 
     #[test]
@@ -25870,12 +26241,16 @@ mod tests {
             node("20261201T090000", "Dated"),
         ];
         let rows = node_from_rows(&nodes, 8);
-        let want = |t: &str, label: &str| LbFrom { target: FixedStr::from_str(t), page: -1, count: 1, label: label.into(), named: true };
+        let want = |t: &str, label: &str| LbFrom { target: t.into(), page: -1, count: 1, label: label.into(), named: true };
         assert_eq!(rows, vec![
             want("id:F1E2D3C4-B5A6-4978-8695-A4B3C2D1E0F9", "Waves"),
             want("id:0A1B2C3D-4E5F-4A6B-8C7D-8E9FA0B1C2D3", tr("Note")),
             want("id:20261201T090000", "Dated"),
         ]);
+        // (a note with no ID: its file, once, however long its path)
+        let file = format!("{}/Tide log", "a".repeat(80));
+        let plain = RoamNode { title: file.clone(), file: format!("{file}.md"), ..Default::default() };
+        assert_eq!(node_from_rows(&[plain.clone(), plain], 8), vec![want(&format!("file:{file}.md"), &file)]);
         assert_eq!(node_from_rows(&nodes, 1).len(), 1);
         assert!(node_from_rows(&nodes, 0).is_empty() && node_from_rows(&[], 4).is_empty());
         // A row of a note is followed, never a page here (no page index).
@@ -25898,6 +26273,7 @@ mod tests {
         let mut a = opened(&nb);
         crate::grimacs::grimacs_init(&mut a);
         let grimacs = |a: &App| a.scr == ScreenId::Grimacs && a.gm.as_deref().is_some_and(|g| g.open);
+        let from_grimacs = |a: &App| matches!(ed_ref(a).from, PageFrom::Grimacs(_));
         let back = |a: &mut App| {
             app_switch(a, ScreenId::Grimacs);
             crate::grimacs::grimacs_resume(a);
@@ -25906,7 +26282,7 @@ mod tests {
         for way in 0..3 {
             back(&mut a);
             assert!(editor_open_from_grimacs(&mut a, nb.id.as_str(), nb.page_ids[0]));
-            assert!(a.scr == ScreenId::Editor && ed_ref(&a).from_grimacs);
+            assert!(a.scr == ScreenId::Editor && from_grimacs(&a));
             match way {
                 0 => assert!(editor_shortcut(&mut a, SHORTCUT_GO_BACK)),
                 1 => {
@@ -25917,26 +26293,26 @@ mod tests {
                 _ => panel_act(&mut a, Hit { id: P_LIBRARY, ..Default::default() }),
             }
             assert!(grimacs(&a), "way {way}");
-            assert!(!ed_ref(&a).open && !ed_ref(&a).from_grimacs);
+            assert!(!ed_ref(&a).open && !from_grimacs(&a));
         }
         // Across a link into another notebook it holds: Back returns to the first notebook, then to Grimacs.
         assert!(editor_open_from_grimacs(&mut a, nb.id.as_str(), 0));
         assert!(open_external_page(&mut a, other.id.as_str(), other.page_ids[0], true));
-        assert!(ed_ref(&a).from_grimacs && ed_ref(&a).nb.id == other.id);
+        assert!(from_grimacs(&a) && ed_ref(&a).nb.id == other.id);
         assert!(editor_shortcut(&mut a, SHORTCUT_GO_BACK));
-        assert!(a.scr == ScreenId::Editor && ed_ref(&a).nb.id == nb.id && ed_ref(&a).from_grimacs);
+        assert!(a.scr == ScreenId::Editor && ed_ref(&a).nb.id == nb.id && from_grimacs(&a));
         assert!(editor_shortcut(&mut a, SHORTCUT_GO_BACK));
         assert!(grimacs(&a));
         // Opened from the Library: Back is no way to Grimacs.
         app_switch(&mut a, ScreenId::Editor);
         editor_open_notebook(&mut a, nb.id.as_str());
-        assert!(!ed_ref(&a).from_grimacs);
+        assert!(!from_grimacs(&a));
         // Back from Grimacs to a page the editor still holds: that page as it was left, its view too.
         let (zoom, pid) = (ed_ref(&a).zoom, ed_ref(&a).open_pid());
         app_switch(&mut a, ScreenId::Grimacs);
         crate::grimacs::grimacs_resume(&mut a);
         assert!(ed_ref(&a).open, "the editor holds the notebook while Grimacs is in front");
-        editor_return_from_grimacs(&mut a, nb.id.as_str(), pid);
+        assert!(editor_return_from_grimacs(&mut a, nb.id.as_str(), pid, None));
         assert!(a.scr == ScreenId::Editor && ed_ref(&a).open && ed_ref(&a).open_pid() == pid && ed_ref(&a).zoom == zoom);
         editor_leave(&mut a);
         let _ = std::fs::remove_dir_all(root);
@@ -25987,20 +26363,29 @@ fn open_node(a: &mut App, target: &str) -> bool {
         return false;
     }
     let s = ed_ref(a);
-    let from = crate::grimacs::GrimacsFrom::Page { nb: s.nb.id, pid: s.open_pid() };
+    let from = crate::grimacs::GrimacsFrom::Page { nb: s.nb.id, pid: s.open_pid(), way: editor_page_way(a) };
     crate::grimacs::grimacs_open_target(a, target, from)
 }
 
-// Back to Grimacs from a notebook it opened: the page saved and the notebook closed, as the Library button does,
-// and Grimacs shown as it was left. False (staying) when the page could not be saved.
-fn back_to_grimacs(a: &mut App) -> bool {
+// Back with no page of this notebook before it: the page of the notebook a link was followed out of, one gone since passed
+// over, else what opened the first of them. False (staying) when the page could not be saved, or with nothing to go back to
+// but the Library.
+fn step_back(a: &mut App) -> bool {
+    let s = ed(a);
+    s.books_prune();
+    if !s.notebook_back.is_empty() {
+        return return_to_notebook(a);
+    }
+    if s.from == PageFrom::Library {
+        return false;
+    }
     app_flush(a);
     if !save_page(a) {
         return false;
     }
     close_notebook(a);
-    ed(a).from_grimacs = false;
-    crate::grimacs::grimacs_resume(a);
+    let from = std::mem::take(&mut ed(a).from);
+    from_back(a, from);
     app_toast(a, "", 0);
     true
 }
@@ -26012,8 +26397,12 @@ fn return_to_notebook(a:&mut App)->bool {
     let mut stack=ed_ref(a).notebook_back.clone();stack.pop();
     if !open_external_page(a,b.id.as_str(),b.pid,false) {return false;}
     ed(a).notebook_back=stack;
-    // The page as it was left: its notebook's own back list, and the view (zoom and offset) when the screen
-    // is the size it was for (a turn since rests the page as any open does).
+    view_as_left(a,b);
+    true
+}
+// The page as it was left: its notebook's own back list, and the view (zoom and offset) when the screen
+// is the size it was for (a turn since rests the page as any open does).
+fn view_as_left(a:&mut App,b:NotebookBack) {
     let s=ed(a);
     s.back=b.back;s.back_prune();
     if b.zoom>0.0 && b.view_w==s.view_w && b.view_h==s.view_h && (b.zoom,b.ox,b.oy)!=(s.zoom,s.ox,s.oy) {
@@ -26021,7 +26410,6 @@ fn return_to_notebook(a:&mut App)->bool {
         view_clamp(a);
         compose_all(a,RefreshMode::Full);
     }
-    true
 }
 fn open_external_page(a:&mut App,id:&str,pid:u32,push_origin:bool)->bool {
         let mut nb=NotebookInfo::default();
@@ -26033,12 +26421,11 @@ fn open_external_page(a:&mut App,id:&str,pid:u32,push_origin:bool)->bool {
         links_flush(a);if ed_ref(a).links_dirty {app_toast(a,tr("Couldn't save links."),3000);return false;}
         let i=nb.page_ids.iter().position(|&p|p==pid).unwrap();let mut checked=None;
         if store_read_page(&nb,i as i32,&mut checked)!=0 {app_toast(a,tr("Couldn't open page."),3000);return false;}drop(checked);
-        let s=ed_ref(a);
-        let origin=NotebookBack{id:s.nb.id,pid:s.open_pid(),zoom:s.zoom,ox:s.ox,oy:s.oy,view_w:s.view_w,view_h:s.view_h,back:s.back.clone()};
+        let origin=ed_ref(a).left_here();
         let mut back=std::mem::take(&mut ed(a).notebook_back);
         if push_origin {if back.len()>=32 {back.remove(0);}back.push(origin);}
-        let (from_graph,from_grimacs)=(ed_ref(a).from_graph,ed_ref(a).from_grimacs);
-        editor_open_notebook_at(a,id,pid,false);ed(a).notebook_back=back;ed(a).from_graph=from_graph;ed(a).from_grimacs=from_grimacs;
+        let from=std::mem::take(&mut ed(a).from);
+        editor_open_notebook_at(a,id,pid,false);ed(a).notebook_back=back;ed(a).from=from;
         ed_ref(a).open&&ed_ref(a).nb.id==id&&ed_ref(a).open_pid()==pid
 }
 
@@ -26047,24 +26434,8 @@ fn open_external_page(a:&mut App,id:&str,pid:u32,push_origin:bool)->bool {
 pub fn editor_open_from_graph(a: &mut App, id: &str, pid: u32) {
     editor_open_notebook_at(a, id, pid, false);
     if a.scr == ScreenId::Editor && ed_ref(a).open && ed_ref(a).nb.id == id {
-        ed(a).from_graph = true;
+        ed(a).from = PageFrom::Graph;
     }
-}
-
-// Back to the Library's Graph from a notebook it opened: the page saved and the notebook closed, as the
-// Library button does, and the Library shows the Graph as it was left. False (staying) when the page could
-// not be saved.
-fn back_to_graph(a: &mut App) -> bool {
-    app_flush(a);
-    if !save_page(a) {
-        return false;
-    }
-    close_notebook(a);
-    ed(a).from_graph = false;
-    crate::library::library_return_to_graph(a);
-    app_switch(a, ScreenId::Library);
-    app_toast(a, "", 0);
-    true
 }
 
 pub fn editor_settings_background(a:&mut App) {

@@ -249,9 +249,18 @@ struct PageLinks<'a> {
     /// a vector beside the 64-entry arrays, since a planner's month page has 365
     docs: &'a DocLinks,
     doc: Vec<(u32, Rect)>,
+    /// what is typed on the page (pdftext.rs)
+    typed: PageTyped,
     links: [NavLink; NAV_LINKS_PER_PAGE as usize],
     areas: [Rect; NAV_LINKS_PER_PAGE as usize],
     n: i32,
+}
+impl PageLinks<'_> {
+    fn of(&mut self, p: &Page, pid: u32, dpi: f32) {
+        self.n = nav_link_areas(self.nav, p, pid, NAV_LINK_MIN_MM * dpi / 25.4, &mut self.links, &mut self.areas);
+        self.doc = doclinks_targets(self.docs, p, pid);
+        self.typed = page_typed(p, dpi);
+    }
 }
 
 thread_local! {
@@ -338,8 +347,7 @@ fn render_page_links(
         *paper = p.paper.0;
     }
     if let Some(links) = links {
-        links.n = nav_link_areas(links.nav, &p, nb.page_ids[index as usize], NAV_LINK_MIN_MM * dpi / 25.4, &mut links.links, &mut links.areas);
-        links.doc = doclinks_targets(links.docs, &p, nb.page_ids[index as usize]);
+        links.of(&p, nb.page_ids[index as usize], dpi);
     }
     if let Some(color) = color {
         *color = None;
@@ -500,7 +508,8 @@ fn pdf_text(b: &mut Buf, s: &[u8]) {
 /// image at the page's physical size (w/dpi inches), or DeviceRGB for a page whose picture has
 /// colour (the ink drawn over it). Title = notebook name. The section names (nav.ini) are its
 /// outline, and the links drawn to pages (links.ini) and the document's own (doclinks.ini) are
-/// links on its pages. It is made in a Buf here; `export_notebook_pdf_to` writes it to any Sink,
+/// links on its pages. What is typed on a page can be found and copied, and its web addresses are links too
+/// (pdftext.rs); a notebook where nothing is typed has the PDF it had before there was typed text. It is made in a Buf here; `export_notebook_pdf_to` writes it to any Sink,
 /// object by object, one page in memory at a time.
 pub fn export_notebook_pdf(nb: &NotebookInfo, dpi: f32, out: &mut Buf) -> i32 {
     export_notebook_pdf_progress(nb, dpi, out, None)
@@ -574,6 +583,7 @@ pub fn export_notebook_pdf_to(nb: &NotebookInfo, dpi: f32, sink: &mut dyn Sink, 
         nav: &nav,
         docs: &dl,
         doc: Vec::new(),
+        typed: PageTyped::default(),
         links: [NavLink::default(); NAV_LINKS_PER_PAGE as usize],
         areas: [Rect::default(); NAV_LINKS_PER_PAGE as usize],
         n: 0,
@@ -586,6 +596,9 @@ pub fn export_notebook_pdf_to(nb: &NotebookInfo, dpi: f32, sink: &mut dyn Sink, 
     let mut cap = nobj + 16;
     let mut out = PdfOut { sink, buf: Buf::default(), pos: 0, off: vec![0; cap as usize + 1] };
     let mut rc = 0;
+    // The font of what is typed: its objects have their numbers from the first page that has any, and come last.
+    let mut letters = PdfLetters::default();
+    let mut font = 0i32;
     // The comment's four bytes above 127 mark the file as binary for the tools that move it. They are
     // not UTF-8, so the line cannot be a Rust format string: the C's buf_printf copies them as they
     // are, and so does this.
@@ -640,9 +653,13 @@ pub fn export_notebook_pdf_to(nb: &NotebookInfo, dpi: f32, sink: &mut dyn Sink, 
                 tos.push(at);
             }
         }
+        let nlink = areas.len();
+        areas.extend(pl.typed.webs.iter().map(|w| w.1));
         let nannot = areas.len() as i32;
-        if nobj + nannot > cap {
-            let grown = (nobj + nannot) * 2;
+        let typed = !pl.typed.runs.is_empty();
+        let nfont = if typed && font == 0 { PDF_FONT_OBJECTS } else { 0 };
+        if nobj + nannot + nfont > cap {
+            let grown = (nobj + nannot + nfont) * 2;
             if out.off.try_reserve_exact((grown as usize + 1).saturating_sub(out.off.len())).is_err() {
                 rc = -1;
                 break;
@@ -651,15 +668,23 @@ pub fn export_notebook_pdf_to(nb: &NotebookInfo, dpi: f32, sink: &mut dyn Sink, 
             cap = grown;
         }
         nobj += nannot;
+        if nfont != 0 {
+            font = nobj + 1;
+            nobj += nfont;
+        }
         out.obj(pobj);
         buf_printf!(
             &mut out.buf,
-            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 %.2f %.2f] /Contents %d 0 R /Resources << /XObject << /Im0 %d 0 R >> >>",
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 %.2f %.2f] /Contents %d 0 R /Resources << /XObject << /Im0 %d 0 R >>",
             pw,
             ph,
             cobj,
             iobj
         );
+        if typed {
+            buf_printf!(&mut out.buf, " /Font << /T0 %d 0 R >>", font);
+        }
+        buf_printf!(&mut out.buf, " >>");
         if nannot != 0 {
             buf_printf!(&mut out.buf, " /Annots [");
             for k in 0..nannot {
@@ -674,18 +699,38 @@ pub fn export_notebook_pdf_to(nb: &NotebookInfo, dpi: f32, sink: &mut dyn Sink, 
             out.obj(first_annot + k);
             buf_printf!(
                 &mut out.buf,
-                "<< /Type /Annot /Subtype /Link /Rect [%.2f %.2f %.2f %.2f] /Border [0 0 0] /Dest [%d 0 R /Fit] >>\nendobj\n",
+                "<< /Type /Annot /Subtype /Link /Rect [%.2f %.2f %.2f %.2f] /Border [0 0 0] ",
                 (r.x as f32) * s,
                 fmla(-((r.y + r.h) as f32), s, ph),
                 ((r.x + r.w) as f32) * s,
-                fmla(-(r.y as f32), s, ph),
-                4 + 3 * tos[k as usize]
+                fmla(-(r.y as f32), s, ph)
             );
+            if (k as usize) < nlink {
+                buf_printf!(&mut out.buf, "/Dest [%d 0 R /Fit] >>\nendobj\n", 4 + 3 * tos[k as usize]);
+            } else {
+                let to = pl.typed.webs[k as usize - nlink].0.replace('(', "\\(").replace(')', "\\)");
+                buf_printf!(&mut out.buf, "/A << /S /URI /URI (%s) >> >>\nendobj\n", &to);
+            }
         }
         let mut content = String::new();
         let cl = csnprintf!(&mut content, 128, "q %.2f 0 0 %.2f 0 0 cm /Im0 Do Q\n", pw, ph);
         out.obj(cobj);
-        buf_printf!(&mut out.buf, "<< /Length %d >>\nstream\n%s\nendstream\nendobj\n", cl, &content);
+        if typed {
+            let mut c = Buf::default();
+            buf_append(&mut c, content.as_bytes());
+            letters.show(&pl.typed.runs, dpi, ph, &mut c);
+            let Some(z) = zlib_compress(&c.data).filter(|_| !c.err) else {
+                rc = -1;
+                break;
+            };
+            buf_printf!(&mut out.buf, "<< /Filter /FlateDecode /Length %d >>\nstream\n", z.len() as i32);
+            for piece in z.pieces() {
+                buf_append(&mut out.buf, piece);
+            }
+            buf_printf!(&mut out.buf, "\nendstream\nendobj\n");
+        } else {
+            buf_printf!(&mut out.buf, "<< /Length %d >>\nstream\n%s\nendstream\nendobj\n", cl, &content);
+        }
         out.obj(iobj);
         buf_printf!(
             &mut out.buf,
@@ -727,6 +772,13 @@ pub fn export_notebook_pdf_to(nb: &NotebookInfo, dpi: f32, sink: &mut dyn Sink, 
             buf_printf!(&mut out.buf, " /Dest [%d 0 R /Fit] >>\nendobj\n", 4 + 3 * named[k as usize]);
         }
     }
+    if rc == 0 && font != 0 {
+        for k in 0..PDF_FONT_OBJECTS {
+            out.obj(font + k);
+            letters.font_object(k, font, &mut out.buf);
+            buf_printf!(&mut out.buf, "endobj\n");
+        }
+    }
     nav_free(&mut nav);
     if rc == 0 && out.here() > PDF_MAX_BYTES {
         rc = -1; // (an offset the xref cannot write: the PDF fails, never a broken one handed over as good)
@@ -757,18 +809,19 @@ fn page_image(nb: &NotebookInfo, index: i32, dpi: f32, cache: &mut Option<PdfCac
     // make the picture drawn from the old page pass for the new one's)
     let stamp = cache.as_ref().map(|c| c.stamp_of(nb, pid));
     if let Some(img) = cache.as_mut().zip(stamp.as_ref()).and_then(|(c, st)| c.get(nb, pid, st)) {
-        // A page with no links needs no reading: its image is all the PDF takes from it.
+        // A page with no links and nothing typed needs no reading: its image is all the PDF takes from it. (Whether
+        // anything is typed on it is at the end of its file: page_file_text.)
         let mut first = 0;
         pl.n = 0;
         pl.doc.clear();
-        if nav_links_of(pl.nav, pid, &mut first) > 0 || !doclinks_of(pl.docs, pid).is_empty() {
+        pl.typed = PageTyped::default();
+        if nav_links_of(pl.nav, pid, &mut first) > 0 || !doclinks_of(pl.docs, pid).is_empty() || !crate::textfind::page_file_text(&crate::store::page_path(nb, pid)).is_empty() {
             let mut p: Option<Box<Page>> = None;
             if store_read_page(nb, index, &mut p) != 0 {
                 return None;
             }
             let p = p?;
-            pl.n = nav_link_areas(pl.nav, &p, pid, NAV_LINK_MIN_MM * dpi / 25.4, &mut pl.links, &mut pl.areas);
-            pl.doc = doclinks_targets(pl.docs, &p, pid);
+            pl.of(&p, pid, dpi);
             page_free(p);
         }
         return Some(img);
@@ -1186,11 +1239,16 @@ fn notebook_into_zip(nb: &NotebookInfo, dpi: f32, z: &mut ZipWriter, prefix: &st
     if zip_add_stream(z, &name, &mut |s| export_notebook_pdf_to(nb, dpi, s, PdfCacheMode::Read, None)) != 0 {
         return -1;
     }
+    // What is typed on its pages, as Markdown beside the PDF (pagemd.rs); no such entry where nothing is.
+    if let Some(md) = notebook_md(nb, pngs) {
+        csnprintf!(&mut name, 600, "%s%s.md", &dirp, &safe);
+        zip_add(z, &name, md.as_bytes(), true);
+    }
     if pngs {
         for i in 0..nb.npages() {
             let mut png = Buf::default();
             if export_page_png(nb, i, dpi, &mut png) == 0 {
-                csnprintf!(&mut name, 600, "%spage-%03d.png", &dirp, i + 1);
+                csnprintf!(&mut name, 600, "%s%s", &dirp, &page_png_name(i as usize));
                 zip_add(z, &name, &png.data, false);
             }
             buf_free(&mut png);
@@ -1199,7 +1257,7 @@ fn notebook_into_zip(nb: &NotebookInfo, dpi: f32, z: &mut ZipWriter, prefix: &st
     add_raw_files(nb, z, &dirp)
 }
 
-/// Notebook zip: "<name>/<name>.pdf", "<name>/page-001.png"..., "<name>/raw/" (notebook.ini + .qpg,
+/// Notebook zip: "<name>/<name>.pdf", "<name>/<name>.md" where something is typed on its pages, "<name>/page-001.png"..., "<name>/raw/" (notebook.ini + .qpg,
 /// nav.ini section names, links.ini links, and bg/ with the notebook's image papers: <id>.png,
 /// index.ini, pages.ini).
 pub fn export_notebook_zip(nb: &NotebookInfo, dpi: f32, z: &mut ZipWriter, prefix: &str) -> i32 {

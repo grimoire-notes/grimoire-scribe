@@ -23,7 +23,8 @@ On a network only you use, **Trusted network: no pairing code** on the same page
 any browser on the network can then open Share while the Share screen is open, with no code.
 
 - every folder and notebook with a thumbnail
-- per notebook: **PDF**, **ZIP** (PDF + one PNG per page + the raw files), **Effects** (below),
+- per notebook: **PDF**, **ZIP** (PDF + one PNG per page + the raw files, and the typed text as Markdown where there is
+  any), **Effects** (below), on its own page **Text (Markdown)** where something is typed on its pages,
   and a reader with one page at a time, a page counter and direct number entry at the top
 - per folder: a zip; at the top: **Download everything**
 
@@ -86,9 +87,9 @@ SSH mode rsyncs `/mnt/us/grimoire/notebooks/` from `$GRIMOIRE_HOST` (default `ki
 `~/Library/Caches/grimoire`, then runs `build/host/grimoire-export` (`make tools`). It is
 incremental: only notebooks changed since their last export are rendered again.
 
-`grimoire-export [--png] [--zip] [--force] <grimoire-root> <out-dir>` also works on any copy of the
+`grimoire-export [--png] [--zip] [--md] [--force] <grimoire-root> <out-dir>` also works on any copy of the
 `grimoire` folder, e.g. one copied off over USB. Build it from the same release as the Grimoire on
-your Kindle (`make tools` again after an update).
+your Kindle (`make tools` again after an update). `--md` adds `<notebook>.md` where something is typed on the pages.
 
 ## KOReader
 

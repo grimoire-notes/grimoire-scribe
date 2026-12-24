@@ -210,6 +210,15 @@ pub struct Settings {
     /// only, each once (settings.ini panel_tools=, their names comma-separated).
     pub pins: [ToolKind; PANEL_PINS_MAX],
     pub npins: i32,
+    /// the Text tool is pinned to the panel too, under the pens (`panel_text`, issue #405): it takes one of the
+    /// PANEL_PINS_MAX places
+    pub pin_text: bool,
+    /// how the next box of typed text starts, as the last one was set (issue #405): the letters' size in hundredths of a
+    /// millimetre (`text_size`; 0: 4.2 mm), the face (`text_face`, pagetext.rs TEXT_FACES) and the side the lines are set
+    /// at (`text_align`: 0 left, 1 center, 2 right)
+    pub text_size: i32,
+    pub text_face: i32,
+    pub text_align: i32,
     /// The pen in use when the eraser was last picked on the panel, a tool id or -1 for none: where
     /// a tap on the eraser in use goes back to while that pen is still on the panel.
     pub before_eraser: i32,
@@ -1452,7 +1461,7 @@ pub fn store_source_ok(key: &str) -> bool {
     source_ok(key.as_bytes())
 }
 
-fn page_path(nb: &NotebookInfo, pid: u32) -> String {
+pub(crate) fn page_path(nb: &NotebookInfo, pid: u32) -> String {
     cformat!("%s/notebooks/%s/p%u.qpg", &g_root(), &nb.id, pid)
 }
 
@@ -3512,7 +3521,8 @@ fn copied_picture_key(src_ix: &BgIndex, src_id: &str, pic: u32, data: Option<&[u
 /// would need a new id is refused. A page on a Custom layout takes its layout into dst's layouts/ the
 /// same way (layoutstore.rs lyt_copy_across: claimed there by its content, the copy's value and `lout`
 /// chunk pointed at dst's id, the page then written from what was read; a read-only page that would
-/// need that is refused, and a layout file the copy wrote goes with it on a failure). Then dst's
+/// need that is refused, and a layout file the copy wrote goes with it on a failure). A page with typed
+/// text whose links go to pages copied with it has those links sent to the copies (issue #405). Then dst's
 /// bg/index.ini and bg/pages.ini, and last its notebook.ini, which lists the copies. 0 with `out`
 /// (one PageCopy per page, in order) and dst updated; -1 with dst as it was and no page file left
 /// behind.
@@ -3537,6 +3547,7 @@ pub fn store_copy_pages_to(src: &NotebookInfo, pids: &[u32], dst: &mut NotebookI
     let mut written: Vec<String> = Vec::new(); // page files and pictures this copy made, for a failure
     let mut papers: Vec<PaperKind> = Vec::new();
     let mut next = dst.next_page_id;
+    let mut typed: Vec<usize> = Vec::new(); // the copies whose typed text links to a page copied with them
     // (a failure takes back every file this copy wrote, and says nothing was copied)
     macro_rules! bail {
         () => {{
@@ -3668,7 +3679,25 @@ pub fn store_copy_pages_to(src: &NotebookInfo, pids: &[u32], dst: &mut NotebookI
         written.push(copy);
         next = to + 1;
         papers.push(paper);
+        if !pg.readonly && page_text_links_among(&pg, src.id.as_str(), pids) {
+            typed.push(out.len());
+        }
         out.push(PageCopy { from: pid, to, erased });
+    }
+    // Typed text names the page a link goes to, so between pages copied together it names the copies, as a link in
+    // links.ini does (nav_copy_pages_across): those pages are written again now that every copy has its id.
+    let copies: Vec<(u32, u32)> = out.iter().map(|c| (c.from, c.to)).collect();
+    for k in typed {
+        work_pump();
+        let path = cformat!("%s/notebooks/%s/p%u.qpg", &g_root(), &dst.id, out[k].to);
+        let mut p: Option<Box<Page>> = None;
+        if page_deserialize(&read_file_max(&path, PAGE_FILE_MAX).unwrap_or_default(), &mut p) != 0 {
+            bail!();
+        }
+        let Some(mut pg) = p else { bail!() };
+        if page_text_links_to_copies(&mut pg, src.id.as_str(), dst.id.as_str(), &copies) && write_page_at(&path, &pg) != 0 {
+            bail!();
+        }
     }
     let new_ids: Vec<u32> = out.iter().map(|c| c.to).collect();
     if ix_changed && bgindex_save(&dst_bg, &dst_ix) != 0 {
@@ -3713,8 +3742,10 @@ fn scale_page(p: &mut Page, w: i32, h: i32) {
             stroke_append(s, &q, dpi);
         }
     }
+    page_text_scale(p, sx, sy); // (typed text goes with the ink)
     p.w = w;
     p.h = h;
+    page_text_follow_paper(p, dpi); // (a layout's regions are placed in mm, not scaled)
 }
 
 /// The page at w x h, the notebook's page size (store_notebook_page_size): a page file of another
@@ -4223,20 +4254,29 @@ pub fn page_serialize(p: &Page, out: &mut Vec<u8>) -> i32 {
     }
     // The chunks that followed the strokes, as they were read; but the user layers' `layr` as the page has it now
     // (layr_data), in the place the chunk had among them (after them for a new one), and gone once no layer is hidden or
-    // named. No other chunk is written by this version.
-    match p.layers.as_deref() {
-        None => w.extend_from_slice(&p.tail),
-        Some(_) => {
-            let (a, b) = tail_layr_span(&p.tail).unwrap_or((p.tail.len(), p.tail.len()));
-            w.extend_from_slice(&p.tail[..a]);
-            if let Some(d) = layr_data(p) {
-                w.extend_from_slice(LAYR_TAG);
-                w_u32(&mut w, d.len() as u32);
-                w.extend_from_slice(&d);
-            }
-            w.extend_from_slice(&p.tail[b..]);
-        }
+    // named; and the typed text's `TEXT` (pagetext.rs) the same way, gone with the page's last box. No other chunk is
+    // written by this version.
+    let end = (p.tail.len(), p.tail.len());
+    let mut own: Vec<((usize, usize), &[u8; 4], Option<Vec<u8>>)> = Vec::new();
+    if p.layers.is_some() {
+        own.push((tail_layr_span(&p.tail).unwrap_or(end), LAYR_TAG, layr_data(p)));
     }
+    let text_at = tail_chunk(&p.tail, TEXT_TAG);
+    if p.text.is_some() || text_at.is_some() {
+        own.push((text_at.unwrap_or(end), TEXT_TAG, p.text.as_ref().map(|t| text_chunk(t.boxes()))));
+    }
+    own.sort_by_key(|o| o.0);
+    let mut at = 0;
+    for ((a, b), tag, data) in own {
+        w.extend_from_slice(&p.tail[at..a]);
+        if let Some(d) = data {
+            w.extend_from_slice(tag);
+            w_u32(&mut w, d.len() as u32);
+            w.extend_from_slice(&d);
+        }
+        at = b;
+    }
+    w.extend_from_slice(&p.tail[at..]);
     *out = w;
     0
 }
@@ -4440,10 +4480,11 @@ fn tag_char(c: u8, first: bool) -> bool {
 }
 
 /// The chunks after the last stroke, to the end of the file: u32 tag (four ASCII letters or digits,
-/// the first a letter), u32 length, the bytes. This version knows no chunk. One whose tag starts
-/// with a lowercase letter is safe to copy: carried, written back as it was. One starting with an
-/// uppercase letter is critical, and like bytes that are not chunks, makes the page read-only.
-/// The whole tail is kept either way. Returns why the page is read-only, or None.
+/// the first a letter), u32 length, the bytes. One whose tag starts with a lowercase letter is safe
+/// to copy: carried, written back as it was. One starting with an uppercase letter is critical, and
+/// like bytes that are not chunks, makes the page read-only, but `TEXT` where this version reads all
+/// of it (the page's typed text, pagetext.rs). The whole tail is kept either way. Returns why the
+/// page is read-only, or None.
 fn read_tail(r: &mut R, p: &mut Page) -> Option<String> {
     if r.pos >= r.n {
         return None;
@@ -4471,7 +4512,16 @@ fn read_tail(r: &mut R, p: &mut Page) -> Option<String> {
         if clen as usize > r.n - r.pos - 8 {
             return Some("a chunk longer than the file".to_string());
         }
-        if c[0].is_ascii_uppercase() {
+        if &c[..4] == TEXT_TAG {
+            if p.text.is_some() {
+                return Some("typed text twice".to_string());
+            }
+            let t = text_read(&c[8..8 + clen as usize]);
+            p.text = t.text.map(Box::new);
+            if let Some(why) = t.readonly {
+                return Some(why.to_string());
+            }
+        } else if c[0].is_ascii_uppercase() {
             // (the tag is four ASCII letters or digits: tag_char)
             return Some(cformat!(
                 "a chunk this version does not know (%.4s)",
@@ -4651,6 +4701,32 @@ fn page_parse_in(buf: &[u8], out: &mut Option<Box<Page>>, quiet: bool, pump: boo
     0
 }
 
+/// Where the strokes of a page file end and its chunks begin, none of them read: only their counts are. None for a file
+/// that is no page of a version this build reads.
+pub fn page_strokes_end(buf: &[u8]) -> Option<usize> {
+    let u16_at = |i: usize| Some(u16::from_le_bytes(buf.get(i..i + 2)?.try_into().ok()?));
+    let u32_at = |i: usize| Some(u32::from_le_bytes(buf.get(i..i + 4)?.try_into().ok()?));
+    if buf.get(..4)? != b"QPG1" {
+        return None;
+    }
+    // (version, paper, width, height; version 2 has the paper once more, in 32 bits)
+    let mut at = match u16_at(4)? {
+        1 => 16,
+        2 => 20,
+        _ => return None,
+    };
+    let strokes = u32_at(at)? as usize;
+    at += 4;
+    if strokes > PAGE_STROKES_MAX {
+        return None;
+    }
+    for _ in 0..strokes {
+        let points = u32_at(at + STROKE_HEADER_BYTES - 4)? as usize;
+        at = at.checked_add(STROKE_HEADER_BYTES)?.checked_add(points.checked_mul(POINT_BYTES)?)?;
+    }
+    (at <= buf.len()).then_some(at)
+}
+
 /// Page caps (docs/FORMAT.md, Pages too heavy to show), sized from real notebooks: the largest page file measured is
 /// 4.4 MB, the most strokes on a page 1,795, the most points 240,789 and the most in one stroke 12,934. A page past one is too heavy to
 /// show (Page.heavy), found out before anything is taken for it: the file's size before it is read, the strokes' and
@@ -4687,6 +4763,7 @@ pub fn page_heavy_check(p: &mut Page, dpi: f32, quiet: bool) -> bool {
         return false;
     }
     p.strokes = Vec::new();
+    p.text = None;
     p.readonly = true;
     p.heavy = true;
     if !quiet {
@@ -5933,6 +6010,10 @@ fn settings_cb(s: &mut Settings, k: &[u8], v: &[u8]) -> bool {
         b"eraser_mode" => s.eraser_mode = keep_int("eraser_mode", v, 0, 2),
         b"white" => s.white = keep_bool("white", v),
         b"panel_tools" => pins_kv(s, "panel_tools", v),
+        b"panel_text" => s.pin_text = keep_bool("panel_text", v),
+        b"text_size" => s.text_size = keep_int("text_size", v, 0, 3000),
+        b"text_face" => s.text_face = keep_named("text_face", v, &crate::pagetext::TEXT_FACES),
+        b"text_align" => s.text_align = keep_int("text_align", v, 0, 2),
         b"status_on" => s.status_on = keep_bool("status_on", v),
         b"status_in_notebooks" => s.status_in_notebooks = keep_bool("status_in_notebooks", v),
         b"status_size" => s.status_size = keep_int("status_size", v, 0, 2),
@@ -6431,7 +6512,7 @@ fn saved_pens_finish(s: &mut Settings) {
         let Some(id) = saved_pen_number(w) else { continue };
         if settings_saved_find(s, id).is_some()
             && !settings_saved_pinned(s, id)
-            && ((s.npins.max(0) + s.nsaved_pins) as usize) < PANEL_PINS_MAX
+            && ((s.npins.max(0) + s.nsaved_pins + s.pin_text as i32) as usize) < PANEL_PINS_MAX
         {
             s.saved_pins[s.nsaved_pins as usize] = id;
             s.nsaved_pins += 1;
@@ -6464,6 +6545,11 @@ fn saved_pens_put(s: &Settings, b: &mut Vec<u8>) {
         }
     }
     put_unless_default(b, "panel_saved_pens", &settings_saved_pins_text(s), "");
+    put_unless_default(b, "panel_text", if s.pin_text { "1" } else { "0" }, "0");
+    put_unless_default(b, "text_size", &s.text_size.to_string(), "0");
+    let faces = &crate::pagetext::TEXT_FACES;
+    put_unless_default(b, "text_face", faces[(s.text_face.max(0) as usize).min(faces.len() - 1)], faces[0]);
+    put_unless_default(b, "text_align", &s.text_align.to_string(), "0");
 }
 
 /// How many saved pens there are (Settings.nsaved, within its array).
@@ -6632,7 +6718,16 @@ pub fn settings_saved_pin_tool(s: &Settings, t: ToolKind) -> bool {
 
 /// The panel's pins, the tools' and the saved pens' together: at most PANEL_PINS_MAX.
 pub fn settings_pins_total(s: &Settings) -> i32 {
-    (s.npins.max(0) + s.nsaved_pins.max(0)).min(PANEL_PINS_MAX as i32)
+    (s.npins.max(0) + s.nsaved_pins.max(0) + s.pin_text as i32).min(PANEL_PINS_MAX as i32)
+}
+
+/// The Text tool pinned after the pens, or unpinned: false where the panel has no place left (settings_toggle_pin's).
+pub fn settings_toggle_text_pin(s: &mut Settings) -> bool {
+    if !s.pin_text && settings_pins_total(s) >= PANEL_PINS_MAX as i32 {
+        return false;
+    }
+    s.pin_text = !s.pin_text;
+    true
 }
 
 /// longer than any language= this build can use

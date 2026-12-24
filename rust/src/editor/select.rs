@@ -72,6 +72,8 @@ pub(super) enum SelBtn {
     Restyle,
     /// Save sticker (issue #403): the selection, lifted as Copy lifts it, saved into the sticker library
     SaveSticker,
+    /// Turn into text (issue #405): the selected handwriting is read, and typed text stands in its place
+    ToText,
 }
 
 /// The bar's second row under a selection, in its order: Apply pen (issue #398), Save sticker (issue #403), then the
@@ -135,8 +137,13 @@ pub(super) struct SelMode {
     pub(super) ids: Vec<StrokeId>,
     /// the carried links, as they are now
     links: Vec<NavLink>,
-    /// the box of the selected ink and its link areas, page px
+    /// the boxes of typed text it takes (issue #405), by id: the selection's, and while the lasso is drawn those it would
+    /// take now
+    pub(super) text: Vec<u32>,
+    /// the box of the selected ink and its link areas, and of its text's words, page px
     pub(super) box_: Rect,
+    /// the same without the text (empty: there is text alone): what a turn turns, as text is never turned
+    ink_box: Rect,
     /// a drag: where it began (page px) and how far it has moved the box (whole page px)
     drag_from: (f32, f32),
     pub(super) drag: (i32, i32),
@@ -371,13 +378,16 @@ fn sel_ref(a: &App) -> &SelMode {
     &ed_ref(a).sel
 }
 
-/// The selection's indices on the open page, ascending; None when there is none or it no longer holds
-/// (another page, or one of its strokes is gone).
+/// The selection's indices on the open page, ascending (none for one of typed text alone); None when there is no
+/// selection or it no longer holds (another page, or one of its strokes or boxes is gone).
 fn sel_indices(s: &EditorState) -> Option<Vec<usize>> {
-    if (s.sel.ids.is_empty() && s.sel.plan.is_empty()) || s.sel.pid != s.open_pid() {
+    if !(sel_has_ink(s) || !s.sel.text.is_empty()) || s.sel.pid != s.open_pid() {
         return None;
     }
     let p = s.open_page()?;
+    if s.sel.text.iter().any(|&id| page_text_get(p, id).is_none()) {
+        return None;
+    }
     if !s.sel.plan.is_empty() && plan_indices(s).is_none() {
         return None;
     }
@@ -388,6 +398,24 @@ fn sel_indices(s: &EditorState) -> Option<Vec<usize>> {
         }
     }
     (out.len() == s.sel.ids.len()).then_some(out)
+}
+
+/// Whether the selection takes ink, and not typed text alone, which cannot be turned, flipped, given the pen or saved as a
+/// sticker (its bar has no second row).
+fn sel_has_ink(s: &EditorState) -> bool {
+    !s.sel.ids.is_empty() || !s.sel.plan.is_empty()
+}
+
+/// The selection's box made again from its ink's and its words as they are on the page now.
+fn sel_box_set(s: &mut EditorState, ink: Rect) {
+    let words = s.open_page().map_or(RECT_EMPTY, |p| page_text_words_of(p, &s.sel.text, store_dpi()));
+    s.sel.ink_box = ink;
+    s.sel.box_ = rect_intersect(rect_union(ink, words), Rect { x: 0, y: 0, w: s.pgw, h: s.pgh });
+}
+
+/// The frame shown round the words of box `id`, taken or about to be: its page rect (empty: the page has it no more).
+fn text_frame(s: &EditorState, id: u32) -> Rect {
+    s.open_page().map_or(RECT_EMPTY, |p| page_text_words_of(p, &[id], store_dpi()))
 }
 
 /// Pixel art (issue #406): the cell size the selection's cell strokes share (lasso.rs cells_steps): None with none,
@@ -456,7 +484,9 @@ fn overlay_rect(a: &App) -> Rect {
     let mut r = if bar_hidden(m) { RECT_EMPTY } else { m.bar };
     if m.state != SelState::Armed && !rect_is_empty(m.box_) {
         if let Some(off) = outline_off(m) {
-            let handles = if handles_shown(ed_ref(a)) { resize_handle_size() / 2 + ui_px(2.0) } else { 0 };
+            // (a drag has them on the screen until its first move is shown, and a quick one ends before that)
+            let unmoved = m.state == SelState::Dragging && !m.dv.moving;
+            let handles = if unmoved || handles_shown(ed_ref(a)) { resize_handle_size() / 2 + ui_px(2.0) } else { 0 };
             r = rect_union(r, rect_inflate(box_at(ed_ref(a), m.box_, off), link_band() + ui_px(4.0) + handles));
         }
     }
@@ -500,15 +530,26 @@ fn box_at(s: &EditorState, r: Rect, off: (i32, i32)) -> Rect {
     box_screen(s, Rect { x: r.x + off.0, y: r.y + off.1, ..r })
 }
 
-/// What the selection's outline draws with its box at `off`: the box's dithered band (as the link lasso's)
-/// and its carried link areas' thinner ones, each (rect, band, halo) for canvas_dither_rect, screen px.
+/// What the selection's outline draws with its box at `off`: the box's dithered band (as the link lasso's), its
+/// carried link areas' thinner ones and, beside ink or another box, those round each text's words, each (rect, band,
+/// halo) for canvas_dither_rect, screen px.
 fn outline_shapes(s: &EditorState, off: (i32, i32)) -> Vec<(Rect, i32, i32)> {
     let mut v = Vec::with_capacity(1 + s.sel.links.len());
     v.push((rect_inflate(box_at(s, s.sel.box_, off), ui_px(6.0)), link_band(), ui_px(1.0)));
     for l in s.sel.links.iter().filter(|l| l.has_area) {
         v.push((box_at(s, l.area, off), ui_px(2.0), ui_px(1.0)));
     }
+    if s.sel.resize_handle == 0 && (sel_has_ink(s) || s.sel.text.len() > 1) {
+        for r in s.sel.text.iter().map(|&id| text_frame(s, id)).filter(|&r| !rect_is_empty(r)) {
+            v.push(frame_shape(box_at(s, r, off)));
+        }
+    }
     v
+}
+
+/// A text's frame on the screen for canvas_dither_rect, its words at r: as wide as the halo ink has.
+fn frame_shape(r: Rect) -> (Rect, i32, i32) {
+    (rect_inflate(r, ui_px(3.0) + halo_px()), halo_px(), 0)
 }
 
 /// The outline with its box at `off`, onto the screen where r meets the page's part of it (lasso_clip).
@@ -621,8 +662,11 @@ fn layout_bar(a: &mut App) {
     let mw = ui_px(360.0); // (the mode button: its longer names)
     let bh = ui_px(100.0);
     let m = ui_px(15.0);
-    // (with a selection, a second row under the buttons: the turns', issue #375)
-    let rows = if selected { 2 } else { 1 };
+    // (with ink selected, a second row under the buttons: the turns', issue #375)
+    let second = selected && sel_has_ink(s);
+    // (and a third, one button wide, where a recognizer is installed: Turn into text, issue #405)
+    let third = second && crate::hwrselect::ink_reader_ready();
+    let rows = 1 + second as i32 + third as i32;
     let h = rows * bh + (rows + 1) * m;
     let n = kinds.len() as i32;
     // (under the box where the screen shows it)
@@ -671,7 +715,7 @@ fn layout_bar(a: &mut App) {
             (r, b)
         })
         .collect();
-    if selected {
+    if second {
         // Apply pen and the turns share the bar's width, each in proportion to the width its label needs at the
         // usual size, the last one ending where the row above does; sel_draw draws their labels at the one size
         // the tightest needs, so where the bar is wide enough every label shows at the usual size, and where it
@@ -712,6 +756,9 @@ fn layout_bar(a: &mut App) {
             s.sel.btns.push((Rect { x: at, y: ty, w: end - at, h: bh }, b));
             at = end + m;
         }
+        if third {
+            s.sel.btns.push((Rect { x: x + m, y: ty + bh + m, w: w - 2 * m, h: bh }, SelBtn::ToText));
+        }
     }
 }
 
@@ -723,9 +770,12 @@ fn btn_on(s: &EditorState, st: &Settings, b: SelBtn) -> bool {
         let (t, p) = restyle_pen(st);
         return sel_ink(s).iter().any(|x| restyle_changes(x, t, &p));
     }
+    if b == SelBtn::ToText {
+        return s.rt.asked.is_none();
+    }
     match btn_turn(b) {
         Some(t) if t.swaps() => {
-            let bx = s.sel.box_;
+            let bx = s.sel.ink_box;
             !rect_is_empty(bx) && bx.h <= s.pgw && bx.w <= s.pgh
         }
         _ => true,
@@ -763,6 +813,9 @@ fn btn_label(b: SelBtn) -> &'static str {
         // Apply pen and the turns as they are): saves a copy of the selected ink into the sticker library (the
         // Stickers sheet of the tool picker), to place again on any page.
         SelBtn::SaveSticker => c_("select", "Save sticker"),
+        // TRANSLATORS: Select mode's bar, a button as wide as the bar (about 1300 px at 44 px), only where a package that
+        // reads handwriting is installed: the selected handwriting is read and typed text takes its place.
+        SelBtn::ToText => c_("select", "Turn into text"),
     }
 }
 
@@ -800,6 +853,7 @@ pub(super) fn sel_draw(a: &mut App, r: Rect) {
     if st == SelState::Off || st == SelState::Lasso || sel_ref(a).quiet || !ed_ref(a).open || sheet_open(ed_ref(a)) || ed_ref(a).peek.active {
         if st == SelState::Lasso {
             sel_draw_lasso(a, r);
+            sel_draw_frames(a, r);
         }
         return;
     }
@@ -820,7 +874,9 @@ pub(super) fn sel_draw(a: &mut App, r: Rect) {
     }
     canvas_set_clip(&mut a.screen, r);
     let s = ed_ref(a);
-    let (bar, btns, nlinks) = (s.sel.bar, s.sel.btns.clone(), s.sel.links.len());
+    // (the links that go along: those drawn, and those typed in its text)
+    let typed = s.nav.links.iter().filter(|l| l.pid == s.sel.pid && l.typed.is_some_and(|t| s.sel.text.contains(&t.text_box))).count();
+    let (bar, btns, nlinks) = (s.sel.bar, s.sel.btns.clone(), s.sel.links.len() + typed);
     let drawn = !hidden && rect_overlaps(r, bar);
     // (only for a bar drawn: Apply pen's looks at every selected stroke)
     let on: Vec<bool> = if drawn { btns.iter().map(|&(_, b)| btn_on(s, &a.settings, b)).collect() } else { Vec::new() };
@@ -877,6 +933,19 @@ fn sel_draw_lasso(a: &mut App, r: Rect) {
     a.screen.clip = clip;
 }
 
+/// The frames round the words of the boxes the lasso being drawn would take.
+fn sel_draw_frames(a: &mut App, r: Rect) {
+    let s = ed_ref(a);
+    let shapes: Vec<(Rect, i32, i32)> = s.sel.text.iter().map(|&id| text_frame(s, id)).filter(|&q| !rect_is_empty(q)).map(|q| frame_shape(box_screen(s, q))).collect();
+    let clip = a.screen.clip;
+    let c = rect_intersect(r, lasso_clip(a));
+    canvas_set_clip(&mut a.screen, c);
+    for (b, t, h) in shapes {
+        canvas_dither_rect(&mut a.screen, b, t, h);
+    }
+    a.screen.clip = clip;
+}
+
 // ---- entering and leaving ----
 
 /// The `select` action and the tool picker's Select: into Select mode, or out of it.
@@ -908,6 +977,12 @@ pub(super) fn sel_exact_action(a: &mut App) {
 }
 
 fn sel_enter(a: &mut App, held: bool) {
+    // (picked, it takes the Text tool's place; held on the pen's button only for as long)
+    if held {
+        text_leave(a);
+    } else {
+        text_off(a);
+    }
     lm_drop(ed(a));
     let s = ed(a);
     s.sel = SelMode { state: SelState::Armed, by_hold: held, holding: held, ..Default::default() };
@@ -993,7 +1068,9 @@ pub(super) fn sel_deselect(a: &mut App) {
     s.sel.plan.clear();
     s.sel.kept.clear();
     s.sel.links.clear();
+    s.sel.text.clear();
     s.sel.box_ = RECT_EMPTY;
+    s.sel.ink_box = RECT_EMPTY;
     s.sel.drag = (0, 0);
     s.sel.turned = None;
     s.sel.dv = DragView::default(); // (a drag ended by Back, an undo...: its copy of the screen goes)
@@ -1068,6 +1145,12 @@ pub(super) fn sel_takes(s: &EditorState, pen: bool, x: f32, y: f32) -> bool {
         }
         _ => true,
     }
+}
+
+/// Whether Select mode's bar is at screen point (x, y): on a small screen it is wider than the room beside the toolbar
+/// and lies over it, and takes what is on it.
+pub(super) fn sel_bar_at(s: &EditorState, x: f32, y: f32) -> bool {
+    s.lm.state == LmState::Off && matches!(s.sel.state, SelState::Armed | SelState::Selected) && !s.sel.area && rect_contains(s.sel.bar, x as i32, y as i32)
 }
 
 /// Whether screen point (x, y) is where a down drags the selection: its box and a margin.
@@ -1200,10 +1283,11 @@ fn lasso_begin_at(s: &mut EditorState, px: f32, py: f32, finger: bool, t: u32, d
     s.sel.exact |= s.sel.area; // (the eraser's Area loop always erases exactly what it encloses)
     s.sel.kept.clear();
     s.sel.plan.clear();
+    s.sel.text.clear();
     s.sel.visible.borrow_mut().clear();
     s.sel.halo_found.set(0);
     let pid = s.open_pid();
-    let links: Vec<NavLink> = s.nav.links.iter().filter(|l| l.pid == pid).copied().collect();
+    let links: Vec<NavLink> = s.nav.links.iter().filter(|l| l.pid == pid && l.typed.is_none()).copied().collect();
     s.sel.live = match s.open_page() {
         Some(p) if !s.sel.pts.is_empty() => {
             let mut lv = LassoLive::new(p, &links, dpi, (px, py));
@@ -1446,6 +1530,20 @@ fn preview_fold(a: &mut App, t: u32, show: bool) {
             Some((rects, area))
         }
     };
+    // (the boxes of text it would take now: those that came or went, their frames)
+    let out = out.map(|(mut rects, mut area)| {
+        let now = match s.open_page().filter(|p| p.text.is_some() && !s.sel.area) {
+            Some(p) => Lasso::new(&pts).map_or(Vec::new(), |l| lasso_text(p, &l, dpi)),
+            None => Vec::new(),
+        };
+        for &id in s.sel.text.iter().filter(|id| !now.contains(id)).chain(now.iter().filter(|id| !s.sel.text.contains(id))) {
+            let (r, band, _) = frame_shape(box_screen(s, text_frame(s, id)));
+            rects.push(rect_inflate(r, 1));
+            area += 2 * (r.w + r.h) as i64 * band as i64;
+        }
+        s.sel.text = now;
+        (rects, area)
+    });
     s.sel.pts = pts;
     let Some((rects, area)) = out else {
         // (the page changed under the lasso: no preview; its halos go)
@@ -1511,6 +1609,7 @@ fn merge_rects(mut v: Vec<Rect>, max: usize, near: i32) -> Vec<Rect> {
 /// caller draws again.
 fn preview_end(s: &mut EditorState) -> Rect {
     s.sel.preview_seen = s.sel.preview_rect;
+    s.sel.text.clear();
     s.sel.live = None;
     s.sel.folded = 0;
     s.sel.halved = false;
@@ -1854,7 +1953,7 @@ fn lasso_done(a: &mut App) {
     s.sel.finger = false;
     let pid = s.open_pid();
     let lasso = Lasso::new(&pts);
-    let page_links: Vec<NavLink> = s.nav.links.iter().filter(|l| l.pid == pid).copied().collect();
+    let page_links: Vec<NavLink> = s.nav.links.iter().filter(|l| l.pid == pid && l.typed.is_none()).copied().collect();
     let t0 = now_ms();
     let mut reused = false;
     let exact = s.sel.exact || s.sel.area;
@@ -1873,6 +1972,10 @@ fn lasso_done(a: &mut App) {
         }
         _ => None,
     };
+    let texts = match (&lasso, s.open_page().filter(|p| p.text.is_some() && !s.sel.area)) {
+        (Some(l), Some(p)) => lasso_text(p, l, dpi),
+        _ => Vec::new(),
+    };
     let ms = now_ms().wrapping_sub(t0);
     s.sel.preview_reused = reused;
     if let Some(lv) = live.as_deref() {
@@ -1881,11 +1984,11 @@ fn lasso_done(a: &mut App) {
     let erasure_there = picked.as_ref().is_some_and(|p| p.1);
     // ink the page shows nothing of, alone in what the lasso took (no link with it): nothing to select, as round
     // empty paper (issue #205); beside ink that shows it is taken as before, and Copy, Cut and Delete carry it
-    let unseen = picked.as_ref().is_some_and(|(plan, _)| !plan.is_empty() && plan.links.is_empty() && !plan_shows(ed_ref(a), plan, dpi));
+    let unseen = picked.as_ref().is_some_and(|(plan, _)| !plan.is_empty() && plan.links.is_empty() && texts.is_empty() && !plan_shows(ed_ref(a), plan, dpi));
     if unseen {
         qlog!("lasso: only ink the page shows nothing of: nothing selected");
     }
-    let Some((plan, _)) = picked.filter(|(plan, _)| !plan.is_empty() && !unseen) else {
+    let Some((plan, _)) = picked.filter(|(plan, _)| !(plan.is_empty() && texts.is_empty()) && !unseen) else {
         ed(a).sel.lift_rect = drawn;
         redraw(a, drawn, RefreshMode::Ui);
         if sel_ref(a).area {
@@ -1917,14 +2020,14 @@ fn lasso_done(a: &mut App) {
         }
         None => Vec::new(),
     };
-    sel_take(s, plan, &page_links, pts);
+    sel_take(s, plan, &page_links, texts, pts);
     s.sel.visible_key.set(key);
     s.sel.visible.borrow_mut().extend(handed);
     if s.sel.area {
         area_erase(a, drawn, n, ncut);
         return;
     }
-    qlog!("lasso: select n=%d cut=%d links=%d exact=%d ms=%u", n as i32, ncut as i32, s.sel.links.len() as i32, exact as i32, ms);
+    qlog!("lasso: select n=%d cut=%d links=%d text=%d exact=%d ms=%u", n as i32, ncut as i32, s.sel.links.len() as i32, s.sel.text.len() as i32, exact as i32, ms);
     let quiet = std::mem::take(&mut s.sel.quiet);
     layout_bar(a);
     let r = rect_union(drawn, overlay_rect(a));
@@ -1949,9 +2052,9 @@ fn judge(p: &Page, links: &[NavLink], l: &Lasso, on: Vec<bool>, exact: bool, dpi
     plan
 }
 
-/// The selection becomes plan (made on the open page, whose links are `page_links`), its lasso `pts` kept
-/// for the mode button.
-fn sel_take(s: &mut EditorState, plan: CutPlan, page_links: &[NavLink], pts: Vec<(f32, f32)>) {
+/// The selection becomes plan (made on the open page, whose links are `page_links`) and the boxes `text`, its lasso
+/// `pts` kept for the mode button.
+fn sel_take(s: &mut EditorState, plan: CutPlan, page_links: &[NavLink], text: Vec<u32>, pts: Vec<(f32, f32)>) {
     let pid = s.open_pid();
     let p = s.open_page().unwrap();
     let ids: Vec<StrokeId> = plan.whole.iter().map(|&i| stroke_id(&p.strokes[i])).collect();
@@ -1979,8 +2082,9 @@ fn sel_take(s: &mut EditorState, plan: CutPlan, page_links: &[NavLink], pts: Vec
     s.sel.visible.borrow_mut().clear(); // (an exact-area piece freed since may share a new one's address)
     s.sel.plan = cut;
     s.sel.links = links;
+    s.sel.text = text;
     s.sel.kept = pts;
-    s.sel.box_ = rect_intersect(b, Rect { x: 0, y: 0, w: s.pgw, h: s.pgh });
+    sel_box_set(s, rect_intersect(b, Rect { x: 0, y: 0, w: s.pgw, h: s.pgh }));
     s.sel.drag = (0, 0);
     s.sel.turned = None;
 }
@@ -1998,16 +2102,18 @@ fn sel_mode_toggle(a: &mut App) {
     if s.sel.state == SelState::Selected && !s.sel.kept.is_empty() && sel_indices(s).is_some() {
         let pts = std::mem::take(&mut s.sel.kept);
         let pid = s.open_pid();
-        let page_links: Vec<NavLink> = s.nav.links.iter().filter(|l| l.pid == pid).copied().collect();
+        let page_links: Vec<NavLink> = s.nav.links.iter().filter(|l| l.pid == pid && l.typed.is_none()).copied().collect();
         let plan = match (Lasso::new(&pts), s.open_page()) {
             (Some(l), Some(p)) => Some(judge(p, &page_links, &l, lasso_enclosed(p, &l, dpi), now, dpi)),
             _ => None,
         };
+        // (its boxes of text are the same in both modes: none is ever cut)
+        let texts = std::mem::take(&mut s.sel.text);
         // (only ink the page shows nothing of, as in lasso_done: nothing, issue #205)
-        match plan.filter(|pl| !pl.is_empty() && (!pl.links.is_empty() || plan_shows(s, pl, dpi))) {
+        match plan.filter(|pl| !texts.is_empty() || !pl.is_empty() && (!pl.links.is_empty() || plan_shows(s, pl, dpi))) {
             Some(plan) => {
                 let (n, ncut) = (plan.taken(), plan.cut.len());
-                sel_take(s, plan, &page_links, pts);
+                sel_take(s, plan, &page_links, texts, pts);
                 qlog!("lasso: judged again n=%d cut=%d exact=%d", n as i32, ncut as i32, now as i32);
             }
             None => {
@@ -2537,6 +2643,7 @@ fn sel_button(a: &mut App, b: SelBtn) {
         }
         SelBtn::Restyle => sel_restyle(a),
         SelBtn::SaveSticker => sel_save_sticker(a),
+        SelBtn::ToText => sel_to_text(a),
     }
 }
 
@@ -2674,6 +2781,25 @@ fn place_fits(page: &Page, g: &Group, spot: Spot) -> bool {
     page_cost_with(page, &lasso_placed_strokes(g, spot, dpi), dpi) <= PAGE_COST_MAX
 }
 
+/// What `change` makes of the open page's boxes of text, inside a gesture's step: where the boxes `ids` drew before it, and
+/// where those it names do after, is drawn again. The page rect drawn.
+fn sel_text_change(a: &mut App, ids: &[u32], change: impl FnOnce(&mut Page, f32) -> Vec<u32>) -> Rect {
+    let dpi = a.dpi;
+    let s = ed(a);
+    let page = Rect { x: 0, y: 0, w: s.pgw, h: s.pgh };
+    let Some(p) = s.open_page_mut() else { return RECT_EMPTY };
+    let places = |p: &Page, ids: &[u32]| ids.iter().map(|&id| rect_intersect(page_text_bounds_of(p, &[id], dpi), page)).collect::<Vec<Rect>>();
+    let mut rects = places(p, ids);
+    let now = change(p, dpi);
+    rects.extend(places(p, &now));
+    let mut all = RECT_EMPTY;
+    for r in merge_rects(rects, 8, 0) {
+        draw_page(a, r);
+        all = rect_union(all, r);
+    }
+    all
+}
+
 /// The drag released: the selection moves by (dx, dy), one undo step (Move: the ink off its place, the
 /// group at the end of the page with its erasing, carried link areas moved).
 fn sel_move(a: &mut App, dx: i32, dy: i32) {
@@ -2713,7 +2839,8 @@ fn spot_box(b: Rect, spot: Spot) -> Rect {
 }
 
 /// The selection put by spot: moved (a drag released) or scaled (a resize released), one undo step: the ink
-/// off its place, the group at the end of the page with its erasing, carried link areas moved or scaled.
+/// off its place, the group at the end of the page with its erasing, carried link areas moved or scaled, and its
+/// typed text with it (pagetextdraw.rs page_text_placed).
 fn sel_place(a: &mut App, spot: Spot) {
     let from = sel_ref(a).box_;
     let _ = sel_place_from(a, spot, Turn::IDENT, from, None, None);
@@ -2726,7 +2853,8 @@ fn sel_place(a: &mut App, spot: Spot) {
 /// lifted at the selection's first turn, whose links are those the selection carries now as they were then);
 /// `from` is its box. With `pen` (Apply pen, issue #398; spot and turn none), the group's ink is restyled with that
 /// tool and pen feel instead (lasso_restyled), its links left as they are, and the selection's box is the restyled
-/// ink's. The group (at its source's coordinates, not turned) when it was put down; otherwise `base` back.
+/// ink's. The selection's typed text goes with a move and a resize; a turn and Apply pen leave it where it is, as it is.
+/// The group (at its source's coordinates, not turned) when it was put down; otherwise `base` back.
 fn sel_place_from(a: &mut App, spot: Spot, turn: Turn, from: Rect, base: Option<Group>, pen: Option<(ToolKind, ToolParams)>) -> Result<Group, Option<Group>> {
     let dpi = a.dpi;
     if refuse_readonly(a) {
@@ -2740,6 +2868,9 @@ fn sel_place_from(a: &mut App, spot: Spot, turn: Turn, from: Rect, base: Option<
     };
     let pid = s.open_pid();
     let t0 = now_ms();
+    let moved = base.is_none() && pen.is_none() && turn.is_ident();
+    let texts = if moved { s.sel.text.clone() } else { Vec::new() };
+    let ink_from = if moved { s.sel.ink_box } else { from };
     // pixel art's cells kept on their cells' middles wherever they go (issue #406)
     let spot = if pen.is_some() {
         spot
@@ -2816,6 +2947,20 @@ fn sel_place_from(a: &mut App, spot: Spot, turn: Turn, from: Rect, base: Option<
         page_render_tiles(&mut s.page_canvas, page, r, &m, dpi);
         dirty = r;
     }
+    // its text to its new place, before the ink is put down on the page as it then is
+    let was = text_was(s);
+    if !texts.is_empty() {
+        let put = |p: &mut Page, dpi: f32| {
+            for &id in &texts {
+                if let Some(b) = page_text_get(p, id).map(|b| page_text_placed(p, b, spot, dpi)) {
+                    let _ = page_text_set(p, b, dpi); // (the same text: there is room for it)
+                }
+            }
+            texts.clone()
+        };
+        dirty = rect_union(dirty, sel_text_change(a, &texts, put));
+    }
+    let s = ed(a);
     let src_ms = now_ms().wrapping_sub(t0);
     let t1 = now_ms();
     let paper = paper_for_place(s, dpi);
@@ -2834,6 +2979,7 @@ fn sel_place_from(a: &mut App, spot: Spot, turn: Turn, from: Rect, base: Option<
             if let Some(sp) = sp {
                 unsplice_plan(s, ip, sp);
             }
+            text_put_back(s, was);
             if !records.is_empty() {
                 for (b, _) in &records {
                     if let Some(b) = b {
@@ -2856,19 +3002,23 @@ fn sel_place_from(a: &mut App, spot: Spot, turn: Turn, from: Rect, base: Option<
     if n_added < want {
         draw_page(a, placed.drawn); // (a stroke the page could not take is not left on screen)
     }
+    text_redraw_under(a, n_added);
     let s = ed(a);
+    let (text, typed) = text_did(s, &was);
+    records.extend(typed);
     let link = (!records.is_empty()).then(|| LinkEdit { pid, records });
     let (hh, page) = hist_page(&mut s.hist, ih, ip);
+    let n = page.strokes.len();
     match sp {
         Some(sp) => {
             let (ix, gone, mut added_at) = spliced_history(sp, &idx, removed);
-            let n = page.strokes.len();
             added_at.extend(n - n_added..n);
-            history_push_lasso_at(hh, page, &ix, gone, &added_at, link);
+            history_push_lasso_text(hh, page, &ix, gone, &added_at, link, text);
         }
         None => {
             let idx32: Vec<i32> = idx.iter().map(|&i| i as i32).collect();
-            history_push_lasso(hh, page, &idx32, removed, n_added, link);
+            let added_at: Vec<usize> = (n - n_added..n).collect();
+            history_push_lasso_text(hh, page, &idx32, removed, &added_at, link, text);
         }
     }
     s.sel.kept.clear();
@@ -2881,11 +3031,16 @@ fn sel_place_from(a: &mut App, spot: Spot, turn: Turn, from: Rect, base: Option<
     let n = page.strokes.len();
     s.sel.ids = page.strokes[n - n_added..].iter().filter(|st| sel_member(st)).map(|st| stroke_id(st)).collect();
     s.sel.links = moved_links;
-    let b = if restyled.is_some() { g.box_ } else { spot_box(turn.rect(from), spot) };
-    s.sel.box_ = Rect { x: b.x.clamp(0, (s.pgw - b.w).max(0)), y: b.y.clamp(0, (s.pgh - b.h).max(0)), w: b.w, h: b.h };
+    let b = if restyled.is_some() { g.box_ } else { spot_box(turn.rect(ink_from), spot) };
+    let b = Rect { x: b.x.clamp(0, (s.pgw - b.w).max(0)), y: b.y.clamp(0, (s.pgh - b.h).max(0)), w: b.w, h: b.h };
+    if s.sel.text.is_empty() {
+        (s.sel.ink_box, s.sel.box_) = (b, b);
+    } else {
+        sel_box_set(s, if rect_is_empty(ink_from) { RECT_EMPTY } else { b });
+    }
     s.sel.drag = (0, 0);
     s.boxes.stale = true;
-    qlog!("lasso: place n=%d carried=%d scoped=%d scale=%d src_ms=%u dst_ms=%u", g.ink as i32, g.carried as i32, placed.scoped as i32, (spot.scale * 1000.0) as i32, src_ms, dst_ms);
+    qlog!("lasso: place n=%d carried=%d text=%d scoped=%d scale=%d src_ms=%u dst_ms=%u", g.ink as i32, g.carried as i32, texts.len() as i32, placed.scoped as i32, (spot.scale * 1000.0) as i32, src_ms, dst_ms);
     s.last_lasso_ms = (src_ms, dst_ms);
     layout_bar(a);
     show(a, dirty, RefreshMode::Ui);
@@ -2900,13 +3055,14 @@ fn sel_place_from(a: &mut App, spot: Spot, turn: Turn, from: Rect, base: Option<
 /// direction turns with the points (lasso.rs lasso_turned: each point's tilt, and the tips with a direction). The
 /// group put down is the selection before its first turn turned by every turn since together (TurnBase), so four
 /// quarter turns or two flips give back the selection's very points, and the box where it was. A quarter turn
-/// the page has no room for does nothing (its button is greyed, btn_on).
+/// the page has no room for does nothing (its button is greyed, btn_on). Typed text taken with the ink stays where it is,
+/// upright, and selected: the ink turns in its own place.
 fn sel_turn(a: &mut App, t: Turn) {
     if refuse_readonly(a) {
         return;
     }
     let s = ed(a);
-    if s.sel.state != SelState::Selected {
+    if s.sel.state != SelState::Selected || !sel_has_ink(s) {
         return;
     }
     if sel_indices(s).is_none() {
@@ -2918,7 +3074,7 @@ fn sel_turn(a: &mut App, t: Turn) {
     let base = s.sel.turned.take().filter(|b| b.pid == pid && b.ids == s.sel.ids && b.seeds == seeds);
     let (box0, total) = match &base {
         Some(b) => (b.box0, b.turn.then(t)),
-        None => (s.sel.box_, t),
+        None => (s.sel.ink_box, t),
     };
     let Some(spot) = turn_spot(box0, total, s.pgw, s.pgh) else {
         s.sel.turned = base;
@@ -3053,7 +3209,7 @@ fn sel_cut(a: &mut App) {
 // nothing was cut and the clipboard is as it was.
 const NOTHING_CUT: &str = n_("Couldn't save links: nothing cut.");
 
-/// Copy: the selection (its visible ink, the erasing that goes with it, its links) to the clipboard. Not
+/// Copy: the selection (its visible ink, the erasing that goes with it, its links, its typed text) to the clipboard. Not
 /// an undo step; works on a read-only page too. False when nothing was copied. `cut`: for Cut, which takes
 /// the ink off the page next. Neither says so with a toast (the owner, 2026-11-04): Paste appears.
 fn sel_copy(a: &mut App, cut: bool) -> bool {
@@ -3061,6 +3217,10 @@ fn sel_copy(a: &mut App, cut: bool) -> bool {
     let links = sel_ref(a).links.clone();
     let Some(mut g) = sel_lift_visible(a, links) else { return false };
     let s = ed(a);
+    if let Some(p) = s.open_page() {
+        g.text = page_text(p).iter().filter(|b| s.sel.text.contains(&b.id)).cloned().collect();
+        g.box_ = rect_intersect(rect_union(g.box_, page_text_words_of(p, &s.sel.text, store_dpi())), Rect { x: 0, y: 0, w: p.w, h: p.h });
+    }
     g.src_pid = s.open_pid();
     g.src_nb = s.nb.id.as_str().to_string();
     if clipboard_write(&g) != 0 {
@@ -3068,7 +3228,7 @@ fn sel_copy(a: &mut App, cut: bool) -> bool {
         app_toast(a, tr("Couldn't write clipboard."), 3000);
         return false;
     }
-    qlog!("lasso: copy n=%d carried=%d links=%d ms=%u", g.ink as i32, g.carried as i32, g.links.len() as i32, now_ms().wrapping_sub(t0));
+    qlog!("lasso: copy n=%d carried=%d links=%d text=%d ms=%u", g.ink as i32, g.carried as i32, g.links.len() as i32, g.text.len() as i32, now_ms().wrapping_sub(t0));
     if cut {
         return true;
     }
@@ -3121,8 +3281,8 @@ fn sel_save_sticker(a: &mut App) {
     sticker_naming_open(a, &g, from, had_links);
 }
 
-/// Delete (and Cut, after its copy): the selected ink off the page with its carried links, one step. The
-/// erase strokes stay (over the emptied place they change nothing). False when nothing was taken off.
+/// Delete (and Cut, after its copy): the selected ink off the page with its carried links and its typed text, one step.
+/// The erase strokes stay (over the emptied place they change nothing). False when nothing was taken off.
 fn sel_delete(a: &mut App, cut: bool) -> bool {
     let dpi = a.dpi;
     if refuse_readonly(a) {
@@ -3135,7 +3295,7 @@ fn sel_delete(a: &mut App, cut: bool) -> bool {
     };
     let pid = s.open_pid();
     let carried = s.sel.links.clone();
-    let records: Vec<(Option<LinkRec>, Option<LinkRec>)> = carried.iter().map(|l| (Some(link_rec(l)), None)).collect();
+    let mut records: Vec<(Option<LinkRec>, Option<LinkRec>)> = carried.iter().map(|l| (Some(link_rec(l)), None)).collect();
     if !records.is_empty() {
         if !s.nav.links_writable {
             if !cut {
@@ -3172,17 +3332,29 @@ fn sel_delete(a: &mut App, cut: bool) -> bool {
         page_render_tiles(&mut s.page_canvas, page, r, &m, dpi);
         dirty = r;
     }
+    let was = text_was(s);
+    let texts = std::mem::take(&mut s.sel.text);
+    if !texts.is_empty() {
+        let take = |p: &mut Page, _| {
+            texts.iter().for_each(|&id| drop(page_text_remove(p, id)));
+            Vec::new()
+        };
+        dirty = rect_union(dirty, sel_text_change(a, &texts, take));
+    }
+    let s = ed(a);
+    let (text, typed) = text_did(s, &was);
+    records.extend(typed);
     let n = removed.len();
     let link = (!records.is_empty()).then(|| LinkEdit { pid, records });
     let (hh, page) = hist_page(&mut s.hist, ih, ip);
     match sp {
         Some(sp) => {
             let (ix, gone, added_at) = spliced_history(sp, &idx, removed);
-            history_push_lasso_at(hh, page, &ix, gone, &added_at, link);
+            history_push_lasso_text(hh, page, &ix, gone, &added_at, link, text);
         }
         None => {
             let idx32: Vec<i32> = idx.iter().map(|&i| i as i32).collect();
-            history_push_lasso(hh, page, &idx32, removed, 0, link);
+            history_push_lasso_text(hh, page, &idx32, removed, &[], link, text);
         }
     }
     step_end(s, dirty);
@@ -3194,9 +3366,10 @@ fn sel_delete(a: &mut App, cut: bool) -> bool {
     s.sel.kept.clear();
     s.sel.links.clear();
     s.sel.box_ = RECT_EMPTY;
+    s.sel.ink_box = RECT_EMPTY;
     s.sel.turned = None;
     s.boxes.stale = true;
-    qlog!("lasso: %s n=%d", if cut { "cut" } else { "delete" }, n as i32);
+    qlog!("lasso: %s n=%d text=%d", if cut { "cut" } else { "delete" }, n as i32, texts.len() as i32);
     layout_bar(a);
     let r = page_to_screen(a, dirty);
     redraw(a, rect_union(rect_union(before, overlay_rect(a)), r), RefreshMode::Ui);
@@ -3207,6 +3380,121 @@ fn sel_delete(a: &mut App, cut: bool) -> bool {
     }
     sel_settle_hold(a);
     true
+}
+
+// ---- Turn into text (issue #405) ----
+
+/// The bar again as it is now (its button is greyed while a reading goes on).
+pub(super) fn sel_bar_again(a: &mut App) {
+    if sel_ref(a).state == SelState::Selected && !bar_hidden(sel_ref(a)) && !sheet_open(ed_ref(a)) {
+        layout_bar(a);
+        let r = sel_ref(a).bar;
+        redraw(a, r, RefreshMode::Ui);
+    }
+}
+
+/// The selected handwriting is asked for: read in the background, put on the page as it comes (sel_put_text). In exact
+/// area writing is not cut: the strokes that count as inside are read whole.
+fn sel_to_text(a: &mut App) {
+    let dpi = a.dpi;
+    if refuse_readonly(a) || ed_ref(a).rt.asked.is_some() {
+        return;
+    }
+    let s = ed_ref(a);
+    let (Some(p), Some(idx)) = (s.open_page(), sel_indices(s)) else {
+        sel_deselect(a);
+        return;
+    };
+    if let Err(why) = page_text_room(p, &[TextBox { text: " ".into(), ..Default::default() }]) {
+        refused(a, why);
+        return;
+    }
+    let mut take = vec![false; p.strokes.len()];
+    match Lasso::new(&s.sel.kept).filter(|_| !s.sel.plan.is_empty()) {
+        Some(l) => take = lasso_enclosed(p, &l, dpi),
+        None => idx.iter().for_each(|&i| take[i] = true),
+    }
+    let r = Reading { pid: s.open_pid(), ids: p.strokes.iter().map(|x| (stroke_id(x), x.pts.len())).collect(), sel: s.sel.ids.clone(), at: now_ms() };
+    crate::hwrselect::ink_ask(p, take, dpi);
+    ed(a).rt.asked = Some(r);
+    qlog!("lasso: a reading of n=%d was asked for", idx.len() as i32);
+    sel_bar_again(a);
+}
+
+/// What was read goes on the page in place of the ink it was read from, one undo step; ink that was not read as writing
+/// stays. Nothing changes where nothing was read, or where that ink is no longer all there.
+pub(super) fn sel_put_text(a: &mut App, r: &Reading, lines: &[crate::hwrselect::InkLine]) {
+    let dpi = a.dpi;
+    sel_bar_again(a);
+    if refuse_readonly(a) {
+        return;
+    }
+    let s = ed(a);
+    let (Some(ih), Some(ip), Some(p)) = (s.cur_hist(), s.page_ix(), s.open_page()) else { return };
+    let at: HashMap<StrokeId, usize> = p.strokes.iter().enumerate().map(|(i, x)| (stroke_id(x), i)).collect();
+    let read = lines.iter().filter(|l| !text_is_blank(&l.text)).flat_map(|l| l.strokes.iter());
+    let idx: Option<Vec<usize>> = read.map(|&k| r.ids.get(k).and_then(|&(id, n)| at.get(&id).copied().filter(|&i| p.strokes[i].pts.len() == n))).collect();
+    let Some(mut b) = crate::hwrselect::text_of_ink(p, lines, dpi) else {
+        // TRANSLATORS: a toast (about 1700 px at 44 px in bold): Turn into text found no writing in the selected ink (a
+        // drawing, say). Nothing on the page changed.
+        app_toast(a, tr("No writing was found there."), 3000);
+        return;
+    };
+    let Some(mut idx) = idx else {
+        // TRANSLATORS: a toast (about 1700 px at 44 px in bold): the selected handwriting was erased or moved while Turn
+        // into text read it, so nothing was changed.
+        app_toast(a, tr("The writing changed while it was read."), 3000);
+        return;
+    };
+    if let Err(why) = page_text_room(p, std::slice::from_ref(&b)) {
+        refused(a, why);
+        return;
+    }
+    b.id = page_text_new_id(p);
+    let id = b.id;
+    idx.sort_unstable();
+    idx.dedup();
+    let before = overlay_rect(a);
+    let s = ed(a);
+    let pid = s.open_pid();
+    step_begin(s, true);
+    let was = text_was(s);
+    let page = s.hist[ip].page.as_deref_mut().unwrap();
+    let mut removed: Vec<Box<Stroke>> = idx.iter().rev().map(|&i| page_remove(page, i as i32)).collect();
+    removed.reverse();
+    let mut dirty = RECT_EMPTY;
+    let (w, h) = (s.pgw, s.pgh);
+    if let Some((m, q)) = tiles_of(removed.iter().map(|b| &**b), w, h, dpi) {
+        let page = s.hist[ip].page.as_deref().unwrap();
+        dirty = rect_intersect(q, tile_mask_bounds(&m));
+        page_render_tiles(&mut s.page_canvas, page, dirty, &m, dpi);
+    }
+    let put = |p: &mut Page, dpi: f32| if page_text_set(p, b, dpi).is_ok() { vec![id] } else { Vec::new() };
+    dirty = rect_union(dirty, sel_text_change(a, &[], put));
+    let s = ed(a);
+    let (text, records) = text_did(s, &was);
+    let link = (!records.is_empty()).then(|| LinkEdit { pid, records });
+    let (hh, page) = hist_page(&mut s.hist, ih, ip);
+    let idx32: Vec<i32> = idx.iter().map(|&i| i as i32).collect();
+    qlog!("lasso: turned into text n=%d lines=%d", idx.len() as i32, lines.len() as i32);
+    history_push_lasso_text(hh, page, &idx32, removed, &[], link, text);
+    step_end(s, dirty);
+    // The selection it was asked for is the text now, to be moved, copied or sized; another is left as it is.
+    if s.sel.state == SelState::Selected && s.sel.pid == pid && s.sel.ids == r.sel {
+        s.sel.ids.clear();
+        s.sel.plan.clear();
+        s.sel.kept.clear();
+        s.sel.links.clear();
+        s.sel.turned = None;
+        s.sel.text = vec![id];
+        sel_box_set(s, RECT_EMPTY);
+        layout_bar(a);
+    }
+    ed(a).boxes.stale = true;
+    let q = page_to_screen(a, dirty);
+    redraw(a, rect_union(rect_union(before, overlay_rect(a)), q), RefreshMode::Ui);
+    mark_changed(ed(a));
+    repaint_panel(a, RefreshMode::Ui);
 }
 
 /// editor_tick: a pen held still on the page in Select mode (its lasso not begun) for HOLD_MS pastes
@@ -3387,6 +3675,10 @@ pub(super) fn sel_paste_group(a: &mut App, g: Group, at: Option<(i32, i32)>) -> 
         app_toast(a, tr(TOO_HEAVY_TO_PLACE), 3000);
         return false;
     }
+    if let Some(why) = if gl.text.is_empty() { None } else { page_text_room(page, &gl.text).err() } {
+        refused(a, why); // (its typed text does not fit on the page: nothing is pasted)
+        return false;
+    }
     let mut index_left = false;
     if g.src_nb != here {
         gl.links.retain(|l| {
@@ -3424,6 +3716,24 @@ pub(super) fn sel_paste_group(a: &mut App, g: Group, at: Option<(i32, i32)>) -> 
     let s = ed(a);
     step_begin(s, true);
     let t0 = now_ms();
+    // its typed text, as boxes of this page
+    let was = text_was(s);
+    let mut texts: Vec<u32> = Vec::new();
+    let mut dirty = RECT_EMPTY;
+    if !gl.text.is_empty() {
+        let put = |p: &mut Page, dpi: f32| {
+            for b in &gl.text {
+                let b = TextBox { id: page_text_new_id(p), ..page_text_placed(p, b, spot, dpi) };
+                let id = b.id;
+                if page_text_set(p, b, dpi).is_ok() {
+                    texts.push(id);
+                }
+            }
+            texts.clone()
+        };
+        dirty = sel_text_change(a, &[], put);
+    }
+    let s = ed(a);
     let paper = paper_for_place(s, dpi);
     let busy = busy_layers(s, ih, ip);
     let placed = match lasso_place(&mut s.page_canvas, &gl, spot, &inkm, paper.as_ref().map(|(b, st)| (b, *st)), &busy, dpi) {
@@ -3435,25 +3745,30 @@ pub(super) fn sel_paste_group(a: &mut App, g: Group, at: Option<(i32, i32)>) -> 
             if !new_links.is_empty() {
                 save_links(s);
             }
+            text_put_back(s, was);
             // (the group's ink drawn before the refusal is not on the page: drawn again from it)
-            draw_page(a, e.drawn);
+            draw_page(a, rect_union(dirty, e.drawn));
             step_end(ed(a), RECT_EMPTY);
             app_toast(a, tr(if e.heavy { TOO_HEAVY_TO_PLACE } else { TOO_MANY_LAYERS }), 3000);
             return false;
         }
     };
     let ms = now_ms().wrapping_sub(t0);
-    let dirty = placed.drawn;
+    dirty = rect_union(dirty, placed.drawn);
     let want = placed.strokes.len();
     let n_added = add_placed(s, ip, placed.strokes);
     if n_added < want {
         draw_page(a, dirty); // (a stroke the page could not take is not left on screen)
     }
+    text_redraw_under(a, n_added);
     let s = ed(a);
-    let records: Vec<(Option<LinkRec>, Option<LinkRec>)> = new_links.iter().map(|m| (None, Some(link_rec(m)))).collect();
+    let mut records: Vec<(Option<LinkRec>, Option<LinkRec>)> = new_links.iter().map(|m| (None, Some(link_rec(m)))).collect();
+    let (text, typed) = text_did(s, &was);
+    records.extend(typed);
     let link = (!records.is_empty()).then(|| LinkEdit { pid, records });
     let (hh, page) = hist_page(&mut s.hist, ih, ip);
-    history_push_lasso(hh, page, &[], Vec::new(), n_added, link);
+    let added_at: Vec<usize> = (page.strokes.len() - n_added..page.strokes.len()).collect();
+    history_push_lasso_text(hh, page, &[], Vec::new(), &added_at, link, text);
     step_end(s, dirty);
     // the paste lands selected, ready to drag
     let page = s.hist[ip].page.as_deref().unwrap();
@@ -3470,15 +3785,24 @@ pub(super) fn sel_paste_group(a: &mut App, g: Group, at: Option<(i32, i32)>) -> 
     s.sel.kept.clear();
     s.sel.turned = None;
     s.sel.links = new_links;
-    s.sel.box_ = rect_intersect(Rect { x: x0, y: y0, w: x1 - x0, h: y1 - y0 }, Rect { x: 0, y: 0, w: s.pgw, h: s.pgh });
+    s.sel.text = texts;
+    let whole = Rect { x: x0, y: y0, w: x1 - x0, h: y1 - y0 };
+    let ink = if s.sel.text.is_empty() {
+        whole
+    } else {
+        // (the group's box has its words in it: the ink's own is its strokes' and its links')
+        let on = page.strokes[n - n_added..].iter().filter(|st| sel_member(st)).fold(RECT_EMPTY, |b, st| rect_union(b, st.bbox));
+        s.sel.links.iter().filter(|l| l.has_area).fold(on, |b, l| rect_union(b, l.area))
+    };
+    sel_box_set(s, rect_intersect(ink, Rect { x: 0, y: 0, w: s.pgw, h: s.pgh }));
     s.sel.drag = (0, 0);
     s.boxes.stale = true;
     if g.carried > 0 {
         s.hist[ip].to_list = true;
     }
-    qlog!("lasso: paste n=%d carried=%d scoped=%d src_ms=0 dst_ms=%u", g.ink as i32, g.carried as i32, placed.scoped as i32, ms);
+    qlog!("lasso: paste n=%d carried=%d text=%d scoped=%d src_ms=0 dst_ms=%u", g.ink as i32, g.carried as i32, s.sel.text.len() as i32, placed.scoped as i32, ms);
     s.last_lasso_ms = (0, ms);
-    if s.sel.ids.is_empty() {
+    if s.sel.ids.is_empty() && s.sel.text.is_empty() {
         s.sel.state = SelState::Armed;
     }
     s.sel.quiet = false; // (a Select mode a finger's hold entered shows now: its bar, and the panel's lasso)
@@ -3498,7 +3822,7 @@ pub(super) fn sel_paste_group(a: &mut App, g: Group, at: Option<(i32, i32)>) -> 
 
 // ---- the scripts' probes ----
 
-/// editor.select, editor.selected, editor.sel_links, editor.sel_box, editor.sel_bar.<button>,
+/// editor.select, editor.selected, editor.sel_links, editor.sel_text, editor.sel_box, editor.sel_bar.<button>,
 /// editor.clipboard, editor.layered, editor.lasso_ms, editor.drag_*, editor.sel_restyle, editor.sel_tools: None for
 /// another key.
 pub(super) fn sel_probe(a: &App, key: &str) -> Option<String> {
@@ -3524,6 +3848,17 @@ pub(super) fn sel_probe(a: &App, key: &str) -> Option<String> {
         }
         "page_sig_same" => ((PAGE_SIG.with(|c| c.get()) == page_sig(s)) as i32).to_string(),
         "sel_links" => s.sel.links.len().to_string(),
+        // Turn into text (issue #405): 1 while the bar has it and it can be tapped, 0 while it is greyed, "-" where it is not
+        "sel_to_text" => match s.sel.btns.iter().any(|b| b.1 == SelBtn::ToText) {
+            true => (btn_on(s, &a.settings, SelBtn::ToText) as i32).to_string(),
+            false => "-".to_string(),
+        },
+        "reading" => readtext_state(s).to_string(),
+        // the boxes of typed text taken (issue #405), or that the lasso being drawn would take: their ids, "-" for none
+        "sel_text" => match s.sel.text.iter().map(u32::to_string).collect::<Vec<_>>().join(" ") {
+            t if t.is_empty() => "-".to_string(),
+            t => t,
+        },
         // the turns (issue #375): those the bar's row can do now (a quarter turn the page has no room for is
         // left out), by their `tap panel select.` names; and every turn since the selection was made, together
         // (turn_name: "none" before its first turn, and again after four quarter turns)
@@ -3639,7 +3974,7 @@ fn page_sig(s: &EditorState) -> u64 {
     h
 }
 
-/// The centre of a bar button for `tap panel select.<copy|cut|delete|paste|mode|done|rotate-left|rotate-right|flip-h|flip-v|apply-pen|save-sticker>`.
+/// The centre of a bar button for `tap panel select.<copy|cut|delete|paste|mode|done|rotate-left|rotate-right|flip-h|flip-v|apply-pen|save-sticker|to-text>`.
 pub(super) fn sel_control_point(s: &EditorState, name: &str) -> Option<(f32, f32)> {
     let want = match name {
         "copy" => SelBtn::Copy,
@@ -3654,6 +3989,7 @@ pub(super) fn sel_control_point(s: &EditorState, name: &str) -> Option<(f32, f32
         "flip-v" => SelBtn::FlipV,
         "apply-pen" => SelBtn::Restyle,
         "save-sticker" => SelBtn::SaveSticker,
+        "to-text" => SelBtn::ToText,
         _ => return None,
     };
     s.sel.btns.iter().find(|(_, b)| *b == want).map(|(r, _)| ((r.x + r.w / 2) as f32, (r.y + r.h / 2) as f32))
@@ -3727,6 +4063,7 @@ mod tests {
         s.pgh = h;
         s.zoom = 1.0;
         s.sel.state = SelState::Selected;
+        s.sel.ids = vec![1]; // (ink, as text alone has no second row)
         s.sel.box_ = Rect { x: w / 3, y: h / 4, w: 400, h: 200 };
         layout_bar(&mut a);
         a

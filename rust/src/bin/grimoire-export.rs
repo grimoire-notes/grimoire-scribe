@@ -1,9 +1,10 @@
 //! tools/grimoire-export.c: render a Grimoire data root (e.g. rsynced off the Kindle) into PDFs / PNGs
 //! on a computer, with exactly the same renderer the Kindle uses.
 //!
-//!   grimoire-export [--png] [--zip] [--force] <grimoire-root> <out-dir>
+//!   grimoire-export [--png] [--zip] [--md] [--force] <grimoire-root> <out-dir>
 //!
-//! Writes <out>/<folder>/<name>.pdf (and <name>/page-NNN.png with --png, <name>.zip with --zip).
+//! Writes <out>/<folder>/<name>.pdf (and <name>/page-NNN.png with --png, <name>.zip with --zip, <name>.md with --md
+//! where something is typed on its pages).
 //! Incremental: a notebook is skipped when its PDF is newer than its last modification.
 use grimoire::prelude::*;
 use std::io::Write;
@@ -35,7 +36,7 @@ fn main() {
 }
 
 fn run(args: Vec<String>) -> i32 {
-    let (mut png, mut zip, mut force) = (false, false, false);
+    let (mut png, mut zip, mut md, mut force) = (false, false, false, false);
     let (mut root, mut out): (Option<&str>, Option<&str>) = (None, None);
     let mut argc = args.len();
     let mut i = 1;
@@ -45,6 +46,8 @@ fn run(args: Vec<String>) -> i32 {
             png = true;
         } else if a == "--zip" {
             zip = true;
+        } else if a == "--md" {
+            md = true;
         } else if a == "--force" {
             force = true;
         } else if a == "-h" || a == "--help" {
@@ -59,7 +62,7 @@ fn run(args: Vec<String>) -> i32 {
         i += 1;
     }
     let (Some(root), Some(out)) = (root, out) else {
-        eprint_c("usage: grimoire-export [--png] [--zip] [--force] <grimoire-root> <out-dir>\n");
+        eprint_c("usage: grimoire-export [--png] [--zip] [--md] [--force] <grimoire-root> <out-dir>\n");
         return 2;
     };
     if store_init(root) != 0 || mkdir_p(out) != 0 {
@@ -125,6 +128,10 @@ fn run(args: Vec<String>) -> i32 {
                 rc = write_out(&path, &zb);
             }
             buf_free(&mut zb);
+        }
+        if let Some(text) = (rc == 0 && md).then(|| notebook_md(nb, false)).flatten() {
+            csnprintf!(&mut path, 1400, "%s/%s.md", &dir, &sn);
+            rc = write_out(&path, &Buf { data: text.into_bytes(), ..Default::default() });
         }
         if rc == 0 {
             let has_folder = !nb.folder.is_empty();

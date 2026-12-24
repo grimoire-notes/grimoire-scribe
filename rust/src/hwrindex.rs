@@ -21,9 +21,10 @@
 
 use crate::filestamp::{file_stamp, stamp_holds, stamp_settled, STAMP_NEAR_S};
 use crate::hwr::{features, Pt};
-use crate::hwrpage::{segment, writing_ink};
+use crate::hwrpage::{segment, writing_ink_at};
 use crate::hwrpkg::{recognizer_active, recognizer_load, Recognizer};
 use crate::hwrread::{confidence, Reader, DRAWING_FLOOR};
+use crate::hwrselect::{ink_line_foot, InkLine};
 use crate::prelude::*;
 use std::os::unix::fs::MetadataExt;
 
@@ -133,29 +134,40 @@ pub fn read_page_text(r: &Recognizer, reader: &Reader, p: &Page, dpi: f32) -> Ve
     }
     let mut drop = vec![false; p.strokes.len()];
     page_droppable(p, dpi, &mut drop);
-    let ink = writing_ink(p, Some(&drop));
-    let mut out = Vec::new();
-    for line in segment(&ink).into_iter().take(LINES_MAX) {
-        let strokes: Vec<&[Pt]> = line.iter().map(|&j| ink[j].as_slice()).collect();
-        let x = features(&strokes, None);
+    read_ink_lines(r, reader, &writing_ink_at(p, Some(&drop))).into_iter().map(|l| TextLine { bbox: l.bbox, text: l.text }).collect()
+}
+
+/// The lines of the ink given, each read by the network and the reader: the same of a page and of a selection.
+pub fn read_ink_lines(r: &Recognizer, reader: &Reader, ink: &[(usize, Vec<Pt>)]) -> Vec<InkLine> {
+    ink_lines_of(ink, |strokes| {
+        let x = features(strokes, None);
         if x.is_empty() || r.model.frames(x.len()) == 0 {
-            continue;
+            return None;
         }
         let logp: Vec<f64> = r.model.run(&x).into_iter().map(f64::from).collect();
         if confidence(&logp, r.model.n_out) < DRAWING_FLOOR {
-            continue;
+            return None;
         }
         let text = reader.read(&logp).split_whitespace().collect::<Vec<_>>().join(" ");
-        if text.is_empty() {
-            continue;
-        }
+        (!text.is_empty()).then_some(text)
+    })
+}
+
+/// The ink as lines, each with what `read` makes of its strokes (None: it is left out).
+pub fn ink_lines_of(ink: &[(usize, Vec<Pt>)], mut read: impl FnMut(&[&[Pt]]) -> Option<String>) -> Vec<InkLine> {
+    let pts: Vec<Vec<Pt>> = ink.iter().map(|s| s.1.clone()).collect();
+    let mut out = Vec::new();
+    for line in segment(&pts).into_iter().take(LINES_MAX) {
+        let strokes: Vec<&[Pt]> = line.iter().map(|&j| pts[j].as_slice()).collect();
+        let Some(text) = read(&strokes) else { continue };
         let mut b = [f64::INFINITY, f64::INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY];
         for s in &strokes {
             for q in s.iter() {
                 b = [b[0].min(q[0]), b[1].min(q[1]), b[2].max(q[0]), b[3].max(q[1])];
             }
         }
-        out.push(TextLine { bbox: [b[0].floor() as i32, b[1].floor() as i32, b[2].ceil() as i32, b[3].ceil() as i32], text });
+        let (foot, small) = ink_line_foot(&strokes);
+        out.push(InkLine { bbox: [b[0].floor() as i32, b[1].floor() as i32, b[2].ceil() as i32, b[3].ceil() as i32], foot, small, strokes: line.iter().map(|&j| ink[j].0).collect(), text });
     }
     out
 }
@@ -367,6 +379,16 @@ pub fn fold(s: &str) -> String {
     out
 }
 
+/// The lines read on one page, each with its box; none for a page not read yet.
+pub fn ink_text_page(nb: &NotebookInfo, pid: u32) -> Vec<TextLine> {
+    let mut dir = String::new();
+    if store_notebook_dir(nb.id.as_str(), &mut dir, 600) != 0 {
+        return Vec::new();
+    }
+    let data = read_file_max(&format!("{dir}/{INK_INDEX_DIR}/p{pid}.txt"), TEXT_FILE_MAX);
+    data.and_then(|d| page_text_parse(&d)).map_or_else(Vec::new, |t| t.2)
+}
+
 /// Every line of a notebook's read pages, in page order: the page's index, the line's text and its folded form
 /// (`fold`), for a search typed letter by letter that reads the files once.
 pub fn ink_text_lines(nb: &NotebookInfo) -> Vec<(i32, String, String)> {
@@ -413,6 +435,7 @@ pub fn ink_text_search(nb: &NotebookInfo, query: &str, max: usize) -> Vec<TextHi
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::hwrpage::writing_ink;
     use crate::filestamp::tests_clock::Clock;
 
     #[test]
@@ -468,7 +491,9 @@ mod tests {
 
     /// The fixture's tiny model, as a recognizer installed.
     fn install_tiny() {
-        let tiny: &[u8] = include_bytes!("../../tools/hwr/fixtures/tiny/model.bin");
+        install(include_bytes!("../../tools/hwr/fixtures/tiny/model.bin"));
+    }
+    fn install(tiny: &[u8]) {
         let m = format!(
             "name: Tiny\nid: org.example.tiny\nversion: 1.0.0\ntype: recognizer\nauthor: Grimoire\nplatforms: [all]\n\
              artifact:\n  path: model.bin\n  sha256: {}\n  size: {}\n",
@@ -565,6 +590,32 @@ mod tests {
         assert_eq!(done, [0, 1, 2, 3, 4, 4], "a page of the other notebook at each slice after the open page's first");
         assert_eq!(read_pages_of(&open, &open_index), [0]);
         assert_eq!(slice(), 0);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    // What a lasso took is read as its page is for Find, line by line, each with the strokes it was read from; ink that was
+    // not taken is neither read nor named.
+    #[test]
+    fn a_selection_is_read_as_its_page_is() {
+        let root = store("selection");
+        let _settled = Clock::later(5);
+        let (nb, _) = book("Pages", 1);
+        // (as large as the screen has it, which is how the index reads it)
+        let mut p = None;
+        assert_eq!(store_load_page(&nb, 0, 1860, 2480, &mut p), 0);
+        let p = p.unwrap();
+        let n = p.strokes.len();
+        assert!(crate::hwrselect::ink_read_here(&p, vec![true; n]).is_none(), "no recognizer");
+        install(&sure_model(20.0));
+        while slice() == CODE_MORE {}
+        let page: Vec<(String, [i32; 4])> = ink_text_page(&nb, nb.page_ids[0]).into_iter().map(|l| (l.text, l.bbox)).collect();
+        assert_eq!(page.len(), 2);
+        let all = crate::hwrselect::ink_read_here(&p, vec![true; n]).unwrap();
+        assert_eq!(all.iter().map(|l| (l.text.clone(), l.bbox)).collect::<Vec<_>>(), page);
+        // the second line alone: its strokes by their places on the page
+        let second = crate::hwrselect::ink_read_here(&p, (0..n).map(|i| i >= 3).collect()).unwrap();
+        assert!(second.len() == 1 && second.iter().all(|l| l.strokes == [3, 4, 5] && l.bbox[1] > 600 && (l.foot - 702).abs() < 80), "{second:?}");
+        assert_eq!(crate::hwrselect::ink_read_here(&p, vec![false; n]).unwrap(), []);
         let _ = std::fs::remove_dir_all(&root);
     }
 
@@ -731,13 +782,17 @@ mod tests {
 
     /// The fixture's tiny random model, which is sure of nothing, with this much added to its output for "a": the
     /// more, the surer it reads "a" everywhere.
-    fn sure_of_a(more: f32) -> Recognizer {
+    fn sure_model(more: f32) -> Vec<u8> {
         let mut blob = include_bytes!("../../tools/hwr/fixtures/tiny/model.bin").to_vec();
         let symbol = 1 + (b'a' - b' ') as usize;
         // (the outputs' biases are the last weights, with the word list after them)
         let at = blob.len() - "the\nand\nof\n".len() - 4 * (96 - symbol);
         let b = f32::from_le_bytes(blob[at..at + 4].try_into().unwrap());
         blob[at..at + 4].copy_from_slice(&(b + more).to_le_bytes());
+        blob
+    }
+    fn sure_of_a(more: f32) -> Recognizer {
+        let blob = sure_model(more);
         Recognizer { it: WidgetInstall::default(), model: crate::hwr::Model::parse(&blob).unwrap(), lm: None }
     }
 

@@ -28,6 +28,8 @@ and `+ SCEN_JOBS + 1`, the share server's and Live view's checks on the first of
 gate therefore uses the ports from `GRIMOIRE_TEST_PORT` to `GRIMOIRE_TEST_PORT + SCEN_JOBS + 1`, and
 two worktrees' gates never collide when their `GRIMOIRE_TEST_PORT` values are at least `SCEN_JOBS + 2`
 apart (17 at 15 jobs: 8861, 8878, 8895 and so on). `SCEN_JOBS` defaults to the number of CPUs.
+The runner says which of its ports another program on the machine has and runs nothing on them (a device's port forwarded
+to 127.0.0.1, for one, would get what a scenario sends to the share server); with none free it stops.
 Each run's output goes to `build/scen-logs/NAME.log` (the languages' to `build/scen-logs/l10n/`); one
 line per run is printed as it ends, the failed runs' logs whole at the end in the order the scenarios
 were named, then `SCENARIOS FAILED: ...` and a failing status, as before. `SCENARIOS=`, `SCEN_ENV`,
@@ -4434,3 +4436,41 @@ backlinks.rs, libindex.rs, roam.rs, inkledger.rs and hwrindex.rs; and by hand, a
    been read since). With a recognizer installed, no `hwr: N page(s) read` line follows the start.
 3. **The first start after the update** has the lines once more, for every notebook and page: older stamps hold for
    nothing.
+
+## 2.5, links in text notes (issue #405): device check
+
+Not run on a device. The Mac's tests: the unit tests of notelink.rs, nodepick.rs, textedit.rs, wayback.rs, roam.rs and
+library.rs (`the_way_back_to_a_text_note_passes_over_what_is_gone`), rust/tests/test_roam.rs, and the `# rust-only`
+scenarios text_9_links, text_11_link_list to text_17_link_sideways, page_text_11_links and page_text_25_link_keyboard.
+
+1. **The list**: in a note, tap the keyboard button and type `[[` (its `#+=` page has the brackets). Does the list come in
+   the keyboard's place without a flash, and does the first letter show its rows as fast as Find's? With some hundred
+   notebooks, is a named page there at the first letter?
+2. **Ghosting**: pick a row, then open the list again and close it with Cancel. Is anything of the list left between the
+   lines after the refresh that follows?
+3. **The card**: hold a link with the finger, then with the pen. Does the card come at the same moment for both, and does a
+   short tap of the pen still only place the caret? Does a phone read the code of a web link?
+4. **Back**: from a note through two links and back twice: is each note at the place it was left?
+
+## 2.5, typed text in the PDF (issue #405): device check
+
+Not run on a device. The Mac's tests: rust/tests/test_pdftext.rs, which reads the words back with the PDF import's reader;
+with `GRIMOIRE_PDF_OUT=<folder>` it leaves `typed.pdf` there for other readers.
+
+1. **On a computer and a phone**: export a notebook with typed text (Share, PDF) and search it for a word that wraps, one
+   in bold and one with an accent in the usual PDF readers. Is the word framed where it stands? Copy a paragraph: are its
+   words apart and its lines in order? Does a web link open?
+2. **On the Kindle**: how long does the PDF of a long notebook take with its pages in the cache, before and after
+   something is typed on some of them? Is a PDF opened in KOReader searched the same way?
+
+## 2.5, typed text as Markdown (issue #405): device check
+
+Not run on a device, and Share's page not looked at in a browser. The Mac's tests: pagemd.rs's unit tests,
+rust/tests/test_page_md.rs (the file, the ZIPs, the tool) and test_httpd.rs
+(`typed_text_comes_as_markdown_where_there_is_any`).
+
+1. **The link**: open Share, then the notebook's page in a browser, for one with typed text and one without. Does **Text
+   (Markdown)** come after the page has loaded, in the look of the buttons beside it, and stay away for the other? How
+   long does it take with some hundred pages?
+2. **The file**: open it in a Markdown program. Do the links between pages go to their headings, and in the unpacked ZIP
+   the pages' lines to their pictures?

@@ -263,6 +263,54 @@
   the device refuses, never a key or a number.
 
 <!-- RELEASE-PLACEHOLDER (2.5.0): what 2.5.0 brings after 2.4.0-beta.1 (nebuff's Polish and Japanese texts, fixes, new features), one entry each in plain words, then delete this line. -->
+- **Typed text on pages** (#405). The tool picker has a Text tool (`tool:text`): tap the page and type, with the
+  on-screen keyboard or a paired one, whose keys do what they do in a text note. The words are set on the paper's
+  lines, in any of the faces, 3 to 12 mm tall, with headings, bold, italic, lists, tasks and links, from a bar at the
+  top while a box is typed in. A pen drag draws a box's width; a tap in a region of a Custom layout fills the region.
+  Hold a box for its frame: drag it, its width or its height, Duplicate and Delete. A tap on a task box checks it. The
+  bar's Link opens Link to... for the words selected: a page, a notebook, a note, a web address, a file of the notes
+  or a link that was copied; `[[` brings the list of notes. Typed links are links like the others: a finger's tap
+  follows them, a hold opens their card, the Links bar and the Graph have those to pages and notes, and a PDF export
+  those to its pages. Everything typed in one visit is one undo step on the page. The text is above the ink, and no
+  eraser touches it; a version before 2.5 shows such a page read-only, without the words. While text is typed, a link
+  shows its words, and where it goes only when the caret is in it.
+- **The lasso takes typed text** (#405) with ink, by its words: both move, resize, copy, cut, paste (on another page or
+  in another notebook) and are deleted together, in one undo step, and the text's links go along. Rotate, Flip, Apply pen
+  and Save sticker act on the ink only.
+- On a small screen, where the lasso's bar lies over the toolbar, a tap on its Done no longer undoes the last stroke
+  (#405).
+- **Find finds typed words** (#405). Its rows have the lines typed on the notebook's pages after the page names, and a
+  tap goes there with the words framed; a small bar has the next place and the one before, through the pages, for typed
+  words and for handwriting. The Library's search finds a notebook by its typed words and opens it where they are.
+- **Characters of a keyboard's own layout** (#405). Text notes, typed text on a page, Find and every other keyboard take
+  what a platform says was typed, with accents, dead keys and AltGr, each character once; a platform that sends keys only
+  types as before. The Kindle sends keys only: nothing changes there.
+- **Typed text can be searched in the PDF** (#405). In a notebook's PDF the words typed on its pages can be found, selected
+  and copied, in any alphabet, and their web links work. Handwriting stays a picture. A notebook without typed text has
+  the PDF it had.
+- **Typed text as Markdown** (#405). Share's page of a notebook has **Text (Markdown)** where something is typed on its
+  pages: one file with a heading for each page, links between its pages kept. A ZIP has it beside the PDF, and
+  `grimoire-export --md` writes it. A notebook without typed text has the ZIP it had.
+- **Turn into text** (#405). Where a recognizer is installed, the lasso's bar has it for a selection with ink: the
+  handwriting is read in the background and typed text of its size takes its place, on the same lines; drawings stay, a
+  long reading can be cancelled, and one Undo brings the ink back.
+- **Text notes: keys for headings and lists** (#405). Ctrl+1, 2 and 3 make a line a heading, Ctrl+0 a plain line, Ctrl+L
+  a list and Ctrl+Shift+L tasks, in `.md` and `.txt` notes, as on a page.
+- **Links in text notes** (#405). In a `.md`, `.txt` or `.org` note `[[` brings the list typed text on a page has, from a
+  paired keyboard or the one on the screen, and Ctrl+K links the words selected or the word at the caret: to a note, to
+  a named page of any notebook, to a web address, or to a new note made there. The list on a page has the named pages,
+  the notes without an ID and web addresses now too. Ctrl+K in a link, or a finger or the pen held on one, brings its
+  card: Open, Change where it goes... and Remove link. A web link shows its address and a code for a phone, on a device
+  that opens no web pages.
+- **Back returns to the text note** a link was followed from, at the same place, one step at a time through notes and pages
+  (it went to Files or to the Library before). A page's Linked from lists notes without an ID too, by their files.
+- Links to files whose names have spaces work in Markdown notes, written with `%20` as other programs write them.
+- On a small screen the rows of Find and of the list of notes no longer run off the top of the screen: there are as many
+  as fit.
+- New texts: the Text tool and its bar, the frame's Duplicate and Delete, Web address..., File..., Paste link, Remove
+  link, two keys of the keyboard (enter, hide) and three toasts; Turn into text, its strip and three toasts; Find's
+  "No page names or text match." and "Reading the pages..."; Spanish has them, Japanese and Polish show them in
+  English until their translator's text comes.
 
 ## 2.4.0-beta.1 (2026-12-10)
 

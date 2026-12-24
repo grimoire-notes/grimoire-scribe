@@ -1989,6 +1989,161 @@ pub fn lyt_slots(doc: &LytDoc, vars: &LytVars, w: i32, h: i32, dpi: f32) -> Vec<
     out
 }
 
+/// Where typed text goes in a region of a layout (issue #405): its rectangle, and the rules its lines lie on (None: the
+/// region has none).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct LytTextPlace {
+    pub rect: Rect,
+    pub rules: Option<TextRules>,
+}
+
+impl Lay<'_> {
+    /// What block box i prints: its own primitives, as they are drawn.
+    fn block_prims(&mut self, i: usize) -> Vec<LytPrim> {
+        let b = self.g.boxes[i];
+        let Some(n) = self.doc.node(b.node) else { return Vec::new() };
+        let Some(def) = lyt_block_of(n) else { return Vec::new() };
+        let bv = lyt_box_vars(self.doc, self.vars, &b);
+        self.mode = Mode::Draw;
+        self.block(&b, n, def, &bv);
+        self.prims.append(&mut self.papers);
+        std::mem::take(&mut self.prims)
+    }
+
+    /// Where text goes in block box i, read off what the block prints, so text and lines agree whatever the block does:
+    /// 1.5 mm inside the region; on a ruled paper right of its margin, on a checklist right of the boxes of the column
+    /// `x` is in, on a schedule right of the hours, in a heading along the line to write on.
+    fn text_place(&mut self, i: usize, x: i32) -> LytTextPlace {
+        let c = self.g.boxes[i].content;
+        let word = self.doc.node(self.g.boxes[i].node).map_or("", |n| n.word.as_str()).to_string();
+        let prims = self.block_prims(i);
+        let room = self.px(150).min(c.w / 8).max(0);
+        // (the level lines, each its left end, right end and top row, and whether it is one of the strong ones)
+        let level: Vec<(i32, i32, i32, bool, bool)> = prims
+            .iter()
+            .filter_map(|p| match *p {
+                LytPrim::Line { x0, y0, x1, y1, w, dash, .. } if y0 == y1 && x1 > x0 => Some((x0, x1, y0, w >= self.t3, dash == 0)),
+                _ => None,
+            })
+            .collect();
+        let upright = |most: i32| {
+            let at = |p: &LytPrim| match *p {
+                LytPrim::Line { x0, y0, x1, y1, w, .. } if x0 == x1 && y1 > y0 && x0 < most => Some(x0 + w),
+                _ => None,
+            };
+            prims.iter().filter_map(at).max()
+        };
+        let mut left = c.x;
+        let mut right = c.x + c.w;
+        let mut rules: Option<TextRules> = None;
+        let of = |mut ys: Vec<i32>, own: f32| {
+            ys.sort_unstable();
+            ys.dedup();
+            let n = ys.len();
+            let pitch = if n > 1 { (ys[n - 1] - ys[0]) as f32 / (n - 1) as f32 } else { own };
+            (n > 0).then_some(TextRules { ys, pitch: pitch.max(1.0) })
+        };
+        match word.as_str() {
+            "paper" => {
+                if let Some(LytPrim::Paper { r, kind }) = prims.iter().find(|p| matches!(p, LytPrim::Paper { .. })) {
+                    // (a paper drawn as a page in the region)
+                    left += paper_text_margin(*kind, r.w, self.dpi).min(c.w / 2);
+                    rules = paper_text_rules(*kind, r.h, self.dpi).map(|mut t| {
+                        t.ys.iter_mut().for_each(|y| *y += r.y);
+                        t
+                    });
+                } else {
+                    let n = self.doc.node(self.g.boxes[i].node);
+                    let kind = n.and_then(|n| lyt_block_of(n).map(|d| paper_kind_of(n, d))).unwrap_or(PAPER_BLANK);
+                    let seyes = kind == PAPER_SEYES;
+                    if seyes || paper_text_rules(kind, c.h, self.dpi).is_some() {
+                        let ys = level.iter().filter(|l| !seyes || l.3).map(|l| l.2).collect();
+                        rules = of(ys, self.px(710) as f32);
+                        // (its margin's lines; Seyes's columns are none)
+                        if let Some(m) = upright(c.x + c.w * 2 / 5).filter(|_| !seyes) {
+                            left = m;
+                        }
+                    }
+                }
+            }
+            "checklist" => {
+                let mut cols: Vec<(i32, i32)> = level.iter().map(|l| (l.0, l.1)).collect();
+                cols.sort_unstable();
+                cols.dedup();
+                if let Some(&(a, b)) = cols.iter().rev().find(|k| k.0 <= x).or(cols.first()) {
+                    (left, right) = (a, b);
+                    // (past what stands before the rows' text: the boxes, else the numbers)
+                    let before = |p: &LytPrim| match *p {
+                        LytPrim::Frame { r, .. } if r.x >= a && r.x < b => Some(r.x + r.w),
+                        LytPrim::Circle { cx, r, .. } if cx >= a && cx < b => Some(cx + r),
+                        LytPrim::Text { r, .. } if r.x >= a && r.x < b => Some(r.x + r.w),
+                        _ => None,
+                    };
+                    left = prims.iter().filter_map(before).max().unwrap_or(left);
+                    rules = of(level.iter().filter(|l| l.0 == a).map(|l| l.2).collect(), self.px(700) as f32);
+                }
+            }
+            "schedule" => {
+                // (the hours' column is ruled off from the rest: on its right, or on its left with the hours there)
+                if let Some(m) = upright(i32::MAX) {
+                    if m < c.x + c.w / 2 {
+                        left = m;
+                    } else {
+                        right = m;
+                    }
+                }
+                // (a row's text lies on the line under it: the first line is the region's top)
+                rules = of(level.iter().map(|l| l.2).filter(|&y| y > c.y + self.t3).collect(), self.px(700) as f32);
+            }
+            "heading" => {
+                if let Some(l) = level.iter().filter(|l| !l.3).max_by_key(|l| l.1 - l.0) {
+                    (left, right) = (l.0, l.1);
+                    let r = Rect { x: left, y: c.y, w: right - left, h: (l.2 - c.y + self.px(100)).min(c.h) };
+                    return LytTextPlace { rect: r, rules: of(vec![l.2], (l.2 - c.y) as f32) };
+                }
+            }
+            _ => {}
+        }
+        let mut rect = Rect { x: left + room, y: c.y, w: right - left - 2 * room, h: c.h };
+        if rules.is_none() {
+            rect = Rect { y: c.y + room.min(c.h / 8), h: c.h - 2 * room.min(c.h / 8), ..rect };
+        }
+        LytTextPlace { rect: Rect { w: rect.w.max(1), h: rect.h.max(1), ..rect }, rules }
+    }
+
+    /// The first block box of (node, cell): what a box of text bound to that region fills.
+    fn bound(&self, node: u16, cell: u16) -> Option<usize> {
+        self.g.boxes.iter().position(|b| b.node == node && b.cell == cell).filter(|&i| self.doc.node(self.g.boxes[i].node).is_some_and(|n| !n.is_container()))
+    }
+}
+
+/// Where the text of a box bound to region (node, cell) goes on a w x h page. None: the layout has no such region now
+/// (or is not drawn at all).
+pub fn lyt_text_place(doc: &LytDoc, vars: &LytVars, w: i32, h: i32, dpi: f32, node: u16, cell: u16) -> Option<LytTextPlace> {
+    if lyt_newer(doc) {
+        return None;
+    }
+    let mut lay = Lay::new(doc, vars, w, h, dpi);
+    let i = lay.bound(node, cell)?;
+    let x = lay.g.boxes[i].content.x;
+    Some(lay.text_place(i, x))
+}
+
+/// The region under (x, y) for text: its place, and the (node, cell) a box is bound to it by, or (0, 0) where that names
+/// no region of its own (a checklist's second column, a repeat inside a repeat). None between the regions.
+pub fn lyt_text_at(doc: &LytDoc, vars: &LytVars, w: i32, h: i32, dpi: f32, x: i32, y: i32) -> Option<(u16, u16, LytTextPlace)> {
+    if lyt_newer(doc) {
+        return None;
+    }
+    let mut lay = Lay::new(doc, vars, w, h, dpi);
+    let leaf = |b: &LytBox| doc.node(b.node).is_some_and(|n| !n.is_container());
+    let i = lay.g.boxes.iter().rposition(|b| leaf(b) && rect_contains(b.rect, x, y))?;
+    let b = lay.g.boxes[i];
+    let place = lay.text_place(i, x);
+    let own = lay.bound(b.node, b.cell) == Some(i) && lay.text_place(i, b.content.x) == place;
+    Some(if own { (b.node, b.cell, place) } else { (0, 0, place) })
+}
+
 pub fn lyt_cost(doc: &LytDoc, vars: &LytVars, w: i32, h: i32, dpi: f32) -> LytCost {
     let mut lay = Lay::new(doc, vars, w, h, dpi);
     lay.mode = Mode::Count;

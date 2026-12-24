@@ -238,6 +238,7 @@ pub fn sticker_group(g: &Group, dpi: f32) -> Option<Group> {
         h: b.h,
         strokes,
         links: Vec::new(),
+        text: Vec::new(),
         box_: Rect { x: 0, y: 0, w: b.w, h: b.h },
         src_nb: String::new(),
         src_pid: 0,
@@ -642,7 +643,7 @@ mod tests {
             box_ = rect_union(box_, s.bbox);
         }
         box_ = rect_union(box_, link.area);
-        Group { w: 1000, h: 800, strokes, links: vec![link], box_, src_nb: "20261207-101010-ab12".into(), src_pid: 3, ink: 2, carried: 1 }
+        Group { w: 1000, h: 800, strokes, links: vec![link], text: Vec::new(), box_, src_nb: "20261207-101010-ab12".into(), src_pid: 3, ink: 2, carried: 1 }
     }
 
     // A data root of the test's own (the store's root is the thread's).

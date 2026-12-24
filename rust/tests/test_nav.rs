@@ -651,6 +651,48 @@ fn link_areas_hit_and_migrate() {
     nav_free(&mut d);
 }
 
+// A link typed on a page (issue #405) has a `text.` line after its own; what does not read, or has no link, is as an
+// area line's.
+fn typed_links_keep_their_line() {
+    let nb = nb();
+    let _ = std::fs::remove_file(links_path());
+    let mut n = Nav::default();
+    nav_init(&mut n);
+    let mut order = nb.clone();
+    order.page_ids = vec![9, 7];
+    check!(nav_load(nb.id.as_str(), &mut n) == 0);
+    check!(nav_link_set(&mut n, 7, 0xa1, "p9") == 0 && nav_link_set_area(&mut n, 7, 0xa1, Some(rect(10, 20, 30, 40))) == 0);
+    check!(nav_link_set(&mut n, 7, 0xa2, "p9") == 0 && nav_link_set(&mut n, 9, 0xa3, "p7") == 0);
+    let typed = Some(TypedLink { text_box: 3, nth: 1 });
+    n.links.iter_mut().find(|l| l.seed == 0xa1).unwrap().typed = typed;
+    n.links.iter_mut().find(|l| l.seed == 0xa3).unwrap().typed = Some(TypedLink { text_box: 1, nth: 0 });
+    check!(nav_save_links(nb.id.as_str(), &mut n, &order) == 0);
+    let saved = read_file(&links_path()).unwrap();
+    check!(has(&saved, "link.7=000000a1,p9\narea.7=000000a1,10,20,30,40\ntext.7=000000a1,3,1\nlink.7=000000a2,p9\n"));
+    let mut back = Nav::default();
+    nav_init(&mut back);
+    check!(nav_load(nb.id.as_str(), &mut back) == 0 && back.links_writable && back.links_unknown.is_empty());
+    check!(back.links.iter().find(|l| l.seed == 0xa1).unwrap().typed == typed);
+    check!(back.links.iter().find(|l| l.seed == 0xa2).unwrap().typed.is_none());
+    check!(nav_save_links(nb.id.as_str(), &mut back, &order) == 0 && read_file(&links_path()).unwrap() == saved);
+    // the page a typed link goes to deleted: the link stays, to a page that is gone, and one drawn by hand does not
+    order.page_ids = vec![7];
+    check!(nav_save_links(nb.id.as_str(), &mut back, &order) == 0);
+    let saved = read_file(&links_path()).unwrap();
+    check!(has(&saved, &format!("link.7=000000a1,n:{}:p9\n", nb.id.as_str())) && !has(&saved, "a2,") && !has(&saved, "a3,"));
+    // lines before their link, without one, and malformed
+    let text = "text.7=a1,2,5\ntext.7=b7,1,0\ntext.7=a1,0,5\ntext.7=a1,x,5\nlink.7=a1,p9\n";
+    check!(write_file_atomic(&links_path(), text.as_bytes()) == 0 && nav_load(nb.id.as_str(), &mut back) == 0);
+    check!(back.links.len() == 1 && back.links[0].typed == Some(TypedLink { text_box: 2, nth: 5 }));
+    order.page_ids = vec![9, 7];
+    check!(nav_save_links(nb.id.as_str(), &mut back, &order) == 0);
+    let saved = read_file(&links_path()).unwrap();
+    check!(has(&saved, "text.7=000000a1,2,5\n") && !has(&saved, "b7") && has(&saved, "text.7=a1,0,5\n") && has(&saved, "text.7=a1,x,5\n"));
+    nav_free(&mut n);
+    nav_free(&mut back);
+    let _ = std::fs::remove_file(links_path());
+}
+
 #[test]
 fn test_nav() {
     let root = cformat!("%s/nav-%d", tl_tmp().as_str(), std::process::id() as i32);
@@ -675,6 +717,7 @@ fn test_nav() {
     run!(future_link_areas_roundtrip);
     run!(future_link_area_limits);
     run!(links_limits_and_unreadable);
+    run!(typed_links_keep_their_line);
     run!(pdf_has_the_outline_and_links);
     check!(std::fs::remove_dir_all(&root).is_ok());
     done();

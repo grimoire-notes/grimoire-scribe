@@ -194,6 +194,9 @@ pub struct App {
     /// app_keyboard_pointer at the release app_type_text sends (set over its touch-down too, which the keyboard
     /// then takes as a contact on no key; None the rest of the time).
     pub kb_inject: Option<KbInput>,
+    /// The key pressed last (its code) while nothing was typed in, whose characters come as InType::Text (InEvent.typed):
+    /// it was a key, and they are nobody's until it is let go or another key comes. 0: none.
+    pub key_not_typed: i32,
     /// The question on the screen that asks before something is deleted (app_ask), and how far its frame is:
     /// drawn, or on the panel since when. A contact answers it only once it has been shown (app_asked_seen).
     pub asked: Asked,
@@ -1041,6 +1044,54 @@ pub fn app_type_text(a: &mut App, input: KbInput) -> bool {
     true
 }
 
+/// Whether what a keyboard types goes into a text in front, and not into a field: the box typed in on a page, or a text
+/// note.
+pub fn app_text_typed(a: &App) -> bool {
+    !a.quick.open && (crate::editor::editor_text_takes(a) || crate::textnote::textnote_typed(a))
+}
+
+/// Whether something is typed in: an on-screen keyboard is open, or a text is typed in (app_text_typed). What a keyboard
+/// types in its own layout (InType::Text) goes there; a platform may ask it to turn its own text input on. Not in
+/// Grimacs, whose keys are all keys (docs/BACKLOG.md).
+pub fn app_typing(a: &App) -> bool {
+    if a.scr == ScreenId::Grimacs || crate::linkui::is_open(a) || crate::pdfimport::fill_busy().is_some() {
+        return false;
+    }
+    app_keyboard_area(a).is_some() || app_text_typed(a)
+}
+
+/// InType::Text, and a key press whose characters come so (InEvent.typed): typed where something is typed in, each
+/// character once. The key itself does nothing then; where nothing is typed in it is a key like any other, and the
+/// characters are nobody's, also where that key opened something to type in. True: the event is dealt with.
+fn app_typed(a: &mut App, ev: &InEvent) -> bool {
+    if ev.type_ == InType::Key {
+        let typed = ev.typed && !a.asleep && app_typing(a);
+        a.key_not_typed = if ev.typed && !typed { ev.value } else { 0 };
+        if typed {
+            note_input(a);
+        }
+        return typed;
+    }
+    if ev.type_ == InType::KeyUp && ev.value == a.key_not_typed {
+        a.key_not_typed = 0;
+    }
+    if ev.type_ != InType::Text {
+        return false;
+    }
+    if a.key_not_typed == 0 && !a.asleep && app_typing(a) {
+        note_input(a);
+        let input = KbInput::Text(ev.hid_name);
+        if !app_text_typed(a) {
+            app_type_text(a, input);
+        } else if a.scr == ScreenId::Text {
+            crate::textnote::textnote_type_text(a, input);
+        } else {
+            crate::editor::editor_type_text(a, input);
+        }
+    }
+    true
+}
+
 /// A hardware keyboard's key on the open on-screen keyboard, when it is one that types or edits text
 /// (keyboard_key_input: a character, Backspace, Enter, Esc, an arrow, Home, End, an edit key): applied through
 /// app_type_text, so it draws and refreshes as the keyboard's own keys do. False when it is not such a key, or no
@@ -1174,6 +1225,9 @@ fn app_event_screens(a: &mut App, ev: &InEvent) {
         a.running = false;
         return;
     }
+    if app_typed(a, ev) {
+        return;
+    }
     // A modifier key alone (Ctrl, Shift, Alt or Meta, left or right: hidkeys_modifier), pressed or let go, is an open
     // app's and nothing else's (#495): Grimoire's shortcuts, keyboards and text take a modifier only as the KEYMOD_*
     // bits of what is pressed with it. Its press reaches the app when another key's would (no sheet of the link's and
@@ -1300,6 +1354,9 @@ fn app_event_screens(a: &mut App, ev: &InEvent) {
         }
         if a.scr == ScreenId::Grimacs {
             crate::grimacs::grimacs_key_up(a, ev);
+        }
+        if a.scr == ScreenId::Editor {
+            crate::editor::editor_key_up(a, ev);
         }
         // (an open app is told a key was let go, as it is told one was pressed)
         if !a.asleep && crate::apphost::apphost_open(a) {
@@ -2508,6 +2565,11 @@ fn poll_jobs(a: &mut App) -> i32 {
         bgimage_retry_missing();
         editor_picture_made(a); // (the open page may be on that picture: a page KOReader sent)
     }
+    if done == BgKind::ReadSelection as i32 {
+        // (handwriting a lasso took, to be turned into text, issue #405)
+        crate::editor::editor_ink_read(a, r > 0);
+        return 0;
+    }
     if done == BgKind::PageTemplate as i32 {
         // (a notebook's page drawn as the open page's template: From a notebook..., issue #195)
         crate::editor::editor_page_template_done(a, done_id.as_str(), r > 0);
@@ -3228,6 +3290,11 @@ pub fn app_keyboard_pointer_split(a: &mut App, kb: &mut Keyboard, phase: i32, ev
     if rect_is_empty(d) && rect_is_empty(kb.field_dirty) {
         return (r, RECT_EMPTY);
     }
+    if kb.live {
+        // (its screen shows what was typed first, then draws the keys: texttool.rs)
+        kb.settle_at = now_ms().wrapping_add(KB_SETTLE_MS).max(1);
+        return (r, d);
+    }
     kb_typed(a, kb);
     (r, d)
 }
@@ -3291,7 +3358,11 @@ pub fn app_keyboard_tick(a: &mut App, kb: &mut Keyboard, now: u32) -> KbResult {
         // (Changed for delete's, Moved for ◀'s and ▶'s: the caret moved, the text as it was)
         let r = keyboard_repeat(kb, now, display_fast_busy());
         if r == KbResult::Changed || r == KbResult::Moved {
-            kb_typed(a, kb);
+            if kb.live {
+                kb.settle_at = now.wrapping_add(KB_SETTLE_MS).max(1);
+            } else {
+                kb_typed(a, kb);
+            }
             return r;
         }
     }
@@ -3520,7 +3591,7 @@ pub fn app_probe(a: &mut App, key: &str, out: &mut String, cap: usize) -> i32 {
     }
     // Settings, under their settings.ini names.
     let st = &a.settings;
-    let nums: [(&str, i32); 41] = [
+    let nums: [(&str, i32); 45] = [
         ("settings.invert", st.invert as i32),
         ("settings.mirror_pdf", st.mirror_pdf as i32),
         ("settings.follow_rotation", st.follow_rotation as i32),
@@ -3552,6 +3623,10 @@ pub fn app_probe(a: &mut App, key: &str, out: &mut String, cap: usize) -> i32 {
         ("settings.rotation_lock", st.rotation_lock),
         ("settings.gestures", st.gestures as i32),
         ("settings.landscape_fit", st.landscape_fit as i32),
+        ("settings.text_size", st.text_size),
+        ("settings.text_face", st.text_face),
+        ("settings.text_align", st.text_align),
+        ("settings.panel_text", st.pin_text as i32),
         ("settings.gesture_new_page", st.gesture_new_page as i32),
         ("settings.hints", st.hints),
         ("settings.link_areas", st.link_areas as i32),

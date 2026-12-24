@@ -10,6 +10,8 @@
 //!   LINK   (phase 2) a step of link changes on the page's links (links.ini, not the page file): it
 //!          moves between the stacks like any other, so ink and links keep one order, and leaves
 //!          the page untouched; the editor applies its records to the Nav (history_moved_link).
+//!   TEXT   (issue #405) a change to the page's typed text: the boxes it changed as they were and as they are
+//!          (`text`), and their links' records. A Clear, a new paper and a lasso step that change boxes carry `text` too.
 
 use crate::prelude::*;
 
@@ -27,8 +29,11 @@ pub enum ActKind {
     Replace = 5,
     /// A lasso gesture (Move, Paste, Cut, Delete): the selected ink taken off (`indices`/`ids`/`owned`,
     /// owned while the step is done), the group put at the end (`added`, owned while undone), and the
-    /// carried links' records (`link`), one step for all of it.
+    /// carried links' records (`link`), one step for all of it; with it the boxes of typed text it took along (`text`).
     Lasso = 6,
+    /// A visit to a box of typed text, or another change to the page's boxes (`Action.text`), with the records of
+    /// the links in them (`link`), which the editor applies to the Nav.
+    Text = 7,
 }
 
 /// One link as an undo step keeps it: what nav_link_put needs to restore it exactly (its page is the
@@ -40,6 +45,7 @@ pub struct LinkRec {
     pub area: Rect,
     pub has_area: bool,
     pub outline: LinkOutline,
+    pub typed: Option<TypedLink>,
 }
 
 /// One undo step's link changes on page `pid`: each record is (before, after) for one seed, None for
@@ -72,6 +78,8 @@ pub struct Action {
     /// ActKind::Lasso: the strokes it put on the page, as an Add of them all (on the page while the
     /// step is done, owned while it is undone).
     pub added: Option<Box<Action>>,
+    /// The boxes of typed text the step changed (ActKind::Text always; a Clear, a Paper or a Lasso that changed some).
+    pub text: Option<Box<TextStep>>,
 }
 
 /// Page pixels a step changed, kept in square tiles of the page canvas: the ones under it while it is
@@ -221,13 +229,38 @@ pub fn history_free(h: &mut History) {
     *h = History::default();
 }
 
+/// The most typed text (bytes, before and after) a page's steps keep: past it the oldest steps are dropped, as past
+/// `limit`. The newest is always kept.
+pub const TEXT_STEPS_MAX: usize = 2 << 20;
+
 fn push_undo(h: &mut History, a: Action) {
     h.pushes += 1;
     clear_redo(h);
     if h.limit > 0 && h.undo.len() as i32 >= h.limit {
         h.undo.remove(0);
     }
+    let grew = a.text.is_some();
     h.undo.push(a);
+    if grew {
+        let size = |a: &Action| a.text.as_ref().map_or(0, |t| t.bytes());
+        let mut total: usize = h.undo.iter().map(size).sum();
+        // (up to the last step with text that must go)
+        let mut n = 0;
+        while total > TEXT_STEPS_MAX && n + 1 < h.undo.len() {
+            total -= size(&h.undo[n]);
+            n += 1;
+        }
+        h.undo.drain(..n);
+    }
+}
+
+/// Records a change ALREADY made to the page's boxes, and to their links in the Nav.
+pub fn history_push_text(h: &mut History, text: TextStep, links: Option<LinkEdit>) {
+    if text.boxes.is_empty() {
+        return;
+    }
+    let link = links.filter(|e| !e.records.is_empty()).map(Box::new);
+    push_undo(h, Action { kind: ActKind::Text, text: Some(Box::new(text)), link, ..Default::default() });
 }
 
 /// The step just pushed takes patch (its pixels: Patch). No step, no patch.
@@ -308,24 +341,32 @@ pub fn history_push_erase(h: &mut History, indices: &[i32], removed: Vec<Box<Str
 }
 
 pub fn history_push_paper(h: &mut History, old_k: PaperKind, new_k: PaperKind) {
-    if old_k == new_k {
-        return;
-    }
-    push_undo(h, Action { kind: ActKind::Paper, paper_old: old_k, paper_new: new_k, ..Default::default() });
+    history_push_paper_text(h, old_k, new_k, None);
 }
 
-/// call BEFORE clearing: it takes all strokes out
+/// history_push_paper with what the new paper changed of the page's boxes of text (they follow a layout's regions).
+pub fn history_push_paper_text(h: &mut History, old_k: PaperKind, new_k: PaperKind, text: Option<TextStep>) {
+    let text = text.filter(|t| !t.boxes.is_empty()).map(Box::new);
+    if old_k == new_k && text.is_none() {
+        return;
+    }
+    push_undo(h, Action { kind: ActKind::Paper, paper_old: old_k, paper_new: new_k, text, ..Default::default() });
+}
+
+/// call BEFORE clearing: it takes all strokes and all typed text out
 pub fn history_push_clear(h: &mut History, p: &mut Page) {
     history_push_clear_links(h,p,None);
 }
 
 /// Links have already been saved by the editor; keep them with the ink in one Clear step.
 pub fn history_push_clear_links(h: &mut History, p: &mut Page, links: Option<LinkEdit>) {
-    if p.strokes.is_empty() && links.as_ref().is_none_or(|e|e.records.is_empty()) {
+    let text = text_edit(page_text(p), &[]);
+    if p.strokes.is_empty() && text.is_none() && links.as_ref().is_none_or(|e|e.records.is_empty()) {
         return;
     }
     // strokes now belong to the action
     let owned = std::mem::take(&mut p.strokes);
+    p.text = None;
     let a = Action {
         kind: ActKind::Clear,
         indices: (0..owned.len() as i32).collect(),
@@ -333,6 +374,7 @@ pub fn history_push_clear_links(h: &mut History, p: &mut Page, links: Option<Lin
         owned,
         owns: true,
         link: links.map(Box::new),
+        text: text.map(Box::new),
         ..Default::default()
     };
     push_undo(h, a);
@@ -383,10 +425,17 @@ pub fn history_push_lasso(h: &mut History, p: &Page, indices: &[i32], removed: V
 /// before the gesture (ascending). Undo takes the added strokes off and puts the removed back; redo the
 /// reverse; one step, its canvas patch swapped.
 pub fn history_push_lasso_at(h: &mut History, p: &Page, indices: &[i32], removed: Vec<Box<Stroke>>, added_at: &[usize], links: Option<LinkEdit>) {
+    history_push_lasso_text(h, p, indices, removed, added_at, links, None);
+}
+
+/// history_push_lasso_at with what the gesture did to the page's typed text (already done), its links' records with the
+/// others.
+pub fn history_push_lasso_text(h: &mut History, p: &Page, indices: &[i32], removed: Vec<Box<Stroke>>, added_at: &[usize], links: Option<LinkEdit>, text: Option<TextStep>) {
     debug_assert_eq!(indices.len(), removed.len(), "one index for each stroke removed");
     debug_assert!(added_at.windows(2).all(|w| w[0] < w[1]), "added indices ascending");
     let added_at: Vec<usize> = added_at.iter().copied().filter(|&k| k < p.strokes.len()).collect();
-    if indices.is_empty() && added_at.is_empty() && links.as_ref().is_none_or(|e| e.records.is_empty()) {
+    let text = text.filter(|t| !t.boxes.is_empty()).map(Box::new);
+    if indices.is_empty() && added_at.is_empty() && text.is_none() && links.as_ref().is_none_or(|e| e.records.is_empty()) {
         return;
     }
     let add = Action {
@@ -403,6 +452,7 @@ pub fn history_push_lasso_at(h: &mut History, p: &Page, indices: &[i32], removed
         owned: removed,
         link: links.filter(|e| !e.records.is_empty()).map(Box::new),
         added: Some(Box::new(add)),
+        text,
         ..Default::default()
     };
     push_undo(h, a);
@@ -449,8 +499,17 @@ pub fn history_step_words(a: &Action) -> String {
         ActKind::Replace => "a shape snap".to_string(),
         ActKind::Lasso => {
             let on = a.added.as_ref().map_or(0, |ad| ad.ids.len());
-            cformat!("a lasso step (%s off the page, %d on)", &strokes(a.ids.len()), on as i32)
+            let ink = cformat!("%s off the page, %d on", &strokes(a.ids.len()), on as i32);
+            match a.text.as_ref().map_or(0, |t| t.boxes.len()) {
+                0 => format!("a lasso step ({ink})"),
+                1 => format!("a lasso step ({ink}, a box of text)"),
+                n => format!("a lasso step ({ink}, {n} boxes of text)"),
+            }
         }
+        ActKind::Text => match a.text.as_ref().map_or(0, |t| t.boxes.len()) {
+            1 => "a change to typed text".to_string(),
+            n => cformat!("a change to typed text in %d boxes", n as i32),
+        },
     }
 }
 
@@ -633,6 +692,13 @@ fn apply(a: &mut Action, p: &mut Page, dirty: &mut Rect, undo: bool) -> bool {
             }
             a.added = add;
         }
+        ActKind::Text => *dirty = RECT_EMPTY,
+    }
+    if let Some(t) = &a.text {
+        let ids: Vec<u32> = t.boxes.iter().map(BoxEdit::id).collect();
+        let was = page_text_bounds_of(p, &ids, store_dpi());
+        page_text_apply(p, t, undo);
+        *dirty = rect_union(*dirty, rect_union(was, page_text_bounds_of(p, &ids, store_dpi())));
     }
     true
 }

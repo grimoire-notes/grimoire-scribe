@@ -105,6 +105,8 @@ pub const SHORTCUT_NEW_NOTE: i32 = 124;
 pub const SHORTCUT_GRIMACS: i32 = 125;
 /// The page as a new note of Grimacs's that links back to it (issue #492).
 pub const SHORTCUT_CAPTURE_NOTE: i32 = 126;
+/// The Text tool on and off (`tool:text`, issue #405): a mode over the pens, no ToolKind of its own.
+pub const SHORTCUT_TEXT: i32 = 127;
 
 pub const SRC_KEY: u8 = 1;
 pub const SRC_PAD: u8 = 2;
@@ -271,7 +273,7 @@ static K_SELECTION: [LearnRow; 5] = [
 ];
 
 // The pens' newer controls (2.4): the Highlighter's Shader tip, the Spray's patterns, saved pens, Gray ink.
-static K_PENS: [LearnRow; 5] = [
+static K_PENS: [LearnRow; 6] = [
     lr(None, [SHORTCUT_TOOL_BASE + TOOL_SHADER.0, 0], IconKind::Shader),
     lr(None, [SHORTCUT_SPRAY_PATTERN, 0], IconKind::Spray),
     lr(
@@ -284,6 +286,8 @@ static K_PENS: [LearnRow; 5] = [
     ),
     lr(None, [SHORTCUT_SAVE_PEN, 0], IconKind::Plus),
     lr(None, [SHORTCUT_GRAY_INK, 0], IconKind::Pencil),
+    // (the Text tool, issue #405: Tools is full)
+    lr(None, [SHORTCUT_TEXT, 0], IconKind::Text),
 ];
 
 // TRANSLATORS: (Buttons sheet) the previous and next tool's buttons, in that order (as the other
@@ -535,7 +539,7 @@ pub const ACTION_GROUPS: [ActionGroup; N_GROUPS] = K_GROUPS;
 // ---- action names and metadata ----
 
 /// The old names stay in their original lookup order; new phase 3 names follow the old set.
-pub static K_ACTIONS: [(&str, i32); 100] = [
+pub static K_ACTIONS: [(&str, i32); 101] = [
     ("undo", SHORTCUT_UNDO),
     ("redo", SHORTCUT_REDO),
     ("previous-page", SHORTCUT_PREV_PAGE),
@@ -633,6 +637,7 @@ pub static K_ACTIONS: [(&str, i32); 100] = [
     ("new-note", SHORTCUT_NEW_NOTE),
     ("grimacs", SHORTCUT_GRIMACS),
     ("capture-note", SHORTCUT_CAPTURE_NOTE),
+    ("tool:text", SHORTCUT_TEXT),
 ];
 
 /// The tools offered, by their action names: TOOL_PICKER's and the Shader's, the Highlighter's tip (2.4, #400:
@@ -652,7 +657,7 @@ const TOOL_NAMES: [(&str, i32); TOOL_PICKER + 1] = [
     ("tool:shader", SHORTCUT_TOOL_BASE + 12),
 ];
 
-static ACTIONS: [ActionInfo; 111] = [
+static ACTIONS: [ActionInfo; 112] = [
     // Tools are action ids too, even though the tool-specific labels retain msgctxt "tool".
     ai(
         SHORTCUT_TOOL_BASE,
@@ -1508,6 +1513,13 @@ static ACTIONS: [ActionInfo; 111] = [
         // note in Grimacs that links back to this page, and opens it to type in.
         SHORTCUT_CAPTURE_NOTE, "capture-note", n_("Capture note"), None, IconKind::LinkPlus,
         GROUP_INDEX, 0, ActionKind::OneShot, SRC_ALL,
+    ),
+    // The Text tool (issue #405): the pens' row in the Pens group, no pen of its own (its ToolKind is none).
+    ai(
+        // TRANSLATORS: (Buttons, Gestures and shortcuts lists, about 1100 px at 44 px in bold; also the tool picker's tile,
+        // about 260 px) the tool that types text on a page, beside the pens.
+        SHORTCUT_TEXT, "tool:text", nc_("tool", "Text"), Some("tool"), IconKind::Text,
+        GROUP_PENS, 0, ActionKind::Cycle, SRC_ALL,
     ),
 ];
 

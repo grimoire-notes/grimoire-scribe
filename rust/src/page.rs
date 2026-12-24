@@ -142,7 +142,7 @@ pub fn page_cost(p: &Page, dpi: f32) -> f64 {
     let (px, per) = strokes_cost_parts(&p.strokes, dpi);
     let passes = page_render_passes(p) as f64;
     let copies = if passes > 1.0 { passes * 2.0 * p.w.max(0) as f64 * p.h.max(0) as f64 } else { 0.0 };
-    px + per * passes + copies
+    px + per * passes + copies + page_text_cost(p)
 }
 
 /// page_cost for page p with `more` strokes put down at its end (a paste, a sticker placed), read before they are: their
@@ -159,7 +159,7 @@ pub fn page_cost_with(p: &Page, more: &[Box<Stroke>], dpi: f32) -> f64 {
         if markers == 0 && floors == 0 { base } else { base.max(((floors + markers + 1) as u32).next_power_of_two().min(FLOOR_LAYERS as u32)) }
     } as f64;
     let copies = if passes > 1.0 { passes * 2.0 * p.w.max(0) as f64 * p.h.max(0) as f64 } else { 0.0 };
-    px + px2 + (per + per2) * passes + copies
+    px + px2 + (per + per2) * passes + copies + page_text_cost(p)
 }
 
 /// How many pieces render_from may draw a whole page in: 1 unless the copies its floors need, packed into rooms as
@@ -312,6 +312,10 @@ pub struct Page {
     /// tail as it is. Some: page_serialize writes this in place of the tail's first `layr` chunk (or after the other
     /// chunks), so the tail's own copy of it may be older.
     pub layers: Option<Box<LayerTable>>,
+    /// The page's typed text (pagetext.rs, issue #405), read out of the tail's `TEXT` chunk; None: it has none.
+    /// page_serialize writes it in that chunk's place (or after the other chunks), and no chunk for None, so the
+    /// tail's own copy may be older.
+    pub text: Option<Box<PageText>>,
     /// from a newer Grimoire (or not all readable): shown, never changed or written
     pub readonly: bool,
     /// Too heavy to show (store.rs page_parse): a file past PAGE_FILE_MAX, strokes or points past their caps, or a
@@ -1091,7 +1095,7 @@ fn skip_hidden(p: &Page, skip: Option<&[bool]>) -> Option<Vec<bool>> {
 // from its pieces if ps is given (compaction), and only the tiles of r that mask marks if it is given
 // (page_render_tiles); hidden user layers too when hidden_too (compaction).
 fn render_layers(c: &mut Canvas, p: &Page, region: Rect, dpi: f32, layers: i32, skip: Option<&[bool]>, left_out: i32, ps: Option<&mut PieceCache>, mask: Option<&Rc<TileMask>>, hidden_too: bool) {
-    let mut o = SpanOpts { layers, skip, left_out, pieces: ps, mask, every_layer: hidden_too, ..Default::default() };
+    let mut o = SpanOpts { layers, skip, left_out, pieces: ps, mask, every_layer: hidden_too, text: !hidden_too, ..Default::default() };
     let _ = render_from(c, p, region, dpi, &mut o);
 }
 
@@ -1123,10 +1127,14 @@ pub struct SpanOpts<'a, 'c> {
     pub layers: i32,
     /// Draw the hidden layers too, as compaction judges a page (every layer shown).
     pub every_layer: bool,
+    /// Draw the page's typed text (issue #405) over the ink once the page's last stroke is drawn, after the captures
+    /// (false: compaction, which must not judge ink by the text that covers it). A drawing that ends before the last
+    /// stroke, and one of the paper alone, has none.
+    pub text: bool,
 }
 impl Default for SpanOpts<'_, '_> {
     fn default() -> Self {
-        SpanOpts { first: 0, end: usize::MAX, mask: None, paper: None, pieces: None, captures: &mut [], skip: None, left_out: -1, layers: PAGE_LAYER_ALL, every_layer: false }
+        SpanOpts { first: 0, end: usize::MAX, mask: None, paper: None, pieces: None, captures: &mut [], skip: None, left_out: -1, layers: PAGE_LAYER_ALL, every_layer: false, text: true }
     }
 }
 /// A copy page_render_span takes of its canvas as it stands just before stroke `at`.
@@ -1380,10 +1388,10 @@ fn render_from(c: &mut Canvas, p: &Page, region: Rect, dpi: f32, o: &mut SpanOpt
             b.x += a.w;
             b.w -= a.w;
         }
-        let mut half = SpanOpts { first, end, mask, paper, pieces: o.pieces.as_deref_mut(), captures: &mut *o.captures, skip, left_out, layers, every_layer: true };
+        let mut half = SpanOpts { first, end, mask, paper, pieces: o.pieces.as_deref_mut(), captures: &mut *o.captures, skip, left_out, layers, every_layer: true, text: o.text };
         let ra = render_from(c, p, a, dpi, &mut half);
         let most = page_render_room_bytes();
-        let mut half = SpanOpts { first, end, mask, paper, pieces: o.pieces.as_deref_mut(), captures: &mut *o.captures, skip, left_out, layers, every_layer: true };
+        let mut half = SpanOpts { first, end, mask, paper, pieces: o.pieces.as_deref_mut(), captures: &mut *o.captures, skip, left_out, layers, every_layer: true, text: o.text };
         let rb = render_from(c, p, b, dpi, &mut half);
         ROOM_BYTES.with(|x| x.set(x.get().max(most).max(taken)));
         return ra.and(rb);
@@ -1557,6 +1565,10 @@ fn render_from(c: &mut Canvas, p: &Page, region: Rect, dpi: f32, o: &mut SpanOpt
         capture_copy(&mut o.captures[k].to, c, r, mask);
     }
     c.clip = saved;
+    // Typed text is over all ink, whatever the layers and whatever erases (pagetextdraw.rs).
+    if o.text && end == n && p.text.is_some() {
+        page_text_render(c, p, r, dpi, mask.map(|m| &**m));
+    }
     Ok(())
 }
 
@@ -1790,13 +1802,15 @@ fn fnv_words(mut h: u64, px: &[u8]) -> u64 {
 /// The fingerprint of a renderer that draws ink as this build does (its hash `ink`, page_ink_fingerprint)
 /// and each paper as `paper` does: every one of paper_every_drawing() drawn whole on its own fixed page
 /// (paper_fingerprint_page) and hashed after the ink, then every Custom layout sample (#493, layoutdraw.rs
-/// lyt_fingerprint: the layouts draw their papers with paper_render whatever `paper`). page_render_fingerprint is
+/// lyt_fingerprint: the layouts draw their papers with paper_render whatever `paper`), then a sample of typed text
+/// (pagetextdraw.rs page_text_fingerprint, issue #405). page_render_fingerprint is
 /// this with paper_render; a test passes an earlier build's papers to see that its drawings are not trusted. 0 when
 /// there is no memory for a page.
 pub fn page_render_fingerprint_with(ink: u64, paper: &dyn Fn(&mut Canvas, PaperKind, Rect, f32)) -> u64 {
     if ink == 0 {
         return 0;
     }
+    font_init(); // (papers' labels and text are drawn in the faces: the same whether or not something drew text before)
     let mut c = Canvas::default();
     let mut fp = ink;
     for k in paper_every_drawing() {
@@ -1809,7 +1823,7 @@ pub fn page_render_fingerprint_with(ink: u64, paper: &dyn Fn(&mut Canvas, PaperK
         work_pump_off(|| paper(&mut c, k, whole, 300.0));
         fp = fnv_words(fp ^ k.0 as u64, &c.px[..(w * h) as usize]);
     }
-    lyt_fingerprint(fp)
+    page_text_fingerprint(lyt_fingerprint(fp))
 }
 
 /// The ink half of the renderer's fingerprint: a small fixed page with a stroke of every tool (ink and

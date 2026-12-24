@@ -266,6 +266,7 @@ pub fn pixel_group(g: &PixGrid, n: i32, dpi: f32) -> Group {
         h: last.y + last.h,
         strokes,
         links: Vec::new(),
+        text: Vec::new(),
         box_,
         src_nb: String::new(),
         src_pid: 0,

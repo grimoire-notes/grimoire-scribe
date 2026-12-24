@@ -443,6 +443,32 @@ fn downloads_come_from_render_children() {
     check!(get("/folder/abc").status() == "HTTP/1.0 404 Not Found");
 }
 
+/// What is typed on a notebook's pages, as Markdown: its page has the link, hidden until a HEAD says there is any.
+fn typed_text_comes_as_markdown_where_there_is_any() {
+    let b = books();
+    let path = format!("/nb/{}.md", b.plain.id);
+    check!(get(&path).status() == "HTTP/1.0 404 Not Found" && request("HEAD", &path, "").status() == "HTTP/1.0 404 Not Found");
+    let t = get(&format!("/nb/{}", b.plain.id)).text();
+    check!(has(&t, &format!("<a class=big id=text style='display:none' href='{path}'>Text (Markdown)</a>")));
+    check!(t.matches("fetch(a.href,{method:'HEAD'})").count() == 1);
+    let mut p = None;
+    check!(store_load_page(&b.plain, 0, 1860, 2480, &mut p) == 0);
+    let old = p.unwrap();
+    let mut p = None;
+    check!(store_load_page(&b.plain, 0, 1860, 2480, &mut p) == 0);
+    let mut p = p.unwrap();
+    check!(page_text_set(&mut p, TextBox { x: 1600, y: 1600, w: 16000, text: "Gr\u{fc}n".to_string(), ..Default::default() }, 300.0).is_ok());
+    check!(store_save_page(&b.plain, 0, &p) == 0);
+    let md = get(&path);
+    check!(md.status() == "HTTP/1.0 200 OK" && md.header("Content-Type") == Some("text/markdown; charset=utf-8"));
+    check!(md.header("Content-Disposition").is_some_and(|d| d.starts_with("attachment; filename=\"Plain notebook.md\"")));
+    check!(md.text() == "# Plain notebook\n\n## Page 1\n\nGr\u{fc}n\n");
+    let head = request("HEAD", &path, "");
+    check!(head.status() == "HTTP/1.0 200 OK" && head.body.is_empty());
+    check!(store_save_page(&b.plain, 0, &old) == 0);
+    check!(get(&path).status() == "HTTP/1.0 404 Not Found");
+}
+
 fn progress_is_answered_while_and_after_a_child_renders() {
     let b = books();
     let token = "0123456789abcdef0123456789abcdef";
@@ -884,6 +910,7 @@ fn test_httpd() {
     run!(fonts_icons_and_the_cache);
     run!(heads_answer_without_a_body);
     run!(downloads_come_from_render_children);
+    run!(typed_text_comes_as_markdown_where_there_is_any);
     run!(progress_is_answered_while_and_after_a_child_renders);
     run!(refusals_and_the_words_they_use);
     run!(the_server_counts_what_it_answers);

@@ -113,6 +113,49 @@ toolbar's broom clears the page: ink and outgoing links together (not a PDF's ow
 Undo restores both. Cleared by a gesture or a shortcut, the page says so in a toast: "Page cleared.
 Undo brings it back."
 
+## Typed text (2.5)
+
+Choose **Text** in the tool picker and tap the page: type with the on-screen keyboard or a paired one. The words sit on
+the paper's lines, above the ink; no eraser touches them. A tap in the text moves the caret, a tap beside it ends the
+typing. Drag the pen across the page to draw how wide the text is. On a Custom layout a tap in a region fills the region.
+
+The bar at the top has the size, **Heading** (1, 2, 3 in turn), **Bold**, **Italic**, **List**, **Checkbox**, **Link**,
+the font, the side the lines are set at, the keyboard and **Done**. A button is dark when it is so at the caret. With
+nothing selected, Bold and Italic take the word. The text is Markdown, so typing `# `, `- ` or `- [ ] ` does the same.
+With a paired keyboard: Ctrl+B, Ctrl+I, Ctrl+1 to Ctrl+3 (a heading; Ctrl+0 for none), Ctrl+L (a list), Ctrl+Shift+L
+(checkboxes), Ctrl+K (a link), Esc to finish.
+
+While you type, a link shows its words only; put the caret in them to see and change where it goes.
+
+**Checkboxes**: tap one with a finger to check it, with any tool.
+
+**Links**: select words and tap **Link**, then choose a page, another notebook, a note, a web address, a file from your
+notes, or **Paste link**. Or type `[[` and pick a note, a named page or a web address. A finger's tap follows a link; with the Text tool on, hold it for
+**Open**, **Change where it goes...** and **Remove link**.
+
+**Move and resize**: with the Text tool, hold the text until its frame shows, then drag. The handle on the right sets the
+width; the one at the bottom sets the height (tap it twice to let the text decide again). **Duplicate** and **Delete** are
+on the frame.
+
+**The lasso** takes text and ink together: draw it round the words. Move, resize, copy, cut, paste (on another page or
+in another notebook) and delete both at once. Rotate, Flip, Apply pen and Save sticker change the ink only.
+
+**Find what you typed**: type a word in **Find** (Go to in the Links bar, or Go to page... in Pages). The rows show the
+lines that have it; tap one, and the word is framed on the page. The bar with **1 of 5** has the arrows to the next
+place and the one before; write on meanwhile, or close it with its X. The search in the Library finds notebooks by
+their typed words too, and opens them there.
+
+**Handwriting into text**: with a handwriting recognizer installed from the Store, the lasso's bar has **Turn into
+text**. Your writing is replaced by typed text of about its size, on the lines where it stood; Undo brings the ink back.
+A long selection takes a while: go on writing, or tap **Cancel**. Read the text through, since the recognizer misreads
+some words.
+
+**In the PDF** of the notebook your typed words can be searched and copied, and their web links work. Handwriting is a picture there.
+**Library > Share** also has them as one Markdown file: open the notebook in the browser and choose **Text (Markdown)**.
+
+All you typed before you left the text is one step for Undo. Older versions of Grimoire show the page read-only and
+without the words.
+
 ## The Index: Graph, List and Pages
 
 Swipe down with two fingers for Graph, or tap the page counter for Pages. **Graph**, **List** and
@@ -325,4 +368,12 @@ org-roam on a computer.
   `grimoire/notes`, then run `M-x org-roam-db-sync` in Grimacs. Back on the computer, copy them back and run the
   same command in Emacs. One direction at a time: the newer copy wins.
 
-Files also opens `.org` notes, styled as Org, and a finger's tap on a link in a text note follows it.
+Files also opens `.org` notes, styled as Org.
+
+**Links in a text note** (2.5): type `[[`, with a paired keyboard or the one on the screen, and pick a note, a named page
+of a notebook, a web address or **[Create]** for a new note; what you type next filters the list, and Esc or **Cancel**
+keeps what you typed. With a paired keyboard, Ctrl+K links the words you selected, or the word the caret is in. A finger's
+tap follows a link, and Back brings you to the note again, where you were. Hold a link, with a finger or the pen, for
+**Open**, **Change where it goes...** and **Remove link**. A web link shows its address and a code to scan with a phone.
+A link to a note without an ID (one made with Files' New text note) goes by its file's name: rename the note, and make
+the link again.

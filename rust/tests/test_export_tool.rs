@@ -51,7 +51,7 @@ fn exports_a_data_root() {
 }
 
 fn usage() {
-    let line = "usage: grimoire-export [--png] [--zip] [--force] <grimoire-root> <out-dir>\n";
+    let line = "usage: grimoire-export [--png] [--zip] [--md] [--force] <grimoire-root> <out-dir>\n";
     for args in [&[][..], &["only-a-root"][..], &["-h", "a", "b"][..], &["a", "b", "--help"][..]] {
         let (rc, so, se) = exporter(args);
         check!(rc == 2);
