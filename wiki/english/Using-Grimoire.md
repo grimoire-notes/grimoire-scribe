@@ -125,6 +125,8 @@ nothing selected, Bold and Italic take the word. The text is Markdown, so typing
 With a paired keyboard: Ctrl+B, Ctrl+I, Ctrl+1 to Ctrl+3 (a heading; Ctrl+0 for none), Ctrl+L (a list), Ctrl+Shift+L
 (checkboxes), Ctrl+K (a link), Esc to finish.
 
+While you type, a link shows its words only; put the caret in them to see and change where it goes.
+
 **Checkboxes**: tap one with a finger to check it, with any tool.
 
 **Links**: select words and tap **Link**, then choose a page, another notebook, a note, a web address, a file from your
@@ -134,6 +136,19 @@ notes, or **Paste link**. Or type `[[` and pick a note. A finger's tap follows a
 **Move and resize**: with the Text tool, hold the text until its frame shows, then drag. The handle on the right sets the
 width; the one at the bottom sets the height (tap it twice to let the text decide again). **Duplicate** and **Delete** are
 on the frame.
+
+**The lasso** takes text and ink together: draw it round the words. Move, resize, copy, cut, paste (on another page or
+in another notebook) and delete both at once. Rotate, Flip, Apply pen and Save sticker change the ink only.
+
+**Find what you typed**: type a word in **Find** (Go to in the Links bar, or Go to page... in Pages). The rows show the
+lines that have it; tap one, and the word is framed on the page. The bar with **1 of 5** has the arrows to the next
+place and the one before; write on meanwhile, or close it with its X. The search in the Library finds notebooks by
+their typed words too, and opens them there.
+
+**Handwriting into text**: with a handwriting recognizer installed from the Store, the lasso's bar has **Turn into
+text**. Your writing is replaced by typed text of about its size, on the lines where it stood; Undo brings the ink back.
+A long selection takes a while: go on writing, or tap **Cancel**. Read the text through, since the recognizer misreads
+some words.
 
 All you typed before you left the text is one step for Undo. Older versions of Grimoire show the page read-only and
 without the words.

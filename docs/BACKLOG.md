@@ -382,12 +382,21 @@ markdown as typed, atomic saves, and line-by-line fast refreshes with a settle (
 
 ## Typed text on pages (2.5, issue #405): what waits, and what is for the owner
 
-Built: the boxes and their file format, the Text tool, its bar, links, task boxes, and boxes moved and sized
-(docs/DESIGN.md, "Typed text on pages" and "The Text tool").
+Built: the boxes and their file format, the Text tool, its bar, links, task boxes, boxes moved and sized, the lasso, Find
+and handwriting turned into text (docs/DESIGN.md, "Typed text on pages").
 
-- **Not built:** the lasso and the clipboard take ink only, and leave the text; web links of the text in a PDF export
-  (the export keeps pages' pictures and does not read a page that has no line in `links.ini`; its words are in the PDF as
-  drawn); Find in the text of pages.
+- **Not built:** web links of the text in a PDF export (the export keeps pages' pictures and does not read a page that has
+  no line in `links.ini`; its words are in the PDF as drawn); Ctrl+K and `[[` in a text note (the list of notes is the
+  Find sheet with rows of its own, which the text note's screen would have to host: draw, contacts, keys and ticks); a
+  sticker with typed text.
+- **To measure on a device:** the first letter in Find in a notebook of some hundred pages (docs/DESIGN.md, "Find finds
+  typed words", has the numbers of a computer), and how long Turn into text takes for a page.
+- **Owner to confirm: Rotate and Flip leave typed text upright and in place** when it is selected with ink.
+- **Owner to confirm: a box dropped by the lasso is bound to no region**, also where it was dropped in one (moved by
+  its own frame it is).
+- **Owner to confirm: Turn into text has a row of its own in the lasso's bar**, which makes the bar one row taller for ink
+  wherever a recognizer is installed.
+- **Owner to confirm: a notebook found in the Library by its pages opens at the first place found.**
 - **Owner to confirm: the on-screen keyboard comes at a tap**, unless a letter was last typed on a paired one.
 - **Owner to confirm: the Text tool stays on** from page to page and from notebook to notebook until a pen is picked, and
   is off after a restart.

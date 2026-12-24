@@ -265,9 +265,24 @@
   or a link that was copied; `[[` brings the list of notes. Typed links are links like the others: a finger's tap
   follows them, a hold opens their card, the Links bar and the Graph have those to pages and notes, and a PDF export
   those to its pages. Everything typed in one visit is one undo step on the page. The text is above the ink, and no
-  eraser touches it; a version before 2.5 shows such a page read-only, without the words.
+  eraser touches it; a version before 2.5 shows such a page read-only, without the words. While text is typed, a link
+  shows its words, and where it goes only when the caret is in it.
+- **The lasso takes typed text** (#405) with ink, by its words: both move, resize, copy, cut, paste (on another page or
+  in another notebook) and are deleted together, in one undo step, and the text's links go along. Rotate, Flip, Apply pen
+  and Save sticker act on the ink only.
+- On a small screen, where the lasso's bar lies over the toolbar, a tap on its Done no longer undoes the last stroke
+  (#405).
+- **Find finds typed words** (#405). Its rows have the lines typed on the notebook's pages after the page names, and a
+  tap goes there with the words framed; a small bar has the next place and the one before, through the pages, for typed
+  words and for handwriting. The Library's search finds a notebook by its typed words and opens it where they are.
+- **Turn into text** (#405). Where a recognizer is installed, the lasso's bar has it for a selection with ink: the
+  handwriting is read in the background and typed text of its size takes its place, on the same lines; drawings stay, a
+  long reading can be cancelled, and one Undo brings the ink back.
+- **Text notes: keys for headings and lists** (#405). Ctrl+1, 2 and 3 make a line a heading, Ctrl+0 a plain line, Ctrl+L
+  a list and Ctrl+Shift+L tasks, in `.md` and `.txt` notes, as on a page.
 - New texts: the Text tool and its bar, the frame's Duplicate and Delete, Web address..., File..., Paste link, Remove
-  link, two keys of the keyboard (enter, hide) and three toasts; Spanish has them, Japanese and Polish show them in
+  link, two keys of the keyboard (enter, hide) and three toasts; Turn into text, its strip and three toasts; Find's
+  "No page names or text match." and "Reading the pages..."; Spanish has them, Japanese and Polish show them in
   English until their translator's text comes.
 
 ## 2.4.0-beta.1 (2026-12-10)
