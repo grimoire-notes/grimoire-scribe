@@ -244,6 +244,7 @@ require abbreviating *Actualizaciones*. Record-card refusal lines are tested in 
 | Recognizer (the Store's tag for a package that reads handwriting for Find); handwriting | **Reconocedor**; **texto manuscrito** (*Ningún nombre ni texto manuscrito coincide.*), **escritura** (*escritura nueva*) | |
 | Refresh (the Store's catalog) | **Recargar** (*Recargando la Tienda...*) | Not *Actualizar*, which is Update beside it. |
 | repository, manifest, listing, license | **repositorio**, **manifiesto**, **ficha** (*su ficha de la Tienda*), **licencia** (*Contrato de licencia*) | |
+| widget package, app package; artifact; the fetcher | **paquete de widget** (*paquetes de widgets*), **paquete de app**; **archivo** (*el archivo del paquete*); **programa de descargas** | An artifact is the package's program, one file. *curl* stays, and so does what stands after it in brackets (*(curl exited 22)*). |
 | Screenshot, Featured, Homepage, Tags, By / by | **Captura**, **Destacado**, **Sitio web**, **Etiquetas**, **Por / por** | |
 | I trust the author, continue; I accept the license; I have read and agree | **Confío en el autor, continuar**; **Acepto la licencia**; **He leído y acepto** | First person kept: the reader declares it. |
 | Your layout (kept when a package goes) | **Tu disposición** | A paper's layout stays *diseño*. |

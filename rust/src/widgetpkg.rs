@@ -827,7 +827,9 @@ fn cap_ok(c: &str) -> bool {
 /// canvas's size, for the absolute maximum (70% either way).
 pub fn widget_package_validate(p: &WidgetPackage, canvas_w: i32, canvas_h: i32) -> Result<(), String> {
     if p.type_ != "widget" {
-        return Err("This repository is not a widget package".into());
+        // TRANSLATORS: (Packages, an install's error) what was fetched is an app's package or something else. No full
+        // stop.
+        return Err(tr("This repository is not a widget package").into());
     }
     if p.id.ends_with(WIDGET_ID_PREVIOUS) {
         return Err("`id` cannot end in `.previous`; an update keeps the replaced version's folder under that name".into());
@@ -858,7 +860,8 @@ pub fn widget_package_validate(p: &WidgetPackage, canvas_w: i32, canvas_h: i32) 
             return Err("`min_grimoire_version` is not a valid version".into());
         }
         if update_version_cmp(GRIMOIRE_VERSION, &p.min_grimoire_version) < 0 {
-            return Err(format!("This widget needs Grimoire {} or newer.", p.min_grimoire_version));
+            // TRANSLATORS: a widget's install or update error. %s is a version of Grimoire.
+            return Err(cformat!(tr("This widget needs Grimoire %s or newer."), &p.min_grimoire_version));
         }
     }
     if p.platforms.is_empty() {
@@ -872,8 +875,12 @@ pub fn widget_package_validate(p: &WidgetPackage, canvas_w: i32, canvas_h: i32) 
     }
     if !p.platforms.iter().any(|x| x == "all") && !widget_platform_supported(&p.platforms) {
         let current = widget_current_platform();
-        let label = if current == "unknown" { "this device".to_string() } else { widget_platform_label(current).to_string() };
-        return Err(format!("This widget does not support your device ({label})."));
+        return Err(match current {
+            // TRANSLATORS: a widget's install or update error, on a device Grimoire has no name for.
+            "unknown" => tr("This widget does not support your device.").to_string(),
+            // TRANSLATORS: a widget's install or update error. %s is the device's name, "Kindle Scribe (2024)".
+            known => cformat!(tr("This widget does not support your device (%s)."), widget_platform_label(known)),
+        });
     }
     for c in &p.capabilities {
         if !cap_ok(c) {
@@ -1044,8 +1051,10 @@ pub fn widget_package_index_save(items: &[WidgetInstall]) -> i32 {
 /// install writes into the index is what is read back.
 pub const WIDGET_PKG_TEXT_MAX: usize = 1023;
 
-/// What an install of a withdrawn build says (pkgtrust.rs `revoked`).
-pub const PACKAGE_REVOKED: &str = "The Package Store withdrew this build of the package, so it cannot be installed.";
+/// What an install of a withdrawn build says (pkgtrust.rs `revoked`), looked up where it is given.
+// TRANSLATORS: a package's install or update error (Packages, the Package Store, Settings > Updates; two lines, about
+// 1400 px at 30 px): the Store's signed catalog took back this build of it.
+pub const PACKAGE_REVOKED: &str = n_("The Package Store withdrew this build of the package, so it cannot be installed.");
 
 /// Whether a package's name or author shows every character it holds as itself: no control character, and none that
 /// draws nothing or turns the text's direction (crate::upload::unseen).
@@ -1216,6 +1225,14 @@ pub fn widget_package_installed_manifests() -> Vec<(WidgetInstall, WidgetPackage
     v
 }
 
+/// What an install says of an artifact of another size than its manifest gives.
+pub fn artifact_size_error(got: usize, want: u64) -> String {
+    // TRANSLATORS: a package's install or update error (Packages, the Package Store, Settings > Updates; two lines,
+    // about 1400 px at 30 px). The artifact is the package's program, one file. The numbers are its size in bytes, as
+    // it came and as the package's manifest gives it.
+    cformat!(tr("The artifact is %s bytes, not %s."), &got.to_string(), &want.to_string())
+}
+
 /// Installs a validated manifest and its artifact. Existing versions are replaced only after the new
 /// directory is complete; the old one is kept as `.previous` for a rollback.
 pub fn widget_package_install(manifest: &str, artifact: &[u8], source_url: &str, canvas_w: i32, canvas_h: i32) -> Result<WidgetInstall, String> {
@@ -1223,18 +1240,20 @@ pub fn widget_package_install(manifest: &str, artifact: &[u8], source_url: &str,
     widget_package_validate(&p, canvas_w, canvas_h)?;
     let (want_sha, want_size) = widget_package_artifact_digest(&p);
     if want_size != artifact.len() as u64 {
-        return Err(format!("The artifact is {} bytes, not {want_size}.", artifact.len()));
+        return Err(artifact_size_error(artifact.len(), want_size));
     }
     let got = sha256_of(artifact);
     if !got.eq_ignore_ascii_case(want_sha) {
-        return Err("The artifact's SHA-256 does not match the manifest.".into());
+        // TRANSLATORS: a package's install or update error: the program that came is not the one its manifest names.
+        return Err(tr("The artifact's SHA-256 does not match the manifest.").into());
     }
     if revoked(&p.id, &got) {
-        return Err(PACKAGE_REVOKED.into());
+        return Err(tr(PACKAGE_REVOKED).into());
     }
     let index = widget_package_index_load();
     if index.len() >= WIDGET_PKG_COUNT_MAX && !index.iter().any(|x| x.id == p.id) {
-        return Err("No more widget packages can be installed.".into());
+        // TRANSLATORS: a widget's install error: as many as Grimoire keeps are installed.
+        return Err(tr("No more widget packages can be installed.").into());
     }
     let dir = widget_package_dir(&p.id);
     // Whose saved data the id's folder holds: it goes with the install only from that same source.
@@ -1243,35 +1262,41 @@ pub fn widget_package_install(manifest: &str, artifact: &[u8], source_url: &str,
     let stage = format!("{}/{}/.install-{}", root(), WIDGET_PKG_DIR, std::process::id());
     let _ = std::fs::remove_dir_all(&stage);
     if std::fs::create_dir_all(&stage).is_err() {
-        return Err("Could not make the package's folder.".into());
+        // TRANSLATORS: a package's install or update error (the storage would not take it, as in those that follow).
+        return Err(tr("Could not make the package's folder.").into());
     }
     if write_file_atomic(&format!("{stage}/package.yaml"), manifest.as_bytes()) != 0 {
         let _ = std::fs::remove_dir_all(&stage);
-        return Err("Could not write the manifest.".into());
+        // TRANSLATORS: a package's install or update error. The manifest is the package's description, package.yaml.
+        return Err(tr("Could not write the manifest.").into());
     }
     let dest = format!("{stage}/{}", p.artifact.path);
     if let Some(parent) = dest.rsplit_once('/').map(|(d, _)| d) {
         if std::fs::create_dir_all(parent).is_err() {
             let _ = std::fs::remove_dir_all(&stage);
-            return Err("Could not make the artifact's folder.".into());
+            // TRANSLATORS: a package's install or update error. The artifact is the package's program.
+            return Err(tr("Could not make the artifact's folder.").into());
         }
     }
     if write_file_atomic(&dest, artifact) != 0 {
         let _ = std::fs::remove_dir_all(&stage);
-        return Err("Could not write the artifact.".into());
+        // TRANSLATORS: a package's install or update error. The artifact is the package's program.
+        return Err(tr("Could not write the artifact.").into());
     }
     let old = format!("{dir}{WIDGET_ID_PREVIOUS}");
     let _ = std::fs::remove_dir_all(&old);
     if std::fs::metadata(&dir).is_ok() && std::fs::rename(&dir, &old).is_err() {
         let _ = std::fs::remove_dir_all(&stage);
-        return Err("Could not move the installed version aside.".into());
+        // TRANSLATORS: a package's update error: the version it replaces could not be renamed.
+        return Err(tr("Could not move the installed version aside.").into());
     }
     if let Err(e) = std::fs::rename(&stage, &dir) {
         if std::fs::metadata(&old).is_ok() {
             let _ = std::fs::rename(&old, &dir);
         }
         let _ = std::fs::remove_dir_all(&stage);
-        return Err(format!("Could not put the package in place: {e}"));
+        // TRANSLATORS: a package's install or update error. %s is the system's own error, in English.
+        return Err(cformat!(tr("Could not put the package in place: %s"), &e.to_string()));
     }
     // The package's own state survives an update from its source; it is never part of the artifact. Another
     // source's (a same-id package from elsewhere) is deleted below, once the install is in place.
@@ -1302,7 +1327,8 @@ pub fn widget_package_install(manifest: &str, artifact: &[u8], source_url: &str,
         if std::fs::metadata(&old).is_ok() {
             let _ = std::fs::rename(&old, &dir);
         }
-        return Err("Could not save the package index.".into());
+        // TRANSLATORS: a package's install, update or removal error. The index is the list of the installed widgets.
+        return Err(tr("Could not save the package index.").into());
     }
     // (another source's data goes; so does what a removed package left, its data taken or not)
     if !carries || !was_installed {
@@ -1340,7 +1366,8 @@ pub fn widget_package_remove(id: &str, keep_state: bool) -> Result<(), String> {
     let mut index = widget_package_index_load();
     index.retain(|p| p.id != id);
     if widget_package_index_save(&index) != 0 {
-        return Err("Could not save the package index.".into());
+        // TRANSLATORS: a package's install, update or removal error. The index is the list of the installed widgets.
+        return Err(tr("Could not save the package index.").into());
     }
     let mut frames = crate::widgets::widgets_load();
     frames.retain(|f| f.id != id);
@@ -1601,11 +1628,14 @@ pub(crate) fn curl_program() -> String {
 impl WidgetFetch {
     pub fn start(url: &str, cap: usize) -> Result<WidgetFetch, String> {
         if !fetch_address_ok(url) {
-            return Err("Only https addresses can be fetched.".into());
+            // TRANSLATORS: (Packages, an install's error; Settings > Updates) the address begins with something else
+            // than https://.
+            return Err(tr("Only https addresses can be fetched.").into());
         }
-        let Ok(curl) = std::ffi::CString::new(curl_program()) else { return Err("Could not start the fetcher.".into()) };
+        // TRANSLATORS: (Packages, an install's error; Settings > Updates) the program that downloads could not be run.
+        let Ok(curl) = std::ffi::CString::new(curl_program()) else { return Err(tr("Could not start the fetcher.").into()) };
         let Ok(c_env) = curl_env().into_iter().map(std::ffi::CString::new).collect::<Result<Vec<_>, _>>() else {
-            return Err("Could not start the fetcher.".into());
+            return Err(tr("Could not start the fetcher.").into());
         };
         let mut envp: Vec<*const libc::c_char> = c_env.iter().map(|e| e.as_ptr()).collect();
         envp.push(std::ptr::null());
@@ -1620,7 +1650,9 @@ impl WidgetFetch {
         let mut p = [0i32; 2];
         // SAFETY: pipe writes the two descriptors into our array.
         if unsafe { libc::pipe(p.as_mut_ptr()) } != 0 {
-            return Err("Could not make the fetcher's pipe.".into());
+            // TRANSLATORS: (Packages, an install's error; Settings > Updates) the program that downloads could not be
+            // given its pipe (a channel between two programs).
+            return Err(tr("Could not make the fetcher's pipe.").into());
         }
         let mut e = [0i32; 2];
         // SAFETY: as above, a second pipe for curl's own error text.
@@ -1629,7 +1661,9 @@ impl WidgetFetch {
                 libc::close(p[0]);
                 libc::close(p[1]);
             }
-            return Err("Could not make the fetcher's pipe.".into());
+            // TRANSLATORS: (Packages, an install's error; Settings > Updates) the program that downloads could not be
+            // given its pipe (a channel between two programs).
+            return Err(tr("Could not make the fetcher's pipe.").into());
         }
         // SAFETY: fork has no preconditions; the child only sets up descriptors and execs, or _exits.
         let pid = unsafe { libc::fork() };
@@ -1641,7 +1675,7 @@ impl WidgetFetch {
                 libc::close(e[0]);
                 libc::close(e[1]);
             }
-            return Err("Could not start the fetcher.".into());
+            return Err(tr("Could not start the fetcher.").into());
         }
         if pid == 0 {
             // SAFETY: in the child, dup2/close/fcntl on descriptors it owns, execve with
@@ -1744,13 +1778,17 @@ impl WidgetFetch {
         if !reaped {
             if self.data.len() >= self.cap {
                 self.stop();
-                return Some(Err("The answer is larger than the package manager accepts.".into()));
+                // TRANSLATORS: (Packages, an install's error; Settings > Updates) a file on the server is too large.
+                return Some(Err(tr("The answer is larger than the package manager accepts.").into()));
             }
             if self.started.elapsed() >= self.timeout {
                 self.stop();
                 // (curl's own status for no answer in time)
                 self.code = 28;
-                return Some(Err("The repository did not answer in time.".into()));
+                // TRANSLATORS: (Packages, an install's error) the repository's server sent no answer before the
+                // fetch's time ran out. After a failed curl run, " (curl exited N)." and curl's own error text
+                // follow it, in English.
+                return Some(Err(tr("The repository did not answer in time.").into()));
             }
             return None;
         }
@@ -1765,11 +1803,20 @@ impl WidgetFetch {
         if code != 0 {
             let detail = self.err_text();
             let base = if code == 28 {
-                "The repository did not answer in time."
+                // TRANSLATORS: (Packages, an install's error) the repository's server sent no answer before the
+                // fetch's time ran out. After a failed curl run, " (curl exited N)." and curl's own error text
+                // follow it, in English.
+                tr("The repository did not answer in time.")
             } else if code == 127 {
-                "The Kindle has no curl to fetch packages with."
+                // TRANSLATORS: (Packages, an install's error) the device has no curl program, the fetcher packages
+                // are downloaded with. "curl" is a program's name, never translated. " (curl exited 127)."
+                // follows it, in English.
+                tr("The Kindle has no curl to fetch packages with.")
             } else {
-                "Could not fetch the repository"
+                // TRANSLATORS: (Packages, an install's error) a download from a package's repository failed. No
+                // full stop: " (curl exited N)." or " (curl exited N): " and curl's own error text follow it,
+                // in English.
+                tr("Could not fetch the repository")
             };
             return Some(Err(if detail.is_empty() { format!("{base} (curl exited {code}).") } else { format!("{base} (curl exited {code}): {detail}") }));
         }
@@ -1851,31 +1898,40 @@ pub fn widget_package_defs() -> Vec<&'static WidgetDef> {
 pub fn widget_manifest_url(input: &str) -> Result<(String, bool), String> {
     let input = input.trim();
     if input.is_empty() {
-        return Err("Enter a repository or a .yaml address.".into());
+        // TRANSLATORS: (Packages, an install's error) nothing was typed. ".yaml" is how a file's name ends.
+        return Err(tr("Enter a repository or a .yaml address.").into());
     }
     if input.len() > WIDGET_PKG_URL_MAX {
-        return Err("That address is too long.".into());
+        // TRANSLATORS: (Packages, an install's error) what was typed is longer than an address may be.
+        return Err(tr("That address is too long.").into());
     }
     if input.starts_with("https://") || input.starts_with("http://") {
         let path = input.split(['?', '#']).next().unwrap_or(input);
         if !path.to_ascii_lowercase().ends_with(".yaml") {
-            return Err("The address must end in .yaml.".into());
+            // TRANSLATORS: (Packages, an install's error) what was typed is an address of something else than a .yaml
+            // file.
+            return Err(tr("The address must end in .yaml.").into());
         }
         return Ok((input.to_string(), false));
     }
     if input.starts_with('/') {
-        return Err("Enter user/repo, not a path.".into());
+        // TRANSLATORS: (Packages, an install's error) what was typed begins with a slash. user/repo is how GitHub names
+        // a repository.
+        return Err(tr("Enter user/repo, not a path.").into());
     }
     let parts: Vec<&str> = input.split('/').collect();
     if parts.len() != 2 || parts.iter().any(|p| p.is_empty() || p.contains(' ')) {
-        return Err("Enter user/repo or an https .yaml address.".into());
+        // TRANSLATORS: (Packages, an install's error) what was typed is neither. user/repo is how GitHub names a
+        // repository.
+        return Err(tr("Enter user/repo or an https .yaml address.").into());
     }
     let user = parts[0];
     let repo = parts[1];
     if !user.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_' || b == b'.')
         || !repo.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_' || b == b'.')
     {
-        return Err("That GitHub name has a character it cannot have.".into());
+        // TRANSLATORS: (Packages, an install's error) what was typed has the form user/repo.
+        return Err(tr("That GitHub name has a character it cannot have.").into());
     }
     Ok((format!("https://raw.githubusercontent.com/{user}/{repo}/main/package.yaml"), true))
 }

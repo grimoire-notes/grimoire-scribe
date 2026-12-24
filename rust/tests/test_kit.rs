@@ -1172,6 +1172,54 @@ fn a_button_with_an_icon_or_a_label_alone_is_grimoires_own_in_gothic() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
+/// The ink of a button's label, drawn by the kit in a button `w` wide: how wide and how high, and its dark pixels. What a
+/// label of one space leaves is the button itself, with its icon in the same place.
+fn label_ink(w: i32, h: i32, icon: &str, label: &str) -> (usize, usize, usize) {
+    let draw = |label: &str| {
+        let mut c = Canvas::default();
+        assert_eq!(canvas_init(&mut c, w, h), 0);
+        let all = Rect::new(0, 0, w, h);
+        canvas_fill(&mut c, all, 255);
+        kit_render(&mut c, all, all, KitCmd::Button(all, label.to_string(), icon.to_string(), 0), &mut Vec::new());
+        c
+    };
+    let (with, without) = (draw(label), draw(" "));
+    let stride = with.stride as usize;
+    let at: Vec<(usize, usize)> = (0..with.px.len()).filter(|&i| with.px[i] != without.px[i]).map(|i| (i % stride, i / stride)).collect();
+    let span = |v: Vec<usize>| v.iter().max().map_or(0, |hi| hi - v.iter().min().unwrap() + 1);
+    (span(at.iter().map(|p| p.0).collect()), span(at.iter().map(|p| p.1).collect()), at.len())
+}
+
+#[test]
+fn a_button_given_no_width_shows_its_whole_label_at_its_own_size_in_every_theme_and_font() {
+    let root = fresh_root("needw");
+    let mut wrong = Vec::new();
+    for theme in UiTheme::ALL {
+        ui_set_theme(theme);
+        for family in std::iter::once(None).chain((0..FONT_FAMILIES.len()).map(Some)) {
+            font_set_theme_family(theme, family);
+            // (no lower: there a label of Gothic's meets the carved frame, and its ink cannot be told from the frame's)
+            for h in [60, gui_button_h(), 140] {
+                for icon in ["", "download"] {
+                    for label in ["Button", "Download", "Buscar actualizaciones", "ダウンロード中"] {
+                        let w = button_need_w(h, !icon.is_empty(), label);
+                        // (the same button with room to spare: its label is neither smaller nor cut there)
+                        let (got, want) = (label_ink(w, h, icon, label), label_ink(w + 600, h, icon, label));
+                        assert!(want.2 > 0, "{theme:?} {family:?} {h} {icon:?} {label:?}: the label is drawn");
+                        if got != want {
+                            wrong.push(format!("{theme:?} {family:?} {h} px high {icon:?} {label:?}, {w} px wide: {got:?}, not {want:?}"));
+                        }
+                    }
+                }
+            }
+        }
+        font_set_theme_family(theme, None);
+    }
+    ui_set_theme(UiTheme::Gothic);
+    assert!(wrong.is_empty(), "{} buttons draw their label smaller or cut:\n{}", wrong.len(), wrong.join("\n"));
+    let _ = std::fs::remove_dir_all(&root);
+}
+
 #[test]
 fn an_unknown_role_style_or_tone_is_the_first_one() {
     let root = fresh_root("unknown");

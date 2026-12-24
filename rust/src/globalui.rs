@@ -22,7 +22,7 @@ use std::cell::{Cell, RefCell};
 use crate::relief::{dots_across, relief_arrow_down, relief_fits, relief_groove, relief_groove_h, relief_knob, relief_raised, relief_well};
 use crate::theme::{Bullet, Corners, Edge, Ends, Grabber, Ground, HairRule, IconButton, KitButton, LabelFit, LightEdge, LongTitle, Relief, Rule, SectionBreak};
 use crate::ui::{
-    ui_box, ui_button, ui_card, ui_cut, ui_dot, ui_frame, ui_frame_corner, ui_gray, ui_ground, ui_icon, ui_ink, ui_ornament, ui_panel, ui_room,
+    ui_box, ui_button, ui_button_need_w, ui_card, ui_cut, ui_dot, ui_frame, ui_frame_corner, ui_gray, ui_ground, ui_icon, ui_ink, ui_ornament, ui_panel, ui_room,
     ui_rule, ui_slider_draw, ui_small_size, ui_state_box, ui_text, ui_text_size, ui_title_size, ui_unit, ui_well, ui_well_room,
     ButtonStyle, IconKind, Slider,
 };
@@ -444,6 +444,24 @@ pub fn gui_button(c: &mut Canvas, r: Rect, icon: IconKind, label: &str, st: Butt
     }
 }
 
+/// The parts of `pill_button` (Classic's pill, Retro's raised button) in a button whose room is `h` high: the room at its
+/// ends, the side of an icon beside a label, the room between the two, and the label's size, by the theme's
+/// `label_fill`. The button is drawn by these and is as wide as these need (`gui_pill_need_w`).
+fn pill_parts(h: i32) -> (i32, i32, i32, f32) {
+    let inner_h = h - 2 * ui_px(8.0);
+    (ui_px(22.0), inner_h.min(ui_px(70.0)).max(ui_px(30.0)), ui_px(18.0), ui_text_size().min(inner_h as f32 * spec().label_fill))
+}
+
+/// The width Classic's and Retro's `gui_button` `h` high needs for its whole label at its size, and the icon beside it if
+/// it has one: 0 for no label. (Gothic's are `ui_button_need_w` and `gui_button_row_need_w`.)
+pub fn gui_pill_need_w(h: i32, icon: bool, label: &str) -> i32 {
+    if label.is_empty() {
+        return 0;
+    }
+    let (pad, isz, gap, ts) = pill_parts(ui_room(Rect::new(0, 0, h, h)).h);
+    ui_box_w(2 * pad + if icon { isz + gap } else { 0 } + font_measure(FontFace::Bold, ts, label), h)
+}
+
 fn pill_button(c: &mut Canvas, r: Rect, icon: IconKind, label: &str, st: ButtonStyle) {
     if r.w <= 0 || r.h <= 0 {
         return;
@@ -457,18 +475,16 @@ fn pill_button(c: &mut Canvas, r: Rect, icon: IconKind, label: &str, st: ButtonS
     let rad = (r.h / 2).min(ui_px(30.0));
     ui_state_box(c, r, rad, look, if st == ButtonStyle::Primary { ui_px(5.0) } else { ui_px(3.0) });
     let (button, r) = (r, ui_room(r));
-    let pad = ui_px(22.0);
+    let (pad, isz, gap, ts) = pill_parts(r.h);
     let has_label = !label.is_empty();
-    let inner_h = r.h - 2 * ui_px(8.0);
-    let ts = ui_text_size().min(inner_h as f32 * spec().label_fill);
     if icon != IconKind::None && has_label {
-        let isz = (inner_h.min(ui_px(70.0))).max(ui_px(30.0));
         ui_icon(c, icon, Rect::new(r.x + pad, r.y + (r.h - isz) / 2, isz, isz), fg);
-        let lx = r.x + pad + isz + ui_px(18.0);
+        let lx = r.x + pad + isz + gap;
         let lw = (r.x + r.w - pad - lx).max(0);
         ui_text(c, FontFace::Bold, ts, ui_small_size(), Rect::new(lx, r.y, lw, r.h), label, 1, false, fg);
     } else if icon != IconKind::None {
-        let isz = inner_h.min(ui_px(80.0));
+        // (alone, an icon may be larger than beside a label)
+        let isz = (r.h - 2 * ui_px(8.0)).min(ui_px(80.0));
         ui_icon(c, icon, Rect::new(r.x + (r.w - isz) / 2, r.y + (r.h - isz) / 2, isz, isz), fg);
     } else if has_label {
         ui_text(
@@ -485,6 +501,27 @@ fn pill_button(c: &mut Canvas, r: Rect, icon: IconKind, label: &str, st: ButtonS
     }
     if st == ButtonStyle::Disabled {
         ui_cut(c, rect_inflate(button, -2 * ui_unit()));
+    }
+}
+
+/// The width a `gui_button` h px tall needs to show its icon and its whole label at the label's usual size. A button
+/// whose label changes while it stands (Settings > Updates) is as wide as the widest of its labels needs, so that no
+/// language's is cut and the button keeps its place.
+pub fn gui_button_need_w(h: i32, icon: IconKind, label: &str) -> i32 {
+    if label.is_empty() {
+        return 0;
+    }
+    match spec().kit_button {
+        KitButton::Framed => ui_button_need_w(h, icon, label, ButtonStyle::Plain),
+        KitButton::Pill | KitButton::Block => {
+            // (pill_button's parts, in the room the button's edge leaves)
+            let any = Rect::new(0, 0, ui_px(250.0).max(h), h);
+            let room = ui_room(any);
+            let inner_h = room.h - 2 * ui_px(8.0);
+            let ts = ui_text_size().min(inner_h as f32 * spec().label_fill);
+            let beside = if icon == IconKind::None { 0 } else { inner_h.min(ui_px(70.0)).max(ui_px(30.0)) + ui_px(18.0) };
+            any.w - room.w + 2 * ui_px(22.0) + beside + font_measure(FontFace::Bold, ts, label)
+        }
     }
 }
 
@@ -1781,6 +1818,53 @@ fn status_group_widths_for((battery, bluetooth, wifi): (bool, bool, bool)) -> (i
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    thread_local! {
+        static CUT: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
+    }
+
+    // The labels of Settings > Updates, English and translated (#671), on buttons as high as that page has: at the width
+    // it needs none is cut, in any theme; at the 250 px the button always had, a long one is.
+    #[test]
+    fn a_kit_button_at_the_width_its_label_needs_cuts_nothing() {
+        assert_eq!(font_init(), 0);
+        ui_init(300.0);
+        let mut c = Canvas::default();
+        assert_eq!(canvas_init(&mut c, 900, 200), 0);
+        let mut cut = |w: i32, h: i32, icon: IconKind, label: &str| -> bool {
+            CUT.with(|s| s.borrow_mut().clear());
+            font_set_overflow_hook(Some(|t, _, _| CUT.with(|s| s.borrow_mut().push(t.to_string()))));
+            gui_button(&mut c, Rect::new(20, 20, w, h), icon, label, ButtonStyle::Plain);
+            font_set_overflow_hook(None);
+            CUT.with(|s| !s.borrow().is_empty())
+        };
+        for theme in UiTheme::ALL {
+            ui_set_theme(theme);
+            for h in [ui_px(62.0), ui_px(76.0), ui_px(112.0)] {
+                assert_eq!(gui_button_need_w(h, IconKind::Update, ""), 0);
+                for label in ["Retry", "Checking...", "Downloading...", "Comprobando...", "Reintentar", "Aktualizowanie..."] {
+                    for icon in [IconKind::Update, IconKind::None] {
+                        let need = gui_button_need_w(h, icon, label);
+                        assert!(need < 800 && !cut(need, h, icon, label), "{theme:?}: {label:?} {h} px high, {need} px wide");
+                    }
+                }
+            }
+        }
+        let cut_at_250: Vec<UiTheme> = UiTheme::ALL
+            .into_iter()
+            .filter(|&theme| {
+                ui_set_theme(theme);
+                cut(ui_px(250.0), ui_px(76.0), IconKind::Update, "Downloading...")
+            })
+            .collect();
+        assert!(!cut_at_250.is_empty(), "a label is cut at the old width in some theme");
+        for theme in cut_at_250 {
+            ui_set_theme(theme);
+            assert!(gui_button_need_w(ui_px(76.0), IconKind::Update, "Downloading...") > ui_px(250.0), "{theme:?}");
+        }
+        ui_set_theme(UiTheme::Gothic);
+        canvas_free(&mut c);
+    }
 
     #[test]
     fn a_tooltip_stays_on_screen_and_prefers_above() {

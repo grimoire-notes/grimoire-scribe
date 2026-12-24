@@ -135,7 +135,9 @@ fn forget_icon_picture(it: &WidgetInstall) {
 /// package manager's shared call shape; an app owns the whole screen and has no size in its spec.
 pub fn app_package_validate(p: &WidgetPackage, _canvas_w: i32, _canvas_h: i32) -> Result<(), String> {
     if p.type_ != "app" {
-        return Err("This repository is not an app package".into());
+        // TRANSLATORS: (Packages, an install's error) what was fetched is a widget's package or something else. No full
+        // stop.
+        return Err(tr("This repository is not an app package").into());
     }
     if p.id.ends_with(WIDGET_ID_PREVIOUS) {
         return Err("`id` cannot end in `.previous`; an update keeps the replaced version's folder under that name".into());
@@ -166,7 +168,8 @@ pub fn app_package_validate(p: &WidgetPackage, _canvas_w: i32, _canvas_h: i32) -
             return Err("`min_grimoire_version` is not a valid version".into());
         }
         if update_version_cmp(GRIMOIRE_VERSION, &p.min_grimoire_version) < 0 {
-            return Err(format!("This app needs Grimoire {} or newer.", p.min_grimoire_version));
+            // TRANSLATORS: an app's install or update error. %s is a version of Grimoire.
+            return Err(cformat!(tr("This app needs Grimoire %s or newer."), &p.min_grimoire_version));
         }
     }
     if p.platforms.is_empty() {
@@ -180,8 +183,12 @@ pub fn app_package_validate(p: &WidgetPackage, _canvas_w: i32, _canvas_h: i32) -
     }
     if !p.platforms.iter().any(|x| x == "all") && !widget_platform_supported(&p.platforms) {
         let current = widget_current_platform();
-        let label = if current == "unknown" { "this device".to_string() } else { widget_platform_label(current).to_string() };
-        return Err(format!("This app does not support your device ({label})."));
+        return Err(match current {
+            // TRANSLATORS: an app's install or update error, on a device Grimoire has no name for.
+            "unknown" => tr("This app does not support your device.").to_string(),
+            // TRANSLATORS: an app's install or update error. %s is the device's name, "Kindle Scribe (2024)".
+            known => cformat!(tr("This app does not support your device (%s)."), widget_platform_label(known)),
+        });
     }
     for c in &p.capabilities {
         if !cap_ok(c) {
@@ -398,30 +405,35 @@ pub fn app_package_install(manifest: &str, artifact: &[u8], icon: Option<&[u8]>,
     app_package_validate(&p, canvas_w, canvas_h)?;
     let (want_sha, want_size) = widget_package_artifact_digest(&p);
     if want_size != artifact.len() as u64 {
-        return Err(format!("The artifact is {} bytes, not {want_size}.", artifact.len()));
+        return Err(crate::widgetpkg::artifact_size_error(artifact.len(), want_size));
     }
     let got = sha256_of(artifact);
     if !got.eq_ignore_ascii_case(want_sha) {
-        return Err("The artifact's SHA-256 does not match the manifest.".into());
+        return Err(tr("The artifact's SHA-256 does not match the manifest.").into());
     }
     let icon_bytes = if app_icon_is_file(&p.spec.icon) {
-        let bytes = icon.ok_or("The app's icon was not downloaded.")?;
+        // TRANSLATORS: an app's install or update error.
+        let bytes = icon.ok_or_else(|| tr("The app's icon was not downloaded."))?;
         if bytes.len() as u64 != p.spec.icon_size {
-            return Err(format!("The icon is {} bytes, not {}.", bytes.len(), p.spec.icon_size));
+            // TRANSLATORS: an app's install or update error. The numbers are its icon's size in bytes, as it came and
+            // as the package's manifest gives it.
+            return Err(cformat!(tr("The icon is %s bytes, not %s."), &bytes.len().to_string(), &p.spec.icon_size.to_string()));
         }
         if !sha256_of(bytes).eq_ignore_ascii_case(&p.spec.icon_sha256) {
-            return Err("The icon's SHA-256 does not match the manifest.".into());
+            // TRANSLATORS: an app's install or update error: the icon that came is not the one its manifest names.
+            return Err(tr("The icon's SHA-256 does not match the manifest.").into());
         }
         Some(bytes)
     } else {
         None
     };
     if revoked(&p.id, &got) {
-        return Err(PACKAGE_REVOKED.into());
+        return Err(tr(PACKAGE_REVOKED).into());
     }
     let index = app_package_index_load();
     if index.len() >= APP_PKG_COUNT_MAX && !index.iter().any(|x| x.id == p.id) {
-        return Err("No more app packages can be installed.".into());
+        // TRANSLATORS: an app's install error: as many as Grimoire keeps are installed.
+        return Err(tr("No more app packages can be installed.").into());
     }
     let dir = app_package_dir(&p.id);
     // Whose saved data the id's folder holds: it goes with the install only from that same source.
@@ -430,34 +442,37 @@ pub fn app_package_install(manifest: &str, artifact: &[u8], icon: Option<&[u8]>,
     let stage = format!("{}/{}/.install-{}", root(), APP_PKG_DIR, std::process::id());
     let _ = std::fs::remove_dir_all(&stage);
     if std::fs::create_dir_all(&stage).is_err() {
-        return Err("Could not make the app's folder.".into());
+        // TRANSLATORS: an app's install or update error (the storage would not take it, as in those that follow).
+        return Err(tr("Could not make the app's folder.").into());
     }
     if write_file_atomic(&format!("{stage}/package.yaml"), manifest.as_bytes()) != 0 {
         let _ = std::fs::remove_dir_all(&stage);
-        return Err("Could not write the manifest.".into());
+        return Err(tr("Could not write the manifest.").into());
     }
     let dest = format!("{stage}/{}", p.artifact.path);
     if let Some(parent) = dest.rsplit_once('/').map(|(d, _)| d) {
         if std::fs::create_dir_all(parent).is_err() {
             let _ = std::fs::remove_dir_all(&stage);
-            return Err("Could not make the artifact's folder.".into());
+            return Err(tr("Could not make the artifact's folder.").into());
         }
     }
     if write_file_atomic(&dest, artifact) != 0 {
         let _ = std::fs::remove_dir_all(&stage);
-        return Err("Could not write the artifact.".into());
+        return Err(tr("Could not write the artifact.").into());
     }
     if let Some(bytes) = icon_bytes {
         let icon_dest = format!("{stage}/{}", p.spec.icon.trim());
         if let Some(parent) = icon_dest.rsplit_once('/').map(|(d, _)| d) {
             if std::fs::create_dir_all(parent).is_err() {
                 let _ = std::fs::remove_dir_all(&stage);
-                return Err("Could not make the icon's folder.".into());
+                // TRANSLATORS: an app's install or update error.
+                return Err(tr("Could not make the icon's folder.").into());
             }
         }
         if write_file_atomic(&icon_dest, bytes) != 0 {
             let _ = std::fs::remove_dir_all(&stage);
-            return Err("Could not write the app's icon.".into());
+            // TRANSLATORS: an app's install or update error.
+            return Err(tr("Could not write the app's icon.").into());
         }
     }
     let old = format!("{dir}{WIDGET_ID_PREVIOUS}");
@@ -467,14 +482,15 @@ pub fn app_package_install(manifest: &str, artifact: &[u8], icon: Option<&[u8]>,
     }
     if std::fs::metadata(&dir).is_ok() && std::fs::rename(&dir, &old).is_err() {
         let _ = std::fs::remove_dir_all(&stage);
-        return Err("Could not move the installed version aside.".into());
+        return Err(tr("Could not move the installed version aside.").into());
     }
     if let Err(e) = std::fs::rename(&stage, &dir) {
         if std::fs::metadata(&old).is_ok() {
             let _ = std::fs::rename(&old, &dir);
         }
         let _ = std::fs::remove_dir_all(&stage);
-        return Err(format!("Could not put the app in place: {e}"));
+        // TRANSLATORS: an app's install or update error. %s is the system's own error, in English.
+        return Err(cformat!(tr("Could not put the app in place: %s"), &e.to_string()));
     }
     if carries && std::fs::metadata(format!("{old}/state")).is_ok() {
         let _ = std::fs::rename(format!("{old}/state"), format!("{dir}/state"));
@@ -502,7 +518,8 @@ pub fn app_package_install(manifest: &str, artifact: &[u8], icon: Option<&[u8]>,
         if std::fs::metadata(&old).is_ok() {
             let _ = std::fs::rename(&old, &dir);
         }
-        return Err("Could not save the app index.".into());
+        // TRANSLATORS: an app's install, update or removal error. The index is the list of the installed apps.
+        return Err(tr("Could not save the app index.").into());
     }
     // (another source's data goes; so does what a removed app left, its data taken or not)
     if !carries || !was_installed {
@@ -543,7 +560,8 @@ pub fn app_package_remove(id: &str, keep_state: bool) -> Result<(), String> {
     let mut index = app_package_index_load();
     index.retain(|p| p.id != id);
     if app_package_index_save(&index) != 0 {
-        return Err("Could not save the app index.".into());
+        // TRANSLATORS: an app's install, update or removal error. The index is the list of the installed apps.
+        return Err(tr("Could not save the app index.").into());
     }
     Ok(())
 }

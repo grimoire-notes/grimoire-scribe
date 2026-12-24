@@ -3,7 +3,7 @@
 
 use crate::prelude::*;
 use crate::appicon::AppIcon;
-use crate::globalui::{gui_app_h, gui_app_show_all, gui_app_square, gui_app_square_side, gui_button, gui_chip, gui_chip_h, gui_fab, gui_foot_rule, gui_gap, gui_ground, gui_ground_on, gui_hair_rule, gui_hair_rule_h, gui_head_h, gui_header, gui_icon_button, gui_margin, gui_page_panel, gui_page_panel_over, gui_page_span, gui_page_title, gui_page_title_chosen, gui_popup, gui_radius, gui_row_h, gui_row_min_h, gui_section_break, gui_section_break_half, gui_select, gui_select_h, gui_sheet_ground, gui_sheet_top, gui_status_bar, gui_status_h, gui_title_rule, gui_title_rule_h, gui_top_button_h, GuiFabShape, GuiPopupItem};
+use crate::globalui::{gui_app_h, gui_app_show_all, gui_app_square, gui_app_square_side, gui_button, gui_button_need_w, gui_chip, gui_chip_h, gui_fab, gui_foot_rule, gui_gap, gui_ground, gui_ground_on, gui_hair_rule, gui_hair_rule_h, gui_head_h, gui_header, gui_icon_button, gui_margin, gui_page_panel, gui_page_panel_over, gui_page_span, gui_page_title, gui_page_title_chosen, gui_popup, gui_radius, gui_row_h, gui_row_min_h, gui_section_break, gui_section_break_half, gui_select, gui_select_h, gui_sheet_ground, gui_sheet_top, gui_status_bar, gui_status_h, gui_title_rule, gui_title_rule_h, gui_top_button_h, GuiFabShape, GuiPopupItem};
 use crate::settingsmenu;
 use crate::ui::{ui_row, ui_row_page, ui_row_pager, Row as UiRow};
 use crate::browser::{BrowseMode, Browser, BrowserResult, FilesPrefs, PickSpec};
@@ -5153,6 +5153,12 @@ pub(crate) fn settings_strip(c: &mut Canvas, r: Rect, n: i32, on: i32) -> Vec<Re
 
 pub(crate) use crate::ui::ui_switch as settings_switch;
 
+/// How wide a button of Settings > Updates h px tall is: least px, or what the widest of `labels`, all it can say in
+/// turn, needs in the language, the theme and the font in use. It is no wider or narrower while its label changes.
+fn upd_button_w(least: i32, h: i32, labels: &[&str]) -> i32 {
+    labels.iter().map(|l| gui_button_need_w(h, IconKind::Update, l)).fold(least, i32::max)
+}
+
 /// Draw one package update: its Store icon, name, old-to-new version, kind, and Update button.
 /// Returns the button's rect (the caller adds its hit when nothing else is installing).
 fn draw_package_update_row(c: &mut Canvas, store: &PackageStoreUi, r: Rect, u: &PackageUpdate, busy: bool, active: bool) -> Rect {
@@ -5166,8 +5172,8 @@ fn draw_package_update_row(c: &mut Canvas, store: &PackageStoreUi, r: Rect, u: &
     } else {
         ui_icon(c, IconKind::Package, rect_inflate(icon_r, -ui_px(20.0)), 0);
     }
-    let bw = ui_px(220.0).min(r.w / 3).max(ui_px(150.0));
     let bh = ui_px(76.0);
+    let bw = upd_button_w(ui_px(220.0).min(r.w / 3).max(ui_px(150.0)), bh, &[tr("Update"), tr("Updating...")]);
     let br = Rect::new(r.x + r.w - pad - bw, r.y + (r.h - bh) / 2, bw, bh);
     let tx = icon_r.x + icon_r.w + ui_px(20.0);
     let tw = (br.x - ui_px(18.0) - tx).max(0);
@@ -5297,8 +5303,8 @@ fn draw_updates(a: &mut App) {
         let icon_r = Rect::new(sys_r.x + pad, sys_r.y + (sys_h - isz) / 2, isz, isz);
         ui_icon_plate(c, icon_r, gui_radius(), ui_px(2.0));
         ui_icon(c, IconKind::Castle, rect_inflate(icon_r, -ui_px(16.0)), 0);
-        let bw = ui_px(250.0);
         let bh = ui_px(76.0);
+        let bw = upd_button_w(ui_px(250.0), bh, &[tr("Check"), tr("Checking..."), tr("Update"), tr("Downloading..."), tr("Retry")]);
         let br = Rect::new(sys_r.x + sys_r.w - pad - bw, sys_r.y + (sys_h - bh) / 2, bw, bh);
         let mut detail = String::new();
         let mut action = "";
@@ -5414,10 +5420,11 @@ fn draw_updates(a: &mut App) {
     let retry = !store.refreshing && store.index.packages.is_empty() && !store.error.is_empty();
     if !status.is_empty() {
         let sr = Rect::new(in_.x, y, in_.w, status_h);
-        let text_w = if retry { (sr.w - ui_px(220.0)).max(0) } else { sr.w };
+        let (rw, rh) = (upd_button_w(ui_px(190.0), ui_px(62.0), &[tr("Retry")]), ui_px(62.0));
+        let text_w = if retry { (sr.w - rw - ui_px(30.0)).max(0) } else { sr.w };
         ui_text(c, FontFace::Regular, ui_small_size(), ui_small_size(), Rect::new(sr.x, sr.y, text_w, sr.h), message_shown(&status), 2, false, if store.update_error.is_empty() { ui_gray(100) } else { 0 });
         if retry {
-            let rb = Rect::new(sr.x + sr.w - ui_px(190.0), sr.y + (sr.h - ui_px(62.0)) / 2, ui_px(190.0), ui_px(62.0));
+            let rb = Rect::new(sr.x + sr.w - rw, sr.y + (sr.h - rh) / 2, rw, rh);
             gui_button(c, rb, IconKind::Update, tr("Retry"), ButtonStyle::Plain);
             hits_add(&mut s.hits, rb, H_UPD_PKG_REFRESH, 0);
         }

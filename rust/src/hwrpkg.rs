@@ -29,7 +29,9 @@ pub fn recognizer_package_dir(id: &str) -> String {
 /// path with its digest and size), and none of an app's or a widget's: no capability, setting or runtime.
 pub fn recognizer_package_validate(p: &WidgetPackage) -> Result<(), String> {
     if p.type_ != "recognizer" {
-        return Err("This repository is not a recognizer package".into());
+        // TRANSLATORS: a recognizer's install error: what was fetched is another kind of package. A recognizer reads
+        // handwriting for Find. No full stop.
+        return Err(tr("This repository is not a recognizer package").into());
     }
     if !widget_id_ok(&p.id) {
         return Err("`id` must be lowercase letters, digits, dots and hyphens".into());
@@ -55,7 +57,8 @@ pub fn recognizer_package_validate(p: &WidgetPackage) -> Result<(), String> {
             return Err("`min_grimoire_version` is not a valid version".into());
         }
         if update_version_cmp(GRIMOIRE_VERSION, &p.min_grimoire_version) < 0 {
-            return Err(format!("This recognizer needs Grimoire {} or newer.", p.min_grimoire_version));
+            // TRANSLATORS: a recognizer's install or update error. %s is a version of Grimoire.
+            return Err(cformat!(tr("This recognizer needs Grimoire %s or newer."), &p.min_grimoire_version));
         }
     }
     if p.platforms.is_empty() {
@@ -67,7 +70,8 @@ pub fn recognizer_package_validate(p: &WidgetPackage) -> Result<(), String> {
         }
     }
     if !p.platforms.iter().any(|x| x == "all") && !widget_platform_supported(&p.platforms) {
-        return Err("This recognizer does not support your device.".into());
+        // TRANSLATORS: a recognizer's install or update error.
+        return Err(tr("This recognizer does not support your device.").into());
     }
     if !p.capabilities.is_empty() {
         return Err("A recognizer asks for no capabilities: it is read, never run".into());
@@ -95,9 +99,13 @@ pub fn recognizer_package_validate(p: &WidgetPackage) -> Result<(), String> {
 
 /// Whether a model file reads, with the language model it carries if it carries one.
 fn model_reads(artifact: &[u8]) -> Result<Model, String> {
-    let m = Model::parse(artifact).map_err(|e| format!("The recognizer's model does not read: {e}."))?;
+    // TRANSLATORS: a recognizer's install or update error. The model is what it reads handwriting with. %s is what is
+    // wrong with the file, in English.
+    let m = Model::parse(artifact).map_err(|e| cformat!(tr("The recognizer's model does not read: %s."), &e.to_string()))?;
     if !m.lm.is_empty() {
-        Lm::parse(&m.lm).map_err(|e| format!("The recognizer's language model does not read: {e}."))?;
+        // TRANSLATORS: a recognizer's install or update error. The language model is what it knows of a language's
+        // words. %s is what is wrong with the file, in English.
+        Lm::parse(&m.lm).map_err(|e| cformat!(tr("The recognizer's language model does not read: %s."), &e.to_string()))?;
     }
     Ok(m)
 }
@@ -110,49 +118,54 @@ pub fn recognizer_package_install(manifest: &str, artifact: &[u8], source_url: &
     recognizer_package_validate(&p)?;
     let (want_sha, want_size) = widget_package_artifact_digest(&p);
     if want_size != artifact.len() as u64 {
-        return Err(format!("The artifact is {} bytes, not {want_size}.", artifact.len()));
+        return Err(crate::widgetpkg::artifact_size_error(artifact.len(), want_size));
     }
     let got = sha256_of(artifact);
     if !got.eq_ignore_ascii_case(want_sha) {
-        return Err("The artifact's SHA-256 does not match the manifest.".into());
+        return Err(tr("The artifact's SHA-256 does not match the manifest.").into());
     }
     if revoked(&p.id, &got) {
-        return Err(PACKAGE_REVOKED.into());
+        return Err(tr(PACKAGE_REVOKED).into());
     }
     model_reads(artifact)?;
     let installed = recognizer_package_list();
     if installed.len() >= RECOGNIZER_PKG_COUNT_MAX && !installed.iter().any(|x| x.id == p.id) {
-        return Err("No more recognizers can be installed.".into());
+        // TRANSLATORS: a recognizer's install error: as many as Grimoire keeps are installed.
+        return Err(tr("No more recognizers can be installed.").into());
     }
     let base = format!("{}/{RECOGNIZER_PKG_DIR}", store_root());
     let stage = format!("{base}/.install-{}", std::process::id());
     let _ = std::fs::remove_dir_all(&stage);
     if std::fs::create_dir_all(&stage).is_err() {
-        return Err("Could not make the recognizer's folder.".into());
+        // TRANSLATORS: a recognizer's install or update error (the storage would not take it).
+        return Err(tr("Could not make the recognizer's folder.").into());
     }
     let wrote = write_file_atomic(&format!("{stage}/package.yaml"), manifest.as_bytes()) == 0
         && write_file_atomic(&format!("{stage}/{}", p.artifact.path), artifact) == 0
         && write_file_atomic(&format!("{stage}/{SOURCE_FILE}"), source_url.trim().as_bytes()) == 0;
     if !wrote {
         let _ = std::fs::remove_dir_all(&stage);
-        return Err("Could not write the recognizer.".into());
+        // TRANSLATORS: a recognizer's install or update error (the storage would not take it).
+        return Err(tr("Could not write the recognizer.").into());
     }
     let dir = recognizer_package_dir(&p.id);
     let old = format!("{dir}{WIDGET_ID_PREVIOUS}");
     let _ = std::fs::remove_dir_all(&old);
     if std::fs::metadata(&dir).is_ok() && std::fs::rename(&dir, &old).is_err() {
         let _ = std::fs::remove_dir_all(&stage);
-        return Err("Could not move the installed version aside.".into());
+        return Err(tr("Could not move the installed version aside.").into());
     }
     if let Err(e) = std::fs::rename(&stage, &dir) {
         if std::fs::metadata(&old).is_ok() {
             let _ = std::fs::rename(&old, &dir);
         }
         let _ = std::fs::remove_dir_all(&stage);
-        return Err(format!("Could not put the recognizer in place: {e}"));
+        // TRANSLATORS: a recognizer's install or update error. %s is the system's own error, in English.
+        return Err(cformat!(tr("Could not put the recognizer in place: %s"), &e.to_string()));
     }
     let _ = std::fs::remove_dir_all(&old);
-    recognizer_package_installed(&p.id).ok_or_else(|| "The recognizer did not install.".to_string())
+    // TRANSLATORS: a recognizer's install or update error: its files are there, but do not read as a recognizer's.
+    recognizer_package_installed(&p.id).ok_or_else(|| tr("The recognizer did not install.").to_string())
 }
 
 /// An installed recognizer's manifest, when its folder holds one of the kind under its own id.
@@ -254,7 +267,7 @@ pub fn recognizer_load(id: &str) -> Result<Recognizer, String> {
     let it = recognizer_package_installed(id).ok_or("That recognizer is no longer installed.")?;
     let m = recognizer_package_installed_manifest(id).ok_or("That recognizer is no longer installed.")?;
     if package_withdrawn(&it) {
-        return Err(PACKAGE_REVOKED.into());
+        return Err(tr(PACKAGE_REVOKED).into());
     }
     let path = format!("{}/{}", recognizer_package_dir(id), m.artifact.path);
     let md = std::fs::symlink_metadata(&path).map_err(|_| "The recognizer's model is missing.".to_string())?;
