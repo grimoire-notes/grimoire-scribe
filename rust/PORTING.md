@@ -213,6 +213,18 @@ would be at least that large. The default, 0, sends the one box, as the Kindle n
 waveform's time whatever its size. The simulator answers the defaults; its tests set others with
 `sim_redraw_min_set` and `sim_fast_apart_set`.
 
+A platform with a two-level refresh quicker than its Fast may use it where `display_quick(true)` came before a present
+(platform.rs; an app that asks for quick refreshes, `spec.quick_refresh`). What that promises is of the pixels that
+changed, not of the rect: each pixel of the rect that differs from what the panel was last given is black or white (0
+or 255), before and now. Unchanged grays may lie in the rect beside them, a caption's edges between two pieces that move
+(#651; in its first form, #599, there were none), and they must stay on the panel as they are. A platform whose quick
+refresh would turn them black or white, or clamp them, sends that rect as any other Fast, or leaves those pixels out.
+What its driver or its own books then hold for the panel counts too: where a later refresh drives only what differs
+from that record, and the quick one wrote the grays into it as black or white, a gray that next changes to that end is
+not driven and stays (the Kindle's does that until the next clean: docs/INK-PERFORMANCE.md, A2 over grays). The word
+holds for one present, and app_flush says it, on or off, before each of its own. The default does nothing, and the Fast
+goes out as any other.
+
 A platform whose data root sits inside a larger storage, one the user's other files are in, sets
 `GRIMOIRE_STORAGE` to that storage: the root of Files' All storage and of every storage path Grimoire keeps
 (fsview.rs, docs/SIM.md). Files' places at that root have the Kindle's folder names unless the platform names its

@@ -417,14 +417,36 @@ metric KEYS_FAST (50) is 1 on a Grimoire that does this and -1 on an older one
 ([KIT.md](KIT.md#how-a-pass-follows-input)). Also from 2.5.0 a request asked in a pass drawn for
 input waits its delay like any other; before, it could come due in the same tick.
 
-An app whose manifest sets `spec.quick_refresh: true` (a game, a timer) may have its fast refreshes sent
-quicker. A pass refreshed fast whose changed part is black and white (every pixel 0 or 255) before the pass and
-after it is sent with the platform's quickest two-level refresh: on the Kindle A2, which shows in about half the
+An app whose manifest sets `spec.quick_refresh: true` (a game) may have its fast refreshes sent
+quicker. A pass refreshed fast of which every pixel it changed is black or white (0 or 255), before the pass and
+after it, is sent with the platform's quickest two-level refresh: on the Kindle A2, which shows in about half the
 time of the fast refresh (about 94 ms against 188 on a Scribe), so the next pass waits half as long. A2 shows no
-gray: a pass with any gray in its changed part, a pass at full depth, and a pass refreshed with anything of
+gray: a pass that changes a pixel to a gray or from one, a pass at full depth, and a pass refreshed with anything of
 Grimoire's over it (the toast, the corner's clock, a notice, the quick panel) go out as before, and so does the
-clean of what the fast refreshes covered. Elsewhere the key changes nothing. It is false when absent, and a
-Grimoire that does not know it ignores it, so an app may set it whatever version it asks for.
+clean of what the fast refreshes covered. Grays the pass leaves as they are, a caption's edges beside a moving piece,
+cost nothing: only the pixels that change count. Text has gray edges, so a pass in which a text changes (a score) is
+one that goes out as before; keep such changes out of the passes that must be quick. Keep light gray fills and text (the
+disabled tone, 170) out of play too: one that stands while quick refreshes pass beside it, and that the app then takes
+away, may stay on the Kindle's panel until the clean (docs/INK-PERFORMANCE.md, A2 over grays). Elsewhere this changes
+nothing.
+
+Everywhere, such an app also holds the clean of its fast refreshes back while it asks, in each pass, for the next one
+within 150 ms, whether its passes change anything or not (the kit's metric HOLDS_CLEAN, 53, is 1): the clean comes once
+it stops asking or asks for a later pass, or once nothing has changed for 10 seconds, and never in the middle of a run
+that goes on changing, however long it is. Ask for no pass, or a later one, wherever a full-depth picture is wanted: a
+pause, a menu ([KIT.md](KIT.md#how-a-pass-follows-input)).
+
+So the key is for a picture that moves. Once two changes have come within 150 ms, every change is refreshed fast for as
+long as the app asks so, after the 10 seconds' clean too, and a fast refresh shows grays as black and white. An app that
+asks every 100 ms and changes something once a second, a timer, would show rough digits for as long as it runs: it
+leaves the key out, or asks for its next pass when its picture next changes. `spec.quick_refresh` is false when absent,
+and a Grimoire that does not know it ignores it, so an app may set it whatever version it asks for.
+
+An app draws all of its picture in every pass. From Grimoire 2.5.0 the host draws again only the parts of the screen in
+which something changed since the last pass, when the picture is made of fills, outlines, clips and text alone and the
+status bar is off; with any other element in it (a button, an icon, a line) the whole screen is drawn, which on a
+Scribe costs some 10 ms more. A game does well to keep its buttons and icons to its menus and its pause
+([KIT.md](KIT.md#how-a-pass-follows-input)).
 
 `battery_percent` returns -1 when the device cannot tell. `wifi_connected` returns 1, 0 or -1.
 `wifi_ssid` returns the connected network's name, empty when there is none. `time_text` and

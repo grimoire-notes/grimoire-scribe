@@ -1701,8 +1701,14 @@ fn asked_open(id: &str, module: &[u8], t: u32) -> App {
 /// asked_open with the manifest given.
 #[cfg(feature = "sim")]
 fn asked_open_as(id: &str, manifest: &str, module: &[u8], t: u32) -> App {
-    app_package_install(manifest, module, None, "", SCREEN.0, SCREEN.1).unwrap();
-    let mut a = App { w: SCREEN.0, h: SCREEN.1, dpi: 300.0, input_drained: true, ..Default::default() };
+    asked_open_on(SCREEN, id, manifest, module, t)
+}
+
+/// asked_open_as, on a screen of `size`.
+#[cfg(feature = "sim")]
+fn asked_open_on(size: (i32, i32), id: &str, manifest: &str, module: &[u8], t: u32) -> App {
+    app_package_install(manifest, module, None, "", size.0, size.1).unwrap();
+    let mut a = App { w: size.0, h: size.1, dpi: 300.0, input_drained: true, ..Default::default() };
     assert_eq!(canvas_init(&mut a.screen, a.w, a.h), 0);
     grimoire::library::library_init(&mut a);
     sim_clock_set(Some(t));
@@ -1818,6 +1824,597 @@ fn a_fast_pass_black_and_white_where_it_changed_is_quick_when_the_app_asked() {
     assert_eq!(quick_tick(&mut a, 10_300), fast);
     sim_clock_set(None);
     app_done(a, id);
+    let _ = std::fs::remove_dir_all(root);
+}
+
+/// An app whose passes turn two squares far apart black and white by turns, with a still gray one between them and
+/// another whose gray changes in the pass `gray_at` alone; it asks for a pass 100 ms after each while it has drawn
+/// fewer than `until`.
+#[cfg(feature = "sim")]
+fn squares_about_a_caption(gray_at: i32, until: i32) -> Kit {
+    let mut k = Kit::new(Host::App, Vec::new());
+    k.imports.push(("grimoire", "request_redraw", "i", 'v'));
+    let mut draw = bump(R_AT, i(1));
+    let bw = || black_or_white(load(R_AT));
+    draw.extend(seq(&[i(100), i(100), i(60), i(60), bw(), invoke("fill")]));
+    draw.extend(call("fill", &[300, 300, 200, 200, 144]));
+    // (its gray 200, and 90 in that one pass)
+    let odd = seq(&[load(R_AT), i(gray_at), vec![EQ], i(-110), vec![MUL], i(200), vec![ADD]]);
+    draw.extend(seq(&[i(600), i(300), i(50), i(50), odd, invoke("fill")]));
+    draw.extend(seq(&[i(1000), i(900), i(60), i(60), bw(), invoke("fill")]));
+    draw.extend(when(seq(&[load(R_AT), i(until), vec![LT_U]]), extra(&k, 0, &[100])));
+    k.code[0] = draw;
+    k
+}
+
+/// A gray that a pass did not change does not keep it from being quick, though it lies in the box of what it changed
+/// (a caption between two moving pieces, #651); one that it did change does, in that pass and in the one that changes
+/// it back.
+#[cfg(feature = "sim")]
+#[test]
+fn a_gray_beside_what_a_fast_pass_changed_does_not_keep_it_from_being_quick() {
+    let root = fresh_root("quickbeside");
+    let both = Rect { x: 100, y: 100, w: 960, h: 860 };
+    let of = |mode: RefreshMode, quick: bool| Some((both, mode, quick));
+    let id = "test.ki.quick.beside";
+    let module = squares_about_a_caption(5, 8).bytes();
+    let manifest = app_manifest(id, "Quick", &[], false, &module) + "  quick_refresh: true\n";
+    let mut a = asked_open_as(id, &manifest, &module, 10_000);
+    assert_eq!(quick_tick(&mut a, 10_100), of(RefreshMode::Ui, false), "after a rest");
+    assert_eq!(quick_tick(&mut a, 10_200), of(RefreshMode::Fast, true), "the grays between stay as they are");
+    assert_eq!(a.screen.px[(400 * a.screen.stride + 400) as usize], 144, "and are there");
+    assert_eq!(quick_tick(&mut a, 10_300), of(RefreshMode::Fast, true));
+    assert_eq!(quick_tick(&mut a, 10_400), of(RefreshMode::Fast, false), "a gray that changes");
+    assert_eq!(quick_tick(&mut a, 10_500), of(RefreshMode::Fast, false), "and changes back");
+    assert_eq!(quick_tick(&mut a, 10_600), of(RefreshMode::Fast, true));
+    sim_clock_set(None);
+    app_done(a, id);
+    let _ = std::fs::remove_dir_all(root);
+}
+
+/// The square of ASKED_SQUARE black or white by `count`, a number the module makes of the passes it has drawn, a pass
+/// asked for 100 ms after each while it has drawn fewer than `until`; its manifest sets `spec.quick_refresh` or not.
+#[cfg(feature = "sim")]
+fn quick_open_as(id: &str, count: Vec<u8>, until: Option<i32>, quick: bool, t: u32) -> App {
+    quick_open_on(SCREEN, id, count, until, quick, t)
+}
+
+/// quick_open_as, on a screen of `size`.
+#[cfg(feature = "sim")]
+fn quick_open_on(size: (i32, i32), id: &str, count: Vec<u8>, until: Option<i32>, quick: bool, t: u32) -> App {
+    let module = square(Host::App, 200, black_or_white(count), Some((100, until))).bytes();
+    let manifest = app_manifest(id, "Quick", &[], false, &module) + if quick { "  quick_refresh: true\n" } else { "" };
+    asked_open_on(size, id, &manifest, &module, t)
+}
+
+/// The code that leaves the passes drawn, no more than three of them, and one more for each `every` drawn (0: no more).
+#[cfg(feature = "sim")]
+fn three_and_every(every: i32) -> Vec<u8> {
+    let v = || load(value(V_PASSES));
+    let over = seq(&[v(), i(3), vec![GE_U]]);
+    let three = seq(&[v(), over, v(), i(3), vec![SUB], vec![MUL], vec![SUB]]);
+    if every == 0 {
+        return three;
+    }
+    seq(&[three, v(), i(every), vec![DIV_U], vec![ADD]])
+}
+
+/// An app that asks for quick refreshes holds the clean by asking for its next pass within the pause, whether its passes
+/// change anything or not (metric HOLDS_CLEAN, #651): the clean comes the pause after its last pass. A key's pass in
+/// between that changes something is fast. Any other app is cleaned the pause after the last pass back to back.
+#[cfg(feature = "sim")]
+#[test]
+fn an_app_that_asks_for_quick_refreshes_holds_the_clean_while_it_goes_on() {
+    use RefreshMode::{Clean, Fast, Ui};
+    let root = fresh_root("quickhold");
+    // black, white and black, then the same picture to its thirtieth pass
+    let id = "test.ki.quickhold";
+    let mut a = quick_open_as(id, three_and_every(0), Some(30), true, 10_000);
+    assert_eq!(asked_run(&mut a, 10_000, 10, 4_000, 10, ASKED_SQUARE), [(100, Ui), (200, Fast), (3_050, Clean)], "the 30th pass is at 2,900");
+    assert!(a.app_view.status().starts_with("p030 "), "{}", a.app_view.status());
+    app_done(a, id);
+    let mut a = quick_open_as(id, three_and_every(0), Some(30), false, 10_000);
+    assert_eq!(asked_run(&mut a, 10_000, 10, 4_000, 10, ASKED_SQUARE), [(100, Ui), (200, Fast), (450, Clean)], "one that does not ask for them");
+    app_done(a, id);
+    // (a change after a second in which nothing changed is a frame of the same animation, and holds the same clean)
+    let mut a = quick_open_as(id, three_and_every(12), Some(30), true, 10_000);
+    let got = asked_run(&mut a, 10_000, 10, 4_000, 10, ASKED_SQUARE);
+    assert_eq!(got, [(100, Ui), (200, Fast), (1_100, Fast), (2_300, Fast), (3_050, Clean)]);
+    sim_clock_set(None);
+    app_done(a, id);
+    let _ = std::fs::remove_dir_all(root);
+}
+
+/// An app that asks for quick refreshes and for its next pass a second ahead is not going on: its clean comes the pause
+/// after its last fast pass, and each change after a rest is at full depth, as any other app's (a timer's, APPS.md).
+#[cfg(feature = "sim")]
+#[test]
+fn a_quick_app_that_asks_for_a_later_pass_is_cleaned_and_shown_at_full_depth() {
+    use RefreshMode::{Clean, Fast, Ui};
+    let root = fresh_root("quicklater");
+    let id = "test.ki.quicklater";
+    // (100 ms ahead in its first three passes, then 1,000)
+    let mut k = Kit::new(Host::App, Vec::new());
+    k.imports.push(("grimoire", "request_redraw", "i", 'v'));
+    let mut draw = bump(R_AT, i(1));
+    draw.extend(seq(&[i(100), i(100), i(200), i(200), black_or_white(load(R_AT)), invoke("fill")]));
+    draw.extend(when(seq(&[load(R_AT), i(4), vec![LT_U]]), extra(&k, 0, &[100])));
+    draw.extend(when(seq(&[load(R_AT), i(4), vec![GE_U]]), extra(&k, 0, &[1_000])));
+    k.code[0] = draw;
+    let module = k.bytes();
+    let manifest = app_manifest(id, "Later", &[], false, &module) + "  quick_refresh: true\n";
+    let mut a = asked_open_as(id, &manifest, &module, 10_000);
+    let got = asked_run(&mut a, 10_000, 10, 4_000, 10, ASKED_SQUARE);
+    assert_eq!(got, [(100, Ui), (200, Fast), (300, Fast), (450, Clean), (1_300, Ui), (2_300, Ui), (3_300, Ui)]);
+    sim_clock_set(None);
+    app_done(a, id);
+    let _ = std::fs::remove_dir_all(root);
+}
+
+/// An app that asks for its next pass 100 ms ahead in every pass goes on whatever its passes take: one that asks late in
+/// a long tick, 60 ms after it began, does not let the clean out in play. It comes the pause after the app's last pass,
+/// a long one too.
+#[cfg(feature = "sim")]
+#[test]
+fn a_long_tick_does_not_let_the_clean_out_in_play() {
+    use RefreshMode::{Clean, Fast, Ui};
+    let root = fresh_root("quicklong");
+    let id = "test.ki.quicklong";
+    for late in [0, 30, 49, 50, 60, 99] {
+        // black, white and black, then the same picture to its thirtieth pass; from the first second on each tick takes
+        // `late` ms before the module asks
+        let mut a = quick_open_as(id, three_and_every(0), Some(30), true, 10_000);
+        let (mut got, mut last, mut k) = (Vec::new(), 0, 10);
+        while k <= 9_000 {
+            let long = if k >= 1_000 { late } else { 0 };
+            let drawn = a.app_view.last_draw_at();
+            sim_clock_set(Some(10_000 + k + long));
+            a.dirty = RECT_EMPTY;
+            grimoire::apphost::apphost_tick(&mut a, 10_000 + k);
+            if a.app_view.last_draw_at() != drawn {
+                last = k;
+            }
+            if !rect_is_empty(a.dirty) {
+                got.push((k, a.dirty_mode));
+            }
+            k += long.max(10);
+        }
+        assert!(a.app_view.status().starts_with("p030 "), "{}", a.app_view.status());
+        assert_eq!(got.len(), 3, "asked {late} ms after the tick began, the last pass at {last}: {got:?}");
+        assert_eq!(got[..2], [(100, Ui), (200, Fast)]);
+        assert!(got[2].1 == Clean && (last + 150..last + 150 + late.max(10)).contains(&got[2].0), "asked {late} ms after the tick began, the last pass at {last}: {got:?}");
+        app_done(a, id);
+    }
+    sim_clock_set(None);
+    let _ = std::fs::remove_dir_all(root);
+}
+
+/// An app that asks for ever and changes nothing does not hold the clean for ever: it goes once nothing has changed for
+/// ten seconds, and none comes after it while nothing does. The app goes on after it: a change is refreshed fast as
+/// before, and what it covers is held, and bounded, anew. The same across the clock's wrap.
+#[cfg(feature = "sim")]
+#[test]
+fn an_app_that_asks_for_ever_and_changes_nothing_is_still_cleaned() {
+    use RefreshMode::{Clean, Fast, Ui};
+    let root = fresh_root("quickbound");
+    // three pictures, then the same one, another only at each 390th pass (the first at 38.9 s)
+    let id = "test.ki.quickbound";
+    for base in [10_000, u32::MAX - 6_000] {
+        let mut a = quick_open_as(id, three_and_every(390), None, true, base);
+        let got = asked_run(&mut a, base, 10, 60_000, 10, ASKED_SQUARE);
+        assert_eq!(got, [(100, Ui), (200, Fast), (10_250, Clean), (38_900, Fast), (48_950, Clean)], "from {base}");
+        app_done(a, id);
+    }
+    sim_clock_set(None);
+    let _ = std::fs::remove_dir_all(root);
+}
+
+/// However long an app that asks for quick refreshes plays, no clean comes in the middle: here thirty minutes with 0.3,
+/// 0.7 and 1 s between one change and the next, each change after the first fast. Its one clean comes the pause after its
+/// last pass.
+#[cfg(feature = "sim")]
+#[test]
+fn thirty_minutes_of_play_have_no_clean_in_them() {
+    use RefreshMode::{Clean, Fast, Ui};
+    let root = fresh_root("quickplay");
+    let id = "test.ki.quickplay";
+    let passes = 18_000;
+    // (three pictures to begin with, then another at the 10th, 13th, 20th, 30th, 33rd pass, and so on)
+    let and_between = seq(&[three_and_every(10), load(value(V_PASSES)), i(7), vec![ADD], i(20), vec![DIV_U], vec![ADD]]);
+    // (a small screen: a debug build compares all of it in every pass)
+    let mut a = quick_open_on((400, 400), id, and_between, Some(passes), true, 10_000);
+    let last = 100 * (passes as u32 - 1);
+    let got = asked_run(&mut a, 10_000, 50, last + 5_000, 50, ASKED_SQUARE);
+    let changes: Vec<u32> = got.iter().filter(|g| g.1 != Clean).map(|g| g.0).collect();
+    let gaps: std::collections::BTreeSet<u32> = changes[2..].windows(2).map(|w| w[1] - w[0]).collect();
+    assert_eq!(gaps.into_iter().collect::<Vec<_>>(), [300, 700, 1_000]);
+    assert_eq!((changes.len(), changes.last()), (2 + 1_800 + 900, Some(&last)));
+    assert_eq!(got[..2], [(100, Ui), (200, Fast)]);
+    let slow: Vec<_> = got[2..].iter().filter(|g| g.1 != Fast).collect();
+    assert_eq!(slow, [&(last + 150, Clean)], "in thirty minutes of play");
+    sim_clock_set(None);
+    app_done(a, id);
+    let _ = std::fs::remove_dir_all(root);
+}
+
+/// The metric HOLDS_CLEAN (53) is 1 in an app whose manifest asks for quick refreshes, 0 in one whose does not, and -1 in
+/// a widget, whose host has no clean of its own. The probe says the metric plus one.
+#[test]
+fn the_holds_clean_metric_says_whether_the_app_asks_for_quick_refreshes() {
+    let root = fresh_root("holdsclean");
+    assert_eq!(grimoire::apphost::M_HOLDS_CLEAN, 53);
+    let probe = |host: Host| {
+        let mut k = Kit::new(host, seq(&[i(grimoire::apphost::M_HOLDS_CLEAN), invoke("metric"), i(1), vec![ADD], digits_of(SAID_AT + 1, 1), host_status(SAID_AT, 2)]));
+        k.data = vec![(SAID_AT as u32, b"h0".to_vec())];
+        k
+    };
+    let mut rt = loaded("test.ki.holdsclean.widget", &probe(Host::Widget));
+    rt.draw();
+    assert_eq!(rt.status(), "h0", "a widget: -1");
+    #[cfg(feature = "sim")]
+    for (quick, says) in [(true, "h2"), (false, "h1")] {
+        let id = "test.ki.holdsclean";
+        let module = probe(Host::App).bytes();
+        let manifest = app_manifest(id, "Holds", &[], false, &module) + if quick { "  quick_refresh: true\n" } else { "" };
+        let a = asked_open_as(id, &manifest, &module, 10_000);
+        assert_eq!(a.app_view.status(), says, "quick_refresh {quick}");
+        sim_clock_set(None);
+        app_done(a, id);
+    }
+    let _ = std::fs::remove_dir_all(root);
+}
+
+// ---- a pass drawn in parts (#651) ----
+
+/// Where the module below keeps its caption: the words, and the place of its three digits.
+#[cfg(feature = "sim")]
+const CAPTION: (i32, &str, i32) = (2100, "Lines 000", 2106);
+
+/// An app like a small game: a gray board, a black square that goes round eight places in it as the passes are counted,
+/// a caption that says every fourth pass's number (the kit's text, of a role), and one that never changes; and, on each
+/// pass whose number divides by `button_every` (0: none), a button, which no tile can be told by. A pass asked for
+/// 100 ms after each.
+#[cfg(feature = "sim")]
+fn small_game(button_every: i32) -> Kit {
+    let mut k = Kit::new(Host::App, Vec::new());
+    k.imports.push(("grimoire", "request_redraw", "i", 'v'));
+    k.data = vec![(CAPTION.0 as u32, CAPTION.1.as_bytes().to_vec()), (2300, b"Next".to_vec())];
+    let mut draw = bump(R_AT, i(1));
+    draw.extend(call("fill", &[400, 300, 700, 1400, 200]));
+    let eighth = seq(&[load(R_AT), i(7), vec![AND]]);
+    draw.extend(seq(&[i(420), eighth, i(150), vec![MUL], i(320), vec![ADD], i(130), i(130), i(0), invoke("fill")]));
+    draw.extend(seq(&[load(R_AT), i(4), vec![DIV_U], digits_of(CAPTION.2, 3)]));
+    draw.extend(call("text", &[1200, 400, 500, 90, CAPTION.0, CAPTION.1.len() as i32, ROLE_TITLE, 0]));
+    draw.extend(call("text", &[1200, 300, 500, 90, 2300, 4, ROLE_BODY, 1]));
+    if button_every > 0 {
+        let rest = seq(&[load(R_AT), load(R_AT), i(button_every), vec![DIV_U], i(button_every), vec![MUL], vec![SUB], i(0), vec![EQ]]);
+        draw.extend(when(rest, call("button", &[1200, 1200, 400, 120, 2300, 4, 0, 0, 0, 7])));
+    }
+    draw.extend(extra(&k, 0, &[100]));
+    k.code[0] = draw;
+    k
+}
+
+/// The main loop's rounds as mainloop makes them (its tick, then its flush), 30 ms of the app's clock apart, and what
+/// the panel was sent: after every round the pixels sent are the screen's, so nothing an app drew waits unsent.
+#[cfg(feature = "sim")]
+struct Rounds {
+    a: App,
+    t: u32,
+    panel: Canvas,
+    /// the refreshes of the last round
+    sent: Vec<(RefreshMode, Rect)>,
+}
+
+#[cfg(feature = "sim")]
+impl Rounds {
+    fn new(a: App, t: u32) -> Rounds {
+        let panel = a.screen.clone();
+        Rounds { a, t, panel, sent: Vec::new() }
+    }
+
+    fn round(&mut self) {
+        self.t += 30;
+        sim_clock_set(Some(self.t));
+        let _ = grimoire::sim_sdl::sim_present_log(true);
+        grimoire::app::app_tick(&mut self.a, self.t);
+        app_flush(&mut self.a);
+        let a = &self.a;
+        self.sent = grimoire::sim_sdl::sim_present_log(false).into_iter().map(|(_, mode, r)| (mode, r)).collect();
+        if a.asleep {
+            return;
+        }
+        if (self.panel.w, self.panel.h) != (a.w, a.h) {
+            assert_eq!(canvas_init(&mut self.panel, a.w, a.h), 0);
+        }
+        // (what is laid over the screen for a present is put back before it ends: the app's own pixels are there)
+        for &(_, r) in &self.sent {
+            canvas_blit(&mut self.panel, &a.screen, r, r.x, r.y);
+        }
+        let all = Rect { x: 0, y: 0, w: a.w, h: a.h };
+        assert_eq!(canvas_changed_rect(&self.panel, &a.screen, all), RECT_EMPTY, "drawn on the screen and not sent");
+        if let Some(n) = grimoire::live::live_frame_differs(&a.screen, RECT_EMPTY) {
+            assert_eq!(n, 0, "pixels Live view does not show");
+        }
+    }
+
+    /// Rounds until the app has drawn `n` more passes; the parts each was drawn in (PassWork::parts).
+    fn go(&mut self, n: usize) -> Vec<Option<usize>> {
+        let mut out = Vec::new();
+        for _ in 0..n * 12 {
+            let before = self.a.app_view.last_draw_at();
+            self.round();
+            if self.a.app_view.last_draw_at() != before {
+                out.push(self.a.app_view.pass_work().parts);
+                if out.len() == n {
+                    return out;
+                }
+            }
+        }
+        panic!("the app stopped asking: {out:?}");
+    }
+}
+
+/// Whether a pass was drawn in parts, for each of `passes`.
+#[cfg(feature = "sim")]
+fn in_parts(passes: &[Option<usize>]) -> Vec<bool> {
+    passes.iter().map(|p| p.is_some()).collect()
+}
+
+/// An app's passes are drawn in the parts they change, and every other thing that draws on the screen, or is laid over
+/// it, leaves no stale pixel: the toast, the quick panel, a sheet of Link's, sleep and wake, a turn of the screen, the
+/// theme and the font, Live view. Every pass drawn in parts is compared with the whole picture here
+/// (apphost_check_every), and after every round what the panel was sent is the screen. The pass after a redraw is a
+/// whole one, and those after it are in parts again.
+#[cfg(feature = "sim")]
+#[test]
+fn passes_drawn_in_parts_leave_no_stale_pixel_whatever_is_drawn_over_the_app() {
+    let root = fresh_root("parts");
+    apart_panel();
+    grimoire::apphost::apphost_check_every(1);
+    ui_set_theme(UiTheme::Classic);
+    let id = "test.ki.parts";
+    let a = asked_open(id, &small_game(0).bytes(), 100_000);
+    let mut r = Rounds::new(a, 100_000);
+    r.a.scr = ScreenId::Library;
+    r.a.settings.follow_rotation = true;
+    let told = |r: &mut Rounds, what: &str| {
+        let passes = r.go(12);
+        assert!(passes.iter().all(|p| p.is_some()), "{what}: {passes:?}");
+        passes
+    };
+    assert_eq!(in_parts(&r.go(3)), [false, true, true], "the first pass after the launch has nothing to go by");
+    told(&mut r, "a run of passes");
+    // a toast comes, and goes by its time
+    app_toast(&mut r.a, "A toast over the board", 700);
+    told(&mut r, "under a toast");
+    assert!(!r.a.toast_visible, "it went while the app drew");
+    // the quick panel, opened and closed over the app
+    grimoire::quick::quick_open(&mut r.a);
+    assert_eq!(in_parts(&r.go(2)), [false, true], "the panel asked for a refresh");
+    told(&mut r, "under the quick panel");
+    grimoire::quick::quick_close(&mut r.a);
+    assert_eq!(in_parts(&r.go(2)), [false, true]);
+    // a sheet of Link's, and its Esc
+    grimoire::linkui::peers_open(&mut r.a);
+    assert_eq!(in_parts(&r.go(2)), [false, true], "and so did the sheet");
+    told(&mut r, "under a sheet");
+    assert!(!rect_is_empty(grimoire::linkui::linkui_rect(&r.a)), "the sheet is up");
+    let esc = InEvent { type_: InType::Key, value: 1, t_ms: r.t, ..Default::default() };
+    assert!(grimoire::linkui::linkui_key(&mut r.a, &esc));
+    assert!(rect_is_empty(grimoire::linkui::linkui_rect(&r.a)), "and gone");
+    r.go(1);
+    told(&mut r, "after the sheet");
+    // asleep the sleep screen is drawn over the app's, and at the wake all of it is drawn again
+    grimoire::app::app_event(&mut r.a, &InEvent { type_: InType::Sleep, t_ms: r.t, ..Default::default() });
+    assert!(r.a.asleep);
+    for _ in 0..10 {
+        r.round();
+    }
+    grimoire::app::app_event(&mut r.a, &InEvent { type_: InType::Wake, t_ms: r.t, ..Default::default() });
+    assert!(!r.a.asleep && r.a.app_view.open);
+    r.round();
+    assert_eq!(in_parts(&r.go(2)), [false, true], "after the wake");
+    // (which draws the whole screen a second time 1.5 s later: app_wake)
+    assert_eq!(r.go(18).iter().filter(|p| p.is_none()).count(), 1, "and its second redraw");
+    told(&mut r, "after the wake");
+    // a turn of the screen, both ways: another canvas
+    for quarter in [1, 0, 2] {
+        grimoire::app::app_event(&mut r.a, &InEvent { type_: InType::Orientation, value: quarter, t_ms: r.t, ..Default::default() });
+        r.round();
+        assert_eq!(r.a.rotation, quarter);
+        assert_eq!((r.a.w, r.a.h), if quarter & 1 != 0 { (SCREEN.1, SCREEN.0) } else { SCREEN });
+        assert_eq!(in_parts(&r.go(2)), [false, true], "after a turn");
+        told(&mut r, "after a turn");
+    }
+    // the theme and the font change what the captions look like, with no word of theirs changed and no refresh asked for:
+    // they are drawn again where they are
+    let shown = |r: &Rounds| r.a.screen.px.clone();
+    for change in [|| ui_set_theme(UiTheme::Gothic), || ui_set_theme(UiTheme::Classic), || font_set_family(2), || font_set_family(0)] {
+        let before = shown(&r);
+        change();
+        let passes = r.go(1);
+        assert!(passes[0].is_some(), "{passes:?}");
+        let words = Rect { x: 1200, y: 280, w: 500, h: 100 };
+        let row = |px: &[u8], y: i32| px[(y * r.a.screen.stride + words.x) as usize..][..words.w as usize].to_vec();
+        assert!((words.y..words.y + words.h).any(|y| row(&before, y) != row(&r.a.screen.px, y)), "the caption in its new look");
+        told(&mut r, "in another look");
+    }
+    // Live view, with its chip on the screen
+    assert_eq!(grimoire::live::live_start(r.a.w, r.a.h), 0);
+    app_invalidate_all(&mut r.a, RefreshMode::Ui);
+    r.go(1);
+    told(&mut r, "in Live view");
+    assert_eq!(grimoire::live::live_frame_differs(&r.a.screen, RECT_EMPTY), Some(0));
+    grimoire::live::live_stop();
+    r.go(1);
+    told(&mut r, "after Live view");
+    grimoire::apphost::apphost_check_every(8);
+    sim_clock_set(None);
+    app_done(r.a, id);
+    let _ = std::fs::remove_dir_all(root);
+}
+
+/// A pass that changes nothing but some digits of a caption draws them, whichever digits they are and wherever the
+/// caption stands: here a score between "Score 14,0NN" and "Score 18,0NN", another in every pass. (The check of the
+/// whole screen is put off, as in a release build, which has none.)
+#[cfg(feature = "sim")]
+#[test]
+fn a_score_that_changes_is_drawn_whichever_its_digits() {
+    let root = fresh_root("score");
+    grimoire::apphost::apphost_check_every(u32::MAX);
+    let words = |n: i32| format!("Score {}", if n % 2 == 1 { format!("14,0{:02}", n * 7 % 100) } else { format!("18,0{:02}", n * 13 / 2 % 100) });
+    let all: String = (0..1_000).map(words).collect();
+    let len = words(0).len() as i32;
+    for (x, role) in [(300, ROLE_BODY), (640, ROLE_TITLE)] {
+        let mut k = Kit::new(Host::App, Vec::new());
+        k.imports.push(("grimoire", "request_redraw", "i", 'v'));
+        k.data = vec![(8192, all.clone().into_bytes())];
+        let mut draw = bump(R_AT, i(1));
+        let at = seq(&[load(R_AT), i(len), vec![MUL], i(8192), vec![ADD]]);
+        draw.extend(seq(&[i(x), i(60), i(400), i(80), at, i(len), i(role), i(0), invoke("text"), vec![0x1a]]));
+        draw.extend(extra(&k, 0, &[100]));
+        k.code[0] = draw;
+        let id = "test.ki.score";
+        let mut a = asked_open(id, &k.bytes(), 10_000);
+        for n in 2..1_000 {
+            let drawn = asked_tick(&mut a, 10_000 + 100 * n as u32).is_some();
+            assert!(drawn, "at {x} in role {role}: {:?} stayed where {:?} is drawn", words(n - 1), words(n));
+        }
+        sim_clock_set(None);
+        app_done(a, id);
+    }
+    grimoire::apphost::apphost_check_every(8);
+    let _ = std::fs::remove_dir_all(root);
+}
+
+/// What a pass costs beside the module (#651): the module is called before anything of the screen is touched; a pass
+/// that is drawn whole makes the page white once (the app's body was made white twice); a pass drawn in
+/// parts copies what the last one changed, and makes white and compares the tiles that changed alone. A pass with an
+/// element that is not told by its room is a whole one, and so is the pass after it.
+#[cfg(feature = "sim")]
+#[test]
+fn a_pass_calls_the_module_first_and_touches_only_what_it_changes() {
+    let root = fresh_root("passwork");
+    grimoire::apphost::apphost_check_every(1);
+    let id = "test.ki.passwork";
+    let screen = SCREEN.0 as i64 * SCREEN.1 as i64;
+    let mut a = asked_open(id, &small_game(8).bytes(), 10_000);
+    let (mut t, mut whole, mut parts) = (10_000, 0, 0);
+    let mut last: Option<(i32, i64)> = None;
+    for pass in 2..=40 {
+        t += 100;
+        let (changed, _) = asked_tick(&mut a, t).expect("the square moved");
+        let w = a.app_view.pass_work();
+        assert_eq!(w.before_call, 0, "pass {pass}: the module waited for {w:?}");
+        // (its button is on passes 8, 16...: that pass and the one after it are whole, as is the launch's next)
+        if pass == 2 || pass % 8 <= 1 {
+            assert_eq!((w.parts, w.white, w.compared), (None, screen, screen), "pass {pass}");
+            whole += 1;
+        } else {
+            assert!(w.parts.is_some(), "pass {pass}");
+            // (two places of the square, 130 px, and the caption's box, each to its 64 px tiles)
+            assert!(w.white == w.compared && w.white < screen / 6, "pass {pass}: {w:?}");
+            parts += 1;
+        }
+        // (after the first, only what the pass before it changed is copied, at most the box of it)
+        match last {
+            None => assert_eq!(w.copied, screen),
+            Some((_, area)) => assert!(w.copied <= area, "pass {pass}: {} copied, the last one changed {area}", w.copied),
+        }
+        last = Some((pass, changed.w as i64 * changed.h as i64));
+    }
+    assert_eq!((whole, parts), (10, 29));
+    app_done(a, id);
+    // (with the status bar on every pass is whole, and draws the app's picture under it)
+    let id = "test.ki.passwork.bar";
+    let module = small_game(0).bytes();
+    let mut a = asked_open_as(id, &app_manifest(id, "Bar", &[], true, &module), &module, 10_000);
+    for pass in 2..=9 {
+        asked_tick(&mut a, 10_000 + 100 * (pass - 1)).expect("the square moved");
+        let w = a.app_view.pass_work();
+        assert_eq!((w.parts, w.white, w.before_call), (None, screen, 0), "pass {pass}");
+        let black = (0..a.h).filter(|y| a.screen.px[(y * a.screen.stride + 480) as usize] == 0).count();
+        assert_eq!(black, 130, "pass {pass}: its square is there");
+    }
+    grimoire::apphost::apphost_check_every(8);
+    sim_clock_set(None);
+    app_done(a, id);
+    let _ = std::fs::remove_dir_all(root);
+}
+
+/// A pixel changed on the screen behind the host's back, with no refresh asked for, ends a debug or test build at the
+/// next pass that is looked at, whether it lies where the pass draws or not; asked for with a refresh, the next pass is
+/// a whole one and draws over it.
+#[cfg(feature = "sim")]
+#[test]
+fn a_stale_pixel_on_the_screen_ends_a_debug_build() {
+    let root = fresh_root("stale");
+    let id = "test.ki.stale";
+    let module = small_game(0).bytes();
+    let spoiled = |at: (i32, i32), asked: bool| {
+        grimoire::apphost::apphost_check_every(1);
+        let mut a = asked_open(id, &module, 10_000);
+        asked_tick(&mut a, 10_100);
+        asked_tick(&mut a, 10_200);
+        assert!(a.app_view.pass_work().parts.is_some());
+        let k = (at.1 * a.screen.stride + at.0) as usize;
+        a.screen.px[k] ^= 0x55;
+        if asked {
+            app_invalidate(&mut a, Rect { x: at.0, y: at.1, w: 1, h: 1 }, RefreshMode::Ui);
+        }
+        let ends = ends_at(&mut a, 10_300);
+        if ends.is_none() {
+            assert_eq!(a.app_view.pass_work().parts, None);
+            assert_eq!(a.screen.px[k], 255, "drawn over");
+        }
+        sim_clock_set(None);
+        app_done(a, id);
+        ends
+    };
+    let not_the_copy = |ends: Option<String>| ends.is_some_and(|e| e.contains("the copy of the screen is not the screen"));
+    assert!(not_the_copy(spoiled((1700, 2400), false)), "far from all the pass draws");
+    assert!(not_the_copy(spoiled((1500, 420), false)), "in the caption's box");
+    assert_eq!(spoiled((1700, 2400), true), None, "with a refresh asked for");
+    grimoire::apphost::apphost_check_every(8);
+    let _ = std::fs::remove_dir_all(root);
+}
+
+/// What the program ended with in the app's tick at `t`; None when it went on.
+#[cfg(feature = "sim")]
+fn ends_at(a: &mut App, t: u32) -> Option<String> {
+    let end = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| asked_tick(a, t))).err()?;
+    Some(end.downcast_ref::<String>().cloned().or_else(|| end.downcast_ref::<&str>().map(|e| e.to_string())).unwrap_or_default())
+}
+
+/// A tile taken for unchanged that was not leaves an old pixel on the screen and in the host's copy of it alike, which
+/// comparing the two does not tell. In a debug or test build one in eight of the passes drawn in parts is compared with
+/// the whole picture, which does: the program ends at the next of those, and says where the pixel is.
+#[cfg(feature = "sim")]
+#[test]
+fn a_tile_wrongly_taken_for_unchanged_ends_a_debug_build_within_eight_passes() {
+    let root = fresh_root("wrongtile");
+    let id = "test.ki.wrongtile";
+    let module = small_game(0).bytes();
+    // (the first pass drawn in parts, the launch's second after it, is one that is looked at)
+    // (one place on the bare page, one on the board, both far from what changes)
+    for (at, every, n) in [((1700, 2400), 8, 8), ((1000, 1600), 8, 8), ((1700, 2400), 1, 1)] {
+        grimoire::apphost::apphost_check_every(every);
+        let mut a = asked_open(id, &module, 10_000);
+        asked_tick(&mut a, 10_100);
+        assert_eq!(a.app_view.pass_work().parts, None);
+        asked_tick(&mut a, 10_200);
+        assert!(a.app_view.pass_work().parts.is_some());
+        grimoire::apphost::apphost_spoil_pixel(&mut a, at.0, at.1);
+        for pass in 1..n {
+            assert_eq!(ends_at(&mut a, 10_200 + 100 * pass), None, "pass {pass} after it");
+        }
+        let end = ends_at(&mut a, 10_200 + 100 * n).expect("the pass that is looked at");
+        assert!(end.contains("left a stale pixel") && end.contains(&format!("x: {}, y: {}, w: 1, h: 1", at.0, at.1)), "{end}");
+        sim_clock_set(None);
+        app_done(a, id);
+    }
+    grimoire::apphost::apphost_check_every(8);
     let _ = std::fs::remove_dir_all(root);
 }
 

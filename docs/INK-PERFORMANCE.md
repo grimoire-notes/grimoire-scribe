@@ -53,6 +53,13 @@ For the Kindle, replace `clang` with `zig cc -target arm-linux-musleabihf -mcpu=
 -static`. Compare hashes against the previous brush compiled with the same toolchain before
 comparing timings. The inputs are synthetic; no notebook or captured handwriting is needed.
 
+The copy of a fast refresh's box to the framebuffer (`fbpack_row_cached`, issue #651) compares each row with what was
+sent last eight pixels at a time, in both portrait orientations, and passes over the eight that are the same; the
+others go pixel by pixel as before, so the bytes written are the same ones (`tests/test_fbpack.rs`,
+`fast_rows_pass_over_what_did_not_change`). A box of 1,100 x 1,400 in which two squares of 140 px changed took 0.81 ms
+before and 0.22 ms after in RAM on a desktop computer (0.71 and 0.25 with the rows reversed). That is a ratio alone: it
+has not been measured on a Kindle, where the copy of an app's box took some 8 ms a million pixels.
+
 ## Gray paper: one transition per pixel
 
 DU can only drive a pixel to black or white, and a pixel cannot start a new transition until
@@ -112,6 +119,17 @@ zone 8, `/proc/hwtcon/temp`):
 
 The lengths grow as it gets colder: at 15 to 18 °C DU takes 25 frames (294 ms), below 3 °C 53.
 
+Those are the table's lengths. grimoire.log says what the panel took (#651): with the refresh
+counts' line (`display: refreshes so far: ...`) goes one for each of DU and A2 that was waited for
+since the last, `display: A2 on the panel, sent to ended: 41 alone, mean 97 ms, 93 to 118; 6 sent
+behind another, mean 160 ms` (an invented example). The time runs from just before the refresh is
+handed to the driver to the driver's word that it ended, so it holds the driver's own work too.
+*Alone* are the ones sent with nothing else of Grimoire's on the panel; one sent *behind another*
+may have waited its turn, so its time says how late it was, not how long the waveform is. It is
+read off the waits that the quiet thread (Pen mode, below) makes in any case: nothing more is asked
+of the driver, and only the newest fast refresh is waited for, so in a run of overlapping ones
+some are in no count. Frames sent in pen mode are in none.
+
 DU starts a white pixel toward black on its first frame. From a gray it first drives the pixel
 toward white, then to black:
 
@@ -134,6 +152,46 @@ so DU stays the live waveform. On a page printed in mid gray (the cover of a boo
 turns lighter: that difference is the panel's, and no update order removes it. A2 drives white
 to black with the same frames as the first 7 of DU and stops there, so ink would not appear
 sooner with it, only finish sooner.
+
+### A2 over grays
+
+An app that asks for it (`spec.quick_refresh`, APPS.md) has a fast pass sent as A2 when every pixel
+it *changes* is black or white, before and after. A refresh is of a box, so unchanged grays, the
+edges of a caption between two things that move, are inside it (#651). What becomes of them was
+read, not measured:
+
+- **Grimoire's flush** (fbpack.rs) writes no pixel that did not change since the last one, so a gray
+  that stands stays that gray in the framebuffer; the changed ones are written as 0 or 255.
+- **FBInk** (`refresh_kindle_mtk`) sends A2, and only A2, with EPDC_FLAG_FORCE_MONOCHROME. In the
+  driver (hwtcon_v2, read from the module's disassembly) that flag makes the image stage turn its
+  own copy of the box black and white. The framebuffer is not written.
+- **The waveform table** above, zone 8: A2 drives a pixel only from the two or three levels next to
+  black or white, to the other end. From every gray between (levels 2 to 28 of 31) it has no frame
+  that drives, whatever the target. So a gray in the box keeps its picture on the panel.
+
+What the flag does leave is the driver's own record: it now has the gray as black or white. The
+next DU over it takes the framebuffer's gray again and drives nothing (DU has no frames toward a
+gray), which puts the record right. But when that next refresh changes the gray to the very end the
+driver took it for, the driver sees no change (the table has no frame that drives from white to
+white, or from black to black), and the gray stays on the panel:
+
+- the light gray edge of a digit that turns white stays as a faint rim;
+- a whole light gray shape that the app takes away, a word in the disabled tone (170) or a gray fill,
+  stays whole;
+- at the other end, a dark gray that turns black stays dark gray.
+
+It stays until the clean of what the fast refreshes covered (a flashing GC16 drives every pixel). An
+app that goes on asking for its next pass holds that clean back (KIT.md, How a pass follows input),
+so it can stand as long: until the app rests, or nothing has changed for 10 seconds. It can happen
+once to a pixel between two cleans, since whatever a fast refresh changes is black or white from
+then on. Which grays the driver takes for white was not found (its image stage decides; the middle is
+a guess), nor has any of this been looked at on a panel (docs/TESTING.md, an open app's passes). A
+GL16 of a part sent before that clean (the status bar's minute, a toast) would start from the wrong
+record too, and leave such a gray too dark or too light until it.
+
+Sent without the flag, A2 would leave the record right as well: the pixels that change are already
+0 or 255 in the framebuffer, so the flag adds nothing to them. That is another way to send a refresh
+than FBInk's, untried here, so Grimoire does not do it.
 
 ## Pen mode
 

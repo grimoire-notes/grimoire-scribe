@@ -27,7 +27,7 @@ use crate::globalui::{
     gui_top_button_h, GUI_GRAY_DISABLED, GUI_GRAY_MUTED, GUI_GRAY_RULE,
 };
 use crate::prelude::*;
-use crate::theme::KitButton;
+use crate::theme::{Grays, KitButton};
 use crate::wasmhost::{in_body, line_in_reach, on_screen, TextCharge};
 use wasmi::{Caller, FuncType, Linker, Val, ValType};
 
@@ -232,6 +232,17 @@ pub const FLAG_FIT: i32 = 8;
 
 /// The tone of what does nothing now.
 const TONE_DISABLED: i32 = 2;
+
+/// Whether a text with these flags is of what does nothing now.
+fn text_off(flags: i32) -> bool {
+    (flags >> 4) & 3 == TONE_DISABLED
+}
+
+/// Whether a text with these flags is cut by a checker as the theme in use draws it (`ui_cut_over`). Which of its
+/// strokes are cut hangs on how much of them is drawn, so a part of it drawn alone is not that part of the whole text.
+pub fn text_is_cut(flags: i32) -> bool {
+    text_off(flags) && spec().grays == Grays::Cut
+}
 
 /// The gray of a tone (a text's flags >> 4, an icon's tone), as the theme in use draws it: ink, muted, disabled or paper;
 /// ink for another.
@@ -452,86 +463,99 @@ fn pager_arrows(r: Rect) -> (Rect, Rect) {
 }
 
 /// Draws one command of the kit on `body` of the canvas, with `clip` the part of the canvas the host draws on
-/// (the body, or less), in the theme in use. Its texts go on `texts`, as the host's own commands' do, for the
-/// probes. A package's texts are not reported to Grimoire's translation fit check, and an icon is drawn at most
-/// APP_ICON_PX_MAX each way, as an app's are.
-pub fn kit_render(c: &mut Canvas, body: Rect, clip: Rect, cmd: KitCmd, texts: &mut Vec<String>) {
-    font_without_overflow_hook(|| font_with_icon_side_max(APP_ICON_PX_MAX, || render(c, body, clip, cmd, texts)));
+/// (the body, or less), in the theme in use. A package's texts are not reported to Grimoire's translation fit check,
+/// and an icon is drawn at most APP_ICON_PX_MAX each way, as an app's are.
+pub fn kit_render(c: &mut Canvas, body: Rect, clip: Rect, cmd: &KitCmd) {
+    font_without_overflow_hook(|| font_with_icon_side_max(APP_ICON_PX_MAX, || render(c, body, clip, cmd)));
 }
 
-fn render(c: &mut Canvas, body: Rect, clip: Rect, cmd: KitCmd, texts: &mut Vec<String>) {
-    let at = |r: Rect| on_screen(body, r.x, r.y, r.w, r.h);
+/// The texts a command shows, onto `texts`, as the host's own commands' go, for the probes: once for each pass, in the
+/// order of its commands, whatever part of it was drawn.
+pub fn kit_said(cmd: KitCmd, texts: &mut Vec<String>) {
     match cmd {
-        KitCmd::Text(r, text, role, flags) => {
-            // (its rect may run to the body's edge, over what stands beside the text)
-            ui_cut_over(c, at(r), (flags >> 4) & 3 == TONE_DISABLED, |c| draw_text(c, at(r), &text, role, flags));
-            texts.push(text);
+        KitCmd::Text(_, text, ..) => texts.push(text),
+        KitCmd::Lines(_, lines, ..) => texts.push(lines.join(" ")),
+        KitCmd::Button(_, label, ..) | KitCmd::Row(_, _, label, ..) | KitCmd::Chip(_, label, _) | KitCmd::Checkbox(_, label, _) => texts.push(label),
+        KitCmd::Field(_, _, text, hint, stars) => {
+            texts.push(if stars { starred(&text) } else { text });
+            texts.push(hint);
         }
+        KitCmd::Select(_, _, value) => texts.push(value),
+        KitCmd::IconButton(..) | KitCmd::Card(..) | KitCmd::Divider(_) | KitCmd::Icon(..) | KitCmd::Fill(..) => {}
+        KitCmd::Frame(..) | KitCmd::Line(..) | KitCmd::Clip(_) | KitCmd::ClipClear | KitCmd::Pager(..) => {}
+    }
+}
+
+/// A password's text as it is drawn, a star for each of its characters, as Grimoire's keyboard draws one (and the
+/// probes read the stars).
+fn starred(text: &str) -> String {
+    "*".repeat(text.chars().count())
+}
+
+/// Where a text drawn in `r` (on the screen) at a face and a size, or a smaller one, may leave ink: `r`, or a line's
+/// height where that is more, centred or from the top of it, with room around for what a glyph has outside its line and
+/// its advance (an accent, a slant, bold's second print, the one character that stands on a line narrower than it).
+/// The host draws a text within this room and nowhere else, so what lies outside it is never the text's.
+pub fn text_room(r: Rect, f: FontFace, px: f32) -> Rect {
+    let taller = (line_h(f, px) - r.h.max(0)).max(0);
+    let em = px.ceil() as i32;
+    Rect { x: r.x - em, y: r.y - taller - em / 2, w: r.w.max(0) + 2 * em, h: r.h.max(0) + 2 * taller + 2 * (em / 2) }
+}
+
+fn render(c: &mut Canvas, body: Rect, clip: Rect, cmd: &KitCmd) {
+    let at = |r: &Rect| on_screen(body, r.x, r.y, r.w, r.h);
+    match cmd {
+        // (its rect may run to the body's edge, over what stands beside the text)
+        KitCmd::Text(r, text, role, flags) => ui_cut_over(c, at(r), text_off(*flags), |c| draw_text(c, at(r), text, *role, *flags)),
         KitCmd::Lines(r, lines, role, flags, wrapped) => {
-            ui_cut_over(c, at(r), (flags >> 4) & 3 == TONE_DISABLED, |c| draw_lines(c, at(r), &lines, role, flags, wrapped));
-            texts.push(lines.join(" "));
+            ui_cut_over(c, at(r), text_off(*flags), |c| draw_lines(c, at(r), lines, *role, *flags, *wrapped));
         }
         KitCmd::Button(r, label, icon, style) => {
             // (with an icon and a label, the Package Store's action button, the label beside the icon in both themes;
             // with one of them, Grimoire's button)
-            let kind = icon_of(&icon);
+            let kind = icon_of(icon);
             if kind != IconKind::None && !label.is_empty() {
-                gui_button_row(c, at(r), kind, &label, style_of(style));
+                gui_button_row(c, at(r), kind, label, style_of(*style));
             } else {
-                gui_button(c, at(r), kind, &label, style_of(style));
+                gui_button(c, at(r), kind, label, style_of(*style));
             }
-            texts.push(label);
         }
-        KitCmd::IconButton(r, icon, style) => gui_icon_button(c, at(r), icon_of(&icon), style_of(style)),
+        KitCmd::IconButton(r, icon, style) => gui_icon_button(c, at(r), icon_of(icon), style_of(*style)),
         KitCmd::Row(r, icon, label, style, switch) => {
-            let mut row = Row::new(icon_of(&icon), &label).named();
-            row.style = style_of(style);
-            if switch >= 0 {
-                row.switch = Some(switch != 0);
+            let mut row = Row::new(icon_of(icon), label).named();
+            row.style = style_of(*style);
+            if *switch >= 0 {
+                row.switch = Some(*switch != 0);
             }
             ui_row(c, at(r), &row);
-            texts.push(label);
         }
-        KitCmd::Chip(r, label, selected) => {
-            gui_chip(c, at(r), &label, selected);
-            texts.push(label);
-        }
+        KitCmd::Chip(r, label, selected) => gui_chip(c, at(r), label, *selected),
         KitCmd::Field(r, icon, text, hint, stars) => {
-            // (a password's text is drawn as a star for each of its characters, as Grimoire's keyboard draws one,
-            // and the probes read the stars)
-            let shown = if stars { "*".repeat(text.chars().count()) } else { text };
-            gui_text_field(c, at(r), icon_of(&icon), &shown, &hint);
-            texts.push(shown);
-            texts.push(hint);
+            let stars = stars.then(|| starred(text));
+            gui_text_field(c, at(r), icon_of(icon), stars.as_deref().unwrap_or(text), hint);
         }
-        KitCmd::Select(r, caption, value) => {
-            gui_select(c, at(r), &caption, &value);
-            texts.push(value);
-        }
-        KitCmd::Checkbox(r, label, checked) => {
-            ui_checkbox(c, at(r), &label, checked);
-            texts.push(label);
-        }
-        KitCmd::Card(r, style) => ui_card(c, at(r), style_of(style)),
+        KitCmd::Select(r, caption, value) => gui_select(c, at(r), caption, value),
+        KitCmd::Checkbox(r, label, checked) => ui_checkbox(c, at(r), label, *checked),
+        KitCmd::Card(r, style) => ui_card(c, at(r), style_of(*style)),
         KitCmd::Divider(r) => {
             let r = at(r);
             ui_rule(c, r.x, r.x + r.w, r.y, ui_line(), 0);
         }
         KitCmd::Icon(r, name, tone) => {
-            ui_cut_over(c, at(r), tone == TONE_DISABLED, |c| ui_icon(c, widget_icon(&name), at(r), tone_gray(tone)));
+            ui_cut_over(c, at(r), *tone == TONE_DISABLED, |c| ui_icon(c, widget_icon(name), at(r), tone_gray(*tone)));
         }
-        KitCmd::Fill(r, gray) => canvas_fill(c, at(r), gray),
-        KitCmd::Frame(r, gray, filled, t) => ui_frame_own_gray(c, at(r), ui_card_radius(), gray, filled, t),
+        KitCmd::Fill(r, gray) => canvas_fill(c, at(r), *gray),
+        KitCmd::Frame(r, gray, filled, t) => ui_frame_own_gray(c, at(r), ui_card_radius(), *gray, *filled, *t),
         KitCmd::Line(x0, y0, x1, y1, width, gray) => {
-            if let Some((x0, y0, x1, y1)) = line_in_reach(body, x0, y0, x1, y1) {
-                canvas_line_aa(c, body.x as f32 + x0, body.y as f32 + y0, body.x as f32 + x1, body.y as f32 + y1, width, gray);
+            if let Some((x0, y0, x1, y1)) = line_in_reach(body, *x0, *y0, *x1, *y1) {
+                canvas_line_aa(c, body.x as f32 + x0, body.y as f32 + y0, body.x as f32 + x1, body.y as f32 + y1, *width, *gray);
             }
         }
         KitCmd::Clip(r) => canvas_set_clip(c, rect_intersect(at(r), clip)),
         KitCmd::ClipClear => canvas_set_clip(c, clip),
         KitCmd::Pager(r, page, pages) => {
             let (prev, next) = pager_arrows(at(r));
-            ui_row_pager(c, &RowPage { rows: Vec::new(), first: 0, page, pages, prev, next });
+            ui_row_pager(c, &RowPage { rows: Vec::new(), first: 0, page: *page, pages: *pages, prev, next });
         }
     }
 }
@@ -1114,6 +1138,18 @@ impl KitKept {
     /// The copy the last `kit_keep_into` made.
     pub fn canvas(&self) -> &Canvas {
         &self.0
+    }
+
+    /// Brings a copy of the whole screen up to date, `behind` being every part of the screen that changed since it was
+    /// made: those are copied and no more. False, and nothing copied, when what is kept is no copy of a screen of this
+    /// size.
+    pub fn follow(&mut self, screen: &Canvas, behind: &[Rect]) -> bool {
+        let c = &mut self.0;
+        if (c.w, c.h) != (screen.w, screen.h) || c.px.is_empty() {
+            return false;
+        }
+        behind.iter().for_each(|&r| canvas_blit(c, screen, r, r.x, r.y));
+        true
     }
 }
 

@@ -176,21 +176,32 @@ pub fn fbpack_row_cached(
     // Fast contiguous paths for 8bpp DU (fast) frames with RAM `shown` shadow: zero /dev/fb0 reads,
     // no per-pixel bounds checks, and pure black/white bypasses Bayer arithmetic.
     if fast && known && bpp == 8 {
+        let word = |s: &[u8], at: usize| <[u8; 8]>::try_from(&s[at..at + 8]).map_or(0, u64::from_ne_bytes);
         if let (Some(pv), Some(sh)) = (previous.as_deref_mut(), shown.as_deref_mut()) {
             if step == 1 && previous_step == 1 {
                 let dst_s = &mut dst[dst_at..dst_at + width];
                 let pv_s = &mut pv[previous_at..previous_at + width];
                 let sh_s = &mut sh[previous_at..previous_at + width];
-                for i in 0..width {
-                    let v = src[i];
-                    if pv_s[i] == v {
+                let mut at = 0;
+                while at < width {
+                    let end = (at + 8).min(width);
+                    // (eight pixels that did not change, at once: most of a game's box)
+                    if end - at == 8 && word(pv_s, at) == word(src, at) {
+                        at = end;
                         continue;
                     }
-                    pv_s[i] = v;
-                    if let Some(out) = dither_toward(v as i32, sh_s[i], bayer, ((x + i as i32) & 7) as usize, invert) {
-                        sh_s[i] = out;
-                        dst_s[i] = out;
+                    for i in at..end {
+                        let v = src[i];
+                        if pv_s[i] == v {
+                            continue;
+                        }
+                        pv_s[i] = v;
+                        if let Some(out) = dither_toward(v as i32, sh_s[i], bayer, ((x + i as i32) & 7) as usize, invert) {
+                            sh_s[i] = out;
+                            dst_s[i] = out;
+                        }
                     }
+                    at = end;
                 }
                 return;
             }
@@ -200,17 +211,27 @@ pub fn fbpack_row_cached(
                 let dst_s = &mut dst[d_lo..d_lo + width];
                 let pv_s = &mut pv[p_lo..p_lo + width];
                 let sh_s = &mut sh[p_lo..p_lo + width];
-                for k in 0..width {
-                    let i = width - 1 - k;
-                    let v = src[i];
-                    if pv_s[k] == v {
+                let mut at = 0;
+                while at < width {
+                    let end = (at + 8).min(width);
+                    // (the panel's row runs the other way: its eight are the picture's in reverse)
+                    if end - at == 8 && word(pv_s, at) == word(src, width - end).swap_bytes() {
+                        at = end;
                         continue;
                     }
-                    pv_s[k] = v;
-                    if let Some(out) = dither_toward(v as i32, sh_s[k], bayer, ((x + i as i32) & 7) as usize, invert) {
-                        sh_s[k] = out;
-                        dst_s[k] = out;
+                    for k in at..end {
+                        let i = width - 1 - k;
+                        let v = src[i];
+                        if pv_s[k] == v {
+                            continue;
+                        }
+                        pv_s[k] = v;
+                        if let Some(out) = dither_toward(v as i32, sh_s[k], bayer, ((x + i as i32) & 7) as usize, invert) {
+                            sh_s[k] = out;
+                            dst_s[k] = out;
+                        }
                     }
+                    at = end;
                 }
                 return;
             }

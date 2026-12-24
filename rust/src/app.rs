@@ -108,7 +108,7 @@ pub struct App {
     /// what waits to be flushed is only what nobody asked for (app_invalidate_filling, app_invalidate_unasked):
     /// its present goes out with display_unasked, as long as it is a Ui
     pub dirty_unasked: bool,
-    /// what waits to be flushed is only black and white where the panel shows black and white (app_invalidate_quick):
+    /// what waits to be flushed changes only pixels that are black or white, and were (app_invalidate_quick):
     /// its present goes out with display_quick, as long as it is a Fast with nothing laid over it
     pub dirty_quick: bool,
     /// what fast refreshes left on the panel that only a flash wipes (display.rs, issue #11): the
@@ -2844,8 +2844,9 @@ pub fn app_invalidate(a: &mut App, r: Rect, m: RefreshMode) {
     invalidate_in(a, r, m);
 }
 
-/// A Fast refresh of `r` in which every pixel is black or white (0 or 255), on the screen and as the panel shows it
-/// now (an app's pass that asked for it, apphost.rs apphost_pass): its present tells the platform so (display_quick),
+/// A Fast refresh of `r` in which every pixel that changed is black or white (0 or 255), on the screen and as the panel
+/// shows it now (an app's pass that asked for it, apphost.rs apphost_pass): its present tells the platform so
+/// (display_quick),
 /// which may send it with a quicker two-level waveform (the Kindle's A2, issue #599). Only while nothing else waits
 /// to be flushed with it, and nothing (the toast, the corner, a notice, the quick panel, the live chip) is laid over
 /// it at the flush.

@@ -869,27 +869,55 @@ pub fn canvas_downsample_keep_lines(dst: &mut Canvas, src: &Canvas, weight: f32)
 // (musl), and so did the search of a changed row's ends. On the Scribe an app's pass took 16.0 ms to compare the
 // whole screen so and 5.9 a word at a time (issue #598).
 
-/// Whether every pixel of `r` (cut to the canvas) is black or white, 0 or 255: what a two-level refresh shows as it is
-/// (display.rs display_quick, issue #599). True for a rect with nothing of it on the canvas. Eight pixels at a time:
-/// a byte is 0 or 255 when each of its bits but the lowest is the bit below it, so a word's bytes all are when
-/// `v ^ (v << 1)` holds no bit but at a byte's lowest (where the byte below's top bit lands).
-pub fn canvas_two_level(c: &Canvas, r: Rect) -> bool {
-    let r = rect_intersect(r, Rect { x: 0, y: 0, w: c.w, h: c.h });
+/// Whether every pixel of `r` (cut to the canvas) in which `now` differs from `was` is black or white, 0 or 255, in
+/// both: what a two-level refresh takes from one to the other (display.rs display_quick, issues #599, #651). A pixel
+/// that is the same in both counts for nothing, whatever its gray. `was` and `now` are canvases of one size; false
+/// when they are not, or hold no pixels there. True for a rect with nothing of it on the canvas.
+///
+/// Eight pixels at a time: a byte is 0 or 255 when each of its bits but the lowest is the bit below it, so
+/// `v ^ (v << 1)` holds a bit above a byte's lowest (where the byte below's top bit lands) only in a gray one.
+pub fn canvas_changed_two_level(was: &Canvas, now: &Canvas, r: Rect) -> bool {
+    if (was.w, was.h) != (now.w, now.h) {
+        return false;
+    }
+    let r = rect_intersect(r, Rect { x: 0, y: 0, w: now.w, h: now.h });
     if rect_is_empty(r) {
         return true;
     }
-    let stride = c.stride.max(0) as usize;
     let (x0, w) = (r.x as usize, r.w as usize);
-    if stride < x0 + w || c.px.len() < stride * (r.y + r.h) as usize {
+    let short = |c: &Canvas| (c.stride.max(0) as usize) < x0 + w || c.px.len() < c.stride as usize * (r.y + r.h) as usize;
+    if short(was) || short(now) {
         return false;
     }
-    const LOW: u64 = 0x0101_0101_0101_0101;
+    fn row(c: &Canvas, y: i32, x0: usize, w: usize) -> &[u8] {
+        &c.px[y as usize * c.stride as usize + x0..][..w]
+    }
+    let level = |p: u8| p == 0 || p == 255;
     (r.y..r.y + r.h).all(|y| {
-        let row = &c.px[y as usize * stride + x0..y as usize * stride + x0 + w];
-        let words = row.chunks_exact(8);
-        words.remainder().iter().all(|&p| p == 0 || p == 255)
-            && words.map(row_word).all(|v| (v ^ (v << 1)) & !LOW == 0)
+        let (a, b) = (row(was, y, x0, w).chunks_exact(8), row(now, y, x0, w).chunks_exact(8));
+        a.remainder().iter().zip(b.remainder()).all(|(&p, &q)| p == q || (level(p) && level(q)))
+            && a.zip(b).all(|(p, q)| {
+                let (p, q) = (row_word(p), row_word(q));
+                p == q || (gray_bits(p) | gray_bits(q)) & unlike_bytes(p, q) == 0
+            })
     })
+}
+
+const BYTES_LOW: u64 = 0x0101_0101_0101_0101;
+
+/// A word with a bit set in each of its bytes that is a gray, neither 0 nor 255, and none in the others.
+#[inline]
+fn gray_bits(v: u64) -> u64 {
+    (v ^ (v << 1)) & !BYTES_LOW
+}
+
+/// A word whose bytes are 255 where `p` and `q` have unlike bytes and 0 where they are the same.
+#[inline]
+fn unlike_bytes(p: u64, q: u64) -> u64 {
+    let d = p ^ q;
+    let low7 = !(BYTES_LOW << 7);
+    // (a byte's top bit set when any bit of it is: its low seven carried up into it, or its own)
+    ((((d & low7) + low7) | d) >> 7 & BYTES_LOW) * 255
 }
 
 /// Eight bytes of a row, from `chunks_exact(8)`, as one word.
@@ -949,6 +977,30 @@ pub fn canvas_changed_rect(was: &Canvas, now: &Canvas, at: Rect) -> Rect {
         }
     }
     Rect { x: at.x + x0 as i32, y: at.y + y0 as i32, w: (x1 + 1 - x0) as i32, h: (y1 + 1 - y0) as i32 }
+}
+
+/// `canvas_changed_rect` for a part of the canvas: the smallest rect that holds every pixel of `at` in which `now`
+/// differs from `was`, two canvases of one size. The whole of `at` when they are not, or `at` is not inside them.
+pub fn canvas_changed_in(was: &Canvas, now: &Canvas, at: Rect) -> Rect {
+    let whole = Rect { x: 0, y: 0, w: now.w, h: now.h };
+    let short = |c: &Canvas| c.stride < c.w || (c.px.len() as i64) < c.stride as i64 * c.h as i64;
+    if (was.w, was.h) != (now.w, now.h) || short(was) || short(now) || !rect_contains_rect(whole, at) {
+        return at;
+    }
+    if rect_is_empty(at) {
+        return RECT_EMPTY;
+    }
+    fn row(c: &Canvas, y: i32, at: Rect) -> &[u8] {
+        &c.px[y as usize * c.stride as usize + at.x as usize..][..at.w as usize]
+    }
+    let mut r = RECT_EMPTY;
+    for y in at.y..at.y + at.h {
+        let (a, b) = (row(was, y, at), row(now, y, at));
+        if let (false, Some(x0), Some(x1)) = (bytes_same(a, b), first_unlike(a, b), last_unlike(a, b)) {
+            r = rect_union(r, Rect { x: at.x + x0 as i32, y, w: (x1 + 1 - x0) as i32, h: 1 });
+        }
+    }
+    r
 }
 
 /// What changed in `within`, taken apart where the changes lie far apart: the parts of it in which `now` differs from
@@ -1452,6 +1504,44 @@ mod tests {
         assert_eq!(canvas_changed_rect(&canvas(12, 8), &c, part), part);
     }
 
+    /// The changed rect of a part of two canvases of one size: what canvas_changed_rect finds with a copy of that part.
+    #[test]
+    fn what_changed_in_a_part_is_the_box_of_what_differs_there() {
+        let mut was = canvas(60, 40);
+        for (k, p) in was.px.iter_mut().enumerate() {
+            *p = (k * 31 % 251) as u8;
+        }
+        let mut seed = 77u32;
+        let mut next = move |n: i32| {
+            seed ^= seed << 13;
+            seed ^= seed >> 17;
+            seed ^= seed << 5;
+            (seed % n as u32) as i32
+        };
+        let (mut some, mut none) = (0, 0);
+        for _ in 0..600 {
+            let mut now = was.clone();
+            for _ in 0..next(12) {
+                let at = next(60 * 40) as usize;
+                now.px[at] ^= 1 + next(255) as u8;
+            }
+            let (x, y) = (next(60), next(40));
+            let at = Rect { x, y, w: 1 + next(60 - x), h: 1 + next(40 - y) };
+            let mut part = canvas(at.w, at.h);
+            canvas_blit(&mut part, &was, at, 0, 0);
+            let r = canvas_changed_in(&was, &now, at);
+            assert_eq!(r, canvas_changed_rect(&part, &now, at), "{at:?}");
+            some += !rect_is_empty(r) as i32;
+            none += rect_is_empty(r) as i32;
+        }
+        assert!(some > 100 && none > 100, "{some} {none}");
+        let all = Rect { x: 0, y: 0, w: 60, h: 40 };
+        assert_eq!(canvas_changed_in(&was, &was, RECT_EMPTY), RECT_EMPTY);
+        assert_eq!(canvas_changed_in(&canvas(60, 39), &was, all), all, "two sizes: the whole of it");
+        let past = Rect { x: 30, y: 30, w: 31, h: 5 };
+        assert_eq!(canvas_changed_in(&was, &was, past), past, "not inside them");
+    }
+
     // The bands of a change, each with columns of its own, as the box canvas_changed_rect finds holds them (`within`),
     // with no joining (`under` 1: any two together are 1 pixel or more) and room for all (`most`).
     fn bands(was: &Canvas, now: &Canvas, gap: i32) -> Vec<Rect> {
@@ -1572,29 +1662,80 @@ mod tests {
         assert_eq!(canvas_changed_bands(&kept, &c, part, past, 16, 1, 4), vec![past]);
     }
 
+    /// What a two-level refresh takes from one canvas to the other: only the pixels that differ count, and each of
+    /// them must be 0 or 255 in both.
     #[test]
-    fn two_level_is_every_pixel_black_or_white_a_word_at_a_time_as_a_pixel_at_a_time() {
-        let mut c = canvas(41, 6);
+    fn a_change_is_two_level_by_the_pixels_that_change_and_no_others() {
+        let mut was = canvas(41, 6);
         let all = Rect { x: 0, y: 0, w: 41, h: 6 };
-        assert!(canvas_two_level(&c, all));
-        canvas_fill(&mut c, Rect { x: 3, y: 1, w: 30, h: 4 }, 0);
-        assert!(canvas_two_level(&c, all));
-        assert!(canvas_two_level(&c, Rect { x: -5, y: -5, w: 100, h: 100 }), "cut to the canvas");
-        assert!(canvas_two_level(&c, Rect { x: 60, y: 0, w: 5, h: 5 }), "nothing of it on the canvas");
-        // each gray, at each place of a word and in the bytes past the last whole one, is seen; and not outside the rect
+        let two = |a: &Canvas, b: &Canvas, r: Rect| canvas_changed_two_level(a, b, r);
+        assert!(two(&was, &was, all));
+        // grays all over, the same in both, count for nothing
+        for (k, p) in was.px.iter_mut().enumerate() {
+            if k % 41 % 3 == 1 {
+                *p = (k * 7 % 256) as u8;
+            }
+        }
+        assert!(two(&was, &was.clone(), all));
+        let mut now = was.clone();
+        for x in (0..41).step_by(3) {
+            now.px[(2 * now.stride + x) as usize] = 0; // (white before)
+        }
+        assert!(two(&was, &now, all) && two(&now, &was, all), "white to black and back, beside grays");
+        assert!(two(&was, &now, Rect { x: -5, y: -5, w: 100, h: 100 }), "cut to the canvas");
+        assert!(two(&was, &now, Rect { x: 60, y: 0, w: 5, h: 5 }), "nothing of it on the canvas");
+        // each gray a pixel comes to or goes from, at each place of a word and in the bytes past the last whole one, is
+        // seen; and not outside the rect
+        let plain = canvas(41, 6);
         for gray in [1u8, 2, 64, 127, 128, 129, 191, 253, 254] {
             for x in 0..41 {
-                let mut d = c.clone();
-                d.px[(2 * d.stride + x) as usize] = gray;
-                assert!(!canvas_two_level(&d, all), "gray {gray} at {x}");
-                assert!(!canvas_two_level(&d, Rect { x, y: 2, w: 1, h: 1 }));
-                assert!(canvas_two_level(&d, Rect { x: 0, y: 3, w: 41, h: 3 }), "gray {gray} at {x}: not in the rect");
-                if x > 0 {
-                    assert!(canvas_two_level(&d, Rect { x: 0, y: 0, w: x, h: 6 }));
+                for (from, to) in [(0u8, gray), (255, gray), (gray, 0), (gray, 255), (gray, gray ^ 3)] {
+                    let (mut a, mut b) = (plain.clone(), plain.clone());
+                    let at = (2 * a.stride + x) as usize;
+                    (a.px[at], b.px[at]) = (from, to);
+                    assert!(!two(&a, &b, all), "{from} to {to} at {x}");
+                    assert!(!two(&a, &b, Rect { x, y: 2, w: 1, h: 1 }));
+                    assert!(two(&a, &b, Rect { x: 0, y: 3, w: 41, h: 3 }), "{from} to {to} at {x}: not in the rect");
+                    if x > 0 {
+                        assert!(two(&a, &b, Rect { x: 0, y: 0, w: x, h: 6 }));
+                    }
                 }
             }
         }
-        assert!(!canvas_two_level(&Canvas { w: 41, h: 6, stride: 41, ..Canvas::default() }, all), "no pixels: not known");
+        let empty = Canvas { w: 41, h: 6, stride: 41, ..Canvas::default() };
+        assert!(!two(&empty, &plain, all) && !two(&plain, &empty, all), "no pixels: not known");
+        assert!(!two(&canvas(41, 5), &plain, all), "two sizes");
+    }
+
+    /// The same, a pixel at a time over random rows: grays and levels, changed and not.
+    #[test]
+    fn a_change_is_two_level_a_word_at_a_time_as_a_pixel_at_a_time() {
+        let mut seed = 0x9e37_79b9_7f4a_7c15u64;
+        let mut next = move || {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            (seed >> 32) as u32
+        };
+        let (mut yes, mut no) = (0, 0);
+        for _ in 0..4000 {
+            let (mut a, mut b) = (canvas(21, 1), canvas(21, 1));
+            for x in 0..21 {
+                a.px[x] = [0, 255, 90, 1, 254][next() as usize % 5];
+                // (mostly the same, or a level to a level; now and then anything)
+                b.px[x] = match next() % 24 {
+                    0 => (next() % 256) as u8,
+                    1..=5 if a.px[x] == 0 || a.px[x] == 255 => 255 - a.px[x],
+                    _ => a.px[x],
+                };
+            }
+            let level = |p: u8| p == 0 || p == 255;
+            let want = a.px.iter().zip(&b.px).all(|(&p, &q)| p == q || (level(p) && level(q)));
+            assert_eq!(canvas_changed_two_level(&a, &b, Rect { x: 0, y: 0, w: 21, h: 1 }), want, "{:?} {:?}", a.px, b.px);
+            yes += want as i32;
+            no += !want as i32;
+        }
+        assert!(yes > 500 && no > 500, "{yes} {no}");
     }
 
     /// The changed rect, a pixel at a time: what the word-wise compare must answer (issue #598).

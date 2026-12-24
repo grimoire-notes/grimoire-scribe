@@ -4416,6 +4416,47 @@ screen where noted):
     never offering a second link? A planner's Index page, Custom layout..., Use layout: is its heading unchanged (no
     date added)?
 
+## 2.5, an open app's passes on the Kindle (issue #651): device checks
+
+Not run on a device. The changes are separate commits, so that a fault here can be told to one of them. The app to
+test with is one whose manifest has `spec.quick_refresh: true` and that asks to be drawn again while it plays.
+
+1. **How long a fast refresh takes**: play for two minutes with a paired keyboard, then
+
+       grep -E "display: (refreshes so far|DU on|A2 on)" /mnt/us/grimoire/grimoire.log | tail -n 20
+
+   Is there a line for DU, and one for A2 when "as A2" rose? Is DU's mean of those sent alone near 190 ms, and A2's near
+   95 ms, at room temperature (docs/INK-PERFORMANCE.md, The panel's own timing)? The kernel's log has no new lines from
+   hwtcon after a run (`dmesg | grep -i hwtcon | tail`).
+2. **A2 beside gray text**: play with the app's captions on. Does "as A2" in `display: refreshes so far` now grow with
+   nearly every pass that changes no text (before, it stood at 0 when a caption lay in the changed box)? While pieces
+   move past them, do the captions keep their picture: no letter lighter, darker or broken up after a minute? When a
+   number changes, is a faint rim of the old digit left, and does the clean after the app pauses take it away
+   (docs/INK-PERFORMANCE.md, A2 over grays, says why one may be)? Then a light gray shape: with an app that shows a word
+   in the disabled tone (170) at full depth, moves black and white squares beside it for a few passes ("as A2" grows),
+   and then takes the word away while it goes on moving them: does the word go at once, or does it stay, whole and
+   light, until the clean? The same with a word in the muted tone (100): it goes if the driver took it for black.
+3. **Passes drawn in parts**: play for two minutes, then
+
+       grep "app: .* passes" /mnt/us/grimoire/grimoire.log | tail -n 5
+
+   Are nearly all the passes of play "in parts", and is the host's part of the mean one well under the 13 ms
+   that the copy, the white and the comparison of a whole pass took alone (measured for #598)? Then, in play each time, look for anything of an older picture left on the screen, a piece, a digit, an edge, in
+   the board and in the captions: under and beside a toast as it comes and goes; the quick panel opened over the app
+   (swipe down from the top) and closed; asleep by the power button and woken; the Kindle turned upside down and back
+   with Follow rotation on; Live view on in a browser beside it, where the same picture must show; a menu of the app's
+   opened and left. The first pass after each is drawn whole, the ones after it in parts.
+4. **The copy to the panel**: `touch /mnt/us/grimoire/ink-metrics`, start Grimoire again, play for a minute with a
+   paired keyboard, and read "copy avg/max" in `grep "fast timing" /mnt/us/grimoire/grimoire.log | tail -n 5` (the
+   same with the build before this commit, for the difference). Then write a page of small text and rub some of it
+   out, held upright and upside down: no pixel of a stroke is missing or left behind, and
+   `grep "screen guard" /mnt/us/grimoire/grimoire.log` has no new line. Take the `ink-metrics` file away after.
+5. **The clean waits for the app**: with an app that asks for quick refreshes and asks for its next pass all the time
+   it plays, watch a run of six minutes or more with still moments of a few seconds in it. Does no flash come between two
+   moves, late in the run too?
+   Does one come within a fifth of a second of the app's pause? Leave it in play untouched: one flash after 10 seconds,
+   and none after it while nothing moves. Is the first move after it as quick as the others?
+
 ## 2.5, caches that outlive a restart (issue #660): device check
 
 Not run on a device. The Mac's tests: filestamp.rs's (another inode, a file written again in the same step of the

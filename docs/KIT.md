@@ -145,11 +145,13 @@ which no screen draws yet, is the kit's own.
 | 44 | GRAY_RULE | 140 / 140 / 0 | a field's and a select's outline in Classic |
 | 50 | KEYS_FAST | 1: the pass input owes an app with no contact down is refreshed fast while the app animates ([How a pass follows input](#how-a-pass-follows-input)); -1 before Grimoire 2.5.0 | |
 | 52 | REDRAW_MIN | in an app, the shortest delay `request_redraw` is given, in ms: 100 on a Kindle, down to 50 on a platform whose panel takes an app's frames sooner, and down to 4 on a screen that shows each frame as it is presented (a computer's: its frame, 8 at 120 Hz); in a widget, and before Grimoire 2.5.0, -1 | the app host ([How a pass follows input](#how-a-pass-follows-input)) |
+| 53 | HOLDS_CLEAN | 1 in an app whose manifest says `spec.quick_refresh: true`: the clean of what its passes refreshed fast waits while it asks for its next pass within the pause (150 ms), whether its passes change anything or not ([How a pass follows input](#how-a-pass-follows-input)); 0 in an app that does not say so; in a widget, and before Grimoire 2.5.0, -1 | the app host |
 
-The app host answers two metrics of its own: BACK_KEY (51) and REDRAW_MIN (52, in the table). BACK_KEY is 1 in an
+The app host answers three metrics of its own: BACK_KEY (51), REDRAW_MIN (52) and HOLDS_CLEAN (53), the last two in
+the table. BACK_KEY is 1 in an
 app whose manifest says `spec.back_key: app`, so that the keys bound to Grimoire's `back` (Esc) reach it as keys
 ([APPS.md](APPS.md#returning-home)), and 0 in one that does not. A widget, and a Grimoire before 2.5.0, answer -1 to
-both: there Esc leaves the app.
+all three: there Esc leaves the app.
 
 ## Text
 
@@ -296,6 +298,15 @@ types into it with this.
   panel's last fast refresh is still showing, and is drawn at the first tick after it ends: a frame sent over one
   still showing would leave parts of both on the panel for a moment (on the Kindle a fast refresh shows for 188 ms
   at room temperature, longer in the cold). While it waits, the clean its fast passes owe waits too.
+- An app whose manifest says `spec.quick_refresh: true` (a game) goes on for as long as it asks, in each pass, for the
+  next within the pause: from Grimoire 2.5.0 its clean waits while it goes on, whether its passes change anything or
+  not, and comes the pause after its last pass. So it need not change a pixel in every pass to keep a clean from
+  coming between two moves; to have the clean, it stops asking, or asks for a later pass (at a game's pause, in its
+  menus). A change after a still moment is refreshed fast, as the frames before it. An app that goes on and
+  changes nothing is cleaned all the same, once nothing has changed for 10 seconds; it goes on after that as before,
+  its next change fast. One that goes on changing is cleaned when it rests and not before, however long that is, so an
+  app that asks so for ever and changes a little now and then has fast refreshes alone. The metric
+  HOLDS_CLEAN (53) is 1 where a Grimoire does this for the app ([Metrics](#metrics)).
 - From Grimoire 2.5.0, in an app that is animating (a pass now would be back to back, or what fast refreshes covered
   still waits for its clean), the pass input owes with no contact down (a key's, and the one at a lift: so a press's
   or a drag's lift, whose own fast refreshes wait for their clean, is fast too) is refreshed fast, as a pass the app
@@ -312,6 +323,12 @@ types into it with this.
   `widget_tap`) says nothing of the picture, so it owes one.
 - Only the part of the screen the pass changed is refreshed, none when it changed nothing; a widget's pass refreshes
   its body at most. Every pass of an app's is refreshed so, one it asks for and the status bar's minute too.
+- An app's pass costs the host by what it changes, from Grimoire 2.5.0. The module is called first; then, when all it
+  drew is fills, outlines, clips and text (`fill`, `clip`, `clip_clear`, `text`, `text_lines`, and the app host's own
+  `fill`, `outline`, `text`, `text_at`), only the 64 px squares of the screen in which a command came, went, moved or
+  changed are drawn again and compared; a caption with the same words in the same place costs nothing. Any other
+  element in the pass (a button, a row, a chip, an icon, a frame, a line), or the status bar on, has the whole screen
+  drawn. A module still draws its whole picture in every pass; nothing is asked of it.
 - On a platform whose small fast refreshes are quicker than its large ones (the platform names the panel's pixels
   under which a fast refresh is of the quick kind), a fast pass of an app whose changes lie far apart, in a box at
   least that large, is refreshed in parts instead of the one box. The rows that changed are taken in bands, 16 rows
