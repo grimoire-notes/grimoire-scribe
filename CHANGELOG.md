@@ -256,6 +256,8 @@
 - **Settings > Updates: whole labels on its buttons** (#671). In Classic and Retro, "Downloading...", "Checking..." and
   their translations were cut short. Each button there is now as wide as the longest label it can have in the language
   in use.
+- **The switch of a chosen row** (#517). An app's or a widget's row that is chosen and has a switch showed the switch
+  black on black. It is now white on black, as the row's icon and label are, and gray in a row that does nothing now.
 - New texts: Find's "No page names or handwriting match.", the Store's tag "Recognizer" and the question before one is
   uninstalled; Spanish has them, Polish and Japanese show them in English until their translator's text comes.
 - **Link to Napture: the first session after pairing** (#621). A computer's first session right after pairing could be
