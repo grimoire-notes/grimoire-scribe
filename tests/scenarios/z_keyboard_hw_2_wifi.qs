@@ -13,10 +13,9 @@ tap library wifi
 wait 300
 expect library.sheet is wifi
 tap library wifi.radio
-wait 800
-expect wifi.state is connected
-expect wifi.saved is 15
-expect wifi.near is 5
+waitfor wifi.state is connected
+waitfor wifi.near is 5
+waitfor wifi.saved is 15
 # Neighbor (WPA3, not saved): its masked password keyboard. Esc cancels it, nothing added.
 tap library wifi.near.4
 wait 100
@@ -29,6 +28,8 @@ wait 300
 expect library.sheet is wifi
 expect toast is
 expect wifi.saved is 15
+# (the page looks for networks again as it comes back, and lists none until it has them)
+waitfor wifi.scanning is 0
 # hunter2: seven characters, which a WPA password cannot be
 tap library wifi.near.4
 wait 100
@@ -47,6 +48,7 @@ wait 800
 expect toast is Could not add the network.
 expect library.sheet is wifi
 expect wifi.saved is 15
+waitfor wifi.scanning is 0
 # Hunter22! with a Backspace: Hunter22, eight characters, added
 tap library wifi.near.4
 wait 100
@@ -62,8 +64,7 @@ key 2 2
 key 14 0
 expect library.caret is
 key 28 0
-wait 800
-expect wifi.saved is 16
+waitfor wifi.saved is 16
 expect wifi.current is Neighbor
 # Other...: the hidden network's name, typed and shown (no password), then its security and its password
 tap library wifi.other
@@ -91,7 +92,6 @@ key 8 0
 key 9 0
 expect library.caret is
 key 28 0
-wait 800
-expect wifi.saved is 17
+waitfor wifi.saved is 17
 expect wifi.current is Cabin
 quit
