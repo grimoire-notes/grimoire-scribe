@@ -134,10 +134,8 @@ pub fn typed_label(l: &TypedLine, q: &str) -> String {
 /// The places of q on page p: for each, its rectangles (page px, one a line it is on) in the order they are read, box by
 /// box from the top of the page. A place past the end of its box is where the box ends.
 pub fn typed_marks(p: &Page, q: &str, dpi: f32) -> Vec<Vec<Rect>> {
-    let mut boxes: Vec<&TextBox> = page_text(p).iter().collect();
-    boxes.sort_by_key(|b| (b.y, b.x));
     let mut out = Vec::new();
-    for b in boxes {
+    for b in from_the_top(page_text(p)) {
         let places = typed_places(&b.text, q);
         let Some(l) = (!places.is_empty()).then(|| page_text_layout(p, b.id, dpi)).flatten() else { continue };
         for (from, to) in places {
@@ -151,12 +149,17 @@ pub fn typed_marks(p: &Page, q: &str, dpi: f32) -> Vec<Vec<Rect>> {
     out
 }
 
-/// The lines of a page's boxes, box by box from the top of the page.
-pub fn typed_lines_of(boxes: &[TextBox]) -> Vec<TypedLine> {
+/// A page's boxes in the order they are read, from the top of the page.
+pub fn from_the_top(boxes: &[TextBox]) -> Vec<&TextBox> {
     let mut boxes: Vec<&TextBox> = boxes.iter().collect();
     boxes.sort_by_key(|b| (b.y, b.x));
+    boxes
+}
+
+/// The lines of a page's boxes, box by box from the top of the page.
+pub fn typed_lines_of(boxes: &[TextBox]) -> Vec<TypedLine> {
     let mut out = Vec::new();
-    boxes.iter().for_each(|b| typed_lines(&b.text, &mut out));
+    from_the_top(boxes).iter().for_each(|b| typed_lines(&b.text, &mut out));
     out
 }
 

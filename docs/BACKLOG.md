@@ -394,8 +394,10 @@ markdown as typed, atomic saves, and line-by-line fast refreshes with a settle (
 Built: the boxes and their file format, the Text tool, its bar, links, task boxes, boxes moved and sized, the lasso, Find
 and handwriting turned into text (docs/DESIGN.md, "Typed text on pages").
 
-- **Not built:** web links of the text in a PDF export (the export keeps pages' pictures and does not read a page that has
-  no line in `links.ini`; its words are in the PDF as drawn); a sticker with typed text.
+- **Not built:** a sticker with typed text.
+- **Handwriting in the PDF is not searchable** (for the owner). Typed words are (docs/DESIGN.md, "Typed text in the PDF").
+  What the recognizer read for Find could go in the same way, a word at its place; it would have the reader's mistakes in
+  it, copied text too, and a PDF would say something else after each reading.
 - **To measure on a device:** the first letter in Find in a notebook of some hundred pages and in the list `[[` brings in
   a library of some hundred notebooks (docs/DESIGN.md, "Find finds typed words" and "The list `[[` brings", has the
   numbers of a computer), and how long Turn into text takes for a page.
@@ -925,7 +927,8 @@ The smallest coherent reading was taken for each call; each can change without a
   (taken). Refused addresses are counted in the import's log line, with those over 200 bytes and those off the
   page apart (a long one is silent to the user: the printed link does nothing, as all did before 2.2); web links
   left out for room count in "Some links were left out.".
-- **The notebook PDF**: web links are not written into it (taken: the smallest). Writing them as URI link
+- **The notebook PDF**: a document's web links are not written into it (taken: the smallest); those of typed text are
+  (docs/DESIGN.md, "Typed text in the PDF"). Writing them as URI link
   annotations would make an exported notebook's web links work in a PDF reader and give them back on import; it
   is a few lines in export.rs, if the owner wants it.
 - **The Links bar, the Index, the Graph**: web links appear in none of them (taken). The Links bar could fold them

@@ -47,6 +47,7 @@ A desktop simulator (SDL3) and an SDL-free headless script runner exist for deve
 | hwrselect.rs, editor/readtext.rs | (the Rust build only) handwriting the lasso took, read in the background and turned into typed text (Handwriting into text) | hwr, hwrindex, bgjob, pagetextdraw |
 | textfind.rs, editor/findbar.rs | (the Rust build only) the words typed on a notebook's pages, found; what was found framed on the page, with the bar for the next (Find finds typed words) | pagetext, findsheet, hwrindex |
 | pagetext.rs, pagetextdraw.rs, pagetextlink.rs, textkeys.rs, textseen.rs, editor/text.rs, texttool.rs, textbar.rs, textlink.rs, textframe.rs | (the Rust build only) typed text on pages: its boxes and chunk; laid out and drawn; its links in links.ini; what its links hide while it is typed in; changed, undone and saved in the editor (Typed text on pages) | page, textedit, notemd, notelink, nav |
+| pdftext.rs | (the Rust build only) typed text in the notebook PDF: found and copied, and its web links (Typed text in the PDF) | pagetextdraw, export |
 | nodepick.rs, textnote/link.rs, wayback.rs | (the Rust build only) the list a link's place is picked in, on a page and in a text note; a text note's links; where Back goes after a link (Text notes; Typed text on pages) | findsheet, linkcard, notelink, roam, libindex |
 | history.h/.c | per-page undo/redo with stroke ownership | page |
 | store.h/.c | notebooks on disk, page files (docs/FORMAT.md), settings ini, thumbnails | page, brush |
@@ -2167,7 +2168,8 @@ notebook's page size and paper, the dpi, the version and the renderer's fingerpr
 picture file's channels, size and time, taken before any page on it is drawn; a picture job's end takes the
 notebook's records away (as it makes the page previews again). Links are not cached: the page is read for them
 only when the notebook has a link on it (the user's, or a document link), since they depend on `nav.ini` and
-`doclinks.ini`, not on the page's pixels. Only background jobs write records and prune them (256 MB in all;
+`doclinks.ini`, not on the page's pixels, or when something is typed on it (Typed text in the PDF, below), which the
+end of its file says. Only background jobs write records and prune them (256 MB in all;
 deleted pages and notebooks; then whole notebooks by last use, the one in hand last; a notebook alone over the
 cap keeps its first pages' records and writes no more); the share server's children read. Any job's process
 prunes once a day too, so the cache follows deleted notebooks with the mirror off.
@@ -5006,6 +5008,27 @@ package Find reads handwriting with); without one nothing says that there could 
 
 For scenarios the headless runner has `pagetext new|box|set|take|edit|draft` (`editor_text_script`) and the keys
 `editor.pagetext.*` (`text_probe`), and `tap panel text.<box>.link.<n>` taps a link's words.
+
+### Typed text in the PDF
+
+A page of a notebook's PDF is its picture. Where something is typed on it, the words are there a second time, invisible,
+where the picture shows them (`pdftext.rs`), so a PDF reader finds, selects and copies them. Handwriting is not made
+searchable.
+
+- **The words** are those the page shows, laid out as it is drawn (`TextBoxLayout::runs`): a link's words without its
+  address, no marks, a list's bullet, number or box, and a space where a line wraps. Each word is set at its baseline
+  and as wide as it is drawn, the space after it half a letter wide, in text render mode 3 (neither filled nor stroked).
+- **The font** has no shapes: a TrueType file of 252 bytes with two empty glyphs, made as the program is compiled,
+  embedded once in a PDF that needs it, by the last page's end. A letter's number is its place in the order the letters
+  first came, and a table from numbers to Unicode makes them letters again, so every alphabet and emoji costs only its
+  row there.
+- **Web links** of the text (http, https and mailto, by the rule of Web links' addresses) are links of the page, one a
+  line they are on. Links to pages of the notebook are the drawn links' annotations as before; other places a PDF cannot
+  go to.
+- **The cache** holds the picture alone, as before. A page whose picture comes from it is read when there is typed text at
+  the end of its file (`page_file_text`).
+- **A notebook without typed text** has the PDF it had, byte for byte (`tests/test_pdftext.rs` has its objects word for
+  word), and so has every page without it but for its object's number.
 
 ## Grimacs (2.5, issue #492; Rust only)
 

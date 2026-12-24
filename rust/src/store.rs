@@ -1461,7 +1461,7 @@ pub fn store_source_ok(key: &str) -> bool {
     source_ok(key.as_bytes())
 }
 
-fn page_path(nb: &NotebookInfo, pid: u32) -> String {
+pub(crate) fn page_path(nb: &NotebookInfo, pid: u32) -> String {
     cformat!("%s/notebooks/%s/p%u.qpg", &g_root(), &nb.id, pid)
 }
 

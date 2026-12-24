@@ -474,6 +474,38 @@ impl TextBoxLayout {
         };
         self.lines.iter().map(line).collect::<Vec<_>>().join(" | ")
     }
+    /// The lines shown a word at a time, each with the white space after it, where they are drawn (pdftext.rs): without
+    /// what takes no room, a list's marker as it looks. A paragraph's text goes on over its lines.
+    pub fn runs(&self) -> Vec<TextRun> {
+        let mut out = Vec::new();
+        for l in &self.lines {
+            let (p, s, f) = self.para(l);
+            let em = self.b.em() * l.scale as f32 / 100.0;
+            let mut add = |text: &str, u0: i32, uw: i32| out.push(TextRun { text: text.to_string(), x0: self.px(l, u0), xw: self.px(l, uw), base: l.baseline, em });
+            if l.index == 0 && f.field != 0 {
+                let typed = p[f.marker.0..f.marker.1].trim_end();
+                let marker = match f.block {
+                    Block::Task(true) => "\u{2611} ".to_string(),
+                    Block::Task(false) => "\u{2610} ".to_string(),
+                    _ if typed.starts_with(|c: char| c.is_ascii_digit()) => format!("{typed} "),
+                    _ => "\u{2022} ".to_string(),
+                };
+                // (its field with the space, which is half a letter wide: PdfLetters)
+                let (from, n) = (BoxShaper::lead(p, f, f.marker.0), marker.chars().count() as i32 - 1);
+                add(&marker, from, from + f.field * 2 * n / (2 * n + 1));
+            }
+            for q in f.parts.iter().filter(|q| !self.sh.unseen(q.look)) {
+                let (mut at, end) = (q.start.max(l.start - s), q.end.min(l.end - s));
+                while at < end {
+                    let word = p[at..end].find(char::is_whitespace).map_or(end, |i| at + i);
+                    let to = p[word..end].find(|c: char| !c.is_whitespace()).map_or(end, |i| word + i);
+                    add(&p[at..to], self.x_units(l, at), self.x_units(l, if word > at { word } else { to }));
+                    at = to;
+                }
+            }
+        }
+        out
+    }
     /// How tall the lines shown are from the box's top, page px: what a box that grows with its text has for h.
     pub fn height(&self) -> i32 {
         self.height

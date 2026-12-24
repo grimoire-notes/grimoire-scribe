@@ -4449,3 +4449,14 @@ scenarios text_9_links, text_11_link_list to text_17_link_sideways, page_text_11
 3. **The card**: hold a link with the finger, then with the pen. Does the card come at the same moment for both, and does a
    short tap of the pen still only place the caret? Does a phone read the code of a web link?
 4. **Back**: from a note through two links and back twice: is each note at the place it was left?
+
+## 2.5, typed text in the PDF (issue #405): device check
+
+Not run on a device. The Mac's tests: rust/tests/test_pdftext.rs, which reads the words back with the PDF import's reader;
+with `GRIMOIRE_PDF_OUT=<folder>` it leaves `typed.pdf` there for other readers.
+
+1. **On a computer and a phone**: export a notebook with typed text (Share, PDF) and search it for a word that wraps, one
+   in bold and one with an accent in the usual PDF readers. Is the word framed where it stands? Copy a paragraph: are its
+   words apart and its lines in order? Does a web link open?
+2. **On the Kindle**: how long does the PDF of a long notebook take with its pages in the cache, before and after
+   something is typed on some of them? Is a PDF opened in KOReader searched the same way?

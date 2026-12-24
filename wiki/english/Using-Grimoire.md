@@ -150,6 +150,8 @@ text**. Your writing is replaced by typed text of about its size, on the lines w
 A long selection takes a while: go on writing, or tap **Cancel**. Read the text through, since the recognizer misreads
 some words.
 
+**In the PDF** of the notebook your typed words can be searched and copied, and their web links work. Handwriting is a picture there.
+
 All you typed before you left the text is one step for Undo. Older versions of Grimoire show the page read-only and
 without the words.
 

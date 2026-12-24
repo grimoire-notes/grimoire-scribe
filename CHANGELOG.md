@@ -275,6 +275,9 @@
 - **Find finds typed words** (#405). Its rows have the lines typed on the notebook's pages after the page names, and a
   tap goes there with the words framed; a small bar has the next place and the one before, through the pages, for typed
   words and for handwriting. The Library's search finds a notebook by its typed words and opens it where they are.
+- **Typed text can be searched in the PDF** (#405). In a notebook's PDF the words typed on its pages can be found, selected
+  and copied, in any alphabet, and their web links work. Handwriting stays a picture. A notebook without typed text has
+  the PDF it had.
 - **Turn into text** (#405). Where a recognizer is installed, the lasso's bar has it for a selection with ink: the
   handwriting is read in the background and typed text of its size takes its place, on the same lines; drawings stay, a
   long reading can be cancelled, and one Undo brings the ink back.
