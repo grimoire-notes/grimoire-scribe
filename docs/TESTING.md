@@ -28,6 +28,8 @@ and `+ SCEN_JOBS + 1`, the share server's and Live view's checks on the first of
 gate therefore uses the ports from `GRIMOIRE_TEST_PORT` to `GRIMOIRE_TEST_PORT + SCEN_JOBS + 1`, and
 two worktrees' gates never collide when their `GRIMOIRE_TEST_PORT` values are at least `SCEN_JOBS + 2`
 apart (17 at 15 jobs: 8861, 8878, 8895 and so on). `SCEN_JOBS` defaults to the number of CPUs.
+The runner says which of its ports another program on the machine has and runs nothing on them (a device's port forwarded
+to 127.0.0.1, for one, would get what a scenario sends to the share server); with none free it stops.
 Each run's output goes to `build/scen-logs/NAME.log` (the languages' to `build/scen-logs/l10n/`); one
 line per run is printed as it ends, the failed runs' logs whole at the end in the order the scenarios
 were named, then `SCENARIOS FAILED: ...` and a failing status, as before. `SCENARIOS=`, `SCEN_ENV`,

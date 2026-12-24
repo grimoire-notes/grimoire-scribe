@@ -8,6 +8,7 @@ import io
 import os
 import re
 import signal
+import socket
 import sys
 import tempfile
 import unittest
@@ -159,6 +160,24 @@ class Runs(Scratch):
         self.assertEqual(sorted(skipped), ['aa_x', 'ab_y', 'zz_rust'])
         self.assertEqual(sorted(tasks), ['mm_plain'])
         self.assertEqual(rc, 0, out)
+
+
+class Ports(unittest.TestCase):
+    def test_a_port_another_program_has_is_left_to_it(self):
+        out = io.StringIO()
+        for host in ('127.0.0.1', ''):
+            with socket.socket() as s, contextlib.redirect_stdout(out):
+                s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+                s.bind((host, 0))
+                port = s.getsockname()[1]
+                s.listen(1)
+                slots = sr.own_slots(port, 8)
+                self.assertTrue(slots and 0 not in slots, slots)
+                with self.assertRaises(SystemExit) as e:
+                    sr.own_slots(port, 1)
+                self.assertIn('GRIMOIRE_TEST_PORT', str(e.exception))
+            self.assertIn(f'port {port} is another program', out.getvalue())
+        self.assertEqual(sr.own_slots(None, 3), [0, 1, 2])
 
 
 class Styles(unittest.TestCase):
