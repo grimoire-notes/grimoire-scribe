@@ -76,6 +76,8 @@ pub struct LinkCard {
     /// the card of a web link (2.2): its address as stored, which the card shows with its QR code; empty for any
     /// other card
     pub web: String,
+    /// the card of a link typed on the page (issue #405), read from the text and written to it: which one it is
+    pub typed: Option<TypedLink>,
     /// screen px: the web card's code as drawn (ui_qr's symbol rect, quiet zone included)
     pub qr: Rect,
     pub from_bar: bool,
@@ -313,6 +315,23 @@ pub fn linkcard_set_web(c: &mut LinkCard, pid: u32, seed: u32, address: &str) {
     // 600 px at 44 px).
     c.labels[0] = tr("Done").to_string();
     c.nrows = 1;
+}
+
+/// The card of a link typed on page pid (issue #405): where it goes (`title`, and `page` for a page of this notebook, -1
+/// for any other place), and three rows: Open, Change where it goes... and Remove link, which leaves the words.
+pub fn linkcard_set_typed(c: &mut LinkCard, pid: u32, typed: TypedLink, title: &str, page: i32, readonly: bool) {
+    let kb = std::mem::take(&mut c.kb);
+    let boxes = std::mem::take(&mut c.boxes);
+    *c = LinkCard { open: true, pid, page, typed: Some(typed), title: title.to_string(), kb, boxes, ..Default::default() };
+    c.boxes.clear();
+    // TRANSLATORS: the last row of the card of a link typed on a page: the link goes, its words stay (about 700 px at
+    // 44 px).
+    for (row, label) in [(CardRow::Open, tr("Open")), (CardRow::Retarget, tr("Change where it goes...")), (CardRow::Delete, tr("Remove link"))] {
+        c.rows[c.nrows] = row;
+        c.enabled[c.nrows] = row == CardRow::Open || !readonly;
+        c.labels[c.nrows] = label.to_string();
+        c.nrows += 1;
+    }
 }
 
 /// The card from a Links bar row (PHASE2 8.10): above the bar, 16 px over it, in the held chip's column,

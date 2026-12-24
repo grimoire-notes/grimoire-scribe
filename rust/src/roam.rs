@@ -588,6 +588,20 @@ pub fn roam_resolve_title(name: &str) -> Option<RoamNode> {
     roamindex::ix_resolve_title(name)
 }
 
+/// The id of the one node called `name`, by its title or an alias; None when there is none, or more than one.
+pub fn roam_title_one(name: &str) -> Option<String> {
+    let name = name.trim();
+    let mut ids: Vec<String> = Vec::new();
+    for c in roam_candidates(name, false) {
+        if let CandidateKind::Node { id, .. } = c.kind {
+            if c.text.trim() == name && !ids.contains(&id) {
+                ids.push(id);
+            }
+        }
+    }
+    (ids.len() == 1).then(|| ids.remove(0))
+}
+
 /// One per title and alias, ranked by i18n_name_match, ties newest file first; an EMPTY (blank) query lists every
 /// candidate, newest file first (never nothing). With `pages`, the named pages after the nodes.
 pub fn roam_candidates(query: &str, pages: bool) -> Vec<RoamCandidate> {

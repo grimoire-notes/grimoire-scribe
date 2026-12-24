@@ -73,6 +73,10 @@ pub enum PickKind {
     Entry,
     /// Note...: a note of Grimacs's, picked or made in the node picker (nodepick.rs)
     Node,
+    /// Web address..., File... and Paste link: for a link of typed text (issue #405, linkbar_pick_add_typed)
+    Web,
+    File,
+    Paste,
 }
 
 /// A chip of Link to...: its kind, the target it gives ("index", "p<page id>"; empty for New page... and Note...,
@@ -1133,6 +1137,24 @@ pub fn linkbar_pick_add_note(lb: &mut LinkBar, current: &str) {
     lb.selected = if cur.is_empty() { -1 } else { lb.picks.iter().position(|p| p.kind != PickKind::NewPage && p.target == cur.as_str()).map_or(-1, |i| i as i32) };
 }
 
+/// Link to...'s chips for a link of typed text (issue #405), after the ones every link has: a web address, typed; a file
+/// of the notes, when there is one (`files`); and what was copied, when a link can go there (`paste`). Before the layout.
+pub fn linkbar_pick_add_typed(lb: &mut LinkBar, files: bool, paste: bool) {
+    let mut at = lb.picks.iter().rposition(|p| matches!(p.kind, PickKind::Index | PickKind::Node)).map_or(lb.picks.len(), |i| i + 1);
+    if lb.picks.try_reserve(3).is_err() {
+        return;
+    }
+    for (kind, on) in [(PickKind::Web, true), (PickKind::File, files), (PickKind::Paste, paste)] {
+        if on {
+            lb.picks.insert(at, LbPick { kind, target: FixedStr::default(), page: -1 });
+            if lb.selected >= at as i32 {
+                lb.selected += 1;
+            }
+            at += 1;
+        }
+    }
+}
+
 /// Whether Link to... docks at the top: the area it is for (its screen rect's centre, `centre_y`) is in the
 /// lower 45% of an `ah` tall screen, where a card docked at the bottom would cover it.
 pub fn linkbar_pick_docks_top(centre_y: i32, ah: i32) -> bool {
@@ -1173,6 +1195,12 @@ fn pick_label(foreign: &mut Vec<(FixedStr<NAV_TARGET_LEN>, NavTarget)>, nb: &Not
         // TRANSLATORS: the chip of Link to... (after Somewhere Else) that links to a note of Grimacs's, picked or made
         // in a list of the notes (about 700 px at 44 px in bold upright, 600 sideways).
         PickKind::Node => (tr("Note...").to_string(), false),
+        // TRANSLATORS: chips of Link to... for a link in text typed on a page (each about 700 px at 44 px in bold
+        // upright, 600 sideways): a web address, typed on a keyboard; a file of the notes, picked in a list; the link
+        // or the address that was copied.
+        PickKind::Web => (tr("Web address...").to_string(), false),
+        PickKind::File => (tr("File...").to_string(), false),
+        PickKind::Paste => (tr("Paste link").to_string(), false),
         _ => {
             let e = LbEntry { target: p.target, page: p.page, count: 1, first_box: RECT_EMPTY };
             entry_label(foreign, nb, nav, &e)
@@ -1196,6 +1224,9 @@ fn draw_pick_chip(c: &mut Canvas, r: Rect, p: &LbPick, label: &str, named: bool,
             PickKind::Recent => IconKind::Clock,
             PickKind::Entry => IconKind::None,
             PickKind::Node => IconKind::FileOther,
+            PickKind::Web => IconKind::Browser,
+            PickKind::File => IconKind::Files,
+            PickKind::Paste => IconKind::Copy,
         }
     };
     if icon != IconKind::None {
@@ -1344,6 +1375,9 @@ pub fn linkbar_probe_pick(lb: &LinkBar, key: &str, out: &mut String, cap: usize)
                     PickKind::Recent => cformat!("recent p%d", p.page + 1),
                     PickKind::Entry => cformat!("p%d", p.page + 1),
                     PickKind::Node => "note".to_string(),
+                    PickKind::Web => "web".to_string(),
+                    PickKind::File => "file".to_string(),
+                    PickKind::Paste => "paste".to_string(),
                 };
                 if !lb.current.is_empty() && p.kind != PickKind::NewPage && p.target == lb.current.as_str() {
                     v.push_str(" current");
@@ -1367,6 +1401,9 @@ pub fn linkbar_control_point(lb:&LinkBar,name:&str)->Option<(f32,f32)> {
         match name {
             "elsewhere"=>(LB_CHIP,lb.picks.iter().position(|p|p.kind==PickKind::Index)? as i32),
             "note"=>(LB_CHIP,lb.picks.iter().position(|p|p.kind==PickKind::Node)? as i32),
+            "web"=>(LB_CHIP,lb.picks.iter().position(|p|p.kind==PickKind::Web)? as i32),
+            "file"=>(LB_CHIP,lb.picks.iter().position(|p|p.kind==PickKind::File)? as i32),
+            "paste"=>(LB_CHIP,lb.picks.iter().position(|p|p.kind==PickKind::Paste)? as i32),
             "pages"=>(LB_PAGES,0),"search"=>(LB_SEARCH,0),"cancel"=>(LB_CANCEL,0),
             n if n.starts_with("chip.")=>(LB_CHIP,n[5..].parse::<i32>().ok()?-1),
             _=>return None,

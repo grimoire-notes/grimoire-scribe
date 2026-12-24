@@ -15,13 +15,15 @@ use crate::textview::Dialect;
 /// The Index of the notebook a text is in, as a link's target.
 const INDEX: &str = "grimoire:index";
 
-/// Where a typed link goes, as links.ini of notebook `nb` has it: None for a title, a file, a web address, or a target
-/// longer than its lines hold. A page of nb that is gone keeps the notebook's id, so it is shown as gone.
+/// Where a typed link goes, as links.ini of notebook `nb` has it: a title that names one note is that note's id. None for
+/// any other title, a file, a web address, or a target longer than its lines hold. A page of nb that is gone keeps the
+/// notebook's id, so it is shown as gone.
 pub fn typed_target(to: &LinkTo, nb: &NotebookInfo) -> Option<String> {
     let t = match to {
         LinkTo::Page(n, pid) if *n == nb.id.as_str() && nb.page_ids.contains(pid) => cformat!("p%u", *pid),
         LinkTo::Page(n, pid) => nav_notebook_target(n, *pid)?,
         LinkTo::Node(id) => format!("id:{id}"),
+        LinkTo::Title(t) => format!("id:{}", crate::roam::roam_title_one(t)?),
         LinkTo::Web(u) if u == INDEX => "index".to_string(),
         _ => return None,
     };

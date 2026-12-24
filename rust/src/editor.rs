@@ -37,11 +37,13 @@ const LINK_BOX_MIN_MM: f32 = 5.0;
 mod select;
 mod text;
 mod textbar;
+mod textlink;
 mod texttool;
 use select::*;
 pub use text::editor_text_script;
 use text::*;
 use textbar::*;
+use textlink::*;
 use texttool::*;
 use std::collections::HashSet;
 
@@ -274,6 +276,10 @@ struct LinkMaking {
     /// the card's Change where it goes (8.7): the links (seeds, N from a bar row) Link to... gives a new
     /// target; empty while a link is made
     retarget: Vec<u32>,
+    /// Link to... finds the place of a link of the typed text (editor/textlink.rs)
+    typed: Option<TypedPick>,
+    /// its keyboard asks for a web address, not for New page...'s name
+    address: bool,
 }
 
 // Every page visited while a notebook is open stays in memory with its history: undo
@@ -2611,7 +2617,7 @@ fn view_clamp(a: &mut App) {
     s.ox = if vw >= s.pgw as f32 { -(vw - s.pgw as f32) / 2.0 } else { clampf(s.ox, 0.0, s.pgw as f32 - vw) };
     let past = past / s.zoom;
     let (least, most) = if vh >= s.pgh as f32 { (-(vh - s.pgh as f32) / 2.0, -(vh - s.pgh as f32) / 2.0) } else { (0.0, s.pgh as f32 - vh) };
-    s.oy = clampf(s.oy, least - past, most + past);
+    s.oy = if past == 0.0 && least == most { least } else { clampf(s.oy, least - past, most + past) };
     // Snap to exactly 100% so the 1:1 paths draw it: a page of the view's size at no offset (the identity), one a
     // little smaller centred on whole pixels (view_at_100).
     if (s.zoom - 1.0).abs() < 0.01 {
@@ -9572,9 +9578,10 @@ fn lt_open_for(a: &mut App, centre_y: i32, current: &str, no_pages: bool) {
     if linkbar_is_node(current) || !crate::roam::roam_candidates("", false).is_empty() {
         linkbar_pick_add_note(&mut lt, current);
     }
+    pick_more(a, &mut lt);
     linkbar_layout_pick(&mut lt, aw, ah, top, top_y, bottom_y);
     let rect = lt.rect;
-    s.lt = lt;
+    ed(a).lt = lt;
     compose(a, rect);
     app_invalidate(a, rect, RefreshMode::Ui);
 }
@@ -9594,6 +9601,8 @@ fn lt_result(a: &mut App, r: LbResult, d: Rect) {
                 node_pick_open(a);
             } else if p.kind == PickKind::NewPage {
                 newpage_start(a);
+            } else if matches!(p.kind, PickKind::Web | PickKind::File | PickKind::Paste) {
+                pick_kind(a, p.kind);
             } else {
                 let target = p.target.as_str().to_string();
                 link_pick(a, &target);
@@ -9669,6 +9678,7 @@ fn naming_back(a: &mut App) {
     let u = rect_union(s.lm.kb.area, s.lt.rect);
     keyboard_close(&mut s.lm.kb);
     s.lm.state = LmState::Pick;
+    s.lm.address = false;
     s.lt.hidden = false;
     compose(a, u);
     app_invalidate(a, u, RefreshMode::Ui);
@@ -9678,6 +9688,10 @@ fn naming_back(a: &mut App) {
 /// the names can be saved), and the link goes to it. The editor stays on its page. Undo takes the link away,
 /// not the page.
 fn newpage_done(a: &mut App, name: &str) {
+    if ed_ref(a).lm.address {
+        web_done(a, name);
+        return;
+    }
     let s = ed(a);
     let kb_area = if s.lm.kb.open { s.lm.kb.area } else { RECT_EMPTY };
     keyboard_close(&mut s.lm.kb);
@@ -9775,6 +9789,10 @@ fn link_pick(a: &mut App, target: &str) {
 
 /// link_pick for a page New page... just added, `new_page` its number (its own toast), -1 otherwise.
 fn link_pick_as(a: &mut App, target: &str, new_page: i32) {
+    if ed_ref(a).lm.typed.is_some() {
+        text_picked(a, target, new_page);
+        return;
+    }
     if ed_ref(a).lm.state == LmState::Pick && !ed_ref(a).lm.retarget.is_empty() {
         link_retarget(a, target, new_page);
         return;
@@ -9996,6 +10014,9 @@ fn link_cancel(a: &mut App) {
     let s = ed(a);
     if s.lm.state == LmState::Off && !(s.pv.open && s.pv.picking) {
         return;
+    }
+    if text_pick_cancel(a) {
+        return; // (the text it was for is typed in again)
     }
     let u = lm_bounds(a);
     let s = ed(a);
@@ -10435,6 +10456,10 @@ fn slot_link(a: &mut App, area: Rect) {
 // card), then a custom layout's tab (#527: the Index's goes there, any other opens Link to... for it): Grimoire's own
 // links to pages win over a web link's area wherever they reach.
 fn link_follow(a: &mut App, x: f32, y: f32) {
+    if let Some(t) = text_task_under(a, x, y) {
+        text_task_tick(a, t);
+        return;
+    }
     let mut l = NavLink::default();
     // Typed text lies over everything: words that are a link are followed before anything under or near them, from
     // links.ini where they are mirrored there (as any link of the user's, below), else from the text.
@@ -10622,6 +10647,12 @@ fn card_show_address(a: &mut App, seed: u32, address: &str, boxes: Vec<Rect>) {
     link_off(a);
     let pid = ed_ref(a).open_pid();
     with_card(a, |c, _a, _nb, _nav| linkcard_set_web(c, pid, seed, address));
+    card_place(a, boxes);
+}
+
+/// The card, set up for one link whose words or area are at `boxes` (page px), shown beside them: the border first, by DU
+/// strips, then the card by GL16.
+fn card_place(a: &mut App, boxes: Vec<Rect>) {
     let s = ed(a);
     s.card.boxes = boxes;
     s.card.border = true;
@@ -10766,6 +10797,10 @@ fn card_close(a: &mut App) {
 fn card_result(a: &mut App, r: LcResult, d: Rect) {
     if !rect_is_empty(d) {
         app_invalidate(a, d, RefreshMode::Ui);
+    }
+    if let (LcResult::Row(row), Some(t)) = (r, ed_ref(a).card.typed) {
+        text_card_result(a, t, row);
+        return;
     }
     match r {
         LcResult::Row(CardRow::Rename) => card_rename(a),
@@ -12072,6 +12107,9 @@ fn node_target_ok(a: &mut App, t: &str) -> bool {
         app_toast(a, tr("This note's ID can't be linked from a page."), 3000);
         return false;
     }
+    if s.lm.typed.is_some() {
+        return true; // (the text has it, whatever links.ini holds)
+    }
     let pid = s.open_pid();
     let mut target = FixedStr::default();
     target.set(t);
@@ -12095,6 +12133,7 @@ fn node_target_ok(a: &mut App, t: &str) -> bool {
 fn node_pick_row(a: &mut App, row: crate::nodepick::NpRow) {
     use crate::nodepick::NpRow;
     match row {
+        NpRow::File(_) => file_picked(a, &row),
         NpRow::Node { id, title } => {
             let target = format!("id:{id}");
             if !node_target_ok(a, &target) {
@@ -12170,6 +12209,13 @@ fn find_close(a: &mut App) {
     let pick = s.find.mode == FindMode::Pick;
     let over_pv = s.pv.open && !s.pv.overlay;
     find_drop(s);
+    if pick && s.lm.typed.as_ref().is_some_and(|t| t.notes) {
+        // (`[[` opened the list with no Link to... under it)
+        compose(a, r);
+        app_invalidate(a, r, RefreshMode::Ui);
+        link_cancel(a);
+        return;
+    }
     if pick && s.lt.open {
         s.lt.hidden = false;
         r = rect_union(r, s.lt.rect);
@@ -15075,7 +15121,7 @@ pub fn editor_control_at(a: &App, x: f32, y: f32) -> bool {
         return doc_link_under(a, x, y).is_some();
     }
     let mut l = NavLink::default();
-    link_under(a, x, y, &mut l) || text_link_under(a, x, y, true).is_some() || doc_link_under(a, x, y).is_some() || web_link_under(a, x, y).is_some() || slot_under(a, x, y).is_some()
+    link_under(a, x, y, &mut l) || text_link_under(a, x, y, true).is_some() || text_task_under(a, x, y).is_some() || doc_link_under(a, x, y).is_some() || web_link_under(a, x, y).is_some() || slot_under(a, x, y).is_some()
 }
 
 /// Whether the finger lift being handled was a tap in the corner, which the clock took (status.rs
@@ -16868,7 +16914,9 @@ pub fn editor_tick(a: &mut App, now: u32) {
         let (x0, y0) = (ed(a).link_press.x0, ed(a).link_press.y0);
         let mut l = NavLink::default();
         let spoiled = ed_ref(a).link_spoiled || ed_ref(a).pen_near;
-        if link_under(a, x0, y0, &mut l) || slot_under(a, x0, y0).is_some() || spoiled || !sel_finger_arm(a, x0, y0) {
+        if !spoiled && text_held(a, x0, y0) {
+            ed(a).link_held = true;
+        } else if link_under(a, x0, y0, &mut l) || slot_under(a, x0, y0).is_some() || spoiled || !sel_finger_arm(a, x0, y0) {
             card_open_link(a);
         }
     }

@@ -24,6 +24,7 @@ pub(super) enum TextBtn {
     Italic,
     List,
     Task,
+    Link,
     Face,
     Align,
     Keys,
@@ -32,8 +33,8 @@ pub(super) enum TextBtn {
 use TextBtn::*;
 
 /// The bar in one row, and in two.
-const ONE: [&[TextBtn]; 1] = [&[Smaller, Size, Larger, Heading, Bold, Italic, List, Task, Face, Align, Keys, Done]];
-const TWO: [&[TextBtn]; 2] = [&[Smaller, Size, Larger, Face, Align, Keys, Done], &[Heading, Bold, Italic, List, Task]];
+const ONE: [&[TextBtn]; 1] = [&[Smaller, Size, Larger, Heading, Bold, Italic, List, Task, Link, Face, Align, Keys, Done]];
+const TWO: [&[TextBtn]; 2] = [&[Smaller, Size, Larger, Face, Align, Keys, Done], &[Heading, Bold, Italic, List, Task, Link]];
 
 /// What a button shows: its label or the name of its picture, and whether it is on.
 type Shown = (String, bool);
@@ -106,6 +107,7 @@ fn bar_shown(a: &App) -> Vec<Shown> {
             Italic => yes("I", held("*")),
             List => yes("list", kind == Some(LineKind::Item)),
             Task => yes("task", kind == Some(LineKind::Task)),
+            Link => yes("link", typing_link(a).is_some()),
             Face => (TEXT_FACES[(b.face as usize).min(TEXT_FACES.len() - 1)].to_string(), s.tt.bar.faces.is_some()),
             Align => yes(["left", "center", "right"][(b.align as usize).min(2)], false),
             Keys => yes("keys", s.tt.kb.open),
@@ -147,6 +149,7 @@ fn picture(c: &mut Canvas, b: TextBtn, name: &str, face: u16, r: Rect) {
     match b {
         Smaller => return ui_icon(c, IconKind::Minus, q, 0),
         Larger => return ui_icon(c, IconKind::Plus, q, 0),
+        Link => return ui_icon(c, IconKind::Link, q, 0),
         Heading => return letter(PageFace { family, bold: true, slant: false }, name),
         Bold => return letter(PageFace { family, bold: true, slant: false }, "B"),
         Italic => return letter(PageFace { family, bold: false, slant: true }, "I"),
@@ -381,6 +384,7 @@ pub(super) fn bar_act(a: &mut App, b: TextBtn) {
         Italic => typing_edits(a, |text, anchor, caret| md_emphasis_word(text, anchor, caret, "*")),
         List => typing_lines(a, to(LineKind::Item)),
         Task => typing_lines(a, to(LineKind::Task)),
+        Link => typing_link_button(a),
         Face => faces_open(a),
         Align => typing_style(a, |b| {
             b.align = match b.align {

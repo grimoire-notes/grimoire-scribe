@@ -21,12 +21,16 @@ const NP_ROW: i32 = 1;
 pub enum NpRow {
     Node { id: String, title: String },
     Create(String),
+    /// a file of the notes, by its path there: the list File... opens for a link of typed text (issue #405)
+    File(String),
 }
 
 /// The picker's own state beside the FindSheet it is drawn in.
 #[derive(Clone, Debug, Default)]
 pub struct NodePick {
     pub open: bool,
+    /// it lists the notes' files, not the notes
+    files: bool,
     pub rows: Vec<NpRow>,
     /// the contact in progress is the keyboard's
     on_keys: bool,
@@ -49,8 +53,23 @@ pub fn nodepick_open(np: &mut NodePick, f: &mut FindSheet, a: &App, top_y: i32) 
     // TRANSLATORS: the title of the keyboard of the list of notes that Link to...'s Note... opens, in its text line
     // (about 560 px at 44 px in bold): pick or make the note of Grimacs's a new link goes to.
     f.kb.title.set_cut(tr("Link to a note"));
-    *np = NodePick { open: true, rows: Vec::new(), on_keys: false, max_rows: cap_of(a) };
+    *np = NodePick { open: true, max_rows: cap_of(a), ..Default::default() };
     nodepick_update(np, f);
+}
+
+/// The same for File...: the files of the notes, newest first, those whose path has what is typed.
+pub fn nodepick_open_files(np: &mut NodePick, f: &mut FindSheet, a: &App, top_y: i32) {
+    findsheet_open_pick(f, a, top_y);
+    // TRANSLATORS: the title of the keyboard of the list of files that Link to...'s File... opens, in its text line
+    // (about 560 px at 44 px in bold): pick the file of the notes a link typed on a page goes to.
+    f.kb.title.set_cut(tr("Link to a file"));
+    *np = NodePick { open: true, files: true, max_rows: cap_of(a), ..Default::default() };
+    nodepick_update(np, f);
+}
+
+fn file_rows(text: &str, max: usize) -> Vec<NpRow> {
+    let typed = text.trim().to_lowercase();
+    crate::roam::roam_files().into_iter().map(|(rel, _)| rel).filter(|rel| rel.to_lowercase().contains(&typed)).take(max).map(NpRow::File).collect()
 }
 
 /// The picker is gone (the sheet itself is the editor's to drop).
@@ -69,6 +88,7 @@ fn row_label(r: &NpRow) -> String {
         // TRANSLATORS: the last row of a list of notes (Grimacs's own, and the list Link to...'s Note... opens):
         // make a note with the title typed, %s (about 1300 px at 44 px).
         NpRow::Create(t) => cformat!(tr("[Create] %s"), t.as_str()),
+        NpRow::File(rel) => rel.clone(),
     }
 }
 
@@ -127,7 +147,8 @@ fn row_rect(f: &FindSheet, i: usize) -> Rect {
 /// the new card when they changed. Returns whether they did.
 pub fn nodepick_update(np: &mut NodePick, f: &mut FindSheet) -> bool {
     let before = (np.rows.clone(), f.rect);
-    np.rows = nodepick_rows(f.kb.text.as_str(), np.max_rows.min(FS_ROWS));
+    let max = np.max_rows.min(FS_ROWS);
+    np.rows = if np.files { file_rows(f.kb.text.as_str(), max) } else { nodepick_rows(f.kb.text.as_str(), max) };
     f.n = np.rows.len();
     for (i, r) in np.rows.iter().enumerate() {
         f.rows[i] = FindRow { page: i as i32, named: matches!(r, NpRow::Node { .. }), ink: false, label: FixedStr::default() };
@@ -155,6 +176,7 @@ fn draw_rows(np: &NodePick, f: &FindSheet, a: &mut App) {
         match row {
             NpRow::Node { title, .. } => font_draw_left_name(c, FontFace::Bold, ts, text, title, 0),
             NpRow::Create(_) => font_draw_left(c, FontFace::Regular, ts, text, &row_label(row), 0),
+            NpRow::File(rel) => font_draw_left_name(c, FontFace::Regular, ts, text, rel, 0),
         }
     }
 }

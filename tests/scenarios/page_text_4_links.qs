@@ -1,7 +1,7 @@
 # Links typed in a page's text (issue #405) are links like the rest: links.ini has them with the text they come from, a
 # finger's tap follows them, the Links bar and the backlinks show them, and one sent elsewhere or taken away there is
-# changed in the text, an undo step that changes both back. A web address opens its card; a title and a file of the
-# notes are looked up as in a text note.
+# changed in the text, an undo step that changes both back. A web address opens its card; a file of the
+# notes and a title are looked up as in a text note, and a title that one note has is a link to that note.
 # rust-only
 # generate: tests/page_text_fixture.py
 wait 300
@@ -9,8 +9,8 @@ tap library notebook.A
 expect editor.page is 1
 pagetext new 14 40 :: Ask at [the pier](grimoire:n:B:p2), then read [Tides](grimoire:n:A:p2).\n- [[id:F1E2D3C4-B5A6-4978-8695-A4B3C2D1E0F9][Waves]]\n- see [[Harbour]]\n- [the harbour office](https://example.com/office)
 wait 100
-expect editor.pagetext.links is 5/3
-expect editor.links is 3 3
+expect editor.pagetext.links is 5/4
+expect editor.links is 4 4
 expect editor.links_ini is
 action save
 wait 200
@@ -20,6 +20,7 @@ expect editor.links_ini has ,id:F1E2D3C4-B5A6-4978-8695-A4B3C2D1E0F9
 expect editor.pagetext.ini has ,1,0
 expect editor.pagetext.ini has ,1,1
 expect editor.pagetext.ini has ,1,2
+expect editor.pagetext.ini has ,1,3
 shot 01-links
 # a finger follows them, whatever the tool; the pen writes on them
 pen leave
@@ -53,7 +54,7 @@ expect editor.link_card is 0
 action links
 wait 300
 expect editor.bar is open
-expect editor.bar.entries is 3
+expect editor.bar.entries is 4
 shot 04-bar
 action links
 wait 200
@@ -72,12 +73,12 @@ wait 200
 expect editor.link_card is 0
 expect editor.pagetext.lines.1 has Ask at the pier, then read [Tides]
 expect editor.undo_kind is text
-expect editor.links is 2 2
+expect editor.links is 3 3
 expect editor.live_matches_render is 1
 action undo
 wait 200
 expect editor.pagetext.lines.1 has Ask at [the pier](grimoire:n:B:p2), then
-expect editor.links is 3 3
+expect editor.links is 4 4
 expect editor.live_matches_render is 1
 # sent elsewhere from the card: the text says where it goes now
 wait 1100
@@ -91,7 +92,7 @@ expect editor.linkto.4 is p2
 tap panel linkto.chip.4
 wait 200
 expect editor.pagetext.lines.1 has Ask at [the pier](grimoire:n:A:p2), then
-expect editor.links is 3 3
+expect editor.links is 4 4
 expect editor.undo_kind is text
 action undo
 wait 200
@@ -115,7 +116,7 @@ wait 300
 tap library notebook.A
 wait 300
 expect editor.page is 1
-expect editor.links is 3 3
-expect editor.pagetext.links is 5/3
+expect editor.links is 4 4
+expect editor.pagetext.links is 5/4
 expect editor.live_matches_render is 1
 quit

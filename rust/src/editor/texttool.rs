@@ -110,6 +110,8 @@ pub(super) struct TextTool {
     part: Part,
     pub(super) press: Press,
     down_at: u32,
+    /// it was asked what is held under it
+    held: bool,
     /// the box's width being drawn: its outline, screen px
     drawn: Rect,
     /// the view as the box was opened, and as it was last moved for the caret (zoom, ox, oy)
@@ -172,7 +174,7 @@ pub(super) fn text_off(a: &mut App) {
 
 /// Box `b` typed in from now on: one of the page's, or (id 0) one that is on the page once something is typed. The
 /// caret goes to the letter at `at` (page px), or to the text's end. False on a page that takes no text (it is said).
-fn typing_open(a: &mut App, b: TextBox, at: Option<(i32, i32)>) -> bool {
+pub(super) fn typing_open(a: &mut App, b: TextBox, at: Option<(i32, i32)>) -> bool {
     text_leave(a);
     if refuse_readonly(a) {
         return false;
@@ -236,6 +238,13 @@ fn keys_up(a: &mut App) {
         keyboard_open_live(kb);
         kb.area = keyboard_area(kb, screen);
     }
+}
+
+/// The link the caret is in or just behind, or that holds the selection.
+pub(super) fn typing_link(a: &App) -> Option<TextLink> {
+    let e = typing_ref(a)?;
+    let (from, to) = e.buf.selection();
+    text_links(e.buf.text()).into_iter().find(|l| l.at.start <= from && to <= l.at.end && (from < to || (l.at.start < from && from <= l.at.end)))
 }
 
 /// The keyboard asked for with the bar's button, or put away with it.
@@ -460,7 +469,7 @@ fn typing_step(a: &mut App, key: EditKey, t: u32, f: impl FnOnce(&mut Typing) ->
     (did, drawn)
 }
 
-fn refused(a: &mut App, why: TextRefused) {
+pub(super) fn refused(a: &mut App, why: TextRefused) {
     app_toast(
         a,
         match why {
@@ -506,6 +515,31 @@ pub(super) fn typing_style(a: &mut App, f: impl FnOnce(&mut TextBox)) {
     typing_shown(a, &was, drawn, from);
 }
 
+/// The caret (and the anchor of what is selected) of the text typed in, put where they are asked for.
+pub(super) fn typing_select(a: &mut App, anchor: usize, caret: usize) {
+    let from = Instant::now();
+    let was = overlay(a);
+    let (_, drawn) = typing_step(a, EditKey::Kb(KbInput::SelectAll), now_ms(), |e| {
+        e.buf.set_caret(anchor, false);
+        e.buf.set_caret(caret, true);
+        Did::Moved
+    });
+    typing_shown(a, &was, drawn, from);
+}
+
+/// Where bytes from..to of the text typed in are drawn, page px, a rectangle a line.
+pub(super) fn typing_rects(a: &App, from: usize, to: usize) -> Vec<Rect> {
+    typing_ref(a).map_or(Vec::new(), |e| e.lay.rects(from, to))
+}
+
+/// The same as one rectangle; for no bytes, the caret there.
+pub(super) fn typing_area(a: &App, from: usize, to: usize) -> Rect {
+    if from == to {
+        return typing_ref(a).and_then(|e| e.lay.caret(from, false)).unwrap_or(RECT_EMPTY);
+    }
+    typing_rects(a, from, to).into_iter().fold(RECT_EMPTY, rect_union)
+}
+
 /// Key `key`, `n` times (a held one), and what it did shown in one refresh.
 fn typing_key(a: &mut App, key: EditKey, n: u32, t: u32) -> Did {
     let from = Instant::now();
@@ -540,6 +574,7 @@ fn typing_live(a: &mut App, key: KbLive, n: u32) {
     match key {
         KbLive::Key(k) => {
             typing_key(a, EditKey::Kb(k), n, t);
+            typed_char(a, k);
         }
         KbLive::Undo => {
             typing_key(a, EditKey::Undo, n, t);
@@ -601,9 +636,25 @@ pub(super) fn text_key(a: &mut App, ev: &InEvent) -> bool {
         EditKey::Find => {}
         _ => {
             typing_key(a, key, 1, if ev.t_ms != 0 { ev.t_ms } else { now_ms() });
+            if let EditKey::Kb(k) = key {
+                typed_char(a, k);
+            }
         }
     }
     true
+}
+
+/// A character was typed: the second of `[[` begins a link to a note.
+fn typed_char(a: &mut App, k: KbInput) {
+    if k == KbInput::Char('[' as u32) {
+        typing_brackets(a);
+    }
+}
+
+/// A finger, or the pen with the Text tool, held still at (x, y): the card of the typed link there. Whether it did
+/// anything.
+pub(super) fn text_held(a: &mut App, x: f32, y: f32) -> bool {
+    text_card_held(a, x, y)
 }
 
 /// What the bar's buttons do, from a paired keyboard.
@@ -612,13 +663,14 @@ enum BarKey {
     Lines(LineKind),
 }
 
-/// Ctrl+1, 2 and 3 a heading, Ctrl+0 plain lines; Ctrl+L a list, Ctrl+Shift+L tasks.
+/// Ctrl+K the link; Ctrl+1, 2 and 3 a heading, Ctrl+0 plain lines; Ctrl+L a list, Ctrl+Shift+L tasks.
 fn bar_key(code: i32, mods: u32) -> Option<BarKey> {
     let has = |m: i32| mods & m as u32 != 0;
     if !(has(KEYMOD_CTRL) || has(KEYMOD_META)) || has(KEYMOD_ALT) {
         return None;
     }
     Some(match (code, has(KEYMOD_SHIFT)) {
+        (37, false) => BarKey::Button(TextBtn::Link),
         (38, false) => BarKey::Button(TextBtn::List),
         (38, true) => BarKey::Button(TextBtn::Task),
         (11, false) => BarKey::Lines(LineKind::Plain),
@@ -691,6 +743,7 @@ pub(super) fn text_down(a: &mut App, ev: &InEvent) {
     s.owner = Owner::Text;
     s.tt.part = part;
     s.tt.down_at = now_ms();
+    s.tt.held = false;
     press_begin(&mut s.tt.press, ev.x, ev.y, ev.t_ms);
     match part {
         Part::Keys => keys_pointer(a, 0, ev),
@@ -832,6 +885,11 @@ pub(super) fn text_tap(a: &mut App, x: f32, y: f32) {
     if in_typing(a, x, y) {
         typing_place(a, x, y, false);
         keys_back(a);
+        return;
+    }
+    // (a task's box is checked, by the pen too)
+    if let Some(t) = text_task_under(a, x, y) {
+        text_task_tick(a, t);
         return;
     }
     let left = text_leave(a);
@@ -1030,6 +1088,14 @@ pub(super) fn bar_settle(a: &mut App, r: Rect) {
 
 /// From the editor's tick: a held key again when it is due, the keyboard's own, and the clean once typing pauses.
 pub(super) fn text_tick(a: &mut App, now: u32) {
+    let s = ed_ref(a);
+    if s.owner == Owner::Text && matches!(s.tt.part, Part::Page | Part::Words) && !s.tt.held && !s.tt.press.moved && now.wrapping_sub(s.tt.down_at) >= HOLD_MS {
+        let p = s.tt.press;
+        ed(a).tt.held = true;
+        if text_held(a, p.x0, p.y0) {
+            ed(a).tt.part = Part::None; // (its lift does nothing more)
+        }
+    }
     if !ed_ref(a).open || !ed_ref(a).tt.typing() {
         return;
     }
