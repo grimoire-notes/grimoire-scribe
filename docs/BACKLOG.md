@@ -395,6 +395,20 @@ Built: the boxes and their file format, the Text tool, its bar, links, task boxe
 and handwriting turned into text (docs/DESIGN.md, "Typed text on pages").
 
 - **Not built:** a sticker with typed text.
+- **A paired keyboard's layout on the Kindle** (for the owner). Its keys are read as a US keyboard's everywhere, so a German
+  or Spanish keyboard types other characters than its keys show. A setting for the layout (US, Spanish, German, French,
+  UK) with a small table for each, dead keys among them, could send `InType::Text` (docs/DESIGN.md, "Characters a
+  platform sends"); nothing else would change.
+- **A paired keyboard's shortcuts go by the key's place**: on a German keyboard Ctrl and the key with Z on it is Ctrl+Y, a redo,
+  since a US keyboard has its Y there. A layout setting, or a platform that knows the layout, would have to move the letters
+  of shortcuts too.
+- **Grimacs reads every key as a US keyboard's**, also where a platform sends the characters of the keyboard's own layout: a
+  German or Spanish layout types wrong letters in it today. Its keys are commands and letters by its own state (Evil,
+  prefixes, the minibuffer), so it has to say when it takes characters (insert state, the minibuffer) before
+  `app_typing` may answer yes for it.
+- **An input method's own window** (Chinese, Japanese, Korean on a platform that has one) needs to know where the caret is,
+  to stand beside it, and what is being composed has to be shown in the text before it is chosen. Only what is chosen
+  comes in today.
 - **Handwriting in the PDF is not searchable** (for the owner). Typed words are (docs/DESIGN.md, "Typed text in the PDF").
   What the recognizer read for Find could go in the same way, a word at its place; it would have the reader's mistakes in
   it, copied text too, and a PDF would say something else after each reading.

@@ -140,7 +140,7 @@ pub fn lines_key_of(code: i32, mods: u32) -> Option<LineKind> {
 pub(crate) fn edit_kind(key: EditKey, before: Sel) -> EditKind {
     let none = before.caret == before.anchor;
     match key {
-        EditKey::Kb(KbInput::Char(_)) => EditKind::Type,
+        EditKey::Kb(KbInput::Char(_) | KbInput::Text(_)) => EditKind::Type,
         EditKey::Kb(KbInput::Backspace) if none => EditKind::Back,
         EditKey::Delete if none => EditKind::Forward,
         _ => EditKind::Other,
@@ -247,6 +247,8 @@ where
         EditKey::Find => Did::Find,
         EditKey::Kb(KbInput::Cancel) => Did::Esc,
         EditKey::Kb(KbInput::Char(c)) if !ro => edited(char::from_u32(c).is_some_and(|ch| buf.replace_selection(ch.encode_utf8(&mut [0u8; 4])))),
+        // (what a keyboard typed since its last event, in its own layout: InType::Text)
+        EditKey::Kb(KbInput::Text(s)) if !ro => edited(buf.replace_selection(s.as_str())),
         EditKey::Kb(KbInput::Backspace) if !ro => edited(buf.backspace()),
         EditKey::Kb(KbInput::Done) if !ro => {
             let open = carry_above(lay, buf.selection().0, top);

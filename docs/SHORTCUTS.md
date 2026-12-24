@@ -647,7 +647,7 @@ shortcut, with or without its on-screen keyboard up. These keys are fixed, not s
 
 | key | does |
 |---|---|
-| a character key, Space | types it (the US layout, as every keyboard of Grimoire's types) |
+| a character key, Space | types it (the US layout, as every keyboard of Grimoire's types; where the platform sends what the keyboard's own layout types, that) |
 | Enter | a line break; after a list item's marker the next line starts with it (a number one more, a task's box unchecked), and on an item that holds nothing but its marker the marker goes (the list ends); inside a code fence a plain line break |
 | Tab | on a list item, or with text selected, indents each line it touches by four spaces (a selection that ends at a line's start leaves that line out; empty lines stay empty); anywhere else four spaces |
 | Shift+Tab | outdents each line it touches (the caret's line with nothing selected): takes a tab, or up to four spaces, from its start |

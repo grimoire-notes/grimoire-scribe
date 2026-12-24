@@ -843,8 +843,22 @@ pub enum KbInput {
     Cut,
     Paste,
     Char(u32),
+    /// What a keyboard typed since its last event, in its own layout (InType::Text, app.rs): each character as `Char`
+    /// types it, but the text line refreshed once for them all.
+    Text(FixedStr<41>),
     Backspace,
     Done,
+}
+
+impl KbInput {
+    /// Whether it typed c last.
+    pub fn typed_last(&self, c: char) -> bool {
+        match self {
+            KbInput::Char(k) => *k == c as u32,
+            KbInput::Text(t) => t.as_str().ends_with(c),
+            _ => false,
+        }
+    }
 }
 
 /// What a hardware keyboard's key (Linux evdev code) with these modifiers (KEYMOD_* bits) does on an open text
@@ -971,6 +985,7 @@ pub fn keyboard_input(kb: &mut Keyboard, input: &KbInput, dirty: &mut Rect) -> K
         KbInput::Backspace => KB_KEY_BKSP,
         KbInput::Done => KB_KEY_DONE,
         KbInput::Char(c) => return type_char(kb, c, dirty),
+        KbInput::Text(t) => return type_text(kb, t.as_str(), dirty),
         // (the count pad has no caret to move and nothing to select: its keys are digits)
         _ if kb.page == 4 => return KbResult::None,
         KbInput::Left(extend) | KbInput::Right(extend) => {
@@ -1011,6 +1026,29 @@ fn type_char(kb: &mut Keyboard, c: u32, dirty: &mut Rect) -> KbResult {
     }
     kb.field_dirty = line_rect(kb.area);
     KbResult::Changed
+}
+
+// What a keyboard typed in its own layout (KbInput::Text): each character typed as type_char types it, one after another,
+// and what they changed refreshed once (a burst typed between two frames is one refresh of the text line, not one each).
+// Changed when any was typed; a character that is not taken is skipped, as its own key would be.
+fn type_text(kb: &mut Keyboard, text: &str, dirty: &mut Rect) -> KbResult {
+    let (mut r, mut keys, mut line) = (KbResult::None, RECT_EMPTY, RECT_EMPTY);
+    for ch in text.chars() {
+        let mut d = RECT_EMPTY;
+        kb.field_dirty = RECT_EMPTY;
+        let got = type_char(kb, ch as u32, &mut d);
+        keys = rect_union(keys, d);
+        line = rect_union(line, kb.field_dirty);
+        if got != KbResult::None {
+            r = got;
+        }
+        if !kb.open {
+            break;
+        }
+    }
+    kb.field_dirty = line;
+    *dirty = keys;
+    r
 }
 
 // A caret or selection that moved: the text line to refresh, and Moved; None when nothing moved.
@@ -3382,6 +3420,32 @@ mod tests {
                 assert_eq!(ch(code, m), None, "key {code} mods {m}");
             }
         }
+    }
+
+    /// What a keyboard typed in its own layout since its last event (KbInput::Text): every character as KbInput::Char
+    /// types it (at the caret, a control character skipped, digits alone on a number pad and the count pad), the text
+    /// line refreshed once for them all; nothing typed is nothing to draw.
+    #[test]
+    fn typed_characters_are_theirs_in_one_refresh() {
+        let text = |t: &str| KbInput::Text(FixedStr::from_str(t));
+        let mut kb = laid_out("ab", 0);
+        assert_eq!(input(&mut kb, text("C\u{e9}\u{1}")), KbResult::Changed);
+        assert_eq!(caret(&kb), "abC\u{e9}|", "as typed: the keyboard's own shift, no control character");
+        assert_eq!(kb.field_dirty, line_rect(kb.area), "the text line, once");
+        input(&mut kb, KbInput::Left(false));
+        input(&mut kb, text("xy"));
+        assert_eq!(caret(&kb), "abCxy|\u{e9}", "at the caret");
+        assert_eq!(input(&mut kb, text("\u{7f}\u{1b}")), KbResult::None);
+        assert!(rect_is_empty(kb.field_dirty), "nothing typed, nothing drawn");
+        // The count pad: its digits, as its keys type them.
+        let mut kb = Keyboard::default();
+        keyboard_open_count(&mut kb, "Pages to add", 25, |n| format!("Add {n}"));
+        kb.area = keyboard_area(&kb, Rect { x: 0, y: 0, w: 1860, h: 2480 });
+        assert_eq!(input(&mut kb, text("1a2")), KbResult::Changed);
+        assert_eq!(kb.text.as_str(), "12");
+        // A closed keyboard takes nothing.
+        assert_eq!(input(&mut kb, KbInput::Done), KbResult::Done);
+        assert_eq!(input(&mut kb, text("3")), KbResult::None);
     }
 
     /// A hardware key's character (KbInput::Char) types as the key with that character does: at the caret, in

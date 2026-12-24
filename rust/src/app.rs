@@ -194,6 +194,9 @@ pub struct App {
     /// app_keyboard_pointer at the release app_type_text sends (set over its touch-down too, which the keyboard
     /// then takes as a contact on no key; None the rest of the time).
     pub kb_inject: Option<KbInput>,
+    /// The key pressed last (its code) while nothing was typed in, whose characters come as InType::Text (InEvent.typed):
+    /// it was a key, and they are nobody's until it is let go or another key comes. 0: none.
+    pub key_not_typed: i32,
     /// The question on the screen that asks before something is deleted (app_ask), and how far its frame is:
     /// drawn, or on the panel since when. A contact answers it only once it has been shown (app_asked_seen).
     pub asked: Asked,
@@ -1041,6 +1044,54 @@ pub fn app_type_text(a: &mut App, input: KbInput) -> bool {
     true
 }
 
+/// Whether what a keyboard types goes into a text in front, and not into a field: the box typed in on a page, or a text
+/// note.
+pub fn app_text_typed(a: &App) -> bool {
+    !a.quick.open && (crate::editor::editor_text_takes(a) || crate::textnote::textnote_typed(a))
+}
+
+/// Whether something is typed in: an on-screen keyboard is open, or a text is typed in (app_text_typed). What a keyboard
+/// types in its own layout (InType::Text) goes there; a platform may ask it to turn its own text input on. Not in
+/// Grimacs, whose keys are all keys (docs/BACKLOG.md).
+pub fn app_typing(a: &App) -> bool {
+    if a.scr == ScreenId::Grimacs || crate::linkui::is_open(a) || crate::pdfimport::fill_busy().is_some() {
+        return false;
+    }
+    app_keyboard_area(a).is_some() || app_text_typed(a)
+}
+
+/// InType::Text, and a key press whose characters come so (InEvent.typed): typed where something is typed in, each
+/// character once. The key itself does nothing then; where nothing is typed in it is a key like any other, and the
+/// characters are nobody's, also where that key opened something to type in. True: the event is dealt with.
+fn app_typed(a: &mut App, ev: &InEvent) -> bool {
+    if ev.type_ == InType::Key {
+        let typed = ev.typed && !a.asleep && app_typing(a);
+        a.key_not_typed = if ev.typed && !typed { ev.value } else { 0 };
+        if typed {
+            note_input(a);
+        }
+        return typed;
+    }
+    if ev.type_ == InType::KeyUp && ev.value == a.key_not_typed {
+        a.key_not_typed = 0;
+    }
+    if ev.type_ != InType::Text {
+        return false;
+    }
+    if a.key_not_typed == 0 && !a.asleep && app_typing(a) {
+        note_input(a);
+        let input = KbInput::Text(ev.hid_name);
+        if !app_text_typed(a) {
+            app_type_text(a, input);
+        } else if a.scr == ScreenId::Text {
+            crate::textnote::textnote_type_text(a, input);
+        } else {
+            crate::editor::editor_type_text(a, input);
+        }
+    }
+    true
+}
+
 /// A hardware keyboard's key on the open on-screen keyboard, when it is one that types or edits text
 /// (keyboard_key_input: a character, Backspace, Enter, Esc, an arrow, Home, End, an edit key): applied through
 /// app_type_text, so it draws and refreshes as the keyboard's own keys do. False when it is not such a key, or no
@@ -1172,6 +1223,9 @@ fn app_event_screens(a: &mut App, ev: &InEvent) {
     live_block(true);
     if ev.type_ == InType::Quit {
         a.running = false;
+        return;
+    }
+    if app_typed(a, ev) {
         return;
     }
     // A modifier key alone (Ctrl, Shift, Alt or Meta, left or right: hidkeys_modifier), pressed or let go, is an open

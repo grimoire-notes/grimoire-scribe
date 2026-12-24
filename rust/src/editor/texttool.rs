@@ -660,7 +660,7 @@ pub(super) fn text_key(a: &mut App, ev: &InEvent) -> bool {
         frame_delete(a); // (Backspace and Delete take a framed box away)
         return true;
     }
-    if !ed_ref(a).tt.typing() || covered(ed_ref(a)) {
+    if !text_types(ed_ref(a)) {
         return false;
     }
     if ev.value == 1 && faces_close(a) {
@@ -701,9 +701,27 @@ pub(super) fn text_key(a: &mut App, ev: &InEvent) -> bool {
     true
 }
 
-/// A character was typed: the second of `[[` begins a link to a note.
+/// Whether what is typed goes into a box of the page: one is typed in, and nothing is over it (text_key's rule).
+pub(super) fn text_types(s: &EditorState) -> bool {
+    s.tt.typing() && !covered(s)
+}
+
+/// What a keyboard typed into the box since its last event, in its own layout (InType::Text). The first of it puts the
+/// on-screen keyboard away, as a key's letter does.
+pub(super) fn text_typed(a: &mut App, input: KbInput) {
+    let s = ed(a);
+    s.tt.hold = None;
+    s.tt.paired = true;
+    if s.tt.kb.open && keyboard_paired() {
+        keys_toggle(a, false);
+    }
+    typing_key(a, EditKey::Kb(input), 1, now_ms());
+    typed_char(a, input);
+}
+
+/// Something was typed: the second of `[[` begins a link to a note.
 fn typed_char(a: &mut App, k: KbInput) {
-    if k == KbInput::Char('[' as u32) {
+    if k.typed_last('[') {
         typing_brackets(a);
     }
 }

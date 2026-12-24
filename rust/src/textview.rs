@@ -1690,6 +1690,7 @@ mod tests {
         let none = Sel { caret: 3, anchor: 3, at_end: false };
         let some = Sel { caret: 3, anchor: 1, at_end: false };
         assert_eq!(edit_kind(EditKey::Kb(KbInput::Char('a' as u32)), some), EditKind::Type);
+        assert_eq!(edit_kind(EditKey::Kb(KbInput::Text(FixedStr::from_str("\u{fc} "))), none), EditKind::Type, "characters in a keyboard's own layout");
         assert_eq!(edit_kind(EditKey::Kb(KbInput::Backspace), none), EditKind::Back);
         assert_eq!(edit_kind(EditKey::Kb(KbInput::Backspace), some), EditKind::Other);
         assert_eq!(edit_kind(EditKey::Delete, none), EditKind::Forward);

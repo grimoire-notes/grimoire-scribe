@@ -5009,6 +5009,28 @@ package Find reads handwriting with); without one nothing says that there could 
 For scenarios the headless runner has `pagetext new|box|set|take|edit|draft` (`editor_text_script`) and the keys
 `editor.pagetext.*` (`text_probe`), and `tap panel text.<box>.link.<n>` taps a link's words.
 
+### Characters a platform sends
+
+A paired keyboard's keys are read as a US keyboard's (`keyboard_hw_char`). A platform that knows the keyboard's own layout
+sends what was typed as characters beside its keys (input.rs), and there is one way in for them (`app_typed`, app.rs):
+
+- **`InType::Text`** has the characters in `hid_name`; `input_text_events` cuts a longer text into events, between
+  characters. They go where typing goes (`app_typing`): to the on-screen keyboard that is up, whatever it is for, else
+  into the text note or the box on a page that is typed in. There they are `KbInput::Text`, typed as a key's character
+  is (`edit_kind`, one undo step a word), with `[[` read from them too.
+- **`InEvent.typed`** marks a key press whose characters are sent that way, none included (a dead key). Where something is
+  typed in, such a key does nothing itself, so nothing is typed twice, and a layout's letter never comes with the US
+  one. Where nothing is, it is the key it always was, a shortcut say, and its characters are dropped up to its release
+  or the next key, also when it opened something to type in.
+- **What is not marked stays a key**: Enter, Backspace, Tab, Esc, the arrows, and any key with Ctrl or Cmd (Alt alone and
+  AltGr type characters). A platform that sends keys only changes nothing.
+- **Repeats** are the platform's: a key that types has no hold here, so its characters are sent again as often as the
+  platform repeats it.
+- **Grimacs** takes no characters yet: its keys are keys, read as a US keyboard's (docs/BACKLOG.md).
+
+The Kindle's keyboards send keys only. The headless runner's lines `text` and `typed` stand for such a platform
+(docs/SIM.md; scenarios text_18_typed_characters and page_text_26_typed_characters).
+
 ### Typed text in the PDF
 
 A page of a notebook's PDF is its picture. Where something is typed on it, the words are there a second time, invisible,

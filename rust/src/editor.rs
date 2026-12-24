@@ -13385,6 +13385,17 @@ pub fn editor_place(a: &App) -> u8 {
     }
 }
 
+/// Whether what a keyboard types goes into the page's box of typed text now (app_text_typed): one is typed in, and
+/// nothing is over it.
+pub fn editor_text_takes(a: &App) -> bool {
+    a.scr == ScreenId::Editor && !crate::library::library_settings_active(a) && a.ed.as_deref().is_some_and(|s| s.open && text_types(s))
+}
+
+/// What a keyboard typed, in its own layout, into that box.
+pub fn editor_type_text(a: &mut App, input: KbInput) {
+    text_typed(a, input);
+}
+
 /// The notebook's Graph is up (its keys are the Graph's).
 pub fn editor_graph_up(a: &App) -> bool {
     a.ed.as_deref().is_some_and(|s| s.open && s.map.open)

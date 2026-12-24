@@ -379,6 +379,13 @@ pub(super) fn key(a: &mut App, ev: &InEvent) -> bool {
     false
 }
 
+/// The card, if it is up, goes: something is typed.
+pub(super) fn card_away(a: &mut App) {
+    if st(a).card.open {
+        card_close(a);
+    }
+}
+
 /// Ctrl+K (or Cmd+K), as in typed text on a page.
 pub(super) fn link_key_of(ev: &InEvent) -> bool {
     let has = |m: i32| ev.key_mods & m as u32 != 0;

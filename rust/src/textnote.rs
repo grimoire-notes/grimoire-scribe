@@ -560,10 +560,28 @@ pub fn textnote_key(a: &mut App, ev: &InEvent) -> bool {
         return true;
     }
     after(a, did);
-    if did == Did::Edited && key == EditKey::Kb(KbInput::Char('[' as u32)) {
+    if did == Did::Edited && matches!(key, EditKey::Kb(k) if k.typed_last('[')) {
         link::begun(a);
     }
     true
+}
+
+/// Whether what a keyboard types goes into the note (app_text_typed): it is in front, and neither its find line nor the
+/// list of places for a link is up, which take it themselves. The line to compose on the on-screen keyboard does not: a
+/// keyboard's own keys go into the note then too (textnote_key).
+pub fn textnote_typed(a: &App) -> bool {
+    a.scr == ScreenId::Text && a.tn.as_deref().is_some_and(|s| s.open && !s.find && s.pick.is_none())
+}
+
+/// What a keyboard typed since its last event, in its own layout, into the note at the caret.
+pub fn textnote_type_text(a: &mut App, input: KbInput) {
+    st(a).hold = None;
+    link::card_away(a);
+    let did = apply(a, EditKey::Kb(input), now_ms());
+    after(a, did);
+    if did == Did::Edited && input.typed_last('[') {
+        link::begun(a);
+    }
 }
 
 /// A key let go: the hold it started ends.

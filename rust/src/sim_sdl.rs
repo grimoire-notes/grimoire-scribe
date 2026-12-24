@@ -2614,6 +2614,24 @@ fn script_step_in(st: &mut State) -> Step {
             };
             st.key_from(&mut e);
             st.q_push(e);
+        } else if a == b"text" || a == b"typed" {
+            // text CHARS: the rest of the line typed on a keyboard, as a platform that knows its layout sends it
+            // (InType::Text). typed CODE MODS [CHARS]: a key and what it types (none: a dead key), as such a platform sends
+            // both; its keyup is a line of its own.
+            let line = String::from_utf8_lossy(s).into_owned();
+            let mut rest = line.get(a.len() + 1..).unwrap_or("");
+            if a == b"typed" {
+                let mut iv = [0i32; 2];
+                scan_ints(s, 1, &mut iv);
+                let mut e = InEvent { type_: InType::Key, value: iv[0], key_mods: iv[1] as u32, typed: true, t_ms: now_ms(), ..Default::default() };
+                st.key_from(&mut e);
+                st.q_push(e);
+                rest = rest.splitn(3, ' ').nth(2).unwrap_or("");
+            }
+            for mut e in input_text_events(rest, 0) {
+                e.t_ms = now_ms();
+                st.q_push(e);
+            }
         } else if a == b"axis" {
             // axis CODE VALUE: an axis of a controller as Linux's generic driver reports an Xbox One
             // S's (X, Y, RX and RY 0 to 65535, its triggers ABS_Z and ABS_RZ 0 to 1023, the hat),

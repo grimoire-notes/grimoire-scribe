@@ -275,6 +275,9 @@
 - **Find finds typed words** (#405). Its rows have the lines typed on the notebook's pages after the page names, and a
   tap goes there with the words framed; a small bar has the next place and the one before, through the pages, for typed
   words and for handwriting. The Library's search finds a notebook by its typed words and opens it where they are.
+- **Characters of a keyboard's own layout** (#405). Text notes, typed text on a page, Find and every other keyboard take
+  what a platform says was typed, with accents, dead keys and AltGr, each character once; a platform that sends keys only
+  types as before. The Kindle sends keys only: nothing changes there.
 - **Typed text can be searched in the PDF** (#405). In a notebook's PDF the words typed on its pages can be found, selected
   and copied, in any alphabet, and their web links work. Handwriting stays a picture. A notebook without typed text has
   the PDF it had.
