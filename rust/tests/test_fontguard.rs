@@ -148,11 +148,12 @@ fn one_strike_is_forgiven() {
     check!(!std::path::Path::new(&format!("{r}/.font-inuse")).exists());
 }
 
-// Gothic never loads the font: nothing is armed, nothing can strike; back in Classic it is the font.
+// Gothic never loads Classic's font: nothing is armed, nothing can strike; back in Classic it is the font. (Gothic
+// with no font of its own, #618: the probe says its own faces, "theme".)
 fn gothic_holds_no_custom_font() {
     let r = prepared("gothic");
     std::fs::write(format!("{r}/settings.ini"), "# Grimoire settings\ntheme=gothic\nfont=file:Mine.ttf\nwhatsnew_seen=9.9.9\n").unwrap();
-    let script = "wait 100\nexpect font is terminess\nexpect font.own.bytes is 0\nexpect settings.font is file:Mine.ttf\nquit\n";
+    let script = "wait 100\nexpect font is theme\nexpect font.own.bytes is 0\nexpect settings.font is file:Mine.ttf\nquit\n";
     let (code, _, _) = start(&r, script, true);
     check!(code == Some(0));
     check!(guard(&r).is_empty());

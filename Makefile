@@ -73,7 +73,8 @@ FONTS := TerminessNerdFontMono-Regular.ttf TerminessNerdFontMono-Bold.ttf Jacqua
 # The Classic fonts the Font sheet offers beside Terminess (2.1, Rust only: rust/src/assets.rs embeds
 # them; the C tree's build/gen/fonts.c keeps FONTS alone). Made by make fonts-subset.
 FONTS_CLASSIC := AtkinsonHyperlegibleNext-Regular.ttf AtkinsonHyperlegibleNext-Bold.ttf \
-         NotoSans-Regular.ttf NotoSans-Bold.ttf Literata-Regular.ttf Literata-Bold.ttf
+         NotoSans-Regular.ttf NotoSans-Bold.ttf Literata-Regular.ttf Literata-Bold.ttf \
+         Cozette-Regular.ttf creep2-Regular.ttf
 $(BUILD)/gen/fonts.c: $(addprefix assets/,$(FONTS))
 	@mkdir -p $(BUILD)/gen
 	( cd assets && for f in $(FONTS); do xxd -i $$f; done ) > $@.tmp && mv $@.tmp $@
@@ -171,11 +172,11 @@ $(CBUILD)/host/grimoire-headless: $(CORE_SRC) $(UI_SRC) $(APP_SRC) $(SIM_PLAT) $
 # its root has finished. Each run's output is in build/scen-logs/NAME.log; one line per run is
 # printed as it ends, the failed runs' logs whole at the end, then "SCENARIOS FAILED: ..." as before.
 SIM_HOOKS := GRIMOIRE_WIFI_SCRIPT GRIMOIRE_HOST GRIMOIRE_PASSCODE GRIMOIRE_SIM_ADDRS GRIMOIRE_HTTPD_DELAY_MS GRIMOIRE_BG_DELAY_MS GRIMOIRE_SIM_PRESSURE \
-             GRIMOIRE_SIM_PEN_BUTTON2 GRIMOIRE_SIM_TOUCH_SLOTS GRIMOIRE_SIM_NO_SERVICES GRIMOIRE_SIM_NO_LIGHT GRIMOIRE_SIM_LIGHT_SENSOR GRIMOIRE_SIM_SYSTEM_STATUS GRIMOIRE_SIM_DEVICE_NAME GRIMOIRE_SIM_RELEASE_FEED GRIMOIRE_SIM_RELEASE_PAGES GRIMOIRE_SIM_OPENS_LINKS GRIMOIRE_TOUCH_TUNE SIM_TOUCH_SLOTS TOUCH_TUNE \
+             GRIMOIRE_SIM_PEN_BUTTON2 GRIMOIRE_SIM_TOUCH_SLOTS GRIMOIRE_SIM_NO_SERVICES GRIMOIRE_SIM_NO_LIGHT GRIMOIRE_SIM_LIGHT_SENSOR GRIMOIRE_SIM_SYSTEM_STATUS GRIMOIRE_SIM_DEVICE_NAME GRIMOIRE_SIM_RELEASE_FEED GRIMOIRE_SIM_RELEASE_PAGES GRIMOIRE_SIM_OPENS_LINKS GRIMOIRE_SIM_COMPUTER GRIMOIRE_SIM_ONLINE_ONLY GRIMOIRE_SIM_SYSTEM_TYPE GRIMOIRE_SIM_CLIPBOARD GRIMOIRE_SIM_KEYBOARD_FIRST GRIMOIRE_TOUCH_TUNE SIM_TOUCH_SLOTS TOUCH_TUNE \
              GRIMOIRE_BT_API GRIMOIRE_UPDATE_SCRIPT GRIMOIRE_UPDATE_REQUEST FAKE_UPDATE_PREVIEW FAKE_UPDATE_STABLE FAKE_UPDATE_FAIL \
              GRIMOIRE_SIM_STATS GRIMOIRE_SIM_SIZE GRIMOIRE_CHECK_FIT GRIMOIRE_LANG GRIMOIRE_L10N_DIR GRIMOIRE_ANNOTATE \
              GRIMOIRE_SLEEP_MINUTE_MS GRIMOIRE_SIM_RAWPEN GRIMOIRE_SIM_RAWPEN_MAIN GRIMOIRE_SIM_STALL_MS \
-             GRIMOIRE_LIVE_PEN_SOURCE GRIMOIRE_SIM_MAP_NOMEM GRIMOIRE_KEEP_RENDER_MS GRIMOIRE_PAGE_VIEWS GRIMOIRE_SIM_LATE_MS GRIMOIRE_SIM_CLOCK GRIMOIRE_SIM_UPTIME_MS \
+             GRIMOIRE_LIVE_PEN_SOURCE GRIMOIRE_SIM_MAP_NOMEM GRIMOIRE_KEEP_RENDER_MS GRIMOIRE_PAGE_VIEWS GRIMOIRE_SIM_LATE_MS GRIMOIRE_SIM_CLOCK GRIMOIRE_SIM_UPTIME_MS GRIMOIRE_SIM_TODAY \
              GRIMOIRE_SIM_DENSE_DRAW_MS GRIMOIRE_SIM_PREVIEWS_CURRENT GRIMOIRE_SIM_CORES GRIMOIRE_SIM_BACKLINKS_STEP_MS GRIMOIRE_CACHE_WINDOW_MS GRIMOIRE_STORAGE \
              GRIMOIRE_PLACE_DOCUMENTS GRIMOIRE_PLACE_DOWNLOADS GRIMOIRE_PLACE_FONTS GRIMOIRE_STORAGE_SYSTEM \
              GRIMOIRE_COPY_FREE_BYTES GRIMOIRE_COPY_FAIL_AFTER GRIMOIRE_IMPORT_STABLE GRIMOIRE_PDF_SLICE_PAGES GRIMOIRE_PDF_BANDS GRIMOIRE_PDF_NO_MAP GRIMOIRE_PDF_FREE_BYTES GRIMOIRE_PDF_WATCHDOG_MS \
@@ -185,7 +186,7 @@ SIM_HOOKS := GRIMOIRE_WIFI_SCRIPT GRIMOIRE_HOST GRIMOIRE_PASSCODE GRIMOIRE_SIM_A
              GRIMOIRE_FONT_TEST_TRAP GRIMOIRE_FONT_TEST_DRAW_CRASH GRIMOIRE_FONT_MEM_AVAILABLE \
              GRIMOIRE_STATE GRIMOIRE_STATE_FREE_BYTES GRIMOIRE_FONT_GLYPH_US GRIMOIRE_FONT_TEST_SLOW \
              GRIMOIRE_PREVIEW_MS GRIMOIRE_PREVIEWS_MAX GRIMOIRE_EMPTY_TEST_BUSY \
-             GRIMOIRE_CAPS_PROBE GRIMOIRE_CAPS_NO_STATM
+             GRIMOIRE_CAPS_PROBE GRIMOIRE_CAPS_NO_STATM GRIMOIRE_HTTPD_HEAD_MS GRIMOIRE_HTTPD_SLOW_AFTER_MS
 # The scenarios tap by coordinates and check English text: they run in English whatever the
 # caller's LANG says (GRIMOIRE_LANG ranks first), unless a scenario's "# env:" line sets another.
 SCEN_LANG := GRIMOIRE_LANG=en
@@ -330,8 +331,10 @@ $(BUILD)/host/mkicon: FORCE
 # fonts-subset FONTS_PYTHON=<venv>/bin/python. Then the Classic fonts (2.1): tools/fonts_classic.py
 # downloads Atkinson Hyperlegible Next, Noto Sans and Literata from Google Fonts' repository at pinned
 # commits into the same cache, checks them by SHA-256, and writes each family's Regular and Bold, static
-# and subset, with its OFL text (FONTS_CLASSIC below). FONTS_SUBSET_FLAGS=--verify writes nothing and
-# checks that the committed fonts are what the recipes make.
+# and subset, with its OFL text (FONTS_CLASSIC above). Then the two pixel fonts (#628):
+# tools/fonts_pixel.py downloads Cozette's and creep2's bitmaps at pinned releases into the same cache,
+# checks them by SHA-256, and writes each as outlines, with its MIT text. FONTS_SUBSET_FLAGS=--verify
+# writes nothing and checks that the committed fonts are what the recipes make.
 FONTS_PYTHON ?= python3
 FONTS_CACHE ?= $(HOME)/.cache/grimoire-fonts
 FONTS_SUBSET_FLAGS ?=
@@ -339,6 +342,7 @@ FONTS_SUBSET_FLAGS ?=
 fonts-subset:
 	$(FONTS_PYTHON) -I tools/fonts_subset.py --cache "$(FONTS_CACHE)" --keep assets/terminess-keep.txt --out assets $(FONTS_SUBSET_FLAGS)
 	$(FONTS_PYTHON) -I tools/fonts_classic.py --cache "$(FONTS_CACHE)" --out assets $(FONTS_SUBSET_FLAGS)
+	$(FONTS_PYTHON) -I tools/fonts_pixel.py --cache "$(FONTS_CACHE)" --out assets $(FONTS_SUBSET_FLAGS)
 
 # The logo for the README and releases, black and white on transparent (committed, like the icon).
 # Pixel blocks of 8: shown at half size they land on whole pixels on ordinary and Retina screens.
@@ -488,9 +492,13 @@ $(CBUILD)/test/%: tests/%.c $(wildcard tests/*.h) $(CORE_SRC) $(UI_SRC) $(GEN_SR
 # ---- kindle ----
 # The static armhf binary: cargo zigbuild, with rust/.cargo/config.toml's flags (cortex-a7, static,
 # kindle/no-comment.ld, which leaves out the toolchain's name, so any build of the same zig and
-# rustc makes the same binary: a local one and the release workflow's) and RKFLAGS.
+# rustc makes the same binary: a local one and the release workflow's) and RKFLAGS. The whole lock is
+# fetched first, here where the build may download anyway: the package's license tool reads every locked
+# crate's manifest with --frozen (no network at package time), including crates no target compiles
+# (fiat-crypto, behind curve25519-dalek).
 kindle: $(BUILD)/kindle/grimoire
 $(BUILD)/kindle/grimoire: FORCE
+	$(call RCARGO) fetch --locked
 	$(call RCARGO,$(RKENV)) zigbuild --release --locked --target $(RKINDLE) --features kindle --bin grimoire $(RKFLAGS)
 	@$(call RCOPY,$(RTARGET)/$(RKINDLE)/release/grimoire,$@)
 
@@ -552,7 +560,7 @@ KOPLUGIN_ZIP := KOReader plugin (optional)
 ICON_LICENSES := assets/MaterialDesignIcons-LICENSE.txt assets/MaterialDesignIcons-Apache-2.0.txt
 package: $(BUILD)/dist/Grimoire.zip
 $(BUILD)/dist/Grimoire.zip: $(BUILD)/kindle/grimoire kindle/Grimoire.sh kindle/app/grimoire.sh kindle/app/bluetooth.sh kindle/app/wifi.sh kindle/app/update.sh $(RESET_SH) \
-                           assets/icon.png kindle/README.txt LICENSE VERSION Makefile tools/archive.py tools/crate_licenses.py rust/Cargo.lock $(BUILD)/dist/source-date $(wildcard assets/*-OFL-1.1.txt) $(ICON_LICENSES) \
+                           assets/icon.png kindle/README.txt LICENSE VERSION Makefile tools/archive.py tools/crate_licenses.py rust/Cargo.lock $(BUILD)/dist/source-date $(wildcard assets/*-OFL-1.1.txt assets/*-MIT.txt) $(ICON_LICENSES) \
                            $(wildcard third_party/stb_*.h) $(VENDOR_LICENSES) $(FBINK_SRC) $(KOPLUGIN_SRC) $(KOPATCH_SRC) $(KOLEGACY_SRC) kindle/koreader/PATCHES.txt
 	rm -rf $(PKG) && mkdir -p $(PKG)/documents $(PKG)/app/licenses
 	cp $(BUILD)/kindle/grimoire kindle/app/grimoire.sh kindle/app/bluetooth.sh kindle/app/wifi.sh kindle/app/update.sh $(PKG)/app/
@@ -570,7 +578,7 @@ $(BUILD)/dist/Grimoire.zip: $(BUILD)/kindle/grimoire kindle/Grimoire.sh kindle/a
 	cp $(KOPLUGIN_SRC) "$(PKG)/$(KOPLUGIN_ZIP)/grimoire.koplugin/"
 	sed -n 's/^# Capabilities: //p' kindle/Grimoire.sh > $(PKG)/app/CAPABILITIES
 	cp LICENSE $(PKG)/app/licenses/GPL-3.0.txt
-	cp assets/*-OFL-1.1.txt $(ICON_LICENSES) $(PKG)/app/licenses/
+	cp assets/*-OFL-1.1.txt assets/*-MIT.txt $(ICON_LICENSES) $(PKG)/app/licenses/
 	for d in third_party/*/; do d=$${d%/}; n=$${d##*/}; out=$(PKG)/app/licenses/$$n-LICENSE.txt; \
 	  for f in $$d/LICENSE* $$d/COPYING*; do [ -f "$$f" ] || continue; \
 	    [ -s $$out ] && printf '\n\n' >> $$out; cat "$$f" >> $$out; done; \
@@ -650,7 +658,7 @@ $(BUILD)/dist/source-date: FORCE
 FORCE:
 
 # KPM v2 accepts only numeric version triples; the builder preserves prerelease ordering.
-KPM_BASE_URL ?= https://github.com/ganten1998/grimoire-scribe/releases/download/v$(VERSION)
+KPM_BASE_URL ?= https://github.com/grimoire-notes/grimoire-scribe/releases/download/v$(VERSION)
 .PHONY: kpm-package kpm-check kopatch-check
 .PHONY: dist
 dist: kpm-package
@@ -665,6 +673,7 @@ kopatch-check:
 kpm-check: kpm-package
 	python3 -m unittest discover -s tests -p 'test_kpm.py' -v
 	python3 -I tests/test_update_sh.py
+	python3 -I tests/test_release_sig.py -v
 
 # Everything that can be verified without the Kindle: make rust-check (unit tests, every scripted
 # scenario, the languages, the share server against a real HTTP client, Live view, Bluetooth, the

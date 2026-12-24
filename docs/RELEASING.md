@@ -1,7 +1,8 @@
 # Releasing Grimoire
 
-How a release is cut: the version bump, the gate, the dry run in CI, the tag, the GitHub release,
-the KPM feed that Settings > Updates reads, and Codeberg. The KPM side (package, feeds, hotfixes) is
+How a release is cut: the version bump, the gate, the dry run in CI, the signature, the tag, the
+GitHub release, the KPM feed that Settings > Updates reads, and Codeberg; and how the Package
+Store's catalog is signed. The KPM side (package, feeds, hotfixes) is
 in [KPM.md](KPM.md); what was tried on a Kindle is in [TESTING.md](TESTING.md).
 
 Nothing here happens by itself. The workflow (`.github/workflows/release.yml`) checks and builds on
@@ -17,9 +18,9 @@ tag or publish from a work-in-progress branch.
 | Version | `VERSION`: `MAJOR.MINOR.PATCH`, with `-beta.N` or `-rc.N` (N from 1 to 999) for a pre-release |
 | Tag | `vVERSION`, annotated, on the commit the last gate passed on, whose binary the owner tested |
 | GitHub release | title `Grimoire 2.0 beta 5` (a stable one: `Grimoire 1.2.0`); a beta or RC is a **pre-release** and not Latest; only a stable release is Latest |
-| Assets | `Grimoire-VERSION.zip`, `grimoire_KPM_kindlehf.kpkg`, `KOReader-patches.zip`, `SHA256SUMS.txt` |
+| Assets | `Grimoire-VERSION.zip`, `grimoire_KPM_kindlehf.kpkg`, `KOReader-patches.zip`, `SHA256SUMS.txt`, and `manifest.json.sig`, the maintainer's signature (Signing, below) |
 | KPM number | `[major, minor, patch*10000+stage]`: beta.N = 1000+N, rc.N = 5000+N, final = 9999. 2.0.0-beta.5 is 2.0.1005, 2.0.0 is 2.0.9999 |
-| Feed | the `kpm` branch: `preview/` for any release (a stable one too), `stable/` for a stable one. A feed never moves to an older version |
+| Feed | the `kpm` branch: `preview/` for any release (a stable one too), `stable/` for a stable one, each with `manifest.json` (for KPM and the builds before 2.4.0) and the signed release Grimoire reads, `release.json` and `release.json.sig`. A feed never moves to an older version |
 | Codeberg | the branch and the tag are pushed; no release page or assets so far (there is no API token on the Mac) |
 
 The bytes are reproducible: the same commit, with the same rustc, zig and cargo-zigbuild, makes the
@@ -211,9 +212,9 @@ Push the branch to GitHub and start the workflow on it. It builds, checks and up
 
 ```sh
 git push github BRANCH
-gh workflow run release.yml --ref BRANCH -R ganten1998/grimoire-scribe
-gh run list -R ganten1998/grimoire-scribe --workflow release.yml --limit 3
-gh run watch RUN -R ganten1998/grimoire-scribe --exit-status
+gh workflow run release.yml --ref BRANCH -R grimoire-notes/grimoire-scribe
+gh run list -R grimoire-notes/grimoire-scribe --workflow release.yml --limit 3
+gh run watch RUN -R grimoire-notes/grimoire-scribe --exit-status
 ```
 
 (A pull request runs the checks too, split over parallel jobs, but neither the two clean builds nor
@@ -226,7 +227,7 @@ what the owner tested, byte for byte:
 (
   set -eu
   rm -rf /tmp/grimoire-ci
-  gh run download RUN -R ganten1998/grimoire-scribe -n grimoire-release -D /tmp/grimoire-ci
+  gh run download RUN -R grimoire-notes/grimoire-scribe -n grimoire-release -D /tmp/grimoire-ci
   D="$HOME/Library/Caches/grimoire-dist/Grimoire-VERSION-COMMIT"   # the bundle's real directory
   for f in Grimoire-VERSION.zip KOReader-patches.zip grimoire_KPM_kindlehf.kpkg manifest.json manifest.v2.json; do
     cmp "/tmp/grimoire-ci/$f" "$D/$f"
@@ -246,8 +247,82 @@ looks for the last kind). Fix the cause, gate, test again.
 
 A job that fails on the runner rather than on the code (a timing check on a busy runner, or "The job was not
 acquired by Runner" when GitHub has no macOS runner free) is run again alone, with the files of the first attempt
-kept: `gh run rerun RUN --failed -R ganten1998/grimoire-scribe`. A check that fails a second time is a failure.
+kept: `gh run rerun RUN --failed -R grimoire-notes/grimoire-scribe`. A check that fails a second time is a failure.
 The publish job's first real run was 2.1.0-beta.2's (2026-11-12): it uploaded the files and wrote the preview feed.
+
+## Signing
+
+From 2.4.0 on, Grimoire installs an update only when one of its maintainers signed it, and uses the
+Package Store's catalog only when it is signed (issue #426). The signatures are made on the
+maintainer's Mac, offline from CI: **CI never holds a private key.** It builds and checks the
+release, and the publish job verifies the maintainer's signature and refuses to publish without it.
+
+**Keys.** Each maintainer has one Ed25519 key. The private half stays on their own computer; only the
+public half enters the repository, as one line of `rust/src/maintainer_keys.txt`, which Grimoire
+builds in (`rust/src/sigs.rs`) and the release tools read (`tools/release_sig.py`). A signature by
+**any** listed key is accepted. Today the list is:
+
+| Maintainer | Fingerprint (SHA-256 of the raw 32-byte public key) |
+|---|---|
+| ganten1998 (owner) | `be4f72a5db42fc298da5cb16bf9566ee66fb5a969b89c9f1678e21468282fb75` |
+
+`python3 -I tools/release_sig.py keys` prints the list's fingerprints. The owner's key is in
+`~/.config/grimoire-release-signing/` on the Mac (`release.key`, mode 600, in a folder of mode 700;
+`release.pub` beside it); keep a backup of that folder off the Mac. A lost key cannot be recovered: a build signed
+by no listed key reaches nobody, so a new key must be listed in a release that is still signed by a
+listed one.
+
+**Adding a maintainer** is one line. The new maintainer makes a key on their own computer and shares
+only the public half:
+
+```sh
+openssl genpkey -algorithm ed25519 -out release.key && chmod 600 release.key
+openssl pkey -in release.key -pubout -out release.pub
+python3 -I tools/release_sig.py line release.pub NAME   # the line for rust/src/maintainer_keys.txt
+```
+
+(OpenSSL 3 or newer: `brew install openssl@3` on a Mac.) The line goes into `rust/src/maintainer_keys.txt`
+in a pull request; from the release that carries it, that key's signatures are accepted. Taking a key
+away is deleting its line; the builds already shipped keep accepting it until they are updated.
+
+**Signing a release.** After the dry run's five files compared the same, sign the manifest of the
+bundle (the same bytes as CI's):
+
+```sh
+tools/sign-release.sh ~/.config/grimoire-release-signing/release.key "$D/manifest.json"
+```
+
+It writes `$D/manifest.json.sig`, the detached signature (64 raw bytes), checks it against the listed
+keys, and prints whose key signed it (`signed by ganten1998 (owner), made 2026-12-07`). It reads the
+key from the path given and never copies or prints it. The signature is attached to the GitHub release as it is created (Tag and publish,
+below). The publish job downloads it, verifies it against the manifest it built
+(`tools/release_sig.py verify`), and stops before uploading anything when it is missing or is not a
+listed key's; then `tools/kpm-feed.py --signature` writes each channel's `release.json` (the signed
+bytes) and `release.json.sig`. Settings > Updates fetches those two, checks the signature, and checks
+the package's SHA-256 against the signed manifest before KPM installs it.
+
+**Rollout.** The builds before 2.4.0 update through KPM's feed (`manifest.json`) without a signature, and
+so install the first signing release (the first 2.4.0 build published) as they always did. From that release on,
+a Kindle refuses an unsigned or wrongly signed update, and a Store catalog without a valid signature.
+So before the first signing release is published: the owner's key is listed (done), the Package
+Store's catalog is pinned and signed (below), and the signed update path has been tried on a Kindle
+with a test feed. The feeds move to the grimoire-notes organization with it; the old addresses redirect.
+
+**The Package Store's catalog.** The catalog (`index.json` of grimoire-notes/package-store-contents)
+pins each package: `sha256`, the SHA-256 of the artifact its manifest names, and `capabilities`, the
+permissions its manifest declares. Grimoire refuses a package whose manifest differs from those pins,
+and passes over an entry without them. A top-level `revoked` list (`[{"id": ..., "sha256": ...}]`, no
+`sha256` for every build of the id) withdraws a package: a Kindle that reads the signed catalog stops
+running it and keeps its saved data. After any change to the catalog, in the catalog's repository:
+
+```sh
+python3 -I PATH/TO/grimoire-scribe/tools/store-pins.py index.json    # fills and checks the pins
+PATH/TO/grimoire-scribe/tools/sign-release.sh ~/.config/grimoire-release-signing/release.key index.json
+git add index.json index.json.sig && git commit -m "Pin and sign the catalog" && git push
+```
+
+`index.json.sig` must be committed with every change to `index.json`: a Kindle fetches both, and a
+catalog that does not match its signature is not used (the Store says so).
 
 ## Tag and publish
 
@@ -268,9 +343,11 @@ Latest it does or does not move, and one line of what the owner checked on a Kin
 firmware. Then:
 
 ```sh
-gh release create vVERSION -R ganten1998/grimoire-scribe --verify-tag --title "Grimoire 2.0 beta 5" \
-  --notes-file notes.md --prerelease --latest=false
+gh release create vVERSION -R grimoire-notes/grimoire-scribe --verify-tag --title "Grimoire 2.0 beta 5" \
+  --notes-file notes.md --prerelease --latest=false "$D/manifest.json.sig"
 ```
+
+(The signature is the one asset given by hand; the publish job uploads the rest after it checked it.)
 
 A stable release drops `--prerelease --latest=false`. The workflow's `release: published` run
 starts at once: it checks the tag against `VERSION` and the pre-release flag against the version's
@@ -279,8 +356,8 @@ and, once they are there, writes the feed. It never replaces an existing asset: 
 on the release (uploaded earlier from verified bytes) must be byte-identical or the job fails.
 
 ```sh
-gh run watch $(gh run list -R ganten1998/grimoire-scribe --workflow release.yml --limit 1 --json databaseId --jq '.[0].databaseId') \
-  -R ganten1998/grimoire-scribe --exit-status
+gh run watch $(gh run list -R grimoire-notes/grimoire-scribe --workflow release.yml --limit 1 --json databaseId --jq '.[0].databaseId') \
+  -R grimoire-notes/grimoire-scribe --exit-status
 ```
 
 ### Codeberg
@@ -294,11 +371,11 @@ the four files from the GitHub release), because no API token is stored on the M
 The workflow's publish job writes the feed: it checks out the `kpm` branch, runs
 `tools/kpm-feed.py build/kpm/manifest.json FEED`, and pushes the commit
 `Publish Grimoire vVERSION to KPM`. A beta or RC changes `preview/` only; a stable release changes
-`stable/` and also `preview/`. Settings > Updates on a Kindle then offers it: Grimoire adds its
-channel's feed to KPM, runs `kpm update` and reads the newest `grimoire` in `kpm search`, whose
-description ends with the Grimoire version (kindle/app/update.sh, tools/kpm-package.py). That needs,
-all three, what the publish job guarantees: the release's `.kpkg` is downloadable at the URL in the
-manifest, its sha256 is the manifest's, and its KPM number is higher than the installed one.
+`stable/` and also `preview/`. Settings > Updates on a Kindle then offers it: Grimoire fetches its
+channel's `release.json` and `release.json.sig`, checks the signature with the keys built in, and
+offers the version the signed manifest gives (docs/KPM.md, Updating). That needs what the publish job
+guarantees: the release's `.kpkg` is downloadable at the URL in the manifest, its sha256 is the
+manifest's, its KPM number is higher than the installed one, and the signature is a listed key's.
 
 The updater first exists in 2.0.0-beta.5. A Kindle on an older version has no Updates sheet: it
 gets beta.5 from the zip, or from KPM after the preview feed is added by hand (docs/KPM.md,
@@ -307,9 +384,9 @@ Updating); from beta.5 on, the sheet offers each later release.
 Check the result a few minutes after the run (raw.githubusercontent.com caches briefly):
 
 ```sh
-curl -s https://raw.githubusercontent.com/ganten1998/grimoire-scribe/kpm/preview/manifest.json | python3 -I -c \
+curl -s https://raw.githubusercontent.com/grimoire-notes/grimoire-scribe/kpm/preview/manifest.json | python3 -I -c \
   'import json, sys; a = json.load(sys.stdin)["packages"]["grimoire"]["artifacts"][0]; print(a["grimoire_version"], a["version"], a["url"], a["sha256"])'
-gh release download vVERSION -R ganten1998/grimoire-scribe -D /tmp/grimoire-rel --clobber
+gh release download vVERSION -R grimoire-notes/grimoire-scribe -D /tmp/grimoire-rel --clobber
 (cd /tmp/grimoire-rel && shasum -a 256 -c SHA256SUMS.txt)
 ```
 
@@ -320,7 +397,7 @@ same bytes as the workflow's:
 
 ```sh
 git fetch github kpm && git worktree add /tmp/grimoire-feed FETCH_HEAD
-python3 tools/kpm-feed.py $D/manifest.json /tmp/grimoire-feed
+python3 tools/kpm-feed.py $D/manifest.json /tmp/grimoire-feed --signature $D/manifest.json.sig
 cd /tmp/grimoire-feed && git add -A && git commit -m "Publish Grimoire vVERSION to KPM preview" && git push github HEAD:refs/heads/kpm
 cd - && git worktree remove --force /tmp/grimoire-feed
 ```
@@ -334,6 +411,10 @@ cd - && git worktree remove --force /tmp/grimoire-feed
   early. If the feed was not written (check the `kpm` branch), delete the release and the tag
   (`gh release delete vVERSION --cleanup-tag -y`, then `git push codeberg :refs/tags/vVERSION`), fix
   the tree, gate, test, and tag again. If the feed was written, the version is spent: cut the next.
+- **The publish job stopped at the signature.** The release has no `manifest.json.sig`, or one no listed
+  key made over this manifest. Nothing was uploaded and no feed was written. Sign the bundle's manifest
+  (Signing, above), attach it (`gh release upload vVERSION "$D/manifest.json.sig" --clobber -R
+  grimoire-notes/grimoire-scribe`) and re-run the publish job.
 - **An existing asset differs from the new bytes.** The job fails on purpose. A published version is
   never reused: KPM compares only the numbers, so a rebuilt package under the same version is never
   offered as an update. Cut the next version.

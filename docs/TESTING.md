@@ -559,7 +559,7 @@ Run all [phase 3 owner checks](KINDLE.md#phase-3-owner-checks-pending-on-a-kindl
 swipes/taps, pinch after writing and re-grab; zero accidental fires while writing/holding;
 near/far pen hover; five Settings labels upright/sideways in both languages/themes; pattern
 record/reassign/refuse; two/three-sample shape recording, V/check refusals, unknown-shape fade;
-clock-corner tap and shape; hold-clear, Reset, failed-save/Cancel preservation; seven groups and
+clock-corner tap and shape; hold-clear, Reset, failed-save/Cancel preservation; nine groups and
 source restrictions; toggles/cycles including all four sleep-screen choices; trail over Links,
 pen interruption, sleep/layout aborts, no ink/undo/export marks. Capture the build, Kindle,
 firmware, language/theme and failures before marking any item passed.
@@ -1590,7 +1590,7 @@ as it was through other saves until a font is picked; written after `shape_corne
 translation's letters in each family's own Regular and Bold, Japanese's aside; the rare notices, the Links
 bar, the gestures, the pen labels and the raw labels fit in each font); test_httpd.rs (each family's files
 served with their license; the Classic pages load the font in use, Terminess for the studio's command line);
-tests/package_check.sh (each Classic font's OFL text in app/licenses; the binary under 11 MB and the zip
+tests/package_check.sh (each Classic font's license text in app/licenses; the binary under 11 MB and the zip
 under 6 MB, since 2.1.0-beta.2); tests/scenarios/y_fonts.qs (the chip opens the sheet on the font in use; a tap highlights and
 applies nothing; Cancel and Esc; Done applies and saves; Gothic has no chip), z_fonts_kept.qs (the font
 outlasts a restart) and y_fonts_unknown.qs (an unknown value kept); make l10n-check (every screen in English
@@ -1905,7 +1905,7 @@ On the Scribe:
 8. **Sizes survive.** Pick a size, leave the notebook and Grimoire, come back: the width is kept, and Pen feel's
    Max width shows it.
 9. **Live ink on the largest sizes.** With tools/bench-ink.c (docs/INK-PERFORMANCE.md) on charcoal 2 mm, marker
-   2.8 mm, highlighter 8 mm and the eraser's 12 mm: does live ink keep up? A size whose ink lags is to go.
+   1.8 mm, highlighter 8 mm and the eraser's 12 mm: does live ink keep up? A size whose ink lags is to go.
 10. **Live view.** With Live view on, a pen on the card draws no fast ink; after a pick the next stroke's live ink
     has the new width.
 11. **Five chips on each tool, no Pen feel chip.** Hold every pen and the eraser: five sizes each (the ISO series
@@ -2809,9 +2809,10 @@ docs/KINDLE.md (How it fits in).
    (`stat -c '%d %i %s %Y' /mnt/us/grimoire/.probe/keep`) after a restart of the Kindle, and with Grimoire open
    for a minute (from SSH while it runs). The same line every time: a file left alone never reads as changed. The
    Scribe connects to a computer over MTP, so its storage stays mounted while a cable is in: a connection is no
-   separate case to ask about. A new device or inode number after the restart matters only to a listing kept
-   across it (none is); one that changes while Grimoire runs would make the screens refuse for no reason: send
-   the lines.
+   separate case to ask about. A new device or inode number after the restart matters only to what is kept
+   across it: no listing is, and the caches of the data root do without them (2.5, issue #660), but the page
+   previews, kept drawings and the PDF's page records still hold the inode (docs/BACKLOG.md); one that changes
+   while Grimoire runs would make the screens refuse for no reason: send the lines.
 
 Tidy: `cd /; rm -rf /mnt/us/grimoire/.probe`.
 
@@ -2959,7 +2960,7 @@ answered). The two floors of free room beside it are set from step 1's answers.
    /var/local with the setgid bit, as in step 1, the folders show `drwx--S---` and its group, which they take
    from it and which has no rights in them; `cat` of the file gives the data folder's path);
    `ls -l /var/local/grimoire/*/fonts` (one small `.font` a
-   font); `head -3` of one says `grimoire-font 2` and a 64-digit `hash=`, which is `sha256sum` of
+   font); `head -3` of one says `grimoire-font 3` (2 before 2.5) and a 64-digit `hash=`, which is `sha256sum` of
    the font file. `ls /mnt/us/grimoire/fonts/.cache` has a `.pgm` a font (a `.no` for one the check
    refused), and 2.1.0's `.font` files untouched.
 4. **The next start, and the hash's cost.** Close and start Grimoire: the font draws on the first screen and
@@ -3673,6 +3674,61 @@ They check the headless runner's panel; on the Kindle, check what the screen sho
     notebook it came from, its lines as thick and its gaps as wide (before 2.2 they kept their width in mm and came
     out a little thicker and wider). Undo.
 
+## 2.4.0-beta.1
+
+The first beta of 2.4, from `release/2.4.0`: cut from `main` at `1cbe183e` on 2026-12-07, after the owner approved a
+2.4.0-beta.1 from main that day, and bumped at `7e6d00db`. It holds CHANGELOG's 2.4.0-beta.1 section: landscape
+notebooks (#357), the lasso's turns (#375), release-feed updates (#376) and the Graph's notebook names (#381), the 2.4
+wave (#421: the lane PRs #387 to #420), then what the owner's device tests of the first candidates asked for (#433 to
+#447: Symmetry's copies drawn live, the lasso's halo over dotted ink, the desk in dots, the sticker naming keyboard, the
+2.4 features bindable, the pixel editor painting with the pen only and keeping its piece, ink feel, swiping the Library
+and Files, the marker as a solid line, and Back to the Apps page), the text note keys (#451) and markdown basics (#456),
+Clear back in the pixel editor (#455), Link to Napture with the Kindle side's hardening (#449, from nebuff's #448; an
+independent review's findings fixed before the merge), What's new for them (#457), and two Bluetooth keyboard fixes from
+the owner's test of `cd91d3f5` (#459: a BLE device at a public address is asked for with its "/P"; #461: a keyboard with
+vendor-defined values is no touch panel). Then Link to Napture's second protocol (#458: pairing by comparing a number on
+both screens, and sealed sessions; with nebuff's Napture 0.26.0; merged as #463, then two independent reviews' fixes and
+the rest of this list as #466), and from the owner's tests: Live view's card opened while a computer watches (#475), no
+watching bar (#468), a large Kindle notebook imported a page at a time (#467), no pressed look where a swipe can start
+(#469), five stickers that come with Grimoire (#470, the owner's, the flower pot's stray cell made flat), a changed
+folder's Delete in Files (#476), serde 1.0.228 (#477, 1.0.229 being yanked), Kindle notebooks' layouts (#480), selecting
+several in Files (#481) and Files writing in the Kindle's Documents (#484); each of #480, #481 and #484 had an
+independent review, its findings fixed before the merge. Spanish for every text (1,435 of 1,435); Polish and Japanese
+show 212 and 211 of the texts in English. What's new is docs/whatsnew/2.4.0-beta.1.md, 16 items on one page. The release
+is dated 2026-12-10, the owner's date.
+Automated: each PR's own gate and CI, the full gate on every merged candidate, and the full gate on the release commit
+from an empty `build/` with the pinned toolchain (rustc 1.97.1, zig 0.16.0). Crate ages: rust/Cargo.lock is as 2.3.1
+shipped it plus the link's key exchange (x25519-dalek 2.0.1 and its new dependencies curve25519-dalek 4.1.3,
+curve25519-dalek-derive 0.1.1, fiat-crypto 0.2.9, rand_core 0.6.4, subtle 2.6.1, cpufeatures 0.2.17, rustc_version 0.4.1
+and semver 1.0.28, published 2022-09-15 to 2026-04-04), the second protocol's sealing and key derivation (aead 0.6.1,
+aes 0.9.4, aes-gcm 0.11.1, block-buffer 0.12.1, cipher 0.5.2, cmov 0.5.4, cpubits 0.1.1, cpufeatures 0.3.1,
+crypto-common 0.2.2, ctr 0.10.1, ctutils 0.4.8, digest 0.11.3, ghash 0.6.0, hkdf 0.13.0, hmac 0.13.0, hybrid-array
+0.4.15, inout 0.2.6, polyval 0.7.3, sha2 0.11.1, typenum 1.20.1 and universal-hash 0.6.1, published 2026-02-27 to
+2026-11-07) and serde, serde_core and serde_derive at 1.0.228; wasmi, wasmi_collections, wasmi_core and wasmi_ir 2.0.3
+(2026-11-24) are 16 days old on 2026-12-10, and every crate is at least 14 days old on that date
+(`tools/check-crate-dates.py --tag-date 2026-12-10`). RUSTSEC-2026-0620 (curve25519-dalek's AVX-512 backend, which no
+build here selects) is let through with its reason in rust/deny.toml until x25519-dalek 3 is two weeks old (2026-12-13).
+Earlier candidates of this release (`7e6d00db`, `f008c8b7`, `cd91d3f5`, `7e18d4be`) were on the owner's Scribe.
+`4d6436dd` was on it too (Linux 4.9.77): a BLE keyboard at a public address pairs, which `cd91d3f5` could not (its
+helper's HCI trace showed the connection asked for a random address), and types in a text note, which `7e18d4be` could
+not (its input node advertises every absolute code from ABS_MISC to ABS_MAX, the multitouch ones among them; Grimoire
+now attaches it as a keyboard).
+The second protocol's candidates were each installed on the owner's Scribe (firmware 5.20.3) from the gate's KPM
+package, after a backup of Grimoire's folder, with the notebooks and settings left as they were. `073981df` (build
+`007768ddd18b`) paired with Napture 0.26.0 once two things outside the build were put right: Grimoire's state folder on
+the Kindle was group-writable from an earlier install, which the pairing card refuses, and was made 2700 and 0600 with
+the owner's yes; and the Mac still had Napture 0.25.8, which speaks only the first protocol. The owner: "everything
+seems to work pretty well", with five asks: Live view slow to come up the first time (Napture's own first start gave up
+after 2.4 s; the Kindle side's part is #475), the watching bar (#468), a Kindle notebook import that stopped (the
+kernel's out-of-memory killer, on a 98 MB notebook: #467), the pressed look where a swipe starts (#469), and the owner's
+five stickers shipped with the app (#470). `a2f75d33` (build `1a7b19731dba`): "works", with folders in Files not always
+offering Delete (#476). `57c67cb9` (build `f9a9f701f7ac`): "Yes, it works". `b5f38694` (build `b40dbc5d8ae8`): "imports
+worked with layouts fully", and Files' selecting "is actually working", with the ask that Files write in Documents too
+(#484). `6fe202c2` (build `7f03211f206c`): "documents works". `d1d76f86`, the release commit before this text (build
+`bebfd5e40530`), differs from `7f03211f206c` in two bytes, What's new's date (2026-12-10 for 2026-12-09); it was
+installed the same way, and the owner, with What's new open: "ok looks good". The tagged commit is that tree with this
+text added; its binary is byte for byte that one (the release gate's cmp).
+
 ## 2.3.1
 
 From `release/2.3.1`, cut from main at 02a4ad44: 2.3.0 with the 1404x1872 layout fixes (#360: #361 to #365, merged as
@@ -4087,6 +4143,28 @@ tell (read grimoire.log over SSH; it names no file):
 4. **The free space**: Settings > System > About right after: the free space grew by about the toast's figure (the
    storage rounds each file up to its blocks, so About may show a little more).
 
+## 2.4, Gray ink (issue #418): device checks
+
+Not run on a Scribe. The Mac's tests: `rust/tests/test_gray_ink.rs` (the gate and its exclusions, Dots the page's
+dither of Smooth over every background, the Shader's dots as dense as its gray, the exclusions as Smooth, erasing over
+dots, every way of drawing a page the same, compaction under every look, the fingerprints, exports Smooth),
+`test_render_keep.rs` (each look's stamps), `test_format.rs` and `test_store.rs` (Dots without the line, for a fresh
+start and an update), `test_ink_edges.rs` (the gate's pixel cells), the editor's unit tests (a pencil line, a
+highlight and a Shader wash settle with nothing sent; a pan by an odd offset or a zoom leaves the dots on the page),
+library.rs's (the row and its list), and the scenarios `z_gray_ink_1_dots_settle` and `_2_es_fit` (1404x1872, in
+Spanish, every text checked for fit), with `y_all_screens` visiting the list in every language.
+
+1. **The default.** After the update from 2.3.1, Settings > Pen > Gray ink says Dots.
+2. **Pencil, Dots.** A pencil word on blank paper: it goes on in black dots and nothing changes at the pause after
+   writing. The same with charcoal, a highlight and a Shader wash.
+3. **Density.** A light pencil line and a firm one, a light and a firm Shader wash: the light ones are sparse dots,
+   never nothing; the firm ones denser.
+4. **Real ink.** The Marker, the wet Ink pen and the Spray look as in 2.3.1.
+5. **Zoom and pan.** Zoomed to 200% and back, panned: the dots stay where they are on the page.
+6. **Erase.** White ink and the precise eraser over a dotted line leave dots or paper, no gray rim.
+7. **Smooth.** Gray ink at Smooth: every stroke in soft grays as in 2.3.1, the pencil's pause settling in grays.
+8. **Export.** A PDF of a page with pencil and highlights under Dots shows the soft grays.
+
 ## 2.4, notebook names in the Graph (issue #381): device checks
 
 Not yet run on a device. The Mac's tests cover the rules (docs/beta2/GRAPH-ALL.md section 12: mapview.rs `names_tests`,
@@ -4110,3 +4188,249 @@ on the device's own library:
 5. **Nothing written**: note graph-all.ini's size and time (`ls -l --full-time /mnt/us/grimoire/graph-all.ini`) before
    opening the Graph twice without changing a link: they stay. In Classic (Settings, theme) the tags have Classic's
    rounded button frame.
+
+## 2.5, Grimacs (issue #492): device checks
+
+Not run on a device. The Mac's tests: the unit tests of textview.rs, orgline.rs, notelink.rs, roam.rs, roamid.rs,
+roamfile.rs, roamindex.rs, roamgraph.rs, grimacs*.rs, nodepick.rs, nav.rs, linkbar.rs, linkcard.rs, libindex.rs and
+mapview.rs, rust/tests/test_roam.rs and test_nav_node_links.rs, test_sec_invariants (Grimacs opens and writes files
+inside Notes only), and the `# rust-only` scenarios grimacs_0 to grimacs_11, grimacs_e2e_1 to _8, roam_1_index,
+roam_page_1 to _3, roam_graph_1, text_8_org and text_9_links, with tests/l10n/grimacs.qs fitting every text in every
+language and style. `tools/roam_emacs_check.sh` compares the index with org-roam's own for the `.org` fixtures.
+
+On the Kindle Scribe on its new firmware, once with a paired keyboard and once with none paired (the touch-only
+run: the chips, which-key's sheet, the on-screen minibuffer). Each item is a question; only what the owner reports
+is a result.
+
+1. **Opening**: does the All apps page show Grimacs last, after the packages, with the banner's "G" as its icon, and
+   is the home row as it was? Does the start screen's banner show its grays (no black smears) after the full
+   refresh of entering?
+2. **Touch only**: with no keyboard, can every command be reached through the `C-x`, `C-c`, `M-x` and `C-g` chips and
+   which-key's rows? Does the on-screen minibuffer list rows that a tap picks?
+3. **Typing speed**: in a 200 KiB `.org` file, does typing keep up (the changed lines fast, the grays settling about a
+   second after a pause)? Does anything flash besides entering, `C-l` and M-x butterfly?
+4. **Your notes**: with the `.org` files of `~/notes` copied in (docs/GRIMACS.md section 4.8: the `.org` files only,
+   after the sync service has them downloaded), does `M-x org-roam-db-sync` index them, and do `C-c n f`, `C-c n i`
+   and `C-c n l` find what Emacs finds? After a few edits, copied back and synced in Emacs, does a `git diff` (or a
+   byte compare) show only the edits made?
+5. **Capture from a page**: does `capture-note` (bound in Settings > Buttons or Gestures, Index group) ask for a
+   title, make the note with its link back to the page, and does Back return to the page as it was? Does the page's
+   Links bar then list the note under Linked from?
+6. **A page's link to a note**: made with Link to... > Note..., tapped, does it open Grimacs at the note, and does
+   Back return to the page? Does an older 2.4 build, opening that notebook, keep the link (back in 2.5 it is still
+   there)?
+7. **The Graph**: does the Graph of all notebooks show the Notes island with the notes' titles? Does a note's Open
+   go to Grimacs, and Back to the Graph? Does `C-c n g` open the Graph at the node and its Back (and two fingers
+   up) return to Grimacs?
+8. **A changed file**: with a buffer edited and not saved, the Kindle put to sleep and the note replaced over USB,
+   does Grimacs ask on waking, and are the edits in `#name#` beside the note whatever the answer?
+
+## 2.5, Grimacs on a computer (issue #544): device checks
+
+Not run on a device. The Mac's tests: gfile.rs's, grimacspath.rs's, grimacsmini.rs's and grimacs*.rs's unit tests
+(on a test reach), test_sec_invariants (DESIGN.md's paragraph on a computer), and the `# rust-only` scenarios
+grimacs_15 to grimacs_23 (grimacs_17 to grimacs_23 with `GRIMOIRE_SIM_COMPUTER=1`, home being the run's folder).
+Each item is a question; only what the owner reports is a result.
+
+1. **The Kindle, without `notes/`**: on a fresh install with no `grimoire/notes` folder, does entering Grimacs and
+   C-x C-f `foo.org` RET open "(New file)", and C-x C-s write it? Is C-x C-f still "Find file: ~/" with the notes in
+   one list, and does C-x C-f `ideas/x.org` ask before making `ideas/` on the save?
+2. **A computer, a file on the desktop**: once the computer's platform names its files reach, does C-x C-f
+   `~/Desktop/x.txt` RET say "(New file)", and after typing does C-x C-s say "Wrote ~/Desktop/x.txt", the file there
+   with what was typed? Does a second C-x C-s say "(No changes need to be saved)"?
+3. **The prompt's keys**: does TAB enter a folder, M-DEL climb one, `~/` typed after a folder start again at home,
+   and RET on a folder row list it in dread? Does M-p bring back a file visited earlier?
+4. **Clipboard and Command**: does C-y paste text copied in a browser, and `s-v` text copied in the file manager?
+   Does M-w then paste in another program? Does `s-s` save, and C-h k `s-s` say "s-s runs the command save-buffer"?
+5. **A click, then typing**: after a click on the buffer or a row, does typing go on with no on-screen keyboard?
+6. **Leaving with an unsaved file**: does closing the window (or quitting the app) ask "Modified buffers exist; exit
+   anyway? (yes or no)", and does `no` stay with the edits?
+7. **Another Emacs**: with the file open in Emacs and edited there unsaved, does the first edit in Grimacs say it is
+   locked by Emacs? After Emacs saves, does Grimacs ask before writing over it?
+
+## 2.6, Grimacs's init file (issue #548): device checks
+
+Not run on a device. The Mac's tests: grimacsread.rs's, grimacsinit.rs's, grimacsrun.rs's and grimacs.rs's unit tests
+(docs/GRIMACS-INIT.md's `elisp` blocks among them), test_sec_invariants (DESIGN.md's paragraph on the init file), and
+the `# rust-only` scenarios grimacs_24 to grimacs_29 (grimacs_25 with `GRIMOIRE_SIM_COMPUTER=1`). Each item is a
+question; only what the owner reports is a result.
+
+1. **The Kindle, the starter**: on a Kindle with no `grimoire/grimacs` folder, does C-c I open init.el with the
+   starter and "A starter init file. C-c C-e applies it."? After C-c C-e, does the echo say "Loaded /grimacs/init.el",
+   and C-c j open today's daily? Does the start screen's fourth item, "Open private configuration", open the same file?
+2. **The Kindle, an edit over USB**: with init.el changed on a computer over USB (a key or which-key's delay), does the
+   next entry into Grimacs apply it with no restart?
+3. **Errors**: with a line of init.el misspelled (a command that does not exist), does Grimacs open, say
+   "/grimacs/init.el has errors (C-x b *Warnings*)", and does RET on the line in `*Warnings*` visit it?
+4. **A computer, the init folder**: once the computer's platform names its files reach, does C-c I open
+   `~/.grimacs.d/init.el`, and does its first C-x C-s make `~/.grimacs.d` (mode 0700) and say "Wrote
+   ~/.grimacs.d/init.el (C-c C-e applies it)"? Edited in Emacs and saved there, does C-c C-e in Grimacs apply it?
+5. **Linux, the config folder**: with `~/.grimacs.d` absent and `~/.config/grimacs/init.el` there, does C-c I open the
+   latter?
+6. **Command**: on a Mac, with `(setq mac-command-modifier 'control)`, does Command+N move down a line, and C-h k on it
+   name C-n?
+
+## 2.5, Grimacs's guide (issue #592): device checks
+
+Not run on a device. The Mac's tests: grimacsguide.rs's (the guide held to Grimacs's packages, keys, commands and
+init file), grimacs.rs's `the_guide_opens_from_c_h_t_m_x_and_the_start_screen`, and the scenario grimacs_1_dashboard.
+Each item is a question; only what the owner reports is a result.
+
+1. **The Kindle**: does C-h t open `*Grimacs Guide*`, and the start screen's fifth item, "Guide and quickstart", the
+   same? Does it read well at the default text size?
+2. **Folding**: does S-TAB show the guide's outline, and TAB on a heading open it, each in one refresh?
+3. **Back**: from a note, does C-h t and then q come back to the note, with the caret where it was?
+4. **The start screen on small screens**: with five items, does the start screen still fit sideways and on the
+   smallest display, with nothing cut off?
+
+## 2.5, a font for every theme (issue #618): device checks
+
+Not yet run on a device. `font.rs`'s tests (Gothic with each family and with a font of the owner's own: text, bold
+and caps change, titles and fixed faces do not), `test_store.rs`'s `theme_font_keys` (the keys read, written and
+kept as older versions read them), `browser.rs`'s font tests (a font chosen for the other theme is in use), the
+scenarios y_fonts_gothic and z_fonts_gothic_kept, and `make l10n-check`'s `gothic-*` and `fonts-*-gothic*` runs
+(Gothic in each family, English and Spanish, upright and sideways) cover the logic on the Mac, with Gothic and
+Classic's screens without a font chosen unchanged (test_font.rs, test_golden.rs). On a Kindle Scribe:
+
+1. **The row in Gothic**: Settings > Display shows "Font: Theme's own". Tap it: the sheet's first row, Theme's own,
+   is drawn in Gothic's pixel faces and checked. Tap Atkinson: does every screen come back in it at once, with the
+   titles (the Library's, a sheet's) still blackletter? On the Font sheet alone the title and the sample's name
+   follow the font tapped, in Gothic and in Classic, for a font of your own too. Are the pixel faces' sizes and Atkinson's comparable, and
+   is anything cut or crowded in Gothic that is not in Classic in the same font (the Library's cards, the toolbar's
+   sheets, the keyboard's keys)?
+2. **Each theme its own**: with Atkinson in Gothic and Noto Sans in Classic, switch the style in Settings (and with
+   the shortcut, if one is set): does each switch redraw in that style's font with one Full refresh, and does a
+   restart keep both?
+3. **Your own font in Gothic**: pick a font of your own for Gothic. Does Gothic draw in it, its bold the Bold file
+   (or the overprint), and Classic keep its own choice? Then in Files > Fonts, delete that file: "Font in use."
+   Rename it: does Settings still show it in Gothic?
+4. **Back to Theme's own**: tap Theme's own: Gothic is its pixel faces again, as before the update, and settings.ini
+   has no `font_gothic=` line.
+
+## 2.5, pixel fonts (issue #628): device checks
+
+Not yet run on a device. `test_pixel_fonts.rs` (each family's letters are its source's bitmaps in blocks, a line is
+pure black and white in every face, the bold and the gaps it keeps, the kit's numbers, the grid found and not found, a
+pixel font of the owner's own with an icon off its grid, its Bold file, one too wide in whole blocks, a label too long and
+the size it is measured at), the unchanged tables of test_font.rs and
+test_golden.rs, fontcheck.rs's verdict tests and `make l10n-check`'s `*-cozette` and `*-creep2` runs (every screen in
+Gothic and in Classic, English and Spanish, upright and sideways) cover the logic on the Mac. On a Kindle Scribe:
+
+1. **Cozette and creep2 in Classic**: Settings > Display > Font. The sheet has six rows; tap Cozette, then creep2. Is
+   the text sharp, with no gray at a letter's edge and every stroke of a letter as wide as the next? Is small text
+   (the clock's date, the captions under the papers, the sample's third line) readable at arm's length, in Cozette
+   above all, whose small text is the smaller? Is anything cut or crowded in the Library's cards, the toolbar's
+   sheets, the keyboard? In the bold (a button's words, a notebook's name) are m, w, M, N and & letters and no black
+   blocks?
+2. **The same in Gothic**: seven rows, with Theme's own first and the page arrows, if you have fonts of your own, under
+   them. Titles stay blackletter. Is each font at ease beside Jacquard's titles?
+3. **A pixel font of your own**: copy one into `grimoire/fonts` (any .ttf drawn in squares; one of a line about 8 to 16
+   squares high is best). Once its row is ready: is its row in the sheet, its sample and every screen in it sharp, at a
+   size near the other fonts'? If it has icons patched in (a Nerd Fonts build), is a notebook's name with one of them
+   whole and the icon smooth? Put its Bold beside it: is bold text its Bold file, as sharp as the regular?
+4. **A font of your own that is no pixel font** looks as it did before the update (its row says "Checking..." once,
+   as every font is checked again).
+5. **Polish text in creep2**: Settings > Language > Polski, in creep2. The letters creep2 lacks (ą ć ę ł ń ś ź ż) are
+   Terminess's: is a sentence still easy to read, regular and bold? In Cozette every letter is its own.
+6. **The share pages** in Classic with Cozette: the Library list in a browser is in Cozette, its bold the browser's own,
+   and `/font/licenses.txt` ends with the two MIT texts.
+
+## 2.5, the Retro style (issue #638): its tests and device checks
+
+What holds it: test_theme.rs draws every element in it at 300, 212 and 331 dpi. `retro_is_black_and_white` fails on a gray
+pixel, `retros_lines_are_whole_units` on a run of black or white that is no whole number of units, and
+`the_desk_is_the_same_whatever_part_of_it_is_drawn` on a dot out of the screen's grid, on one cut by a panel's edge and on a
+panel's part that differs from the whole. pixelicons.rs's tests hold a picture to every icon. The scenarios z_retro_1_home,
+z_retro_2_notebook and z_retro_3_files go round the screens in it and compare what each shows, after every part it draws
+again, with the same screen drawn whole (`screen.fresh`): a screen's new menu, list or toast belongs in one of them.
+
+**Its recorded values are one file, rust/tests/theme_values/retro.rs**, one line for each element, private piece and face
+of text the tests hold to CRC-32s. To record them again after a wanted change of the look, on an Apple silicon Mac:
+
+```
+GRIMOIRE_GOLDEN_PRINT=1 cargo test --features sim --lib --test test_theme --test test_font --test test_pixel_fonts \
+    -- --nocapture --test-threads=1 2>&1 | grep -o '("[^"]*", \[0x[0-9a-f]*, 0x[0-9a-f]*, 0x[0-9a-f]*\]),' | sort -u
+```
+
+and put the lines in the table, in the order that prints them. An element whose line is not there, or is another, fails,
+and Gothic's and Classic's values never move for it: theirs are in the tests as before.
+
+y_all_screens goes through it once, and `make l10n-check`'s `retro` and `retro-*` runs draw every screen in it, in Cozette and
+in English and Spanish in each other font. tests/share_check.sh lays the share pages out in it.
+
+Not yet run on a device. On a Kindle Scribe:
+
+1. **The style**: Settings > Display > Style, two taps from Gothic: "Style (Retro)". Is every line sharp and black, the dots of
+   the desk round the page, under the clock and beside a sheet even, with no gray anywhere but in covers and previews?
+   Do they shimmer or leave a ghost after a sheet closes over them?
+2. **Small text**: is Cozette readable at arm's length in the captions, and is a disabled label (cut by a checker) still a
+   word you can read?
+3. **A part redrawn**: scroll the Library and a list in Settings, open and close a sheet, let the clock turn a minute. Do
+   the desk's dots join, with no line where a part was drawn again?
+4. **Its font**: Settings > Display > Font shows "Font: Cozette". Pick Literata, then switch the style twice round: is it still
+   Literata in Retro, and the other two as they were?
+5. **An app and a widget** you have installed: do their buttons, sheets and text draw in the style, with nothing cut?
+
+## 2.5, Custom layouts and planners (issue #493): device checks
+
+Not yet run on a device. The Mac's tests cover the model, drawing, storage, the builder's fit on 1404 x 1872, 1860 x
+2480, 1920 x 2560 and 1986 x 2648 both ways, the planner's counts and links (docs/DESIGN.md, Custom layouts and
+planners), and the scenarios z_layout_*, z_layout_host_* and z_planner_*. On a Kindle Scribe (and a 1404 x 1872
+screen where noted):
+
+1. **Building with the pen**: in a notebook, Paper, Custom layout..., Start from... Dot grid. Does a pen line across
+   the preview split the region where it was drawn, snapping to a half or a third when near one? Does a finger tap
+   select a region and a finger drag on a line between regions resize it, with the pen's hand resting on the screen
+   ignored? Does Use layout draw the page crisply, and does Undo take it back in one step?
+2. **Planner tabs by finger**: New planner from the + menu, Create planner. Does it open on today's page? Does a
+   finger tap on a month tab, a day cell of the Year page and a heading's arrows go to the right page, with the page's
+   own tab drawn black? Where the toolbar panel covers the tab column, is moving the panel enough, or should the tabs
+   sit at the left?
+3. **1404 x 1872 upright fit**: is every control of the builder (each inspector tab, the paper grid, Start from...,
+   the name keyboard) whole and easy to hit, and is the preview large enough to draw a cut on?
+4. **A planner PDF in a desktop reader**: export a planner's PDF. Do its tabs and day cells work as links, and does
+   the outline list the months, weeks and days by name?
+5. **Erasing on two planner day pages**: write over the date heading on one day page, turn to the next, write and
+   erase there with the precise eraser. Does the erased area show the second page's own date, never the first's?
+6. **A planner day page's layout changed**: on a day page, Paper, Custom layout.... Does the preview show the page's
+   own date and arrows? Change a region, Use layout, This page: does the page keep its date and its tabs? Then go to
+   the Home and open the planner again: does it open on today's page?
+7. **A centered page and its background** (#527; tests/scenarios/z_layout_6_center.qs, z_layout_7_center_margins.qs,
+   z_layout_8_center_small.qs): Paper, Custom layout..., Page, Layout area Centered. Do the size chips, the margin
+   steppers and Keep centered read clearly to someone who never used the sheet? Drag the center's edge with a finger:
+   does the readout stay readable under the finger, and does the opposite margin follow? Background Quatrefoils,
+   Strong: on the page, are the motifs crisp and none cut in half at the center's edge? Start from... Daily, Into the
+   center: is the frame and the background kept?
+8. **The sheet for a first-time user** (#527): with no explanation, can someone make a page of a heading over a
+   checklist (Contents tab, Holds), resize it (Size tab, or a drag with the readout), and find their way back up with
+   the crumb line? Does a pen line too short to cut say why? On a paired keyboard, do the arrows, Shift+arrows, Delete,
+   Ctrl+Z and Escape do what the sheet's buttons do?
+9. **Pick a date** (#527): on a page made from a layout with a date heading, Paper, Custom layout..., Page, Date this
+   page, Pick a date, a day and a month on, Use layout. Does the heading show that date, and does reopening the sheet
+   show it again (and None take it away)?
+10. **A page of tabs outside a planner** (#527; tests/scenarios/z_layout_6_tabs.qs): on a notebook's page made of one
+    Tabs block, Paper, Custom layout..., the Tabs region, Contents: rename the Index tab, switch the Year tab off; Page,
+    Date this page: None keeps the page undated (no month filled black, the Year tab its word), Today fills this
+    month. Use layout. A finger tap on the Index tab opens the Index; on a month tab, Link to...; once linked, the tab
+    follows. A box drawn by hand over part of a tab before this version: does a tap anywhere on that tab follow it,
+    never offering a second link? A planner's Index page, Custom layout..., Use layout: is its heading unchanged (no
+    date added)?
+
+## 2.5, caches that outlive a restart (issue #660): device check
+
+Not run on a device. The Mac's tests: filestamp.rs's (another inode, a file written again in the same step of the
+clock, one put in place with an old time, one touched later, a clock set back), and those of each cache in
+backlinks.rs, libindex.rs, roam.rs, inkledger.rs and hwrindex.rs; and by hand, a library on disk images mounted again
+(docs/DESIGN.md, Stamps). What only the Kindle can tell is what its storage keeps over a restart. Over SSH:
+
+1. **The files**: `for f in /mnt/us/grimoire/notebooks/*/p*.qpg; do stat -c '%d %i %s %y %z' "$f"; done | head -40 >
+   /tmp/before`, copied to the computer (`/tmp` is emptied by a restart). Restart the Kindle, ask again before Grimoire
+   opens, and compare. The size and the two times are the same to the last digit: that is what the stamps rest on. The
+   first two numbers may differ (send them: they decide what docs/BACKLOG.md says of the previews). If the last time
+   differs, say so: the change time then has to leave the stamp.
+2. **The caches**: open a notebook and wait a minute, twice, with nothing written, and close it: the second time
+   `grimoire.log` has no new `libindex: N of M notebooks read again` line. Restart the Kindle and open the notebook
+   again: still no such line, or one that says 1 or 2 (what was saved last: the index does not write down that it has
+   been read since). With a recognizer installed, no `hwr: N page(s) read` line follows the start.
+3. **The first start after the update** has the lines once more, for every notebook and page: older stamps hold for
+   nothing.

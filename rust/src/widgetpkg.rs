@@ -42,8 +42,10 @@ pub fn widget_platform_label(id: &str) -> &'static str {
 }
 
 /// The current device's platform id, or `unknown` where Grimoire cannot tell (only `all` matches then).
-/// `GRIMOIRE_WIDGET_PLATFORM` is the simulator's and a test's way to stand in for a model.
+/// `GRIMOIRE_WIDGET_PLATFORM` is the simulator's and a test's way to stand in for a model (never read by the
+/// Kindle's build, issue #422).
 pub fn widget_current_platform() -> &'static str {
+    #[cfg(any(test, feature = "sim"))]
     if let Ok(v) = std::env::var("GRIMOIRE_WIDGET_PLATFORM") {
         let v = v.trim();
         if widget_platform_known(v) && v != "all" {
@@ -119,9 +121,38 @@ struct YLine {
     text: String,
 }
 
+/// The manifest reader's limits (2.4), each checked before the work it bounds: a line's bytes, how deep blocks
+/// (by indentation) and inline lists nest, and how many keys and items a document holds. A real manifest is a few
+/// dozen short lines two or three levels deep.
+pub const YAML_LINE_MAX: usize = 4096;
+pub const YAML_DEPTH_MAX: usize = 16;
+pub const YAML_INLINE_DEPTH_MAX: usize = 8;
+pub const YAML_NODES_MAX: usize = 16384;
+
+fn yaml_count(nodes: &mut usize) -> Result<(), String> {
+    *nodes += 1;
+    if *nodes > YAML_NODES_MAX {
+        return Err(format!("more than {YAML_NODES_MAX} keys and items"));
+    }
+    Ok(())
+}
+
+// A key into a mapping being read: refused when the mapping has it already (a reader elsewhere could take the other
+// value), and counted.
+fn yaml_key(seen: &mut std::collections::HashSet<String>, key: &str, nodes: &mut usize) -> Result<(), String> {
+    yaml_count(nodes)?;
+    if !seen.insert(key.to_string()) {
+        return Err(format!("the key `{key}` is given twice"));
+    }
+    Ok(())
+}
+
 fn yaml_lines(text: &str) -> Result<Vec<YLine>, String> {
     let mut out = Vec::new();
     for (n, raw) in text.lines().enumerate() {
+        if raw.len() > YAML_LINE_MAX {
+            return Err(format!("a line longer than {YAML_LINE_MAX} bytes"));
+        }
         let raw = raw.trim_end_matches('\r');
         let mut s = raw;
         if n == 0 {
@@ -168,7 +199,7 @@ fn strip_yaml_comment(s: &str) -> &str {
     s
 }
 
-fn yaml_scalar(s: &str) -> Result<Yaml, String> {
+fn yaml_scalar(s: &str, depth: usize, nodes: &mut usize) -> Result<Yaml, String> {
     let t = s.trim();
     if t.is_empty() {
         return Ok(Yaml::Scalar(String::new()));
@@ -177,11 +208,15 @@ fn yaml_scalar(s: &str) -> Result<Yaml, String> {
         if !t.ends_with(']') {
             return Err("an unclosed list".into());
         }
+        if depth >= YAML_INLINE_DEPTH_MAX {
+            return Err(format!("lists inside lists more than {YAML_INLINE_DEPTH_MAX} deep"));
+        }
         let inner = &t[1..t.len() - 1];
         let mut v = Vec::new();
         for part in split_inline(inner)? {
             if !part.trim().is_empty() {
-                v.push(yaml_scalar(part)?);
+                yaml_count(nodes)?;
+                v.push(yaml_scalar(part, depth + 1, nodes)?);
             }
         }
         return Ok(Yaml::List(v));
@@ -262,9 +297,12 @@ fn split_inline(s: &str) -> Result<Vec<&str>, String> {
     Ok(v)
 }
 
-fn yaml_parse_block(lines: &[YLine], at: &mut usize, indent: usize) -> Result<Yaml, String> {
+fn yaml_parse_block(lines: &[YLine], at: &mut usize, indent: usize, depth: usize, nodes: &mut usize) -> Result<Yaml, String> {
     if *at >= lines.len() || lines[*at].indent < indent {
         return Ok(Yaml::Map(Vec::new()));
+    }
+    if depth >= YAML_DEPTH_MAX {
+        return Err(format!("blocks inside blocks more than {YAML_DEPTH_MAX} deep"));
     }
     let seq = lines[*at].text == "-" || lines[*at].text.starts_with("- ");
     if seq {
@@ -272,9 +310,10 @@ fn yaml_parse_block(lines: &[YLine], at: &mut usize, indent: usize) -> Result<Ya
         while *at < lines.len() && lines[*at].indent == indent && (lines[*at].text == "-" || lines[*at].text.starts_with("- ")) {
             let rest = lines[*at].text[1..].trim_start().to_string();
             *at += 1;
+            yaml_count(nodes)?;
             if rest.is_empty() {
                 let child = if *at < lines.len() && lines[*at].indent > indent {
-                    yaml_parse_block(lines, at, lines[*at].indent)?
+                    yaml_parse_block(lines, at, lines[*at].indent, depth + 1, nodes)?
                 } else {
                     Yaml::Scalar(String::new())
                 };
@@ -283,47 +322,56 @@ fn yaml_parse_block(lines: &[YLine], at: &mut usize, indent: usize) -> Result<Ya
             }
             if let Some((key, value)) = yaml_split_key(&rest) {
                 let mut kv = Vec::new();
+                let mut seen = std::collections::HashSet::new();
+                yaml_key(&mut seen, key, nodes)?;
                 if value.is_empty() {
                     let child = if *at < lines.len() && lines[*at].indent > indent {
-                        yaml_parse_block(lines, at, lines[*at].indent)?
+                        yaml_parse_block(lines, at, lines[*at].indent, depth + 1, nodes)?
                     } else {
                         Yaml::Scalar(String::new())
                     };
                     kv.push((key.to_string(), child));
                 } else {
-                    kv.push((key.to_string(), yaml_scalar(value)?));
+                    kv.push((key.to_string(), yaml_scalar(value, 0, nodes)?));
                 }
                 // Further keys of the same sequence item are indented under it.
                 while *at < lines.len() && lines[*at].indent > indent {
                     let child_indent = lines[*at].indent;
-                    let Yaml::Map(more) = yaml_parse_block(lines, at, child_indent)? else {
+                    let Yaml::Map(more) = yaml_parse_block(lines, at, child_indent, depth + 1, nodes)? else {
                         return Err("a sequence item mixes a value with a mapping".into());
                     };
+                    for (k, _) in &more {
+                        if !seen.insert(k.clone()) {
+                            return Err(format!("the key `{k}` is given twice"));
+                        }
+                    }
                     kv.extend(more);
                 }
                 v.push(Yaml::Map(kv));
             } else {
-                v.push(yaml_scalar(&rest)?);
+                v.push(yaml_scalar(&rest, 0, nodes)?);
             }
         }
         return Ok(Yaml::List(v));
     }
     let mut kv = Vec::new();
+    let mut seen = std::collections::HashSet::new();
     while *at < lines.len() && lines[*at].indent == indent && !(lines[*at].text == "-" || lines[*at].text.starts_with("- ")) {
         let line = lines[*at].text.clone();
         let Some((key, value)) = yaml_split_key(&line) else {
             return Err(format!("`{line}` is not a key and a value"));
         };
+        yaml_key(&mut seen, key, nodes)?;
         *at += 1;
         if value.is_empty() {
             let child = if *at < lines.len() && lines[*at].indent > indent {
-                yaml_parse_block(lines, at, lines[*at].indent)?
+                yaml_parse_block(lines, at, lines[*at].indent, depth + 1, nodes)?
             } else {
                 Yaml::Scalar(String::new())
             };
             kv.push((key.to_string(), child));
         } else {
-            kv.push((key.to_string(), yaml_scalar(value)?));
+            kv.push((key.to_string(), yaml_scalar(value, 0, nodes)?));
         }
     }
     Ok(Yaml::Map(kv))
@@ -365,7 +413,8 @@ pub fn yaml_parse(text: &str) -> Result<Yaml, String> {
         return Ok(Yaml::Map(Vec::new()));
     }
     let indent = lines[0].indent;
-    let v = yaml_parse_block(&lines, &mut at, indent)?;
+    let mut nodes = 0usize;
+    let v = yaml_parse_block(&lines, &mut at, indent, 0, &mut nodes)?;
     if at != lines.len() {
         return Err(format!("`{}` is indented under nothing", lines[at].text));
     }
@@ -443,7 +492,22 @@ pub struct WidgetSpec {
     pub minimizable: bool,
     /// App packages only: show Grimoire's shared status bar over the app. Widget packages ignore it.
     pub status_bar: bool,
+    /// App packages only: `app` gives the app the keys bound to Grimoire's `back` shortcut (Esc) as keys of its own,
+    /// in place of leaving it; empty or `grimoire`, they leave it (apppkg.rs checks the value; `back_key_app`).
+    /// A Grimoire before 2.5.0 does not read it. Widget packages ignore it.
+    pub back_key: String,
+    /// App packages only: a fast pass whose changed part is black and white, before and after, may be sent with the
+    /// platform's quickest two-level refresh (the Kindle's A2, issue #599). False when absent; widget packages
+    /// ignore it, and a Grimoire before it ignores the key.
+    pub quick_refresh: bool,
     pub size: WidgetSize,
+}
+
+impl WidgetSpec {
+    /// The app asks for the keys bound to `back` (`back_key: app`, docs/APPS.md, Returning Home).
+    pub fn back_key_app(&self) -> bool {
+        self.back_key == "app"
+    }
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -672,6 +736,8 @@ pub fn widget_package_parse(text: &str) -> Result<WidgetPackage, String> {
             icon_size: ystr(s, "icon_size").parse().unwrap_or(0),
             minimizable: ybool(s, "minimizable", true),
             status_bar: ybool(s, "status_bar", true),
+            back_key: ystr(s, "back_key"),
+            quick_refresh: ybool(s, "quick_refresh", false),
             size: ysize(s.get("size"))?,
         };
     }
@@ -700,7 +766,7 @@ pub fn widget_id_ok(id: &str) -> bool {
         && !id.ends_with(WIDGET_ID_PREVIOUS)
 }
 
-fn semver_ok(v: &str) -> bool {
+pub(crate) fn semver_ok(v: &str) -> bool {
     let core = v.split_once('-').map_or(v, |(c, _)| c);
     let parts: Vec<&str> = core.split('.').collect();
     if parts.len() != 3 {
@@ -722,7 +788,7 @@ fn semver_ok(v: &str) -> bool {
     true
 }
 
-fn sha_ok(s: &str) -> bool {
+pub(crate) fn sha_ok(s: &str) -> bool {
     s.len() == 64 && s.bytes().all(|b| b.is_ascii_hexdigit())
 }
 
@@ -761,7 +827,9 @@ fn cap_ok(c: &str) -> bool {
 /// canvas's size, for the absolute maximum (70% either way).
 pub fn widget_package_validate(p: &WidgetPackage, canvas_w: i32, canvas_h: i32) -> Result<(), String> {
     if p.type_ != "widget" {
-        return Err("This repository is not a widget package".into());
+        // TRANSLATORS: (Packages, an install's error) what was fetched is an app's package or something else. No full
+        // stop.
+        return Err(tr("This repository is not a widget package").into());
     }
     if p.id.ends_with(WIDGET_ID_PREVIOUS) {
         return Err("`id` cannot end in `.previous`; an update keeps the replaced version's folder under that name".into());
@@ -778,6 +846,12 @@ pub fn widget_package_validate(p: &WidgetPackage, canvas_w: i32, canvas_h: i32) 
             return Err(format!("`{field}` is longer than {WIDGET_PKG_TEXT_MAX} bytes"));
         }
     }
+    // (who a package says it is, shown in its frame's title, on its tile and on the trust page: every character seen)
+    for (field, text) in [("name", &p.name), ("author", &p.author)] {
+        if !identity_text_ok(text) {
+            return Err(format!("`{field}` holds a control character or one that is not seen"));
+        }
+    }
     if !semver_ok(&p.version) {
         return Err(format!("`version` (`{}`) is not a valid version", p.version));
     }
@@ -786,7 +860,8 @@ pub fn widget_package_validate(p: &WidgetPackage, canvas_w: i32, canvas_h: i32) 
             return Err("`min_grimoire_version` is not a valid version".into());
         }
         if update_version_cmp(GRIMOIRE_VERSION, &p.min_grimoire_version) < 0 {
-            return Err(format!("This widget needs Grimoire {} or newer.", p.min_grimoire_version));
+            // TRANSLATORS: a widget's install or update error. %s is a version of Grimoire.
+            return Err(cformat!(tr("This widget needs Grimoire %s or newer."), &p.min_grimoire_version));
         }
     }
     if p.platforms.is_empty() {
@@ -800,8 +875,12 @@ pub fn widget_package_validate(p: &WidgetPackage, canvas_w: i32, canvas_h: i32) 
     }
     if !p.platforms.iter().any(|x| x == "all") && !widget_platform_supported(&p.platforms) {
         let current = widget_current_platform();
-        let label = if current == "unknown" { "this device".to_string() } else { widget_platform_label(current).to_string() };
-        return Err(format!("This widget does not support your device ({label})."));
+        return Err(match current {
+            // TRANSLATORS: a widget's install or update error, on a device Grimoire has no name for.
+            "unknown" => tr("This widget does not support your device.").to_string(),
+            // TRANSLATORS: a widget's install or update error. %s is the device's name, "Kindle Scribe (2024)".
+            known => cformat!(tr("This widget does not support your device (%s)."), widget_platform_label(known)),
+        });
     }
     for c in &p.capabilities {
         if !cap_ok(c) {
@@ -893,6 +972,9 @@ pub struct WidgetInstall {
     pub sha: String,
     pub installed_at: i64,
     pub source_url: String,
+    /// turned off by a signed catalog's revocation (pkgtrust.rs `apply_revocations`): its code no longer loads; its
+    /// files and saved data stay until the user removes it. One way: only a new install clears it.
+    pub revoked: bool,
 }
 
 fn root() -> String {
@@ -954,6 +1036,9 @@ pub fn widget_package_index_save(items: &[WidgetInstall]) -> i32 {
         json_escape(&it.sha, &mut s);
         s.push_str(&format!(",\"installed_at\":{},\"source_url\":", it.installed_at));
         json_escape(&it.source_url, &mut s);
+        if it.revoked {
+            s.push_str(",\"revoked\":true");
+        }
         s.push('}');
     }
     s.push_str("\n  ]\n}\n");
@@ -965,6 +1050,17 @@ pub fn widget_package_index_save(items: &[WidgetInstall]) -> i32 {
 /// is given). The manifest check holds a package's name, version, author and description to it, so what an
 /// install writes into the index is what is read back.
 pub const WIDGET_PKG_TEXT_MAX: usize = 1023;
+
+/// What an install of a withdrawn build says (pkgtrust.rs `revoked`), looked up where it is given.
+// TRANSLATORS: a package's install or update error (Packages, the Package Store, Settings > Updates; two lines, about
+// 1400 px at 30 px): the Store's signed catalog took back this build of it.
+pub const PACKAGE_REVOKED: &str = n_("The Package Store withdrew this build of the package, so it cannot be installed.");
+
+/// Whether a package's name or author shows every character it holds as itself: no control character, and none that
+/// draws nothing or turns the text's direction (crate::upload::unseen).
+pub fn identity_text_ok(s: &str) -> bool {
+    !s.chars().any(|c| c.is_control() || crate::upload::unseen(c))
+}
 
 fn json_get_str(text: &[u8], toks: &[JsonTok], obj: i32, key: &str) -> String {
     let v = json_get(text, toks, obj, key);
@@ -985,7 +1081,7 @@ pub fn widget_package_index_load() -> Vec<WidgetInstall> {
     };
     let mut toks = vec![JsonTok::default(); 4096];
     let n = json_parse(&data, &mut toks);
-    if n < 0 {
+    if n < 0 || !json_keys_unique(&data, &toks[..n as usize]) {
         qlog!("packages: index.json did not parse");
         return Vec::new();
     }
@@ -1018,9 +1114,17 @@ pub fn widget_package_index_load() -> Vec<WidgetInstall> {
                 if v >= 0 && json_int(&data, &toks[v as usize], &mut n2) { n2 as i64 } else { 0 }
             },
             source_url: json_get_str(&data, &toks[..n as usize], it, "source_url"),
+            revoked: index_flag(&data, &toks[..n as usize], it, "revoked"),
         });
     }
     out
+}
+
+/// A true or false of an index entry: false when it is missing or anything else.
+pub(crate) fn index_flag(text: &[u8], toks: &[JsonTok], obj: i32, key: &str) -> bool {
+    let v = json_get(text, toks, obj, key);
+    let mut b = false;
+    v >= 0 && json_bool(&toks[v as usize], &mut b) && b
 }
 
 pub fn widget_package_installed(id: &str) -> Option<WidgetInstall> {
@@ -1048,6 +1152,10 @@ pub fn widget_package_artifact(id: &str) -> Result<(WidgetPackage, Vec<u8>), Str
     let installed = || "The widget package is not installed.".to_string();
     let it = widget_package_installed(id).ok_or_else(installed)?;
     let m = parse_installed(&it).ok_or_else(installed)?;
+    if package_withdrawn(&it) {
+        qlog!("widget %s: its module is not loaded: the build was withdrawn", id);
+        return Err(PACKAGE_WITHDRAWN.to_string());
+    }
     match package_artifact(&widget_package_dir(id), WIDGET_PKG_DIR, &it, &m) {
         Ok(bytes) => Ok((m, bytes)),
         Err(why) => {
@@ -1056,6 +1164,9 @@ pub fn widget_package_artifact(id: &str) -> Result<(WidgetPackage, Vec<u8>), Str
         }
     }
 }
+
+/// What a load of a withdrawn package's code says (pkgtrust.rs `apply_revocations`).
+pub const PACKAGE_WITHDRAWN: &str = "This package was withdrawn by the Package Store, so it no longer runs. Its saved data is kept until you remove it.";
 
 /// An installed package's module, for a load: a widget's (above) or an app's (apppkg.rs). `folder` is the
 /// package's own folder, `packages` where the packages of its kind are kept (WIDGET_PKG_DIR, APP_PKG_DIR: the
@@ -1114,6 +1225,14 @@ pub fn widget_package_installed_manifests() -> Vec<(WidgetInstall, WidgetPackage
     v
 }
 
+/// What an install says of an artifact of another size than its manifest gives.
+pub fn artifact_size_error(got: usize, want: u64) -> String {
+    // TRANSLATORS: a package's install or update error (Packages, the Package Store, Settings > Updates; two lines,
+    // about 1400 px at 30 px). The artifact is the package's program, one file. The numbers are its size in bytes, as
+    // it came and as the package's manifest gives it.
+    cformat!(tr("The artifact is %s bytes, not %s."), &got.to_string(), &want.to_string())
+}
+
 /// Installs a validated manifest and its artifact. Existing versions are replaced only after the new
 /// directory is complete; the old one is kept as `.previous` for a rollback.
 pub fn widget_package_install(manifest: &str, artifact: &[u8], source_url: &str, canvas_w: i32, canvas_h: i32) -> Result<WidgetInstall, String> {
@@ -1121,52 +1240,67 @@ pub fn widget_package_install(manifest: &str, artifact: &[u8], source_url: &str,
     widget_package_validate(&p, canvas_w, canvas_h)?;
     let (want_sha, want_size) = widget_package_artifact_digest(&p);
     if want_size != artifact.len() as u64 {
-        return Err(format!("The artifact is {} bytes, not {want_size}.", artifact.len()));
+        return Err(artifact_size_error(artifact.len(), want_size));
     }
     let got = sha256_of(artifact);
     if !got.eq_ignore_ascii_case(want_sha) {
-        return Err("The artifact's SHA-256 does not match the manifest.".into());
+        // TRANSLATORS: a package's install or update error: the program that came is not the one its manifest names.
+        return Err(tr("The artifact's SHA-256 does not match the manifest.").into());
+    }
+    if revoked(&p.id, &got) {
+        return Err(tr(PACKAGE_REVOKED).into());
     }
     let index = widget_package_index_load();
     if index.len() >= WIDGET_PKG_COUNT_MAX && !index.iter().any(|x| x.id == p.id) {
-        return Err("No more widget packages can be installed.".into());
+        // TRANSLATORS: a widget's install error: as many as Grimoire keeps are installed.
+        return Err(tr("No more widget packages can be installed.").into());
     }
     let dir = widget_package_dir(&p.id);
+    // Whose saved data the id's folder holds: it goes with the install only from that same source.
+    let was_installed = index.iter().any(|x| x.id == p.id);
+    let carries = state_carries(prior_state_source(index.iter().find(|x| x.id == p.id), &dir).as_deref(), source_url);
     let stage = format!("{}/{}/.install-{}", root(), WIDGET_PKG_DIR, std::process::id());
     let _ = std::fs::remove_dir_all(&stage);
     if std::fs::create_dir_all(&stage).is_err() {
-        return Err("Could not make the package's folder.".into());
+        // TRANSLATORS: a package's install or update error (the storage would not take it, as in those that follow).
+        return Err(tr("Could not make the package's folder.").into());
     }
     if write_file_atomic(&format!("{stage}/package.yaml"), manifest.as_bytes()) != 0 {
         let _ = std::fs::remove_dir_all(&stage);
-        return Err("Could not write the manifest.".into());
+        // TRANSLATORS: a package's install or update error. The manifest is the package's description, package.yaml.
+        return Err(tr("Could not write the manifest.").into());
     }
     let dest = format!("{stage}/{}", p.artifact.path);
     if let Some(parent) = dest.rsplit_once('/').map(|(d, _)| d) {
         if std::fs::create_dir_all(parent).is_err() {
             let _ = std::fs::remove_dir_all(&stage);
-            return Err("Could not make the artifact's folder.".into());
+            // TRANSLATORS: a package's install or update error. The artifact is the package's program.
+            return Err(tr("Could not make the artifact's folder.").into());
         }
     }
     if write_file_atomic(&dest, artifact) != 0 {
         let _ = std::fs::remove_dir_all(&stage);
-        return Err("Could not write the artifact.".into());
+        // TRANSLATORS: a package's install or update error. The artifact is the package's program.
+        return Err(tr("Could not write the artifact.").into());
     }
     let old = format!("{dir}{WIDGET_ID_PREVIOUS}");
     let _ = std::fs::remove_dir_all(&old);
     if std::fs::metadata(&dir).is_ok() && std::fs::rename(&dir, &old).is_err() {
         let _ = std::fs::remove_dir_all(&stage);
-        return Err("Could not move the installed version aside.".into());
+        // TRANSLATORS: a package's update error: the version it replaces could not be renamed.
+        return Err(tr("Could not move the installed version aside.").into());
     }
     if let Err(e) = std::fs::rename(&stage, &dir) {
         if std::fs::metadata(&old).is_ok() {
             let _ = std::fs::rename(&old, &dir);
         }
         let _ = std::fs::remove_dir_all(&stage);
-        return Err(format!("Could not put the package in place: {e}"));
+        // TRANSLATORS: a package's install or update error. %s is the system's own error, in English.
+        return Err(cformat!(tr("Could not put the package in place: %s"), &e.to_string()));
     }
-    // The package's own state survives an update; it is never part of the artifact.
-    if std::fs::metadata(format!("{old}/state")).is_ok() {
+    // The package's own state survives an update from its source; it is never part of the artifact. Another
+    // source's (a same-id package from elsewhere) is deleted below, once the install is in place.
+    if carries && std::fs::metadata(format!("{old}/state")).is_ok() {
         let _ = std::fs::rename(format!("{old}/state"), format!("{dir}/state"));
     }
     let it = WidgetInstall {
@@ -1180,6 +1314,7 @@ pub fn widget_package_install(manifest: &str, artifact: &[u8], source_url: &str,
         sha: got,
         installed_at: now_secs(),
         source_url: source_url.to_string(),
+        revoked: false,
     };
     let mut next: Vec<WidgetInstall> = index.into_iter().filter(|x| x.id != it.id).collect();
     next.push(it.clone());
@@ -1192,18 +1327,25 @@ pub fn widget_package_install(manifest: &str, artifact: &[u8], source_url: &str,
         if std::fs::metadata(&old).is_ok() {
             let _ = std::fs::rename(&old, &dir);
         }
-        return Err("Could not save the package index.".into());
+        // TRANSLATORS: a package's install, update or removal error. The index is the list of the installed widgets.
+        return Err(tr("Could not save the package index.").into());
+    }
+    // (another source's data goes; so does what a removed package left, its data taken or not)
+    if !carries || !was_installed {
+        let _ = std::fs::remove_dir_all(&old);
     }
     widget_catalog_invalidate();
     Ok(it)
 }
 
-/// Removes an installed package and its files. The `state` folder is kept when `keep_state` is set.
+/// Removes an installed package and its files. The `state` folder is kept when `keep_state` is set, with the source
+/// it was installed from beside it (pkgtrust.rs `remove_finish`); else nothing of it is left, `.previous` included.
 pub fn widget_package_remove(id: &str, keep_state: bool) -> Result<(), String> {
     if !widget_id_ok(id) {
         return Err("That id is not a widget package's.".into());
     }
     let dir = widget_package_dir(id);
+    let source = widget_package_installed(id).map(|it| it.source_url).unwrap_or_default();
     if keep_state {
         let state = format!("{dir}/state");
         if std::fs::metadata(&state).is_ok() {
@@ -1220,10 +1362,12 @@ pub fn widget_package_remove(id: &str, keep_state: bool) -> Result<(), String> {
     } else {
         let _ = std::fs::remove_dir_all(&dir);
     }
+    remove_finish(&dir, keep_state, &source);
     let mut index = widget_package_index_load();
     index.retain(|p| p.id != id);
     if widget_package_index_save(&index) != 0 {
-        return Err("Could not save the package index.".into());
+        // TRANSLATORS: a package's install, update or removal error. The index is the list of the installed widgets.
+        return Err(tr("Could not save the package index.").into());
     }
     let mut frames = crate::widgets::widgets_load();
     frames.retain(|f| f.id != id);
@@ -1307,7 +1451,7 @@ pub fn widget_settings_load(id: &str, schema: &[WidgetSetting]) -> Vec<(String, 
     let Some(data) = read_file_max(&widget_settings_path(id), WIDGET_SETTINGS_FILE_MAX) else { return out };
     let mut toks = vec![JsonTok::default(); 2048];
     let n = json_parse(&data, &mut toks);
-    if n < 0 {
+    if n < 0 || !json_keys_unique(&data, &toks[..n as usize]) {
         return out;
     }
     let values = json_get(&data, &toks[..n as usize], 0, "values");
@@ -1394,6 +1538,8 @@ pub struct WidgetFetch {
     err: Vec<u8>,
     cap: usize,
     started: std::time::Instant,
+    /// how long it may take (FETCH_TIMEOUT unless `with_timeout` gave more: a download of Grimoire itself)
+    timeout: std::time::Duration,
     finished: bool,
     /// curl's exit status once it ended (0 until then; -1 for a child killed or stopped by a signal)
     code: i32,
@@ -1415,21 +1561,84 @@ fn fetch_address_ok(url: &str) -> bool {
 /// The arguments curl is started with for one fetch, after its own name. `-q` is first, so no
 /// configuration file is read (one might name an option this build does not have), and `-fsSL` is older
 /// than every curl on a Kindle or a computer. The address and every redirect are https (`--proto`,
-/// `--proto-redir`), at most FETCH_REDIRECTS_MAX redirects are followed, and the address is taken as
-/// written (`-g`: braces and brackets are part of the one address). The address is last.
+/// `--proto-redir`), over TLS 1.2 or later (`--tlsv1.2`, issue #422), at most FETCH_REDIRECTS_MAX redirects
+/// are followed, and the address is taken as written (`-g`: braces and brackets are part of the one
+/// address). The address is last.
 /// No timeout option: the parent kills the child after FETCH_TIMEOUT instead, because some Kindles'
 /// curl rejects the options real curl uses for one.
 fn fetch_args(url: &str) -> Vec<String> {
     let redirects = FETCH_REDIRECTS_MAX.to_string();
-    ["-q", "-fsSL", "-g", "--proto", "=https", "--proto-redir", "=https", "--max-redirs", &redirects, url].map(String::from).to_vec()
+    ["-q", "-fsSL", "-g", "--tlsv1.2", "--proto", "=https", "--proto-redir", "=https", "--max-redirs", &redirects, url].map(String::from).to_vec()
+}
+
+/// Where the system keeps curl: a fetcher starts it by its absolute path, never one a PATH names.
+const CURL_PATHS: [&str; 2] = ["/usr/bin/curl", "/bin/curl"];
+
+/// The whole environment curl starts with (a fetcher's, an app's request): the system's own folders and the C
+/// locale, and none of Grimoire's (a proxy, a CA bundle, a library path or a home with a configuration in it,
+/// issue #422).
+pub(crate) const CURL_ENV: [(&str, &str); 2] = [("PATH", "/usr/bin:/bin"), ("LANG", "C")];
+
+/// CURL_ENV as `NAME=value` lines; the simulator's runs add their data root (GRIMOIRE_ROOT), which the scenarios'
+/// stand-ins for curl answer from.
+pub(crate) fn curl_env() -> Vec<String> {
+    #[allow(unused_mut)]
+    let mut env: Vec<String> = CURL_ENV.iter().map(|(k, v)| format!("{k}={v}")).collect();
+    #[cfg(feature = "sim")]
+    if let Ok(root) = std::env::var("GRIMOIRE_ROOT") {
+        env.push(format!("GRIMOIRE_ROOT={root}"));
+    }
+    env
+}
+
+/// The fetcher a platform without curl at CURL_PATHS names for itself (the Supernote's stand-in, which takes the
+/// same two argument lists): an absolute path, set once at start before any fetch, external-platform builds only.
+#[cfg(feature = "external-platform")]
+static PLATFORM_CURL: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+
+/// Names the platform's own fetcher (PLATFORM_CURL). Only an absolute path, and only the first call counts; false
+/// when it is refused or one was named before.
+#[cfg(feature = "external-platform")]
+pub fn set_platform_curl(path: &str) -> bool {
+    path.starts_with('/') && !path.contains("/../") && PLATFORM_CURL.set(path.to_string()).is_ok()
+}
+
+fn executable(path: &std::path::Path) -> bool {
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::metadata(path).is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
+}
+
+/// The curl a fetcher (and an app's request) starts: the platform's own when it named one (PLATFORM_CURL), else the
+/// system's, by its absolute path (CURL_PATHS); the simulator's runs and the tests take the first on PATH instead, so that a stand-in can answer for it.
+pub(crate) fn curl_program() -> String {
+    #[cfg(any(test, feature = "sim"))]
+    {
+        let path = std::env::var_os("PATH").unwrap_or_default();
+        if let Some(found) = std::env::split_paths(&path).map(|d| d.join("curl")).find(|c| executable(c)) {
+            return found.to_string_lossy().into_owned();
+        }
+    }
+    #[cfg(feature = "external-platform")]
+    if let Some(named) = PLATFORM_CURL.get().filter(|p| executable(std::path::Path::new(p))) {
+        return named.clone();
+    }
+    CURL_PATHS.iter().find(|p| executable(std::path::Path::new(p))).unwrap_or(&CURL_PATHS[0]).to_string()
 }
 
 impl WidgetFetch {
     pub fn start(url: &str, cap: usize) -> Result<WidgetFetch, String> {
         if !fetch_address_ok(url) {
-            return Err("Only https addresses can be fetched.".into());
+            // TRANSLATORS: (Packages, an install's error; Settings > Updates) the address begins with something else
+            // than https://.
+            return Err(tr("Only https addresses can be fetched.").into());
         }
-        let Ok(curl) = std::ffi::CString::new("curl") else { return Err("Could not start the fetcher.".into()) };
+        // TRANSLATORS: (Packages, an install's error; Settings > Updates) the program that downloads could not be run.
+        let Ok(curl) = std::ffi::CString::new(curl_program()) else { return Err(tr("Could not start the fetcher.").into()) };
+        let Ok(c_env) = curl_env().into_iter().map(std::ffi::CString::new).collect::<Result<Vec<_>, _>>() else {
+            return Err(tr("Could not start the fetcher.").into());
+        };
+        let mut envp: Vec<*const libc::c_char> = c_env.iter().map(|e| e.as_ptr()).collect();
+        envp.push(std::ptr::null());
         // (the list is made here, before the fork: the child only sets up its descriptors and execs)
         let Ok(c_args) = fetch_args(url).into_iter().map(std::ffi::CString::new).collect::<Result<Vec<_>, _>>() else {
             return Err("That address has a NUL byte.".into());
@@ -1441,7 +1650,9 @@ impl WidgetFetch {
         let mut p = [0i32; 2];
         // SAFETY: pipe writes the two descriptors into our array.
         if unsafe { libc::pipe(p.as_mut_ptr()) } != 0 {
-            return Err("Could not make the fetcher's pipe.".into());
+            // TRANSLATORS: (Packages, an install's error; Settings > Updates) the program that downloads could not be
+            // given its pipe (a channel between two programs).
+            return Err(tr("Could not make the fetcher's pipe.").into());
         }
         let mut e = [0i32; 2];
         // SAFETY: as above, a second pipe for curl's own error text.
@@ -1450,7 +1661,9 @@ impl WidgetFetch {
                 libc::close(p[0]);
                 libc::close(p[1]);
             }
-            return Err("Could not make the fetcher's pipe.".into());
+            // TRANSLATORS: (Packages, an install's error; Settings > Updates) the program that downloads could not be
+            // given its pipe (a channel between two programs).
+            return Err(tr("Could not make the fetcher's pipe.").into());
         }
         // SAFETY: fork has no preconditions; the child only sets up descriptors and execs, or _exits.
         let pid = unsafe { libc::fork() };
@@ -1462,11 +1675,11 @@ impl WidgetFetch {
                 libc::close(e[0]);
                 libc::close(e[1]);
             }
-            return Err("Could not start the fetcher.".into());
+            return Err(tr("Could not start the fetcher.").into());
         }
         if pid == 0 {
-            // SAFETY: in the child, dup2/close/fcntl on descriptors it owns, execvp with
-            // NUL-terminated strings and a NULL-terminated list, _exit if it fails.
+            // SAFETY: in the child, dup2/close/fcntl on descriptors it owns, execve with
+            // NUL-terminated strings and NULL-terminated lists, _exit if it fails.
             unsafe {
                 libc::dup2(p[1], 1);
                 libc::dup2(e[1], 2);
@@ -1481,9 +1694,9 @@ impl WidgetFetch {
                 for fd in 3..1024 {
                     libc::close(fd);
                 }
-                // curl with fetch_args' list. HTTPS is checked by start and held by the list for every
-                // redirect (and the artifact's SHA-256 is checked by the install).
-                libc::execvp(curl.as_ptr(), argv.as_ptr());
+                // curl with fetch_args' list, by its path and with CURL_ENV alone. HTTPS is checked by start
+                // and held by the list for every redirect (and the artifact's SHA-256 is checked by the install).
+                libc::execve(curl.as_ptr(), argv.as_ptr(), envp.as_ptr());
                 libc::_exit(127);
             }
         }
@@ -1494,7 +1707,7 @@ impl WidgetFetch {
             libc::fcntl(p[0], libc::F_SETFL, libc::fcntl(p[0], libc::F_GETFL, 0) | libc::O_NONBLOCK);
             libc::fcntl(e[0], libc::F_SETFL, libc::fcntl(e[0], libc::F_GETFL, 0) | libc::O_NONBLOCK);
         }
-        Ok(WidgetFetch { pid, fd: p[0], err_fd: e[0], data: Vec::with_capacity(cap.min(64 * 1024)), err: Vec::new(), cap, started: std::time::Instant::now(), finished: false, code: 0 })
+        Ok(WidgetFetch { pid, fd: p[0], err_fd: e[0], data: Vec::with_capacity(cap.min(64 * 1024)), err: Vec::new(), cap, started: std::time::Instant::now(), timeout: FETCH_TIMEOUT, finished: false, code: 0 })
     }
 
     fn read_into(fd: i32, out: &mut Vec<u8>, cap: usize) {
@@ -1539,8 +1752,15 @@ impl WidgetFetch {
         }
     }
 
+    /// The fetch may take `secs` seconds in place of FETCH_TIMEOUT's 45 (a download of Grimoire's own package).
+    pub fn with_timeout(mut self, secs: u64) -> WidgetFetch {
+        self.timeout = std::time::Duration::from_secs(secs);
+        self
+    }
+
     /// curl's exit status after `tick` gave a failure it ended with (6, 7 and 28: no host, no connection,
-    /// no answer in time); 0 before, and for a fetch this side stopped (too large, too slow).
+    /// no answer in time); 28 too for a fetch this side stopped as too slow, so its callers read both as the
+    /// network's; 0 before, and for a fetch this side stopped as too large.
     pub fn exit_code(&self) -> i32 {
         self.code
     }
@@ -1558,11 +1778,17 @@ impl WidgetFetch {
         if !reaped {
             if self.data.len() >= self.cap {
                 self.stop();
-                return Some(Err("The answer is larger than the package manager accepts.".into()));
+                // TRANSLATORS: (Packages, an install's error; Settings > Updates) a file on the server is too large.
+                return Some(Err(tr("The answer is larger than the package manager accepts.").into()));
             }
-            if self.started.elapsed() >= FETCH_TIMEOUT {
+            if self.started.elapsed() >= self.timeout {
                 self.stop();
-                return Some(Err("The repository did not answer in time.".into()));
+                // (curl's own status for no answer in time)
+                self.code = 28;
+                // TRANSLATORS: (Packages, an install's error) the repository's server sent no answer before the
+                // fetch's time ran out. After a failed curl run, " (curl exited N)." and curl's own error text
+                // follow it, in English.
+                return Some(Err(tr("The repository did not answer in time.").into()));
             }
             return None;
         }
@@ -1577,11 +1803,20 @@ impl WidgetFetch {
         if code != 0 {
             let detail = self.err_text();
             let base = if code == 28 {
-                "The repository did not answer in time."
+                // TRANSLATORS: (Packages, an install's error) the repository's server sent no answer before the
+                // fetch's time ran out. After a failed curl run, " (curl exited N)." and curl's own error text
+                // follow it, in English.
+                tr("The repository did not answer in time.")
             } else if code == 127 {
-                "The Kindle has no curl to fetch packages with."
+                // TRANSLATORS: (Packages, an install's error) the device has no curl program, the fetcher packages
+                // are downloaded with. "curl" is a program's name, never translated. " (curl exited 127)."
+                // follows it, in English.
+                tr("The Kindle has no curl to fetch packages with.")
             } else {
-                "Could not fetch the repository"
+                // TRANSLATORS: (Packages, an install's error) a download from a package's repository failed. No
+                // full stop: " (curl exited N)." or " (curl exited N): " and curl's own error text follow it,
+                // in English.
+                tr("Could not fetch the repository")
             };
             return Some(Err(if detail.is_empty() { format!("{base} (curl exited {code}).") } else { format!("{base} (curl exited {code}): {detail}") }));
         }
@@ -1663,31 +1898,40 @@ pub fn widget_package_defs() -> Vec<&'static WidgetDef> {
 pub fn widget_manifest_url(input: &str) -> Result<(String, bool), String> {
     let input = input.trim();
     if input.is_empty() {
-        return Err("Enter a repository or a .yaml address.".into());
+        // TRANSLATORS: (Packages, an install's error) nothing was typed. ".yaml" is how a file's name ends.
+        return Err(tr("Enter a repository or a .yaml address.").into());
     }
     if input.len() > WIDGET_PKG_URL_MAX {
-        return Err("That address is too long.".into());
+        // TRANSLATORS: (Packages, an install's error) what was typed is longer than an address may be.
+        return Err(tr("That address is too long.").into());
     }
     if input.starts_with("https://") || input.starts_with("http://") {
         let path = input.split(['?', '#']).next().unwrap_or(input);
         if !path.to_ascii_lowercase().ends_with(".yaml") {
-            return Err("The address must end in .yaml.".into());
+            // TRANSLATORS: (Packages, an install's error) what was typed is an address of something else than a .yaml
+            // file.
+            return Err(tr("The address must end in .yaml.").into());
         }
         return Ok((input.to_string(), false));
     }
     if input.starts_with('/') {
-        return Err("Enter user/repo, not a path.".into());
+        // TRANSLATORS: (Packages, an install's error) what was typed begins with a slash. user/repo is how GitHub names
+        // a repository.
+        return Err(tr("Enter user/repo, not a path.").into());
     }
     let parts: Vec<&str> = input.split('/').collect();
     if parts.len() != 2 || parts.iter().any(|p| p.is_empty() || p.contains(' ')) {
-        return Err("Enter user/repo or an https .yaml address.".into());
+        // TRANSLATORS: (Packages, an install's error) what was typed is neither. user/repo is how GitHub names a
+        // repository.
+        return Err(tr("Enter user/repo or an https .yaml address.").into());
     }
     let user = parts[0];
     let repo = parts[1];
     if !user.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_' || b == b'.')
         || !repo.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_' || b == b'.')
     {
-        return Err("That GitHub name has a character it cannot have.".into());
+        // TRANSLATORS: (Packages, an install's error) what was typed has the form user/repo.
+        return Err(tr("That GitHub name has a character it cannot have.").into());
     }
     Ok((format!("https://raw.githubusercontent.com/{user}/{repo}/main/package.yaml"), true))
 }
@@ -1824,7 +2068,13 @@ spec:
         assert_eq!(p.platforms, ["all"]);
         assert_eq!(p.spec.size.default, (220, 160));
         assert_eq!(p.spec.size.mode, WidgetSizeMode::Resizable);
+        assert!(!p.spec.quick_refresh, "quick_refresh: false when absent");
         widget_package_validate(&p, 1860, 2480).unwrap();
+        // (quick_refresh read as status_bar is, issue #599)
+        for (line, want) in [("  quick_refresh: true\n", true), ("  quick_refresh: false\n", false)] {
+            let p = widget_package_parse(&manifest("com.example.test").replace("  minimizable: true\n", &format!("  minimizable: true\n{line}"))).unwrap();
+            assert_eq!(p.spec.quick_refresh, want, "{line}");
+        }
         // (a name that only begins as the state folder's or the manifest's does, and those names deeper in the path)
         for path in ["states/widget.bin", "state.bin", "package.yaml.bin", "dist/package.yaml", "dist/state/widget.bin", "Dist/Widget.BIN"] {
             let p = widget_package_parse(&manifest("com.example.test").replace("path: dist/widget.bin", &format!("path: {path}"))).unwrap();
@@ -2004,8 +2254,40 @@ spec:
     #[test]
     fn curl_is_started_with_the_rules_of_a_fetch_and_the_address_last() {
         let url = "https://example.org/w/package.yaml?a=[1-3]&b={x,y}";
-        assert_eq!(fetch_args(url), ["-q", "-fsSL", "-g", "--proto", "=https", "--proto-redir", "=https", "--max-redirs", "5", url]);
+        assert_eq!(fetch_args(url), ["-q", "-fsSL", "-g", "--tlsv1.2", "--proto", "=https", "--proto-redir", "=https", "--max-redirs", "5", url]);
         assert_eq!(FETCH_REDIRECTS_MAX, 5);
+    }
+
+    // A fetch that runs past its time is stopped, and reads as curl's own "no answer in time" (28), which the
+    // callers count as the network's: a stand-in curl that never answers, a one-second limit.
+    #[test]
+    fn a_fetch_past_its_time_reads_as_no_answer_in_time() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(format!("grimoire-widget-fetch-slow-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let stand_in = dir.join("curl");
+        std::fs::write(&stand_in, "#!/bin/sh\nexec sleep 30\n").unwrap();
+        std::fs::set_permissions(&stand_in, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let path = std::env::var_os("PATH").unwrap_or_default();
+        let mut first = std::ffi::OsString::from(&dir);
+        first.push(":");
+        first.push(&path);
+        std::env::set_var("PATH", &first);
+        let started = WidgetFetch::start("https://example.org/slow", 4096);
+        std::env::set_var("PATH", &path);
+        let mut fetch = started.unwrap_or_else(|e| panic!("{e}")).with_timeout(1);
+        let t0 = std::time::Instant::now();
+        let answer = loop {
+            if let Some(answer) = fetch.tick() {
+                break answer;
+            }
+            assert!(t0.elapsed() < std::time::Duration::from_secs(10), "the fetch was not stopped");
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        };
+        assert_eq!(answer.unwrap_err(), "The repository did not answer in time.");
+        assert_eq!(fetch.exit_code(), 28);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     // The fetcher starts curl with that list: a stand-in named curl, first on PATH for the start,
@@ -2017,7 +2299,7 @@ spec:
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let stand_in = dir.join("curl");
-        std::fs::write(&stand_in, "#!/bin/sh\nfor arg in \"$@\"; do printf '%s\\n' \"$arg\"; done\n").unwrap();
+        std::fs::write(&stand_in, "#!/bin/sh\nfor arg in \"$@\"; do printf '%s\\n' \"$arg\"; done\nprintf 'env %s %s %s\\n' \"$PATH\" \"${LANG-}\" \"${https_proxy-none}${GRIMOIRE_FETCH_LEAK-}\"\n").unwrap();
         std::fs::set_permissions(&stand_in, std::fs::Permissions::from_mode(0o755)).unwrap();
         let path = std::env::var_os("PATH").unwrap_or_default();
         let mut first = std::ffi::OsString::from(&dir);
@@ -2025,7 +2307,10 @@ spec:
         first.push(&path);
         let url = "https://example.org/w/package.yaml?a=[1-3]&b={x,y}";
         std::env::set_var("PATH", &first);
+        // (Grimoire's own environment never reaches curl: only CURL_ENV does)
+        std::env::set_var("GRIMOIRE_FETCH_LEAK", "leaked");
         let started = WidgetFetch::start(url, 4096);
+        std::env::remove_var("GRIMOIRE_FETCH_LEAK");
         std::env::set_var("PATH", &path);
         let mut fetch = started.unwrap_or_else(|e| panic!("{e}"));
         let answer = loop {
@@ -2035,7 +2320,9 @@ spec:
             std::thread::sleep(std::time::Duration::from_millis(5));
         };
         let answer = String::from_utf8(answer.unwrap()).unwrap();
-        assert_eq!(answer.lines().collect::<Vec<_>>(), fetch_args(url));
+        let mut lines: Vec<&str> = answer.lines().collect();
+        assert_eq!(lines.pop(), Some("env /usr/bin:/bin C none"));
+        assert_eq!(lines, fetch_args(url));
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -2093,8 +2380,9 @@ spec:
             assert_eq!(widget_package_validate(&at, 1860, 2480), Ok(()), "{field} of 1,023 bytes");
             let past = widget_package_parse(&good.replace(line, &format!("{field}: {}", text(1024)))).unwrap();
             assert_eq!(widget_package_validate(&past, 1860, 2480), Err(format!("`{field}` is longer than 1023 bytes")), "{field} of 1,024 bytes");
-            let far = widget_package_parse(&good.replace(line, &format!("{field}: {}", text(200_000)))).unwrap();
-            assert_eq!(widget_package_validate(&far, 1860, 2480), Err(format!("`{field}` is longer than 1023 bytes")), "{field} of 200,000 bytes");
+            // (one far longer is past the manifest reader's line limit, refused before any field is looked at)
+            let far = widget_package_parse(&good.replace(line, &format!("{field}: {}", text(200_000))));
+            assert_eq!(far.err(), Some(format!("a line longer than {YAML_LINE_MAX} bytes")), "{field} of 200,000 bytes");
         }
         // What an install writes into the index is what is read back: the four at their longest, whole.
         let root = std::env::temp_dir().join(format!("grimoire-widgetpkg-texts-{}", std::process::id()));
@@ -2112,7 +2400,7 @@ spec:
         assert_eq!((read[0].name.as_str(), read[0].author.as_str(), read[0].description.as_str()), (long(1023).as_str(), long(1023).as_str(), long(1023).as_str()));
         assert_eq!(read[0].version, version(1023));
         // (and a manifest with a longer one leaves the index as it was)
-        let e = widget_package_install(&m.replace("id: com.example.test", "id: com.example.other").replace(&format!("description: {}", long(1023)), &format!("description: {}", long(255_000))), b"test", "", 1860, 2480).unwrap_err();
+        let e = widget_package_install(&m.replace("id: com.example.test", "id: com.example.other").replace(&format!("description: {}", long(1023)), &format!("description: {}", long(4000))), b"test", "", 1860, 2480).unwrap_err();
         assert_eq!(e, "`description` is longer than 1023 bytes");
         assert_eq!(widget_package_index_load(), read);
         widget_catalog_invalidate();
@@ -2141,9 +2429,11 @@ spec:
         let _ = std::fs::remove_dir_all(&root);
         std::fs::create_dir_all(&root).unwrap();
         assert_eq!(store_init(root.to_str().unwrap()), 0);
-        // A package, and one whose id is that id with `.previous` after it: the second is not installed.
-        let it = widget_package_install(&manifest("com.example.test"), b"test", "", 1860, 2480).unwrap();
-        let e = widget_package_install(&manifest("com.example.test.previous"), b"test", "", 1860, 2480).unwrap_err();
+        // A package, and one whose id is that id with `.previous` after it: the second is not installed. (Both from
+        // one source: the saved data goes on with an update from the source it came from, issue #426.)
+        const SRC: &str = "https://github.com/example/test";
+        let it = widget_package_install(&manifest("com.example.test"), b"test", SRC, 1860, 2480).unwrap();
+        let e = widget_package_install(&manifest("com.example.test.previous"), b"test", SRC, 1860, 2480).unwrap_err();
         assert!(e.contains("`id` cannot end in `.previous`"), "{e}");
         assert!(!root.join("packages/widgets/com.example.test.previous").exists());
         // An update of the first keeps the replaced version in that folder, which is nobody else's; the index and
@@ -2151,7 +2441,7 @@ spec:
         let state = format!("{}/state", widget_package_dir(&it.id));
         std::fs::create_dir_all(&state).unwrap();
         std::fs::write(format!("{state}/session"), b"keep").unwrap();
-        widget_package_install(&manifest("com.example.test").replace("version: 1.2.0", "version: 1.3.0"), b"test", "", 1860, 2480).unwrap();
+        widget_package_install(&manifest("com.example.test").replace("version: 1.2.0", "version: 1.3.0"), b"test", SRC, 1860, 2480).unwrap();
         let kept = std::fs::read_to_string(root.join("packages/widgets/com.example.test.previous/package.yaml")).unwrap();
         assert!(kept.contains("version: 1.2.0") && kept.contains("id: com.example.test\n"));
         assert_eq!(std::fs::read(format!("{state}/session")).unwrap(), b"keep");

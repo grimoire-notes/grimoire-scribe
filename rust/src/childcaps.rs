@@ -44,7 +44,67 @@ pub fn child_margin(kind: BgKind) -> u64 {
         // Empty trash (bgwork_empty.rs): the names it was given (5,000 at most) and one folder's names at a time for
         // each level it is inside, nothing read from a file
         BgKind::EmptyTrash => 64 * MIB,
+        // handwriting's reading (hwrindex.rs): a recognizer's network as f32 (22 MB for the largest the Store would
+        // carry) and its language model with its cache, one page and its features
+        BgKind::ReadInk => 192 * MIB,
         _ => 256 * MIB,
+    }
+}
+
+/// The processor time a child of this kind may take, in seconds (RLIMIT_CPU, 2.4): far past what its work takes
+/// on the Kindle (a notebook's previews or its PDF, page by page, each page bounded by page.rs PAGE_COST_MAX), so
+/// it never ends a job that is getting somewhere, and a child that spins on a hostile file is ended instead of
+/// keeping the queue for hours. What a killed job had finished stays (previews, the mirror's pages); the job fails
+/// and the queue moves on. A worker a child starts (PDF, font, picture) is a process of its own: it inherits these
+/// limits and sets its own, lower ones (sandbox.rs), never above this hard limit (each budget is at least every
+/// worker's).
+pub fn child_cpu_budget(kind: BgKind) -> u64 {
+    const MIN: u64 = 60;
+    match kind {
+        BgKind::MirrorPdf => 60 * MIN,
+        BgKind::PagePreviews | BgKind::CompactPages | BgKind::PdfImport | BgKind::InkLedger => 30 * MIN,
+        BgKind::GraphLayout | BgKind::GraphLayoutAll => 10 * MIN,
+        // (a worker these exec sets its own, lower: a picture's 300 s, a slice's 60; under this hard limit, never above)
+        BgKind::Template | BgKind::ImportFolder | BgKind::FontCheck | BgKind::FilePreviews | BgKind::CopyFile | BgKind::EmptyTrash | BgKind::PackagePictures => 10 * MIN,
+        BgKind::PageTemplate => 30 * MIN,
+        // (a slice of 20 s by the clock; on the Kindle the processor's share of it, a little more with the reader)
+        BgKind::ReadInk => 10 * MIN,
+    }
+}
+/// A share render child's processor time (one page's PNG, a zip of raw pages, a picture): seconds.
+pub const SHARE_CHILD_CPU: u64 = 5 * 60;
+
+/// Puts RLIMIT_CPU on this process (in a child, right after the fork): `secs` soft, which ends it, and a few
+/// seconds more hard, never above a hard limit already set nor over a lower one. Live view's viewers take none:
+/// they serve a session as long as it is open, and their work is the UI's frame, which they only read. Returns
+/// the soft limit that took, None where none did.
+pub fn child_cpu_apply(secs: u64) -> Option<u64> {
+    #[cfg(any(target_os = "linux", feature = "linux-kernel"))]
+    {
+        let mut was = libc::rlimit { rlim_cur: 0, rlim_max: 0 };
+        // SAFETY: getrlimit writes one rlimit into was, which we own.
+        if unsafe { libc::getrlimit(libc::RLIMIT_CPU, &mut was) } != 0 {
+            return None;
+        }
+        let soft = secs as libc::rlim_t;
+        if was.rlim_cur != libc::RLIM_INFINITY && was.rlim_cur <= soft {
+            return Some(was.rlim_cur as u64); // (as low already)
+        }
+        let hard = if was.rlim_max == libc::RLIM_INFINITY { soft + 5 } else { (soft + 5).min(was.rlim_max) };
+        if soft > hard {
+            return None;
+        }
+        let r = libc::rlimit { rlim_cur: soft, rlim_max: hard };
+        // SAFETY: setrlimit reads one rlimit from r.
+        if unsafe { libc::setrlimit(libc::RLIMIT_CPU, &r) } == 0 {
+            return Some(secs);
+        }
+        None
+    }
+    #[cfg(not(any(target_os = "linux", feature = "linux-kernel")))]
+    {
+        let _ = secs;
+        None
     }
 }
 
@@ -110,6 +170,8 @@ pub fn child_vm_bytes() -> Option<u64> {
 /// Puts the caps on this process (in a child, right after the fork): best effort, each by itself, and
 /// the soft limit only, never above the hard one nor over a lower one already set. Returns what took.
 pub fn child_caps_apply(margin: u64) -> ChildCaps {
+    // (no child keeps a copy of the link's keys: link.rs)
+    crate::link::wipe_in_child(crate::link::Keep::Nothing);
     #[cfg(feature = "sim")]
     let read = if std::env::var_os("GRIMOIRE_CAPS_NO_STATM").is_some() { None } else { child_vm_bytes() };
     #[cfg(not(feature = "sim"))]
@@ -158,5 +220,27 @@ fn child_caps_probe(took: &ChildCaps) {
     let Some(path) = std::env::var_os("GRIMOIRE_CAPS_PROBE") else { return };
     if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(path) {
         let _ = writeln!(f, "oom={} as={}", took.oom_adj, took.as_bytes.map_or(-1, |v| v as i64));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // Every child's processor budget is at least each worker's own limit (a worker sets its soft limit and five
+    // seconds more hard, and a hard limit is never raised), and long enough that no real job is ended by it.
+    #[test]
+    fn every_childs_cpu_budget_holds_each_workers_own() {
+        use crate::sandbox::s1::*;
+        let workers = SLICE_CPU_SECS.max(PICTURE_CPU_SECS).max(FONT_CPU_SECS);
+        let kinds = [
+            BgKind::MirrorPdf, BgKind::CompactPages, BgKind::Template, BgKind::ImportFolder, BgKind::GraphLayout, BgKind::PagePreviews,
+            BgKind::GraphLayoutAll, BgKind::PdfImport, BgKind::FontCheck, BgKind::FilePreviews, BgKind::CopyFile, BgKind::PageTemplate,
+            BgKind::PackagePictures, BgKind::EmptyTrash, BgKind::InkLedger, BgKind::ReadInk,
+        ];
+        for k in kinds {
+            assert!(child_cpu_budget(k) >= workers && child_cpu_budget(k) >= 600, "{k:?}");
+        }
+        assert!(SHARE_CHILD_CPU >= workers);
     }
 }

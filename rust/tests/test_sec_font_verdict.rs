@@ -329,7 +329,7 @@ fn the_verdict_is_kept_in_grimoires_own_folder() {
     check!(names(&format!("{tag}/fonts")) == vec![format!("{key:016x}.font")]);
     let text = std::fs::read_to_string(format!("{tag}/fonts/{key:016x}.font")).unwrap_or_default();
     let lines: Vec<&str> = text.lines().collect();
-    check!(lines.first() == Some(&"grimoire-font 2"));
+    check!(lines.first() == Some(&"grimoire-font 3"));
     check!(lines.get(1) == Some(&format!("hash={}", hex32(&sha256(&font))).as_str()));
     check!(lines.get(2) == Some(&format!("size={}", font.len()).as_str()));
     for dir in [state.clone(), tag.clone(), format!("{tag}/fonts")] {
@@ -665,7 +665,7 @@ fn without_a_folder_of_its_own_the_cache_keeps_verdicts() {
     let key = key_of("Mine.ttf");
     let cache = format!("{r}/fonts/.cache");
     check!(names(&cache) == vec![format!("{key:016x}.font"), format!("{key:016x}.pgm")]);
-    check!(std::fs::read_to_string(format!("{cache}/{key:016x}.font")).is_ok_and(|t| t.starts_with("grimoire-font 2\nhash=")));
+    check!(std::fs::read_to_string(format!("{cache}/{key:016x}.font")).is_ok_and(|t| t.starts_with("grimoire-font 3\nhash=")));
     check!(loads("Mine.ttf") == Ok("overprint"));
     for dir in [cache.clone(), format!("{r}/fonts"), r.clone()] {
         chmod(&dir, 0o777);

@@ -109,7 +109,7 @@ fn whatever_a_module_draws_lands_in_its_body() {
     let letters = [b'W'; 200];
     for (i, (name, ops)) in passes().into_iter().enumerate() {
         let mut rt = installed(&format!("test.body.{i}"), &BOTH, &module(&ops, &[], &[(16, &letters)]));
-        for theme in [UiTheme::Gothic, UiTheme::Classic] {
+        for theme in UiTheme::ALL {
             ui_set_theme(theme);
             let before = patterned(700, 600);
             let mut c = before.clone();
@@ -1102,7 +1102,7 @@ fn the_text_a_widgets_frame_shows_is_at_most_256_bytes() {
         let f = frame_of(&id);
         let (reason, said) = f.says().unwrap();
         let body = f.body_rect();
-        for theme in [UiTheme::Gothic, UiTheme::Classic] {
+        for theme in UiTheme::ALL {
             ui_set_theme(theme);
             let before = patterned(700, 600);
             let mut c = before.clone();

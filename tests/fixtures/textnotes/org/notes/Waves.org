@@ -1,0 +1,20 @@
+:PROPERTIES:
+:ID:       5f0c2a8e-1b7d-4c3e-9a61-2d84f0b7c913
+:END:
+#+title: Waves
+#+filetags: :physics:
+
+* Sound
+A *pressure* wave; see [[id:7a1e0c44-3b9f-4d21-8e5a-c0d6f1a2b3c4][Pitch]].
+** TODO Read about /resonance/ :reading:
+#+begin_src python
+* not a heading
+#+end_src
+| Note | Hz  |
+|------+-----|
+| A4   | 440 |
+- [ ] tune the strings
+# a comment
+-----
+- [-] half done
+** DONE _Echo_ and +noise+

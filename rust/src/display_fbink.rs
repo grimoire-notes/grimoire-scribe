@@ -155,6 +155,10 @@ struct State {
     /// refresh waits for it (a GC16 followed straight by a DU with no fence tears the first refresh:
     /// FBInk's fbink_cmd.c beside the activity bar, and the lasso drag's first strips after a clean).
     g_fence_gray: bool,
+    /// display_quick: the next present, if it is a fast refresh, goes out as A2 (issue #599); taken by that present
+    g_quick_next: bool,
+    /// the fast refreshes sent as A2, for the stats line
+    g_quick_count: i32,
     /// display_skip_overlay
     g_overlay: Rect,
     /// display_skip_status
@@ -221,6 +225,8 @@ impl State {
             g_live: false,
             g_live_area: RECT_EMPTY,
             g_fence_gray: false,
+            g_quick_next: false,
+            g_quick_count: 0,
             g_overlay: RECT_EMPTY,
             g_status: RECT_EMPTY,
             g_settles: SettleCounts::default(),
@@ -658,6 +664,11 @@ pub fn display_power_reset() {
         qlog!("display: reset after ownership change: pen mode off -> %d, auto REAGL off -> %d",
             rc, fbink_mtk_toggle_auto_reagl(s.g_fd, false));
     });
+}
+
+/// display.rs display_quick: the next present, if it is a fast refresh and pen mode is off, goes out as A2.
+pub fn display_quick(on: bool) {
+    with(|s| s.g_quick_next = on);
 }
 
 pub fn display_live_ink(on: bool) {
@@ -1104,8 +1115,9 @@ fn send_refresh(s: &mut State, r: Rect, mode: RefreshMode, wfm: i32, flashing: b
     if now_ms().wrapping_sub(s.g_stats_at) > 30000 {
         s.g_stats_at = now_ms();
         qlog!(
-            "display: refreshes so far: fast %d, ui %d, full %d, clean %d, failed %d",
+            "display: refreshes so far: fast %d (as A2 %d), ui %d, full %d, clean %d, failed %d",
             s.g_count[0],
+            s.g_quick_count,
             s.g_count[1],
             s.g_count[2],
             s.g_count[3],
@@ -1124,6 +1136,7 @@ fn send_refresh(s: &mut State, r: Rect, mode: RefreshMode, wfm: i32, flashing: b
 }
 
 pub fn display_present(screen: &Canvas, r: Rect, mode: RefreshMode) {
+    let quick = with(|s| std::mem::take(&mut s.g_quick_next)); // (it holds for this one present, sent or not)
     let Some(r) = with(|s| {
         if s.g_fd < 0 {
             return None;
@@ -1185,11 +1198,17 @@ pub fn display_present(screen: &Canvas, r: Rect, mode: RefreshMode) {
         // (Clean: a flashing GC16 update of the rect alone, every pixel in it driven, as KOReader's
         // "flashui" refreshes are; Full flashes the whole panel)
         let flashing = mode == RefreshMode::Full || mode == RefreshMode::Clean;
+        // (a quick one as A2, but never in pen mode, which takes DU alone)
+        let quick = quick && mode == RefreshMode::Fast && !s.g_pen_mode;
         let wfm = match mode {
+            RefreshMode::Fast if quick => ffi::GRIM_WFM_A2,
             RefreshMode::Fast => ffi::GRIM_WFM_DU,
             RefreshMode::Ui => ffi::GRIM_WFM_GL16,
             RefreshMode::Full | RefreshMode::Clean => ffi::GRIM_WFM_GC16,
         };
+        if quick {
+            s.g_quick_count = s.g_quick_count.wrapping_add(1);
+        }
         let whole_frame = rect_contains_rect(r, Rect { x: 0, y: 0, w: s.LW, h: s.LH });
         let mut r = if mode == RefreshMode::Full { Rect { x: 0, y: 0, w: s.PW, h: s.PH } } else { fb_rect(s, r) };
         let padded = s.g_pen_cfg != PenCfg::Direct;

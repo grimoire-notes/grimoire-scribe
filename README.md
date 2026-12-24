@@ -19,8 +19,8 @@ carved-stone frames and pointed arches (a plain **Classic** style is one tap awa
 
 Free software under the GPL-3.0. Not affiliated with or endorsed by Amazon.
 
-Grimoire also runs on the Supernote Manta, in beta, and Supernote Nomad support is coming soon
-(see [Supernote](#supernote)).
+<sub>Grimoire also runs on the Supernote Manta (stable) and the Supernote Nomad (included, not yet
+considered stable): see [Supernote](#supernote).</sub>
 
 <p>
 <img src="docs/screens/demo-vase.png" width="32%" alt="A vase shaded with the pencil and charcoal">
@@ -41,6 +41,11 @@ Grimoire also runs on the Supernote Manta, in beta, and Supernote Nomad support 
 
 The pages above were drawn on a Kindle Scribe in Grimoire; the last picture is Live view, the
 Kindle's screen in a computer's browser as you write.
+
+> **Pre-release 2.4.0-beta.1.** The first beta of 2.4: Grimoire is in daily use on a Kindle Scribe, and
+> every build passes several hundred automated checks, but it is a beta: it autosaves every stroke and
+> keeps damaged files instead of overwriting them, and you should still copy your notebooks off now and
+> then (Share makes that one click).
 
 ## Why Grimoire
 
@@ -84,9 +89,10 @@ updating; most people keep OTA updates blocked.
 ## Supernote
 
 [Grimoire for Supernote](https://github.com/grimoire-notes/grimoire-supernote) is Grimoire on
-Supernote tablets, with its own releases and install steps. The **Supernote Manta** build is a beta,
-built on this repo's 2.3.0-beta.2. **Supernote Nomad support is coming soon.** Questions and
-problems with the Supernote build go to that repo's issues.
+Supernote tablets, with its own releases and install steps, released alongside this repo's
+versions. Questions and problems with the Supernote build go to that repo's issues.
+
+<sub>Supernote Manta: stable. Supernote Nomad: included, not yet considered stable.</sub>
 
 ## License and credits
 

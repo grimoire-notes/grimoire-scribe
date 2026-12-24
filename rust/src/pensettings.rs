@@ -2,8 +2,9 @@
 //! tweakable parameter, a live pressure curve, a raw-vs-mapped readout, and a test pad that
 //! draws with the tool being tuned.
 
-use crate::globalui::{gui_gothic, gui_head_h, gui_margin, gui_page_title_px, gui_row_min_h, gui_status_h, gui_top_button_h};
+use crate::globalui::{gui_ground, gui_head_h, gui_margin, gui_page_title_px, gui_row_min_h, gui_status_h, gui_top_button_h};
 use crate::prelude::*;
+use crate::theme::LongTitle;
 use std::f32::consts::PI;
 use std::rc::Rc;
 
@@ -138,53 +139,52 @@ fn draw_graph(a: &mut App) {
     let g = s.graph;
     let p = &settings.tools[s.tab.0 as usize];
     // Clear enough margin for the live dot (it can sit on the graph's edge).
-    canvas_fill(c, rect_inflate(g, ui_px(26.0)), 255);
-    canvas_rect_outline(c, g, ui_px(3.0), 0);
+    gui_ground(c, c.w, c.h, rect_inflate(g, ui_px(26.0)));
+    canvas_rect_outline(c, g, ui_stroke(ui_px(3.0)), 0);
     // Quarter grid.
     for i in 1..4 {
-        canvas_hline(c, g.x, g.x + g.w, g.y + g.h * i / 4, 1, 200);
-        canvas_vline(c, g.x + g.w * i / 4, g.y, g.y + g.h, 1, 200);
+        ui_divider(c, g.x, g.x + g.w, g.y + g.h * i / 4, 1, 200);
+        ui_divider_v(c, g.x + g.w * i / 4, g.y, g.y + g.h, 1, 200);
     }
     // Deadzone + "full at" markers.
     let fx = g.x + (p.pressure_floor * g.w as f32) as i32;
     let cx = g.x + (p.pressure_ceiling * g.w as f32) as i32;
     let mut y = g.y;
     while y < g.y + g.h {
-        canvas_vline(c, fx, y, y + ui_px(12.0), ui_px(3.0), 120);
-        canvas_vline(c, cx, y, y + ui_px(12.0), ui_px(3.0), 120);
+        for x in [fx, cx].into_iter().filter(|&x| ui_plot_marks(g, x)) {
+            canvas_vline(c, x, y, y + ui_px(12.0), ui_stroke(ui_px(3.0)), ui_gray(120));
+        }
         y += ui_px(24.0);
     }
-    let (mut px, mut py) = (0.0f32, 0.0f32);
-    for i in 0..=64 {
-        let x = i as f32 / 64.0;
-        let y = brush_pressure(p, x);
-        // (g.x + x * g.w and g.y + g.h - y * g.h: the product is contracted with the sum, see fmla)
-        let sx = fmla(x, g.w as f32, g.x as f32);
-        let sy = fmla(-y, g.h as f32, (g.y + g.h) as f32);
-        if i != 0 {
-            canvas_line_aa(c, px, py, sx, sy, ui_px(6.0) as f32, 0);
-        }
-        px = sx;
-        py = sy;
-    }
+    ui_plot_frame(c, g, ui_px(3.0));
+    let curve: Vec<(f32, f32)> = (0..=64)
+        .map(|i| {
+            let x = i as f32 / 64.0;
+            let y = brush_pressure(p, x);
+            // (g.x + x * g.w and g.y + g.h - y * g.h: the product is contracted with the sum, see fmla)
+            (fmla(x, g.w as f32, g.x as f32), fmla(-y, g.h as f32, (g.y + g.h) as f32))
+        })
+        .collect();
+    ui_poly(c, &curve, ui_px(6.0) as f32, 0);
     if s.live_raw >= 0.0 {
         let y = brush_pressure(p, s.live_raw);
-        canvas_disc_aa(c, fmla(s.live_raw, g.w as f32, g.x as f32), fmla(-y, g.h as f32, (g.y + g.h) as f32), ui_px(18.0) as f32, 0, 1.0);
-        canvas_disc_aa(c, fmla(s.live_raw, g.w as f32, g.x as f32), fmla(-y, g.h as f32, (g.y + g.h) as f32), ui_px(8.0) as f32, 255, 1.0);
+        let (lx, ly) = (fmla(s.live_raw, g.w as f32, g.x as f32), fmla(-y, g.h as f32, (g.y + g.h) as f32));
+        ui_disc(c, lx, ly, ui_px(18.0) as f32, 0);
+        ui_disc(c, lx, ly, ui_px(8.0) as f32, 255);
     }
     let ss = ui_small_size();
     // TRANSLATORS: the axes of Pen feel's pressure graph: under it, how hard the pen presses; over
     // it, how much ink that puts down. Up to 570 px at 34 px (the test pad starts there).
-    font_draw(c, FontFace::Regular, ss, g.x, g.y + g.h + ui_px(44.0), tr("pen pressure"), 60);
+    font_draw(c, FontFace::Regular, ss, g.x, g.y + g.h + ui_px(44.0), tr("pen pressure"), ui_gray(60));
     // TRANSLATORS: over Pen feel's pressure graph (see pen pressure): how much ink.
-    font_draw(c, FontFace::Regular, ss, g.x, g.y - ui_px(14.0), tr("ink"), 60);
+    font_draw(c, FontFace::Regular, ss, g.x, g.y - ui_px(14.0), tr("ink"), ui_gray(60));
 }
 
 fn draw_readout(a: &mut App) {
     let dpi = a.dpi;
     let App { screen: c, settings, ps, .. } = &mut *a;
     let s = ps.as_deref().expect("Pen feel's state");
-    canvas_fill(c, s.readout, 255);
+    gui_ground(c, c.w, c.h, s.readout);
     let p = &settings.tools[s.tab.0 as usize];
     let mut line = String::new();
     if s.live_raw < 0.0 {
@@ -330,7 +330,7 @@ fn pad_targets_seed(a: &mut App) {
     // The source was written at 300 dpi. Fit its ink, without its page's empty margins or paper.
     let mut ink = RECT_EMPTY;
     for s in p.strokes.iter() {
-        let r = brush_max_radius(stroke_render_tool(s), &s.params, 300.0) + 2.0;
+        let r = brush_max_radius(stroke_render_tool(s), stroke_tip(s), &s.params, 300.0) + 2.0;
         for pt in s.pts.iter() {
             ink = rect_union(ink, rect_from_points(pt.x, pt.y, pt.x, pt.y, r));
         }
@@ -548,7 +548,11 @@ fn draw_all(a: &mut App) {
     // it, as Classic's header draws one (gui_page_title).
     let title_r = header_title_rect(aw);
     let mut title_px = 0.0;
-    if gui_gothic() && font_measure(FontFace::Title, gui_page_title_px(), &title) > title_r.w {
+    let cut = match spec().long_title {
+        LongTitle::Cut => font_measure(FontFace::Title, gui_page_title_px(), &title) > title_r.w,
+        LongTitle::Shrinks => false,
+    };
+    if cut {
         let px = font_fit_px(FontFace::Title, gui_page_title_px(), ui_small_size(), &title, title_r.w);
         title_px = if px > 0.0 { px } else { ui_small_size() };
     }
@@ -601,12 +605,13 @@ fn draw_all(a: &mut App) {
         // The tools are one card divided into segments, not a row of separate cards: the tool in
         // use is the strip's dark segment, and one rule separates each two.
         let strip = Rect { x: m, y: ty, w: aw - 2 * m, h: tabh };
-        let sel = TOOL_ORDER.iter().position(|&t| t == s.tab).map(|i| i as i32).unwrap_or(-1);
+        // (the Highlighter's tab is its tips', the Shader's among them: 2.4, #400; the title names the one shown)
+        let sel = TOOL_ORDER.iter().position(|&t| t == picker_tool(s.tab)).map(|i| i as i32).unwrap_or(-1);
         let segs = crate::library::settings_strip(c, strip, TOOL_ORDER.len() as i32, sel);
         for (i, &t) in TOOL_ORDER.iter().enumerate() {
             let r = segs[i];
             // With this many tools the tabs are icons only; the title names the selected one.
-            let on = s.tab == t;
+            let on = picker_tool(s.tab) == t;
             ui_icon(c, ui_tool_icon(t.0), rect_inflate(r, -ui_px(14.0)), if on { 255 } else { 0 });
             hits_add(&mut s.hits, r, H_TAB, t.0);
         }
@@ -629,12 +634,12 @@ fn draw_all(a: &mut App) {
         let r = Rect { x: pad.x, y: pad.y - ui_px(14.0) - font_ascent(FontFace::Regular, ui_small_size()) - lh, w: pad.w, h: 2 * lh };
         let one = font_measure(FontFace::Regular, ui_small_size(), pad_label) <= pad.w;
         if one {
-            font_draw(&mut a.screen, FontFace::Regular, ui_small_size(), pad.x, pad.y - ui_px(14.0), pad_label, 60);
+            font_draw(&mut a.screen, FontFace::Regular, ui_small_size(), pad.x, pad.y - ui_px(14.0), pad_label, ui_gray(60));
         } else {
-            ui_text(&mut a.screen, FontFace::Regular, ui_small_size(), ui_small_size(), r, pad_label, 2, false, 60);
+            ui_text(&mut a.screen, FontFace::Regular, ui_small_size(), ui_small_size(), r, pad_label, 2, false, ui_gray(60));
         }
     } else {
-        font_draw(&mut a.screen, FontFace::Regular, ui_small_size(), pad.x, pad.y - ui_px(14.0), pad_label, 60);
+        font_draw(&mut a.screen, FontFace::Regular, ui_small_size(), pad.x, pad.y - ui_px(14.0), pad_label, ui_gray(60));
     }
     draw_readout(a);
     // Sliders.
@@ -643,7 +648,7 @@ fn draw_all(a: &mut App) {
     let mut y;
     if lay.fit == PenFit::Roomy {
         y = st(a).readout.y + st(a).readout.h + ui_px(30.0);
-        canvas_hline(&mut a.screen, m, aw - m, y, ui_px(3.0), 0);
+        ui_part_rule(&mut a.screen, m, aw - m, y, ui_px(3.0));
         y += ui_px(16.0);
         let avail = ah - y - ui_px(190.0); // (the foot: Reset tool, as Settings' pages leave it)
         let mut count = 0;
@@ -739,8 +744,8 @@ fn draw_all(a: &mut App) {
         return;
     }
     // What the eraser does (settings.ini eraser_mode; its button in the editor, the pen's eraser
-    // end, the pen's button set to erase): two choices right of the row's name, where a slider row
-    // has its name and its track.
+    // end, the pen's button set to erase): three choices right of the row's name, where a slider row
+    // has its name and its track (Area, the third, since 2.4).
     let eraser_mode = a.settings.eraser_mode;
     let App { screen: c, ps, .. } = &mut *a;
     let s = ps.as_deref_mut().expect("Pen feel's state");
@@ -748,28 +753,34 @@ fn draw_all(a: &mut App) {
     let row = if short { Rect { x: lay.list.x, y: y + ui_px(24.0), w: lay.list.w, h: ui_px(120.0) } } else { Rect { x: m, y: y + ui_px(24.0), w: aw - 2 * m, h: ui_px(120.0) } };
     let name_w = row.w * 42 / 100;
     // TRANSLATORS: Pen feel's eraser tab: the name of the row that picks how the eraser works, left
-    // of its two choices, as a slider's name is left of it (720 px at 44 px, or two lines at 34 px).
+    // of its three choices, as a slider's name is left of it (720 px at 44 px, or two lines at 34 px).
     let name = tr("Eraser:");
     ui_text(c, FontFace::Regular, ui_text_size(), ui_small_size(), Rect { x: row.x, y: row.y, w: name_w - ui_px(16.0), h: row.h }, name, 2, false, 0);
-    const MODES: [&str; 2] = [
-        // TRANSLATORS: the first choice of Pen feel's Eraser row: the eraser takes every stroke it
-        // touches away whole (as before 1.1). 468 px at 44 px, or two lines at 34 px.
+    const MODES: [&str; 3] = [
+        // TRANSLATORS: the first choice of Pen feel's Eraser row of three: the eraser takes every
+        // stroke it touches away whole (as before 1.1). 308 px at 44 px on a Scribe upright, or two
+        // lines at 34 px; 163 px in the narrowest window, two lines at 34 px.
         nc_("eraser", "Whole strokes"),
         // TRANSLATORS: the second choice of Pen feel's Eraser row: the eraser takes away only what
-        // it touches, as white ink does, keeping the paper's lines (468 px at 44 px).
+        // it touches, as white ink does, keeping the paper's lines (308 px at 44 px, 163 px narrowest).
         nc_("eraser", "Precise"),
+        // TRANSLATORS: the third choice of Pen feel's Eraser row (2.4): the eraser draws a loop, and
+        // what the loop goes around is erased when the pen lifts (308 px at 44 px, 163 px narrowest).
+        nc_("eraser", "Area"),
     ];
-    // The two choices are one card divided into segments, as the tools are: the one in use is its
-    // dark segment, and one rule separates them.
+    // The three choices are one card divided into segments, as the tools are: the one in use is its
+    // dark segment, and a rule separates each from the next.
     let strip = Rect { x: row.x + name_w, y: row.y, w: row.w - name_w, h: row.h };
-    let segs = crate::library::settings_strip(c, strip, 2, eraser_mode);
-    for i in 0..2 {
+    let segs = crate::library::settings_strip(c, strip, MODES.len() as i32, eraser_mode);
+    let labels: Vec<_> = MODES.iter().zip(&segs).map(|(name, r)| (c_("eraser", name), r.w - ui_px(32.0))).collect();
+    let px = ui_choices_px(FontFace::Caps, ui_text_size(), ui_small_size(), &labels);
+    for i in 0..MODES.len() as i32 {
         let r = segs[i as usize];
         let on = eraser_mode == i;
         ui_text(
             c,
             FontFace::Caps,
-            ui_text_size(),
+            px,
             ui_small_size(),
             rect_inflate(r, -ui_px(16.0)),
             c_("eraser", MODES[i as usize]),
@@ -784,15 +795,18 @@ fn draw_all(a: &mut App) {
     let mut note = tr("The eraser removes whole strokes; harder pressure = bigger reach.");
     // TRANSLATORS: under Pen feel's Eraser row while the precise eraser is picked (1760 px at 44 px).
     if eraser_mode == 1 { note = tr("The eraser takes away only what it touches; harder pressure = bigger reach."); }
+    // TRANSLATORS: under Pen feel's Eraser row while Area is picked (1760 px at 44 px): in a notebook the eraser
+    // draws a loop, and what it goes around is erased when the pen lifts; this test pad tries it as Whole strokes.
+    if eraser_mode == 2 { note = tr("The eraser erases what a loop drawn with it goes around; this pad takes whole strokes."); }
     if short {
         // (the sliders' column: a note longer than it drops to the smaller size, then to more lines)
         let lh = font_ascent(FontFace::Regular, ui_small_size()) + font_descent(FontFace::Regular, ui_small_size());
         let one = font_fit_px(FontFace::Regular, ui_text_size(), ui_small_size(), note, row.w) > 0.0;
         let r = Rect { x: row.x, y: y + ui_px(30.0), w: row.w, h: if one { ui_px(80.0) } else { 3 * lh } };
-        ui_text(c, FontFace::Regular, ui_text_size(), ui_small_size(), r, note, 3, false, 60);
+        ui_text(c, FontFace::Regular, ui_text_size(), ui_small_size(), r, note, 3, false, ui_gray(60));
         s.eraser_note = r;
     } else {
-        font_draw_left(c, FontFace::Regular, ui_text_size(), Rect { x: m, y: y + ui_px(30.0), w: aw - 2 * m, h: ui_px(80.0) }, note, 60);
+        font_draw_left(c, FontFace::Regular, ui_text_size(), Rect { x: m, y: y + ui_px(30.0), w: aw - 2 * m, h: ui_px(80.0) }, note, ui_gray(60));
         s.eraser_note = Rect { x: m, y: y + ui_px(30.0), w: aw - 2 * m, h: ui_px(80.0) };
     }
 }
@@ -1004,8 +1018,9 @@ fn pad_sample(a: &mut App, ev: &InEvent, first: bool) {
 
 /// Pen feel's own button and Close menu: Back
 /// A controller's Pen feel button (the editor's opened it) or Close menu: Back, while nothing is held.
-// A keyboard's 1 to 9, 0 and E (2.0.0-beta.2): that pen's tab, the picker's order as on a page; Esc (back) as
-// Back. Ctrl+S writes the settings now.
+// A keyboard's 1 to 9, 0 and E (2.0.0-beta.2): that pen's tab, the picker's order as on a page (the Highlighter's
+// shows its tip in use; tool:shader, bound by name, the Shader's, 2.4, #400); Esc (back) as Back. Ctrl+S writes the
+// settings now.
 pub fn pensettings_shortcut(a: &mut App, action: i32) -> bool {
     let tool = (SHORTCUT_TOOL_BASE..SHORTCUT_TOOL_BASE + TOOL_COUNT as i32).contains(&action);
     if !tool && !matches!(action, SHORTCUT_PEN_FEEL | SHORTCUT_CLOSE_MENU | SHORTCUT_BACK | SHORTCUT_SAVE) {
@@ -1022,6 +1037,7 @@ pub fn pensettings_shortcut(a: &mut App, action: i32) -> bool {
     }
     if tool {
         let t = ToolKind(action - SHORTCUT_TOOL_BASE);
+        let t = if t == TOOL_SHADER { t } else { settings_tool_pen(&a.settings, t) };
         if st(a).tab != t {
             show_tab(a, t);
         }
@@ -1181,7 +1197,11 @@ pub fn pensettings_event(a: &mut App, ev: &InEvent) {
             let to = if s.ret == ScreenId::Penset { ScreenId::Library } else { s.ret };
             app_switch(a, to);
         }
-        H_TAB => show_tab(a, ToolKind(h.arg)),
+        // (the Highlighter's tab: the values of its tip in use, its edge's or the Shader's, 2.4, #400)
+        H_TAB => {
+            let t = settings_tool_pen(&a.settings, ToolKind(h.arg));
+            show_tab(a, t);
+        }
         H_RESET => {
             let tab = st(a).tab;
             tool_params_default(tab, &mut a.settings.tools[tab.0 as usize]);
@@ -1365,11 +1385,11 @@ pub fn pensettings_probe(a: &mut App, key: &str, out: &mut String, cap: usize) -
             let mut title = String::new();
             csnprintf!(&mut title, 128, tr("Pen feel: %s"), tool_label(s.tab));
             let px = if s.title_px > 0.0 { s.title_px } else { gui_page_title_px() };
-            let cut = if s.title_px > 0.0 || gui_gothic() {
-                font_measure(FontFace::Title, px, &title) > header_title_rect(screen.w).w
-            } else {
+            let w = header_title_rect(screen.w).w;
+            let cut = match spec().long_title {
+                LongTitle::Cut => font_measure(FontFace::Title, px, &title) > w,
                 // (Classic's header takes a smaller step, down to the small size, before it cuts)
-                font_fit_px(FontFace::Title, px, ui_small_size(), &title, header_title_rect(screen.w).w) <= 0.0
+                LongTitle::Shrinks => font_fit_px(FontFace::Title, px, ui_small_size(), &title, w) <= 0.0,
             };
             csnprintf!(out, cap, "%d", cut as i32);
             return 0;
@@ -1479,6 +1499,70 @@ mod tests {
                 }
             }
         }
+    }
+
+    // The Eraser row's three choices (Area since 2.4, issue #399) fit their segments, and the row's name and note
+    // theirs, at every screen size the scenarios test, upright and sideways, in every look and language, with each
+    // choice picked: drawn, the fit check (font_set_overflow_hook, make l10n-check's) hears of none of them cut
+    // short, and nothing on the screen overlaps (clashes). The room each choice has prints with --nocapture.
+    #[test]
+    fn the_eraser_rows_three_choices_fit() {
+        thread_local! {
+            static CUTS: std::cell::RefCell<Vec<String>> = const { std::cell::RefCell::new(Vec::new()) };
+        }
+        fn hear(text: &str, _need: i32, _have: i32) {
+            CUTS.with(|c| c.borrow_mut().push(text.to_string()));
+        }
+        ui_init(300.0);
+        assert_eq!(font_init(), 0);
+        font_set_overflow_hook(Some(hear));
+        const STYLES: [(UiTheme, usize); 6] =
+            [(UiTheme::Gothic, 0), (UiTheme::Classic, 0), (UiTheme::Classic, 1), (UiTheme::Classic, 2), (UiTheme::Classic, 3), (UiTheme::Retro, 4)];
+        let langs: Vec<&str> = (0..crate::i18n::i18n_language_count()).filter_map(crate::i18n::i18n_language_code).collect();
+        for (w, h) in [(1860, 2480), (1986, 2648), (1404, 1872)] {
+            for (w, h) in [(w, h), (h, w)] {
+                let mut a = App { w, h, dpi: 300.0, ..Default::default() };
+                assert_eq!(canvas_init(&mut a.screen, w, h), 0);
+                settings_default(&mut a.settings);
+                pensettings_init(&mut a);
+                st(&mut a).tab = TOOL_ERASER;
+                for (theme, family) in STYLES {
+                    ui_set_theme(theme);
+                    font_set_family(family);
+                    for &lang in &langs {
+                        i18n_set(lang);
+                        for mode in 0..3 {
+                            a.settings.eraser_mode = mode;
+                            CUTS.with(|c| c.borrow_mut().clear());
+                            pensettings_enter(&mut a);
+                            let s = st(&mut a);
+                            let segs: Vec<Rect> = s.hits.h.iter().filter(|x| x.id == H_ERASER_MODE).map(|x| x.r).collect();
+                            assert_eq!(segs.len(), 3, "{w}x{h}");
+                            assert!(rect_contains_rect(s.eraser_row, segs[0]) && rect_contains_rect(s.eraser_row, segs[2]));
+                            let clash = clashes(s, w, h);
+                            assert!(clash.is_empty(), "{w}x{h} {theme:?} {family} {lang} mode {mode}: {clash:?}");
+                            let mut ours: Vec<&str> = ["Whole strokes", "Precise", "Area"].iter().map(|m| c_("eraser", m)).collect();
+                            ours.extend([
+                                tr("Eraser:"),
+                                tr("The eraser removes whole strokes; harder pressure = bigger reach."),
+                                tr("The eraser takes away only what it touches; harder pressure = bigger reach."),
+                                tr("The eraser erases what a loop drawn with it goes around; this pad takes whole strokes."),
+                            ]);
+                            let cut: Vec<String> = CUTS.with(|c| c.borrow().iter().filter(|t| ours.contains(&t.as_str())).cloned().collect());
+                            assert!(cut.is_empty(), "{w}x{h} {theme:?} {family} {lang} mode {mode}: cut short {cut:?}");
+                            if theme == UiTheme::Gothic && lang == "en" && mode == 0 {
+                                println!("{w}x{h}: each choice {} px wide, its label {} px; {segs:?}", segs[0].w, segs[0].w - 2 * ui_px(16.0));
+                            }
+                        }
+                    }
+                }
+                pensettings_free(&mut a);
+            }
+        }
+        font_set_overflow_hook(None);
+        font_set_family(0);
+        ui_set_theme(UiTheme::Gothic);
+        i18n_set("en");
     }
 
     // Ctrl+S in Pen feel writes the settings, with no toast since the owner's toast pass (2026-11-04): a setting

@@ -25,7 +25,7 @@ shot 00-home-held
 touch move 900 1500
 touch up 900 1500
 wait 300
-expect display.presents is ui 765 276 1044 220
+expect display.presents is ui 991 276 818 220
 shot 01-home-lifted
 waitbg
 tap library app.store

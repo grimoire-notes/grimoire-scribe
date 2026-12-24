@@ -76,13 +76,13 @@
 //!                the screen's epoch moved on, or a PNG could not be made). A new watermark comes in a
 //!                batch of its own when no pixel changed.
 //!   4 ping       nothing: sent after 15 s without a batch, or (/live/pen) without a sample
-//!   5 state      u8 LIVE_AWAKE, LIVE_ASLEEP, LIVE_PAIRING or LIVE_BYE; u8 1 when Grimoire shows its
+//!   5 state      u8 LIVE_AWAKE, LIVE_ASLEEP, LIVE_PAIRING, LIVE_BYE or LIVE_PRIVATE; u8 1 when Grimoire shows its
 //!                colors inverted (white on black: the frame never is), else 0; u8 the front light's
 //!                warmth, 0..LIGHT_MAX, or LIVE_NO_WARMTH (no warm light, or not known). First thing
 //!                on every stream, then whenever any of them changes (/live/pen: the state only).
 //!                Any but LIVE_AWAKE takes the pen, the quick ink and the toast away, and nothing of
-//!                the screen or the pen is sent while it lasts: the pairing code and the Kindle's own
-//!                passcode are never streamed. (Back to LIVE_AWAKE, the toast layer comes again if
+//!                the screen or the pen is sent while it lasts: the pairing code, a password typed on the
+//!                Kindle (LIVE_PRIVATE, issue #422) and the Kindle's own passcode are never streamed. (Back to LIVE_AWAKE, the toast layer comes again if
 //!                the Kindle shows a toast then.)
 //!   6 pen        u16 x, y in the screen's pixels (the tiles'), u8 LIVE_PEN_AWAY, LIVE_PEN_HOVER or
 //!                LIVE_PEN_TOUCH: where the Kindle's pen is, for the browser to draw over the picture
@@ -123,7 +123,7 @@
 
 use crate::prelude::*;
 use std::cell::RefCell;
-use std::sync::atomic::{fence, AtomicU32, Ordering::SeqCst};
+use std::sync::atomic::{fence, AtomicBool, AtomicI32, AtomicU32, Ordering::Relaxed, Ordering::SeqCst};
 
 
 pub const LIVE_TILE: i32 = 64;
@@ -142,6 +142,14 @@ pub const LIVE_AWAKE: i32 = 0;
 pub const LIVE_ASLEEP: i32 = 1;
 pub const LIVE_PAIRING: i32 = 2;
 pub const LIVE_BYE: i32 = 3;
+/// a secret is being typed on the Kindle (a password keyboard is up, issue #422): nothing is sent while it is,
+/// and the browser shows Live view paused (live_set_private)
+pub const LIVE_PRIVATE: i32 = 4;
+
+/// The state the app last set (live_set_state), and whether a secret is being typed (live_set_private): the state
+/// the viewers are told is LIVE_PRIVATE while both are LIVE_AWAKE and a secret. The UI thread's alone.
+static BASE_STATE: AtomicI32 = AtomicI32::new(LIVE_AWAKE);
+static PRIVATE: AtomicBool = AtomicBool::new(false);
 pub const LIVE_HELLO: i32 = 1;
 pub const LIVE_TILE_FRAME: i32 = 2;
 pub const LIVE_BATCH: i32 = 3;
@@ -378,6 +386,21 @@ struct Viewer {
     pid: libc::pid_t,
     /// the write end of its wake pipe (non-blocking)
     wake: i32,
+    /// who let it in: Share's Live view (link_len 0), or a paired computer's link session (its id, link_len bytes)
+    link: [u8; LINK_ID_MAX],
+    link_len: u8,
+}
+
+/// The longest paired computer's id a viewer is tagged with (link.rs takes ids of 16 to 64 hex digits).
+const LINK_ID_MAX: usize = 64;
+
+impl Viewer {
+    const NONE: Viewer = Viewer { pid: 0, wake: 0, link: [0; LINK_ID_MAX], link_len: 0 };
+
+    /// Whether a link session let it in: any computer's (None), or computer `id`'s.
+    fn of_link(&self, id: Option<&str>) -> bool {
+        self.link_len > 0 && id.is_none_or(|id| id.as_bytes() == &self.link[..self.link_len as usize])
+    }
 }
 
 struct Live {
@@ -396,7 +419,7 @@ struct Live {
 }
 
 thread_local! {
-    static S: RefCell<Live> = const { RefCell::new(Live { sh: None, last_ident: 0, capture_sent: [0; CAPTURE_BYTES], map_sent: [0; MAP_BYTES], v: [Viewer { pid: 0, wake: 0 }; LIVE_VIEWERS * 2], sample_wake: false, last_viewer: 0 }) };
+    static S: RefCell<Live> = const { RefCell::new(Live { sh: None, last_ident: 0, capture_sent: [0; CAPTURE_BYTES], map_sent: [0; MAP_BYTES], v: [Viewer::NONE; LIVE_VIEWERS * 2], sample_wake: false, last_viewer: 0 }) };
 }
 fn with<R>(f: impl FnOnce(&mut Live) -> R) -> R {
     S.with(|s| f(&mut s.borrow_mut()))
@@ -628,6 +651,8 @@ pub fn live_start(w: i32, h: i32) -> i32 {
     sh.w.store(w as u32, SeqCst);
     sh.h.store(h as u32, SeqCst);
     sh.state.store(LIVE_AWAKE as u32, SeqCst);
+    BASE_STATE.store(LIVE_AWAKE, Relaxed);
+    PRIVATE.store(false, Relaxed); // (the app's next present tells it again if a secret is being typed)
     sh.warmth.store(LIVE_NO_WARMTH as u32, SeqCst);
     sh.epoch.store(1, SeqCst);
     sh.ink_epoch.store(1, SeqCst); // (nothing presented in it yet: ack_ink stays 0 until app_flush)
@@ -765,8 +790,34 @@ pub fn live_reset() {
 }
 
 /// LIVE_AWAKE, LIVE_ASLEEP or LIVE_PAIRING (the pairing card is up: nothing is sent while it is).
-/// Any but LIVE_AWAKE takes the pen and the toast away.
+/// Any but LIVE_AWAKE takes the pen and the toast away. While a secret is typed (live_set_private), LIVE_AWAKE is
+/// told as LIVE_PRIVATE.
 pub fn live_set_state(state: i32) {
+    BASE_STATE.store(state, Relaxed);
+    publish_state(if state == LIVE_AWAKE && PRIVATE.load(Relaxed) { LIVE_PRIVATE } else { state });
+}
+
+/// Whether a secret is being typed on the Kindle (a password keyboard is up, issue #422): while it is, the
+/// viewers are told LIVE_PRIVATE and send nothing of the screen, the pen or its samples, and the browser shows
+/// Live view paused. The app tells it before the present that shows the keyboard, and takes it back after the
+/// present that takes the keyboard away (so the frame the browsers are sent again holds the screen without it).
+pub fn live_set_private(on: bool) {
+    if PRIVATE.swap(on, Relaxed) == on {
+        return;
+    }
+    qlog!("live: %s", if on { "paused while a password is typed" } else { "going on" });
+    let base = BASE_STATE.load(Relaxed);
+    if base == LIVE_AWAKE {
+        publish_state(if on { LIVE_PRIVATE } else { LIVE_AWAKE });
+    }
+}
+
+/// The state as the viewers are told it (LIVE_PRIVATE among them), -1 while Live view is off.
+pub fn live_state() -> i32 {
+    frame().map_or(-1, |f| f.sh().state.load(SeqCst) as i32)
+}
+
+fn publish_state(state: i32) {
     let Some(f) = frame() else { return };
     let sh = f.sh();
     // The state first, then (for the pairing card) its pixels: a viewer that reads them sees the
@@ -2729,9 +2780,12 @@ Cache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\nConnection: close\
     }
 }
 
-// A viewer child for the connection fd, in a free slot of its kind (the last free one).
-fn take_viewer(fd: i32, fast: bool) -> bool {
+// A viewer child for the connection fd, in a free slot of its kind (the last free one), tagged with who let it in.
+fn take_viewer(fd: i32, fast: bool, link: Option<&str>) -> bool {
     let Some(f) = frame() else { return false };
+    if link.is_some_and(|id| id.is_empty() || id.len() > LINK_ID_MAX) {
+        return false;
+    }
     // Reconnects are served before the next live_poll; reclaim workers that already ended.
     for i in 0..LIVE_VIEWERS * 2 {
         reap(i, false);
@@ -2783,8 +2837,15 @@ fn take_viewer(fd: i32, fast: bool) -> bool {
         return false;
     }
     with(|s| {
-        s.v[slot as usize].pid = pid;
-        s.v[slot as usize].wake = p[1];
+        let v = &mut s.v[slot as usize];
+        v.pid = pid;
+        v.wake = p[1];
+        v.link = [0; LINK_ID_MAX];
+        v.link_len = 0;
+        if let Some(id) = link {
+            v.link[..id.len()].copy_from_slice(id.as_bytes());
+            v.link_len = id.len() as u8;
+        }
     });
     #[cfg(feature = "sim")]
     qlog!("live: (simulator) viewer pid %d", pid as i32); // (tests/live_check.sh: none outlives the app)
@@ -2793,10 +2854,37 @@ fn take_viewer(fd: i32, fast: bool) -> bool {
 
 /// Hands the connection fd (an authenticated GET /live/stream) to a new viewer child: true when it
 /// took it (the caller closes its own copy), false when two are watching already or fork failed.
-pub fn live_take_viewer(fd: i32) -> bool {
-    take_viewer(fd, false)
+/// `link` is the paired computer whose link session it came with, None for Share's Live view.
+pub fn live_take_viewer(fd: i32, link: Option<&str>) -> bool {
+    take_viewer(fd, false, link)
 }
 /// The same for GET /live/pen: a pen viewer, which sends the samples (fast ink).
-pub fn live_take_pen_viewer(fd: i32) -> bool {
-    take_viewer(fd, true)
+pub fn live_take_pen_viewer(fd: i32, link: Option<&str>) -> bool {
+    take_viewer(fd, true, link)
+}
+
+/// The viewers a paired computer's link session let in (every computer's with None) end now: each is stopped and
+/// reaped, as live_stop stops them, whether the link started the streams or Share's Live view did. Share's viewers go
+/// on. A viewer owns its connection and never checks its session again, so this is what ends a forgotten computer's
+/// watching (or one whose session ended, or the link's going off or to sleep). The number ended.
+pub fn live_end_link_viewers(link: Option<&str>) -> i32 {
+    let mut ended = 0;
+    for i in 0..LIVE_VIEWERS * 2 {
+        let v = with(|s| s.v[i]);
+        if v.pid > 0 && v.of_link(link) {
+            // SAFETY: SIGTERM to a child this process forked and has not reaped yet.
+            unsafe { libc::kill(v.pid, libc::SIGTERM) };
+            reap(i, true);
+            ended += 1;
+        }
+    }
+    ended
+}
+
+/// The viewers a link session let in, counted as live_viewers counts (tile and pen viewers apart, the larger).
+pub fn live_link_viewers() -> i32 {
+    with(|s| {
+        let count = |r: std::ops::Range<usize>| r.filter(|&i| s.v[i].pid > 0 && s.v[i].of_link(None)).count() as i32;
+        count(0..LIVE_VIEWERS).max(count(LIVE_VIEWERS..LIVE_VIEWERS * 2))
+    })
 }

@@ -41,6 +41,8 @@ pub enum CardRow {
     Delete,
     /// Done: closes a web link's card (2.2)
     Close,
+    /// Open note: a link to a note of Grimacs's followed (#492)
+    Open,
 }
 
 /// What a press on the card asks the editor to do.
@@ -185,7 +187,10 @@ pub fn linkcard_set(c: &mut LinkCard, pid: u32, seeds: &[u32], nb: &NotebookInfo
         c.page = -1;
     }
     let name = if c.page >= 0 && (c.page as usize) < nb.page_ids.len() { nav_name(nav, nb.page_ids[c.page as usize]) } else { "" };
-    c.title = if let Some(t)=nav_target_state(c.target.as_str()){
+    let node = linkbar_is_node(c.target.as_str());
+    c.title = if node {
+        linkbar_node_label(c.target.as_str())
+    } else if let Some(t)=nav_target_state(c.target.as_str()){
         // (a broken link's title says what is gone first: the card's title row cuts a long one at its end)
         match t {
             NavTarget::PageGone(name) => format!("{} · {}", tr("Page gone"), name),
@@ -210,8 +215,14 @@ pub fn linkcard_set(c: &mut LinkCard, pid: u32, seeds: &[u32], nb: &NotebookInfo
         c.labels[c.nrows] = label;
         c.nrows += 1;
     };
+    if node {
+        // A link to a note: open it in Grimacs, or delete the link (#492).
+        // TRANSLATORS: a row of the long-press card of a link to a note of Grimacs's: open that note (about 700 px
+        // at 44 px).
+        add(c, CardRow::Open, true, tr("Open note").to_string());
+    }
     // Rename: the page's Index name (D3), or the page added to the Index; none for the Index.
-    if nav_external_target(c.target.as_str()).is_none() && c.page != NAV_TO_INDEX && !(many && c.page < 0) {
+    if !node && nav_external_target(c.target.as_str()).is_none() && c.page != NAV_TO_INDEX && !(many && c.page < 0) {
         let label = if c.page >= 0 && name.is_empty() {
             // TRANSLATORS: a row of the card a finger held on a link opens, for a link to a page with no name:
             // %d is that page's number; the row names it (about 700 px at 44 px).
@@ -224,20 +235,22 @@ pub fn linkcard_set(c: &mut LinkCard, pid: u32, seeds: &[u32], nb: &NotebookInfo
         let on = c.page >= 0 && nav.writable;
         add(c, CardRow::Rename, on, label);
     }
-    let retarget = if many {
-        // TRANSLATORS: a row of the long-press card of a Links bar row of several links: change where all of them
-        // go (about 700 px at 44 px).
-        tr("Change where they go...")
-    } else {
-        // TRANSLATORS: a row of the long-press card of a link: pick another place for it to go (about 700 px at
-        // 44 px).
-        tr("Change where it goes...")
-    };
-    add(c, CardRow::Retarget, true, retarget.to_string());
-    if !many {
-        // TRANSLATORS: a row of the long-press card of a link: draw a new area for it with the pen (about 700 px
-        // at 44 px).
-        add(c, CardRow::Redraw, true, tr("Redraw the area").to_string());
+    if !node {
+        let retarget = if many {
+            // TRANSLATORS: a row of the long-press card of a Links bar row of several links: change where all of them
+            // go (about 700 px at 44 px).
+            tr("Change where they go...")
+        } else {
+            // TRANSLATORS: a row of the long-press card of a link: pick another place for it to go (about 700 px at
+            // 44 px).
+            tr("Change where it goes...")
+        };
+        add(c, CardRow::Retarget, true, retarget.to_string());
+        if !many {
+            // TRANSLATORS: a row of the long-press card of a link: draw a new area for it with the pen (about 700 px
+            // at 44 px).
+            add(c, CardRow::Redraw, true, tr("Redraw the area").to_string());
+        }
     }
     let delete = if many {
         let n = c.seeds.len() as i32;
@@ -374,6 +387,7 @@ fn row_icon(r: CardRow) -> IconKind {
         CardRow::Redraw => IconKind::Pencil,
         CardRow::Delete => IconKind::Trash,
         CardRow::Close => IconKind::Close,
+        CardRow::Open => IconKind::Next,
     }
 }
 
@@ -382,14 +396,17 @@ fn draw_row(c: &mut LinkCard, s: &mut Canvas, k: usize, r: Rect) {
     let on = c.enabled[k];
     let st = if on { ButtonStyle::Plain } else { ButtonStyle::Disabled };
     ui_button(s, r, IconKind::None, "", st);
-    let fg = if on { 0 } else { 170 };
+    let fg = ui_ink(st);
+    let face = r;
+    let r = ui_room(r);
     let d = u(64.0);
     ui_icon(s, row_icon(c.rows[k]), Rect { x: r.x + u(28.0), y: r.y + (r.h - d) / 2, w: d, h: d }, fg);
     let lr = Rect { x: r.x + u(120.0), y: r.y, w: r.w - u(120.0) - u(20.0), h: r.h };
     // (a long translation takes a smaller size on one line, down to the small one, then two lines)
     ui_text(s, FontFace::Regular, ui_text_size(), ui_small_size(), lr, &c.labels[k], 2, false, fg);
+    ui_cut_face(s, face, st);
     if on {
-        hits_add(&mut c.hits, r, LC_ROW, k as i32);
+        hits_add(&mut c.hits, face, LC_ROW, k as i32);
     }
 }
 
@@ -420,8 +437,7 @@ pub fn linkcard_draw(c: &mut LinkCard, a: &mut App, _nb: &NotebookInfo, _nav: &N
     let card = c.rect;
     let negative = a.settings.invert; // (inverted on the panel: the code's dark modules on light, as the Share screen's)
     let s = &mut a.screen;
-    ui_frame(s, card, u(24.0), 255, true, 0);
-    ui_frame(s, card, u(24.0), 0, false, u(6.0));
+    ui_panel(s, card, u(24.0), u(6.0));
     let inn = Rect { x: card.x + u(24.0), y: card.y + u(24.0), w: card.w - 2 * u(24.0), h: card.h - 2 * u(24.0) };
     if !c.web.is_empty() {
         draw_web(c, s, inn, negative);
@@ -515,6 +531,7 @@ fn row_name(r: CardRow) -> &'static str {
         CardRow::Redraw => "redraw",
         CardRow::Delete => "delete",
         CardRow::Close => "close",
+        CardRow::Open => "open",
     }
 }
 
@@ -610,4 +627,45 @@ pub fn linkcard_probe(c: &LinkCard, key: &str, out: &mut String, cap: usize) -> 
         return false;
     }
     true
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // A link to a note's card (#492): titled with the note's title; Open note and Delete link only (a note is no
+    // page to rename, and its link changes by a new one).
+    #[test]
+    fn a_link_to_a_note_opens_it_or_is_deleted() {
+        // (a name of its own for this run: the time, as this file names no process, test_sec_invariants.rs)
+        let t = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos());
+        let root = std::env::temp_dir().join(format!("grimoire-card-note-{t}"));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("notes")).unwrap();
+        assert_eq!(store_init(root.to_str().unwrap()), 0);
+        let id = "F1E2D3C4-B5A6-4978-8695-A4B3C2D1E0F9";
+        std::fs::write(root.join("notes/20261201090000-waves.org"), format!(":PROPERTIES:\n:ID:       {id}\n:END:\n#+title: Waves\n")).unwrap();
+        let nb = NotebookInfo { page_ids: vec![10, 20], ..Default::default() };
+        let mut nav = Nav::default();
+        nav_init(&mut nav);
+        assert_eq!(nav_link_set(&mut nav, 10, 1, &format!("id:{id}")), 0);
+        assert_eq!(nav_link_set(&mut nav, 10, 2, &format!("id:{id}")), 0);
+        let mut c = LinkCard::default();
+        let rows = |c: &LinkCard| {
+            let mut out = String::new();
+            assert!(linkcard_probe(c, "rows", &mut out, 128));
+            out
+        };
+        linkcard_set(&mut c, 10, &[1], &nb, &nav, false, false);
+        assert!(c.open && c.page < 0 && c.title == "Waves");
+        assert_eq!(rows(&c), "open delete");
+        // two of them on a Links bar row: the same, Delete for both
+        linkcard_set(&mut c, 10, &[1, 2], &nb, &nav, false, true);
+        assert_eq!(rows(&c), "open delete");
+        assert_eq!(c.labels[1], cformat!(ng_("Delete %d link", "Delete %d links", 2), 2));
+        // read only: no rows
+        linkcard_set(&mut c, 10, &[1], &nb, &nav, true, false);
+        assert_eq!((rows(&c).as_str(), c.nrows), ("readonly", 0));
+        let _ = std::fs::remove_dir_all(&root);
+    }
 }

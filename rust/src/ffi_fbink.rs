@@ -36,6 +36,8 @@ pub struct GrimFbState {
 pub const GRIM_WFM_DU: c_int = 0;
 pub const GRIM_WFM_GL16: c_int = 1;
 pub const GRIM_WFM_GC16: c_int = 2;
+/// A quick fast refresh (display_quick): two levels, black and white, in about half DU's time (issue #599).
+pub const GRIM_WFM_A2: c_int = 3;
 /// FBInk's LAST_MARKER: the marker of the last update this FBInk session sent.
 pub const LAST_MARKER: u32 = 0;
 

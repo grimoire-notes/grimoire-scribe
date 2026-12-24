@@ -208,6 +208,13 @@ pub fn compact_listed(id: &str) -> bool {
     !ids.is_empty()
 }
 
+/// The pages notebook `id` lists (those that may still hold erased ink), for the ink ledger (inkledger.rs); none for a
+/// notebook with no list, None for a list that is there but does not read now.
+pub fn compact_listed_pages(id: &str) -> Option<Vec<u32>> {
+    let mut ids: Vec<u32> = Vec::new();
+    (list_read(id, &mut ids) != -2).then_some(ids)
+}
+
 /// At startup: queues the compaction of every notebook with pages listed (an earlier run left while
 /// the notebook was open, or a compaction was stopped before it was done). Returns how many.
 pub fn compact_queue_listed(dpi: f32) -> i32 {
@@ -341,7 +348,7 @@ fn replace_if_same(dir: &str, path: &str, was: &[u8], data: &[u8]) -> i32 {
     if let Some(f) = hook {
         f(path);
     }
-    let now = read_file(path);
+    let now = read_file_max(path, PAGE_FILE_MAX);
     let same = now.as_deref() == Some(was);
     if !same {
         // SAFETY: as the unlink above.
@@ -371,11 +378,12 @@ fn replace_if_same(dir: &str, path: &str, was: &[u8], data: &[u8]) -> i32 {
 // Whether page p holds data this version reads past (docs/FORMAT.md, Compaction): ext bytes on a
 // stroke (a newer version's colour, layer or flags, or a tip variant this version lacks; one it
 // knows is fine), an erase stroke whose texture this version
-// lacks (drawn here as the round tip), chunks after the strokes, or a paper it does not know (drawn
-// here blank). The version that wrote it may draw the page otherwise, so how it looks here cannot
-// tell what may be left out of it.
+// lacks (drawn here as the round tip), chunks after the strokes (but a Custom layout's `lout` chunk this
+// version reads: layoutstore.rs lyt_tail_known), or a paper it does not know (drawn here blank). The
+// version that wrote it may draw the page otherwise, so how it looks here cannot tell what may be left
+// out of it.
 fn holds_newer_data(p: &Page) -> bool {
-    if !p.tail.is_empty() || !paper_is_known(p.paper) {
+    if (!p.tail.is_empty() && !lyt_tail_known(&p.tail)) || !paper_is_known(p.paper) {
         return true;
     }
     for s in &p.strokes {
@@ -405,8 +413,8 @@ fn compact_page(nb: &NotebookInfo, dir: &str, pid: u32, parent: libc::pid_t, lef
     let preview_identity=store_page_preview_identity(nb,pid);
     let mut path = String::new();
     csnprintf!(&mut path, 700, "%s/p%u.qpg", dir, pid);
-    let Some(was) = read_file(&path) else {
-        return PageDone::Done; // no file (never written, or gone): no ink in it
+    let Some(was) = read_file_max(&path, PAGE_FILE_MAX) else {
+        return PageDone::Done; // no file (never written, or gone): no ink in it (or one too heavy to show: never compacted)
     };
     let preview_identity=preview_identity.filter(|stamp|store_page_preview_identity(nb,pid).as_ref()==Some(stamp));
     let mut p: Option<Box<Page>> = None;

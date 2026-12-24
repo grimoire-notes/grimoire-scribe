@@ -185,6 +185,16 @@ and no links, as on the Kindle; the simulator's `GRIMOIRE_SIM_RELEASE_FEED` with
 `GRIMOIRE_SIM_RELEASE_PAGES` (both, or there is no feed), and `GRIMOIRE_SIM_OPENS_LINKS`, are those answers
 for the scenarios.
 
+A computer tells Grimacs about its files and keys (docs/GRIMACS.md 2.11). `files_reach` hands out the files
+reach (gfile.rs, `FileReach`: the home folder, the path rules, how a save replaces a file and how the trash
+takes one); with it Grimacs's C-x C-f, dread and saves reach any file the account may read or write, and
+without it (the default, as on the Kindle) Grimacs stays inside Notes. `sys_system_type` is Emacs's
+`system-type` (default "gnu/linux"). `sys_clipboard_text` and `sys_clipboard_set` are the system clipboard
+other programs share (default: none, Grimoire's own only). `input_keyboard_first` says a click or a tap leaves
+Grimacs's prompts to the keyboard, with no on-screen keyboard (default false). The simulator's
+`GRIMOIRE_SIM_COMPUTER`, `GRIMOIRE_SIM_ONLINE_ONLY`, `GRIMOIRE_SIM_SYSTEM_TYPE`, `GRIMOIRE_SIM_CLIPBOARD` and
+`GRIMOIRE_SIM_KEYBOARD_FIRST` are those answers for the scenarios (docs/SIM.md).
+
 And it says what the device is called (`sys_device_name`). The English and the translations say
 Kindle; on a platform with another name every looked-up text has that name in its place, "Kindle
 Scribe" as a whole, and "Kindle" with any ending a translation gives it (Polish declines it:
@@ -192,6 +202,18 @@ Scribe" as a whole, and "Kindle" with any ending a translation gives it (Polish 
 declines the name or not. Settings > System > About shows the name as its title, as it is, where
 the host build says This computer. The simulator's `GRIMOIRE_SIM_DEVICE_NAME` is that name for the
 scenarios.
+
+A platform whose panel shows a fast refresh sooner than the Kindle's can say two things of it (display.rs).
+`app_redraw_min_ms` is the shortest delay an app's `request_redraw` is given: the app host holds it to 4..=100 ms
+(a panel answers 50 or more; a screen that shows each frame as it is presented may answer its frame),
+and the kit's metric REDRAW_MIN answers it (docs/KIT.md, Metrics); the default is the Kindle's 100, and a widget's
+host keeps its own 100 ms whatever the platform says. `display_fast_apart_area` is the panel's pixels under which a
+fast refresh is of the quick kind: an app's fast pass whose changes lie far apart, in a box at least that large, is
+then sent as up to four presents, one for each part, each with its own rect, top to bottom (apphost.rs
+apphost_pass). A refresh that already waits is sent with the first part, or alone before it where the two together
+would be at least that large. The default, 0, sends the one box, as the Kindle needs: its fast refresh takes its
+waveform's time whatever its size. The simulator answers the defaults; its tests set others with
+`sim_redraw_min_set` and `sim_fast_apart_set`.
 
 A platform whose data root sits inside a larger storage, one the user's other files are in, sets
 `GRIMOIRE_STORAGE` to that storage: the root of Files' All storage and of every storage path Grimoire keeps
@@ -246,6 +268,9 @@ keys `status_on`, `status_size` and `status_corner` (docs/FORMAT.md), the action
 `status.*` probes, and `editor_page_in_front` and `editor_control_at` (it shows on the notebook page only).
 The C tree has none of these; `make c-check` cannot run tests/scenarios/y_status_*.qs.
 
+`filestamp.rs` (the stamp the caches of the data root and the handwriting texts tell a changed file by, 2.5, issue
+#660) is Rust only.
+
 `backlinks.rs` (the backlinks cache, root/backlinks.ini, 2.0.0-beta.2) is Rust only too, with what reaches
 it: `nav_load_links`, `nav_target_state` and the call to `backlinks_note_saved` at the end of a successful
 `nav_save_links` in nav.rs (src/nav.c has none of them: the C tree never writes backlinks.ini, and a
@@ -260,6 +285,25 @@ notebook.ini write in store.rs, `libindex_note_gone` in `store_delete`, `libinde
 `BgKind::GraphLayoutAll`, mapview's Notebook chip and scopes, the picker's `start_notebook`, and the runner's
 `map-node <notebook id>:<page id>` form. The C tree's Graph stays one notebook's; a notebook it changes is
 read again at the next check by its three stamps.
+
+The ink ledger (2.5, issue #625, docs/FORMAT.md Ink ledger) is Rust only too: `inkledger.rs` (root/ink-ledger.ini:
+what each page's ink adds up to), `BgKind::InkLedger` in bgjob.rs and `compact_listed_pages` in bgwork_compact.rs. No
+screen shows it yet: a screen that does calls `inkledger_refresh` as it opens and draws `inkledger_totals`.
+
+Text notes (2.4, issue #405) are Rust only too: `textedit.rs`, `notemd.rs` and `textnote.rs`, `ScreenId::Text`
+(SCR_COUNT is 6 here), Files' text rows, its Notes place and New text note button (browser.rs), `notes` in
+fsview's write allow-list, `keyboard_clipboard_set`, the runner's `tap text NAME` and `textnote.*` probes. The C
+tree has none of them; tests/scenarios/text_*.qs are `# rust-only`.
+
+Grimacs (2.5, issue #492, docs/GRIMACS.md) is Rust only too: `ScreenId::Grimacs` (SCR_COUNT is 7 here) and its
+modules `grimacs.rs`, `grimacskeys.rs`, `grimacsmini.rs`, `grimacsdash.rs` and `grimacscmd.rs`; the text note's
+view and edit core `textview.rs`, which the text note and Grimacs share, with `orgline.rs` (Org) and `notelink.rs`
+(links in notes); the notes' nodes and index `roam.rs`, `roamid.rs`, `roamfile.rs` and `roamindex.rs`
+(root/roam-index.ini, root/grimacs.ini); the Graph's notes `roamgraph.rs`; the editor's node picker `nodepick.rs`;
+`id:` targets in links.ini (nav.rs); the actions `grimacs` (125) and `capture-note` (126); the All apps page's
+Grimacs tile; `.org` in Files' text rows; the runner's `tap grimacs NAME`, `tap map-node note:ID`, `grimacs.*`,
+`roam.*` and `editor.nodepick.*` probes and `GRIMOIRE_SIM_ROAM_GRAPH`. The C tree has none of them; the
+scenarios grimacs_*, roam_*, text_8_org and text_9_links are `# rust-only`.
 
 Live view's version 3 (2.0.0-beta.5) is Rust only too: the pen viewers' own reader of the raw
 digitizer (`input_raw_pen`, `live_set_raw_map`, `live_set_capture`, `live_set_blocked`, the
@@ -287,13 +331,20 @@ know (src/koreader.c knows only the first, `legacy/2-terminess-ui-font.lua`, and
 the patch is toggled). test_koreader.rs and test_scenarios.rs hold them.
 
 Classic's fonts (2.1, docs/DESIGN.md, Text) are Rust only: font.rs's `FONT_FAMILIES` and the files past
-`TTF_JP` (assets.rs's `FONT_ATKINSON_*`, `FONT_NOTO_SANS_*`, `FONT_LITERATA_*`; the Makefile's FONTS_CLASSIC,
-which build/gen/fonts.c leaves out), `FaceMap.fallback`, `font_set_family`, `font_family`,
+`TTF_JP` (assets.rs's `FONT_ATKINSON_*`, `FONT_NOTO_SANS_*`, `FONT_LITERATA_*`; `FONT_COZETTE` and `FONT_CREEP2` since #628; the
+Makefile's FONTS_CLASSIC, which build/gen/fonts.c leaves out), `FaceMap.fallback`, `font_set_family`, `font_family`,
 `font_with_family`, `font_family_find` and `font_family_file`; the Settings key `font` (store.rs, with
 `settings_kept`); library.rs's Font chip and `Modal::Font`; the icon `IconKind::Font`; httpd.rs's pages and
 fonts for the family and `httpd_restyle` (the style and font changed while the server runs); the probes `font`, `settings.font`, `settings.kept.KEY` and `library.font.pick`; and
 the l10n runner's `classic-<font>` styles and tests/l10n/fonts.qs. The C tree draws Classic in Terminess and
 keeps a `font=` line as one it does not know; `make c-check` runs as before.
+
+The themes' table (2.5, docs/DESIGN.md, The themes) is Rust only: `theme.rs` holds `UiTheme`, `ui_theme` and
+`ui_set_theme`, which are ui.c's in the C tree, and a row a theme (`ThemeSpec`) that ui.rs, globalui.rs and the screens
+read where the C asks `gothic()`; `ui_in_theme`, font.rs's `font_use_theme` and `font_use_again`; `httpd_acquire` and
+`httpd_restyle` take the theme where src/httpd.c's take a yes or no, and in both the class of a page's body says how it
+sets its text (pixel, family), since both serve the stylesheets in web/. ui.c's `ui_frieze` draws in Gothic alone,
+ui.rs's in any theme (the Library cover is its one user). `font_set_gothic` and `font_gothic` are the C's alone.
 
 Your own fonts (2.1.0-beta.2, docs/DESIGN.md, Your own fonts) are Rust only: `fontcheck.rs` (the safe face:
 skrifa's outlines under the caps, drawn by `stbtt_Rasterize`, which ffi_stb.rs declares with `stbtt_vertex`

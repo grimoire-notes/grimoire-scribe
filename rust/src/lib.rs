@@ -44,12 +44,19 @@ pub mod fontcheck; // your own fonts: the safe face, the check's worker and the 
 pub mod userfonts; // your own fonts: grimoire/fonts, its cache, the FontCheck job, the load and the crash guard
 pub mod gesturemap; // which action each gesture does: the built-ins and gestures.ini
 pub mod hidkeys;
+pub mod hwr; // handwriting to text: feature spec 1 and the recognizer's network (issues #404, #595)
+pub mod hwrread; // the reading of its output: the language model and the beam search (issues #404, #595)
+pub mod hwrpage; // the page reader: a page's ink to lines in reading order (issue #595)
+pub mod hwrpkg; // recognizer packages: install, list, load (issue #595)
+pub mod hwrindex; // handwriting read for Find: the background job and the search (issue #595)
 pub mod i18n;
 pub mod json_min;
 pub mod koreader;
 pub mod md5; // MD5 and KOReader's partial MD5, a book's key (2.1)
 pub mod nbk; // Kindle Scribe notebooks: .notebooks/<id>/nbk read into pages (2.3, issue #196)
+pub mod nbkpaper; // a Kindle notebook's layouts drawn as image papers (2.4, issue #480)
 pub mod sha256; // SHA-256, the digest of a file's whole contents (2.2.0)
+pub mod sigs; // the maintainers' Ed25519 signatures on the Store's catalog and the update feed (issue #426)
 pub mod latency;
 pub mod linkoutline;
 pub mod pair;
@@ -72,9 +79,13 @@ pub use util as common;
 
 // ---- wave 2: the model ----
 pub mod annotate;
+pub mod filestamp; // the number a cache tells a changed file by, the same after a restart (Rust only, 2.5, issue #660)
 pub mod backlinks; // which pages of other notebooks link here: root/backlinks.ini, a cache (Rust only, 2.0.0-beta.2)
 pub mod libindex; // every notebook's pages, names and links for the Graph of all notebooks: root/graph-index.ini (Rust only, 2.0.0-beta.2)
+pub mod inkledger; // what the library's ink adds up to: root/ink-ledger.ini, a cache, and BgKind::InkLedger (Rust only, 2.5, issue #625)
 pub mod bgimage;
+pub mod pngread; // the PNG reader of the pictures Grimoire's own processes draw, in pure Rust (2.4)
+pub mod opening; // the crash-loop breaker: what a run stopped while opening is held back at the next start (2.4)
 pub mod bgjob;
 pub mod bgwork_compact; // compact.h + bg_compact_pages
 pub mod bgwork_template; // templates.h + bg_template, bg_import_folder
@@ -93,6 +104,7 @@ pub mod history;
 pub mod lasso; // lasso select, copy, cut, paste, move (the pure part)
 pub mod lasso_live; // the lasso's live selection preview (the pure part)
 pub mod clipboard; // root/clipboard.qpg
+pub mod stickers; // root/stickers/: saved lasso selections, placed again (2.4, issue #403)
 pub mod shape;
 pub mod graph;
 pub mod musicbuild;
@@ -117,6 +129,41 @@ pub mod dispmenu;
 pub mod editor;
 pub mod erasersample; // header only (the bytes are in assets.rs)
 pub mod findsheet; // the Find sheet: go to a page by its number or name (Rust only, the Index's phase 1)
+pub mod textedit; // the multi-line text engine of text notes: buffer, caret, selection, layout (Rust only, #405)
+pub mod notemd; // basic markdown of text notes: headings, lists, tasks, bold (Rust only, #405)
+pub mod textnote; // the text note screen: a .md or .txt typed and read (Rust only, #405)
+pub mod textview; // a text document's view and edit core, the text note's and Grimacs's buffers' (Rust only, Grimacs)
+pub mod notelink; // links in notes' text, Org and Markdown: parse, write, escape (Rust only, Grimacs)
+pub mod orgline; // Org lines: the classifier and edit helpers, beside notemd.rs (Rust only, Grimacs)
+pub mod orgpretty; // org-pretty: Org and Markdown drawn with their markup out of sight (Rust only, Grimacs)
+pub mod roam; // the notes' nodes: the roam API, its types and the paths inside Notes (Rust only, Grimacs)
+pub mod roamid; // node ids, slugs and timestamped names (Rust only, Grimacs)
+pub mod roamfile; // a .org or .md note's nodes, todos and links, and its edits (Rust only, Grimacs)
+pub mod roamindex; // root/roam-index.ini: the nodes' cache, its steps and queries (Rust only, Grimacs)
+#[cfg(test)]
+mod roambench; // the roam benchmark: Grimacs's org-roam timed over synthetic notes (#606; ignored, run by hand)
+pub mod grimacs; // the Grimacs screen: an Emacs-alike for the notes (Rust only, Grimacs)
+pub mod grimacskeys; // Grimacs's key chords, keymap and M-x table (Rust only, Grimacs)
+pub mod grimacsmini; // Grimacs's minibuffer and completion (Rust only, Grimacs)
+pub mod grimacspath; // Grimacs's file prompt on a computer: the input's parts, the rows and their order (Rust only, Grimacs)
+pub mod grimacsdash; // Grimacs's start screen and its icon (Rust only, Grimacs)
+pub mod grimacscmd; // Grimacs's commands: files, buffers, nodes, capture, dailies (Rust only, Grimacs)
+pub mod grimacsagenda; // Grimacs's dates and agenda: timestamps, schedule, deadline, the week and the TODO list
+pub mod grimacsexport; // Grimacs's export: C-c C-e to Markdown, HTML and plain text
+pub mod grimacsorg;
+pub mod grimacsrefile; // Grimacs's refile and archive: C-c C-w, C-c $, C-c C-x a, C-c C-x A
+pub mod grimacstable; // Grimacs's Org tables: align, cells, rows and columns // Grimacs's Org structure: folding, subtree moves and levels, priorities, cookies, narrowing
+pub mod grimacsedit; // Grimacs's editing commands: query-replace, fill, transpose, case, occur, macros, registers, rectangles
+pub mod grimacsevil; // Grimacs's evil mode: vim's keys on a toggle (Rust only, Grimacs)
+pub mod grimacsdigraph; // Evil's digraphs, C-k in insert state (Rust only, Grimacs)
+pub mod grimacsread; // Grimacs's init file read as data: the reader, pure (Rust only, Grimacs)
+pub mod grimacsinit; // Grimacs's init file: where it is, its one read, its forms applied to a Config (Rust only, Grimacs)
+pub mod grimacsrun; // Grimacs's init file at run time: steps, macros, hooks, its commands (Rust only, Grimacs)
+pub mod grimacsguide; // Grimacs's guide and quickstart: docs/GRIMACS-GUIDE.org in a read-only buffer (Rust only, Grimacs)
+pub mod dread; // Grimacs's dread: a directory buffer on C-x d, as Emacs's dired (Rust only, Grimacs)
+pub mod gfile; // Grimacs's files beyond Notes on a computer: the reach, paths, opening and saving (Rust only, Grimacs)
+pub mod nodepick; // the editor's node picker: Link to... > Note... (Rust only, Grimacs)
+pub mod roamgraph; // the notes as one more book of the Graph of all notebooks (Rust only, Grimacs)
 pub mod fsview; // one storage layer: the walk, zones, listing and stats of the Kindle's storage (2.1), and its writes in Grimoire's folders (2.2)
 pub mod home; // the home folder: settings.ini's home= read strictly, and what it names (2.2)
 pub mod httpd;
@@ -127,6 +174,11 @@ pub mod linkbar; // the Links bar: the page's links as numbered rows (Rust only,
 pub mod linkcard; // the long-press card: what a held link (or bar row) can do (Rust only, the Index's phase 2)
 pub mod popout; // one popout: a card anchored beside what was held, its place (2.1, DESIGN.md "One popout")
 pub mod quicksize; // quick sizes: a held pen button's card of four widths (2.1, lane L1)
+pub mod pixelicons; // the icons as pictures of 13 by 13 pixels (issue #638)
+pub mod relief; // square panels in whole units: raised boxes, wells, grooves, the desk (issue #638)
+pub mod savedpens; // saved pens: the pen in use under a name, in the tool picker and pinned (2.4, #397)
+pub mod stickersheet; // the Stickers sheet: the sticker library's tiles, a tap places one (2.4, issue #403)
+pub mod pixelart; // pixel art: the pixel editor over the page and its cell strokes (2.4, issue #406)
 pub mod live;
 pub mod live_keys;
 pub mod pagesview;
@@ -136,7 +188,13 @@ pub mod settingsmenu; // Settings' categories and rows as data (Rust only)
 pub mod share;
 pub mod status; // not a port: the clock and battery corner, Rust only (2.0.0-beta.5)
 pub mod globalui; // the global themed UI elements (2.3, issue #209)
+pub mod link; // a paired computer (Napture) reads notebooks without Share: pairing, keys, discovery's datagrams
+pub mod linkwire; // the link protocol's primitives, names, records and datagrams (grimoire-link/2, docs/LINK-PROTOCOL.md)
+pub mod linkstate; // the link's peers, pairing card and sessions, with no clock, file or log of its own (grimoire-link/2)
+pub mod linkui; // Link to Napture on the Kindle: the pairing card, the paired computers, the link's questions (2.4)
+pub mod linkfind; // the link's discovery: announcements, probes and change events over UDP (link.rs makes them)
 pub mod quick; // the global quick settings panel (2.3)
+pub mod theme; // the themes: each one row of a table, and drawing in a given one (issue #627)
 pub mod ui;
 pub mod upload; // Send a PDF from the Share page: the request's rules, the name shown, the temporary file (2.2, #175)
 pub mod widgets; // the editor's widget windows and widgets.ini (2.2, issue #200)
@@ -149,6 +207,7 @@ pub mod apppkg; // app packages: manifests, installs, the apps index and app set
 pub mod appicon; // built-in and bundled .ico icons for app launchers (2.3)
 pub mod apphost; // the full-screen web app host and its safe close (2.3)
 pub mod packagestore; // the Package Store: a GitHub catalog of apps and widgets, with screenshots (Rust only)
+pub mod pkgtrust; // package consent: sources, capability changes, kept data and revocations (issue #426)
 
 // ---- wave 4: the platform and the main loop ----
 pub mod display; // display.h: the types; the functions are the build's platform's
@@ -174,6 +233,16 @@ pub mod sim_sdl; // the headless runner (the SDL window simulator is not ported:
 #[allow(unused_variables, clippy::ptr_arg)]
 pub mod platform_none; // host builds: tools and cargo test link no platform
 
+// Custom layout (#493): civil dates, the layout model, its storage, presets and drawing, the builder sheet, planners
+pub mod calendar;
+pub mod layout;
+pub mod layoutstore;
+pub mod layoutpresets;
+pub mod layoutdraw;
+pub mod layoutbuild;
+pub mod planner;
+pub mod plannersheet;
+
 /// Every header's surface, as the C's one namespace: `use crate::prelude::*;` in each module.
 pub mod prelude {
     pub use crate::actions::*;
@@ -181,6 +250,7 @@ pub mod prelude {
     pub use crate::app::*;
     pub use crate::backlinks::*;
     pub use crate::libindex::*;
+    pub use crate::inkledger::*;
     pub use crate::bat::*;
     pub use crate::bgimage::*;
     pub use crate::bgjob::*;
@@ -218,12 +288,16 @@ pub mod prelude {
     pub use crate::lasso::*;
     pub use crate::lasso_live::*;
     pub use crate::clipboard::*;
+    pub use crate::stickers::*;
     pub use crate::linkoutline::*;
     pub use crate::light::*;
     pub use crate::linkbar::*;
     pub use crate::linkcard::*;
     pub use crate::popout::*;
     pub use crate::quicksize::*;
+    pub use crate::savedpens::*;
+    pub use crate::stickersheet::*;
+    pub use crate::pixelart::*;
     pub use crate::live::*;
     pub use crate::musicbuild::*;
     pub use crate::nav::*;
@@ -248,6 +322,7 @@ pub mod prelude {
     pub use crate::templates::*;
     pub use crate::touchgest::*;
     pub use crate::tplsheet::*;
+    pub use crate::theme::{spec, ui_in_theme, ui_set_theme, ui_theme, UiTheme};
     pub use crate::ui::*;
     pub use crate::update::*;
     pub use crate::wifi::*;
@@ -259,6 +334,16 @@ pub mod prelude {
     pub use crate::appicon::*;
     pub use crate::apphost::*;
     pub use crate::packagestore::*;
+    pub use crate::pkgtrust::*;
     pub use crate::util::*;
     pub use crate::{buf_printf, cformat, csnprintf, qlog};
+    // Custom layout (#493)
+    pub use crate::calendar::*;
+    pub use crate::layout::*;
+    pub use crate::layoutstore::*;
+    pub use crate::layoutpresets::*;
+    pub use crate::layoutdraw::*;
+    pub use crate::layoutbuild::*;
+    pub use crate::planner::*;
+    pub use crate::plannersheet::*;
 }

@@ -484,14 +484,20 @@ pub fn i18n_fold_next(s: &[u8], out: &mut [u8; 5]) -> usize {
 /// A whole string folded (i18n_fold_next at every character).
 fn fold_all(s: &[u8]) -> Vec<u8> {
     let mut v = Vec::with_capacity(s.len() + 4);
+    i18n_fold_into(s, &mut v);
+    v
+}
+
+/// `s` folded (i18n_fold_next at every character, to its end or a NUL) onto the end of `out`: what
+/// i18n_name_match compares, for a caller that keeps a list's names folded (Grimacs's minibuffer, #606).
+pub fn i18n_fold_into(s: &[u8], out: &mut Vec<u8>) {
     let mut at = 0;
     let mut f = [0u8; 5];
     while at < s.len() && s[at] != 0 {
         let n = i18n_fold_next(&s[at..], &mut f).max(1);
-        v.extend(f.iter().take_while(|&&b| b != 0));
+        out.extend(f.iter().take_while(|&&b| b != 0));
         at += n;
     }
-    v
 }
 
 /// How well a typed `query` finds `name`, accents and capitals ignored: 3 when the name begins with it, 2 when a
@@ -502,13 +508,17 @@ pub fn i18n_name_match(name: &str, query: &str) -> i32 {
     if q.is_empty() {
         return 0;
     }
-    let n = fold_all(name.as_bytes());
-    if n.len() < q.len() {
+    i18n_match_folded(&fold_all(name.as_bytes()), &q)
+}
+
+/// i18n_name_match of a name and a query both folded already (i18n_fold_into; the query trimmed first).
+pub fn i18n_match_folded(n: &[u8], q: &[u8]) -> i32 {
+    if q.is_empty() || n.len() < q.len() {
         return 0;
     }
     let mut best = 0;
     for p in 0..=n.len() - q.len() {
-        if n[p..p + q.len()] != q[..] {
+        if n[p] != q[0] || n[p..p + q.len()] != q[..] {
             continue;
         }
         if p == 0 {
@@ -516,7 +526,11 @@ pub fn i18n_name_match(name: &str, query: &str) -> i32 {
         }
         // (a word starts after anything that is not a letter or a digit)
         let prev = n[p - 1];
-        best = best.max(if prev < 0x80 && !prev.is_ascii_alphanumeric() { 2 } else { 1 });
+        if prev < 0x80 && !prev.is_ascii_alphanumeric() {
+            // (past the name's start a word's start is the best there is)
+            return 2;
+        }
+        best = 1;
     }
     best
 }

@@ -206,7 +206,7 @@ fn event_name(t: i32) -> &'static str {
 
 #[cfg(feature = "kindle")]
 fn screen_name(s: i32) -> &'static str {
-    const K: [&str; ScreenId::COUNT] = ["library", "editor", "pen feel", "calibration", "share"];
+    const K: [&str; ScreenId::COUNT] = ["library", "editor", "pen feel", "calibration", "share", "text note", "grimacs"];
     if s >= 0 && (s as usize) < ScreenId::COUNT {
         K[s as usize]
     } else {
@@ -483,19 +483,31 @@ fn run() -> i32 {
         // (input_drained: the batch ended because nothing more was queued, not at its 64 events or
         // 8 ms: the prefetch and the Links bar's hold timer wait for a quiet moment.)
         // (The headless runner's script batch never ends at the 8 ms: script_batch.)
-        if poll(&mut ev, 30, &mut app) != 0 {
+        // A let-go an open app is owed for a keyboard or controller that went (apphost_let_go_next) is an input event
+        // of its own, taken before the next one is read: the app gets them before anything read after the detach,
+        // and the batch's bounds count them as any (docs/KIT.md, How a pass follows input).
+        // (An open app on a screen whose floor is under the 30 ms wait is woken when its asked-for pass is due:
+        // apphost_loop_wait_ms, #591.)
+        let mut owed = crate::apphost::apphost_let_go_owed(&app);
+        let wait = crate::apphost::apphost_loop_wait_ms(&app, now_ms(), 30) as i32;
+        if owed || poll(&mut ev, wait, &mut app) != 0 {
             phase!("reading input", &mut phase, 30);
             let batch_at = now_ms();
             let mut count = 0u32;
             let mut slow = Slowest::default();
             loop {
-                event_timed(&mut app, &ev, &mut slow);
+                if owed {
+                    crate::apphost::apphost_let_go_next(&mut app);
+                } else {
+                    event_timed(&mut app, &ev, &mut slow);
+                }
                 count += 1;
                 if !(app.running && count < INPUT_BATCH_MAX && (now_ms().wrapping_sub(batch_at) < INPUT_BATCH_MS || script_batch())) {
                     app.input_drained = false;
                     break;
                 }
-                if poll(&mut ev, 0, &mut app) == 0 {
+                owed = crate::apphost::apphost_let_go_owed(&app);
+                if !owed && poll(&mut ev, 0, &mut app) == 0 {
                     app.input_drained = true;
                     break;
                 }

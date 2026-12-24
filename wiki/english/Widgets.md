@@ -41,16 +41,23 @@ on are the ones the dropdown lists.
 
 ## Installing a widget
 
-Open **Library > Settings > Packages > Widgets**, or tap **Manage widgets...** at the bottom of the
-Widgets popup. There is no built-in directory to browse: a widget's project page gives the address
-to enter.
+The **Package Store** (on the home screen) lists the widgets and apps Grimoire's maintainers
+publish: open one and tap **Install**. Its catalog is signed by Grimoire's maintainers, and it pins each
+package's code and permissions, so a package whose files or permissions differ is not installed.
+
+To install from a repository address instead, turn on **Developer mode** first (**Library >
+Settings > System > Developer mode: install from repositories**; it is off by default). Then open
+**Library > Settings > Packages > Widgets**, or tap **Manage widgets...** at the bottom of the
+Widgets popup; a widget's project page gives the address to enter.
 
 1. Tap **Install from repository...**
 2. Enter a GitHub repository as `user/repo`, or an `https://` address ending in `.yaml`, and tap
    **Done** on the keyboard.
-3. Read the trust page. It names the widget, its author and its version. Grimoire does not review,
-   vet or verify widget code, so install only from authors you trust, then tap **I trust this
-   author, continue**.
+3. Read the trust page. It names the widget, its author and its version, where it comes from and what
+   it may do. If a package of the same id is already installed, it also says what changes: another
+   source or author, an older version, permissions added or taken away, and what happens to the saved
+   data. Grimoire does not review code installed from a repository, so install only from authors you
+   trust, then tap **I trust this author, continue**.
 4. If Grimoire finds the package's license text, read it and tap **I have read and agree**.
 
 Grimoire downloads the manifest and then the widget, checks its size and SHA-256, and only then
@@ -78,23 +85,38 @@ the first one still on; turning every calculator off leaves Simple on.
   one after another.
 
 Only a newer version is installed. Grimoire keeps the old version until the new one is in place so a
-failed write can be rolled back. A package's own saved state is kept across an update.
+failed write can be rolled back. A package's own saved state is kept across an update from the same
+source.
+
+An update that changes what the package may do, where it comes from or who makes it is never
+installed without asking: **Update all** leaves it, and its own **Check for updates** shows the trust
+page with the changes. A package installed from the Package Store is updated from the Store, to the
+build its signed catalog lists.
 
 ## Removing
 
-Open the package's detail page and tap **Remove...**, then **Remove** to confirm. Its widget is
-closed and its files are deleted; your widget layout is kept. The package's own saved state
-(`packages/widgets/<id>/state/`) is also kept, so installing the package again brings it back.
+Open the package's detail page and tap **Remove...**. Its widget is closed and its files are deleted;
+your widget layout is kept. Then choose what happens to its saved state
+(`packages/widgets/<id>/state/`): **Remove and delete its data** (the first choice) deletes it too;
+**Remove, keep its data** keeps it, and a later install of the package from the same source takes it
+back. A package of the same id from another source never gets it.
+
+If the Package Store withdraws a package, Grimoire stops running it at once and says so on its detail
+page; its saved data stays until you remove it.
 
 ## Safety and privacy
 
-- Installing is a trust decision. There is no review and no signature.
+- Installing from a repository is a trust decision: there is no review, and it needs Developer mode.
+  The Package Store's catalog is signed by Grimoire's maintainers and pins each package's code and
+  permissions.
 - A widget runs as WebAssembly with no network, filesystem or process access, and with a fixed
   instruction budget, so a broken widget cannot freeze Grimoire. It can draw in its frame, read
   its settings and read and write its own saved state.
-- The size and SHA-256 checks catch a truncated or corrupted download. They are not a signature:
-  they come from the same repository as the widget.
-- Packages are fetched over HTTPS with `curl`. Grimoire has no account, cloud or telemetry, and
+- The size and SHA-256 checks catch a truncated or corrupted download. For a repository install they
+  are not a signature: they come from the same repository as the widget. For the Store, the SHA-256 is
+  the one the signed catalog pins.
+- Packages are fetched over HTTPS (TLS 1.2 or later) with the Kindle's own `curl`, which starts with none of
+  Grimoire's settings or environment. Grimoire has no account, cloud or telemetry, and
   the installer sends nothing except those requests.
 - A widget's saved state stays on the Kindle under `packages/widgets/<id>/state/`, with the rest of
   your Grimoire data.

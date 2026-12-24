@@ -116,6 +116,33 @@ three fonts and their OFL texts into `FONTS_CACHE` once, checks each by SHA-256,
 them and the three OFL texts here. With fontTools 4.68.0, `FONTS_SUBSET_FLAGS=--verify` finds the committed
 files byte for byte what it makes.
 
+The two pixel fonts of Settings > Font (#628): `Cozette-Regular.ttf` and `creep2-Regular.ttf`. Each is made from its
+project's own bitmap file (BDF), and each project is under the MIT License, whose text is here as the project ships it
+(`Cozette-MIT.txt`, `creep2-MIT.txt`), goes into the package beside the other fonts' and is served with the share
+pages' fonts:
+
+| Font | From | SHA-256 of the file |
+|---|---|---|
+| Cozette 1.300 | https://github.com/the-moonwitch/Cozette, release v.1.30.0, `cozette.bdf` | `8d740166af3a14053773ac7a8846bf288c8818a44f73ab28d4725d91b03a5639` |
+| creep2 1.0.0 | https://github.com/raymond-w-ko/creep2 at 69dc0de03d89f31b8074981cec0be45d4aceb245, `creep2-11.bdf` | `0afba9619f9a425c259fe26041c9ccdae46dc7f68f6df3e41a87e1ad84feae93` |
+
+(the licenses, at the same tag and commit: `5d7f0dad...6d23` and `70d46ec8...06e0`; the full values are in
+`tools/fonts_pixel.py`). `tools/fonts_pixel.py`, the last step of `make fonts-subset`, traces every bitmap into
+outlines at 100 font units a design pixel: a region of ink is one outline, its holes others, with a point at each
+corner and nowhere else, so that a browser, which smooths, shows no seam between two pixels. The em and the line
+are the cell's rows (Cozette 13, 10 of them above the baseline; creep2 11 and 9), every advance the cell's width (6 and 5).
+The characters are those of the Classic fonts' subset that the source has: 396 in Cozette, every one a translation
+uses among them, and 259 in creep2, which has 20 letters of Latin Extended-A and no œ (Terminess draws the rest, all of Polish's own
+among them). creep2's Ŗ and ŗ are left out: the source draws them with a caron, another letter. No Bold,
+no kerning, no hinting; the dates in the files are fixed. 48,172 bytes for the two. The tool then fills every
+glyph's outlines again and compares them with the bitmap. With fontTools 4.68.0, `FONTS_SUBSET_FLAGS=--verify`
+finds the committed files byte for byte what it makes.
+
 `eraser-sample.qpg` contains the maintainer's handwritten “erase me!” practice ink, contributed
 to Grimoire under the project's GPL-3.0 license. The app fits a private in-memory copy to the
 eraser pad. It does not read or modify a notebook to provide this sample.
+
+`stickers/*.qpg` are the five pixel art stickers that come with Grimoire (2.4, issue #470): Apple, Eye, Flower Pot,
+Fountain Pen and Guitar, drawn by the maintainer for Grimoire under the project's GPL-3.0 license. Each is a sticker
+file as Save sticker writes one (docs/FORMAT.md, Stickers), built into the app (rust/src/assets.rs `STICKERS`) and
+written into the sticker library once (rust/src/stickers.rs `sticker_defaults_at_start`). Their names are the files'.

@@ -88,9 +88,14 @@ pub fn panel_chip_w() -> i32 {
 pub fn panel_chip_px(f: PanelFit) -> f32 {
     ui_small_size() * if f.scale < 1.0 { f.scale } else { 1.0 }
 }
-/// What panel_chip_whole found an answer for: the page count, Gothic, Classic's font (font_look, 0 in Gothic),
+/// How far the page chip reaches past the buttons on each side.
+#[inline]
+pub fn panel_chip_out() -> i32 {
+    ui_px(6.0)
+}
+/// What panel_chip_whole found an answer for: the page count, the theme, its font (font_look),
 /// the chip's text size (its bits) and the chip's width.
-type ChipKey = (i32, bool, usize, u32, i32);
+type ChipKey = (i32, UiTheme, usize, u32, i32);
 thread_local! {
     /// panel_chip_whole's last answer, with what it was found for
     static CHIP_WHOLE: std::cell::Cell<Option<(ChipKey, bool)>> = const { std::cell::Cell::new(None) };
@@ -98,15 +103,14 @@ thread_local! {
 
 /// Whether the page chip of a notebook of `npages` pages shows the page and the count: true when "p / npages"
 /// fits the chip for every page p, measured as draw_panel draws it (FontFace::Bold at panel_chip_px, within
-/// panel_chip_w), false when any one would be cut short. Found once for each page count, look (Gothic, or
-/// Classic's font as font_look numbers it), text size and chip width, and again when one of them changes (pages
+/// panel_chip_w, or the chip's well), false when any one would be cut short. Found once for each page count, look (the
+/// theme, and its font as font_look numbers it), text size and chip width, and again when one of them changes (pages
 /// added or deleted, the font switched, the screen turned): at most `npages` measures, from the last page down
 /// to the first label that does not fit. A count that fits measures every label: at most 999 in the built-in
 /// fonts, as no count of 1000 or more fits in any of them.
 pub fn panel_chip_whole(npages: i32, f: PanelFit) -> bool {
-    let (px, w) = (panel_chip_px(f), panel_chip_w());
-    let gothic = font_gothic();
-    let key = (npages, gothic, if gothic { 0 } else { font_look() }, px.to_bits(), w);
+    let (px, w) = (panel_chip_px(f), ui_tray_well_room(panel_chip_w(), panel_chip_out()));
+    let key = (npages, ui_theme(), font_look(), px.to_bits(), w);
     if let Some((k, whole)) = CHIP_WHOLE.get() {
         if k == key {
             return whole;
@@ -124,8 +128,10 @@ pub fn panel_chip_whole(npages: i32, f: PanelFit) -> bool {
 /// The page chip's text for page `page` (from 1) of `npages`, decided once for the notebook (#119), so the chip
 /// keeps one form while paging: "12 / 40" on every page where every page's label fits the chip at its size
 /// (panel_chip_whole), else the page alone, "1995", on every page. Every count under 100 fits in every font at
-/// every size the panel takes, and no count of 1000 or more does in any built-in font; between, it depends on
-/// the font and the size (in Gothic "100 / 100" is cut, while every label of 101 or 111 pages fits). The page
+/// every size the panel takes, but for creep2 (#628), whose wide bold digits fit up to nine pages; and no count of
+/// 1000 or more does in any built-in font; between, it depends on the font and the size (in Gothic "100 / 100" is
+/// cut, while every label of 101 or 111 pages fits; the well that Retro says it in is as wide as the buttons and holds
+/// counts under 100). The page
 /// alone keeps the chip's size, readable at arm's length, where the whole count made small enough to fit would
 /// be two thirds to three quarters of it at "9999 / 9999"; Pages, which the chip opens, says the count in its
 /// title.
@@ -204,13 +210,14 @@ pub fn panel_button_pen(s: &Settings) -> ToolKind {
 
 /// Where a tap on the eraser in use goes back to, and what the pen's button draws white with while
 /// the eraser is in use: the pen used just before it (settings.ini before_eraser) while that is
-/// still on the panel, a pin or the tool button's; else the tool button's.
+/// still on the panel, a pin or the tool button's, or a pinned saved pen of that tool (2.4: its pen
+/// feel is the tool's own); else the tool button's.
 pub fn panel_eraser_back(s: &Settings) -> ToolKind {
     let b = s.before_eraser;
     let shown = b >= 0
         && (b as usize) < TOOL_COUNT
         && ToolKind(b) != TOOL_ERASER
-        && (ToolKind(b) == panel_button_pen(s) || settings_pinned(s, ToolKind(b)));
+        && (ToolKind(b) == panel_button_pen(s) || settings_pinned(s, ToolKind(b)) || settings_saved_pin_tool(s, ToolKind(b)));
     if shown {
         ToolKind(b)
     } else {
@@ -239,20 +246,19 @@ pub fn panel_pens(s: &Settings, out: &mut [ToolKind; PANEL_PINS_MAX + 1]) -> i32
 /// The next or previous of n pens, round from the last to the first, after the pen in use. The
 /// eraser is not one of them: from it the step is from the pen it goes back to, so erasing keeps
 /// the place. A pen in use that is not among them (settings.ini changed by hand) steps to the first
-/// or the last.
+/// or the last. The Shader is the Highlighter's place (its tip, 2.4, #400: picker_tool), and a step to the
+/// Highlighter is to it with its tip in use (settings_tool_pen).
 pub fn panel_step_among(s: &Settings, pens: &[ToolKind], next: bool) -> ToolKind {
     let n = pens.len();
     let cur = if s.current_tool == TOOL_ERASER { panel_eraser_back(s) } else { s.current_tool };
     let mut at: i32 = -1;
     for (i, p) in pens.iter().enumerate() {
-        if *p == cur {
+        if picker_tool(*p) == picker_tool(cur) {
             at = i as i32;
         }
     }
-    if at < 0 {
-        return pens[if next { 0 } else { n - 1 }];
-    }
-    pens[(at as usize + if next { 1 } else { n - 1 }) % n]
+    let to = if at < 0 { pens[if next { 0 } else { n - 1 }] } else { pens[(at as usize + if next { 1 } else { n - 1 }) % n] };
+    settings_tool_pen(s, to)
 }
 
 /// The tool picker's next or previous pen: its nine in its order (tool_order's first TOOL_PENS),

@@ -140,10 +140,12 @@ Older versions refuse the new action names (`save`, `back`, `two-finger-up`, `ne
 
 **Settings > Shortcuts > Buttons...** shows what each button does and learns new ones (the device
 shown's own while they are on, above). Its list
-has seven registry groups: **Editing** (undo, redo, erase and clear), **Tools** (pens, tool
-steps and the pen's size), **Pages** (page movement, zoom, scroll and sideways behavior), **Index** (links, finding
-and naming), **Menus** (surfaces, toolbar and status), **Screen** (light, warmth, rotation and
-appearance) and **System** (gesture switch, language, sleep after and update channel).
+has nine registry groups: **Editing** (undo, redo, erase and clear), **Tools** (pens, tool steps and the pen's
+size), **Pages** (page movement, zoom, scroll and sideways behavior), **Index** (links, finding and naming), **Menus**
+(surfaces, toolbar and status), **Screen** (light, warmth, rotation and appearance), **System** (gesture switch,
+language, sleep after and update channel), and since 2.4 **Selection** (the selection bar's turns, flips, Apply pen
+and Save sticker) and **Pens** (the Shader, the Spray's pattern, saved pens and Gray ink), last so that the groups
+before keep their places.
 The registry table below gives the exact membership and source restrictions. Open a group,
 tap a row, then press the button; Done goes back up to the list. One button per action: a button
 that did something else does this now (a toast says which action lost it), and the action's other
@@ -178,8 +180,9 @@ row learns them.
 ## shortcuts.ini
 
 The default keyboard is the scheme above: 1–9 for the nine drawing tools in the tool picker's order
-(left to right, then down: pencil, mechanical pencil, charcoal, ballpoint, Ink pen, marker, fountain pen,
-calligraphy pen, highlighter; key 5 was the fineliner's until 2.3.0-beta.2), 0 and E for the eraser, W for white ink, Ctrl+Z / Ctrl+Shift+Z / Ctrl+Y for
+(left to right, then down: pencil, mechanical pencil, charcoal, ballpoint, Ink pen, marker, Spray,
+calligraphy pen, highlighter; key 5 was the fineliner's until 2.3.0-beta.2, key 7 the fountain pen's until 2.4;
+key 9 picks the highlighter with its tip in use, its edge or, since 2.4, the Shader), 0 and E for the eraser, W for white ink, Ctrl+Z / Ctrl+Shift+Z / Ctrl+Y for
 undo/redo, left/right and PageUp/PageDown for pages, [ and ] for tool cycling (before 2.0.0-beta.2
 PageUp/PageDown cycled tools), and Shift+[ and Shift+] for the pen's size (2.2).
 Gamepad defaults use the Linux gamepad convention: South undo, East eraser, North redo, West white,
@@ -208,15 +211,36 @@ Actions, in the Buttons sheet's groups:
 - **Editing**: `undo`, `redo`, `tool:eraser` (pressed again, it goes back to the pen used before
   it), `hold-eraser` (Erase while held: while its key or button is down, a stroke the pen starts
   erases as its eraser end does, by the eraser's mode; one under way when it is let go keeps
-  erasing), `eraser-mode` (Whole strokes and Precise in turn, which a toast says), `white` (white
+  erasing; in the Area mode the stroke is the loop), `eraser-mode` (Whole strokes, Precise and Area
+  in turn, Area since 2.4, which a toast says: "Eraser: Area"), `white` (white
   ink on and off), `clear-page` (as the toolbar's broom: no question, one undo step; from a key,
-  button or gesture a toast says "Page cleared. Undo brings it back.").
+  button or gesture a toast says "Page cleared. Undo brings it back."), `symmetry` (2.4: the next
+  Symmetry mode, Off, Left-right, Top-bottom, Four ways and Off again, which a toast says: "Symmetry:
+  Four ways"; the tool picker's Symmetry row does the same; no key by default, bind it by name, for
+  example `key.y=symmetry`).
+- **Selection** (2.4, the owner on 2.4.0-beta.1: the newer features wireable): the selection bar's second row,
+  each acting as its button's tap with ink selected in Select mode, and doing nothing otherwise (nor while its
+  button is greyed: a quarter turn the page has no room for, Apply pen with nothing to change): `rotate-left` and
+  `rotate-right` (a quarter turn counterclockwise and clockwise, one row: Rotate left / right), `flip-horizontal`,
+  `flip-vertical`, `apply-pen` (the selected ink takes the pen in use) and `save-sticker` (Save sticker's naming
+  keyboard, below). No key by default: bind them by name, for example `key.r=rotate-right`.
 - **Tools**: `tool:pencil`, `tool:mech`, `tool:charcoal`, `tool:ballpoint`, `tool:inkpen`,
-  `tool:marker`, `tool:fountain`, `tool:calligraphy`, `tool:highlighter`, `previous-tool`,
+  `tool:marker`, `tool:spray`, `tool:calligraphy`, `tool:highlighter` (its tip in use, since 2.4),
+  `tool:shader` (2.4, #400: the highlighter with the Shader, which becomes its tip; its row is the Pens group's
+  first, the Tools group's twelve rows being its most, each kept 10 mm tall sideways), `previous-tool`,
   `next-tool`, `picker-previous`, `picker-next` (the Buttons sheet's Previous / next in the picker),
   `size-smaller` and `size-larger` (Smaller / larger size, below), `quick-size` (no row: bind it by name).
   `tool:fineliner`, the retired fineliner's name (the Ink pen took its place in 2.3.0-beta.2), is read
-  as `tool:inkpen` wherever it is bound, and written so at the next save.
+  as `tool:inkpen` wherever it is bound, and written so at the next save. `tool:fountain`, the retired
+  fountain pen's name (the Spray took its place in 2.4), is read as `tool:calligraphy` the same way.
+- **Pens** (2.4): `tool:shader` (above), `spray-pattern` (the Spray's next pattern for its new strokes, Blots,
+  Mist, Splatter, Rings and Flecks in turn, as its sizes card picks one, which a toast says: "Spray: Rings"; the pen
+  in use stays), `saved-pen-previous` and `saved-pen-next` (one row: the saved pen before or after the one in use,
+  in the tool picker's order and round, picked as a tap on it picks it, its name in a toast; with none in use, the
+  last or the first; with none saved, a toast says so), `save-pen` (the tool picker with Save pen's naming keyboard
+  over it, opened when nothing is in front, or over the picker up; not for the eraser, as the picker's button) and
+  `gray-ink` (Gray ink's Dots and Smooth in turn, as Settings > Pen picks one, which a toast says: "Gray ink:
+  Smooth"). They act on a notebook page; no key by default.
 - **Pages**: `previous-page`, `next-page`, `first-page`, `last-page`, `new-page` (a page on the
   notebook's own paper right after the open one, which opens; the Pages view's New page adds one there too, but
   leaves the view up), `new-pages` (the count pad the toolbar's + opens when held: how many blank pages to add
@@ -242,7 +266,9 @@ Actions, in the Buttons sheet's groups:
 - **Files** (2.2): `files` (opens Files, the Kindle's storage to browse, whether or not its card is in the
   Library; inside Files, its root) and `home` (the Library's top, out of any folder and out of Files). They act in
   the Library only, have no default key and no row in the Buttons or Gestures sheets: bind them in shortcuts.ini
-  (`key.f=files`) or gestures.ini, as the Library's `new-notebook` and `share`.
+  (`key.f=files`) or gestures.ini, as the Library's `new-notebook` and `share`. `new-note` (2.4, issue #405) is
+  bound the same way: in the Library or in Files, a new text note in Grimoire's notes folder, open at once, as
+  Files' New text note makes one; from the Library, Back from the note goes to Files at that folder.
 - **The Graph** (2.0.0-beta.2): `graph-view` (View: All
   and View: Adjacent in turn, fitted, as the view button) and `pan-left`, `pan-right`, `pan-up`, `pan-down`
   (the view moves a sixth of the plot that way). They act only in the Graph, from the Library or a notebook, and
@@ -253,30 +279,37 @@ Actions, in the Buttons sheet's groups:
   `status-corner` (the next of the page's four corners for it, clockwise from the top left, as the Display
   sheet's corner cell does; docs/KINDLE.md, The clock and battery corner). With no notebook page in front
   they change the setting and say so with a toast, since it shows on a page only.
+  `pixel` (2.4, issue #406) opens the pixel editor over a notebook page, as the Stickers sheet's New pixel art
+  does (docs/DESIGN.md, Pixel art); it has its own row in the Buttons sheet's Menus group, and does nothing
+  without a notebook page in front. `stickers` (2.4) opens the Stickers sheet over a notebook page, as the tool
+  picker's Stickers does, and closes it pressed again, as a menu's own button; its row is the Menus group's last.
+  Placing a sticker is a tap on its tile in the sheet: no action.
 
 `previous-tool` and `next-tool` step through the pens on the editor's toolbar alone: the tool button's
 pen and the pinned pens, top to bottom as the toolbar shows them, from the last round to the first and
 back. Pressed again and again they keep to the toolbar, so the highlight never jumps into the tool
 picker and back. With fewer than two pens on the toolbar they step to the tool picker's next or
 previous pen in its order instead, and that pen goes to the tool button. With none pinned that walks
-all nine, from the highlighter round to the pencil and back. With only the tool button's own pen
+all nine, from the highlighter round to the pencil and back (the highlighter with its tip in use: with
+the Shader its tip, the Shader). With only the tool button's own pen
 pinned (the button shows a grid), the first press brings the picker's next or previous pen onto the
 tool button, and from then on they go between those two, as with any two pens on the toolbar. The
-eraser is not among them: from the eraser they step from the pen it goes back to (with the fountain
-pen on the tool button and the highlighter and the Ink pen pinned: highlighter, eraser, next tool:
+eraser is not among them: from the eraser they step from the pen it goes back to (with the Spray
+on the tool button and the highlighter and the Ink pen pinned: highlighter, eraser, next tool:
 the Ink pen); the eraser's own button goes back to that pen itself. They do nothing while the tool
 picker is open.
 
-`picker-previous` and `picker-next` step through the tool picker's nine pens in its order. While
+`picker-previous` and `picker-next` step through the tool picker's nine pens in its order (the
+highlighter with its tip in use). While
 the picker is open (not while it pins pens) they move its choice and leave it open. With it closed
 they switch tools through all nine, from the eraser as above (marker, eraser, next in the picker:
-the fountain pen): a pinned pen is picked as a tap on its pin picks it (the tool button keeps its
+the Spray): a pinned pen is picked as a tap on its pin picks it (the tool button keeps its
 pen), another goes to the tool button. The starter mappings give them no key or button.
 
 `size-smaller` and `size-larger` (2.2; Shift+[ and Shift+] in the starter map) take the pen in use to the next
 smaller or larger of its five quick sizes, the chips of the card a pen held on the toolbar opens, as a tap on that
 chip would: a setting (no undo step), written to settings.ini a moment later. A width tuned in Pen feel between two
-chips goes to the one of the two that way. Each step says the size in a short toast ("Size: 0.5 mm", 1.2 s; a step
+chips goes to the one of the two that way. Each step says the size in a short toast ("Size: 0.5 mm", the Pencil's grade, "Size: 2B", 1.2 s; a step
 while it shows takes its place), as the light keys' toasts say the level ("Light 12 of 24"), since nothing else on
 the screen shows the size. At the smallest or the largest the size stays and the toast still says it. With Select
 mode on (the lasso has no size) they do nothing. `quick-size` opens that card from a key or a gesture, beside the
@@ -406,7 +439,10 @@ and counted; unknown future lines are carried within the limits in FORMAT.md.
 
 Key names include letters, digits, Left/Right/Up/Down, PageUp/PageDown, Space, Enter, Tab,
 Escape, VolumeUp/VolumeDown, PlayPause, NextSong/PreviousSong, Home, End, Back and `codeNN` (Linux
-evdev number 1–767). Modifiers Ctrl, Shift, Alt, Meta match exactly. Gamepad buttons are named
+evdev number 1–767). Modifiers Ctrl, Shift, Alt, Meta match exactly. A modifier pressed on its own
+is no shortcut: Grimoire takes a modifier only as part of the key pressed with it (and of a pen or
+touch event, as Shift held while + is tapped), and a line binding one alone (`key.code42=...`) never
+acts for a paired keyboard. An open app gets it as a key of its own ([APPS.md](APPS.md#lifecycle-and-exports)). Gamepad buttons are named
 South, East, North, West, L1, R1, L2, R2, Select, Start, Up, Down, Left, Right, LT, RT (analog
 triggers, above), or numbered 256–767. Later duplicate bindings replace earlier ones. Up to 64 bindings and 64 KiB of
 configuration are accepted. An existing empty file deliberately disables mappings.
@@ -445,10 +481,13 @@ Names below are the persistent INI values; numeric ids are internal. The new act
 56..77, preserving 54 (`gesture-new-page`) and 55 (`status-mode`); later actions retain 78..81,
 pen pan/zoom use 82/83, `select` 84, `select-exact` 85, `new-pages` 86, `save` to `settings` 87 to 93,
 `select-all` 95, the Graph's `graph-view` 100 and `pan-left`, `pan-right`, `pan-up`, `pan-down` 101 to 104,
-the size keys' `size-smaller`, `size-larger` and `quick-size` 105 to 107 (2.2), and Files' `files` 108 and `home`
-109 (2.2).
+the size keys' `size-smaller`, `size-larger` and `quick-size` 105 to 107 (2.2), Files' `files` 108 and `home`
+109 (2.2), `symmetry` 110 and `pixel` 111 (2.4), and the 2.4 features' `stickers` 112, `save-sticker` 113,
+`rotate-left` 114, `rotate-right` 115, `flip-horizontal` 116, `flip-vertical` 117, `apply-pen` 118, `save-pen` 119,
+`saved-pen-previous` 120, `saved-pen-next` 121, `spray-pattern` 122, `gray-ink` 123 and `new-note` 124, and Grimacs's
+`grimacs` 125 and `capture-note` 126 (2.5, issue #492).
 Groups are Editing, Tools,
-Pages, Index, Menus, Screen and System. `tool:pencil` remains a compatibility entry even though
+Pages, Index, Menus, Screen, System, Selection and Pens (2.4's two last). `tool:pencil` remains a compatibility entry even though
 the current Tools learning list starts with the mechanical pencil.
 
 Toggle changes a boolean; Menu opens/closes a surface; Step moves one increment; Cycle advances
@@ -465,11 +504,12 @@ Every registered action accepts PEN. Pan and zoom accept only a pen drag.
 | `tool:ballpoint` | Cycle | Tools | Key, pad, touch, shape, pen |
 | `tool:eraser` | Cycle | Editing | Key, pad, touch, shape, pen |
 | `tool:highlighter` | Cycle | Tools | Key, pad, touch, shape, pen |
-| `tool:fountain` | Cycle | Tools | Key, pad, touch, shape, pen |
 | `tool:marker` | Cycle | Tools | Key, pad, touch, shape, pen |
 | `tool:charcoal` | Cycle | Tools | Key, pad, touch, shape, pen |
 | `tool:calligraphy` | Cycle | Tools | Key, pad, touch, shape, pen |
 | `tool:inkpen` | Cycle | Tools | Key, pad, touch, shape, pen |
+| `tool:spray` | Cycle | Tools | Key, pad, touch, shape, pen |
+| `tool:shader` | Cycle | Pens | Key, pad, touch, shape, pen |
 | `undo` | OneShot | Editing | Key, pad, touch, shape, pen |
 | `redo` | OneShot | Editing | Key, pad, touch, shape, pen |
 | `previous-page` | Step | Pages | Key, pad, touch, shape, pen |
@@ -479,7 +519,7 @@ Every registered action accepts PEN. Pan and zoom accept only a pen drag.
 | `white` | Toggle | Editing | Key, pad, touch, shape, pen |
 | `index` | Menu | Index (read as `index-map`) | Key, pad, touch, shape, pen |
 | `hold-eraser` | Momentary | Editing | Key, pad, pen (hold/drag) |
-| `eraser-mode` | Toggle | Editing | Key, pad, touch, shape, pen |
+| `eraser-mode` | Cycle | Editing | Key, pad, touch, shape, pen |
 | `clear-page` | OneShot | Editing | Key, pad, touch, shape, pen |
 | `first-page` | Step | Pages | Key, pad, touch, shape, pen |
 | `last-page` | Step | Pages | Key, pad, touch, shape, pen |
@@ -544,6 +584,20 @@ Every registered action accepts PEN. Pan and zoom accept only a pen drag.
 | `quick-size` | Menu | Tools (no Buttons row) | Key, pad, touch, shape, pen |
 | `files` | Menu | Menus (no Buttons row) | Key, pad, touch, shape, pen |
 | `home` | OneShot | Menus (no Buttons row) | Key, pad, touch, shape, pen |
+| `symmetry` | Cycle | Editing | Key, pad, touch, shape, pen |
+| `pixel` | OneShot | Menus | Key, pad, touch, shape, pen |
+| `stickers` | Menu | Menus | Key, pad, touch, shape, pen |
+| `save-sticker` | Menu | Selection | Key, pad, touch, shape, pen |
+| `rotate-left`, `rotate-right` | OneShot | Selection | Key, pad, touch, shape, pen |
+| `flip-horizontal`, `flip-vertical` | OneShot | Selection | Key, pad, touch, shape, pen |
+| `apply-pen` | OneShot | Selection | Key, pad, touch, shape, pen |
+| `save-pen` | Menu | Pens | Key, pad, touch, shape, pen |
+| `saved-pen-previous`, `saved-pen-next` | Step | Pens | Key, pad, touch, shape, pen |
+| `spray-pattern` | Cycle | Pens | Key, pad, touch, shape, pen |
+| `gray-ink` | Toggle | Pens | Key, pad, touch, shape, pen |
+| `new-note` | OneShot | Menus (no Buttons row; Library) | Key, pad, touch, shape, pen |
+| `grimacs` | OneShot | Menus (its 12th row; Library and Page; bound to nothing by default): opens Grimacs, whose Back returns where it was opened | Key, pad, touch, shape, pen |
+| `capture-note` | OneShot | Index (its 8th row; Page): asks for a title and makes a note of Grimacs's whose body links back to the page, opened in Grimacs | Key, pad, touch, shape, pen |
 
 ### The Graph's keys
 
@@ -582,6 +636,134 @@ where Grimoire pairs controllers, `update-channel` where it looks after updates,
 offers all of them. A line written by hand for one that is not offered does nothing, except the
 light's: they toast that there is no front light. `warmth-down` and `warmth-up` on a light without
 warmth stay listed and toast that the Kindle has no warmth control.
+
+### A text note's keys (2.4, issues #405, #450, #453)
+
+On a text note (Files opens a `.md` or `.txt` file as one) a paired keyboard types into the note before any
+shortcut, with or without its on-screen keyboard up. These keys are fixed, not shortcuts.ini lines:
+
+| key | does |
+|---|---|
+| a character key, Space | types it (the US layout, as every keyboard of Grimoire's types) |
+| Enter | a line break; after a list item's marker the next line starts with it (a number one more, a task's box unchecked), and on an item that holds nothing but its marker the marker goes (the list ends); inside a code fence a plain line break |
+| Tab | on a list item, or with text selected, indents each line it touches by four spaces (a selection that ends at a line's start leaves that line out; empty lines stay empty); anywhere else four spaces |
+| Shift+Tab | outdents each line it touches (the caret's line with nothing selected): takes a tab, or up to four spaces, from its start |
+| Backspace, Delete | the character before the caret, after it (or the selection) |
+| Ctrl+Backspace, Ctrl+Delete (or Alt) | the word before the caret, after it |
+| Left, Right | a character; Ctrl+Left and Ctrl+Right (or Alt) a word |
+| Up, Down | a line as shown (a wrapped line's parts each one), keeping the column through shorter lines |
+| Home, End | the start and end of the line as shown; Ctrl+Home and Ctrl+End the note's start and end |
+| Meta+Left, Meta+Right | the start and end of the line as shown, as Home and End |
+| Meta+Up, Meta+Down | the note's start and end, as Ctrl+Home and Ctrl+End |
+| Page Up, Page Down | a screen of the note, the caret going along |
+| Shift with any move | selects |
+| Ctrl+A, Ctrl+C, Ctrl+X, Ctrl+V | select all, copy, cut, paste (the clipboard every keyboard of Grimoire's shares) |
+| Ctrl+Z | undo: the text, the caret and the selection as they were before the last step |
+| Ctrl+Shift+Z, Ctrl+Y | redo |
+| Ctrl+B, Ctrl+I | puts `**` (bold) or `*` (italic) around each line's part of the selection, or takes them away when every part has them already, the selection kept on the text; with nothing selected, a pair with the caret between (again at once: the empty pair goes) |
+| Ctrl+F | the find line: the on-screen keyboard up, holding the selection (one line of it) or what was found last |
+| Ctrl+S | writes the note now (it is written anyway a moment after typing stops, and on leaving) |
+| Esc | closes the on-screen keyboard (or the find line) when it is up, else leaves the note |
+
+While the find line is up, the keys go to it, not to the note:
+
+| key | does |
+|---|---|
+| a character key, Backspace, Left, Right, Home, End, Ctrl+A, C, X, V | edit what is found, as on any of Grimoire's keyboards; the match is found as it is typed (case ignored), from the selection on, and selected |
+| Enter, F3, Ctrl+G | the next match (past the last, the first); the on-screen keyboard's Done too |
+| Shift+Enter, Shift+F3, Ctrl+Shift+G | the match before (past the first, the last) |
+| Ctrl+F | selects what the find line holds, so typing replaces it |
+| Page Up, Page Down | a screen of the note |
+| Ctrl+S | writes the note now |
+| Esc | closes the find line (the on-screen keyboard's Cancel too), the match left selected |
+
+"No matches" shows when nothing matches. No other key does anything while the find line is up.
+
+Cmd works as Ctrl. Alt is a Mac's Option; Meta is its Cmd key held alone, or a PC keyboard's Windows key; Ctrl with
+Alt together (AltGr on many layouts) is none of these. A key held down repeats, as the on-screen keyboard's delete
+does: after 400 ms, then about 15 a second, until it is let go (undo and redo too). Every other key goes on to the
+shortcuts, where only `back` acts on this screen.
+
+Undo takes back one step at a time, whatever made it: a key, the pen or a finger (a task's box checked), or the
+on-screen keyboard's line. A run of typing is one step a word: a pause of a second, a caret moved, or a word begun
+after a space starts the next. A run of Backspace, or of Delete, is one step; a paste, a cut, a selection typed over
+(with the word typed after it), Enter, Tab, Shift+Tab (over all the lines they touch), Ctrl+B, Ctrl+I and a word
+deleted are a step each. A new edit after an undo drops what
+redo could make again. Undo back to the text last written reads as saved, and nothing is written; undo away from it
+and the note is written again a moment later. The history is kept while the note is open, at most 1 MiB (the oldest
+steps go first), and dropped as it closes. A note opened read only has none.
+While a note is open the keyboard is read even with Enable shortcuts off, the setting given back as the note is
+left (provisional: docs/BACKLOG.md).
+
+An `.org` note (2.5, issue #492) is read as Org: Enter continues a list item (`-`, `+`, `1.`) and is a plain line
+break on a heading or inside a block; Tab and Shift+Tab indent a list item by two spaces; Ctrl+B and Ctrl+I put
+`*` and `/` around the selection; a tap on a box writes `[X]`. A finger's tap on a link follows it (docs/GRIMACS.md
+section 3); a pen's tap places the caret.
+
+### Grimacs's keys (2.5, issue #492)
+
+Grimacs (docs/GRIMACS.md) reads a paired keyboard as Emacs does, with or without Enable shortcuts on while it is in
+front (the setting given back as it is left, as a text note does). Ctrl is Emacs's Control and Alt (a Mac's Option)
+its Meta; Cmd (a PC's Windows key) keeps the text note's Cmd+C, X, V, Z, S, A and F; Ctrl with Alt is never a
+binding. Esc quits what is pending (a prefix, the minibuffer, which-key, the mark), as C-g does, and with nothing
+pending only says "Quit" (#524): C-x C-c leaves, as in Emacs, and so does the header's Back. A Ctrl key bound to nothing says "C-q is undefined" and goes no further; a plain key bound to
+nothing types. These keys are fixed, not shortcuts.ini lines, and each has a touch route: the echo row's chips
+`C-x`, `C-c`, `M-x` and `C-g` open which-key's sheet for their prefix at once, whose rows are tapped down to the
+command.
+
+| keys | does |
+|---|---|
+| C-g, Esc | keyboard-quit: a prefix, a question, the mark |
+| M-x | execute-extended-command: every command by name |
+| C-x C-f | find-file (inside Notes only) |
+| C-x C-s, C-x s | save-buffer, save-some-buffers |
+| C-x b, C-x C-b, C-x k | switch-to-buffer (C-x C-b too), kill-buffer (it saves first) |
+| C-x C-c | save-buffers-kill-terminal: each buffer with edits asked about ("Save file %s? (y or n)"), then "Modified buffers exist; exit anyway? (yes or no)" if one is left unsaved; then Grimacs is left (#524) |
+| C-x d | dread, a folder's listing (as dired: docs/GRIMACS.md section 2.10) |
+| C-/, C-_, C-x u; Cmd+Shift+Z | undo; redo |
+| C-SPC, C-x h, C-x C-x | set-mark, mark-whole-buffer, exchange-point-and-mark |
+| C-x r m, C-x r b, C-x r l | bookmark-set, bookmark-jump, bookmark-bmenu-list |
+| C-x p p | project-switch-project: a notebook |
+| C-x 1, 2, 3, 0, o | "One window: this is paper." |
+| C-h k, C-h e | describe-key (the echo area says what the next keys run), view-echo-area-messages |
+| C-c d | the start screen |
+| C-c n f, C-c n i, C-c n l | org-roam-node-find, org-roam-node-insert, the backlinks buffer (the header's Search, Insert link and Links) |
+| C-c n g | the Graph of all notebooks at this node; its Back returns to Grimacs |
+| C-c n c | a chord chart |
+| C-c n d d, y, t, n | the dailies: today, yesterday, tomorrow, a capture today |
+| C-l | the screen cleaned (a flash) |
+| C-s, C-r | isearch forward, backward |
+| C-v, M-v, Page Down, Page Up | a screen (a finger's swipe too) |
+| M-<, M-> | the buffer's start, end |
+| C-f, C-b, C-n, C-p, C-a, C-e, M-f, M-b | moves (the arrows, Home and End too) |
+| C-d, M-d, M-DEL, C-k, C-w, M-w, C-y | delete-char, kill-word, backward-kill-word, kill-line, kill-region, copy, yank (one kill slot: the keyboard's clipboard) |
+| RET, C-c C-o | follow the link at the caret, else a line break (a list continued) |
+| TAB, S-TAB | indent a list item or the lines; on a heading TAB folds its subtree (org-cycle), and S-TAB folds the note (org-global-cycle) |
+| C-c C-l, C-c & | insert or edit a link; back along the mark ring |
+| C-c C-t, C-c C-q | the TODO keyword cycled; tags |
+| C-c C-c | a box toggled; in a capture buffer, finish it (the header's Check) |
+| C-c C-k | a capture aborted, its file deleted (the header's Close) |
+| C-c ., C-c !, C-c C-s, C-c C-d | a timestamp (active, inactive), the heading scheduled, its deadline (org-time-stamp, org-schedule, org-deadline) |
+| C-c a a, C-c a t | the agenda: the week, every open TODO (org-agenda) |
+| TAB, S-TAB, RET in a table | the next cell, the one before, the next row (the table lined up); C-c - a rule, C-c \| a new table, M-arrows and M-S-arrows move, delete and insert columns and rows |
+| C-c C-w, C-c M-w | refile the heading under another (org-refile), a copy (org-refile-copy) |
+| C-c $, C-c C-x a, C-c C-x A | archive the heading to plan_archive.org (org-archive-subtree), its ARCHIVE tag, under its Archive sibling |
+| C-c C-e | export the Org note: m Markdown, h HTML, t plain text, to a file (m m, h h, t a) or a buffer (m M, h H, t A) |
+| M-RET, M-Left, M-Right | a new heading or item; a heading or item promoted, demoted |
+| C-x C-e, M-: | "Grimacs has no Lisp. Try the pen." |
+
+M-x has the rest by name: org-id-get-create; org-roam-alias-add and -remove, org-roam-tag-add and -remove and
+org-roam-ref-add and -remove (in `.org` notes only); org-roam-node-random, org-roam-db-sync, org-roam-capture,
+grimacs-capture-markdown, grimacs-chord-chart, recentf, revert-buffer, recover-this-file and butterfly.
+
+`M-x evil-mode` turns on vim's keys as standard Evil has them (normal, insert, visual, replace and Emacs state,
+operators and text objects, registers, marks, macros, `.` and `:`; a leader only when the init file sets one with
+evil-set-leader; docs/GRIMACS.md section 2.9); C-x, C-c and M-x keep working in every state.
+
+In the minibuffer typing filters at once; C-n, C-p and the arrows move; Page Down and Up (C-v, M-v) page; Tab
+completes the common prefix; RET takes the selected row (or the input when nothing matches); M-RET takes the input
+as typed; C-g quits. A question that wants y or n takes only `y`, `n` and C-g. On the start screen the arrows,
+C-n, C-p, `j`, `k` and Tab move the selection, RET acts, `g` draws it again and `q` shows the last buffer.
 
 ## Live view keys
 

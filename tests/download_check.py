@@ -2,6 +2,7 @@
 """Exercise real concurrent PDF jobs while the Share test server is running."""
 import concurrent.futures
 import json
+import os
 import sys
 import time
 import urllib.error
@@ -11,11 +12,14 @@ from pathlib import Path
 
 base, notebook, expected_path = sys.argv[1:]
 expected = Path(expected_path).read_bytes()
+# A paired browser's cookie (share_check.sh pairs first, issue #422), sent with every request.
+cookie = os.environ.get('GRIMOIRE_COOKIE', '')
 
 
 def get(path, method='GET'):
     try:
-        with urllib.request.urlopen(urllib.request.Request(base + path, method=method), timeout=40) as r:
+        req = urllib.request.Request(base + path, method=method, headers={'Cookie': cookie} if cookie else {})
+        with urllib.request.urlopen(req, timeout=40) as r:
             return r.status, r.read(), r.headers
     except urllib.error.HTTPError as e:
         return e.code, e.read(), e.headers
