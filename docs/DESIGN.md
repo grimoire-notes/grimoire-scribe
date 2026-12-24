@@ -44,7 +44,7 @@ A desktop simulator (SDL3) and an SDL-free headless script runner exist for deve
 | paper.h/.c | page backgrounds (rules, staves); a kind it does not know draws blank ("Newer paper") | canvas |
 | brush.h/.c | tool params, pressure/tilt mapping, deterministic dab renderer, smoother | canvas |
 | page.h/.c | Stroke, Page, hit-test, page render, thumbnail | brush, paper |
-| pagetext.rs, pagetextdraw.rs, pagetextlink.rs, editor/text.rs | (the Rust build only) typed text on pages: its boxes and chunk; laid out and drawn; its links in links.ini; changed, undone and saved in the editor (Typed text on pages) | page, textedit, notemd, notelink, nav |
+| pagetext.rs, pagetextdraw.rs, pagetextlink.rs, textkeys.rs, editor/text.rs, texttool.rs, textbar.rs, textlink.rs, textframe.rs | (the Rust build only) typed text on pages: its boxes and chunk; laid out and drawn; its links in links.ini; changed, undone and saved in the editor (Typed text on pages) | page, textedit, notemd, notelink, nav |
 | history.h/.c | per-page undo/redo with stroke ownership | page |
 | store.h/.c | notebooks on disk, page files (docs/FORMAT.md), settings ini, thumbnails | page, brush |
 | power.h/.c | the power key (press, release, 4 s hold) and the power service's state, as pure logic | input |
@@ -4859,6 +4859,31 @@ critical, so an older version shows the page without the words and leaves its fi
 - **Copies.** Copy page and Copy to notebook carry the chunk with the file. In another notebook the text's links still name the notebook they
   named, but one between two pages copied together goes to the other copy (`page_text_links_to_copies`), as a
   drawn one does. The lasso and its clipboard carry ink only, and leave typed links where they are.
+
+### The Text tool
+
+`editor/texttool.rs` is the tool, `textbar.rs` its bar, `textlink.rs` its links and task boxes and `textframe.rs` a box's
+frame. What a key does to the text is `textkeys.rs`, which the text note's view uses too (`textview.rs`).
+
+- **A mode over the pens**, as Select mode is: the pen in use stays what it was, and any pen, the eraser or Select mode
+  lets the tool go. The eraser's end and the pen's button erase with it on.
+- **A box typed in** is one open visit with a `TextBuf` and its own undo beside it. With nothing typed it is on no page.
+  The caret, the selection and the dotted outline are drawn over the screen by `compose`, never on the page. The toolbar
+  makes room, and the bar under the clock takes its place (`editor_control_at` gives it the finger where the clock is
+  hidden and the bar is at the top); a sheet, a card or a notebook that is closed ends the visit first (`text_leave`).
+- **The view.** The page is moved up by whole pixels where the keyboard would cover the caret, with room for three lines,
+  and goes back when the box is left, unless it was moved by hand meanwhile. `view_clamp` allows the room (`text_view_room`).
+- **A letter is one fast refresh** of the lines that changed with the caret (`page_text_lines_changed`; two when they are
+  far apart), then one of each bar button that shows something else; 900 ms after the last one grayscale refresh cleans
+  them all. The key is drawn pressed before that, by the keyboard, and let go after.
+- **The bar** takes one row where every button is 9 mm wide, else two. What a button does to the text is `notemd.rs`'s
+  (`md_set_lines`, `md_emphasis_word`): plain functions from a text and a selection to edits. A caret just behind bold or
+  a link counts as in it, for what the button shows and does; what is typed there is outside it.
+- **Links.** Link to... is the drawn links' (`LinkMaking` with `typed`), with three chips more. The box is left while
+  the place is chosen and typed in again after, so what was typed before and after are two steps of the page's undo.
+- **The frame.** The visit is open as long as the frame is up, and the toolbar makes room for it. A drag moves the
+  outline only; the text is drawn at the lift. `page_text_moved` says where a box dropped at a point goes: on the
+  nearest rule, bound to the region it was dropped in if no other box fills that one, or bound to none.
 
 For scenarios the headless runner has `pagetext new|box|set|take|edit|draft` (`editor_text_script`) and the keys
 `editor.pagetext.*` (`text_probe`), and `tap panel text.<box>.link.<n>` taps a link's words.

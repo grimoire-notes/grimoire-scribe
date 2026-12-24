@@ -113,6 +113,31 @@ toolbar's broom clears the page: ink and outgoing links together (not a PDF's ow
 Undo restores both. Cleared by a gesture or a shortcut, the page says so in a toast: "Page cleared.
 Undo brings it back."
 
+## Typed text (2.5)
+
+Choose **Text** in the tool picker and tap the page: type with the on-screen keyboard or a paired one. The words sit on
+the paper's lines, above the ink; no eraser touches them. A tap in the text moves the caret, a tap beside it ends the
+typing. Drag the pen across the page to draw how wide the text is. On a Custom layout a tap in a region fills the region.
+
+The bar at the top has the size, **Heading** (1, 2, 3 in turn), **Bold**, **Italic**, **List**, **Checkbox**, **Link**,
+the font, the side the lines are set at, the keyboard and **Done**. A button is dark when it is so at the caret. With
+nothing selected, Bold and Italic take the word. The text is Markdown, so typing `# `, `- ` or `- [ ] ` does the same.
+With a paired keyboard: Ctrl+B, Ctrl+I, Ctrl+1 to Ctrl+3 (a heading; Ctrl+0 for none), Ctrl+L (a list), Ctrl+Shift+L
+(checkboxes), Ctrl+K (a link), Esc to finish.
+
+**Checkboxes**: tap one with a finger to check it, with any tool.
+
+**Links**: select words and tap **Link**, then choose a page, another notebook, a note, a web address, a file from your
+notes, or **Paste link**. Or type `[[` and pick a note. A finger's tap follows a link; with the Text tool on, hold it for
+**Open**, **Change where it goes...** and **Remove link**.
+
+**Move and resize**: with the Text tool, hold the text until its frame shows, then drag. The handle on the right sets the
+width; the one at the bottom sets the height (tap it twice to let the text decide again). **Duplicate** and **Delete** are
+on the frame.
+
+All you typed before you left the text is one step for Undo. Older versions of Grimoire show the page read-only and
+without the words.
+
 ## The Index: Graph, List and Pages
 
 Swipe down with two fingers for Graph, or tap the page counter for Pages. **Graph**, **List** and

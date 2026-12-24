@@ -369,7 +369,7 @@ markdown as typed, atomic saves, and line-by-line fast refreshes with a settle (
 - **Files' Show chip** still says "PDFs, pictures, fonts" while text files are listed with them: a new text would
   need translating, so the words wait for the translators' next round.
 - **Not built (Phase 0's scope)**: italic (no built-in family has an italic face);
-  relay typing from the on-screen keyboard; text boxes on a page; the lasso on text; replace in a note (Find is
+  relay typing from the on-screen keyboard (built for text on pages, below); the lasso on text; replace in a note (Find is
   built, #453); exporting a note; links from a note; renaming a note from its screen (Files' card renames it);
   a numbered list renumbered as items move; quotes; strikethrough and links styled; setext headings; Find from the
   screen without a paired keyboard (Ctrl+F opens it).
@@ -379,6 +379,20 @@ markdown as typed, atomic saves, and line-by-line fast refreshes with a settle (
 - **Large notes**: a 256 KiB note in one paragraph is laid out whole after each edit in it (the layout is kept per
   paragraph); not timed on a Scribe. docs/TESTING.md has no device check for text notes yet.
 - **Spanish, Japanese and Polish** for the new texts: in English until they are translated.
+
+## Typed text on pages (2.5, issue #405): what waits, and what is for the owner
+
+Built: the boxes and their file format, the Text tool, its bar, links, task boxes, and boxes moved and sized
+(docs/DESIGN.md, "Typed text on pages" and "The Text tool").
+
+- **Not built:** the lasso and the clipboard take ink only, and leave the text; web links of the text in a PDF export
+  (the export keeps pages' pictures and does not read a page that has no line in `links.ini`; its words are in the PDF as
+  drawn); Find in the text of pages.
+- **Owner to confirm: the on-screen keyboard comes at a tap**, unless a letter was last typed on a paired one.
+- **Owner to confirm: the Text tool stays on** from page to page and from notebook to notebook until a pen is picked, and
+  is off after a restart.
+- **Owner to confirm: with no words selected and none at the caret, a link is called as its place is** (the page's
+  name, the note's title), where the brief asks for its words.
 
 ## Layers (#408): L0 and S0 built, what waits
 
@@ -1939,7 +1953,6 @@ Ideas, not plans: each needs the owner's go and its own design. No code is taken
 - **A restorable trash with a timer:** deleted notebooks and pages kept for 30 days, with Restore.
 - **Search over page names** (and, much later, over recognised handwriting).
 - **Resize and rotate in the lasso:** the natural next step after beta.2's move, copy and paste.
-- **Typed text boxes** on a page, with the keyboard.
 - **In-app guide cards** with a "Show me" that walks through a gesture on the screen.
 - **A "Test pen and touch" screen** that bug reports can attach (pressure, tilt, offsets, touch slots).
 - **An issue form** that asks for the device model, firmware and Grimoire build.

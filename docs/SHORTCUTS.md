@@ -100,6 +100,7 @@ key and action twice is one line. Up and Down do nothing but in the Graph.
 | the Pages view | Left/Right its screens, Ctrl+N, Ctrl+F, Ctrl+A `select-all`, Ctrl+Z and Ctrl+Shift+Z its own Undo and Redo, P, G |
 | the Graph | the arrows `pan-*`, - and +, Ctrl+0, V `graph-view`, Ctrl+A, G |
 | Pen feel | 1 to 9 that pen's tab, 0 and E the eraser's |
+| a box of typed text typed in (2.5, #405) | what they do in a text note: the letters, the arrows (Ctrl or Alt a word, Shift selects), Home/End, PageUp/PageDown ten lines, Enter (a list goes on), Tab and Shift+Tab on a list, Ctrl or Cmd with A, C, X, V, Z, Shift+Z, Y, B and I, Ctrl+S; and what the bar's buttons do: Ctrl+1, 2 and 3 a heading, Ctrl+0 none, Ctrl+L a list, Ctrl+Shift+L tasks, Ctrl+K the link. Esc leaves the box. These come before any shortcut and work with Shortcuts off; what only changes the view (zoom, pan, the light) stays the shortcuts', and any other shortcut leaves the box first |
 | a keyboard up (a name, Find, a page number) | Left/Right the caret a letter, Home/End to the start and end (with Shift they select), Ctrl or Cmd with A, C, X and V select all, copy, cut and paste the typed text (2.1.0-beta.2); the letters, digits, punctuation and Space type as its keys do (the US layout, with Shift; #266), Backspace deletes, Enter is Done and Esc is Cancel; these come before any shortcut and cannot be rebound; the count pad takes its own keys |
 
 **Esc** (`back`) eats one layer a press, the first there is: a field or pad (its Cancel), a dialog or card
@@ -233,7 +234,8 @@ Actions, in the Buttons sheet's groups:
   `tool:fineliner`, the retired fineliner's name (the Ink pen took its place in 2.3.0-beta.2), is read
   as `tool:inkpen` wherever it is bound, and written so at the next save. `tool:fountain`, the retired
   fountain pen's name (the Spray took its place in 2.4), is read as `tool:calligraphy` the same way.
-- **Pens** (2.4): `tool:shader` (above), `spray-pattern` (the Spray's next pattern for its new strokes, Blots,
+- **Pens** (2.4): `tool:text` (2.5, #405: the Text tool on, and off again; a pen, the eraser or Select lets it go
+  too), `tool:shader` (above), `spray-pattern` (the Spray's next pattern for its new strokes, Blots,
   Mist, Splatter, Rings and Flecks in turn, as its sizes card picks one, which a toast says: "Spray: Rings"; the pen
   in use stays), `saved-pen-previous` and `saved-pen-next` (one row: the saved pen before or after the one in use,
   in the tool picker's order and round, picked as a tap on it picks it, its name in a toast; with none in use, the
@@ -485,7 +487,7 @@ the size keys' `size-smaller`, `size-larger` and `quick-size` 105 to 107 (2.2), 
 109 (2.2), `symmetry` 110 and `pixel` 111 (2.4), and the 2.4 features' `stickers` 112, `save-sticker` 113,
 `rotate-left` 114, `rotate-right` 115, `flip-horizontal` 116, `flip-vertical` 117, `apply-pen` 118, `save-pen` 119,
 `saved-pen-previous` 120, `saved-pen-next` 121, `spray-pattern` 122, `gray-ink` 123 and `new-note` 124, and Grimacs's
-`grimacs` 125 and `capture-note` 126 (2.5, issue #492).
+`grimacs` 125 and `capture-note` 126 (2.5, issue #492), and `tool:text` 127 (2.5, issue #405).
 Groups are Editing, Tools,
 Pages, Index, Menus, Screen, System, Selection and Pens (2.4's two last). `tool:pencil` remains a compatibility entry even though
 the current Tools learning list starts with the mechanical pencil.
@@ -510,6 +512,7 @@ Every registered action accepts PEN. Pan and zoom accept only a pen drag.
 | `tool:inkpen` | Cycle | Tools | Key, pad, touch, shape, pen |
 | `tool:spray` | Cycle | Tools | Key, pad, touch, shape, pen |
 | `tool:shader` | Cycle | Pens | Key, pad, touch, shape, pen |
+| `tool:text` | Cycle | Pens (its 6th row; bound to nothing by default): the Text tool, and again the pen that was in use | Key, pad, touch, shape, pen |
 | `undo` | OneShot | Editing | Key, pad, touch, shape, pen |
 | `redo` | OneShot | Editing | Key, pad, touch, shape, pen |
 | `previous-page` | Step | Pages | Key, pad, touch, shape, pen |

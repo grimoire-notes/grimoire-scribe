@@ -256,6 +256,19 @@
   the device refuses, never a key or a number.
 
 <!-- RELEASE-PLACEHOLDER (2.5.0): what 2.5.0 brings after 2.4.0-beta.1 (nebuff's Polish and Japanese texts, fixes, new features), one entry each in plain words, then delete this line. -->
+- **Typed text on pages** (#405). The tool picker has a Text tool (`tool:text`): tap the page and type, with the
+  on-screen keyboard or a paired one, whose keys do what they do in a text note. The words are set on the paper's
+  lines, in any of the faces, 3 to 12 mm tall, with headings, bold, italic, lists, tasks and links, from a bar at the
+  top while a box is typed in. A pen drag draws a box's width; a tap in a region of a Custom layout fills the region.
+  Hold a box for its frame: drag it, its width or its height, Duplicate and Delete. A tap on a task box checks it. The
+  bar's Link opens Link to... for the words selected: a page, a notebook, a note, a web address, a file of the notes
+  or a link that was copied; `[[` brings the list of notes. Typed links are links like the others: a finger's tap
+  follows them, a hold opens their card, the Links bar and the Graph have those to pages and notes, and a PDF export
+  those to its pages. Everything typed in one visit is one undo step on the page. The text is above the ink, and no
+  eraser touches it; a version before 2.5 shows such a page read-only, without the words.
+- New texts: the Text tool and its bar, the frame's Duplicate and Delete, Web address..., File..., Paste link, Remove
+  link, two keys of the keyboard (enter, hide) and three toasts; Spanish has them, Japanese and Polish show them in
+  English until their translator's text comes.
 
 ## 2.4.0-beta.1 (2026-12-10)
 

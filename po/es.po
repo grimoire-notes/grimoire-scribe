@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Grimoire 1.0.0-beta\n"
 "Report-Msgid-Bugs-To: https://github.com/ganten1998/grimoire-scribe/issues\n"
-"POT-Creation-Date: 2026-12-21 20:11-0600\n"
+"POT-Creation-Date: 2026-12-23 19:10-0600\n"
 "PO-Revision-Date: 2026-10-20 08:02-0500\n"
 "Last-Translator: draft\n"
 "Language-Team: Spanish\n"
@@ -516,7 +516,6 @@ msgstr "Lo que hacen dos dedos hacia arriba"
 
 #. TRANSLATORS: (the keyboard shortcuts lists, about 1100 px at 44 px in bold) Ctrl+N in the Library: the
 #. New notebook sheet, as the top bar's New button.
-#. TRANSLATORS: the title of the sheet that makes a notebook, and its heading over the papers.
 #: rust/src/actions.rs rust/src/library.rs
 msgid "New notebook"
 msgstr "Cuaderno nuevo"
@@ -738,6 +737,15 @@ msgstr "Grimacs"
 #: rust/src/actions.rs
 msgid "Capture note"
 msgstr "Capturar nota"
+
+#. TRANSLATORS: (Buttons, Gestures and shortcuts lists, about 1100 px at 44 px in bold; also the tool picker's tile,
+#. about 260 px) the tool that types text on a page, beside the pens.
+#. TRANSLATORS: the Text tool (typing on a page of a notebook), beside its letter: the tool picker's button
+#. (190 px at 34 px) and its rows of the Buttons and Gestures sheets, as the pens' names.
+#: rust/src/actions.rs rust/src/editor.rs
+msgctxt "tool"
+msgid "Text"
+msgstr "Texto"
 
 #. TRANSLATORS: the name of a notebook that has none (it is saved with it, as a name given).
 #: rust/src/annotate.rs rust/src/pdfimport.rs rust/src/planner.rs
@@ -1641,8 +1649,10 @@ msgstr "Añadir a fuentes"
 
 #. TRANSLATORS: a card's row in Files (a folder's, and a text file's, which it opens as a text note; a
 #. row of about 800 px at 44 px).
-#: rust/src/browser.rs rust/src/library.rs rust/src/mapview.rs
-#: rust/src/pagesview.rs
+#. TRANSLATORS: the last row of the card of a link typed on a page: the link goes, its words stay (about 700 px at
+#. 44 px).
+#: rust/src/browser.rs rust/src/library.rs rust/src/linkcard.rs
+#: rust/src/mapview.rs rust/src/pagesview.rs
 msgid "Open"
 msgstr "Abrir"
 
@@ -1686,8 +1696,9 @@ msgstr "Renombrar"
 #. moves it to the trash (a row of about 800 px at 44 px).
 #. TRANSLATORS: the button that deletes the saved pen held in the tool picker (the pen's settings only, never
 #. ink), beside Rename (about 340 px at 34 px in capitals beside an icon).
-#: rust/src/browser.rs rust/src/editor.rs rust/src/layoutbuild.rs
-#: rust/src/library.rs rust/src/pagesview.rs rust/src/stickersheet.rs
+#: rust/src/browser.rs rust/src/editor.rs rust/src/editor/textframe.rs
+#: rust/src/layoutbuild.rs rust/src/library.rs rust/src/pagesview.rs
+#: rust/src/stickersheet.rs
 msgid "Delete"
 msgstr "Borrar"
 
@@ -2003,9 +2014,10 @@ msgstr "Detener"
 #. TRANSLATORS: also the only row of a web link's card (the address and its QR code): closes the card (about
 #. 600 px at 44 px).
 #. TRANSLATORS: the Stickers sheet's button that leaves Edit, in its header (about 300 px at 44 px).
-#: rust/src/browser.rs rust/src/editor.rs rust/src/i18n.rs rust/src/keyboard.rs
-#: rust/src/layoutbuild.rs rust/src/library.rs rust/src/linkcard.rs
-#: rust/src/linkui.rs rust/src/stickersheet.rs
+#: rust/src/browser.rs rust/src/editor.rs rust/src/editor/textbar.rs
+#: rust/src/i18n.rs rust/src/keyboard.rs rust/src/layoutbuild.rs
+#: rust/src/library.rs rust/src/linkcard.rs rust/src/linkui.rs
+#: rust/src/stickersheet.rs
 msgid "Done"
 msgstr "Listo"
 
@@ -2689,8 +2701,8 @@ msgstr ""
 msgid "Too heavy to show"
 msgstr ""
 
-#: rust/src/editor.rs rust/src/httpd.rs rust/src/linkbar.rs
-#: rust/src/linkcard.rs rust/src/mapview.rs rust/src/nav.rs
+#: rust/src/editor.rs rust/src/editor/textlink.rs rust/src/httpd.rs
+#: rust/src/linkbar.rs rust/src/linkcard.rs rust/src/mapview.rs rust/src/nav.rs
 #: rust/src/notebookpicker.rs rust/src/pagesview.rs
 #, c-format
 msgid "Page %d"
@@ -2916,7 +2928,7 @@ msgstr "Nombre de la página nueva"
 #. TRANSLATORS: a toast (about 1700 px at 44 px in bold, or two lines).
 #. TRANSLATORS: a toast (about 1700 px at 44 px in bold, or two lines): the note Link to...'s
 #. Note... was to make could not be written, so no link was made.
-#: rust/src/editor.rs
+#: rust/src/editor.rs rust/src/editor/textlink.rs
 msgid "Couldn't save link."
 msgstr "No se pudo guardar el enlace."
 
@@ -3204,7 +3216,7 @@ msgstr "No se pudieron guardar los enlaces."
 #. was followed, but that notebook or page is gone.
 #. TRANSLATORS: a toast when a link in a text note goes to a notebook's page that is gone (deleted). One
 #. line of about 1500 px at 44 px.
-#: rust/src/editor.rs rust/src/textnote.rs
+#: rust/src/editor.rs rust/src/editor/text.rs rust/src/textnote.rs
 msgid "Notebook or page no longer exists."
 msgstr "El cuaderno o la página ya no existen."
 
@@ -3334,6 +3346,58 @@ msgstr "No se pudo pegar: sus enlaces no caben aquí."
 #: rust/src/editor/select.rs
 msgid "Index links stay in their notebook."
 msgstr "Los enlaces al Índice se quedan en su cuaderno."
+
+#. TRANSLATORS: a toast when a link tapped in a text note goes to no note Grimoire can open (another
+#. folder, a note that is not there). One line of about 1000 px at 44 px.
+#: rust/src/editor/text.rs rust/src/textnote.rs
+msgid "Couldn't open that note."
+msgstr "No se pudo abrir esa nota."
+
+#. TRANSLATORS: (also) a text note's: a web address is opened on a computer, not on the device.
+#. TRANSLATORS: a toast when a web link is tapped in a text note on the Kindle, which opens no web pages:
+#. Grimoire on a computer opens them. One line of about 1300 px at 44 px.
+#: rust/src/editor/text.rs rust/src/grimacscmd.rs rust/src/textnote.rs
+msgid "Web links open on your computer."
+msgstr "Los enlaces web se abren en tu ordenador."
+
+#. TRANSLATORS: the two buttons on the frame of a box of typed text (about 190 px each at 34 px, under a picture): a
+#. copy of the box is put beside it.
+#: rust/src/editor/textframe.rs
+msgid "Duplicate"
+msgstr "Duplicar"
+
+#. TRANSLATORS: the notebook's Index (the list of named pages) as a place a link goes: a Links bar row, a
+#. Link to... chip (about 700 px at 44 px in bold upright, 600 sideways) and the long-press card's title.
+#: rust/src/editor/textlink.rs rust/src/linkbar.rs rust/src/linkcard.rs
+#: rust/src/mapview.rs
+msgid "The Index"
+msgstr "El índice"
+
+#. TRANSLATORS: a chip of the Links bar whose link goes to a page that is gone (about 700 px at 44 px).
+#: rust/src/editor/textlink.rs rust/src/linkbar.rs rust/src/linkcard.rs
+msgid "Page not here"
+msgstr "Página no disponible"
+
+#. TRANSLATORS: the title of the keyboard that asks for the web address a link typed on a page goes to (about 1500 px
+#. at 44 px).
+#: rust/src/editor/textlink.rs
+msgid "Web address"
+msgstr "Dirección web"
+
+#. TRANSLATORS: a toast (about 1700 px at 44 px in bold, or two lines): what was typed as a web address is none.
+#: rust/src/editor/textlink.rs
+msgid "Not a web address."
+msgstr "No es una dirección web."
+
+#. TRANSLATORS: toasts while typing on a page of a notebook (about 1700 px at 44 px in bold): the box of text
+#. typed in, or the page's text all together, is as long as it can be.
+#: rust/src/editor/texttool.rs
+msgid "This text box is full."
+msgstr "Este cuadro de texto está lleno."
+
+#: rust/src/editor/texttool.rs
+msgid "No room for more text on this page."
+msgstr "No cabe más texto en esta página."
 
 #. TRANSLATORS: the title of the keyboard of the Find sheet, in its text line (about 560 px at 44 px in bold):
 #. go to a page by typing its number or a name of the Index.
@@ -4039,13 +4103,6 @@ msgstr "Selección de enlace no válida"
 #: rust/src/grimacscmd.rs
 msgid "Grimacs never runs shell: or elisp: links."
 msgstr "Grimacs nunca ejecuta enlaces shell: ni elisp:."
-
-#. TRANSLATORS: (also) a text note's: a web address is opened on a computer, not on the device.
-#. TRANSLATORS: a toast when a web link is tapped in a text note on the Kindle, which opens no web pages:
-#. Grimoire on a computer opens them. One line of about 1300 px at 44 px.
-#: rust/src/grimacscmd.rs rust/src/textnote.rs
-msgid "Web links open on your computer."
-msgstr "Los enlaces web se abren en tu ordenador."
 
 #. TRANSLATORS: Grimacs's question when a title link names no note yet: %s the title; y makes the note. Keep
 #. "(y or n)" as it is. One line of about 1500 px at 44 px.
@@ -5472,6 +5529,18 @@ msgctxt "key"
 msgid "del"
 msgstr "borrar"
 
+#. TRANSLATORS: the keyboard's keys while it types on a page (250 px at 44 px in bold): the end of a line, and
+#. the keyboard put away.
+#: rust/src/keyboard.rs
+msgctxt "key"
+msgid "enter"
+msgstr "intro"
+
+#: rust/src/keyboard.rs
+msgctxt "key"
+msgid "hide"
+msgstr "ocultar"
+
 #. TRANSLATORS: the edit page's keys (the text line's edit key opens it), in bold at 44 px: Select all
 #. selects the whole text (a key as wide as the keyboard, 1760 px), Cut, Copy and Paste (each a third,
 #. 580 px) take the selected text to the keyboard's clipboard or type what it holds, Start and End (each
@@ -6335,8 +6404,6 @@ msgctxt "layout tab"
 msgid "Page"
 msgstr "Página"
 
-#. TRANSLATORS: the title of the sheet that composes a page from regions (each a paper, a heading, a checklist,
-#. a calendar...), opened from the Custom layout tile of the paper pickers.
 #: rust/src/layoutbuild.rs
 msgid "Custom layout"
 msgstr "Diseño a medida"
@@ -7219,8 +7286,6 @@ msgid_plural "%d pages, %s"
 msgstr[0] "%d página, %s"
 msgstr[1] "%d páginas, %s"
 
-#. TRANSLATORS: the sheet a folder's menu opens (a row of 1470 px at 44 px in bold, Icon & picture...), where
-#. its card gets an icon or a picture: its title, about 1400 px at 56 px.
 #: rust/src/library.rs
 msgid "Folder icon"
 msgstr "Icono de la carpeta"
@@ -7250,8 +7315,6 @@ msgstr "Imagen: %s"
 msgid "Picture..."
 msgstr "Imagen..."
 
-#. TRANSLATORS: the sheet the folder icon sheet's Picture... button opens: the pictures in grimoire/photos/ its
-#. card can show (about 1400 px at 56 px).
 #: rust/src/library.rs
 msgid "Folder picture"
 msgstr "Imagen de la carpeta"
@@ -8226,7 +8289,7 @@ msgid "Exit"
 msgstr "Salir"
 
 #. TRANSLATORS: (Settings) the row that opens the Font sheet, with the font in use by its short name,
-#. never translated ("Terminess", "Atkinson", "Noto Sans", "Literata"; one of your own fonts by its
+#. never translated ("Terminess", "Atkinson", "Noto Sans", "Literata", "Cozette", "creep2"; one of your own fonts by its
 #. family's name, cut short if it is long), or in Gothic with no font chosen the sheet's "Theme's own".
 #: rust/src/library.rs
 #, c-format
@@ -8831,17 +8894,6 @@ msgstr "No se encontró la carpeta de inicio."
 msgid "Note not found"
 msgstr "No se encuentra la nota"
 
-#. TRANSLATORS: the notebook's Index (the list of named pages) as a place a link goes: a Links bar row, a
-#. Link to... chip (about 700 px at 44 px in bold upright, 600 sideways) and the long-press card's title.
-#: rust/src/linkbar.rs rust/src/linkcard.rs rust/src/mapview.rs
-msgid "The Index"
-msgstr "El índice"
-
-#. TRANSLATORS: a chip of the Links bar whose link goes to a page that is gone (about 700 px at 44 px).
-#: rust/src/linkbar.rs rust/src/linkcard.rs
-msgid "Page not here"
-msgstr "Página no disponible"
-
 #. TRANSLATORS: a chip of the Links bar, under the page's number in its right column: how many links go
 #. to that page (a multiplication sign and the count, "x2").
 #: rust/src/linkbar.rs rust/src/linkcard.rs
@@ -8915,6 +8967,21 @@ msgstr "En otro lugar"
 msgid "Note..."
 msgstr "Nota..."
 
+#. TRANSLATORS: chips of Link to... for a link in text typed on a page (each about 700 px at 44 px in bold
+#. upright, 600 sideways): a web address, typed on a keyboard; a file of the notes, picked in a list; the link
+#. or the address that was copied.
+#: rust/src/linkbar.rs
+msgid "Web address..."
+msgstr "Dirección web..."
+
+#: rust/src/linkbar.rs
+msgid "File..."
+msgstr "Archivo..."
+
+#: rust/src/linkbar.rs
+msgid "Paste link"
+msgstr "Pegar enlace"
+
 #. TRANSLATORS: the header of Link to..., the card that picks where a new link goes (about 1100 px at 44 px
 #. in bold).
 #: rust/src/linkbar.rs
@@ -8984,6 +9051,10 @@ msgstr[1] "Borrar %d enlaces"
 #: rust/src/linkcard.rs
 msgid "Delete link"
 msgstr "Borrar enlace"
+
+#: rust/src/linkcard.rs
+msgid "Remove link"
+msgstr "Quitar enlace"
 
 #. TRANSLATORS: the last line of the long-press card of a Links bar row of several links (34 px, about
 #. 700 px): its rows act on all of them; one is changed alone by holding it on the page.
@@ -9382,6 +9453,12 @@ msgstr "Cuaderno borrado"
 #: rust/src/nodepick.rs
 msgid "Link to a note"
 msgstr "Enlazar a una nota"
+
+#. TRANSLATORS: the title of the keyboard of the list of files that Link to...'s File... opens, in its text line
+#. (about 560 px at 44 px in bold): pick the file of the notes a link typed on a page goes to.
+#: rust/src/nodepick.rs
+msgid "Link to a file"
+msgstr "Enlazar un archivo"
 
 #. TRANSLATORS: the title of the pick the Templates sheet's From a notebook... tile opens (issue
 #. #195), while the notebook whose page it takes is picked.
@@ -11166,12 +11243,6 @@ msgstr "Nota guardada."
 msgctxt "keyboard"
 msgid "Find"
 msgstr "Buscar"
-
-#. TRANSLATORS: a toast when a link tapped in a text note goes to no note Grimoire can open (another
-#. folder, a note that is not there). One line of about 1000 px at 44 px.
-#: rust/src/textnote.rs
-msgid "Couldn't open that note."
-msgstr "No se pudo abrir esa nota."
 
 #. TRANSLATORS: a toast when a text note could not be written (a full storage); it is tried again. One line of
 #. about 1000 px at 44 px.
