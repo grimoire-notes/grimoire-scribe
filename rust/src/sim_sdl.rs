@@ -83,7 +83,7 @@ struct Expect {
 const GOT_CAP: usize = 512;
 // The script's lines, as fgets reads them into char line[512].
 const LINE_CAP: usize = 512;
-/// A script's line: a page's typed text is one (`pagetext`).
+/// A `pagetext` line, which has a page's typed text in it, may be longer (script_fgets).
 const SCRIPT_LINE_CAP: usize = 4096;
 
 /// sim_sdl.c's file-level statics (PORTING.md, Global state).
@@ -929,7 +929,7 @@ impl State {
             return Some(line);
         }
         if let Some(line)=self.replay_lines.pop_front(){return Some(line);}
-        let line = fgets(self.script.as_mut()?, SCRIPT_LINE_CAP)?;
+        let line = script_fgets(self.script.as_mut()?)?;
         self.line_no += 1;
         Some(line)
     }
@@ -3790,6 +3790,15 @@ fn fgets(f: &mut BufReader<File>, cap: usize) -> Option<Vec<u8>> {
     }
 }
 
+/// A script's line as the C reads it, cut at LINE_CAP; a `pagetext` line alone is read on, up to SCRIPT_LINE_CAP.
+fn script_fgets(f: &mut BufReader<File>) -> Option<Vec<u8>> {
+    let mut line = fgets(f, LINE_CAP)?;
+    if line.starts_with(b"pagetext ") && line.last() != Some(&b'\n') {
+        line.extend(fgets(f, SCRIPT_LINE_CAP - line.len()).unwrap_or_default());
+    }
+    Some(line)
+}
+
 /// sscanf's reading of its input: every conversion used here but %[ skips white space first.
 struct Scan<'a> {
     s: &'a [u8],
@@ -5255,6 +5264,33 @@ mod tests {
         assert!(!probe_line_matches("ev 1 x ffc00000", "ev 1 x 7fc00000", false));
         assert!(!probe_line_matches("ev 1 x 7fc00000", "ev 1 x 3f800000", true));
         assert!(!probe_line_matches("tally 2 0", "tally 1 0", true));
+    }
+
+    // A script's line is cut where the C cuts it, its rest read as the next line; one that puts typed text on a page
+    // is read whole, up to its own cap.
+    #[test]
+    fn only_a_pagetext_line_may_be_long() {
+        let dir = std::env::var("GRIMOIRE_TEST_TMP").unwrap_or_else(|_| std::env::temp_dir().to_string_lossy().into());
+        let path = std::path::PathBuf::from(dir).join(format!("sim_lines-{}.qs", std::process::id()));
+        let long = |start: &str, n: usize| format!("{start}{}", "a".repeat(n - start.len()));
+        let (other, text, past, last) = (long("expect toast is ", 700), long("pagetext box 1 2 3 :: ", 3000), long("pagetext box 1 2 3 :: ", 5000), long("pagetext set 1 :: ", 600));
+        std::fs::write(&path, format!("{other}\n{text}\npagetext take 1\n{past}\nwait 5\n{last}")).unwrap();
+        let mut f = BufReader::new(File::open(&path).unwrap());
+        let lines: Vec<String> = std::iter::from_fn(|| script_fgets(&mut f)).map(|l| String::from_utf8(l).unwrap()).collect();
+        let _ = std::fs::remove_file(&path);
+        let whole = |s: &str| format!("{s}\n");
+        let want = [
+            other[..LINE_CAP - 1].to_string(),
+            whole(&other[LINE_CAP - 1..]),
+            whole(&text),
+            whole("pagetext take 1"),
+            past[..SCRIPT_LINE_CAP - 1].to_string(),
+            past[SCRIPT_LINE_CAP - 1..][..LINE_CAP - 1].to_string(),
+            whole(&past[SCRIPT_LINE_CAP - 1 + LINE_CAP - 1..]),
+            whole("wait 5"),
+            last.clone(),
+        ];
+        assert_eq!(lines, want);
     }
 
     #[test]
