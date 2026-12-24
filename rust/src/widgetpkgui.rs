@@ -42,23 +42,99 @@ pub enum PkgKind {
 }
 
 impl PkgKind {
-    fn plural_plural(self) -> &'static str {
-        match self { PkgKind::Widget => "widgets", PkgKind::App => "apps" }
-    }
     fn package_title(self) -> &'static str {
-        match self { PkgKind::Widget => "Widget package", PkgKind::App => "App package" }
+        match self {
+            // TRANSLATORS: the title of an installed widget's page (Manage widgets, a widget).
+            PkgKind::Widget => n_("Widget package"),
+            // TRANSLATORS: the title of an installed app's page (Manage apps, an app).
+            PkgKind::App => n_("App package"),
+        }
     }
     fn install_title(self) -> &'static str {
-        match self { PkgKind::Widget => "Install a widget", PkgKind::App => "Install an app" }
+        match self {
+            // TRANSLATORS: the title of the page that asks for a widget's repository.
+            PkgKind::Widget => n_("Install a widget"),
+            // TRANSLATORS: the title of the page that asks for an app's repository.
+            PkgKind::App => n_("Install an app"),
+        }
     }
     fn settings_title(self) -> &'static str {
-        match self { PkgKind::Widget => "Widget settings", PkgKind::App => "App settings" }
+        match self {
+            // TRANSLATORS: the title of the page with one widget's own settings.
+            PkgKind::Widget => n_("Widget settings"),
+            // TRANSLATORS: the title of the page with one app's own settings.
+            PkgKind::App => n_("App settings"),
+        }
     }
     fn repository_title(self) -> &'static str {
-        match self { PkgKind::Widget => "Widget repository", PkgKind::App => "App repository" }
+        match self {
+            // TRANSLATORS: over the keyboard's text line, where the repository of a widget to install is typed.
+            PkgKind::Widget => n_("Widget repository"),
+            // TRANSLATORS: over the keyboard's text line, where the repository of an app to install is typed.
+            PkgKind::App => n_("App repository"),
+        }
     }
-    fn kind_sentence(self) -> &'static str {
+    /// The kind's name in a manifest and in the packages' index, never translated.
+    fn id(self) -> &'static str {
         match self { PkgKind::Widget => "widget", PkgKind::App => "app" }
+    }
+    fn none_installed(self) -> &'static str {
+        match self {
+            // TRANSLATORS: Manage widgets, in place of the list (one or two lines, about 1500 px at 30 px).
+            PkgKind::Widget => tr("No widget packages are installed."),
+            // TRANSLATORS: Manage apps, in place of the list (one or two lines, about 1500 px at 30 px).
+            PkgKind::App => tr("No app packages are installed."),
+        }
+    }
+    fn none_to_update(self) -> &'static str {
+        match self {
+            // TRANSLATORS: Manage widgets after Update all, when each widget was installed by hand (one line, about
+            // 1500 px at 30 px).
+            PkgKind::Widget => tr("No widget packages have a repository to update from."),
+            // TRANSLATORS: Manage apps after Update all, when each app was installed by hand (one line, about 1500 px
+            // at 30 px).
+            PkgKind::App => tr("No app packages have a repository to update from."),
+        }
+    }
+    fn settings_unsaved(self) -> &'static str {
+        match self {
+            // TRANSLATORS: on the page of a widget's own settings, when the storage would not take a change (one line,
+            // about 1500 px at 40 px).
+            PkgKind::Widget => tr("Could not save the widget's settings."),
+            // TRANSLATORS: on the page of an app's own settings, when the storage would not take a change (one line,
+            // about 1500 px at 40 px).
+            PkgKind::App => tr("Could not save the app's settings."),
+        }
+    }
+    /// What Update all did, none of it waiting for an answer: how many packages it updated and how many it could not.
+    fn updated(self, ok: i32, failed: i32) -> String {
+        match (self, ok, failed) {
+            // TRANSLATORS: Manage widgets after Update all (one line, about 1500 px at 30 px, as those that follow).
+            (PkgKind::Widget, 0, 0) => tr("All widget packages are up to date.").to_string(),
+            // TRANSLATORS: Manage apps after Update all.
+            (PkgKind::App, 0, 0) => tr("All app packages are up to date.").to_string(),
+            // TRANSLATORS: Manage widgets after Update all: %d widgets have their newest version now.
+            (PkgKind::Widget, _, 0) => cformat!(ng_("Updated %d widget package.", "Updated %d widget packages.", ok as i64), ok),
+            // TRANSLATORS: Manage apps after Update all: %d apps have their newest version now.
+            (PkgKind::App, _, 0) => cformat!(ng_("Updated %d app package.", "Updated %d app packages.", ok as i64), ok),
+            // TRANSLATORS: Manage widgets after Update all: the first %d were updated, the second %d could not be. The
+            // plural is the first number's (it can be 0).
+            (PkgKind::Widget, ..) => cformat!(ng_("Updated %d widget package; %d failed.", "Updated %d widget packages; %d failed.", ok as i64), ok, failed),
+            // TRANSLATORS: Manage apps after Update all: the first %d were updated, the second %d could not be. The
+            // plural is the first number's (it can be 0).
+            (PkgKind::App, ..) => cformat!(ng_("Updated %d app package; %d failed.", "Updated %d app packages; %d failed.", ok as i64), ok, failed),
+        }
+    }
+    /// The question before `name` is removed.
+    fn remove_text(self, name: &str) -> String {
+        match self {
+            // TRANSLATORS: the question before a widget is removed (up to six lines, about 1500 px at 40 px). %s is its
+            // name. "Your layout" is where the other widgets stand.
+            PkgKind::Widget => cformat!(tr("Remove %s? Its widget is closed and its files are deleted. Its saved data (its settings and what it stored) is deleted too, unless you keep it. Your layout is kept."), name),
+            // TRANSLATORS: the question before an app is removed (up to six lines, about 1500 px at 40 px). %s is its
+            // name. "Your layout" is where the widgets and the other apps stand.
+            PkgKind::App => cformat!(tr("Remove %s? Its app is closed and its files are deleted. Its saved data (its settings and what it stored) is deleted too, unless you keep it. Your layout is kept."), name),
+        }
     }
 }
 
@@ -171,6 +247,27 @@ pub struct WidgetPkgUi {
 impl WidgetPkgUi {
     fn refresh(&mut self) {
         self.items = pkg_list(self.kind);
+    }
+
+    /// The view's name, for a scenario (`editor.packages.view`, docs/SIM.md).
+    pub fn view_name(&self) -> &'static str {
+        match self.view {
+            PkgView::List => "list",
+            PkgView::Detail => "detail",
+            PkgView::Install => "install",
+            PkgView::Busy => "busy",
+            PkgView::Trust => "trust",
+            PkgView::License => "license",
+            PkgView::Qr => "qr",
+            PkgView::Remove => "remove",
+            PkgView::Settings => "settings",
+            PkgView::Error => "error",
+        }
+    }
+
+    /// The line about the last thing done, or why it failed, for a scenario (`editor.packages.status`).
+    pub fn status_shown(&self) -> &str {
+        if self.view == PkgView::Error { &self.error } else { &self.status }
     }
 }
 
@@ -484,7 +581,8 @@ fn begin_install(ui: &mut WidgetPkgUi, input: &str) {
     ui.update_all = false;
     ui.license_viewer = false;
     if input.is_empty() {
-        ui.error = "Enter a repository or a .yaml address.".into();
+        // TRANSLATORS: (Packages, an install's error) nothing was typed. ".yaml" is how a file's name ends.
+        ui.error = tr("Enter a repository or a .yaml address.").into();
         ui.view = PkgView::Error;
         return;
     }
@@ -536,7 +634,8 @@ fn begin_update(ui: &mut WidgetPkgUi, it: &WidgetInstall) {
     ui.update_all = false;
     ui.license_viewer = false;
     if it.source_url.is_empty() {
-        ui.error = "This package was installed by hand; there is no repository to check.".into();
+        // TRANSLATORS: (Packages) Check for updates on a package whose files were put on the device by hand.
+        ui.error = tr("This package was installed by hand; there is no repository to check.").into();
         ui.view = PkgView::Error;
         return;
     }
@@ -558,7 +657,7 @@ fn begin_update_all(ui: &mut WidgetPkgUi) {
     ui.refresh();
     ui.update_queue = ui.items.iter().filter(|it| !it.source_url.is_empty()).cloned().collect();
     if ui.update_queue.is_empty() {
-        ui.status = format!("No {} packages have a repository to update from.", ui.kind.plural_plural());
+        ui.status = ui.kind.none_to_update().to_string();
         ui.view = PkgView::List;
         return;
     }
@@ -579,14 +678,17 @@ fn update_all_next(ui: &mut WidgetPkgUi) {
         let n = ui.update_pos + 1;
         let all = ui.update_queue.len();
         ui.update_pos += 1;
-        ui.status = format!("Checking {}... ({n}/{all})", it.name);
+        // TRANSLATORS: (Packages) Update all, while a package's repository is asked for its newest version. %s is the
+        // package's name; (%d/%d) is which of how many.
+        let checking = cformat!(tr("Checking %s... (%d/%d)"), &it.name, n as i32, all as i32);
+        ui.status = checking.clone();
         let input = update_repo_input(&it.source_url);
         if let Err(e) = start_update_fetch(ui, &input, Some((n, all))) {
             ui.update_failed += 1;
             ui.update_note = e;
             continue;
         }
-        ui.status = format!("Checking {}... ({n}/{all})", it.name);
+        ui.status = checking;
         return;
     }
     update_all_done(ui);
@@ -604,14 +706,12 @@ fn update_all_done(ui: &mut WidgetPkgUi) {
     ui.view = PkgView::List;
     ui.selected = None;
     ui.refresh();
-    ui.status = if ok == 0 && failed == 0 {
-        format!("All {} packages are up to date.", ui.kind.plural_plural())
-    } else if failed == 0 {
-        format!("Updated {ok} {} package{}.", ui.kind.plural_plural(), if ok == 1 { "" } else { "s" })
-    } else if ok == 0 && !note.is_empty() {
-        format!("Could not update: {note}")
+    ui.status = if ok == 0 && failed > 0 && !note.is_empty() {
+        // TRANSLATORS: (Packages) after Update all, when nothing could be updated (one line, about 1500 px at 30 px).
+        // %s is why the last one could not: a sentence of its own.
+        cformat!(tr("Could not update: %s"), &note)
     } else {
-        format!("Updated {ok} {} package{}; {failed} failed.", ui.kind.plural_plural(), if ok == 1 { "" } else { "s" })
+        ui.kind.updated(ok, failed)
     };
     if asks > 0 {
         let mut more = String::new();
@@ -645,10 +745,10 @@ fn after_manifest(ui: &mut WidgetPkgUi, data: &[u8], a: &App, manifest_url: &str
     } else {
         if ui.update_all {
             ui.update_failed += 1;
-            ui.update_note = "The manifest names no artifact that can be downloaded.".into();
+            ui.update_note = tr("The manifest names no artifact that can be downloaded.").into();
             update_all_next(ui);
         } else {
-            ui.error = "The manifest names no artifact that can be downloaded.".into();
+            ui.error = tr("The manifest names no artifact that can be downloaded.").into();
             ui.view = PkgView::Error;
         }
         return;
@@ -657,12 +757,14 @@ fn after_manifest(ui: &mut WidgetPkgUi, data: &[u8], a: &App, manifest_url: &str
         let Some(old) = ui.items.iter().find(|x| x.id == p.id).cloned() else {
             // A repository may not turn an update into a new, untrusted package.
             ui.update_failed += 1;
-            ui.update_note = "The repository no longer names the installed package.".into();
+            // TRANSLATORS: (Packages, an update's error) the repository now holds a package of another id.
+            ui.update_note = tr("The repository no longer names the installed package.").into();
             update_all_next(ui);
             return;
         };
         if update_version_cmp(&p.version, &old.version) <= 0 {
-            ui.status = format!("{} is up to date.", old.name);
+            // TRANSLATORS: (Packages) during Update all. %s is a package's name.
+            ui.status = cformat!(tr("%s is up to date."), &old.name);
             update_all_next(ui);
             return;
         }
@@ -676,7 +778,7 @@ fn after_manifest(ui: &mut WidgetPkgUi, data: &[u8], a: &App, manifest_url: &str
             }
         }
         // (an update that changes the permissions, the source or the author is not installed unattended)
-        if crate::pkgtrust::changes(ui.kind.kind_sentence(), &p.id, &p.capabilities, &p.author, &p.version, &source).needs_consent() {
+        if crate::pkgtrust::changes(ui.kind.id(), &p.id, &p.capabilities, &p.author, &p.version, &source).needs_consent() {
             ui.update_asks += 1;
             update_all_next(ui);
             return;
@@ -698,7 +800,9 @@ fn after_manifest(ui: &mut WidgetPkgUi, data: &[u8], a: &App, manifest_url: &str
     if ui.updating {
         if let Some(old) = pkg_list(ui.kind).into_iter().find(|x| x.id == p.id) {
             if update_version_cmp(&p.version, &old.version) <= 0 {
-                ui.status = format!("{} is up to date ({}).", old.name, old.version);
+                // TRANSLATORS: (Packages) after Check for updates on a package's page (one line, about 1500 px at
+                // 40 px). %s is its name, (%s) the version it has.
+                ui.status = cformat!(tr("%s is up to date (%s)."), &old.name, &old.version);
                 ui.view = PkgView::Detail;
                 return;
             }
@@ -712,7 +816,7 @@ fn after_manifest(ui: &mut WidgetPkgUi, data: &[u8], a: &App, manifest_url: &str
             return;
         }
     }
-    let changes = crate::pkgtrust::changes(ui.kind.kind_sentence(), &p.id, &p.capabilities, &p.author, &p.version, &source);
+    let changes = crate::pkgtrust::changes(ui.kind.id(), &p.id, &p.capabilities, &p.author, &p.version, &source);
     ui.consent = consent_lines(&changes, &p.capabilities, &source);
     ui.license_candidates = manifest_license_candidates(manifest_url, &p);
     ui.license_try = 0;
@@ -755,7 +859,7 @@ fn reload_package_settings(a: &mut App, kind: PkgKind, id: &str) {
 
 fn after_artifact(ui: &mut WidgetPkgUi, data: &[u8], a: &mut App) {
     if ui.manifest.is_none() || ui.manifest_yaml.is_empty() {
-        ui.error = "The package's manifest was lost.".into();
+        ui.error = tr("The package's manifest was lost.").into();
         ui.view = PkgView::Error;
         return;
     }
@@ -783,7 +887,8 @@ fn after_artifact(ui: &mut WidgetPkgUi, data: &[u8], a: &mut App) {
 
 fn after_icon(ui: &mut WidgetPkgUi, data: &[u8], a: &mut App) {
     if ui.manifest.is_none() || ui.manifest_yaml.is_empty() || ui.artifact_data.is_empty() {
-        ui.error = "The app's download was lost.".into();
+        // TRANSLATORS: (Packages, an install's error) the app's file is no longer there when its icon has come.
+        ui.error = tr("The app's download was lost.").into();
         ui.view = PkgView::Error;
         return;
     }
@@ -808,7 +913,7 @@ fn after_icon(ui: &mut WidgetPkgUi, data: &[u8], a: &mut App) {
 fn after_artifact_update_all(ui: &mut WidgetPkgUi, data: &[u8], a: &mut App) {
     if ui.manifest.is_none() || ui.manifest_yaml.is_empty() {
         ui.update_failed += 1;
-        ui.update_note = "The package's manifest was lost.".into();
+        ui.update_note = tr("The package's manifest was lost.").into();
         update_all_next(ui);
         return;
     }
@@ -836,7 +941,8 @@ fn after_artifact_update_all(ui: &mut WidgetPkgUi, data: &[u8], a: &mut App) {
 fn after_icon_update_all(ui: &mut WidgetPkgUi, data: &[u8], a: &mut App) {
     if ui.manifest.is_none() || ui.manifest_yaml.is_empty() || ui.artifact_data.is_empty() {
         ui.update_failed += 1;
-        ui.update_note = "The app's download was lost.".into();
+        // TRANSLATORS: (Packages, an install's error) the app's file is no longer there when its icon has come.
+        ui.update_note = tr("The app's download was lost.").into();
         update_all_next(ui);
         return;
     }
@@ -925,7 +1031,7 @@ pub fn packages_ui_tick(a: &mut App, now: u32) {
                                 })
                                 .unwrap_or(fallback);
                             if url.is_empty() {
-                                ui.error = "That repository has no package.yaml.".into();
+                                ui.error = tr("That repository has no package.yaml.").into();
                                 ui.view = PkgView::Error;
                             } else {
                                 start_job(&mut ui, FetchStage::Manifest, url.clone(), &input, &url);
@@ -1051,7 +1157,9 @@ fn do_tap(a: &mut App, h: Hit) {
         H_TRUST => {
             if !start_next_license(&mut ui) {
                 if ui.license_required {
-                    ui.error = "The manifest's license address could not be fetched.".into();
+                    // TRANSLATORS: (Packages, an install's error) the package names an address for its license, and
+                    // there is none to try there.
+                    ui.error = tr("The manifest's license address could not be fetched.").into();
                     ui.view = PkgView::Error;
                 } else {
                     start_artifact(&mut ui);
@@ -1127,7 +1235,7 @@ fn do_tap(a: &mut App, h: Hit) {
                     ui.status.clear();
                     reload_package_settings(a, ui.kind, &id);
                 } else {
-                    ui.status = format!("Could not save the {}'s settings.", ui.kind.kind_sentence());
+                    ui.status = ui.kind.settings_unsaved().to_string();
                 }
             }
         }
@@ -1138,7 +1246,7 @@ fn do_tap(a: &mut App, h: Hit) {
                     ui.status = tr("Settings reset to defaults.").to_string();
                     reload_package_settings(a, ui.kind, &id);
                 } else {
-                    ui.status = format!("Could not save the {}'s settings.", ui.kind.kind_sentence());
+                    ui.status = ui.kind.settings_unsaved().to_string();
                 }
             }
         }
@@ -1393,8 +1501,7 @@ pub fn packages_ui_draw(a: &mut App) {
             if ui.items.is_empty() {
                 // Below both actions: the message used to start inside Install from repository.
                 let y = list.rows.last().map(|r| r.y + r.h + ui_px(24.0)).unwrap_or(content.y);
-                let empty = format!("No {} packages are installed.", ui.kind.plural_plural());
-                ui_text(c, FontFace::Regular, ui_small_size(), ui_small_size(), Rect { x: content.x, y, w: content.w, h: ui_px(100.0) }, &empty, 2, false, ui_gray(120));
+                ui_text(c, FontFace::Regular, ui_small_size(), ui_small_size(), Rect { x: content.x, y, w: content.w, h: ui_px(100.0) }, ui.kind.none_installed(), 2, false, ui_gray(120));
             }
         }
         PkgView::Detail => {
@@ -1471,12 +1578,15 @@ pub fn packages_ui_draw(a: &mut App) {
         PkgView::Trust => {
             let m = ui.manifest.clone().unwrap_or_default();
             let mut head = String::new();
-            csnprintf!(&mut head, 600, "%s by %s, version %s.", &m.name, &m.author, &m.version);
+            // TRANSLATORS: the page that asks whether to install a package, its first line (up to two lines, about
+            // 1500 px at 40 px). %s are the package's name, its author's name and its version.
+            csnprintf!(&mut head, 600, tr("%s by %s, version %s."), &m.name, &m.author, &m.version);
             body_text(c, Rect { x: content.x, y: content.y, w: content.w, h: ui_px(100.0) }, &head);
             // Where it comes from, what it may do and what it changes of what is installed (pkgtrust.rs).
             let y = crate::pkgtrust::consent_draw(c, Rect { x: content.x, y: content.y + ui_px(110.0), w: content.w, h: ui_px(560.0) }, &ui.consent) + ui_px(20.0);
             let mut text = String::new();
-            csnprintf!(&mut text, 1000, "You MUST trust the author of this package. Grimoire does not review, vet, or verify %s code and is not responsible for any damage, data loss, or malfunction caused by installing or running it.", if ui.kind == PkgKind::App { "app" } else { "widget" });
+            // (the Store's trust page says the same: packagestore.rs has the note for translators)
+            csnprintf!(&mut text, 1000, tr("You MUST trust the author of this package. Grimoire does not review, vet, or verify %s code and is not responsible for any damage, data loss, or malfunction caused by installing or running it."), ui.kind.id());
             body_text(c, Rect { x: content.x, y, w: content.w, h: ui_px(330.0) }, &text);
             draw_actions(c, ui, Rect { x: content.x, y: content.y, w: content.w, h: bottom - content.y }, y + ui_px(350.0), &[
                 (tr("I trust this author, continue"), IconKind::Download, H_TRUST),
@@ -1588,9 +1698,7 @@ pub fn packages_ui_draw(a: &mut App) {
         }
         PkgView::Remove => {
             let name = ui.items.iter().find(|x| Some(&x.id) == ui.selected.as_ref()).map(|x| x.name.clone()).unwrap_or_default();
-            let what = if ui.kind == PkgKind::App { "app" } else { "widget" };
-            let text = format!("Remove {name}? Its {what} is closed and its files are deleted. Its saved data (its settings and what it stored) is deleted too, unless you keep it. Your layout is kept.");
-            body_text(c, Rect { x: content.x, y: content.y, w: content.w, h: ui_px(260.0) }, &text);
+            body_text(c, Rect { x: content.x, y: content.y, w: content.w, h: ui_px(260.0) }, &ui.kind.remove_text(&name));
             // Delete first, the default; keeping the data is chosen by name; Back cancels.
             draw_actions(c, ui, Rect { x: content.x, y: content.y, w: content.w, h: bottom - content.y }, content.y + ui_px(290.0), &[
                 // TRANSLATORS: the Packages page's Remove choices (rows of about 1400 px at 44 px): remove the package
@@ -1605,7 +1713,8 @@ pub fn packages_ui_draw(a: &mut App) {
         }
     }
     if !ui.status.is_empty() && ui.view == PkgView::List {
-        ui_text(c, FontFace::Regular, ui_small_size(), ui_small_size(), Rect { x: content.x, y: bottom - ui_px(70.0), w: content.w, h: ui_px(60.0) }, message_shown(&ui.status), 1, false, ui_gray(90));
+        // (one line, or two: what Update all did and what waits for the owner's approval are one text)
+        ui_text(c, FontFace::Regular, ui_small_size(), ui_small_size(), Rect { x: content.x, y: bottom - ui_px(80.0), w: content.w, h: ui_px(80.0) }, message_shown(&ui.status), 2, false, ui_gray(90));
     }
     if ui.kb.open {
         let kr = keyboard_draw(&mut ui.kb, c, screen);
@@ -1657,6 +1766,73 @@ mod tests {
     fn labels_carry_the_version_only_when_there_is_one() {
         assert_eq!(labeled("Timer", "1.0.0"), "Timer (1.0.0)");
         assert_eq!(labeled("Timer", ""), "Timer");
+    }
+
+    // What the page says of its packages is a sentence of its own for widgets and for apps (#672), one package and
+    // several each in its form.
+    #[test]
+    fn each_kind_has_its_own_sentences() {
+        let (w, a) = (PkgKind::Widget, PkgKind::App);
+        assert_eq!((w.updated(0, 0), a.updated(0, 0)), ("All widget packages are up to date.".into(), "All app packages are up to date.".into()));
+        assert_eq!((w.updated(1, 0), a.updated(1, 0)), ("Updated 1 widget package.".into(), "Updated 1 app package.".into()));
+        assert_eq!((w.updated(2, 0), a.updated(5, 0)), ("Updated 2 widget packages.".into(), "Updated 5 app packages.".into()));
+        assert_eq!((w.updated(1, 2), a.updated(0, 3)), ("Updated 1 widget package; 2 failed.".into(), "Updated 0 app packages; 3 failed.".into()));
+        assert_eq!((w.none_installed(), a.none_installed()), ("No widget packages are installed.", "No app packages are installed."));
+        assert!(w.remove_text("Timer").starts_with("Remove Timer? Its widget is closed and its files are deleted."));
+        assert!(a.remove_text("50 %s").starts_with("Remove 50 %s? Its app is closed and its files are deleted."));
+        // (what a manifest and the index call the kind is never a translated word)
+        assert_eq!((w.id(), a.id()), ("widget", "app"));
+    }
+
+    // Update all with nothing updated says why the last one could not be; a mixed result counts both.
+    #[test]
+    fn update_all_says_what_it_did() {
+        let done = |ok: i32, failed: i32, asks: i32, note: &str| {
+            let mut ui = WidgetPkgUi { update_ok: ok, update_failed: failed, update_asks: asks, update_note: note.into(), ..Default::default() };
+            update_all_done(&mut ui);
+            assert_eq!(ui.view, PkgView::List);
+            ui.status
+        };
+        assert_eq!(done(0, 0, 0, ""), "All widget packages are up to date.");
+        assert_eq!(done(0, 1, 0, "Could not fetch the repository (curl exited 6)."), "Could not update: Could not fetch the repository (curl exited 6).");
+        assert_eq!(done(0, 2, 0, ""), "Updated 0 widget packages; 2 failed.");
+        assert_eq!(done(1, 1, 0, "x"), "Updated 1 widget package; 1 failed.");
+        assert_eq!(done(0, 0, 2, ""), "2 need your approval: open each and tap Check for updates.");
+        assert_eq!(done(2, 0, 1, ""), "Updated 2 widget packages. 1 need your approval: open each and tap Check for updates.");
+    }
+
+    thread_local! {
+        static CUT: std::cell::RefCell<Vec<String>> = const { std::cell::RefCell::new(Vec::new()) };
+    }
+
+    // The longest thing Update all says, what it updated, what failed and what waits for the owner's approval, fits
+    // under the list, in each theme, in English and in Spanish.
+    #[test]
+    fn the_longest_result_of_update_all_fits_under_the_list() {
+        assert_eq!(font_init(), 0);
+        ui_init(300.0);
+        let mut a = App { w: 1860, h: 2480, dpi: 300.0, ..Default::default() };
+        assert_eq!(canvas_init(&mut a.screen, a.w, a.h), 0);
+        for lang in ["en", "es"] {
+            assert!(crate::i18n::i18n_set(lang));
+            for theme in UiTheme::ALL {
+                ui_set_theme(theme);
+                for kind in [PkgKind::Widget, PkgKind::App] {
+                    let mut ui = WidgetPkgUi { kind, update_ok: 12, update_failed: 12, update_asks: 12, ..Default::default() };
+                    update_all_done(&mut ui);
+                    ui.open = true;
+                    let said = ui.status.clone();
+                    a.pkg = ui;
+                    CUT.with(|c| c.borrow_mut().clear());
+                    font_set_overflow_hook(Some(|t, _, _| CUT.with(|c| c.borrow_mut().push(t.to_string()))));
+                    packages_ui_draw(&mut a);
+                    font_set_overflow_hook(None);
+                    CUT.with(|c| assert!(c.borrow().is_empty(), "{lang} {theme:?}: {said:?}: {:?}", c.borrow()));
+                }
+            }
+        }
+        crate::i18n::i18n_set("en");
+        ui_set_theme(UiTheme::Gothic);
     }
 
     // The Error view shows at most MESSAGE_SHOWN_MAX bytes of its text, cut between two characters: of a manifest's

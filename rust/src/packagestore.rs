@@ -674,25 +674,35 @@ fn icon_ref(base: &str, value: &str) -> StoreIconRef {
 /// catalog's own URL).
 pub fn store_index_parse(data: &[u8], base: &str) -> Result<StoreIndex, String> {
     if data.len() > INDEX_MAX {
-        return Err("The Store catalog is too large.".into());
+        // TRANSLATORS: (Settings > Updates and the Package Store; two lines, about 1200 px at 30 px) the Store's list
+        // of packages could not be used.
+        return Err(tr("The Store catalog is too large.").into());
     }
     let mut toks = vec![JsonTok::default(); INDEX_TOKENS];
     let n = json_parse(data, &mut toks);
     if n < 0 || !json_keys_unique(data, &toks[..n as usize]) {
-        return Err("The Store catalog is not valid JSON.".into());
+        // TRANSLATORS: (Settings > Updates and the Package Store; two lines, about 1200 px at 30 px) the Store's list
+        // of packages could not be used. JSON is the form such a file is written in.
+        return Err(tr("The Store catalog is not valid JSON.").into());
     }
     let toks = &toks[..n as usize];
     if toks[0].type_ != JsonType::Object {
-        return Err("The Store catalog is not an object.".into());
+        // TRANSLATORS: (Settings > Updates and the Package Store; two lines, about 1200 px at 30 px) the Store's list
+        // of packages could not be used: it is not laid out as one.
+        return Err(tr("The Store catalog is not an object.").into());
     }
     let version = json_get(data, toks, 0, "version");
     let mut v = 0i32;
     if version < 0 || !json_int(data, &toks[version as usize], &mut v) || v != 1 {
-        return Err("This Store catalog needs a newer Grimoire.".into());
+        // TRANSLATORS: (Settings > Updates and the Package Store; two lines, about 1200 px at 30 px) the Store's list
+        // of packages is of a later form.
+        return Err(tr("This Store catalog needs a newer Grimoire.").into());
     }
     let arr = json_get(data, toks, 0, "packages");
     if arr < 0 || toks[arr as usize].type_ != JsonType::Array {
-        return Err("The Store catalog has no packages list.".into());
+        // TRANSLATORS: (Settings > Updates and the Package Store; two lines, about 1200 px at 30 px) the Store's list
+        // of packages could not be used.
+        return Err(tr("The Store catalog has no packages list.").into());
     }
     let mut index = StoreIndex {
         name: jstr(data, toks, 0, "name", 160),
@@ -773,7 +783,9 @@ pub fn store_index_parse(data: &[u8], base: &str) -> Result<StoreIndex, String> 
         }
     }
     if index.packages.is_empty() {
-        return Err("The Store catalog has no packages that this Grimoire can show.".into());
+        // TRANSLATORS: (Settings > Updates and the Package Store; two lines, about 1200 px at 30 px) the Store's list
+        // of packages is empty for this version.
+        return Err(tr("The Store catalog has no packages that this Grimoire can show.").into());
     }
     Ok(index)
 }
@@ -1571,7 +1583,8 @@ fn after_repo_manifest(ui: &mut PackageStoreUi, data: &[u8], w: i32, h: i32) {
             "app" => app_package_validate(&p, w, h),
             "widget" => widget_package_validate(&p, w, h),
             "recognizer" => crate::hwrpkg::recognizer_package_validate(&p),
-            _ => Err("The manifest is neither an app, a widget nor a recognizer package.".to_string()),
+            // TRANSLATORS: the Package Store, an install's error in Developer mode: what was fetched is no package.
+            _ => Err(tr("The manifest is neither an app, a widget nor a recognizer package.").to_string()),
         };
         checked.map(|_| p)
     });
@@ -1667,7 +1680,7 @@ fn validate_for_kind(p: &WidgetPackage, kind: &str, w: i32, h: i32) -> Result<()
         "app" => app_package_validate(p, w, h),
         "widget" => widget_package_validate(p, w, h),
         "recognizer" => crate::hwrpkg::recognizer_package_validate(p),
-        _ => Err("The Store does not know this package kind.".into()),
+        _ => Err(tr("The Store does not know this package kind.").into()),
     }
 }
 
