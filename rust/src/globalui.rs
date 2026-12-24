@@ -1834,10 +1834,17 @@ mod tests {
                 }
             }
         }
-        for theme in [UiTheme::Classic, UiTheme::Retro] {
+        let cut_at_250: Vec<UiTheme> = UiTheme::ALL
+            .into_iter()
+            .filter(|&theme| {
+                ui_set_theme(theme);
+                cut(ui_px(250.0), ui_px(76.0), IconKind::Update, "Downloading...")
+            })
+            .collect();
+        assert!(!cut_at_250.is_empty(), "a label is cut at the old width in some theme");
+        for theme in cut_at_250 {
             ui_set_theme(theme);
             assert!(gui_button_need_w(ui_px(76.0), IconKind::Update, "Downloading...") > ui_px(250.0), "{theme:?}");
-            assert!(cut(ui_px(250.0), ui_px(76.0), IconKind::Update, "Downloading..."), "{theme:?}");
         }
         ui_set_theme(UiTheme::Gothic);
         canvas_free(&mut c);
