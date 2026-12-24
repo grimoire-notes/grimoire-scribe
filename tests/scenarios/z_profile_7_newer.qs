@@ -15,6 +15,19 @@ wait 600
 expect profile.state is page
 expect toast is A newer version of Grimoire made this page, so it can't be changed here.
 shot 01-newer
+# its card is shown as well, and what is on it is not to be chosen here
+wait 600
+tap profile card
+wait 300
+expect profile.sheet is card
+expect profile.card.facts is strokes pages notebooks
+shot 02-card
+tap profile card.choose
+wait 200
+expect profile.sheet is card
+expect toast is A newer version of Grimoire made this page, so it can't be changed here.
+tap profile sheet.done
+wait 200
 tap profile back
 wait 200
 expect screen is library

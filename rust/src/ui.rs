@@ -1702,7 +1702,7 @@ pub struct RowPage {
 
 // How many rows fit h px at a comfortable height, and (when the list needs it) shorter rows and a
 // narrower gap down to a touch target, then the rows one page holds.
-fn row_fit(h: i32, n: usize, pref_h: i32, min_h: i32) -> (i32, i32, usize) {
+pub(crate) fn row_fit(h: i32, n: usize, pref_h: i32, min_h: i32) -> (i32, i32, usize) {
     if n == 0 {
         return (pref_h.max(1), ui_row_space(), 1);
     }

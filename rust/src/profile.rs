@@ -19,12 +19,13 @@
 use crate::globalui::*;
 use crate::inkbox::*;
 use crate::prelude::*;
+use crate::profilecard::{card_of, CardDrawn};
 use crate::profileedit::*;
 use crate::profilefile::*;
 use crate::profilelayout::*;
 use crate::profilesheets::{self as sheets, Book, Sheet};
 use crate::profileview::*;
-use crate::theme::Strokes;
+use crate::theme::{KitButton, Strokes};
 
 const H_BACK: i32 = 1;
 /// The X at the top right: back to the screen Settings was opened over, closing all of Settings.
@@ -41,6 +42,8 @@ const H_CANCEL: i32 = 9;
 const H_SMALLER: i32 = 10;
 const H_LARGER: i32 = 11;
 const H_TAKE_OFF: i32 = 12;
+/// Under the page beside Arrange: the page folded, My card
+const H_CARD: i32 = 13;
 /// On the page: a block, its grip and its x (arg: which of `PageDrawn::blocks`), a sticker (its number), a line that asks for
 /// something (which of `PageDrawn::asks`), and all of the page while it is to be said where something goes.
 const H_BLOCK: i32 = 20;
@@ -278,6 +281,8 @@ pub struct ProfileState {
     /// the sheet over the page, its card, and what is over both
     pub(crate) sheet: Option<Sheet>,
     pub(crate) card: Rect,
+    /// the calling card, as its sheet drew it last
+    pub(crate) card_drawn: CardDrawn,
     pub(crate) over: Over,
     /// the question or the choice over it, where it stands
     pub(crate) pop: Rect,
@@ -581,7 +586,7 @@ impl ProfileState {
 }
 
 /// Why a change was not kept, in a toast.
-fn not_kept(a: &mut App, e: ProfileErr) {
+pub(crate) fn not_kept(a: &mut App, e: ProfileErr) {
     let text = match e {
         // TRANSLATORS: a toast where someone wants to change their profile page and its file was written by a newer version of
         // Grimoire: the page is shown and stays as it is. Up to two lines of about 1700 px at 44 px in bold.
@@ -673,9 +678,9 @@ fn draw_all(s: &mut ProfileState, a: &mut App) {
         a.toast_floor = if own == 0 && seen { foot } else { own };
     }
 }
-/// The sheet goes, and what a toast said on it with it.
+/// The sheet goes, and what a toast said on it with it. (What is chosen for the card is chosen over the card.)
 pub(crate) fn close_sheet(s: &mut ProfileState, a: &mut App) {
-    s.sheet = None;
+    s.sheet = if s.sheet == Some(Sheet::Choose) { Some(Sheet::Card) } else { None };
     app_toast_dismiss(a);
 }
 
@@ -905,9 +910,18 @@ fn draw_buttons(s: &mut ProfileState, c: &mut Canvas) {
     };
     let plain = |id: i32, label: &'static str| (id, label, ButtonStyle::Plain);
     if !*arranging {
-        // (one button where the middle one of three is)
-        let places = if at.beside { at.buttons(1) } else { at.buttons(3)[1..2].to_vec() };
-        return row(c, &places, &[plain(H_ARRANGE, tr("Arrange"))]);
+        // (two as wide as three would be, in the middle)
+        let two = if at.beside {
+            at.buttons(2)
+        } else {
+            let of = at.buttons(3);
+            let by = (of[1].x - of[0].x) / 2;
+            of[..2].iter().map(|r| Rect { x: r.x + by, ..*r }).collect()
+        };
+        row(c, &two, &[plain(H_ARRANGE, tr("Arrange"))]);
+        card_button(c, two[1]);
+        hits_add(hits, two[1], H_CARD, 0);
+        return;
     }
     match sel {
         None => {
@@ -945,6 +959,23 @@ fn draw_buttons(s: &mut ProfileState, c: &mut Canvas) {
             row(c, &at.buttons(4), &buttons);
         }
     }
+}
+
+/// The button that shows the page's card: its picture and its word, in the middle together. (No icon of the fonts is a card.)
+fn card_button(c: &mut Canvas, r: Rect) {
+    // TRANSLATORS: a button under the profile page beside Arrange, with a small picture of a card before it (about 250 px at 44 px
+    // in bold, on a small screen 150): the page folded to the size of a card, a calling card.
+    let label = c_("profile", "Card");
+    gui_button(c, r, IconKind::None, "", ButtonStyle::Plain);
+    let room = rect_inflate(ui_room(r), -ui_px(22.0));
+    let (icon, gap) = (ui_px(64.0), ui_px(20.0));
+    let face = if spec().kit_button == KitButton::Framed { FontFace::Caps } else { FontFace::Bold };
+    let px = font_fit_px(face, ui_text_size(), ui_small_size(), label, room.w - icon - gap);
+    let px = if px > 0.0 { px } else { ui_small_size() };
+    let w = font_measure(face, px, label).min(room.w - icon - gap);
+    let x = room.x + (room.w - icon - gap - w) / 2;
+    ui_card_icon(c, Rect::new(x, r.y + (r.h - icon) / 2, icon, icon));
+    font_draw_left(c, face, px, Rect::new(x + icon + gap, ui_room(r).y, w, ui_room(r).h), label, 0);
 }
 
 // ---- arranging ----
@@ -1413,6 +1444,7 @@ fn act(s: &mut ProfileState, a: &mut App, h: Hit, x: f32, y: f32) -> Go {
         H_UNDO => undo(s, a),
         H_LAYOUT => sheets::open(s, Sheet::Layout),
         H_ADD => sheets::open(s, Sheet::Add),
+        H_CARD => sheets::open(s, Sheet::Card),
         // TRANSLATORS: a toast: the profile page has as many stickers as it can have.
         H_STICKERS if sticker_free(&s.profile, &s.drawn).is_none() => app_toast(a, tr("Eight at most."), 2500),
         H_STICKERS => open_stickers(s, None),
@@ -1694,6 +1726,7 @@ fn name_of(s: &ProfileState, h: &Hit) -> String {
         H_SMALLER => plain("smaller"),
         H_LARGER => plain("larger"),
         H_TAKE_OFF => plain("takeoff"),
+        H_CARD => plain("card"),
         H_BLOCK => plain(word),
         H_GRIP => format!("grip.{word}"),
         H_OFF => format!("x.{word}"),
@@ -1731,7 +1764,9 @@ pub fn profile_point(a: &App, name: &str) -> Option<(f32, f32)> {
 /// its month; "counting"; "rect", where the page is on the screen; "at.X.Y", the control or the block at a point of the screen.
 /// "state", page or arrange; "picked", the block's word or sticker.N; "sheet" and "over", what is open; "undo", 1 where there is
 /// a step back; "layout", "paper", "name", "line", "picture", "hand", "note", "works", "shelf", "stickers", what the page has;
-/// "ticked", the shelf's list as it is ticked; "ink.*", "pixel.*", "stickers.*", the parts' own; "text", the keyboard's.
+/// "ticked", the shelf's list as it is ticked;
+/// "card.facts" and "card.stamps", what is on the page's card, by their ids,
+/// and "card.left_out", what of it had no room as My card drew it last; "ink.*", "pixel.*", "stickers.*", the parts' own; "text", the keyboard's.
 pub fn profile_probe(a: &mut App, key: &str, out: &mut String, cap: usize) -> i32 {
     let Some(s) = a.profile.as_deref() else { return -1 };
     let art = |p: Option<&Art>| match p {
@@ -1786,6 +1821,14 @@ pub fn profile_probe(a: &mut App, key: &str, out: &mut String, cap: usize) -> i3
             } else if let Some(k) = key.strip_prefix("pixel.") {
                 let Some(v) = pixel_probe(&s.pixels, k) else { return -1 };
                 v
+            } else if let Some(k) = key.strip_prefix("card.") {
+                let v = card_of(&s.view());
+                match k {
+                    "left_out" => s.card_drawn.left_out.join(" "),
+                    "facts" => v.facts.iter().map(|f| f.0).collect::<Vec<_>>().join(" "),
+                    "stamps" => v.stamps.iter().map(|f| f.0).collect::<Vec<_>>().join(" "),
+                    _ => return -1,
+                }
             } else if let Some(k) = key.strip_prefix("stickers.") {
                 let Some(v) = stickersheet_probe(&s.stickers, k) else { return -1 };
                 v
@@ -2204,6 +2247,97 @@ mod tests {
         ui_init(300.0);
     }
 
+    // My card and Choose in every language and theme on every screen, the smallest and the largest among them: nothing cut, every
+    // control a finger's and none on another, the card whole; with everything on the page, with nothing, and with one of the two
+    // lists there is to choose from.
+    #[test]
+    fn the_card_fits_every_screen() {
+        crate::profilefile::tests::root("card-sheets");
+        let more = [(1236, 1648, 300.0), (1648, 1236, 300.0), (1986, 2648, 300.0), (2648, 1986, 300.0)];
+        for lang in ["en", "es", "ja", "pl"] {
+            i18n_apply(lang);
+            for theme in UiTheme::ALL {
+                ui_set_theme(theme);
+                for (w, h, dpi) in SCREENS.into_iter().chain(more) {
+                    let mut full = full_screen(w, h, dpi);
+                    let mut bare = screen(w, h, dpi, Profile::default(), ProfileParts::default());
+                    let mut stamps = full_screen(w, h, dpi);
+                    stamps.profile.as_mut().unwrap().profile.blocks = Some(vec![BlockLine { word: "stamps".into(), choices: String::new() }]);
+                    for (k, a) in [&mut full, &mut bare, &mut stamps].into_iter().enumerate() {
+                        with_state(a, |s, a| {
+                            for (what, sheet) in [("page", None), ("my card", Some(Sheet::Card)), ("choose", Some(Sheet::Choose)), ("choose, more", Some(Sheet::Choose))] {
+                                let at = format!("{what} {k} {lang} {theme:?} {w}x{h} at {dpi}");
+                                if what == "choose, more" {
+                                    s.list_page = 1;
+                                } else if let Some(sheet) = sheet {
+                                    sheets::open(s, sheet);
+                                } else {
+                                    s.sheet = None;
+                                }
+                                let cut = crate::font::font_cut_texts(|| draw_all(s, a));
+                                assert!(cut.is_empty(), "{at}: {cut:?}");
+                                let r: Vec<Rect> = s.hits.h.iter().filter(|h| !(H_BLOCK..=H_PLACE).contains(&h.id) && h.id != H_BACK && h.id != H_CLOSE).map(|h| h.r).collect();
+                                let front = if sheet.is_some() { s.card } else { Rect::new(0, 0, w, h) };
+                                for (i, b) in r.iter().enumerate() {
+                                    assert!(rect_contains_rect(front, *b) && b.w.min(b.h) >= ui_px(72.0), "{at}: {b:?} in {front:?}");
+                                    assert!(r[..i].iter().all(|o| !rect_overlaps(*o, *b)), "{at}: {b:?} is on another");
+                                }
+                                assert!(sheet.is_none() || s.card.y >= s.at.head && s.card.y + s.card.h <= h, "{at}: {:?}", s.card);
+                                assert!(s.card_drawn.left_out.is_empty() && s.card_drawn.size == crate::profilecard::CardSize::Large || sheet != Some(Sheet::Card), "{at}: {:?}", s.card_drawn);
+                            }
+                            // (every list to its end)
+                            sheets::open(s, Sheet::Choose);
+                            let mut seen = std::collections::BTreeSet::new();
+                            for page in 0..4 {
+                                s.list_page = page;
+                                draw_all(s, a);
+                                seen.extend(names(s).into_iter().filter(|n| n.starts_with("card.")));
+                            }
+                            let all = [6 + MARKS.len(), 1, MARKS.len()][k];
+                            assert_eq!(seen.len(), all, "{k} {lang} {theme:?} {w}x{h}: {seen:?}");
+                        });
+                    }
+                }
+            }
+        }
+        i18n_apply("en");
+        ui_set_theme(UiTheme::Gothic);
+        ui_init(300.0);
+    }
+
+    // The card from the page and back: what is chosen is kept as it is tapped, three and four at the most, and Undo of the
+    // page has nothing to do with it; a newer version's page stays as it is.
+    #[test]
+    fn what_is_on_the_card_is_chosen_over_it() {
+        crate::profilefile::tests::root("card-choose");
+        let mut a = full_screen(1860, 2480, 300.0);
+        let state = |a: &mut App| [probe(a, "state"), probe(a, "sheet")].join(" ");
+        tap(&mut a, "card");
+        assert_eq!(state(&mut a), "page card");
+        tap(&mut a, "card.choose");
+        assert_eq!((state(&mut a), probe(&mut a, "card.facts")), ("page choose".into(), "tool strokes pages".into()));
+        tap(&mut a, "card.since");
+        assert_eq!((probe(&mut a, "card.facts"), a.toast.as_str()), ("tool strokes pages".into(), "Three at most."));
+        tap(&mut a, "card.strokes");
+        tap(&mut a, "card.since");
+        tap(&mut a, "card.every-pen");
+        assert_eq!((probe(&mut a, "card.facts"), probe(&mut a, "card.stamps")), ("tool pages since".into(), "marked-up typed-note kilometer".into()));
+        let kept = profile_load();
+        assert_eq!((kept.card_facts.unwrap().join(" "), kept.card_stamps.unwrap().join(" ")), ("tool pages since".into(), "marked-up typed-note kilometer".into()));
+        // (back to the card, and then to the page)
+        for next in ["page card", "page none"] {
+            profile_back(&mut a);
+            assert_eq!((state(&mut a), a.scr), (next.into(), ScreenId::Profile));
+        }
+        tap(&mut a, "arrange");
+        assert_eq!(probe(&mut a, "undo"), "0");
+        tap(&mut a, "done");
+        a.profile.as_mut().unwrap().profile.keep = crate::profilefile::Keep::Newer;
+        tap(&mut a, "card");
+        tap(&mut a, "card.choose");
+        assert_eq!((state(&mut a), a.toast.as_str()), ("page card".into(), "A newer version of Grimoire made this page, so it can't be changed here."));
+    }
+
     /// A stroke w px long in the box's area, y px down it.
     fn stroke_in_box(a: &mut App, y: f32, w: usize) {
         let area: Vec<f32> = inkbox_probe(&a.profile.as_deref().unwrap().ink, "area").unwrap().split(' ').map(|v| v.parse().unwrap()).collect();
@@ -2304,14 +2438,14 @@ mod tests {
         crate::profilefile::tests::root("names");
         let mut a = full_screen(1860, 2480, 300.0);
         with_state(&mut a, |s, a| {
-            assert_eq!(names(s), ["back", "close", "arrange"]);
+            assert_eq!(names(s), ["back", "close", "arrange", "card"]);
             s.arranging = true;
             draw_all(s, a);
             let n = names(s);
             assert_eq!(n[0], "done", "nothing to take back yet");
             assert_eq!(n[n.len() - 3..], ["layout", "add", "stickers"]);
             assert!(n.iter().all(|n| !n.is_empty()));
-            for sheet in [Sheet::You, Sheet::Layout, Sheet::Add, Sheet::Featured, Sheet::Ledger] {
+            for sheet in [Sheet::You, Sheet::Layout, Sheet::Add, Sheet::Featured, Sheet::Ledger, Sheet::Card, Sheet::Choose] {
                 sheets::open(s, sheet);
                 draw_all(s, a);
                 assert!(names(s).iter().all(|n| !n.is_empty() && !["back", "arrange", "layout"].contains(&n.as_str())), "{sheet:?}: {:?}", names(s));
@@ -2325,7 +2459,7 @@ mod tests {
     fn the_page_answers_where_it_asks() {
         crate::profilefile::tests::root("asks");
         let mut a = screen(1860, 2480, 300.0, Profile::default(), ProfileParts::default());
-        with_state(&mut a, |s, _| assert_eq!(names(s), ["back", "close", "ask.masthead", "ask.masthead", "ask.shelf", "arrange"]));
+        with_state(&mut a, |s, _| assert_eq!(names(s), ["back", "close", "ask.masthead", "ask.masthead", "ask.shelf", "arrange", "card"]));
         tap(&mut a, "ask.masthead");
         assert_eq!((probe(&mut a, "state"), probe(&mut a, "sheet")), ("page".into(), "you".into()));
         tap(&mut a, "sheet.done");

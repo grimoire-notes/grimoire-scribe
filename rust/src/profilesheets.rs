@@ -1,6 +1,6 @@
 //! profilesheets.rs: the sheets of the profile page (issue #662; docs/DESIGN.md, The profile page), each over the page and
-//! about one thing on it: You (the masthead), Layout, Add, and what Featured, Shelf and Ledger show. profile.rs opens them,
-//! hands them its contacts and shows what they changed.
+//! about one thing on it: You (the masthead), Layout, Add, what Featured, Shelf and Ledger show, and My card with what is
+//! chosen for it (profilecard.rs). profile.rs opens them, hands them its contacts and shows what they changed.
 //!
 //! - Nothing on a sheet waits for its Done: a change is kept as it is made and the page behind it is drawn with it. Done, Back
 //!   and a tap beside the sheet are the same.
@@ -9,7 +9,8 @@
 use crate::globalui::*;
 use crate::inkbox::InkFor;
 use crate::prelude::*;
-use crate::profile::{close_sheet, no_room, open_ink, open_pages, open_pixels, open_stickers, open_typing, Over, Places, ProfileState, Typed};
+use crate::profile::{close_sheet, no_room, not_kept, open_ink, open_pages, open_pixels, open_stickers, open_typing, Over, Places, ProfileState, Typed};
+use crate::profilecard::*;
 use crate::profileedit::*;
 use crate::profilefile::*;
 use crate::profilelayout::*;
@@ -23,6 +24,10 @@ pub(crate) enum Sheet {
     Featured,
     Shelf,
     Ledger,
+    /// My card
+    Card,
+    /// what is on it, over My card
+    Choose,
 }
 /// A notebook of the shelf's list. One with no id stands for none here: its title came with the profile from elsewhere.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -61,6 +66,11 @@ const S_PREV: i32 = 120;
 const S_NEXT: i32 = 121;
 /// Ledger: a line (arg: which of LEDGER_LINES)
 const S_FACT: i32 = 122;
+/// My card: Choose, Save as a picture; Choose: a line of the Ledger and a mark (arg: which of LEDGER_LINES, of MARKS)
+const S_CHOOSE: i32 = 123;
+const S_PICTURE: i32 = 124;
+const S_CARD_FACT: i32 = 125;
+const S_CARD_STAMP: i32 = 126;
 
 /// The cells each way a new picture can have.
 const CELLS: [i32; 3] = [16, 32, 64];
@@ -73,7 +83,8 @@ pub(crate) fn open(s: &mut ProfileState, sheet: Sheet) {
             s.cells = pixel_picture_side(now).unwrap_or(32);
         }
         Sheet::Shelf => s.read_library(),
-        Sheet::Layout | Sheet::Add | Sheet::Featured | Sheet::Ledger => {}
+        Sheet::Choose => s.list_page = 0,
+        Sheet::Layout | Sheet::Add | Sheet::Featured | Sheet::Ledger | Sheet::Card => {}
     }
     s.sheet = Some(sheet);
 }
@@ -179,6 +190,8 @@ pub(crate) fn draw(s: &mut ProfileState, c: &mut Canvas) {
         Some(Sheet::Featured) => draw_featured(s, c, &mut hits, &mut card),
         Some(Sheet::Shelf) => draw_shelf(s, c, &mut hits, &mut card),
         Some(Sheet::Ledger) => draw_ledger(s, c, &mut hits, &mut card),
+        Some(Sheet::Card) => draw_card(s, c, &mut hits, &mut card),
+        Some(Sheet::Choose) => draw_choose(s, c, &mut hits, &mut card),
         None => {}
     }
     (s.hits, s.card) = (hits, card);
@@ -612,6 +625,138 @@ fn draw_ledger(s: &ProfileState, c: &mut Canvas, hits: &mut HitList, card: &mut 
     }
 }
 
+/// How high the inside of a sheet may be, over its Done.
+fn inside_most(at: &Places, c: &Canvas) -> i32 {
+    let some = Rect::new(0, 0, 1000, 1000);
+    c.h - at.top() - ui_px(40.0) - (some.h - ui_sheet_inner(some, true).h) - gap() - done_h()
+}
+
+/// My card: the card, large, what it is, and what there is to do with it.
+fn draw_card(s: &mut ProfileState, c: &mut Canvas, hits: &mut HitList, card: &mut Rect) {
+    let view = s.view();
+    let v = card_of(&view);
+    #[cfg(feature = "sim")]
+    if std::env::var_os("GRIMOIRE_SIM_CARD_SIZES").is_some() {
+        return draw_card_sizes(c, &v);
+    }
+    let choose = [CardPart::Facts, CardPart::Stamps].into_iter().any(|part| !card_choices(&view, part).is_empty());
+    // TRANSLATORS: under the card on the profile page's sheet My card (1600 px at 44 px on one line, or two of 1000 on a small screen):
+    // the card is the page made small.
+    let text = if choose { tr("The card is your page, folded: three facts and four stamps you choose.") } else { "" };
+    let f = FontFace::Regular;
+    let all = ui_sheet_inner(sheet_place(&s.at, c.w, c.h, ui_px(1000.0)), true).w;
+    let one = font_fit_px(f, ui_text_size(), ui_small_size(), text, all);
+    let (px, lines) = if text.is_empty() { (0.0, 0) } else if one > 0.0 { (one, 1) } else { (ui_small_size(), 2) };
+    let line = ui_px(if px > ui_small_size() { 56.0 } else { 44.0 });
+    let under = if lines > 0 { gap() + lines * line } else { 0 };
+    // (as wide as it is laid out for, or as the sheet, or on a low screen narrower)
+    let (w, h) = card_fit(&v, all.min(ui_px(CARD_W as f32)), inside_most(&s.at, c) - under);
+    let (inside, foot) = sheet_box(c, &s.at, hits, card, tr("My card"), h + under);
+    s.card_drawn = card_draw(c, Rect::new(inside.x + (inside.w - w) / 2, inside.y, w, h), &v);
+    if lines > 0 {
+        font_draw_wrapped(c, f, px, Rect::new(inside.x, inside.y + inside.h - lines * line, inside.w, lines * line), text, 2, line, false, 0);
+    }
+    // TRANSLATORS: two buttons at the foot of the profile page's sheet My card, each with 400 px at 34 to 44 px in bold, on a
+    // small screen 300 on two lines: another sheet opens, where one says what is on the card; and the card is kept as a picture.
+    let (pick, save) = (c_("card", "Choose"), tr("Save as a picture"));
+    let to_done = done_place(foot).x - gap() - foot.x;
+    let need = |label: &str| ui_button_need_w(foot.h, IconKind::None, label, ButtonStyle::Plain);
+    // (up to 40 more than a word needs, and Choose up to 300; where there is less, both have as much more)
+    let spare = (to_done - gap() - need(pick) - need(save)).max(0);
+    let more = ui_px(40.0).min(spare / 2);
+    let mut x = foot.x;
+    if choose {
+        let w = need(pick).max(ui_px(300.0)).min(need(pick) + spare - more).min(to_done / 2);
+        button(c, hits, Rect { x, w, ..foot }, pick, ButtonStyle::Plain, S_CHOOSE, 0);
+        x += w + gap();
+    }
+    if !(CardView { own: false, ..v }).is_empty() {
+        button(c, hits, Rect { x, w: (need(save) + more).min(foot.x + to_done - x), ..foot }, save, ButtonStyle::Plain, S_PICTURE, 0);
+    }
+}
+
+/// The three sizes of the card one under another, for a picture of them (docs/SIM.md, GRIMOIRE_SIM_CARD_SIZES).
+#[cfg(feature = "sim")]
+fn draw_card_sizes(c: &mut Canvas, v: &CardView) {
+    let v = CardView { own: false, ..v.clone() };
+    canvas_fill(c, Rect::new(0, 0, c.w, c.h), 255);
+    let (m, mut y) = (ui_px(100.0), ui_px(100.0));
+    for w in [CARD_W as f32, 900.0, 760.0, 440.0].map(ui_px) {
+        let h = if w >= ui_px(CARD_W as f32) { card_height(&v, w) } else { ui_px(300.0) };
+        card_draw(c, Rect::new(m, y, w, h), &v);
+        y += h + ui_px(50.0);
+    }
+    for w in [CARD_W as f32, 700.0].map(ui_px) {
+        card_draw(c, Rect::new(m, y, w, ui_px(118.0)), &v);
+        y += ui_px(150.0);
+    }
+}
+
+/// Choose: the lines of the Ledger the page shows and the marks it has, each with a switch: what is on the card.
+fn draw_choose(s: &mut ProfileState, c: &mut Canvas, hits: &mut HitList, card: &mut Rect) {
+    let view = s.view();
+    let lists = [CardPart::Facts, CardPart::Stamps].map(|part| (part, card_choices(&view, part), card_chosen(&view, part)));
+    let lists: Vec<_> = lists.into_iter().filter(|l| !l.1.is_empty()).collect();
+    let label = |id: &str| MARKS.iter().find(|m| m.id == id).map_or_else(|| ledger_label(id), |m| c_("mark", m.name));
+    // (side by side, their rows at one height)
+    let (n, most) = (lists.len().max(1), lists.iter().map(|l| l.1.len()).max().unwrap_or(0));
+    let h = (caption_h() + most as i32 * (gui_row_h() + ui_row_space()) - ui_row_space()).min(inside_most(&s.at, c));
+    let (inside, foot) = sheet_box(c, &s.at, hits, card, c_("card", "Choose"), h);
+    let (row_h, space, per) = row_fit(inside.h - caption_h(), most, gui_row_h(), ui_px(84.0));
+    let pages = most.div_ceil(per).max(1);
+    let page = s.list_page.clamp(0, pages as i32 - 1);
+    // (half of the sheet for each; but where one has longer words, as much more as they need and the other can spare)
+    let between = ui_px(44.0);
+    let half = (inside.w - (n as i32 - 1) * between) / n as i32;
+    let some = Rect::new(0, 0, half, row_h);
+    // (what a row has beside its words: its edges, and its switch as `ui_row` keeps room for it)
+    let beside = half - ui_room(some).w + 2 * ui_row_pad() + ui_px(170.0);
+    let needs: Vec<i32> = lists.iter().map(|l| l.1.iter().map(|id| font_measure(FontFace::Regular, ui_text_size(), label(id))).max().unwrap_or(0) + beside).collect();
+    let spare = n as i32 * half - needs.iter().sum::<i32>();
+    let wide = |i: usize| if spare >= 0 && needs.iter().any(|w| *w > half) { needs[i] + spare / n as i32 } else { half };
+    // (and all of them at one size)
+    let px = if (0..lists.len()).all(|i| needs[i] <= wide(i)) { ui_text_size() } else { ui_small_size() };
+    let mut x = inside.x;
+    for (i, (part, all, on)) in lists.iter().enumerate() {
+        let text = match part {
+            // TRANSLATORS: over the two lists on the sheet Choose of the profile page's card, about 480 px at 34 px in bold: how many of
+            // the three facts (Strokes, Pages, Favorite tool) the card has room for are chosen: "Facts: 2 of 3".
+            CardPart::Facts => cformat!(tr("Facts: %d of %d"), on.len() as i32, part.most() as i32),
+            // TRANSLATORS: as "Facts: %d of %d", over the marks earned (First notebook, A hundred pages): four at the most.
+            CardPart::Stamps => cformat!(tr("Stamps: %d of %d"), on.len() as i32, part.most() as i32),
+        };
+        caption(c, x, inside.y, wide(i), &text);
+        // (a list that is on one page stays while the other one is turned)
+        let first = (page as usize).min((all.len() - 1) / per) * per;
+        for (k, id) in all[first..].iter().take(per).enumerate() {
+            let r = Rect::new(x, inside.y + caption_h() + k as i32 * (row_h + space), wide(i), row_h);
+            let room = ui_room(r);
+            ui_row(c, r, &Row::toggled(IconKind::None, "", on.contains(id)));
+            ui_text(c, FontFace::Regular, px, ui_small_size(), Rect::new(room.x + ui_row_pad(), room.y, wide(i) - beside, room.h), label(id), 2, false, 0);
+            let (hit, at) = match part {
+                CardPart::Facts => (S_CARD_FACT, LEDGER_LINES.iter().position(|l| l == id)),
+                CardPart::Stamps => (S_CARD_STAMP, MARKS.iter().position(|m| m.id == *id)),
+            };
+            hits_add(hits, r, hit, at.unwrap_or(0) as i32);
+        }
+        x += wide(i) + between;
+    }
+    s.list_page = page;
+    // (the two lists have one pair of arrows, beside Done)
+    if pages > 1 {
+        let (w, h) = ui_row_pager_button();
+        let prev = Rect::new(foot.x, foot.y + (foot.h - h) / 2, w, h);
+        let p = RowPage { page, pages: pages as i32, prev, next: Rect { x: foot.x + 2 * w + ui_px(20.0), ..prev }, ..RowPage::default() };
+        ui_row_pager(c, &p);
+        if p.page > 0 {
+            hits_add(hits, p.prev, S_PREV, 0);
+        }
+        if p.page + 1 < p.pages {
+            hits_add(hits, p.next, S_NEXT, 0);
+        }
+    }
+}
+
 /// Whether to start over, on the sheet Layout.
 pub(crate) fn draw_question(s: &mut ProfileState, c: &mut Canvas) {
     let sheet = s.card;
@@ -700,7 +845,32 @@ pub(crate) fn act(s: &mut ProfileState, a: &mut App, h: Hit) {
                 app_toast(a, tr("At least one line stays."), 2500);
             }
         }
+        S_CHOOSE if !profile_writable(&s.profile) => not_kept(a, ProfileErr::Newer),
+        S_CHOOSE => open(s, Sheet::Choose),
+        S_PICTURE => save_card(s, a),
+        S_CARD_FACT => put_on_card(s, a, CardPart::Facts, LEDGER_LINES[i]),
+        S_CARD_STAMP => put_on_card(s, a, CardPart::Stamps, MARKS[i].id),
         _ => {}
+    }
+}
+
+/// A line of the Ledger or a mark on the card, or off it.
+fn put_on_card(s: &mut ProfileState, a: &mut App, part: CardPart, id: &str) {
+    match (card_toggled(&s.view(), part, id), part) {
+        (Some(ids), _) => _ = s.change(a, &[], |p| card_choose(p, part, ids)),
+        // TRANSLATORS: a toast: the profile page's card holds three facts and another one was tapped.
+        (None, CardPart::Facts) => app_toast(a, tr("Three at most."), 2500),
+        (None, CardPart::Stamps) => app_toast(a, tr("Four at most."), 2500),
+    }
+}
+fn save_card(s: &ProfileState, a: &mut App) {
+    if card_save(&card_of(&s.view())) {
+        // TRANSLATORS: a toast: the profile page's card is kept as a picture in this folder of the device's.
+        let text = cformat!(tr("Picture saved to %s"), &crate::pdfimport::own_folder_shown(CARD_FOLDER));
+        app_toast(a, &text, 2500);
+    } else {
+        // TRANSLATORS: a toast: the profile page's card could not be kept as a picture.
+        app_toast(a, tr("Couldn't save the picture. Is the storage full?"), 4000);
     }
 }
 
@@ -757,6 +927,10 @@ pub(crate) fn name_of(h: &Hit) -> String {
         S_PREV => "book.prev".into(),
         S_NEXT => "book.next".into(),
         S_FACT => format!("ledger.{}", LEDGER_LINES[i]),
+        S_CHOOSE => "card.choose".into(),
+        S_PICTURE => "card.save".into(),
+        S_CARD_FACT => format!("card.{}", LEDGER_LINES[i]),
+        S_CARD_STAMP => format!("card.{}", MARKS[i].id),
         _ => String::new(),
     }
 }

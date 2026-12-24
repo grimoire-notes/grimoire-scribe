@@ -2,7 +2,8 @@
 # generate: tests/profile_fixture.py --every
 # The profile page (2.5, issue #659) in every language and style, each text checked for fit (GRIMOIRE_CHECK_FIT): its own
 # words alone, the ledger's lines with the longest values, every mark's name and month, and the quiet line of each block
-# that has nothing in it yet; and then Arrange, each of its sheets and boxes, and what it says in a toast (issue #662).
+# that has nothing in it yet; and then Arrange, each of its sheets and boxes, and what it says in a toast (issue #662);
+# and the card with what is chosen for it.
 # scenario_runner.py's l10n() runs it, once in Two columns and once in Column; the count, which finds no notebooks here, is
 # held back meanwhile.
 wait 100
@@ -145,3 +146,42 @@ wait 50
 tap profile masthead
 wait 50
 shot 28-you-sideways
+tap profile sheet.done
+wait 50
+# (everything on the page again: the card has what the page has)
+tap profile ledger
+wait 50
+tap profile ledger.tool
+tap profile ledger.strokes
+tap profile ledger.pages
+tap profile ledger.notebooks
+tap profile ledger.mostly
+wait 50
+tap profile sheet.done
+wait 50
+tap profile add
+wait 50
+tap profile add.stamps
+wait 50
+tap profile sheet.done
+wait 50
+tap profile done
+wait 600
+tap profile card
+wait 50
+shot 29-card-sideways
+tap profile card.choose
+wait 50
+shot 30-choose-sideways
+rotate 0
+wait 100
+shot 31-choose
+tap profile card.first-notebook
+wait 50
+shot 32-choose-toast
+tap profile sheet.done
+wait 50
+shot 33-card
+tap profile card.save
+wait 50
+shot 34-card-saved
