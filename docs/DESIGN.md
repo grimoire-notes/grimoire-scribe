@@ -1159,7 +1159,9 @@ announcements: goingToScreenSaver draws the sleep screen, outOfScreenSaver is th
   honoured) in each language and style; the styles include Classic in each other font of Settings >
   Font (`classic-atkinson`, `classic-noto-sans`, `classic-literata`) and Gothic with each font chosen for
   it (`gothic-terminess`, `gothic-atkinson`, `gothic-noto-sans`, `gothic-literata`, #618), and both in Cozette and creep2 (#628), in English and
-  Spanish, and tests/l10n/fonts.qs and fonts-gothic.qs show the Font sheet in every language and every font. docs/TRANSLATING.md and
+  Spanish, and tests/l10n/fonts.qs and fonts-gothic.qs show the Font sheet in every language and every font;
+  tests/l10n/updates.qs and updates-packages.qs hold Settings > Updates at every label its buttons have in turn
+  (#671: such a button is as wide as the widest of them needs, `gui_button_need_w`). docs/TRANSLATING.md and
   docs/SIM.md have the rest.
 - Dependencies: HDRS holds the Makefile, VERSION and third_party/qrcodegen/qrcodegen.h besides
   src/*.h, so a change of flags rebuilds every program (FBInk's objects follow only their own

@@ -249,6 +249,9 @@
   index, the notes' index, the ink's totals and the handwriting read for Find were kept under file numbers that the
   Kindle's storage makes up as it goes, so a restart could have all of it read again. They now go by each file's size
   and times. After this update each file is read once more, in the background; then only what changes is.
+- **Settings > Updates: whole labels on its buttons** (#671). In Classic and Retro, "Downloading...", "Checking..." and
+  their translations were cut short. Each button there is now as wide as the longest label it can have in the language
+  in use.
 - New texts: Find's "No page names or handwriting match.", the Store's tag "Recognizer" and the question before one is
   uninstalled; Spanish has them, Polish and Japanese show them in English until their translator's text comes.
 - **Link to Napture: the first session after pairing** (#621). A computer's first session right after pairing could be
