@@ -1391,7 +1391,11 @@ announcements: goingToScreenSaver draws the sleep screen, outOfScreenSaver is th
    `GET /live/stream` is handed to a viewer child (two at most; `live_take_viewer`), which owns the
    socket: it takes its marks, compares the tiles with what it sent, sends each stretch of changed
    tiles in a marked run as a gray PNG (a row redrawn whole for one tile sends that tile) and a
-   batch end, at most about 30 batches a second, a ping after 15 s idle. A slow browser only lets
+   batch end, at most about 30 batches a second, a ping after 15 s idle. A stream that falls quiet is
+   sent a ping after 40, 200 and 1000 ms, the pen's stream too: Safari can keep the last
+   bytes it was sent from the page until more come, and a batch without its end is not drawn, so the
+   screen stayed one change behind (issue #645). The last of them waits until the browser's machine has
+   all that went before: what a stalled link holds comes in one piece, and a ping in it helps nothing. A slow browser only lets
    the marks pile up; the pen loop never waits. The socket itself holds little, so a busy link
    never fills with pictures already out of date: a 64 KiB send buffer, at most 32 KiB not yet
    sent (TCP_NOTSENT_LOWAT), and a batch starts only while the socket is writable and holds under

@@ -75,7 +75,9 @@
 //!                shows. The sample is 0 for none, and all three are 0 in a batch cut short (the state or
 //!                the screen's epoch moved on, or a PNG could not be made). A new watermark comes in a
 //!                batch of its own when no pixel changed.
-//!   4 ping       nothing: sent after 15 s without a batch, or (/live/pen) without a sample
+//!   4 ping       nothing: sent after 15 s without a batch, or (/live/pen) without a sample; and a few
+//!                once a stream falls quiet (LIVE_TAIL_MS), as Safari may keep the last bytes of what it
+//!                was sent until more come (issue #645)
 //!   5 state      u8 LIVE_AWAKE, LIVE_ASLEEP, LIVE_PAIRING, LIVE_BYE or LIVE_PRIVATE; u8 1 when Grimoire shows its
 //!                colors inverted (white on black: the frame never is), else 0; u8 the front light's
 //!                warmth, 0..LIGHT_MAX, or LIVE_NO_WARMTH (no warm light, or not known). First thing
@@ -137,6 +139,18 @@ pub const LIVE_IDLE_OFF_MS: u32 = 10 * 60 * 1000;
 pub const LIVE_NO_WARMTH: i32 = 255;
 /// pen frames (the tile stream's cursor) at most this often; the samples never wait for it
 pub const LIVE_PEN_MS: u32 = 33;
+/// A stream quiet this long after what it last told is sent a ping, and again at each of the others:
+/// Safari can keep a stream's last bytes from the page until more come, and the end of a batch is what
+/// draws it, so the screen stayed one change behind until the next (issue #645). The first is longer
+/// than two batches, two places of the pen (LIVE_PEN_MS) or two samples are apart at their usual pace:
+/// none goes while they keep coming so. The last is for a browser that was busy at the others, and goes only
+/// once its machine has all that went before (LiveQuiet::due).
+pub const LIVE_TAIL_MS: [u32; 3] = [40, 200, 1000];
+/// How long the last of them waits before it looks again whether the browser's machine has it all.
+pub const LIVE_TAIL_LOOK_MS: u32 = 100;
+const _: () = assert!(LIVE_TAIL_MS[0] > LIVE_PEN_MS, "a ping between every two places of a moving pen");
+/// A ping after this long without anything else, so that a browser gone away is noticed.
+pub const LIVE_PING_MS: u32 = 15000;
 
 pub const LIVE_AWAKE: i32 = 0;
 pub const LIVE_ASLEEP: i32 = 1;
@@ -1890,7 +1904,7 @@ const SO_PRIORITY: libc::c_int = 12; // (asm-generic/socket.h)
 // What the socket holds, sent or not, that the browser has not acknowledged (SIOCOUTQ, Darwin's
 // SO_NWRITE); 0 where it cannot say. Where the kernel refuses SIOCOUTQ (a security policy may), each
 // viewer says so once in the log; its tiles then go as the send buffer lets them.
-fn backlog(fd: i32) -> libc::c_int {
+pub fn backlog(fd: i32) -> libc::c_int {
     let mut n: libc::c_int = 0;
     #[cfg(any(target_os = "linux", feature = "linux-kernel"))]
     // SAFETY: ioctl SIOCOUTQ (TIOCOUTQ's number) writes one int to the local n.
@@ -2069,6 +2083,57 @@ fn raw_close(r: Option<RawSource>) {
     }
 }
 
+/// When a viewer's stream is due a ping: at each of LIVE_TAIL_MS after the last thing it told, then every
+/// LIVE_PING_MS until it tells something again.
+#[derive(Clone, Copy, Debug)]
+pub struct LiveQuiet {
+    /// when the last thing went that was not a ping (later, where the last of the tail waits: due), and
+    /// when the last thing did
+    told: u32,
+    last: u32,
+    /// how many of LIVE_TAIL_MS have gone since told
+    tails: usize,
+}
+
+impl LiveQuiet {
+    pub fn new(now: u32) -> LiveQuiet {
+        LiveQuiet { told: now, last: now, tails: 0 }
+    }
+    /// Something went that is not a ping.
+    pub fn sent(&mut self, now: u32) {
+        *self = LiveQuiet::new(now);
+    }
+    /// Whether a ping goes now; one that does is counted as gone. got (asked for the last of the tail
+    /// only): the browser's machine has all that went before. What a stalled link holds comes there in
+    /// one piece, any ping behind it too, and then nothing until the ping of LIVE_PING_MS: so the last
+    /// waits, and goes once the rest is there.
+    pub fn due(&mut self, now: u32, got: impl FnOnce() -> bool) -> bool {
+        if self.ping_in(now) > 0 {
+            return false;
+        }
+        let all = LIVE_TAIL_MS.len();
+        // (late, past more than one of the times: one ping does for them)
+        let mut gone = LIVE_TAIL_MS.iter().take_while(|&&ms| now.wrapping_sub(self.told) >= ms).count().max(self.tails);
+        if self.tails < all && gone == all && !got() {
+            gone = all - 1;
+            if self.tails == gone {
+                self.told = now.wrapping_add(LIVE_TAIL_LOOK_MS).wrapping_sub(LIVE_TAIL_MS[gone]);
+                return false;
+            }
+        }
+        self.tails = gone;
+        self.last = now;
+        true
+    }
+    /// How long until the next ping is due: 0 when it is.
+    pub fn ping_in(&self, now: u32) -> u32 {
+        match LIVE_TAIL_MS.get(self.tails) {
+            Some(ms) => ms.saturating_sub(now.wrapping_sub(self.told)),
+            None => LIVE_PING_MS.saturating_sub(now.wrapping_sub(self.last)),
+        }
+    }
+}
+
 /// What a pen viewer keeps between its sends (pen_main).
 struct PenOut {
     out: [u8; 13 + LIVE_SAMPLE_BYTES * LIVE_PEN_BATCH],
@@ -2078,8 +2143,8 @@ struct PenOut {
     have_style: bool,
     /// a send failed: the browser is gone
     dead: bool,
-    /// when something was last sent (for the ping)
-    last: u32,
+    /// when the next ping is due
+    quiet: LiveQuiet,
 }
 
 impl PenOut {
@@ -2089,7 +2154,7 @@ impl PenOut {
             if !send_samples(fd, &mut self.out, epoch, self.frame_reset, n) {
                 self.dead = true;
             }
-            self.last = now_ms();
+            self.quiet.sent(now_ms());
         }
         self.n = 0;
     }
@@ -2229,7 +2294,7 @@ fn pen_main(f: Frame, slot: usize, fd: i32, wake: i32, parent: libc::pid_t) -> !
     let mut told: u32 = !0;
     let mut reset = true;
     let mut snapshot = true;
-    let mut o = PenOut { out: [0u8; 13 + LIVE_SAMPLE_BYTES * LIVE_PEN_BATCH], n: 0, frame_reset: false, style: [0u8; LIVE_STYLE_BYTES], have_style: false, dead: false, last: now_ms() };
+    let mut o = PenOut { out: [0u8; 13 + LIVE_SAMPLE_BYTES * LIVE_PEN_BATCH], n: 0, frame_reset: false, style: [0u8; LIVE_STYLE_BYTES], have_style: false, dead: false, quiet: LiveQuiet::new(now_ms()) };
     let mut raw: Option<RawSource> = None;
     let mut map_seen: u32 = !0;
     let mut raw_epoch: u32 = !0;
@@ -2282,6 +2347,7 @@ fn pen_main(f: Frame, slot: usize, fd: i32, wake: i32, parent: libc::pid_t) -> !
             if !send_state(fd, state, sh.invert.load(SeqCst), sh.warmth.load(SeqCst)) {
                 break;
             }
+            o.quiet.sent(now_ms());
             told = state;
             reset = true;
             cursor = sh.sample_head.load(SeqCst);
@@ -2301,7 +2367,7 @@ fn pen_main(f: Frame, slot: usize, fd: i32, wake: i32, parent: libc::pid_t) -> !
             if !send_samples(fd, &mut o.out, epoch, true, 0) {
                 break;
             }
-            o.last = now_ms();
+            o.quiet.sent(now_ms());
             reset = false;
             gate.forget(); // (nothing held from the epoch before)
         }
@@ -2359,11 +2425,8 @@ fn pen_main(f: Frame, slot: usize, fd: i32, wake: i32, parent: libc::pid_t) -> !
                 child_exit();
             }
         }
-        if now_ms().wrapping_sub(o.last) >= 15000 {
-            if !send_frame(fd, LIVE_PING as u8, &[], &[]) {
-                break;
-            }
-            o.last = now_ms();
+        if o.quiet.due(now_ms(), || backlog(fd) == 0) && !send_frame(fd, LIVE_PING as u8, &[], &[]) {
+            break;
         }
         let rfd = raw.as_ref().map_or(-1, |r| r.fd);
         let mut pf = [
@@ -2372,7 +2435,7 @@ fn pen_main(f: Frame, slot: usize, fd: i32, wake: i32, parent: libc::pid_t) -> !
             libc::pollfd { fd: rfd, events: libc::POLLIN, revents: 0 },
         ];
         // SAFETY: poll reads and writes the pollfds of the local array (a negative fd is skipped).
-        let got = unsafe { libc::poll(pf.as_mut_ptr(), if rfd >= 0 { 3 } else { 2 }, 1000) };
+        let got = unsafe { libc::poll(pf.as_mut_ptr(), if rfd >= 0 { 3 } else { 2 }, o.quiet.ping_in(now_ms()).min(1000) as libc::c_int) };
         if got < 0 && errno() != libc::EINTR {
             break;
         }
@@ -2497,7 +2560,7 @@ Cache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\nConnection: close\
     let mut layer_buf: Vec<u8> = Vec::new();
     let mut epoch: u32 = 0;
     let mut last_batch: u32 = 0;
-    let mut last_sent = now_ms();
+    let mut quiet = LiveQuiet::new(now_ms());
     let mut last_pen: u32 = 0;
     // (none yet: the state goes first)
     let mut told: u32 = !0;
@@ -2534,7 +2597,7 @@ Cache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\nConnection: close\
             told = state;
             told_invert = invert;
             told_warmth = warmth;
-            last_sent = now_ms();
+            quiet.sent(now_ms());
             if state != LIVE_AWAKE as u32 {
                 told_pen = 0; // (the browser takes the pen away with it)
             }
@@ -2551,6 +2614,7 @@ Cache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\nConnection: close\
             if !send_hello(fd, w, h, epoch) {
                 break;
             }
+            quiet.sent(now_ms());
             // A hello takes the pen away too. Read again: live_resize cleared it before the epoch
             // moved on, so a place read above may be one on the screen before the turn.
             told_pen = 0;
@@ -2703,7 +2767,7 @@ Cache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\nConnection: close\
                         ink_sent = ack_ink;
                     }
                     last_batch = now_ms();
-                    last_sent = last_batch;
+                    quiet.sent(last_batch);
                 }
                 if moved {
                     continue 'main; // (the state moved on: told at the top)
@@ -2721,14 +2785,11 @@ Cache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\nConnection: close\
             }
             told_pen = pen;
             last_pen = now_ms();
-            last_sent = last_pen;
+            quiet.sent(last_pen);
             since_pen = 0;
         }
-        if now_ms().wrapping_sub(last_sent) >= 15000 && room {
-            if !send_frame(fd, LIVE_PING as u8, &[], &[]) {
-                break;
-            }
-            last_sent = now_ms();
+        if room && quiet.due(now_ms(), || backlog(fd) == 0) && !send_frame(fd, LIVE_PING as u8, &[], &[]) {
+            break;
         }
         // Wait for a mark, the browser hanging up, or a second (the parent gone ends it here too);
         // while the pen is in range, or a place of it is still to send, only until it is due.
@@ -2738,6 +2799,7 @@ Cache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\nConnection: close\
         } else if pen != 0 {
             timeout = LIVE_PEN_MS as libc::c_int;
         }
+        timeout = timeout.min(quiet.ping_in(now_ms()).min(1000) as libc::c_int); // (without room, set below)
         // No room: until the socket is writable again, or (writable, still holding too much, which
         // no poll tells) a moment; the pen's place waits with the tiles.
         let mut events = libc::POLLIN;

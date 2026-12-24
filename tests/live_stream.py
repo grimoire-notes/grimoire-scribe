@@ -236,7 +236,7 @@ check('two viewers at once, not three (503)', r2.status == 200 and st3 == 503)
 c2.close()
 # Keep consuming the authoritative stream while the dedicated pen stream carries early samples.
 # Each batch end vouches for a sample and its ink epoch (0, 0 for none).
-acks = []
+acks, came = [], []
 def tile_ack_reader():
     try:
         while True:
@@ -244,6 +244,7 @@ def tile_ack_reader():
             if len(hdr) != 5: return
             n, kind = struct.unpack('<IB', hdr)
             payload = r.read(n - 1)
+            came.append((time.time(), kind))
             if kind == 3 and len(payload) == 20: acks.append(struct.unpack('<IIIII', payload)[2::2])
             if kind == 9: layers.append(struct.unpack('<BxHHHH', payload[:10]) + (bytes(payload[10:]),))
             if kind == 2: later_tiles.append(bytes(payload))
@@ -292,6 +293,16 @@ while True:
                     last_exclude[1] <= y < last_exclude[1] + last_exclude[3]:
                 ui_downs.append(flags)
         if samples[-1][1:3] == (902, 1502): break
+# Nothing more of the pen: a ping 40, 200 and 1000 ms later, so that a browser holding back a stream's last
+# bytes until more come (Safari, issue #645) shows them; before that the next came after 15 s. (Fewer where
+# the viewer was kept off the processor: one does for all that are due.)
+t0 = time.time()
+tail = []
+try:
+    while time.time() - t0 < 0.9 and (not tail or tail[-1] == 4): tail.append(fast_frame()[0])
+except (OSError, struct.error): pass
+check('the pen stream, fallen quiet, is pinged at once, and again within about a second (%s, %.1f s)' % (tail, time.time() - t0),
+      1 <= len(tail) <= 3 and set(tail) == {4} and time.time() - t0 < 5)
 ink_samples = [s for s in samples if s[5] & 16 and s[4] == 2]
 check('complete stroke arrives with pressure and a start flag', len(ink_samples) >= 33 and
       any(s[5] & 4 for s in ink_samples) and max(s[3] for s in ink_samples) > min(s[3] for s in ink_samples))
@@ -358,6 +369,18 @@ if toasts:
           (gw, gh) == (tw, th) and clear and dark > tw * th // 2 and light > tw * th // 100 and toast_went())
 else:
     check('the first browser\'s toast comes as a layer of its own', False)
+# The tiles' stream too: after the last thing it told (the toast gone, or the clock since) at most three pings,
+# the last a second later, and no more.
+def since_news():
+    last = max([i for i, (_, k) in enumerate(came) if k != 4], default=-1)
+    t = came[last][0] if last >= 0 else time.time()
+    return t, [round(at - t, 2) for at, _ in came[last + 1:]]
+for _ in range(200):
+    if time.time() - since_news()[0] > 2.5: break
+    time.sleep(.05)
+pings = since_news()[1]
+check('the tiles\' stream, fallen quiet, is pinged and then left alone (after %s s)' % pings,
+      1 <= len(pings) <= 3 and pings[-1] > 0.9)
 with open(os.path.join(OUT, 'fast.bin'), 'wb') as f: f.write(fast_raw)
 with open(os.path.join(OUT, 'fast.txt'), 'w') as f: f.write(''.join('%d %d\n' % item for item in fast_frames))
 cp.close()
