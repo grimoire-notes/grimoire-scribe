@@ -149,6 +149,7 @@ fn test_page_text() {
     run!(a_page_with_boxes_reads_back);
     run!(boxes_in_a_layout);
     run!(pages_with_text_are_copied);
+    run!(boxes_moved_and_sized);
     done();
 }
 
@@ -348,6 +349,64 @@ fn pages_with_text_are_copied() {
     // and what the text says of the copy is what was copied: nothing to make again
     check!(typed_links_make(&mut nb, None, &b, &q, out[0].to, DPI).changes.is_empty());
     let _ = std::fs::remove_dir_all(&root);
+}
+
+/// The Text tool's frame: a box dragged, made wider and taller, and copied.
+fn boxes_moved_and_sized() {
+    // on ruled paper from line to line, its sides kept on the page
+    let mut p = page_new(W, H, PAPER_MEDIUM);
+    let b = page_text_new_box(&p, 300, 700, DPI);
+    put(&mut p, TextBox { text: "Low water".into(), ..b });
+    let b = page_text(&p)[0].clone();
+    let r = b.rect();
+    let rules = paper_text_rules(p.paper, p.h, DPI).unwrap();
+    let on_line = |b: &TextBox| (0..80).any(|i| rules.y(i) + 1 == b.rect().y);
+    check!(on_line(&b));
+    let free = |to: (i32, i32)| page_text_moved(&p, &b, to, (r.x, r.y), to, DPI);
+    check!(free((r.x, r.y)) == b);
+    for dy in [3, 17, 40, 200, 333] {
+        let m = free((r.x + 50, r.y + dy));
+        check!(on_line(&m) && (m.rect().y - r.y - dy).abs() as f32 <= rules.pitch / 2.0 + 1.0);
+        check!(m.rect().x == r.x + 50 && m.rect().w == r.w && m.id == b.id && m.text == b.text);
+    }
+    check!(free((-400, r.y)).rect().x == 0);
+    check!(free((W, H * 2)).rect().x == W - r.w);
+    let low = free((r.x, H * 2)).rect();
+    check!(low.y < H && low.y > H - 200);
+    // its width, 15 mm at least and to the page's side at most; its height, at least a line
+    check!(page_text_wide(&p, &b, 900, DPI).rect().w == 900);
+    check!((page_text_wide(&p, &b, 1, DPI).rect().w - mm(15.0) / T16).abs() <= 1);
+    check!(page_text_wide(&p, &b, W * 2, DPI).rect().w == W - r.x);
+    let t = page_text_tall(&p, &b, 400, DPI);
+    check!(t.fixed_h() && t.rect().h == 400 && !b.fixed_h());
+    check!(page_text_tall(&p, &b, 0, DPI).rect().h > 50);
+    // a copy: from the next line, or where there is no room a little away
+    let c = page_text_copy_of(&p, &b, DPI);
+    check!(c.id == 0 && c.text == b.text && c.rect().x == r.x && on_line(&c));
+    check!(((c.rect().y - r.y) as f32 - rules.pitch).abs() <= 1.0);
+    let c = page_text_copy_of(&p, &free((r.x, H * 2)), DPI);
+    check!(c.rect().x > r.x && c.rect().y < H);
+    // in a layout: a region's box stays in it, takes another, or is bound to none
+    let p = filled_day();
+    let b = page_text(&p).iter().find(|b| b.region == 5).unwrap().clone();
+    let (from, r) = (middle(&p, 5), b.rect());
+    let drop = |at: (i32, i32)| page_text_moved(&p, &b, (r.x + at.0 - from.0, r.y + at.1 - from.1), from, at, DPI);
+    check!(drop((from.0 + 30, from.1 + 60)) == b);
+    let m = drop(middle(&p, 6));
+    check!(m.region == 0 && m.rect().w == r.w); // (another box fills that one)
+    let mut q = day_page();
+    start(&mut q, 5, "Open the office");
+    let b = page_text(&q)[0].clone();
+    let m = page_text_moved(&q, &b, middle(&q, 6), from, middle(&q, 6), DPI);
+    check!(m.region == 6 && m.on_rules() && m.rect() != b.rect());
+    let m = page_text_moved(&q, &b, (r.x, 0), from, (from.0, 5), DPI);
+    check!((m.region, m.cell) == (0, 0));
+    // and one bound to none stays free where it is moved within a region it lies in
+    let f = TextBox { region: 0, cell: 0, ..b.clone() };
+    let m = page_text_moved(&q, &f, (r.x + 10, r.y + 200), from, (from.0 + 10, from.1 + 200), DPI);
+    check!(m.region == 0);
+    let m = page_text_wide(&q, &b, 500, DPI);
+    check!(m.region == 0 && m.rect().w == 500);
 }
 
 /// What a page of 40 lines of text adds to page_render: the whole page drawn with it and without, the layouts kept and

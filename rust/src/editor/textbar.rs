@@ -333,7 +333,7 @@ pub(super) fn bar_pointer(a: &mut App, ph: i32, ev: &InEvent) {
 }
 
 /// A pressed button, shown now.
-fn press_show(a: &mut App, r: Rect) {
+pub(super) fn press_show(a: &mut App, r: Rect) {
     if rect_is_empty(r) {
         return;
     }

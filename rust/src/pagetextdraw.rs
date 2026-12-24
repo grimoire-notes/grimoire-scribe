@@ -749,6 +749,80 @@ pub fn page_text_new_box_across(p: &Page, x0: i32, x1: i32, y: i32, dpi: f32) ->
     b
 }
 
+/// The row a box of b's look starts at when it is put at y: on the paper's rules the line that is nearest.
+fn on_a_line(p: &Page, b: &TextBox, y: i32, dpi: f32) -> i32 {
+    let Some(t) = rules_under(p, b, dpi) else { return y };
+    let i = t.at(y);
+    let (a, z) = (t.y(i - 1) + 1, t.y(i) + 1);
+    if y - a <= z - y { a } else { z }
+}
+
+/// Box b dragged so that its corner would be at `to`, by a contact that went from `from` to `at` (all page px). In a Custom
+/// layout one that fills a region stays there while it is dropped in it, fills another it is dropped in (one no other
+/// box fills), and is bound to none where it is dropped outside; one bound to none fills a region it is dropped in when it
+/// was dragged there from outside it.
+pub fn page_text_moved(p: &Page, b: &TextBox, to: (i32, i32), from: (i32, i32), at: (i32, i32), dpi: f32) -> TextBox {
+    let mut b = b.clone();
+    if let Some((doc, vars)) = lyt_of_page(p) {
+        let region = |(x, y): (i32, i32)| lyt_text_at(&doc, &vars, p.w, p.h, dpi, x, y);
+        let own = if b.region != 0 { Some((b.region, b.cell)) } else { region(from).map(|r| (r.0, r.1)) };
+        match region(at) {
+            Some((n, c, _)) if own == Some((n, c)) && b.region != 0 => return b,
+            Some((n, c, t)) if own != Some((n, c)) && !page_text(p).iter().any(|o| o.id != b.id && (o.region, o.cell) == (n, c)) => {
+                (b.region, b.cell) = (n, c);
+                b.flags = (b.flags & !(TEXT_FIXED_H | TEXT_ON_RULES)) | if t.rules.is_some() { TEXT_ON_RULES } else { 0 };
+                b.set_rect(t.rect);
+                return b;
+            }
+            _ => {}
+        }
+    }
+    let r = b.rect();
+    if b.region != 0 {
+        (b.region, b.cell) = (0, 0);
+    }
+    let x = to.0.clamp(0, (p.w - r.w).max(0));
+    let line = px_of(&b, 1.6);
+    b.set_rect(Rect { x, y: to.1.clamp(0, (p.h - line).max(0)), ..r });
+    let y = on_a_line(p, &b, b.rect().y, dpi).clamp(0, (p.h - line).max(0));
+    b.set_rect(Rect { x, y, ..r });
+    b
+}
+
+/// Box b made `w` px wide: at least 15 mm, and to the page's edge at most. One that filled a region fills it no more.
+pub fn page_text_wide(p: &Page, b: &TextBox, w: i32, dpi: f32) -> TextBox {
+    let mut b = b.clone();
+    let r = b.rect();
+    (b.region, b.cell) = (0, 0);
+    let least = lyt_mm_px(1500, dpi);
+    b.set_rect(Rect { w: w.clamp(least, (p.w - r.x).max(least)), ..r });
+    b
+}
+
+/// Box b made `h` px tall, at least a line: it stays so, whatever its text (TEXT_FIXED_H).
+pub fn page_text_tall(p: &Page, b: &TextBox, h: i32, _dpi: f32) -> TextBox {
+    let mut b = b.clone();
+    let r = b.rect();
+    (b.region, b.cell) = (0, 0);
+    b.flags |= TEXT_FIXED_H;
+    let least = px_of(&b, 1.6);
+    b.set_rect(Rect { h: h.clamp(least, (p.h - r.y).max(least)), ..r });
+    b
+}
+
+/// A copy of box b beside it: under it where there is room, else a little down and across. Bound to no region, its id 0.
+pub fn page_text_copy_of(p: &Page, b: &TextBox, dpi: f32) -> TextBox {
+    let mut c = TextBox { id: 0, region: 0, cell: 0, ..b.clone() };
+    let r = b.rect();
+    let step = lyt_mm_px(500, dpi);
+    let under = r.y + r.h + if b.on_rules() { 0 } else { px_of(b, 0.5) };
+    let (x, y) = if b.region == 0 && under + r.h <= p.h { (r.x, under) } else { ((r.x + step).min(p.w - r.w).max(0), (r.y + step).min(p.h - r.h).max(0)) };
+    c.set_rect(Rect { x, y, ..r });
+    let y = on_a_line(p, &c, y, dpi).max(0);
+    c.set_rect(Rect { x, y, ..r });
+    c
+}
+
 /// The page's boxes on the paper it has now (after its paper, its layout or its size changed): one bound to a region of
 /// a layout goes where that region is, and stays where it is, bound to none, when the region is gone; one that grows
 /// with its text has the height its lines take on these rules. Whether any changed.

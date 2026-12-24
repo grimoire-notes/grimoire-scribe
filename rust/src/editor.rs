@@ -37,12 +37,14 @@ const LINK_BOX_MIN_MM: f32 = 5.0;
 mod select;
 mod text;
 mod textbar;
+mod textframe;
 mod textlink;
 mod texttool;
 use select::*;
 pub use text::editor_text_script;
 use text::*;
 use textbar::*;
+use textframe::*;
 use textlink::*;
 use texttool::*;
 use std::collections::HashSet;
@@ -15114,7 +15116,7 @@ pub fn editor_control_at(a: &App, x: f32, y: f32) -> bool {
     if !s.open || corner_sheet_open(s) {
         return true;
     }
-    if rect_contains(s.panel, x as i32, y as i32) || phase2_surface_at(s, x as i32, y as i32) || text_over_at(s, x, y) {
+    if rect_contains(s.panel, x as i32, y as i32) || phase2_surface_at(s, x as i32, y as i32) || text_over_at(a, x, y) {
         return true;
     }
     if status_hit(a, x, y) {
@@ -15850,6 +15852,7 @@ fn editor_event_in(a: &mut App, ev: &InEvent) {
             }
             lasso_cancel(a);
         }
+        let over_text = text_over_at(a, ev.x, ev.y);
         let s = ed(a);
         s.owner_is_pen = pen;
         // A contact made while the toolbar's batch was being written: let go, down to its lift. Then the
@@ -16094,7 +16097,7 @@ fn editor_event_in(a: &mut App, ev: &InEvent) {
             // The strip takes a finger or the pen: its Cancel, or nothing (never the lasso).
             s.owner = Owner::Strip;
             strip_pointer(a, 0, ev);
-        } else if text_over_at(s, ev.x, ev.y) {
+        } else if over_text {
             text_down(a, ev);
         } else if rect_contains(s.panel, ev.x as i32, ev.y as i32) {
             s.owner = Owner::Panel;

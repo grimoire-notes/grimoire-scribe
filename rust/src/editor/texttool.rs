@@ -92,6 +92,8 @@ enum Part {
     Words,
     /// the page: a tap there, or a box's width drawn
     Page,
+    /// the frame of a box, its handles and its buttons (textframe.rs)
+    Frame,
 }
 
 /// The Text tool (EditorState.tt).
@@ -99,6 +101,8 @@ enum Part {
 pub(super) struct TextTool {
     pub(super) on: bool,
     typing: Option<Box<Typing>>,
+    /// the frame of a box that is not typed in, up (textframe.rs)
+    pub(super) frame: Option<Frame>,
     pub(super) kb: Keyboard,
     /// the bar at the top, while a box is typed in (textbar.rs)
     pub(super) bar: TextBar,
@@ -118,7 +122,7 @@ pub(super) struct TextTool {
     view_was: Option<(f32, f32, f32)>,
     view_set: (f32, f32, f32),
     /// where the toolbar goes back to
-    panel: Rect,
+    pub(super) panel: Rect,
     /// the screen's parts to clean at the next pause (the page's and the bar's), and when
     settle: Rect,
     settle_bar: Rect,
@@ -278,9 +282,10 @@ fn keys_back(a: &mut App) {
 /// The box is typed in no more, before its visit ends (editor/text.rs text_leave): the keyboard is gone, the toolbar
 /// and the page are back where they were. Whether one was; the screen is the caller's to draw.
 pub(super) fn text_gone(a: &mut App) -> bool {
+    let framed = frame_gone(ed(a));
     let s = ed(a);
     if s.tt.typing.take().is_none() {
-        return false;
+        return framed;
     }
     s.tt.hold = None;
     s.tt.part = Part::None;
@@ -300,9 +305,9 @@ pub(super) fn text_gone(a: &mut App) -> bool {
     true
 }
 
-/// The toolbar is out of the way while a box is typed in, and stays so when the screen is laid out again.
+/// The toolbar is out of the way while a box is typed in or has its frame, and stays so when the screen is laid out again.
 pub(super) fn text_panel(s: &mut EditorState) {
-    if s.tt.typing.is_some() && !rect_is_empty(s.panel) {
+    if (s.tt.typing.is_some() || s.tt.frame.is_some()) && !rect_is_empty(s.panel) {
         s.tt.panel = std::mem::replace(&mut s.panel, RECT_EMPTY);
     }
 }
@@ -603,6 +608,10 @@ fn typing_live(a: &mut App, key: KbLive, n: u32) {
 
 /// A paired keyboard's key while a box is typed in: whether it was the box's (any other goes on to the shortcuts).
 pub(super) fn text_key(a: &mut App, ev: &InEvent) -> bool {
+    if ed_ref(a).tt.frame.is_some() && !covered(ed_ref(a)) && matches!(ev.value, 14 | 111) && ev.key_mods == 0 {
+        frame_delete(a); // (Backspace and Delete take a framed box away)
+        return true;
+    }
     if !ed_ref(a).tt.typing() || covered(ed_ref(a)) {
         return false;
     }
@@ -651,10 +660,28 @@ fn typed_char(a: &mut App, k: KbInput) {
     }
 }
 
-/// A finger, or the pen with the Text tool, held still at (x, y): the card of the typed link there. Whether it did
-/// anything.
+/// A finger, or the pen with the Text tool, held still at (x, y): the card of the typed link there, else with the Text tool
+/// the frame of the box there, which the contact then drags. Whether it did anything.
 pub(super) fn text_held(a: &mut App, x: f32, y: f32) -> bool {
-    text_card_held(a, x, y)
+    if text_card_held(a, x, y) {
+        return true;
+    }
+    if !ed_ref(a).tt.on || out_of_typing(a, x, y).is_some_and(|d| d <= 2.5) {
+        return false;
+    }
+    let (mut px, mut py) = (0.0, 0.0);
+    to_page(ed_ref(a), x, y, &mut px, &mut py);
+    let dpi = a.dpi;
+    let Some(id) = ed_ref(a).open_page().and_then(|p| page_text_at(p, px.round() as i32, py.round() as i32, dpi)) else { return false };
+    if !frame_open(a, id) {
+        return false;
+    }
+    frame_held(a);
+    let s = ed(a);
+    s.owner = Owner::Text;
+    s.tt.part = Part::Frame;
+    press_begin(&mut s.tt.press, x, y, now_ms());
+    true
 }
 
 /// What the bar's buttons do, from a paired keyboard.
@@ -690,12 +717,13 @@ pub(super) fn text_key_up(a: &mut App, ev: &InEvent) {
 /// An action (a key's, a gesture's, a button's) while a box is typed in: undo and redo are the text's own, Back and Close
 /// menu leave the box, what only changes the view goes on (None), and anything else goes on once the box is left.
 pub(super) fn text_action(a: &mut App, action: i32) -> Option<bool> {
-    if !ed_ref(a).tt.typing() || covered(ed_ref(a)) {
+    let typing = ed_ref(a).tt.typing();
+    if !(typing || ed_ref(a).tt.frame.is_some()) || covered(ed_ref(a)) {
         return None;
     }
     match action {
-        SHORTCUT_UNDO => Some(typing_key(a, EditKey::Undo, 1, now_ms()) != Did::Nothing),
-        SHORTCUT_REDO => Some(typing_key(a, EditKey::Redo, 1, now_ms()) != Did::Nothing),
+        SHORTCUT_UNDO if typing => Some(typing_key(a, EditKey::Undo, 1, now_ms()) != Did::Nothing),
+        SHORTCUT_REDO if typing => Some(typing_key(a, EditKey::Redo, 1, now_ms()) != Did::Nothing),
         SHORTCUT_CLOSE_MENU | SHORTCUT_GO_BACK | SHORTCUT_BACK if faces_close(a) => Some(true),
         SHORTCUT_CLOSE_MENU | SHORTCUT_GO_BACK | SHORTCUT_BACK | SHORTCUT_TEXT => Some(text_leave(a)),
         _ if VIEW_ACTIONS.contains(&action) => None,
@@ -717,10 +745,10 @@ fn keys_at(s: &EditorState, x: i32, y: i32) -> bool {
     s.tt.typing() && s.tt.kb.open && rect_contains(s.tt.kb.area, x, y)
 }
 
-/// Whether (x, y) is on the bar or the keyboard of the box typed in.
-pub(super) fn text_over_at(s: &EditorState, x: f32, y: f32) -> bool {
-    let (x, y) = (x as i32, y as i32);
-    bar_at(s, x, y) || keys_at(s, x, y)
+/// Whether (x, y) is on the bar or the keyboard of the box typed in, or on a box's frame.
+pub(super) fn text_over_at(a: &App, x: f32, y: f32) -> bool {
+    let (s, ix, iy) = (ed_ref(a), x as i32, y as i32);
+    bar_at(s, ix, iy) || keys_at(s, ix, iy) || frame_at(a, x, y)
 }
 
 /// Whether the pen coming down on the page is the tool's.
@@ -734,6 +762,8 @@ pub(super) fn text_down(a: &mut App, ev: &InEvent) {
         Part::Bar
     } else if keys_at(ed_ref(a), ev.x as i32, ev.y as i32) {
         Part::Keys
+    } else if frame_at(a, ev.x, ev.y) {
+        Part::Frame
     } else if in_typing(a, ev.x, ev.y) {
         Part::Words
     } else {
@@ -748,6 +778,7 @@ pub(super) fn text_down(a: &mut App, ev: &InEvent) {
     match part {
         Part::Keys => keys_pointer(a, 0, ev),
         Part::Bar => bar_pointer(a, 0, ev),
+        Part::Frame => frame_pointer(a, 0, ev),
         Part::Words => {
             typing_place(a, ev.x, ev.y, ev.key_mods & KEYMOD_SHIFT as u32 != 0);
         }
@@ -770,6 +801,10 @@ pub(super) fn text_pointer(a: &mut App, ph: i32, ev: &InEvent) {
     press_move(&mut ed(a).tt.press, ev.x, ev.y);
     if part == Part::Bar {
         bar_pointer(a, ph, ev);
+        return;
+    }
+    if part == Part::Frame {
+        frame_pointer(a, ph, ev);
         return;
     }
     let gone = touch_cancelled(ev);
@@ -869,10 +904,22 @@ fn typing_place(a: &mut App, x: f32, y: f32, extend: bool) {
     typing_shown(a, &was, drawn, from);
 }
 
-/// Whether (x, y) of the screen is in the box typed in, or a finger's breadth from it.
+/// How far (x, y) of the screen is outside the box typed in, mm: 0 in it, None with none.
+fn out_of_typing(a: &App, x: f32, y: f32) -> Option<f32> {
+    typing_ref(a)?;
+    let r = rect_inflate(overlay(a).outline, -ui_px(10.0));
+    let out = |v: f32, lo: i32, len: i32| (lo as f32 - v).max(v - (lo + len) as f32).max(0.0);
+    Some(out(x, r.x, r.w).max(out(y, r.y, r.h)) * 25.4 / a.dpi)
+}
+
+/// Whether (x, y) of the screen is in the box typed in, where a tap puts the caret.
 fn in_typing(a: &App, x: f32, y: f32) -> bool {
-    let near = mm_to_px(2.0, a.dpi) as i32;
-    typing_ref(a).is_some() && rect_contains(rect_inflate(overlay(a).outline, near), x as i32, y as i32)
+    out_of_typing(a, x, y).is_some_and(|d| d < 0.5)
+}
+
+/// Whether it is on its outline: a tap there shows its frame.
+fn on_outline(a: &App, x: f32, y: f32) -> bool {
+    out_of_typing(a, x, y).is_some_and(|d| (0.5..=2.5).contains(&d))
 }
 
 /// A tap with the Text tool, the pen's or a finger's: in the box typed in the caret goes to the letter; in another box
@@ -885,6 +932,13 @@ pub(super) fn text_tap(a: &mut App, x: f32, y: f32) {
     if in_typing(a, x, y) {
         typing_place(a, x, y, false);
         keys_back(a);
+        return;
+    }
+    if on_outline(a, x, y) {
+        let id = typing_ref(a).map_or(0, |e| e.b.id);
+        if id != 0 {
+            frame_open(a, id); // (with nothing typed there is no box to move)
+        }
         return;
     }
     // (a task's box is checked, by the pen too)
@@ -964,6 +1018,7 @@ pub(super) fn text_draw(a: &mut App, r: Rect) {
     if !ed_ref(a).tt.on {
         return;
     }
+    frame_draw(a, r);
     let (o, drawn) = (overlay(a), ed_ref(a).tt.drawn);
     let c = &mut a.screen;
     let clip = c.clip;
@@ -1092,7 +1147,7 @@ pub(super) fn text_tick(a: &mut App, now: u32) {
     if s.owner == Owner::Text && matches!(s.tt.part, Part::Page | Part::Words) && !s.tt.held && !s.tt.press.moved && now.wrapping_sub(s.tt.down_at) >= HOLD_MS {
         let p = s.tt.press;
         ed(a).tt.held = true;
-        if text_held(a, p.x0, p.y0) {
+        if text_held(a, p.x0, p.y0) && ed_ref(a).tt.part != Part::Frame {
             ed(a).tt.part = Part::None; // (its lift does nothing more)
         }
     }
@@ -1141,6 +1196,7 @@ pub(super) fn text_tool_probe(a: &App, key: &str) -> Option<String> {
     match key {
         "on" => return Some((s.tt.on as i32).to_string()),
         "kb" => return Some((s.tt.kb.open as i32).to_string()),
+        "frame" => return Some(frame_probe(s)),
         "took" => return Some(s.tt.took.0.to_string()),
         "area" => return Some(format!("{}x{}", s.tt.took.1.w, s.tt.took.1.h)),
         "rest" => return Some(((s.tt.settle_at == 0) as i32).to_string()),
@@ -1167,7 +1223,8 @@ pub(super) fn text_tool_probe(a: &App, key: &str) -> Option<String> {
 }
 
 /// Where `tap panel texttool.NAME` taps: `key.K`, a key of the keyboard (done, del, cancel, shift, a character),
-/// `bar.NAME`, a button of the bar (bar_point), or `caret`.
+/// `bar.NAME`, a button of the bar (bar_point), `frame.NAME`, a part of a box's frame (frame_point), `caret`, or `outline`
+/// (the box's, at its right edge).
 pub(super) fn text_tool_point(a: &App, name: &str) -> Option<(f32, f32)> {
     let s = ed_ref(a);
     if let Some(k) = name.strip_prefix("key.") {
@@ -1175,6 +1232,11 @@ pub(super) fn text_tool_point(a: &App, name: &str) -> Option<(f32, f32)> {
     }
     let r = match name {
         "caret" => caret_at(a)?,
+        "outline" => {
+            let r = overlay(a).outline;
+            Rect { x: r.x + r.w - 1, y: r.y + r.h / 2, w: 2, h: 2 }
+        }
+        _ if name.starts_with("frame.") => frame_point(a, &name[6..])?,
         _ => bar_point(s, name.strip_prefix("bar.")?)?,
     };
     Some(((r.x + r.w / 2) as f32, (r.y + r.h / 2) as f32))
