@@ -206,7 +206,8 @@ jobs:
     needs: [changes, build-host]
     if: needs.changes.outputs.code == 'true'
     runs-on: ${{ needs.changes.outputs.host }}
-    timeout-minutes: 30
+    # (28 minutes for Spanish on 2026-12-25; each screen more adds to it)
+    timeout-minutes: 50
     strategy:
       fail-fast: false
       matrix:
