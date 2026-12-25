@@ -210,9 +210,6 @@ fn open(now: u32) -> bool {
 /// The budgets of section 4.2's first step for a datagram from `from`: whether it may reach any check.
 fn check_due(now: u32, from: IpAddr) -> bool {
     with(|f| {
-        if !f.checks.take(now, CHECKS_PER_S) {
-            return false;
-        }
         let i = match f.by_addr.iter().position(|(a, _, _)| *a == from) {
             Some(i) => i,
             None => {
@@ -223,7 +220,8 @@ fn check_due(now: u32, from: IpAddr) -> bool {
                 f.by_addr.len() - 1
             }
         };
-        f.by_addr[i].1.take(now, CHECKS_PER_ADDR_S)
+        // (its own share first: what an address sends beyond that takes nothing from what is there for all)
+        f.by_addr[i].1.take(now, CHECKS_PER_ADDR_S) && f.checks.take(now, CHECKS_PER_S)
     })
 }
 
@@ -337,6 +335,19 @@ mod tests {
         assert_eq!(got(&r), None);
         pairing_window(false);
         set_enabled(false, 8765);
+    }
+
+    /// What one address sends beyond its own share is not taken from the share of all: whoever else sends in that second is read.
+    #[test]
+    fn one_address_does_not_use_up_what_is_there_for_all() {
+        with(|f| *f = Find::default());
+        let at = |n: u8| IpAddr::from([192, 168, 0, n]);
+        let read = |n: u8, of: u32| (0..of).filter(|_| check_due(3_000, at(n))).count() as u32;
+        assert_eq!(read(9, 1_000), CHECKS_PER_ADDR_S);
+        assert!(check_due(3_000, at(10)), "another address in the same second");
+        // and all of them together have no more than before
+        let rest: u32 = (11..60).map(|n| read(n, 1_000)).sum();
+        assert_eq!(CHECKS_PER_ADDR_S + 1 + rest, CHECKS_PER_S);
     }
 
     #[test]

@@ -272,6 +272,9 @@
   feel, Share or Grimacs stayed open behind them, but opening a notebook from there, Exit or an update closed it
   without its newest ink. The page now comes back in front and says why, and holding the power button 4 s asks for it
   over every screen.
+- **Link: one device no longer keeps a paired computer from being found** (#686). A device on the same network that sent
+  without a pause used up what the finder reads in a second, and a computer's question in that second was dropped. What
+  an address sends beyond its own share now takes nothing from the rest.
 - New texts: Find's "No page names or handwriting match.", the Store's tag "Recognizer" and the question before one is
   uninstalled; Spanish has them, Polish and Japanese show them in English until their translator's text comes.
 - **Link to Napture: the first session after pairing** (#621). A computer's first session right after pairing could be

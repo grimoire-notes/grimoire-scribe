@@ -246,7 +246,8 @@ The Kindle, while its row is on and it is awake, takes find probes in this order
 costs it little:
 
 1. At most 32 datagrams a second in all reach any check, and at most 4 a second from one source address; the
-   rest are dropped unread. A datagram over 512 bytes is dropped.
+   rest are dropped unread, and those over their address's 4 take nothing from the 32. A datagram over 512 bytes is
+   dropped.
 2. The text must parse as above, with `r` and `t` of exactly 32 hex digits each.
 3. An `r` among the last 64 that matched is dropped (before any HMAC).
 4. `t` is checked against the find key of every paired computer (constant time, all of them).
