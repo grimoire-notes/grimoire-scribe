@@ -1450,10 +1450,22 @@ pub fn ui_row_well(c: &mut Canvas, rows: &[Rect], on: Option<usize>) {
 /// Settings' switch, at the right end of its card: a track with the knob at the side its state is on,
 /// as Updates' branch has it and every on/off row in Settings.
 pub fn ui_switch(c: &mut Canvas, r: Rect, on: bool) {
+    row_switch(c, r, on, ButtonStyle::Plain);
+}
+
+/// The switch of a row in the state `st`, in the ink of its icon and its label (`ui_ink`): on a chosen row's black the
+/// negative of the one on white, and gray in a row that does nothing now.
+fn row_switch(c: &mut Canvas, r: Rect, on: bool, st: ButtonStyle) {
     // (shorter rows, as the two-column sheets have, get a smaller switch: the same shape to scale)
     let sw_h = ui_px(62.0).min(r.h - ui_px(12.0)).max(ui_px(24.0));
     let sw_w = sw_h * 120 / 62;
     let track = Rect::new(r.x + r.w - ui_px(30.0) - sw_w, r.y + (r.h - sw_h) / 2, sw_w, sw_h);
+    if st == ButtonStyle::Selected {
+        canvas_invert(c, track);
+        row_switch(c, r, on, ButtonStyle::Plain);
+        canvas_invert(c, track);
+        return;
+    }
     match spec().relief {
         Relief::Bevel => {
             // A well with a raised knob in it a unit clear of its edges; when on, black, and the knob a white square as large.
@@ -1472,11 +1484,12 @@ pub fn ui_switch(c: &mut Canvas, r: Rect, on: bool) {
         }
         Relief::Flat => {}
     }
-    ui_frame(c, track, sw_h / 2, 0, on, ui_px(3.0));
+    let ink = ui_ink(st);
+    ui_frame(c, track, sw_h / 2, ink, on, ui_px(3.0));
     let kw = sw_h * 46 / 62;
     let inset = sw_h * 8 / 62;
     let kx = if on { track.x + track.w - kw - inset } else { track.x + inset };
-    ui_frame(c, Rect::new(kx, track.y + (track.h - kw) / 2, kw, kw), kw / 2, if on { 255 } else { 0 }, true, 0);
+    ui_frame(c, Rect::new(kx, track.y + (track.h - kw) / 2, kw, kw), kw / 2, if on { 255 } else { ink }, true, 0);
 }
 /// One row of any list drawn in the app's design: Settings' page, its submenus, the Display sheet.
 /// An icon, a label, and an on/off switch at the right end when the row is a choice.
@@ -1592,7 +1605,7 @@ fn row_face(c: &mut Canvas, r: Rect, row: &Row, app_icon: Option<&AppIcon>) {
     if let Some(on) = row.switch {
         // (the switch keeps its own room at the card's right, as Settings' first page has it)
         lw = (lw - ui_px(170.0)).max(0);
-        ui_switch(c, r, on);
+        row_switch(c, r, on, row.style);
     }
     let lr = Rect::new(lx, r.y, lw.max(0), r.h);
     if row.name {
