@@ -1105,7 +1105,14 @@ announcements: goingToScreenSaver draws the sleep screen, outOfScreenSaver is th
   `editor_save_now` returns whether the save worked. When it failed, awake, the first try stays
   once (`App.leave_unsaved_at`) with a toast, and another within 60 s leaves without the page;
   asleep it leaves at once. The autosave of a page that cannot be written tries again 2 s later,
-  not at every tick.
+  not at every tick. The hold asks for the open page over every screen: one that could not be
+  saved as its screen was left (for Pen feel, Share, Grimacs, the quick settings) is still open
+  behind the one in front, in memory alone.
+- Nothing closes a notebook from behind another screen without `editor_page_kept`: a notebook that
+  opens (`editor_open_notebook`, the way of every card, link, search result and note), Exit
+  (`app_exit`) and an update (`upd_poll_download`) ask it first. It saves what is not saved; where
+  that fails the page comes in front again with its toast, and nothing is closed. Only a notebook
+  that was deleted meanwhile, whose folder is gone, is closed as it is.
 - The sleep request sends `preventScreenSaver 0` and `powerButton 1` from one ordered shell, and
   the sleep policy is applied again at every wake, so "Sleep after: never" gets preventScreenSaver
   1 back.

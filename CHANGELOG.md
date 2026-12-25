@@ -256,6 +256,10 @@
 - **Settings > Updates: whole labels on its buttons** (#671). In Classic and Retro, "Downloading...", "Checking..." and
   their translations were cut short. Each button there is now as wide as the longest label it can have in the language
   in use.
+- **A page that could not be saved is not lost behind another screen** (#683). With the storage full, a page left for Pen
+  feel, Share or Grimacs stayed open behind them, but opening a notebook from there, Exit or an update closed it
+  without its newest ink. The page now comes back in front and says why, and holding the power button 4 s asks for it
+  over every screen.
 - New texts: Find's "No page names or handwriting match.", the Store's tag "Recognizer" and the question before one is
   uninstalled; Spanish has them, Polish and Japanese show them in English until their translator's text comes.
 - **Link to Napture: the first session after pairing** (#621). A computer's first session right after pairing could be

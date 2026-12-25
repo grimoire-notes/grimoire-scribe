@@ -5177,6 +5177,7 @@ fn save_page_for(a: &mut App, caches: Option<CacheSave>) -> bool {
     list_erased_pages(s); // their files have the erase strokes now (and the ink under them)
     if s.info_dirty {
         if store_save_info(&mut s.nb) != 0 {
+            app_toast(a, tr("Couldn't save page. Is the storage full?"), 5000);
             return false;
         }
         s.info_dirty = false;
@@ -5947,6 +5948,9 @@ pub fn editor_open_notebook(a: &mut App, id: &str) {
         return;
     }
     let requested=ed(a).requested_page.take();
+    if !editor_page_kept(a) {
+        return;
+    }
     ed(a).notebook_back.clear();
     ed(a).from_graph = false;
     ed(a).from_grimacs = false;
@@ -6132,6 +6136,24 @@ pub fn editor_return_from_grimacs(a: &mut App, nb: &str, pid: u32) {
 pub fn editor_save_now(a: &mut App) -> bool {
     pixel_keep(a);
     save_page(a)
+}
+
+/// Whether the open notebook can be closed with nothing of its page lost: what is not saved yet is saved now. Asked before
+/// anything that would close it from behind another screen (a notebook that opens, Exit, an update), as leaving the editor's
+/// screen keeps it open whether or not its save worked. False: the page could not be saved, a toast says why, and it is in
+/// front again, whatever was. (A notebook that was deleted meanwhile has nowhere to be saved, and holds nobody up.)
+pub fn editor_page_kept(a: &mut App) -> bool {
+    let Some(s) = a.ed.as_deref_mut() else { return true };
+    if (s.page_dirty || s.info_dirty) && store_notebook_gone(s.nb.id.as_str()) {
+        (s.page_dirty, s.info_dirty) = (false, false);
+    }
+    if editor_save_now(a) {
+        return true;
+    }
+    if a.scr != ScreenId::Editor {
+        app_switch(a, ScreenId::Editor);
+    }
+    false
 }
 
 // The pixel editor's piece written to its draft if it changed (pixelart.rs pixel_draft_save): with the page whenever
@@ -12871,8 +12893,8 @@ fn panel_act(a: &mut App, h: Hit) {
             let t = a.settings.current_tool;
             pensettings_open(a, t);
             // The first time Pen feel opens from the toolbar, once (hints bit 9): where a user looks for a width,
-            // the way to a quicker one.
-            if a.settings.hints & HINT_QUICK_SIZE == 0 {
+            // the way to a quicker one. (Not over the word that the page could not be saved: the next time, then.)
+            if a.settings.hints & HINT_QUICK_SIZE == 0 && !ed_ref(a).page_dirty {
                 a.settings.hints |= HINT_QUICK_SIZE;
                 settings_save(&a.settings);
                 // TRANSLATORS: a toast, once, the first time Pen feel is opened from the toolbar (about 1300

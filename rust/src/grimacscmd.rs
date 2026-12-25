@@ -2268,7 +2268,7 @@ fn answer(a: &mut App, ask: Ask, e: MiniEnd) {
         Ask::DescribeVar => crate::grimacsrun::describe_variable_answer(a, &text),
         Ask::OpenLinks(links, from) => open_links_answer(a, links, from, e),
         Ask::QuitAnyway => match text.trim() {
-            "yes" => a.running = false,
+            "yes" => app_exit(a),
             "no" => {}
             _ => ask_quit_anyway(a),
         },
@@ -3048,7 +3048,8 @@ fn open_page(a: &mut App, nb: &str, pid: u32) {
         recent_push(a, &format!("n:{nb}:p{pid}"));
     }
     ini_save(a);
-    if !crate::editor::editor_open_from_grimacs(a, nb, pid) {
+    // (another notebook's page that could not be saved is in front then, and its toast says why)
+    if !crate::editor::editor_open_from_grimacs(a, nb, pid) && a.scr != ScreenId::Editor {
         // TRANSLATORS: (also) when a page cannot be opened.
         echo(a, tr("Couldn't open page."));
     }
