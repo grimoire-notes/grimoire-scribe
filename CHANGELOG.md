@@ -242,6 +242,9 @@
   package is removed, its titles, and why a package, an update or the Store's catalog could not be fetched, read or
   installed were English in every language. Spanish has them; Polish and Japanese show them in English until their
   translator's text comes. The English says "app packages" and "widget packages" where it said "apps packages".
+- **Files: a restore that was cut off can be finished** (#486). When the Kindle lost power while a book went back from
+  the trash under a new number, its KOReader folder stayed in the trash with a record that named the old place. Put back
+  now takes it to its book. An entry that holds something else than its record says is listed by what it holds.
 - **Find searches handwriting** (#595). With a recognizer installed (a new kind of package, beside widgets and apps),
   Grimoire reads the ink of every notebook's pages into text, on the device and in the background, and reads a page
   again when it changes. Find then offers the lines of handwriting that have what is typed, each with its page, after
