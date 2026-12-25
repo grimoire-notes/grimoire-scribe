@@ -1,0 +1,4 @@
+#!/bin/sh
+# Stands in for curl on a device that has none (tests/scenarios/z_widget_packages_no_curl.qs, whose PATH has this
+# folder first): it ends with 127, the status of a program that could not be started. Nothing leaves the machine.
+exit 127
