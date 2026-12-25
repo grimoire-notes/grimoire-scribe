@@ -8,6 +8,8 @@
 # nothing; a swipe along one row does not tap it, and a tap still opens a row. A row shows no pressed look at the
 # touch (issue #469): nothing is refreshed until a tap opens it or a hold opens its card. documents/Many holds the
 # folder Inner and 30 PDFs: three screens of twelve rows upright, four of eight sideways.
+# (the status bar's time held still: its new minute is a refresh of its own, and would land among those counted)
+clock 1700000000
 wait 300
 tap library files-card
 wait 300

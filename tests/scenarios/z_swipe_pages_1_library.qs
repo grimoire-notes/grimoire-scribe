@@ -8,6 +8,8 @@
 # one card does not open it, and a tap still does. A cover shows no pressed look at the touch (issue #469): nothing is
 # refreshed until a tap opens it or a hold opens its menu. Upright, two rows of four (three pages of the 20 cards);
 # sideways, one row of five (four pages).
+# (the status bar's time held still: its new minute is a refresh of its own, and would land among those counted)
+clock 1700000000
 wait 300
 expect library.items is 20
 expect library.pages is 3
