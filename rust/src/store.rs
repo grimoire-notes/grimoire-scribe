@@ -1165,6 +1165,13 @@ pub fn store_notebook_dir(id: &str, buf: &mut String, cap: usize) -> i32 {
     0
 }
 
+/// Whether the notebook's folder is not there any more, in a notebooks folder that is (not: the storage cannot be read).
+pub fn store_notebook_gone(id: &str) -> bool {
+    let there = |p: &str| std::fs::symlink_metadata(p).map(|m| m.is_dir()).map_err(|e| e.kind());
+    notebook_dir(id.as_bytes()).is_some_and(|dir| there(&dir) == Err(std::io::ErrorKind::NotFound))
+        && there(&cformat!("%s/notebooks", &g_root())) == Ok(true)
+}
+
 fn info_cb(nb: &mut NotebookInfo, k: &[u8], v: &[u8]) -> bool {
     match k {
         b"name" => clean_line(&mut nb.name, v),

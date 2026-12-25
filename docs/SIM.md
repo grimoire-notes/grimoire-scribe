@@ -206,7 +206,8 @@ while it is active or unreadable, and with a wake (outOfScreenSaver) while it is
 `screenSaver`, `readyToSuspend` or `suspended`, so a request sent to a dozing Kindle shows up. Its
 state changes only through `powerd`. tests/scenarios/p_power.qs, p_power_locked.qs and
 p_power_released_late.qs (a 4.1 s press whose hold never arrived) use these commands, and
-v_storage_full.qs leaves with a page that cannot be saved.
+v_storage_full.qs leaves with a page that cannot be saved. v_storage_full_behind.qs has such a page
+behind another screen.
 
 The editor panel's buttons, by the names `tap panel` and `editor.panel_at.X.Y` use: `grip`, `collapse` and
 `expand` (the collapsed panel is one `expand` button), `tool-picker` (the tool button, or the grid when its pen
