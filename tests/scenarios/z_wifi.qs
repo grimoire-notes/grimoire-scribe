@@ -12,19 +12,17 @@ wait 300
 expect screen is library
 expect library.sheet is wifi
 expect wifi.open is 1
-expect wifi.state is off
+waitfor wifi.state is off
 shot 01-wifi-off
 tap library wifi.radio
-wait 300
-expect wifi.state is connected
+waitfor wifi.state is connected
 expect wifi.failed is 0
 shot 02-wifi-connected
 rotate 1
 expect wifi.open is 1
 shot 03-wifi-landscape
 tap library wifi.radio
-wait 300
-expect wifi.state is off
+waitfor wifi.state is off
 key 1 0
 wait 300
 expect screen is share
