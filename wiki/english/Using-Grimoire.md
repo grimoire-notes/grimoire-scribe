@@ -182,6 +182,10 @@ pen dot, the toolbar and clock layers, latency) and **Keys**. Picture in picture
 over your other windows; keep the original tab open meanwhile, and close the small window to bring
 the view back. Grimoire's toasts show in the browser too.
 
+**For a line that keeps up with your hand**, see
+[Live view: a smooth setup](https://github.com/grimoire-notes/grimoire-scribe/blob/main/docs/LIVE-VIEW.md):
+the home network, the browser, the cable, and how to find what is slow.
+
 A small icon in the top right corner says it is on; **Stop** on its card turns it off, and it
 turns itself off after 10 minutes with nobody watching. Plain HTTP: use it on a network you trust.
 

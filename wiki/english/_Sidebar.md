@@ -4,6 +4,7 @@
 - [About](About)
 - [Install](Install)
 - [Using Grimoire](Using-Grimoire)
+- [Live view: a smooth setup](https://github.com/grimoire-notes/grimoire-scribe/blob/main/docs/LIVE-VIEW.md)
 - [Widgets](Widgets)
 - [Fonts and Language](Fonts-and-Language)
 - [Importing](Importing)
