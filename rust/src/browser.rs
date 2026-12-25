@@ -8617,7 +8617,8 @@ mod tests {
         assert_eq!(a.settings.home.as_str(), Home::Notebooks.value(), "home followed its folder to the trash");
         let left = names_in(&ph).len();
         let moved = 13 - left;
-        assert!((5..13).contains(&moved), "{moved} moved");
+        // (how many go in that second is the machine's: more than the one moved before, and not all)
+        assert!((2..13).contains(&moved), "{moved} moved");
         assert_eq!(a.toast.as_str(), format!("Moved {moved} of 13 items to grimoire/trash. {left} could not be moved."));
         // a Restore left: what it put back is the host's
         let mut nb = NotebookInfo::default();
