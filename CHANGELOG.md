@@ -238,6 +238,10 @@
   settings.ini). Buttons, rows and text stand where they do in the other two styles. Covers, previews and your pages
   keep their grays. The share pages follow it with the same font. Apps and widgets get it as THEME 2 (docs/KIT.md). An
   older Grimoire shows Gothic and keeps the setting. Gothic and Classic look as before.
+- **The names under the small papers stay whole** (#679). In Spanish and Polish, long ones broke inside the word on
+  narrow screens ("Cuadriculad / o"), and on a Kindle held sideways while that paper was picked. They take the room
+  beside them now. On a screen 1236 px wide the editor's papers are a little smaller for it, and the sheet's buttons no
+  longer run out of its edge.
 - **The package pages in your language** (#672). What the Packages page says after Update all, its question before a
   package is removed, its titles, and why a package, an update or the Store's catalog could not be fetched, read or
   installed were English in every language. Spanish has them; Polish and Japanese show them in English until their

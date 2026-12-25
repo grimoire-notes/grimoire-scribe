@@ -2159,8 +2159,10 @@ fn draw_paper_sheet(a: &mut App) {
         );
     }
     // Along the bottom, right to left: Cancel, Photos... (the Templates sheet on the photos) and More
-    // layouts... (the Templates sheet), selected while the page is on a picture.
-    let (bw, bh, bgap) = (ui_px(380.0), ui_px(140.0), ui_px(30.0));
+    // layouts... (the Templates sheet), selected while the page is on a picture. (Narrower on a screen where three of
+    // 380 px are wider than the sheet: 1236 px)
+    let (bh, bgap) = (ui_px(140.0), ui_px(30.0));
+    let bw = ui_px(380.0).min((in_.w - 2 * bgap) / 3);
     let by = in_.y + in_.h - bh;
     let cancel = Rect { x: in_.x + in_.w - bw, y: by, w: bw, h: bh };
     let photos = Rect { x: cancel.x - bgap - bw, y: by, w: bw, h: bh };
@@ -26340,6 +26342,28 @@ mod layout_host_tests {
             assert_eq!(editor_panel_point(&mut a, "paper.layout"), Some(((t[16].2.x + t[16].2.w / 2) as f32, (t[16].2.y + t[16].2.h / 2) as f32)));
             canvas_free(&mut a.screen);
         }
+    }
+
+    // On the narrow screens too every tile and button of the Paper sheet is on it, clear of its frame, in every theme: on
+    // 1236 x 1648 More layouts... ran out of its left edge.
+    #[test]
+    fn the_paper_sheets_tiles_and_buttons_stay_on_it_on_a_narrow_screen() {
+        for (theme, (w, h)) in UiTheme::ALL.into_iter().flat_map(|t| [(1236, 1648), (1264, 1680), (1404, 1872), (1860, 2480)].map(|s| (t, s))) {
+            ui_set_theme(theme);
+            let mut a = bare_app(w, h);
+            a.scr = ScreenId::Editor;
+            ed(&mut a).open = true;
+            ed(&mut a).paper_open = true;
+            draw_paper_sheet(&mut a);
+            let s = ed_ref(&a);
+            let clear = rect_inflate(s.paper_rect, -ui_px(30.0));
+            assert_eq!(s.modal_hits.h.len(), 18 + 3, "{theme:?} {w}x{h}");
+            for hit in &s.modal_hits.h {
+                assert!(hit.r.x >= clear.x && hit.r.x + hit.r.w <= clear.x + clear.w, "{theme:?} {w}x{h}: hit {} at {:?} in {clear:?}", hit.id, hit.r);
+            }
+            canvas_free(&mut a.screen);
+        }
+        ui_set_theme(UiTheme::Gothic);
     }
 
     // The paper alone (s.paper, what the eraser restores toward) is drawn again for a page whose layout key differs

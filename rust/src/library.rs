@@ -3039,7 +3039,8 @@ fn new_notebook_layout(aw: i32, ah: i32) -> NewLayout {
         ui_px(300.0),
         PAPER_PICKER_COLS,
     );
-    let under = NewLayout { card, g, ty, gap, side: None };
+    // (as wide apart as the Templates sheet over it has them)
+    let under = NewLayout { card, g, ty, gap: crate::tplsheet::paper_label_gap(g.cols, g.tw, in_.w), side: None };
     if g.tw >= ui_px(NEW_TILE_MIN) {
         return under;
     }
