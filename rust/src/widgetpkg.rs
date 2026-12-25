@@ -1625,6 +1625,13 @@ pub(crate) fn curl_program() -> String {
     CURL_PATHS.iter().find(|p| executable(std::path::Path::new(p))).unwrap_or(&CURL_PATHS[0]).to_string()
 }
 
+#[cfg(test)]
+thread_local! {
+    /// Tests: the program this thread's fetches start in curl's place and its first arguments (empty: curl
+    /// itself, `curl_program`). PATH stays as it is, so a test that starts the real curl meanwhile starts curl.
+    static FETCH_STAND_IN: RefCell<Vec<std::ffi::CString>> = const { RefCell::new(Vec::new()) };
+}
+
 impl WidgetFetch {
     pub fn start(url: &str, cap: usize) -> Result<WidgetFetch, String> {
         if !fetch_address_ok(url) {
@@ -1643,13 +1650,28 @@ impl WidgetFetch {
         let Ok(c_args) = fetch_args(url).into_iter().map(std::ffi::CString::new).collect::<Result<Vec<_>, _>>() else {
             return Err("That address has a NUL byte.".into());
         };
-        let mut argv: Vec<*const libc::c_char> = Vec::with_capacity(c_args.len() + 2);
-        argv.push(curl.as_ptr());
+        #[cfg(test)]
+        let lead = FETCH_STAND_IN.with_borrow(|stand_in| if stand_in.is_empty() { vec![curl] } else { stand_in.clone() });
+        #[cfg(not(test))]
+        let lead = [curl];
+        let mut argv: Vec<*const libc::c_char> = Vec::with_capacity(lead.len() + c_args.len() + 1);
+        argv.extend(lead.iter().map(|arg| arg.as_ptr()));
         argv.extend(c_args.iter().map(|arg| arg.as_ptr()));
         argv.push(std::ptr::null());
+        // The fetcher's input is /dev/null, as a worker's is (sandbox.rs): Grimoire's own input can be
+        // a stream of its events (a platform kept in another crate, rust/PORTING.md, may hand them over
+        // there), and a fetcher that read it would take them. Opened here, before the pipes, so the
+        // child opens nothing.
+        // SAFETY: open reads a NUL-terminated literal.
+        let null = unsafe { libc::open(c"/dev/null".as_ptr(), libc::O_RDONLY | libc::O_CLOEXEC) };
+        if null < 0 {
+            return Err(tr("Could not start the fetcher.").into());
+        }
         let mut p = [0i32; 2];
         // SAFETY: pipe writes the two descriptors into our array.
         if unsafe { libc::pipe(p.as_mut_ptr()) } != 0 {
+            // SAFETY: closing the descriptor just opened.
+            unsafe { libc::close(null) };
             // TRANSLATORS: (Packages, an install's error; Settings > Updates) the program that downloads could not be
             // given its pipe (a channel between two programs).
             return Err(tr("Could not make the fetcher's pipe.").into());
@@ -1658,6 +1680,7 @@ impl WidgetFetch {
         // SAFETY: as above, a second pipe for curl's own error text.
         if unsafe { libc::pipe(e.as_mut_ptr()) } != 0 {
             unsafe {
+                libc::close(null);
                 libc::close(p[0]);
                 libc::close(p[1]);
             }
@@ -1668,8 +1691,9 @@ impl WidgetFetch {
         // SAFETY: fork has no preconditions; the child only sets up descriptors and execs, or _exits.
         let pid = unsafe { libc::fork() };
         if pid < 0 {
-            // SAFETY: closing the descriptors the pipes just made.
+            // SAFETY: closing the descriptors /dev/null and the pipes just made.
             unsafe {
+                libc::close(null);
                 libc::close(p[0]);
                 libc::close(p[1]);
                 libc::close(e[0]);
@@ -1681,27 +1705,31 @@ impl WidgetFetch {
             // SAFETY: in the child, dup2/close/fcntl on descriptors it owns, execve with
             // NUL-terminated strings and NULL-terminated lists, _exit if it fails.
             unsafe {
+                libc::dup2(null, 0);
                 libc::dup2(p[1], 1);
                 libc::dup2(e[1], 2);
                 libc::close(p[0]);
                 libc::close(p[1]);
                 libc::close(e[0]);
                 libc::close(e[1]);
+                libc::fcntl(0, libc::F_SETFD, 0);
                 libc::fcntl(1, libc::F_SETFD, 0);
                 libc::fcntl(2, libc::F_SETFD, 0);
                 // (nothing else of Grimoire's: an inherited descriptor is no use to curl and can be
-                // a terminal, a notebook or another child's pipe)
+                // a terminal, a notebook or another child's pipe; /dev/null's own number goes here too)
                 for fd in 3..1024 {
                     libc::close(fd);
                 }
                 // curl with fetch_args' list, by its path and with CURL_ENV alone. HTTPS is checked by start
                 // and held by the list for every redirect (and the artifact's SHA-256 is checked by the install).
-                libc::execve(curl.as_ptr(), argv.as_ptr(), envp.as_ptr());
+                libc::execve(lead[0].as_ptr(), argv.as_ptr(), envp.as_ptr());
                 libc::_exit(127);
             }
         }
-        // SAFETY: closing the write ends the parent does not use; fcntl on the read ends we own.
+        // SAFETY: closing /dev/null and the write ends the parent does not use; fcntl on the read ends
+        // we own.
         unsafe {
+            libc::close(null);
             libc::close(p[1]);
             libc::close(e[1]);
             libc::fcntl(p[0], libc::F_SETFL, libc::fcntl(p[0], libc::F_GETFL, 0) | libc::O_NONBLOCK);
@@ -2258,24 +2286,52 @@ spec:
         assert_eq!(FETCH_REDIRECTS_MAX, 5);
     }
 
+    /// Runs `start` with `sh -c script` in curl's place (FETCH_STAND_IN), given curl's arguments as the
+    /// script's, or with None a program that is not there, as on a device without curl. No file is
+    /// written for the stand-in and PATH is not changed.
+    fn with_stand_in_curl<T>(script: Option<&str>, start: impl FnOnce() -> T) -> T {
+        let stand_in = match script {
+            Some(script) => vec!["/bin/sh", "-c", script, "curl"],
+            None => vec!["/nonexistent/curl"],
+        };
+        FETCH_STAND_IN.set(stand_in.into_iter().map(|arg| std::ffi::CString::new(arg).unwrap()).collect());
+        let started = start();
+        FETCH_STAND_IN.set(Vec::new());
+        started
+    }
+
+    /// The fetch's answer, ticked for until it comes.
+    fn fetch_answer(started: Result<WidgetFetch, String>) -> Result<Vec<u8>, String> {
+        let mut fetch = started.unwrap_or_else(|e| panic!("{e}"));
+        loop {
+            if let Some(answer) = fetch.tick() {
+                return answer;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+    }
+
+    // The fetcher starts curl with that list and CURL_ENV alone: a stand-in started in curl's place answers with the
+    // arguments it was given, one a line, then what it has of the environment.
+    #[test]
+    fn the_fetcher_starts_curl_with_that_list() {
+        let url = "https://example.org/w/package.yaml?a=[1-3]&b={x,y}";
+        let script = "for arg in \"$@\"; do printf '%s\\n' \"$arg\"; done; printf 'env %s %s %s\\n' \"$PATH\" \"${LANG-}\" \"${https_proxy-none}${GRIMOIRE_FETCH_LEAK-}\"";
+        // (Grimoire's own environment never reaches curl: only CURL_ENV does)
+        std::env::set_var("GRIMOIRE_FETCH_LEAK", "leaked");
+        let started = with_stand_in_curl(Some(script), || WidgetFetch::start(url, 4096));
+        std::env::remove_var("GRIMOIRE_FETCH_LEAK");
+        let answer = String::from_utf8(fetch_answer(started).unwrap()).unwrap();
+        let mut lines: Vec<&str> = answer.lines().collect();
+        assert_eq!(lines.pop(), Some("env /usr/bin:/bin C none"));
+        assert_eq!(lines, fetch_args(url));
+    }
+
     // A fetch that runs past its time is stopped, and reads as curl's own "no answer in time" (28), which the
     // callers count as the network's: a stand-in curl that never answers, a one-second limit.
     #[test]
     fn a_fetch_past_its_time_reads_as_no_answer_in_time() {
-        use std::os::unix::fs::PermissionsExt;
-        let dir = std::env::temp_dir().join(format!("grimoire-widget-fetch-slow-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        let stand_in = dir.join("curl");
-        std::fs::write(&stand_in, "#!/bin/sh\nexec sleep 30\n").unwrap();
-        std::fs::set_permissions(&stand_in, std::fs::Permissions::from_mode(0o755)).unwrap();
-        let path = std::env::var_os("PATH").unwrap_or_default();
-        let mut first = std::ffi::OsString::from(&dir);
-        first.push(":");
-        first.push(&path);
-        std::env::set_var("PATH", &first);
-        let started = WidgetFetch::start("https://example.org/slow", 4096);
-        std::env::set_var("PATH", &path);
+        let started = with_stand_in_curl(Some("exec sleep 30"), || WidgetFetch::start("https://example.org/slow", 4096));
         let mut fetch = started.unwrap_or_else(|e| panic!("{e}")).with_timeout(1);
         let t0 = std::time::Instant::now();
         let answer = loop {
@@ -2287,43 +2343,54 @@ spec:
         };
         assert_eq!(answer.unwrap_err(), "The repository did not answer in time.");
         assert_eq!(fetch.exit_code(), 28);
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
-    // The fetcher starts curl with that list: a stand-in named curl, first on PATH for the start,
-    // answers with the arguments it was given, one a line.
+    // The fetcher's input is /dev/null, not Grimoire's own: a stand-in curl that answers with its input,
+    // started while the test's own input has a line waiting, answers nothing.
     #[test]
-    fn the_fetcher_starts_curl_with_that_list() {
-        use std::os::unix::fs::PermissionsExt;
-        let dir = std::env::temp_dir().join(format!("grimoire-widget-fetch-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        let stand_in = dir.join("curl");
-        std::fs::write(&stand_in, "#!/bin/sh\nfor arg in \"$@\"; do printf '%s\\n' \"$arg\"; done\nprintf 'env %s %s %s\\n' \"$PATH\" \"${LANG-}\" \"${https_proxy-none}${GRIMOIRE_FETCH_LEAK-}\"\n").unwrap();
-        std::fs::set_permissions(&stand_in, std::fs::Permissions::from_mode(0o755)).unwrap();
-        let path = std::env::var_os("PATH").unwrap_or_default();
-        let mut first = std::ffi::OsString::from(&dir);
-        first.push(":");
-        first.push(&path);
-        let url = "https://example.org/w/package.yaml?a=[1-3]&b={x,y}";
-        std::env::set_var("PATH", &first);
-        // (Grimoire's own environment never reaches curl: only CURL_ENV does)
-        std::env::set_var("GRIMOIRE_FETCH_LEAK", "leaked");
-        let started = WidgetFetch::start(url, 4096);
-        std::env::remove_var("GRIMOIRE_FETCH_LEAK");
-        std::env::set_var("PATH", &path);
-        let mut fetch = started.unwrap_or_else(|e| panic!("{e}"));
-        let answer = loop {
-            if let Some(answer) = fetch.tick() {
-                break answer;
+    fn the_fetcher_reads_nothing_of_grimoires_input() {
+        let started = with_stand_in_curl(Some("cat"), || {
+            // SAFETY: descriptors this test makes; fd 0 is a pipe holding the line for the start only,
+            // then the one it was again.
+            unsafe {
+                let saved = libc::fcntl(0, libc::F_DUPFD_CLOEXEC, 3);
+                assert!(saved >= 0, "the test has an input");
+                let mut p = [0i32; 2];
+                assert_eq!(libc::pipe(p.as_mut_ptr()), 0);
+                libc::fcntl(p[0], libc::F_SETFD, libc::FD_CLOEXEC);
+                libc::fcntl(p[1], libc::F_SETFD, libc::FD_CLOEXEC);
+                let line = b"an event\n";
+                assert_eq!(libc::write(p[1], line.as_ptr() as *const libc::c_void, line.len()), line.len() as isize);
+                // (the write end closed: a reader of the pipe gets the line, then its end, and never waits)
+                libc::close(p[1]);
+                libc::dup2(p[0], 0);
+                libc::close(p[0]);
+                let started = WidgetFetch::start("https://example.org/package.yaml", 4096);
+                libc::dup2(saved, 0);
+                libc::close(saved);
+                started
             }
-            std::thread::sleep(std::time::Duration::from_millis(5));
-        };
-        let answer = String::from_utf8(answer.unwrap()).unwrap();
-        let mut lines: Vec<&str> = answer.lines().collect();
-        assert_eq!(lines.pop(), Some("env /usr/bin:/bin C none"));
-        assert_eq!(lines, fetch_args(url));
-        let _ = std::fs::remove_dir_all(&dir);
+        });
+        assert_eq!(fetch_answer(started), Ok(Vec::new()));
+    }
+
+    // A failed fetch's text is looked up, so the device's name stands in for "Kindle" where a platform
+    // gives one, and the English reads as before where none is given. Curl's exit status and its own
+    // error text follow it as they are.
+    #[test]
+    fn a_failed_fetch_says_why_in_the_devices_words() {
+        let url = "https://example.org/package.yaml";
+        let failed = |script: Option<&str>| fetch_answer(with_stand_in_curl(script, || WidgetFetch::start(url, 4096))).unwrap_err();
+        assert_eq!(failed(None), "The Kindle has no curl to fetch packages with. (curl exited 127).");
+        assert_eq!(failed(Some("exit 28")), "The repository did not answer in time. (curl exited 28).");
+        assert_eq!(
+            failed(Some("echo 'curl: (22) The requested URL returned error: 404' >&2; exit 22")),
+            "Could not fetch the repository (curl exited 22): curl: (22) The requested URL returned error: 404"
+        );
+        crate::i18n::i18n_set_device_name("Slate");
+        let named = failed(None);
+        crate::i18n::i18n_set_device_name("Kindle");
+        assert_eq!(named, "The Slate has no curl to fetch packages with. (curl exited 127).");
     }
 
     // An address is https, no longer than WIDGET_PKG_URL_MAX, and has no space or control character:

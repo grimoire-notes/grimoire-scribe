@@ -26,8 +26,8 @@ tap library wifi
 wait 300
 expect library.sheet is wifi
 tap library wifi.radio
-wait 800
-expect wifi.state is connected
+waitfor wifi.state is connected
+waitfor wifi.near is 5
 expect live.state is 0
 # Neighbor (WPA3, not saved): its masked password keyboard
 tap library wifi.near.4

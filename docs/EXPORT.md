@@ -139,6 +139,8 @@ Build `grimoire-export` from the same release as the Grimoire on your Kindle (`m
 after an update): an older one, 1.0.0-beta's say, shows pages in a newer format blank. From 1.1
 on it renders every page at its notebook's page size, as the Kindle does; an older one renders
 each page at the size its file has (and a missing page at 1860x2480).
+Up to 2.4 it left out the text a paper draws (Cornell's headings, the clefs, the tab letters): export
+those notebooks once more with `--force`, as a notebook that has not changed since is skipped.
 
 ## 3. USB cable
 

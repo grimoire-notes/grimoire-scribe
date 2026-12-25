@@ -440,6 +440,11 @@ fn fstat_fd(fd: i32) -> Result<FsStat, FsErr> {
 
 /// (dev, ino) of a folder of Grimoire's own, by its path (its own root, which it trusts).
 fn identity(path: &str) -> Option<(u64, u64)> {
+    identity_of(path.as_bytes())
+}
+
+/// The same of a path given as bytes (a mount point's name need not be UTF-8).
+fn identity_of(path: &[u8]) -> Option<(u64, u64)> {
     let c = CString::new(path).ok()?;
     // SAFETY: c is NUL-terminated; st is written by stat before it is read.
     let mut st: libc::stat = unsafe { std::mem::zeroed() };
@@ -834,7 +839,7 @@ impl FsListing {
 
 /// The record beside a trashed file or folder: `trash/files-<YYYYMMDD-HHMMSS>-<4 hex>/.grimoire-trash`.
 pub const TRASH_RECORD: &str = ".grimoire-trash";
-/// A trash entry's record written anew goes here first (`rewrite_record`), then over the record.
+/// A trash entry's record written anew goes here first (`write_record_new`), then over the record.
 const TRASH_RECORD_NEW: &str = ".grimoire-trash-new";
 /// The folder inside the trash where Empty trash (issue #330) moves an entry before it deletes it: a dot-name, so no
 /// listing shows it and nothing is ever restored from it (`FsStorage::empty_trash`).
@@ -1170,6 +1175,10 @@ pub enum FsStop {
     RenameHalfway = 1,
     /// the trash: its record written, the item not moved yet
     TrashRecorded = 2,
+    /// a restore: the book back, its sidecar not moved yet
+    BookBack = 3,
+    /// a restore: the sidecar that stays in the entry has its book's new stem, the new record is not over the old one yet
+    SidecarParked = 4,
 }
 
 #[cfg(any(test, feature = "sim"))]
@@ -1547,29 +1556,51 @@ fn write_record_at(wfd: i32, name: &str, from: &StoragePath, time: i64, with: Op
     })
 }
 
-/// A trash entry's record written anew (2.4, issue #484: a book back under a numbered name whose sidecar stayed in
-/// the entry is recorded under the book's new name): the new text at a dot-name of the entry's own
-/// (`TRASH_RECORD_NEW`, a leftover of a crash removed first), synced, then renamed over the record, so the entry
-/// has the old record or the new one whole. The entry is Grimoire's, held by its lock: the one rename here that
-/// replaces.
-fn rewrite_record(wfd: i32, from: &StoragePath, time: i64, with: Option<&[u8]>) -> Result<(), i32> {
+/// A trash entry's record written anew (2.4, issue #484: a book put back under a numbered name, whose sidecar may stay
+/// in the entry): the new text at a dot-name of the entry's own (`TRASH_RECORD_NEW`, a leftover of a crash removed
+/// first), synced, for `adopt_record` to rename over the record, so the entry has the old record or the new one whole.
+fn write_record_new(wfd: i32, rec: &TrashRecord) -> Result<(), i32> {
+    drop_record_new(wfd);
+    write_record_at(wfd, TRASH_RECORD_NEW, &rec.from, rec.time, rec.with.as_deref())?;
+    sync_dir(wfd);
+    Ok(())
+}
+
+/// The new record (`write_record_new`) over the old one. The entry is Grimoire's, held by its lock: the one rename here
+/// that replaces.
+fn adopt_record(wfd: i32) -> Result<(), i32> {
     let (cn, cr) = (CString::new(TRASH_RECORD_NEW).map_err(|_| libc::EINVAL)?, CString::new(TRASH_RECORD).map_err(|_| libc::EINVAL)?);
-    unlink_at(wfd, &cn, 0);
-    write_record_at(wfd, TRASH_RECORD_NEW, from, time, with)?;
     // SAFETY: renameat on our descriptor and two NUL-terminated names.
     if unsafe { libc::renameat(wfd, cn.as_ptr(), wfd, cr.as_ptr()) } != 0 {
-        let e = errno();
-        unlink_at(wfd, &cn, 0);
-        return Err(e);
+        return Err(errno());
     }
     sync_dir(wfd);
     Ok(())
 }
 
+fn drop_record_new(wfd: i32) {
+    if let Ok(c) = CString::new(TRASH_RECORD_NEW) {
+        unlink_at(wfd, &c, 0);
+    }
+}
+
+/// Whether `n` is one of a trash entry's own names (its record, or the one written anew), and no item.
+fn record_name(n: &[u8]) -> bool {
+    n == TRASH_RECORD.as_bytes() || n == TRASH_RECORD_NEW.as_bytes()
+}
+
+/// Removes the record of the trash entry open at `wfd` (and one written anew that a stopped restore left).
+fn drop_records(wfd: i32) {
+    drop_record_new(wfd);
+    if let Ok(c) = CString::new(TRASH_RECORD) {
+        unlink_at(wfd, &c, 0);
+    }
+}
+
 /// Whether the trash entry open at `wfd` holds nothing but its record (or nothing at all): only then do the record
 /// and the entry go after a restore. False when it cannot be read.
 fn left_only_record(wfd: i32) -> bool {
-    names_in(wfd).is_some_and(|names| names.iter().all(|n| n == TRASH_RECORD.as_bytes()))
+    names_in(wfd).is_some_and(|names| names.iter().all(|n| record_name(n)))
 }
 
 /// What a test runs once, just before a book's sidecar is moved (fsview_sidecar_seam): another writer swapping
@@ -1666,12 +1697,22 @@ fn mounts_under(under: &[u8]) -> Vec<Vec<u8>> {
     points_under(mountinfo_points(&text), under)
 }
 
+/// The identities (dev, ino) of the mount points at these paths.
+fn mount_ids(points: &[Vec<u8>]) -> Vec<(u64, u64)> {
+    points.iter().filter_map(|m| identity_of(m)).collect()
+}
+
 /// Reads the record in the folder open at `wfd`: a plain file at the name (O_NOFOLLOW, and O_NONBLOCK so nothing
 /// else ever waits), at most TRASH_RECORD_MAX bytes (the descriptor form of open_read_nofollow and its limit), read
 /// strictly.
 fn read_record(wfd: i32) -> Option<TrashRecord> {
+    read_record_at(wfd, TRASH_RECORD)
+}
+
+/// The record read at `name` in the folder open at `wfd` (`read_record`'s body).
+fn read_record_at(wfd: i32, name: &str) -> Option<TrashRecord> {
     use std::io::Read;
-    let c = CString::new(TRASH_RECORD).ok()?;
+    let c = CString::new(name).ok()?;
     // SAFETY: openat on our descriptor and a NUL-terminated name; the descriptor is owned by the File.
     let fd = unsafe { libc::openat(wfd, c.as_ptr(), libc::O_RDONLY | libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_NOCTTY | libc::O_CLOEXEC) };
     if fd < 0 {
@@ -1717,23 +1758,63 @@ fn sidecar_alone(wfd: i32, rec: &TrashRecord) -> Option<StoragePath> {
     folder.join(with)
 }
 
-/// A sidecar that could not follow its book back stays in the entry open at `wfd` for that book as it went back
-/// (`to`, its sidecar name `want`): renamed there to `want` when the book came back numbered, then the record
-/// rewritten to name the book's new path. Never left to go back at the original stem, beside a book that is not its
-/// own: when its rename in the entry fails, the record is written without `with=` (the entry then restores nothing,
-/// and Empty trash or Delete for good removes it); when the record cannot be written anew, the record's `with=` names
-/// nothing in the entry, with the same end. Logged, no names.
-fn park_sidecar(wfd: i32, rec: &TrashRecord, side: &[u8], to: &StoragePath, want: &[u8]) {
-    if to == &rec.from && side == want {
+/// The first name, in order, that the trash entry open at `wfd` holds beside its record when the item of the record is
+/// not in it, as a path in the item's folder. None when the item is there, or nothing is (a trash cut off before its
+/// item moved), or only what no listing shows (a dot-name).
+fn other_held(wfd: i32, rec: &TrashRecord) -> Option<StoragePath> {
+    let (folder, name) = rec.from.split_last()?;
+    if stat_at(wfd, &cname(name).ok()?).is_ok() {
+        return None;
+    }
+    folder.join(&names_in(wfd)?.into_iter().filter(|n| !n.starts_with(b".")).min()?)
+}
+
+/// A sidecar that could not follow its book back stays in the entry open at `wfd`, at `side`, for that book as it went
+/// back: `new` is the record that says so, written before the book went back when `noted` (`write_record_new`). The
+/// sidecar is renamed there to the name `new` gives it, then the new record goes over the old one. Never left to go back
+/// at the original stem, beside a book that is not its own: when its rename in the entry fails, the record is written
+/// without `with=` (the entry then restores nothing, and Empty trash or Delete for good removes it); when the record
+/// cannot be written anew, the record's `with=` names nothing in the entry, with the same end. Logged, no names.
+fn park_sidecar(wfd: i32, new: &TrashRecord, side: &[u8], noted: bool) {
+    let want = new.with.as_deref().unwrap_or(side);
+    let renamed = side == want || (cname(side).ok()).zip(cname(want).ok()).is_some_and(|(cs, cw)| rename_noreplace(wfd, &cs, wfd, &cw).is_ok());
+    if stopped(FsStop::SidecarParked) {
         return;
     }
-    let renamed = side == want || (cname(side).ok()).zip(cname(want).ok()).is_some_and(|(cs, cw)| rename_noreplace(wfd, &cs, wfd, &cw).is_ok());
-    let with = renamed.then_some(want);
-    if let Err(e) = rewrite_record(wfd, to, rec.time, with) {
+    let written = match (noted, renamed) {
+        (true, true) => Ok(()),
+        (_, true) => write_record_new(wfd, new),
+        (_, false) => write_record_new(wfd, &TrashRecord { with: None, ..new.clone() }),
+    };
+    if let Err(e) = written.and_then(|_| adopt_record(wfd)) {
         qlog!("files: a book's sidecar in the trash could not be recorded under its book's new name: %s", &strerror(e));
     } else if !renamed {
         qlog!("files: a book's sidecar in the trash could not take its book's new name: it stays, and restores nothing");
     }
+}
+
+/// What a restore that stopped on the way (a crash) left in the entry open at `wfd`: the record it wrote anew
+/// (`TRASH_RECORD_NEW`), and the name the book's sidecar has in the entry now. It counts when the entry says so: the book
+/// is out of it and its sidecar is not. None for any other leftover (the book never went back), which is no record.
+fn left_record(wfd: i32) -> Option<(TrashRecord, Vec<u8>)> {
+    let new = read_record_at(wfd, TRASH_RECORD_NEW)?;
+    let old = read_record(wfd)?;
+    let here = |n: &[u8]| cname(n).ok().and_then(|c| stat_at(wfd, &c).ok());
+    if here(old.from.split_last()?.1).is_some() {
+        return None;
+    }
+    let side = [&new.with, &old.with].into_iter().flatten().find(|n| here(n).is_some_and(|s| s.kind() == FsKind::Dir))?.clone();
+    Some((new, side))
+}
+
+/// The record of the entry open at `wfd`, held by its lock, for a restore: what one that stopped on the way left is
+/// brought to its end first (`left_record`), or removed.
+fn settle_record(wfd: i32) -> Option<TrashRecord> {
+    match left_record(wfd) {
+        Some((new, side)) => park_sidecar(wfd, &new, &side, true),
+        None => drop_record_new(wfd),
+    }
+    read_record(wfd)
 }
 
 /// Whether the folder open at `wfd` holds nothing but a trash record (or nothing at all). False at any other entry,
@@ -1761,7 +1842,7 @@ fn holds_only_record(wfd: i32) -> bool {
                 break;
             }
             let n = std::ffi::CStr::from_ptr((*e).d_name.as_ptr()).to_bytes();
-            if n != b"." && n != b".." && n != TRASH_RECORD.as_bytes() {
+            if n != b"." && n != b".." && !record_name(n) {
                 only = false;
                 break;
             }
@@ -2188,7 +2269,9 @@ impl FsStorage {
 
     /// The record of the trash entry `entry` (a file's or folder's, `files-...`), for a row on screen: where it
     /// came from and when. An entry that holds a book's sidecar alone (its book put back while the sidecar could not
-    /// follow, `Restored::Parted`) is told as the sidecar's: `from` is where the sidecar goes back, beside the book.
+    /// follow, `Restored::Parted`) is told as the sidecar's: `from` is where the sidecar goes back, beside the book. One
+    /// that holds neither (an item put back from an entry that held more, or a sidecar that restores nothing) is told
+    /// by the first name it holds, never by the item that is gone from it.
     /// BadRecord when there is none, or it does not read strictly.
     pub fn trash_record(&self, entry: &[u8]) -> Result<TrashRecord, FsWriteErr> {
         if trash_parse(entry).kind != TrashKind::File {
@@ -2196,8 +2279,20 @@ impl FsStorage {
         }
         let trash = self.trash_fd()?;
         let w = open_sub(trash.as_raw_fd(), &cname(entry)?).map_err(|_| FsWriteErr::BadRecord)?;
-        let rec = read_record(w.as_raw_fd()).ok_or(FsWriteErr::BadRecord)?;
-        Ok(match sidecar_alone(w.as_raw_fd(), &rec) {
+        let wfd = w.as_raw_fd();
+        // (a restore that stopped on the way: the sidecar goes by the name the record it left gives it, or by its own)
+        let (rec, at) = match left_record(wfd) {
+            Some((new, side)) => {
+                let at = new.from.split_last().and_then(|(folder, _)| folder.join(new.with.as_deref().unwrap_or(&side)));
+                (new, at)
+            }
+            None => {
+                let rec = read_record(wfd).ok_or(FsWriteErr::BadRecord)?;
+                let at = sidecar_alone(wfd, &rec).or_else(|| other_held(wfd, &rec));
+                (rec, at)
+            }
+        };
+        Ok(match at {
             Some(at) => TrashRecord { from: at, time: rec.time, with: None },
             None => rec,
         })
@@ -2243,7 +2338,7 @@ impl FsStorage {
                 if holds_only_record(wfd) {
                     // A trash cut off before its item moved (a crash after the folder or the record): the item never
                     // left, so there is nothing to put back. The record, then the emptied folder, go.
-                    unlink_at(wfd, &cname(TRASH_RECORD.as_bytes())?, 0);
+                    drop_records(wfd);
                     drop(w);
                     // SAFETY: unlinkat on our descriptor and a NUL-terminated name (a folder: removed only empty).
                     if unsafe { libc::unlinkat(t, ce.as_ptr(), libc::AT_REMOVEDIR) } != 0 {
@@ -2253,7 +2348,7 @@ impl FsStorage {
                     qlog!("files: a trash entry that held nothing was removed");
                     return Ok(Restored::Nothing);
                 }
-                let rec = read_record(wfd).ok_or(FsWriteErr::BadRecord)?;
+                let rec = settle_record(wfd).ok_or(FsWriteErr::BadRecord)?;
                 let (folder, name) = rec.from.split_last().ok_or(FsWriteErr::BadRecord)?;
                 // where it goes first: a notebook's folder, or inside Grimoire's folders for the user's files or the
                 // Kindle's documents (the allow-list)
@@ -2283,7 +2378,7 @@ impl FsStorage {
                         qlog!("files: a trash entry kept its record: it holds more than the item put back");
                         return Ok(Restored::Parted(at));
                     }
-                    unlink_at(wfd, &cname(TRASH_RECORD.as_bytes())?, 0);
+                    drop_records(wfd);
                     drop(w);
                     unlink_at(t, &ce, libc::AT_REMOVEDIR);
                     sync_dir(t);
@@ -2315,23 +2410,40 @@ impl FsStorage {
                         Some((w.to_vec(), (s.dev, s.ino)))
                     });
                     let taken = |n: &[u8]| cname(n).is_ok_and(|c| stat_at(dest.as_raw_fd(), &c).is_ok());
-                    let mut back = None;
+                    // the record of a book that goes back numbered, written before it goes: a stop from then on (a
+                    // crash) leaves its sidecar in the entry for that book, never for the one that has its old name
+                    let note = |to: &StoragePath, want: &[u8]| {
+                        let new = TrashRecord { from: to.clone(), time: rec.time, with: sidecar_name(want) };
+                        write_record_new(wfd, &new).is_ok()
+                    };
+                    let mut noted = false;
+                    let mut back = Err(FsWriteErr::Exists);
                     for n in 1..=NUMBERED_MAX {
                         let want = if n == 1 { name.to_vec() } else { numbered(name, n, dir_item) };
                         let to = folder.join(&want).filter(|_| want.len() <= FS_NAME_MAX).ok_or(FsWriteErr::TooLong)?;
                         if side_in.is_some() && sidecar_name(&want).is_some_and(|w| taken(&w)) {
                             continue;
                         }
+                        noted = n > 1 && side_in.is_some() && note(&to, &want);
                         match rename_noreplace(wfd, &cn, dest.as_raw_fd(), &cname(&want)?) {
                             Ok(()) => {
-                                back = Some(to);
+                                back = Ok(to);
                                 break;
                             }
                             Err(libc::EEXIST) => continue,
-                            Err(e) => return Err(log_failed("a restore", rename_err(e))),
+                            Err(e) => {
+                                back = Err(log_failed("a restore", rename_err(e)));
+                                break;
+                            }
                         }
                     }
-                    let to = back.ok_or(FsWriteErr::Exists)?;
+                    if back.is_err() {
+                        drop_record_new(wfd);
+                    }
+                    let to = back?;
+                    if stopped(FsStop::BookBack) {
+                        return Err(FsWriteErr::Io(libc::EINTR));
+                    }
                     // then its sidecar, at the stem the book has now ("Name 2.sdr" for "Name 2.epub"), never over an
                     // entry. One that cannot follow (another writer took the name since, or a failure) stays in the
                     // entry under that stem, and the record names the book as it went back (`park_sidecar`): the trash
@@ -2339,14 +2451,21 @@ impl FsStorage {
                     if let Some((side, id)) = side_in {
                         let want = to.split_last().and_then(|(_, n)| sidecar_name(n)).unwrap_or_default();
                         match move_sidecar(wfd, &side, dest.as_raw_fd(), &want, id, false) {
-                            Ok(()) => qlog!("files: a book's sidecar went back with it"),
+                            Ok(()) => {
+                                drop_record_new(wfd);
+                                qlog!("files: a book's sidecar went back with it");
+                            }
                             Err(e) => {
                                 parted = true;
                                 match e {
                                     libc::ESTALE => qlog!("files: a book's sidecar stayed in the trash: it changed on the way"),
                                     _ => qlog!("files: a book's sidecar stayed in the trash: %s", &strerror(e)),
                                 }
-                                park_sidecar(wfd, &rec, &side, &to, &want);
+                                // (back under its own name, the record says so already)
+                                let new = TrashRecord { from: to.clone(), time: rec.time, with: Some(want) };
+                                if new != rec {
+                                    park_sidecar(wfd, &new, &side, noted);
+                                }
                             }
                         }
                     }
@@ -2366,7 +2485,7 @@ impl FsStorage {
                 // sidecar that could not follow, or what the record does not name) keeps its record, so no entry is
                 // ever left without one; a file or folder put back from such an entry is told as Parted
                 if left_only_record(wfd) {
-                    unlink_at(wfd, &cname(TRASH_RECORD.as_bytes())?, 0);
+                    drop_records(wfd);
                     drop(w);
                     unlink_at(t, &ce, libc::AT_REMOVEDIR);
                 } else if !parted {
@@ -2482,7 +2601,7 @@ impl FsStorage {
     /// into, whatever its device (a bind mount of the storage's own is on its device). Empty where the mount points
     /// cannot be read.
     fn trash_mounts(&self) -> Vec<(u64, u64)> {
-        mounts_under(&self.trash_path).iter().filter_map(|m| std::str::from_utf8(m).ok().and_then(identity)).collect()
+        mount_ids(&mounts_under(&self.trash_path))
     }
 
     /// One named entry of the trash open at `t`, for `empty_trash` (the staging folder open at `s`, its next free
@@ -2836,6 +2955,25 @@ short line\n";
         assert_eq!(under("/mnt/us/Documents"), [b"/mnt/us/documents/My Books".to_vec()]);
         assert_eq!(under("/mnt/usb"), [b"/mnt/usb".to_vec()]);
         assert!(mountinfo_points(b"").is_empty());
+    }
+
+    // A mount point is known by its bytes (issue #486): one whose name is no UTF-8 counts as any other, so Empty trash
+    // stays out of it. (The Mac's storage refuses such a name: there the test ends at the folder it cannot make.)
+    #[test]
+    fn a_mount_point_with_any_name_is_known() {
+        use std::os::unix::ffi::{OsStrExt, OsStringExt};
+        use std::os::unix::fs::MetadataExt;
+        let base = std::env::var_os("GRIMOIRE_TEST_TMP").map_or_else(std::env::temp_dir, std::path::PathBuf::from).join(format!("mounts-{}", std::process::id()));
+        for name in [&b"plain"[..], b"caf\xe9"] {
+            let dir = base.join(std::ffi::OsStr::from_bytes(name));
+            if std::fs::create_dir_all(&dir).is_err() {
+                assert!(cfg!(target_os = "macos") && name != b"plain");
+                continue;
+            }
+            let m = std::fs::metadata(&dir).unwrap();
+            assert_eq!(mount_ids(&[dir.into_os_string().into_vec(), b"/no such place".to_vec()]), [(m.dev(), m.ino())], "{name:?}");
+        }
+        let _ = std::fs::remove_dir_all(&base);
     }
 
     // A book's sidecar name (2.4, issue #484): its name before the last dot, then .sdr, as the Kindle's reader and
