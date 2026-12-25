@@ -1611,7 +1611,7 @@ fn the_links_server_side_is_told_as_it_is() {
         fails.push(format!("rust/src/linkfind.rs names the broadcast address {broadcasts} time(s), and DESIGN.md says it broadcasts the announcement alone"));
     }
     let checks = "At most 32 datagrams a second reach any check, 4 a second from one address (`CHECKS_PER_S`, `CHECKS_PER_ADDR_S`)";
-    const CHECK_DUE: &str = r#"fn check_due(now: u32, from: IpAddr) -> bool { with(|f| { if !f.checks.take(now, CHECKS_PER_S) { return false; } let i = match f.by_addr.iter().position(|(a, _, _)| *a == from) { Some(i) => i, None => { if f.by_addr.len() >= 64 { f.by_addr.remove(0); } f.by_addr.push((from, PerSecond::default(), PerSecond::default())); f.by_addr.len() - 1 } }; f.by_addr[i].1.take(now, CHECKS_PER_ADDR_S) }) }"#;
+    const CHECK_DUE: &str = r#"fn check_due(now: u32, from: IpAddr) -> bool { with(|f| { let i = match f.by_addr.iter().position(|(a, _, _)| *a == from) { Some(i) => i, None => { if f.by_addr.len() >= 64 { f.by_addr.remove(0); } f.by_addr.push((from, PerSecond::default(), PerSecond::default())); f.by_addr.len() - 1 } }; f.by_addr[i].1.take(now, CHECKS_PER_ADDR_S) && f.checks.take(now, CHECKS_PER_S) }) }"#;
     told_on_code(&mut fails, DESIGN, checks, LINKFIND, "fn check_due(", CHECK_DUE);
     told_on(&mut fails, DESIGN, checks, LINKFIND, "if n > crate::linkwire::DATAGRAM_MAX || !check_due(now, from.ip()) { continue; }");
     told_on(&mut fails, DESIGN, checks, LINKFIND, "const CHECKS_PER_S: u32 = 32;");
