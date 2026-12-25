@@ -63,14 +63,23 @@ The router's app usually lists the devices connected to it with their band, so y
 - **The browser.** From version 27, Safari runs pages from a plain `http` address on your network without its fast
   JavaScript engine, on purpose, and Live view is such a page. Scaling a whole tablet page took 1.7 s that way
   against 0.03 s with the fast engine (timed outside the browser, Apple M5 Pro), and the pen's line waits meanwhile
-  ([#641](https://github.com/grimoire-notes/grimoire-scribe/issues/641)). Safari also draws a page at most 60 times a
-  second, whatever the display can do ([#632](https://github.com/grimoire-notes/grimoire-scribe/issues/632)).
+  ([#641](https://github.com/grimoire-notes/grimoire-scribe/issues/641)).
+- **Safari's limit of 60 pictures a second.** Safari draws a page only about 60 times a second, whatever the display can
+  do ([#632](https://github.com/grimoire-notes/grimoire-scribe/issues/632)), until you switch that limit off. A page
+  cannot do it for you. On a Mac: Safari's **Settings**, **Advanced**, turn on **Show features for web developers**.
+  Then, under **Feature Flags**, turn off **Prefer Page Rendering Updates near 60fps**, quit Safari and open it again.
+  With the limit off, Safari 27 on a 240 Hz display drew a page 240 times a second. On a 60 Hz display it changes
+  nothing.
 - **Safari one screen behind.** You open a menu on the device and Safari still shows the one before. Safari can keep the
   end of an update back until more arrives, so the new screen comes with the next change, or after 15 seconds at most.
   Hold the pen near the screen and move it a little: that is enough of a change. Timed on a Kindle Scribe, 4 of 10
   updates waited, the longest 15 s ([#645](https://github.com/grimoire-notes/grimoire-scribe/issues/645)).
 - **The display.** The line moves once for each picture the display shows: every 17 ms at 60 Hz, 8 ms at 120 Hz,
-  4 ms at 240 Hz. A faster display takes a few milliseconds off, in browsers other than Safari.
+  4 ms at 240 Hz. A faster display takes a few milliseconds off, in Safari too once
+  its limit is switched off (above).
+- **A busy computer** alone does not slow the drawing much. On a Mac with more work waiting than it has processors for
+  (a load of 24), Safari with its limit off still drew a plain page 240 times a second, 4 ms apart and 6 ms at worst.
+  That is the drawing only: what a busy computer does to the readings on their way is not measured.
 - **Picture in picture.** The page's address is plain `http`, so browsers hold back their best floating window until
   you allow that address. **View settings**, in the bar beside the page, shows the steps for your browser. Keep the
   original tab open while the picture floats. If the device's address changes, allow the new one, or have the router
@@ -155,8 +164,8 @@ on top.
 4. If none of these helps, [open an issue](https://github.com/grimoire-notes/grimoire-scribe/issues) with the Latency
    figures, the device, the browser, and which of these steps you tried.
 
-**Not measured yet:** how much a network cable from the computer to the router gains, Bluetooth, a busy computer, a
-VPN, a crowded Wi-Fi channel, recording, Wi-Fi 6E and 7 routers, and any computer other than a Mac. If you find out,
+**Not measured yet:** how much a network cable from the computer to the router gains, Bluetooth, what a busy
+computer does to the readings on their way, a VPN, a crowded Wi-Fi channel, recording, Wi-Fi 6E and 7 routers, and any computer other than a Mac. If you find out,
 please say so in an issue.
 
 *For contributors: a change or a finding that makes Live view smoother or less so updates this page in the same pull
