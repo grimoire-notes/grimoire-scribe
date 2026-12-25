@@ -238,10 +238,17 @@
   settings.ini). Buttons, rows and text stand where they do in the other two styles. Covers, previews and your pages
   keep their grays. The share pages follow it with the same font. Apps and widgets get it as THEME 2 (docs/KIT.md). An
   older Grimoire shows Gothic and keeps the setting. Gothic and Classic look as before.
+- **The names under the small papers stay whole** (#679). In Spanish and Polish, long ones broke inside the word on
+  narrow screens ("Cuadriculad / o"), and on a Kindle held sideways while that paper was picked. They take the room
+  beside them now. On a screen 1236 px wide the editor's papers are a little smaller for it, and the sheet's buttons no
+  longer run out of its edge.
 - **The package pages in your language** (#672). What the Packages page says after Update all, its question before a
   package is removed, its titles, and why a package, an update or the Store's catalog could not be fetched, read or
   installed were English in every language. Spanish has them; Polish and Japanese show them in English until their
   translator's text comes. The English says "app packages" and "widget packages" where it said "apps packages".
+- **Files: a restore that was cut off can be finished** (#486). When the Kindle lost power while a book went back from
+  the trash under a new number, its KOReader folder stayed in the trash with a record that named the old place. Put back
+  now takes it to its book. An entry that holds something else than its record says is listed by what it holds.
 - **Find searches handwriting** (#595). With a recognizer installed (a new kind of package, beside widgets and apps),
   Grimoire reads the ink of every notebook's pages into text, on the device and in the background, and reads a page
   again when it changes. Find then offers the lines of handwriting that have what is typed, each with its page, after
@@ -253,9 +260,18 @@
   index, the notes' index, the ink's totals and the handwriting read for Find were kept under file numbers that the
   Kindle's storage makes up as it goes, so a restart could have all of it read again. They now go by each file's size
   and times. After this update each file is read once more, in the background; then only what changes is.
+- **grimoire-export draws a paper's text** (#318). Pages exported on a computer (`tools/grimoire-pull` over SSH, or
+  `grimoire-export` itself) left out Cornell's headings, the clefs and the tab letters. They are drawn now, as on the
+  device. A notebook exported before is written again when it changes, or at once with `grimoire-export --force`.
 - **Settings > Updates: whole labels on its buttons** (#671). In Classic and Retro, "Downloading...", "Checking..." and
   their translations were cut short. Each button there is now as wide as the longest label it can have in the language
   in use.
+- **The switch of a chosen row** (#517). An app's or a widget's row that is chosen and has a switch showed the switch
+  black on black. It is now white on black, as the row's icon and label are, and gray in a row that does nothing now.
+- **A page that could not be saved is not lost behind another screen** (#683). With the storage full, a page left for Pen
+  feel, Share or Grimacs stayed open behind them, but opening a notebook from there, Exit or an update closed it
+  without its newest ink. The page now comes back in front and says why, and holding the power button 4 s asks for it
+  over every screen.
 - New texts: Find's "No page names or handwriting match.", the Store's tag "Recognizer" and the question before one is
   uninstalled; Spanish has them, Polish and Japanese show them in English until their translator's text comes.
 - **Link to Napture: the first session after pairing** (#621). A computer's first session right after pairing could be

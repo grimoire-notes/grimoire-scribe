@@ -6,6 +6,7 @@
 # GRIMOIRE_SIM_SYSTEM_STATUS, docs/SIM.md): the bar's Wi-Fi is the helper's. Bluetooth, with no helper
 # here, is the system's. The system names no battery, so none is shown.
 wait 3800
+waitfor wifi.state is off
 clock 1700000000
 wait 100
 expect screen is library

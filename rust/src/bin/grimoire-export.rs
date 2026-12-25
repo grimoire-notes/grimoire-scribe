@@ -65,6 +65,12 @@ fn run(args: Vec<String>) -> i32 {
     if store_init(root) != 0 || mkdir_p(out) != 0 {
         return 1;
     }
+    // (the fonts a page's own text is drawn in, as app_init loads them: Cornell's headings, the clefs, the tab letters
+    // and a layout's blocks. Without them a page is drawn, and its text left out, with no word of it)
+    if font_init() != 0 {
+        eprint_c("grimoire-export: cannot load the fonts\n");
+        return 1;
+    }
     let dpi: f32 = 300.0;
     let mut nbs: Vec<NotebookInfo> = Vec::new();
     if store_list(&mut nbs) != 0 {

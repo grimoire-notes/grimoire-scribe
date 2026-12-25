@@ -100,8 +100,10 @@ pub fn paper_grid_cols(n: i32, avail_w: i32, avail_h: i32, gap: i32, label_h: i3
 }
 /// The room a label wider than its tile keeps from the one beside it (at 300 dpi; paper_tile_label).
 const PAPER_LABEL_CLEAR: f32 = 16.0;
+/// The labels' longest word (at 300 dpi; paper_tile_label): Polish "Izometryczny" in Gothic.
+const PAPER_LABEL_WORD: f32 = 178.0;
 /// The least room a paper tile and a gap beside it take where there is room for it (at 300 dpi): what the labels'
-/// longest words need (paper_tile_label: Polish "Izometryczny" is 178 px in Gothic) and PAPER_LABEL_CLEAR.
+/// longest words need (PAPER_LABEL_WORD) and PAPER_LABEL_CLEAR.
 pub const PAPER_LABEL_ROOM: f32 = 206.0;
 /// The gap between a grid's tiles, cols of them tw wide in a box w wide: 30 px, or wider where the tiles are narrower
 /// than PAPER_LABEL_ROOM and the box has the room, so that the labels' longest words keep whole (#361: the pickers
@@ -123,7 +125,11 @@ pub fn paper_sheet_rect(a: &App, g: &mut PaperGrid) -> Rect {
     let top = crate::globalui::gui_sheet_top();
     let avail_w = a.w - 2 * m - ui_px(72.0);
     let avail_h = a.h - ui_px(120.0) - ui_px(72.0) - ui_px(190.0) - top - ui_px(40.0);
-    *g = paper_grid_cols(PAPER_SHEET_EDITOR_TILES, avail_w, avail_h, gap, ui_px(100.0), a.w / 6, PAPER_PICKER_COLS);
+    // (no wider than leaves the labels' longest word its room: on a screen 1236 px wide, 124 px as New notebook's are
+    // there, where 145 left "Izometryczny" 175. A screen with no room for that has the widest that fit it)
+    let words = avail_w - (PAPER_PICKER_COLS - 1) * ui_px(PAPER_LABEL_WORD + 2.0);
+    let max_w = if words >= ui_px(120.0) { words.min(a.w / 6) } else { a.w / 6 };
+    *g = paper_grid_cols(PAPER_SHEET_EDITOR_TILES, avail_w, avail_h, gap, ui_px(100.0), max_w, PAPER_PICKER_COLS);
     let sheet_h = ui_px(120.0) + ui_px(72.0) + g.rows * g.cell_h + ui_px(190.0);
     Rect { x: m, y: ((a.h - sheet_h) / 3).max(top), w: a.w - 2 * m, h: sheet_h }
 }
@@ -140,6 +146,16 @@ fn templates_sheet_rect(a: &App, new_notebook: bool, g: &mut PaperGrid) -> (Rect
         (paper_sheet_rect(a, g), -1)
     }
 }
+/// The face and the width of the label of a paper tile tw wide with gap beside it, for a label wider than the tile, in
+/// face f at px: the first of these in which it goes on two lines with its words whole, or on one. The tile's width; that
+/// and the gap less PAPER_LABEL_CLEAR; that and the whole gap (on a screen 1236 px wide, for Spanish
+/// "Cuadriculado"). Then the same in the regular face, where the picked label's bold is too wide (the tile's frame says
+/// that it is picked). Where none does, the second, and a word breaks.
+pub fn paper_label_fit(f: FontFace, px: f32, label: &str, tw: i32, gap: i32) -> (FontFace, i32) {
+    let near = tw.max(tw + gap - ui_px(PAPER_LABEL_CLEAR));
+    let whole = |f, w| ui_wraps_whole(f, px, label, w) || font_measure(f, px, label) <= w;
+    [f, FontFace::Regular].into_iter().find_map(|face| [tw, near, tw + gap].into_iter().find(|&w| whole(face, w)).map(|w| (face, w))).unwrap_or((f, near))
+}
 /// A paper tile's label, under the tile (tile: its rect; gap: the grid's): on one line, centred,
 /// or on two lines no wider than the tile when it is wider than the tile (a break after a comma
 /// preferred: "Narrow," over "no margin"), so that labels side by side never run into each other.
@@ -147,7 +163,8 @@ fn templates_sheet_rect(a: &App, new_notebook: bool, g: &mut PaperGrid) -> (Rect
 /// Where two lines no wider than the tile
 /// would break a word, or take more than two, in the face it is drawn in (a tile narrower than its labels were made
 /// for, a longer word in another language, or the bold's wider lines: #361), they take the tile and the gap beside it
-/// less PAPER_LABEL_CLEAR, centred on the tile: two such labels side by side keep that much apart.
+/// less PAPER_LABEL_CLEAR, centred on the tile: two such labels side by side keep that much apart. A word wider than that
+/// too is kept whole by paper_label_fit (#679).
 /// The picked tile's label is `ui_caption`'s, under a frame that stands `edge` px out of the tile.
 pub fn paper_tile_label(c: &mut Canvas, tile: Rect, edge: i32, gap: i32, label: &str, selected: bool) {
     let tr = tile;
@@ -157,7 +174,7 @@ pub fn paper_tile_label(c: &mut Canvas, tile: Rect, edge: i32, gap: i32, label: 
     // is a whole design pixel a letter wider (#628, font_steps): one too wide for the one line's room takes two.
     let too_wide = || font_steps(lf) && font_measure(lf, ls, label) > tr.w + gap;
     if font_measure(FontFace::Regular, ls, label) > tr.w || too_wide() {
-        let w = if ui_wraps_whole(lf, ls, label, tr.w) { tr.w } else { tr.w.max(tr.w + gap - ui_px(PAPER_LABEL_CLEAR)) };
+        let (lf, w) = paper_label_fit(lf, ls, label, tr.w, gap);
         let ink = tile_caption(c, tr, edge, w, selected);
         font_draw_wrapped(
             c,

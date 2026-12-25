@@ -20,8 +20,7 @@ tap share wifi
 wait 300
 expect library.sheet is wifi
 tap library wifi.radio
-wait 300
-expect wifi.state is connected
+waitfor wifi.state is connected
 key 1 0
 wait 300
 tap share done

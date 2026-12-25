@@ -2206,14 +2206,16 @@ fn app_wake(a: &mut App) {
 // cannot be written (a full store) is never lost unannounced: awake, the first try says so and
 // stays, and another within a minute leaves without the page. Asleep (no toast can be seen, and
 // the Kindle needs its pen and touch back) it leaves at once, and the log says what was lost.
-fn app_leave(a: &mut App) {
+pub(crate) fn app_leave(a: &mut App) {
     a.power_down_at = 0; // the press is spent: its release, if it is read at all, asks for nothing
-    let saved = match a.scr {
-        ScreenId::Editor => editor_save_now(a),
-        ScreenId::Text => crate::textnote::textnote_save_now(a),
-        ScreenId::Grimacs => crate::grimacs::grimacs_save_all(a),
-        _ => true,
-    };
+    // (and a page that is open behind another screen, whose save failed as that came in front)
+    let page = a.ed.is_none() || editor_save_now(a);
+    let saved = page
+        & match a.scr {
+            ScreenId::Text => crate::textnote::textnote_save_now(a),
+            ScreenId::Grimacs => crate::grimacs::grimacs_save_all(a),
+            _ => true,
+        };
     let now = now_ms();
     if !saved {
         qlog!("leaving: the open page could not be saved");
@@ -2236,6 +2238,14 @@ fn app_leave(a: &mut App) {
         app_toast(a, &msg, 3000); // shown by the last flush
     }
     a.running = false;
+}
+
+/// Exit was tapped, or asked for in Grimacs. A page that is open behind another screen and cannot be saved comes in front
+/// instead, and says so.
+pub fn app_exit(a: &mut App) {
+    if crate::editor::editor_page_kept(a) {
+        a.running = false;
+    }
 }
 
 /// Settings > Updates' Update now: the request is written; Grimoire leaves (the launcher hands the

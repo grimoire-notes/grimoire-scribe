@@ -206,7 +206,8 @@ while it is active or unreadable, and with a wake (outOfScreenSaver) while it is
 `screenSaver`, `readyToSuspend` or `suspended`, so a request sent to a dozing Kindle shows up. Its
 state changes only through `powerd`. tests/scenarios/p_power.qs, p_power_locked.qs and
 p_power_released_late.qs (a 4.1 s press whose hold never arrived) use these commands, and
-v_storage_full.qs leaves with a page that cannot be saved.
+v_storage_full.qs leaves with a page that cannot be saved. v_storage_full_behind.qs has such a page
+behind another screen.
 
 The editor panel's buttons, by the names `tap panel` and `editor.panel_at.X.Y` use: `grip`, `collapse` and
 `expand` (the collapsed panel is one `expand` button), `tool-picker` (the tool button, or the grid when its pen
@@ -413,8 +414,8 @@ class gives none, and each radio where Grimoire has no helper of its own for it 
 part it does not take is written to the log. Without it the simulator's system says nothing, as the
 Kindle's. The scenario harness clears it between runs.
 `GRIMOIRE_SIM_DEVICE_NAME=NAME` makes the simulator a platform whose device is called NAME: every
-text that is looked up says NAME where it says Kindle (i18n.rs, the device's name), and Settings >
-System > About shows NAME as its title, where it says This computer without the hook
+text that is looked up says NAME where it says Kindle, in whatever form a translation gives the word
+(i18n.rs, the device's name), and Settings > System > About shows NAME as its title, where it says This computer without the hook
 (z_device_name_3_about). The scenario harness clears it between runs.
 `GRIMOIRE_SIM_RELEASE_FEED=URL` with `GRIMOIRE_SIM_RELEASE_PAGES=START` makes the simulator a platform whose
 builds are announced on a release feed at URL, whose release pages start with START (or with any of

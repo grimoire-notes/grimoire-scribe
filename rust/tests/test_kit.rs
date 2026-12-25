@@ -1220,6 +1220,38 @@ fn a_button_given_no_width_shows_its_whole_label_at_its_own_size_in_every_theme_
     let _ = std::fs::remove_dir_all(&root);
 }
 
+/// A row's switch is in the ink of its icon and its label (#517): on a chosen row's black it is the negative of the one on
+/// a plain row, and in a row that does nothing now it is as gray as they are.
+#[test]
+fn a_rows_switch_is_in_the_rows_own_ink_in_every_theme() {
+    let root = fresh_root("switchink");
+    for theme in UiTheme::ALL {
+        ui_set_theme(theme);
+        for host in HOSTS {
+            for on in [0, 1] {
+                // (a plain row, a chosen one and a disabled one, and of each what is inside its card about the switch)
+                let rows = [0, 1, 2];
+                let cmds = rows.map(|st| K::Row(-1, 20, 20 + 200 * st, 900, 0, "", "", st, on));
+                let mut rt = loaded(&format!("test.kit.switchink.{}.{}.{on}", tag(host), look(theme)), &pass(host, &cmds));
+                let c = drawn(&mut rt);
+                assert_eq!(rt.error(), None);
+                let b = rt.body();
+                let [plain, chosen, disabled] = rows.map(|st| {
+                    let (x, y) = (b.x + 20 + 900 - 170, b.y + 20 + 200 * st + 20);
+                    (y..y + gui_row_h() - 40).flat_map(|y| (x..x + 150).map(move |x| (x, y))).map(|(x, y)| c.px[(y * c.stride + x) as usize]).collect::<Vec<u8>>()
+                });
+                assert!(plain.contains(&0) && plain.contains(&255), "{theme:?} {host:?} {on}: the plain row's switch is there");
+                let negative: Vec<u8> = plain.iter().map(|p| 255 - p).collect();
+                let differing = chosen.iter().zip(&negative).filter(|(a, b)| a != b).count();
+                assert_eq!(differing, 0, "{theme:?} {host:?} {on}: the chosen row's switch is the plain one's negative");
+                assert_eq!(disabled.iter().min(), Some(&ui_ink(ButtonStyle::Disabled)), "{theme:?} {host:?} {on}: the disabled row's switch is in its label's ink");
+            }
+        }
+    }
+    ui_set_theme(UiTheme::Gothic);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
 #[test]
 fn an_unknown_role_style_or_tone_is_the_first_one() {
     let root = fresh_root("unknown");

@@ -2159,8 +2159,10 @@ fn draw_paper_sheet(a: &mut App) {
         );
     }
     // Along the bottom, right to left: Cancel, Photos... (the Templates sheet on the photos) and More
-    // layouts... (the Templates sheet), selected while the page is on a picture.
-    let (bw, bh, bgap) = (ui_px(380.0), ui_px(140.0), ui_px(30.0));
+    // layouts... (the Templates sheet), selected while the page is on a picture. (Narrower on a screen where three of
+    // 380 px are wider than the sheet: 1236 px)
+    let (bh, bgap) = (ui_px(140.0), ui_px(30.0));
+    let bw = ui_px(380.0).min((in_.w - 2 * bgap) / 3);
     let by = in_.y + in_.h - bh;
     let cancel = Rect { x: in_.x + in_.w - bw, y: by, w: bw, h: bh };
     let photos = Rect { x: cancel.x - bgap - bw, y: by, w: bw, h: bh };
@@ -5177,6 +5179,7 @@ fn save_page_for(a: &mut App, caches: Option<CacheSave>) -> bool {
     list_erased_pages(s); // their files have the erase strokes now (and the ink under them)
     if s.info_dirty {
         if store_save_info(&mut s.nb) != 0 {
+            app_toast(a, tr("Couldn't save page. Is the storage full?"), 5000);
             return false;
         }
         s.info_dirty = false;
@@ -5947,6 +5950,9 @@ pub fn editor_open_notebook(a: &mut App, id: &str) {
         return;
     }
     let requested=ed(a).requested_page.take();
+    if !editor_page_kept(a) {
+        return;
+    }
     ed(a).notebook_back.clear();
     ed(a).from_graph = false;
     ed(a).from_grimacs = false;
@@ -6132,6 +6138,24 @@ pub fn editor_return_from_grimacs(a: &mut App, nb: &str, pid: u32) {
 pub fn editor_save_now(a: &mut App) -> bool {
     pixel_keep(a);
     save_page(a)
+}
+
+/// Whether the open notebook can be closed with nothing of its page lost: what is not saved yet is saved now. Asked before
+/// anything that would close it from behind another screen (a notebook that opens, Exit, an update), as leaving the editor's
+/// screen keeps it open whether or not its save worked. False: the page could not be saved, a toast says why, and it is in
+/// front again, whatever was. (A notebook that was deleted meanwhile has nowhere to be saved, and holds nobody up.)
+pub fn editor_page_kept(a: &mut App) -> bool {
+    let Some(s) = a.ed.as_deref_mut() else { return true };
+    if (s.page_dirty || s.info_dirty) && store_notebook_gone(s.nb.id.as_str()) {
+        (s.page_dirty, s.info_dirty) = (false, false);
+    }
+    if editor_save_now(a) {
+        return true;
+    }
+    if a.scr != ScreenId::Editor {
+        app_switch(a, ScreenId::Editor);
+    }
+    false
 }
 
 // The pixel editor's piece written to its draft if it changed (pixelart.rs pixel_draft_save): with the page whenever
@@ -12871,8 +12895,8 @@ fn panel_act(a: &mut App, h: Hit) {
             let t = a.settings.current_tool;
             pensettings_open(a, t);
             // The first time Pen feel opens from the toolbar, once (hints bit 9): where a user looks for a width,
-            // the way to a quicker one.
-            if a.settings.hints & HINT_QUICK_SIZE == 0 {
+            // the way to a quicker one. (Not over the word that the page could not be saved: the next time, then.)
+            if a.settings.hints & HINT_QUICK_SIZE == 0 && !ed_ref(a).page_dirty {
                 a.settings.hints |= HINT_QUICK_SIZE;
                 settings_save(&a.settings);
                 // TRANSLATORS: a toast, once, the first time Pen feel is opened from the toolbar (about 1300
@@ -26318,6 +26342,28 @@ mod layout_host_tests {
             assert_eq!(editor_panel_point(&mut a, "paper.layout"), Some(((t[16].2.x + t[16].2.w / 2) as f32, (t[16].2.y + t[16].2.h / 2) as f32)));
             canvas_free(&mut a.screen);
         }
+    }
+
+    // On the narrow screens too every tile and button of the Paper sheet is on it, clear of its frame, in every theme: on
+    // 1236 x 1648 More layouts... ran out of its left edge.
+    #[test]
+    fn the_paper_sheets_tiles_and_buttons_stay_on_it_on_a_narrow_screen() {
+        for (theme, (w, h)) in UiTheme::ALL.into_iter().flat_map(|t| [(1236, 1648), (1264, 1680), (1404, 1872), (1860, 2480)].map(|s| (t, s))) {
+            ui_set_theme(theme);
+            let mut a = bare_app(w, h);
+            a.scr = ScreenId::Editor;
+            ed(&mut a).open = true;
+            ed(&mut a).paper_open = true;
+            draw_paper_sheet(&mut a);
+            let s = ed_ref(&a);
+            let clear = rect_inflate(s.paper_rect, -ui_px(30.0));
+            assert_eq!(s.modal_hits.h.len(), 18 + 3, "{theme:?} {w}x{h}");
+            for hit in &s.modal_hits.h {
+                assert!(hit.r.x >= clear.x && hit.r.x + hit.r.w <= clear.x + clear.w, "{theme:?} {w}x{h}: hit {} at {:?} in {clear:?}", hit.id, hit.r);
+            }
+            canvas_free(&mut a.screen);
+        }
+        ui_set_theme(UiTheme::Gothic);
     }
 
     // The paper alone (s.paper, what the eraser restores toward) is drawn again for a page whose layout key differs

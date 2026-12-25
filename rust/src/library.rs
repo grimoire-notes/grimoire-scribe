@@ -3039,7 +3039,8 @@ fn new_notebook_layout(aw: i32, ah: i32) -> NewLayout {
         ui_px(300.0),
         PAPER_PICKER_COLS,
     );
-    let under = NewLayout { card, g, ty, gap, side: None };
+    // (as wide apart as the Templates sheet over it has them)
+    let under = NewLayout { card, g, ty, gap: crate::tplsheet::paper_label_gap(g.cols, g.tw, in_.w), side: None };
     if g.tw >= ui_px(NEW_TILE_MIN) {
         return under;
     }
@@ -4945,6 +4946,11 @@ fn upd_poll_download(a: &mut App) {
     let Some(res) = update_download_tick() else { return };
     match res {
         Ok(()) => {
+            // (the page open behind Settings cannot be saved, and is in front again)
+            if !crate::editor::editor_page_kept(a) {
+                lib(a).upd = UPD_DONE;
+                return;
+            }
             if update_request(upd_preview(a)) != 0 {
                 lib(a).upd = UPD_FAILED;
                 lib(a).upd_why = "storage".to_string();
@@ -9699,6 +9705,9 @@ fn create_notebook(a: &mut App) {
         let id = nb.id.as_str().to_string();
         drop(nb);
         editor_open_notebook(a, &id);
+        if !crate::editor::editor_has_open(a, &id) {
+            return; // (what follows is the new notebook's: a page of another one that could not be saved is in front)
+        }
         if let Some((src, at)) = tpl_page {
             // A page of a notebook was picked (the Templates sheet's From a notebook..., issue #195): the new
             // notebook's first page takes it as its template, as it takes a template picture.
@@ -10131,10 +10140,10 @@ fn act(a: &mut App, h: &Hit) {
             *page += h.arg;
             redraw(a, RefreshMode::Ui);
         }
-        H_EXIT | H_SETTINGS_EXIT => a.running = false,
+        H_EXIT | H_SETTINGS_EXIT => app_exit(a),
         H_EXIT_YES => {
             lib(a).modal = Modal::None;
-            a.running = false;
+            app_exit(a);
         }
         H_EXIT_NO => close_modal(a),
         H_ABOUT_CLOSE => {
@@ -15206,6 +15215,97 @@ mod tests {
         s.gestures_group = 0;
         s.gestures_file_readable = true;
         a
+    }
+
+    // A page whose save failed as another screen came in front is in memory alone, behind that screen. Whatever would close
+    // its notebook from there brings it up again and says why: the same notebook opened, another one, a page of one, one
+    // that Grimacs opens, a new one (whose template does not land on it), Exit. The power button held says it once.
+    #[cfg(feature = "sim")]
+    #[test]
+    fn a_page_that_could_not_be_saved_is_not_closed_behind_another_screen() {
+        use crate::editor::*;
+        use std::os::unix::fs::PermissionsExt;
+        let root = std::env::temp_dir().join(format!("grimoire-unsaved-behind-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        assert_eq!(store_init(root.to_str().unwrap()), 0);
+        store_set_device(300.0, 1860, 2480);
+        let (mut nb, mut other) = (NotebookInfo::default(), NotebookInfo::default());
+        assert_eq!(store_create("Tides", "", PAPER_BLANK, &mut nb), 0);
+        assert_eq!(store_create("Maps", "", PAPER_BLANK, &mut other), 0);
+        let mut a = pen_record_app();
+        lib(&mut a).modal = Modal::None;
+        a.running = true;
+        editor_init(&mut a);
+        crate::grimacs::grimacs_init(&mut a);
+        let probe = |a: &mut App, key: &str| {
+            let mut out = String::new();
+            assert_eq!(editor_probe(a, key, &mut out, 256), 0, "{key}");
+            out
+        };
+        let line = |a: &mut App, y: f32| {
+            let t = now_ms();
+            for (type_, x) in [(InType::PenDown, 300.0), (InType::PenMove, 700.0), (InType::PenMove, 1100.0), (InType::PenUp, 1200.0)] {
+                editor_event(a, &InEvent { type_, x, y, pressure: 0.6, t_ms: t + x as u32 / 10, ..Default::default() });
+            }
+        };
+        let mut dir = String::new();
+        assert_eq!(store_notebook_dir(nb.id.as_str(), &mut dir, 700), 0);
+        let mode = |m: u32| std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(m)).unwrap();
+        editor_open_notebook(&mut a, nb.id.as_str());
+        line(&mut a, 900.0);
+        assert!(editor_save_now(&mut a));
+        mode(0o555);
+        line(&mut a, 1300.0);
+        let paper = probe(&mut a, "paper");
+        let why = tr("Couldn't save page. Is the storage full?");
+        let ids = [nb.id.as_str(), other.id.as_str()];
+        let pid = other.page_ids[0];
+        let ways: [(&str, &dyn Fn(&mut App)); 6] = [
+            ("its own notebook", &|a| editor_open_notebook(a, ids[0])),
+            ("another", &|a| editor_open_notebook(a, ids[1])),
+            ("a page of another", &|a| editor_open_notebook_at(a, ids[1], pid, false)),
+            ("one from Grimacs", &|a| assert!(!editor_open_from_grimacs(a, ids[1], pid))),
+            ("a new one on a page of another", &|a| {
+                lib(a).new_tpl_page = Some((ids[1].to_string(), 0));
+                create_notebook(a);
+            }),
+            ("Exit", &app_exit),
+        ];
+        for (way, go) in ways {
+            app_switch(&mut a, ScreenId::Library);
+            assert_eq!(a.toast.as_str(), why, "{way}");
+            app_toast(&mut a, "", 1);
+            go(&mut a);
+            let now = (probe(&mut a, "strokes"), probe(&mut a, "unsaved"), probe(&mut a, "paper"));
+            assert_eq!(now, ("2".into(), "1".into(), paper.clone()), "{way}");
+            assert!(a.running && a.scr == ScreenId::Editor && editor_has_open(&a, ids[0]), "{way}");
+            assert_eq!(a.toast.as_str(), why, "{way}");
+        }
+        app_switch(&mut a, ScreenId::Library);
+        app_leave(&mut a);
+        assert_eq!((a.running, a.toast.as_str()), (true, tr("Couldn't save page. Hold power 4 s again to leave anyway.")));
+        // there is room again: the other notebook opens, and the page is in its file
+        mode(0o755);
+        editor_open_notebook(&mut a, ids[1]);
+        assert!(editor_has_open(&a, ids[1]) && a.scr == ScreenId::Editor);
+        editor_open_notebook(&mut a, ids[0]);
+        assert_eq!((probe(&mut a, "strokes"), probe(&mut a, "unsaved")), ("2".into(), "0".into()));
+        // a notebook that was deleted with a page that could not be saved holds nobody up
+        mode(0o555);
+        line(&mut a, 1700.0);
+        app_switch(&mut a, ScreenId::Library);
+        assert_eq!(a.toast.as_str(), why);
+        mode(0o755);
+        assert_eq!(store_delete(ids[0]), 0);
+        app_toast(&mut a, "", 1);
+        editor_open_notebook(&mut a, ids[1]);
+        assert!(editor_has_open(&a, ids[1]) && a.scr == ScreenId::Editor);
+        assert_eq!(a.toast.as_str(), "");
+        app_exit(&mut a);
+        assert!(!a.running);
+        editor_free(&mut a);
+        library_free(&mut a);
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     // A keyboard of the Library's open while an app is open takes the keys that type, as every keyboard of
