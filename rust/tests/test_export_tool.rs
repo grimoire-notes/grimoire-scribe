@@ -50,6 +50,37 @@ fn exports_a_data_root() {
     check!(starts_with(&format!("{out}/Music/Songs.zip"), b"PK\x03\x04"));
 }
 
+/// A page has the text of its paper (#318), as on the Kindle: each page is byte for byte the one this process draws with
+/// the fonts loaded, as the app has them.
+fn exports_the_text_of_a_paper() {
+    let base = format!("{}/export-text", tl_tmp());
+    let _ = std::fs::remove_dir_all(&base);
+    let (root, out) = (format!("{base}/root"), format!("{base}/out"));
+    check!(mkdir_p(&root) == 0);
+    check!(store_init(&root) == 0);
+    let papers = [("Cornell", PAPER_CORNELL), ("Grand staff", PAPER_GRAND), ("Tab", PAPER_TAB), ("Bass tab", PAPER_BASS4)];
+    let books = papers.map(|(name, kind)| {
+        let mut nb = NotebookInfo::default();
+        check!(store_create(name, "", kind, &mut nb) == 0);
+        nb
+    });
+    let page = |nb: &NotebookInfo| {
+        let mut b = Buf::default();
+        check!(export_page_png(nb, 0, 300.0, &mut b) == 0);
+        b.data
+    };
+    let without = books.each_ref().map(page);
+    check!(font_init() == 0);
+    let (rc, _, se) = exporter(&["--png", "--force", &root, &out]);
+    check!(rc == 0);
+    check!(se.is_empty());
+    for (nb, without) in books.iter().zip(&without) {
+        let want = page(nb);
+        check!(want != *without); // (the paper has text)
+        check!(std::fs::read(format!("{out}/{}/page-001.png", nb.name)).unwrap() == want);
+    }
+}
+
 fn usage() {
     let line = "usage: grimoire-export [--png] [--zip] [--force] <grimoire-root> <out-dir>\n";
     for args in [&[][..], &["only-a-root"][..], &["-h", "a", "b"][..], &["a", "b", "--help"][..]] {
@@ -62,6 +93,7 @@ fn usage() {
 
 #[test]
 fn test_export_tool() {
+    run!(exports_the_text_of_a_paper);
     run!(exports_a_data_root);
     run!(usage);
     done();

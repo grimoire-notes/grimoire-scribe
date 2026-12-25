@@ -253,6 +253,9 @@
   index, the notes' index, the ink's totals and the handwriting read for Find were kept under file numbers that the
   Kindle's storage makes up as it goes, so a restart could have all of it read again. They now go by each file's size
   and times. After this update each file is read once more, in the background; then only what changes is.
+- **grimoire-export draws a paper's text** (#318). Pages exported on a computer (`tools/grimoire-pull` over SSH, or
+  `grimoire-export` itself) left out Cornell's headings, the clefs and the tab letters. They are drawn now, as on the
+  device. A notebook exported before is written again when it changes, or at once with `grimoire-export --force`.
 - **Settings > Updates: whole labels on its buttons** (#671). In Classic and Retro, "Downloading...", "Checking..." and
   their translations were cut short. Each button there is now as wide as the longest label it can have in the language
   in use.
