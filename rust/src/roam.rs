@@ -1412,6 +1412,41 @@ mod tests {
         let _ = std::fs::remove_dir_all(&r);
     }
 
+    /// A note saved, and a notebook made with a link to a note, while a pass is under way, after any of its steps: both are in the
+    /// index at the pass's end, though the folders may have been listed before they were there. (Issue #690.)
+    #[test]
+    fn what_is_made_during_a_pass_is_kept_by_it() {
+        let note = |id: &str, t: &str| format!(":PROPERTIES:\n:ID: {id}\n:END:\n#+title: {t}\n");
+        let mut steps = 0;
+        for after in 0.. {
+            let r = root("during");
+            std::fs::create_dir_all(r.join("notes/deep")).unwrap();
+            for (rel, id, t) in [("a.org", "A", "One"), ("deep/b.org", "B", "Two")] {
+                std::fs::write(r.join("notes").join(rel), note(id, t)).unwrap();
+            }
+            crate::roamindex::roamindex_forget();
+            roam_revalidate();
+            let more = (0..after).all(|_| roam_step());
+            std::fs::write(r.join("notes/deep/c.org"), note("C", "Three")).unwrap();
+            roam_note_saved("deep/c.org", &note("C", "Three"));
+            let mut nb = crate::store::NotebookInfo::default();
+            assert_eq!(crate::store::store_create("A", "", crate::paper::PAPER_BLANK, &mut nb), 0);
+            let (id, page) = (nb.id.as_str().to_string(), nb.page_ids[0]);
+            std::fs::write(r.join(format!("notebooks/{id}/links.ini")), format!("link.{page}=00000001,id:C\n")).unwrap();
+            roam_page_links_saved(&id, &[(page, "id:C".into())]);
+            while roam_step() {}
+            assert_eq!(["A", "B", "C"].map(|n| roam_title_of(n)), ["One", "Two", "Three"].map(|t| Some(t.to_string())), "after {after} steps");
+            let (_, books) = crate::roamindex::roamindex_snapshot();
+            assert_eq!(books.iter().map(|b| (b.nb.as_str(), &b.pages[..])).collect::<Vec<_>>(), [(id.as_str(), &[(page, "C".to_string())][..])], "after {after} steps");
+            let _ = std::fs::remove_dir_all(&r);
+            if !more {
+                break;
+            }
+            steps = after;
+        }
+        assert!(steps >= 5, "the pass was over after {steps} steps");
+    }
+
     /// A note written again in one step of the storage's clock, at one size: its file says the same both times, and
     /// the second is found. Once it has settled it is read once more, which finds nothing new, so the cache is not
     /// written for it; and the same for a note saved here (filestamp.rs, #660).
