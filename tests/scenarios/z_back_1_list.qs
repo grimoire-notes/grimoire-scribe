@@ -86,6 +86,6 @@ expect editor.page is 1
 expect editor.back is 0 0
 # link-areas flips the eye's setting (what it draws is the eye's own scenario)
 key 30 0
-expect settings.link_areas is 1
-key 30 0
 expect settings.link_areas is 0
+key 30 0
+expect settings.link_areas is 1

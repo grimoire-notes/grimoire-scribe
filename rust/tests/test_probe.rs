@@ -70,8 +70,8 @@ fn gesture_keys_follow_the_older_ones() {
         // 2.1's quick sizes: settings_version 4, the pens' widths on the pen-width series; 2.3's small status bar
         // (#329): settings_version 5; the Ink pen (#350): settings_version 6, the default tool, its pen feel after the
         // calligraphy pen's; the Spray (2.4, #388): its pen feel after the Ink pen's; the Shader (2.4, #400): its pen
-        // feel after the Spray's
-        .replace("settings_version=3", "settings_version=6")
+        // feel after the Spray's; the link areas shown (2.5, #699): settings_version 7
+        .replace("settings_version=3", "settings_version=7")
         .replace("current_tool=0\ndraw_tool=0\n", "current_tool=10\ndraw_tool=10\n")
         .replace("calligraphy.smoothing=0.5000\n", concat!(
             "calligraphy.smoothing=0.5000\n",
@@ -112,7 +112,7 @@ fn gesture_keys_follow_the_older_ones() {
     let want = head.as_bytes();
     check!(got.len() > want.len() && &got[..want.len()] == want);
     let tail = String::from_utf8_lossy(&got[want.len().min(got.len())..]).to_string();
-    check!(tail == "gestures=1\nlandscape_fit=1\nhints=0\nlink_areas=0\nstatus_corner=0\nclock_12h=0\nrotation_lock=0\ngesture_new_page=1\nstatus_mode=1\nshapes=1\nshape_hold_ms=550\nshape_quads=1\nshape_round=1\nshape_links=1\nshape_min_mm=10\nwhatsnew_seen=\nwhatsnew_hide=0\nshape_corner=0\nfont=terminess\nrecent_apps=files,share,settings,store\n");
+    check!(tail == "gestures=1\nlandscape_fit=1\nhints=0\nlink_areas=1\nstatus_corner=0\nclock_12h=0\nrotation_lock=0\ngesture_new_page=1\nstatus_mode=1\nshapes=1\nshape_hold_ms=550\nshape_quads=1\nshape_round=1\nshape_links=1\nshape_min_mm=10\nwhatsnew_seen=\nwhatsnew_hide=0\nshape_corner=0\nfont=terminess\nrecent_apps=files,share,settings,store\n");
     // (undotted: no key before its "=" has a dot)
     for line in tail.lines() {
         let key = line.split('=').next().unwrap_or("");

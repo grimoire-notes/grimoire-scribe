@@ -1877,12 +1877,10 @@ tap panel bar.close
 wait 300
 expect editor.bar is 0
 expect editor.page is 3
-# the eye, from the bar's Areas: its tip, and the dotted boxes with the numbers of the rows
+# the eye and the bar's Areas: the dotted boxes, there from the start, off and on again
 pen leave
 wait 1100
 swipe 2 930 1300 0 -400
-wait 300
-tap panel bar.areas
 wait 300
 expect settings.link_areas is 1
 expect editor.areas is 2
@@ -1891,6 +1889,9 @@ wait 4300
 tap panel bar.areas
 wait 300
 expect settings.link_areas is 0
+tap panel bar.areas
+wait 300
+expect settings.link_areas is 1
 # Go to opens Find over the bar: a number, a page there is not, a name that matches nothing, names
 tap panel bar.close
 tap panel pages
@@ -1992,7 +1993,7 @@ expect settings.landscape_fit is 1
 tap panel display.done
 wait 300
 expect editor.modal is none
-expect settings.link_areas is 0
+expect settings.link_areas is 1
 # Smart shapes and the map in every language/theme, upright and sideways.
 pentap panel shapes
 wait 100

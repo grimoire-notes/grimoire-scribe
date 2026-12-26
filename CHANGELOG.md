@@ -37,6 +37,9 @@
 - New texts: the builder, its blocks and their settings, the presets and their captions, month and weekday names and
   date formats, the New planner sheet, "Custom layout...", "Changed %d pages" and "From the planner (%d)"; Spanish
   has them, Japanese and Polish show them in English until their translator's text comes.
+- **Link areas are shown from the start** (#699). A link leaves no ink, so its area is outlined with fine dots: where a tap goes
+  there. The dots are on the screen only, never on the page, in an export or on the shared pages. The update turns them on once;
+  Areas in the Links bar turns them off, and they stay off.
 - **Share asks for a pairing code** (#422). The first time a browser connects, Share asks for the six-digit code the
   Share screen shows under the address; a phone that scans the QR code pairs at once. Each code works once and for
   five minutes, and a wrong one makes the next wait longer. A paired browser stays paired from the same network

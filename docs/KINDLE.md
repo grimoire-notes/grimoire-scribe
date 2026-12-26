@@ -507,8 +507,9 @@ level at that moment. A Kindle without a sensor has no such row (the simulator h
 A link is an invisible area of a page that a finger's tap follows; making one leaves no ink. In the
 Links bar, New link (or an add-link button) shows a strip along the bottom: circle what links with the
 pen (a dashed line, gone at the lift), then pick where it goes in "Where does the link go?" (a new page,
-the Index, a recent page, an Index entry, Search or Choose from the pages...). Areas in the bar shows each
-link's area as a dashed box; it is never printed. If you want a visible border, draw it as ordinary ink.
+the Index, a recent page, an Index entry, Search or Choose from the pages...). Each link's area is
+shown as a dotted box, on the screen only; Areas in the bar turns the boxes off and on (they were off at
+first before 2.5). If you want a visible border, draw it as ordinary ink.
 
 Hold a finger on a link for about half a second: a heavy dotted border shows its area and a small card
 beside it offers Rename in the Index, Change where it goes..., Redraw the area and Delete link, over the

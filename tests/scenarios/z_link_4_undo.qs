@@ -87,8 +87,8 @@ expect editor.links is 2 2
 expect editor.redo_kind is
 expect editor.undo_kind is
 storage ok
-# The eye on: a link undo shows in the boxes, one GL16 there, and no toast
-key 30 0
+# The eye on, as it is from the start: a link undo shows in the boxes, one GL16 there, and no toast
+expect settings.link_areas is 1
 wait 3100
 pen leave
 wait 1100
