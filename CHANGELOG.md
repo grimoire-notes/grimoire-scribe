@@ -278,6 +278,9 @@
 - **A new note keeps its title in the Links bar** (#690). A note made from a page at the moment the notes folder was being
   listed dropped out of the list again: its link read "Note not found" and the note picker left it out until the folder
   was next gone through. The note's file was never affected.
+- **Mirror PDFs: the PDF follows its notebook** (#697). A notebook moved, renamed or deleted while its PDF was being written
+  left the PDF in the old folder or under the old name. It now ends where the notebook is, and a deleted notebook gets
+  none.
 - New texts: Find's "No page names or handwriting match.", the Store's tag "Recognizer" and the question before one is
   uninstalled; Spanish has them, Polish and Japanese show them in English until their translator's text comes.
 - **Link to Napture: the first session after pairing** (#621). A computer's first session right after pairing could be
