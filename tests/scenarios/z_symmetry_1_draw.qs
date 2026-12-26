@@ -11,6 +11,8 @@
 # there while the pen is down). The guide (a light dashed line on each centre line) is on the screen only: the page
 # canvas is its strokes drawn afresh with it showing, and a grayscale refresh takes it off clean when Symmetry goes
 # off.
+# (the status bar's time held still: its new minute is a refresh of its own, and would land among those counted)
+clock 1700000000
 wait 300
 tap library add
 tap library add.new-notebook
