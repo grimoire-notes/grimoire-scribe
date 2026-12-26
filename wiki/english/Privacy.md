@@ -9,11 +9,13 @@
 - **Erased ink.** Fully erased strokes are removed by background compaction after a notebook
   closes. A partially erased stroke remains whole in the raw page file; old exporters can show its
   erased parts. Deleted pages and notebooks stay in `grimoire/trash` until you remove them.
-- **Share asks each browser for a code.** The first time a browser connects, it must type the
-  code the Kindle shows (or scan its QR code). The Kindle remembers paired browsers by a digest,
-  never the cookie itself, and forgets one unused for 30 days; **Settings > General > Share over
-  Wi-Fi** forgets them all. **Trusted network** there turns the code off: then anyone on the same
-  network can open Share while the Share screen is open. Nobody can once you leave it.
+- **Share asks each browser for a code, from 2.5 on.** In 2.4 and earlier Share has no password:
+  anyone on the same network can open it while the Share screen is open. From 2.5 on, a browser
+  must type the code the Kindle shows (or scan its QR code) the first time it connects. The Kindle
+  remembers paired browsers by a digest, never the cookie itself, and forgets one unused for 30
+  days; **Settings > General > Share over Wi-Fi** forgets them all. **Trusted network** there turns
+  the code off: then anyone on the same network can open Share while the Share screen is open.
+  Nobody can once you leave it.
 - **`grimoire.log`**, which a bug report asks for, holds no serial number, account, Wi-Fi name or
   network address, and Share notes downloads without notebook or folder names. It never names a
   font of yours either, by file or by family: only sizes, counts and timings.
