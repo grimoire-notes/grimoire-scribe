@@ -1040,10 +1040,10 @@ fn step(x: &mut Index) -> bool {
             }
         }
         // (what the listing did not find is gone now: dropped before the checks, so the caps count only what is
-        // there)
+        // there. A note saved since the pass began may be newer than its folder's listing: it stays, issue #690)
         let before = x.files.len();
-        let found = &p.found;
-        x.files.retain(|f| found.binary_search(&f.rel).is_ok());
+        let (found, saved) = (&p.found, &p.kept);
+        x.files.retain(|f| found.binary_search(&f.rel).is_ok() || saved.contains(&f.rel));
         if x.files.len() != before {
             changed(x);
         }
@@ -1384,6 +1384,10 @@ pub fn ix_page_links_saved(nb: &str, links: &[(u32, String)]) {
         let mut sk = std::mem::take(&mut x.skipped);
         put_book(x, BookEnt { nb: nb.to_string(), stamp, pages }, &mut sk);
         x.skipped = sk;
+        // (a notebook made since the pass listed them: it is one of them, issue #690)
+        if let Some(books) = x.pass.as_mut().and_then(|p| p.books.as_mut()).filter(|b| !b.iter().any(|n| n == nb)) {
+            books.push(nb.to_string());
+        }
     })
 }
 

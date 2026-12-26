@@ -8,8 +8,8 @@ Grimoire is a handwriting notebook app for jailbroken Kindle Scribe. It is free 
 
 - **Device-local only**: All notebooks, notes, and data remain on the Kindle. No data is transmitted to external servers unless the user explicitly initiates Share or Live view, or turns on Link to Napture and pairs a computer.
 - **Jailbreak context**: The app runs on a jailbroken Kindle Scribe. Security relies on the Kindle's own passcode and the sandboxed execution model.
-- **No accounts**: Grimoire has no user accounts or passwords. The Kindle's device passcode guards the device; Share and Live view pair each browser with a code the Kindle shows (since 2.4).
-- **Network exposure**: Share and Live view serve the Kindle's notebooks and screen on the local network via plain HTTP, to paired browsers. Link to Napture, while it is on, keeps the share server up for paired computers, and encrypts everything after pairing.
+- **No accounts**: Grimoire has no user accounts or passwords. The Kindle's device passcode guards the device; Live view pairs each browser with a code the Kindle shows, and from 2.5 on Share does too. In 2.4 and earlier, Share has no code (below).
+- **Network exposure**: Share and Live view serve the Kindle's notebooks and screen on the local network via plain HTTP, to paired browsers (Share in 2.4 and earlier: to any browser on the network). Link to Napture, while it is on, keeps the share server up for paired computers, and encrypts everything after pairing.
  
 ## Core Security Properties
  
@@ -20,7 +20,8 @@ Grimoire is a handwriting notebook app for jailbroken Kindle Scribe. It is free 
 - The passcode reset code `111222777` erases data — never use it to exit Grimoire.
  
 ### Share (Wi-Fi)
-- Share asks for a pairing code the first time a browser connects (since 2.4). The Share screen shows a six-digit code, and its QR code pairs a phone at once. Each code works once and for five minutes.
+- **2.4 and earlier: Share has no password.** Anyone on the same network can open it while the Share screen is open, and nobody once you leave it. Use it only on a network you trust.
+- From 2.5 on, Share asks for a pairing code the first time a browser connects. The Share screen shows a six-digit code, and its QR code pairs a phone at once. Each code works once and for five minutes.
 - A paired browser keeps a cookie that counts only from the network address it paired from. The Kindle keeps a digest of it, never the cookie itself, in `grimoire/share-browsers.ini`. A browser unused for 30 days is forgotten.
 - Settings > General > Share over Wi-Fi lists the paired browsers and forgets them all. Its **Trusted network** switch turns pairing off: then anyone on the same network can open Share while the Share screen is open, as before 2.4.
 - A wrong code costs time: the next code from the same address waits 2 seconds, then 4, 8 and so on, up to a minute. After five wrong codes the code shown changes and waits 30 seconds; the QR code keeps working.
@@ -42,14 +43,14 @@ Grimoire is a handwriting notebook app for jailbroken Kindle Scribe. It is free 
 - The Kindle's build reads no environment override for the Store's address or the device model.
 - The Store's cache of fetched pictures and licenses is held to 1024 files and 64 MB; the oldest go first.
 
-### Signed catalog, signed updates (since 2.4, issue #426)
+### Signed catalog, signed updates (from 2.5 on, issue #426)
 - Grimoire's maintainers sign the Package Store's catalog and every Grimoire release with Ed25519 keys kept offline on their own computers. The public keys are built into Grimoire (`rust/src/maintainer_keys.txt`); a signature by any listed key is accepted. CI builds and checks a release but never holds a private key.
 - A catalog whose signature is missing or does not match is not used. The catalog pins each package to the SHA-256 of its code and to the permissions it declares: a package whose files or permissions differ from those pins is not installed. An update of a package installed from the Store is installed only when it is the build the signed catalog lists.
 - The signed catalog can withdraw a package or one build of it. A withdrawn package stops running at once; its saved data is kept until you remove it, and a withdrawn build cannot be installed again.
 - Settings > Updates offers a Grimoire release only when its signature is valid, and installs only a package whose SHA-256 is the one the signed release gives. KPM installs Grimoire from that verified copy alone: Grimoire takes its own remote feeds out of KPM.
 - The owner's release key has the fingerprint (SHA-256 of the raw 32-byte public key) `be4f72a5db42fc298da5cb16bf9566ee66fb5a969b89c9f1678e21468282fb75`. docs/RELEASING.md, Signing, has how releases are signed and how a key is added.
 
-### Package consent (since 2.4, issue #426)
+### Package consent (from 2.5 on, issue #426)
 - Before a package is installed, its trust page shows where it comes from and what it may do. An update or a package of the same id that changes its permissions, its source or its author asks again and shows what changed; an older version is called out. Updates that change none of those install without asking.
 - Saved data stays with the source it came from: a package of the same id from another source never receives it. Uninstall asks whether to delete the saved data (the default) or keep it; kept data returns only to a later install from the same source.
 - Installing from a repository address and from the `packages/import` folder needs **Developer mode** (Settings > System), off by default. A package found in `packages/import` is shown on its trust page and installed only when you tap Install.

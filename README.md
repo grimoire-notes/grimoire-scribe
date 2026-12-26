@@ -42,10 +42,10 @@ considered stable): see [Supernote](#supernote).</sub>
 The pages above were drawn on a Kindle Scribe in Grimoire; the last picture is Live view, the
 Kindle's screen in a computer's browser as you write.
 
-> **Pre-release 2.4.0-beta.1.** The first beta of 2.4: Grimoire is in daily use on a Kindle Scribe, and
-> every build passes several hundred automated checks, but it is a beta: it autosaves every stroke and
-> keeps damaged files instead of overwriting them, and you should still copy your notebooks off now and
-> then (Share makes that one click).
+> **2.4.0** is the current release. It is in daily use on a Kindle Scribe and passed several hundred
+> automated checks. Grimoire saves your page when the pen rests for about two seconds and when you leave
+> the page, and it puts a damaged file aside instead of writing over it. Still copy your notebooks off now
+> and then (Share makes that one click).
 
 ## Why Grimoire
 

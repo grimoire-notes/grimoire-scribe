@@ -37,7 +37,7 @@ env:
 #   unit         make test, its two halves at once
 #   scenarios    make scenarios in SCENARIO_SHARDS shards (whole # root: chains, balanced by
 #                tests/scenario-times.txt), each running its scenarios several at once
-#   l10n         make l10n-check
+#   l10n         make l10n-check, in three jobs by language
 #   host-checks  make host-checks: the late-timer scenarios, the share server, Live view, Bluetooth,
 #                mirror cleanup, the pages cache, the exporter
 #   package      the Kindle build, the zip and every check of it, the KPM package, the KOReader
@@ -200,11 +200,24 @@ jobs:
           overwrite: true
 
   l10n:
-    # make l10n-check, without the English Gothic run of y_all_screens.qs, which a shard made.
+    # make l10n-check, without the English Gothic run of y_all_screens.qs, which a shard made. One runner does not get
+    # through all of it in its time: English and Spanish are checked in every font, and the others in the themes alone
+    # (`rest`: whatever else po/ has, so that a language more is checked without a word here).
     needs: [changes, build-host]
     if: needs.changes.outputs.code == 'true'
     runs-on: ${{ needs.changes.outputs.host }}
-    timeout-minutes: 30
+    # (28 minutes for Spanish on 2026-12-25; each screen more adds to it)
+    timeout-minutes: 50
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: en
+            langs: en
+          - name: es
+            langs: es
+          - name: rest
+            langs: ''
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -227,11 +240,13 @@ jobs:
       - name: The languages
         run: |
           chmod +x build/host/*
-          make -o build/host/grimoire-headless l10n-check L10N_SKIP=en-gothic
+          langs="${{ matrix.langs }}"
+          [ -n "$langs" ] || langs=$(cd po && ls *.mo | sed 's/\.mo$//' | grep -vx es | xargs)
+          make -o build/host/grimoire-headless l10n-check L10N_SKIP=en-gothic L10N_LANGS="$langs"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: failure()
         with:
-          name: l10n-logs
+          name: l10n-logs-${{ matrix.name }}
           path: build/scen-logs/
           retention-days: 7
           overwrite: true
