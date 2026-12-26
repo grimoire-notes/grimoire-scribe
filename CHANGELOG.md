@@ -275,6 +275,9 @@
 - **Link: one device no longer keeps a paired computer from being found** (#686). A device on the same network that sent
   without a pause used up what the finder reads in a second, and a computer's question in that second was dropped. What
   an address sends beyond its own share now takes nothing from the rest.
+- **A new note keeps its title in the Links bar** (#690). A note made from a page at the moment the notes folder was being
+  listed dropped out of the list again: its link read "Note not found" and the note picker left it out until the folder
+  was next gone through. The note's file was never affected.
 - New texts: Find's "No page names or handwriting match.", the Store's tag "Recognizer" and the question before one is
   uninstalled; Spanish has them, Polish and Japanese show them in English until their translator's text comes.
 - **Link to Napture: the first session after pairing** (#621). A computer's first session right after pairing could be
