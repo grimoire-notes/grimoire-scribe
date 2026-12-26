@@ -1427,27 +1427,58 @@ fn mirror_sweep(mirror_dir: &str) {
     }
 }
 
+/// Where a notebook's mirror belongs, by its name and folder as they are on the disk now; `known`, the place it was known to have, while its
+/// file does not read. None: the notebook is not there any more.
+fn mirror_place(id: &str, mirror_dir: &str, known: &str) -> Option<String> {
+    let mut nb = Box::<NotebookInfo>::default();
+    if store_load_info(id, &mut nb) != 0 {
+        let mut dir = String::new();
+        let there = store_notebook_dir(id, &mut dir, 800) == 0 && std::fs::symlink_metadata(&dir).is_ok();
+        return there.then(|| known.to_string());
+    }
+    let mut path = String::new();
+    export_mirror_path(&nb, mirror_dir, &mut path, 1000);
+    Some(path)
+}
+
+/// The finished mirror `tmp`, begun for `path`, put where its notebook's belongs now: another place if the notebook was renamed or moved
+/// while its pages were drawn. The Library moves the PDF it finds as it moves the notebook (library.rs mirror_follow), and does so after
+/// the notebook's own file says the new place: so that place is asked again once the PDF stands, and whichever of the two comes last sees
+/// what the other did. None: it could not be put there, or the notebook is gone, and its PDF with it.
+fn mirror_put(id: &str, tmp: &str, path: &str, mirror_dir: &str) -> Option<String> {
+    let (mut at, mut known) = (tmp.to_string(), path.to_string());
+    for _ in 0..10 {
+        let Some(to) = mirror_place(id, mirror_dir, &known) else { break };
+        if to == at {
+            return Some(at);
+        }
+        if to.rsplit_once('/').is_some_and(|(dir, _)| mkdir_p(dir) != 0) {
+            break;
+        }
+        match std::fs::rename(&at, &to) {
+            Ok(()) => (at, known) = (to.clone(), to),
+            // (it stood in its old place for a moment, and the Library has moved it on)
+            Err(e) if at != tmp && e.kind() == std::io::ErrorKind::NotFound => return Some(to),
+            Err(_) => break,
+        }
+    }
+    let _ = std::fs::remove_file(&at);
+    None
+}
+
 /// Writes the mirror <mirror_dir>/<folder>/<name>.pdf atomically. 0 on success. It holds the notebook's
 /// mirror lock for the whole job (pdf_mirror_lock: a mirror an earlier run left running finishes first),
 /// is made into its own `<name>.pdf.<pid>.tmp` as its pages are drawn (or found in the page-stream cache,
 /// pdfcache.rs, which a finished mirror brings up to date and prunes), then synced and renamed over the
-/// old one, and the folder synced. The temporary files of mirrors that were killed are swept.
+/// old one, where the notebook is by then (mirror_put), and the folder synced. The temporary files of
+/// mirrors that were killed are swept.
 pub fn export_mirror_pdf(nb: &NotebookInfo, dpi: f32, mirror_dir: &str) -> i32 {
-    let mut sf = String::new();
-    let mut sn = String::new();
-    let mut dir = String::new();
     let mut path = String::new();
-    export_safe_name(nb.name.as_str(), &mut sn, STORE_NAME_LEN);
-    if !nb.folder.is_empty() {
-        export_safe_name(nb.folder.as_str(), &mut sf, STORE_NAME_LEN);
-        csnprintf!(&mut dir, 800, "%s/%s", mirror_dir, &sf);
-    } else {
-        csnprintf!(&mut dir, 800, "%s", mirror_dir);
-    }
-    if mkdir_p(&dir) != 0 {
+    export_mirror_path(nb, mirror_dir, &mut path, 1000);
+    let folder_of = |p: &str| p.rsplit_once('/').map_or(String::new(), |(d, _)| d.to_string());
+    if mkdir_p(&folder_of(&path)) != 0 {
         return -1;
     }
-    csnprintf!(&mut path, 1000, "%s/%s.pdf", &dir, &sn);
     let lock = pdf_mirror_lock(nb.id.as_str());
     mirror_sweep(mirror_dir);
     let tmp = mirror_tmp(&path);
@@ -1455,12 +1486,19 @@ pub fn export_mirror_pdf(nb: &NotebookInfo, dpi: f32, mirror_dir: &str) -> i32 {
     let rc = export_notebook_pdf_to(nb, dpi, &mut sink, PdfCacheMode::ReadWrite, None);
     let ok = rc == 0 && sink.sync();
     drop(sink);
-    if !ok || std::fs::rename(&tmp, &path).is_err() {
+    let put = if ok {
+        mirror_put(nb.id.as_str(), &tmp, &path, mirror_dir)
+    } else {
         let _ = std::fs::remove_file(&tmp);
-        return -1;
+        None
+    };
+    if put.as_ref().is_none_or(|p| folder_of(p) != folder_of(&path)) {
+        // (the folder it was begun in, which the Library could not take away with the temporary file in it)
+        export_mirror_prune_folder(nb.folder.as_str(), mirror_dir);
     }
+    let Some(put) = put else { return -1 };
     // (the rename made durable, as write_file_atomic does: best effort)
-    if let Ok(d) = std::fs::File::open(&dir) {
+    if let Ok(d) = std::fs::File::open(folder_of(&put)) {
         let _ = d.sync_all();
     }
     pdf_cache_prune(nb);
