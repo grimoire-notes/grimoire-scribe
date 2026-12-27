@@ -75,19 +75,14 @@ pub const FS_BANK_PUMP: usize = 64;
 /// is written as format 1: the file format's edge, so this stays 10 whatever fs_cap uses.
 pub const FS_BANK_PAD: i32 = 10;
 /// The same margin for a shape of several turns (an undo arrow, a loop, a Z, a spiral), 10 until
-/// issue #710. Measured (test_fingershape's second_try_full, and twice with other recordings and
-/// strokes): at 4 every such shape fires for under 3 accidental strokes in 10,000, the rate issue
-/// #534 states, each time; at 2 an undo arrow and a question mark were over it once, at 0 a question
-/// mark every time. A draw in a hurry fires at the first try up to 9 points in 100 more often than at
-/// 10. A deliberate scribble fires more often too: no cap was ever meant to bound those. One-turn
-/// shapes are about at that rate or over it with 10 (an L, a U and a check mark over), and keep it.
-pub const FS_TURNS_PAD: i32 = 4;
-/// A second try and a repeat (fs_ease, issue #710) fire within the slip distance plus this, not the
-/// slip distance less a margin. The shape's own threshold is too wide: accidents come in runs (a hand
-/// that shifts makes two or three alike), and held to it an L fires in over 2 runs in 100 and a check
-/// mark in over 1 (test_fingershape's second_try_full). The limit is 1 run in 1000: with 4 the worst
-/// shape, a question mark, is at 0.7, and with 6 it and an L are at 0.95, which leaves no margin.
-pub const FS_EASE_SLACK: i32 = 4;
+/// issue #710. Measured on synthetic writers, each recording by itself too, as a person records a
+/// shape once (test_fingershape's second_try_full, 242 recordings of such shapes): with 6 they fire on
+/// average for at most 2.0 accidental strokes in 10,000, and 4 recordings are over the 3 that issue
+/// #534 states, the worst, an undo arrow, at 6.2. With 10 it is 3 recordings, that arrow at 4.3; with
+/// 4 it is 14. A draw in a hurry fires at the first try up to 7 points in 100 more often than at 10. A
+/// deliberate scribble fires more often too: no cap was ever meant to bound those. One-turn shapes
+/// average up to 14 in 10,000 with 10 already (a check mark, a U, an L), and keep it.
+pub const FS_TURNS_PAD: i32 = 6;
 /// How long after a draw's lift the next one may land and still be its second try or its repeat, ms.
 pub const FS_EASE_MS: u32 = 5000;
 /// The least a slip-capped threshold falls to (issue #534): a shape whose slip distance is 46 or
@@ -1463,16 +1458,28 @@ pub fn fs_prepare(g: &mut FsGesture, samples: &[FsSample]) {
 /// accidental fires per 10,000 accidental strokes, and recognition 95-99% against 70-86% at
 /// FS_STRICT_T). A one-turn gesture fires only for a one-turn draw (fs_match).
 pub fn fs_cap(g: &FsGesture) -> i32 {
-    let pad = if g.turn > 0 { FS_BANK_PAD } else { FS_TURNS_PAD };
+    capped(g, if g.turn > 0 { FS_BANK_PAD } else { FS_TURNS_PAD })
+}
+
+fn capped(g: &FsGesture, pad: i32) -> i32 {
     g.thr.min((g.slip - pad - 1).max(FS_STRICT_T))
 }
 
-/// The distance within which a gesture fires for a second try or a repeat (FsRecent, issue #710):
-/// min(T_g, max(slip + FS_EASE_SLACK, FS_STRICT_T)), never under fs_cap. A shape that no slip comes
-/// near has nothing to gain (both are T_g), and one that a slip comes within 31 of (most check marks
-/// and Us) stays as strict as it was.
+/// The distance within which a gesture fires for a second try or a repeat (FsRecent, issue #710): its
+/// cap with no margin, so any draw nearer to it than the nearest slip-bank path is. A shape that no
+/// slip comes near has nothing to gain (both are T_g), and one that a slip comes within 36 of (most
+/// check marks and Us) stays as strict as it was.
+///
+/// Its own threshold would be too wide: accidents come in runs (a hand that shifts makes two or three
+/// alike), and held to it an L fires in about 3 such runs in 100 and a check mark in 1 or 2. The limit
+/// is 1 run in 1000 for every recording, not only on average (test_fingershape's second_try_full, 384
+/// recordings): the worst, a seven, is at 0.92, and with a bound 2 further out it, an L and a question
+/// mark are over the limit. The worst case is one accident right after a draw the person wanted, which
+/// no run shows: the worst recording of several turns, a question mark, fires for 10.2 such strokes in
+/// 10,000 (2.7 at the first try; the worst undo arrow 8.0, 4.6 at the first), the worst of one turn, an
+/// L, for 23.1, as at its first try.
 pub fn fs_ease(g: &FsGesture) -> i32 {
-    g.thr.min((g.slip + FS_EASE_SLACK).max(FS_STRICT_T))
+    capped(g, 0)
 }
 
 /// The medoid sample: the one nearest the others in all, which the row's thumbnail draws.

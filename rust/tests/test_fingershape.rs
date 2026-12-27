@@ -945,7 +945,7 @@ const ONE_TURN_CLASS: [(i32, i32, u8, [(i32, i32, bool); 3]); 12] = [
 
 fn slip_distance() {
     // The walk before Use: the least D_g of any bank path, and that path. It refuses nothing; every
-    // shape is capped at its slip distance - 11, or - 5 with several turns (floor 35), which leaves
+    // shape is capped at its slip distance - 11, or - 7 with several turns (floor 35), which leaves
     // T_g wherever the bank check before issue #534 passed: the one-turn shapes near a slip at 35,
     // the C (66) at 55.
     let mut got = Vec::new();
@@ -1124,7 +1124,7 @@ const V_WIDE: Option<(i32, i32, i32, FsReason)> = Some((112, 36, 121, FsReason::
 const V_SLIP: Option<(i32, i32, i32, i32)> = Some((84, 37, 35, 82));
 
 fn match_slip_cap() {
-    // Shapes a slip comes near: the threshold capped at the slip distance - 5 for several turns
+    // Shapes a slip comes near: the threshold capped at the slip distance - 7 for several turns
     // (FS_TURNS_PAD, issue #710), - 11 for one.
     let mut got = Vec::new();
     for (k, name) in ["question", "two", "star", "seven", "zigzag"].iter().enumerate() {
@@ -1172,13 +1172,13 @@ fn match_slip_cap() {
     check!(slipped == QUESTION_SLIP && fired == QUESTION_FIRED);
 }
 const SLIP_CAPS: [(i32, i32, usize, i32, bool, u8); 5] = [
-    (70, 66, 738, 61, false, FS_OPEN),
+    (70, 66, 738, 59, false, FS_OPEN),
     (86, 104, 1536, 86, false, FS_OPEN),
-    (87, 83, 1130, 78, false, FS_CLOSED),
+    (87, 83, 1130, 76, false, FS_CLOSED),
     (70, 43, 846, 35, true, FS_OPEN),
-    (77, 83, 1125, 77, false, FS_OPEN),
+    (77, 83, 1125, 76, false, FS_OPEN),
 ];
-const QUESTION_SLIP: Option<(u32, i32)> = Some((72, 62));
+const QUESTION_SLIP: Option<(u32, i32)> = Some((2, 60));
 const QUESTION_FIRED: Option<(u32, i32)> = Some((0, 15));
 
 fn closure_filter() {
@@ -2335,7 +2335,10 @@ const CORPUS_FULL_SLIPS: [(&str, u32, u32); 7] = [
 
 /// Twelve draws of one undo shape as grimoire.log had them on a tablet (issue #710), each the second
 /// of its lift and its distance: threshold 92, cap 71 then, so slip distance 82, and the second
-/// nearest shape out of range every time. Seven of the twelve were refused.
+/// nearest shape out of range every time. Seven of the twelve were refused. They are the draws that
+/// were compared with a shape: one that a gate refused (too small, paused, too slow, tangled) left no
+/// line in the log then, and it would have ended a second try. So the counts below are the most this
+/// morning's draws can say for the rules, not what the person got.
 const UNDO_DRAWS: [(u32, i32); 12] = [
     (0, 54), (293, 74), (295, 84), (303, 81), (304, 74), (306, 70), (381, 70), (383, 60), (1018, 92), (1080, 74), (1082, 105), (1083, 50),
 ];
@@ -2348,7 +2351,7 @@ fn numbers_only(thr: i32, slip: i32, turn: i32) -> FsGesture {
 }
 
 fn second_try_numbers() {
-    // The decision alone, for a shape of several turns (cap 77 with FS_TURNS_PAD) and for one of one
+    // The decision alone, for a shape of several turns (cap 75 with FS_TURNS_PAD) and for one of one
     // turn (cap 71 as it was). A draw lands 700 ms before its lift.
     let mut got = Vec::new();
     for turn in [0, 200] {
@@ -2368,12 +2371,12 @@ fn second_try_numbers() {
         eprintln!("  turn {turn}: cap {} ease {} fired {fired:?}", fs_cap(&g), fs_ease(&g));
         got.push((fs_cap(&g), fs_ease(&g), fired));
     }
-    use FsEase::{Again, None as No, SecondTry};
-    // several turns: nine of twelve. The 74s fire at once, the 84 right after one as a repeat; 81,
-    // eight seconds after the last fire, and 92, alone, are refused, and 105 is no shape's.
-    check!(got[0] == (77, 86, vec![(0, No), (293, No), (295, Again), (304, No), (306, No), (381, No), (383, No), (1080, No), (1083, No)]));
-    // one turn: seven of twelve. The 84 and the 74 fire as second tries of the 74 and the 81.
-    check!(got[1] == (71, 86, vec![(0, No), (295, SecondTry), (304, SecondTry), (306, No), (381, No), (383, No), (1083, No)]));
+    use FsEase::{None as No, SecondTry};
+    // several turns: eight of twelve, five before. The 74s fire at once; 84 and 92 are past the nearest
+    // slip, 81 comes eight seconds after the draw before it, and 105 is no shape's.
+    check!(got[0] == (75, 81, vec![(0, No), (293, No), (304, No), (306, No), (381, No), (383, No), (1080, No), (1083, No)]));
+    // one turn: six of twelve. The 74 a second after the 81 fires as its second try.
+    check!(got[1] == (71, 81, vec![(0, No), (304, SecondTry), (306, No), (381, No), (383, No), (1083, No)]));
 }
 
 fn recent_after() {
@@ -2386,7 +2389,7 @@ fn recent_after() {
     let none = FsRecent::default();
     check!(fs_recent_ease(&none, 0) == FsEase::None && fs_recent_ease(&none, 3000) == FsEase::None);
     // Slip starts a second try, a fire a repeat, for FS_EASE_MS from the lift to the next landing.
-    let slip = of(&none, 80, 7, 1000);
+    let slip = of(&none, 78, 7, 1000);
     check!((slip.ease, slip.action) == (FsEase::SecondTry, 7));
     check!(fs_recent_ease(&slip, 1500 + FS_EASE_MS) == FsEase::SecondTry && fs_recent_ease(&slip, 1501 + FS_EASE_MS) == FsEase::None);
     let fired = of(&none, 60, 7, 1000);
@@ -2405,7 +2408,7 @@ fn recent_after() {
         check!(fs_recent_after(&slip, &FsMatch { why, ..m(60, cap) }.unfired(), 7, 3000, 3500) == none);
     }
     // The clock wraps.
-    let late = of(&none, 80, 7, u32::MAX - 100);
+    let late = of(&none, 78, 7, u32::MAX - 100);
     check!(fs_recent_ease(&late, 2000) == FsEase::SecondTry && fs_recent_ease(&late, 399 + FS_EASE_MS + 1) == FsEase::None);
 }
 
@@ -2474,7 +2477,7 @@ fn eased_match() {
         }
     }
 }
-const EASED_MATCH: (i32, i32, i32, i32) = (4775, 15, 53, 5);
+const EASED_MATCH: (i32, i32, i32, i32) = (4779, 11, 61, 5);
 
 type Pt = (i32, i32);
 
@@ -2593,46 +2596,60 @@ fn rec_ease(name: &str, loose: bool, seed: u32) -> Option<FsGesture> {
     (ss.len() == 3 && !fs_hook(&g)).then_some(g)
 }
 
-/// The pads fs_cap was measured with, and the slacks fs_ease was (the last: the threshold itself).
+/// The pads fs_cap was measured with, and the bounds a second try was, each from the slip distance (the
+/// last: the threshold itself).
 const PADS: [i32; 6] = [10, 8, 6, 4, 2, 0];
-const SLACKS: [i32; 6] = [0, 2, 3, 4, 6, 1000];
-/// FS_TURNS_PAD's and FS_EASE_SLACK's places in them.
-const PAD: usize = 3;
-const SLACK: usize = 3;
+const BOUNDS: [i32; 6] = [-3, -1, 1, 3, 5, 1000];
+/// FS_TURNS_PAD's and fs_ease's places in them.
+const PAD: usize = 2;
+const BOUND: usize = 1;
 const EASE_SHAPES: [&str; 16] =
     ["undo 1", "undo 2", "undo 3", "undo 4", "alpha", "e", "spiral", "Z", "question", "star", "zigzag", "check", "V", "L", "U", "seven"];
 
-/// What ease_run counts for a shape, added up over its recordings.
+/// What ease_run counts for one recording of a shape.
 #[derive(Clone, Default)]
 struct EaseCount {
-    recordings: u32,
+    g: FsGesture,
     /// accidental strokes compared, and fired at the first try by pad; scribbles apart (a deliberate
     /// stroke, which the design leaves unbounded)
     slips: [u32; 2],
     slip_fired: [[u32; 6]; 2],
+    /// the same accidental strokes, each taken for the first one after a draw the person wanted, that
+    /// fire by bound: the most one stroke can do
+    wanted: [u32; 6],
     /// hurried draws, and fired at the first try by pad
     draws: u32,
     draw_fired: [u32; 6],
-    /// runs of alike accidental strokes (swipes to scrubs, then scribbles); those that fire at the
-    /// first try; those where a stroke past the cap fires as a second try, as a repeat, as either, by
-    /// slack
+    /// runs of alike accidental strokes (swipes to scrubs, then scribbles), and those where a stroke
+    /// past the cap fires as a second try or a repeat, by bound
     runs: [u32; 2],
-    run_first: u32,
-    second: [[u32; 6]; 2],
-    again: [[u32; 6]; 2],
-    either: [[u32; 6]; 2],
-    /// accidental strokes right after one refused as Slip or fired, and how many of them fire
-    after: u32,
-    after_fired: u32,
+    eased: [[u32; 6]; 2],
     /// hurried draws right after a hurried draw refused as Slip: all, fired by the cap, by fs_ease
     tries: [u32; 3],
 }
 
-fn ease_run(per_kind: u32, recordings: u32, draws: u32) -> Vec<(&'static str, EaseCount)> {
+impl EaseCount {
+    /// The same counts of another recording, added to these (the rate over both: an average).
+    fn add(&mut self, o: &EaseCount) {
+        let sum = |a: &mut [u32], b: &[u32]| a.iter_mut().zip(b).for_each(|(x, y)| *x += y);
+        for i in 0..2 {
+            sum(&mut self.slip_fired[i], &o.slip_fired[i]);
+            sum(&mut self.eased[i], &o.eased[i]);
+        }
+        sum(&mut self.slips, &o.slips);
+        sum(&mut self.wanted, &o.wanted);
+        self.draws += o.draws;
+        sum(&mut self.draw_fired, &o.draw_fired);
+        sum(&mut self.runs, &o.runs);
+        sum(&mut self.tries, &o.tries);
+    }
+}
+
+fn ease_run(per_kind: u32, recordings: u32, draws: u32, seed: u32) -> Vec<(&'static str, Vec<EaseCount>)> {
     // An accident is slip_fires's; a run is three of one path, each turned, stretched, scaled, hooked
     // and pulled out of shape a little on its own, all within the time a second try has.
     let (mut slips, mut runs) = (Vec::new(), Vec::new());
-    let (mut r, mut q) = (Rng::new(302), Rng::new(777));
+    let (mut r, mut q) = (Rng::new(302 + seed), Rng::new(777 + seed));
     for &kind in SLIPS {
         let scribble = (kind == "scribble") as usize;
         for k in 0..per_kind {
@@ -2668,78 +2685,68 @@ fn ease_run(per_kind: u32, recordings: u32, draws: u32) -> Vec<(&'static str, Ea
             }
         }
     }
-    let one = |name: &'static str| {
-        let mut c = EaseCount::default();
-        for k in 0..recordings {
-            let Some(g) = rec_ease(name, k > 0, 900 + 17 * k) else { continue };
-            c.recordings += 1;
-            // (every other check passed, and the distance: the caps are then only compared)
-            let mut wide = g;
-            wide.slip = FS_SLIP_FAR;
-            let of = |s: &FsSample| {
-                let m = fs_match(s, &[wide], &mut none);
-                (m.why, m.d1)
-            };
-            let (cap, ease) = (fs_cap(&g), fs_ease(&g));
-            check!(PADS[PAD] == FS_TURNS_PAD && SLACKS[SLACK] == FS_EASE_SLACK);
-            let caps = PADS.map(|p| g.thr.min((g.slip - p - 1).max(FS_STRICT_T)));
-            let eases = SLACKS.map(|p| g.thr.min((g.slip + p).max(FS_STRICT_T)));
-            for (scribble, s) in &slips {
-                c.slips[*scribble] += 1;
-                let (why, d1) = of(s);
-                for i in 0..6 {
-                    c.slip_fired[*scribble][i] += (why == FsReason::None && d1 <= caps[i]) as u32;
-                }
-            }
-            for (scribble, run) in &runs {
-                c.runs[*scribble] += 1;
-                let v: Vec<(FsReason, i32)> = run.iter().map(of).collect();
-                c.run_first += (*scribble == 0 && v.iter().any(|&(w, d)| w == FsReason::None && d <= cap)) as u32;
-                for (i, &wider) in eases.iter().enumerate() {
-                    let (mut recent, mut second, mut again) = (FsRecent::default(), false, false);
-                    for (j, &(why, d1)) in v.iter().enumerate() {
-                        let t = 1000 * j as u32;
-                        let was = fs_recent_ease(&recent, t);
-                        let bound = if was == FsEase::None { cap } else { wider };
-                        let m = decided(why, d1, bound, &g);
-                        if i == SLACK && *scribble == 0 && was != FsEase::None {
-                            c.after += 1;
-                            c.after_fired += m.fired.is_some() as u32;
-                        }
-                        second |= m.eased && was == FsEase::SecondTry;
-                        again |= m.eased && was == FsEase::Again;
-                        recent = fs_recent_after(&recent, &m, 1, t, t + 500);
-                    }
-                    c.second[*scribble][i] += second as u32;
-                    c.again[*scribble][i] += again as u32;
-                    c.either[*scribble][i] += (second || again) as u32;
-                }
-            }
-            let path = ease_path(name);
-            let mut r = Rng::new(5000 + k);
-            let mut slipped = false;
-            for j in 0..draws {
-                let d = vary_ease(&mut r, true, j);
-                let Some(s) = sample_of(&warp(&path, 330, &mut r), &d, FsMode::Runtime) else { continue };
-                let (why, d1) = of(&s);
-                let ok = why == FsReason::None;
-                c.draws += 1;
-                for i in 0..6 {
-                    c.draw_fired[i] += (ok && d1 <= caps[i]) as u32;
-                }
-                if slipped {
-                    c.tries[0] += 1;
-                    c.tries[1] += (ok && d1 <= cap) as u32;
-                    c.tries[2] += (ok && d1 <= ease) as u32;
-                }
-                slipped = ok && d1 > cap;
+    let one = |name: &'static str, k: u32| {
+        let g = rec_ease(name, k > 0, 900 + 17 * k + 1000 * seed)?;
+        let mut c = EaseCount { g, ..Default::default() };
+        // (every other check passed, and the distance: the caps are then only compared)
+        let mut wide = g;
+        wide.slip = FS_SLIP_FAR;
+        let of = |s: &FsSample| {
+            let m = fs_match(s, &[wide], &mut none);
+            (m.why, m.d1)
+        };
+        let (cap, ease) = (fs_cap(&g), fs_ease(&g));
+        let within = |d: i32| g.thr.min((g.slip + d).max(FS_STRICT_T));
+        let caps = PADS.map(|p| within(-p - 1));
+        let bounds = BOUNDS.map(within);
+        check!(PADS[PAD] == FS_TURNS_PAD && bounds[BOUND] == ease && cap == if g.turn > 0 { caps[0] } else { caps[PAD] });
+        for (scribble, s) in &slips {
+            c.slips[*scribble] += 1;
+            let (why, d1) = of(s);
+            for i in 0..6 {
+                c.slip_fired[*scribble][i] += (why == FsReason::None && d1 <= caps[i]) as u32;
+                c.wanted[i] += (*scribble == 0 && why == FsReason::None && d1 <= bounds[i].max(cap)) as u32;
             }
         }
-        (name, c)
+        for (scribble, run) in &runs {
+            c.runs[*scribble] += 1;
+            let v: Vec<(FsReason, i32)> = run.iter().map(of).collect();
+            for (i, &wider) in bounds.iter().enumerate() {
+                let (mut recent, mut eased) = (FsRecent::default(), false);
+                for (j, &(why, d1)) in v.iter().enumerate() {
+                    let t = 1000 * j as u32;
+                    let bound = if fs_recent_ease(&recent, t) == FsEase::None { cap } else { wider };
+                    let m = decided(why, d1, bound, &g);
+                    eased |= m.eased;
+                    recent = fs_recent_after(&recent, &m, 1, t, t + 500);
+                }
+                c.eased[*scribble][i] += eased as u32;
+            }
+        }
+        let path = ease_path(name);
+        let mut r = Rng::new(5000 + k + seed);
+        let mut slipped = false;
+        for j in 0..draws {
+            let d = vary_ease(&mut r, true, j);
+            let Some(s) = sample_of(&warp(&path, 330, &mut r), &d, FsMode::Runtime) else { continue };
+            let (why, d1) = of(&s);
+            let ok = why == FsReason::None;
+            c.draws += 1;
+            for i in 0..6 {
+                c.draw_fired[i] += (ok && d1 <= caps[i]) as u32;
+            }
+            if slipped {
+                c.tries[0] += 1;
+                c.tries[1] += (ok && d1 <= cap) as u32;
+                c.tries[2] += (ok && d1 <= ease) as u32;
+            }
+            slipped = ok && d1 > cap;
+        }
+        Some(c)
     };
     std::thread::scope(|sc| {
-        let hs: Vec<_> = EASE_SHAPES.iter().map(|&name| sc.spawn(|| one(name))).collect();
-        hs.into_iter().map(|h| h.join().unwrap()).collect()
+        let hs: Vec<_> = EASE_SHAPES.iter().map(|&name| (name, sc.spawn(move || (0..recordings).filter_map(|k| one(name, k)).collect()))).collect();
+        hs.into_iter().map(|(name, h)| (name, h.join().unwrap())).collect()
     })
 }
 
@@ -2751,61 +2758,129 @@ fn decided(why: FsReason, d1: i32, bound: i32, g: &FsGesture) -> FsMatch {
     FsMatch { fired, why, best: 0, d1, thr: g.thr, d2: FS_FAR + 1, ratio: 2000, g_ratio: 2000, cap: fs_cap(g), eased: fired.is_some() && d1 > fs_cap(g) }
 }
 
-/// Where FS_TURNS_PAD and FS_EASE_SLACK come from (issue #710), with the limits they keep: a shape of
-/// several turns fires for at most 3 accidental strokes in 10,000 at the first try, and any shape in
-/// at most 1 run of alike accidents in 1000 as a second try or a repeat. Every stroke of a run lands
-/// in time for that, so the figures hold for any FS_EASE_MS. Too slow for the debug run:
+/// Where FS_TURNS_PAD and fs_ease come from (issue #710), with the limits they keep, over three sets of
+/// writers. A person records a shape once, so a rate is taken for each recording too, not only for the
+/// average over a shape's eight:
+/// - at the first try a shape of several turns fires on average for at most 3 accidental strokes in
+///   10,000, the rate issue #534 states, and at most 1 recording in 50 is over that, none over 7;
+/// - every recording, of one turn or several, fires in at most 1 run of alike accidents in 1000 as a
+///   second try or a repeat.
+///
+/// Every stroke of a run lands in time for that, so the figures hold for any FS_EASE_MS. One accident
+/// right after a draw the person wanted has no limit of its own: it is printed, with the worst
+/// recording. Too slow for the debug run:
 ///   cargo test --release --test test_fingershape -- --ignored second_try_full --nocapture
 #[test]
 #[ignore]
 fn second_try_full() {
-    let counts = ease_run(12_000, 8, 2_000);
-    let per = |x: u32, n: u32, of: f64| x as f64 * of / n.max(1) as f64;
-    let row = |v: &[u32], n: u32, of: f64| v.iter().map(|&x| format!("{:6.2}", per(x, n, of))).collect::<Vec<_>>().join(" ");
-    eprintln!("\npads {PADS:?}, slacks {SLACKS:?}");
+    let row = |v: &[u32], n: u32, of: f64| v.iter().map(|&x| format!("{:6.2}", x as f64 * of / n.max(1) as f64)).collect::<Vec<_>>().join(" ");
+    // (the place of the pad fs_cap uses, and of the bound)
+    let pad = |o: &EaseCount| if o.g.turn > 0 { 0 } else { PAD };
+    let bound = |_: &EaseCount| BOUND;
     let mut got = Vec::new();
-    for (name, c) in &counts {
-        eprintln!("{name}: {} recordings", c.recordings);
-        eprintln!("  accidents fired, per 10,000, by pad:  {}   (scribbles {})", row(&c.slip_fired[0], c.slips[0], 1e4), row(&c.slip_fired[1], c.slips[1], 1e4));
-        eprintln!("  hurried draws fired, per 100, by pad: {}", row(&c.draw_fired, c.draws, 100.0));
-        eprintln!("  runs of accidents, per 10,000: {:.2} fire at a first try", per(c.run_first, c.runs[0], 1e4));
-        eprintln!("    as a second try, by slack: {}   (scribbles {})", row(&c.second[0], c.runs[0], 1e4), row(&c.second[1], c.runs[1], 1e4));
-        eprintln!("    as a repeat, by slack:     {}   (scribbles {})", row(&c.again[0], c.runs[0], 1e4), row(&c.again[1], c.runs[1], 1e4));
-        eprintln!("    as either, by slack:       {}   (scribbles {})", row(&c.either[0], c.runs[0], 1e4), row(&c.either[1], c.runs[1], 1e4));
-        eprintln!("    accidents after one refused or fired: {}, of them fired {}", c.after, c.after_fired);
-        eprintln!("  a hurried draw after a hurried Slip ({}), per 100: {:.1} by the cap, {:.1} by fs_ease", c.tries[0], per(c.tries[1], c.tries[0], 100.0), per(c.tries[2], c.tries[0], 100.0));
-        if !matches!(*name, "undo 4" | "check" | "V" | "L" | "U" | "seven") {
-            check!(c.slip_fired[0][PAD] as u64 * 10_000 <= 3 * c.slips[0] as u64);
+    // (recordings of several turns, and those of them over 3 in 10,000 by pad; the worst rates in 10,000:
+    // the first try, runs, one accident after a wanted draw, each for several turns and for one)
+    let (mut several, mut over, mut worst) = (0, [0u32; 6], [[0f64; 2]; 3]);
+    for seed in 0..3 {
+        eprintln!("\nwriters {seed}: pads {PADS:?}, bounds from the slip distance {BOUNDS:?}");
+        eprintln!("(each line: the average, then the worst recording at the value used)");
+        for (name, all) in ease_run(12_000, 8, 2_000, seed) {
+            let mut c = EaseCount::default();
+            all.iter().for_each(|o| c.add(o));
+            let turns = all.iter().filter(|o| o.g.turn == 0).count();
+            eprintln!("{name}: {} recordings, {turns} of several turns", all.len());
+            let line = |what: &str, v: &dyn Fn(&EaseCount) -> ([u32; 6], u32), at: &dyn Fn(&EaseCount) -> usize| {
+                let rate = |o: &EaseCount| v(o).0[at(o)] as f64 * 1e4 / v(o).1.max(1) as f64;
+                let k = (0..all.len()).max_by(|&i, &j| rate(&all[i]).total_cmp(&rate(&all[j]))).unwrap();
+                let ((a, n), (b, m)) = (v(&c), v(&all[k]));
+                eprintln!("  {what:35}: {} | no. {k} {}", row(&a, n, 1e4), row(&b, m, 1e4));
+                [0, 1].map(|one| all.iter().filter(|o| (o.g.turn > 0) as usize == one).map(rate).fold(0.0, f64::max))
+            };
+            let first = line("accidents, per 10,000, by pad", &|o| (o.slip_fired[0], o.slips[0]), &pad);
+            line("scribbles, per 10,000, by pad", &|o| (o.slip_fired[1], o.slips[1]), &pad);
+            let runs = line("runs, per 10,000, by bound", &|o| (o.eased[0], o.runs[0]), &bound);
+            line("runs of scribbles, per 10,000", &|o| (o.eased[1], o.runs[1]), &bound);
+            let wanted = line("one after a wanted one, per 10,000", &|o| (o.wanted, o.slips[0]), &bound);
+            eprintln!("  {:35}: {}", "hurried draws, per 100, by pad", row(&c.draw_fired, c.draws, 100.0));
+            eprintln!("  after a hurried Slip ({:4}), per 100 : {} (the cap, fs_ease)", c.tries[0], row(&c.tries[1..], c.tries[0], 100.0));
+            for (w, x) in worst.iter_mut().zip([first, runs, wanted]) {
+                *w = [w[0].max(x[0]), w[1].max(x[1])];
+            }
+            for o in all.iter().filter(|o| o.g.turn == 0) {
+                several += 1;
+                for i in 0..6 {
+                    over[i] += (o.slip_fired[0][i] as u64 * 10_000 > 3 * o.slips[0] as u64) as u32;
+                }
+            }
+            check!(turns < all.len() || c.slip_fired[0][PAD] as u64 * 10_000 <= 3 * c.slips[0] as u64);
+            check!(all.iter().all(|o| o.eased[0][BOUND] as u64 * 1000 <= o.runs[0] as u64));
+            got.push((name, [c.slip_fired[0][0], c.slip_fired[0][PAD], c.draw_fired[0], c.draw_fired[PAD], c.eased[0][BOUND], c.wanted[BOUND]]));
         }
-        check!(c.either[0][SLACK] as u64 * 1000 <= c.runs[0] as u64);
-        got.push((*name, [c.slip_fired[0][0], c.slip_fired[0][PAD], c.draw_fired[0], c.draw_fired[PAD], c.either[0][SLACK], c.either[0][5]]));
     }
-    let sum = |f: fn(&EaseCount) -> u32| counts.iter().map(|c| f(&c.1)).sum::<u32>();
-    eprintln!("accidents after one refused or fired: {}, of them fired {}", sum(|c| c.after), sum(|c| c.after_fired));
+    eprintln!("\n{several} recordings of several turns; over 3 in 10,000 at the first try, by pad: {over:?}");
+    let worst = worst.map(|w| w.map(|x| (x * 100.0).round() as u32));
+    eprintln!("the worst recording, per million, of several turns and of one: first try {:?}, runs {:?}, one after a wanted one {:?}", worst[0], worst[1], worst[2]);
+    check!(over[PAD] * 50 <= several && worst[0][0] <= 700);
+    check!((several, over, worst) == SECOND_TRY_WORST);
     eprintln!("{got:?}");
     check!(got == SECOND_TRY_FULL);
     done();
 }
-/// Per shape: accidental strokes that fire at pad 10 and at FS_TURNS_PAD (of 298,456), hurried draws
-/// that do (of about 15,000), and runs of accidents (of 295,880) that fire as a second try or a
-/// repeat at FS_EASE_SLACK and with the threshold for a bound.
-const SECOND_TRY_FULL: [(&str, [u32; 6]); 16] = [
-    ("undo 1", [35, 56, 8841, 9300, 19, 24]),
-    ("undo 2", [2, 13, 9385, 9740, 0, 0]),
-    ("undo 3", [2, 3, 7631, 8792, 2, 32]),
-    ("undo 4", [0, 0, 3666, 4232, 0, 17]),
-    ("alpha", [4, 30, 7867, 8834, 127, 464]),
-    ("e", [9, 11, 10886, 10971, 0, 0]),
+/// The recordings of several turns, those of them over 3 in 10,000 at the first try by pad, and the worst
+/// recording's rates per million (of several turns, of one): first try, runs, one after a wanted draw.
+const SECOND_TRY_WORST: (u32, [u32; 6], [[u32; 2]; 3]) = (242, [3, 4, 4, 14, 23, 32], [[616, 2310], [703, 923], [1019, 2310]]);
+/// Per set of writers and shape: accidental strokes that fire at pad 10 and at FS_TURNS_PAD (of about
+/// 298,000), hurried draws that do (of about 15,000), runs of accidents (of about 296,000) where one past
+/// the cap fires as a second try or a repeat, and accidental strokes that fire right after a wanted draw.
+const SECOND_TRY_FULL: [(&str, [u32; 6]); 48] = [
+    ("undo 1", [35, 42, 8841, 9160, 21, 80]),
+    ("undo 2", [2, 12, 9385, 9672, 0, 20]),
+    ("undo 3", [2, 2, 7631, 8388, 0, 7]),
+    ("undo 4", [0, 0, 3666, 4047, 0, 2]),
+    ("alpha", [4, 15, 7867, 8509, 46, 66]),
+    ("e", [9, 10, 10886, 10944, 0, 11]),
     ("spiral", [0, 0, 12530, 12555, 0, 0]),
-    ("Z", [12, 19, 8566, 8774, 1, 1]),
-    ("question", [9, 45, 5622, 6964, 210, 1828]),
-    ("star", [0, 0, 4626, 6095, 0, 0]),
-    ("zigzag", [0, 0, 6130, 7183, 5, 20]),
-    ("check", [355, 355, 1620, 1620, 0, 3450]),
-    ("V", [70, 70, 737, 737, 6, 1318]),
-    ("L", [255, 255, 921, 921, 174, 7478]),
-    ("U", [252, 252, 1389, 1389, 41, 1388]),
-    ("seven", [110, 127, 574, 724, 120, 1559]),
+    ("Z", [12, 19, 8566, 8744, 2, 24]),
+    ("question", [9, 26, 5622, 6518, 98, 129]),
+    ("star", [0, 0, 4626, 5610, 0, 0]),
+    ("zigzag", [0, 0, 6130, 6823, 1, 3]),
+    ("check", [355, 355, 1620, 1620, 0, 355]),
+    ("V", [70, 70, 737, 737, 0, 70]),
+    ("L", [255, 255, 921, 921, 31, 270]),
+    ("U", [252, 252, 1389, 1389, 12, 255]),
+    ("seven", [110, 118, 574, 649, 56, 158]),
+    ("undo 1", [41, 60, 9276, 9696, 6, 82]),
+    ("undo 2", [0, 1, 9207, 9338, 1, 8]),
+    ("undo 3", [0, 0, 7527, 8312, 1, 9]),
+    ("undo 4", [0, 1, 3589, 4064, 0, 6]),
+    ("alpha", [8, 19, 7977, 8614, 51, 69]),
+    ("e", [3, 3, 10918, 11041, 0, 4]),
+    ("spiral", [0, 0, 12304, 12405, 0, 0]),
+    ("Z", [5, 6, 8641, 8753, 0, 13]),
+    ("question", [8, 34, 5954, 6795, 115, 132]),
+    ("star", [0, 0, 4694, 5727, 0, 0]),
+    ("zigzag", [0, 0, 5892, 6649, 3, 1]),
+    ("check", [407, 407, 1842, 1842, 0, 407]),
+    ("V", [85, 85, 780, 780, 0, 85]),
+    ("L", [288, 288, 926, 926, 0, 288]),
+    ("U", [397, 400, 1661, 1727, 24, 410]),
+    ("seven", [106, 119, 611, 673, 80, 146]),
+    ("undo 1", [15, 36, 8602, 8966, 37, 72]),
+    ("undo 2", [9, 16, 8385, 8584, 6, 19]),
+    ("undo 3", [4, 4, 7122, 7827, 0, 6]),
+    ("undo 4", [0, 1, 3531, 3913, 0, 4]),
+    ("alpha", [5, 19, 8219, 8876, 47, 60]),
+    ("e", [3, 3, 10892, 10993, 0, 3]),
+    ("spiral", [0, 0, 12921, 12921, 0, 0]),
+    ("Z", [8, 19, 7913, 8216, 5, 29]),
+    ("question", [8, 30, 5742, 6544, 64, 117]),
+    ("star", [0, 0, 4991, 6014, 0, 0]),
+    ("zigzag", [0, 0, 6031, 6821, 1, 5]),
+    ("check", [291, 291, 1420, 1420, 0, 291]),
+    ("V", [104, 104, 783, 783, 6, 104]),
+    ("L", [311, 311, 1029, 1029, 9, 317]),
+    ("U", [315, 315, 1653, 1653, 8, 318]),
+    ("seven", [114, 122, 749, 799, 62, 150]),
 ];
 
 /// The bench's gestures: 32 shapes of 3 samples, every corpus shape once and the first few twice.

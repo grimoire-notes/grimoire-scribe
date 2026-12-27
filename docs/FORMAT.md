@@ -2408,8 +2408,8 @@ The live keys are:
   value makes the line malformed. The matcher caps the shape's threshold with it at runtime
   (fs_cap): a shape that is one open turn (a V, an L, a check mark, a bracket) fires within
   `min(T, max(SLIP - 11, 35))`, and only for a draw of one turn too; any other shape within
-  `min(T, max(SLIP - 5, 35))` (`SLIP - 11` before issue #710: the file is the same, only the reader
-  changed). A second try or a repeat fires within `min(T, max(SLIP + 4, 35))` (fs_ease). The writer uses
+  `min(T, max(SLIP - 7, 35))` (`SLIP - 11` before issue #710: the file is the same, only the reader
+  changed). A second try or a repeat fires within `min(T, max(SLIP - 1, 35))` (fs_ease). The writer uses
   format 2 only when `SLIP <= T + 10`, where `T` is the shape's threshold from its samples; any
   other shape is written in format 1, byte for byte as before, and a format 1 line reads as SLIP
   106 (not known), whose cap is `T`, whatever the shape. (A format 1 shape of one open turn was

@@ -992,7 +992,9 @@ lists acceptance targets and decision rules; synthetic fixtures cannot satisfy t
    check records too, kept strict (issue #534): it fires drawn much like it was recorded, and a
    loose swipe does not fire it; an unknown shape should fade without adding ink or undo. For a shape
    kept strict, draw it loosely until it fades, then the same way again within five seconds: the second
-   may act (issue #710), and grimoire.log says `, second try`. With a pen stroke in between it must not.
+   may act (issue #710), and grimoire.log says `, second try`. With a pen stroke, a pinch, a tap on the
+   toolbar or the quick settings panel in between it must not. A stroke that stops halfway for a second
+   fades too, and grimoire.log says `shape: not compared (Paused)`.
 6. Tap the clock corner: its clock still toggles. Start a deliberate shape there: it can fire.
 7. Hold a row to clear. Reset restores built-ins and confirms when shapes exist. Cancel a
    recording and try an unwritable gesture file: neither should change live bindings.

@@ -4,8 +4,8 @@
 # settings: current_tool=0
 # settings: draw_tool=0
 # A second try (issue #710): a question mark for Undo, which a slip of the finger comes near, so it
-# fires within its cap (58) and not its threshold (70). Drawn turned by 33 degrees it is past the cap
-# (64) and refused; the same draw right after it fires, and so does the next one, a repeat. Six
+# fires within its cap (56) and not its threshold (70). Drawn turned by 32 degrees it is past the cap
+# (59) and refused; the same draw right after it fires, and so does the next one, a repeat. Six
 # seconds later it is refused again. s_shape_16_pen_between starts from here.
 clock 1700000000
 wait 200
@@ -49,23 +49,23 @@ pen line 350 750 1250 780 12 0.6 0.6
 pen leave
 wait 1100
 expect editor.strokes is 2
-shape question 930 1150 45 600 33
-expect fshape.last is reject Slip 64 70 131 58
+shape question 930 1150 45 600 32
+expect fshape.last is reject Slip 59 70 131 56
 expect fshape.fired is 0
 expect editor.strokes is 2
 # (longer than the pen takes in s_shape_16_pen_between)
 wait 2500
-shape question 930 1150 45 600 33
-expect fshape.last is fired undo 64 70 131 58
+shape question 930 1150 45 600 32
+expect fshape.last is fired undo 59 70 131 56
 expect fshape.fired is 1
 expect editor.strokes is 1
 wait 1000
-shape question 930 1150 45 600 33
-expect fshape.last is fired undo 64 70 131 58
+shape question 930 1150 45 600 32
+expect fshape.last is fired undo 59 70 131 56
 expect fshape.fired is 1
 expect editor.strokes is 0
 wait 6000
-shape question 930 1150 45 600 33
-expect fshape.last is reject Slip 64 70 131 58
+shape question 930 1150 45 600 32
+expect fshape.last is reject Slip 59 70 131 56
 expect fshape.fired is 0
 quit
