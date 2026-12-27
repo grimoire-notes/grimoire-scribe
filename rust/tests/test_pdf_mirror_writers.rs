@@ -172,6 +172,7 @@ fn mirror_writers_never_share_a_file() {
     store_set_device(300.0, 800, 1000);
     a_second_writer_waits_and_publishes_last();
     a_killed_writers_temporary_file_is_swept();
+    a_notebook_that_moves_meanwhile_has_its_pdf_there();
     let _ = std::fs::remove_dir_all(&r);
 }
 
@@ -254,4 +255,50 @@ fn a_killed_writers_temporary_file_is_swept() {
     assert_eq!(export_mirror_pdf(&other, 300.0, &dir), 0);
     assert!(!std::path::Path::new(&legacy).exists());
     std::fs::remove_file(&mine).unwrap();
+}
+
+/// A mirror held at its sixth page while `f` does something to its notebook; then it goes on to its end: its exit status.
+fn held_while(nb: &NotebookInfo, dir: &str, f: impl FnOnce()) -> i32 {
+    let a = mirror_child(nb, dir, true);
+    let mut kids = Children(vec![a]);
+    let mut st = 0;
+    // SAFETY: waitpid on the child forked above; WUNTRACED reports its stop.
+    let got = unsafe { libc::waitpid(a, &mut st, libc::WUNTRACED) };
+    if got == a && !libc::WIFSTOPPED(st) {
+        kids.0.clear();
+    }
+    assert!(got == a && libc::WIFSTOPPED(st), "it stops itself at its sixth page (waitpid {got}, status {st:#x})");
+    f();
+    // SAFETY: SIGCONT to the child, which stopped itself, and its end.
+    unsafe {
+        libc::kill(a, libc::SIGCONT);
+        libc::waitpid(a, &mut st, 0);
+    }
+    kids.0.clear();
+    assert!(libc::WIFEXITED(st), "status {st:#x}");
+    libc::WEXITSTATUS(st)
+}
+
+fn a_notebook_that_moves_meanwhile_has_its_pdf_there() {
+    let dir = format!("{}/PDFs", r_display());
+    let there = |p: &str| std::path::Path::new(&format!("{dir}/{p}")).exists();
+    // renamed while its PDF is made
+    let nb = book("Before", 10);
+    assert_eq!(held_while(&nb, &dir, || assert_eq!(store_rename(nb.id.as_str(), "After"), 0)), 0);
+    assert!(there("After.pdf") && !there("Before.pdf"), "the PDF has the name of now");
+    // moved into a folder, and out of it: the folder of its PDF goes with it when nothing else is there
+    let nb = book("Moves", 10);
+    assert_eq!(held_while(&nb, &dir, || assert_eq!(store_set_folder(nb.id.as_str(), "School"), 0)), 0);
+    assert!(there("School/Moves.pdf") && !there("Moves.pdf"), "the PDF is in the folder of now");
+    let mut nb = NotebookInfo { id: nb.id, ..NotebookInfo::default() };
+    assert_eq!(store_load_info(nb.id.clone().as_str(), &mut nb), 0);
+    std::fs::remove_dir_all(pdf_cache_root()).unwrap(); // (every page is drawn again)
+    std::fs::remove_file(format!("{dir}/School/Moves.pdf")).unwrap();
+    assert_eq!(held_while(&nb, &dir, || assert_eq!(store_set_folder(nb.id.as_str(), ""), 0)), 0);
+    assert!(there("Moves.pdf") && !there("School"), "and out of it again");
+    // deleted: there is no PDF of it
+    let nb = book("Gone", 10);
+    assert_eq!(held_while(&nb, &dir, || assert_eq!(store_delete(nb.id.as_str()), 0)), 7);
+    assert!(!there("Gone.pdf"), "a notebook that is gone has no PDF");
+    assert!(temps(&dir).is_empty(), "no temporary file is left: {:?}", temps(&dir));
 }
