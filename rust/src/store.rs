@@ -53,7 +53,7 @@ impl NotebookInfo {
     }
 }
 
-pub const SETTINGS_VERSION: i32 = 6;
+pub const SETTINGS_VERSION: i32 = 7;
 /// pens pinned to the editor's panel, at most
 pub const PANEL_PINS_MAX: usize = 3;
 
@@ -5544,7 +5544,7 @@ pub fn settings_default(s: &mut Settings) {
     s.whatsnew_due = false;
     s.hints = 0;
     s.recent_apps.set("files,share,settings,store");
-    s.link_areas = false;
+    s.link_areas = true; // (2.5: a link is no ink, and nothing else on the page says where one is)
     s.ink_edges = 1; // Solid (2.3, #329)
     s.gray_ink = 1; // Dots (2.4, #418)
     s.spray_pattern = TIP_SPRAY_MIST; // (2.4, #389: Mist, the owner's pick for the default)
@@ -6202,6 +6202,13 @@ fn settings_upgrade(s: &mut Settings) {
     if (1..5).contains(&s.version) && !s.status_on {
         qlog!("settings: status bar shown in notebooks once after the update");
         s.status_on = true;
+    }
+    // Version 7 (2.5): the boxes round a page's links are shown by default. A file from before holds link_areas=0 whether or not
+    // somebody turned them off, so they are shown once; from then on the file is version 7 and keeps what the Links bar's Areas
+    // saves. A file without settings_version keeps what it says.
+    if (1..7).contains(&s.version) && !s.link_areas {
+        qlog!("settings: the boxes round links shown once after the update");
+        s.link_areas = true;
     }
     if s.version < 4 {
         for &(tool, lo, hi) in SIZES_V4.iter() {

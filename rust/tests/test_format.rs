@@ -769,7 +769,7 @@ fn settings_carry_unknown_lines() {
          url=http://host/?a=b&c=d==\n\
          empty=\n\
          music_layout={}\n\
-         settings_version=7\n\
+         settings_version=8\n\
          http_port=80\n\
          long={}\n",
         MUSIC_NEWER, longv
@@ -785,7 +785,7 @@ fn settings_carry_unknown_lines() {
     check!(s.current_tool == TOOL_BALLPOINT && s.side_button == 3 && s.theme == 0 && s.sleep_minutes == 240);
     check_near!(s.tools[TOOL_PENCIL.0 as usize].size_max_mm, 12.0f32, 1e-4);
     check_near!(s.tools[TOOL_BALLPOINT.0 as usize].pressure_gamma, 2.5f32, 1e-4);
-    check!(s.music_layout == music_default() && s.version == 7 && s.http_port == 1024);
+    check!(s.music_layout == music_default() && s.version == 8 && s.http_port == 1024);
     check!(settings_save(&s) == 0);
     let t = file_text(&path);
     check!(t.is_some());
@@ -801,7 +801,7 @@ fn settings_carry_unknown_lines() {
         check!(has_line(t, "sleep_minutes=500") == 1 && has_line(t, "pencil.size_max_mm=20") == 1);
         let ml = format!("music_layout={MUSIC_NEWER}");
         check!(has_line(t, &ml) == 1);
-        check!(has_line(t, "settings_version=7") == 1 && has_line(t, "current_tool=2") == 1);
+        check!(has_line(t, "settings_version=8") == 1 && has_line(t, "current_tool=2") == 1);
         check!(has_line(t, "http_port=1024") == 1 && !t.contains("http_port=80\n"));
         check!(has_line(t, "ballpoint.pressure_gamma=2.5000") == 1);
         check!(!t.contains('\r'));

@@ -2432,7 +2432,8 @@ keyboard host puts the rows card above the keyboard, a number offers "Go to page
 Index's names (accents and capitals ignored; names that begin with them first, then a word, then
 anywhere inside). A result goes through `go_to_page` and one Full.
 
-**The eye** (`link_areas`) draws a dotted box (canvas_dash_rect) and a numbered tag over each link's box
+**The eye** (`link_areas`, on by default since 2.5, #699: a link is no ink, and nothing else on the page says where one is; a
+`settings.ini` from before has it on once) draws a dotted box (canvas_dash_rect) and a numbered tag over each link's box
 (from 2.0.0-beta.6 its area, or its ink for a link that has none) at compose time. It is never drawn into `page_canvas`, so it is never in a thumbnail, a PDF, a share
 page or the sleep screen. The tags carry the bar's entry numbers, from the same grouping function.
 

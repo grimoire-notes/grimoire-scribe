@@ -1288,8 +1288,8 @@ fn fresh_settings_are_solid_and_small() {
     let mut t = Settings::default();
     check!(settings_load(&mut t) != 0 && !exists(&path));
     check!(t.ink_edges == 1 && t.status_size == 0 && t.status_on && t.status_in_notebooks && t.gray_ink == GrayInk::Dots as i32);
-    check!(t.version == SETTINGS_VERSION && SETTINGS_VERSION == 6);
-    check!(settings_save(&t) == 0 && has_pins_line(&path, "status_size=0") && has_pins_line(&path, "settings_version=6"));
+    check!(t.version == SETTINGS_VERSION && SETTINGS_VERSION == 7);
+    check!(settings_save(&t) == 0 && has_pins_line(&path, "status_size=0") && has_pins_line(&path, "settings_version=7"));
     check!(read_file(&path).is_some_and(|f| find(&f, "ink_edges").is_none() && find(&f, "gray_ink").is_none()));
     let mut u = Settings::default();
     check!(settings_load(&mut u) == 0 && u.ink_edges == 1 && u.status_size == 0 && u.gray_ink == GrayInk::Dots as i32);
@@ -1317,6 +1317,40 @@ fn ink_edges_saved_only_at_smooth() {
     unlink(&path);
 }
 
+// The boxes round a page's links (link_areas, the Links bar's Areas) are shown since 2.5 (#699, settings_version 7). A file from
+// before holds link_areas=0 whether or not somebody turned them off, so it shows them once; turned off after that they stay off,
+// also in a file that an older version saved in between, which writes a newer settings_version as it found it. A file without
+// settings_version keeps what it says.
+fn link_areas_are_shown_once_after_the_update() {
+    let path = format!("{}/settings.ini", store_root());
+    unlink(&path);
+    let mut fresh = Settings::default();
+    check!(settings_load(&mut fresh) != 0 && fresh.link_areas);
+    let load = |text: &str| {
+        let mut s = Settings::default();
+        check!(write_file_atomic(&path, text.as_bytes()) == 0);
+        check!(settings_load(&mut s) == 0);
+        s
+    };
+    let file = include_str!("fixtures/settings_2_2_0.ini");
+    check!(file.contains("\nsettings_version=4\n") && file.contains("\nlink_areas=0\n"));
+    let mut s = load(file);
+    check!(s.link_areas);
+    check!(settings_save(&s) == 0 && has_pins_line(&path, "link_areas=1") && has_pins_line(&path, "settings_version=7"));
+    s.link_areas = false;
+    check!(settings_save(&s) == 0 && has_pins_line(&path, "link_areas=0"));
+    let mut t = Settings::default();
+    check!(settings_load(&mut t) == 0 && !t.link_areas);
+    for v in 1..=6 {
+        check!(load(&format!("settings_version={v}\nlink_areas=0\n")).link_areas);
+    }
+    for v in [7, 8] {
+        check!(!load(&format!("settings_version={v}\nlink_areas=0\n")).link_areas);
+    }
+    check!(!load("link_areas=0\n").link_areas && load("theme=1\n").link_areas);
+    unlink(&path);
+}
+
 // A settings.ini as 2.2.0 writes it (its settings_save of the defaults, after a load: tests/fixtures/
 // settings_2_2_0.ini) has no ink_edges line and settings_version=4 and holds status_size=1, 2.2's default. 2.3 reads
 // it as Solid and small: medium moves to small once (version 5); small and large stay, and so does Smooth once chosen
@@ -1336,7 +1370,7 @@ fn settings_from_2_2_are_solid_and_small() {
     let s = load(file);
     check!(s.ink_edges == 1 && s.status_size == 0 && s.status_on && s.status_in_notebooks && s.version == SETTINGS_VERSION);
     check!(s.whatsnew_due);
-    check!(settings_save(&s) == 0 && has_pins_line(&path, "status_size=0") && has_pins_line(&path, "settings_version=6"));
+    check!(settings_save(&s) == 0 && has_pins_line(&path, "status_size=0") && has_pins_line(&path, "settings_version=7"));
     check!(read_file(&path).is_some_and(|f| find(&f, "ink_edges").is_none()));
     for (size, want) in [("2", 2), ("0", 0)] {
         let s = load(&file.replace("\nstatus_size=1\n", &format!("\nstatus_size={size}\n")));
@@ -1345,7 +1379,7 @@ fn settings_from_2_2_are_solid_and_small() {
     let s = load(&format!("{file}ink_edges=smooth\n"));
     check!(s.ink_edges == 0 && s.status_size == 0);
     check!(settings_save(&s) == 0 && has_pins_line(&path, "ink_edges=smooth"));
-    // medium chosen after the update: saved at version 5 (6 since the Ink pen), never moved again
+    // medium chosen after the update: saved at version 5 (6 since the Ink pen, 7 since the link areas), never moved again
     let mut s = load(file);
     s.status_size = 1;
     check!(settings_save(&s) == 0 && has_pins_line(&path, "status_size=1"));
@@ -1378,7 +1412,7 @@ fn the_fineliner_moves_to_the_ink_pen() {
     check!((s.tools[TOOL_FINELINER.0 as usize].size_max_mm - 0.35).abs() < 1e-6);
     check!(settings_save(&s) == 0 && has_pins_line(&path, "current_tool=10") && has_pins_line(&path, "draw_tool=10"));
     check!(has_pins_line(&path, "before_eraser=10") && has_pins_line(&path, "panel_tools=inkpen,marker"));
-    check!(has_pins_line(&path, "fineliner.size_max_mm=0.3500") && has_pins_line(&path, "settings_version=6"));
+    check!(has_pins_line(&path, "fineliner.size_max_mm=0.3500") && has_pins_line(&path, "settings_version=7"));
     for (pins, want) in [("marker,inkpen,fineliner", [TOOL_MARKER, TOOL_INK_PEN]), ("fineliner,inkpen,marker", [TOOL_INK_PEN, TOOL_MARKER])] {
         let s = load(&format!("panel_tools={pins}\n"));
         check!(s.npins == 2 && s.pins[..2] == want);
@@ -1613,7 +1647,7 @@ fn version_5_moves_run_once() {
     let s = load("settings_version=5\nstatus_on=0\nstatus_size=1\ncurrent_tool=6\n");
     check!(!s.status_on && s.status_size == 1 && s.current_tool == TOOL_INK_PEN && s.version == SETTINGS_VERSION);
     check!(settings_save(&s) == 0 && has_pins_line(&path, "status_on=0") && has_pins_line(&path, "status_size=1"));
-    check!(has_pins_line(&path, "settings_version=6") && has_pins_line(&path, "current_tool=10"));
+    check!(has_pins_line(&path, "settings_version=7") && has_pins_line(&path, "current_tool=10"));
     let mut t = Settings::default();
     check!(settings_load(&mut t) == 0 && !t.status_on && t.status_size == 1 && t.current_tool == TOOL_INK_PEN);
     // a file at version 4 still has them moved, and its fineliner too
@@ -1663,7 +1697,7 @@ fn status_bar_on_once_after_2_2() {
     let off = file.replace("\nstatus_on=1\n", "\nstatus_on=0\n");
     let s = load(&off);
     check!(s.status_on && s.status_in_notebooks && s.version == SETTINGS_VERSION);
-    check!(settings_save(&s) == 0 && has_pins_line(&path, "status_on=1") && has_pins_line(&path, "settings_version=6"));
+    check!(settings_save(&s) == 0 && has_pins_line(&path, "status_on=1") && has_pins_line(&path, "settings_version=7"));
     for v in 1..=4 {
         check!(load(&format!("settings_version={v}\nstatus_on=0\n")).status_on);
     }
@@ -1673,7 +1707,7 @@ fn status_bar_on_once_after_2_2() {
     // after the update: a tap's off is kept, through a save and a load
     let mut s = load(&off);
     s.status_on = false;
-    check!(settings_save(&s) == 0 && has_pins_line(&path, "status_on=0") && has_pins_line(&path, "settings_version=6"));
+    check!(settings_save(&s) == 0 && has_pins_line(&path, "status_on=0") && has_pins_line(&path, "settings_version=7"));
     let mut t = Settings::default();
     check!(settings_load(&mut t) == 0 && !t.status_on && t.version == SETTINGS_VERSION);
     check!(!load(&off.replace("\nsettings_version=4\n", "\nsettings_version=5\n")).status_on);
@@ -1752,7 +1786,7 @@ fn status_corner_keys() {
     unlink(&path);
 }
 
-// The gestures' keys (Index phase 1; Rust only): on, on, none and off without them, written after the
+// The gestures' keys (Index phase 1; Rust only): on, on, none and (since 2.5, #699) on without them, written after the
 // clock corner's, clamped, a third state or a value past the range written back as it was until the
 // setting changes. `upgraded` is memory only: an existing version 3 file without a gestures key.
 fn gesture_keys() {
@@ -1760,9 +1794,9 @@ fn gesture_keys() {
     let mut s = Settings::default();
     let mut t = Settings::default();
     settings_default(&mut s);
-    check!(s.gestures && s.landscape_fit && s.hints == 0 && !s.link_areas && !s.upgraded);
+    check!(s.gestures && s.landscape_fit && s.hints == 0 && s.link_areas && !s.upgraded);
     check!(settings_save(&s) == 0);
-    for l in ["gestures=1", "landscape_fit=1", "hints=0", "link_areas=0"] {
+    for l in ["gestures=1", "landscape_fit=1", "hints=0", "link_areas=1"] {
         check!(has_pins_line(&path, l));
     }
     let text = read_file(&path).unwrap_or_default();
@@ -1777,7 +1811,7 @@ fn gesture_keys() {
     s.gestures = false;
     s.landscape_fit = false;
     s.hints = 0x1c5;
-    s.link_areas = true;
+    s.link_areas = false;
     check!(
         settings_save(&s) == 0
             && has_pins_line(&path, "gestures=0")
@@ -1788,7 +1822,7 @@ fn gesture_keys() {
             && !t.gestures
             && !t.landscape_fit
             && t.hints == 453
-            && t.link_areas
+            && !t.link_areas
     );
     // a file with none of them: the defaults, and not an upgrade (it has no settings_version either)
     check!(write_file_atomic(&path, b"invert=1\n") == 0);
@@ -1797,7 +1831,7 @@ fn gesture_keys() {
             && t.gestures
             && t.landscape_fit
             && t.hints == 0
-            && !t.link_areas
+            && t.link_areas
             && !t.upgraded
     );
     // hints is clamped to 0..i32::MAX; a third state of a switch is on; both go back as they were
@@ -2185,6 +2219,7 @@ fn test_store() {
     run!(pdf_gamma_key);
     run!(ink_edges_key);
     run!(fresh_settings_are_solid_and_small);
+    run!(link_areas_are_shown_once_after_the_update);
     run!(ink_edges_saved_only_at_smooth);
     run!(settings_from_2_2_are_solid_and_small);
     run!(status_bar_on_once_after_2_2);

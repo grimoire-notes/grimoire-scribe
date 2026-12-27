@@ -67,6 +67,9 @@ shot 05-picker-cleared
 wait 4200
 swipe 2 930 1400 0 -400
 expect editor.bar is open
+# (the boxes are there from the start; the bar's Areas takes them away and brings them back at once)
+tap panel bar.areas
+expect editor.eye_drawn is 0
 tap panel bar.areas
 expect editor.eye_drawn is 3
 expect editor.screen_composed is 1
