@@ -26204,6 +26204,7 @@ mod layout_host_tests {
     #[test]
     fn erasing_on_the_second_of_two_day_pages_restores_its_own_paper() {
         let (root, mut a, plan) = open_planner("erase");
+        a.settings.link_areas = false; // (the boxes round the heading's links are the screen's, not the paper's)
         let (d1, d2) = (day_index(&plan, 6), day_index(&plan, 7));
         assert!(go_to_page(&mut a, d1));
         compose_all(&mut a, RefreshMode::Full);
