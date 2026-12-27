@@ -11,7 +11,7 @@ expect gestures.undo is
 expect settings.gestures is 1
 expect settings.landscape_fit is 1
 expect settings.hints is 0
-expect settings.link_areas is 0
+expect settings.link_areas is 1
 expect notebook.last_page is 0
 expect libindex.reads is 0
 expect main.longest_unpumped_ms not -1
