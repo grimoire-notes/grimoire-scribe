@@ -21,7 +21,10 @@
 //!    file scores as it did when it was drawn).
 //! 3. `fs_match` compares it with the recorded `FsGesture`s of its closure class ($P point clouds,
 //!    tried at -10, 0 and +10 degrees) and fires only a clear winner within that gesture's cap
-//!    (`fs_cap`: its threshold, lowered where a slip of the finger comes near it).
+//!    (`fs_cap`: its threshold, lowered where a slip of the finger comes near it). A draw right after
+//!    one refused only for its cap, or right after a fire of the same shape, is held to a wider bound
+//!    (`fs_ease`, issue #710): the caller keeps what the last draw left (`FsRecent`) and hands
+//!    `fs_match_eased` the shape it speaks for.
 //! 4. Recording: `fs_record_consistent` per later sample, then `fs_prepare`,
 //!    `fs_record_separation` and `fs_slip_distance` before Use is offered. The slip bank no longer
 //!    refuses a shape: it measures how near a slip comes (issue #534), and the matcher caps the
@@ -66,10 +69,22 @@ pub const FS_BANK_PUMP: usize = 64;
 /// The margin kept between a shape's threshold and the nearest slip-bank path. The bank's paths
 /// are ideal and on a grid (20 degrees of orientation, 10 of turn, 15% of corner place), while a
 /// real slip lands between the grid's points and wobbles: either can bring it nearer than the
-/// nearest bank path. A shape fires within its slip distance minus this minus 1 (fs_cap), the
-/// margin the record card's bank refusal kept before issue #534: a shape whose slip distance is
-/// over T_g + this keeps T_g exactly, and is written as format 1.
+/// nearest bank path. A one-turn shape fires within its slip distance minus this minus 1 (fs_cap),
+/// the margin the record card's bank refusal kept before issue #534; a shape of several turns has a
+/// smaller one (FS_TURNS_PAD). A shape whose slip distance is over T_g + this keeps T_g exactly, and
+/// is written as format 1: the file format's edge, so this stays 10 whatever fs_cap uses.
 pub const FS_BANK_PAD: i32 = 10;
+/// The same margin for a shape of several turns (an undo arrow, a loop, a Z, a spiral), 10 until
+/// issue #710. Measured on synthetic writers, each recording by itself too, as a person records a
+/// shape once (test_fingershape's second_try_full, 242 recordings of such shapes): with 6 they fire on
+/// average for at most 2.0 accidental strokes in 10,000, and 4 recordings are over the 3 that issue
+/// #534 states, the worst, an undo arrow, at 6.2. With 10 it is 3 recordings, that arrow at 4.3; with
+/// 4 it is 14. A draw in a hurry fires at the first try up to 7 points in 100 more often than at 10. A
+/// deliberate scribble fires more often too: no cap was ever meant to bound those. One-turn shapes
+/// average up to 14 in 10,000 with 10 already (a check mark, a U, an L), and keep it.
+pub const FS_TURNS_PAD: i32 = 6;
+/// How long after a draw's lift the next one may land and still be its second try or its repeat, ms.
+pub const FS_EASE_MS: u32 = 5000;
 /// The least a slip-capped threshold falls to (issue #534): a shape whose slip distance is 46 or
 /// less fires within this. Measured on synthetic writers: the one-turn shapes near a slip (V, L,
 /// check mark, U) recognized 94.8% of the time at about 3 accidental fires per 10,000 accidental
@@ -254,7 +269,7 @@ pub enum FsReason {
     /// recording: too near another action's shape ("Too close to the shape for %s.")
     TooClose,
     /// runtime: within the nearest gesture's threshold but past its cap (fs_cap): a slip of the
-    /// finger comes near that shape, so it fires only for a closer draw
+    /// finger comes near that shape, so it fires only for a closer draw, or for a second try (fs_ease)
     Slip,
     /// recording: FS_SHAPES_MAX shapes are recorded already
     Full,
@@ -647,6 +662,11 @@ pub fn fs_kill(s: &mut FsStroke, why: FsReason) {
 pub fn fs_points(s: &FsStroke) -> &[FsPt] {
     let n = if s.n == 0 { 0 } else { s.n + s.tail as usize };
     &s.pts[..n]
+}
+
+/// When the finger landed (the time fs_begin was given).
+pub fn fs_landed(s: &FsStroke) -> u32 {
+    s.t0
 }
 
 /// The stroke's bounding box (every frame's point inside). Its centre is the anchor the action
@@ -1428,17 +1448,38 @@ pub fn fs_prepare(g: &mut FsGesture, samples: &[FsSample]) {
     }
 }
 
-/// The distance within which a gesture fires (fs_match): min(T_g, max(slip - FS_BANK_PAD - 1,
-/// FS_STRICT_T)). A shape that no slip-bank path comes within T_g + FS_BANK_PAD of (every shape
-/// the record card accepted before issue #534, and every format 1 line) keeps T_g; a shape a slip
-/// comes within 46 of fires within FS_STRICT_T, only for a close draw. The one-turn shapes near a
-/// slip (a V, an L, a check mark, a U: slip distances 11 to 40 measured) are all capped at
-/// FS_STRICT_T; one far from every slip (a C, a bracket, an arc of 300 degrees) keeps more, as any
-/// other shape does (measured: at most 2 accidental fires per 10,000 accidental strokes, and
-/// recognition 95-99% against 70-86% at FS_STRICT_T). A one-turn gesture fires only for a one-turn
-/// draw (fs_match).
+/// The distance within which a gesture fires (fs_match): min(T_g, max(slip - pad - 1, FS_STRICT_T)),
+/// with the pad FS_BANK_PAD for a one-turn gesture and FS_TURNS_PAD for one of several turns. A shape
+/// that no slip-bank path comes within T_g + FS_BANK_PAD of (every shape the record card accepted
+/// before issue #534, and every format 1 line) keeps T_g; a shape a slip comes very near fires within
+/// FS_STRICT_T, only for a close draw. The one-turn shapes near a slip (a V, an L, a check mark, a U:
+/// slip distances 11 to 40 measured) are all capped at FS_STRICT_T; one far from every slip (a C, a
+/// bracket, an arc of 300 degrees) keeps more, as any other shape does (measured: at most 2
+/// accidental fires per 10,000 accidental strokes, and recognition 95-99% against 70-86% at
+/// FS_STRICT_T). A one-turn gesture fires only for a one-turn draw (fs_match).
 pub fn fs_cap(g: &FsGesture) -> i32 {
-    g.thr.min((g.slip - FS_BANK_PAD - 1).max(FS_STRICT_T))
+    capped(g, if g.turn > 0 { FS_BANK_PAD } else { FS_TURNS_PAD })
+}
+
+fn capped(g: &FsGesture, pad: i32) -> i32 {
+    g.thr.min((g.slip - pad - 1).max(FS_STRICT_T))
+}
+
+/// The distance within which a gesture fires for a second try or a repeat (FsRecent, issue #710): its
+/// cap with no margin, so any draw nearer to it than the nearest slip-bank path is. A shape that no
+/// slip comes near has nothing to gain (both are T_g), and one that a slip comes within 36 of (most
+/// check marks and Us) stays as strict as it was.
+///
+/// Its own threshold would be too wide: accidents come in runs (a hand that shifts makes two or three
+/// alike), and held to it an L fires in about 3 such runs in 100 and a check mark in 1 or 2. The limit
+/// is 1 run in 1000 for every recording, not only on average (test_fingershape's second_try_full, 384
+/// recordings): the worst, a seven, is at 0.92, and with a bound 2 further out it, an L and a question
+/// mark are over the limit. The worst case is one accident right after a draw the person wanted, which
+/// no run shows: the worst recording of several turns, a question mark, fires for 10.2 such strokes in
+/// 10,000 (2.7 at the first try; the worst undo arrow 8.0, 4.6 at the first), the worst of one turn, an
+/// L, for 23.1, as at its first try.
+pub fn fs_ease(g: &FsGesture) -> i32 {
+    capped(g, 0)
 }
 
 /// The medoid sample: the one nearest the others in all, which the row's thumbnail draws.
@@ -1502,6 +1543,8 @@ pub struct FsMatch {
     pub g_ratio: i32,
     /// the nearest gesture's cap (fs_cap), the distance it fires within; 0 with none recorded
     pub cap: i32,
+    /// it fired past its cap, within fs_ease (fs_match_eased): a second try or a repeat
+    pub eased: bool,
 }
 
 /// The decision from the numbers (section 4, steps 2 to 4): None to fire, or why not. d1 and thr
@@ -1537,7 +1580,8 @@ pub fn fs_decide(d1: i32, thr: i32, d2: i32, ratio: i32, g_ratio: i32) -> FsReas
 /// - a one-turn gesture (g.turn > 0) fires only for a candidate that is one open turn too
 ///   (fs_one_turn at FS_ONE_TURN_REV) with a total within FS_ONE_TURN_DT of g.turn, or Structure;
 /// - any other refuses an open one-direction turn that can be a finger slip, or Structure;
-/// - then d1 past fs_cap(g) is Slip: within T_g, but a slip of the finger comes near g.
+/// - then d1 past fs_cap(g) is Slip: within T_g, but a slip of the finger comes near g. The one
+///   gesture fs_match_eased names is held to fs_ease there, and to everything else alike.
 ///
 /// A pair (fs_pair_distance: two shapes kept apart only by their hands, issue #602) is told apart
 /// by the hand: a draw that turns one way (fs_hand) does not compare with a paired gesture x
@@ -1560,6 +1604,13 @@ pub fn fs_decide(d1: i32, thr: i32, d2: i32, ratio: i32, g_ratio: i32) -> FsReas
 /// of the candidate's three tries) have passed another multiple of FS_MATCH_PUMP (work_pump, so
 /// the pen's evdev buffer never overflows: a gesture is at most 9 comparisons).
 pub fn fs_match(s: &FsSample, gestures: &[FsGesture], pump: &mut dyn FnMut()) -> FsMatch {
+    fs_match_eased(s, gestures, None, pump)
+}
+
+/// fs_match, with the gesture `eased` (an index) held to fs_ease instead of its cap when it is the
+/// nearest: the draw is a second try of it or a repeat, which the caller knows (FsRecent) and the
+/// matcher does not. Nothing else changes with it.
+pub fn fs_match_eased(s: &FsSample, gestures: &[FsGesture], eased: Option<usize>, pump: &mut dyn FnMut()) -> FsMatch {
     let c = cand_of(s);
     let mut m = FsMatch {
         fired: None,
@@ -1571,6 +1622,7 @@ pub fn fs_match(s: &FsSample, gestures: &[FsGesture], pump: &mut dyn FnMut()) ->
         ratio: c.ratio,
         g_ratio: 0,
         cap: 0,
+        eased: false,
     };
     let gestures = &gestures[..gestures.len().min(FS_SHAPES_MAX)];
     let class = fs_closure_of(s);
@@ -1657,7 +1709,7 @@ pub fn fs_match(s: &FsSample, gestures: &[FsGesture], pump: &mut dyn FnMut()) ->
         };
         if structure {
             m.why = FsReason::Structure;
-        } else if m.d1 > m.cap {
+        } else if m.d1 > if eased == Some(m.best as usize) { fs_ease(g) } else { m.cap } {
             m.why = FsReason::Slip;
         }
     }
@@ -1682,8 +1734,70 @@ pub fn fs_match(s: &FsSample, gestures: &[FsGesture], pump: &mut dyn FnMut()) ->
     }
     if m.why == FsReason::None {
         m.fired = Some(m.best as usize);
+        m.eased = m.d1 > m.cap;
     }
     m
+}
+
+/// Why a draw is held to fs_ease and not to the cap.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[repr(i32)]
+pub enum FsEase {
+    /// (it is not)
+    #[default]
+    None,
+    /// the draw before it was refused as Slip, and it is the same action's shape again
+    SecondTry,
+    /// the same action's shape fired just before it
+    Again,
+}
+
+/// What a finished draw leaves for the next ones (issue #710): the action whose shape they may draw
+/// within fs_ease, and until when. A cap treats every draw alone, as an accident would be; a draw of
+/// the same shape right after a refused one, or after one that fired, is no accident. The caller
+/// keeps one beside its FsStroke and drops it (the default) whenever the person has gone on to
+/// something else: another page, tool or dialog, a pen stroke, sleep, a change of the shapes.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct FsRecent {
+    pub ease: FsEase,
+    /// the action (the caller's id; the index of its shape may change, the action does not)
+    pub action: i32,
+    /// that draw's lift
+    lift: u32,
+}
+
+/// What a draw landing at `land` may be of the shape of r.action: a second try, a repeat, or None once
+/// FS_EASE_MS have passed since that shape's lift.
+pub fn fs_recent_ease(r: &FsRecent, land: u32) -> FsEase {
+    if land.wrapping_sub(r.lift) <= FS_EASE_MS {
+        r.ease
+    } else {
+        FsEase::None
+    }
+}
+
+/// What a finished draw leaves, from what fs_match_eased made of it (m), the nearest gesture's action,
+/// and the draw's landing and lift:
+/// - it fired: a repeat of that action may follow;
+/// - Slip: a second try of it may;
+/// - NoMatch, but within the threshold plus FS_MARGIN_MIN of the shape r already speaks for: r stays,
+///   its time running from where it did. Such a draw never starts one, as nothing says it was that
+///   shape;
+/// - anything else ends it.
+///
+/// A stroke that never came to the matcher (a gate refused it, or it was a swipe) ends it too: the
+/// caller drops r.
+pub fn fs_recent_after(r: &FsRecent, m: &FsMatch, action: i32, land: u32, lift: u32) -> FsRecent {
+    let near = m.why == FsReason::NoMatch && m.d1 <= m.thr + FS_MARGIN_MIN;
+    if m.fired.is_some() {
+        FsRecent { ease: FsEase::Again, action, lift }
+    } else if m.why == FsReason::Slip {
+        FsRecent { ease: FsEase::SecondTry, action, lift }
+    } else if near && action == r.action && fs_recent_ease(r, land) != FsEase::None {
+        *r
+    } else {
+        FsRecent::default()
+    }
 }
 
 /// The second smallest value (the smallest twice when it repeats); FS_FAR + 1 for fewer than two.

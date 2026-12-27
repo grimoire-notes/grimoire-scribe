@@ -1147,6 +1147,7 @@ fn app_event_screens(a: &mut App, ev: &InEvent) {
         // A sheet of Link to Napture's (linkui.rs) takes every key and button first: Esc and Back its Cancel or Not
         // now, the rest nothing (never Allow or Import), so no key reaches the screen under it.
         if crate::linkui::linkui_key(a, ev) {
+            crate::editor::editor_draws_forget(a);
             note_input(a);
             return;
         }
@@ -1378,12 +1379,14 @@ fn app_event_screens(a: &mut App, ev: &InEvent) {
     // The system quick settings panel is over every screen: its pull and its contacts come before
     // the screen's own, and it is drawn again by app_flush.
     if crate::quick::quick_event(a, ev) {
+        crate::editor::editor_draws_forget(a);
         live_block(false);
         return;
     }
     // So are Link to Napture's sheets (the pairing card, a paired computer's question): while one is up its contacts
     // are its own; and every contact is noted, so a question never comes up under one.
     if crate::linkui::linkui_event(a, ev) {
+        crate::editor::editor_draws_forget(a);
         live_block(false);
         return;
     }
@@ -1423,9 +1426,11 @@ pub fn app_gestures_load(a: &mut App) {
     }
 }
 
-/// Refresh the pen timing policy after a map copy is saved and published.
+/// Refresh the pen timing policy after a map copy is saved and published, and end what a draw of the
+/// old shapes left for the next one.
 pub fn app_gestures_sync(a: &mut App) {
     a.pb_config = gesturemap_pen_config(&a.gestures);
+    crate::editor::editor_draws_forget(a);
 }
 
 /// A bound drag ended. Its feedback is safe to show once the nib is up.

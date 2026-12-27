@@ -11,6 +11,15 @@
   refuses what another site's page asks of it, changes nothing on a link, sends the browser security headers with
   every answer, drops requests and downloads that come or go too slowly, and spools a download only when the
   storage has room for it.
+- **Finger shapes: almost any shape can be recorded** (#534, #602, #710). Settings > Gestures refused most simple
+  shapes, because a slip of the finger can draw something like them: a check mark, a V, an L, a U, many an undo arrow.
+  They record now. One that a slip comes near says "Kept strict: a slip looks like it. Draw it much like this." and
+  fires only for a close draw. If a draw of it was not close enough, draw it again within five seconds: the second try
+  may be a little looser, and so may the same shape right after one that worked, for several undos in a row. Only a
+  tap on the page may come in between; a pen stroke, a pinch, a button or a key ends that. A shape and its mirror
+  image can now be two actions, told apart by the way they turn: a spiral one way for Undo, the other way for Redo. A
+  shape with only a short hook at one end is refused, as a swipe draws one by accident. Shapes recorded before work as
+  they did.
 - Live view pauses while a password is typed on the Kindle (the Wi-Fi password keyboard): the browser shows "Paused
   while a password is typed on the Kindle" and gets nothing of the screen until the keyboard closes (#422).
 - The Package Store, widget installs, apps' web requests and the update check start the Kindle's own curl by its

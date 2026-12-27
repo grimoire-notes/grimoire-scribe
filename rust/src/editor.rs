@@ -795,6 +795,11 @@ pub struct EditorState {
     /// the nearest shape's cap (fs_cap), the distance it fires within
     fs_last_cap: i32,
     fs_fired: u32,
+    /// what the last finished finger draw leaves for the next (issue #710: a second try after a draw
+    /// refused only for its cap, a repeat after a fire), and the page and the tool it was drawn with.
+    /// Only a tap on the page keeps it: editor_draws_forget and fs_recent_check drop it
+    fs_recent: FsRecent,
+    fs_recent_at: Option<(u32, ToolKind)>,
 
     // Paper sheet
     paper_open: bool,
@@ -5651,6 +5656,7 @@ fn close_notebook(a: &mut App) {
     s.recent = Vec::new();
     s.back = Vec::new();
     s.boxes.stale = true;
+    s.fs_recent = FsRecent::default(); // (page ids are a notebook's own)
     bar_drop(s);
     find_drop(s);
     // Pages an older version had saved on blank paper got their pictures back as they opened: the
@@ -12558,6 +12564,8 @@ pub fn editor_shortcut(a: &mut App, action: i32) -> bool {
 /// centre). A page turn from a touch gesture never adds a page: on the last page it says so, as on the
 /// first.
 pub fn editor_shortcut_at(a: &mut App, action: i32, x: f32, y: f32, src: ActionSrc) -> bool {
+    // (whatever asked for it, the person has gone on; a shape that fires sets its own repeat after this)
+    editor_draws_forget(a);
     let r = editor_shortcut_in(a, action, x, y, src);
     lm_check_menus(a);
     touch_context(a);
@@ -14161,6 +14169,36 @@ fn fs_can_arm(a: &App, in_links_bar: bool) -> bool {
     !s.lb.open || in_links_bar
 }
 
+/// The page and the tool a finger draw is made with, while the page alone is in front; None under
+/// any sheet, menu, bar, card or keyboard, in Settings and asleep.
+fn fs_where(a: &App) -> Option<(u32, ToolKind)> {
+    let s = a.ed.as_deref()?;
+    if a.asleep || sheet_open(s) || !fs_can_arm(a, false) || crate::library::library_settings_active(a) {
+        return None;
+    }
+    s.page.map(|pid| (pid, a.settings.current_tool))
+}
+
+/// Drop what the last finger draw left once the page, the tool or what is in front of the page is no
+/// longer what it was drawn with: a link that a tap on the page followed, what the draw's own action
+/// did, a change that no event made. Asked after every event, so one that the next event takes back
+/// is seen too.
+fn fs_recent_check(a: &mut App) {
+    if a.ed.as_deref().is_some_and(|s| s.fs_recent != FsRecent::default()) && fs_where(a) != ed_ref(a).fs_recent_at {
+        ed(a).fs_recent = FsRecent::default();
+    }
+}
+
+/// Drop what the last finger draw left (issue #710): the person has gone on to something else. Every
+/// action does it (editor_shortcut_at), and every contact that is not a finger on the bare page
+/// (editor_event; app_event for the quick settings panel and Link to Napture's sheets, a key they take
+/// too), and a change of the recorded shapes: a draw refused for the old ones says nothing of the new.
+pub fn editor_draws_forget(a: &mut App) {
+    if let Some(s) = a.ed.as_deref_mut() {
+        s.fs_recent = FsRecent::default();
+    }
+}
+
 fn fs_reset_capture(s: &mut EditorState) {
     s.fs = FsStroke::default();
     s.fs_drawn = 0;
@@ -14311,19 +14349,35 @@ fn fs_trace(_a: &App, outcome: &str, name: &str, d1: i32, thr: i32, d2: i32, cap
 /// grimoire.log's line for a matched shape (issue #534): every fire, and every refusal that came
 /// near a recorded shape (d1 within its threshold plus the margin), with the distances, so a week
 /// of the log shows how near real slips come and which shapes they come near. Far strokes and pans
-/// are not logged.
-fn fs_log_match(a: &App, m: &FsMatch, ran: Option<bool>) {
+/// are not logged; a stroke that a gate refused was compared with no shape (fs_log_gate).
+///
+/// A fire past the cap says what let it: ", second try" or ", again" (issue #710, ease).
+fn fs_log_match(a: &App, m: &FsMatch, ease: FsEase, ran: Option<bool>) {
     let shapes = gesturemap_shapes(&a.gestures);
     let Some(&(action, _)) = usize::try_from(m.best).ok().and_then(|i| shapes.get(i)) else { return };
     let name = shortcut_action_name(action).unwrap_or("unknown");
     match ran {
-        Some(true) => qlog!("shape: fired %s d1 %d cap %d thr %d d2 %d", name, m.d1, m.cap, m.thr, m.d2),
+        Some(true) => {
+            let by = match ease {
+                FsEase::SecondTry if m.eased => ", second try",
+                FsEase::Again if m.eased => ", again",
+                _ => "",
+            };
+            qlog!("shape: fired %s d1 %d cap %d thr %d d2 %d%s", name, m.d1, m.cap, m.thr, m.d2, by)
+        }
         Some(false) => qlog!("shape: no %s (not here) d1 %d cap %d thr %d d2 %d", name, m.d1, m.cap, m.thr, m.d2),
         None if m.d1 <= m.thr + FS_MARGIN_MIN => {
             qlog!("shape: no %s (%s) d1 %d cap %d thr %d d2 %d", name, fs_reason_name(m.why), m.d1, m.cap, m.thr, m.d2)
         }
         None => {}
     }
+}
+
+/// grimoire.log's line for a stroke whose trail was on the page and that a gate refused before any
+/// shape was compared (issue #710): too small, paused, too slow, tangled, a line. It ends a second try
+/// that was waiting, so without the line a log would show fewer refusals than the person had.
+fn fs_log_gate(why: FsReason) {
+    qlog!("shape: not compared (%s)", fs_reason_name(why));
 }
 
 /// A shape reject's sparse Fast trail is allowed to sit until this deadline. The one-time tip is
@@ -14376,6 +14430,9 @@ enum FsAbortView {
 
 fn fs_abort_view(a: &mut App, view: FsAbortView) {
     let s = ed(a);
+    if matches!(view, FsAbortView::Screen) {
+        s.fs_recent = FsRecent::default(); // (another screen, or sleep)
+    }
     if s.fs.state == FsState::Idle && rect_is_empty(s.fs_trail) && rect_is_empty(s.fs_pinch_trail) {
         return;
     }
@@ -14484,7 +14541,9 @@ fn fs_anchor(r: Rect) -> (f32, f32) {
     ((r.x as f32) + r.w as f32 * 0.5, (r.y as f32) + r.h as f32 * 0.5)
 }
 
-fn fs_shape_match(a: &App, sample: &FsSample) -> (FsMatch, i32) {
+/// The match, and the action of the shape nearest the draw (0 with none compared). `eased` is the
+/// action whose shape the draw may be a second try or a repeat of (issue #710), else 0.
+fn fs_shape_match(a: &App, sample: &FsSample, eased: i32) -> (FsMatch, i32) {
     let shapes = gesturemap_shapes(&a.gestures);
     let n = shapes.len().min(FS_SHAPES_MAX);
     let mut bank = [FsGesture::default(); FS_SHAPES_MAX];
@@ -14492,8 +14551,9 @@ fn fs_shape_match(a: &App, sample: &FsSample) -> (FsMatch, i32) {
         bank[i] = shapes[i].1;
     }
     let mut pump = work_pump;
-    let m = fs_match(sample, &bank[..n], &mut pump);
-    let action = m.fired.filter(|&i| i < n).map_or(0, |i| shapes[i].0);
+    let eased = shapes[..n].iter().position(|p| p.0 == eased);
+    let m = fs_match_eased(sample, &bank[..n], eased, &mut pump);
+    let action = usize::try_from(m.best).ok().and_then(|i| shapes.get(i)).map_or(0, |p| p.0);
     (m, action)
 }
 
@@ -14558,10 +14618,18 @@ fn fs_finish_event(a: &mut App, ev: &InEvent) -> bool {
     }
     let t = fs_time(ev);
     let was_dead = ed_ref(a).fs.state == FsState::Dead;
+    let land = fs_landed(&ed_ref(a).fs);
     let bounds = fs_box(&ed_ref(a).fs);
     let anchor = fs_anchor(bounds);
     let mut sample = FsSample::default();
-    match fs_finish(&mut ed(a).fs, t, FsMode::Runtime, &mut sample) {
+    let lift = fs_finish(&mut ed(a).fs, t, FsMode::Runtime, &mut sample);
+    // What the last draw left is this draw's alone: the match below says what it leaves in turn, and
+    // a swipe or a stroke a gate refused leaves nothing. (A tap is no draw.)
+    let recent = ed_ref(a).fs_recent;
+    if lift != FsLift::Nothing {
+        ed(a).fs_recent = FsRecent::default();
+    }
+    match lift {
         FsLift::Nothing => {
             fs_reset_capture(ed(a));
             false
@@ -14600,23 +14668,26 @@ fn fs_finish_event(a: &mut App, ev: &InEvent) -> bool {
             }
         }
         FsLift::Shape => {
-            let (m, action) = fs_shape_match(a, &sample);
-            if let Some(i) = m.fired {
-                let action = gesturemap_shapes(&a.gestures).get(i).map_or(action, |p| p.0);
-                let ran = fs_fire(a, action, anchor, m, t);
-                fs_log_match(a, &m, Some(ran));
-                if !ran {
-                    fs_reject(a, t, FsReason::NoMatch, Some(m));
-                }
-                true
-            } else {
-                fs_log_match(a, &m, None);
-                fs_reject(a, t, m.why, Some(m));
-                true
+            let at = fs_where(a);
+            let ease = fs_recent_ease(&recent, land);
+            let (m, action) = fs_shape_match(a, &sample, if ease == FsEase::None { 0 } else { recent.action });
+            let ran = m.fired.is_some().then(|| fs_fire(a, action, anchor, m, t));
+            fs_log_match(a, &m, ease, ran);
+            if ran != Some(true) {
+                fs_reject(a, t, if m.fired.is_some() { FsReason::NoMatch } else { m.why }, Some(m));
             }
+            // (where it was drawn, asked before the action: a page it turned, a tool it took or a sheet
+            // it opened ends the repeat as this event ends. An action refused here leaves nothing.)
+            if ran != Some(false) && at.is_some() && a.ed.is_some() {
+                let s = ed(a);
+                s.fs_recent = fs_recent_after(&recent, &m, action, land, t);
+                s.fs_recent_at = at;
+            }
+            true
         }
         FsLift::Refused(why) => {
             if !rect_is_empty(ed_ref(a).fs_trail) {
+                fs_log_gate(why);
                 fs_reject(a, t, why, None);
                 true
             } else {
@@ -14636,6 +14707,17 @@ pub fn editor_event(a: &mut App, ev: &InEvent) {
     if !pb_input(a, ev) { editor_event_in(a, ev); }
     lm_check_menus(a);
     touch_context(a);
+    // (whoever writes on, pinches or taps the toolbar has given up the shape: a finger that landed on the
+    // bare page has a capture under way by now)
+    let gone_on = match ev.type_ {
+        InType::PenDown | InType::PinchBegin | InType::Gesture => true,
+        InType::TouchDown => a.ed.as_deref().is_some_and(|s| s.fs.state == FsState::Idle),
+        _ => false,
+    };
+    if gone_on {
+        editor_draws_forget(a);
+    }
+    fs_recent_check(a);
 }
 
 // Two or three fingers made a gesture: what it does is gestures.ini's (the built-ins without one), but
@@ -17674,21 +17756,27 @@ mod tests {
         a.settings.hints |= HINT_BAR_MASK << HINT_BAR_SHIFT;
         gesturemap_defaults(&mut a.gestures);
         assert!(gesturemap_set(&mut a.gestures, fs_touch1_key(FsSwipe::Right), SHORTCUT_ZOOM_IN) >= 0);
-        let s = ed(&mut a);
+        fshape_notebook(&mut a);
+        a
+    }
+    // An in-memory notebook of two blank pages of the screen's size, open on the first.
+    fn fshape_notebook(a: &mut App) {
+        let (w, h) = (a.w, a.h);
+        let s = ed(a);
         nav_init(&mut s.nav);
         s.open = true;
         s.nb.page_ids = vec![1, 2];
+        s.index = 0;
         for pid in [1, 2] {
             let i = s.entry_for(pid).unwrap();
             s.hist[i].page = Some(page_new(w, h, PAPER_BLANK));
         }
         s.page = Some(1);
         assert_eq!(canvas_init(&mut s.page_canvas, w, h), 0);
-        render_page_full(&mut a);
-        view_reset(&mut a);
-        compose_all(&mut a, RefreshMode::Ui);
-        app_flush(&mut a);
-        a
+        render_page_full(a);
+        view_reset(a);
+        compose_all(a, RefreshMode::Ui);
+        app_flush(a);
     }
 
     // A ballpoint line from (x0, y) to (x1, y) on the open page and the pen's leaving, all at time t: the events of
@@ -20724,6 +20812,274 @@ mod tests {
         assert_eq!(ed_ref(&a).fs_last_action, SHORTCUT_LINKS);
         assert!(!ed_ref(&a).lb.open);
         assert_eq!(ed_ref(&a).index, 0);
+    }
+
+    /// The square of fshape_app_of's tests drawn by a finger, stretched by sx/100 about its left edge, landing
+    /// at t and lifting 450 ms later.
+    fn fshape_square(a: &mut App, sx: i32, t: u32) {
+        let path = [(250,400), (350,400), (450,400), (550,400), (650,400), (650,500),
+            (650,600), (650,700), (550,700), (450,700), (350,700), (250,700), (250,600), (250,500), (250,400)];
+        let at = |x: i32| (250 + (x - 250) * sx / 100) as f32;
+        fshape_event(a, InType::TouchDown, 250.0, 400.0, t);
+        for (i, &(x, y)) in path.iter().enumerate().skip(1) {
+            fshape_event(a, InType::TouchMove, at(x), y as f32, t + i as u32 * 30);
+        }
+        fshape_event(a, InType::TouchUp, 250.0, 400.0, t + 450);
+    }
+
+    // A finger's tap at (x, y) through the whole app: the quick settings panel's strip first, then the screen.
+    fn fshape_tap(a: &mut App, x: f32, y: f32, t: u32) {
+        for (type_, t_ms) in [(InType::TouchDown, t), (InType::TouchUp, t + 60)] {
+            crate::app::app_event(a, &InEvent { type_, x, y, t_ms, k_ms: t_ms, ..Default::default() });
+        }
+    }
+
+    // A tap on the toolbar's button for (id, arg).
+    fn fshape_tap_button(a: &mut App, id: i32, arg: i32, t: u32) {
+        let r = ed_ref(a).hits.h.iter().find(|h| h.id == id && h.arg == arg).expect("the button is on the toolbar").r;
+        fshape_tap(a, r.x as f32 + r.w as f32 * 0.5, r.y as f32 + r.h as f32 * 0.5, t);
+    }
+
+    // What `f` writes to grimoire.log, which is stderr.
+    fn fshape_logged(f: impl FnOnce()) -> String {
+        use std::os::fd::AsRawFd;
+        let path = std::env::temp_dir().join(format!("grimoire-fshape-log-{}", std::process::id()));
+        let file = std::fs::File::create(&path).unwrap();
+        // SAFETY: both descriptors are open, and stderr is put back below before the copy is closed.
+        let kept = unsafe { libc::dup(2) };
+        assert!(kept >= 0 && unsafe { libc::dup2(file.as_raw_fd(), 2) } == 2);
+        f();
+        // SAFETY: `kept` is the copy made above, closed once.
+        unsafe {
+            libc::dup2(kept, 2);
+            libc::close(kept);
+        }
+        let log = std::fs::read_to_string(&path).unwrap();
+        let _ = std::fs::remove_file(&path);
+        log
+    }
+
+    // A line of ink from the pen, which then leaves.
+    fn fshape_pen_line(a: &mut App, t: u32) {
+        for (type_, x) in [(InType::PenDown, 300.0), (InType::PenMove, 400.0), (InType::PenUp, 400.0), (InType::PenLeave, 400.0)] {
+            editor_event(a, &InEvent { type_, x, y: 900.0, pressure: 0.6, t_ms: t, ..Default::default() });
+        }
+    }
+
+    // A line drawn by a finger that then rests for half a second and goes on: the gates refuse it (Paused).
+    fn fshape_held_line(a: &mut App, t: u32) {
+        fshape_event(a, InType::TouchDown, 200.0, 900.0, t);
+        for i in 1..=10 {
+            fshape_event(a, InType::TouchMove, 200.0 + i as f32 * 40.0, 900.0, t + i * 30);
+        }
+        fshape_event(a, InType::TouchMove, 620.0, 900.0, t + 1000);
+        fshape_event(a, InType::TouchUp, 620.0, 900.0, t + 1030);
+        assert_eq!((ed_ref(a).fs_last_kind, ed_ref(a).fs_last_reason), (FS_OUT_REFUSED, FsReason::Paused));
+    }
+
+    // The second try and the repeat (issue #710): a draw refused only for its shape's cap makes the next one count
+    // up to fs_ease, and so does a fire; anything but a tap on the page ends that, taken back or not, and so do
+    // five seconds.
+    #[test]
+    fn fshape_second_try_and_repeat_and_what_ends_them() {
+        // An app whose square, stretched by a fifth of its width (`FAR`), is past its cap and within fs_ease;
+        // as drawn it is within the cap.
+        const FAR: i32 = 122;
+        let root = std::env::temp_dir().join(format!("grimoire-fshape-again-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        assert_eq!(store_init(root.to_str().unwrap()), 0);
+        let square = |sx: i32| {
+            let at = |x: i32| 250 + (x - 250) * sx / 100;
+            let pts = [(250, 400), (650, 400), (650, 700), (250, 700), (250, 400)].map(|(x, y)| FsPt { x: at(x), y });
+            let mut s = FsSample::default();
+            fs_sample_of(&pts, &mut s);
+            s
+        };
+        let mut nb = NotebookInfo::default();
+        assert_eq!((store_create("Shapes", "", PAPER_BLANK, &mut nb), store_add_page(&mut nb, 1, PAPER_BLANK)), (0, 0));
+        assert_eq!(nb.page_ids, [1, 2]);
+        let bound = |action: i32| {
+            let mut a = fshape_app();
+            assert_eq!(gesturemap_shape_set(&mut a.gestures, action, &[square(100); 3], FS_SLIP_FAR), 0);
+            fshape_square(&mut a, FAR, 1000);
+            let d = ed_ref(&a).fs_last_d1;
+            assert!(d > FS_STRICT_T + FS_TURNS_PAD + 1 && d <= FS_T_MIN, "the stretched square's distance: {d}");
+            // (the slip distance that puts it at the edge of fs_ease, past the cap)
+            let mut a = fshape_app();
+            assert_eq!(gesturemap_shape_set(&mut a.gestures, action, &[square(100); 3], d + 1), 0);
+            let g = gesturemap_shape_of(&a.gestures, action).copied().unwrap();
+            assert!(fs_cap(&g) < d && d == fs_ease(&g));
+            // (a notebook of its own, two lines of ink to undo, the toolbar on screen, and at the page's foot a
+            // link to the other page)
+            ed(&mut a).nb = nb.clone();
+            fshape_pen_line(&mut a, 100);
+            fshape_pen_line(&mut a, 200);
+            fit_panel_to(&a.settings, a.h);
+            let x = a.w - pw() - ui_px(28.0);
+            ed(&mut a).panel = panel_rect_at(&a, x, ui_px(220.0));
+            let nav = &mut ed(&mut a).nav;
+            nav.links_writable = true;
+            for (pid, target) in [(1, "p2"), (2, "p1")] {
+                assert_eq!(nav_link_set(nav, pid, 1, target), 0);
+                assert_eq!(nav_link_set_area(nav, pid, 1, Some(Rect::new(100, 1000, 200, 200))), 0);
+            }
+            ed(&mut a).boxes.stale = true;
+            compose_all(&mut a, RefreshMode::Ui);
+            app_flush(&mut a);
+            a
+        };
+        let outcome = |a: &App| (ed_ref(a).fs_last_kind, ed_ref(a).fs_last_reason);
+        let (slip, fired) = ((FS_OUT_REJECT, FsReason::Slip), (FS_OUT_FIRED, FsReason::None));
+
+        // Refused, then fired as a second try, then again and again; five seconds after a lift, refused.
+        let mut a = bound(SHORTCUT_UNDO);
+        for (t, want) in [(1000, slip), (3000, fired), (8450, fired), (13_900, fired), (19_351, slip), (20_000, fired)] {
+            fshape_square(&mut a, FAR, t);
+            assert_eq!(outcome(&a), want, "the draw landing at {t}");
+        }
+        assert!(ed_ref(&a).fs_last_d1 > ed_ref(&a).fs_last_cap, "past the cap");
+        // A close draw fires by itself, and one past the cap right after it is a repeat.
+        let mut a = bound(SHORTCUT_UNDO);
+        fshape_square(&mut a, 100, 1000);
+        fshape_square(&mut a, FAR, 2000);
+        assert_eq!(outcome(&a), fired);
+
+        // What comes between two draws and ends it. The page, the tool and the sheet are back as they were by the
+        // second draw.
+        type Between = fn(&mut App);
+        let ends: [(&str, Between); 19] = [
+            ("a pen stroke", |a| fshape_pen_line(a, 1500)),
+            ("a page turned and back", |a| {
+                editor_shortcut(a, SHORTCUT_NEXT_PAGE);
+                assert_eq!(ed_ref(a).index, 1);
+                editor_shortcut(a, SHORTCUT_PREV_PAGE);
+            }),
+            ("a link followed and one back", |a| {
+                for t in [1500, 2000] {
+                    fshape_tap(a, 200.0, 1100.0, t);
+                    assert_eq!(ed_ref(a).index, i32::from(t == 1500), "the tap at {t}");
+                }
+            }),
+            ("another tool and back, on the toolbar", |a| {
+                let tool = a.settings.current_tool;
+                fshape_tap_button(a, P_TOOL, TOOL_ERASER.0, 1500);
+                assert_eq!(a.settings.current_tool, TOOL_ERASER);
+                fshape_tap_button(a, P_TOOL, TOOL_ERASER.0, 2000);
+                assert_eq!(a.settings.current_tool, tool);
+            }),
+            ("another tool, taken by no event", |a| a.settings.current_tool = TOOL_ERASER),
+            ("the toolbar's Undo", |a| {
+                let ink = ed_ref(a).open_page().unwrap().strokes.len();
+                fshape_tap_button(a, P_UNDO, 0, 1500);
+                assert_eq!(ed_ref(a).open_page().unwrap().strokes.len(), ink - 1);
+            }),
+            ("Undo by a key", |a| {
+                editor_shortcut(a, SHORTCUT_UNDO);
+            }),
+            ("a pinch that changed nothing", |a| {
+                let view = (ed_ref(a).zoom, ed_ref(a).ox, ed_ref(a).oy);
+                for (type_, value) in [(InType::PinchBegin, 0), (InType::PinchEnd, 0)] {
+                    editor_event(a, &InEvent { type_, x: 200.0, y: 900.0, x2: 600.0, y2: 900.0, value, t_ms: 1500, ..Default::default() });
+                }
+                assert_eq!((ed_ref(a).zoom, ed_ref(a).ox, ed_ref(a).oy), view);
+            }),
+            ("a gesture bound to nothing", |a| {
+                editor_event(a, &InEvent { type_: InType::Gesture, x: 400.0, y: 900.0, value: -1, t_ms: 1500, ..Default::default() });
+            }),
+            ("the quick settings panel, pulled down and closed", |a| {
+                for (type_, y) in [(InType::TouchDown, 2.0), (InType::TouchMove, 300.0), (InType::TouchUp, 300.0)] {
+                    crate::app::app_event(a, &InEvent { type_, x: 300.0, y, t_ms: 1500, k_ms: 1500, ..Default::default() });
+                }
+                crate::quick::quick_close(a);
+            }),
+            ("a paired computer's question, a finger on it", |a| {
+                crate::linkui::test_sheet_up(a, true);
+                fshape_tap(a, 500.0, 900.0, 1500);
+                crate::linkui::test_sheet_up(a, false);
+            }),
+            ("a paired computer's question, a key it takes", |a| {
+                crate::linkui::test_sheet_up(a, true);
+                crate::app::app_event(a, &InEvent { type_: InType::Key, value: 1, t_ms: 1500, k_ms: 1500, ..Default::default() });
+                crate::linkui::test_sheet_up(a, false);
+            }),
+            ("the Paper sheet, opened and closed", |a| {
+                editor_shortcut(a, SHORTCUT_PAPER);
+                assert!(ed_ref(a).paper_open);
+                editor_shortcut(a, SHORTCUT_CLOSE_MENU);
+                assert!(!ed_ref(a).paper_open);
+            }),
+            ("sleep", |a| {
+                editor_suspend(a);
+            }),
+            ("a change of the shapes", app_gestures_sync),
+            ("the notebook closed, and another with a page of the same id", |a| {
+                close_notebook(a);
+                assert!(!ed_ref(a).open);
+                fshape_notebook(a);
+            }),
+            ("a swipe", |a| {
+                fshape_event(a, InType::TouchDown, 200.0, 900.0, 1500);
+                for i in 1..=10 {
+                    fshape_event(a, InType::TouchMove, 200.0 + i as f32 * 50.0, 900.0, 1500 + i * 30);
+                }
+                fshape_event(a, InType::TouchUp, 700.0, 900.0, 1830);
+            }),
+            ("a shape of none of them", |a| {
+                let v = [(200.0, 300.0), (300.0, 700.0), (400.0, 1100.0), (500.0, 700.0), (600.0, 300.0)];
+                fshape_event(a, InType::TouchDown, v[0].0, v[0].1, 1500);
+                for i in 1..=12u32 {
+                    let (k, f) = (((i - 1) / 3) as usize, ((i - 1) % 3 + 1) as f32 / 3.0);
+                    let (p, q) = (v[k], v[k + 1]);
+                    fshape_event(a, InType::TouchMove, p.0 + (q.0 - p.0) * f, p.1 + (q.1 - p.1) * f, 1500 + i * 30);
+                }
+                fshape_event(a, InType::TouchUp, 600.0, 300.0, 1890);
+            }),
+            ("a stroke a gate refused", |a| fshape_held_line(a, 1500)),
+        ];
+        for first in [FAR, 100] {
+            for (what, between) in ends {
+                let mut a = bound(SHORTCUT_UNDO);
+                fshape_square(&mut a, first, 1000);
+                assert_eq!(outcome(&a), if first == FAR { slip } else { fired });
+                between(&mut a);
+                fshape_square(&mut a, FAR, 3000);
+                assert_eq!(outcome(&a), slip, "{what}, after a draw {first} wide");
+                // (and that refusal starts a second try of its own)
+                fshape_square(&mut a, FAR, 4000);
+                assert_eq!(outcome(&a), fired, "{what}: the draw after it");
+            }
+            // A tap is no draw, and the pen only near the page is no stroke: neither ends it.
+            let mut a = bound(SHORTCUT_UNDO);
+            fshape_square(&mut a, first, 1000);
+            fshape_event(&mut a, InType::TouchDown, 500.0, 900.0, 1600);
+            fshape_event(&mut a, InType::TouchUp, 500.0, 900.0, 1650);
+            fshape_square(&mut a, FAR, 3000);
+            assert_eq!(outcome(&a), fired, "a tap between, after a draw {first} wide");
+        }
+
+        // grimoire.log says which rule let a draw past its cap fire, and that a gate refused one.
+        let mut a = bound(SHORTCUT_UNDO);
+        let log = fshape_logged(|| {
+            for (sx, t) in [(FAR, 1000), (FAR, 2000), (FAR, 3000), (100, 4000)] {
+                fshape_square(&mut a, sx, t);
+            }
+            fshape_held_line(&mut a, 5000);
+        });
+        let lines: Vec<&str> = log.lines().filter_map(|l| l.find("shape: ").map(|i| &l[i..])).collect();
+        assert_eq!(lines.len(), 5, "{log}");
+        assert!(lines[0].starts_with("shape: no undo (Slip) d1 "), "{log}");
+        assert!(lines[1].starts_with("shape: fired undo ") && lines[1].ends_with(", second try"), "{log}");
+        assert!(lines[2].starts_with("shape: fired undo ") && lines[2].ends_with(", again"), "{log}");
+        assert!(lines[3].starts_with("shape: fired undo ") && !lines[3].contains(','), "{log}");
+        assert_eq!(lines[4], "shape: not compared (Paused)", "{log}");
+
+        // A shape that turns the page leaves nothing on the next one.
+        let mut a = bound(SHORTCUT_NEXT_PAGE);
+        fshape_square(&mut a, 100, 1000);
+        assert_eq!((outcome(&a), ed_ref(&a).index), (fired, 1));
+        fshape_square(&mut a, FAR, 2000);
+        assert_eq!(outcome(&a), slip);
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     // A finger shape names its action only when the action did something (2.0.0-beta.2, the owner: "Show the
