@@ -2664,8 +2664,9 @@ checks run before saving, with progress/refusal text in the line's own rectangle
 - The slip check refuses nothing. It measures the slip distance, the least distance from the
   shape to 1764 synthetic slips of the finger, once, before Use ("Checking how near a slip
   comes..."), and saves it with the shape (gestures.ini format 2, docs/FORMAT.md). At runtime it
-  caps the shape's threshold at the slip distance less 11, but never under 35 nor over the
-  threshold: a shape no slip comes near keeps its threshold, and the one-turn shapes a slip comes
+  caps the shape's threshold at the slip distance less 5 for a shape of several turns (an undo
+  arrow, a Z, a loop; 11 before issue #710) and less 11 for a shape of one turn, but never under
+  35 nor over the threshold: a shape no slip comes near keeps its threshold, and the one-turn shapes a slip comes
   near (a V, an L, a check mark, a U) fire within 35 per mille. A shape that is one open turn of
   15 to 300 degrees fires only for a draw of one turn within 30 degrees of its own (a recorded
   sample counts as one turn with a reverse turn of up to 25 degrees, as a draw does). A draw
@@ -2673,13 +2674,28 @@ checks run before saving, with progress/refusal text in the line's own rectangle
   strict: a slip looks like it. Draw it much like this."). Before issue #534 the check refused any
   shape a slip came within its threshold plus 10 of, and the first sample alone when it was one
   open turn: most simple shapes could not be recorded.
+- A second try and a repeat count for more (issue #710). The cap takes every draw for a possible
+  accident; the same shape again right after a refused draw, or right after one that fired, seldom
+  is one. So after a draw refused as a slip, and after a shape that fired, a draw of the same
+  action's shape that lands within 5 s of that lift is held to the slip distance plus 4 (never under
+  35 nor over the threshold) in place of the cap. Every other check stays: the margin to the second
+  nearest shape, the ratio, the turns, a pair's direction, and the gates before the matcher. A draw
+  over the threshold by no more than 35 keeps a second try waiting without starting one, and the 5 s
+  run from the draw that did. Anything else ends it: a page turn, another tool, a sheet, card or
+  screen opened over the page, a pen stroke, a swipe, a refused stroke, sleep, a change of the
+  shapes. The bound is not the threshold because accidents come in runs of two or three alike:
+  measured on synthetic writers, a check mark or an L held to its threshold fires in more than 1 such
+  run in 100, and with this bound no shape measured fires in more than 1 in 1000. Deliberate
+  scribbles were counted apart, as before: they fire a loop, a zigzag or a star more often, with the
+  smaller margin and with this bound (at most 8 runs in 1000).
 
 grimoire.log has a line for each record check (`shape record: ACTION ...`: refused and why, a
 sample unlike the earlier ones with its distance, same as or too close to another action with the
 distances and thresholds, a pair with the shape it pairs with, and the slip distance, cap, turn,
 closure and hand once checked) and, on a
 page, for each shape that fired or came near (`shape: fired ACTION d1 D cap C thr T d2 D2`, or
-`shape: no ACTION (REASON) ...`). Moving a
+`shape: no ACTION (REASON) ...`). A shape that fired past its cap says why it could: `, second try`
+or `, again` at the end of its line. Moving a
 binding names the losing action; replacing a carried newer shape requires an explicit second
 Use after the warning. Try again resets the attempt, Cancel returns without saving, and no
 attempt within 10 s closes the idle card. Pen taps on either surface are UI input, never ink.

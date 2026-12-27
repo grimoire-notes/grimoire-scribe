@@ -819,7 +819,7 @@ shows what the app holds.
 | `settings.whatsnew_seen` | the version whose What's new notes were last shown or due, as settings.ini has it (`whatsnew_seen`): at the first start after an update the older version's until the Library opens the notes, then this version's (2.0.0) |
 | `settings.rotation_lock` | `0` follows the sensor, `1..4` locks rotation to stored value minus 1 |
 | `touch.tune` | `v1` or `new` (provisional `TG_TUNE`) |
-| `fshape.last` | `<fired\|reject\|refused\|cancel> <action\|reason> <d1> <thr> <d2> <cap>`, empty before any outcome; `cap` is the threshold the shape fired or was refused under (issue #534: its threshold capped by its slip distance less 11, at least 35), and a refusal past it reads `reject Slip` |
+| `fshape.last` | `<fired\|reject\|refused\|cancel> <action\|reason> <d1> <thr> <d2> <cap>`, empty before any outcome; `cap` is the threshold the shape fired or was refused under (issue #534: its threshold capped by its slip distance less 11, or less 5 for a shape of several turns, at least 35), and a refusal past it reads `reject Slip`. A second try or a repeat (issue #710) may read `fired` with `d1` over `cap`: `cap` stays the shape's own, not the wider bound it was held to |
 | `fshape.fired` | fired count since last read; reading consumes the count |
 | `fshape.state` | `idle`, `pending`, `drawing`, `dead` |
 | `fshape.trail` | current trail rectangle `x y w h`, empty for none |

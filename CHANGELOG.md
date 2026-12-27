@@ -11,6 +11,12 @@
   refuses what another site's page asks of it, changes nothing on a link, sends the browser security headers with
   every answer, drops requests and downloads that come or go too slowly, and spools a download only when the
   storage has room for it.
+- **Finger shapes answer sooner** (#710). A shape that a slip of the finger comes near, as many undo arrows are, fires
+  only for a close draw, and refused too many quick ones. Draw it again within five seconds and the second try counts
+  for more; so does the same shape right after one that worked, for several undos in a row. Shapes of several turns
+  (an arrow that curves back, a loop, a Z) also fire for a looser first draw than before. A pen stroke, a page turn,
+  another tool or anything opened in between ends the second chance. A check mark, a V or an L is as strict as
+  before on the first draw. Shapes already recorded need no new recording.
 - Live view pauses while a password is typed on the Kindle (the Wi-Fi password keyboard): the browser shows "Paused
   while a password is typed on the Kindle" and gets nothing of the screen until the keyboard closes (#422).
 - The Package Store, widget installs, apps' web requests and the update check start the Kindle's own curl by its

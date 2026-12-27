@@ -1423,9 +1423,11 @@ pub fn app_gestures_load(a: &mut App) {
     }
 }
 
-/// Refresh the pen timing policy after a map copy is saved and published.
+/// Refresh the pen timing policy after a map copy is saved and published, and end what a draw of the
+/// old shapes left for the next one.
 pub fn app_gestures_sync(a: &mut App) {
     a.pb_config = gesturemap_pen_config(&a.gestures);
+    crate::editor::editor_shapes_changed(a);
 }
 
 /// A bound drag ended. Its feedback is safe to show once the nib is up.
