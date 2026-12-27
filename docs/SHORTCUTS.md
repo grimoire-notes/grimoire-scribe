@@ -255,7 +255,8 @@ Actions, in the Buttons sheet's groups:
   below, and `gesture-new-page` ("Swiping past the last page adds a page": turns that behavior on
   or off, as the Display sheet's checkbox does).
 - **Index**: `links` (the Links bar: the links on the open page, one row for each page they lead to; it
-  opens and closes with its own button, and two fingers up also open it, two fingers down close it),
+  opens and closes with its own button, and two fingers up also open it, two fingers down close it; the toolbar's
+  link button held opens it too, whose tap adds a link),
   `index-map` (the Index on its Graph, as two fingers down open it; the Buttons and Gestures sheets
   call it Graph, and an old `index` line is read as `index-map`),
   `go-to-page` (Go to page or name: a keyboard over the page, the same sheet the Pages view's and the

@@ -2418,7 +2418,10 @@ there. Off, the width fills the screen as upright and a vertical two-finger drag
 **The Links bar** (linkbar.rs, hosted by the editor as dispmenu.rs is) is a card along the bottom with one
 chip per place the open page's links go (the Index, a named page, a numbered page or a page that is
 gone), in reading order and counted when two links share a page, with no number (the page's link
-areas have none); a tool row has Name page, Go to page (the Find sheet) and Areas. It opens and closes on one Ui refresh of its card (no flash). Tapping a chip
+areas have none); a tool row has Name page, Go to page (the Find sheet) and Areas. Two fingers up open it (or `links`,
+`two-finger-up`: L and Space on a keyboard), and so does the toolbar's link button held `HOLD_MS` (`link_hold`), as a
+pen's button held opens its sizes: a tap there adds a link, a hold that opened the bar is never also that tap, held again
+with the bar up it puts the bar away and begins no link, and while a link is being made a hold does nothing. It opens and closes on one Ui refresh of its card (no flash). Tapping a chip
 peeks: the page above the bar is that page, drawn from a small canvas cache (the origin's own canvas
 is never touched, so nothing autosaves, undoes or follows a link on the peeked page), and the view
 is never saved. Staying (a finger tap on the page, a pen down outside, the chip again) commits it: the
