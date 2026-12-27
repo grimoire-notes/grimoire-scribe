@@ -289,6 +289,8 @@
 - **Link to Napture: the first session after pairing** (#621). A computer's first session right after pairing could be
   dropped before it was confirmed, so its first try failed. The log also names the code of each pairing or session step
   the device refuses, never a key or a number.
+- **The toolbar's link button held opens the Links bar** (#700): the page's links, and the switch for their areas. It opened by a
+  two-finger swipe up or a key only. A tap on the button still adds a link; held again, it puts the bar away.
 
 <!-- RELEASE-PLACEHOLDER (2.5.0): what 2.5.0 brings after 2.4.0-beta.1 (nebuff's Polish and Japanese texts, fixes, new features), one entry each in plain words, then delete this line. -->
 

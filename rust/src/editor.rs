@@ -478,7 +478,7 @@ pub struct EditorState {
     /// as the Pages view's quiet_until (it was aimed at the pad, never at the page); cleared by the next one
     add_quiet_until: Option<u32>,
     /// the sample time (in_sample_ms) of the panel press under way: the + held that long at its lift (the
-    /// tick may not have seen it yet) opens the count pad
+    /// tick may not have seen it yet) opens the count pad; and of a finger beside the open Links bar
     panel_down_k: u32,
     map_rename_pid: u32,
     sh: ShapeHold,
@@ -8545,6 +8545,17 @@ fn add_pad_allowed(s: &EditorState) -> bool {
     s.open && !s.add_kb.open && s.lm.state == LmState::Off && !sheet_open(s)
 }
 
+// Whether the toolbar's link button held opens the Links bar now: nothing in front of the page (the bar itself is),
+// and no link being made, which its tap takes back and its hold leaves as it is.
+fn link_hold_allowed(s: &EditorState) -> bool {
+    s.open && !s.add_kb.open && s.lm.state == LmState::Off && !sheet_open(s)
+}
+
+// The toolbar's link button held (HOLD_MS): the Links bar, as two fingers up open it.
+fn link_hold(a: &mut App) {
+    bar_open(a);
+}
+
 // The screen under the toolbar's count pad, as it is when the pad is not up (its area composed and refreshed).
 fn add_pad_area(a: &App) -> Rect {
     keyboard_area(&ed_ref(a).add_kb, Rect { x: 0, y: 0, w: a.w, h: a.h })
@@ -12881,7 +12892,7 @@ fn panel_act(a: &mut App, h: Hit) {
         P_SHAPES => open_shape_menu(a),
         P_WIDGETS => open_widgets(a),
         P_PAGES => pages_show(a),
-        // The dedicated toolbar button creates a link; the upward swipe opens the Links bar.
+        // The dedicated toolbar button creates a link; the button held or the upward swipe opens the Links bar.
         P_LINKS => {
             if ed_ref(a).lm.state != LmState::Off { link_cancel(a); }
             else { link_arm(a,false,None); }
@@ -14421,6 +14432,12 @@ fn ui_pointer(a: &mut App, ph: i32, ev: &InEvent, modal: bool) {
         // A pen button held (the tick may not have seen it yet): its pen picked and the sizes card up, and the
         // lift is never also the tap.
         qs_hold(a, h, tool, true);
+    } else if h.id == P_LINKS && !p.moved && !touch_cancelled(ev) && in_sample_ms(ev).wrapping_sub(ed_ref(a).panel_down_k) >= HOLD_MS {
+        // The link button held (the tick may not have seen it yet): the Links bar, and nothing at all while a link is
+        // being made; never also the tap, which adds a link.
+        if link_hold_allowed(ed_ref(a)) {
+            link_hold(a);
+        }
     } else {
         panel_act(a, h);
     }
@@ -15825,6 +15842,7 @@ fn editor_event_in(a: &mut App, ev: &InEvent) {
                 if pen {
                     bar_stay(a); // (the page above stays, or the bar just closes; the stroke is swallowed)
                 } else {
+                    s.panel_down_k = in_sample_ms(ev);
                     press_begin(&mut s.link_press, ev.x, ev.y, ev.t_ms);
                 fs_begin_event(a, ev, true);
                 }
@@ -16235,11 +16253,11 @@ fn owner_pointer(a: &mut App, ph: i32, ev: &InEvent, pen: bool) {
                 return;
             }
             let links_button = ed_ref(a).hits.h.iter().any(|h| h.id == P_LINKS && rect_contains(h.r, x0 as i32, y0 as i32));
-            if links_button {
-                bar_stay(a);
-                link_arm(a,false,None);
-            } else {
-                bar_stay(a);
+            // (held as long as the hold that opens the bar, the button puts the bar away and begins no link)
+            let held = in_sample_ms(ev).wrapping_sub(ed_ref(a).panel_down_k) >= HOLD_MS;
+            bar_stay(a);
+            if links_button && !held {
+                link_arm(a, false, None);
             }
         }
         Owner::Widgets => widgets_pointer(a, ph, ev, pen),
@@ -16780,6 +16798,16 @@ pub fn editor_tick(a: &mut App, now: u32) {
         canvas_invert(&mut a.screen, r);
         app_invalidate(a, r, RefreshMode::Ui);
         add_pad_open(a);
+    }
+    // The toolbar's link button held still (HOLD_MS), by a finger or the nib: its press let go, and the Links bar.
+    let s = ed(a);
+    if s.open && s.owner == Owner::Panel && s.has_pressed && s.pressed.id == P_LINKS && !s.press.moved
+        && link_hold_allowed(s) && now.wrapping_sub(s.press.t0) >= HOLD_MS {
+        let r = s.pressed.r;
+        s.has_pressed = false;
+        canvas_invert(&mut a.screen, r);
+        app_invalidate(a, r, RefreshMode::Ui);
+        link_hold(a);
     }
     // A pen button held still (HOLD_MS), by a finger or the nib: its pen is the pen in use, and the sizes card opens
     // beside it; the contact stays the card's (it may slide to a chip).
@@ -18540,6 +18568,32 @@ mod tests {
         assert_eq!(qs_target(s, hit(P_TOOLPICK, 0)), None);
         assert_eq!(qs_target(s, hit(P_UNDO, 0)), None);
         assert_eq!(qs_target(s, hit(P_EXPAND, 0)), None);
+    }
+
+    /// The toolbar's link button pressed HOLD_MS or longer and lifted before a tick saw it held (a busy pass): the Links
+    /// bar, and no link begun; shorter it is the tap, which begins one; and a press as long as a hold while a link is being
+    /// made neither opens the bar nor takes the link back, as a tap does.
+    #[test]
+    fn the_link_button_held_is_the_links_bar_even_when_no_tick_saw_the_hold() {
+        let mut a = fshape_app_of(1860, 2480);
+        ed(&mut a).nav.links_writable = true;
+        fit_panel_to(&a.settings, a.h);
+        ed(&mut a).panel = panel_rect_at(&a, a.w - pw() - ui_px(28.0), ui_px(220.0));
+        draw_panel(&mut a);
+        let at = ed_ref(&a).hits.h.iter().find(|h| h.id == P_LINKS).expect("the button").r;
+        let (x, y) = ((at.x + at.w / 2) as f32, (at.y + at.h / 2) as f32);
+        let press = |a: &mut App, ms: u32| {
+            let t = now_ms().wrapping_sub(ms);
+            editor_event(a, &InEvent { type_: InType::TouchDown, x, y, t_ms: t, k_ms: t, ..Default::default() });
+            editor_event(a, &InEvent { type_: InType::TouchUp, x, y, t_ms: t.wrapping_add(ms), k_ms: t.wrapping_add(ms), ..Default::default() });
+            (ed_ref(a).lb.open, ed_ref(a).lm.state == LmState::Armed)
+        };
+        assert_eq!(press(&mut a, HOLD_MS - 100), (false, true), "a tap adds a link");
+        assert_eq!(press(&mut a, HOLD_MS + 100), (false, true), "a hold leaves the link being made as it is");
+        assert_eq!(press(&mut a, HOLD_MS - 100), (false, false), "a tap takes it back");
+        assert_eq!(press(&mut a, HOLD_MS + 100), (true, false), "a hold opens the bar and begins no link");
+        assert_eq!(ed_ref(&a).owner, Owner::None);
+        canvas_free(&mut a.screen);
     }
 
     /// The size keys (2.2). A step sets the pen in use's next chip as a tap on it would (a setting, written a pass

@@ -1414,7 +1414,7 @@ picker contains pens and ink. Ordinary writing, white ink and erasing keep their
 Link-area snapping starts enabled. A held selection previews the clean outline; moving on restores
 the freehand selection. Closed selections also snap on lift. The link uses the snapped outline's
 bounds; selection marks disappear and never become page ink. The toolbar's link-plus button starts
-a link directly; the two-finger upward swipe still opens the Links bar.
+a link directly, and held it opens the Links bar, as the two-finger upward swipe does.
 
 Clear page removes both ink and the current page's link areas, including an otherwise blank page
 with links. One Undo restores both together; Redo clears both again. Other pages' links stay intact.
