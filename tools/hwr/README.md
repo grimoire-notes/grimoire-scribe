@@ -388,7 +388,8 @@ each stroke's word number when it knows it.
 - `donated`: the rows of donated sheets (`collect.py`'s `DATA/real/WRITER.jsonl`) of the writers
   `--donated` names (w02 by default), but the held-out slice ("Real handwriting"), which is
   `donated_val`. A test writer (w01, `data.TEST_WRITERS`), a row of set 1 and a row whose text is
-  not its set's row in `prompts.py` are refused. A row longer than the current limit is passed over,
+  not its set's row in `prompts.py` are refused (what was written instead of the sheet's line stands
+  in the row's `text`, with the sheet's line in `asked`). A row longer than the current limit is passed over,
   and as no row of set 2 is shorter than 15 characters, `--warm` with `donated` alone in the mix is
   refused (the stream would wait for a unit of 6 characters forever). The other sources' units are
   held to 1,200 points (`data.MAX_T`); a donated row is not, as a joined hand can take more to write

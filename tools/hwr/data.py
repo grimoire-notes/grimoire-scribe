@@ -192,7 +192,9 @@ def donated_units(data, writer, part):
     slice (test_row; evaluate.py --ink-part test reads it, nothing here trains on it). A row with no
     ink or an erase stroke across it is left out, as evaluate.py --ink leaves it out. Refused: a test
     writer, a row written by one, and a row whose text is not its set's row in prompts.py (sheets
-    collected with the wrong --set, or lines changed after they were written). A row of set "notes"
+    collected with the wrong --set, or lines changed after they were written). Where a person wrote
+    something else than the sheet asks for, a row holds what was written in "text" and the sheet's own
+    line in "asked", which is then the one held to prompts.py. A row of set "notes"
     (notes.py: a line of everyday notes and a person's transcription of it) has no sheet to hold its
     text to, and is taken as it is."""
     if part not in ("train", "val", "test"):
@@ -212,7 +214,7 @@ def donated_units(data, writer, part):
         if s != "notes":
             if s in prompts.SETS and s not in sets:
                 sets[s] = {(sh, r): (kind, t) for sh, r, kind, t in prompts.rows(s)}
-            if sets.get(s, {}).get((u["sheet"], u["row"])) != (u["kind"], u["text"]):
+            if sets.get(s, {}).get((u["sheet"], u["row"])) != (u["kind"], u.get("asked", u["text"])):
                 raise SystemExit("%s: not that row of set %s's sheets in prompts.py" % (where, s))
         if test_row(s, u["sheet"], u["row"]):
             if part != "test":

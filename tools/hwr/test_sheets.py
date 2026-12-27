@@ -541,6 +541,25 @@ class Donated(unittest.TestCase):
         self.assertTrue(same(D.donated_validation(self.data, ("w02",)), [u[:2] for u in val]))
         self.assertTrue(same(D.donated_units(self.data, "w02", "val"), val))     # the same every time
 
+    def test_a_row_written_otherwise_keeps_the_sheets_line_beside_it(self):
+        # "asked" is held to prompts.py, "text" is what is trained on; without "asked" the row is refused.
+        path = self.collected()
+        rows = read_jsonl(path)
+        asked, wrote = rows[0]["text"], "something else"
+        def put(**more):
+            with open(path, "w") as f:
+                for u in [dict(rows[0], text=wrote, **more)] + rows[1:]:
+                    f.write(json.dumps(u) + "\n")
+        put(asked=asked)
+        texts = [t for part in ("train", "val", "test") for _, t, _ in D.donated_units(self.data, "w02", part)]
+        self.assertIn(wrote, texts)
+        self.assertNotIn(asked, texts)
+        for more in ({}, {"asked": "a line of no sheet"}):
+            put(**more)
+            with self.assertRaises(SystemExit) as e:
+                D.donated_units(self.data, "w02", "train")
+            self.assertIn("not that row of set 2's sheets", str(e.exception))
+
     def test_a_test_writer_is_refused(self):
         # None is named since 2026-12-18 (w01 trains from round 7); the guard stays for one that is.
         self.assertEqual(D.TEST_WRITERS, ())
