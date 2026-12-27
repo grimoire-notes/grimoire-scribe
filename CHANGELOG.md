@@ -281,6 +281,8 @@
 - **A new note keeps its title in the Links bar** (#690). A note made from a page at the moment the notes folder was being
   listed dropped out of the list again: its link read "Note not found" and the note picker left it out until the folder
   was next gone through. The note's file was never affected.
+- **The Font sheet is refreshed once less** (#705). The end of the check of the fonts in `grimoire/fonts` refreshed the whole
+  screen shortly after the sheet opened, also when nothing on it had changed. It does so now only when a font's row did.
 - **Mirror PDFs: the PDF follows its notebook** (#697). A notebook moved, renamed or deleted while its PDF was being written
   left the PDF in the old folder or under the old name. It now ends where the notebook is, and a deleted notebook gets
   none.

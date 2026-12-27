@@ -8050,14 +8050,16 @@ pub fn library_fonts_checked(a: &mut App, changed: bool) {
     if a.lib.is_none() || a.scr != ScreenId::Library {
         return;
     }
+    let mut rows = 0;
     if lib(a).modal == Modal::Font {
-        crate::userfonts::userfonts_refresh(&mut lib(a).fonts);
+        rows = crate::userfonts::userfonts_refresh(&mut lib(a).fonts);
         font_notice(a);
     }
     if changed {
         httpd_restyle(ui_theme());
         redraw(a, RefreshMode::Full);
-    } else if lib(a).modal == Modal::Font && !lib(a).files.open {
+    } else if rows > 0 && !lib(a).files.open {
+        // (a check that changed no row leaves the sheet as it is: a refresh of the whole panel would show nothing new)
         // (not while the font pick is over the sheet: its rows are drawn when the pick closes)
         redraw(a, RefreshMode::Ui);
     }
@@ -17070,6 +17072,26 @@ mod tests {
         ui_set_theme(UiTheme::Classic);
         font_set_theme_family(UiTheme::Classic, Some(0));
         font_set_theme_family(UiTheme::Gothic, None);
+    }
+
+    /// The end of a font check draws the sheet again only when it changed a row, or the font in use (#705): the refresh is the
+    /// whole panel's, and it came shortly after every opening of the sheet.
+    #[test]
+    fn a_font_check_that_changed_no_row_refreshes_nothing() {
+        let mut a = pen_record_app();
+        a.scr = ScreenId::Library;
+        settings_default(&mut a.settings);
+        let s = lib(&mut a);
+        s.modal = Modal::Font;
+        s.fonts = vec![crate::userfonts::userfont_missing("Gone.ttf")];
+        redraw(&mut a, RefreshMode::Ui);
+        a.dirty = RECT_EMPTY;
+        library_fonts_checked(&mut a, false);
+        assert!(rect_is_empty(a.dirty), "nothing on the sheet changed");
+        library_fonts_checked(&mut a, true);
+        assert!(!rect_is_empty(a.dirty), "the font in use did");
+        library_free(&mut a);
+        canvas_free(&mut a.screen);
     }
 
     #[test]
