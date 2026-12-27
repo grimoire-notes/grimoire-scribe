@@ -283,6 +283,8 @@
   was next gone through. The note's file was never affected.
 - **The Font sheet is refreshed once less** (#705). The end of the check of the fonts in `grimoire/fonts` refreshed the whole
   screen shortly after the sheet opened, also when nothing on it had changed. It does so now only when a font's row did.
+- **Apps: buttons at the very top take a finger.** Where an app hides the status bar, a finger on one of its buttons in
+  the top strip of the screen was lost; the pen was not. A pull beside the buttons still opens quick settings (#708).
 - **Mirror PDFs: the PDF follows its notebook** (#697). A notebook moved, renamed or deleted while its PDF was being written
   left the PDF in the old folder or under the old name. It now ends where the notebook is, and a deleted notebook gets
   none.

@@ -365,6 +365,10 @@ pub fn quick_event(a: &mut App, ev: &InEvent) -> bool {
         if a.scr == ScreenId::Editor && crate::editor::editor_control_at(a, ev.x, ev.y) {
             return false;
         }
+        // So does a button of an app that hides the bar.
+        if a.app_view.open && a.app_view.button_in_strip(ev.x, ev.y, a.w) {
+            return false;
+        }
         let q = &mut a.quick;
         if q.tracking {
             q.tracking = false;

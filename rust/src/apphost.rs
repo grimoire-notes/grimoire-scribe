@@ -586,6 +586,16 @@ impl AppRun {
         self.runtime.as_ref().map_or(0, |r| r.hits.len())
     }
 
+    /// Whether a finger at x, y of the screen, in its top strip, is on a button of the app's. Only where the app hides
+    /// the status bar, and only while its hit regions in the strip take no more than half of the width `w` together:
+    /// the pull that opens quick settings always has a place to begin.
+    pub fn button_in_strip(&self, x: f32, y: f32, w: i32) -> bool {
+        let Some(r) = self.runtime.as_ref().filter(|_| !self.status_bar) else { return false };
+        let taken: i64 = r.hits.iter().filter(|(_, h)| h.y < gui_status_h()).map(|(_, h)| i64::from(h.w.max(0))).sum();
+        let (x, y) = (x.round_ties_even() as i32, y.round_ties_even() as i32);
+        taken <= i64::from(w / 2) && r.hits.iter().any(|(_, h)| rect_contains(*h, x, y))
+    }
+
     fn take_close(&mut self) -> bool {
         self.runtime.as_mut().is_some_and(|r| std::mem::take(&mut r.store.data_mut().close_requested))
     }

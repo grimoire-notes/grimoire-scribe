@@ -432,6 +432,12 @@ Grimoire that does not know it ignores it, so an app may set it whatever version
 of bytes written. `screen_width`/`screen_height` are the full display, including any status bar;
 `status_bar_height` is 0 when no bar is showing.
 
+The top strip of the screen, as high as the status bar (78 to 92 px, by the bar's size), is where a finger
+pulls down quick settings. With the bar hidden it is part of the app's body, but a finger that comes down
+there does not reach the app, unless it is on a hit region. Those keep it as long as the regions in the
+strip take no more than half of its width together: a pull always needs a place to begin. The pen always
+reaches the app.
+
 ### HTTP
 
 ```text

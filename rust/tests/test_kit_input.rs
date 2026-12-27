@@ -1069,6 +1069,40 @@ fn an_apps_drag_is_seen_whole_where_it_leaves_the_body_and_app_pointer_only_insi
     let _ = std::fs::remove_dir_all(root);
 }
 
+/// The top strip while an app hides the status bar: a finger on one of its buttons is the app's (a tap there reaches it), a pull from beside
+/// them is quick settings', and buttons over more than half of the strip leave no place for the pull, so they keep nothing.
+#[test]
+fn a_button_in_the_top_strip_keeps_a_finger_while_the_app_hides_the_bar() {
+    let root = fresh_root("strip");
+    let wide = pass(Host::App, &[K::Hit(1, 0, 0, 700, 300), K::Hit(2, 700, 0, 700, 300)]).bytes();
+    // (its two buttons are 400 px wide each and begin at the top)
+    let module = input(Host::App, true, Some(true)).bytes();
+    for (id, module, bar, keeps) in [("test.ki.strip", &module, false, true), ("test.ki.strip.bar", &module, true, false), ("test.ki.strip.wide", &wide, false, false)] {
+        app_package_install(&app_manifest(id, "Strip", &[], bar, module), module, None, "", SCREEN.0, SCREEN.1).unwrap();
+        let mut a = App { w: SCREEN.0, h: SCREEN.1, dpi: 300.0, ..Default::default() };
+        assert_eq!(canvas_init(&mut a.screen, a.w, a.h), 0);
+        grimoire::library::library_init(&mut a);
+        assert!(grimoire::apphost::apphost_launch(&mut a, id), "{id}");
+        grimoire::apphost::apphost_tick(&mut a, now_ms());
+        // whether quick settings took it; if not, the app has it
+        let ev = |a: &mut App, type_: InType, x: f32, y: f32| {
+            let ev = InEvent { type_, x, y, t_ms: now_ms(), ..Default::default() };
+            grimoire::quick::quick_event(a, &ev) || !grimoire::apphost::apphost_event(a, &ev)
+        };
+        let before = a.app_view.status().to_string();
+        assert_eq!(ev(&mut a, InType::TouchDown, 200.0, 10.0), !keeps, "{id}: on a button");
+        assert_eq!(ev(&mut a, InType::TouchUp, 200.0, 10.0), !keeps, "{id}: its lift goes where it came down");
+        grimoire::apphost::apphost_tick(&mut a, now_ms());
+        assert_eq!(a.app_view.status() != before, keeps, "{id}: {before} and {}", a.app_view.status());
+        assert!(ev(&mut a, InType::TouchDown, 1700.0, 10.0) && ev(&mut a, InType::TouchUp, 1700.0, 10.0), "{id}: beside them");
+        grimoire::apphost::apphost_close(&mut a);
+        grimoire::library::library_free(&mut a);
+        canvas_free(&mut a.screen);
+        let _ = app_package_remove(id, false);
+    }
+    let _ = std::fs::remove_dir_all(root);
+}
+
 /// What a flood of input makes a module do between two screen updates (KIT.md, How a pass follows input): an input
 /// event makes at most three events for `kit_event` (a lift past the slop whose moves were not seen: DRAG_START,
 /// DRAG_MOVE and DRAG_END), whatever the contact was, and a tick at most one more (a PRESS or a DRAG_MOVE); the main
