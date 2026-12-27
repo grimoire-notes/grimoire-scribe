@@ -7,10 +7,14 @@ use crate::prelude::*;
 // qr.c: QR codes with Nayuki's QR Code generator (third_party/qrcodegen, MIT, vendored unmodified
 // from https://github.com/nayuki/QR-Code-generator at 3c6d0b3). ECC level M, raised when it costs
 // no size, and at least version 3: every share address (http://<IPv4>:<port>, at most 28 bytes)
-// then comes out as the same 29 x 29 symbol, so the layout never jumps with the address.
+// then comes out as the same 29 x 29 symbol, so the layout never jumps with the address. A text too
+// long for version 10 at level M (213 bytes) is drawn at level L, up to version 22 (1,003 bytes): a
+// web link's address (2.5), of which a screen gives a clean code and larger modules serve a camera
+// more than the correction would.
 
 const QR_MIN_VERSION: i32 = 3;
-const QR_MAX_VERSION: i32 = 10;
+const QR_M_MAX_VERSION: i32 = 10;
+const QR_MAX_VERSION: i32 = 22;
 const QR_QUIET: i32 = 4;
 const QR_BUF: usize = qrcodegen_buffer_len_for_version(QR_MAX_VERSION as usize);
 
@@ -23,20 +27,12 @@ fn encode(text: &str, qr: &mut [u8; QR_BUF]) -> bool {
     let mut z = Vec::with_capacity(cut + 1);
     z.extend_from_slice(&bytes[..cut]);
     z.push(0);
-    // SAFETY: z is NUL-terminated; tmp and qr are QR_BUF bytes each, the size qrcodegen asks for
-    // at QR_MAX_VERSION, and it writes only inside them.
-    unsafe {
-        qrcodegen_encodeText(
-            z.as_ptr() as *const libc::c_char,
-            tmp.as_mut_ptr(),
-            qr.as_mut_ptr(),
-            qrcodegen_Ecc_MEDIUM,
-            QR_MIN_VERSION,
-            QR_MAX_VERSION,
-            qrcodegen_Mask_AUTO,
-            true,
-        )
-    }
+    let mut at = |level, least, most| {
+        // SAFETY: z is NUL-terminated; tmp and qr are QR_BUF bytes each, the size qrcodegen asks for
+        // at QR_MAX_VERSION (no version asked for is over it), and it writes only inside them.
+        unsafe { qrcodegen_encodeText(z.as_ptr() as *const libc::c_char, tmp.as_mut_ptr(), qr.as_mut_ptr(), level, least, most, qrcodegen_Mask_AUTO, true) }
+    };
+    at(qrcodegen_Ecc_MEDIUM, QR_MIN_VERSION, QR_M_MAX_VERSION) || at(qrcodegen_Ecc_LOW, QR_M_MAX_VERSION, QR_MAX_VERSION)
 }
 
 fn get_size(qr: &[u8; QR_BUF]) -> i32 {

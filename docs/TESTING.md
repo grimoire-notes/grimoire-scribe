@@ -3469,12 +3469,12 @@ web links' tests), `test_pdf_fill.rs` (the two web links fills), `test_qr.rs`, `
 of `z_weblinks_1_card`'s two shots were read back with `tools/qrdecode.swift` (macOS Vision) as their addresses.
 What only the Scribe and a phone can tell: that the code scans from arm's length, on e-ink, under the room's light.
 The test PDF is `tests/fixtures/pdf/weblinks/Links.pdf` (three pages: a web link on page 1, an address on two lines
-on page 2, one on page 3; a `javascript:` and a `mailto:` link, which are refused); any PDF with web links will do.
+and a mail address on page 2, one on page 3; a `javascript:` link, which is refused); any PDF with web links will do.
 
 1. **Import**: copy `Links.pdf` into `/mnt/us/grimoire/import/` over USB; the Library makes the notebook "Links".
-   grimoire.log has `import: <id>: 4 web link(s) (4 added, 0 already there, 0 refused, 0 left out for room); left
-   out: 0 off the page, 0 over 200 bytes` and `left out: 2 web` on the document links' line (the two refused). Over SSH,
-   `cat /mnt/us/grimoire/notebooks/<id>/weblinks.ini` shows four `web.` lines, each address as the PDF has it.
+   grimoire.log has `import: <id>: 5 web link(s) (5 added, 0 already there, 0 refused, 0 left out for room); left
+   out: 0 off the page, 0 over 1000 bytes` and `left out: 1 web` on the document links' line (the one refused). Over SSH,
+   `cat /mnt/us/grimoire/notebooks/<id>/weblinks.ini` shows five `web.` lines, each address as the PDF has it.
 2. **The card**: open the notebook and tap the box near the top of page 1: the heavy border around the box, and
    beside it a card titled `example.org` with `https://example.org/grimoire`, "Scan with a phone's camera", a QR
    code and Done. No page opens and nothing else happens. Done closes it; a tap outside the card closes it too.
@@ -3491,7 +3491,7 @@ on page 2, one on page 3; a `javascript:` and a `mailto:` link, which are refuse
    whole, upright and sideways.
 8. **2.1.0**, if the tester has it: with Grimoire closed, install 2.1.0, open the notebook "Links": its three pages,
    the tab to page 3 works, a tap on a web link does nothing, and nothing is said. Copy page 1 there, then close it.
-   `cat weblinks.ini` shows the four lines unchanged (the copy has none). Install 2.2 again: the web links work, the
+   `cat weblinks.ini` shows the five lines unchanged (the copy has none). Install 2.2 again: the web links work, the
    copy made in 2.1.0 has the tab and no web link.
 
 ## 2.2, Send a PDF from the Share page (issue #175): device checks

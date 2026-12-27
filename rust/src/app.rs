@@ -2383,6 +2383,17 @@ fn pdf_import_said(a: &mut App, id: &str, fin: crate::pdfimport::Finished, alway
             // of before. A file of grimoire/import moves to import/done; a file picked elsewhere stays where it is.
             csnprintf!(&mut msg, 256, "%s", tr("PDF already imported."));
         }
+        Finished::Links { nb, added } => {
+            // The same PDF again, its notebook complete: the web links it lacked (2.5) are on its pages now, and in the
+            // notebook's mirror PDF once that is made again.
+            // TRANSLATORS: a toast: a PDF imported before was given again, and the links to web pages its notebook did
+            // not have yet were added to it; %d is how many.
+            csnprintf!(&mut msg, 256, ng_("PDF already imported. Added %d web link.", "PDF already imported. Added %d web links.", added as i64), added as i32);
+            if a.settings.mirror_pdf {
+                let (dpi, dir) = (a.dpi, app_mirror_dir());
+                bg_mirror_pdf(&nb, dpi, &dir, false);
+            }
+        }
         Finished::Filled { nb, added, trimmed, .. } => {
             // The same PDF again filled its notebook's missing pages (2.2), the UI's commit just ended: the card may
             // show a new first page, and the notebook's mirror PDF is made again. The toast is KOReader's route's own

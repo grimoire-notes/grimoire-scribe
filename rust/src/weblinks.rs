@@ -1,9 +1,8 @@
 //! weblinks.ini: the web links a document brought (2.2, issue #174). A PDF's link annotation whose action is a
-//! URI with an address the rules take (weblinks_address_ok: http or https, printable ASCII, a plain host, at most
-//! 200 bytes) is
-//! kept here, with its area on the page; a finger's tap on it shows a card with the address and its QR code, for
-//! a phone to open. Nothing on the Kindle opens, fetches or runs an address: the card shows the stored text and a
-//! code made from it.
+//! URI with an address the rules take (weblinks_address_ok: http or https with a plain host, a mail address or a
+//! telephone number, printable ASCII, at most 1,000 bytes) is kept here, with its area on the page; a finger's tap on
+//! it shows a card with the address and its QR code, for a phone to open. Nothing on the Kindle opens, fetches or runs
+//! an address: the card shows the stored text and a code made from it.
 //!
 //! The file is `notebooks/<id>/weblinks.ini`, one line a link:
 //!
@@ -14,9 +13,9 @@
 //! there; and a 2.1.0 doclinks.ini never carries lines it would count against its 16 KiB of carried lines. Lines
 //! this version does not read are carried, as doclinks.ini's are.
 //!
-//! Who reads it: the editor (taps, the eye, the card), Copy page and Copy to notebook, raw zips. Who never does:
-//! the Links bar, backlinks, libindex and the Graph, the Index and Find, the notebook PDF, the lasso and Select,
-//! Clear page and the clipboard.
+//! Who reads it: the editor (taps, the eye, the card), Copy page and Copy to notebook, the notebook's PDF (a link
+//! annotation at its exact area, 2.5), raw zips. Who never does: the Links bar, backlinks, libindex and the Graph, the
+//! Index and Find, the lasso and Select, Clear page and the clipboard.
 //!
 //! Who writes it: the PDF import's last slice (a new notebook's), a fill's commit (the web links of the pages it
 //! adds), Copy page and Copy to notebook. Never a page turn, a Clear or a lasso.
@@ -30,32 +29,73 @@ pub const WEBLINKS_MAX: usize = 4000;
 /// links on a page
 pub const WEBLINKS_PER_PAGE: usize = 256;
 /// the file's size: every line at its longest, the most links and the carried lines all fit (a test holds it)
-pub const WEBLINKS_FILE_MAX: usize = 1 << 20;
+pub const WEBLINKS_FILE_MAX: usize = 5 << 20;
 /// carried lines
 pub const WEBLINKS_UNKNOWN_MAX: usize = 16 * 1024;
-/// An address's bytes at most: under the 213 bytes the largest code qr.rs draws holds at level M (version 10), so
-/// every address kept has its code.
-pub const WEBLINK_ADDRESS_MAX: usize = 200;
+/// An address's bytes at most: under the 1,003 bytes the largest code qr.rs draws holds at level L (version 22), so
+/// every address kept has its code. (200 before 2.5: a version before it leaves a longer one's line as it is.)
+pub const WEBLINK_ADDRESS_MAX: usize = 1000;
 
 const HEADER: &str = "# Grimoire: web links a document brought (docs/FORMAT.md, weblinks.ini)\n";
 
+/// What follows the scheme `name` in an address that begins with it, in either case.
+fn after<'a>(b: &'a [u8], name: &[u8]) -> Option<&'a [u8]> {
+    (b.len() >= name.len() && b[..name.len()].eq_ignore_ascii_case(name)).then(|| &b[name.len()..])
+}
+
+/// What follows `http://` or `https://`.
+fn after_http(b: &[u8]) -> Option<&[u8]> {
+    after(b, b"http://").or_else(|| after(b, b"https://"))
+}
+
+/// Where an address's host ends: at the first `/`, `?` or `#`.
+fn authority_end(rest: &[u8]) -> usize {
+    rest.iter().position(|c| matches!(c, b'/' | b'?' | b'#')).unwrap_or(rest.len())
+}
+
 /// Whether an address may be kept as a web link (the worker sends only these, and the writer and the reader check
-/// again): `http://` or `https://` (the scheme in either case); every byte printable ASCII other than a space and
-/// `\` (0x21 to 0x7E: no control byte, no space, nothing outside ASCII; a browser reads `\` as `/`); at most
-/// WEBLINK_ADDRESS_MAX bytes in all; and up to the first `/`, `?` or `#` a plain host (weblinks_authority).
+/// again): every byte printable ASCII other than a space and `\` (0x21 to 0x7E: no control byte, no space, nothing
+/// outside ASCII; a browser reads `\` as `/`); at most WEBLINK_ADDRESS_MAX bytes in all; and, its scheme in either
+/// case, `http://` or `https://` with a plain host up to the first `/`, `?` or `#` (weblinks_authority), `mailto:`
+/// with one plain address (mail_ok), or `tel:` with a number (tel_ok).
 pub fn weblinks_address_ok(b: &[u8]) -> bool {
     if b.len() > WEBLINK_ADDRESS_MAX || !b.iter().all(|&c| (0x21..=0x7e).contains(&c) && c != b'\\') {
         return false;
     }
-    let rest = if b.len() >= 7 && b[..7].eq_ignore_ascii_case(b"http://") {
-        &b[7..]
-    } else if b.len() >= 8 && b[..8].eq_ignore_ascii_case(b"https://") {
-        &b[8..]
-    } else {
-        return false;
+    if let Some(rest) = after(b, b"mailto:") {
+        return mail_ok(rest);
+    }
+    if let Some(rest) = after(b, b"tel:") {
+        return tel_ok(rest);
+    }
+    after_http(b).is_some_and(|rest| weblinks_authority(&rest[..authority_end(rest)]).is_some())
+}
+
+/// What follows `mailto:`: one address, `<name>@<host>`, the name of letters, digits and `.!#$&'*+-/=_~^{|}`, the host
+/// plain, with a dot and no port; then nothing, or `?` and a subject, a body or a copy's address (no field a mail
+/// program could take a file by).
+fn mail_ok(rest: &[u8]) -> bool {
+    let (to, fields) = match rest.iter().position(|&c| c == b'?') {
+        Some(i) => (&rest[..i], Some(&rest[i + 1..])),
+        None => (rest, None),
     };
-    let end = rest.iter().position(|c| matches!(c, b'/' | b'?' | b'#')).unwrap_or(rest.len());
-    weblinks_authority(&rest[..end]).is_some()
+    let Some(at) = to.iter().position(|&c| c == b'@') else { return false };
+    let (name, host) = (&to[..at], &to[at + 1..]);
+    !name.is_empty()
+        && name.iter().all(|&c| c.is_ascii_alphanumeric() || b".!#$&'*+-/=_~^{|}".contains(&c))
+        && host.contains(&b'.')
+        && matches!(weblinks_authority(host), Some((_, None)))
+        && fields.is_none_or(|f| {
+            f.split(|&c| c == b'&').all(|f| [&b"subject="[..], b"body=", b"cc="].iter().any(|name| after(f, name).is_some()))
+        })
+}
+
+/// What follows `tel:`: a telephone number, a `+` before it at most, its digits (3 to 20) parted by `-`, `.`, `(` and
+/// `)` (no `*` and no `#`: a phone takes those for orders to itself).
+fn tel_ok(rest: &[u8]) -> bool {
+    let n = rest.strip_prefix(b"+").unwrap_or(rest);
+    let digits = n.iter().filter(|c| c.is_ascii_digit()).count();
+    (3..=20).contains(&digits) && n.iter().all(|&c| c.is_ascii_digit() || b"-.()".contains(&c))
 }
 
 /// An address's authority (after `://`, up to the first `/`, `?` or `#`) when it is plain enough for the card's
@@ -94,52 +134,97 @@ fn weblinks_authority(a: &[u8]) -> Option<(&[u8], Option<u32>)> {
     Some((host, port))
 }
 
-/// A URI action's string as the worker takes it: its ends trimmed of spaces, tabs, line breaks and NULs (some
-/// producers leave them), then by weblinks_address_ok as it is. None for an address the rules refuse.
-pub fn weblinks_address_from(raw: &[u8]) -> Option<String> {
-    let pad = |c: &u8| matches!(c, b' ' | b'\t' | b'\r' | b'\n' | 0);
-    let s = raw.iter().position(|c| !pad(c)).unwrap_or(raw.len());
-    let e = raw.iter().rposition(|c| !pad(c)).map_or(s, |e| e + 1);
-    let b = &raw[s..e.max(s)];
-    if !weblinks_address_ok(b) {
-        return None;
+/// A URI action's string as text: UTF-16 with its mark, UTF-8 (with a mark or not), else a letter a byte. No more of
+/// it than an address over the cap needs.
+fn uri_text(raw: &[u8]) -> String {
+    let b = &raw[..raw.len().min(8 * WEBLINK_ADDRESS_MAX)];
+    if let Some(r) = b.strip_prefix(&[0xFE, 0xFF]) {
+        return char::decode_utf16(r.chunks_exact(2).map(|c| u16::from_be_bytes([c[0], c[1]]))).map(|c| c.unwrap_or('\u{FFFD}')).collect();
     }
-    String::from_utf8(b.to_vec()).ok()
+    let b = b.strip_prefix(&[0xEF, 0xBB, 0xBF]).unwrap_or(b);
+    match std::str::from_utf8(b) {
+        Ok(t) => t.to_string(),
+        Err(_) => b.iter().map(|&c| c as char).collect(),
+    }
 }
 
-/// Whether a URI action's string the rules refuse was an http or https address longer than WEBLINK_ADDRESS_MAX (its
-/// ends trimmed as weblinks_address_from trims them): the import's log counts those apart.
+/// A URI action's string as the address it stands for, before the rules: its ends trimmed of spaces, tabs, line breaks
+/// and NULs (some producers leave them), and tabs and line breaks inside taken away, as a browser does; `www.` with no
+/// scheme before it is `http://www.`; past the host (of a mail address, past its `?`) a space and what is no ASCII are
+/// written as a browser writes them (`%20`, `%C3%A9`); of a mail address whose fields the rules refuse, the address
+/// alone. The host is never touched, so one the rules refuse stays refused.
+fn uri_address(raw: &[u8]) -> String {
+    let text = uri_text(raw);
+    let text = text.trim_matches([' ', '\t', '\r', '\n', '\0']);
+    let mut s: String = text.chars().filter(|c| !matches!(c, '\t' | '\r' | '\n')).collect();
+    if after(s.as_bytes(), b"www.").is_some_and(|r| r.first().is_some_and(u8::is_ascii_alphanumeric)) {
+        s.insert_str(0, "http://");
+    }
+    let b = s.as_bytes();
+    let from = if let Some(rest) = after_http(b) {
+        b.len() - rest.len() + authority_end(rest)
+    } else if after(b, b"mailto:").is_some() {
+        b.iter().position(|&c| c == b'?').unwrap_or(b.len())
+    } else {
+        return s;
+    };
+    let mut out = s[..from].to_string();
+    for c in s[from..].chars() {
+        if c == ' ' || !c.is_ascii() {
+            let mut u = [0u8; 4];
+            c.encode_utf8(&mut u).bytes().for_each(|b| out.push_str(&format!("%{b:02X}")));
+        } else {
+            out.push(c);
+        }
+    }
+    if after(out.as_bytes(), b"mailto:").is_some_and(|m| !mail_ok(m)) {
+        out.truncate(from);
+    }
+    out
+}
+
+/// A URI action's string as the worker takes it: the address it stands for (uri_address), by weblinks_address_ok. None
+/// for an address the rules refuse.
+pub fn weblinks_address_from(raw: &[u8]) -> Option<String> {
+    Some(uri_address(raw)).filter(|a| weblinks_address_ok(a.as_bytes()))
+}
+
+/// Whether a URI action's string the rules refuse was an http or https address longer than WEBLINK_ADDRESS_MAX, as
+/// weblinks_address_from reads it: the import's log counts those apart.
 pub fn weblinks_address_long(raw: &[u8]) -> bool {
-    let pad = |c: &u8| matches!(c, b' ' | b'\t' | b'\r' | b'\n' | 0);
-    let s = raw.iter().position(|c| !pad(c)).unwrap_or(raw.len());
-    let e = raw.iter().rposition(|c| !pad(c)).map_or(s, |e| e + 1);
-    let b = &raw[s..e.max(s)];
-    let web = (b.len() >= 7 && b[..7].eq_ignore_ascii_case(b"http://")) || (b.len() >= 8 && b[..8].eq_ignore_ascii_case(b"https://"));
-    web && b.len() > WEBLINK_ADDRESS_MAX
+    let a = uri_address(raw);
+    after_http(a.as_bytes()).is_some() && a.len() > WEBLINK_ADDRESS_MAX
 }
 
 /// The host an address names, what the card's title shows: for an address the rules take, the host a browser opens
 /// as the URL standard writes it (`URL.host`): the host in lower case, then `:` and the port unless it is the
-/// scheme's own (80 for http, 443 for https). The whole address for one the rules refuse.
+/// scheme's own (80 for http, 443 for https). Of a mail address `<name>@<host>`, of a telephone's the number. The whole
+/// address for one the rules refuse.
 pub fn weblinks_host(a: &str) -> String {
     let b = a.as_bytes();
-    let (rest, own) = if b.len() >= 8 && b[..8].eq_ignore_ascii_case(b"https://") {
-        (&b[8..], 443)
-    } else if b.len() >= 7 && b[..7].eq_ignore_ascii_case(b"http://") {
-        (&b[7..], 80)
-    } else {
+    if !weblinks_address_ok(b) {
         return a.to_string();
-    };
-    let end = rest.iter().position(|c| matches!(c, b'/' | b'?' | b'#')).unwrap_or(rest.len());
-    match weblinks_authority(&rest[..end]) {
-        Some((host, port)) if weblinks_address_ok(b) => {
-            let mut s = String::from_utf8_lossy(host).to_ascii_lowercase();
+    }
+    let text = |b: &[u8]| String::from_utf8_lossy(b).into_owned();
+    if let Some(to) = after(b, b"mailto:") {
+        let to = &to[..to.iter().position(|&c| c == b'?').unwrap_or(to.len())];
+        let at = to.iter().position(|&c| c == b'@').unwrap_or(0);
+        return text(&to[..at]) + &text(&to[at..]).to_ascii_lowercase();
+    }
+    if let Some(number) = after(b, b"tel:") {
+        return text(number);
+    }
+    let own = if after(b, b"https://").is_some() { 443 } else { 80 };
+    let rest = after_http(b).unwrap_or(b);
+    match weblinks_authority(&rest[..authority_end(rest)]) {
+        Some((host, port)) => {
+            let mut s = text(host).to_ascii_lowercase();
             if let Some(p) = port.filter(|&p| p != own) {
                 s.push_str(&format!(":{p}"));
             }
             s
         }
-        _ => a.to_string(),
+        None => a.to_string(),
     }
 }
 
@@ -198,7 +283,7 @@ pub fn weblinks_of(wl: &WebLinks, pid: u32) -> &[WebLink] {
 
 // ---- reading ----
 
-/// A carried line's bytes at most (a link's longest line is 245).
+/// A carried line's bytes at most.
 const CARRY_LINE_MAX: usize = 255;
 
 fn carry_line(buf: &mut Vec<u8>, line: &[u8]) -> bool {
@@ -408,6 +493,11 @@ pub fn weblinks_box(l: &WebLink, p: &Page) -> Option<Rect> {
 /// The exact areas of page pid's web links on page p, in order (what the eye draws, with the document links').
 pub fn weblinks_boxes(wl: &WebLinks, p: &Page, pid: u32) -> Vec<Rect> {
     weblinks_of(wl, pid).iter().filter_map(|l| area_on(l.area, p)).collect()
+}
+
+/// Page pid's web links on page p as (address, exact area), the file's order: what the notebook's PDF links (export.rs).
+pub fn weblinks_targets(wl: &WebLinks, p: &Page, pid: u32) -> Vec<(String, Rect)> {
+    weblinks_of(wl, pid).iter().filter_map(|l| area_on(l.area, p).map(|r| (l.address.clone(), r))).collect()
 }
 
 /// The web link a tap at (x, y) on page p (page pid) opens, as doclinks_at picks a document link: first the link
@@ -635,8 +725,8 @@ mod tests {
     }
 
     #[test]
-    fn only_http_and_https_addresses_of_printable_ascii_are_kept() {
-        for ok in ["http://example.org", "https://example.org/a?b=c#d", "HTTPS://Example.ORG", "https://x", "https://e.org/@user"] {
+    fn only_addresses_of_printable_ascii_and_a_known_scheme_are_kept() {
+        for ok in ["http://example.org", "https://example.org/a?b=c#d", "HTTPS://Example.ORG", "https://x", "https://e.org/@user", "mailto:a@b.c", "tel:+15550100"] {
             assert!(weblinks_address_ok(ok.as_bytes()), "{ok}");
         }
         let long_ok = format!("https://e.org/{}", "a".repeat(WEBLINK_ADDRESS_MAX - 14));
@@ -646,7 +736,6 @@ mod tests {
         for bad in [
             "javascript:alert(1)",
             "file:///etc/passwd",
-            "mailto:a@b.c",
             "ftp://example.org",
             "data:text/html,x",
             "http:/example.org",
@@ -673,20 +762,70 @@ mod tests {
 
     #[test]
     fn an_address_over_the_cap_is_told_apart() {
-        let at200 = format!("https://e.org/{}", "a".repeat(WEBLINK_ADDRESS_MAX - 14));
-        assert!(weblinks_address_from(at200.as_bytes()).is_some() && !weblinks_address_long(at200.as_bytes()));
-        let at201 = format!("  {at200}b\r\n");
-        assert!(weblinks_address_from(at201.as_bytes()).is_none() && weblinks_address_long(at201.as_bytes()));
+        let whole = format!("https://e.org/{}", "a".repeat(WEBLINK_ADDRESS_MAX - 14));
+        assert!(weblinks_address_from(whole.as_bytes()).is_some() && !weblinks_address_long(whole.as_bytes()));
+        let over = format!("  {whole}b\r\n");
+        assert!(weblinks_address_from(over.as_bytes()).is_none() && weblinks_address_long(over.as_bytes()));
         assert!(!weblinks_address_long(format!("javascript:{}", "a".repeat(300)).as_bytes()));
     }
 
     #[test]
-    fn the_worker_trims_an_addresss_ends_and_nothing_inside() {
+    fn the_worker_trims_an_addresss_ends_and_nothing_of_its_host() {
         assert_eq!(weblinks_address_from(b"  https://example.org/x\r\n\x00").as_deref(), Some("https://example.org/x"));
         assert_eq!(weblinks_address_from(b"\x00\x00"), None);
         assert_eq!(weblinks_address_from(b"https://exa mple.org"), None);
         assert_eq!(weblinks_address_from(b" javascript:x "), None);
         assert_eq!(weblinks_address_from(b"https://e.org/\x00x"), None);
+        // a line break inside goes, as in a browser: the host is what is left, and what the title shows
+        let a = weblinks_address_from(b"https://trusted\r\n.example/a\n b").unwrap();
+        assert_eq!((a.as_str(), weblinks_host(&a).as_str()), ("https://trusted.example/a%20b", "trusted.example"));
+        assert_eq!(weblinks_address_from(b"java\nscript:alert(1)"), None);
+    }
+
+    // What documents write that is no address yet: no scheme, a space or a letter outside ASCII past the host, in the
+    // encodings a PDF's string comes in. The host itself is never put right.
+    #[test]
+    fn an_address_is_written_as_a_browser_writes_it() {
+        let from = |b: &[u8]| weblinks_address_from(b);
+        assert_eq!(from(b"www.example.org/x").as_deref(), Some("http://www.example.org/x"));
+        assert_eq!(from(b" WWW.Example.org\n").as_deref(), Some("http://WWW.Example.org"));
+        assert_eq!(from("https://example.org/caf\u{e9}?q=a b#\u{20ac}".as_bytes()).as_deref(), Some("https://example.org/caf%C3%A9?q=a%20b#%E2%82%AC"));
+        assert_eq!(from(b"https://example.org/caf\xe9").as_deref(), Some("https://example.org/caf%C3%A9"), "a letter a byte");
+        let mut wide = vec![0xFE, 0xFF];
+        "https://example.org/\u{e9}".encode_utf16().for_each(|u| wide.extend(u.to_be_bytes()));
+        assert_eq!(from(&wide).as_deref(), Some("https://example.org/%C3%A9"));
+        assert_eq!(from(b"\xEF\xBB\xBFhttps://example.org/a").as_deref(), Some("https://example.org/a"));
+        for bad in ["example.org/page", "chapter2.html", "https://caf\u{e9}.example/", "www.", "www. example.org", "../a", ""] {
+            assert_eq!(from(bad.as_bytes()), None, "{bad:?}");
+        }
+        // (nothing of a very long string is read past what tells that it is one)
+        let huge = format!("https://e.org/{}", "a".repeat(1 << 20));
+        assert!(from(huge.as_bytes()).is_none() && weblinks_address_long(huge.as_bytes()));
+        assert!(!weblinks_address_long(b"mailto:a@b.c"));
+    }
+
+    // A mail address: one, plain, with a subject, a body or a copy; and a telephone's number.
+    #[test]
+    fn mail_and_telephone_addresses_are_plain_ones() {
+        for (a, title) in [
+            ("mailto:Ada.L+x@Example.org", "Ada.L+x@example.org"),
+            ("MAILTO:a@b.example?subject=Tide%20table&body=x&cc=c@d.example", "a@b.example"),
+            ("tel:+1-555-0100", "+1-555-0100"),
+            ("tel:(555)010.0199", "(555)010.0199"),
+        ] {
+            assert!(weblinks_address_ok(a.as_bytes()), "{a}");
+            assert_eq!(weblinks_host(a), title);
+        }
+        for bad in [
+            "mailto:", "mailto:a", "mailto:@b.example", "mailto:a@", "mailto:a@b", "mailto:a@b@c.example", "mailto:a%40b@c.example", "mailto:a@b.example,c@d.example",
+            "mailto:a@b.example:25", "mailto:a@[1.2.3.4]", "mailto:a@b.example?", "mailto:a@b.example?attach=/etc/passwd", "mailto:a@b.example?subject=x&attachment=y",
+            "mailto:?subject=x", "tel:", "tel:12", "tel:*%2306%23", "tel:*21*5550100#", "tel:+", "tel:5550100;ext=1", "tel:555+0100", "tel:123456789012345678901",
+        ] {
+            assert!(!weblinks_address_ok(bad.as_bytes()), "{bad}");
+        }
+        assert_eq!(weblinks_address_from(b"mailto:a@b.example?subject=Tide table").as_deref(), Some("mailto:a@b.example?subject=Tide%20table"));
+        assert_eq!(weblinks_address_from(b"mailto:a@b.example?attach=/etc/passwd").as_deref(), Some("mailto:a@b.example"), "the address alone");
+        assert_eq!(weblinks_address_from(b"mailto:a@b.example?").as_deref(), Some("mailto:a@b.example"));
     }
 
     // The card's title is the host a phone's browser opens. The right-hand column is what a parser of the URL
@@ -792,11 +931,11 @@ mod tests {
     }
 
     // A line this version does not take and cannot carry (over 255 bytes, or past 16 KiB of carried lines: a later
-    // version's longer address, say) is skipped and counted: the links read, and the file is never written, so the
+    // version's longer address, as one over 200 bytes is to 2.2 to 2.4) is skipped and counted: the links read, and the file is never written, so the
     // line stays for the version that wrote it.
     #[test]
     fn a_line_past_what_is_carried_is_skipped_and_the_file_kept() {
-        let long = format!("web.1=00000009,0,0,10,10,https://e.org/{}\n", "a".repeat(300));
+        let long = format!("web.1=00000009,0,0,10,10,https://e.org/{}\n", "a".repeat(WEBLINK_ADDRESS_MAX));
         let text = format!("web.1=00000001,0,0,10,10,https://e.org/one\n{long}web.2=00000002,0,0,10,10,https://e.org/two\n");
         let wl = weblinks_parse(text.as_bytes()).unwrap();
         assert_eq!(wl.links.iter().map(|l| l.address.as_str()).collect::<Vec<_>>(), vec!["https://e.org/one", "https://e.org/two"]);
@@ -815,7 +954,6 @@ mod tests {
         let addr = format!("https://e.org/{}", "a".repeat(WEBLINK_ADDRESS_MAX - 14));
         let l = WebLink { pid: u32::MAX, seed: u32::MAX, area: Rect::new(1000, 1000, 5000, 5000), address: addr };
         let longest = line_of(&l).len();
-        assert!(longest <= 255, "a web line fits a carried line of an older reader of this file: {longest}");
         assert!(HEADER.len() + WEBLINKS_MAX * longest + WEBLINKS_UNKNOWN_MAX <= WEBLINKS_FILE_MAX);
         assert!(weblinks_address_ok(l.address.as_bytes()) && nav_area_valid(Rect::new(1000, 1000, 5000, 5000)));
     }

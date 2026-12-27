@@ -531,7 +531,7 @@ fn a_fill_brings_the_web_links_of_the_pages_it_adds() {
     let (id, ends) = import_all(&e.drop("Links.pdf", &bytes));
     assert_eq!(last(&ends), &SliceEnd::Done { pages: 3, blank: 0 }, "{ends:?}");
     let whole = web_links(&id, &e.info(&id));
-    assert_eq!(whole.iter().map(|l| l.0).collect::<Vec<_>>(), [1, 2, 2, 3], "{whole:?}");
+    assert_eq!(whole.iter().map(|l| l.0).collect::<Vec<_>>(), [1, 2, 2, 2, 3], "{whole:?}");
     drop_pages(&id, &[2]);
     let before = e.info(&id);
     assert_eq!(web_links(&id, &before).len(), 2);
@@ -540,7 +540,7 @@ fn a_fill_brings_the_web_links_of_the_pages_it_adds() {
     assert!(filled(&put_in(), 1));
     let nb = e.info(&id);
     assert_eq!(book_pages(&id, &nb), [1, 2, 3]);
-    assert_eq!(web_links(&id, &nb), whole, "page 2's two come back, the others once each");
+    assert_eq!(web_links(&id, &nb), whole, "page 2's three come back, the others once each");
     assert_eq!(&nb.page_ids[0], &before.page_ids[0]);
     // the same PDF a third time: every page is there, nothing is added
     let (_, ends) = import_all(&e.drop("Links a third time.pdf", &bytes));
@@ -563,9 +563,55 @@ fn a_fill_into_a_notebook_without_web_links_gives_them_to_the_added_pages_only()
     assert!(filled(&put_in(), 1));
     let nb = e.info(&id);
     let got = web_links(&id, &nb);
-    assert_eq!(got.iter().map(|l| l.0).collect::<Vec<_>>(), [2, 2], "{got:?}");
+    assert_eq!(got.iter().map(|l| l.0).collect::<Vec<_>>(), [2, 2, 2], "{got:?}");
     drop_pages(&id, &[2]);
     assert!(web_links(&id, &e.info(&id)).is_empty());
+}
+
+// A PDF whose notebook has every page of it, given again (2.5, #703): the web links the notebook lacks go in, on every
+// page, and nothing else of it changes, not the links its user made, not a page, not a name; the third time there is
+// nothing to add. A page moved keeps its own. One whose weblinks.ini does not read stays as it is.
+#[test]
+fn a_pdf_given_again_brings_the_web_links_its_notebook_lacks() {
+    let e = setup("web-again");
+    let bytes = pdffix::weblinks();
+    let (id, ends) = import_all(&e.drop("Links.pdf", &bytes));
+    assert_eq!(last(&ends), &SliceEnd::Done { pages: 3, blank: 0 }, "{ends:?}");
+    let whole = web_links(&id, &e.info(&id));
+    let dir = format!("{}/notebooks/{id}", e.root);
+    std::fs::remove_file(format!("{dir}/weblinks.ini")).unwrap();
+    let mut nb = e.info(&id);
+    nb.page_ids.swap(0, 2);
+    assert_eq!(store_write_info_in(&dir, &nb), 0);
+    let rest = || -> Vec<(String, Vec<u8>)> {
+        let mut v: Vec<_> = std::fs::read_dir(&dir).unwrap().flatten().filter(|f| f.path().is_file() && f.file_name() != "weblinks.ini").map(|f| (f.file_name().into_string().unwrap(), std::fs::read(f.path()).unwrap())).collect();
+        v.sort();
+        v
+    };
+    let before = rest();
+    let (_, ends) = import_all(&e.drop("Links again.pdf", &bytes));
+    assert_eq!(last(&ends), &SliceEnd::Ready { blank: 0 }, "{ends:?}");
+    assert_eq!(rest(), before, "the writer never writes the notebook");
+    assert!(web_links(&id, &nb).is_empty());
+    assert_eq!(put_in(), Finished::Links { nb: id.clone(), added: whole.len() as u32 });
+    assert_eq!(web_links(&id, &e.info(&id)), whole, "each on its own page, wherever that stands now");
+    assert_eq!(rest(), before, "nothing else of the notebook changed");
+    // the PDF is filed as any other, and given a third time it has nothing to add
+    let (_, ends) = import_all(&e.drop("Links a third time.pdf", &bytes));
+    assert_eq!(last(&ends), &SliceEnd::Already, "{ends:?}");
+    // one link gone from the file: that one comes back alone
+    let mut wl = weblinks_load(&id);
+    wl.links.remove(1);
+    assert_eq!(weblinks_save(&id, &mut wl, &nb), 0);
+    let (_, ends) = import_all(&e.drop("Links a fourth time.pdf", &bytes));
+    assert_eq!(last(&ends), &SliceEnd::Ready { blank: 0 }, "{ends:?}");
+    assert_eq!(put_in(), Finished::Links { nb: id.clone(), added: 1 });
+    assert_eq!(web_links(&id, &e.info(&id)), whole);
+    // a file that does not read is never written over: the PDF is one imported before
+    std::fs::write(format!("{dir}/weblinks.ini"), b"a\0b").unwrap();
+    let (_, ends) = import_all(&e.drop("Links a fifth time.pdf", &bytes));
+    assert_eq!(last(&ends), &SliceEnd::Already, "{ends:?}");
+    assert_eq!(std::fs::read(format!("{dir}/weblinks.ini")).unwrap(), b"a\0b");
 }
 
 // A fill never trims the web links the notebook had, past the water level too (90% of 4,000): only those it adds go.

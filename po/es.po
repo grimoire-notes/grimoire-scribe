@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Grimoire 1.0.0-beta\n"
 "Report-Msgid-Bugs-To: https://github.com/ganten1998/grimoire-scribe/issues\n"
-"POT-Creation-Date: 2026-12-24 03:42-0600\n"
+"POT-Creation-Date: 2026-12-26 22:51-0600\n"
 "PO-Revision-Date: 2026-10-20 08:02-0500\n"
 "Last-Translator: draft\n"
 "Language-Team: Spanish\n"
@@ -870,7 +870,7 @@ msgstr "Un ordenador está mirando esta pantalla."
 
 #. TRANSLATORS: holding the power button 4 s leaves Grimoire, but this page could not be
 #. saved (a full storage), so it stays once.
-#: rust/src/app.rs
+#: rust/src/app.rs rust/src/library.rs
 msgid "Couldn't save page. Hold power 4 s again to leave anyway."
 msgstr ""
 "No se pudo guardar la página. Vuelve a mantener presionado el botón de "
@@ -933,6 +933,15 @@ msgstr[1] "Cuaderno importado (%d páginas)."
 #: rust/src/app.rs
 msgid "PDF already imported."
 msgstr "PDF ya importado."
+
+#. TRANSLATORS: a toast: a PDF imported before was given again, and the links to web pages its notebook did
+#. not have yet were added to it; %d is how many.
+#: rust/src/app.rs
+#, c-format
+msgid "PDF already imported. Added %d web link."
+msgid_plural "PDF already imported. Added %d web links."
+msgstr[0] "PDF ya importado. Se ha añadido %d enlace web."
+msgstr[1] "PDF ya importado. Se han añadido %d enlaces web."
 
 #. TRANSLATORS: a toast: the PDF is protected by a password, which Grimoire cannot ask for.
 #: rust/src/app.rs
@@ -2025,7 +2034,7 @@ msgstr[0] "%d elemento (%s) se borrará para siempre."
 msgstr[1] "%d elementos (%s) se borrarán para siempre."
 
 #. TRANSLATORS: the file picker's top line when the Kindle has under 200 MB free (one line, about 800 px at 44 px).
-#: rust/src/browser.rs
+#: rust/src/browser.rs rust/src/i18n.rs
 msgid "Kindle storage nearly full."
 msgstr "Almacenamiento del Kindle casi lleno."
 
@@ -2776,7 +2785,9 @@ msgstr ""
 #. it is drawn on: it holds more than Grimoire can draw, and is shown as a placeholder that cannot be changed.
 #: rust/src/editor.rs
 msgid "This page holds more than Grimoire can draw, and stays as it is."
-msgstr "Esta página contiene más de lo que Grimoire puede dibujar y se queda como está."
+msgstr ""
+"Esta página contiene más de lo que Grimoire puede dibujar y se queda como "
+"está."
 
 #. TRANSLATORS: the heading of the placeholder shown in place of a page too heavy to show (about 1200 px at 44 px in
 #. bold, one line).
@@ -2987,7 +2998,9 @@ msgstr "Sin abrir"
 msgid ""
 "Grimoire closed while opening this page last time. Tap Open anyway to try "
 "again."
-msgstr "Grimoire se cerró la última vez al abrir esta página. Toca Abrir de todos modos para intentarlo otra vez."
+msgstr ""
+"Grimoire se cerró la última vez al abrir esta página. Toca Abrir de todos "
+"modos para intentarlo otra vez."
 
 #. TRANSLATORS: the placeholder's button that opens the page anyway (a button: about 520 px at 44 px).
 #: rust/src/editor.rs
@@ -7882,6 +7895,14 @@ msgstr "No se pudo olvidar el mando"
 msgid "Couldn't start update"
 msgstr "No se pudo iniciar la actualización"
 
+#: rust/src/library.rs rust/src/packagestore.rs
+msgid "Update"
+msgstr "Actualizar"
+
+#: rust/src/library.rs
+msgid "Updating..."
+msgstr "Actualizando..."
+
 #: rust/src/library.rs
 msgid "App update"
 msgstr "Actualización de app"
@@ -7889,14 +7910,6 @@ msgstr "Actualización de app"
 #: rust/src/library.rs
 msgid "Widget update"
 msgstr "Actualización de widget"
-
-#: rust/src/library.rs
-msgid "Updating..."
-msgstr "Actualizando..."
-
-#: rust/src/library.rs rust/src/packagestore.rs
-msgid "Update"
-msgstr "Actualizar"
 
 #. TRANSLATORS: Settings > System > About > a link, above the link's QR code.
 #. TRANSLATORS: also a web link's card, above the address's QR code (about 680 px at 34 px).
@@ -7925,18 +7938,31 @@ msgid "System Updates"
 msgstr "Actualizaciones del sistema"
 
 #: rust/src/library.rs
-msgid "System updates use KPM, which isn't installed."
-msgstr "Las actualizaciones del sistema usan KPM, que no está instalado."
-
-#: rust/src/library.rs
-msgid "Checking for system updates..."
-msgstr "Buscando actualizaciones del sistema..."
+msgid "Check"
+msgstr "Buscar"
 
 #. TRANSLATORS: (Settings > Font, a row of Your fonts) the font file is being checked in the background
 #. before Grimoire uses it. Each of these row notes: about 900 px at 34 px, one line.
 #: rust/src/library.rs
 msgid "Checking..."
 msgstr "Comprobando..."
+
+#: rust/src/library.rs
+msgid "Downloading..."
+msgstr "Bajando..."
+
+#. TRANSLATORS: starts the share server again.
+#: rust/src/library.rs rust/src/share.rs
+msgid "Retry"
+msgstr "Reintentar"
+
+#: rust/src/library.rs
+msgid "System updates use KPM, which isn't installed."
+msgstr "Las actualizaciones del sistema usan KPM, que no está instalado."
+
+#: rust/src/library.rs
+msgid "Checking for system updates..."
+msgstr "Buscando actualizaciones del sistema..."
 
 #. TRANSLATORS: Settings > Updates, the system update's version change (%s is the version
 #. installed, %s the one the update branch offers). No arrow: Atkinson Hyperlegible Next and
@@ -7953,10 +7979,6 @@ msgstr "De la versión %s a la %s"
 msgid "Grimoire %s is up to date."
 msgstr "Grimoire %s está actualizado."
 
-#: rust/src/library.rs
-msgid "Check"
-msgstr "Buscar"
-
 #. TRANSLATORS: Settings > Updates, while Update downloads the new version and checks it against its
 #. signature (two lines of about 900 px at 30 px).
 #: rust/src/library.rs
@@ -7964,31 +7986,25 @@ msgid "Downloading and verifying the update..."
 msgstr "Descargando y verificando la actualización..."
 
 #: rust/src/library.rs
-msgid "Downloading..."
-msgstr "Bajando..."
-
-#: rust/src/library.rs
 msgid "Couldn't check for system updates. Is Wi-Fi on?"
 msgstr ""
 "No se pudo buscar actualizaciones del sistema. ¿Está activado el Wi-Fi?"
-
-#. TRANSLATORS: starts the share server again.
-#: rust/src/library.rs rust/src/share.rs
-msgid "Retry"
-msgstr "Reintentar"
 
 #. TRANSLATORS: Settings > Updates, when the update branch's release has no valid signature by
 #. Grimoire's maintainers (two lines of about 900 px at 30 px).
 #: rust/src/library.rs
 msgid ""
 "The update is not signed by Grimoire's maintainers, so it is not offered."
-msgstr "La actualización no lleva la firma de quienes mantienen Grimoire, así que no se ofrece."
+msgstr ""
+"La actualización no lleva la firma de quienes mantienen Grimoire, así que no "
+"se ofrece."
 
 #. TRANSLATORS: Settings > Updates, when the downloaded package is not the one the signed release names
 #. (two lines of about 900 px at 30 px).
 #: rust/src/library.rs
 msgid "The download did not match the signed update, so it was deleted."
-msgstr "La descarga no coincidía con la actualización firmada, así que se borró."
+msgstr ""
+"La descarga no coincidía con la actualización firmada, así que se borró."
 
 #. TRANSLATORS: Settings > Updates, when the update could not be downloaded or saved.
 #: rust/src/library.rs
@@ -9563,7 +9579,9 @@ msgstr "No hay cuadernos aquí."
 msgid ""
 "The Store's catalog is not signed by Grimoire's maintainers, so it was not "
 "used."
-msgstr "El catálogo de la Tienda no lleva la firma de quienes mantienen Grimoire, así que no se usó."
+msgstr ""
+"El catálogo de la Tienda no lleva la firma de quienes mantienen Grimoire, "
+"así que no se usó."
 
 #. TRANSLATORS: (Settings > Updates and the Package Store; two lines, about 1200 px at 30 px) the Store's list
 #. of packages could not be used.
@@ -9599,7 +9617,8 @@ msgstr "El catálogo de la Tienda no tiene lista de paquetes."
 #. of packages is empty for this version.
 #: rust/src/packagestore.rs
 msgid "The Store catalog has no packages that this Grimoire can show."
-msgstr "El catálogo de la Tienda no tiene paquetes que este Grimoire pueda mostrar."
+msgstr ""
+"El catálogo de la Tienda no tiene paquetes que este Grimoire pueda mostrar."
 
 #: rust/src/packagestore.rs
 msgid "No saved catalog. Connect to the Internet, then tap Refresh."
@@ -9639,7 +9658,9 @@ msgstr "No se pudo importar"
 #. holds a package and Settings > System > Developer mode is off.
 #: rust/src/packagestore.rs
 msgid "Turn on Developer mode in Settings > System to import packages/import."
-msgstr "Activa el Modo de desarrollador en Ajustes > Sistema para importar packages/import."
+msgstr ""
+"Activa el Modo de desarrollador en Ajustes > Sistema para importar packages/"
+"import."
 
 #: rust/src/packagestore.rs
 msgid "Installed"
@@ -9695,7 +9716,8 @@ msgstr "Ese paquete ya no está en la Tienda."
 #. TRANSLATORS: as the same text above (the package's code is not what the signed catalog lists).
 #: rust/src/packagestore.rs
 msgid "The package's files are not the ones the Store's catalog lists."
-msgstr "Los archivos del paquete no son los que indica el catálogo de la Tienda."
+msgstr ""
+"Los archivos del paquete no son los que indica el catálogo de la Tienda."
 
 #: rust/src/packagestore.rs
 #, c-format
@@ -9718,7 +9740,9 @@ msgstr "La versión del manifiesto no coincide con su ficha de la Tienda."
 #. the signed catalog lists (a page about 1500 px wide at 34 px; two lines).
 #: rust/src/packagestore.rs
 msgid "The package asks for other permissions than the Store's catalog lists."
-msgstr "El paquete pide permisos distintos de los que indica el catálogo de la Tienda."
+msgstr ""
+"El paquete pide permisos distintos de los que indica el catálogo de la "
+"Tienda."
 
 #. TRANSLATORS: Settings > Updates, under a package's row (about 1400 px at 30 px, up to three
 #. lines). %s is the package's name.
@@ -9727,7 +9751,9 @@ msgstr "El paquete pide permisos distintos de los que indica el catálogo de la 
 msgid ""
 "This update of %s changes its permissions, its source or its author. Open it "
 "in the Store to review the changes."
-msgstr "Esta actualización de %s cambia sus permisos, su origen o su autor. Ábrela en la Tienda para revisar los cambios."
+msgstr ""
+"Esta actualización de %s cambia sus permisos, su origen o su autor. Ábrela "
+"en la Tienda para revisar los cambios."
 
 #: rust/src/packagestore.rs
 #, c-format
@@ -9997,7 +10023,10 @@ msgid ""
 "Uninstall %s? Its widget or app is closed and its files are deleted. Its "
 "saved data (its settings and what it stored) is deleted too, unless you keep "
 "it. Your layout is kept."
-msgstr "¿Desinstalar %s? Su widget o app se cierra y sus archivos se borran. También se borran sus datos guardados (sus ajustes y lo que almacenó), salvo que los conserves. Tu disposición se conserva."
+msgstr ""
+"¿Desinstalar %s? Su widget o app se cierra y sus archivos se borran. También "
+"se borran sus datos guardados (sus ajustes y lo que almacenó), salvo que los "
+"conserves. Tu disposición se conserva."
 
 #. TRANSLATORS: the uninstall page's buttons (each about 1400 px at 40 px, an icon beside it): delete
 #. everything of the package, its saved data included (the default) ...
@@ -11518,7 +11547,9 @@ msgstr "Este widget no es compatible con tu dispositivo (%s)."
 msgid ""
 "The Package Store withdrew this build of the package, so it cannot be "
 "installed."
-msgstr "La Tienda de paquetes retiró esta versión del paquete, así que no se puede instalar."
+msgstr ""
+"La Tienda de paquetes retiró esta versión del paquete, así que no se puede "
+"instalar."
 
 #. TRANSLATORS: a package's install or update error (Packages, the Package Store, Settings > Updates; two lines,
 #. about 1400 px at 30 px). The artifact is the package's program, one file. The numbers are its size in bytes, as
@@ -11751,7 +11782,10 @@ msgid ""
 "Remove %s? Its widget is closed and its files are deleted. Its saved data "
 "(its settings and what it stored) is deleted too, unless you keep it. Your "
 "layout is kept."
-msgstr "¿Quitar %s? Su widget se cierra y sus archivos se borran. También se borran sus datos guardados (sus ajustes y lo que almacenó), salvo que los conserves. Tu disposición se conserva."
+msgstr ""
+"¿Quitar %s? Su widget se cierra y sus archivos se borran. También se borran "
+"sus datos guardados (sus ajustes y lo que almacenó), salvo que los "
+"conserves. Tu disposición se conserva."
 
 #. TRANSLATORS: the question before an app is removed (up to six lines, about 1500 px at 40 px). %s is its
 #. name. "Your layout" is where the widgets and the other apps stand.
@@ -11761,7 +11795,10 @@ msgid ""
 "Remove %s? Its app is closed and its files are deleted. Its saved data (its "
 "settings and what it stored) is deleted too, unless you keep it. Your layout "
 "is kept."
-msgstr "¿Quitar %s? Su app se cierra y sus archivos se borran. También se borran sus datos guardados (sus ajustes y lo que almacenó), salvo que los conserves. Tu disposición se conserva."
+msgstr ""
+"¿Quitar %s? Su app se cierra y sus archivos se borran. También se borran sus "
+"datos guardados (sus ajustes y lo que almacenó), salvo que los conserves. Tu "
+"disposición se conserva."
 
 #. TRANSLATORS: (Packages) Check for updates on a package whose files were put on the device by hand.
 #: rust/src/widgetpkgui.rs
@@ -11787,7 +11824,9 @@ msgstr "No se pudo actualizar: %s"
 #: rust/src/widgetpkgui.rs
 #, c-format
 msgid "%d need your approval: open each and tap Check for updates."
-msgstr "Pendientes de tu aprobación: %d. Abre cada paquete y toca Buscar actualizaciones."
+msgstr ""
+"Pendientes de tu aprobación: %d. Abre cada paquete y toca Buscar "
+"actualizaciones."
 
 #. TRANSLATORS: (Packages, an update's error) the repository now holds a package of another id.
 #: rust/src/widgetpkgui.rs
@@ -11864,7 +11903,9 @@ msgstr "Repositorio:"
 msgid ""
 "Withdrawn by the Package Store: it no longer runs. Its saved data is kept "
 "until you remove it."
-msgstr "Retirado por la Tienda de paquetes: ya no se ejecuta. Sus datos guardados se conservan hasta que lo quites."
+msgstr ""
+"Retirado por la Tienda de paquetes: ya no se ejecuta. Sus datos guardados se "
+"conservan hasta que lo quites."
 
 #: rust/src/widgetpkgui.rs
 msgid "Settings..."

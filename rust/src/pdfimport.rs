@@ -939,7 +939,8 @@ impl State {
         let fill_ok = if s.fill.is_empty() {
             s.todo.is_empty() && s.stage == STAGE_MAKING && s.ids.is_empty() && s.page_w == 0 && s.page_h == 0
         } else {
-            !s.todo.is_empty()
+            // (no page to make: a fill of web links alone, which is made with its first slice)
+            (!s.todo.is_empty() || s.stage != STAGE_MAKING)
                 && s.todo.windows(2).all(|w| w[0] < w[1])
                 && s.todo.iter().all(|&p| p >= 1 && p <= s.pages)
                 && size_ok(s.page_w)
@@ -1938,6 +1939,8 @@ pub enum Finished {
     /// a fill added `added` pages to notebook `nb`, of which `blank` could not be read, and left `trimmed` of its
     /// links out
     Filled { nb: String, added: u32, blank: u32, trimmed: u32 },
+    /// the PDF was imported before, and `added` of its web links went into notebook `nb`, which lacked them (2.5)
+    Links { nb: String, added: u32 },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -2381,12 +2384,17 @@ pub struct FillPlan {
     pub gamma: Gamma,
 }
 
-/// What notebook `nb` holds of its book: Ok(None) when it holds every page (nothing to fill), Ok(Some) with the
+/// What notebook `nb` holds of its book: Ok(None) when it holds every page (no page to fill), Ok(Some) with the
 /// pages it lacks, Err (why, for the log) when it cannot say: its files do not read, its book is not paged, or its
 /// pages name no page count or more than one (a reflowable book's, or pages of two engines' counts). The book's
 /// page count is the one its source.ini's page lines carry (the import's own, or the `pages=` of KOReader's
 /// request), kept for a page deleted since too. Small reads: notebook.ini and source.ini.
 pub fn fill_plan(nb: &str) -> Result<Option<FillPlan>, &'static str> {
+    Ok(Some(book_plan(nb)?).filter(|p| !p.todo.is_empty()))
+}
+
+/// `fill_plan` of a notebook that may hold every page: its `todo` is empty then.
+fn book_plan(nb: &str) -> Result<FillPlan, &'static str> {
     let mut info = NotebookInfo::default();
     if store_load_info(nb, &mut info) != 0 {
         return Err("its notebook.ini does not read");
@@ -2412,12 +2420,9 @@ pub fn fill_plan(nb: &str) -> Result<Option<FillPlan>, &'static str> {
     let todo: Vec<u32> = (1..=count).filter(|&p| annotate_map_find(&m, &info, p, count) == 0).map(|p| p as u32).collect();
     let gamma = gamma_among(m.extra.as_bytes());
     annotate_map_free(&mut m);
-    if todo.is_empty() {
-        return Ok(None);
-    }
     let (mut pw, mut ph) = (0, 0);
     store_notebook_page_size(&info, &mut pw, &mut ph);
-    Ok(Some(FillPlan { nb: nb.to_string(), count: count as u32, todo, pw, ph, have: info.npages() as u32, sig: nb_sig(&info), gamma }))
+    Ok(FillPlan { nb: nb.to_string(), count: count as u32, todo, pw, ph, have: info.npages() as u32, sig: nb_sig(&info), gamma })
 }
 
 /// SHA-256 of the first `len` bytes of an open file, as hex: pread from 0 in pieces of 256 KiB (a heap buffer),
@@ -2797,9 +2802,15 @@ fn first_slice(id: &str, src: &str, abs: &str, source: &Src, mark: Option<&Mark>
     // notebook that cannot say what it lacks is "already", as before fills.
     let mut plan: Option<FillPlan> = None;
     if let KeyMatch::Same(nb) | KeyMatch::KeyOnly(nb) = &held {
-        match fill_plan(nb) {
-            Ok(Some(p)) => plan = Some(p),
-            Ok(None) => {}
+        match book_plan(nb) {
+            Ok(p) if !p.todo.is_empty() => plan = Some(p),
+            // (its web links may be ones a version before this one left out: the UI puts those in, as a fill's pages)
+            Ok(p) => {
+                if links_lacking(id, src, source, &key, &p, (pick, &name, &folder), gamma) {
+                    set_result(id, R_READY, 0, 0);
+                    return SliceEnd::Ready { blank: 0 };
+                }
+            }
             Err(why) => qlog!("import: %s: its notebook %s cannot be filled (%s)", id, nb, why),
         }
         if plan.is_none() {
@@ -2962,6 +2973,39 @@ fn first_slice(id: &str, src: &str, abs: &str, source: &Src, mark: Option<&Mark>
     set_progress(id, 0, st.total());
     write_progress_mark(src, mark, &st, id, 0, st.total(), true);
     SliceEnd::More
+}
+
+/// A PDF whose notebook (`p`) holds every page of it already: whether it has web links the notebook lacks, one imported
+/// before 2.2 (which kept none) or whose addresses an older version's rules refused. If so they are in the work folder,
+/// as a fill with no page to make, for the UI to put in (`fill_tick`). Only read here, and only the PDF's links: no page is
+/// drawn. Whatever fails, a worker or the storage, leaves the PDF "already imported", as before.
+fn links_lacking(id: &str, src: &str, source: &Src, key: &str, p: &FillPlan, mark: (bool, &str, &str), gamma: Gamma) -> bool {
+    let mapped = can_map(std::os::fd::AsRawFd::as_raw_fd(&source.fd), source.size);
+    let limits = Limits { as_bytes: worker_as_bytes(source.size, false), cpu_secs: s1::SLICE_CPU_SECS, mapped, file_len: source.size };
+    let Ok(mut s) = start_session(source, &limits, id) else { return false };
+    let found = if matches!(s.probe(), Ok(n) if n == p.count) { s.links(p.pw, p.ph).ok() } else { None };
+    s.end();
+    let Some(c) = found.filter(|c| !c.webs.is_empty()) else { return false };
+    let (mut nb, mut m) = (NotebookInfo::default(), AnnotateMap::default());
+    if store_load_info(&p.nb, &mut nb) != 0 || annotate_map_load(&p.nb, &mut m) != 0 {
+        return false;
+    }
+    let mut wl = weblinks_load(&p.nb);
+    let recs = web_records(&c, &|bp| annotate_map_find(&m, &nb, bp as i32, p.count as i32), &|_| true).unwrap_or_default();
+    annotate_map_free(&mut m);
+    if !wl.writable || web_fill(&mut wl, &recs, &nb, p.pw, p.ph, true).2 == 0 {
+        return false;
+    }
+    let work = work_dir(id);
+    let mut st = State { src: src.to_string(), size: source.size, mtime: source.mtime, key: key.to_string(), pages: p.count, next: 1, pick: mark.0, name: mark.1.to_string(), folder: mark.2.to_string(), gamma, ..Default::default() };
+    (st.fill, st.page_w, st.page_h, st.sig, st.stage) = (p.nb.clone(), p.pw, p.ph, p.sig, STAGE_READY);
+    let parts = [("links.part", String::new()), ("names.part", String::new()), (WEBS_PART, c.webs_text())];
+    let kept = mkdir_p(&format!("{work}/bg")) == 0 && parts.iter().all(|(n, t)| write_file_atomic(&format!("{work}/{n}"), t.as_bytes()) == 0) && state_write(id, &st);
+    if !kept {
+        qlog!("import: %s: its web links could not be kept (%s)", id, &strerror(errno()));
+        remove_work_folder(id);
+    }
+    kept
 }
 
 /// Ends a slice that keeps its work folder for a later run: the pictures' index first, then the state (whose
@@ -3373,6 +3417,31 @@ fn fold_links(id: &str, work: &str, nb: &NotebookInfo, pw: i32, ph: i32) -> (boo
     (true, (water + st.full + c.left.capped as usize) as u32 + web_left)
 }
 
+/// The W records of a walk as a notebook's: each mapped to its page id (`pid_of`, 0 for none), when `take` says yes to
+/// that page. None without memory for them.
+fn web_records(c: &Collected, pid_of: &dyn Fn(u32) -> u32, take: &dyn Fn(u32) -> bool) -> Option<Vec<WebRecord>> {
+    let mut recs: Vec<WebRecord> = Vec::new();
+    for l in &c.webs {
+        let pid = pid_of(l.src);
+        if pid == 0 || !take(pid) {
+            continue;
+        }
+        recs.try_reserve(1).ok()?;
+        recs.push(WebRecord { src: pid, rect: Rect { x: l.x, y: l.y, w: l.w, h: l.h }, index: l.index, address: l.address.clone() });
+    }
+    Some(recs)
+}
+
+/// The records into wl, then the water level (a fill's: only the links it adds go). What weblinks_fill did, how many the
+/// level left out, and how many links wl has now that it had not.
+fn web_fill(wl: &mut WebLinks, recs: &[WebRecord], nb: &NotebookInfo, pw: i32, ph: i32, fill: bool) -> (FillStats, usize, u32) {
+    let before: std::collections::HashSet<(u32, u32)> = wl.links.iter().map(|l| (l.pid, l.seed)).collect();
+    let st = weblinks_fill(wl, recs, pw, ph, &|p: u32| nb.page_ids.contains(&p));
+    let water = weblinks_water(wl, &|l| fill && before.contains(&(l.pid, l.seed)));
+    let new = wl.links.iter().filter(|l| !before.contains(&(l.pid, l.seed))).count() as u32;
+    (st, water, new)
+}
+
 /// The web links of a walk (2.2) into wl and weblinks.ini in the folder `dir` (a new notebook's work folder, or a
 /// filled notebook's own): each W record mapped to its page id (`pid_of`, 0 for none) and kept when `take` says
 /// yes to that page, put through weblinks_fill (validated again, one of each, a page's 256), then the water level
@@ -3381,22 +3450,12 @@ fn fold_links(id: &str, work: &str, nb: &NotebookInfo, pw: i32, ph: i32) -> (boo
 /// logs what it did.
 #[allow(clippy::too_many_arguments)]
 fn put_weblinks(id: &str, dir: &str, wl: &mut WebLinks, nb: &NotebookInfo, pw: i32, ph: i32, c: &Collected, pid_of: &dyn Fn(u32) -> u32, take: &dyn Fn(u32) -> bool, fill: bool) -> u32 {
-    let mut recs: Vec<WebRecord> = Vec::new();
-    for l in &c.webs {
-        let pid = pid_of(l.src);
-        if pid == 0 || !take(pid) {
-            continue;
-        }
-        if recs.try_reserve(1).is_err() {
-            return c.webs.len() as u32;
-        }
-        recs.push(WebRecord { src: pid, rect: Rect { x: l.x, y: l.y, w: l.w, h: l.h }, index: l.index, address: l.address.clone() });
-    }
+    let Some(recs) = web_records(c, pid_of, take) else { return c.webs.len() as u32 };
     let (capped, off, long) = (c.web_left.capped, c.web_left.off as i32, c.web_left.long as i32);
     if recs.is_empty() {
         if c.web_left != WebLeft::default() {
             qlog!(
-                "import: %s: %d web link(s) (0 added, 0 already there, 0 refused, %d left out for room); left out: %d off the page, %d over 200 bytes",
+                "import: %s: %d web link(s) (0 added, 0 already there, 0 refused, %d left out for room); left out: %d off the page, %d over 1000 bytes",
                 id,
                 wl.links.len() as i32,
                 capped as i32,
@@ -3410,17 +3469,14 @@ fn put_weblinks(id: &str, dir: &str, wl: &mut WebLinks, nb: &NotebookInfo, pw: i
         qlog!("import: %s: its weblinks.ini does not read; its web links are left as they are", id);
         return recs.len() as u32 + capped;
     }
-    let before: std::collections::HashSet<(u32, u32)> = wl.links.iter().map(|l| (l.pid, l.seed)).collect();
-    let have = |p: u32| nb.page_ids.contains(&p);
-    let st = weblinks_fill(wl, &recs, pw, ph, &have);
-    let water = weblinks_water(wl, &|l| fill && before.contains(&(l.pid, l.seed)));
+    let (st, water, _) = web_fill(wl, &recs, nb, pw, ph, fill);
     if weblinks_save_in(dir, wl, nb) != 0 {
         qlog!("import: %s: its web links could not be written; left out", id);
         return recs.len() as u32 + capped;
     }
     let left = (st.full + water) as u32 + capped;
     qlog!(
-        "import: %s: %d web link(s) (%d added, %d already there, %d refused, %d left out for room); left out: %d off the page, %d over 200 bytes",
+        "import: %s: %d web link(s) (%d added, %d already there, %d refused, %d left out for room); left out: %d off the page, %d over 1000 bytes",
         id,
         wl.links.len() as i32,
         st.added as i32,
@@ -3757,7 +3813,8 @@ fn fill_links(id: &str, nbid: &str, dir: &str, nb: &NotebookInfo, m: &AnnotateMa
     left as u32
 }
 
-/// A fill's web links (2.2): the PDF's web links on a page this fill added (`added`), mapped through the notebook as
+/// A fill's web links (2.2): the PDF's web links on a page this fill added (`added`; of a fill with no page to make, every
+/// page the book has in the notebook), mapped through the notebook as
 /// it is now, put into the notebook's weblinks.ini as an import's are, the links it had never trimmed. Idempotent
 /// (the same address with its area within 2 px is the link the page has). Returns how many were left out (for room,
 /// or all of them when weblinks.ini does not read or cannot be written).
@@ -3928,7 +3985,7 @@ pub fn fill_told_nb() -> Option<String> {
 pub fn ended_notebook(id: &str, fin: &Finished) -> Option<String> {
     match fin {
         Finished::Imported { .. } => Some(id.to_string()),
-        Finished::Filled { nb, .. } => Some(nb.clone()),
+        Finished::Filled { nb, .. } | Finished::Links { nb, .. } => Some(nb.clone()),
         Finished::Already if id.is_empty() => fill_told_nb(),
         Finished::Already => already_notebook(id),
         _ => None,
@@ -4204,7 +4261,17 @@ fn commit_finish(c: &mut Commit, dpi: f32) -> Finished {
     }
     // 6. the links and 7. the names: either can fail alone, as an import's (the pages stay, without them)
     let mut trimmed = 0;
-    if let Some(col) = read_parts(&id, &work, c.st.pages) {
+    let mut webs = 0;
+    let parts = read_parts(&id, &work, c.st.pages);
+    if let Some(col) = parts.as_ref().filter(|_| c.st.todo.is_empty()) {
+        // (a fill of web links alone: they go to the pages the notebook has, and nothing else of it changes)
+        let had = weblinks_load(&nbid).links.len();
+        fill_weblinks(&id, &nbid, &c.dir, &nb, &m, c.st.pages, c.st.page_w, c.st.page_h, col, &nb.page_ids);
+        webs = weblinks_load(&nbid).links.len().saturating_sub(had) as u32;
+        if cut_after(6) {
+            return stop(&mut m);
+        }
+    } else if let Some(col) = parts {
         trimmed = fill_links(&id, &nbid, &c.dir, &nb, &m, c.st.pages, c.st.page_w, c.st.page_h, &col, &added);
         trimmed += fill_weblinks(&id, &nbid, &c.dir, &nb, &m, c.st.pages, c.st.page_w, c.st.page_h, &col, &added);
         if cut_after(6) {
@@ -4217,7 +4284,11 @@ fn commit_finish(c: &mut Commit, dpi: f32) -> Finished {
         return Finished::Nothing;
     }
     let blank = c.st.ids.iter().filter(|x| added.contains(&x.1) && c.st.blank.contains(&x.0)).count() as u32;
-    qlog!("import: notebook %s filled: %d page(s) added (%d now), %d blank", &nbid, added.len() as i32, nb.npages(), blank as i32);
+    if c.st.todo.is_empty() {
+        qlog!("import: notebook %s has every page of the PDF: %d web link(s) added", &nbid, webs as i32);
+    } else {
+        qlog!("import: notebook %s filled: %d page(s) added (%d now), %d blank", &nbid, added.len() as i32, nb.npages(), blank as i32);
+    }
     // In: one more slice files the PDF (the writer's, as for every file of import/) and removes the work folder. A
     // start before it runs finds the folder and queues that slice.
     c.st.stage = STAGE_DONE;
@@ -4233,6 +4304,9 @@ fn commit_finish(c: &mut Commit, dpi: f32) -> Finished {
             u.queued.push(src.clone());
         });
         bg_queue(BgKind::PdfImport, Some(&id), Some(&src), dpi, false);
+    }
+    if webs > 0 {
+        return Finished::Links { nb: nbid, added: webs };
     }
     if added.is_empty() {
         return Finished::Already;

@@ -10,17 +10,19 @@ endobj
 << /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>
 endobj
 4 0 obj
-<< /Type /Page /Parent 2 0 R /MediaBox [0 0 465 620] /Annots [6 0 R 7 0 R] /Resources << /Font << /F1 3 0 R >> >> /Contents 5 0 R >>
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 465 620] /Annots [6 0 R 7 0 R 8 0 R] /Resources << /Font << /F1 3 0 R >> >> /Contents 5 0 R >>
 endobj
 5 0 obj
-<< /Length 258 >>
+<< /Length 345 >>
 stream
 0 G 2 w 20 20 425 580 re S
 BT /F1 18 Tf 40 580 Td (Wide web links) Tj ET
 0.85 0.85 0.85 rg 40 480 260 40 re f
-0 g BT /F1 14 Tf 50 495 Td (the longest address) Tj ET
+0 g BT /F1 14 Tf 50 495 Td (a wide address) Tj ET
 0.85 0.85 0.85 rg 40 380 260 40 re f
 0 g BT /F1 14 Tf 50 395 Td (a backslash: refused) Tj ET
+0.85 0.85 0.85 rg 40 280 260 40 re f
+0 g BT /F1 14 Tf 50 295 Td (the longest address) Tj ET
 
 endstream
 endobj
@@ -30,18 +32,22 @@ endobj
 7 0 obj
 << /Type /Annot /Subtype /Link /Rect [40 380 300 420] /Border [0 0 0] /A << /S /URI /URI (https://evil.example\\@trusted.example/) >> >>
 endobj
+8 0 obj
+<< /Type /Annot /Subtype /Link /Rect [40 280 300 320] /Border [0 0 0] /A << /S /URI /URI (https://example.org/long/long/long/long/long/long/long/long/long/long/long/long/long/long/long/long/long/long/long/long/long/long/long/long/long/long/long/long/long/long/long/long/long/long/long/long/long/long/long/long/long/long/long/long/long/long/long/long/long/long/long/long/long/long/long/long/long/long/long/long/long/long/long/long/long/long/long/long/long/long/long/long/long/long/long/long/long/long/long/long/long/long/long/long/long/long/long/long/long/long/long/long/long/long/long/long/long/long/long/long/long/long/long/long/long/long/long/long/long/long/long/long/long/long/long/long/long/long/long/long/long/long/long/long/long/long/long/long/long/long/long/long/long/long/long/long/long/long/long/long/long/long/long/long/long/long/long/long/long/long/long/long/long/long/long/long/long/long/long/long/long/long/long/long/long/long/long/long/long/long/long/long/long/long/long/long/long/long/long/long/long/long/long/long/long/long/long/long/long/long/long/long/long/long/the/bottom) >> >>
+endobj
 xref
-0 8
+0 9
 0000000000 65535 f 
 0000000015 00000 n 
 0000000064 00000 n 
 0000000121 00000 n 
 0000000191 00000 n 
-0000000339 00000 n 
-0000000648 00000 n 
-0000000961 00000 n 
+0000000345 00000 n 
+0000000741 00000 n 
+0000001054 00000 n 
+0000001206 00000 n 
 trailer
-<< /Size 8 /Root 1 0 R >>
+<< /Size 9 /Root 1 0 R >>
 startxref
-1113
+2319
 %%EOF

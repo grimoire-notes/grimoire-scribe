@@ -19,8 +19,8 @@ wait 700
 expect screen is editor
 expect editor.pages is 3
 expect editor.page is 1
-# (page 1: the address and the tab; the notebook: four web links on three pages)
-expect editor.weblinks is 1 4
+# (page 1: the address and the tab; the notebook: five web links on three pages)
+expect editor.weblinks is 1 5
 expect editor.weblink.1 is 160 400 1040 160 https://example.org/grimoire
 expect editor.weblink.2 is
 expect editor.doclinks is 1 1
@@ -67,7 +67,7 @@ expect editor.page is 3
 pentap panel previous
 wait 400
 expect editor.page is 2
-expect editor.weblinks is 2 4
+expect editor.weblinks is 3 5
 expect editor.weblink.1 is 160 720 1520 160 https://example.org/a/long/address/that/goes/on/two/lines
 expect editor.weblink.2 is 160 880 640 160 https://example.org/a/long/address/that/goes/on/two/lines
 tap 480 960
@@ -79,8 +79,14 @@ expect editor.link_card.qr is 1
 tap panel card.close
 wait 300
 expect editor.link_card is 0
-# the refused mailto: is no link either
+# a mail address has its card too, with the address for its title
 tap 680 1600
+wait 400
+shot 03-mail
+expect editor.link_card.web is mailto:someone@example.org
+expect editor.link_card.title is someone@example.org
+expect editor.link_card.qr is 1
+tap panel card.close
 wait 300
 expect editor.link_card is 0
 pentap panel library

@@ -1338,7 +1338,9 @@ waits, and within 10 s of the end of a previous run's import):
   that start or end on a page the fill added, through `pdflinks_fill` with the notebook's document links in it
   and its own links' seeds never taken, the water level trimming only links the fill adds; a link between two
   pages the notebook had is never added, and `source.ini`'s `links=` stays as it was. Then the web links of the
-  pages the fill added (`weblinks.ini`, below), the notebook's own never trimmed. Then the names (`nav.ini`):
+  pages the fill added (`weblinks.ini`, below), the notebook's own never trimmed (from 2.5 a fill may have no page to
+  make, an empty `todo=` from its first `stage=1` on: a PDF whose notebook has every page of it, given again with web
+  links the notebook lacks. It writes `weblinks.ini` alone, for every page the book has there). Then the names (`nav.ini`):
   the outline's, for the pages the fill added only. Deleting the pages a fill added takes every page, link and
   name it wrote. Each of these files is read and written whole in one tick, so nothing written between two ticks
   is undone. Then `stage=3`, and one more background slice moves the PDF to `import/done/` (while its name still
@@ -1419,7 +1421,7 @@ waits, and within 10 s of the end of a previous run's import):
   its box as the area, a quad that is not an axis-aligned rectangle also as a closed `outline.` polygon),
   else `/Rect`. Web links (a URI action) are kept from 2.2 when their address passes the rules of `weblinks.ini`
   (below), each quad (or the rectangle) a web link whose area is its box, and are otherwise left out and counted in
-  the log (the web links' line counts apart those whose area is off the page and the addresses over 200 bytes);
+  the log (the web links' line counts apart those whose area is off the page and the addresses over 1,000 bytes);
   GoToR, Launch, JavaScript, a link with no
   action, one whose destination does not resolve, an empty rectangle, a link to its own page and one that falls
   off the page are left out and counted too. Walks are capped (name trees and the outline: depth 32, 100,000
@@ -1780,17 +1782,23 @@ web.<page id>=<seed>,<x>,<y>,<w>,<h>,<address>
 The page id and the seed are as in a `link.` line of `links.ini` (the seed names the link inside this file only: ink
 and the other link files never meet it), the area as an `area.` line's (1 to 4 decimal digits each, 1 <= w,
 1 <= h, x + w and y + h at most 6000, page pixels at the notebook's page size), and the address is the rest of the
-line, exactly as stored and as shown (it may hold commas). An address is kept only when it starts with `http://` or
-`https://` (the scheme in either case), holds only printable ASCII other than a space and `\` (bytes 0x21 to 0x7E:
-no control byte, no space, nothing outside ASCII), is at most 200 bytes long (under the 213 that the largest QR code
-Grimoire draws, version 10 at level M, holds) and names a plain host: up to the first `/`, `?` or `#` it is `<host>`
+line, exactly as stored (it may hold commas). An address is kept only when it holds only printable ASCII other than a
+space and `\` (bytes 0x21 to 0x7E: no control byte, no space, nothing outside ASCII), is at most 1,000 bytes long (200
+before 2.5; under the 1,003 that the largest QR code Grimoire draws, version 22 at level L, holds) and starts, the
+scheme in either case, with `http://`, `https://`, `mailto:` or `tel:` (the last two from 2.5). One with `http://` or
+`https://` names a plain host: up to the first `/`, `?` or `#` it is `<host>`
 or `<host>:<port>`, with no `user@` part, the host of letters, digits, `-`, `_` and `.` only (no `%`, no `[`), a host
 whose last label is a number only as four numbers from 0 to 255 without leading zeros, and a port from 1 to 65535
 without a leading zero. These are the addresses whose host, as a browser reads them, is the host their text names
 (a browser reads `\` as `/`, the text before an `@` as a user, `%2E` as a dot and `0x7f.1` as `127.0.0.1`); the
 card's title shows that host as a browser writes it: in lower case, with its port unless it is the scheme's own
-(80 for http, 443 for https). The import trims spaces,
-tabs, line breaks and NULs from the ends of the PDF's string first; a `javascript:`, `file:`, `mailto:` or relative
+(80 for http, 443 for https). What follows `mailto:` is one address, `<name>@<host>`, the name of letters, digits and
+`.!#$&'*+-/=_~^{|}`, the host a plain one with a dot and no port, then nothing, or `?` and fields that begin with
+`subject=`, `body=` or `cc=`, parted by `&`. What follows `tel:` is a number: 3 to 20 digits, with a `+` before them
+or not, and only `-`, `.`, `(` and `)` among them. The import reads the PDF's string as a browser does (its text; spaces,
+tabs, line breaks and NULs taken from its ends, tabs and line breaks from inside it; `www.` with no scheme before it is
+`http://www.`; past the host, a space or what is outside ASCII percent-encoded; of a mail address whose fields the rules
+refuse, the address alone). A `javascript:`, `file:` or relative
 address, or any other the rules refuse, is left out and counted in the log, as every web link was before 2.2. The
 worker checks the address, the writer checks it again before it is stored, and the reader checks it again. Within
 a page the file's order is the document's; the last line for a page id and seed wins.
@@ -1799,23 +1807,26 @@ a page the file's order is the document's; the last line for a page id and seed 
 |---|---|
 | links | 4,000 (an import or a fill keeps at most 3,600, by `doclinks.ini`'s water level: the densest pages first) |
 | a page | 256 (the rest are left out for room, and the end says "Some links were left out.") |
-| size | 1 MiB (the most links at their longest fit, with the carried lines) |
+| size | 5 MiB (the most links at their longest fit, with the carried lines); 1 MiB before 2.5 |
 
 A file over a cap or one that holds a NUL does not read: it shows no web links and is never written over. A `web.`
 line this version cannot read (an address or an area it refuses: another version's) and any other line it does not
 know are carried, up to 255 bytes a line and 16 KiB together. A line past those bounds (a later version's longer
 address, say) is skipped and counted in the log, the file's other links are shown, and the file is never written
 over, so the line stays for the version that wrote it: a later version may raise the address's cap and cost this
-one only those lines. A link of a page no longer in
+one only those lines. 2.5 did: 2.2 to 2.4 skip a line with an address over 200 bytes, or carry it where the line is no
+longer than 255 bytes, and carry those of `mailto:` and `tel:`. A link of a page no longer in
 the notebook is not shown and goes from the file at its next write. The writers: the PDF import's last slice (a new
 notebook's, only when the PDF has a web link: a notebook without web links has no `weblinks.ini`), a fill's commit
-(the web links of the pages it adds, the notebook's own never trimmed), Copy page and Copy to notebook (a web link
+(the web links of the pages it adds, the notebook's own never trimmed; from 2.5, of a PDF whose notebook has every page
+of it, those the notebook lacks), Copy page and Copy to notebook (a web link
 goes wherever its page goes; when it cannot, the toasts of document links say so). Never a page turn, Clear page, a
 lasso or Select.
 
-Who reads it: the editor (a tap, the eye's boxes, the card), Copy page and Copy to notebook, and raw zips
+Who reads it: the editor (a tap, the eye's boxes, the card), Copy page and Copy to notebook, the notebook's PDF (from
+2.5: a link annotation each, at its exact area, with the address as its URI action), and raw zips
 (`raw/weblinks.ini`). Who never does: the Links bar, the backlinks cache, the library index and the Graph, the Index
-and Find, the notebook's PDF (it has no web links), the lasso and Select, the clipboard, and the caps of
+and Find, the lasso and Select, the clipboard, and the caps of
 `links.ini` and `doclinks.ini`.
 
 The web links are a file of their own so that versions before 2.2 open the notebook as before. 2.1.0 and every

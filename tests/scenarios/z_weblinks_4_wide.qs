@@ -6,9 +6,10 @@
 # pdfs: 0
 # rust-only
 # A web link's card shows its whole address and its real host in the look whose letters are widest (Classic in
-# Literata; 2.2, issue #174). The fixture's first link has the longest address the rules keep, 200 bytes of wide
+# Literata; 2.2, issue #174). The fixture's first link has an address of 200 bytes of wide
 # letters whose real host is at its end: the card draws it in Terminess, 5 lines, all of it, and its title, too long
-# for the card, shows the host's end. The second link's address has a `\` (a browser reads it as `/`, so the host
+# for the card, shows the host's end. The third has the longest address the rules keep, 1,000 bytes (2.5): the card
+# shows its start and its end, and a larger code of all of it. The second link's address has a `\` (a browser reads it as `/`, so the host
 # would not be the one its text names): refused, no link.
 waitbg
 wait 300
@@ -17,7 +18,7 @@ tap library card.1
 wait 700
 expect screen is editor
 expect font is literata
-expect editor.weblinks is 1 1
+expect editor.weblinks is 2 2
 expect editor.weblink.1 is 160 400 1040 160 https://www.example.org.WWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWW.WWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWW.WWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWW.evil.example/
 tap 680 480
 wait 400
@@ -33,6 +34,17 @@ wait 300
 expect editor.link_card is 0
 # the address with a `\` is no link: a tap on it does nothing
 tap 680 880
+wait 300
+expect editor.link_card is 0
+# the longest address
+tap 680 1280
+wait 400
+shot 02-long
+expect editor.link_card is 1
+expect editor.link_card.title is example.org
+expect editor.link_card.web has https://example.org/long/long/
+expect editor.link_card.qr is 1
+tap panel card.close
 wait 300
 expect editor.link_card is 0
 pentap panel library

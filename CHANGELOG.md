@@ -285,6 +285,14 @@
   the device refuses, never a key or a number.
 
 <!-- RELEASE-PLACEHOLDER (2.5.0): what 2.5.0 brings after 2.4.0-beta.1 (nebuff's Polish and Japanese texts, fixes, new features), one entry each in plain words, then delete this line. -->
+- **Web links in PDFs, all of them** (#703). An imported PDF's links to the web are kept with addresses of up to 1,000
+  bytes (200 before: links with long tracking parts did nothing), and mail addresses and telephone numbers are links
+  too. An address written without `http://` (`www.`...), with a space or with accented letters is written as a browser
+  would. The card shows a long address's start and end, and the code is always the whole address's. A notebook's PDF has
+  the web links of its pages as links, so they work in a PDF reader and come back on import. A PDF imported before can be
+  given again: the web links its notebook lacks are added to its pages ("PDF already imported. Added %d web links."), and
+  nothing else of the notebook changes. 2.2 to 2.4 show such a notebook without the long links and leave its web links'
+  file as it is.
 
 ## 2.4.0-beta.1 (2026-12-10)
 

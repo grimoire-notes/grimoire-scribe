@@ -249,6 +249,9 @@ struct PageLinks<'a> {
     /// a vector beside the 64-entry arrays, since a planner's month page has 365
     docs: &'a DocLinks,
     doc: Vec<(u32, Rect)>,
+    /// its web links (weblinks.ini, 2.5), and the open page's, as (address, exact area)
+    webs: &'a WebLinks,
+    web: Vec<(String, Rect)>,
     links: [NavLink; NAV_LINKS_PER_PAGE as usize],
     areas: [Rect; NAV_LINKS_PER_PAGE as usize],
     n: i32,
@@ -340,6 +343,7 @@ fn render_page_links(
     if let Some(links) = links {
         links.n = nav_link_areas(links.nav, &p, nb.page_ids[index as usize], NAV_LINK_MIN_MM * dpi / 25.4, &mut links.links, &mut links.areas);
         links.doc = doclinks_targets(links.docs, &p, nb.page_ids[index as usize]);
+        links.web = weblinks_targets(links.webs, &p, nb.page_ids[index as usize]);
     }
     if let Some(color) = color {
         *color = None;
@@ -569,11 +573,14 @@ pub fn export_notebook_pdf_to(nb: &NotebookInfo, dpi: f32, sink: &mut dyn Sink, 
     nav_load(nb.id.as_str(), &mut nav); // what does not read is left out
     let nnamed = nav_index(&nav, nb, &mut named[..np as usize]);
     let dl = doclinks_load(nb.id.as_str()); // what does not read is left out
+    let wl = weblinks_load(nb.id.as_str());
     let page_at: std::collections::HashMap<u32, i32> = nb.page_ids.iter().enumerate().map(|(i, &p)| (p, i as i32)).collect();
     let mut pl = PageLinks {
         nav: &nav,
         docs: &dl,
         doc: Vec::new(),
+        webs: &wl,
+        web: Vec::new(),
         links: [NavLink::default(); NAV_LINKS_PER_PAGE as usize],
         areas: [Rect::default(); NAV_LINKS_PER_PAGE as usize],
         n: 0,
@@ -640,6 +647,8 @@ pub fn export_notebook_pdf_to(nb: &NotebookInfo, dpi: f32, sink: &mut dyn Sink, 
                 tos.push(at);
             }
         }
+        // Its web links come last: a viewer opens the address (the rules' alone, weblinks_address_ok).
+        areas.extend(pl.web.iter().map(|w| w.1));
         let nannot = areas.len() as i32;
         if nobj + nannot > cap {
             let grown = (nobj + nannot) * 2;
@@ -674,13 +683,23 @@ pub fn export_notebook_pdf_to(nb: &NotebookInfo, dpi: f32, sink: &mut dyn Sink, 
             out.obj(first_annot + k);
             buf_printf!(
                 &mut out.buf,
-                "<< /Type /Annot /Subtype /Link /Rect [%.2f %.2f %.2f %.2f] /Border [0 0 0] /Dest [%d 0 R /Fit] >>\nendobj\n",
+                "<< /Type /Annot /Subtype /Link /Rect [%.2f %.2f %.2f %.2f] /Border [0 0 0] ",
                 (r.x as f32) * s,
                 fmla(-((r.y + r.h) as f32), s, ph),
                 ((r.x + r.w) as f32) * s,
-                fmla(-(r.y as f32), s, ph),
-                4 + 3 * tos[k as usize]
+                fmla(-(r.y as f32), s, ph)
             );
+            match tos.get(k as usize) {
+                Some(&at) => {
+                    buf_printf!(&mut out.buf, "/Dest [%d 0 R /Fit]", 4 + 3 * at);
+                }
+                None => {
+                    // (printable ASCII without a `\`: only its parentheses are written apart in a PDF's string)
+                    let address = pl.web[k as usize - tos.len()].0.replace('(', "\\(").replace(')', "\\)");
+                    buf_append(&mut out.buf, format!("/A << /S /URI /URI ({address}) >>").as_bytes());
+                }
+            }
+            buf_printf!(&mut out.buf, " >>\nendobj\n");
         }
         let mut content = String::new();
         let cl = csnprintf!(&mut content, 128, "q %.2f 0 0 %.2f 0 0 cm /Im0 Do Q\n", pw, ph);
@@ -761,7 +780,8 @@ fn page_image(nb: &NotebookInfo, index: i32, dpi: f32, cache: &mut Option<PdfCac
         let mut first = 0;
         pl.n = 0;
         pl.doc.clear();
-        if nav_links_of(pl.nav, pid, &mut first) > 0 || !doclinks_of(pl.docs, pid).is_empty() {
+        pl.web.clear();
+        if nav_links_of(pl.nav, pid, &mut first) > 0 || !doclinks_of(pl.docs, pid).is_empty() || !weblinks_of(pl.webs, pid).is_empty() {
             let mut p: Option<Box<Page>> = None;
             if store_read_page(nb, index, &mut p) != 0 {
                 return None;
@@ -769,6 +789,7 @@ fn page_image(nb: &NotebookInfo, index: i32, dpi: f32, cache: &mut Option<PdfCac
             let p = p?;
             pl.n = nav_link_areas(pl.nav, &p, pid, NAV_LINK_MIN_MM * dpi / 25.4, &mut pl.links, &mut pl.areas);
             pl.doc = doclinks_targets(pl.docs, &p, pid);
+            pl.web = weblinks_targets(pl.webs, &p, pid);
             page_free(p);
         }
         return Some(img);

@@ -5,6 +5,7 @@
 use libc::{c_char, c_int};
 
 /// enum qrcodegen_Ecc
+pub const qrcodegen_Ecc_LOW: c_int = 0;
 pub const qrcodegen_Ecc_MEDIUM: c_int = 1;
 /// enum qrcodegen_Mask
 pub const qrcodegen_Mask_AUTO: c_int = -1;

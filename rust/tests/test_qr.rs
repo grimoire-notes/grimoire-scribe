@@ -137,7 +137,7 @@ fn nothing_drawn_when_it_cannot_be_encoded() {
     let mut c = Canvas::default();
     canvas_init(&mut c, 300, 300);
     canvas_mark(&mut c);
-    let longtext = "x".repeat(399); // 399 bytes: more than version 10 holds
+    let longtext = "x".repeat(1004); // 1,004 bytes: more than version 22 holds at level L
     let all = Rect { x: 0, y: 0, w: 300, h: 300 };
     let r = ui_qr(&mut c, all, &longtext, false);
     check!(rect_is_empty(r));
@@ -152,17 +152,27 @@ fn nothing_drawn_when_it_cannot_be_encoded() {
 }
 
 // A web link's card (2.2): every address the rules keep has its code (200 bytes of any printable ASCII fit version
-// 10 at level M), drawn in the card's 600 px box; ui_qr_matches, the runner's check, reads the drawn code back
+// 10 at level M, in the card's 600 px box; 1,000, the most since 2.5, version 22 at level L, in its 690 px one, never
+// under 6 px a module); ui_qr_matches, the runner's check, reads the drawn code back
 // module for module against the text's own, its negative too, and tells a module changed or another text.
 fn every_web_address_has_its_code_and_the_check_reads_it() {
-    let longest = format!("HTTPS://e.org/{}", "~!".repeat(93));
+    let at200 = format!("HTTPS://e.org/{}", "~!".repeat(93));
+    let longest = format!("HTTPS://e.org/{}", "~!".repeat(493));
+    check!(at200.len() == 200 && weblinks_address_ok(at200.as_bytes()));
     check!(longest.len() == WEBLINK_ADDRESS_MAX && weblinks_address_ok(longest.as_bytes()));
+    check!(ui_qr_modules(&"x".repeat(213)) == 57 + 8 && ui_qr_modules(&"x".repeat(214)) == 53 + 8 + 4 && ui_qr_modules(&longest) == 105 + 8);
     let mut c = Canvas::default();
     canvas_init(&mut c, 700, 700);
-    for (text, negative) in [(longest.as_str(), false), (longest.as_str(), true), ("https://example.org/grimoire", false)] {
+    for (text, negative, side, least) in [
+        (at200.as_str(), false, 600, 9),
+        (at200.as_str(), true, 600, 9),
+        (longest.as_str(), false, 690, 6),
+        (longest.as_str(), true, 690, 6),
+        ("https://example.org/grimoire", false, 600, 9),
+    ] {
         canvas_mark(&mut c);
-        let sym = ui_qr(&mut c, Rect { x: 50, y: 50, w: 600, h: 600 }, text, negative);
-        check!(!rect_is_empty(sym) && sym.w / ui_qr_modules(text) >= 9);
+        let sym = ui_qr(&mut c, Rect { x: 5, y: 5, w: side, h: side }, text, negative);
+        check!(!rect_is_empty(sym) && sym.w / ui_qr_modules(text) >= least);
         check!(ui_qr_matches(&c, sym, text, negative));
         check!(!ui_qr_matches(&c, sym, text, !negative));
         check!(!ui_qr_matches(&c, sym, "https://example.org/other", negative));

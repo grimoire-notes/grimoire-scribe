@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Grimoire 2.5.0-beta.0\n"
 "Report-Msgid-Bugs-To: https://github.com/ganten1998/grimoire-scribe/issues\n"
-"POT-Creation-Date: 2026-12-24 04:06-0600\n"
+"POT-Creation-Date: 2026-12-26 22:51-0600\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -866,7 +866,7 @@ msgstr ""
 
 #. TRANSLATORS: holding the power button 4 s leaves Grimoire, but this page could not be
 #. saved (a full storage), so it stays once.
-#: rust/src/app.rs
+#: rust/src/app.rs rust/src/library.rs
 msgid "Couldn't save page. Hold power 4 s again to leave anyway."
 msgstr ""
 
@@ -925,6 +925,15 @@ msgstr[1] ""
 #: rust/src/app.rs
 msgid "PDF already imported."
 msgstr ""
+
+#. TRANSLATORS: a toast: a PDF imported before was given again, and the links to web pages its notebook did
+#. not have yet were added to it; %d is how many.
+#: rust/src/app.rs
+#, c-format
+msgid "PDF already imported. Added %d web link."
+msgid_plural "PDF already imported. Added %d web links."
+msgstr[0] ""
+msgstr[1] ""
 
 #. TRANSLATORS: a toast: the PDF is protected by a password, which Grimoire cannot ask for.
 #: rust/src/app.rs
@@ -1984,7 +1993,7 @@ msgstr[0] ""
 msgstr[1] ""
 
 #. TRANSLATORS: the file picker's top line when the Kindle has under 200 MB free (one line, about 800 px at 44 px).
-#: rust/src/browser.rs
+#: rust/src/browser.rs rust/src/i18n.rs
 msgid "Kindle storage nearly full."
 msgstr ""
 
@@ -7789,20 +7798,20 @@ msgstr ""
 msgid "Couldn't start update"
 msgstr ""
 
-#: rust/src/library.rs
-msgid "App update"
-msgstr ""
-
-#: rust/src/library.rs
-msgid "Widget update"
+#: rust/src/library.rs rust/src/packagestore.rs
+msgid "Update"
 msgstr ""
 
 #: rust/src/library.rs
 msgid "Updating..."
 msgstr ""
 
-#: rust/src/library.rs rust/src/packagestore.rs
-msgid "Update"
+#: rust/src/library.rs
+msgid "App update"
+msgstr ""
+
+#: rust/src/library.rs
+msgid "Widget update"
 msgstr ""
 
 #. TRANSLATORS: Settings > System > About > a link, above the link's QR code.
@@ -7832,17 +7841,30 @@ msgid "System Updates"
 msgstr ""
 
 #: rust/src/library.rs
-msgid "System updates use KPM, which isn't installed."
-msgstr ""
-
-#: rust/src/library.rs
-msgid "Checking for system updates..."
+msgid "Check"
 msgstr ""
 
 #. TRANSLATORS: (Settings > Font, a row of Your fonts) the font file is being checked in the background
 #. before Grimoire uses it. Each of these row notes: about 900 px at 34 px, one line.
 #: rust/src/library.rs
 msgid "Checking..."
+msgstr ""
+
+#: rust/src/library.rs
+msgid "Downloading..."
+msgstr ""
+
+#. TRANSLATORS: starts the share server again.
+#: rust/src/library.rs rust/src/share.rs
+msgid "Retry"
+msgstr ""
+
+#: rust/src/library.rs
+msgid "System updates use KPM, which isn't installed."
+msgstr ""
+
+#: rust/src/library.rs
+msgid "Checking for system updates..."
 msgstr ""
 
 #. TRANSLATORS: Settings > Updates, the system update's version change (%s is the version
@@ -7860,10 +7882,6 @@ msgstr ""
 msgid "Grimoire %s is up to date."
 msgstr ""
 
-#: rust/src/library.rs
-msgid "Check"
-msgstr ""
-
 #. TRANSLATORS: Settings > Updates, while Update downloads the new version and checks it against its
 #. signature (two lines of about 900 px at 30 px).
 #: rust/src/library.rs
@@ -7871,16 +7889,7 @@ msgid "Downloading and verifying the update..."
 msgstr ""
 
 #: rust/src/library.rs
-msgid "Downloading..."
-msgstr ""
-
-#: rust/src/library.rs
 msgid "Couldn't check for system updates. Is Wi-Fi on?"
-msgstr ""
-
-#. TRANSLATORS: starts the share server again.
-#: rust/src/library.rs rust/src/share.rs
-msgid "Retry"
 msgstr ""
 
 #. TRANSLATORS: Settings > Updates, when the update branch's release has no valid signature by

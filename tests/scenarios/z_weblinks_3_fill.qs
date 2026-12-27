@@ -5,7 +5,7 @@
 # rust-only
 # A fill brings back the web links of the pages it adds (2.2, issue #174). The web links PDF picked in place (the
 # runner's pdfimport) makes its notebook; page 2 (an address on two lines) is deleted in the Pages view; the same
-# PDF picked again fills the notebook with that page, whose two links come back with it, and the other pages' web
+# PDF picked again fills the notebook with that page, whose three links come back with it, and the other pages' web
 # links are not added twice. The eye (Link areas on) draws the web links' boxes with the document links'.
 pdfimport z_weblinks_3_fill/Documents/Links.pdf
 waitbg
@@ -15,7 +15,7 @@ tap library card.1
 wait 700
 expect screen is editor
 expect editor.page is 1
-expect editor.weblinks is 1 4
+expect editor.weblinks is 1 5
 # (page 1's boxes: the tab and the address)
 expect editor.doc_areas is 2
 pentap panel pages
@@ -43,14 +43,15 @@ tap library card.1
 wait 700
 expect screen is editor
 expect editor.pages is 3
-expect editor.weblinks is 1 4
+expect editor.weblinks is 1 5
 pentap panel next
 wait 400
 expect editor.page is 2
-expect editor.weblinks is 2 4
+expect editor.weblinks is 3 5
 expect editor.weblink.1 is 160 720 1520 160 https://example.org/a/long/address/that/goes/on/two/lines
 expect editor.weblink.2 is 160 880 640 160 https://example.org/a/long/address/that/goes/on/two/lines
-expect editor.doc_areas is 2
+# (page 2's: the address on two lines, and the mail address)
+expect editor.doc_areas is 3
 tap 480 960
 wait 400
 shot 01-filled-card
