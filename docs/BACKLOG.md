@@ -875,28 +875,28 @@ The smallest coherent reading was taken for each call; each can change without a
   2.1.0 would carry only up to 16 KiB of lines and past that refuse whole (no tabs at all there). What 2.1.0 and
   before do is in FORMAT.md, "Web links": the notebook opens as before, without the web links, and the file is never
   written there. A later version may still move them into `doclinks.ini` once no version before 2.2 matters.
-- **Which addresses**: http and https only, printable ASCII without a space or `\`, a plain host, at most 200 bytes
-  (taken). A plain host has no `user@` part, no `%`, no brackets, and is a number only as four plain numbers: each
+- **Which addresses**: printable ASCII without a space or `\`, at most 1,000 bytes (200 before 2.5, #703), http and
+  https with a plain host, and from 2.5 a plain mail address and a telephone number. A plain host has no `user@` part, no `%`, no brackets, and is a number only as four plain numbers: each
   refused form is one whose host a browser reads otherwise than its text says, so the card's title is always the
-  host a phone opens. Not kept:
-  `mailto:` (a phone would open it too: it could be added to the rules), `tel:`, internationalised addresses in raw
-  UTF-8 (a PDF should write them as ASCII: the host in its `xn--` form, the rest percent-encoded, as kept), and
-  longer addresses (a larger code, up to version 20 and 666 bytes, would need qr.rs's QR_MAX_VERSION raised; a 2.2
-  reader skips such a line, shows the file's other links and never writes the file).
+  host a phone opens. Past the host, spaces and letters outside ASCII are percent-encoded (2.5). Not kept:
+  internationalised hosts in raw UTF-8 (a PDF should write them in their `xn--` form, as kept), and longer addresses
+  (their code's modules would be under half a millimetre).
+- **Addresses only printed** in a PDF, with no link annotation over them, are not found: a PDF reader that opens them
+  looks for them in the page's text. The worker could (its interpreter gives each glyph's character and place); it would
+  read every page's text at import.
 - **The card**: a tap opens it (the Kindle cannot follow a web link); a hold arms Select as on a document link
   (taken). The title is the host (a long one shows its end); the address is always shown whole, in Terminess in
-  every look (any 200 bytes take at most 5 lines), title and address in a face that tells `l`, `1`, `I`, `O` and
+  every look (any 200 bytes take at most 5 lines; one past the card's 6 lines shows its start and its end), title and address in a face that tells `l`, `1`, `I`, `O` and
   `0` apart. No new string: Done and "Scan with a phone's camera" are the catalog's.
 - **Where links meet** (taken): the user's own links, then the document's page links (each with its finger's
   grown touch area), then a web link; a web link never takes the clock's corner. A whole-page web link (a
   `/Rect` over the page is all it takes) never hides a tab or a link of the user's.
 - **Limits**: 4,000 a notebook (3,600 kept by an import's water level), 256 a page, as the document links' rule
-  (taken). Refused addresses are counted in the import's log line, with those over 200 bytes and those off the
+  (taken). Refused addresses are counted in the import's log line, with those over 1,000 bytes and those off the
   page apart (a long one is silent to the user: the printed link does nothing, as all did before 2.2); web links
   left out for room count in "Some links were left out.".
-- **The notebook PDF**: web links are not written into it (taken: the smallest). Writing them as URI link
-  annotations would make an exported notebook's web links work in a PDF reader and give them back on import; it
-  is a few lines in export.rs, if the owner wants it.
+- **The notebook PDF**: DONE in 2.5 (#703): each web link is a URI link annotation, which works in a PDF reader and
+  comes back on import.
 - **The Links bar, the Index, the Graph**: web links appear in none of them (taken). The Links bar could fold them
   into a row of their own ("Web links (3)"), as the document links' "From the PDF" row; the Graph has nothing to
   draw (a web link points at no page).

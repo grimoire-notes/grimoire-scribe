@@ -199,8 +199,8 @@ fn raw_zips_carry_the_file() {
         assert_eq!(export_notebook_zip(&nb, 72.0, &mut z, ""), 0);
     }
     assert!(zout.data.windows(16).any(|w| w == b"raw/weblinks.ini"), "raw zips carry weblinks.ini");
-    // the notebook PDF has no web link: it is not written there (DESIGN.md, Web links)
+    // the notebook PDF has it too, for a viewer to open (DESIGN.md, Web links)
     let mut buf = Buf::default();
     assert_eq!(export_notebook_pdf(&nb, 72.0, &mut buf), 0);
-    assert!(!String::from_utf8_lossy(&buf.data).contains("/URI"));
+    assert!(String::from_utf8_lossy(&buf.data).contains("/A << /S /URI /URI (https://zip.example) >>"));
 }

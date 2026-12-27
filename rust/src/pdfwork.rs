@@ -37,13 +37,13 @@
 //!   `O <page> <hex>`                an outline title (UTF-8, hex) that names this page: at most one a page
 //!   `W <src> <x> <y> <w> <h> <i> <address>`  a web link (2.2): its page from 1, its area as an L record's, i its
 //!                                   place among the page's web links, the address as it is (weblinks_address_ok:
-//!                                   http or https, printable ASCII without a space, a plain host, at most 200
-//!                                   bytes). Sent after every page's L and Q records, at most WEBLINKS_PER_PAGE a
+//!                                   http or https with a plain host, a mail address or a telephone number,
+//!                                   printable ASCII without a space, at most 1,000 bytes). Sent after every page's L and Q records, at most WEBLINKS_PER_PAGE a
 //!                                   page and WEBLINKS_MAX in all (what a notebook keeps), so they never take a
 //!                                   page link's room
 //!   `U <capped> <off> <long>`       what the walk left out of the web links (2.2): those past those caps or the
 //!                                   records' room, those whose area falls off the page, and (counted in F's
-//!                                   first count too) the http or https addresses longer than 200 bytes
+//!                                   first count too) the http or https addresses longer than 1,000 bytes
 //!   `F <uri> <other> <dead> <capped>`  what the walk left out: web links whose address the rules refuse, other
 //!                                   actions, links without a place to go or an area, page links past the worker's
 //!                                   cap
@@ -66,6 +66,9 @@ pub fn page_watchdog_ms() -> u64 {
 /// The record lines of one worker (a `Session`), besides pixels and the handshake's two lines. Only a job's first
 /// worker comes near it (the links and names); the others send the page count, a line a band and a line a page.
 pub const RECORDS_MAX_BYTES: usize = 4 << 20;
+
+/// A line of the LINKS answer at most: a W record's six numbers (11 characters each at most) and its address.
+const LINKS_LINE_MAX: usize = 80 + crate::weblinks::WEBLINK_ADDRESS_MAX;
 
 /// A page is stored gray when no pixel's channels differ by more than this (8-bit levels), colour (8-bit
 /// RGB) otherwise. Planners drawn in black and gray, and scans with a faint cast, stay gray (a third of the
@@ -1130,8 +1133,8 @@ mod links {
                     };
                 }
                 if name_is(&s, b"URI") {
-                    // (the address as weblinks_address_ok takes it, its ends trimmed; a string the rules refuse, or
-                    // none, is a web link left out)
+                    // (the address as a browser reads the string, uri_address, and as weblinks_address_ok takes it; a
+                    // string the rules refuse, or none, is a web link left out)
                     let u = act.get::<hayro::hayro_syntax::object::String<'a>>("URI");
                     if u.as_ref().is_some_and(|u| crate::weblinks::weblinks_address_long(u.as_bytes())) {
                         return Err(Kind::UriLong);
@@ -1150,7 +1153,7 @@ mod links {
     enum Kind {
         /// a web link, with its address when the rules take it
         Uri(Option<String>),
-        /// a web link refused for an http or https address over 200 bytes
+        /// a web link refused for an http or https address over WEBLINK_ADDRESS_MAX bytes
         UriLong,
         Other,
     }
@@ -1608,7 +1611,7 @@ impl Session {
         let mut got = Collected::default();
         loop {
             let deadline = (mono_ms() + page_watchdog_ms()).min(self.until);
-            let line = match self.w.read_line(512, deadline) {
+            let line = match self.w.read_line(LINKS_LINE_MAX, deadline) {
                 Ok(l) => l,
                 Err(_) => {
                     self.w.kill_and_reap();

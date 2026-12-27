@@ -1964,6 +1964,7 @@ fn step_pdf(j: &mut Job, st: &mut BookStatus) {
         match fin {
             Finished::Imported { pages, blank, trimmed } => return pdf_open(j, st, &id, true, pages, trimmed > 0, blank),
             Finished::Filled { nb, added, trimmed, .. } => return pdf_open(j, st, &nb, false, added, trimmed > 0, 0),
+            Finished::Links { nb, .. } => return pdf_open(j, st, &nb, false, 0, false, 0),
             Finished::Already => {
                 // (the notebook the import found this very file in: the one whose record is of the file, or the
                 // one that holds its key with no record. Never worked out again here.)

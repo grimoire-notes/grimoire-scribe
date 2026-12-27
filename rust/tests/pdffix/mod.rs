@@ -568,7 +568,7 @@ pub fn tabs() -> Vec<u8> {
 /// Three pages of 465 x 620 points (one point is 4 px on the Scribe's page) with web links (2.2, issue #174). Page 1:
 /// a box near the top with a link to https://example.org/grimoire, the tab of tabs() going to page 3 (a document
 /// link), and a box below with a `javascript:` link (refused). Page 2: an address on two lines (two quads, a link
-/// each, one address) and a `mailto:` link (refused). Page 3: an `http://` address with spaces around it in the
+/// each, one address) and a `mailto:` link. Page 3: an `http://` address with spaces around it in the
 /// file (trimmed). The scenarios tap them.
 pub fn weblinks() -> Vec<u8> {
     let pages: Vec<PageSpec> = (0..3).map(|k| PageSpec::new(465.0, 620.0, &weblinks_content(k + 1))).collect();
@@ -605,7 +605,7 @@ fn weblinks_content(k: usize) -> String {
             c.push_str("0 g BT /F1 14 Tf 50 415 Td (example.org/a/long/address/that/goes/on/) Tj ET\n");
             c.push_str("0 g BT /F1 14 Tf 50 375 Td (two/lines) Tj ET\n");
             c.push_str(&gray_rect(0.85, 40.0, 200.0, 260.0, 40.0));
-            c.push_str("0 g BT /F1 14 Tf 50 215 Td (mail: refused) Tj ET\n");
+            c.push_str("0 g BT /F1 14 Tf 50 215 Td (mail) Tj ET\n");
         }
         _ => {
             c.push_str(&gray_rect(0.85, 40.0, 480.0, 260.0, 40.0));
@@ -615,7 +615,7 @@ fn weblinks_content(k: usize) -> String {
     c
 }
 
-/// The longest address a web link keeps, of wide letters, whose real host ends it: `https://www.example.org.` then
+/// An address of wide letters whose real host ends it: `https://www.example.org.` then
 /// labels of 60, 60 and 40 `W`s and `.evil.example/` (200 bytes).
 pub fn weblinks_wide_address() -> String {
     let w = |n: usize| "W".repeat(n);
@@ -623,21 +623,26 @@ pub fn weblinks_wide_address() -> String {
 }
 
 /// One page of 465 x 620 points (one point is 4 px on the Scribe's page) with two web links (2.2, issue #174): a box
-/// near the top with weblinks_wide_address(), and a box below with an address whose `\` a browser reads as `/`
-/// (refused). The scenario shows the first's card in the look whose letters are widest.
+/// near the top with weblinks_wide_address(), a box below with an address whose `\` a browser reads as `/`
+/// (refused), and one below that with the longest address a web link keeps (1,000 bytes). The scenario shows the first's card in the look whose letters are widest.
 pub fn weblinks_wide() -> Vec<u8> {
     let mut c = String::new();
     c.push_str("0 G 2 w 20 20 425 580 re S\n");
     c.push_str("BT /F1 18 Tf 40 580 Td (Wide web links) Tj ET\n");
     c.push_str(&gray_rect(0.85, 40.0, 480.0, 260.0, 40.0));
-    c.push_str("0 g BT /F1 14 Tf 50 495 Td (the longest address) Tj ET\n");
+    c.push_str("0 g BT /F1 14 Tf 50 495 Td (a wide address) Tj ET\n");
     c.push_str(&gray_rect(0.85, 40.0, 380.0, 260.0, 40.0));
     c.push_str("0 g BT /F1 14 Tf 50 395 Td (a backslash: refused) Tj ET\n");
+    c.push_str(&gray_rect(0.85, 40.0, 280.0, 260.0, 40.0));
+    c.push_str("0 g BT /F1 14 Tf 50 295 Td (the longest address) Tj ET\n");
     let pages = vec![PageSpec::new(465.0, 620.0, &c)];
     let wide: &'static str = Box::leak(weblinks_wide_address().into_boxed_str());
+    let long: &'static str = Box::leak(format!("https://example.org/{}the/bottom", "long/".repeat(194)).into_boxed_str());
+    assert_eq!(long.len(), 1000);
     let links = vec![vec![
         Lnk::new([40.0, 480.0, 300.0, 520.0], Act::Uri(wide)),
         Lnk::new([40.0, 380.0, 300.0, 420.0], Act::Uri("https://evil.example\\\\@trusted.example/")),
+        Lnk::new([40.0, 280.0, 300.0, 320.0], Act::Uri(long)),
     ]];
     make_linked(&pages, &links, &Extra::default())
 }

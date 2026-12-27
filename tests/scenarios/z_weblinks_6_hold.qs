@@ -5,7 +5,7 @@
 # A web link under Invert, held, and after a page deleted (2.2, issue #174), from z_weblinks_1_card's notebook. With
 # Invert on, the card's code is drawn as its negative (dark on light on the panel), module for module the code of
 # the address. A finger held on a web link arms Select, as on a tab: no card; a tap after it still opens the card.
-# Page 2 deleted in the Pages view: its two web links go from what the editor shows, but weblinks.ini keeps their
+# Page 2 deleted in the Pages view: its three web links go from what the editor shows, but weblinks.ini keeps their
 # lines until its next write; reopened, the notebook drops them again (the links of a page no longer in it).
 wait 300
 tap library card.1
@@ -16,7 +16,7 @@ expect editor.page is 2
 pentap panel previous
 wait 400
 expect editor.page is 1
-expect editor.weblinks is 1 4
+expect editor.weblinks is 1 5
 tap 680 480
 wait 400
 shot 01-inverted

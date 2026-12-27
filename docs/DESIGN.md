@@ -2090,16 +2090,24 @@ code made from it, and nothing else.
   whole file (no tabs at all there). A planner or a book with a few hundred web links would have cost a 2.1.0 user
   every tab. In a file of their own the web links are simply absent in 2.1.0 and before, which never open it and
   never write over it; `doclinks.ini` is the same bytes as for the PDF without its web links.
-- **The rules** (`weblinks_address_ok`, `weblinks_authority`): `http://` or `https://` (the scheme in either
-  case), printable ASCII other than a space and `\` (0x21 to 0x7E), at most `WEBLINK_ADDRESS_MAX` (200) bytes, under
-  the 213 bytes a version 10 code holds at level M, the largest `qr.rs` draws, so every address kept has its code,
+- **The rules** (`weblinks_address_ok`, `weblinks_authority`): printable ASCII other than a space and `\` (0x21 to
+  0x7E), at most `WEBLINK_ADDRESS_MAX` (1000) bytes (200 before 2.5), under the 1,003 bytes a version 22 code holds at
+  level L, the largest `qr.rs` draws (one that fits version 10 at level M, 213 bytes, is drawn at level M), so every
+  address kept has its code; then, the scheme in either case, `mailto:` with one plain address (`mail_ok`: a name, `@`,
+  a plain host with a dot; after a `?` a subject, a body or a copy only, no field a mail program could take a file by),
+  `tel:` with a number (`tel_ok`: 3 to 20 digits, never a `*` or `#`, which a phone takes for orders to itself), both
+  from 2.5, or `http://` or `https://`
   and a plain host: `<host>` or `<host>:<port>`, no `user@` part, a host of letters, digits, `-`, `_` and `.`, a
   numeric one only as four plain numbers, a port without a leading zero. What is refused is each form whose host a
   browser reads otherwise than its text says (`\` as `/`, the text before an `@` as a user, `%2E` as a dot,
   `0x7f.1` as `127.0.0.1`), so the card's title (`weblinks_host`) is always the host a phone opens, as the URL
   standard writes it (`URL.host`: lower case, the port unless it is the scheme's own); a unit test holds the title
-  against a browser parser's answers. The worker
-  trims the PDF string's ends (spaces, line breaks, NULs: `weblinks_address_from`) and checks; the writer checks the
+  against a browser parser's answers. Every other scheme (`javascript:`, `file:`, an app's own) is refused, and a
+  relative address, for a PDF's place on the web is not known. The worker reads the PDF's string as a browser does
+  (`uri_address`, 2.5): its text (UTF-16 or UTF-8 with a mark, UTF-8, else a letter a byte), the ends trimmed of spaces,
+  line breaks and NULs, tabs and line breaks inside taken away, `www.` with no scheme as `http://www.`, and past the
+  host a space or a letter outside ASCII percent-encoded (the host is never put right: one the rules refuse stays
+  refused); then it checks. The writer checks the
   `W` record again (`parse_record`, `Collected::take`), and the reader checks the file's line again. A refused
   address stays a counted web link left out (`LeftOut.uri`).
 - **The worker** (`pdfwork.rs`, `Walk::target`): a URI action's string is read and, when the rules take it, each
@@ -2110,7 +2118,7 @@ code made from it, and nothing else.
   (4,000) in all, what a notebook keeps, under what is left of `LINKS_MAX` and the walk's 3 MiB of records; those
   left out are counted (`U <capped> <off> <long>`) and added to the end's "Some links were left out.". A web link
   with nothing of it on the page is left out by the walk (it would take a page's room there) and counted as off the
-  page; an http or https address over 200 bytes is a refused one (`LeftOut.uri`) counted apart too, and the import's
+  page; an http or https address over 1,000 bytes is a refused one (`LeftOut.uri`) counted apart too, and the import's
   log line of web links says both. So `doclinks.ini` and
   `nav.ini` are, for any PDF, what the PDF without its web links gives. The first slice keeps the `W` records in `webs.part`, a part of their own
   (`WEBS_PART`, only for a PDF with a web link), never in `links.part`, which 2.1.0 reads: an import 2.2 began and
@@ -2119,7 +2127,11 @@ code made from it, and nothing else.
   work folder when there is a web link (`weblinks_fill`: validated, one of each, the same address with its area
   within 2 px; 256 a page; then `weblinks_water`, 90% of `WEBLINKS_MAX`, 4,000, the densest pages first); a fill's
   commit (`fill_weblinks`) adds the web links of the pages it adds only, the notebook's own never trimmed. Those left
-  for room count in the end's "Some links were left out.".
+  for room count in the end's "Some links were left out.". A PDF whose notebook has every page of it is asked for its
+  web links too (`links_lacking`, 2.5: a worker reads the links and draws nothing), for a notebook made before 2.2, or
+  whose addresses an older version refused: those it lacks go in as a fill with no page to make, on every page the book
+  has there, nothing else of the notebook changed, and the toast says "PDF already imported. Added %d web links.". Such
+  a fill that fails, whatever the reason, leaves "PDF already imported.", as before.
 - **The editor**: `EditorState.wl`, read at open and pruned as `dl` is. What a finger's tap opens where links
   meet (`link_follow`): the user's own links first, their touch area grown to a finger's 7 mm too; then the
   document's page links (a planner's tabs), a small tab's grown finger margin too; then a web link (`weblinks_at`:
@@ -2128,17 +2140,20 @@ code made from it, and nothing else.
   user's link (`editor_control_at`; a tab under the corner still takes the tap). The tap
   opens the long-press card in a form of its own (`linkcard_set_web`, `LinkCard.web`): the heavy border around the
   link's exact box, the card beside it (the popout's place), the host as its title (`weblinks_host`, in Terminess
-  bold; a host too long for the card shows "..." and its end, where its own name is), the address as stored and
-  always whole (in Terminess, the face of every look, broken between its characters: any 200 printable bytes take at
-  most 5 lines; in a look's own face 200 wide letters took up to 9), "Scan with a phone's camera",
-  the code in a 600 px box (a symbol of 37 to 65 modules: 9 to 16 px, 0.8 to 1.4 mm a module on the Scribe; its
+  bold; a host too long for the card shows "..." and its end, where its own name is; of a mail address the whole of it,
+  of a telephone's the number), the address as stored (in Terminess, the face of every look, broken between its
+  characters: any 200 printable bytes take at most 5 lines; in a look's own face 200 wide letters took up to 9; one that
+  takes more than the card's 6 lines shows its start, "..." and its last 40 characters, `linkcard_web_shown`), "Scan with
+  a phone's camera", the whole address's code in a 600 px box (a symbol of 37 to 65 modules: 9 to 16 px, 0.8 to 1.4 mm a
+  module on the Scribe; one of more modules, an address over 213 bytes, in a 690 px box, never under 6 px, 0.5 mm; its
   negative under Invert, as the Share screen's) and Done; a tap outside closes it too. A finger held on a web link
   arms Select, as on a document link. The eye draws their boxes with the document links' (`LinkBoxes.doc`). Copy
   page and Copy to notebook carry them (to any notebook: a web link goes nowhere inside it); when they cannot, the
   document links' toasts say so. Raw zips carry `raw/weblinks.ini`.
+- **The notebook's PDF** (`export.rs`, 2.5): each web link is a link annotation at its exact area with the address as its
+  URI action, after the page's other links, so it works in a PDF reader and comes back on import.
 - **Where they never appear**: the Links bar, the backlinks cache, the library index and the Graph (a web link
-  points at no page), the Index and Find (they list pages and names), the notebook's PDF (a choice for the owner:
-  BACKLOG.md), the lasso, Select, Clear page and the clipboard. Nor in a PDF used as a template (PDFs as
+  points at no page), the Index and Find (they list pages and names), the lasso, Select, Clear page and the clipboard. Nor in a PDF used as a template (PDFs as
   templates): the template job asks the worker for the page count and the pages only (`PROBE`, `R`), never `LINKS`,
   the one command whose answer holds `W` records, so a template PDF's web links are never read; a template is drawn
   under a page as a picture template is, with no link of either kind.

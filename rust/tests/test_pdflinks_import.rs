@@ -610,8 +610,24 @@ fn a_notebook_exported_and_imported_again_has_the_same_links_and_names() {
     nav_set_name(&mut nav, ids[4], "End");
     assert_eq!(nav_save(nb.id.as_str(), &mut nav, &nb), 0);
     nav_free(&mut nav);
-    let mut buf = Buf::default();
-    assert_eq!(export_notebook_pdf(&nb, 300.0, &mut buf), 0);
+    let web = |s: usize, x, y, w, h, i, address: &str| WebRecord { src: ids[s], rect: Rect::new(x, y, w, h), index: i, address: address.into() };
+    let long = format!("https://example.org/{}", "q".repeat(WEBLINK_ADDRESS_MAX - 20));
+    let webs = vec![
+        web(0, 100, 700, 300, 40, 0, "https://example.org/a_(town)?q=1&r=%20#top"),
+        web(2, 40, 60, 200, 80, 0, &long),
+        web(2, 40, 200, 200, 80, 1, "mailto:someone@example.org"),
+    ];
+    let mut wl = WebLinks::default();
+    assert_eq!(weblinks_fill(&mut wl, &webs, PW, PH, &|p| ids.contains(&p)).added, 3);
+    assert_eq!(weblinks_save(nb.id.as_str(), &mut wl, &nb), 0);
+    // the same file whether its pages are drawn or come from the cache
+    let written = |mode| {
+        let mut b = Buf::default();
+        assert_eq!(export_notebook_pdf_to(&nb, 300.0, &mut BufSink(&mut b), mode, None), 0);
+        b
+    };
+    let buf = written(PdfCacheMode::ReadWrite);
+    assert!(buf.data == written(PdfCacheMode::Read).data && buf.data == written(PdfCacheMode::Off).data, "drawn, cached and drawn again");
     let id = e.import("Trip.pdf", &buf.data);
     let mut back = NotebookInfo::default();
     assert_eq!(store_load_info(&id, &mut back), 0);
@@ -633,6 +649,18 @@ fn a_notebook_exported_and_imported_again_has_the_same_links_and_names() {
             (p.x - q.x).abs() <= 1 && (p.y - q.y).abs() <= 1 && (p.x + p.w - q.x - q.w).abs() <= 1 && (p.y + p.h - q.y - q.h).abs() <= 1,
             "{p:?} came back as {q:?}"
         );
+    }
+    let web_key = |nb: &NotebookInfo, id: &str| -> Vec<(usize, String, Rect)> {
+        let mut v: Vec<_> = weblinks_load(id).links.iter().map(|l| (pos(nb, l.pid), l.address.clone(), l.area)).collect();
+        v.sort_by(|a, b| (a.0, &a.1).cmp(&(b.0, &b.1)));
+        v
+    };
+    let (a, b) = (web_key(&nb, nb.id.as_str()), web_key(&back, &id));
+    assert_eq!(b.len(), 3);
+    for (x, y) in a.iter().zip(&b) {
+        assert_eq!((x.0, &x.1), (y.0, &y.1), "the same page and address");
+        let (p, q) = (x.2, y.2);
+        assert!((p.x - q.x).abs() <= 1 && (p.y - q.y).abs() <= 1 && (p.w - q.w).abs() <= 2 && (p.h - q.h).abs() <= 2, "{p:?} came back as {q:?}");
     }
     let mut n2 = Nav::default();
     nav_init(&mut n2);
@@ -670,14 +698,15 @@ fn leak(s: String) -> &'static str {
     Box::leak(s.into_boxed_str())
 }
 
-// A URI action's address is kept when the rules take it (weblinks_address_ok: http or https, printable ASCII without a
-// space or `\`, a plain host, at most 200 bytes, its ends trimmed of spaces and NULs first), as a W record a quad (its
+// A URI action's address is kept when the rules take it (weblinks_address_ok: http or https with a plain host, a mail
+// address, a telephone number, printable ASCII without a space or `\`, at most 1,000 bytes, read as a browser reads it
+// first), as a W record a quad (its
 // box: no polygon); any other is left out and counted (F's first count), and a hidden one is not on the paper at all.
 #[test]
 fn a_pdfs_web_links_are_kept_by_the_rules_and_the_rest_counted() {
     let e = setup("web-rules");
-    let at200 = leak(format!("https://example.org/{}", "a".repeat(200 - 20)));
-    let at201 = leak(format!("{at200}b"));
+    let longest = leak(format!("https://example.org/{}", "a".repeat(WEBLINK_ADDRESS_MAX - 20)));
+    let over = leak(format!("{longest}b"));
     let mut wrapped = Lnk::new([20.0, 300.0, 400.0, 340.0], Act::Uri("https://example.org/two/quads"));
     wrapped.quads = vec![[20.0, 340.0, 400.0, 340.0, 20.0, 320.0, 400.0, 320.0], [20.0, 320.0, 100.0, 320.0, 20.0, 300.0, 100.0, 300.0]];
     let mut hidden = Lnk::new(r(12), Act::Uri("https://hidden.example"));
@@ -686,12 +715,12 @@ fn a_pdfs_web_links_are_kept_by_the_rules_and_the_rest_counted() {
         Lnk::new(r(0), Act::Uri("https://example.org/a")),
         Lnk::new(r(1), Act::Uri("HTTP://EXAMPLE.ORG/B")),
         Lnk::new(r(2), Act::Uri("  http://example.net/c  ")),
-        Lnk::new(r(3), Act::Uri(at200)),
+        Lnk::new(r(3), Act::Uri(longest)),
         Lnk::new(r(4), Act::Uri("javascript:alert(1)")),
         Lnk::new(r(5), Act::Uri("file:///etc/passwd")),
         Lnk::new(r(6), Act::Uri("mailto:someone@example.org")),
         Lnk::new(r(7), Act::Uri("http://exa mple.org")),
-        Lnk::new(r(8), Act::Uri(at201)),
+        Lnk::new(r(8), Act::Uri(over)),
         Lnk::new(r(9), Act::Uri("http://a\\001b.example")), // a control byte, as an octal escape in the PDF string
         Lnk::new(r(10), Act::Uri("http://caf\\351.example")), // a byte outside ASCII
         Lnk::new(r(11), Act::Uri("/relative/path")),
@@ -703,17 +732,20 @@ fn a_pdfs_web_links_are_kept_by_the_rules_and_the_rest_counted() {
         hidden,
         Lnk::new(r(13), Act::Page(2)),
         wrapped,
+        // what a browser writes for these: no scheme, a space and a byte outside ASCII past the host, a number
+        Lnk::new([100.0, 200.0, 120.0, 220.0], Act::Uri("www.example.org/caf\\351 au lait")),
+        Lnk::new([140.0, 200.0, 160.0, 220.0], Act::Uri("tel:+1-555-0100")),
     ];
     let c = e.walk(&make_linked(&plain_pages(2), &on(1, 2, links), &Extra::default()));
     let kept: Vec<&str> = c.webs.iter().map(|w| w.address.as_str()).collect();
-    assert_eq!(kept, vec!["https://example.org/a", "HTTP://EXAMPLE.ORG/B", "http://example.net/c", at200, "https://example.org/two/quads", "https://example.org/two/quads"]);
-    assert_eq!(c.left.uri, 10, "the refused ones are counted, the hidden one is not");
-    assert_eq!(c.web_left, WebLeft { capped: 0, off: 1, long: 1 }, "off the page, and the 201-byte address among the refused");
+    assert_eq!(kept, vec!["https://example.org/a", "HTTP://EXAMPLE.ORG/B", "http://example.net/c", longest, "mailto:someone@example.org", "https://example.org/two/quads", "https://example.org/two/quads", "http://www.example.org/caf%C3%A9%20au%20lait", "tel:+1-555-0100"]);
+    assert_eq!(c.left.uri, 9, "the refused ones are counted, the hidden one is not");
+    assert_eq!(c.web_left, WebLeft { capped: 0, off: 1, long: 1 }, "off the page, and the 1,001-byte address among the refused");
     assert_eq!(pairs(&c), vec![(1, 2)], "the page link is a document link, as before");
     // each its place among the page's web links, and its area in page pixels as an L record's
-    assert_eq!(c.webs.iter().map(|w| w.index).collect::<Vec<_>>(), (0..6).collect::<Vec<u32>>());
+    assert_eq!(c.webs.iter().map(|w| w.index).collect::<Vec<_>>(), (0..9).collect::<Vec<u32>>());
     assert!(c.webs.iter().all(|w| w.src == 1 && w.w >= 1 && w.h >= 1));
-    let (q0, q1) = (&c.webs[4], &c.webs[5]);
+    let (q0, q1) = (&c.webs[5], &c.webs[6]);
     assert!(q0.w > q1.w * 3, "a quad each: {q0:?} {q1:?}");
 }
 
@@ -868,12 +900,12 @@ fn logged(e: &Env, f: impl FnOnce()) -> String {
 }
 
 // The import's log line for web links says how many it kept, and apart from those refused for their address, how
-// many were off the page and how many were addresses over 200 bytes (no string for the user: a line in
+// many were off the page and how many were addresses over 1,000 bytes (no string for the user: a line in
 // grimoire.log). A web link off the page is never refused by the writer: the walk leaves it out.
 #[test]
 fn the_import_logs_web_links_off_the_page_and_too_long() {
     let e = setup("web-log");
-    let long = leak(format!("https://example.org/{}", "a".repeat(200)));
+    let long = leak(format!("https://example.org/{}", "a".repeat(WEBLINK_ADDRESS_MAX)));
     let links = vec![
         Lnk::new(r(0), Act::Uri("https://example.org/kept")),
         Lnk::new([500.0, 100.0, 520.0, 120.0], Act::Uri("https://off.example/")),
@@ -883,13 +915,13 @@ fn the_import_logs_web_links_off_the_page_and_too_long() {
     let mut id = String::new();
     let log = logged(&e, || id = e.import("Log.pdf", &pdf));
     assert_eq!(weblinks_load(&id).links.len(), 1);
-    let line = format!("import: {id}: 1 web link(s) (1 added, 0 already there, 0 refused, 0 left out for room); left out: 1 off the page, 1 over 200 bytes");
+    let line = format!("import: {id}: 1 web link(s) (1 added, 0 already there, 0 refused, 0 left out for room); left out: 1 off the page, 1 over 1000 bytes");
     assert!(log.contains(&line), "{log}");
     assert!(log.contains("left out: 1 web,"), "the long one is a refused web link on the document links' line: {log}");
     // only refused and off: the line is there with no link kept
     let pdf = make_linked(&plain_pages(3), &on(1, 3, vec![Lnk::new(r(0), Act::Uri(long))]), &Extra::default());
     let log = logged(&e, || id = e.import("Long.pdf", &pdf));
-    assert!(log.contains(&format!("import: {id}: 0 web link(s) (0 added, 0 already there, 0 refused, 0 left out for room); left out: 0 off the page, 1 over 200 bytes")), "{log}");
+    assert!(log.contains(&format!("import: {id}: 0 web link(s) (0 added, 0 already there, 0 refused, 0 left out for room); left out: 0 off the page, 1 over 1000 bytes")), "{log}");
 }
 
 /// `n` web links of 200 bytes on a page of 420 x 595 points, a small box each, the k-th to https://example.org/<k>/...

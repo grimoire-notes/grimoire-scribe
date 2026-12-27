@@ -116,11 +116,15 @@ pub fn linkcard_height(nrows: usize, xn: bool, readonly: bool) -> i32 {
     u(24.0) + u(110.0) + rows + if xn { u(12.0) + u(60.0) } else { 0 } + u(24.0)
 }
 
-/// The web card's address lines at most, and the side of the box its code is drawn in (logical px).
+/// The web card's address lines at most, and the side of the box its code is drawn in (logical px): the second for a
+/// code past version 10, an address over 213 bytes (2.5), so that its smallest modules are 6 px, 0.5 mm on the Scribe.
 pub const LINKCARD_WEB_LINES_MAX: i32 = 6;
 const WEB_QR_SIDE: f32 = 600.0;
-/// The web card's faces: Terminess in every look, so the address is always shown whole (any 200 printable bytes
-/// take at most 5 lines; a test holds it in every look) and `l`, `1`, `I`, `O` and `0` read apart.
+const WEB_QR_SIDE_LONG: f32 = 690.0;
+/// The most modules across a version 10 code, its quiet zone with it.
+const WEB_QR_MODULES: i32 = 65;
+/// The web card's faces: Terminess in every look, so an address of up to 200 printable bytes is always shown whole (it
+/// takes at most 5 lines; a test holds it in every look) and `l`, `1`, `I`, `O` and `0` read apart.
 const WEB_TITLE_FACE: FontFace = FontFace::FixedBold;
 const WEB_ADDRESS_FACE: FontFace = FontFace::Fixed;
 
@@ -139,6 +143,28 @@ fn web_lines(c: &LinkCard) -> i32 {
     linkcard_web_lines(&c.web).clamp(1, LINKCARD_WEB_LINES_MAX)
 }
 
+/// The address as the web card draws it: whole where it takes no more than LINKCARD_WEB_LINES_MAX lines, else as much
+/// of its start as fits, "..." and its last 40 characters (its code is always the whole address's).
+pub fn linkcard_web_shown(address: &str) -> String {
+    const END: usize = 40;
+    if linkcard_web_lines(address) <= LINKCARD_WEB_LINES_MAX || !address.is_ascii() || address.len() <= END {
+        return address.to_string();
+    }
+    let end = &address[address.len() - END..];
+    let cut = |n: usize| format!("{}...{end}", &address[..n]);
+    let (mut fits, mut over) = (0, address.len() - END);
+    while over - fits > 1 {
+        let n = (fits + over) / 2;
+        if linkcard_web_lines(&cut(n)) <= LINKCARD_WEB_LINES_MAX { fits = n } else { over = n }
+    }
+    cut(fits)
+}
+
+/// The side of the box the address's code is drawn in.
+fn web_qr_side(address: &str) -> i32 {
+    u(if ui_qr_modules(address) > WEB_QR_MODULES { WEB_QR_SIDE_LONG } else { WEB_QR_SIDE })
+}
+
 /// The web card's title as drawn: the host whole when it fits, else "..." and as much of its end as fits (a host's
 /// own name is at its end; the start of a long one is where a lookalike name would go).
 pub fn linkcard_web_title(host: &str) -> String {
@@ -153,15 +179,15 @@ pub fn linkcard_web_title(host: &str) -> String {
         .unwrap_or_else(|| "...".to_string())
 }
 
-/// The web card's height with `lines` lines of address.
-pub fn linkcard_web_height(lines: i32) -> i32 {
-    u(24.0) + u(110.0) + lines * u(46.0) + u(12.0) + u(60.0) + u(WEB_QR_SIDE) + u(24.0) + u(118.0) + u(24.0)
+/// The web card's height with `lines` lines of address and a code in a box of `side` px.
+pub fn linkcard_web_height(lines: i32, side: i32) -> i32 {
+    u(24.0) + u(110.0) + lines * u(46.0) + u(12.0) + u(60.0) + side + u(24.0) + u(118.0) + u(24.0)
 }
 
 /// The card's size as linkcard_set left it: 780 wide, as tall as its rows need (the same sideways).
 pub fn linkcard_size(c: &LinkCard) -> (i32, i32) {
     if !c.web.is_empty() {
-        return (u(780.0), linkcard_web_height(web_lines(c)));
+        return (u(780.0), linkcard_web_height(web_lines(c), web_qr_side(&c.web)));
     }
     (u(780.0), linkcard_height(c.nrows, c.seeds.len() > 1, c.readonly))
 }
@@ -418,11 +444,11 @@ fn draw_web(c: &mut LinkCard, s: &mut Canvas, inn: Rect, negative: bool) {
     // (between its characters: an address has no spaces)
     let lines = web_lines(c);
     let ar = Rect { x: inn.x + u(8.0), y: inn.y + u(110.0), w: web_text_w(), h: lines * u(46.0) };
-    font_draw_wrapped_name(s, WEB_ADDRESS_FACE, ui_small_size(), ar, &c.web, lines, 0);
+    font_draw_wrapped_name(s, WEB_ADDRESS_FACE, ui_small_size(), ar, &linkcard_web_shown(&c.web), lines, 0);
     let hint = Rect { x: inn.x + u(8.0), y: ar.y + ar.h + u(12.0), w: inn.w - u(16.0), h: u(60.0) };
     // TRANSLATORS: also a web link's card, above the address's QR code (about 680 px at 34 px).
     ui_text(s, FontFace::Regular, ui_small_size(), ui_small_size() * 0.88, hint, tr("Scan with a phone's camera"), 1, false, 0);
-    let side = u(WEB_QR_SIDE);
+    let side = web_qr_side(&c.web);
     let qbox = Rect { x: inn.x + (inn.w - side) / 2, y: hint.y + hint.h, w: side, h: side };
     let web = std::mem::take(&mut c.web);
     c.qr = ui_qr(s, qbox, &web, negative);

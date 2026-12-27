@@ -114,8 +114,8 @@ fn a_web_links_card_shows_its_address_and_done() {
     check!(rows(&c) == "close");
     let mut out = String::new();
     check!(linkcard_probe(&c, "web", &mut out, 256) && out == "https://Example.org:8080/a?b#c");
-    check!(linkcard_web_height(1) == 1018);
-    check!(linkcard_web_height(6) == 1018 + 5 * 46);
+    check!(linkcard_web_height(1, 600) == 1018);
+    check!(linkcard_web_height(6, 690) == 1018 + 5 * 46 + 90);
     // the card of a link that is not a web link shows no address
     let nb = nb5();
     let nav = nav_with(&[(1, "p30")]);
@@ -127,7 +127,8 @@ fn a_web_links_card_shows_its_address_and_done() {
 // A web link's card shows the whole address and the real end of its host in every look the l10n check runs (Gothic,
 // Classic in Terminess, Atkinson, Noto Sans, Literata, Cozette and creep2, and Retro): the address is drawn in Terminess, where 200 bytes of
 // any printable character take 5 lines, under the 6 the card draws; the title, in Terminess bold, shows a host too
-// long for it as "..." and its end. (In a look's own face, 200 bytes of a wide character took up to 9 lines.)
+// long for it as "..." and its end. (In a look's own face, 200 bytes of a wide character took up to 9 lines.) A longer
+// address shows its start and its end.
 fn a_web_links_card_shows_the_whole_address_in_every_look() {
     check!(font_init() == 0);
     let cozette = font_family_find(b"cozette").expect("cozette");
@@ -135,15 +136,17 @@ fn a_web_links_card_shows_the_whole_address_in_every_look() {
     for id in ["atkinson", "noto-sans", "literata", "cozette", "creep2"] {
         looks.push((id, UiTheme::Classic, font_family_find(id.as_bytes()).expect(id)));
     }
-    let host = format!("www.example.org.{}.evil.example", "W".repeat(WEBLINK_ADDRESS_MAX - 8 - 16 - 13 - 1));
+    let host = format!("www.example.org.{}.evil.example", "W".repeat(200 - 8 - 16 - 13 - 1));
     let spoof = format!("https://{host}/");
-    check!(spoof.len() == WEBLINK_ADDRESS_MAX && weblinks_address_ok(spoof.as_bytes()));
+    check!(spoof.len() == 200 && weblinks_address_ok(spoof.as_bytes()));
+    let long = format!("https://example.org/{}/the/end/of/the/address?q=0123456789", "W".repeat(WEBLINK_ADDRESS_MAX - 56));
+    check!(long.len() == WEBLINK_ADDRESS_MAX && weblinks_address_ok(long.as_bytes()));
     for (name, theme, family) in looks {
         font_set_theme(theme);
         font_set_family(family);
         let mut worst = (0, ' ');
         for b in 0x21u8..=0x7e {
-            let a = format!("https://{}", (b as char).to_string().repeat(WEBLINK_ADDRESS_MAX - 8));
+            let a = format!("https://{}", (b as char).to_string().repeat(200 - 8));
             let n = linkcard_web_lines(&a);
             if n > worst.0 {
                 worst = (n, b as char);
@@ -162,6 +165,14 @@ fn a_web_links_card_shows_the_whole_address_in_every_look() {
         linkcard_set_web(&mut c, 1, 1, &spoof);
         let mut out = String::new();
         check!(linkcard_probe(&c, "web_lines", &mut out, 64) && out == format!("{0} {0}", linkcard_web_lines(&spoof)));
+        check!(linkcard_web_shown(&spoof) == spoof);
+        // (2.5) an address too long for the card's lines: its start and its end, as much as the lines hold, its code whole
+        let shown = linkcard_web_shown(&long);
+        let (start, end) = shown.split_once("...").expect("cut");
+        check!(long.starts_with(start) && start.len() > 100 && end == &long[long.len() - 40..]);
+        check!(linkcard_web_lines(&shown) == LINKCARD_WEB_LINES_MAX);
+        linkcard_set_web(&mut c, 1, 1, &long);
+        check!(linkcard_size(&c) == (780, linkcard_web_height(6, 690)));
     }
     font_set_theme(UiTheme::Classic);
     font_set_family(0);
