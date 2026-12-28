@@ -40,7 +40,8 @@ considered stable): see [Supernote](#supernote).</sub>
 <p><img src="docs/screens/liveview.png" width="97%" alt="Live view: the Kindle's screen in a browser, live"></p>
 
 The pages above were drawn on a Kindle Scribe in Grimoire; the last picture is Live view, the
-Kindle's screen in a computer's browser as you write.
+Kindle's screen in a computer's browser as you write ([how to set it up so that it is
+smooth](docs/LIVE-VIEW.md)).
 
 > **2.4.0** is the current release. It is in daily use on a Kindle Scribe and passed several hundred
 > automated checks. Grimoire saves your page when the pen rests for about two seconds and when you leave

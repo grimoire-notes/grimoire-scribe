@@ -11,6 +11,9 @@
 
 ## Quick fixes
 
+- **Live view stutters or lags**: put the Kindle on 5 GHz Wi-Fi first. The guide to
+  [a smooth setup](https://github.com/grimoire-notes/grimoire-scribe/blob/main/docs/LIVE-VIEW.md) has the rest,
+  and how to find the slow part.
 - **Stuck?** Hold the power button 4 seconds. Grimoire saves your page and closes, and the Kindle
   comes back. If even that does nothing, hold it until the Kindle restarts (about 40 seconds); a
   restart keeps your notebooks. Never use the passcode reset code 111222777 to get out of
