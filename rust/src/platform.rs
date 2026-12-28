@@ -100,6 +100,12 @@ pub trait Platform: Sync {
         let _ = line;
     }
     fn input_raw_pen(&self, out: &mut LiveRawMap) -> bool;
+    /// input_raw_pressure: the pressure (0..1) of a raw frame, the eraser end's or not, as this platform's own
+    /// pen events have it. As it is where they take it as it comes (the default).
+    fn input_raw_pressure(&self, pressure: f32, eraser: bool) -> f32 {
+        let _ = eraser;
+        pressure
+    }
     fn input_forget_signal_pipe(&self);
     fn input_close(&self);
 

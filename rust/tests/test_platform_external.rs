@@ -120,6 +120,9 @@ impl Platform for Recorder {
     fn input_raw_pen(&self, _out: &mut LiveRawMap) -> bool {
         false
     }
+    fn input_raw_pressure(&self, pressure: f32, eraser: bool) -> f32 {
+        if eraser { pressure } else { pressure * pressure }
+    }
     fn input_forget_signal_pipe(&self) {}
     fn input_close(&self) {
         self.note("input_close");
@@ -181,6 +184,19 @@ fn one_platform_is_registered_once() {
     check!(!register(&REC));
 }
 
+// A raw frame's pressure is the platform's fit of it (input_raw_pressure), the tip's and the eraser end's each
+// as it says; a pen that does not touch weighs nothing whatever it says.
+fn a_raw_frame_weighs_what_the_platform_says() {
+    let mut map = LiveRawMap { m: [1.0, 0.0, 0.0, 0.0, 1.0, 0.0], rmax: [99, 99], pmax: 1000, ..Default::default() };
+    map.pipe = true;
+    let mut out = [0u8; LIVE_SAMPLE_BYTES];
+    for (state, eraser, weighs) in [(LIVE_PEN_TOUCH, false, 0.25f32), (LIVE_PEN_TOUCH, true, 0.5), (LIVE_PEN_HOVER, false, 0.0)] {
+        live_raw_sample(&map, 100, 100, &LiveRawFrame { us: 1, state, eraser, p: 500, ..Default::default() }, &mut out);
+        let p = u16::from_le_bytes([out[12], out[13]]) as f32 / 65535.0;
+        check!((p - weighs).abs() < 1e-4);
+    }
+}
+
 fn the_app_runs_on_it_from_start_to_exit() {
     let root = format!("{}/platform-external-{}", tl_tmp(), std::process::id());
     let _ = std::fs::remove_dir_all(&root);
@@ -224,6 +240,7 @@ fn the_app_runs_on_it_from_start_to_exit() {
 fn test_platform_external() {
     run!(no_platform_until_one_is_registered);
     run!(one_platform_is_registered_once);
+    run!(a_raw_frame_weighs_what_the_platform_says);
     run!(the_app_runs_on_it_from_start_to_exit);
     done();
 }
