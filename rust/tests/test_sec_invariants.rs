@@ -22,6 +22,7 @@ const DESIGN: File = ("docs/DESIGN.md", include_str!("../../docs/DESIGN.md"));
 const FORMAT: File = ("docs/FORMAT.md", include_str!("../../docs/FORMAT.md"));
 const KINDLE: File = ("docs/KINDLE.md", include_str!("../../docs/KINDLE.md"));
 const TESTING: File = ("docs/TESTING.md", include_str!("../../docs/TESTING.md"));
+const LINK_PROTOCOL: File = ("docs/LINK-PROTOCOL.md", include_str!("../../docs/LINK-PROTOCOL.md"));
 const BACKLOG: File = ("docs/BACKLOG.md", include_str!("../../docs/BACKLOG.md"));
 const RELEASING: File = ("docs/RELEASING.md", include_str!("../../docs/RELEASING.md"));
 const PDFWORK: File = ("rust/src/pdfwork.rs", include_str!("../src/pdfwork.rs"));
@@ -319,12 +320,26 @@ fn the_docs_follow_the_own_folders_move_aside() {
     told_on(&mut fails, DESIGN, relies, USERFONTS, "let parent = open_dir(if parent.is_empty() { \"/\" } else { parent }, false).ok_or(NOT_THERE)?;");
     told_on(&mut fails, DESIGN, relies, USERFONTS, "if own_dir(&fd) {");
     gone(&mut fails, DESIGN, "Grimoire never relies on the parent");
-    told_on(&mut fails, DESIGN, "When the entry at the own folder's name is not Grimoire's own, the first check of a run moves it aside within the parent", USERFONTS, at_base);
+    told_on(&mut fails, DESIGN, "When the entry at the own folder's name is not Grimoire's own and no folder of the app's user, the first check of a run moves it aside within the parent", USERFONTS, at_base);
     told_on(&mut fails, TESTING, "Grimoire never relies on /var/local itself: it tests its own folder at every open and moves aside an entry at its name that is not its own", USERFONTS, at_base);
-    told_on(&mut fails, KINDLE, "When the entry at `/var/local/grimoire` is not Grimoire's own (a link, a file, or a folder of another user or that others can write), the first check after Grimoire starts moves it aside as it is, never opened", USERFONTS, at_base);
+    told_on(&mut fails, KINDLE, "When the entry at `/var/local/grimoire` is not Grimoire's own (a link, a file, or a folder of another user), the first check after Grimoire starts moves it aside as it is, never opened", USERFONTS, at_base);
     told_on(&mut fails, DESIGN, "The folders below the own folder are its own, which no one else can write, and are never moved.", USERFONTS, below);
     told_on(&mut fails, DESIGN, "to `grimoire.not-own-<seconds>-<pid>`, and makes the folder afresh, at most once a run", USERFONTS, name);
     told_on(&mut fails, KINDLE, "to `/var/local/grimoire.not-own-<seconds>-<pid>`, and makes the folder afresh", USERFONTS, name);
+    // a folder of the app's user is never moved, and what a Kindle's start opened to its group is closed again
+    told_on_code(&mut fails, DESIGN, "Nor is the own folder itself while it is a folder of the app's user", USERFONTS, "fn base_afresh(", BASE_AFRESH);
+    told_on_code(&mut fails, KINDLE, "Nothing in it is used or changed", USERFONTS, "fn base_afresh(", BASE_AFRESH);
+    let closed = "(own_stat(&st) || closed_again(fd.as_raw_fd(), 0o022))";
+    told_on(&mut fails, DESIGN, "A folder or file of the app's user there that a group can write or read is closed again first (0700, 0600), through the descriptor it is held by, and looked at once more", USERFONTS, closed);
+    told_on(&mut fails, KINDLE, "Grimoire closes them again (0700, the files 0600) and uses them as they are.", USERFONTS, closed);
+    told_on(&mut fails, DESIGN, "What everybody can write is never closed again but refused", USERFONTS, "if st.st_mode & shut & 0o007 != 0 { return false; }");
+    told_on(&mut fails, LINK_PROTOCOL, "A file that is another user's, that everybody can read or write, or that does not read, is not used", USERFONTS, "if md.mode() & 0o077 != 0 && !closed_again(f.as_raw_fd(), 0o077) {");
+    let open = "were open to a group of this system's (a Kindle's start does that): closed again";
+    told_on(&mut fails, KINDLE, open, USERFONTS, open);
+    told_on(&mut fails, TESTING, open, USERFONTS, open);
+    // why something there is not used, as the log says it; and a file that was only not to be had stays
+    told_on(&mut fails, KINDLE, "nothing is read from it or written over it", USERFONTS, "own folder: %s cannot be used (%s: %s): nothing is read from it or written over it");
+    told_on(&mut fails, DESIGN, "stays at its name, nothing is written over it, and it is looked at again", USERFONTS, "return Err(shut(\"others may open it\"));");
     // once a run: the UI's leave, from its memory, for the first check of a run alone; a later check makes nothing
     told_on(&mut fails, DESIGN, "gives the first check of a run alone leave to make the own folder or make it afresh, from its own memory, never from a file", USERFONTS, run);
     told_on(&mut fails, DESIGN, "(the own folder itself by the first check of a run alone)", USERFONTS, made);
@@ -363,7 +378,7 @@ fn the_docs_follow_the_own_folders_move_aside() {
 
 /// `base_afresh` in userfonts.rs, its comments aside (`code_of`): what DESIGN.md's sentence on the entry moved aside
 /// stands on.
-const BASE_AFRESH: &str = r#"fn base_afresh(parent: &OwnedFd, name: &str) -> Result<OwnedFd, &'static str> { let c = CString::new(name).map_err(|_| NOT_OWN)?; let mut st: libc::stat = unsafe { std::mem::zeroed() }; if unsafe { libc::fstatat(parent.as_raw_fd(), c.as_ptr(), &mut st, libc::AT_SYMLINK_NOFOLLOW) } != 0 { return Err(NOT_OWN); } if own_stat(&st) || MOVED_ASIDE.swap(true, std::sync::atomic::Ordering::Relaxed) { return Err(NOT_OWN); } let (kind, owner, mode) = (kind_of(st.st_mode), st.st_uid, (st.st_mode & 0o7777) as u32); let aside = aside_name(name, wall_time(), std::process::id()); let moved = match CString::new(aside.as_str()) { Ok(to) if fsview_name_check(b"", aside.as_bytes(), true).is_ok() => rename_noreplace(parent.as_raw_fd(), &c, parent.as_raw_fd(), &to), _ => Err(libc::ENAMETOOLONG), }; if let Err(e) = moved { qlog!("fonts: the entry at the name of Grimoire's own folder is not its own (%s, owner %u, mode %04o) and cannot be moved aside (%s)", kind, owner, mode, &strerror(e)); return Err(NOT_OWN); } qlog!("fonts: the entry at the name of Grimoire's own folder was not its own (%s, owner %u, mode %04o): it is moved aside as it was, and the folder is made afresh; every font is checked once more", kind, owner, mode); #[cfg(any(test, feature = "sim"))] if let Some(f) = ASIDE_SEAM.lock().unwrap_or_else(|e| e.into_inner()).take() { f(); } own_dir_at(parent, name, true).inspect_err(|why| qlog!("fonts: the folder made afresh is not Grimoire's own either (%s); nothing more is moved aside", *why)) }"#;
+const BASE_AFRESH: &str = r#"fn base_afresh(parent: &OwnedFd, name: &str) -> Result<OwnedFd, &'static str> { let c = CString::new(name).map_err(|_| NOT_OWN)?; let mut st: libc::stat = unsafe { std::mem::zeroed() }; if unsafe { libc::fstatat(parent.as_raw_fd(), c.as_ptr(), &mut st, libc::AT_SYMLINK_NOFOLLOW) } != 0 { return Err(NOT_OWN); } let (kind, owner, mode) = (kind_of(st.st_mode), st.st_uid, (st.st_mode & 0o7777) as u32); if st.st_mode & libc::S_IFMT == libc::S_IFDIR && owner == unsafe { libc::geteuid() } { if !own_stat(&st) { qlog!("fonts: Grimoire's own folder can be written by others (mode %04o) and is not closed again: it is not used, and stays where it is", mode); } return Err(NOT_OWN); } if MOVED_ASIDE.swap(true, std::sync::atomic::Ordering::Relaxed) { return Err(NOT_OWN); } let aside = aside_name(name, wall_time(), std::process::id()); let moved = match CString::new(aside.as_str()) { Ok(to) if fsview_name_check(b"", aside.as_bytes(), true).is_ok() => rename_noreplace(parent.as_raw_fd(), &c, parent.as_raw_fd(), &to), _ => Err(libc::ENAMETOOLONG), }; if let Err(e) = moved { qlog!("fonts: the entry at the name of Grimoire's own folder is not its own (%s, owner %u, mode %04o) and cannot be moved aside (%s)", kind, owner, mode, &strerror(e)); return Err(NOT_OWN); } qlog!("fonts: the entry at the name of Grimoire's own folder was not its own (%s, owner %u, mode %04o): it is moved aside as it was, and the folder is made afresh; every font is checked once more", kind, owner, mode); #[cfg(any(test, feature = "sim"))] if let Some(f) = ASIDE_SEAM.lock().unwrap_or_else(|e| e.into_inner()).take() { f(); } own_dir_at(parent, name, true).inspect_err(|why| qlog!("fonts: the folder made afresh is not Grimoire's own either (%s); nothing more is moved aside", *why)) }"#;
 
 // ---- Cargo.lock against deny.toml and the skrifa pin ----
 
@@ -1657,7 +1672,7 @@ fn the_links_pairing_keys_and_questions_are_told_as_they_are() {
     told_on(&mut fails, DESIGN, "A build with no folder of its own has no link: the Settings rows are hidden (`link::link_available`)", LIBRARY, "(!matches!(it.show, settingsmenu::Show::Link) || crate::link::link_available() || cfg!(test))");
     // no key in a child, no core file
     let child = "`child_caps_apply` first zeroes every key, half-open session, card secret and sealer in every child that runs on without an exec (`link::wipe_in_child`, which also clears httpd's and linkhttp's copies)";
-    const WIPE: &str = r#"pub fn wipe_in_child(keep: Keep) { let _ = keep; scrub_stack(); { let mut guard = match link_cell().try_lock() { Ok(g) => g, Err(std::sync::TryLockError::Poisoned(e)) => e.into_inner(), Err(std::sync::TryLockError::WouldBlock) => unsafe { libc::_exit(127) }, }; if let Some(l) = guard.as_mut() { l.st.wipe(); l.push = None; l.live_q = None; l.watcher = None; l.loaded = true; } } crate::httpd::link_wipe_in_child(); }"#;
+    const WIPE: &str = r#"pub fn wipe_in_child(keep: Keep) { let _ = keep; scrub_stack(); { let mut guard = match link_cell().try_lock() { Ok(g) => g, Err(std::sync::TryLockError::Poisoned(e)) => e.into_inner(), Err(std::sync::TryLockError::WouldBlock) => unsafe { libc::_exit(127) }, }; if let Some(l) = guard.as_mut() { l.st.wipe(); l.push = None; l.live_q = None; l.watcher = None; (l.loaded, l.shut) = (true, None); } } crate::httpd::link_wipe_in_child(); }"#;
     told_on_code(&mut fails, DESIGN, child, LINK, "pub fn wipe_in_child(", WIPE);
     const HTTPD_WIPE: &str = r#"pub(crate) fn link_wipe_in_child() { S.with(|cell| { let Ok(mut s) = cell.try_borrow_mut() else { unsafe { libc::_exit(127) } }; for k in s.cl.iter_mut() { k.link_render = None; } s.upload.link = None; if let Some(mut l) = s.link_live.take() { crate::linkwire::wipe(&mut l.token); } }); linkhttp::wipe_in_child(); }"#;
     told_on_code(&mut fails, DESIGN, child, HTTPD, "pub(crate) fn link_wipe_in_child(", HTTPD_WIPE);

@@ -382,8 +382,8 @@ fn checked_once_on_this_device_and_again_elsewhere() {
     }
 }
 
-// A folder below Grimoire's own that is not Grimoire's own keeps nothing and gives nothing: one that others can
-// write, one that is a link. The genuine verdict is behind each of them, and is not read; the job ends before any
+// A folder below Grimoire's own that is not Grimoire's own keeps nothing and gives nothing: one that everybody can
+// write, one that is a link. (One that only a group can write is closed again: `what_a_kindles_start_opens_is_closed_again`.) The genuine verdict is behind each of them, and is not read; the job ends before any
 // worker starts (6), moves nothing aside, and leaves no mark and no file anywhere. A verdict file that is a link is
 // not read either, and the next check puts a file of its own in the link's place. (What stands at the name of
 // Grimoire's own folder itself and is not its own is moved aside: `what_is_not_grimoires_own_is_moved_aside`.)
@@ -438,8 +438,8 @@ fn a_folder_that_is_not_grimoires_own_keeps_nothing() {
     chmod(&fonts, 0o777);
     refused("its fonts folder can be written by anyone");
     chmod(&fonts, 0o700);
-    chmod(&tag, 0o770);
-    refused("the data root's folder can be written by its group");
+    chmod(&tag, 0o772);
+    refused("the data root's folder can be written by its group and by everybody");
     chmod(&tag, 0o700);
     std::fs::rename(&fonts, format!("{tag}/fonts.real")).unwrap();
     std::os::unix::fs::symlink(format!("{tag}/fonts.real"), &fonts).unwrap();
@@ -833,10 +833,107 @@ fn moved_line(what: &str, mode: u32) -> String {
     format!("fonts: the entry at the name of Grimoire's own folder was not its own ({what}, owner {uid}, mode {:04o}): it is moved aside as it was", mode & 0o7777)
 }
 
+/// A file at the name of Grimoire's own folder: nothing Grimoire puts there.
+fn a_file(at: &str) {
+    std::fs::write(at, b"a file where the folder was").unwrap();
+    chmod(at, 0o644);
+}
+
+/// What a Kindle does to all of /var/local each time its framework starts, line by line (/etc/upstart/framework.conf;
+/// there the group is `javausers`, here another one of this user's, where there is one).
+fn kindle_starts(dir: &str) {
+    let groups = String::from_utf8(Command::new("id").arg("-G").output().unwrap().stdout).unwrap();
+    // SAFETY: getegid takes no arguments.
+    let own = unsafe { libc::getegid() }.to_string();
+    let group = groups.split_whitespace().find(|g| *g != own).unwrap_or(&own);
+    let does = r#"chgrp -R "$group" "$dir" && chmod -R g=u "$dir" && find "$dir" -type d -exec chmod g+s '{}' \;"#;
+    assert!(Command::new("sh").args(["-c", does]).env("group", group).env("dir", dir).status().unwrap().success());
+}
+
+const CLOSED: &str = "were open to a group of this system's (a Kindle's start does that): closed again";
+
+// A Kindle opens all of /var/local to a group each time its framework starts, with Grimoire's own folder in it. That
+// folder is still Grimoire's own: it is closed again (0700, its files 0600) and used, the font's verdict is read with no
+// worker to be had, and nothing is moved aside. So too when only the framework starts again, between two checks of a run,
+// and for the app itself, whose log says once how much was closed again, with no name.
+fn what_a_kindles_start_opens_is_closed_again() {
+    clean_env();
+    let r = root("kindle");
+    let (parent, state) = own_parent("kindle");
+    let font = ttf(&test_font("Regular", 400));
+    put(&r, "Mine.ttf", &font);
+    check!(job() == 0);
+    let tag = tag_dir(&state, &r);
+    let verdict = format!("{tag}/fonts/{:016x}.font", key_of("Mine.ttf"));
+    let genuine = std::fs::read(&verdict).unwrap();
+    let modes = || [mode_of(&state), mode_of(&tag), mode_of(&format!("{tag}/fonts")), mode_of(&verdict), mode_of(&format!("{tag}/root"))];
+    check!(modes() == [0o700, 0o700, 0o700, 0o600, 0o600]);
+    let opened = || {
+        kindle_starts(&parent);
+        check!(modes() == [0o2770, 0o2770, 0o2770, 0o660, 0o660]);
+    };
+    opened();
+    std::env::set_var("GRIMOIRE_WORK_EXE", NO_WORKER);
+    check!(loads("Mine.ttf") == Ok("overprint"));
+    check!(modes() == [0o700, 0o700, 0o700, 0o600, 0o600] && std::fs::read(&verdict).is_ok_and(|b| b == genuine));
+    // the first check of a run, which alone may move an entry aside: it has nothing to check and moves nothing
+    opened();
+    check!(job() == 0 && names(&parent) == ["grimoire"]);
+    // a font that comes after the framework started again is checked, and what is found of it is kept
+    std::env::set_var("GRIMOIRE_WORK_EXE", BIN);
+    opened();
+    put(&r, "Two.ttf", &font);
+    check!(bg_font_check("", 300.0) == 0);
+    check!(modes() == [0o700, 0o700, 0o700, 0o600, 0o600] && with_ext(&format!("{tag}/fonts"), ".font").len() == 2);
+    // the app
+    opened();
+    std::fs::write(format!("{r}/settings.ini"), OWN).unwrap();
+    let script = "wait 100\nwaitbg\nwait 300\nexpect font is file:Mine.ttf\nquit\n";
+    let (code, out) = start(&r, script, &[("GRIMOIRE_STATE", &state), ("GRIMOIRE_WORK_EXE", NO_WORKER)]);
+    check!(code == Some(0));
+    if code != Some(0) {
+        eprintln!("{out}");
+    }
+    check!(out.matches(CLOSED).count() == 1 && out.contains("own folder: 6 folder(s) and file(s) of it"));
+    check!(!out.contains("fonts: file 1 of") && !out.contains("moved aside") && !out.contains(&parent));
+    check!(modes() == [0o700, 0o700, 0o700, 0o600, 0o600] && names(&parent) == ["grimoire"]);
+    remove_any(&parent);
+}
+
+// A folder of this user's at the name is never moved aside, whatever its bits: it has more than verdicts, and that is
+// nowhere else. One that everybody can write is not used and stays as it is; the log says so. With its bits right again
+// the next run uses it, with what it had.
+fn a_folder_of_this_users_is_never_moved() {
+    for mode in [0o777, 0o757, 0o772] {
+        clean_env();
+        let r = root("never");
+        let (parent, state) = own_parent("never");
+        put(&r, "Mine.ttf", &ttf(&test_font("Regular", 400)));
+        check!(job() == 0);
+        chmod(&state, mode);
+        let was = entry(&state);
+        userfonts_aside_reset();
+        let (rc, text) = with_log(&format!("{r}/never.log"), || bg_font_check(USERFONTS_AFRESH, 300.0));
+        check!(rc == 6 && !text.contains("moved aside"));
+        check!(text.contains(&format!("fonts: Grimoire's own folder can be written by others (mode {mode:04o}) and is not closed again: it is not used, and stays where it is")));
+        check!(names(&parent) == ["grimoire"] && entry(&state) == was);
+        // the app says at its start why nothing of it is used, once, whether a font is checked or not
+        std::fs::write(format!("{r}/settings.ini"), OWN.replace("font=file:Mine.ttf\n", "")).unwrap();
+        let (code, out) = start(&r, "wait 100\nquit\n", &[("GRIMOIRE_STATE", &state), ("GRIMOIRE_WORK_EXE", NO_WORKER)]);
+        // SAFETY: geteuid takes no arguments.
+        let line = format!("own folder: the folder itself cannot be used (it is not Grimoire's own: a folder, owner {}, mode {mode:04o}): nothing is read from it or written over it", unsafe { libc::geteuid() });
+        check!(code == Some(0) && out.matches(&line).count() == 1 && out.matches("own folder: ").count() == 1 && !out.contains(&parent));
+        chmod(&state, 0o700);
+        std::env::set_var("GRIMOIRE_WORK_EXE", NO_WORKER);
+        check!(loads("Mine.ttf") == Ok("overprint"));
+        remove_any(&parent);
+    }
+}
+
 const MOVED: &str = "it is moved aside as it was, and the folder is made afresh; every font is checked once more";
 
 // What stands at the name of Grimoire's own folder and is not Grimoire's own (issue #201) is moved aside in its
-// parent, and the folder is made afresh: a folder its group or others can write, a link to a folder of this
+// parent, and the folder is made afresh: a link to a folder of this
 // user's, a link to nothing, a file, a pipe. Each is moved as it was, under a name of Grimoire's own
 // (`grimoire.not-own-<seconds>-<pid>`): the same inode and mode, what it holds unchanged, a link still a link to
 // the same place and never followed (the folder it names, outside the parent, as it was), a pipe never opened.
@@ -847,7 +944,7 @@ fn what_is_not_grimoires_own_is_moved_aside() {
     let font = ttf(&test_font("Regular", 400));
     // SAFETY: geteuid takes no arguments.
     let uid = unsafe { libc::geteuid() };
-    for (kind, what) in [("group", "a folder"), ("others", "a folder"), ("link", "a link"), ("dangling", "a link"), ("file", "a file"), ("pipe", "a pipe")] {
+    for (kind, what) in [("link", "a link"), ("dangling", "a link"), ("file", "a file"), ("pipe", "a pipe")] {
         eprintln!("    {kind}");
         clean_env();
         let r = root(&format!("aside-{kind}"));
@@ -859,11 +956,6 @@ fn what_is_not_grimoires_own_is_moved_aside() {
         chmod(&outside, 0o700);
         std::fs::write(format!("{outside}/keep.me"), b"outside").unwrap();
         match kind {
-            "group" | "others" => {
-                std::fs::create_dir(&state).unwrap();
-                std::fs::write(format!("{state}/keep.me"), b"not Grimoire's").unwrap();
-                chmod(&state, if kind == "group" { 0o775 } else { 0o757 });
-            }
             "link" => std::os::unix::fs::symlink(&outside, &state).unwrap(),
             "dangling" => std::os::unix::fs::symlink(format!("{outside}/nothing"), &state).unwrap(),
             "file" => std::fs::write(&state, b"a file where the folder was").unwrap(),
@@ -906,10 +998,10 @@ fn what_is_not_grimoires_own_is_moved_aside() {
 }
 
 // At most once in a process too, even with leave (USERFONTS_AFRESH): after a move aside, what stands at the name
-// and is not Grimoire's own again (the fresh folder renamed away and a folder others can write put in its place) is
+// and is not Grimoire's own again (the fresh folder renamed away and a file put in its place) is
 // not moved by that process. Nothing is kept (6, as for any folder that is not Grimoire's own), and the entry stays
 // as it is. A fresh process given leave moves it, and checks the font once more; but never onto a name that is
-// taken: with an empty folder at every name it could take in the next seconds (one a plain rename of a folder would
+// taken: with an empty file at every name it could take in the next seconds (one a plain rename of a file would
 // replace), it gives up and they are as they were. (The app gives that leave to the first check of a run alone:
 // `a_run_makes_its_own_folder_afresh_once`.)
 fn moved_aside_at_most_once_a_process() {
@@ -917,13 +1009,11 @@ fn moved_aside_at_most_once_a_process() {
     let r = root("aside-once");
     let (parent, state) = own_parent("aside-once");
     put(&r, "Mine.ttf", &ttf(&test_font("Regular", 400)));
-    std::fs::create_dir(&state).unwrap();
-    chmod(&state, 0o777);
+    a_file(&state);
     check!(job() == 0);
     check!(asides(&parent).len() == 1);
     std::fs::rename(&state, format!("{parent}/renamed")).unwrap();
-    std::fs::create_dir(&state).unwrap();
-    chmod(&state, 0o777);
+    a_file(&state);
     let was = entry(&state);
     let cache = format!("{r}/fonts/.cache");
     let cache_before = names(&cache);
@@ -938,7 +1028,7 @@ fn moved_aside_at_most_once_a_process() {
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs() as i64;
     let decoys: Vec<String> = (now - 1..now + 30).map(|s| format!("{parent}/grimoire.not-own-{s}-{}", std::process::id())).filter(|p| !std::path::Path::new(p).exists()).collect();
     for d in &decoys {
-        std::fs::create_dir(d).unwrap();
+        std::fs::write(d, b"").unwrap();
     }
     let all_before: Vec<Option<Entry>> = names(&parent).iter().map(|n| entry(&format!("{parent}/{n}"))).collect();
     userfonts_aside_reset();
@@ -946,7 +1036,7 @@ fn moved_aside_at_most_once_a_process() {
     check!(rc == 6 && text.contains(") and cannot be moved aside (File exists)") && !text.contains("moved aside as it was"));
     check!(names(&parent).iter().map(|n| entry(&format!("{parent}/{n}"))).collect::<Vec<_>>() == all_before);
     for d in &decoys {
-        std::fs::remove_dir(d).unwrap();
+        std::fs::remove_file(d).unwrap();
     }
     // the next process: moved (in a later second than the first move, whose name it would take)
     while std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs() as i64 <= first {
@@ -969,8 +1059,7 @@ fn an_entry_back_at_once_is_not_moved_again() {
     let r = root("aside-race");
     let (parent, state) = own_parent("aside-race");
     put(&r, "Mine.ttf", &ttf(&test_font("Regular", 400)));
-    std::fs::create_dir(&state).unwrap();
-    chmod(&state, 0o775);
+    a_file(&state);
     let again = state.clone();
     userfonts_aside_seam(Some(Box::new(move || {
         std::fs::create_dir(&again).unwrap();
@@ -1002,14 +1091,13 @@ fn a_parent_that_takes_no_write_moves_nothing() {
     let r = root("aside-nowrite");
     let (parent, state) = own_parent("aside-nowrite");
     put(&r, "Mine.ttf", &ttf(&test_font("Regular", 400)));
-    std::fs::create_dir(&state).unwrap();
-    chmod(&state, 0o775);
+    a_file(&state);
     let (was, before) = (entry(&state), names(&parent));
     chmod(&parent, 0o555);
     let (rc, text) = with_log(&format!("{r}/nowrite.log"), || bg_font_check(USERFONTS_AFRESH, 300.0));
     chmod(&parent, 0o755);
     check!(rc == 6);
-    check!(text.contains(&format!("fonts: the entry at the name of Grimoire's own folder is not its own (a folder, owner {uid}, mode 0775) and cannot be moved aside (")));
+    check!(text.contains(&format!("fonts: the entry at the name of Grimoire's own folder is not its own (a file, owner {uid}, mode 0644) and cannot be moved aside (")));
     check!(text.contains("fonts: what the check finds cannot be kept (it is not Grimoire's own); nothing is marked"));
     check!(!text.contains(MOVED));
     check!(names(&parent) == before && entry(&state) == was);
@@ -1024,14 +1112,13 @@ fn a_parent_that_takes_no_write_moves_nothing() {
     remove_any(&parent);
 }
 
-// The app, started with a folder others can write at the name of its own folder: the job it forks moves that aside,
+// The app, started with a file at the name of its own folder: the job it forks moves that aside,
 // checks the font in the fresh folder, and the font draws. The log says so once and never names a path.
 fn the_app_moves_aside_what_is_not_its_own() {
     clean_env();
     let r = root("app-aside");
     let (parent, state) = own_parent("app-aside");
-    std::fs::create_dir(&state).unwrap();
-    chmod(&state, 0o775);
+    a_file(&state);
     put(&r, "Mine.ttf", &ttf(&test_font("Regular", 400)));
     std::fs::write(format!("{r}/settings.ini"), OWN).unwrap();
     let script = "wait 100\nwaitbg\nwait 300\nexpect font is file:Mine.ttf\nexpect settings.font is file:Mine.ttf\nquit\n";
@@ -1040,7 +1127,7 @@ fn the_app_moves_aside_what_is_not_its_own() {
     if code != Some(0) {
         eprintln!("{out}");
     }
-    check!(out.matches(&moved_line("a folder", 0o775)).count() == 1);
+    check!(out.matches(&moved_line("a file", 0o644)).count() == 1);
     check!(!out.contains(&parent));
     check!(asides(&parent).len() == 1 && names(&parent).len() == 2);
     check!(mode_of(&state) == 0o700);
@@ -1050,7 +1137,7 @@ fn the_app_moves_aside_what_is_not_its_own() {
 
 // At most once a run: the UI gives the first check of a run alone leave to make Grimoire's own folder, or make it
 // afresh (USERFONTS_AFRESH). The run's first look queues a check (forked, as the app forks it) that moves aside the
-// folder others can write at the name and checks the font in the fresh folder. With such a folder at the name again,
+// file at the name and checks the font in the fresh folder. With such a file at the name again,
 // and then with nothing there, the run's later checks keep nothing (6): they move nothing, make nothing, mark nothing,
 // and say why. The next run (the UI's memory starts afresh) moves it aside once more and checks the font again.
 fn a_run_makes_its_own_folder_afresh_once() {
@@ -1058,8 +1145,7 @@ fn a_run_makes_its_own_folder_afresh_once() {
     let r = root("aside-run");
     let (parent, state) = own_parent("aside-run");
     put(&r, "Mine.ttf", &ttf(&test_font("Regular", 400)));
-    std::fs::create_dir(&state).unwrap();
-    chmod(&state, 0o775);
+    a_file(&state);
     let log = format!("{r}/run.log");
     let (rc, text) = with_log(&log, || {
         let _ = userfonts_scan(300.0);
@@ -1073,8 +1159,7 @@ fn a_run_makes_its_own_folder_afresh_once() {
         wait_job()
     };
     std::fs::rename(&state, format!("{parent}/away")).unwrap();
-    std::fs::create_dir(&state).unwrap();
-    chmod(&state, 0o775);
+    a_file(&state);
     let (was, cache_before) = (entry(&state), names(&format!("{r}/fonts/.cache")));
     let (rc, text) = with_log(&log, &later);
     check!(rc == 6 && !text.contains("moved aside"));
@@ -1086,9 +1171,7 @@ fn a_run_makes_its_own_folder_afresh_once() {
     check!(std::fs::symlink_metadata(&state).is_err() && asides(&parent).len() == 1);
     check!(names(&format!("{r}/fonts/.cache")) == cache_before);
     // the next run
-    remove_any(&state);
-    std::fs::create_dir(&state).unwrap();
-    chmod(&state, 0o775);
+    a_file(&state);
     userfonts_aside_reset();
     let (rc, text) = with_log(&log, &later);
     check!(rc == 0 && text.matches(MOVED).count() == 1 && text.contains("fonts: file 1 of 1 passed"));
@@ -1098,8 +1181,8 @@ fn a_run_makes_its_own_folder_afresh_once() {
 }
 
 /// A writer of the parent that is never Grimoire, racing the app (the review's helper of issue #201): whenever a
-/// folder of Grimoire's own (0700) stands at the name it renames it away and, when `plant`, puts a folder others can
-/// write in its place. It runs until `stop`; how many folders it took.
+/// folder of Grimoire's own (0700) stands at the name it renames it away and, when `plant`, puts a file in its place.
+/// It runs until `stop`; how many folders it took.
 fn racer(parent: String, plant: bool, stop: std::sync::Arc<std::sync::atomic::AtomicBool>) -> std::thread::JoinHandle<u32> {
     std::thread::spawn(move || {
         let name = format!("{parent}/grimoire");
@@ -1109,11 +1192,8 @@ fn racer(parent: String, plant: bool, stop: std::sync::Arc<std::sync::atomic::At
             if own && std::fs::rename(&name, format!("{parent}/taken-{taken}")).is_ok() {
                 taken += 1;
                 let p = format!("{parent}/planting");
-                if plant && std::fs::create_dir(&p).is_ok() {
-                    let _ = std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o775));
-                    if std::fs::rename(&p, &name).is_err() {
-                        let _ = std::fs::remove_dir(&p);
-                    }
+                if plant && std::fs::write(&p, b"planted").is_ok() && std::fs::rename(&p, &name).is_err() {
+                    let _ = std::fs::remove_file(&p);
                 }
             }
             std::thread::sleep(std::time::Duration::from_micros(500));
@@ -1122,11 +1202,11 @@ fn racer(parent: String, plant: bool, stop: std::sync::Arc<std::sync::atomic::At
     })
 }
 
-// The app against a writer of the parent that takes Grimoire's folder away after every check, putting a folder others
-// can write in its place, or leaving nothing. Three fonts, so that a run goes on from check to check (one font a
+// The app against a writer of the parent that takes Grimoire's folder away after every check, putting a file
+// in its place, or leaving nothing. Three fonts, so that a run goes on from check to check (one font a
 // check). One move aside a run at most, and three checks at most: once the run's first check is done, a check that
 // finds the folder gone or not Grimoire's own keeps nothing, and the session checks no more fonts (said once). The
-// next start, with no such writer, moves aside the folder put there once, and the font draws.
+// next start, with no such writer, moves aside the file put there once, and the font draws.
 fn a_writer_of_the_parent_costs_one_move_a_run() {
     for plant in [true, false] {
         clean_env();
@@ -1139,8 +1219,7 @@ fn a_writer_of_the_parent_costs_one_move_a_run() {
         }
         std::fs::write(format!("{r}/settings.ini"), OWN).unwrap();
         if plant {
-            std::fs::create_dir(&state).unwrap();
-            chmod(&state, 0o775);
+            a_file(&state);
         }
         let env = [("GRIMOIRE_STATE", state.as_str()), ("GRIMOIRE_WORK_EXE", BIN)];
         let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
@@ -1157,8 +1236,7 @@ fn a_writer_of_the_parent_costs_one_move_a_run() {
         check!(!out.contains(&parent));
         if plant {
             remove_any(&state);
-            std::fs::create_dir(&state).unwrap();
-            chmod(&state, 0o775);
+            a_file(&state);
             let (code, out) = start(&r, "wait 100\nwaitbg\nwait 300\nexpect font is file:Mine.ttf\nquit\n", &env);
             check!(code == Some(0) && out.matches(MOVED).count() == 1 && asides(&parent).len() == 2);
             if code != Some(0) {
@@ -1175,6 +1253,8 @@ fn test_sec_font_verdict() {
     run!(the_verdict_is_kept_in_grimoires_own_folder);
     run!(checked_once_on_this_device_and_again_elsewhere);
     run!(a_folder_that_is_not_grimoires_own_keeps_nothing);
+    run!(what_a_kindles_start_opens_is_closed_again);
+    run!(a_folder_of_this_users_is_never_moved);
     run!(what_is_not_grimoires_own_is_moved_aside);
     run!(moved_aside_at_most_once_a_process);
     run!(an_entry_back_at_once_is_not_moved_again);

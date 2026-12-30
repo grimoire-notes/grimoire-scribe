@@ -69,7 +69,9 @@ fn guard_path() -> String {
 }
 
 /// At startup: grimoire/fonts/ with its README.txt, when missing (as templates_init makes the other folders).
+/// Grimoire's own folder is looked at first: what the system opened of it is closed again now, not when it is read next.
 pub fn userfonts_init() {
+    let _ = own_state_folder("fonts", false);
     let dir = fonts_dir();
     if mkdir_p(&dir) != 0 {
         return;
@@ -291,12 +293,131 @@ fn enough_room(free_bytes: u64, files: u64, files_free: u64) -> bool {
     free_bytes >= STATE_FREE_FLOOR && (files == 0 || files_free >= STATE_FILES_FLOOR)
 }
 
-/// Whether the folder behind a descriptor is this user's and no one else may write it.
+/// Whether the folder behind a descriptor is this user's and no one else may write it: closed again first where a group
+/// may (`closed_again`).
 fn own_dir(fd: &OwnedFd) -> bool {
     // SAFETY: st is written by fstat before it is read.
     unsafe {
         let mut st: libc::stat = std::mem::zeroed();
-        libc::fstat(fd.as_raw_fd(), &mut st) == 0 && own_stat(&st)
+        libc::fstat(fd.as_raw_fd(), &mut st) == 0 && (own_stat(&st) || closed_again(fd.as_raw_fd(), 0o022))
+    }
+}
+
+/// What was open to a group and is closed again in this run, how many, and whether the log says so already. OPENED:
+/// something was, since everything was looked through last (`close_below`).
+static CLOSED: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+static CLOSED_SAID: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+static OPENED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// Why the last thing that was open to a group could not be closed again: an errno; 0 where nothing failed.
+static NOT_CLOSED: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(0);
+#[cfg(test)]
+thread_local! {
+    /// Tests: how often the system's own pass comes right after a change, and opens the thing again.
+    pub(crate) static OPENS_AGAIN: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+}
+
+/// A Kindle opens this folder by itself: at every start of its framework, /etc/upstart/framework.conf gives all of
+/// /var/local to the group `javausers`, with the rights the owner has there (0700 becomes 02770, 0600 becomes 0660).
+/// So a group's bit is no sign of a stranger, and what is this user's own, was reached without a link and is open to a
+/// group alone is closed again (0700, 0600) through the descriptor it is held by, looked at once more, and used:
+/// refused, it cost a person their paired computers and all else that is kept here, at every start of the Kindle.
+///
+/// What follows from that. From the Kindle's start to Grimoire's, whoever is in that group, which is the system's own
+/// programs, could read what is here, change it, or put a file in. The keys here were never secret from them, and nothing
+/// here proves who wrote a file: the strict form of these files finds one that is broken, not one that is made to
+/// deceive. It keeps out who is not in that group, and what a computer sees over USB.
+///
+/// `shut` is what the asker does not take: 0o022 where it only matters who may write (a folder; what a check found of a
+/// font), 0o077 for a file with keys. Of these, a bit for everybody is never mended: no part of a system sets one here, so
+/// somebody did, and what everybody could write (or a key that everybody could read) is not used as if nothing had been.
+/// Nor is another user's, or a file with a second name (it may be a file of the system's, put here by that name).
+fn closed_again(fd: libc::c_int, shut: libc::mode_t) -> bool {
+    use std::sync::atomic::Ordering::Relaxed;
+    // SAFETY: fstat, fchown and fchmod on a descriptor the caller holds, st written by fstat before it is read; geteuid
+    // and getegid take no arguments.
+    #[cfg(unix)]
+    unsafe {
+        let mut closed = false;
+        // (more than once: the system's own pass may come between the change and the look. After the last change, too, it is looked at)
+        for left in (0..=3).rev() {
+            let mut st: libc::stat = std::mem::zeroed();
+            if libc::fstat(fd, &mut st) != 0 || st.st_uid != libc::geteuid() {
+                return false;
+            }
+            let mode = match st.st_mode & libc::S_IFMT {
+                libc::S_IFDIR => 0o700,
+                libc::S_IFREG if st.st_nlink == 1 => 0o600,
+                _ => return false,
+            };
+            if st.st_mode & shut == 0 {
+                if closed {
+                    CLOSED.fetch_add(1, Relaxed);
+                    OPENED.store(true, Relaxed);
+                }
+                return true;
+            }
+            if st.st_mode & shut & 0o007 != 0 {
+                return false;
+            }
+            if left == 0 {
+                break;
+            }
+            // (the group back to this user's own: with no bit left for it, it does not matter where that fails)
+            libc::fchown(fd, libc::uid_t::MAX, libc::getegid());
+            if libc::fchmod(fd, mode) != 0 {
+                NOT_CLOSED.store(errno(), Relaxed);
+                return false;
+            }
+            closed = true;
+            #[cfg(test)]
+            if OPENS_AGAIN.get() > 0 {
+                OPENS_AGAIN.set(OPENS_AGAIN.get() - 1);
+                libc::fchmod(fd, 0o660);
+            }
+        }
+    }
+    false
+}
+
+/// Something of Grimoire's own folder was open to a group: all of it is looked through and closed again, not only what is
+/// read next, and the log says it once a run, with how many they were and no name. `base` is held already.
+fn close_below(base: &OwnedFd) {
+    use std::sync::atomic::Ordering::Relaxed;
+    fn below(dir: &OwnedFd, deep: u32) {
+        for name in names_at(dir, 4096) {
+            let Ok(c) = CString::new(name) else { continue };
+            // SAFETY: fstatat and openat on a descriptor we hold and a NUL-terminated name, st written before it is read;
+            // the descriptor openat gives is owned from here on.
+            let fd = unsafe {
+                let mut st: libc::stat = std::mem::zeroed();
+                if libc::fstatat(dir.as_raw_fd(), c.as_ptr(), &mut st, libc::AT_SYMLINK_NOFOLLOW) != 0 {
+                    continue;
+                }
+                let folder = st.st_mode & libc::S_IFMT == libc::S_IFDIR;
+                if !folder && (st.st_mode & libc::S_IFMT != libc::S_IFREG || st.st_mode & 0o070 == 0) {
+                    continue;
+                }
+                let fd = libc::openat(dir.as_raw_fd(), c.as_ptr(), libc::O_RDONLY | libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_CLOEXEC);
+                if fd < 0 {
+                    continue;
+                }
+                (OwnedFd::from_raw_fd(fd), folder)
+            };
+            match fd {
+                (fd, true) if own_dir(&fd) && deep > 0 => below(&fd, deep - 1),
+                (_, true) => {}
+                (fd, false) => _ = closed_again(fd.as_raw_fd(), 0o077),
+            }
+        }
+    }
+    if !OPENED.load(Relaxed) {
+        return;
+    }
+    // (a data root's folder, what is in it, and the files there)
+    below(base, 2);
+    OPENED.store(false, Relaxed);
+    if !CLOSED_SAID.swap(true, Relaxed) {
+        qlog!("own folder: %d folder(s) and file(s) of it were open to a group of this system's (a Kindle's start does that): closed again", CLOSED.load(Relaxed));
     }
 }
 
@@ -334,7 +455,7 @@ fn own_dir_at(at: &OwnedFd, name: &str, make: bool) -> Result<OwnedFd, &'static 
 
 /// The mark at the head of a FontCheck job's argument that gives that check leave to make Grimoire's own folder
 /// itself (`VerdictDir::open`'s `afresh`): to make it when it is missing, and to move aside an entry at its name
-/// that is not Grimoire's own (`base_afresh`). The UI gives it to the first check of a run alone (`queue_check`),
+/// that is not Grimoire's own (`base_afresh`; never a folder of this user's). The UI gives it to the first check of a run alone (`queue_check`),
 /// from its own memory: a later check of the run needs the folder there and Grimoire's own, or keeps nothing (6,
 /// and the session checks no more fonts). So whatever a writer of the parent does, a run moves an entry aside at
 /// most once, and makes the folder at most once.
@@ -385,9 +506,11 @@ pub fn userfonts_aside_reset() {
     with(|st| st.afresh_given = false);
 }
 
-/// The entry at `name` in `parent`, the name of Grimoire's own folder, did not pass `own_dir_at`. When it is not a
-/// folder of this user's that no one else may write (a link, a file, a pipe, a folder of another user or one others
-/// may write), the job moves it aside within the parent (`aside_name`) and makes the folder afresh: only the first
+/// The entry at `name` in `parent`, the name of Grimoire's own folder, did not pass `own_dir_at`. A folder of this
+/// user's is never moved, whatever its bits: it holds keys that are nowhere else (the paired computers', for one).
+/// One that everybody may write is not used, stays where it is, and the log says so.
+/// When it is anything else (a link, a file, a pipe, a folder of another user),
+/// the job moves it aside within the parent (`aside_name`) and makes the folder afresh: only the first
 /// check of a run gets here (USERFONTS_AFRESH), and a process tries at most once. The entry is renamed by its name,
 /// from the parent's descriptor, as it stands: never followed, opened, read, listed or deleted; the rename never
 /// replaces an entry. Its kind, owner and mode, as looked at just before the rename, are logged (an entry another
@@ -402,12 +525,18 @@ fn base_afresh(parent: &OwnedFd, name: &str) -> Result<OwnedFd, &'static str> {
     if unsafe { libc::fstatat(parent.as_raw_fd(), c.as_ptr(), &mut st, libc::AT_SYMLINK_NOFOLLOW) } != 0 {
         return Err(NOT_OWN);
     }
-    // (a folder of this user's that no one else may write and did not open is not moved: the open failed for
-    // another reason, out of descriptors, say)
-    if own_stat(&st) || MOVED_ASIDE.swap(true, std::sync::atomic::Ordering::Relaxed) {
+    let (kind, owner, mode) = (kind_of(st.st_mode), st.st_uid, (st.st_mode & 0o7777) as u32);
+    // SAFETY: geteuid takes no arguments.
+    if st.st_mode & libc::S_IFMT == libc::S_IFDIR && owner == unsafe { libc::geteuid() } {
+        // (one that no one else may write did not open for another reason, out of descriptors, say)
+        if !own_stat(&st) {
+            qlog!("fonts: Grimoire's own folder can be written by others (mode %04o) and is not closed again: it is not used, and stays where it is", mode);
+        }
         return Err(NOT_OWN);
     }
-    let (kind, owner, mode) = (kind_of(st.st_mode), st.st_uid, (st.st_mode & 0o7777) as u32);
+    if MOVED_ASIDE.swap(true, std::sync::atomic::Ordering::Relaxed) {
+        return Err(NOT_OWN);
+    }
     let aside = aside_name(name, wall_time(), std::process::id());
     let moved = match CString::new(aside.as_str()) {
         Ok(to) if fsview_name_check(b"", aside.as_bytes(), true).is_ok() => rename_noreplace(parent.as_raw_fd(), &c, parent.as_raw_fd(), &to),
@@ -470,7 +599,7 @@ fn names_at(dir: &OwnedFd, cap: usize) -> Vec<String> {
 }
 
 /// A small file of a folder we hold a descriptor of, at most `max` bytes, never through a link: None when it is
-/// no regular file, is longer, does not read, or (`own`) is not this user's.
+/// no regular file, is longer, does not read, or (`own`) is not this user's or can be written by everybody.
 fn read_at(dir: &OwnedFd, name: &str, max: usize, own: bool) -> Option<Vec<u8>> {
     let c = CString::new(name).ok()?;
     // SAFETY: openat on a descriptor we hold and a NUL-terminated name; the descriptor it gives is the File's.
@@ -484,6 +613,9 @@ fn read_at(dir: &OwnedFd, name: &str, max: usize, own: bool) -> Option<Vec<u8>> 
     let md = f.metadata().ok()?;
     // SAFETY: geteuid takes no arguments.
     if !md.is_file() || md.len() > max as u64 || (own && md.uid() != unsafe { libc::geteuid() }) {
+        return None;
+    }
+    if own && md.mode() & 0o022 != 0 && !closed_again(f.as_raw_fd(), 0o022) {
         return None;
     }
     // (room for all of it at once: a buffer grown as it reads leaves its smaller copies freed, and the link's key
@@ -531,48 +663,112 @@ fn unlink_at(dir: &OwnedFd, name: &str, folder: bool) -> bool {
 /// name by name from the base's parent, never through a link, each folder made 0700 when `make` and held to
 /// `own_dir`. The base is made when it is missing, never moved aside (the first font check of a run alone does
 /// that). None where the build has no such folder; Err(why) when the base is no absolute path or a folder on the
-/// way is not Grimoire's own. own_upkeep leaves a data root's folder alone while it holds such a folder.
+/// way is not Grimoire's own, and the log says once a run which of them, and why (`say_shut`). own_upkeep leaves a data
+/// root's folder alone while it holds such a folder.
 pub(crate) fn own_state_folder(sub: &str, make: bool) -> Option<Result<OwnedFd, &'static str>> {
     let base = state_base()?;
+    let step = |at: &OwnedFd, part: &str, name: &str| {
+        NOT_CLOSED.store(0, std::sync::atomic::Ordering::Relaxed);
+        // (one that is not there yet, where none is to be made, is nothing to be told)
+        own_dir_at(at, name, make).inspect_err(|why| if *why != NOT_THERE { say_shut(&FOLDER_SAID, part, why, stat_at(at, name)) })
+    };
     let walk = || {
         if !base.starts_with('/') {
             return Err(NOT_MADE);
         }
         let base = base.trim_end_matches('/');
         let Some((parent, name)) = base.rsplit_once('/').filter(|(_, n)| !n.is_empty() && *n != "." && *n != "..") else { return Err(NOT_MADE) };
-        let parent = open_dir(if parent.is_empty() { "/" } else { parent }, false).ok_or(NOT_THERE)?;
-        let base = own_dir_at(&parent, name, make)?;
-        let tag = own_dir_at(&base, &root_tag(&store_root()), make)?;
-        own_dir_at(&tag, sub, make)
+        let parent = open_dir(if parent.is_empty() { "/" } else { parent }, false).ok_or(NOT_THERE).inspect_err(|why| say_shut(&FOLDER_SAID, "the folder it lies in", why, None))?;
+        let base = step(&parent, "the folder itself", name)?;
+        close_below(&base);
+        let tag = step(&base, "the folder of 16 digits in it", &root_tag(&store_root()))?;
+        step(&tag, "a folder in the one of 16 digits", sub)
     };
     Some(walk())
 }
 
+/// Whether the log of this run says already that a folder there cannot be used, and that a file cannot.
+static FOLDER_SAID: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+static FILE_SAID: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Something of Grimoire's own folder cannot be used: the log says it, once a run for a folder and once for a file, with which
+/// part it is, why, and what is there, whose, and its mode; no name and no path. (Without this line a device that keeps nothing
+/// and lists nobody gives no reason.)
+fn say_shut(said: &std::sync::atomic::AtomicBool, part: &str, why: &str, is: Option<libc::stat>) {
+    use std::sync::atomic::Ordering::Relaxed;
+    if said.swap(true, Relaxed) {
+        return;
+    }
+    let why = match (NOT_CLOSED.swap(0, Relaxed), &is) {
+        (0, Some(st)) if own_stat(st) => "it does not open".to_string(),
+        (0, _) => why.to_string(),
+        (e, _) => format!("it cannot be closed again, {}", strerror(e)),
+    };
+    let is = is.map_or("nothing to be seen there".to_string(), |st| format!("{}, owner {}, mode {:04o}", kind_of(st.st_mode), st.st_uid, st.st_mode & 0o7777));
+    qlog!("own folder: %s cannot be used (%s: %s): nothing is read from it or written over it", part, &why, &is);
+}
+
+/// What stands at a name of a folder we hold a descriptor of, no link followed.
+fn stat_at(dir: &OwnedFd, name: &str) -> Option<libc::stat> {
+    let c = CString::new(name).ok()?;
+    // SAFETY: fstatat on a descriptor we hold and a NUL-terminated name; st is written by it before it is read.
+    unsafe {
+        let mut st: libc::stat = std::mem::zeroed();
+        (libc::fstatat(dir.as_raw_fd(), c.as_ptr(), &mut st, libc::AT_SYMLINK_NOFOLLOW) == 0).then_some(st)
+    }
+}
+
+/// Why a file that is there was not read (`own_file_read`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Unread {
+    /// It is no file of Grimoire's: a link, a folder, another user's, or longer than any of them is.
+    Bad,
+    /// It is this user's own file and was not to be had now: it did not open or did not read, or others may open it. What is in
+    /// it may be whole, and may be keys that are nowhere else. So it stays at its name, nothing is written over it, and it is
+    /// looked at again.
+    Shut,
+}
+
 /// A small private file of a folder `own_state_folder` gave, read whole: Ok(None) only when there is no such file
 /// (ENOENT); Ok(Some) of its bytes when it is this user's regular file, readable and writable by no one else (no
-/// mode bit in 0o077), at most `max` bytes, read in full; Err when it is anything else (a link, another owner, a
-/// looser mode, too long) or does not read. Never read through a link. The buffer is sized for the whole file at
+/// mode bit in 0o077; one that a group may read or write is closed again first, `closed_again`), at most `max` bytes,
+/// read in full. Err says which it is (`Unread`): no file of Grimoire's (a link, another owner, too long), or this
+/// user's own that is not to be had now (it does not open or read, or it is open to others and stays so), which
+/// the log says once a run. Never read through a link. The buffer is sized for the whole file at
 /// once, so no smaller copy of it is left freed (the link's keys are read here).
-pub(crate) fn own_file_read(dir: &OwnedFd, name: &str, max: usize) -> Result<Option<Vec<u8>>, ()> {
-    let c = CString::new(name).map_err(|_| ())?;
-    // SAFETY: openat on a descriptor we hold and a NUL-terminated name; the descriptor it gives is the File's.
-    let f = unsafe {
-        let fd = libc::openat(dir.as_raw_fd(), c.as_ptr(), libc::O_RDONLY | libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_CLOEXEC);
-        if fd < 0 {
-            return if std::io::Error::last_os_error().raw_os_error() == Some(libc::ENOENT) { Ok(None) } else { Err(()) };
-        }
-        std::fs::File::from_raw_fd(fd)
+pub(crate) fn own_file_read(dir: &OwnedFd, name: &str, max: usize) -> Result<Option<Vec<u8>>, Unread> {
+    let c = CString::new(name).map_err(|_| Unread::Bad)?;
+    NOT_CLOSED.store(0, std::sync::atomic::Ordering::Relaxed);
+    let shut = |why: &str| {
+        say_shut(&FILE_SAID, "a file in it", why, stat_at(dir, name));
+        Unread::Shut
     };
-    let md = f.metadata().map_err(|_| ())?;
-    // SAFETY: geteuid takes no arguments.
-    if !md.is_file() || md.len() > max as u64 || md.uid() != unsafe { libc::geteuid() } || md.mode() & 0o077 != 0 {
-        return Err(());
+    // SAFETY: openat on a descriptor we hold and a NUL-terminated name; the descriptor it gives is the File's. geteuid takes
+    // no arguments.
+    let (f, me) = unsafe {
+        let (fd, me) = (libc::openat(dir.as_raw_fd(), c.as_ptr(), libc::O_RDONLY | libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_CLOEXEC), libc::geteuid());
+        if fd < 0 {
+            let e = errno();
+            return match stat_at(dir, name) {
+                _ if e == libc::ENOENT => Ok(None),
+                Some(st) if st.st_mode & libc::S_IFMT != libc::S_IFREG || st.st_uid != me => Err(Unread::Bad),
+                _ => Err(shut(&format!("it does not open, {}", strerror(e)))),
+            };
+        }
+        (std::fs::File::from_raw_fd(fd), me)
+    };
+    let md = f.metadata().map_err(|_| shut("it cannot be looked at"))?;
+    if !md.is_file() || md.len() > max as u64 || md.uid() != me {
+        return Err(Unread::Bad);
+    }
+    if md.mode() & 0o077 != 0 && !closed_again(f.as_raw_fd(), 0o077) {
+        return Err(shut("others may open it"));
     }
     let mut buf = Vec::with_capacity(md.len() as usize + 1);
-    f.take(max as u64 + 1).read_to_end(&mut buf).map_err(|_| ())?;
-    if buf.len() > max {
+    let read = f.take(max as u64 + 1).read_to_end(&mut buf);
+    if read.is_err() || buf.len() > max {
         crate::linkwire::wipe(&mut buf);
-        return Err(());
+        return Err(read.map_or_else(|_| shut("it does not read"), |_| Unread::Bad));
     }
     Ok(Some(buf))
 }
@@ -652,6 +848,7 @@ impl VerdictDir {
             Err(NOT_OWN) if afresh => base_afresh(&parent, name)?,
             r => r?,
         };
+        close_below(&base);
         let tag = own_dir_at(&base, &root_tag(&store_root()), make)?;
         let fd = own_dir_at(&tag, "fonts", make)?;
         Ok(VerdictDir { fd, own: Some((base, tag)) })

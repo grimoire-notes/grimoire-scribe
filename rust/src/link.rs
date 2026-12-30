@@ -191,6 +191,8 @@ struct Link {
     /// the keys and peers were read (or found missing); available: this build has Grimoire's own folder
     loaded: bool,
     available: bool,
+    /// when that folder was found not to be Grimoire's own: that may be over a moment later, so it is looked at again
+    shut: Option<u32>,
     enabled: bool,
     asleep: bool,
     push: Option<Push>,
@@ -236,6 +238,9 @@ static SERIAL: AtomicU32 = AtomicU32::new(0);
 /// When the app last tried to take the server for the link (ms), so a busy port is retried every few seconds.
 static SERVER_TRY_MS: AtomicU32 = AtomicU32::new(0);
 
+/// A folder that was not Grimoire's own, or a peers file that was not to be had, is looked at again after so long.
+const SHUT_AGAIN_MS: u32 = 3000;
+
 fn next_serial() -> u32 {
     SERIAL.fetch_add(1, SeqCst).wrapping_add(1)
 }
@@ -280,6 +285,7 @@ fn with<R>(f: impl FnOnce(&mut Link) -> R) -> R {
         st: new_state(),
         loaded: false,
         available: false,
+        shut: None,
         enabled: false,
         asleep: false,
         push: None,
@@ -300,6 +306,9 @@ fn with<R>(f: impl FnOnce(&mut Link) -> R) -> R {
     if !l.loaded {
         l.loaded = true;
         load(l);
+    } else if l.shut.is_some_and(|t| since(crate::util::real_now_ms(), t) >= SHUT_AGAIN_MS) {
+        l.shut = None;
+        load(l);
     }
     let r = f(l);
     settle(l);
@@ -307,12 +316,14 @@ fn with<R>(f: impl FnOnce(&mut Link) -> R) -> R {
 }
 
 /// Reads the peers once: core dumps off first, the 2.4 link's files deleted (section 6.6), then the file read
-/// whole or not at all. Only a missing file is no peers: one that is not Grimoire's own (owner, mode, a link), too
-/// long, or does not read is not used, and nothing pairs until Forget all.
+/// whole or not at all. Only a missing file is no peers: one that is not Grimoire's own (its owner, a link), too
+/// long, or no peers file is not used, and nothing pairs until Forget all. Where it is the folder that is not
+/// Grimoire's own, or the file is and was not to be had now (`Unread::Shut`: userfonts.rs has said why), all this is done
+/// again after a while (`with`).
 fn load(l: &mut Link) {
     cores_off();
     // (the folder pre-2.4 builds kept on the storage goes whatever this build's own folder is)
-    l.dropped_old = drop_old_storage();
+    l.dropped_old |= drop_old_storage();
     let Some(dir) = crate::userfonts::own_state_folder("link", true) else {
         l.available = false;
         return;
@@ -320,6 +331,7 @@ fn load(l: &mut Link) {
     l.available = true;
     let Ok(dir) = dir else {
         l.st.storage_refused();
+        l.shut = Some(crate::util::real_now_ms());
         return;
     };
     l.dropped_old |= drop_old(&dir);
@@ -329,7 +341,12 @@ fn load(l: &mut Link) {
             l.st.load(Some(&text));
             crate::linkwire::wipe(&mut text);
         }
-        Err(()) => l.st.storage_refused(),
+        Err(crate::userfonts::Unread::Bad) => l.st.storage_refused(),
+        Err(crate::userfonts::Unread::Shut) => {
+            l.st.storage_refused();
+            l.shut = Some(crate::util::real_now_ms());
+            return;
+        }
     }
     if l.dropped_old {
         qlog!("link: the 2.4 link's keys were deleted; computers paired before pair again");
@@ -570,7 +587,10 @@ pub fn forget(id: PeerId) -> Option<bool> {
 
 /// Forget every computer: the number forgotten, and whether the peers file took it (as for Forget when not).
 pub fn forget_all() -> (usize, bool) {
-    let (n, saved) = with(|l| l.st.forget_all(l.now));
+    let (n, saved) = with(|l| {
+        l.shut = None; // (a new file begins: what the old one has does not come back, should its folder open later)
+        l.st.forget_all(l.now)
+    });
     qlog!("link: %d paired computer(s) forgotten%s", n as i32, if saved { "" } else { "; the peers file is written again until it takes it" });
     (n, saved)
 }
@@ -810,7 +830,7 @@ pub fn wipe_in_child(keep: Keep) {
             l.push = None;
             l.live_q = None;
             l.watcher = None;
-            l.loaded = true;
+            (l.loaded, l.shut) = (true, None);
         }
     }
     crate::httpd::link_wipe_in_child();
@@ -1228,6 +1248,7 @@ pub(crate) fn test_ready(rng: crate::linkstate::Rng) {
         st,
         loaded: true,
         available: true,
+        shut: None,
         enabled: true,
         asleep: false,
         push: None,

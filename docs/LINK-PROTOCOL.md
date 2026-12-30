@@ -469,14 +469,17 @@ match of the numbers authenticates them too.
 - Folder: `<state_base>/link/`, where `state_base` is Grimoire's private state folder (`userfonts.rs`
   `state_base()`: `/var/local/grimoire` on the Kindle; on other builds, the folder the `GRIMOIRE_STATE` variable
   names). Made with mode 0700, opened without following links, and checked to be Grimoire's own and writable by
-  no one else (`own_dir`), as the font verdicts' folder is. Nothing of the link is kept under the storage USB
+  no one else (`own_dir`), as the font verdicts' folder is. What a group can write or read of it is closed again first
+  (0700, 0600): a Kindle opens all of `/var/local` to a group of its own at every start of its framework, so its own
+  programs can read and change the file between that start and Grimoire's. Nothing of the link is kept under the storage USB
   exposes, so device backups of that storage carry no keys.
 - A build with no `state_base` has no link: the row is hidden and every link route answers `403 off`.
 - File: `<state_base>/link/peers`, mode 0600. Every operation is relative to the opened folder's descriptor
   (`openat`, `renameat`, `fsync` of the folder). A write first removes a temporary file a crash may have left,
   then makes a new one with `O_CREAT | O_EXCL | O_NOFOLLOW` and mode 0600, writes it, `fsync`s it, renames it over
-  the old one, and `fsync`s the folder. A read takes at most 8 KiB. A file whose mode or owner is wrong, or that
-  does not read, is not used (the link reports it and pairs nothing until it is fixed or forgotten all). A write
+  the old one, and `fsync`s the folder. A read takes at most 8 KiB. A file that is another user's, that everybody can read or write, or that
+  does not read, is not used (the link reports it and pairs nothing until it is fixed or forgotten all). One that is
+  Grimoire's own and only was not to be had, or that others may open, stays as it is and is looked at again after 3 s. A write
   that fails is tried again 5 s later, then after twice as long each time, at most 10 minutes apart, until one
   succeeds.
 - Format (internal, this side only):

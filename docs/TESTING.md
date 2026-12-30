@@ -2961,7 +2961,8 @@ answered). The two floors of free room beside it are set from step 1's answers.
    from it and which has no rights in them; `cat` of the file gives the data folder's path);
    `ls -l /var/local/grimoire/*/fonts` (one small `.font` a
    font); `head -3` of one says `grimoire-font 3` (2 before 2.5) and a 64-digit `hash=`, which is `sha256sum` of
-   the font file. `ls /mnt/us/grimoire/fonts/.cache` has a `.pgm` a font (a `.no` for one the check
+   the font file. (While Grimoire is closed, a start of the Kindle's framework leaves these open to its group:
+   `drwxrws---` and `-rw-rw----`, group `javausers`. Grimoire closes them as it starts.) `ls /mnt/us/grimoire/fonts/.cache` has a `.pgm` a font (a `.no` for one the check
    refused), and 2.1.0's `.font` files untouched.
 4. **The next start, and the hash's cost.** Close and start Grimoire: the font draws on the first screen and
    the log has no `bg: font check` line. Read `font: custom font loaded: S KB in T ms` and compare T with
@@ -2970,7 +2971,11 @@ answered). The two floors of free room beside it are set from step 1's answers.
    long until the sheet is drawn in it? Write both times down. The whole file is hashed at every load, on
    the UI's thread: if either wait is longer than you accept, "Hashing a font while it is read"
    (docs/BACKLOG.md) comes before the release. The bound is yours to set; none is built in.
-5. **After a restart of the Kindle**: as step 4 (the folder survived).
+5. **After a restart of the Kindle**: as step 4 (the folder survived). grimoire.log has once `own folder: N folder(s)
+   and file(s) of it were open to a group of this system's (a Kindle's start does that): closed again`, no `moved
+   aside`, no `cannot be used`, and no font is checked. `ls -ld /var/local/grimoire*` before the restart and after it:
+   `/var/local/grimoire` as in step 3, and no new `grimoire.not-own-*` folder (older ones may be there, and stay).
+   Settings > General > Paired computers lists the computers that were paired before.
 6. **The glyph figures.** For each font read `slowest glyph T us` and `letters and digits L us` in its pass
    line. Are the numbers fine-grained (not all multiples of 1000 or 10000)? If they are all multiples, the
    clock is too coarse for this limit: say so. Write down the slowest glyph of the fonts you want to keep:
@@ -2992,19 +2997,21 @@ answered). The two floors of free room beside it are set from step 1's answers.
 11. When a firmware update next arrives: is /var/local/grimoire still there? (If not, fonts are checked once
     more: note it in KINDLE.md.)
 12. **What is not Grimoire's own is moved aside.** With Grimoire closed: `mv /var/local/grimoire
-    /var/local/grimoire.test && mkdir -m 775 /var/local/grimoire`. Start Grimoire with a font of your own in
+    /var/local/grimoire.test && touch /var/local/grimoire`. Start Grimoire with a font of your own in
     use: grimoire.log has once `fonts: the entry at the name of Grimoire's own folder was not its own (a
-    folder, owner 0, mode 0775): it is moved aside as it was, and the folder is made afresh; every font is
-    checked once more` (`mode 2775` if mkdir gave the folder /var/local's setgid bit), then a pass line a font:
+    file, owner 0, mode 0644): it is moved aside as it was, and the folder is made afresh; every font is
+    checked once more`, then a pass line a font:
     every font is checked once more, as after `rm -r /var/local/grimoire` (step 9), and the font comes back. `ls -ld
-    /var/local/grimoire*`: the folder made afresh as in step 3, the one mkdir made under
-    `grimoire.not-own-<seconds>-<pid>` with its mode as it was and nothing in it, and `grimoire.test`. A second
+    /var/local/grimoire*`: the folder made afresh as in step 3, the file under
+    `grimoire.not-own-<seconds>-<pid>`, and `grimoire.test`. A second
     start moves nothing. Once a run: with Grimoire running, `mv /var/local/grimoire /var/local/grimoire.test2 &&
-    mkdir -m 775 /var/local/grimoire`, then copy a font that is not there yet into `grimoire/fonts`. Nothing more
+    touch /var/local/grimoire`, then copy a font that is not there yet into `grimoire/fonts`. Nothing more
     is moved aside: grimoire.log has `cannot be kept (it is not Grimoire's own)` and `no font is checked until
-    Grimoire starts again`, once each, and that font's row says "Unreadable font.". The next start moves the folder
-    aside and checks every font once more. Then, with Grimoire closed, `rm -r /var/local/grimoire.not-own-*
-    /var/local/grimoire.test /var/local/grimoire.test2`.
+    Grimoire starts again`, once each, and that font's row says "Unreadable font.". The next start moves the file
+    aside and checks every font once more. Then, with Grimoire closed, put the first one back, with the
+    paired computers in it: `rm /var/local/grimoire.not-own-*; rm -r /var/local/grimoire /var/local/grimoire.test2 &&
+    mv /var/local/grimoire.test /var/local/grimoire`. (The first rm has no -r: it takes the files of this step and
+    leaves an older folder of that name, which can hold paired computers.)
 
 ## 2.2, From a file... and Use as template (issue #146): device checks
 
