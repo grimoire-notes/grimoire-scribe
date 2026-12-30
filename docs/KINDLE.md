@@ -704,8 +704,10 @@ What the check found of a font, its verdict, is kept on the Kindle itself and no
 verdicts numbered 2 on, FORMAT.md; 2.1.0 kept its own in `grimoire/fonts/.cache/`):
 `/var/local/grimoire/<16 hex digits>/fonts/<key>.font`, a few hundred bytes a font (at most 200 files of 8 KiB
 for a data folder), in folders Grimoire makes for root alone (mode 0700; a folder that is already there is used
-only while it is root's and no one else can write it). When the entry at `/var/local/grimoire` is not Grimoire's
-own (a link, a file, or a folder of another user or that others can write), the first check after Grimoire starts
+only while it is root's and no one else can write it). The Kindle opens those folders by itself: each time its
+framework starts, it gives all of `/var/local` to its group `javausers`. Grimoire closes them again (0700, the files
+0600) and uses them as they are. When the entry at `/var/local/grimoire` is not Grimoire's
+own (a link, a file, or a folder of another user), the first check after Grimoire starts
 moves it aside as it is, never opened, to `/var/local/grimoire.not-own-<seconds>-<pid>`, and makes the folder
 afresh: every font is then checked once more, as after `rm -r /var/local/grimoire`. That is done once a run: a
 later check of the same run that finds such an entry there, or nothing, keeps nothing, and no font is checked
@@ -718,7 +720,11 @@ after a factory reset, or with the storage moved to another Kindle, once more th
 worker died (its `.bad` file in `grimoire/fonts/.cache/`) is not checked again by this: it stays out until
 its file changes or the cache is deleted. `/var/local/grimoire` is
 left when Grimoire is removed; `rm -r /var/local/grimoire` over SSH, with Grimoire closed, removes it, at the
-price of one more check of every font. An entry moved aside is left too: Grimoire never opens or removes it. A `.font` file in `grimoire/fonts/.cache/` is 2.1.0's: it is not read,
+price of one more check of every font and of pairing your computers again. An entry moved aside is left too: Grimoire never opens or removes it. 2.4.0 and earlier moved the folder itself aside after
+the Kindle opened it, with the paired computers in it (`<16 hex digits>/link/peers`). Such a folder stays open to the Kindle's
+own programs: delete it once you want nothing more of what is in it. To have the computers back, with Grimoire closed: copy its
+`link/peers` where the new folder has none, then `chmod -R go= /var/local/grimoire` before the next start (a copy by way of
+`/mnt/us` or `scp` is open to everybody, and Grimoire does not use such a file). A `.font` file in `grimoire/fonts/.cache/` is 2.1.0's: it is not read,
 and 2.1.0 finds it again if you go back.
 
 What grimoire.log says (never a file's name or a family's: counts, sizes, timings, reasons):
@@ -745,10 +751,22 @@ What grimoire.log says (never a file's name or a family's: counts, sizes, timing
 - `fonts: what the check finds cannot be kept (<why>); nothing is marked`, then `fonts: what the check finds
   cannot be kept (see the line above): no font is checked until Grimoire starts again`: `/var/local/grimoire`
   cannot be used (it is not there, it cannot be made, it is not Grimoire's own: a name on the way is a link, is
-  not root's, or can be written by others), its file system has too little room, or it takes no write (a file
+  not root's, or can be written by everybody), its file system has too little room, or it takes no write (a file
   system that went read-only). No font is read, none is marked; the rows of unchecked fonts say "Unreadable font." for this session, and fonts that have their
   verdicts go on working. `fonts: N data folder(s) are gone: what was kept for them is removed from Grimoire's
   own folder`.
+- `own folder: N folder(s) and file(s) of it were open to a group of this system's (a Kindle's start does that):
+  closed again`: once a run, after the Kindle's framework started. Nothing is wrong.
+- `fonts: Grimoire's own folder can be written by others (mode <mode>) and is not closed again: it is not used, and
+  stays where it is`: `/var/local/grimoire` is root's, and everybody can write it. No part of the Kindle does that.
+  Nothing in it is used or changed; `chmod -R go= /var/local/grimoire` over SSH, with Grimoire closed, gives it back
+  at the next start. (Not the topmost folder alone: what is in it may be open as well, and is then not used either.)
+- `own folder: <which part> cannot be used (<why>: <kind>, owner <uid>, mode <mode>): nothing is read from it or written
+  over it`: at most once a run for a folder and once for a file. Which part: `the folder itself`, `the folder of 16
+  digits in it`, `a folder in the one of 16 digits` or `a file in it`; never a name. Why: `it is not Grimoire's own`
+  (another user's, a link, or everybody can write it), `others may open it` (a file, after `chmod -R 755` or a copy by
+  way of `/mnt/us`, say), `it cannot be closed again, <reason>`, or `it does not open`. What is in it stays as it is, and
+  Grimoire looks again. Where the mode is the reason, the command above gives it back.
 - `fonts: the entry at the name of Grimoire's own folder was not its own (<kind>, owner <uid>, mode <mode>): it
   is moved aside as it was, and the folder is made afresh; every font is checked once more`: at most once a
   run, by its first check, which then goes on in the fresh folder. When the move cannot be made, `... is not its own (...) and

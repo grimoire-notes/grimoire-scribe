@@ -3607,10 +3607,19 @@ its bytes.** Four parts keep it (`fontcheck.rs`, `userfonts.rs`, `font.rs`):
   cache, as before. The own folder is walked name by name, by descriptor, from its parent: each name is
   made by the job with mode 0700 when missing (the own folder itself by the first check of a run alone),
   opened without following a link, and must be a folder of the
-  app's user that no one else can write; verdicts are read and written from that descriptor. Grimoire relies
+  app's user that no one else can write; verdicts are read and written from that descriptor. A folder or file of
+  the app's user there that a group can write or read is closed again first (0700, 0600), through the descriptor it
+  is held by, and looked at once more: at every start of its framework a Kindle gives all of `/var/local` to the group
+  `javausers`, with the rights the owner has (`/etc/upstart/framework.conf`). Everything in the folder is closed at
+  once when one thing of it was found open, and the log says so once a run. What everybody can write is never closed
+  again but refused, and so is a file with keys that everybody can read, a link, another user's, and a file with a
+  second name that is open to a group. Whatever is refused, the log says once a run why, with the kind, the owner and the
+  mode as numbers and no name. A file with keys that is the app user's own and was not to be had (it did not open, or
+  others may open it: `Unread::Shut`) stays at its name, nothing is written over it, and it is looked at again; only what
+  is no file of Grimoire's is taken for broken. Grimoire relies
   on the parent (`/var/local` on the Kindle) only to hold the own folder's name: it tests the folder it opens
   at every open, and never trusts the parent's owner or mode. When the entry at the own folder's name is not
-  Grimoire's own, the first check of a run moves it aside within the parent, to
+  Grimoire's own and no folder of the app's user, the first check of a run moves it aside within the parent, to
   `grimoire.not-own-<seconds>-<pid>`, and makes the folder afresh, at most once a run: the UI, which forks a
   process for each check, gives the first check of a run alone leave to make the own folder or make it
   afresh, from its own memory, never from a file. The entry is renamed by its name, from the parent's
@@ -3619,7 +3628,9 @@ its bytes.** Four parts keep it (`fontcheck.rs`, `userfonts.rs`, `font.rs`):
   another writer of the parent puts at the name in between is the one moved, and is left as it is too).
   Every font is then checked once more, as after
   `rm -r /var/local/grimoire`. The folders below the own folder are its own, which no one else can write, and
-  are never moved. When the own folder cannot be used (the move failed, say, the fresh folder is not
+  are never moved. Nor is the own folder itself while it is
+  a folder of the app's user: it has the keys of the paired computers, which are nowhere else. One that everybody can
+  write is not used, and stays where it is. When the own folder cannot be used (the move failed, say, the fresh folder is not
   Grimoire's own either, or, after the first check of a run, it is gone or not Grimoire's own), its file
   system has too little room, or it takes no write (the job writes and removes a small
   file there before a font's check), the job ends with status 6 before any worker starts: nothing is

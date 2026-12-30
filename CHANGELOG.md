@@ -305,6 +305,11 @@
   given again: the web links its notebook lacks are added to its pages ("PDF already imported. Added %d web links."), and
   nothing else of the notebook changes. 2.2 to 2.4 show such a notebook without the long links and leave its web links'
   file as it is.
+- **Link to Napture keeps its computers when the Kindle is restarted.** At each start a Kindle opens the folder where
+  Grimoire keeps them to a group of its own programs. Grimoire then took that folder for somebody else's: it listed no
+  computer and could pair none. Now it closes the folder again and goes on with what is in it. Computers you had paired
+  are back after this update. Only if you use a font of your own may Grimoire have moved the folder aside, and checked
+  your fonts again: then pair your computers once more.
 
 ## 2.4.0-beta.1 (2026-12-10)
 
