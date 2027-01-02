@@ -1814,6 +1814,17 @@ fn overflow(utf8: &str, need: i32, have: i32) {
     }
 }
 
+/// The texts that f drew cut short, as the overflow hook hears of them: each with the width it needs and the one it has.
+#[cfg(test)]
+pub fn font_cut_texts(f: impl FnOnce()) -> Vec<String> {
+    thread_local!(static CUT: std::cell::RefCell<Vec<String>> = const { std::cell::RefCell::new(Vec::new()) });
+    CUT.with(|c| c.borrow_mut().clear());
+    font_set_overflow_hook(Some(|t, need, have| CUT.with(|c| c.borrow_mut().push(format!("{t}: {need} in {have}")))));
+    f();
+    font_set_overflow_hook(None);
+    CUT.with(|c| c.take())
+}
+
 /// Text s (bytes up to a NUL), truncated with "..." so it measures <= maxw: None when it fits as
 /// it is, else the shortened copy (the C's buf; empty where nothing fits). With report (the
 /// original text), tells the overflow hook.
