@@ -579,16 +579,28 @@ fn card_icon_button(c: &mut Canvas, r: Rect, icon: IconKind, st: ButtonStyle) {
     ui_icon(c, icon, Rect::new(r.x + (r.w - isz) / 2, r.y + (r.h - isz) / 2, isz, isz), fg);
 }
 
+/// The size of the label of a chip h px tall, where it has the room, and the paper at each end of it.
+fn chip_label(h: i32) -> (f32, i32) {
+    (ui_text_size().min((h - ui_px(16.0)) as f32 * spec().label_fill), ui_px(18.0))
+}
+
+/// The width a `gui_chip` h px tall needs at least for its whole label: at the smallest size the chip draws it in.
+pub fn gui_chip_least_w(h: i32, label: &str) -> i32 {
+    let (px, pad) = chip_label(h);
+    ui_box_w(font_measure(FontFace::Bold, px.min(ui_small_size()), label) + 2 * pad, h)
+}
+
 /// A filter chip: a pill in Classic, a cut-cornered tab in Gothic. The chosen one is filled.
 pub fn gui_chip(c: &mut Canvas, r: Rect, label: &str, selected: bool) {
     let rad = gui_ends(spec().chip_ends, r.h);
+    let (px, pad) = chip_label(r.h);
     ui_state_box(c, r, rad, if selected { ButtonStyle::Selected } else { ButtonStyle::Plain }, ui_px(3.0));
     ui_text(
         c,
         FontFace::Bold,
-        ui_text_size().min((r.h - ui_px(16.0)) as f32 * spec().label_fill),
+        px,
         ui_small_size(),
-        rect_inflate(ui_room(r), -ui_px(18.0)),
+        rect_inflate(ui_room(r), -pad),
         label,
         1,
         true,

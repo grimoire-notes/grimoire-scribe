@@ -1820,7 +1820,9 @@ moves everything under the header with it, and upright the cards stay two rows a
   (`gui_radius`), the same size; an app's `fab` (docs/APPS.md) is drawn by the same function.
 - **The cards**: a card's picture (a notebook's page, a folder's picture) is held to the frame's shape, Gothic's cut
   corners or Classic's round ones: `card_frame` paints the paper back outside the shape (`ui_frame_outside`) before
-  the outline, so nothing of a picture shows past the frame.
+  the outline, so nothing of a picture shows past the frame. The small line under a card's name stands beside its
+  `...`; a card narrower than 250 px at 300 dpi (upright on a screen 1072 or 1236 px wide) has it under the `...`, over
+  the card's whole width (`card_line_rect`, #715).
 - **Back from the All apps page** (2.4, the owner on 2.4.0-beta.1: "Apps --> About ... Press back from this menu and
   -- it instantly takes you "back" to the SETTINGS menu when the previous menu was actually the apps menu", then "yes
   apps tiles should return to apps"). What the page opens returns to it on Back: What's new and About (its foot

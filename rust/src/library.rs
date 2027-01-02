@@ -3,7 +3,7 @@
 
 use crate::prelude::*;
 use crate::appicon::AppIcon;
-use crate::globalui::{gui_app_h, gui_app_show_all, gui_app_square, gui_app_square_side, gui_button, gui_button_need_w, gui_chip, gui_chip_h, gui_fab, gui_foot_rule, gui_gap, gui_ground, gui_ground_on, gui_hair_rule, gui_hair_rule_h, gui_head_h, gui_header, gui_icon_button, gui_margin, gui_page_panel, gui_page_panel_over, gui_page_span, gui_page_title, gui_page_title_chosen, gui_popup, gui_radius, gui_row_h, gui_row_min_h, gui_section_break, gui_section_break_half, gui_select, gui_select_h, gui_sheet_ground, gui_sheet_top, gui_status_bar, gui_status_h, gui_title_rule, gui_title_rule_h, gui_top_button_h, GuiFabShape, GuiPopupItem};
+use crate::globalui::{gui_app_h, gui_app_show_all, gui_app_square, gui_app_square_side, gui_button, gui_button_need_w, gui_chip, gui_chip_h, gui_chip_least_w, gui_fab, gui_foot_rule, gui_gap, gui_ground, gui_ground_on, gui_hair_rule, gui_hair_rule_h, gui_head_h, gui_header, gui_icon_button, gui_margin, gui_page_panel, gui_page_panel_over, gui_page_span, gui_page_title, gui_page_title_chosen, gui_popup, gui_radius, gui_row_h, gui_row_min_h, gui_section_break, gui_section_break_half, gui_select, gui_select_h, gui_sheet_ground, gui_sheet_top, gui_status_bar, gui_status_h, gui_title_rule, gui_title_rule_h, gui_top_button_h, GuiFabShape, GuiPopupItem};
 use crate::settingsmenu;
 use crate::ui::{ui_row, ui_row_page, ui_row_pager, Row as UiRow};
 use crate::browser::{BrowseMode, Browser, BrowserResult, FilesPrefs, PickSpec};
@@ -919,7 +919,8 @@ fn sort_rect(aw: i32) -> Rect {
 }
 
 /// The All, Notebooks and Folders chips, from the left margin, each as wide as its label and 76 px, all made as
-/// wide as one another when together they would reach the Sort select.
+/// wide as one another when together they would reach the Sort select. Where that is too narrow for one of the labels
+/// (on a screen 1072 px wide) each has the width its own needs, and a third of the room left over.
 fn filter_chip_rects(aw: i32) -> [Rect; 3] {
     let labels = [tr("All"), tr("Notebooks"), tr("Folders")];
     let gap_c = ui_px(14.0);
@@ -927,7 +928,13 @@ fn filter_chip_rects(aw: i32) -> [Rect; 3] {
     let total: i32 = w.iter().sum::<i32>() + gap_c * 2;
     let available = (sort_rect(aw).x - gui_gap() - margin()).max(ui_px(240.0));
     if total > available {
-        w = [((available - gap_c * 2) / 3).max(ui_px(80.0)); 3];
+        let room = available - gap_c * 2;
+        w = [(room / 3).max(ui_px(80.0)); 3];
+        let least = labels.map(|label| gui_chip_least_w(filters_h(), label));
+        if least.iter().any(|&l| l > w[0]) {
+            let over = (room - least.iter().sum::<i32>()).max(0) / 3;
+            w = least.map(|l| l + over);
+        }
     }
     let mut x = margin();
     w.map(|w| {
@@ -2444,6 +2451,26 @@ fn card_frame(c: &mut Canvas, tb: Rect) {
     ui_picture_frame(c, tb, gui_radius(), 0, ui_px(4.0));
 }
 
+/// A card narrower than this (at 300 dpi) has its small line under its `...`, beside which there is too little room for
+/// it: upright on a screen 1072 px wide (205 px) or 1236 (246). (On one 1264 px wide, 253, the line keeps its place,
+/// though a folder's may be too long for it.)
+const CARD_NARROW: f32 = 250.0;
+
+/// Where the small line of a card stands, `r` the card and `th` its cover's height: beside its `...`. A narrow card
+/// (CARD_NARROW) has it under the `...`, over its whole width, if the cards' last row then still ends a gap above the
+/// foot rule (held sideways a small screen has no such room).
+fn card_line_rect(aw: i32, ah: i32, r: Rect, th: i32) -> Rect {
+    let line = Rect::new(r.x, r.y + th + ui_px(14.0) + ui_px(96.0), r.w - ui_px(110.0) - ui_px(10.0), ui_px(40.0));
+    let under = Rect::new(r.x, r.y + th + ui_px(130.0), r.w, line.h);
+    let (cols, rows, ..) = grid_geom(aw, ah);
+    let end = card_rect(aw, ah, cols * rows - 1).y + under.y + under.h - r.y;
+    if r.w < ui_px(CARD_NARROW) && end + gui_gap() <= foot_rule_y(aw, ah) {
+        under
+    } else {
+        line
+    }
+}
+
 fn draw_card(c: &mut Canvas, s: &mut LibraryState, dpi: f32, r: Rect, idx: usize) {
     let it = s.items[idx];
     if it.is_files {
@@ -2501,7 +2528,7 @@ fn draw_card(c: &mut Canvas, s: &mut LibraryState, dpi: f32, r: Rect, idx: usize
         ui_px(96.0),
     );
     ui_text_name(c, spec().card_name, ui_text_size()*0.88, ui_small_size(), tr_, title, 2, 0);
-    let lr = Rect::new(r.x, tr_.y + tr_.h, r.w - more - ui_px(10.0), ui_px(40.0));
+    let lr = card_line_rect(c.w, c.h, r, th);
     let mut ls = ui_small_size();
     let least = match spec().label_fit {
         crate::theme::LabelFit::Each => ls * 0.8,
@@ -2526,13 +2553,17 @@ fn draw_card(c: &mut Canvas, s: &mut LibraryState, dpi: f32, r: Rect, idx: usize
                 &day
             );
             // Still too long (the narrower card of a screen smaller than the Scribe's): the smaller size, else
-            // the date alone.
+            // the date alone, a size smaller too where it has to be.
             if font_measure(FontFace::Regular, ls, &line2) > lr.w {
                 let fs = font_fit_px(FontFace::Regular, ls, least, &line2, lr.w);
                 if fs > 0.0 {
                     ls = fs;
                 } else {
                     line2 = day;
+                    let fs = font_fit_px(FontFace::Regular, ls, ls * 0.8, &line2, lr.w);
+                    if fs > 0.0 {
+                        ls = fs;
+                    }
                 }
             }
         }
@@ -2556,7 +2587,7 @@ fn draw_files_card(c: &mut Canvas, s: &mut LibraryState, r: Rect, idx: usize) {
     let tr_ = Rect::new(r.x, r.y + th + ui_px(14.0), r.w - more - ui_px(10.0), ui_px(96.0));
     ui_text_name(c, spec().card_name, ui_text_size() * 0.88, ui_small_size(), tr_, tr("Files"), 2, 0);
     if let Some(line) = s.files_free.as_deref() {
-        let lr = Rect::new(r.x, tr_.y + tr_.h, r.w - more - ui_px(10.0), ui_px(40.0));
+        let lr = card_line_rect(c.w, c.h, r, th);
         let ls = ui_small_size();
         let fs = if font_measure(FontFace::Regular, ls, &line) > lr.w { font_fit_px(FontFace::Regular, ls, ls * 0.8, &line, lr.w) } else { ls };
         if fs > 0.0 {
@@ -3159,7 +3190,7 @@ fn draw_new(a: &mut App) {
     }
     // Under the tiles: the name with Rename at its right, the folder under them with Landscape at its right. Beside
     // the tiles: the name, Rename under it, then the folder and Landscape under it, down the column's left edge, the
-    // name and the folder on two lines where one does not hold them.
+    // folder on two lines where one does not hold it (as the name is in both).
     let (name_r, rn, in_y, in_w, land) = match side {
         None => {
             let y = ty + g.rows * g.cell_h + ui_px(20.0);
@@ -3179,18 +3210,10 @@ fn draw_new(a: &mut App) {
     // TRANSLATORS: the new notebook's name, then its Rename button (268 px at 29 px, under its
     // icon, inside Gothic's carved line), then the folder it goes in, or the Library itself.
     csnprintf!(&mut line, 320, tr("Name: %s"), &s.new_name);
-    if side.is_some() {
-        font_draw_wrapped(c, FontFace::Bold, ui_text_size(), name_r, &line, 2, 0, false, 0);
-    } else {
-        font_draw_left(
-            c,
-            FontFace::Bold,
-            ui_text_size(),
-            name_r,
-            &line,
-            0,
-        );
-    }
+    // (on two lines where one is too short for it, and in the small size where two are)
+    let fits = font_wrap_lines(FontFace::Bold, ui_text_size(), &line, name_r.w, None) <= 2;
+    let name_px = if fits { ui_text_size() } else { ui_small_size() };
+    font_draw_wrapped(c, FontFace::Bold, name_px, name_r, &line, 2, 0, false, 0);
     ui_button(c, rn, IconKind::Rename, tr("Rename"), ButtonStyle::Plain);
     hits_add(&mut s.hits, rn, H_NEW_RENAME, 0);
     csnprintf!(
@@ -17387,6 +17410,112 @@ mod tests {
         font_set_overflow_hook(None);
         i18n_set("en");
         ui_set_theme(UiTheme::Gothic);
+    }
+
+    /// `f` on every screen Grimoire draws on, upright and sideways, in every theme with every font and in every language:
+    /// the app, and where it is ("Gothic atkinson es 1072x1448").
+    fn on_every_screen(mut f: impl FnMut(&mut App, &str)) {
+        assert_eq!(font_init(), 0);
+        ui_init(300.0);
+        let (old, lang) = (ui_theme(), crate::i18n::i18n_current());
+        let fonts = || std::iter::once(None).chain((0..crate::font::FONT_FAMILIES.len()).map(Some));
+        for (sw, sh) in [(1072, 1448), (1236, 1648), (1264, 1680), (1404, 1872), (1860, 2480), (1920, 2560), (1986, 2648)] {
+            for (w, h) in [(sw, sh), (sh, sw)] {
+                let mut a = App { w, h, dpi: 300.0, lib: Some(Box::default()), ..Default::default() };
+                assert_eq!(canvas_init(&mut a.screen, w, h), 0);
+                for (theme, font) in UiTheme::ALL.into_iter().flat_map(|t| fonts().map(move |f| (t, f))) {
+                    crate::font::font_set_theme_family(theme, font);
+                    ui_set_theme(theme);
+                    for language in (0..crate::i18n::i18n_language_count()).filter_map(crate::i18n::i18n_language_code) {
+                        i18n_set(language);
+                        f(&mut a, &format!("{theme:?} {} {language} {w}x{h}", font.map_or("own", |i| crate::font::FONT_FAMILIES[i].id)));
+                    }
+                    crate::font::font_set_theme_family(theme, None);
+                }
+                library_free(&mut a);
+                canvas_free(&mut a.screen);
+            }
+        }
+        ui_set_theme(old);
+        i18n_set(lang);
+    }
+
+    /// The 28th of a month of 2026, at noon.
+    fn the_28th(month: u8) -> i64 {
+        crate::calendar::civil_days(crate::calendar::CivilDate { y: 2026, m: month, d: 28 }) * 86_400 + 43_200
+    }
+
+    // The line under a card (#715): the day a notebook changed on is whole on every screen, and how many notebooks a
+    // folder has on the narrowest, where the line is under the card's `...`, clear of it and of the foot rule, and on
+    // those from 1860 px on. On every other screen the line stands beside the button.
+    #[test]
+    fn the_line_under_a_card_is_whole() {
+        on_every_screen(|a, at| {
+            let (w, h) = (a.w, a.h);
+            let (cols, rows, ..) = grid_geom(w, h);
+            let r = card_rect(w, h, cols * rows - 1);
+            let narrow = h > w && w < 1264;
+            let mut s = LibraryState { thumbs: vec![Canvas::default()], thumb_tried: vec![true], thumb_picture: vec![false], ..Default::default() };
+            s.items = vec![Item::default()];
+            for month in 1..=12 {
+                s.books = vec![NotebookInfo { name: FixedStr::from_str("Field notes"), modified: the_28th(month), ..Default::default() }];
+                let cut = crate::font::font_cut_texts(|| draw_card(&mut a.screen, &mut s, 300.0, r, 0));
+                assert!(cut.is_empty(), "{at}: {cut:?}");
+            }
+            // (on the screens between, and on the small ones held sideways, a folder's line is still too long for its
+            // card in some languages)
+            if narrow || w.min(h) >= 1860 {
+                for count in [1, 2, 5, 12, 99] {
+                    s.items = vec![Item { is_folder: true, folder: FixedStr::from_str("Work"), count, ..Default::default() }];
+                    let cut = crate::font::font_cut_texts(|| draw_card(&mut a.screen, &mut s, 300.0, r, 0));
+                    assert!(cut.is_empty(), "{at}: {cut:?}");
+                }
+            }
+            let th = r.h - card_label_h();
+            let line = card_line_rect(w, h, r, th);
+            if narrow {
+                let more = card_more_rect(w, h, cols * rows - 1, 0);
+                assert!(line.w == r.w && line.y >= more.y + more.h && line.y + line.h + gui_gap() <= foot_rule_y(w, h), "{at}: {line:?}");
+            } else {
+                assert_eq!((line.x, line.y, line.w, line.h), (r.x, r.y + th + 110, r.w - 120, 40), "{at}");
+            }
+        });
+    }
+
+    // New notebook shows the whole name it proposes (#715), the day at its end and the number of the day's twelfth
+    // notebook.
+    #[test]
+    fn the_name_of_a_new_notebook_is_whole_on_its_sheet() {
+        on_every_screen(|a, at| {
+            let days = (1..=12).map(|month| {
+                let mut day = String::new();
+                format_date_short(the_28th(month), &mut day, 64);
+                day
+            });
+            let day = days.max_by_key(|day| font_measure(FontFace::Bold, ui_text_size(), day)).unwrap();
+            let name = cformat!(tr("Notebook %s"), &day);
+            for name in [name.clone(), format!("{name} 12")] {
+                lib(a).new_name.set(&name);
+                hits_clear(&mut lib(a).hits);
+                let cut = crate::font::font_cut_texts(|| draw_new(a));
+                assert!(!cut.iter().any(|t| t.contains(&name)), "{at}: {cut:?}");
+            }
+        });
+    }
+
+    // The chips All, Notebooks and Folders show their whole labels (#715), chosen or not, beside one another and clear of
+    // the Sort select.
+    #[test]
+    fn the_filter_chips_show_their_whole_labels() {
+        on_every_screen(|a, at| {
+            let rects = filter_chip_rects(a.w);
+            for (label, r) in [tr("All"), tr("Notebooks"), tr("Folders")].into_iter().zip(rects) {
+                let cut = crate::font::font_cut_texts(|| [false, true].into_iter().for_each(|on| gui_chip(&mut a.screen, r, label, on)));
+                assert!(cut.is_empty(), "{at}: {cut:?}");
+            }
+            assert!(rects.windows(2).all(|p| p[0].x + p[0].w < p[1].x) && rects[0].x == margin(), "{at}: {rects:?}");
+            assert!(rects[2].x + rects[2].w + gui_gap() <= sort_rect(a.w).x, "{at}: {rects:?}");
+        });
     }
 
     #[test]
