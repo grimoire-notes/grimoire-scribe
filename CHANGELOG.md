@@ -310,11 +310,10 @@
   computer and could pair none. Now it closes the folder again and goes on with what is in it. Computers you had paired
   are back after this update. Only if you use a font of your own may Grimoire have moved the folder aside, and checked
   your fonts again: then pair your computers once more.
-- **Whole texts in the Library on small screens** (#715). On screens 1072 and 1236 px wide the line under a card, the day a
-  notebook changed or how many notebooks a folder has, was cut short. It now stands under the card's ... button and has the
-  card's whole width. On a screen 1072 px wide the filter buttons All, Notebooks and Folders are as wide as their words need.
-  In New notebook a name too long for one line takes a second one, so the day at its end is there. Otherwise larger
-  screens look as before.
+- **Whole texts in the Library on small screens** (#715). On screens 1072, 1236 and 1264 px wide the line under a card, the
+  day a notebook changed or how many notebooks a folder has, was cut short. It now stands under the card's ... button and has
+  the card's whole width. On a screen 1072 px wide the filter buttons All, Notebooks and Folders are as wide as their words
+  need. In New notebook a name or a folder too long for one line takes a second one, so the day at the name's end is there.
 
 ## 2.4.0-beta.1 (2026-12-10)
 
